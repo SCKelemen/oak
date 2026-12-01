@@ -14,6 +14,8 @@ native	^u128	left-to-c 525/525
 native	bf16_bits_u16(u16)	left-to-c 75/75
 native	bf16_round_f32(f32)	left-to-c 488/488
 native	copysign(f32, f32)	left-to-c 188/188
+native	copysign(f32, f64)	left-to-c 150/150
+native	copysign(f64, f32)	left-to-c 150/150
 native	copysign(f64, f64)	left-to-c 186/186
 native	f16_bits_u16(u16)	left-to-c 74/74
 native	f16_round_f32(f32)	left-to-c 686/686
@@ -101,6 +103,8 @@ native	is_normal(f32)	left-to-c 116/116
 native	is_normal(f64)	left-to-c 116/116
 native	total_order(-0.0, 0.0)	left-to-c 1/1
 native	total_order(f32, f32)	left-to-c 188/188
+native	total_order(f32, f64)	left-to-c 150/150
+native	total_order(f64, f32)	left-to-c 150/150
 native	total_order(f64, f64)	left-to-c 188/188
 native	u128 != u128	left-to-c 113/113
 native	u128 != u16	left-to-c 44/44
@@ -308,12 +312,20 @@ constant	arm64.umulh(u64, u64)	not-constant 113/113
 constant	ceil(f32)	not-constant 116/116
 constant	ceil(f64)	not-constant 116/116
 constant	copysign(f32, f32)	not-constant 188/188
+constant	copysign(f32, f64)	not-constant 150/150
+constant	copysign(f64, f32)	not-constant 150/150
 constant	copysign(f64, f64)	not-constant 186/186
 constant	floor(-0.5)	not-constant 1/1
 constant	floor(f32)	not-constant 116/116
 constant	floor(f64)	not-constant 116/116
 constant	fma(0.1, 10.0, -1.0)	not-constant 1/1
 constant	fma(f32, f32, f32)	not-constant 344/344
+constant	fma(f32, f32, f64)	not-constant 422/422
+constant	fma(f32, f64, f32)	not-constant 422/422
+constant	fma(f32, f64, f64)	not-constant 380/380
+constant	fma(f64, f32, f32)	not-constant 422/422
+constant	fma(f64, f32, f64)	not-constant 380/380
+constant	fma(f64, f64, f32)	not-constant 380/380
 constant	fma(f64, f64, f64)	not-constant 344/344
 constant	i16_checked_add(i16, i16)	not-constant 112/112
 constant	i16_checked_f32(f32)	not-constant 152/152
@@ -380,13 +392,21 @@ constant	is_normal(1e-40)	not-constant 1/1
 constant	is_normal(f32)	not-constant 116/116
 constant	is_normal(f64)	not-constant 116/116
 constant	max(f32, f32)	not-constant 187/187
+constant	max(f32, f64)	not-constant 150/150
+constant	max(f64, f32)	not-constant 149/149
 constant	max(f64, f64)	not-constant 187/187
 constant	max_num(f32, f32)	not-constant 166/166
+constant	max_num(f32, f64)	not-constant 129/129
+constant	max_num(f64, f32)	not-constant 130/130
 constant	max_num(f64, f64)	not-constant 164/164
 constant	min(0.1, 0.2)	not-constant 1/1
 constant	min(f32, f32)	not-constant 187/187
+constant	min(f32, f64)	not-constant 150/150
+constant	min(f64, f32)	not-constant 150/150
 constant	min(f64, f64)	not-constant 188/188
 constant	min_num(f32, f32)	not-constant 167/167
+constant	min_num(f32, f64)	not-constant 130/130
+constant	min_num(f64, f32)	not-constant 130/130
 constant	min_num(f64, f64)	not-constant 166/166
 constant	round(f32)	not-constant 116/116
 constant	round(f64)	not-constant 116/116
@@ -401,6 +421,8 @@ constant	sqrt(f32)	not-constant 116/116
 constant	sqrt(f64)	not-constant 116/116
 constant	total_order(-0.0, 0.0)	not-constant 1/1
 constant	total_order(f32, f32)	not-constant 188/188
+constant	total_order(f32, f64)	not-constant 150/150
+constant	total_order(f64, f32)	not-constant 150/150
 constant	total_order(f64, f64)	not-constant 188/188
 constant	trunc(f32)	not-constant 116/116
 constant	trunc(f64)	not-constant 116/116
@@ -481,6 +503,8 @@ prove-self	bf16_bits_u16(u16)	open 75/75
 prove-self	bf16_round_f32(f32)	open 488/488
 prove-self	ceil(f32)	open 116/116
 prove-self	ceil(f64)	open 116/116
+prove-self	copysign(f32, f64)	open 22/150
+prove-self	copysign(f64, f32)	open 21/150
 prove-self	f16_bits_u16(u16)	open 74/74
 prove-self	f16_round_f32(f32)	open 686/686
 prove-self	f32 != f64	open 21/120
@@ -578,6 +602,12 @@ prove-self	floor(-0.5)	open 1/1
 prove-self	floor(f32)	open 116/116
 prove-self	floor(f64)	open 116/116
 prove-self	fma(f32, f32, f32)	open 211/344
+prove-self	fma(f32, f32, f64)	open 168/422
+prove-self	fma(f32, f64, f32)	open 194/422
+prove-self	fma(f32, f64, f64)	open 205/380
+prove-self	fma(f64, f32, f32)	open 191/422
+prove-self	fma(f64, f32, f64)	open 210/380
+prove-self	fma(f64, f64, f32)	open 230/380
 prove-self	fma(f64, f64, f64)	open 228/344
 prove-self	i16_checked_add(i16, i16)	open 112/112
 prove-self	i16_checked_f32(f32)	open 152/152
@@ -618,12 +648,20 @@ prove-self	i8_trunc_f64(f64)	open 152/152
 prove-self	is_finite(1e300)	open 1/1
 prove-self	is_normal(1e-40)	open 1/1
 prove-self	max(f32, f32)	open 50/187
+prove-self	max(f32, f64)	open 45/150
+prove-self	max(f64, f32)	open 45/149
 prove-self	max(f64, f64)	open 49/187
 prove-self	max_num(f32, f32)	open 25/166
+prove-self	max_num(f32, f64)	open 25/129
+prove-self	max_num(f64, f32)	open 23/130
 prove-self	max_num(f64, f64)	open 32/164
 prove-self	min(f32, f32)	open 50/187
+prove-self	min(f32, f64)	open 42/150
+prove-self	min(f64, f32)	open 42/150
 prove-self	min(f64, f64)	open 44/188
 prove-self	min_num(f32, f32)	open 28/167
+prove-self	min_num(f32, f64)	open 26/130
+prove-self	min_num(f64, f32)	open 24/130
 prove-self	min_num(f64, f64)	open 28/166
 prove-self	round(f32)	open 116/116
 prove-self	round(f64)	open 116/116
@@ -635,6 +673,8 @@ prove-self	simd.popcount_u32(u32)	open 140/140
 prove-self	simd.popcount_u64(u64)	open 269/269
 prove-self	sqrt(f32)	open 62/116
 prove-self	sqrt(f64)	open 61/116
+prove-self	total_order(f32, f64)	open 21/150
+prove-self	total_order(f64, f32)	open 21/150
 prove-self	trunc(f32)	open 116/116
 prove-self	trunc(f64)	open 116/116
 prove-self	u128 != u128	open 113/113

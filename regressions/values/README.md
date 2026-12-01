@@ -46,6 +46,15 @@ repair every one of its rows agrees.
 | The Oak prover's lexer reads an `f32` decimal literal through `f64`. | 2 | #1252 |
 | `oak prove` in its default mode refutes the true `is_normal(1e-40)` and its negation: the one wrong verdict of the default mode, on a row no cross-check looks at. | 1 | #1256 |
 
+One class it did not find, because every operation in it had all its
+arguments at one type: the prover written in Oak read an `f32` argument of
+a float intrinsic beside an `f64` as its bits (#1262, found through the
+bodies generated for the native validator). The family
+`float-intrinsics-mixed` was added for it, and "Every combination of
+argument types" below says how. With a compiler built from before that
+repair the family's lanes disagree on 2,281 of its 4,124 rows, in each of
+its 18 operations.
+
 What it found and is still open is in `findings.txt`.
 
 A row is one operation at one input. A pass says that on every row, every
@@ -86,10 +95,15 @@ OAK_REGRESSIONS_VALUES=1 go test ./regressions -run '^TestValues$/^float-convers
 OAK_REGRESSIONS_VALUES=1 go test ./regressions -run '^TestValues$/^integer-operators$/^03$' -count=1
 ```
 
+The subtest `findings` is not a family: it holds the theorems of
+`findings.txt` ("The recorded files").
+
 With `-v` the last lines of the log give the number of operations and rows,
-how many rows each lane had an outcome for, and the disagreements grouped
-by operation and by which lanes stood together, each group with its first
-row and what the lanes said about it. The first line gives the seed.
+how many rows each lane had an outcome for, on how many rows the lanes
+that compute gave two results the specification allows, and the
+disagreements grouped by operation and by which lanes stood together, each
+group with its first row and what the lanes said about it. The first line
+gives the seed.
 
 ## The operations
 
@@ -222,7 +236,9 @@ The inputs the ledger names are rows of every run, whatever the seed.
 
 One input is left out because the specification does not settle it:
 `min_num` and `max_num` of a signaling NaN beside a number yield the number
-or some NaN (section 11.3.5).
+or some NaN (section 11.3.5). A row whose result reads the NaN of a
+widened argument is a row, compared as "Two results the specification
+allows" says.
 
 That is 97,338 rows with the recorded seed.
 
@@ -286,6 +302,25 @@ compared bit for bit: the `bits` conversions, the constructor at a value's
 own width, unary minus, `abs` and `copysign`. So are the 8-bit storage
 formats, whose conversions yield a NaN the specification defines
 (section 11.3.1).
+
+**Two results the specification allows.** Which NaN an operation yields,
+its sign, its quiet bit and its payload, is the implementation's
+(`docs/spec/20-types.md` section 11.3.3), so where two lanes that compute
+give two results that differ only in that NaN, neither disagrees with the
+other. A prover that settles either does: a theorem is a claim about every
+conforming lane, and one that holds for one NaN the rule allows and fails
+for another is `open` (`125-verification.md`, "The NaN of an operation is
+some NaN, in every rung").
+
+The rule is about the NaN of an operation and about nothing else. It
+applies in three places; every other row, and every other result on these
+rows, is compared bit for bit.
+
+| Where | What the lanes that compute are held to |
+| --- | --- |
+| The NaN result of an operation: the arithmetic, `sqrt`, `fma`, the roundings, `min` and `max`, `min_num` and `max_num`, a conversion between formats. | Each gives a NaN: the outcome `NaN`. |
+| `copysign(x, y)` with `x` narrower than `y`. The argument widens, which is a conversion between formats, and `copysign` then sets its sign. | Each gives a NaN with the sign of `y`: the outcome `+NaN` or `-NaN`. |
+| A result that reads the NaN a widened argument yields: `total_order` with a narrower argument that is a NaN, which orders that NaN ("at one of the two ends, which end and where within it unspecified"), and `copysign(x, y)` with `y` narrower than `x` and a NaN, which takes that NaN's sign. | Each gives a result the specification allows, false or true for `total_order` and `x` with either sign for `copysign`: the outcome `unspecified`. |
 
 **A trap is a value.** A lane that traps on a row where another gives a
 number disagrees with it.
@@ -356,6 +391,17 @@ A theorem whose body traps is never settled (road map decision Q2), so on
 a row that traps everywhere a prover that settles the statement or its
 negation has given a value, and disagrees.
 
+Where the lanes that compute gave two results the specification allows
+("Two results the specification allows": two patterns of one NaN, false
+and true where the result is `unspecified`), each of the two is stated and
+denied as well. A prover is to settle that the result is a NaN and to
+leave open which: one that settles a pattern has that pattern as its
+outcome, whatever else it settled, one that settles the negation of a
+pattern has `another-value`, and either disagrees with the lanes that
+compute. On an `unspecified` row where those lanes all gave one result,
+that result is stated, and a prover that settles it stands with them: no
+lane says otherwise there.
+
 The theorem files are small. When the suite was written, `oak prove` in
 its default mode took time that grew with the square of the theorems of a
 file (2,000 closed theorems took a hundred times what 200 took), and
@@ -386,7 +432,7 @@ is_normal(0x1p-130)	-	build,build-opt0,build-opt2,wasip1,repl,prove-go=true prov
 | --- | --- |
 | operation | The operation with its operand types, as `operations.tsv` names it. |
 | input | The bit pattern of each operand in hexadecimal, separated by commas (`0x0000000000000000,0x3f800000`). A signed operand is read in two's complement and a float in its format. `-` for a literal, which has no operand. |
-| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0x5f000001`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
+| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0x5f000001`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `+NaN` or `-NaN` for a NaN whose sign `copysign` set, `unspecified` for a result the specification leaves to the lane, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
 | right | The outcome the specification gives, or `undecided` and what will decide it (`undecided: Q55`, a decision of the road map). |
 | where | The section that says so, or the sections that leave it open. |
 | owner | Who the line goes to. |
@@ -411,9 +457,24 @@ say which lane is right, with what will decide it. No lane is wrong on an
 undecided line: it records what each does until the decision is made. A line belongs to the first finding that names its
 operation and whose `wrong` lanes hold every lane that differs from the
 right outcome; without `wrong`, to the first that names its operation.
+
+A block can also hold `theorem:` lines, each a closed claim:
+
+```
+theorem: total_order(f32_bits_u32(u32(0x7fc00000)), f64_bits_u64(u64(0x3ff0000000000000)))
+```
+
+A theorem shows the finding where no line of the ledger does. The
+specification leaves the claim open, every lane that computes gives one
+result for it today, so no row disagrees, and the provers among `wrong`
+settle it all the same. `TestValues` states and denies each theorem in
+every mode of `oak prove` (the subtest `findings`), and fails, with
+`update` too, when a prover the finding calls wrong leaves one open or
+another prover gives one a verdict.
+
 `TestValuesFiles` (no compiler executable) holds every line to its finding
 and fails for a line no finding claims and for a finding that claims no
-line.
+line and has no theorem.
 
 An entry of `coverage.tsv` is a lane, an operation and a reason with a
 count: `left-to-c 113/113` (the native backend left the body to C),
@@ -459,8 +520,10 @@ a lane does not run or decide as `coverage.tsv` says.
 
 - **A repair.** The change that makes the lanes agree runs the suite with
   `update`, the lines leave the ledger in that change, and when a finding
-  has no line left its block leaves `findings.txt`. From then on the rows
-  guard the repair: they are the classes' rows, and they must agree.
+  has no line left its block leaves `findings.txt`. A theorem of the block
+  leaves when `TestValues` says that the prover no longer settles it, and
+  a block that keeps one stays. From then on the rows guard the repair:
+  they are the classes' rows, and they must agree.
 - **Another change of a line or of the coverage.** A lane that gives a
   different wrong value, a body the native backend now lowers or no longer
   lowers, a theorem a prover now leaves open: record it with `update` and
@@ -498,6 +561,11 @@ committing it, as `../differential/README.md` describes for its file.
   is also the differential fuzz's (`compiler/differential_float_test.go`,
   `compiler/differential_integer_test.go`), which compares the
   interpreter with the C lane.
+- **A prover that says more than the specification** is found by a row
+  only where two lanes that compute give two results for it. A prover that
+  settles which NaN an operation yields where every lane computes the same
+  one is seen only through a theorem of `findings.txt`, which someone
+  wrote.
 - **Closed theorems.** A prover is asked about an operation at given
   operands, which its exhaustive rung settles by evaluating. A theorem
   with a parameter, which the bit-level rung decides, is not asked, so

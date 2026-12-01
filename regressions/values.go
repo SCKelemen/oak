@@ -293,7 +293,9 @@ func (op valueOperation) conversionParts() (target, how, source string, ok bool)
 // `bits` conversions, the constructor at a value's own width, and the
 // sign-bit operations -x, abs and copysign. A copy keeps the whole pattern
 // of a NaN; the NaN an operation yields is some NaN, and the suite compares
-// it as one.
+// it as one. A copysign whose first argument is narrower than its result
+// is not a copy of that argument: the argument widens first, and a
+// widening is an operation.
 func (op valueOperation) copies() bool {
 	if _, how, _, isConversion := op.conversionParts(); isConversion {
 		return how == "bits"
@@ -301,8 +303,10 @@ func (op valueOperation) copies() bool {
 	switch callee := op.callee(); {
 	case op.Template == "-{0}":
 		return true
-	case callee == "abs" || callee == "copysign":
+	case callee == "abs":
 		return true
+	case callee == "copysign":
+		return op.Operands[0] == op.Result
 	case len(op.Operands) == 1 && callee == op.Operands[0]:
 		return op.Result == op.Operands[0]
 	}
@@ -426,6 +430,10 @@ const (
 )
 
 var valueLanes = []string{laneBuild, laneBuildOpt0, laneBuildOpt2, laneNative, laneWasi, laneConstant, laneRepl, laneProve, laneProveGo, laneProveSelf}
+
+// valueProverLanes are the lanes that settle a theorem about a row, where
+// the others compute the row.
+var valueProverLanes = []string{laneProve, laneProveGo, laneProveSelf}
 
 // lanesText spells what the lanes gave for a row: the lanes that gave the
 // same outcome together, in the order of valueLanes, as
@@ -590,6 +598,11 @@ type valueFinding struct {
 	Where string
 	// Owner is who the finding goes to, and Text the account of it.
 	Owner, Text string
+	// Theorems are closed claims that show the finding where no line of
+	// the ledger does: the specification leaves each open, every lane that
+	// computes gives one result for it today, and the provers among Wrong
+	// settle it all the same. TestValues holds them (findingTheorems).
+	Theorems []string
 }
 
 // rightUndecided starts the Right of a finding the specification does not
@@ -624,6 +637,9 @@ func parseValueFindings(text []byte) ([]valueFinding, error) {
 			if !slices.Contains(valueLanes, lane) {
 				return fmt.Errorf("%s: the finding %s names the lane %s, which is not one", ValueFindingsFile, f.Name, lane)
 			}
+		}
+		if len(f.Theorems) != 0 && !slices.ContainsFunc(f.Wrong, func(lane string) bool { return slices.Contains(valueProverLanes, lane) }) {
+			return fmt.Errorf("%s: the finding %s has a theorem and calls no prover wrong (%s): a theorem is what a prover settles and should leave open", ValueFindingsFile, f.Name, strings.Join(valueProverLanes, ", "))
 		}
 		for _, other := range findings {
 			if other.Name == f.Name {
@@ -665,6 +681,8 @@ func parseValueFindings(text []byte) ([]valueFinding, error) {
 			current.Where = value
 		case isField && key == "owner":
 			current.Owner = value
+		case isField && key == "theorem":
+			current.Theorems = append(current.Theorems, value)
 		default:
 			current.Text += line + "\n"
 		}

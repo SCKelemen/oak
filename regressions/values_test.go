@@ -326,15 +326,19 @@ func TestValueProgramsCheck(t *testing.T) {
 		every[i] = i
 	}
 	constants, _ := part.constantProgram(every)
+	claims := 0
 	theorems, stated := part.theoremFile(every, func(row int) []valueOutcome {
 		k, _ := part.at(row)
+		outcomes := []valueOutcome{{Kind: outcomeValue}}
 		if vt, checked, _ := part.Ops[k].resultType(); !checked && vt.floating() && vt.Bits > 8 && row%2 == 0 {
-			return []valueOutcome{{Kind: outcomeNaN}}
+			// Some NaN, a NaN with its sign, and one pattern of it.
+			outcomes = []valueOutcome{{Kind: outcomeNaN}, {Kind: outcomeNaN, Words: [2]uint64{2}}, {Kind: outcomePattern, Words: [2]uint64{1}}}
 		}
-		return []valueOutcome{{Kind: outcomeValue}}
+		claims += len(outcomes)
+		return outcomes
 	})
-	if len(stated) != 2*len(every) {
-		t.Errorf("%d rows are stated by %d theorems", len(every), len(stated))
+	if len(stated) != 2*claims {
+		t.Errorf("%d claims are stated by %d theorems", claims, len(stated))
 	}
 	session, declarations, expressions := part.sessionInput(every)
 	if lines := strings.Count(session, "\n"); lines != declarations+len(expressions) {
@@ -349,14 +353,28 @@ func TestValueProgramsCheck(t *testing.T) {
 			fmt.Fprintf(&bodies, "s%d: (): u64 = %s\n", i, line)
 		}
 	}
-	for name, source := range map[string]string{
+	sources := map[string]string{
 		"the program of run-time operands":      part.runtimeProgram(nil, false),
 		"the program of operations kept apart":  part.runtimeProgram(nil, true),
 		"the program of constant initializers":  constants,
 		"the theorems":                          theorems,
 		"the expressions the REPL is given":     bodies.String(),
 		"the program without its first operand": part.runtimeProgram(map[int]bool{0: true}, false),
-	} {
+	}
+	text, err := os.ReadFile(ValueFindingsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, err := parseValueFindings(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range findings {
+		if len(finding.Theorems) != 0 {
+			sources["the theorems of the finding "+finding.Name] = findingTheoremFile(finding)
+		}
+	}
+	for name, source := range sources {
 		// Through the module loader, as the command does it: a program
 		// that imports a package of the standard library needs it.
 		_, err := compiler.New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source}).WithTarget(target.Host()).Check().Get()
@@ -386,34 +404,71 @@ func TestValueOutcomeText(t *testing.T) {
 	checked := valueOperation{Template: "u8_checked_add({0}, {1})", Operands: []string{"u8", "u8"}, Result: "Result[u8, Overflow]"}
 	wide := valueOperation{Template: "{0} * {1}", Operands: []string{"u128", "u128"}, Result: "u128"}
 	less := valueOperation{Template: "{0} < {1}", Operands: []string{"i8", "i8"}, Result: "Bool"}
+	// An f32 beside an f64 widens, and a widening is an operation.
+	sign := valueOperation{Template: "copysign({0}, {1})", Operands: []string{"f64", "f64"}, Result: "f64"}
+	widened := valueOperation{Template: "copysign({0}, {1})", Operands: []string{"f32", "f64"}, Result: "f64"}
+	signOfWidened := valueOperation{Template: "copysign({0}, {1})", Operands: []string{"f64", "f32"}, Result: "f64"}
+	order := valueOperation{Template: "total_order({0}, {1})", Operands: []string{"f32", "f64"}, Result: "Bool"}
+	row := func(operands ...uint64) valueRow {
+		var row valueRow
+		for _, operand := range operands {
+			row.Operands = append(row.Operands, word{Lo: operand})
+		}
+		return row
+	}
+	const one, quiet32, negativeQuiet32, quiet64 = 0x3ff0000000000000, 0x7fc00000, 0xffc00000, 0x7ff8000000000000
 	for _, c := range []struct {
 		op    valueOperation
+		row   valueRow
 		words [2]uint64
 		want  string
 	}{
-		{add, [2]uint64{0x7fc00000, 0}, "NaN"},
-		{add, [2]uint64{0xffa00001, 0}, "NaN"},
-		{add, [2]uint64{0x7f800000, 0}, "0x7f800000"},
-		{negate, [2]uint64{0xffa00001, 0}, "0xffa00001"},
-		{bits, [2]uint64{0x7fa00001, 0}, "0x7fa00001"},
-		{narrow, [2]uint64{0x7f, 0}, "0x7f"},
-		{checked, [2]uint64{0x2c, 0}, "Ok(0x2c)"},
-		{checked, [2]uint64{0, 1}, "Err"},
-		{wide, [2]uint64{5, 1}, "0x00000000000000010000000000000005"},
-		{less, [2]uint64{1, 0}, "true"},
-		{less, [2]uint64{0, 0}, "false"},
+		{add, valueRow{}, [2]uint64{0x7fc00000, 0}, "NaN"},
+		{add, valueRow{}, [2]uint64{0xffa00001, 0}, "NaN"},
+		{add, valueRow{}, [2]uint64{0x7f800000, 0}, "0x7f800000"},
+		{negate, valueRow{}, [2]uint64{0xffa00001, 0}, "0xffa00001"},
+		{bits, valueRow{}, [2]uint64{0x7fa00001, 0}, "0x7fa00001"},
+		{narrow, valueRow{}, [2]uint64{0x7f, 0}, "0x7f"},
+		{checked, valueRow{}, [2]uint64{0x2c, 0}, "Ok(0x2c)"},
+		{checked, valueRow{}, [2]uint64{0, 1}, "Err"},
+		{wide, valueRow{}, [2]uint64{5, 1}, "0x00000000000000010000000000000005"},
+		{less, valueRow{}, [2]uint64{1, 0}, "true"},
+		{less, valueRow{}, [2]uint64{0, 0}, "false"},
+		// A copy keeps the pattern of a NaN.
+		{sign, row(0x7ff4000020000000, one), [2]uint64{0x7ff4000020000000, 0}, "0x7ff4000020000000"},
+		// A widened NaN is some NaN, with the sign copysign sets; a
+		// widened number is exact.
+		{widened, row(0x7fa00001, 0), [2]uint64{0x7ffc000020000000, 0}, "+NaN"},
+		{widened, row(0x7fa00001, 0), [2]uint64{0x7ff4000020000000, 0}, "+NaN"},
+		{widened, row(0x7fa00001, 0x8000000000000000), [2]uint64{0xfffc000020000000, 0}, "-NaN"},
+		{widened, row(0x3f800000, 0x8000000000000000), [2]uint64{0xbff0000000000000, 0}, "0xbff0000000000000"},
+		// The sign of a widened NaN is the lane's, and nothing else of
+		// the result is.
+		{signOfWidened, row(one, negativeQuiet32), [2]uint64{0xbff0000000000000, 0}, "unspecified"},
+		{signOfWidened, row(one, negativeQuiet32), [2]uint64{one, 0}, "unspecified"},
+		{signOfWidened, row(one, negativeQuiet32), [2]uint64{0x4000000000000000, 0}, "0x4000000000000000"},
+		{signOfWidened, row(one, 0xbf800000), [2]uint64{0xbff0000000000000, 0}, "0xbff0000000000000"},
+		// So is where total_order puts a widened NaN, and not where it
+		// puts a NaN that did not widen.
+		{order, row(quiet32, one), [2]uint64{0, 0}, "unspecified"},
+		{order, row(quiet32, one), [2]uint64{1, 0}, "unspecified"},
+		{order, row(0x3f800000, quiet64), [2]uint64{1, 0}, "true"},
 	} {
-		if got := c.op.text(c.op.canonical(c.words)); got != c.want {
-			t.Errorf("%s yielding %#x, %#x is spelled %s, want %s", c.op.Name(), c.words[0], c.words[1], got, c.want)
+		if got := c.op.text(c.op.canonical(c.row, c.words)); got != c.want {
+			t.Errorf("%s at %s yielding %#x, %#x is spelled %s, want %s", c.op.Name(), c.row.key(c.op), c.words[0], c.words[1], got, c.want)
 		}
 	}
-	if !negate.copies() || !bits.copies() || add.copies() || narrow.copies() {
-		t.Error("the copies are -x, abs, copysign, the bits conversions and the constructor at a value's own width (docs/spec/20-types.md section 11.3.3)")
+	if !negate.copies() || !bits.copies() || !sign.copies() || !signOfWidened.copies() || add.copies() || narrow.copies() || widened.copies() {
+		t.Error("the copies are -x, abs, copysign of an argument of its own width, the bits conversions and the constructor at a value's own width (docs/spec/20-types.md section 11.3.3)")
+	}
+	if got, want := widened.claim(row(0x7fa00001, 0), widened.canonical(row(0x7fa00001, 0), [2]uint64{0x7ffc000020000000, 0})),
+		"is_nan(copysign(f32_bits_u32(u32(0x7fa00001)), f64_bits_u64(u64(0x0)))) && (u64_bits_f64((copysign(f32_bits_u32(u32(0x7fa00001)), f64_bits_u64(u64(0x0))))) >> u64(63)) == u64(0)"; got != want {
+		t.Errorf("a NaN with its sign is claimed as\n  %s\nwant\n  %s", got, want)
 	}
 	outcomes := map[string]valueOutcome{
-		laneBuild:   add.canonical([2]uint64{0x3f800000, 0}),
-		laneNative:  add.canonical([2]uint64{0x3f800000, 0}),
-		laneRepl:    add.canonical([2]uint64{0x3f800001, 0}),
+		laneBuild:   add.canonical(valueRow{}, [2]uint64{0x3f800000, 0}),
+		laneNative:  add.canonical(valueRow{}, [2]uint64{0x3f800000, 0}),
+		laneRepl:    add.canonical(valueRow{}, [2]uint64{0x3f800001, 0}),
 		laneProve:   {Kind: outcomeTrap},
 		laneProveGo: {},
 	}
@@ -448,9 +503,27 @@ right: undecided: Q99
 where: docs/spec/20-types.md section 11
 owner: the maintainer
 Nothing says.
+
+finding: settles-a-nan
+operation: copysign(f32, f64)
+wrong: prove prove-go
+right: build
+where: docs/spec/125-verification.md
+owner: the prover
+theorem: is_nan(f64(x)) == true
+theorem: total_order(x, y)
+The claim depends on which NaN a widening yields.
 `))
-	if err != nil || len(findings) != 2 || len(findings[0].Operations) != 2 || findings[0].Text != "An integer is rounded to f64 first.\nIt is then rounded again." {
+	if err != nil || len(findings) != 3 || len(findings[0].Operations) != 2 || findings[0].Text != "An integer is rounded to f64 first.\nIt is then rounded again." {
 		t.Fatalf("the findings read as %+v: %v", findings, err)
+	}
+	if got, want := findingTheoremFile(findings[2]), "t0: theorem () { is_nan(f64(x)) == true }\nn1: theorem () { !(is_nan(f64(x)) == true) }\nt2: theorem () { total_order(x, y) }\nn3: theorem () { !(total_order(x, y)) }\n"; got != want || len(findings[0].Theorems) != 0 {
+		t.Errorf("the theorems of a finding are stated as\n%s\nwant\n%s", got, want)
+	}
+	// A prover that settles one of two results the specification allows:
+	// the lanes that compute stand together, whichever each gave.
+	if settled := judgeValueLine(valueLine{Operation: "copysign(f32, f64)", Input: "0x7fa00001,0x0000000000000000", Lanes: "build,wasip1,repl=+NaN prove,prove-go=0x7ff4000020000000"}, findings); settled.Right != "+NaN" || settled.Finding != "settles-a-nan" {
+		t.Errorf("a line of a prover that settles which NaN is judged %+v", settled)
 	}
 	judged := judgeValueLine(valueLine{Operation: "f32_round_u64(u64)", Input: "0x8000008000000001", Lanes: "build,native=0x5f000001 constant,repl=0x5f000000"}, findings)
 	if judged.Right != "0x5f000001" || judged.Finding != "rounds-twice" || judged.Where != "docs/spec/20-types.md section 11.3.4" || judged.Owner != "the prover" {
@@ -470,6 +543,9 @@ Nothing says.
 		"finding: a\noperation: u8 + u8\nright: build\nwhere: x\nowner: y\n",
 		"operation: u8 + u8\n",
 		"finding: a\noperation: u8 + u8\nwrong: lane\nright: build\nwhere: x\nowner: y\ntext\n",
+		// A theorem is what a prover settles, and no prover is called wrong.
+		"finding: a\noperation: u8 + u8\nwrong: repl\nright: build\nwhere: x\nowner: y\ntheorem: true\ntext\n",
+		"finding: a\noperation: u8 + u8\nright: build\nwhere: x\nowner: y\ntheorem: true\ntext\n",
 	} {
 		if _, err := parseValueFindings([]byte(bad)); err == nil {
 			t.Errorf("these findings are accepted:\n%s", bad)
@@ -575,8 +651,8 @@ func TestValuesFiles(t *testing.T) {
 		claimed[judged.Finding]++
 	}
 	for _, finding := range findings {
-		if claimed[finding.Name] == 0 {
-			t.Errorf("%s: the finding %s claims no line of %s: a finding that is repaired leaves with its lines", ValueFindingsFile, finding.Name, ValueLedgerFile)
+		if claimed[finding.Name] == 0 && len(finding.Theorems) == 0 {
+			t.Errorf("%s: the finding %s claims no line of %s and has no theorem: a finding that is repaired leaves with its lines", ValueFindingsFile, finding.Name, ValueLedgerFile)
 		}
 		for _, operation := range finding.Operations {
 			if _, known := byName[operation]; !known {

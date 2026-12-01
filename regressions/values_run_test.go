@@ -46,6 +46,18 @@ const (
 	valueProveRowsFast = 400
 )
 
+// valueProvers are the modes of `oak prove`, each a lane (valueProverLanes):
+// its flags, and how many rows one of its theorem files states.
+var valueProvers = []struct {
+	lane  string
+	rows  int
+	flags []string
+}{
+	{laneProve, valueProveRows, nil},
+	{laneProveGo, valueProveRowsFast, []string{"--solver", "go"}},
+	{laneProveSelf, valueProveRowsFast, []string{"--solver", "self", "--cross", "none"}},
+}
+
 // valueRun is one run of TestValues.
 type valueRun struct {
 	h        *harness
@@ -88,6 +100,22 @@ type valuePartResult struct {
 	// refuses, with what it said: the host's ("cc") and the one that
 	// compiles for WASI ("wasi").
 	refusedByCC map[string]map[int]string
+	// allowed holds, for a row on which a lane that computes gave one of
+	// several results the specification allows (some NaN of an operation,
+	// a result that reads one), the distinct words those lanes gave, in
+	// the order of the lanes.
+	allowed map[int][][2]uint64
+}
+
+// observed is the outcome of a lane that computed the words on a row, and
+// keeps the words where the outcome stands for more results than they.
+func (r *valuePartResult) observed(row int, words [2]uint64) valueOutcome {
+	k, i := r.part.at(row)
+	outcome := r.part.Ops[k].canonical(r.part.Rows[k][i], words)
+	if outcome.Kind != outcomeValue && !slices.Contains(r.allowed[row], words) {
+		r.allowed[row] = append(r.allowed[row], words)
+	}
+	return outcome
 }
 
 func (r *valuePartResult) say(lane string, row int, text string) {
@@ -206,6 +234,87 @@ func TestValues(t *testing.T) {
 			v.part(t, part)
 		})
 	}
+	if slices.ContainsFunc(v.findings, func(finding valueFinding) bool { return len(finding.Theorems) != 0 }) {
+		t.Run(valueFindingsPart, func(t *testing.T) {
+			t.Parallel()
+			v.slots <- struct{}{}
+			defer func() { <-v.slots }()
+			v.findingTheorems(t)
+		})
+	}
+}
+
+// valueFindingsPart names the subtest that holds the theorems of the
+// findings, beside the parts of the families.
+const valueFindingsPart = "findings"
+
+// findingTheorems holds the theorems of the findings
+// (valueFinding.Theorems): claims that the specification leaves open and
+// that no row shows, because every lane that computes gives one result for
+// them today. A prover the finding calls wrong gives each a verdict, and
+// one it does not call wrong leaves each open. The findings are written by
+// hand, so nothing here is recorded and a difference fails with update
+// too.
+func (v *valueRun) findingTheorems(t *testing.T) {
+	dir := filepath.Join(v.h.root, "values", valueFindingsPart)
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, finding := range v.findings {
+		if len(finding.Theorems) == 0 {
+			continue
+		}
+		name := finding.Name + ".oak"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(findingTheoremFile(finding)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range valueProvers {
+			args := append(append([]string{"prove"}, mode.flags...), name)
+			run := v.within(t.Context(), valueProveLimits, dir, nil, v.h.oak, args...)
+			if run.err != nil || stopped(run) || run.signal != 0 || run.exit > 1 {
+				t.Errorf("the theorems of the finding %s, `oak %s`: %s\n%s", finding.Name, strings.Join(args, " "), describe(run), indent(lastLines(run.output(), 20)))
+				continue
+			}
+			verdicts := make([]proverVerdict, 2*len(finding.Theorems))
+			for _, match := range valueProveRow.FindAllStringSubmatch(run.stdout, -1) {
+				index, _ := strconv.Atoi(match[2][1:])
+				if index >= len(verdicts) || (match[2][0] == 'n') != (index%2 == 1) {
+					t.Errorf("`oak %s` reports %s, which is not a theorem of the finding %s", strings.Join(args, " "), match[2], finding.Name)
+					continue
+				}
+				if verdict := (proverVerdict{status: match[1], said: match[3]}); verdicts[index].status == "" || verdict.status != "open" {
+					verdicts[index] = verdict
+				}
+			}
+			wrong := slices.Contains(finding.Wrong, mode.lane)
+			for i, theorem := range finding.Theorems {
+				statement, negation := verdicts[2*i], verdicts[2*i+1]
+				if statement.status == "" || negation.status == "" {
+					t.Errorf("`oak %s` has no row for a theorem of the finding %s:\n    %s\n%s", strings.Join(args, " "), finding.Name, theorem, indent(lastLines(run.output(), 10)))
+					continue
+				}
+				// The claim holds for one result the specification
+				// allows and fails for another, so `open` is the one
+				// right verdict of it and of its negation.
+				verdict := statement.status != "open" || negation.status != "open"
+				said := fmt.Sprintf("%s: %s; its negation %s: %s", statement.status, statement.said, negation.status, negation.said)
+				switch {
+				case wrong && !verdict:
+					t.Errorf("%s: the finding %s says that the lane %s settles a claim the specification leaves open, and it leaves this one open:\n    %s\n    %s\nA finding that is repaired leaves the file: take out the theorem, or the lane from `wrong`, and the block when it has no line and no theorem left.",
+						ValueFindingsFile, finding.Name, mode.lane, theorem, said)
+				case !wrong && verdict:
+					t.Errorf("%s: the finding %s does not call the lane %s wrong, and it gives a verdict on a claim the specification leaves open:\n    %s\n    %s\nThat is a finding (%s/README.md, \"When the lanes disagree\"): report it, and name the lane in `wrong`.",
+						ValueFindingsFile, finding.Name, mode.lane, theorem, said, ValuesDir)
+				}
+			}
+		}
+	}
+	if os.Getenv(envKeep) == "" {
+		_ = os.RemoveAll(dir)
+	}
 }
 
 // readValueRecords reads the recorded files and the findings.
@@ -261,6 +370,7 @@ func (v *valueRun) part(t *testing.T, part valuePart) {
 		failed:   map[string]error{},
 
 		refusedByCC: map[string]map[int]string{},
+		allowed:     map[int][][2]uint64{},
 	}
 	dir := filepath.Join(v.h.root, "values", filepath.FromSlash(part.Name()))
 	// OAK_REGRESSIONS_KEEP names a directory that outlives the run.
@@ -300,13 +410,9 @@ func (v *valueRun) part(t *testing.T, part valuePart) {
 	if err := os.MkdirAll(theorems, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	lane(laneProve, func(string) error { return v.prove(ctx, result, theorems, laneProve, valueProveRows) })
-	lane(laneProveGo, func(string) error {
-		return v.prove(ctx, result, theorems, laneProveGo, valueProveRowsFast, "--solver", "go")
-	})
-	lane(laneProveSelf, func(string) error {
-		return v.prove(ctx, result, theorems, laneProveSelf, valueProveRowsFast, "--solver", "self", "--cross", "none")
-	})
+	for _, mode := range valueProvers {
+		lane(mode.lane, func(string) error { return v.prove(ctx, result, theorems, mode.lane, mode.rows, mode.flags...) })
+	}
 	if os.Getenv(envKeep) == "" {
 		_ = os.RemoveAll(dir)
 	}
@@ -463,8 +569,7 @@ func (v *valueRun) compiled(ctx context.Context, result *valuePartResult, dir, l
 		if next >= total || row != uint64(next) {
 			return fmt.Errorf("the program printed row %d where row %d of %d comes next", row, next, total)
 		}
-		k, _ := part.at(next)
-		outcomes[next] = part.Ops[k].canonical([2]uint64{first, second})
+		outcomes[next] = result.observed(next, [2]uint64{first, second})
 		next = skip(next + 1)
 		return nil
 	}
@@ -595,7 +700,7 @@ func (v *valueRun) session(ctx context.Context, result *valuePartResult, dir str
 				words[1] = 0
 			}
 			if outcomes[row].Kind != outcomeTrap {
-				outcomes[row] = part.Ops[k].canonical(words)
+				outcomes[row] = result.observed(row, words)
 			}
 		case strings.HasPrefix(answer, "ERROR:"):
 			outcomes[row] = valueOutcome{Kind: outcomeTrap}
@@ -776,7 +881,7 @@ func (v *valueRun) constant(ctx context.Context, result *valuePartResult, dir st
 		}
 	}
 	if len(together) != 0 {
-		if err := v.readConstants(ctx, part, dir, build.binary, together, outcomes); err != nil {
+		if err := v.readConstants(ctx, result, dir, build.binary, together, outcomes); err != nil {
 			return err
 		}
 	}
@@ -821,7 +926,7 @@ func (v *valueRun) constant(ctx context.Context, result *valuePartResult, dir st
 			}
 		}
 		if len(folded) != 0 {
-			if err := v.readConstants(ctx, part, dir, build.binary, folded, outcomes); err != nil {
+			if err := v.readConstants(ctx, result, dir, build.binary, folded, outcomes); err != nil {
 				return err
 			}
 		}
@@ -956,7 +1061,7 @@ func (v *valueRun) isolate(ctx context.Context, part valuePart, dir string, rows
 }
 
 // readConstants runs a constant program and reads the rows it prints.
-func (v *valueRun) readConstants(ctx context.Context, part valuePart, dir, binary string, rows []int, outcomes []valueOutcome) error {
+func (v *valueRun) readConstants(ctx context.Context, result *valuePartResult, dir, binary string, rows []int, outcomes []valueOutcome) error {
 	run := v.within(ctx, valueRunLimits, dir, nil, binary)
 	switch {
 	case run.err != nil || stopped(run):
@@ -979,8 +1084,7 @@ func (v *valueRun) readConstants(ctx context.Context, part valuePart, dir, binar
 		if _, err := fmt.Sscanf(line, "%16x %16x %16x", &row, &first, &second); err != nil || row != uint64(rows[i]) {
 			return fmt.Errorf("a constant program printed %q where row %d comes next", line, rows[i])
 		}
-		k, _ := part.at(rows[i])
-		outcomes[rows[i]] = part.Ops[k].canonical([2]uint64{first, second})
+		outcomes[rows[i]] = result.observed(rows[i], [2]uint64{first, second})
 	}
 	return nil
 }
@@ -1074,6 +1178,12 @@ func (v *valueRun) proveFile(ctx context.Context, result *valuePartResult, dir, 
 			}
 		}
 		outcome, said := proverOutcome(theorems[index:end], verdicts[index:end])
+		if outcome.Kind == outcomePattern && len(result.allowed[row]) < 2 {
+			// The one result every lane that computes gave: no lane
+			// says otherwise, and the prover's is read as theirs.
+			k, i := part.at(row)
+			outcome = part.Ops[k].canonical(part.Rows[k][i], outcome.Words)
+		}
 		outcomes[row] = outcome
 		if said != "" {
 			result.say(lane, row, said)
@@ -1102,16 +1212,21 @@ func (verdict proverVerdict) settled() bool {
 //     traps: inconsistent, which no lane may be.
 //   - It settles no statement and every negation: it computes a value that
 //     no other lane gave.
+//   - It settles one of the results the specification allows on the row
+//     (outcomePattern), where it may settle that the result is some NaN
+//     and no more: that result, whatever else it settled. It settles the
+//     negation of one: it holds a result that no lane gave.
 //   - It settles nothing and says that the body traps: a trap. A theorem
 //     whose body traps is never settled (road map decision Q2), so a
 //     statement about a row that traps everywhere, which states zero, has
 //     this outcome.
 //   - Otherwise it left the row open, and has nothing to say about it.
 func proverOutcome(theorems []valueTheorem, verdicts []proverVerdict) (outcome valueOutcome, said string) {
-	var held []valueOutcome
-	denied, trapped, refutedBoth := 0, false, false
+	var held, patterns []valueOutcome
+	denied, deniedPattern, trapped, refutedBoth := 0, false, false, false
 	for i := 0; i < len(theorems); i += 2 {
 		statement, negation := verdicts[i], verdicts[i+1]
+		pattern := theorems[i].Outcome.Kind == outcomePattern
 		for _, verdict := range []proverVerdict{statement, negation} {
 			if trapSaid.MatchString(verdict.said) {
 				trapped = true
@@ -1121,21 +1236,26 @@ func proverOutcome(theorems []valueTheorem, verdicts []proverVerdict) (outcome v
 		switch {
 		case statement.settled() && negation.settled():
 			return valueOutcome{Kind: outcomeInconsistent}, "it settles a statement and its negation: " + statement.said + "; " + negation.said
+		case statement.settled() && pattern:
+			patterns = append(patterns, theorems[i].Outcome)
 		case statement.settled():
 			held = append(held, theorems[i].Outcome)
 		case negation.settled():
 			denied++
+			deniedPattern = deniedPattern || pattern
 		case statement.status == "refuted" && negation.status == "refuted":
 			refutedBoth = true
 		}
 	}
 	switch {
-	case len(held) > 1:
+	case len(held) > 1 || len(patterns) > 1:
 		return valueOutcome{Kind: outcomeInconsistent}, "it settles two statements that exclude each other"
+	case len(patterns) == 1:
+		return patterns[0], said
+	case denied == len(theorems)/2 || deniedPattern:
+		return valueOutcome{Kind: outcomeOther}, said
 	case len(held) == 1:
 		return held[0], said
-	case denied == len(theorems)/2:
-		return valueOutcome{Kind: outcomeOther}, said
 	case trapped:
 		return valueOutcome{Kind: outcomeTrap}, said
 	case refutedBoth:
@@ -1165,8 +1285,22 @@ func (r *valuePartResult) values(row int) []valueOutcome {
 
 // candidates are the outcomes a prover is asked about for a row: the
 // values the computing lanes gave, or zero when none gave a value.
+//
+// Where those lanes gave two results that the specification allows both
+// (two patterns of an operation's NaN), each is stated as well, and so is
+// every result they gave on a row the specification leaves to the lane.
+// A theorem is a claim about every conforming lane (125-verification.md,
+// "The NaN of an operation is some NaN, in every rung"): a prover may
+// settle that the result is a NaN, and must leave which one open.
 func (r *valuePartResult) candidates(row int) []valueOutcome {
-	if values := r.values(row); len(values) != 0 {
+	values := r.values(row)
+	k, i := r.part.at(row)
+	if allowed := r.allowed[row]; len(allowed) > 1 || r.part.Ops[k].open(r.part.Rows[k][i]) {
+		for _, words := range allowed {
+			values = append(values, valueOutcome{Kind: outcomePattern, Words: words})
+		}
+	}
+	if len(values) != 0 {
 		return values
 	}
 	return []valueOutcome{{Kind: outcomeValue}}
@@ -1291,7 +1425,7 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	ran := map[string]bool{} // the operations whose part gave every lane's result
-	rows, incomplete := 0, 0
+	rows, incomplete, twoAllowed := 0, 0, 0
 	gave := map[string]int{}
 	laneRan := map[string]bool{}
 	var lines []valueLine
@@ -1305,6 +1439,11 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 		rows += result.part.count()
 		for _, op := range result.part.Ops {
 			ran[op.Name()] = true
+		}
+		for _, allowed := range result.allowed {
+			if len(allowed) > 1 {
+				twoAllowed++
+			}
 		}
 		for lane, outcomes := range result.outcomes {
 			laneRan[lane] = true
@@ -1338,6 +1477,7 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 	t.Logf("%d of %d operations and %d rows in %d parts (%d parts without a result). Rows with an outcome: %s. The lanes disagree on %d rows, %d of them as %s records. %s wall, %s CPU in the commands run",
 		len(ran), len(ops), rows, len(v.results), incomplete, strings.Join(perLane, ", "), len(lines), known, ValueLedgerFile,
 		wall.Round(100*time.Millisecond), time.Duration(v.h.cpu.Load()).Round(100*time.Millisecond))
+	t.Logf("On %d rows the lanes that compute gave two results that the specification allows both, and the provers were asked about each.", twoAllowed)
 	if len(lines) != 0 {
 		t.Logf("The disagreements, by operation and by which lanes stand together:\n%s", disagreementSummary(lines, remarks))
 	}
@@ -1486,6 +1626,12 @@ func TestProverOutcome(t *testing.T) {
 		return []valueTheorem{{Outcome: outcome}, {Outcome: outcome, Negation: true}}
 	}
 	both := append(pair(a), pair(b)...)
+	// Some NaN and two patterns of it that lanes gave: the specification
+	// allows both, and a prover is to leave which one open.
+	nan := valueOutcome{Kind: outcomeNaN}
+	p := valueOutcome{Kind: outcomePattern, Words: [2]uint64{0x7ffc000020000000, 0}}
+	q := valueOutcome{Kind: outcomePattern, Words: [2]uint64{0x7ff4000020000000, 0}}
+	some := append(append(pair(nan), pair(p)...), pair(q)...)
 	said := func(status, text string) proverVerdict { return proverVerdict{status: status, said: text} }
 	for _, c := range []struct {
 		name     string
@@ -1504,6 +1650,12 @@ func TestProverOutcome(t *testing.T) {
 		{"both refuted and no trap", pair(a), []proverVerdict{said("refuted", "counterexample"), said("refuted", "counterexample")}, valueOutcome{Kind: outcomeInconsistent}},
 		{"left open", pair(a), []proverVerdict{said("open", "outside the Oak lowering's subset"), said("open", "outside the Oak lowering's subset")}, valueOutcome{}},
 		{"a refuted statement and an open negation", pair(a), []proverVerdict{said("refuted", "counterexample"), said("open", "")}, valueOutcome{}},
+		{"some NaN, and which one left open", some, []proverVerdict{said("decided", ""), said("refuted", ""), said("open", ""), said("open", ""), said("open", ""), said("open", "")}, nan},
+		{"some NaN, and one of its patterns settled", some, []proverVerdict{said("decided", ""), said("refuted", ""), said("refuted", ""), said("decided", ""), said("decided", ""), said("refuted", "")}, q},
+		{"some NaN, and a pattern a lane gave denied", some, []proverVerdict{said("decided", ""), said("refuted", ""), said("open", ""), said("open", ""), said("refuted", ""), said("decided", "")}, valueOutcome{Kind: outcomeOther}},
+		{"two patterns settled", some, []proverVerdict{said("decided", ""), said("refuted", ""), said("decided", ""), said("refuted", ""), said("decided", ""), said("refuted", "")}, valueOutcome{Kind: outcomeInconsistent}},
+		{"one of two allowed results settled", append(pair(p), pair(q)...), []proverVerdict{said("decided", ""), said("refuted", ""), said("refuted", ""), said("decided", "")}, p},
+		{"two allowed results left open", append(pair(p), pair(q)...), []proverVerdict{said("open", ""), said("open", ""), said("open", ""), said("open", "")}, valueOutcome{}},
 	} {
 		if got, _ := proverOutcome(c.theorems, c.verdicts); got != c.want {
 			t.Errorf("%s: the outcome is %+v, want %+v", c.name, got, c.want)

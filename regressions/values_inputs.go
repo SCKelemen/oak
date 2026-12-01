@@ -780,6 +780,62 @@ func specified(op valueOperation, row valueRow) bool {
 	return !(types[0].signaling(a) && !types[1].nan(b)) && !(types[1].signaling(b) && !types[0].nan(a))
 }
 
+// widens reports whether the operand is a floating-point argument beside
+// one of a wider floating-point type. The checker widens it
+// (docs/spec/20-types.md section 11.3.4), and a widening is an operation:
+// where it yields a NaN, the NaN is some NaN, of either sign (section
+// 11.3.3).
+func (op valueOperation) widens(at int) bool {
+	types := op.operandTypes()
+	if !types[at].floating() {
+		return false
+	}
+	for _, other := range types {
+		if other.floating() && other.Bits > types[at].Bits {
+			return true
+		}
+	}
+	return false
+}
+
+// open reports a row whose result the specification leaves to the lane
+// because the result reads the NaN that the widening of a narrower
+// argument yields: total_order orders that NaN ("at one of the two ends,
+// which end and where within it unspecified", section 11.3.3), and
+// copysign takes its sign from that NaN when it is the second argument.
+// Nothing else is open: the rows of min_num and max_num that the
+// specification does not settle are not rows (specified).
+func (op valueOperation) open(row valueRow) bool {
+	types := op.operandTypes()
+	switch op.callee() {
+	case "total_order":
+		for at, t := range types {
+			if op.widens(at) && t.nan(row.Operands[at]) {
+				return true
+			}
+		}
+	case "copysign":
+		return op.widens(1) && types[1].nan(row.Operands[1])
+	}
+	return false
+}
+
+// allows reports whether the words are a result the specification allows
+// on an open row: false or true for total_order, and for copysign its
+// first argument with either sign. Any other result is a value like that
+// of any other row, and disagrees.
+func (op valueOperation) allows(row valueRow, words [2]uint64) bool {
+	if words[1] != 0 {
+		return false
+	}
+	if op.callee() == "copysign" {
+		t, _, _ := op.resultType()
+		sign := uint64(1) << (t.Bits - 1)
+		return words[0]&^sign == row.Operands[0].Lo&^sign
+	}
+	return words[0] <= 1
+}
+
 // addValueRows appends the rows a recorded file names to those the classes
 // give, so that a known disagreement is observed again whatever the seed.
 func addValueRows(op valueOperation, rows []valueRow, more []valueRow) []valueRow {
