@@ -149,6 +149,10 @@ func (s *realizationSearch) realizeOne(fn *ast.FunctionStatement, current map[st
 		}
 		lowered.Callees = current
 		lowered.Externs = s.externs
+		// The definition's body is the checked program's; the realization
+		// was parsed here and has no entry in the record, so it is read
+		// from its declarations as before (asm.Function.CheckedTypes).
+		lowered.CheckedTypes = checkedTypesOf(s.tc)
 		if findings := asm.CheckWithFacts(lowered, &candidate, s.symbols, nil); len(findings) > 0 {
 			continue
 		}
