@@ -162,14 +162,19 @@ func locatedModuleDiagnostic(id *ast.Identifier, title string) *diagnostic.Diagn
 	return diagnostic.NewDiagnosticFromNodeWithCode(id, "compiler", CodeUnqualifiedMember, title)
 }
 
-// builtinTypeNames are the type names the checker knows without a
-// declaration (typechecker.parseTypeExpression); a package member of the
-// same name never makes them unqualified references to it.
-var builtinTypeNames = map[string]bool{
-	"i8": true, "i16": true, "i32": true, "i64": true, "u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
-	"f16": true, "f32": true, "f64": true, "bf16": true, "f8e4m3": true, "f8e5m2": true,
-	"int": true, "uint": true, "ptr": true, "uptr": true, "byte": true, "rune": true, "string": true,
-	"Bool": true, "never": true, "any": true, "Atomic": true, "type": true, "Self": true,
+// builtinTypeName reports a name that a type holds without a declaration
+// of it; a package member of the same name never makes it an unqualified
+// reference to that member. The names are the checker's own
+// (typechecker.BuiltinTypeName): its builtin types, the constructors
+// View, Span, Buffer, Str and Atomic, the encodings of Str and the custody
+// state Host. This file once listed them itself and had the types alone,
+// so a package that exported a type named View made `View[u8, R]` an
+// error in every package that imported it. Two more names are not the
+// checker's: `type`, the kind of a type member in a sealed signature
+// (docs/spec/83-modules.md section 6.3), and `Self`, which that list held
+// and no chapter defines.
+func builtinTypeName(name string) bool {
+	return name == "type" || name == "Self" || typechecker.BuiltinTypeName(name)
 }
 
 var (
@@ -303,7 +308,7 @@ func unqualifiedTypeDiagnostics(tree *SyntaxTree) []*diagnostic.Diagnostic {
 	var diags []*diagnostic.Diagnostic
 	visitor := &syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
 		name := id.Value
-		if label || id.Token.Synthetic || declared[name] || builtinTypeNames[name] || modules.Reserved(name) || strings.Contains(name, ".") {
+		if label || id.Token.Synthetic || declared[name] || builtinTypeName(name) || modules.Reserved(name) || strings.Contains(name, ".") {
 			return
 		}
 		pkg, file := diagnostic.NodeOrigin(id)
