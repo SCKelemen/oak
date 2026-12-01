@@ -6786,10 +6786,8 @@ Integers only: Oak's `a + b * c` over floats is two roundings, the
 multiplication's and the addition's (`20-types.md` §11.3.3, and the C
 backend's `-ffp-contract=off`), where `fmla` is one. The fused float
 form is a different function and is reached only through `simd.fma`. A
-product whose operand is a constant is left alone as well, since the
-strength reduction lowers `b * 4` to a shift and a shift with an add is
-two instructions where materializing the constant for a `madd` would be
-three.
+constant product operand excludes the `madd` form. For a power-of-two
+stride on the right, the shifted `add` or `sub` uses that scale directly.
 
 Measured on a `u32` dot product over 2^12 elements: the loop is seven
 instructions an element and becomes six, at 0.389–0.459 ns an element
