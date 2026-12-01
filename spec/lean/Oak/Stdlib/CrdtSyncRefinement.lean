@@ -34,7 +34,7 @@ a model of the log that mirrors the variables `c`, `base` and `D` of
   numbered below it.
 
 `CrdtSyncReceiveRefinement.lean` continues with `sync_ack` and the guard of
-`sync_receive`.
+`sync_receive_changes`.
 
 Every theorem is over the extracted functions, for every input that meets
 the stated hypotheses and every sufficient fuel.

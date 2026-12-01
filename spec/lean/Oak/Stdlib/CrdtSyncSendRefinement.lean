@@ -2,11 +2,11 @@ import Oak.Stdlib.CrdtSyncWireRefinement
 import Oak.Stdlib.CrdtSyncAckRefinement
 
 /-!
-# Oak.Stdlib.CrdtSyncSendRefinement — `sync_send`, and what the receiver scans
+# Oak.Stdlib.CrdtSyncSendRefinement — `sync_send_changes`, and what the receiver scans
 
 Over the extracted sender of `stdlib/crdt_sync.oak` (`sync_lower`,
 `sync_record_end`, `sync_record_head`, `sync_record_size`,
-`sync_record_put`, `sync_send_deltas`, `sync_send`), with the log model and
+`sync_record_put`, `sync_send_deltas`, `sync_send_changes`), with the log model and
 invariant of `CrdtSyncRefinement.lean` (`Refines`) and the wire format of
 `CrdtSyncWireRefinement.lean`.
 
@@ -20,7 +20,7 @@ invariant of `CrdtSyncRefinement.lean` (`Refines`) and the wire format of
   records taken, as many whole records as fit, or `Full` with nothing
   written.
 * `sync_send_scan` (the headline): for a counter inside the log,
-  `sync_send` returns `Full` and the destination untouched, or writes a
+  `sync_send_changes` returns `Full` and the destination untouched, or writes a
   message that `sync_scan` at the receiver accepts with the header
   `(deltas, acked, hi)` and, read back, exactly the logged records —
   provided every dot names an actor below the receiver's `actors`;
@@ -28,7 +28,7 @@ invariant of `CrdtSyncRefinement.lean` (`Refines`) and the wire format of
   check that. `sync_send_receive` restates the receiver's guard theorems
   for the message that was sent.
 * `sync_send_shape`, `sync_send_nothing`, `sync_send_eq_state`: the other
-  branches of `sync_send`. What `sync_send_state` writes is not proved here.
+  branches of `sync_send_changes`. What `sync_send_state` writes is not proved here.
 * `sync_send_actor_out_of_range`, `sync_send_full_counts_next`: two
   kernel-checked instances of what the theorem does not promise.
 -/
@@ -803,7 +803,7 @@ theorem sync_send_deltas_spec (h : Refines slots log m) (hfull : log.slots.toNat
     · have := hmax r hr
       omega
 
-/-! ## `sync_send`, and the message at the receiver -/
+/-! ## `sync_send_changes`, and the message at the receiver -/
 
 theorem At_toList (src : Array UInt8) (L : List UInt8) (h : At src 0 L) (hsz : src.size = L.length) :
     src.toList = L := by
@@ -822,7 +822,7 @@ theorem size_le_slen (rs : List Rec) (r : Rec) (hr : r ∈ rs) : r.size ≤ slen
     · have := ih hr
       simp [slen]; omega
 
-/-- The records `sync_send` sends for the counter `acked`: the `n` records
+/-- The records `sync_send_changes` sends for the counter `acked`: the `n` records
 of the log from the one numbered `acked` on. -/
 def sentRecs (m : Model) (acked : UInt64) (n : Nat) : List Rec :=
   (m.recs.drop (acked.toNat - m.base)).take n
@@ -834,16 +834,16 @@ variable (dst : Array UInt8) (acked : UInt64) (entries : Array Dotted) (vv : Arr
 /-- **A log that is not the storage is refused** with `ShapeMismatch`, and
 the destination returned as given. -/
 theorem sync_send_shape (slots : Array SyncSlot) (log : SyncLog) (hne : log.slots ≠ slots.size.toUInt32) :
-    sync_send dst slots log acked entries vv fuel = some (.Err .ShapeMismatch, dst) := by
-  unfold sync_send
+    sync_send_changes dst slots log acked entries vv fuel = some (.Err .ShapeMismatch, dst) := by
+  unfold sync_send_changes
   simp only [bne_iff_ne.mpr hne, ↓reduceIte, Option.pure_def, Option.bind_eq_bind, Option.bind_some]
 
 /-- **A neighbor that has acknowledged everything is sent nothing**: no
 bytes, and the destination returned as given. -/
 theorem sync_send_nothing (slots : Array SyncSlot) (log : SyncLog) (heq : log.slots = slots.size.toUInt32)
     (hge : acked ≥ log.next) :
-    sync_send dst slots log acked entries vv fuel = some (.Ok ⟨0, log.next, false⟩, dst) := by
-  unfold sync_send
+    sync_send_changes dst slots log acked entries vv fuel = some (.Ok ⟨0, log.next, false⟩, dst) := by
+  unfold sync_send_changes
   have hc : (log.slots != slots.size.toUInt32) = false := by rw [heq]; simp
   simp only [hc, hge, decide_true, Bool.false_eq_true, ↓reduceIte, Option.pure_def, Option.bind_eq_bind,
     Option.bind_some]
@@ -851,8 +851,8 @@ theorem sync_send_nothing (slots : Array SyncSlot) (log : SyncLog) (heq : log.sl
 /-- A counter inside the log is answered by `sync_send_deltas`. -/
 theorem sync_send_eq_deltas (slots : Array SyncSlot) (log : SyncLog) (heq : log.slots = slots.size.toUInt32)
     (hlo : log.base ≤ acked) (hhi : acked < log.next) :
-    sync_send dst slots log acked entries vv fuel = sync_send_deltas dst slots log acked fuel := by
-  unfold sync_send
+    sync_send_changes dst slots log acked entries vv fuel = sync_send_deltas dst slots log acked fuel := by
+  unfold sync_send_changes
   have hc : (log.slots != slots.size.toUInt32) = false := by rw [heq]; simp
   have hc2 : decide (acked ≥ log.next) = false :=
     decide_eq_false (by
@@ -871,8 +871,8 @@ theorem sync_send_eq_deltas (slots : Array SyncSlot) (log : SyncLog) (heq : log.
 /-- A counter below the log is answered by `sync_send_state`. -/
 theorem sync_send_eq_state (slots : Array SyncSlot) (log : SyncLog) (heq : log.slots = slots.size.toUInt32)
     (hlo : acked < log.base) (hhi : acked < log.next) :
-    sync_send dst slots log acked entries vv fuel = sync_send_state dst log entries vv fuel := by
-  unfold sync_send
+    sync_send_changes dst slots log acked entries vv fuel = sync_send_state dst log entries vv fuel := by
+  unfold sync_send_changes
   have hc : (log.slots != slots.size.toUInt32) = false := by rw [heq]; simp
   have hc2 : decide (acked ≥ log.next) = false :=
     decide_eq_false (by
@@ -884,10 +884,10 @@ theorem sync_send_eq_state (slots : Array SyncSlot) (log : SyncLog) (heq : log.s
   | none => rfl
   | some p => rfl
 
-/-- **`sync_send` → `sync_scan`: the receiver reads what was logged.** On a
+/-- **`sync_send_changes` → `sync_scan`: the receiver reads what was logged.** On a
 log with the invariant whose slots are exactly the storage (anything else
 is `sync_send_shape`), for a counter inside the log
-(`base ≤ acked < next`), `sync_send` does one of two things.
+(`base ≤ acked < next`), `sync_send_changes` does one of two things.
 
 * It returns `Full` and the destination as given, and then the header and
   the record numbered `acked` do not fit, counting the header with the
@@ -907,11 +907,11 @@ receiver can refuse: `sync_send_actor_out_of_range` is an instance. -/
 theorem sync_send_scan {slots : Array SyncSlot} {log : SyncLog} {m : Model} (h : Refines slots log m)
     (hfull : log.slots.toNat = slots.size) (hd : dst.size < 2 ^ 32) (hlo : log.base ≤ acked)
     (hhi : acked < log.next) (hf : slots.size + 15 ≤ fuel) :
-    (sync_send dst slots log acked entries vv fuel = some (.Err .Full, dst) ∧
+    (sync_send_changes dst slots log acked entries vv fuel = some (.Err .Full, dst) ∧
       ∃ r, m.recs[acked.toNat - m.base]? = some r ∧
         dst.size < 2 + (encV acked).length + (encV log.next).length + (encRec r).length) ∨
     ∃ (n : Nat) (sent : SyncSent) (out : Array UInt8),
-      sync_send dst slots log acked entries vv fuel = some (.Ok sent, out) ∧ 0 < n ∧ sent.full = false ∧
+      sync_send_changes dst slots log acked entries vv fuel = some (.Ok sent, out) ∧ 0 < n ∧ sent.full = false ∧
       sent.hi.toNat = acked.toNat + n ∧ sent.hi.toNat ≤ log.next.toNat ∧ out.size = dst.size ∧
       (∀ j, sent.bytes.toNat ≤ j → out.getD j 0 = dst.getD j 0) ∧
       (out.extract 0 sent.bytes.toNat).toList = msgOf acked sent.hi (sentRecs m acked n) ∧
@@ -975,26 +975,26 @@ theorem sync_send_scan {slots : Array SyncSlot} {log : SyncLog} {m : Model} (h :
     exact ⟨at_, h1, h2, h3⟩
 
 /-- **The receiver's guard, as a statement about what was sent.** For a
-message `sync_send` produced from a counter inside the log, received with
+message `sync_send_changes` produced from a counter inside the log, received with
 any state, log and `seen`: when a sent record names an actor at or above
-the receiver's vector length, `sync_receive` returns `ActorOutOfRange` and
+the receiver's vector length, `sync_receive_changes` returns `ActorOutOfRange` and
 writes nothing; otherwise a successful receipt says `refused` exactly when
 the sender's counter `acked` is above the receiver's `seen`, and `seen`
 only advances, never past the `hi` the sender reported. -/
 theorem sync_send_receive {slots : Array SyncSlot} {log : SyncLog} {m : Model} (h : Refines slots log m)
     (hfull : log.slots.toNat = slots.size) (hd : dst.size < 2 ^ 32) (hlo : log.base ≤ acked)
     (hhi : acked < log.next) (hf : slots.size + 15 ≤ fuel) (sent : SyncSent) (out : Array UInt8)
-    (hsend : sync_send dst slots log acked entries vv fuel = some (.Ok sent, out))
+    (hsend : sync_send_changes dst slots log acked entries vv fuel = some (.Ok sent, out))
     (rentries : Array Dotted) (count : UInt32) (rvv : Array UInt64) (rslots : Array SyncSlot) (rlog : SyncLog)
     (seen : UInt64) (scratch : Array Dotted) (scratch_vv : Array UInt64) (fuel' : Nat)
     (hf' : slots.size + 14 ≤ fuel') :
     ∃ n, 0 < n ∧ sent.hi.toNat = acked.toNat + n ∧
       ((sentRecs m acked n).all (rangedRec rvv.size.toUInt32) = false →
-        sync_receive rentries count rvv rslots rlog seen (out.extract 0 sent.bytes.toNat) scratch scratch_vv
+        sync_receive_changes rentries count rvv rslots rlog seen (out.extract 0 sent.bytes.toNat) scratch scratch_vv
           fuel' = some (.Err .ActorOutOfRange, rentries, rvv, rslots, scratch, scratch_vv)) ∧
       ((sentRecs m acked n).all (rangedRec rvv.size.toUInt32) = true →
         ∀ rc o ov os osc oscv,
-          sync_receive rentries count rvv rslots rlog seen (out.extract 0 sent.bytes.toNat) scratch scratch_vv
+          sync_receive_changes rentries count rvv rslots rlog seen (out.extract 0 sent.bytes.toNat) scratch scratch_vv
             fuel' = some (.Ok rc, o, ov, os, osc, oscv) →
           (rc.refused = true ↔ acked > seen) ∧ seen ≤ rc.seen ∧ (rc.seen = seen ∨ rc.seen ≤ sent.hi)) := by
   rcases sync_send_scan dst acked entries vv fuel h hfull hd hlo hhi hf with
@@ -1021,7 +1021,7 @@ end Send
 that holds one change by actor 5 is sent as a message of 9 bytes; a
 receiver with two actors refuses it with `ActorOutOfRange`. -/
 theorem sync_send_actor_out_of_range :
-    (sync_send (Array.replicate 16 0) #[⟨SYNC_LIVE, 7, 1407374883553281⟩] ⟨1, 0, 1⟩ 0 #[] #[] 16).bind
+    (sync_send_changes (Array.replicate 16 0) #[⟨SYNC_LIVE, 7, 1407374883553281⟩] ⟨1, 0, 1⟩ 0 #[] #[] 16).bind
         (fun p => match p.1 with
           | .Ok sent => sync_scan (p.2.extract 0 sent.bytes.toNat) 2 16
           | .Err _ => none) =
@@ -1033,9 +1033,9 @@ changes 126 and 127; the message for the first of them alone is
 the room is counted with the two bytes of `next = 128`, not the one of
 `hi = 127`. -/
 theorem sync_send_full_counts_next :
-    sync_send (Array.replicate 8 0) #[⟨126 ||| SYNC_LIVE, 7, 1⟩, ⟨127 ||| SYNC_LIVE, 7, 2⟩] ⟨128, 126, 2⟩ 126
+    sync_send_changes (Array.replicate 8 0) #[⟨126 ||| SYNC_LIVE, 7, 1⟩, ⟨127 ||| SYNC_LIVE, 7, 2⟩] ⟨128, 126, 2⟩ 126
         #[] #[] 17 = some (.Err .Full, Array.replicate 8 0) ∧
-      (sync_send (Array.replicate 9 0) #[⟨126 ||| SYNC_LIVE, 7, 1⟩, ⟨127 ||| SYNC_LIVE, 7, 2⟩] ⟨128, 126, 2⟩ 126
+      (sync_send_changes (Array.replicate 9 0) #[⟨126 ||| SYNC_LIVE, 7, 1⟩, ⟨127 ||| SYNC_LIVE, 7, 2⟩] ⟨128, 126, 2⟩ 126
         #[] #[] 17).map (fun p => (p.1, p.2.toList.take 8)) =
         some (.Ok ⟨8, 127, false⟩, [1, 10, 126, 127, 1, 7, 0, 1]) := by decide +kernel
 

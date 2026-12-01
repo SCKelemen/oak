@@ -23,8 +23,10 @@ ae_safety="NoInvention SEC TypeProperty"
 ae_live="Monotone Converges"
 # The causal delta anti-entropy layer (CausalSync): the statements above,
 # the causal delta-merging condition, what `seen` and the log mean, and for
-# the set the per-actor bound and the vector context.
-cs_safety="NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual"
+# the set the per-actor bound and the vector context. Echo = TRUE adds
+# section 15.12 (a neighbor is not sent what it sent) and what an echo
+# means (EchoSound); Echo = FALSE is the layer without it, state for state.
+cs_safety="NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound"
 cs_set="$cs_safety Bound VectorContext"
 echo "| Module | Constants | Checked | Result | Distinct states | Time |"
 echo "| --- | --- | --- | --- | --- | --- |"
@@ -40,8 +42,10 @@ run AESeq "Replicas = {1, 2};MaxOps = 3" "$ae_safety NonInterleaving" "$ae_live"
 run CausalContext "Actors = {1, 2};MaxSeq = 4" "TypeOK Exact Disjoint" "CompactPreserves"
 run Hlc "Nodes = {1, 2};MaxPt = 3;Skew = 1;MaxEvents = 5" "TypeOK Bounded BoundedDrift CounterBounded Dominates LastSane" "Increases"
 run DRGCounter "Replicas = {1, 2};MaxOps = 1" "NoInvention SEC TypeProperty AckSound" "Monotone Converges"
-run CSOrSet "Replicas = {1, 2};Writers = {1, 2};MaxOps = 2;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1" "$cs_set" ""
-run CSGCounter "Replicas = {1, 2};Writers = {1, 2};MaxOps = 1;SeenDurable = FALSE;Loss = TRUE;MaxFaults = 0" "$cs_safety" "Monotone Converges"
+for echo in FALSE TRUE; do
+  run CSOrSet "Replicas = {1, 2};Writers = {1, 2};MaxOps = 2;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1;Echo = $echo" "$cs_set" ""
+  run CSGCounter "Replicas = {1, 2};Writers = {1, 2};MaxOps = 1;SeenDurable = FALSE;Loss = TRUE;MaxFaults = 0;Echo = $echo" "$cs_safety" "Monotone Converges"
+done
 if [ "$mode" != quick ]; then
   run AEGCounter "Replicas = {1, 2, 3};MaxOps = 3" "$ae_safety" "$ae_live"
   run AEPNCounter "Replicas = {1, 2, 3};MaxOps = 2" "$ae_safety" "$ae_live"
@@ -62,9 +66,11 @@ if [ "$mode" != quick ]; then
   run Hlc "Nodes = {1, 2, 3};MaxPt = 2;Skew = 1;MaxEvents = 4" "TypeOK Bounded BoundedDrift CounterBounded Dominates LastSane" "Increases"
   run DRGCounter "Replicas = {1, 2};MaxOps = 2" "NoInvention SEC TypeProperty AckSound" "Monotone"
   run DROrSet "Replicas = {1, 2};MaxOps = 2;Elems = {1}" "NoInvention SEC TypeProperty AckSound" "Monotone"
-  run CSOrSet "Replicas = {1, 2};Writers = {1, 2};MaxOps = 2;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 0" "$cs_set" "Monotone"
-  run CSOrSet "Replicas = {1, 2};Writers = {1};MaxOps = 3;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1" "$cs_set" "Monotone"
-  run CSOrSet "Replicas = {1, 2, 3};Writers = {1};MaxOps = 1;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1" "$cs_set" "Monotone"
-  run CSGCounter "Replicas = {1, 2};Writers = {1};MaxOps = 2;SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1" "$cs_safety" "Monotone Converges"
+  run CSOrSet "Replicas = {1, 2};Writers = {1};MaxOps = 3;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1;Echo = FALSE" "$cs_set" "Monotone"
+  for echo in FALSE TRUE; do
+    run CSOrSet "Replicas = {1, 2};Writers = {1, 2};MaxOps = 2;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 0;Echo = $echo" "$cs_set" "Monotone"
+    run CSOrSet "Replicas = {1, 2, 3};Writers = {1};MaxOps = 1;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1;Echo = $echo" "$cs_set" "Monotone"
+    run CSGCounter "Replicas = {1, 2};Writers = {1};MaxOps = 2;SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1;Echo = $echo" "$cs_safety" "Monotone Converges"
+  done
 fi
 [ "$failures" -eq 0 ] || { echo "$failures TLC runs failed" >&2; exit 1; }

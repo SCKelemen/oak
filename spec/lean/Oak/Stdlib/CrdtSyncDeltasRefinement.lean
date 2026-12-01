@@ -4,10 +4,10 @@ import Oak.Stdlib.CrdtSyncApplyRefinement
 # Oak.Stdlib.CrdtSyncDeltasRefinement — receiving a deltas message
 
 Over the extracted `sync_fits`, `sync_skip`, `sync_receive_deltas` and
-`sync_receive` of `stdlib/crdt_sync.oak`, forward: for a deltas message
+`sync_receive_changes` of `stdlib/crdt_sync.oak`, forward: for a deltas message
 whose bytes are the encoding of records (`msgOf lo hi rs`, what
-`sync_send` writes), arriving at a state `dots_valid` accepts and a log
-with the invariant, `sync_receive` returns, and what it returns is stated.
+`sync_send_changes` writes), arriving at a state `dots_valid` accepts and a log
+with the invariant, `sync_receive_changes` returns, and what it returns is stated.
 
 * `sync_fits_iff`: `sync_fits` answers `true` exactly when the record fits
   the state (`Fits`); with `sync_fits_spec` this is both directions.
@@ -18,15 +18,15 @@ with the invariant, `sync_receive` returns, and what it returns is stated.
   record numbered `k` does not fit `q`. `Run.join`: when a dot names one
   event, `q` denotes the model's join of `s` with the deltas of the first
   `k` records, in order.
-* `Received`: what `sync_receive` returns for the records `todo` that are
+* `Received`: what `sync_receive_changes` returns for the records `todo` that are
   not below `seen` — `Full` with nothing changed when the first of them
   does not fit; otherwise a receipt, not `refused`, with `seen` advanced by
   the `k ≥ 1` records applied, the state a `Run` of `todo`, and a log with
   the invariant.
-* `sync_receive_deltas_msg`: the outcome of `sync_receive` on a deltas
+* `sync_receive_deltas_msg`: the outcome of `sync_receive_changes` on a deltas
   message in place is `Received` for the records from `seen` on; the
   records below `seen` are skipped.
-* `sync_send_receive_deltas`: the same for the bytes `sync_send` wrote.
+* `sync_send_receive_deltas`: the same for the bytes `sync_send_changes` wrote.
 * `Received.join`: the state after is the join with the deltas applied.
 * Five kernel-checked instances: a later record that does not fit, a
   first record that does not fit, and three inputs outside the hypotheses
@@ -515,7 +515,7 @@ theorem receive_fwd2 (src : Array UInt8) (hs : src.size < 2 ^ 32) (head : SyncHe
           by omega, by omega, by omega, Run.step _ _ _ _ _ _ hF hA hrun, e6, by omega, by omega⟩
         simp only [hch', Bool.false_eq_true, ↓reduceIte, Option.bind_some, Option.pure_def, hl]
 
-/-! ## `sync_receive_deltas` and `sync_receive`, forward -/
+/-! ## `sync_receive_deltas` and `sync_receive_changes`, forward -/
 
 /-- `sync_receive_deltas` on records in place: `pre` are the records below
 `seen`, `r :: rest` the ones from `seen` on. -/
@@ -568,7 +568,7 @@ theorem receive_deltas_fwd (src : Array UInt8) (hs : src.size < 2 ^ 32) (head : 
       e3, e4, e5, hrun, e6, e7, e8⟩
     simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, hl, Option.bind_some, Option.pure_def]
 
-/-- **What `sync_receive` returns for the records `todo` that are not
+/-- **What `sync_receive_changes` returns for the records `todo` that are not
 below `seen`**, from the state `entries[0:count]`, `vv` and a log that
 refines `m`.
 
@@ -593,14 +593,14 @@ def Received (entries : Array Dotted) (count : UInt32) (vv : Array UInt64) (slot
     Run entries.size (liveOf entries count vv []) todo k (liveOf out rc.count out_vv []) ∧
     Refines out_slots rc.log m' ∧ m.next ≤ m'.next ∧ m'.next ≤ m.next + k
 
-/-- **`sync_receive` on a deltas message that is the encoding of
+/-- **`sync_receive_changes` on a deltas message that is the encoding of
 records.** The bytes are exactly `msgOf lo hi rs`, with `hi - lo` records,
 each holding an entry and one `sync_delta_ok` accepts, every dot naming an
 actor of the receiver's vector. The receiver's state is one `dots_valid`
 accepts, held without a cloud, with `count` inside the storage; its log has
 the invariant; `lo ≤ seen < hi`; and the log has sequence numbers left for
 the records from `seen` on (otherwise the answer is `Overflow`). Then
-`sync_receive` returns, for every fuel from the stated bound on, and what
+`sync_receive_changes` returns, for every fuel from the stated bound on, and what
 it returns is `Received` for the records from `seen` on: the `seen - lo`
 records below `seen` are skipped. -/
 theorem sync_receive_deltas_msg (src : Array UInt8) (lo hi : UInt64) (rs : List Rec)
@@ -616,7 +616,7 @@ theorem sync_receive_deltas_msg (src : Array UInt8) (lo hi : UInt64) (rs : List 
     (hbound : m.next + (hi.toNat - seen.toNat) ≤ 2 ^ 63 - 1) (fuel : Nat)
     (hf : slen rs + entries.size + slots.size + 17 ≤ fuel) :
     Received entries count vv slots m seen (rs.drop (seen.toNat - lo.toNat)) scratch scratch_vv
-      (sync_receive entries count vv slots log seen src scratch scratch_vv fuel) := by
+      (sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel) := by
   obtain ⟨at_, hat1, _, hscan⟩ := sync_scan_msg src lo hi rs vv.size.toUInt32 hsz hs hat (by omega) hmax hn hall
     fuel (by omega)
   rw [hranged] at hscan
@@ -668,7 +668,7 @@ theorem sync_receive_deltas_msg (src : Array UInt8) (lo hi : UInt64) (rs : List 
     (by rw [hsplit]; exact hrecs)
     (by show lo.toNat + _ = _; rw [List.length_take]; omega) (by show _ = hi.toNat; omega)
     (by rw [hsplit]; exact hall) he hv hcount c href (by omega) (by rw [hsplit]; exact hf)
-  unfold sync_receive
+  unfold sync_receive_changes
   rw [htd]
   rcases hres with ⟨hnF, hres⟩ | ⟨k, rc, out, out_vv, out_slots, m', hres, hrest⟩
   · simp only [hscan, hg1, hg2, hg3, hg4, hg5, hg6, hk, hres, Bool.or_self, Bool.and_false, Bool.false_eq_true,
@@ -684,12 +684,12 @@ theorem At_of_toList (src : Array UInt8) (L : List UInt8) (h : src.toList = L) :
   rw [Nat.zero_add]
   exact toList_getElem? src 0 j (by simpa using hj)
 
-/-- **`sync_send` → `sync_receive`: the receiver joins what was logged.**
+/-- **`sync_send_changes` → `sync_receive_changes`: the receiver joins what was logged.**
 The sender's log has the invariant and fills its storage, `acked` is inside
-it, and `sync_send` wrote a message (`sent`). The receiver's state is one
+it, and `sync_send_changes` wrote a message (`sent`). The receiver's state is one
 `dots_valid` accepts, without a cloud, its log has the invariant, every dot
 sent names an actor of its vector, `acked ≤ seen < sent.hi`, and its log
-has sequence numbers left. Then `sync_receive` of exactly the bytes written
+has sequence numbers left. Then `sync_receive_changes` of exactly the bytes written
 returns, and what it returns is `Received` for the sender's records
 numbered `seen` up to `sent.hi`: the ones below `seen` are skipped, the
 others applied in order until one does not fit. -/
@@ -698,7 +698,7 @@ theorem sync_send_receive_deltas {sslots : Array SyncSlot} {slog : SyncLog} {sm 
     (hd : dst.size < 2 ^ 32) (acked : UInt64) (hlo : slog.base ≤ acked) (hhi : acked < slog.next)
     (sentries : Array Dotted) (svv : Array UInt64) (sfuel : Nat) (hsf : sslots.size + 15 ≤ sfuel)
     (sent : SyncSent) (out : Array UInt8)
-    (hsend : sync_send dst sslots slog acked sentries svv sfuel = some (.Ok sent, out))
+    (hsend : sync_send_changes dst sslots slog acked sentries svv sfuel = some (.Ok sent, out))
     (entries : Array Dotted) (count : UInt32) (vv : Array UInt64) (slots : Array SyncSlot) (log : SyncLog)
     (seen : UInt64) (scratch : Array Dotted) (scratch_vv : Array UInt64) (m : Model)
     (hranged : (sentRecs sm acked (sent.hi.toNat - acked.toNat)).all (rangedRec vv.size.toUInt32) = true)
@@ -709,7 +709,7 @@ theorem sync_send_receive_deltas {sslots : Array SyncSlot} {slog : SyncLog} {sm 
     (hf : sslots.size + entries.size + slots.size + 17 ≤ fuel) :
     Received entries count vv slots m seen
       ((sentRecs sm acked (sent.hi.toNat - acked.toNat)).drop (seen.toNat - acked.toNat)) scratch scratch_vv
-      (sync_receive entries count vv slots log seen (out.extract 0 sent.bytes.toNat) scratch scratch_vv fuel) := by
+      (sync_receive_changes entries count vv slots log seen (out.extract 0 sent.bytes.toNat) scratch scratch_vv fuel) := by
   rcases sync_send_scan dst acked sentries svv sfuel h hfull hd hlo hhi hsf with
     ⟨hres, _⟩ | ⟨n, sent', out', hres, hn0, _, hhin, hhile, _, _, hbytes, _, _⟩
   · rw [hsend] at hres
@@ -789,40 +789,40 @@ changes, each a new entry; the store has room for one. The first is
 applied and logged, the second has no slot: the receipt is a success with
 `seen = 1`, at the record that did not fit. -/
 theorem sync_receive_later_full :
-    (sync_receive #[default] 0 #[0] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[default] 0 #[0] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
         #[1, 10, 0, 2, 1, 7, 0, 1, 1, 8, 0, 2] #[] #[] 40).map (fun p => (p.1, p.2.1.toList, p.2.2.1.toList)) =
       some (.Ok ⟨1, ⟨1, 0, 1⟩, 1, false⟩, [⟨7, 1⟩], [1]) := by decide +kernel
 
 /-- **The first record that does not fit is `Full`, and nothing is
 stored**: the same message at a store with no room. -/
 theorem sync_receive_first_full :
-    (sync_receive #[] 0 #[0] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[] 0 #[0] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
         #[1, 10, 0, 2, 1, 7, 0, 1, 1, 8, 0, 2] #[] #[] 40).map (fun p => (p.1, p.2.1.toList, p.2.2.1.toList)) =
       some (.Err .Full, [], [0]) := by decide +kernel
 
 /-- **A record that lists its new entry as removed is not the join**
 (outside `Received.join`: `hrs`). The state holds `(7, dot 1)`; the record
-`03 07 00 01 07 00 01` adds and removes that entry. `sync_receive` leaves
+`03 07 00 01 07 00 01` adds and removes that entry. `sync_receive_changes` leaves
 no entry, where the model's join keeps it (both sides hold it). -/
 theorem sync_receive_live_dead :
-    (sync_receive #[⟨7, 1⟩, default] 1 #[1] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[⟨7, 1⟩, default] 1 #[1] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
         #[1, 10, 0, 1, 3, 7, 0, 1, 7, 0, 1] #[] #[] 40).map (fun p => (p.1, p.2.2.1.toList)) =
       some (.Ok ⟨0, ⟨1, 0, 2⟩, 1, false⟩, [1]) := by decide +kernel
 
 /-- **One dot under two keys is not the join** (outside `Received.join`:
 `Keyed`). The state holds `(7, dot 1)`; the record `02 08 00 01` removes
-`(8, dot 1)`. `sync_receive` keeps the entry and reports no change, where
+`(8, dot 1)`. `sync_receive_changes` keeps the entry and reports no change, where
 the model's join drops it (the delta's context holds its dot). -/
 theorem sync_receive_two_keys :
-    (sync_receive #[⟨7, 1⟩, default] 1 #[1] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[⟨7, 1⟩, default] 1 #[1] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
         #[1, 10, 0, 1, 2, 8, 0, 1] #[] #[] 40).map (fun p => (p.1, p.2.1.toList.take 1)) =
       some (.Ok ⟨1, ⟨0, 0, 0⟩, 1, false⟩, [⟨7, 1⟩]) := by decide +kernel
 
-/-- **`sync_receive` does not check the state it is given** (outside every
+/-- **`sync_receive_changes` does not check the state it is given** (outside every
 theorem here: `DotsChecked`). The store holds `(7, dot 1)` under a vector
 that has not seen dot 1; receiving that entry stores it a second time. -/
 theorem sync_receive_unchecked_state :
-    (sync_receive #[⟨7, 1⟩, default] 1 #[0] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[⟨7, 1⟩, default] 1 #[0] (Array.replicate 4 default) ⟨0, 0, 0⟩ 0
         #[1, 10, 0, 1, 1, 7, 0, 1] #[] #[] 40).map (fun p => (p.1, p.2.1.toList)) =
       some (.Ok ⟨2, ⟨1, 0, 1⟩, 1, false⟩, [⟨7, 1⟩, ⟨7, 1⟩]) := by decide +kernel
 

@@ -27,9 +27,9 @@ reclaim_ship: (se: []crdt.Dotted, sv: []u64, sl: []crdt.SyncSlot, slog: crdt.Syn
   wire: [256]u8
   ge: [8]crdt.Dotted
   gv: [3]u64
-  sent: crdt.SyncSent = sync_sent(crdt.sync_send(span(&wire), sl, slog, u64(0), se, sv), id)
+  sent: crdt.SyncSent = sync_sent(crdt.sync_send(span(&wire), sl, slog, u32(0), u64(0), crdt.SyncEcho { lo: u64(0), hi: u64(0) }, se, sv), id)
   test_check(!sent.full, id)
-  got: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(de, dc, dv, dl, dlog, seen, view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), id)
+  got: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(de, dc, dv, dl, dlog, u32(0), seen, view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), id)
   test_check(!got.refused && got.seen == sent.hi, id)
   got
 }
