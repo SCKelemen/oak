@@ -1,0 +1,66 @@
+package main
+
+import(testing)
+import("bytes")
+import("strings")
+import("testing/property")
+
+// A matching scalar always starts strictly before the maximum string length.
+rune_offset: (result: Option[u32]): u32 = result ?
+  | .Some(at) => at
+  | .None => u32(4294967295)
+
+TestStringIndexRune: (): () {
+  test_check_eq_u32(rune_offset(strings.index_rune("héllo", u32(108))), u32(3), u32(7580))
+  test_check_eq_u32(rune_offset(strings.text_index_rune(str_bytes("héllo"), u32(108))), u32(2), u32(7581))
+  test_check_eq_u32(rune_offset(strings.index_rune("🦫京京", u32(20140))), u32(4), u32(7582))
+  test_check_eq_u32(rune_offset(strings.index_rune("�", u32(65533))), u32(0), u32(7583))
+  test_check_eq_u32(rune_offset(strings.index_rune("�", u32(55296))), u32(4294967295), u32(7584))
+}
+
+// Encode the query and search for its exact bytes at every offset.
+check_rune_search: (src: []u8, value: u32): () {
+  text: string = str_from_utf8(src)
+  pattern: [4]u8
+  expected: u32 = u32(4294967295)
+  strings.utf8_encode(span(&pattern), u32(0), value) ?
+    | .Err(_) => {}
+    | .Ok(width) => {
+        needle: []u8 = view(&pattern)[0:width]
+        i: u32 = 0
+        while i < len(src) && expected == u32(4294967295) {
+          bytes.match_at(src, needle, i) ? { expected = i }
+          i = i + u32(1)
+        }
+      }
+  test_check_eq_u32(rune_offset(strings.index_rune(text, value)), expected, u32(7585))
+}
+
+PropertyStringIndexRune: (tape: []u8): () {
+  choices: [1]TestChoices
+  draw: [*]TestChoices = span(&choices)
+  data: [64]u8
+  n: u32 = property.utf8(draw, tape, span(&data))
+  raw: []u8 = view(&data)[0:n]
+  start: u32 = test_range(draw, tape, u32(0), n)
+  while !strings.text_is_boundary(raw, start) { start = start - u32(1) }
+  src: []u8 = raw[start:n]
+  check_rune_search(src, property.scalar(draw, tape))
+  len(src) > u32(0) ? {
+    at: u32 = test_range(draw, tape, u32(0), len(src) - u32(1))
+    while !strings.text_is_boundary(src, at) { at = at - u32(1) }
+    item: strings.TextScalar = strings.text_decoded(strings.utf8_decode(src, at))
+    check_rune_search(src, item.value)
+  }
+}
+
+FuzzStringIndexRune: (tape: []u8): () {
+  choices: [1]TestChoices
+  value: u32 = test_u32(span(&choices), tape)
+  start: u32 = len(tape) < u32(4) ? len(tape) | u32(4)
+  src: []u8 = tape[start:len(tape)]
+  is_valid_utf8(src) ? {
+    check_rune_search(src, value)
+    check_rune_search(src, value & u32(127))
+  }
+}

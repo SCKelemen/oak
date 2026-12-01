@@ -694,6 +694,8 @@ func stringsSetup(scale float64) {
 			w.items, w.bytes = uint64(len(supplementaryUTF16.text)), uint64(len(supplementaryUTF16.text))
 		case "strings/match_ends":
 			w.items, w.bytes = uint64(len(matchRows)), uint64(len(matchRows)*len(endPattern))
+		case "strings/index_rune":
+			w.items, w.bytes = uint64(len(matchRows)), uint64(len(matchRows))*uint64(len(matchRows[0]))
 		case "strings/order_short":
 			w.items, w.bytes = uint64(len(shortOrder.rows)), shortOrder.bytes
 		case "strings/order_long":
@@ -719,6 +721,15 @@ func matchEnds() uint64 {
 		if hit {
 			sum++
 		}
+	}
+	return sum
+}
+
+func indexRune() uint64 {
+	targets := [...]rune{'/', 'x', 'é', 'ê'}
+	var sum uint64
+	for i, row := range matchRows {
+		sum = 31*sum + uint64(strings.IndexRune(row, targets[(i/4)%4])+1)
 	}
 	return sum
 }
@@ -977,6 +988,7 @@ func init() {
 	register("uuid/v4_batch", "go", uuidSetup, uuidV4)
 	register("uuid/v7_monotonic_batch", "go", uuidSetup, uuidV7Monotonic)
 	register("strings/match_ends", "go", stringsSetup, matchEnds)
+	register("strings/index_rune", "go", stringsSetup, indexRune)
 	register("strings/order_short", "go", stringsSetup, func() uint64 { return shortOrder.run() })
 	register("strings/order_long", "go", stringsSetup, func() uint64 { return longOrder.run() })
 	register("strings/utf16_ascii", "go", stringsSetup, func() uint64 { return asciiUTF16.convert() })
