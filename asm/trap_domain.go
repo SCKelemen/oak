@@ -940,21 +940,32 @@ func machineReturnsRefuteTraps(exec *pathExecutor, sigma map[string]*term, premi
 		}
 		return respell(canonicalMemo(truncate(t, 1), table, boolean))
 	}
-	// negated is the facts `not t` gives: a negated disjunction is each
-	// disjunct negated.
-	var negated func(t *term, into []*term) []*term
-	negated = func(t *term, into []*term) []*term {
-		t = truncate(t, 1)
-		if t.kind == termBinary && t.op == "or" && booleanValued(t, boolean) {
-			return negated(t.right, negated(t.left, into))
-		}
-		return append(into, conjunctsOf(norm(notTerm(t)))...)
-	}
 	type guard struct {
 		path  []*term
 		fired *term
 	}
 	var guards []guard
+	// deny records that t does not hold. A disjunction that does not hold
+	// is each disjunct not holding. A conjunction that does not hold (a
+	// summarized callee's trap is its path and its condition) is a guard
+	// of its own: where every conjunct but the last holds, the last does
+	// not. Anything else is the fact `not t`.
+	var deny func(t *term, facts []*term, pending *[]guard) []*term
+	deny = func(t *term, facts []*term, pending *[]guard) []*term {
+		t = truncate(t, 1)
+		if t.kind == termBinary && t.op == "or" && booleanValued(t, boolean) {
+			return deny(t.right, deny(t.left, facts, pending), pending)
+		}
+		if parts := conjunctsOf(t); len(parts) > 1 {
+			g := guard{fired: parts[len(parts)-1]}
+			for _, part := range parts[:len(parts)-1] {
+				g.path = append(g.path, conjunctsOf(norm(part))...)
+			}
+			*pending = append(*pending, g)
+			return facts
+		}
+		return append(facts, conjunctsOf(norm(notTerm(t)))...)
+	}
 	addGuards := func(trap *term) {
 		for _, end := range disjunctsOf(truncate(trap, 1)) {
 			g := guard{fired: end}
@@ -995,11 +1006,16 @@ func machineReturnsRefuteTraps(exec *pathExecutor, sigma map[string]*term, premi
 		if cond := end.path.condition(); cond != nil {
 			facts = append(facts, conjunctsOf(norm(cond))...)
 		}
-		passed := make([]bool, len(guards))
-		for changed := true; changed; {
+		// This end's guards: the machine's, and those a denied conjunction
+		// adds along the way.
+		pending := append([]guard{}, guards...)
+		passed := map[int]bool{}
+		for changed := true; changed && len(pending) <= 4*sourceTrapPathLimit; {
 			changed = false
+			facts = splitTrapFacts(facts, func(t *term) *term { return respell(canonicalMemo(truncate(t, 1), table, boolean)) })
 			known := newTrapFacts(facts)
-			for k, g := range guards {
+			for k := 0; k < len(pending); k++ {
+				g := pending[k]
 				if passed[k] {
 					continue
 				}
@@ -1012,18 +1028,32 @@ func machineReturnsRefuteTraps(exec *pathExecutor, sigma map[string]*term, premi
 				}
 				if onPath {
 					passed[k], changed = true, true
-					facts = negated(g.fired, facts)
+					facts = deny(g.fired, facts, &pending)
 				}
 			}
 		}
+		facts = splitTrapFacts(facts, func(t *term) *term { return respell(canonicalMemo(truncate(t, 1), table, boolean)) })
 		known := newTrapFacts(facts)
 		if known.contradictory() {
 			continue
 		}
 		contradicted := false
+		// One term equal to two constants: the end passed a guard on the
+		// value its own branch condition excludes (`create eq 1` on the
+		// path, `create eq 0` from the guard it passed), so no input that
+		// does not trap follows it.
+		equals := map[int]uint64{}
 		for _, fact := range facts {
 			if fact.kind == termConst && fact.value&1 == 0 {
 				contradicted = true
+			}
+			if fact.kind == termCmp && fact.op == "eq" && fact.right != nil && fact.right.kind == termConst && fact.left != nil {
+				id := known.id(fact.left)
+				value := fact.right.value & mask(fact.left.width)
+				if prior, seen := equals[id]; seen && prior != value {
+					contradicted = true
+				}
+				equals[id] = value
 			}
 		}
 		if contradicted {
@@ -1046,8 +1076,57 @@ func machineReturnsRefuteTraps(exec *pathExecutor, sigma map[string]*term, premi
 					}
 				}
 				if !refuted {
+					// A source trap is its path and its condition: where it
+					// holds, every one of its conjuncts does, so each is
+					// read under the others as well as under the end's
+					// facts (the bound of `free_stack[free_count - 1]`
+					// carries the status conditional its own path settles).
+					// The trap holds nowhere on the end if, so read, a
+					// conjunct is refuted.
+					parts := conjunctsOf(disjunct)
+					for i := range parts {
+						assumed := append([]*term{}, facts...)
+						for j, other := range parts {
+							if j != i {
+								assumed = append(assumed, other)
+							}
+						}
+						among := newTrapFacts(assumed)
+						if among.contradictory() {
+							refuted = true
+							break
+						}
+						under := pruneUnderFacts(conjoinAll(assumed), []*term{parts[i]})[0]
+						read := respell(canonicalMemo(truncate(among.settle(respell(canonicalMemo(truncate(under, 1), table, boolean))), 1), table, boolean))
+						for _, piece := range conjunctsOf(read) {
+							if (piece.kind == termConst && piece.value&1 == 0) || among.refuted[among.predicate(piece)] {
+								refuted = true
+								break
+							}
+						}
+						if refuted {
+							break
+						}
+					}
+				}
+				if !refuted {
 					if os.Getenv("OAK_VERIFY_TRACE_TRAPS") != "" {
 						fmt.Fprintf(os.Stderr, "  returning end %d: source trap not refuted: %s\n", returning, disjunct)
+						for _, fact := range facts {
+							fmt.Fprintf(os.Stderr, "    end fact: %s\n", fact)
+						}
+						for k, g := range pending {
+							if passed[k] {
+								fmt.Fprintf(os.Stderr, "    guard %d passed: not (%s)\n", k, g.fired)
+								continue
+							}
+							for _, part := range g.path {
+								if !known.onPath(part) {
+									fmt.Fprintf(os.Stderr, "    guard %d not passed (fires on %s): its path lacks %s\n", k, g.fired, part)
+									break
+								}
+							}
+						}
 					}
 					return false
 				}
@@ -1085,6 +1164,20 @@ func liftTrapFacts(path *term) *term {
 			}
 			return t
 		}
+		if t.kind == termCmp && t.right != nil && t.right.kind == termConst && t.left != nil && t.left.kind == termBinary && t.left.op == "and" &&
+			t.left.left != nil && t.left.left.kind == termIte && t.left.right != nil && t.left.right.kind == termConst {
+			// A mask over a conditional is the conditional of the masked
+			// arms (`((c ? 1 : st) and 255) eq 0`, a status read back as a
+			// byte).
+			inner, m := t.left.left, t.left.right
+			arm := func(value *term) *term {
+				if value.kind == termConst {
+					return constTerm(value.value&m.value, t.left.width)
+				}
+				return binaryTerm("and", adaptWidth(value, t.left.width), m)
+			}
+			return lift(cmpTerm(t.op, iteTerm(inner.cond, arm(inner.left), arm(inner.right)), t.right))
+		}
 		if t.kind == termCmp && t.right != nil && t.right.kind == termConst && t.left != nil && t.left.kind == termIte {
 			arm := func(value *term) *term {
 				if value.kind == termConst {
@@ -1101,6 +1194,59 @@ func liftTrapFacts(path *term) *term {
 		parts[i] = truncate(lift(part), 1)
 	}
 	return conjoinAll(parts)
+}
+
+// splitTrapFacts reads each fact for the atomic facts it holds: a status
+// comparison is lifted through its conditionals (liftTrapFacts), a
+// conjunction is its conjuncts, and a conditional with a false arm is its
+// condition (or the condition's negation) and the other arm, since `c ? 0 :
+// b` holds exactly where c does not and b does. Identities all; the facts
+// say what they said.
+func splitTrapFacts(facts []*term, spell func(*term) *term) []*term {
+	var out []*term
+	seen := map[*term]bool{}
+	budget := 4 * sourceTrapPathLimit
+	var split func(t *term)
+	split = func(t *term) {
+		t = truncate(t, 1)
+		if seen[t] {
+			return
+		}
+		seen[t] = true
+		budget--
+		if budget <= 0 {
+			out = append(out, t)
+			return
+		}
+		if parts := conjunctsOf(t); len(parts) > 1 {
+			for _, part := range parts {
+				split(part)
+			}
+			return
+		}
+		if t.kind == termIte {
+			left, right := truncate(t.left, 1), truncate(t.right, 1)
+			if left.kind == termConst && left.value&1 == 0 {
+				split(spell(notTerm(truncate(t.cond, 1))))
+				split(right)
+				return
+			}
+			if right.kind == termConst && right.value&1 == 0 {
+				split(truncate(t.cond, 1))
+				split(left)
+				return
+			}
+		}
+		if lifted := spell(liftTrapFacts(t)); lifted != t && !equalTerms(lifted, t) {
+			split(lifted)
+			return
+		}
+		out = append(out, t)
+	}
+	for _, fact := range facts {
+		split(fact)
+	}
+	return out
 }
 
 // guardChainCovers decides, without a diagram, that a path implies the
