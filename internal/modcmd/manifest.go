@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/fileutil"
@@ -54,10 +56,25 @@ func initModule(stdout, stderr io.Writer, path, dir string) int {
 	return 0
 }
 
+// manifestLine is one line of oak.mod while `oak mod edit` rewrites it: its
+// text, and its number in the file as read (0 for a line an edit wrote), so
+// that an edit that is refused names the line it is about.
+type manifestLine struct {
+	text   string
+	number int
+}
+
 // editManifest applies `oak mod edit`'s changes in order: --require p@v
-// adds or replaces a require, --droprequire p removes one (and its
-// replace), --replace p=>dir sets a replace, --dropreplace p removes one,
-// --module-version v and --profile p set those directives.
+// adds a require or sets the version of an unpinned one, --droprequire p
+// removes one (and its replace), --replace p=>dir sets a replace,
+// --dropreplace p removes one, --module-version v and --profile p set
+// those directives.
+//
+// No edit drops the pin of a requirement (its archive URL and digest,
+// docs/spec/83-modules.md section 4.4) without saying so: --require
+// leaves a line that already states the version as it is and refuses
+// another version of a pinned line, and --droprequire, which is asked to
+// remove the line, reports the pin that went with it.
 func editManifest(stdout, stderr io.Writer, dir string, edits []edit) int {
 	if len(edits) == 0 {
 		fmt.Fprintln(stderr, "oak mod edit: nothing to do")
@@ -69,7 +86,11 @@ func editManifest(stdout, stderr io.Writer, dir string, edits []edit) int {
 		fmt.Fprintf(stderr, "oak mod edit: %v\n", err)
 		return 1
 	}
-	lines := strings.Split(strings.TrimRight(string(text), "\n"), "\n")
+	var lines []manifestLine
+	for i, line := range strings.Split(strings.TrimRight(string(text), "\n"), "\n") {
+		lines = append(lines, manifestLine{text: line, number: i + 1})
+	}
+	var notes []string
 	for _, e := range edits {
 		switch e.kind {
 		case "require":
@@ -77,21 +98,36 @@ func editManifest(stdout, stderr io.Writer, dir string, edits []edit) int {
 				fmt.Fprintf(stderr, "oak mod edit: %v\n", err)
 				return 1
 			}
-			lines = setRequireDirective(lines, e.a, e.b)
+			var pinned *manifestLine
+			lines, pinned = setRequireDirective(lines, e.a, e.b)
+			if pinned != nil {
+				fmt.Fprintf(stderr, "oak mod edit: %s\n", pinnedRequireRefusal(manifestPath, *pinned, lines, e.a, e.b))
+				return 1
+			}
 		case "droprequire":
-			lines = dropDirective(lines, "require", e.a)
-			lines = dropDirective(lines, "replace", e.a)
+			var dropped []manifestLine
+			lines, dropped = dropDirective(lines, "require", e.a)
+			for _, line := range dropped {
+				if fields := modules.DirectiveFields(line.text); len(fields) > 3 {
+					notes = append(notes, fmt.Sprintf("dropped require %s %s with its pin: %s", fields[1], fields[2], strings.Join(fields[3:], " ")))
+				}
+			}
+			lines, _ = dropDirective(lines, "replace", e.a)
 		case "replace":
 			lines = setDirective(lines, "replace", e.a, fmt.Sprintf("replace %s => %s", e.a, e.b))
 		case "dropreplace":
-			lines = dropDirective(lines, "replace", e.a)
+			lines, _ = dropDirective(lines, "replace", e.a)
 		case "module-version":
 			lines = setDirective(lines, "version", "", "version "+e.a)
 		case "profile":
 			lines = setDirective(lines, "profile", "", "profile "+e.a)
 		}
 	}
-	rewritten := strings.Join(lines, "\n") + "\n"
+	texts := make([]string, len(lines))
+	for i, line := range lines {
+		texts[i] = line.text
+	}
+	rewritten := strings.Join(texts, "\n") + "\n"
 	if _, err := modules.ParseManifest(rewritten); err != nil {
 		fmt.Fprintf(stderr, "oak mod edit: the edited manifest does not parse: %v\n", err)
 		return 1
@@ -100,53 +136,100 @@ func editManifest(stdout, stderr io.Writer, dir string, edits []edit) int {
 		fmt.Fprintf(stderr, "oak mod edit: %v\n", err)
 		return 1
 	}
+	for _, note := range notes {
+		fmt.Fprintln(stdout, note)
+	}
 	fmt.Fprintf(stdout, "rewrote %s\n", manifestPath)
 	return 0
 }
 
-// setRequireDirective updates or appends `require path version`, preserving
-// an existing pinned URL and digest when the version is unchanged.
-func setRequireDirective(lines []string, path, version string) []string {
+// setRequireDirective applies --require path@version to the lines of a
+// manifest. A line that already requires the path at that version stays
+// as it is, with its pin and its comment, however the version is spelled
+// (`v1.2.0` is `1.2.0`). At another version a line that states a path and
+// a version and nothing more has its version set. A pinned line (five
+// fields, docs/spec/83-modules.md section 4.4) is not rewritten: its
+// digest is of the archive of the version it states, so the pin can be
+// neither kept nor guessed, and a requirement that lost its pin would be
+// accepted from wherever the cache was filled. That line is returned for
+// the refusal. A line with any other number of fields is left for the
+// parse of the result to refuse. Without a line for the path one is
+// appended.
+func setRequireDirective(lines []manifestLine, path, version string) ([]manifestLine, *manifestLine) {
+	wanted, _ := packageapi.ParseVersion(version)
 	for i, existing := range lines {
-		fields := strings.Fields(existing)
-		if len(fields) >= 3 && fields[0] == "require" && fields[1] == path {
-			if fields[2] == version && len(fields) == 5 {
-				return lines
-			}
-			lines[i] = fmt.Sprintf("require %s %s", path, version)
-			return lines
+		fields := modules.DirectiveFields(existing.text)
+		if len(fields) < 3 || fields[0] != "require" || fields[1] != path {
+			continue
+		}
+		stated, err := packageapi.ParseVersion(fields[2])
+		switch {
+		case err == nil && stated == wanted:
+			// Already required at this version: nothing to set.
+		case len(fields) == 3:
+			lines[i] = manifestLine{text: fmt.Sprintf("require %s %s", path, version)}
+		case len(fields) == 5:
+			return lines, &lines[i]
+		}
+		return lines, nil
+	}
+	return append(lines, manifestLine{text: fmt.Sprintf("require %s %s", path, version)}), nil
+}
+
+// pinnedRequireRefusal is what `oak mod edit --require path@version` says
+// about the pinned line it does not rewrite: the place of the directive in
+// oak.mod, as a line and a UTF-16 column (docs/spec/15-diagnostics.md
+// section 10), and the two things the author of the edit can mean, each
+// with the way to say it. Nothing is written when an edit is refused.
+func pinnedRequireRefusal(manifestPath string, pinned manifestLine, lines []manifestLine, path, version string) string {
+	fields := modules.DirectiveFields(pinned.text)
+	indent := pinned.text[:len(pinned.text)-len(strings.TrimLeftFunc(pinned.text, unicode.IsSpace))]
+	column := len(utf16.Encode([]rune(indent))) + 1
+	unpinned := "drop the requirement first"
+	for _, line := range lines {
+		if other := modules.DirectiveFields(line.text); len(other) > 1 && other[0] == "replace" && other[1] == path {
+			unpinned += ", which drops its replace too, and state that again with --replace"
+			break
 		}
 	}
-	return append(lines, fmt.Sprintf("require %s %s", path, version))
+	return fmt.Sprintf("%s:%d:%d: require %s %s carries the location and digest of its archive, which cannot pin %s; --require does not drop a pin\n"+
+		"  to pin %s, replace the line with the one `oak mod pack` printed for that version:\n"+
+		"    require %s %s <url> sha256:<64 hex digits>\n"+
+		"  to require %s without a pin, %s:\n"+
+		"    --droprequire %s --require %s@%s",
+		manifestPath, pinned.number, column, path, fields[2], version,
+		version, path, version,
+		version, unpinned, path, path, version)
 }
 
 // setDirective replaces the line `directive key ...` (or the only
 // `directive ...` line when key is "") with line, appending when absent.
-func setDirective(lines []string, directive, key, line string) []string {
+func setDirective(lines []manifestLine, directive, key, line string) []manifestLine {
 	for i, existing := range lines {
-		fields := strings.Fields(existing)
+		fields := strings.Fields(existing.text)
 		if len(fields) == 0 || fields[0] != directive {
 			continue
 		}
 		if key == "" || (len(fields) > 1 && fields[1] == key) {
-			lines[i] = line
+			lines[i] = manifestLine{text: line}
 			return lines
 		}
 	}
-	return append(lines, line)
+	return append(lines, manifestLine{text: line})
 }
 
-// dropDirective removes every `directive key ...` line.
-func dropDirective(lines []string, directive, key string) []string {
-	var kept []string
+// dropDirective removes every `directive key ...` line and returns the
+// lines it removed beside those it kept.
+func dropDirective(lines []manifestLine, directive, key string) (kept, dropped []manifestLine) {
 	for _, existing := range lines {
-		fields := strings.Fields(existing)
+		fields := strings.Fields(existing.text)
 		if len(fields) > 1 && fields[0] == directive && fields[1] == key {
+			dropped = append(dropped, existing)
 			continue
 		}
 		kept = append(kept, existing)
 	}
-	return kept
+	return kept, dropped
 }
 
 // tidy reconciles require directives with the module's imports
