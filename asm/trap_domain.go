@@ -303,7 +303,10 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				continue
 			}
 			path := binaryTerm("and", premise, truncate(trap, 1))
-			if lifted := liftTrapFacts(path); !never && (proof.onPath(lifted, 0) || guardChainCovers(lifted, machine) || coveredByCases(lifted, machine, &proof)) {
+			if lifted := liftTrapFacts(path); !never && (proof.onPath(lifted, 0) || guardChainCovers(lifted, machine) || coveredByCases(lifted, machine, &proof, func(path *term) bool {
+				holds, decided := newImplies()(constTerm(1, 1), truncate(path, 1), constTerm(0, 1))
+				return decided && holds
+			})) {
 				continue
 			}
 			// A source trap that holds nowhere under the premise needs no
@@ -896,7 +899,10 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 				}
 				continue
 			}
-			if coveredByCases(lifted, machineTrap, &proof) {
+			if coveredByCases(lifted, machineTrap, &proof, func(path *term) bool {
+				holds, decided := impliesEqual(constTerm(1, 1), truncate(path, 1), constTerm(0, 1), source.declaredWidth)
+				return decided && holds
+			}) {
 				if trace {
 					fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered case by case on its path's conditionals\n", fn.Name, k)
 				}
@@ -1215,8 +1221,16 @@ func liftTrapFacts(path *term) *term {
 // conditional settled wherever it occurs, by the condition's identity)
 // and decided again, down to a bounded depth. A case the pruning shows
 // infeasible is covered. A case split proves and never guesses.
-func coveredByCases(path, machineTrap *term, proof *sourceTrapProof) bool {
+func coveredByCases(path, machineTrap *term, proof *sourceTrapProof, infeasible func(path *term) bool) bool {
 	budget := 64
+	// A case no input satisfies is covered. The path decision sees that
+	// only where two facts are one comparison and its negation; a case
+	// that sets a machine test against the source's own spelling of the
+	// same value (`free_stack[24 dom + ((fc - 1) and 65535)] < 24` beside
+	// `free_stack[(24 dom - 1) + (fc and 65535)] >= 24`, one read under
+	// `fc != 0`) is refuted by the bit-level decision instead, on small
+	// cases and a few times only.
+	decisions := 8
 	var decide func(path *term, depth int) bool
 	decide = func(path *term, depth int) bool {
 		if budget <= 0 {
@@ -1227,10 +1241,21 @@ func coveredByCases(path, machineTrap *term, proof *sourceTrapProof) bool {
 		if proof.onPath(lifted, 0) || guardChainCovers(lifted, machineTrap) {
 			return true
 		}
+		if infeasible != nil && decisions > 0 {
+			if _, large := dagNodes(smallTrapNodes, path); !large {
+				decisions--
+				if infeasible(path) {
+					return true
+				}
+			}
+		}
 		if depth == 0 {
 			return false
 		}
 		cond := nestedCondition(path)
+		if cond == nil {
+			cond = undecidedMachineTest(path, machineTrap)
+		}
 		if cond == nil {
 			return false
 		}
@@ -1245,6 +1270,9 @@ func coveredByCases(path, machineTrap *term, proof *sourceTrapProof) bool {
 	// The first attempt was made by the caller; start at the first split.
 	cond := nestedCondition(path)
 	if cond == nil {
+		cond = undecidedMachineTest(path, machineTrap)
+	}
+	if cond == nil {
 		return false
 	}
 	for _, assumed := range []*term{truncate(cond, 1), notTerm(truncate(cond, 1))} {
@@ -1254,6 +1282,54 @@ func coveredByCases(path, machineTrap *term, proof *sourceTrapProof) bool {
 		}
 	}
 	return true
+}
+
+// undecidedMachineTest is a test of the machine's that the source trap's
+// path neither holds nor refutes: a conjunct of the machine end with the
+// fewest such conjuncts, none of them refuted. The machine reaches one
+// guard by two paths the source has one of (a blocked fill leaves its
+// loop by the main loop's exit or the remainder's, `j >= 2048` or `j <
+// 2048`, and checks the same bound after either), so the source trap is
+// covered by the two ends together and by neither alone. A case split on
+// any test is sound; this one is chosen because deciding it completes an
+// end. nil when every end is refuted or complete.
+func undecidedMachineTest(path, machineTrap *term) *term {
+	table, boolean := newCanonicalTable(), map[*term]bool{}
+	spell := func(t *term) *term { return respell(canonicalMemo(truncate(t, 1), table, boolean)) }
+	facts := newTrapFacts(conjunctsOf(spell(path)))
+	var best *term
+	fewest := 0
+	for _, end := range disjunctsOf(truncate(machineTrap, 1)) {
+		var first *term
+		open, refuted := 0, false
+		for _, part := range conjunctsOf(end) {
+			part = spell(part)
+			if part.kind == termConst {
+				if part.value&1 == 0 {
+					refuted = true
+				}
+				continue
+			}
+			id := facts.predicate(part)
+			switch {
+			case facts.holds[id]:
+			case facts.refuted[id]:
+				refuted = true
+			default:
+				open++
+				if first == nil {
+					first = part
+				}
+			}
+		}
+		if refuted || first == nil {
+			continue
+		}
+		if best == nil || open < fewest {
+			best, fewest = first, open
+		}
+	}
+	return best
 }
 
 // nestedCondition is the condition of a conditional inside a path's
