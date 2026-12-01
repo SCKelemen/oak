@@ -185,14 +185,15 @@ func TestHeldFormNameIsRefused(t *testing.T) {
 	}
 	// A local named like a library is a value: its field is read and held
 	// like any other.
-	cg := New("main", typechecker.New(object.NewEnvironment()))
+	tc := typechecker.New(object.NewEnvironment())
+	cg := New("main", tc)
 	cg.localTypes = map[string]localContainer{"c": {}}
-	if cg.refuseHeldFormName(libraryName("c", "own", false)) || len(cg.globalErrors) != 0 {
+	if cg.refuseHeldFormName(libraryName("c", "own", false), tc) || len(cg.globalErrors) != 0 {
 		t.Fatalf("a field of a local named c was refused: %v", cg.globalErrors)
 	}
 	indexed := &ast.IndexExpression{Left: &ast.Identifier{Value: "c"}, Index: &ast.Identifier{Value: "i"}}
-	plain := New("main", typechecker.New(object.NewEnvironment()))
-	if plain.refuseHeldFormName(indexed) || len(plain.globalErrors) != 0 {
+	plain := New("main", tc)
+	if plain.refuseHeldFormName(indexed, tc) || len(plain.globalErrors) != 0 {
 		t.Fatalf("an element of an array named c was refused: %v", plain.globalErrors)
 	}
 }

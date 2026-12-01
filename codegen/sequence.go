@@ -1179,7 +1179,7 @@ func (s *sequencer) holdOperands(member, written ast.Expression, index int, summ
 // hoist evaluates a member into a fresh temporary at the current statement
 // position and returns the temporary's name as the expression to read.
 func (cg *CodeGenerator) hoist(value, original ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
-	if cg.refuseHeldFormName(value) {
+	if cg.refuseHeldFormName(value, tc) {
 		return value
 	}
 	name, cType := cg.sequenceTemporary(value, original, tc)
@@ -1197,8 +1197,9 @@ func (cg *CodeGenerator) hoist(value, original ast.Expression, tc *typechecker.T
 // a temporary all the same is a defect of this pass, so the build stops
 // with the form's place, as it does for a value with no statement position
 // (docs/spec/90-backend.md section 15), and the C compiler never sees it.
-// A local or a global named like a library is a value and is not refused.
-func (cg *CodeGenerator) refuseHeldFormName(value ast.Expression) bool {
+// A local or a global named like a library is a value and is not refused,
+// and neither is anything the checker gave a type: a form's name has none.
+func (cg *CodeGenerator) refuseHeldFormName(value ast.Expression, tc *typechecker.TypeChecker) bool {
 	name := value
 	if bracketed, isIndex := value.(*ast.IndexExpression); isIndex && !bracketed.Dot {
 		name = bracketed.Left
@@ -1215,6 +1216,9 @@ func (cg *CodeGenerator) refuseHeldFormName(value ast.Expression) bool {
 		return false
 	}
 	if _, isMember := access.Index.(*ast.Identifier); !isMember {
+		return false
+	}
+	if tc != nil && tc.Env() != nil && tc.Env().CheckedExpressionType(value) != nil {
 		return false
 	}
 	at := tokenOf(value)

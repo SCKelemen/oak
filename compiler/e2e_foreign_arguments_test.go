@@ -636,3 +636,29 @@ func TestForeignFormsTakeEveryArgumentShape(t *testing.T) {
 		})
 	}
 }
+
+// The helper `c.borrow_string` is lowered to is the emitter's name under
+// the prefix every Oak function takes, so a function of the program that
+// is called `borrow_string` keeps another C name and both are called.
+func TestBorrowStringHelperLeavesTheProgramItsName(t *testing.T) {
+	const program = `strdup: (s: c.String): c.Ptr = c.extern("strdup")
+free: (p: c.Ptr): () = c.extern("free")
+
+borrow_string: (n: u32): u32 = n + u32(2)
+
+main: (): i32 {
+  p: c.Ptr = strdup(c.String("hello"))
+  n: u32 = 0
+  unsafe {
+    text: []u8 = c.borrow_string(p)
+    n = borrow_string(len(text))
+  }
+  free(p)
+  n == u32(7) ? 7 | 2
+}
+`
+	_, code, abnormal := buildAndRunFrom(t, "helper", New().WithSource("helper.oak", program))
+	if abnormal || code != 7 {
+		t.Fatalf("exit = %d, abnormal %t, want 7\n%s", code, abnormal, program)
+	}
+}
