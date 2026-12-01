@@ -85,7 +85,7 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 		var text, second, note, why string
 		switch steps := twinComposed[transformation.Name]; {
 		case steps != nil:
-			text, note, why = twinCompose(source, steps, seed, path.Sum64())
+			text, note, why = twinCompose(transformation.Name, source, steps, seed, path.Sum64())
 		case transformation.Name == TwinSplit:
 			text, second, note, why = s.split()
 		default:
@@ -95,6 +95,8 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 		case why != "":
 		case text == source:
 			why = "the rewrite is the program as it stands"
+		case twinSameTree[transformation.Name] && !twinDrawn(seed, path.Sum64(), transformation.Name):
+			why = fmt.Sprintf("it has the tree of its original, and is built for one program in %d", twinSampleOne)
 		case made[text+"\x00"+second] != "":
 			why = "the same text as its twin under " + made[text+"\x00"+second]
 		}
@@ -108,10 +110,19 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 	return twins, none
 }
 
+// twinDrawn reports whether the seed draws a program, by the hash of its
+// path, for a transformation that is applied to a sample: one program in
+// twinSampleOne, and other programs for another transformation.
+func twinDrawn(seed, path uint64, transformation string) bool {
+	name := fnv.New64a()
+	name.Write([]byte(transformation))
+	return rand.New(rand.NewPCG(seed^name.Sum64(), path)).IntN(twinSampleOne) == 0
+}
+
 // twinCompose applies transformations one after the other, each to what
 // the one before made, for the programs the seed draws.
-func twinCompose(source string, steps []string, seed, path uint64) (text, note, none string) {
-	if rand.New(rand.NewPCG(seed, path)).IntN(twinSampleOne) != 0 {
+func twinCompose(name, source string, steps []string, seed, path uint64) (text, note, none string) {
+	if !twinDrawn(seed, path, name) {
 		return "", "", fmt.Sprintf("not among the programs the seed draws for it, one in %d", twinSampleOne)
 	}
 	text = source

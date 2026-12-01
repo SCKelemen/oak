@@ -93,6 +93,15 @@ var twinComposed = map[string][]string{
 // applied to: one in so many, drawn from the seed and the program's path.
 const twinSampleOne = 4
 
+// twinSameTree are the transformations that write a program another way
+// the specification calls the same tree. Every program's twin is held to
+// the tree of its original without a compiler (TestTwinsFiles); one in
+// twinSampleOne, drawn from the seed and the program's path, is built and
+// run as well, since what reads one tree twice has one thing to say.
+var twinSameTree = map[string]bool{
+	TwinAsMatch: true, TwinAsConditional: true, TwinWhileLayout: true, TwinWhileBraces: true, TwinParentheses: true,
+}
+
 // twinTransformation is one rewrite of a program that keeps its meaning.
 type twinTransformation struct {
 	// Name is what the ledger and a subtest call it.
@@ -155,12 +164,12 @@ var twinTransformations = []twinTransformation{
 	},
 	{
 		Name:  TwinAsMatch,
-		Does:  "Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for.",
+		Does:  "Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for. One tree: built for one program in four.",
 		Keeps: "`docs/spec/10-syntax.md` section 3a",
 	},
 	{
 		Name:  TwinAsConditional,
-		Does:  "The other way: every match whose two arms are `true` and then `false` is written with positional branches.",
+		Does:  "The other way: every match whose two arms are `true` and then `false` is written with positional branches. One tree: built for one program in four.",
 		Keeps: "`docs/spec/10-syntax.md` section 3a",
 	},
 	{
@@ -170,12 +179,12 @@ var twinTransformations = []twinTransformation{
 	},
 	{
 		Name:  TwinWhileLayout,
-		Does:  "Every `while` body in braces is written by indentation.",
+		Does:  "Every `while` body in braces is written by indentation. One tree: built for one program in four.",
 		Keeps: "`docs/spec/00-constitution.md`, \"Syntax equivalence\"; `docs/spec/10-syntax.md` section 4",
 	},
 	{
 		Name:  TwinWhileBraces,
-		Does:  "The other way: every `while` body written by indentation is put in braces.",
+		Does:  "The other way: every `while` body written by indentation is put in braces. One tree: built for one program in four.",
 		Keeps: "`docs/spec/00-constitution.md`, \"Syntax equivalence\"; `docs/spec/10-syntax.md` section 4",
 	},
 	{
@@ -185,7 +194,7 @@ var twinTransformations = []twinTransformation{
 	},
 	{
 		Name:  TwinParentheses,
-		Does:  "Every operand of an operator, every argument of a call and every index is put in parentheses, but one that begins its line.",
+		Does:  "Every operand of an operator, every argument of a call and every index is put in parentheses, but one that begins its line. One tree: built for one program in four.",
 		Keeps: "`docs/spec/20-types.md` section 11.3, \"Grouping and evaluation order are semantics\"; `docs/spec/10-syntax.md` sections 3b, 4a and 15",
 	},
 	{

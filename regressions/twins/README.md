@@ -90,13 +90,13 @@ in the list.
 | `unused-package-function` | A function of the package that nothing calls is added under each name that only bodies declare functions under, with the signature of the first of them and another body. | `docs/spec/10-syntax.md` section 3; `docs/spec/83-modules.md` section 2 |
 | `hoist-operand` | In each statement of a body, the call that is evaluated first below the statement's own expression is bound to a local on the line before, and the local stands in its place: a call whose result is a number or a `Bool`. | `docs/spec/10-syntax.md` section 3d |
 | `inline-local` | The other way: a local that holds the result of such a call and is read once, as the first thing the next statement evaluates, is taken away, and the call stands where it was read. | `docs/spec/10-syntax.md` section 3d |
-| `conditional-as-match` | Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for. | `docs/spec/10-syntax.md` section 3a |
-| `match-as-conditional` | The other way: every match whose two arms are `true` and then `false` is written with positional branches. | `docs/spec/10-syntax.md` section 3a |
+| `conditional-as-match` | Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for. One tree: built for one program in four. | `docs/spec/10-syntax.md` section 3a |
+| `match-as-conditional` | The other way: every match whose two arms are `true` and then `false` is written with positional branches. One tree: built for one program in four. | `docs/spec/10-syntax.md` section 3a |
 | `block-around-tail` | In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer`. | `docs/spec/10-syntax.md` section 4c |
-| `while-by-indentation` | Every `while` body in braces is written by indentation. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
-| `while-in-braces` | The other way: every `while` body written by indentation is put in braces. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
+| `while-by-indentation` | Every `while` body in braces is written by indentation. One tree: built for one program in four. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
+| `while-in-braces` | The other way: every `while` body written by indentation is put in braces. One tree: built for one program in four. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
 | `remove-unused` | A declaration of a body whose name the program spells nowhere else is taken away: a function, or a binding whose initializer is a literal, a conversion of one, or absent. | `docs/spec/10-syntax.md` sections 2, 3 and 3d |
-| `parenthesize-operands` | Every operand of an operator, every argument of a call and every index is put in parentheses, but one that begins its line. | `docs/spec/20-types.md` section 11.3, "Grouping and evaluation order are semantics"; `docs/spec/10-syntax.md` sections 3b, 4a and 15 |
+| `parenthesize-operands` | Every operand of an operator, every argument of a call and every index is put in parentheses, but one that begins its line. One tree: built for one program in four. | `docs/spec/20-types.md` section 11.3, "Grouping and evaluation order are semantics"; `docs/spec/10-syntax.md` sections 3b, 4a and 15 |
 | `rename-then-reorder` | Two together, for one program in four drawn from the seed: the names of the package and of the bodies are spelled another way, and then the declarations stand in the reverse order. | The sections of `rename-package`, `rename-locals` and `reverse-declarations` |
 | `split-file` | The file is cut in two files of one package, built as a directory: the second holds the declarations after the middle, which are functions, types and interfaces, in the order they had. | `docs/spec/83-modules.md` section 2 |
 | `add-then-reorder` | Two together, for one program in four drawn from the seed: the unused functions of `unused-local-function` and `unused-local-generic` are added, and then the declarations stand in the reverse order. | The sections of `unused-local-function`, `unused-local-generic` and `reverse-declarations` |
@@ -207,6 +207,9 @@ original's tree, node by node, and by nothing of where a node stands or
 how its tokens were spelled. A twin that reads as another tree is not
 built: `TestTwinsFiles` fails for it, with no compiler, because either the
 parser reads two spellings of one tree as two, or the rewrite is wrong.
+That check is of every program. What reads one tree twice has one thing
+to say, so `TestTwins` builds these twins for one program in four, drawn
+from the seed.
 
 A rewrite that does not read back the way it was meant makes no twin.
 
