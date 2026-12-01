@@ -120,7 +120,10 @@ fixed per-function slots. Declarations initialize their storage on each
 execution. Large constant byte-array declarations copy from a shared template
 or fill an all-zero array in place. For medium templates, the emitter can use
 16-byte moves within the known source and destination bounds. Each declaration
-owns its writable bytes.
+owns its writable bytes. Fixed-size copies of 1, 2, 4 and 8 bytes can use a
+single integer load and store. A 16-byte copy can use one vector load and
+store within the module size budget. Each move reads the full source before
+writing and accepts unaligned addresses.
 The emitter rejects call cycles that would reenter a function
 with live slots. Each object is limited to 1 MiB and total reserved storage
 to 16 MiB. Structs with explicit layout attributes are outside this profile.
