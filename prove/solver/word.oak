@@ -1,0 +1,1915 @@
+// The word-level rung, in Oak (docs/spec/125-verification.md section 3;
+// asm/wordlevel.go is the Go rung this is the twin of). Before any
+// diagram, a theorem's claim is normalized at its operands' width: a
+// term's value modulo 2^w as a polynomial over atoms, the sum of
+// coefficient times monomial, a monomial a product of atoms (the empty
+// one the constant), the coefficients reduced modulo 2^w. An atom is a
+// parameter, a canonical flattened bitwise expression (^, &, |), or a
+// subterm the forms do not open (a shift right, a division, a
+// comparison, a conditional, a narrower operation's wrapped result),
+// identified by its operation, width, and operand forms, the operands of
+// a commutative operation sorted. Equal keys are the same function of the
+// inputs; equal polynomials over the integers modulo 2^w are equal
+// functions; so equal forms are equal values. The converse fails (x*x - x
+// is even, though its polynomial is not zero), which costs only
+// completeness: the rung proves or declines, and never refutes.
+//
+// Where the Go rung spells atoms, monomials, and forms as strings, this
+// one interns them as records in one pool, so a record's offset is its
+// identity: equal content, one offset. Sorted by offset instead of by
+// string, the monomials of a form and the operands of a commutative
+// operation are as canonical as Go's, and the two rungs find the same
+// equalities. The strict profile admits no unbounded recursion, so the
+// walks over the term graph are frame stacks, as apply's is in bdd.oak.
+package main
+
+// Record types. A record is [type, payload length, payload...].
+WR_ATOM: u32 = 1
+WR_MONO: u32 = 2
+WR_FORM: u32 = 3
+
+// A form's payload: the width, then per monomial its record offset and
+// its coefficient's low and high words, the monomials in offset order.
+WF_TERM_WORDS: u32 = 3
+
+// Atom tags (the first payload word of an atom record).
+WA_PARAM: u32 = 1
+WA_NARROW: u32 = 2
+WA_OPAQUE: u32 = 3
+WA_MUL: u32 = 4
+WA_STRUCT: u32 = 5
+WA_XOR: u32 = 6
+WA_AND: u32 = 7
+WA_OR: u32 = 8
+WA_CMP: u32 = 9
+WA_ITE: u32 = 10
+WA_FAILED: u32 = 11
+// A canonical comparison key of the facts (wl_cmp_key).
+WA_CMPKEY: u32 = 12
+
+// A product past this many monomials is an atom over its operands' forms
+// (asm/wordlevel.go wordMaxMonomials), so a chain of products cannot blow
+// up the forms.
+WL_MAX_MONOMIALS: u32 = 2048
+
+// State words.
+WS_TOP: u32 = 0
+WS_FAILED: u32 = 1
+WS_ONE: u32 = 2
+WS_FAIL_ATOM: u32 = 3
+WS_ENTRIES: u32 = 4
+WS_MEMO_ENTRIES: u32 = 5
+WS_VISITS: u32 = 6
+WS_SP: u32 = 7
+WS_MARK: u32 = 8
+WS_FACTS: u32 = 9
+WS_CONTRADICTION: u32 = 10
+WS_ITEMS: u32 = 11
+WS_BMARK: u32 = 12
+WS_RESULT: u32 = 13
+// The binding epoch in force (0: no binding), and the last one issued.
+WS_EPOCH: u32 = 14
+WS_EPOCH_NEXT: u32 = 15
+WL_STATE_WORDS: u32 = 16
+
+// A frame of the claim discharge (wl_holds): the term, the polarity
+// wanted, the depth left, the phase, the facts and contradiction to
+// restore, the item index, the item count, the items' base.
+WH_WORDS: u32 = 9
+
+Wl: type = struct {
+  // The problem's term count.
+  terms: u32,
+  // The record pool.
+  pool_at: u32,
+  pool_cap: u32,
+  // The intern table: a record's offset plus one, 0 empty.
+  table_at: u32,
+  tmask: u32,
+  // The memo of forms: per entry the key (term * 128 + width) plus one,
+  // the binding epoch it was computed under, and the form.
+  memo_at: u32,
+  mmask: u32,
+  // Product scratch: monomial and coefficient triples, twice (the sort's
+  // second buffer).
+  scratch_at: u32,
+  // The frame stack of the walks.
+  stack_at: u32,
+  stack_cap: u32,
+  // Per term, the walk mark (the mark generation that last visited it).
+  marks_at: u32,
+  // The facts of the claim discharge (wl_holds): four words each.
+  facts_at: u32,
+  facts_cap: u32,
+  // A bitwise chain's walk stack, its leaves, and its operand set.
+  walk_at: u32,
+  leaves_at: u32,
+  set_at: u32,
+  chain_cap: u32,
+  // The claim discharge: its frames, the flattened items (term and
+  // polarity), the record worklist, the Boolean flattening's walk and its
+  // marks (per term and polarity), and the division candidates.
+  hold_at: u32,
+  hold_cap: u32,
+  items_at: u32,
+  items_cap: u32,
+  rec_at: u32,
+  rec_cap: u32,
+  bwalk_at: u32,
+  bmarks_at: u32,
+  cand_at: u32,
+  state_at: u32,
+  total: u32
+}
+
+WL_FACT_WORDS: u32 = 4
+
+// wl_layout sizes the rung's workspace for a problem of n terms.
+wl_layout: (n: u32): Wl {
+  terms: u32 = n == u32(0) ? { u32(1) } | { n }
+  tcap: u32 = next_pow2(terms * u32(8) + u32(4096))
+  mcap: u32 = next_pow2(terms * u32(4) + u32(1024))
+  pool_cap: u32 = terms * u32(64) + u32(262144)
+  stack_cap: u32 = terms * u32(8) + u32(4096)
+  facts_cap: u32 = u32(4096)
+  pool_at: u32 = 0
+  table_at: u32 = pool_at + pool_cap
+  memo_at: u32 = table_at + tcap
+  scratch_at: u32 = memo_at + mcap * u32(3)
+  stack_at: u32 = scratch_at + WL_MAX_MONOMIALS * WF_TERM_WORDS * u32(2)
+  marks_at: u32 = stack_at + stack_cap
+  facts_at: u32 = marks_at + terms
+  chain_cap: u32 = terms * u32(2) + u32(64)
+  walk_at: u32 = facts_at + facts_cap * WL_FACT_WORDS
+  leaves_at: u32 = walk_at + chain_cap
+  set_at: u32 = leaves_at + chain_cap
+  // The set holds up to twice the chain's room, and the absorption marks
+  // after it.
+  hold_at: u32 = set_at + chain_cap * u32(4)
+  hold_cap: u32 = u32(2048)
+  items_at: u32 = hold_at + hold_cap * WH_WORDS
+  items_cap: u32 = chain_cap * u32(2)
+  rec_at: u32 = items_at + items_cap * u32(2)
+  rec_cap: u32 = chain_cap * u32(2)
+  bwalk_at: u32 = rec_at + rec_cap * u32(3)
+  bmarks_at: u32 = bwalk_at + chain_cap * u32(4)
+  cand_at: u32 = bmarks_at + terms * u32(2)
+  state_at: u32 = cand_at + chain_cap
+  Wl {
+    terms: terms,
+    pool_at: pool_at,
+    pool_cap: pool_cap,
+    table_at: table_at,
+    tmask: tcap - u32(1),
+    memo_at: memo_at,
+    mmask: mcap - u32(1),
+    scratch_at: scratch_at,
+    stack_at: stack_at,
+    stack_cap: stack_cap,
+    marks_at: marks_at,
+    facts_at: facts_at,
+    facts_cap: facts_cap,
+    walk_at: walk_at,
+    leaves_at: leaves_at,
+    set_at: set_at,
+    chain_cap: chain_cap,
+    hold_at: hold_at,
+    hold_cap: hold_cap,
+    items_at: items_at,
+    items_cap: items_cap,
+    rec_at: rec_at,
+    rec_cap: rec_cap,
+    bwalk_at: bwalk_at,
+    bmarks_at: bmarks_at,
+    cand_at: cand_at,
+    state_at: state_at,
+    total: state_at + WL_STATE_WORDS
+  }
+}
+
+wst: (wl: Wl, m: [*]u32, k: u32): u32 = m[wl.state_at + k]
+set_wst: (wl: Wl, m: [*]u32, k: u32, v: u32): () { m[wl.state_at + k] = v }
+wl_failed: (wl: Wl, m: [*]u32): Bool = wst(wl, m, WS_FAILED) != u32(0)
+wl_fail: (wl: Wl, m: [*]u32): () { set_wst(wl, m, WS_FAILED, u32(1)) }
+
+// wl_reset clears the tables and interns the two fixed records: the empty
+// monomial (the constant's) and the atom every operation returns after
+// the rung ran out of room, so a failed run still walks valid records.
+wl_reset: (wl: Wl, m: [*]u32): () {
+  k: u32 = 0
+  while k <= wl.tmask {
+    m[wl.table_at + k] = u32(0)
+    k = k + u32(1)
+  }
+  wl_memo_clear(wl, m)
+  k = u32(0)
+  while k < wl.terms {
+    m[wl.marks_at + k] = u32(0)
+    m[wl.bmarks_at + k * u32(2)] = u32(0)
+    m[wl.bmarks_at + k * u32(2) + u32(1)] = u32(0)
+    k = k + u32(1)
+  }
+  k = u32(0)
+  while k < WL_STATE_WORDS {
+    set_wst(wl, m, k, u32(0))
+    k = k + u32(1)
+  }
+  // Offset 0 is never a record, so an offset plus one is never 0.
+  set_wst(wl, m, WS_TOP, u32(1))
+  set_wst(wl, m, WS_VISITS, u32(16384))
+  wl_begin(wl, m, WR_MONO)
+  set_wst(wl, m, WS_ONE, wl_intern(wl, m))
+  wl_begin(wl, m, WR_ATOM)
+  wl_push(wl, m, WA_FAILED)
+  set_wst(wl, m, WS_FAIL_ATOM, wl_intern(wl, m))
+}
+
+// --- records ----------------------------------------------------------------
+
+rec_type: (wl: Wl, m: [*]u32, r: u32): u32 = m[wl.pool_at + r]
+rec_len: (wl: Wl, m: [*]u32, r: u32): u32 = m[wl.pool_at + r + u32(1)]
+rec_word: (wl: Wl, m: [*]u32, r: u32, k: u32): u32 = m[wl.pool_at + r + u32(2) + k]
+
+// wl_begin starts a record at the pool's top; wl_push appends a payload
+// word (dropped, with the run failed, when the pool is full).
+wl_begin: (wl: Wl, m: [*]u32, kind: u32): () {
+  top: u32 = wst(wl, m, WS_TOP)
+  top + u32(2) > wl.pool_cap ? { wl_fail(wl, m) } | {
+    m[wl.pool_at + top] = kind
+    m[wl.pool_at + top + u32(1)] = u32(0)
+  }
+}
+
+wl_push: (wl: Wl, m: [*]u32, v: u32): () {
+  top: u32 = wst(wl, m, WS_TOP)
+  wl_failed(wl, m) ? { } | {
+    n: u32 = m[wl.pool_at + top + u32(1)]
+    top + u32(2) + n + u32(1) > wl.pool_cap ? { wl_fail(wl, m) } | {
+      m[wl.pool_at + top + u32(2) + n] = v
+      m[wl.pool_at + top + u32(1)] = n + u32(1)
+    }
+  }
+}
+
+wl_pending_len: (wl: Wl, m: [*]u32): u32 = m[wl.pool_at + wst(wl, m, WS_TOP) + u32(1)]
+wl_pending_word: (wl: Wl, m: [*]u32, k: u32): u32 = m[wl.pool_at + wst(wl, m, WS_TOP) + u32(2) + k]
+set_wl_pending_word: (wl: Wl, m: [*]u32, k: u32, v: u32): () { m[wl.pool_at + wst(wl, m, WS_TOP) + u32(2) + k] = v }
+
+// wl_same: whether n words at a and at b are equal.
+wl_same: (m: [*]u32, a: u32, b: u32, n: u32): Bool {
+  same: Bool = true
+  i: u32 = 0
+  while same && i < n {
+    same = m[a + i] == m[b + i]
+    i = i + u32(1)
+  }
+  same
+}
+
+// wl_intern keeps the record at the pool's top unless an equal one is
+// interned: the record's offset either way. After a failure, the failed
+// atom.
+wl_intern: (wl: Wl, m: [*]u32): u32 {
+  wl_failed(wl, m) ? { wst(wl, m, WS_FAIL_ATOM) } | {
+    top: u32 = wst(wl, m, WS_TOP)
+    n: u32 = m[wl.pool_at + top + u32(1)] + u32(2)
+    h: u32 = u32(0x811C9DC5)
+    i: u32 = 0
+    while i < n {
+      h = hash3(h, m[wl.pool_at + top + i], i)
+      i = i + u32(1)
+    }
+    slot: u32 = h & wl.tmask
+    found: u32 = NONE
+    while found == NONE {
+      e: u32 = m[wl.table_at + slot]
+      e == u32(0) ? {
+        entries: u32 = wst(wl, m, WS_ENTRIES) + u32(1)
+        entries * u32(2) > wl.tmask ? {
+          wl_fail(wl, m)
+          found = wst(wl, m, WS_FAIL_ATOM)
+        } | {
+          set_wst(wl, m, WS_ENTRIES, entries)
+          m[wl.table_at + slot] = top + u32(1)
+          set_wst(wl, m, WS_TOP, top + n)
+          found = top
+        }
+      } | {
+        r: u32 = e - u32(1)
+        (m[wl.pool_at + r + u32(1)] + u32(2) == n && wl_same(m, wl.pool_at + r, wl.pool_at + top, n)) ? { found = r } | {
+          slot = (slot + u32(1)) & wl.tmask
+        }
+      }
+    }
+    found
+  }
+}
+
+// --- forms ------------------------------------------------------------------
+
+form_width: (wl: Wl, m: [*]u32, f: u32): u32 = rec_word(wl, m, f, u32(0))
+form_count: (wl: Wl, m: [*]u32, f: u32): u32 = (rec_len(wl, m, f) - u32(1)) / WF_TERM_WORDS
+form_mono: (wl: Wl, m: [*]u32, f: u32, i: u32): u32 = rec_word(wl, m, f, u32(1) + i * WF_TERM_WORDS)
+form_coef: (wl: Wl, m: [*]u32, f: u32, i: u32): u64 {
+  at: u32 = u32(1) + i * WF_TERM_WORDS
+  u64(rec_word(wl, m, f, at + u32(1))) | (u64(rec_word(wl, m, f, at + u32(2))) << u64(32))
+}
+
+// A form record under construction: wl_form_begin, then wl_form_term per
+// monomial in offset order (zero coefficients dropped), then wl_intern.
+wl_form_begin: (wl: Wl, m: [*]u32, w: u32): () {
+  wl_begin(wl, m, WR_FORM)
+  wl_push(wl, m, w)
+}
+
+wl_form_term: (wl: Wl, m: [*]u32, mono: u32, c: u64): () {
+  c == u64(0) ? { } | {
+    wl_push(wl, m, mono)
+    wl_push(wl, m, u32_trunc_u64(c & u64(0xFFFFFFFF)))
+    wl_push(wl, m, u32_trunc_u64(c >> u64(32)))
+  }
+}
+
+// wl_const is the constant v at width w.
+wl_const: (wl: Wl, m: [*]u32, w: u32, v: u64): u32 {
+  wl_form_begin(wl, m, w)
+  wl_form_term(wl, m, wst(wl, m, WS_ONE), v & mask64(w))
+  wl_intern(wl, m)
+}
+
+form_is_const: (wl: Wl, m: [*]u32, f: u32): Bool {
+  n: u32 = form_count(wl, m, f)
+  n == u32(0) || (n == u32(1) && form_mono(wl, m, f, u32(0)) == wst(wl, m, WS_ONE))
+}
+
+// form_constant is the constant term's coefficient (the empty monomial is
+// the pool's first record, so it sorts first).
+form_constant: (wl: Wl, m: [*]u32, f: u32): u64 {
+  (form_count(wl, m, f) > u32(0) && form_mono(wl, m, f, u32(0)) == wst(wl, m, WS_ONE)) ? { form_coef(wl, m, f, u32(0)) } | { u64(0) }
+}
+
+// wl_atom_form is 1 times the atom at width w.
+wl_atom_form: (wl: Wl, m: [*]u32, atom: u32, w: u32): u32 {
+  wl_begin(wl, m, WR_MONO)
+  wl_push(wl, m, atom)
+  mono: u32 = wl_intern(wl, m)
+  wl_form_begin(wl, m, w)
+  wl_form_term(wl, m, mono, u64(1))
+  wl_intern(wl, m)
+}
+
+// form_atom is the atom when f is 1 times one atom, otherwise NONE.
+form_atom: (wl: Wl, m: [*]u32, f: u32): u32 {
+  (form_count(wl, m, f) == u32(1) && form_coef(wl, m, f, u32(0)) == u64(1)) ? {
+    mono: u32 = form_mono(wl, m, f, u32(0))
+    rec_len(wl, m, mono) == u32(1) ? { rec_word(wl, m, mono, u32(0)) } | { NONE }
+  } | { NONE }
+}
+
+// wl_scale is k times f.
+wl_scale: (wl: Wl, m: [*]u32, f: u32, k: u64): u32 {
+  w: u32 = form_width(wl, m, f)
+  wmask: u64 = mask64(w)
+  n: u32 = form_count(wl, m, f)
+  // The terms are read from f while the new record is written above it.
+  wl_form_begin(wl, m, w)
+  i: u32 = 0
+  while i < n {
+    wl_form_term(wl, m, form_mono(wl, m, f, i), (form_coef(wl, m, f, i) * k) & wmask)
+    i = i + u32(1)
+  }
+  wl_intern(wl, m)
+}
+
+// wl_combine is f + g, or f - g.
+wl_combine: (wl: Wl, m: [*]u32, f: u32, g: u32, subtract: Bool): u32 {
+  w: u32 = form_width(wl, m, f)
+  wmask: u64 = mask64(w)
+  nf: u32 = form_count(wl, m, f)
+  ng: u32 = form_count(wl, m, g)
+  wl_form_begin(wl, m, w)
+  i: u32 = 0
+  j: u32 = 0
+  while i < nf || j < ng {
+    a: u32 = i < nf ? { form_mono(wl, m, f, i) } | { NONE }
+    b: u32 = j < ng ? { form_mono(wl, m, g, j) } | { NONE }
+    a < b ? {
+      wl_form_term(wl, m, a, form_coef(wl, m, f, i))
+      i = i + u32(1)
+    } | {
+      cb: u64 = form_coef(wl, m, g, j)
+      cb = subtract ? { (u64(0) - cb) & wmask } | { cb }
+      a == b ? {
+        wl_form_term(wl, m, a, (form_coef(wl, m, f, i) + cb) & wmask)
+        i = i + u32(1)
+      } | {
+        wl_form_term(wl, m, b, cb)
+      }
+      j = j + u32(1)
+    }
+  }
+  wl_intern(wl, m)
+}
+
+// wl_mono_product is the product of two monomials: their atoms merged in
+// order.
+wl_mono_product: (wl: Wl, m: [*]u32, a: u32, b: u32): u32 {
+  one: u32 = wst(wl, m, WS_ONE)
+  a == one ? { b } | {
+  b == one ? { a } | {
+    na: u32 = rec_len(wl, m, a)
+    nb: u32 = rec_len(wl, m, b)
+    wl_begin(wl, m, WR_MONO)
+    i: u32 = 0
+    j: u32 = 0
+    while i < na || j < nb {
+      x: u32 = i < na ? { rec_word(wl, m, a, i) } | { NONE }
+      y: u32 = j < nb ? { rec_word(wl, m, b, j) } | { NONE }
+      x <= y ? {
+        wl_push(wl, m, x)
+        i = i + u32(1)
+      } | {
+        wl_push(wl, m, y)
+        j = j + u32(1)
+      }
+    }
+    wl_intern(wl, m)
+  } }
+}
+
+// wl_multiply distributes f * g: NONE when the expansion would pass
+// WL_MAX_MONOMIALS. The products are gathered in the scratch, sorted by
+// monomial (bottom-up merge passes between its two halves), and summed.
+wl_multiply: (wl: Wl, m: [*]u32, f: u32, g: u32): u32 {
+  w: u32 = form_width(wl, m, f)
+  wmask: u64 = mask64(w)
+  nf: u32 = form_count(wl, m, f)
+  ng: u32 = form_count(wl, m, g)
+  (nf != u32(0) && ng > WL_MAX_MONOMIALS / nf) ? { NONE } | {
+    n: u32 = nf * ng
+    sa: u32 = wl.scratch_at
+    sb: u32 = wl.scratch_at + WL_MAX_MONOMIALS * WF_TERM_WORDS
+    k: u32 = 0
+    i: u32 = 0
+    while i < nf {
+      j: u32 = 0
+      while j < ng {
+        c: u64 = (form_coef(wl, m, f, i) * form_coef(wl, m, g, j)) & wmask
+        at: u32 = sa + k * WF_TERM_WORDS
+        m[at] = wl_mono_product(wl, m, form_mono(wl, m, f, i), form_mono(wl, m, g, j))
+        m[at + u32(1)] = u32_trunc_u64(c & u64(0xFFFFFFFF))
+        m[at + u32(2)] = u32_trunc_u64(c >> u64(32))
+        k = k + u32(1)
+        j = j + u32(1)
+      }
+      i = i + u32(1)
+    }
+    // Merge passes: runs of `run` triples, from sa into sb and back.
+    src: u32 = sa
+    dst: u32 = sb
+    run: u32 = 1
+    while run < n {
+      lo: u32 = 0
+      while lo < n {
+        mid: u32 = lo + run < n ? { lo + run } | { n }
+        hi: u32 = lo + run * u32(2) < n ? { lo + run * u32(2) } | { n }
+        x: u32 = lo
+        y: u32 = mid
+        out: u32 = lo
+        while out < hi {
+          take_x: Bool = y >= hi || (x < mid && m[src + x * WF_TERM_WORDS] <= m[src + y * WF_TERM_WORDS])
+          from: u32 = take_x ? { x } | { y }
+          m[dst + out * WF_TERM_WORDS] = m[src + from * WF_TERM_WORDS]
+          m[dst + out * WF_TERM_WORDS + u32(1)] = m[src + from * WF_TERM_WORDS + u32(1)]
+          m[dst + out * WF_TERM_WORDS + u32(2)] = m[src + from * WF_TERM_WORDS + u32(2)]
+          take_x ? { x = x + u32(1) } | { y = y + u32(1) }
+          out = out + u32(1)
+        }
+        lo = hi
+      }
+      t: u32 = src
+      src = dst
+      dst = t
+      run = run * u32(2)
+    }
+    wl_form_begin(wl, m, w)
+    k = u32(0)
+    while k < n {
+      mono: u32 = m[src + k * WF_TERM_WORDS]
+      sum: u64 = u64(0)
+      while k < n && m[src + k * WF_TERM_WORDS] == mono {
+        sum = (sum + (u64(m[src + k * WF_TERM_WORDS + u32(1)]) | (u64(m[src + k * WF_TERM_WORDS + u32(2)]) << u64(32)))) & wmask
+        k = k + u32(1)
+      }
+      wl_form_term(wl, m, mono, sum)
+    }
+    wl_intern(wl, m)
+  }
+}
+
+// --- atoms ------------------------------------------------------------------
+
+// wl_atom3: the one-atom form at width w of the atom keyed (tag, a, b, c).
+wl_atom3: (wl: Wl, m: [*]u32, w: u32, tag: u32, a: u32, b: u32, c: u32): u32 {
+  wl_begin(wl, m, WR_ATOM)
+  wl_push(wl, m, tag)
+  wl_push(wl, m, a)
+  wl_push(wl, m, b)
+  wl_push(wl, m, c)
+  wl_atom_form(wl, m, wl_intern(wl, m), w)
+}
+
+// wl_opaque: a term outside the 1..64-bit algebra, an atom of its own.
+wl_opaque: (wl: Wl, m: [*]u32, t: u32, w: u32): u32 = wl_atom3(wl, m, w == u32(0) ? { u32(1) } | { w }, WA_OPAQUE, t, w, u32(0))
+
+// The bit-op atoms (wl_bitop): [tag, width, constant low, high, operand
+// forms in offset order].
+bitop_tag: (wl: Wl, m: [*]u32, atom: u32): u32 = rec_word(wl, m, atom, u32(0))
+bitop_width: (wl: Wl, m: [*]u32, atom: u32): u32 = rec_word(wl, m, atom, u32(1))
+bitop_const: (wl: Wl, m: [*]u32, atom: u32): u64 = u64(rec_word(wl, m, atom, u32(2))) | (u64(rec_word(wl, m, atom, u32(3))) << u64(32))
+bitop_count: (wl: Wl, m: [*]u32, atom: u32): u32 = rec_len(wl, m, atom) - u32(4)
+bitop_operand: (wl: Wl, m: [*]u32, atom: u32, i: u32): u32 = rec_word(wl, m, atom, u32(4) + i)
+
+// single_bitop: f's atom when f is one bit-op atom of the tag at width w,
+// otherwise NONE (asm/wordlevel.go singleBitOp).
+single_bitop: (wl: Wl, m: [*]u32, f: u32, tag: u32, w: u32): u32 {
+  form_width(wl, m, f) != w ? { NONE } | {
+    atom: u32 = form_atom(wl, m, f)
+    (atom != NONE && rec_len(wl, m, atom) >= u32(4) && bitop_tag(wl, m, atom) == tag && bitop_width(wl, m, atom) == w) ? { atom } | { NONE }
+  }
+}
+
+// forms_complement: whether f ^ g is all ones at width w: one is the
+// other's complement, or both are xors of one operand list under
+// complementary constants.
+forms_complement: (wl: Wl, m: [*]u32, f: u32, g: u32, w: u32): Bool {
+  wmask: u64 = mask64(w)
+  bf: u32 = single_bitop(wl, m, f, WA_XOR, w)
+  bg: u32 = single_bitop(wl, m, g, WA_XOR, w)
+  direct_f: Bool = bf != NONE && bitop_const(wl, m, bf) == wmask && bitop_count(wl, m, bf) == u32(1) && bitop_operand(wl, m, bf, u32(0)) == g
+  direct_g: Bool = bg != NONE && bitop_const(wl, m, bg) == wmask && bitop_count(wl, m, bg) == u32(1) && bitop_operand(wl, m, bg, u32(0)) == f
+  direct_f || direct_g ? { true } | {
+    (bf == NONE || bg == NONE || ((bitop_const(wl, m, bf) ^ bitop_const(wl, m, bg)) & wmask) != wmask || bitop_count(wl, m, bf) != bitop_count(wl, m, bg)) ? { false } | {
+      same: Bool = true
+      i: u32 = 0
+      while same && i < bitop_count(wl, m, bf) {
+        same = bitop_operand(wl, m, bf, i) == bitop_operand(wl, m, bg, i)
+        i = i + u32(1)
+      }
+      same
+    }
+  }
+}
+
+// --- the memo and the frame stack -------------------------------------------
+
+// The memo is a cache of forms per term, width, and binding epoch: a
+// form computed under bindings holds only under them, so another epoch
+// never reads it. Cleared between computations when half full.
+wl_memo_clear: (wl: Wl, m: [*]u32): () {
+  k: u32 = 0
+  while k <= wl.mmask {
+    m[wl.memo_at + k * u32(3)] = u32(0)
+    k = k + u32(1)
+  }
+  set_wst(wl, m, WS_MEMO_ENTRIES, u32(0))
+}
+
+wl_memo_slot: (wl: Wl, m: [*]u32, key: u32, epoch: u32): u32 {
+  slot: u32 = hash3(key, epoch, u32(7)) & wl.mmask
+  while m[wl.memo_at + slot * u32(3)] != u32(0) && (m[wl.memo_at + slot * u32(3)] != key || m[wl.memo_at + slot * u32(3) + u32(1)] != epoch) {
+    slot = (slot + u32(1)) & wl.mmask
+  }
+  slot
+}
+
+wl_memo_get: (wl: Wl, m: [*]u32, t: u32, w: u32): u32 {
+  key: u32 = t * u32(128) + w + u32(1)
+  epoch: u32 = wst(wl, m, WS_EPOCH)
+  slot: u32 = wl_memo_slot(wl, m, key, epoch)
+  m[wl.memo_at + slot * u32(3)] == key ? { m[wl.memo_at + slot * u32(3) + u32(2)] } | { NONE }
+}
+
+wl_memo_put: (wl: Wl, m: [*]u32, t: u32, w: u32, f: u32): () {
+  key: u32 = t * u32(128) + w + u32(1)
+  epoch: u32 = wst(wl, m, WS_EPOCH)
+  slot: u32 = wl_memo_slot(wl, m, key, epoch)
+  m[wl.memo_at + slot * u32(3)] == key ? { } | {
+    n: u32 = wst(wl, m, WS_MEMO_ENTRIES) + u32(1)
+    n * u32(2) > wl.mmask ? { wl_fail(wl, m) } | {
+      set_wst(wl, m, WS_MEMO_ENTRIES, n)
+      m[wl.memo_at + slot * u32(3)] = key
+      m[wl.memo_at + slot * u32(3) + u32(1)] = epoch
+    }
+  }
+  wl_failed(wl, m) ? { } | { m[wl.memo_at + slot * u32(3) + u32(2)] = f }
+}
+
+wl_need: (wl: Wl, m: [*]u32, t: u32, w: u32): () {
+  sp: u32 = wst(wl, m, WS_SP)
+  sp + u32(2) > wl.stack_cap ? { wl_fail(wl, m) } | {
+    m[wl.stack_at + sp] = t
+    m[wl.stack_at + sp + u32(1)] = w
+    set_wst(wl, m, WS_SP, sp + u32(2))
+  }
+}
+
+// wl_child: the form of (t, w) when it is known; otherwise NONE, with
+// (t, w) pushed to be computed first.
+wl_child: (wl: Wl, m: [*]u32, t: u32, w: u32): u32 {
+  f: u32 = wl_memo_get(wl, m, t, w)
+  f == NONE ? { wl_need(wl, m, t, w) } | { }
+  f
+}
+
+// wl_form: the form of term t at width w (asm/wordlevel.go form). Each
+// frame's computation either finds every operand form it reads in the
+// memo, or pushes the missing ones and is retried after them.
+wl_form: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32): u32 {
+  wst(wl, m, WS_MEMO_ENTRIES) * u32(4) > wl.mmask ? { wl_memo_clear(wl, m) } | { }
+  known: u32 = wl_memo_get(wl, m, t, w)
+  known != NONE ? { known } | {
+    base: u32 = wst(wl, m, WS_SP)
+    wl_need(wl, m, t, w)
+    while wst(wl, m, WS_SP) > base && !wl_failed(wl, m) {
+      sp: u32 = wst(wl, m, WS_SP)
+      ct: u32 = m[wl.stack_at + sp - u32(2)]
+      cw: u32 = m[wl.stack_at + sp - u32(1)]
+      wl_memo_get(wl, m, ct, cw) != NONE ? { set_wst(wl, m, WS_SP, sp - u32(2)) } | {
+        f: u32 = wl_compute(wl, m, p, ct, cw)
+        f != NONE ? {
+          wl_memo_put(wl, m, ct, cw, f)
+          set_wst(wl, m, WS_SP, sp - u32(2))
+        } | {
+          // Nothing pushed and nothing computed would loop.
+          wst(wl, m, WS_SP) == sp ? { wl_fail(wl, m) } | { }
+        }
+      }
+    }
+    set_wst(wl, m, WS_SP, base)
+    wl_failed(wl, m) ? { wl_atom_form(wl, m, wst(wl, m, WS_FAIL_ATOM), w == u32(0) ? { u32(1) } | { w }) } | { wl_memo_get(wl, m, t, w) }
+  }
+}
+
+// --- term forms -------------------------------------------------------------
+
+wterm_value: (p: []u32, t: u32): u64 = u64(term_vlo(p, t)) | (u64(term_vhi(p, t)) << u64(32))
+
+// is_const_term: whether t is a constant term.
+is_const_term: (p: []u32, t: u32): Bool = t != NONE && term_kind(p, t) == KIND_CONST
+
+// extension_inner: for `(x shl k) sar k` or `(x shl k) shr k` whose low w
+// bits all survive the shift (w <= width - k), x; otherwise NONE.
+extension_inner: (p: []u32, t: u32, w: u32, any_width: Bool): u32 {
+  op: u32 = term_op(p, t)
+  a: u32 = term_a(p, t)
+  b: u32 = term_b(p, t)
+  tw: u32 = term_width(p, t)
+  ok: Bool = term_kind(p, t) == KIND_BINARY && (op == BOP_SAR || op == BOP_SHR) && is_const_term(p, b) && a != NONE && term_kind(p, a) == KIND_BINARY && term_width(p, a) == tw && term_op(p, a) == BOP_SHL && is_const_term(p, term_b(p, a)) && wterm_value(p, term_b(p, a)) == wterm_value(p, b) && term_a(p, a) != NONE
+  // The form's idiom reads k < width; stripLowMask's, k <= width - w.
+  ok = ok && w <= tw && wterm_value(p, b) <= u64(tw - w) && (any_width || wterm_value(p, b) < u64(tw))
+  ok ? { term_a(p, a) } | { NONE }
+}
+
+// strip_low_mask drops what leaves the low w bits alone: `t and c` when c
+// covers them, and the extension idiom when all w bits survive the shift
+// (asm/equivalent.go stripLowMask).
+strip_low_mask: (p: []u32, t: u32, w: u32): u32 {
+  at_t: u32 = t
+  going: Bool = true
+  while going && at_t != NONE && term_kind(p, at_t) == KIND_BINARY {
+    b: u32 = term_b(p, at_t)
+    (term_op(p, at_t) == BOP_AND && term_width(p, at_t) >= w && is_const_term(p, b) && (wterm_value(p, b) & mask64(w)) == mask64(w) && term_a(p, at_t) != NONE) ? { at_t = term_a(p, at_t) } | {
+      inner: u32 = extension_inner(p, at_t, w, true)
+      inner != NONE ? { at_t = inner } | { going = false }
+    }
+  }
+  at_t
+}
+
+// flatten_chain gathers the operands of a nested chain of one bitwise
+// operation at width at least w into the leaves (asm/wordlevel.go
+// flattenBitTerms): the count, or NONE past the room. A repeated AND or
+// OR adds nothing; a repeated XOR operand still counts, taken whole.
+flatten_chain: (wl: Wl, m: [*]u32, p: []u32, root: u32, op: u32, w: u32): u32 {
+  gen: u32 = wst(wl, m, WS_MARK) + u32(1)
+  set_wst(wl, m, WS_MARK, gen)
+  n: u32 = 0
+  sp: u32 = 1
+  m[wl.walk_at] = root
+  while sp > u32(0) && n != NONE {
+    sp = sp - u32(1)
+    t: u32 = m[wl.walk_at + sp]
+    t = (t != NONE && term_width(p, t) >= w) ? { strip_low_mask(p, t, w) } | { t }
+    t == NONE ? { } | {
+    chain: Bool = t != NONE && term_kind(p, t) == KIND_BINARY && term_op(p, t) == op && term_width(p, t) >= w && term_a(p, t) != NONE && term_b(p, t) != NONE
+    leaf: Bool = !chain || m[wl.marks_at + t] == gen
+    (chain && m[wl.marks_at + t] != gen) ? {
+      m[wl.marks_at + t] = gen
+      sp + u32(2) > wl.chain_cap ? { n = NONE } | {
+        m[wl.walk_at + sp] = term_b(p, t)
+        m[wl.walk_at + sp + u32(1)] = term_a(p, t)
+        sp = sp + u32(2)
+      }
+    } | { }
+    keep: Bool = leaf && (!chain || op == BOP_XOR)
+    (keep && n != NONE) ? {
+      n >= wl.chain_cap ? { n = NONE } | {
+        m[wl.leaves_at + n] = t
+        n = n + u32(1)
+      }
+    } | { }
+    }
+  }
+  n
+}
+
+// sort_set sorts n words of the operand set in place (insertion sort; the
+// sets are a chain's operands).
+sort_set: (wl: Wl, m: [*]u32, n: u32): () {
+  i: u32 = 1
+  while i < n {
+    v: u32 = m[wl.set_at + i]
+    j: u32 = i
+    while j > u32(0) && m[wl.set_at + j - u32(1)] > v {
+      m[wl.set_at + j] = m[wl.set_at + j - u32(1)]
+      j = j - u32(1)
+    }
+    m[wl.set_at + j] = v
+    i = i + u32(1)
+  }
+}
+
+// wl_bitop interns the bit-op atom over the first n operands of the set
+// (sorted, distinct) and returns its form at width w.
+wl_bitop: (wl: Wl, m: [*]u32, tag: u32, w: u32, c: u64, n: u32): u32 {
+  wl_begin(wl, m, WR_ATOM)
+  wl_push(wl, m, tag)
+  wl_push(wl, m, w)
+  wl_push(wl, m, u32_trunc_u64(c & u64(0xFFFFFFFF)))
+  wl_push(wl, m, u32_trunc_u64(c >> u64(32)))
+  i: u32 = 0
+  while i < n {
+    wl_push(wl, m, m[wl.set_at + i])
+    i = i + u32(1)
+  }
+  wl_atom_form(wl, m, wl_intern(wl, m), w)
+}
+
+// set_push appends a form to the operand set: false past its room.
+set_push: (wl: Wl, m: [*]u32, n: u32, f: u32): u32 {
+  n >= wl.chain_cap * u32(2) ? { wl_fail(wl, m); n } | {
+    m[wl.set_at + n] = f
+    n + u32(1)
+  }
+}
+
+// wl_bitwise normalizes a chain of one bitwise operation at width w
+// (asm/wordlevel.go normalizeXor, normalizeAnd, normalizeOr): NONE while
+// a leaf's form is missing (pushed). XOR keeps the operands of odd
+// multiplicity and folds the constants; AND and OR fold the constants,
+// cancel complements, absorb, and keep the distinct operands.
+wl_bitwise: (wl: Wl, m: [*]u32, p: []u32, t: u32, op: u32, w: u32): u32 {
+  wmask: u64 = mask64(w)
+  leaves: u32 = flatten_chain(wl, m, p, t, op, w)
+  leaves == NONE ? { wl_opaque(wl, m, t, w) } | {
+    missing: Bool = false
+    i: u32 = 0
+    while i < leaves {
+      wl_child(wl, m, m[wl.leaves_at + i], w) == NONE ? { missing = true } | { }
+      i = i + u32(1)
+    }
+    missing ? { NONE } | {
+      tag: u32 = op == BOP_XOR ? { WA_XOR } | { op == BOP_AND ? { WA_AND } | { WA_OR } }
+      // The identity and the absorbing constant of the operation.
+      unit: u64 = op == BOP_AND ? { wmask } | { u64(0) }
+      zero: u64 = op == BOP_OR ? { wmask } | { u64(0) }
+      acc: u64 = unit
+      absorbed: Bool = false
+      n: u32 = 0
+      i = u32(0)
+      while i < leaves && !absorbed {
+        f: u32 = wl_memo_get(wl, m, m[wl.leaves_at + i], w)
+        bo: u32 = single_bitop(wl, m, f, tag, w)
+        bo != NONE ? {
+          c: u64 = bitop_const(wl, m, bo)
+          acc = op == BOP_XOR ? { (acc ^ c) & wmask } | { op == BOP_AND ? { acc & c } | { (acc | c) & wmask } }
+          k: u32 = 0
+          while k < bitop_count(wl, m, bo) {
+            n = set_push(wl, m, n, bitop_operand(wl, m, bo, k))
+            k = k + u32(1)
+          }
+        } | {
+          form_is_const(wl, m, f) ? {
+            c: u64 = form_constant(wl, m, f)
+            acc = op == BOP_XOR ? { (acc ^ c) & wmask } | { op == BOP_AND ? { acc & c } | { (acc | c) & wmask } }
+          } | { n = set_push(wl, m, n, f) }
+        }
+        absorbed = op != BOP_XOR && acc == zero
+        i = i + u32(1)
+      }
+      // A constant operand of a bit-op is never in its set (it was folded
+      // there), so every set entry is a non-constant form.
+      absorbed ? { wl_const(wl, m, w, zero) } | {
+        sort_set(wl, m, n)
+        // XOR: pairs cancel; AND, OR: duplicates collapse.
+        kept: u32 = 0
+        i = u32(0)
+        while i < n {
+          f: u32 = m[wl.set_at + i]
+          run: u32 = 1
+          while i + run < n && m[wl.set_at + i + run] == f {
+            run = run + u32(1)
+          }
+          (op != BOP_XOR || run % u32(2) == u32(1)) ? {
+            m[wl.set_at + kept] = f
+            kept = kept + u32(1)
+          } | { }
+          i = i + run
+        }
+        // Complements: x & ^x == 0, x | ^x == all ones.
+        complement: Bool = false
+        op != BOP_XOR ? {
+          a: u32 = 0
+          while a < kept && !complement {
+            b: u32 = 0
+            while b < kept && !complement {
+              complement = a != b && forms_complement(wl, m, m[wl.set_at + a], m[wl.set_at + b], w)
+              b = b + u32(1)
+            }
+            a = a + u32(1)
+          }
+        } | { }
+        complement ? { wl_const(wl, m, w, zero) } | {
+          // Absorption: x & (x | y) == x, and c & (c_or | y) == c when every
+          // bit of c is set in c_or; dually for OR over AND.
+          op != BOP_XOR ? {
+            dual: u32 = op == BOP_AND ? { WA_OR } | { WA_AND }
+            out: u32 = 0
+            a: u32 = 0
+            while a < kept {
+              g: u32 = m[wl.set_at + a]
+              bo: u32 = single_bitop(wl, m, g, dual, w)
+              drop: Bool = false
+              bo != NONE ? {
+                c: u64 = bitop_const(wl, m, bo)
+                drop = op == BOP_AND ? { (acc & (c ^ wmask) & wmask) == u64(0) } | { (c & (acc ^ wmask) & wmask) == u64(0) }
+                k: u32 = 0
+                while !drop && k < bitop_count(wl, m, bo) {
+                  u: u32 = bitop_operand(wl, m, bo, k)
+                  j: u32 = 0
+                  while !drop && j < kept {
+                    drop = m[wl.set_at + j] == u
+                    j = j + u32(1)
+                  }
+                  k = k + u32(1)
+                }
+              } | { }
+              // Absorbed entries are marked, then compacted, so the others
+              // still see them while deciding.
+              drop ? { m[wl.set_at + kept + a] = u32(1) } | { m[wl.set_at + kept + a] = u32(0) }
+              a = a + u32(1)
+            }
+            a = u32(0)
+            while a < kept {
+              m[wl.set_at + kept + a] == u32(0) ? {
+                m[wl.set_at + out] = m[wl.set_at + a]
+                out = out + u32(1)
+              } | { }
+              a = a + u32(1)
+            }
+            kept = out
+          } | { }
+          kept == u32(0) ? { wl_const(wl, m, w, acc) } | {
+            (kept == u32(1) && acc == unit) ? { m[wl.set_at] } | { wl_bitop(wl, m, tag, w, acc, kept) }
+          }
+        }
+      }
+    }
+  }
+}
+
+// --- comparisons and conditionals ------------------------------------------
+
+// cmp_kind: the flag source of a comparison code (0 the subtraction, 1
+// `add:`, 2 `and:`, 3 the IEEE family); cmp_negated: the complementary
+// code, the bare code's low bit flipped (eq ne, hs lo, mi pl, vs vc, hi
+// ls, ge lt, gt le).
+cmp_kind: (code: u32): u32 = code / u32(16)
+cmp_negated: (code: u32): u32 = code ^ u32(1)
+
+// cmp_foldable: a subtraction comparison under one of the ten codes the
+// lowering emits and lower.oak fold_cmp evaluates (eq ne hs lo hi ls ge lt
+// gt le); mi, pl, vs, and vc are never folded or reasoned about here.
+cmp_foldable: (code: u32): Bool = code == CC_EQ || code == CC_NE || code == CC_HS || code == CC_LO || (code >= CC_HI && code <= CC_LE)
+
+// wl_cmp_form: the form at width w of the comparison (code, l, r), the
+// operands' forms given at their own widths and, for the constant cases,
+// at the left operand's width (asm/wordlevel.go formUncached and
+// structural): a constant when both sides are constants or one form, else
+// the comparison's atom, an equality's operands sorted.
+wl_cmp_form: (wl: Wl, m: [*]u32, w: u32, code: u32, cw: u32, lcf: u32, rcf: u32, lo: u32, ro: u32, same_widths: Bool): u32 {
+  folded: Bool = cmp_foldable(code) && cw > u32(0) && cw <= u32(64)
+  (folded && form_is_const(wl, m, lcf) && form_is_const(wl, m, rcf)) ? { wl_const(wl, m, w, fold_cmp(code, form_constant(wl, m, lcf), form_constant(wl, m, rcf), cw)) } | {
+  (folded && lcf == rcf) ? { wl_const(wl, m, w, fold_cmp(code, u64(0), u64(0), cw)) } | {
+    symmetric: Bool = (code == CC_EQ || code == CC_NE) && same_widths
+    a: u32 = (symmetric && ro < lo) ? { ro } | { lo }
+    b: u32 = (symmetric && ro < lo) ? { lo } | { ro }
+    wl_atom3(wl, m, w, WA_CMP, code, a, b)
+  } }
+}
+
+// cmp_canonical: a comparison's code with the canonical bare code of its
+// complementary pair (the even one) for the subtraction, `add:`, and
+// `and:` flags, where each pair is an exact complement; the IEEE family
+// keeps its code (asm/verify.go canonicalIteCond).
+cmp_canonical: (code: u32): u32 = cmp_kind(code) <= u32(2) ? { code & (NONE ^ u32(1)) } | { code }
+
+// --- term forms (asm/wordlevel.go formUncached) ------------------------------
+
+// wl_compute: the form of (t, w) when every operand form it reads is in
+// the memo; otherwise NONE, with the missing ones pushed.
+wl_compute: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32): u32 {
+  kind: u32 = term_kind(p, t)
+  tw: u32 = term_width(p, t)
+  (w == u32(0) || w > u32(64) || tw == u32(0) || tw > u32(64)) ? { wl_opaque(wl, m, t, w) } | {
+  kind == KIND_CONST ? { wl_const(wl, m, w, wterm_value(p, t) & mask64(tw)) } | {
+  kind == KIND_PARAM ? {
+    // The parameter's value at its view: the same leaf at another view
+    // width is another atom; under a binding, the bound value.
+    leaf: u32 = term_a(p, t)
+    bound: u32 = wl_binding(wl, m, leaf)
+    bound != NONE ? {
+      at: u32 = wl.facts_at + bound * WL_FACT_WORDS
+      v: u64 = u64(m[at + u32(2)]) | (u64(m[at + u32(3)]) << u64(32))
+      wl_const(wl, m, w, v & mask64(tw))
+    } | { wl_atom3(wl, m, w, WA_PARAM, leaf, tw, leaf_width(p, leaf)) }
+  } | {
+  tw < w ? {
+    // A narrower term wraps at its own width before it is read wider.
+    inner: u32 = wl_child(wl, m, t, tw)
+    inner == NONE ? { NONE } | {
+      form_is_const(wl, m, inner) ? { wl_const(wl, m, w, form_constant(wl, m, inner)) } | { wl_atom3(wl, m, w, WA_NARROW, inner, u32(0), u32(0)) }
+    }
+  } | {
+  kind == KIND_BINARY ? { wl_binary(wl, m, p, t, w) } | {
+  kind == KIND_ITE ? { wl_ite(wl, m, p, t, w) } | {
+  kind == KIND_CMP ? {
+    a: u32 = term_a(p, t)
+    b: u32 = term_b(p, t)
+    (a == NONE || b == NONE) ? { wl_structural(wl, m, p, t, w) } | {
+      cw: u32 = term_width(p, a)
+      lcf: u32 = (cw > u32(0) && cw <= u32(64)) ? { wl_child(wl, m, a, cw) } | { u32(0) }
+      rcf: u32 = (cw > u32(0) && cw <= u32(64)) ? { wl_child(wl, m, b, cw) } | { u32(0) }
+      lo: u32 = wl_child(wl, m, a, term_width(p, a))
+      ro: u32 = wl_child(wl, m, b, term_width(p, b))
+      (lcf == NONE || rcf == NONE || lo == NONE || ro == NONE) ? { NONE } | {
+        (cw > u32(0) && cw <= u32(64)) ? { wl_cmp_form(wl, m, w, term_op(p, t), cw, lcf, rcf, lo, ro, term_width(p, a) == term_width(p, b)) } | { wl_structural(wl, m, p, t, w) }
+      }
+    }
+  } | {
+  (kind == KIND_FLOAT && term_op(p, t) <= FOP_SDIV && term_a(p, t) != NONE) ? { wl_float(wl, m, p, t, w) } | { wl_structural(wl, m, p, t, w) } } } } } } } }
+}
+
+// wl_float: an operation's form at width w: its value when every operand
+// is a constant, else its atom.
+wl_float: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32): u32 {
+  a: u32 = term_a(p, t)
+  b: u32 = term_b(p, t)
+  c: u32 = term_c(p, t)
+  in_range: Bool = term_width(p, a) > u32(0) && term_width(p, a) <= u32(64) && (b == NONE || (term_width(p, b) > u32(0) && term_width(p, b) <= u32(64))) && (c == NONE || (term_width(p, c) > u32(0) && term_width(p, c) <= u32(64)))
+  !in_range ? { wl_structural(wl, m, p, t, w) } | {
+    fa: u32 = wl_child(wl, m, a, term_width(p, a))
+    fb: u32 = b == NONE ? { u32(0) } | { wl_child(wl, m, b, term_width(p, b)) }
+    fc: u32 = c == NONE ? { u32(0) } | { wl_child(wl, m, c, term_width(p, c)) }
+    (fa == NONE || fb == NONE || fc == NONE) ? { NONE } | {
+      fixed: Bool = form_is_const(wl, m, fa) && (b == NONE || form_is_const(wl, m, fb)) && (c == NONE || form_is_const(wl, m, fc))
+      fixed ? {
+        va: u64 = form_constant(wl, m, fa)
+        vb: u64 = b == NONE ? { u64(0) } | { form_constant(wl, m, fb) }
+        vc: u64 = c == NONE ? { u64(0) } | { form_constant(wl, m, fc) }
+        wl_const(wl, m, w, float_eval(term_op(p, t), term_width(p, t), va, vb, vc, term_width(p, a)) & mask64(w))
+      } | { wl_structural(wl, m, p, t, w) }
+    }
+  }
+}
+
+// wl_binary: a binary operation's form at width w.
+wl_binary: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32): u32 {
+  op: u32 = term_op(p, t)
+  a: u32 = term_a(p, t)
+  b: u32 = term_b(p, t)
+  tw: u32 = term_width(p, t)
+  wmask: u64 = mask64(w)
+  // Through the sign and zero extension idioms when the low w bits sit
+  // below the shift.
+  inner: u32 = extension_inner(p, t, w, false)
+  inner != NONE ? { wl_child(wl, m, inner, w) } | {
+  (a == NONE || b == NONE) ? { wl_structural(wl, m, p, t, w) } | {
+  (op == BOP_ADD || op == BOP_SUB) ? {
+    // The low w bits of a sum or difference are those of its operands'.
+    l: u32 = wl_child(wl, m, a, w)
+    r: u32 = wl_child(wl, m, b, w)
+    (l == NONE || r == NONE) ? { NONE } | { wl_combine(wl, m, l, r, op == BOP_SUB) }
+  } | {
+  op == BOP_MUL ? {
+    l: u32 = wl_child(wl, m, a, w)
+    r: u32 = wl_child(wl, m, b, w)
+    (l == NONE || r == NONE) ? { NONE } | {
+      product: u32 = wl_multiply(wl, m, l, r)
+      product != NONE ? { product } | {
+        x: u32 = l < r ? { l } | { r }
+        y: u32 = l < r ? { r } | { l }
+        wl_atom3(wl, m, w, WA_MUL, w, x, y)
+      }
+    }
+  } | {
+  (op == BOP_AND || op == BOP_OR || op == BOP_XOR) ? { wl_bitwise(wl, m, p, t, op, w) } | {
+    // A shift left by a constant is a multiplication by 2^(k mod width).
+    r: u32 = op == BOP_SHL ? { wl_child(wl, m, b, tw) } | { u32(0) }
+    r == NONE ? { NONE } | {
+      (op == BOP_SHL && form_is_const(wl, m, r)) ? {
+        l: u32 = wl_child(wl, m, a, w)
+        l == NONE ? { NONE } | { wl_scale(wl, m, l, u64(1) << (form_constant(wl, m, r) % u64(tw))) }
+      } | {
+        // Constant operands fold; anything else is an atom.
+        lcf: u32 = wl_child(wl, m, a, tw)
+        rcf: u32 = wl_child(wl, m, b, tw)
+        (lcf == NONE || rcf == NONE) ? { NONE } | {
+          (form_is_const(wl, m, lcf) && form_is_const(wl, m, rcf) && op <= BOP_CLS) ? { wl_const(wl, m, w, fold_binary(op, form_constant(wl, m, lcf), form_constant(wl, m, rcf), tw) & wmask) } | { wl_structural(wl, m, p, t, w) }
+        }
+      }
+    }
+  } } } } }
+}
+
+// wl_ite: a conditional's form at width w: the chosen arm's when the
+// condition is a constant, the arms' when they agree, else the
+// conditional's atom over its canonical condition.
+wl_ite: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32): u32 {
+  cnd: u32 = term_c(p, t)
+  a: u32 = term_a(p, t)
+  b: u32 = term_b(p, t)
+  (cnd == NONE || a == NONE || b == NONE) ? { wl_structural(wl, m, p, t, w) } | {
+    cf: u32 = wl_child(wl, m, cnd, term_width(p, cnd))
+    cf == NONE ? { NONE } | {
+      form_is_const(wl, m, cf) ? { wl_child(wl, m, (form_constant(wl, m, cf) & u64(1)) != u64(0) ? { a } | { b }, w) } | {
+        lf: u32 = wl_child(wl, m, a, w)
+        rf: u32 = wl_child(wl, m, b, w)
+        (lf == NONE || rf == NONE) ? { NONE } | {
+          lf == rf ? { lf } | {
+            // The condition without its 1-bit negations, each swapping the
+            // arms.
+            c: u32 = cnd
+            swapped: Bool = false
+            stripping: Bool = true
+            while stripping {
+              ca: u32 = term_a(p, c)
+              cb: u32 = term_b(p, c)
+              isxor: Bool = term_kind(p, c) == KIND_BINARY && term_op(p, c) == BOP_XOR && term_width(p, c) == u32(1)
+              (isxor && is_const_term(p, cb) && wterm_value(p, cb) == u64(1) && ca != NONE && term_width(p, ca) == u32(1)) ? { c = ca; swapped = !swapped } | {
+                (isxor && is_const_term(p, ca) && wterm_value(p, ca) == u64(1) && cb != NONE && term_width(p, cb) == u32(1)) ? { c = cb; swapped = !swapped } | { stripping = false }
+              }
+            }
+            l: u32 = swapped ? { b } | { a }
+            r: u32 = swapped ? { a } | { b }
+            lo: u32 = wl_child(wl, m, l, term_width(p, l))
+            ro: u32 = wl_child(wl, m, r, term_width(p, r))
+            condf: u32 = wl_cond_form(wl, m, p, c)
+            condf == NONE ? { NONE } | {
+              (lo == NONE || ro == NONE) ? { NONE } | {
+                // A canonical comparison may have flipped: swap once more.
+                flip: Bool = wl_cond_flips(p, c)
+                x: u32 = flip ? { ro } | { lo }
+                y: u32 = flip ? { lo } | { ro }
+                wl_begin(wl, m, WR_ATOM)
+                wl_push(wl, m, WA_ITE)
+                wl_push(wl, m, term_width(p, t))
+                wl_push(wl, m, condf)
+                wl_push(wl, m, x)
+                wl_push(wl, m, y)
+                wl_atom_form(wl, m, wl_intern(wl, m), w)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// wl_cond_flips: whether a conditional's (stripped) condition is a
+// comparison whose canonical code is its complement.
+wl_cond_flips: (p: []u32, c: u32): Bool {
+  (term_kind(p, c) == KIND_CMP && term_a(p, c) != NONE && term_b(p, c) != NONE) ? { cmp_canonical(term_op(p, c)) != term_op(p, c) } | { false }
+}
+
+// wl_cond_form: the form of a conditional's stripped condition: a
+// comparison under its canonical code at width 1, anything else its own
+// form at its width.
+wl_cond_form: (wl: Wl, m: [*]u32, p: []u32, c: u32): u32 {
+  (term_kind(p, c) == KIND_CMP && term_a(p, c) != NONE && term_b(p, c) != NONE) ? {
+    a: u32 = term_a(p, c)
+    b: u32 = term_b(p, c)
+    cw: u32 = term_width(p, a)
+    lcf: u32 = (cw > u32(0) && cw <= u32(64)) ? { wl_child(wl, m, a, cw) } | { u32(0) }
+    rcf: u32 = (cw > u32(0) && cw <= u32(64)) ? { wl_child(wl, m, b, cw) } | { u32(0) }
+    lo: u32 = wl_child(wl, m, a, term_width(p, a))
+    ro: u32 = wl_child(wl, m, b, term_width(p, b))
+    (lcf == NONE || rcf == NONE || lo == NONE || ro == NONE) ? { NONE } | {
+      (cw > u32(0) && cw <= u32(64)) ? { wl_cmp_form(wl, m, u32(1), cmp_canonical(term_op(p, c)), cw, lcf, rcf, lo, ro, term_width(p, a) == term_width(p, b)) } | {
+        wl_atom3(wl, m, u32(1), WA_OPAQUE, c, u32(1), u32(1))
+      }
+    }
+  } | { wl_child(wl, m, c, term_width(p, c)) }
+}
+
+// wl_structural: the atom of a term the forms do not open: its kind,
+// operation, width, value words, and its operands' forms at their own
+// widths.
+wl_structural: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32): u32 {
+  kind: u32 = term_kind(p, t)
+  a: u32 = term_a(p, t)
+  b: u32 = term_b(p, t)
+  c: u32 = term_c(p, t)
+  // A select's index keys at its own width, where the Go rung reads its
+  // low 32 bits: never fewer bits than the index has.
+  aw: u32 = a == NONE ? { u32(0) } | { term_width(p, a) }
+  fa: u32 = (a == NONE || aw == u32(0) || aw > u32(64)) ? { u32(0) } | { wl_child(wl, m, a, aw) }
+  fb: u32 = (b == NONE || kind == KIND_SELECT || term_width(p, b) == u32(0) || term_width(p, b) > u32(64)) ? { u32(0) } | { wl_child(wl, m, b, term_width(p, b)) }
+  fc: u32 = (c == NONE || kind == KIND_SELECT || term_width(p, c) == u32(0) || term_width(p, c) > u32(64)) ? { u32(0) } | { wl_child(wl, m, c, term_width(p, c)) }
+  // An operand outside the algebra keys by its term.
+  wide: Bool = (a != NONE && fa == u32(0)) || (b != NONE && kind != KIND_SELECT && fb == u32(0)) || (c != NONE && kind != KIND_SELECT && fc == u32(0))
+  (fa == NONE || fb == NONE || fc == NONE) ? { NONE } | {
+    wide ? { wl_opaque(wl, m, t, w) } | {
+      wl_begin(wl, m, WR_ATOM)
+      wl_push(wl, m, WA_STRUCT)
+      wl_push(wl, m, kind)
+      wl_push(wl, m, term_op(p, t))
+      wl_push(wl, m, term_width(p, t))
+      wl_push(wl, m, term_vlo(p, t))
+      wl_push(wl, m, term_vhi(p, t))
+      wl_push(wl, m, a == NONE ? { NONE } | { fa })
+      wl_push(wl, m, (b == NONE || kind == KIND_SELECT) ? { NONE } | { fb })
+      wl_push(wl, m, (c == NONE || kind == KIND_SELECT) ? { NONE } | { fc })
+      wl_atom_form(wl, m, wl_intern(wl, m), w)
+    }
+  }
+}
+
+// --- facts (asm/wordlevel.go wordFacts) --------------------------------------
+
+// The facts in force are a stack, so a branch's facts are dropped by
+// restoring its depth (where the Go rung clones its maps).
+WF_TRUE: u32 = 1
+WF_FALSE: u32 = 2
+WF_NONZERO: u32 = 3
+// A parameter bound to a value: the leaf, the value's low and high words.
+// A binding starts a new epoch (WS_EPOCH), which the memo keys by.
+WF_BIND: u32 = 4
+
+fact_has: (wl: Wl, m: [*]u32, kind: u32, a: u32, b: u32): Bool {
+  n: u32 = wst(wl, m, WS_FACTS)
+  found: Bool = false
+  i: u32 = 0
+  while i < n && !found {
+    at: u32 = wl.facts_at + i * WL_FACT_WORDS
+    found = m[at] == kind && m[at + u32(1)] == a && m[at + u32(2)] == b
+    i = i + u32(1)
+  }
+  found
+}
+
+fact_push: (wl: Wl, m: [*]u32, kind: u32, a: u32, b: u32): () {
+  n: u32 = wst(wl, m, WS_FACTS)
+  n >= wl.facts_cap ? { wl_fail(wl, m) } | {
+    at: u32 = wl.facts_at + n * WL_FACT_WORDS
+    m[at] = kind
+    m[at + u32(1)] = a
+    m[at + u32(2)] = b
+    m[at + u32(3)] = u32(0)
+    set_wst(wl, m, WS_FACTS, n + u32(1))
+  }
+}
+
+// wl_binding: the fact binding the leaf, or NONE.
+wl_binding: (wl: Wl, m: [*]u32, leaf: u32): u32 {
+  found: u32 = NONE
+  wst(wl, m, WS_EPOCH) == u32(0) ? { } | {
+    i: u32 = wst(wl, m, WS_FACTS)
+    while i > u32(0) && found == NONE {
+      i = i - u32(1)
+      at: u32 = wl.facts_at + i * WL_FACT_WORDS
+      (m[at] == WF_BIND && m[at + u32(1)] == leaf) ? { found = i } | { }
+    }
+  }
+  found
+}
+
+// wl_bind binds a leaf to a value: a new epoch.
+wl_bind: (wl: Wl, m: [*]u32, leaf: u32, v: u64): () {
+  fact_push(wl, m, WF_BIND, leaf, u32_trunc_u64(v & u64(0xFFFFFFFF)))
+  wl_failed(wl, m) ? { } | {
+    at: u32 = wl.facts_at + (wst(wl, m, WS_FACTS) - u32(1)) * WL_FACT_WORDS
+    m[at + u32(3)] = u32_trunc_u64(v >> u64(32))
+    epoch: u32 = wst(wl, m, WS_EPOCH_NEXT) + u32(1)
+    set_wst(wl, m, WS_EPOCH_NEXT, epoch)
+    set_wst(wl, m, WS_EPOCH, epoch)
+  }
+}
+
+// wl_set_facts restores the facts to depth n, and with them the epoch of
+// the bindings that remain.
+wl_set_facts: (wl: Wl, m: [*]u32, n: u32): () {
+  before: u32 = wst(wl, m, WS_FACTS)
+  set_wst(wl, m, WS_FACTS, n)
+  // Dropping a binding returns to a binding set with no epoch of its
+  // own: issue a fresh one (or none, without bindings).
+  dropped: Bool = false
+  i: u32 = n
+  while i < before && !dropped {
+    dropped = m[wl.facts_at + i * WL_FACT_WORDS] == WF_BIND
+    i = i + u32(1)
+  }
+  dropped ? {
+    any: Bool = false
+    j: u32 = 0
+    while j < n && !any {
+      any = m[wl.facts_at + j * WL_FACT_WORDS] == WF_BIND
+      j = j + u32(1)
+    }
+    any ? {
+      epoch: u32 = wst(wl, m, WS_EPOCH_NEXT) + u32(1)
+      set_wst(wl, m, WS_EPOCH_NEXT, epoch)
+      set_wst(wl, m, WS_EPOCH, epoch)
+    } | { set_wst(wl, m, WS_EPOCH, u32(0)) }
+  } | { }
+}
+
+contradicted: (wl: Wl, m: [*]u32): Bool = wst(wl, m, WS_CONTRADICTION) != u32(0)
+contradict: (wl: Wl, m: [*]u32): () { set_wst(wl, m, WS_CONTRADICTION, u32(1)) }
+
+mark_bool: (wl: Wl, m: [*]u32, key: u32, val: Bool): () {
+  fact_has(wl, m, val ? { WF_FALSE } | { WF_TRUE }, key, u32(0)) ? { contradict(wl, m) } | { }
+  fact_push(wl, m, val ? { WF_TRUE } | { WF_FALSE }, key, u32(0))
+}
+
+mark_nonzero: (wl: Wl, m: [*]u32, w: u32, f: u32): () {
+  form_is_const(wl, m, f) ? {
+    form_constant(wl, m, f) == u64(0) ? { contradict(wl, m) } | { }
+  } | { fact_push(wl, m, WF_NONZERO, w, f) }
+}
+
+is_nonzero: (wl: Wl, m: [*]u32, w: u32, f: u32): Bool = form_is_const(wl, m, f) ? { form_constant(wl, m, f) != u64(0) } | { fact_has(wl, m, WF_NONZERO, w, f) }
+
+// wl_cmp_key: the key of a subtraction comparison under which its
+// symmetric spellings meet (asm/wordlevel.go canonicalCmpKey): an
+// equality's operands sorted, hs, hi, ge, gt as ls, lo, le, lt swapped.
+wl_cmp_key: (wl: Wl, m: [*]u32, code: u32, lf: u32, rf: u32): u32 {
+  swap: Bool = code == CC_HS || code == CC_HI || code == CC_GE || code == CC_GT
+  op: u32 = code == CC_HS ? { CC_LS } | { code == CC_HI ? { CC_LO } | { code == CC_GE ? { CC_LE } | { code == CC_GT ? { CC_LT } | { code } } } }
+  sorted: Bool = (code == CC_EQ || code == CC_NE) && rf < lf
+  l: u32 = (swap || sorted) ? { rf } | { lf }
+  r: u32 = (swap || sorted) ? { lf } | { rf }
+  wl_begin(wl, m, WR_ATOM)
+  wl_push(wl, m, WA_CMPKEY)
+  wl_push(wl, m, op)
+  wl_push(wl, m, l)
+  wl_push(wl, m, r)
+  wl_intern(wl, m)
+}
+
+wl_visit: (wl: Wl, m: [*]u32): Bool {
+  v: u32 = wst(wl, m, WS_VISITS)
+  v > u32(0) ? { set_wst(wl, m, WS_VISITS, v - u32(1)); true } | { false }
+}
+
+// wl_record adds the facts that the 1-bit term t equals want implies
+// (asm/wordlevel.go record): its form's truth, through negations and
+// the conjuncts of a true AND or the disjuncts of a false OR, and for a
+// subtraction comparison its canonical keys, a contradiction, and the
+// operands it shows nonzero. A worklist replaces the recursion: the
+// facts are a set, so their order does not matter.
+wl_record: (wl: Wl, m: [*]u32, p: []u32, root: u32, root_want: Bool, root_depth: u32): () {
+  rsp: u32 = 1
+  m[wl.rec_at] = root
+  m[wl.rec_at + u32(1)] = root_want ? { u32(1) } | { u32(0) }
+  m[wl.rec_at + u32(2)] = root_depth
+  while rsp > u32(0) && !wl_failed(wl, m) {
+    rsp = rsp - u32(1)
+    at: u32 = wl.rec_at + rsp * u32(3)
+    t0: u32 = m[at]
+    want: Bool = m[at + u32(1)] != u32(0)
+    depth: u32 = m[at + u32(2)]
+    (t0 == NONE || depth == u32(0) || contradicted(wl, m) || !wl_visit(wl, m)) ? { } | {
+      t: u32 = strip_low_mask(p, t0, u32(1))
+      t == NONE ? { } | {
+      kind: u32 = term_kind(p, t)
+      kind == KIND_CONST ? {
+        ((wterm_value(p, t) & u64(1)) == u64(1)) != want ? { contradict(wl, m) } | { }
+      } | {
+        mark_bool(wl, m, wl_form(wl, m, p, t, u32(1)), want)
+        a: u32 = term_a(p, t)
+        b: u32 = term_b(p, t)
+        op: u32 = term_op(p, t)
+        // The children to add, at most two.
+        c1: u32 = NONE
+        w1: Bool = want
+        c2: u32 = NONE
+        w2: Bool = want
+        kind == KIND_BINARY ? {
+          op == BOP_XOR ? {
+            is_const_term(p, b) ? {
+              c1 = a
+              w1 = ((wterm_value(p, b) & u64(1)) == u64(1)) != want
+            } | {
+              is_const_term(p, a) ? {
+                c1 = b
+                w1 = ((wterm_value(p, a) & u64(1)) == u64(1)) != want
+              } | { }
+            }
+          } | {
+            (op == BOP_AND && want) || (op == BOP_OR && !want) ? {
+              c1 = a
+              c2 = b
+            } | { }
+          }
+        } | {
+          kind == KIND_CMP ? { wl_record_cmp(wl, m, p, t, want) } | { }
+        }
+        c1 != NONE ? {
+          rsp + u32(1) > wl.rec_cap ? { wl_fail(wl, m) } | {
+            m[wl.rec_at + rsp * u32(3)] = c1
+            m[wl.rec_at + rsp * u32(3) + u32(1)] = w1 ? { u32(1) } | { u32(0) }
+            m[wl.rec_at + rsp * u32(3) + u32(2)] = depth - u32(1)
+            rsp = rsp + u32(1)
+          }
+        } | { }
+        c2 != NONE ? {
+          rsp + u32(1) > wl.rec_cap ? { wl_fail(wl, m) } | {
+            m[wl.rec_at + rsp * u32(3)] = c2
+            m[wl.rec_at + rsp * u32(3) + u32(1)] = w2 ? { u32(1) } | { u32(0) }
+            m[wl.rec_at + rsp * u32(3) + u32(2)] = depth - u32(1)
+            rsp = rsp + u32(1)
+          }
+        } | { }
+      }
+      }
+    }
+  }
+}
+
+// wl_record_cmp: the facts of a subtraction comparison that is `want`.
+wl_record_cmp: (wl: Wl, m: [*]u32, p: []u32, t: u32, want: Bool): () {
+  code: u32 = term_op(p, t)
+  a: u32 = term_a(p, t)
+  b: u32 = term_b(p, t)
+  w: u32 = a == NONE ? { u32(0) } | { term_width(p, a) }
+  (!cmp_foldable(code) || a == NONE || b == NONE || w == u32(0) || w > u32(64)) ? { } | {
+    eff: u32 = want ? { code } | { cmp_negated(code) }
+    lf: u32 = wl_form(wl, m, p, a, w)
+    rf: u32 = wl_form(wl, m, p, b, w)
+    mark_bool(wl, m, wl_cmp_key(wl, m, eff, lf, rf), true)
+    mark_bool(wl, m, wl_cmp_key(wl, m, cmp_negated(eff), lf, rf), false)
+    lconst: Bool = form_is_const(wl, m, lf)
+    rconst: Bool = form_is_const(wl, m, rf)
+    lv: u64 = form_constant(wl, m, lf)
+    rv: u64 = form_constant(wl, m, rf)
+    (lconst && rconst && fold_cmp(eff, lv, rv, w) == u64(0)) ? { contradict(wl, m) } | {
+    (lf == rf && fold_cmp(eff, u64(0), u64(0), w) == u64(0)) ? { contradict(wl, m) } | {
+      eff == CC_EQ ? {
+        rconst ? { wl_bind_view(wl, m, p, a, w, rv) } | { }
+        (lconst && !rconst) ? { wl_bind_view(wl, m, p, b, w, lv) } | { }
+      } | { }
+      sign: u64 = u64(1) << u64(w - u32(1))
+      eff == CC_NE ? {
+        (rconst && rv == u64(0)) ? { mark_nonzero(wl, m, w, lf) } | { }
+        (lconst && lv == u64(0)) ? { mark_nonzero(wl, m, w, rf) } | { }
+      } | {
+      eff == CC_EQ ? {
+        (rconst && rv != u64(0)) ? { mark_nonzero(wl, m, w, lf) } | { }
+        (lconst && lv != u64(0)) ? { mark_nonzero(wl, m, w, rf) } | { }
+      } | {
+      eff == CC_HI ? { mark_nonzero(wl, m, w, lf) } | {
+      eff == CC_LO ? { mark_nonzero(wl, m, w, rf) } | {
+      eff == CC_HS ? { (rconst && rv != u64(0)) ? { mark_nonzero(wl, m, w, lf) } | { } } | {
+      eff == CC_LS ? { (lconst && lv != u64(0)) ? { mark_nonzero(wl, m, w, rf) } | { } } | {
+      eff == CC_GT ? { (rconst && (rv & sign) == u64(0)) ? { mark_nonzero(wl, m, w, lf) } | { } } | {
+      eff == CC_LT ? { (rconst && (rv == u64(0) || (rv & sign) != u64(0))) ? { mark_nonzero(wl, m, w, lf) } | { } } | {
+      eff == CC_GE ? { (rconst && rv != u64(0) && (rv & sign) == u64(0)) ? { mark_nonzero(wl, m, w, lf) } | { } } | {
+      eff == CC_LE ? { (rconst && (rv & sign) != u64(0)) ? { mark_nonzero(wl, m, w, lf) } | { } } | { } } } } } } } } } }
+    } }
+  }
+}
+
+// --- the claim discharge (asm/wordlevel.go holds) ---------------------------
+
+// flatten_bool gathers the items of a 1-bit chain of op (AND or OR) into
+// the items, each a term and a polarity: through 1-bit negations, and
+// through the dual operation under a negation (De Morgan), each node
+// once per polarity (asm/wordlevel.go flattenBoolOp). Returns the count,
+// or NONE when the visits ran out.
+flatten_bool: (wl: Wl, m: [*]u32, p: []u32, root: u32, op: u32): u32 {
+  gen: u32 = wst(wl, m, WS_BMARK) + u32(1)
+  set_wst(wl, m, WS_BMARK, gen)
+  dual: u32 = op == BOP_AND ? { BOP_OR } | { BOP_AND }
+  base: u32 = wst(wl, m, WS_ITEMS)
+  n: u32 = 0
+  sp: u32 = 1
+  m[wl.bwalk_at] = root
+  m[wl.bwalk_at + u32(1)] = u32(0)
+  out_of_visits: Bool = false
+  while sp > u32(0) && !out_of_visits && !wl_failed(wl, m) {
+    sp = sp - u32(1)
+    t: u32 = m[wl.bwalk_at + sp * u32(2)]
+    neg: u32 = m[wl.bwalk_at + sp * u32(2) + u32(1)]
+    (t == NONE || m[wl.bmarks_at + t * u32(2) + neg] == gen) ? { } | {
+      !wl_visit(wl, m) ? { out_of_visits = true } | {
+        m[wl.bmarks_at + t * u32(2) + neg] = gen
+        inner: u32 = strip_low_mask(p, t, u32(1))
+        inner == NONE ? { } | {
+          ia: u32 = term_a(p, inner)
+          ib: u32 = term_b(p, inner)
+          iop: u32 = term_op(p, inner)
+          binary: Bool = term_kind(p, inner) == KIND_BINARY
+          // The children to walk instead of a leaf, at most two.
+          c1: u32 = NONE
+          n1: u32 = neg
+          c2: u32 = NONE
+          (binary && iop == BOP_XOR && is_const_term(p, ib)) ? {
+            c1 = ia
+            n1 = neg ^ u32_trunc_u64(wterm_value(p, ib) & u64(1))
+          } | {
+          (binary && iop == BOP_XOR && is_const_term(p, ia)) ? {
+            c1 = ib
+            n1 = neg ^ u32_trunc_u64(wterm_value(p, ia) & u64(1))
+          } | {
+          (binary && ia != NONE && ib != NONE && ((neg == u32(0) && iop == op) || (neg == u32(1) && iop == dual))) ? {
+            c1 = ia
+            c2 = ib
+          } | { } } }
+          (c1 == NONE && c2 == NONE && !(binary && iop == BOP_XOR && (is_const_term(p, ib) || is_const_term(p, ia)))) ? {
+            // A leaf: the term itself under its polarity.
+            base + n + u32(1) > wl.items_cap ? { wl_fail(wl, m) } | {
+              m[wl.items_at + (base + n) * u32(2)] = t
+              m[wl.items_at + (base + n) * u32(2) + u32(1)] = neg
+              n = n + u32(1)
+            }
+          } | {
+            sp + u32(2) > wl.chain_cap * u32(2) ? { wl_fail(wl, m) } | {
+              c2 != NONE ? {
+                m[wl.bwalk_at + sp * u32(2)] = c2
+                m[wl.bwalk_at + sp * u32(2) + u32(1)] = neg
+                sp = sp + u32(1)
+              } | { }
+              c1 != NONE ? {
+                m[wl.bwalk_at + sp * u32(2)] = c1
+                m[wl.bwalk_at + sp * u32(2) + u32(1)] = n1
+                sp = sp + u32(1)
+              } | { }
+            }
+          }
+        }
+      }
+    }
+  }
+  out_of_visits ? { NONE } | {
+    set_wst(wl, m, WS_ITEMS, base + n)
+    n
+  }
+}
+
+item_term: (wl: Wl, m: [*]u32, base: u32, i: u32): u32 = m[wl.items_at + (base + i) * u32(2)]
+item_neg: (wl: Wl, m: [*]u32, base: u32, i: u32): Bool = m[wl.items_at + (base + i) * u32(2) + u32(1)] != u32(0)
+
+// Frame words.
+HW_T: u32 = 0
+HW_WANT: u32 = 1
+HW_DEPTH: u32 = 2
+HW_PHASE: u32 = 3
+HW_FACTS: u32 = 4
+HW_CONTRA: u32 = 5
+HW_I: u32 = 6
+HW_N: u32 = 7
+HW_BASE: u32 = 8
+
+// Phases: 0 the entry; 1 a true AND's left conjunct answered; 2 a false
+// OR's left disjunct answered; 3 an item of a flattened chain answered; 4
+// a conditional's then arm answered; 5 its else arm answered.
+hold_frame: (wl: Wl, sp: u32): u32 = wl.hold_at + (sp - u32(1)) * WH_WORDS
+
+hold_push: (wl: Wl, m: [*]u32, sp: u32, t: u32, want: Bool, depth: u32): u32 {
+  sp >= wl.hold_cap ? { wl_fail(wl, m); sp } | {
+    fr: u32 = wl.hold_at + sp * WH_WORDS
+    m[fr + HW_T] = t
+    m[fr + HW_WANT] = want ? { u32(1) } | { u32(0) }
+    m[fr + HW_DEPTH] = depth
+    m[fr + HW_PHASE] = u32(0)
+    m[fr + HW_FACTS] = wst(wl, m, WS_FACTS)
+    m[fr + HW_CONTRA] = wst(wl, m, WS_CONTRADICTION)
+    m[fr + HW_I] = u32(0)
+    m[fr + HW_N] = u32(0)
+    m[fr + HW_BASE] = wst(wl, m, WS_ITEMS)
+    sp + u32(1)
+  }
+}
+
+hold_restore: (wl: Wl, m: [*]u32, fr: u32): () {
+  wl_set_facts(wl, m, m[fr + HW_FACTS])
+  set_wst(wl, m, WS_CONTRADICTION, m[fr + HW_CONTRA])
+}
+
+// hold_tail replaces a frame's question by (t, want, depth): its answer
+// is the frame's.
+hold_tail: (m: [*]u32, fr: u32, t: u32, want: Bool, depth: u32): () {
+  m[fr + HW_T] = t
+  m[fr + HW_WANT] = want ? { u32(1) } | { u32(0) }
+  m[fr + HW_DEPTH] = depth
+  m[fr + HW_PHASE] = u32(0)
+}
+
+// wl_holds: whether the 1-bit term root is `want` for every input under
+// the facts in force (asm/wordlevel.go holds). False declines. The facts
+// are as they were when it returns.
+wl_holds: (wl: Wl, m: [*]u32, p: []u32, root: u32, root_want: Bool, root_depth: u32): Bool {
+  sp: u32 = hold_push(wl, m, u32(0), root, root_want, root_depth)
+  result: Bool = false
+  while sp > u32(0) && !wl_failed(wl, m) {
+    fr: u32 = hold_frame(wl, sp)
+    phase: u32 = m[fr + HW_PHASE]
+    want: Bool = m[fr + HW_WANT] != u32(0)
+    depth: u32 = m[fr + HW_DEPTH]
+    // done: the frame answered (result holds the answer); push: a child
+    // to ask (the frame waits in its new phase).
+    done: Bool = false
+    answer: Bool = false
+    child: u32 = NONE
+    child_want: Bool = false
+    phase == u32(0) ? {
+      t0: u32 = m[fr + HW_T]
+      (t0 == NONE || depth == u32(0) || !wl_visit(wl, m)) ? { done = true } | {
+      contradicted(wl, m) ? { done = true; answer = true } | {
+        t: u32 = strip_low_mask(p, t0, u32(1))
+        t == NONE ? { done = true } | {
+          m[fr + HW_T] = t
+          key: u32 = wl_form(wl, m, p, t, u32(1))
+          fact_has(wl, m, want ? { WF_TRUE } | { WF_FALSE }, key, u32(0)) ? { done = true; answer = true } | {
+            kind: u32 = term_kind(p, t)
+            a: u32 = term_a(p, t)
+            b: u32 = term_b(p, t)
+            op: u32 = term_op(p, t)
+            kind == KIND_CONST ? {
+              done = true
+              answer = ((wterm_value(p, t) & u64(1)) == u64(1)) == want
+            } | {
+            (kind == KIND_BINARY && op == BOP_XOR) ? {
+              is_const_term(p, b) ? { hold_tail(m, fr, a, ((wterm_value(p, b) & u64(1)) == u64(1)) != want, depth - u32(1)) } | {
+                is_const_term(p, a) ? { hold_tail(m, fr, b, ((wterm_value(p, a) & u64(1)) == u64(1)) != want, depth - u32(1)) } | { done = true }
+              }
+            } | {
+            (kind == KIND_BINARY && (op == BOP_AND || op == BOP_OR)) ? {
+              a == b ? { hold_tail(m, fr, a, want, depth - u32(1)) } | {
+                // A true AND or a false OR: each side alone.
+                pairwise: Bool = (op == BOP_AND) == want
+                pairwise ? {
+                  m[fr + HW_I] = b
+                  m[fr + HW_PHASE] = op == BOP_AND ? { u32(1) } | { u32(2) }
+                  child = a
+                  child_want = want
+                } | {
+                  // A false AND or a true OR: every item assumed the other
+                  // way; a contradiction, or one item forced, establishes it.
+                  n: u32 = flatten_bool(wl, m, p, t, op)
+                  (n == NONE || n == u32(0)) ? { done = true } | {
+                    m[fr + HW_N] = n
+                    assume: Bool = op == BOP_AND
+                    i: u32 = 0
+                    while i < n && !contradicted(wl, m) && !wl_failed(wl, m) {
+                      wl_record(wl, m, p, item_term(wl, m, m[fr + HW_BASE], i), assume != item_neg(wl, m, m[fr + HW_BASE], i), u32(16))
+                      i = i + u32(1)
+                    }
+                    contradicted(wl, m) ? { done = true; answer = true } | {
+                      m[fr + HW_PHASE] = u32(3)
+                      m[fr + HW_I] = u32(0)
+                      child = item_term(wl, m, m[fr + HW_BASE], u32(0))
+                      child_want = want != item_neg(wl, m, m[fr + HW_BASE], u32(0))
+                    }
+                  }
+                }
+              }
+            } | {
+            kind == KIND_ITE ? {
+              c: u32 = term_c(p, t)
+              (c == NONE || a == NONE || b == NONE || !(term_width(p, c) == u32(1) || term_kind(p, c) == KIND_CMP)) ? { done = true } | {
+                wl_record(wl, m, p, c, true, u32(16))
+                contradicted(wl, m) ? {
+                  // The then arm is unreachable: on to the else arm.
+                  hold_restore(wl, m, fr)
+                  wl_record(wl, m, p, c, false, u32(16))
+                  contradicted(wl, m) ? { done = true; answer = true } | {
+                    m[fr + HW_PHASE] = u32(5)
+                    child = b
+                    child_want = want
+                  }
+                } | {
+                  m[fr + HW_PHASE] = u32(4)
+                  child = a
+                  child_want = want
+                }
+              }
+            } | {
+            kind == KIND_CMP ? {
+              done = true
+              answer = wl_holds_cmp(wl, m, p, t, want)
+            } | { done = true } } } } }
+          }
+        }
+      } }
+    } | {
+      t: u32 = m[fr + HW_T]
+      phase == u32(1) || phase == u32(2) ? {
+        // The left side answered: no, the frame's answer is no; yes, the
+        // right side's answer is the frame's.
+        !result ? { done = true } | { hold_tail(m, fr, m[fr + HW_I], want, depth - u32(1)) }
+      } | {
+      phase == u32(3) ? {
+        result ? { done = true; answer = true } | {
+          i: u32 = m[fr + HW_I] + u32(1)
+          i >= m[fr + HW_N] ? { done = true } | {
+            m[fr + HW_I] = i
+            child = item_term(wl, m, m[fr + HW_BASE], i)
+            child_want = want != item_neg(wl, m, m[fr + HW_BASE], i)
+          }
+        }
+      } | {
+      phase == u32(4) ? {
+        hold_restore(wl, m, fr)
+        !result ? { done = true } | {
+          wl_record(wl, m, p, term_c(p, t), false, u32(16))
+          contradicted(wl, m) ? { done = true; answer = true } | {
+            m[fr + HW_PHASE] = u32(5)
+            child = term_b(p, t)
+            child_want = want
+          }
+        }
+      } | {
+        // phase 5: the else arm answered.
+        done = true
+        answer = result
+      } } }
+    }
+    done ? {
+      hold_restore(wl, m, fr)
+      set_wst(wl, m, WS_ITEMS, m[fr + HW_BASE])
+      sp = sp - u32(1)
+      result = answer
+    } | {
+      child != NONE ? { sp = hold_push(wl, m, sp, child, child_want, depth - u32(1)) } | { }
+    }
+  }
+  !wl_failed(wl, m) && result
+}
+
+// wl_holds_cmp: whether a subtraction comparison is `want` for every
+// input (asm/wordlevel.go holdsCmp): by a fact, constants, one form,
+// a nonzero difference, the extreme constants of the orders, or the
+// unsigned bounds.
+wl_holds_cmp: (wl: Wl, m: [*]u32, p: []u32, t: u32, want: Bool): Bool {
+  code: u32 = term_op(p, t)
+  a: u32 = term_a(p, t)
+  b: u32 = term_b(p, t)
+  w: u32 = a == NONE ? { u32(0) } | { term_width(p, a) }
+  (!cmp_foldable(code) || a == NONE || b == NONE || w == u32(0) || w > u32(64)) ? { false } | {
+    eff: u32 = want ? { code } | { cmp_negated(code) }
+    lf: u32 = wl_form(wl, m, p, a, w)
+    rf: u32 = wl_form(wl, m, p, b, w)
+    lconst: Bool = form_is_const(wl, m, lf)
+    rconst: Bool = form_is_const(wl, m, rf)
+    lv: u64 = form_constant(wl, m, lf)
+    rv: u64 = form_constant(wl, m, rf)
+    fact_has(wl, m, WF_TRUE, wl_cmp_key(wl, m, eff, lf, rf), u32(0)) ? { true } | {
+    (lconst && rconst) ? { fold_cmp(eff, lv, rv, w) != u64(0) } | {
+    lf == rf ? { fold_cmp(eff, u64(0), u64(0), w) != u64(0) } | {
+    (eff == CC_EQ || eff == CC_NE) ? {
+      diff: u32 = wl_combine(wl, m, lf, rf, true)
+      (form_is_const(wl, m, diff) && form_constant(wl, m, diff) != u64(0)) ? { eff == CC_NE } | {
+        eff == CC_NE && ((rconst && rv == u64(0) && is_nonzero(wl, m, w, lf)) || (lconst && lv == u64(0) && is_nonzero(wl, m, w, rf)))
+      }
+    } | {
+      wmask: u64 = mask64(w)
+      min_signed: u64 = u64(1) << u64(w - u32(1))
+      max_signed: u64 = min_signed - u64(1)
+      extreme: Bool = eff == CC_LS ? { (lconst && lv == u64(0)) || (rconst && rv == wmask) } | {
+        eff == CC_HS ? { (rconst && rv == u64(0)) || (lconst && lv == wmask) } | {
+        eff == CC_HI ? { rconst && rv == u64(0) && is_nonzero(wl, m, w, lf) } | {
+        eff == CC_LO ? { lconst && lv == u64(0) && is_nonzero(wl, m, w, rf) } | {
+        eff == CC_LE ? { (lconst && lv == min_signed) || (rconst && rv == max_signed) } | {
+        eff == CC_GE ? { (rconst && rv == min_signed) || (lconst && lv == max_signed) } | { false } } } } } }
+      extreme ? { true } | {
+        term_width(p, b) == w ? { wl_unsigned_bound(wl, m, p, eff, w, a, b, lf, rf) } | { false }
+      }
+    } } } }
+  }
+}
+
+// wl_unsigned_bound decides direct unsigned order facts (asm/wordlevel.go
+// holdsUnsignedBound): `a >> k <= a`, `(a & b) <= a`, `a <= (a | b)`, and
+// over a total unsigned division under a divisor known nonzero,
+// `a / b <= a`, `(a / b) * b <= a`, `a - (a / b) * b < b`, and
+// `a - (a / b) * b <= a`.
+wl_unsigned_bound: (wl: Wl, m: [*]u32, p: []u32, code: u32, w: u32, left0: u32, right0: u32, lf0: u32, rf0: u32): Bool {
+  ordered: Bool = code == CC_LS || code == CC_HS || code == CC_LO || code == CC_HI
+  !ordered ? { false } | {
+    strict: Bool = code == CC_LO || code == CC_HI
+    flip: Bool = code == CC_HS || code == CC_HI
+    left: u32 = flip ? { right0 } | { left0 }
+    right: u32 = flip ? { left0 } | { right0 }
+    lf: u32 = flip ? { rf0 } | { lf0 }
+    rf: u32 = flip ? { lf0 } | { rf0 }
+    found: Bool = false
+    !strict ? {
+      // Unsigned right shift: floor(a / 2^(k mod w)) <= a.
+      s: u32 = strip_low_mask(p, left, w)
+      (s != NONE && term_kind(p, s) == KIND_BINARY && term_op(p, s) == BOP_SHR && term_width(p, s) == w && term_a(p, s) != NONE) ? {
+        found = wl_form(wl, m, p, term_a(p, s), w) == rf
+      } | { }
+      // Bitwise bounds: (a & b) <= a and a <= (a | b).
+      band: u32 = single_bitop(wl, m, lf, WA_AND, w)
+      band != NONE ? {
+        k: u32 = 0
+        while !found && k < bitop_count(wl, m, band) {
+          found = bitop_operand(wl, m, band, k) == rf
+          k = k + u32(1)
+        }
+      } | { }
+      bor: u32 = single_bitop(wl, m, rf, WA_OR, w)
+      bor != NONE ? {
+        k: u32 = 0
+        while !found && k < bitop_count(wl, m, bor) {
+          found = bitop_operand(wl, m, bor, k) == lf
+          k = k + u32(1)
+        }
+      } | { }
+    } | { }
+    found ? { true } | {
+      // The unsigned divisions at width w under both sides, gathered
+      // first: the forms are computed after the walk.
+      ncand: u32 = wl_division_candidates(wl, m, p, left, right, w)
+      i: u32 = 0
+      while !found && i < ncand {
+        node: u32 = m[wl.cand_at + i]
+        bf: u32 = wl_form(wl, m, p, term_b(p, node), w)
+        is_nonzero(wl, m, w, bf) ? {
+          af: u32 = wl_form(wl, m, p, term_a(p, node), w)
+          qf: u32 = wl_form(wl, m, p, node, w)
+          prod: u32 = wl_multiply(wl, m, qf, bf)
+          rem: u32 = prod == NONE ? { NONE } | { wl_combine(wl, m, af, prod, true) }
+          found = strict ? { prod != NONE && lf == rem && rf == bf } | {
+            (lf == qf && rf == af) || (prod != NONE && lf == prod && rf == af) || (prod != NONE && lf == rem && (rf == bf || rf == af))
+          }
+        } | { }
+        i = i + u32(1)
+      }
+      found
+    }
+  }
+}
+
+// wl_division_candidates gathers the total unsigned divisions at width w
+// under the two terms (each node once) into the candidates: the count.
+wl_division_candidates: (wl: Wl, m: [*]u32, p: []u32, left: u32, right: u32, w: u32): u32 {
+  gen: u32 = wst(wl, m, WS_MARK) + u32(1)
+  set_wst(wl, m, WS_MARK, gen)
+  n: u32 = 0
+  sp: u32 = 0
+  left != NONE ? { m[wl.walk_at + sp] = left; sp = sp + u32(1) } | { }
+  right != NONE ? { m[wl.walk_at + sp] = right; sp = sp + u32(1) } | { }
+  while sp > u32(0) {
+    sp = sp - u32(1)
+    t: u32 = m[wl.walk_at + sp]
+    m[wl.marks_at + t] == gen ? { } | {
+      m[wl.marks_at + t] = gen
+      kind: u32 = term_kind(p, t)
+      a: u32 = term_a(p, t)
+      b: u32 = term_b(p, t)
+      c: u32 = term_c(p, t)
+      (kind == KIND_FLOAT && (term_op(p, t) == FOP_UDIV || term_op(p, t) == FOP_RV_UDIV) && term_width(p, t) == w && a != NONE && b != NONE && c == NONE && n < wl.chain_cap) ? {
+        m[wl.cand_at + n] = t
+        n = n + u32(1)
+      } | { }
+      (kind == KIND_PARAM || kind == KIND_CONST) ? { } | {
+        // The operands (a quantifier's b is its leaf's parameter).
+        a != NONE && sp < wl.chain_cap ? { m[wl.walk_at + sp] = a; sp = sp + u32(1) } | { }
+        b != NONE && sp < wl.chain_cap ? { m[wl.walk_at + sp] = b; sp = sp + u32(1) } | { }
+        c != NONE && sp < wl.chain_cap ? { m[wl.walk_at + sp] = c; sp = sp + u32(1) } | { }
+      }
+    }
+  }
+  n
+}
+
+// --- the rung -----------------------------------------------------------------
+
+WL_VISIT_LIMIT: u32 = 16384
+
+// word_level_proves: whether the problem's claim holds for every input and
+// each of its trap obligations is impossible, by the forms (asm/theorem.go
+// decideLowered through asm/wordlevel.go simplifyLowered and
+// holdsWordLevel, without the hypothesis propagation): a proof. False
+// declines; the forms never refute.
+word_level_proves: (wl: Wl, m: [*]u32, p: []u32): Bool {
+  wl_reset(wl, m)
+  nroots: u32 = problem_roots(p)
+  ok: Bool = nroots > u32(0)
+  i: u32 = 0
+  while ok && i < nroots {
+    root: u32 = p[roots_at(p) + i]
+    claim: Bool = i + u32(1) == nroots
+    s: u32 = strip_low_mask(p, root, u32(1))
+    trivial: Bool = !claim && s != NONE && term_kind(p, s) == KIND_CONST && (wterm_value(p, s) & u64(1)) == u64(0)
+    trivial ? { } | {
+      // Each question has the Go rung's visit budget, and starts with no
+      // facts.
+      set_wst(wl, m, WS_VISITS, WL_VISIT_LIMIT)
+      set_wst(wl, m, WS_FACTS, u32(0))
+      set_wst(wl, m, WS_EPOCH, u32(0))
+      set_wst(wl, m, WS_CONTRADICTION, u32(0))
+      set_wst(wl, m, WS_ITEMS, u32(0))
+      ok = wl_holds(wl, m, p, root, claim, u32(64))
+    }
+    i = i + u32(1)
+  }
+  ok && !wl_failed(wl, m)
+}
+
+// The largest problem the rung takes: past it, it declines without
+// allocating.
+WL_MAX_TERMS: u32 = 262144
+
+// word_level_in_oak runs the rung over the problem in the built buffer b0
+// (its first n0 words), allocating its workspace for this theorem alone.
+word_level_in_oak: (lw: Lower, b0: c.Ptr, n0: u32): Bool {
+  proven: Bool = false
+  unsafe {
+    built0: Buffer[u32] = c.own[u32](b0, lw.built_total)
+    proven = word_level_over(view(&built0), n0)
+    released: c.Ptr = c.disown(built0)
+  }
+  proven
+}
+
+word_level_over: (whole: []u32, n0: u32): Bool {
+  proven: Bool = false
+  unsafe {
+    p: []u32 = subslice(whole, u32(0), n0)
+    terms: u32 = problem_terms(p)
+    terms <= WL_MAX_TERMS ? {
+      wl: Wl = wl_layout(terms)
+      raw: c.Ptr = malloc(c.Size(wl.total * u32(4)))
+      raw != c.null() ? {
+        ws: Buffer[u32] = c.own[u32](raw, wl.total)
+        proven = word_level_proves(wl, span(&ws), p)
+        free(c.disown(ws))
+      } | { }
+    } | { }
+  }
+  proven
+}
+
+// full_param_view: the leaf when t, compared at width w, is an injective
+// view of a parameter: the parameter itself, not truncated below its
+// declared width, or masked with all of its declared bits; otherwise NONE
+// (asm/wordlevel.go unwrapFullParam, without the sign-extension view).
+full_param_view: (p: []u32, t0: u32, w: u32): u32 {
+  t: u32 = strip_low_mask(p, t0, w)
+  t == NONE ? { NONE } | {
+    is_full: Bool = term_kind(p, t) == KIND_PARAM && leaf_width(p, term_a(p, t)) > u32(0) && leaf_width(p, term_a(p, t)) <= u32(64) && term_width(p, t) >= leaf_width(p, term_a(p, t)) && w >= leaf_width(p, term_a(p, t))
+    is_full ? { term_a(p, t) } | {
+      (term_kind(p, t) == KIND_BINARY && term_op(p, t) == BOP_AND && term_a(p, t) != NONE && term_b(p, t) != NONE) ? {
+        x: u32 = term_kind(p, term_a(p, t)) == KIND_PARAM ? { term_a(p, t) } | { term_b(p, t) }
+        c: u32 = x == term_a(p, t) ? { term_b(p, t) } | { term_a(p, t) }
+        d: u32 = term_kind(p, x) == KIND_PARAM ? { leaf_width(p, term_a(p, x)) } | { u32(0) }
+        (d > u32(0) && d <= u32(64) && is_const_term(p, c) && term_width(p, x) >= d && w >= d && (wterm_value(p, c) & mask64(d)) == mask64(d)) ? { term_a(p, x) } | { NONE }
+      } | { NONE }
+    }
+  }
+}
+
+// wl_bind_view: from a true `view == v` at width w, the binding of the
+// view's parameter to v, or a contradiction when v does not fit its
+// declared width.
+wl_bind_view: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32, v0: u64): () {
+  leaf0: u32 = full_param_view(p, t, w)
+  // A NaN leaf (lower.oak nan_leaf, the NAN_LEAVES reserved last when
+  // header word 7 counts any) is never bound: it stands for the NaN of
+  // one application, which no hypothesis fixes (125-verification.md).
+  nan_leaf_bound: Bool = leaf0 != NONE && p[u32(7)] != u32(0) && problem_leaves(p) >= NAN_LEAVES && leaf0 >= problem_leaves(p) - NAN_LEAVES
+  leaf: u32 = nan_leaf_bound ? { NONE } | { leaf0 }
+  leaf == NONE ? { } | {
+    v: u64 = v0 & mask64(w)
+    d: u32 = leaf_width(p, leaf)
+    (v & (mask64(d) ^ u64(0xFFFFFFFFFFFFFFFF))) != u64(0) ? { contradict(wl, m) } | {
+      wl_binding(wl, m, leaf) == NONE ? { wl_bind(wl, m, leaf, v) } | { }
+    }
+  }
+}
