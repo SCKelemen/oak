@@ -447,6 +447,7 @@ import Oak.BDDUniqueARM64Probe
 import Oak.BDDUniqueARM64Hit
 import Oak.BDDUniqueARM64Miss
 import Oak.BDDUniqueARM64Entry
+import Oak.BDDUniqueARM64Exhaust
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence

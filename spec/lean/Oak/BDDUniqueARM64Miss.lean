@@ -80,7 +80,7 @@ private theorem Scratch.readAt {r out} (f : Scratch r out) (q : Reg) (keep : q �
     read out q = read r q := by simp only [ARM64Key.read,Oak.AArch64BitwiseFunction.readW,f q keep]
 private theorem Scratch.frame {r out} (f : Scratch r out) : Frame r out := by
   intro q keep; apply f
-  revert keep; exact (by decide +kernel : ∀ q : Reg, q ∈ ([3,6,7,19,20,21,22,30]:List Reg) →
+  revert keep; exact (by decide +kernel : ∀ q : Reg, q ∈ ([3,6,7,19,20,21,22,28,29,30]:List Reg) →
     q ∉ ([11,12,26,27]:List Reg)) q
 private theorem Scratch.check {r out} (f : Scratch r out) (base n word : UInt32) :
     Scratch r (ARM64Hit.checked out base n word) :=
@@ -215,7 +215,7 @@ def rounds (code : Array (BitVec 32)) (mem : Memory) : Nat → Registers → Opt
   | 0,r => some r
   | k+1,r => do let next ← round code mem r; rounds code mem k next
 
-private theorem mixed_run {l a hash v lo hi k h last mem r} (path : Rejections l a hash v lo hi k h last)
+theorem mixed_run {l a hash v lo hi k h last mem r} (path : Rejections l a hash v lo hi k h last)
     (live : Live l a mem r h hash) (var : read r 3#5=v) (low : read r 7#5=lo) (high : read r 22#5=hi)
     (nodes : ∀ n : UInt32, n<l.cap → NodeView l a mem r n) :
     ∃ out, rounds image mem k r = some out ∧ Live l a mem out last hash ∧ Frame r out := by
@@ -231,7 +231,7 @@ private theorem mixed_run {l a hash v lo hi k h last mem r} (path : Rejections l
     exact ⟨out,by simp only [rounds,run,Option.bind_eq_bind,Option.bind_some,finish],reached,
       fun q keep => (fr' q keep).trans (fr q keep)⟩
 
-private theorem mixed_source {l a hash v lo hi k h last} (path : Rejections l a hash v lo hi k h last)
+theorem mixed_source {l a hash v lo hi k h last} (path : Rejections l a hash v lo hi k h last)
     (flip : UInt32) (fuel : Nat) :
     Oak.CNFEmission.mk.loop1 l a v flip lo hi hash h NONE (fuel+k) =
       Oak.CNFEmission.mk.loop1 l a v flip lo hi hash last NONE fuel := by
