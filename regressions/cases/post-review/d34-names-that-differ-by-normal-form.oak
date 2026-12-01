@@ -6,7 +6,8 @@
 // exits 0. Found after the review: the pair passed `oak vet` and the C
 // compiler refused the second name of each ("character <U+0301> not
 // allowed in an identifier"). A backend that made the two one name to get
-// past the C compiler would build this program and give 2.
+// past the C compiler would declare one binding, one field and one
+// function twice.
 // Whether the language takes both spellings, one, or neither is not
 // settled (road map inventory language-types, LQ4). If it refuses or
 // normalizes them, this case states `frontend: reject` and loses its other
