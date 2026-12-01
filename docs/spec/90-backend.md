@@ -2211,10 +2211,9 @@ compiler prefers. The backend closes the gap at every statement position
   `__typeof__` to read: by the names of the sequencing rule above, by the
   monomorphized name for an instance of a generic sum, and as its
   declaration would spell it for an array, a view or a span whose element
-  is a function type or such an instance. Not yet spelled: a
-  statement-only value that is itself a function, which is declared with
-  the `__typeof__` of its arms and stops in the C compiler. The temporary's
-  name is the backend's own, so no binding of an arm can capture it. A
+  is a function type or such an instance. A value that is itself a
+  function takes the pointer's declarator (§9). The temporary's name is
+  the backend's own, so no binding of an arm can capture it. A
   variable named bare ahead of such a member, which the member may
   assign, is read into a temporary first. A quantifier's body in this
   form is evaluated inside the quantifier's loop, once per assignment of
