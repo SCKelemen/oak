@@ -161,6 +161,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// The pass's shared key fragments are taken over the functions in
 	// force: a realized function's spelling there is its realization.
 	shared := newNativeMaterializationShared(functions, records, adts, constants, globals, aggregates, tables, declarations, tcFingerprint)
+	shared.coverCheckedTypes(checkedTypesOf(tc), functions)
 	programKey := shared.programKey
 	// The functions as written, a call to an instruction helper left a
 	// call: the map a body is lowered under again when the verifier does
@@ -315,6 +316,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			if keptCalls == nil {
 				keptCalls = nativegen.KeepInstructionCalls(asWritten)
 				keptShared = newNativeMaterializationShared(keptCalls, records, adts, constants, globals, aggregates, tables, declarations, tcFingerprint)
+				keptShared.coverCheckedTypes(checkedTypesOf(tc), keptCalls)
 			}
 			again := *fn
 			kept = &nativeDriver{
