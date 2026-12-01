@@ -466,7 +466,7 @@ command prints the counts of its process on one line of standard error
 when its handler returns:
 
 ```text
-oak stats: files=6 tokens=9307 nodes=4867 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 literal-only-visits=595 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 alloc-bytes=14747720 mallocs=83095
+oak stats: files=6 tokens=9307 nodes=4784 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 literal-only-visits=595 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 alloc-bytes=14747720 mallocs=83095
 ```
 
 Each field is `name=value`, the value a decimal count; fields are
