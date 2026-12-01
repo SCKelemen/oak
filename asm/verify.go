@@ -7843,7 +7843,7 @@ type matchArm struct {
 // arm, which becomes the fallback. Without a wildcard the checker proved
 // the arms exhaustive, so the last arm is the fallback. A scrutinee that
 // folds decides statically through the same chain.
-func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index int, body ast.Expression, bind func()) (string, bool)) (cases []matchArm, fallback int, reason string, ok bool) {
+func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index int, body ast.Expression, bind func() string) (string, bool)) (cases []matchArm, fallback int, reason string, ok bool) {
 	fallback = -1
 	var place *oakValue
 	var tag, scrutinee *term
@@ -7872,12 +7872,15 @@ func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index in
 	// payload of every match after the first in a body: the restore put
 	// back the value the name held before, which for a reused binder was
 	// the previous match's last arm (asm/verify.go, selectMatch).
-	bindArm := func() {}
+	// bindArm reports the name it bound, or "" for an arm without a binder:
+	// in the arm that name is the binder, so what the arm leaves under it is
+	// not the outer local's value (selectMatch).
+	bindArm := func() string { return "" }
 	unbindArm := func() {}
 	bindLocal := func(name string, local *oakLocal) {
 		prior, had := lo.locals[name]
 		priorType, hadType := lo.primitiveScope[name]
-		bindArm = func() {
+		bindArm = func() string {
 			lo.locals[name] = local
 			if lo.primitiveScope == nil {
 				lo.primitiveScope = map[string]ast.Expression{}
@@ -7885,6 +7888,7 @@ func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index in
 			// Payload and whole-value pattern bindings stay outside inferred
 			// primitive authority, including when they shadow an outer name.
 			lo.primitiveScope[name] = nil
+			return name
 		}
 		unbindArm = func() {
 			if hadType {
@@ -7901,7 +7905,7 @@ func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index in
 	}
 	taken := constTerm(0, 1)
 	for i, arm := range match.Arms {
-		bindArm, unbindArm = func() {}, func() {}
+		bindArm, unbindArm = func() string { return "" }, func() {}
 		var cond *term
 		switch pattern := arm.Pattern.(type) {
 		case *ast.VariantPattern:
@@ -7988,19 +7992,31 @@ func (lo *oakLowering) selectMatch(match *ast.MatchExpression, body func(ast.Exp
 	// starting state for all arms, including an arm that binds a pattern.
 	var before map[string]localSnapshot
 	outcomes := map[int]map[string]localSnapshot{}
-	cases, fallback, reason, ok := lo.matchArms(match, func(index int, armBody ast.Expression, bind func()) (string, bool) {
+	cases, fallback, reason, ok := lo.matchArms(match, func(index int, armBody ast.Expression, bind func() string) (string, bool) {
 		if index == 0 {
 			before = lo.snapshotLocals()
 		} else {
 			lo.restoreLocals(before)
 		}
-		bind()
+		binder := bind()
 		value, reason, ok := body(armBody)
 		if !ok {
 			return reason, false
 		}
 		values[index] = value
 		outcomes[index] = lo.snapshotLocals()
+		// The arm's binder shadows an outer local of its name for the arm
+		// only: the arm cannot write the outer local, which leaves the arm
+		// with the value it entered with, not the payload the name held
+		// inside (docs/spec/94-assembler.md, "A pattern binder that shadows
+		// a local").
+		if binder != "" {
+			if outer, shadowed := before[binder]; shadowed {
+				outcomes[index][binder] = outer
+			} else {
+				delete(outcomes[index], binder)
+			}
+		}
 		return "", true
 	})
 	if !ok {

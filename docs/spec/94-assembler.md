@@ -2884,6 +2884,25 @@ the key's walk of the syntax is taken once a function for the candidate
 search, and the Oak side's lookups are map reads. The gain is where the declined forms occur, which
 the differential and the tests above hold, not in the prelude.
 
+**A pattern binder that shadows a local (2026-12-01; `asm/verify.go`,
+`matchArms`, `selectMatch`).** A match arm's binder is in scope in its arm
+only. Where it has the name of a local of the enclosing body, the arm
+cannot read or write that local, so the local leaves the arm with the value
+it entered with. The verifier's reading of the Oak body took the state at
+the end of each arm with the binder still bound, and merged the payload
+into the outer local where the arms join: after `x: u32 = 1` and
+`o ? .Some(x) => x | .None => 0`, it read `x` as the payload on the `Some`
+path. That misreading refused correct machine code on the native lane
+("disagrees with its Oak body") and, through the same lowering, gave
+`oak prove` a wrong verdict in both directions on a theorem over such a
+body. The arm's outcome for the binder's name is now the outer local's
+value at the arm's entry, or nothing when there is no outer local.
+`compiler/e2e_native_binder_shadow_test.go` holds four bodies: a value
+match, a match whose other arm writes the local, a binder of another kind
+than the local, and two matches reusing the binder. The serializer for the
+Oak-side solver (`asm/syntax.go`, `bind`) binds by its own table and is not
+changed here.
+
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
 vector stores: a `str qN` (or `dN`) through a span base — indexed,
