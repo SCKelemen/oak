@@ -252,6 +252,11 @@ func validateOakCommandArgs(root *clix.Command, args []string) error {
 	if len(path) == 1 {
 		return clix.UsageErrorf("unknown command %q", args[0])
 	}
+	// A group runs nothing itself (`oak mod`): the word after it is one of
+	// its commands, or the line names a command that does not exist.
+	if i < len(args) && path[len(path)-1].IsGroup() && args[i] != "--" && !strings.HasPrefix(args[i], "-") {
+		return clix.UsageErrorf("unknown command %q for %s", args[i], commandPathName(path))
+	}
 
 	// Validate every flag up to `--`.
 	for ; i < len(args); i++ {

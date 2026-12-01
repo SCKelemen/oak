@@ -92,6 +92,39 @@ var builtinTypeNames = map[string]bool{
 	"()": true, "never": true, "any": true,
 }
 
+// builtinTypeConstructors are the type constructors the resolver knows
+// without a declaration. Each makes a type of its arguments and is no type
+// alone; checkTypeApplication says what each takes.
+var builtinTypeConstructors = map[string]bool{
+	"Atomic": true, "Buffer": true, "Str": true, "View": true, "Span": true,
+}
+
+// namesWithoutDeclaration is every name the resolver gives a meaning in a
+// type without a declaration of it: the builtin types, the builtin type
+// constructors and the encoding tags Str takes
+// (docs/spec/70-strings.md section 3). The resolver reads these names
+// where it meets them; TestBuiltinTypeNamesAreWhatTheResolverKnows asks it
+// about every name its sources spell and holds this table to the answers,
+// both ways. A custody state of Buffer is not among them: any name may be
+// one, so it is told by its place (BufferCustodyState).
+var namesWithoutDeclaration = func() map[string]bool {
+	names := map[string]bool{}
+	for _, table := range []map[string]bool{builtinTypeNames, builtinTypeConstructors, stringEncodings} {
+		for name := range table {
+			names[name] = true
+		}
+	}
+	return names
+}()
+
+// BuiltinTypeName reports whether the resolver gives name a meaning in a
+// type without a declaration of it. A pass that reads the names of a type
+// before the checker runs asks here, so that it keeps no list of its own
+// to fall behind this one (compiler/unqualified.go).
+func BuiltinTypeName(name string) bool {
+	return namesWithoutDeclaration[name]
+}
+
 // collectDeclaredTypeParameters records the parameters of every type the
 // program declares. It runs after region erasure and after generic
 // refinements are specialized, so a region-carrying record is recorded with
