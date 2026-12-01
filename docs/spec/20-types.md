@@ -774,6 +774,40 @@ kernel for the Metal emitter, and it selects no realization. A
 specialization is never part of its package's exported surface
 (`92-ffi.md` §2.9).
 
+The name of a generic function is a value where the position gives it a
+function type, and it is then the instance with that signature: an
+annotated binding (`f: (u32) -> u32 = identity`), an argument
+(`apply(identity, x)`), a result, a field, an element, a payload, the arm
+of a conditional or a match that has a type to give. The type arguments are
+read off the position's type as a call reads them off its arguments, and
+the name is the instance for every stage after the checker, as a call's
+callee is. Where no position gives a function type (`f := identity`, a
+conditional called where it stands), or the type leaves a type parameter
+out (`first[A, B]: (a: A): A` at `(u32) -> u32`), there is no instance to
+name, and the value is refused where it is written (`OAK-T1005`). The name
+used to be typed `fn(T) -> T` and left in the tree, and no stage after the
+checker has a template: the interpreter reported an identifier not found
+and the C compiler an undeclared name. A binding without a type is not
+given an instance by its later uses. Whether it should be is not settled,
+as for the constructor of a generic sum type (`30-adts-patterns.md` §2).
+An explicit instantiation is written at a call, `max[u32](2, 40)`; as a
+value, `max[u32]` is not a form.
+
+A constrained generic function is a value the same way, and its contract
+is checked at the type arguments the position gives, under the code a call
+reports it with (`OAK-T0104`). So is a function with an extensible-record
+parameter (`40-records.md` §15), which is a template of that parameter's
+type: `f: (P) -> u32 = get` is `get` at the record type `P`. A position
+whose function type the function cannot have, with another number of
+parameters or with one type parameter at two types, is a mismatch of the
+value and its position (`OAK-T1101`).
+
+The name stands for what its scope declares. A function declared inside a
+body hides a generic function of the package, for a call and for a value
+(`10-syntax.md` §3); the call used to be rewritten to the package's
+instance, on every lane. A generic function declared inside a body is a
+function there: naming it reads no binding of the body.
+
 A type argument may itself be an instance of a generic type, a record's as
 well as a sum's. `keep(p)` with `p: Box[u8]` and `keep[Box[u8]](p)` are one
 specialization, `keep_Box_u8`, whose parameter has the type `Box[u8]`: the

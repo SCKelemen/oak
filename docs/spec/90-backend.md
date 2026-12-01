@@ -1212,15 +1212,51 @@ or a sum among the operands that is defined further down is named ahead of
 its definition (§6c). The containers are named after the typedef as after
 any element. A function type that has a declarator keeps it, as a
 parameter, a local, a field and a payload, so the C of a program with no
-function-typed element is what it was; the two spellings are one C type,
-and a value passes between them unconverted. Before this an element of
-function type was spelled `void`, and a program that had one stopped in the
-C compiler.
+function-typed element or result is what it was; the two spellings are one
+C type, and a value passes between them unconverted. Before this an element
+of function type was spelled `void`, and a program that had one stopped in
+the C compiler.
 
-A function type as the **result** of a function is still emitted as
-`void`: `pick: (x: u8): (u8) -> u8`. A call the inliner replaces never
-reaches the C function. Any other call stops in the C compiler, and so
-does an owned array of such functions.
+A function type as the **result** of a function stands without a declarator
+of its own as well: a result is written as a word ahead of the function's
+name, and a declarator for it would have to hold the whole function
+(`u8 (*oak_pick( u8 x ))( u8 )`). The result takes the name of the same
+pointer type, in the prototype, the definition, the header and the
+trampoline, dispatch and export wrappers:
+
+```c
+typedef u8 (*oak_0fnptr_u8_to_u8)(u8);
+oak_0fnptr_u8_to_u8 oak_pick( u8 x );
+```
+
+It was spelled `void`: `pick: (x: u8): (u8) -> u8` passed `oak vet`, and
+every call the source inliner did not remove (`pick(x)(y)`, a result passed
+on, a function that returns what a field or an element holds) stopped in
+the C compiler. A temporary that holds a function value, which the pass of
+§15 makes for a call or a match whose value is called or passed where it
+stands, is declared with the pointer's declarator, `u8 (*oak__seq_0)(u8)`;
+a match on a sum type in that position had no declaration to take, and the
+build stopped with a message that had no code.
+
+A function **declared inside a body** (`10-syntax.md` §3) is a function of
+the unit. The emitter adds each such declaration to the functions it reads,
+under a name of its own, `0local_<n>` in the order the declarations are
+met, which is `oak_0local_<n>` in C: it has a prototype and a definition
+with the others, and what the emitter collects from a function before it
+writes one (its strings, its types, its helpers) is collected from it. The
+name the program wrote is in scope from the declaration to the end of its
+block and inside the function; while it is, a call of the name and the name
+as a value are the emitter's symbol, and a function of the package with the
+same name is hidden. Nothing is written where the declaration stands. Such
+a function reads no binding of the function around it
+(`60-effects-allocation.md` §11), so it has no environment. The statement
+used to have no case in the emitter, which wrote a comment in its place:
+the call was an undeclared name in the C compiler, and with a function of
+the package under the same name it was a call of that function, in a
+program that built. An extern binding declared inside a body is a function
+of the unit the same way: its foreign declaration is written with the
+unit's (`92-ffi.md` §2.3), and a call of the name is a call of the C
+symbol.
 
 A capturing closure requires an explicit environment representation whose storage lifetime has been established by ownership/effect analysis.
 
@@ -1357,8 +1393,9 @@ symbol is `oak_<name>` (`oak_<package>_<name>` outside the main package)
 unless the emitter may define that spelling itself, and then
 `oak_0_<name>`. The digit sits where an Oak identifier would begin, so no
 Oak name produces an escaped spelling and nothing is reserved for it;
-lifted literals (`oak_0lit_<n>`), the labels of addressed globals
-(`oak_0g_<name>`), the pointer types of function-typed elements
+lifted literals (`oak_0lit_<n>`), functions declared inside a body
+(`oak_0local_<n>`, §9), the labels of addressed globals (`oak_0g_<name>`),
+the pointer types of function-typed elements and results
 (`oak_0fnptr_u8_to_u8`, §9) and methods (`oak_6Handle_merge`, §13) use the
 same device, and the underscore after the zero keeps the escape apart from
 them. The spellings the emitter may define are
@@ -1461,9 +1498,10 @@ agree.
 unchanged. The elaborator's package-qualified names, the encoded names of
 specializations and the compiler's temporaries contain `__`
 (`oak_std__option_uor`, `oak__scrutinee_0`, `__oak_tail_0`), which no user
-identifier may (`83-modules.md` §7); a lifted literal, the pointer type of
-a function-typed element and a method begin with a digit. Oak keywords
-(`struct`, `type`) cannot be identifiers at all.
+identifier may (`83-modules.md` §7); a lifted literal, a function declared
+inside a body, the pointer type of a function-typed element or result and
+a method begin with a digit. Oak keywords (`struct`, `type`) cannot be
+identifiers at all.
 
 **Names the FFI binds** (`92-ffi.md` §2.3, §2.9) are C's own spellings and
 are never mapped. An export's wrapper is defined under its symbol. An

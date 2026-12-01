@@ -309,7 +309,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0203` | `typechecker.CodeMatchImpossibleArm` | A match arm that a refinement makes impossible or unreachable. | `35-pattern-analysis.md` §10 |
 | `OAK-T0301` | `typechecker.CodeGADTResultInvalid` | A constructor result does not name the enclosing ADT with the declared number of indices. | §5, `30-adts-patterns.md` §9 |
 | `OAK-T0302` | `typechecker.CodeGADTResultMismatch` | The result equations of a constructor cannot inhabit the expected indexed ADT application. | §5 |
-| `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage. | `60-effects-allocation.md` §11 |
+| `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage, or a function declared inside a body reads a binding of the function around it. | `60-effects-allocation.md` §11 |
 | `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant. | `60-effects-allocation.md` §10a |
 | `OAK-T0502` | `typechecker.CodeMeasuredConstant` | A measured constant is malformed: a range that is not an integer type's, a pinned value outside it, or an assignment to it. | `60-effects-allocation.md` §10b |
 | `OAK-T0601` | `typechecker.CodeEqualityUndefined` | `==` or `!=` on a type without an equality. | `30-adts-patterns.md` §14.1 |
@@ -324,7 +324,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
 | `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
 | `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a, `90-backend.md` §5b |
-| `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments. A restriction of the compiled lanes. | `90-backend.md` §5b, `30-adts-patterns.md` §2 |
+| `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments, which is a restriction of the compiled lanes; or a generic function named as a value where no position gives it a function type, which no lane has an instance for. | `90-backend.md` §5b, `30-adts-patterns.md` §2, `20-types.md` §11.2 |
 | `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
 | `OAK-T1007` | `typechecker.CodeNotSpecialized` | A generic function has no specialization for a call, for a reason that is specialization's and not the function's: the same function written at the type is not refused for it. The declaration or the body holds something the copy of a specialization does not carry (a function declared inside the body, a binding with the name of a type parameter, a function literal's capture of a binding declared with a type parameter, a type parameter where the syntax holds a type by one name and the argument is an application), or the call gives a type argument no specialization is named by (an array, a view, a span, a function type, a record shape no declaration names). | `20-types.md` §11.2 |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
@@ -1099,6 +1099,19 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-01: function values that passed `oak vet` and did not build
+
+Three things were accepted by the checker and had no meaning after it, and
+each now has a code where it is written. The other programs of the same
+kind build (`90-backend.md` §9).
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-T0401` | A function declared inside a body reads a binding of the function around it (`60-effects-allocation.md` §11). The interpreter ran it; the C compiler stopped on an undeclared function. A function literal that captures a binding which holds a function value was accepted the same way and is the same code. |
+| accepted | `OAK-T1005` | A generic function is named as a value where no position gives it a function type, `f := identity` (`20-types.md` §11.2). The build stopped on `codegen: inferred callable f has no supported C signature`, with no code. In a position that gives a type the name is the instance, and where that printed a mismatch (`OAK-T1101`, or the fallback for a field and an arm) the program is accepted. A constrained generic function follows the same rule, and so does a function with an extensible-record parameter, whose name as a value was `OAK-T1001`, an undefined variable. |
+| accepted | `OAK-T0104` | A constrained generic function is named as a value in a position whose type does not meet its contract, `f: (Line) -> i32 = sum_xy`. The C compiler stopped on an undeclared name. |
+| `OAK-T0000` | accepted | `fs[i](x)` with a name for the index, which was read as a method call on the array: an index in callee position is a call of the element (`10-syntax.md` §13). A name in brackets after a sum type that has such a method, `h[merge](g)`, was accepted by that reading and is `OAK-T0000`, an index of a value that has none. |
 
 ### 2026-11-30: a generic function that is not specialized says why
 

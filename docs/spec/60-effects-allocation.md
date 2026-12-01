@@ -580,6 +580,23 @@ If capture escape requires arena/slab/heap allocation, the effect is explicit an
 
 Enforcement today: captureless function literals are accepted as bare code pointers; capturing closures are rejected (`OAK-T0401`) until a storage justification surface exists, per `Oak.ClosureCapture`.
 
+A function declared inside a body (`10-syntax.md` §3) is a code pointer
+like a captureless literal, and is held to the same rule under the same
+code: one that reads a binding of the function around it, a parameter, a
+local or the binder of a pattern, is refused where it is declared, with the
+bindings it reads. It may read what needs no environment: its own name, a
+function of the package, a function declared before it in the same body
+(each a code pointer), and a package-level binding, which is static
+storage. For both forms a binding of the function around them that holds a
+function value is a capture: the value is not known where the function is
+written.
+
+The two forms differ in two places, and neither is settled here. The
+call-site specialization below takes a literal that is passed, and a
+declared function is not one, so it is refused with a capture in that shape
+too. A literal may not read a package-level binding, which this section
+lists as justified storage, and a declared function may.
+
 Implemented (`compiler/closures.go`): **static specialization at the call
 site.** A typed literal that captures enclosing locals is accepted when it
 is passed to a top-level, non-generic Oak function whose corresponding

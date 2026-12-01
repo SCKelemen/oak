@@ -393,6 +393,35 @@ A function type may carry an effect row, `(i32) -> i32 effects { }`
 listed effects, which the effect analysis checks where a value enters the
 type and relies on where a call goes through it.
 
+A function may be declared inside a body, in the same forms:
+
+```oak
+main: (): i32 {
+  add5: (i: u32): u32 = i + u32(5)
+  i32_bits_u32(add5(u32(37)))
+}
+```
+
+Its name is in scope from the declaration to the end of the block that
+holds it, and in its own body, and it hides a function of the package with
+the same name for as long. It is called, and named as a value, like any
+function, and every lane runs it (`90-backend.md` §9). It is a code
+pointer, as a function literal is (§3c): it reads no binding of the
+function around it, a parameter, a local or the binder of a pattern
+(`OAK-T0401`, `60-effects-allocation.md` §11). It may read what needs no
+environment: its own name, a function of the package, a function declared
+before it in the same body, a package-level binding. A generic function
+declared inside a body is a template like one of the package, and its
+instances are functions of the program (`20-types.md` §11.2); an extern
+binding declared inside a body is the foreign function for the rest of its
+block (`92-ffi.md` §2.3). A generic function does not hold a declaration
+yet (`OAK-T1007`, `20-types.md` §11.2). Whether the grammar keeps the form,
+beside a function literal bound to a local, is not settled.
+
+A binding whose type is a function type with no parameter is written with
+parentheses, `z: (() -> u32) = f`: `z: () -> u32 = f` is the declaration of
+a function `z`, as a name, a parameter list and a result always are.
+
 ### Variadic trailing parameters
 
 The last parameter may be variadic, Go-style (signature shown):
@@ -1050,6 +1079,15 @@ The receiver is the **first** argument. The pipeline operator of §12 puts
 its value **last** (`v |> f(a)` is `f(a, v)`); both conventions are stated
 so that `x.f(a)` and `x |> f(a)` are never confused — the former matches
 method calls, the latter a data-last pipeline.
+
+Only the dotted form is a method call or a uniform call. A callee written
+with brackets is one of two things, by what stands before the bracket. A
+generic function is that function at the type arguments in the brackets,
+`max[u32](2, 40)` (§9). Any other value is indexed, and the call is a call
+of the element: `fs[i](x)` calls the function at `i` in `fs`, whatever the
+index is, a literal, a name or an expression, and the index is evaluated
+before the arguments (§3d). A name in the brackets is never a method:
+`h[merge](g)` indexes `h`, and is refused where `h` cannot be indexed.
 ## 14. Operator definitions
 
 An `operator(SYM)` marker before a function declaration binds the symbol
