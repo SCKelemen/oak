@@ -26,8 +26,8 @@ import (
 )
 
 // BatteryDir is the battery's directory, relative to the module root: the
-// cases in cases/, one matrix of statuses for each solver mode in modes/,
-// and known-failures.txt beside them.
+// cases in cases/ and, in modes/, a matrix for each solver mode of what the
+// mode gives every case.
 const BatteryDir = "prove/testdata/false-theorems"
 
 // The two statuses a battery theorem may have (prove.Refuted and

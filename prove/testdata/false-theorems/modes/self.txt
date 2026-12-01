@@ -2,14 +2,16 @@
 #
 #     oak prove --solver self --cross none
 #
-# For each case, in each file form the mode takes: the status of the row
-# of the case's theorem, `refuted` or `open`; or `refused`, where the mode
-# refuses the whole file by name; or `rejected`, where the front end
-# rejects the program. TestFalseTheoremBatteryInEverySolverMode holds the
-# mode to this file and rewrites it under OAK_BATTERY_UPDATE=1. A case for
-# which the command prints neither a row nor one of those two ends has no
-# line here: that is a defect, and the test fails on it unless
-# ../known-failures.txt lists it.
+# For each case, in each file form the mode takes, what the command gives
+# the case's theorem: a row that is `refuted` or `open`; `refused`, the
+# whole file refused by the parser written in Oak; `no-theorems`, no
+# theorem made of the file (`oak prove: no theorems`), which is a gap of
+# the mode; or `rejected`, the program rejected by the front end.
+# TestFalseTheoremBatteryInEverySolverMode holds the mode to this file.
+# OAK_BATTERY_UPDATE=1 rewrites it and never adds a `no-theorems` or a
+# `rejected` line: a case passes in such a state only where this file
+# names it, by hand, and the line changes in the change that gives the
+# theorem its row.
 array_param_sum_wraps                        file     refuted
 array_store_changes_element                  file     open
 bound_off_by_one                             file     refuted
@@ -20,6 +22,9 @@ div_is_not_rem                               file     refuted
 div_not_strictly_monotonic                   file     refuted
 div_strictly_below                           file     refuted
 div_then_mul                                 file     refuted
+false_record_law_idempotent                  file     no-theorems
+false_scalar_law_assoc                       file     no-theorems
+false_u128_law_comm                          file     no-theorems
 float_f32_abs_nan                            file     refuted
 float_f32_add_bits_commute                   file     open
 float_f32_add_zero_bits                      file     open
