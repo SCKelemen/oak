@@ -296,3 +296,30 @@ func TestInlineViewDoesNotEscape(t *testing.T) {
 		})
 	}
 }
+
+// A block that declares the owner and yields the view, with the conditional
+// read where it stands, takes no loan: the owner derivation is not asked,
+// and what refuses the program is the rule for the value of a block (review
+// finding borrowing-ownership F11). There too the inline form gets the
+// verdict of the bound form, whatever that is.
+func TestInlineViewInABlockFollowsItsBinding(t *testing.T) {
+	const keep = "keep: [4]u8 = [5, 6, 7, 8]\nflag: Bool = keep[0] == u8(5)\n"
+	arm := func(value string) string {
+		return "(flag ? {\n" + localRows + value + "\n} | {\nview(&keep)\n})"
+	}
+	const bind = "v: []u8 = view(&rows[0].data)\n"
+	for name, forms := range map[string][2]string{
+		"a slice, indexed":         {"u32(" + arm("view(&rows[0].data)[u32(0):u32(4)]") + "[u32(2)])", "u32(" + arm(bind+"v[u32(0):u32(4)]") + "[u32(2)])"},
+		"a subslice, indexed":      {"u32(" + arm("subslice(view(&rows[0].data), u32(0), u32(4))") + "[u32(2)])", "u32(" + arm(bind+"subslice(v, u32(0), u32(4))") + "[u32(2)])"},
+		"a subslice, measured":     {"len(" + arm("subslice(view(&rows[0].data), u32(0), u32(4))") + ")", "len(" + arm(bind+"subslice(v, u32(0), u32(4))") + ")"},
+		"the whole view, measured": {"len(" + arm("view(&rows[0].data)") + ")", "len(" + arm(bind+"v") + ")"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inline := inlineViewCodes(t, "", "u32", keep+forms[0])
+			bound := inlineViewCodes(t, "", "u32", keep+forms[1])
+			if inline != bound {
+				t.Errorf("the inline form reported %q and the bound form %q", inline, bound)
+			}
+		})
+	}
+}
