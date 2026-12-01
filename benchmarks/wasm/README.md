@@ -195,3 +195,22 @@ ARM64 VM. Building that module took 0.57% more CPU time on macOS and 1.53%
 more in the VM across 25 paired builds. On mixed UTF-8 text, conversion CPU
 time was flat on macOS and 3.55% higher in the VM. The record includes the
 source, hashes, inputs and paired samples. [ARM64 measurements](literal-shifts-arm64-2026-11-30.json)
+
+## Small object copies and grapheme counting
+
+Build the grapheme benchmark with each compiler, then compare the direct modules
+in one Node 24.22.3 process. The runner fills up to 64 KiB with whole copies of
+each input pattern, checks every batch against its known cluster count, and
+times only repeated calls. It alternates which module runs first, discards six
+warmup pairs, and reports fifteen pairs of calling-thread CPU times per input.
+
+```sh
+before/oak build --target core/wasm32 --wasm-exports bench_count -o before.wasm benchmarks/stdlib/oak/grapheme
+after/oak build --target core/wasm32 --wasm-exports bench_count -o after.wasm benchmarks/stdlib/oak/grapheme
+node benchmarks/wasm/grapheme-count.mjs before.wasm after.wasm
+```
+
+On an Apple M5 Max, the median paired speedup across the four inputs ranged
+from 2.54× to 3.00× on macOS and from 1.89× to 2.25× in a Linux ARM64 VM
+on the same machine. Wasmtime used 6–17% less fuel per count. Host load and
+core placement varied. [Measurements and module hashes](grapheme-small-copies-arm64-2026-12-01.json).

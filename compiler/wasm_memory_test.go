@@ -359,6 +359,35 @@ if (!a.slice(end-16).every(x=>x===15)) throw Error("SIMD store or shift");
 `)
 }
 
+// Compare fixed-size moves in the actual Wasm memory with a host snapshot,
+// including unaligned addresses and the last byte of a page.
+func TestWasmSmallObjectCopy(t *testing.T) {
+	var source strings.Builder
+	for _, n := range []int{1, 2, 3, 4, 8, 15, 16, 17} {
+		fmt.Fprintf(&source, "Bytes%d: type = struct { data: [%d]u8 }\n", n, n)
+		fmt.Fprintf(&source, "copy%d: (dst: [*]Bytes%d, src: []Bytes%d): () { dst[0] = src[0] }\n", n, n, n)
+	}
+	runStorageModule(t, source.String(), `
+const mem = new Uint8Array(e.memory.buffer);
+for (const n of [1, 2, 3, 4, 8, 15, 16, 17]) {
+  const copy = e["copy" + n];
+  const start = mem.length - 64;
+  const region = mem.subarray(start);
+  for (const [dst, src] of [[1, 32], [64-n, 1], [1, 64-n], [1, 2], [2, 1], [3, 3]]) {
+    for (let i = 0; i < region.length; i++) region[i] = i * 7 + 11;
+    const expected = region.slice();
+    expected.copyWithin(dst, src, src + n);
+    copy(start + dst, 1, start + src, 1);
+    if (!region.every((v, i) => v === expected[i])) throw Error("copy " + [n, dst, src]);
+  }
+  const before = region.slice();
+  trap(() => copy(mem.length - n + 1, 1, start, 1));
+  trap(() => copy(start, 1, mem.length - n + 1, 1));
+  if (!region.every((v, i) => v === before[i])) throw Error("partial write " + n);
+}
+`)
+}
+
 func TestWasmLocalByteArrayInitializer(t *testing.T) {
 	source := `
 take: (s: [*]u8): u8 {

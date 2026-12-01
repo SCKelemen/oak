@@ -6305,6 +6305,21 @@ b endif_5
 else_4: endif_5:
 ```
 
+The ordinary ARM64 lowering now emits this pair for integer minimum and
+maximum. The comparison uses `<`, `<=`, `>`, or `>=` on two identifiers
+of the result type that already reside in registers. Each arm selects one
+of those identifiers, in either order. A plain block containing just the
+identifier also qualifies. The general value-select forms remain candidates
+in the optimization search.
+
+`Oak.AArch64RegisterSelect.checked_extremum` decodes the two instruction
+words and proves the selected minimum or maximum for all 32- and 64-bit
+signed and unsigned inputs, including ties and a destination that aliases
+either input. The W form clears the high half of the destination register.
+The compiler test checks actual ELF words for all four comparisons, both
+arm orders and all four integer types. The theorem starts with the input
+values in their registers and covers the CMP/CSEL pair.
+
 Three arms are one instruction on their own, when both arms share a
 variable the machine can transform inside the select: `c ? x + 1 | x` is
 `csinc`, `c ? T(0) - x | x` is `csneg`, and `c ? ^x | x` is `csinv`. Each

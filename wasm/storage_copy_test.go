@@ -45,3 +45,32 @@ func TestWasmInlineTemplateCopy(t *testing.T) {
 		t.Fatalf("copy exceeded the object or instruction budget: %x", body)
 	}
 }
+
+func TestWasmSmallCopyBudget(t *testing.T) {
+	budget := 1
+	f := function{
+		inlineBudget: &budget,
+		locals:       map[optir.ValueID]uint32{1: 0, 2: 1},
+		types:        map[optir.ValueID]optir.Type{1: "u32", 2: "u32"},
+	}
+	op := optir.Operation{
+		Code: optir.OpLinearCopy, Operands: []optir.ValueID{1, 2},
+		Results:    []optir.Value{{ID: 3, Type: "()"}},
+		Attributes: []optir.Attribute{{Name: optir.AttributeValue, Value: "16"}},
+		Effects:    optir.LinearStorageEffects(optir.OpLinearCopy, "16"),
+	}
+	for i, move := range [][]byte{
+		{0xfd, 0, 0, 0, 0xfd, 11, 0, 0}, // v128.load and v128.store
+		{0x41, 16, 0xfc, 10, 0, 0},      // memory.copy once the budget is spent
+	} {
+		var body binary
+		if err := f.storageOp(&body, op, nil); err != nil {
+			t.Fatal(err)
+		}
+		want := append([]byte{0x20, 0, 0x20, 1}, move...)
+		want = append(want, 0x41, 0) // Unit result
+		if !bytes.Equal(body, want) || budget != 0 {
+			t.Fatalf("copy %d: emitted %x, budget %d", i, body, budget)
+		}
+	}
+}

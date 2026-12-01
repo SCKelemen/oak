@@ -7188,12 +7188,8 @@ func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 		if arm, isConstant := constantArm(e); isConstant && arm != nil {
 			return g.expr(arm, &typ)
 		}
-		if g.valueSelect {
-			// One compare and one conditional select, no branch
-			// (nativegen/value_select.go).
-			if out, selected, err := g.valueSelectForm(e, typ); selected || err != nil {
-				return out, err
-			}
+		if out, selected, err := g.valueSelectForm(e, typ); selected || err != nil {
+			return out, err
 		}
 		whenTrue, whenFalse, isBool := boolConditional(e)
 		if !isBool {
@@ -10609,7 +10605,7 @@ func (g *generator) resultExpr(expr ast.Expression) error {
 			return err
 		}
 	case *ast.MatchExpression:
-		if g.valueSelect && g.result != nil && !g.result.isFloat {
+		if g.result != nil && !g.result.isFloat {
 			// One compare and one conditional select, no branch and no
 			// join (nativegen/value_select.go).
 			out, selected, err := g.valueSelectForm(e, *g.result)

@@ -227,8 +227,31 @@ func (f *function) storageOp(b *binary, op optir.Operation, functions map[string
 		if !f.signature(op, "()", "u32", "u32") {
 			return bad()
 		}
-		if !f.inlineTemplateCopy(b, op.Operands[0], op.Operands[1], n) {
-			f.rawArgs(b, op)
+		if f.inlineTemplateCopy(b, op.Operands[0], op.Operands[1], n) {
+			break
+		}
+		f.rawArgs(b, op)
+		// Read the entire source before storing. A single move preserves
+		// overlap and traps before any partial write, even for host addresses.
+		switch n {
+		case 1:
+			b.op(0x2d, 0, 0, 0x3a, 0, 0) // i32.load8_u, i32.store8
+		case 2:
+			b.op(0x2f, 0, 0, 0x3b, 0, 0) // i32.load16_u, i32.store16
+		case 4:
+			b.op(0x28, 0, 0, 0x36, 0, 0) // i32.load, i32.store
+		case 8:
+			b.op(0x29, 0, 0, 0x37, 0, 0) // i64.load, i64.store
+		case 16:
+			// The vector pair takes two more bytes than memory.copy.
+			// Keep the compact fallback near the admission limit.
+			if f.inlineBudget != nil && *f.inlineBudget > 0 {
+				b.op(0xfd, 0, 0, 0, 0xfd, 11, 0, 0) // v128.load, v128.store
+				*f.inlineBudget--
+				break
+			}
+			fallthrough
+		default:
 			b.i32(int32(n))
 			b.op(0xfc, 10, 0, 0)
 		}
