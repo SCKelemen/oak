@@ -59,6 +59,11 @@ def scalar_worker(bdd):
     inner, tail = tail.split(end)
     if not head.endswith("  while sp > u32(0) && work_tick(l.state_at, mem) {\n"):
         raise ValueError("the first transition must pass the scalar tick")
+    check_transition_accesses(bdd, inner)
+    return head + "\n".join(line[2:] for line in inner.splitlines()) + tail
+
+
+def check_transition_accesses(bdd, inner):
     # Check transitive calls from the inner body for scheduler/global accesses.
     # Arena separation itself follows from the node/cache/frame layout.
     pending = [inner]
@@ -80,7 +85,6 @@ def scalar_worker(bdd):
             if name not in seen:
                 pending.append(bdd[name])
                 seen.add(name)
-    return head + "\n".join(line[2:] for line in inner.splitlines()) + tail
 
 
 def runtime_check(path, solver, scalar, oak, native):

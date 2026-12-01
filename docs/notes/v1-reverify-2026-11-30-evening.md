@@ -184,3 +184,33 @@ Parts that closed inside rows that stay fixed in part:
   library was neither built nor used.
 - The tables are not in the repository. They are kept beside the review's
   probe programs, outside it.
+
+## Corrections, 2026-12-01
+
+Three things in this note were found wrong or overtaken a day later, when
+every item of the review was inventoried
+([v1-roadmap-2026-12/](v1-roadmap-2026-12/README.md)).
+
+- **"The 191 findings the review rated critical or high" are the 191 its
+  verifiers were given**, not every such finding. The networking report's
+  first finding, rated critical, was never in a table and has never been
+  re-run: one idle client stops every server built on `http.serve`, and
+  waiting requests pile up without bound. By the source it is unchanged.
+  Its fourth finding, rated high, is in no table either, and the reports on
+  CI, documentation, the language server, performance, prover performance,
+  instruction models and self-hosting hold at least 41 high findings that
+  no table covers. So the list of critical findings that are not closed
+  has a fourth row.
+- **`cli-dx` 2 moved after this run.** Since `98020e38` a verdict file that
+  its owner edited is not believed under `--verified`: the build takes no
+  verdict from the cache and refuses. A plain `--native` build still
+  believes the file, and a solver planted in the user's own proof cache
+  still runs, so the row stays fixed in part.
+- **A finding that was not in scope has become worse.**
+  `borrowing-ownership` F11 was rated medium because the C backend could
+  not compile its programs. It can now: a view of an array that a block
+  declares, yielded by the block and indexed where it stands, passes
+  `oak vet`, builds, and reads the array after the block has ended. A
+  variant returns different values at `--opt 0` and `--opt 2`. The red
+  team's 23 rows do not cover it, so "the safe subset holds" in this note
+  means those rows and their neighbors, no more. A fix is in work.

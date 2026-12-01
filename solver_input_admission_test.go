@@ -48,6 +48,40 @@ refuse: (l: Layout, mem: [*]u32, p: []u32): () {
  assert(solve_resume(l, mem, p, u32(1)) == STATUS_UNSUPPORTED)
  assert(solve_resume(l, mem, p, u32(4096)) == STATUS_UNSUPPORTED)
 }
+check_root_batches: (l: Layout, mem: [*]u32): () {
+ // Two fully blasted terms, false and true, and 8194 roots. The second
+ // bitmap byte is clear, so every poll can proceed.
+ p: [8218]u32
+ p[0] = u32(2)
+ p[2] = u32(8194)
+ p[8217] = u32(1)
+ mem[l.bits_at] = BDD_FALSE
+ mem[l.bits_at + u32(64)] = BDD_TRUE
+ stream_cancel_enabled = true
+ stream_cancel_index = u32(1)
+ tick: u32 = u32(4093)
+ while tick < u32(4096) {
+  stream_cancel_ticks = tick
+  assert(finish_roots(l, mem, view(&p)) == STATUS_PROVEN)
+  assert(stream_cancel_ticks == (tick + p[2]) % u32(4096))
+  // A true trap at the end of the first batch or at the start of the
+  // second batch must survive the remaining batches.
+  offset: u32 = tick == u32(4095) ? { u32(4095) } | { u32(4094) - tick }
+  n: u32 = 0
+  while n < u32(2) {
+   p[u32(24) + offset + n] = u32(1)
+   stream_cancel_ticks = tick
+   assert(finish_roots(l, mem, view(&p)) == STATUS_REFUTED)
+   p[u32(24) + offset + n] = u32(0)
+   n = n + u32(1)
+  }
+  tick = tick + u32(1)
+ }
+ p[8217] = u32(0)
+ assert(finish_roots(l, mem, view(&p)) == STATUS_REFUTED)
+ stream_cancel_enabled = false
+ stream_cancel_index = u32(0)
+}
 main: (): i32 {
  // The exclusive endpoint used by Oak.ProblemVariableWindows.split_exact.
  assert(CNF_VAR_KEY == (u32(1) << u32(30)))
@@ -133,6 +167,33 @@ main: (): i32 {
   assert(problem_shape_valid(l, view(&dense)))
   dense[u32(65714)] = dense[u32(65713)]
   refuse(l, span(&mem), view(&dense))
+  // Low IDs can interrupt a strictly ordered high subsequence. Check both
+  // directions, a valid change of direction, and a nonadjacent duplicate
+  // crossing the leaf/select boundary in each direction.
+  dense[u32(4)] = u32(17)
+  direction: u32 = 0
+  while direction < u32(2) {
+   first: u32 = direction == u32(0) ? { u32(32768) } | { CNF_VAR_KEY - u32(1) }
+   dense[HEADER_WORDS + u32(1)] = first
+   i = u32(0)
+   while i < u32(1088) {
+    step: u32 = i + u32(1)
+    high: u32 = direction == u32(0) ? { first + step } | { first - step }
+    dense[u32(179) + i] = i % u32(2) == u32(0) ? { u32(200) + i } | { high }
+    i = i + u32(1)
+   }
+   assert(problem_shape_valid(l, view(&dense)))
+   saved_high: u32 = dense[u32(182)]
+   dense[u32(182)] = dense[u32(180)]
+   refuse(l, span(&mem), view(&dense))
+   dense[u32(182)] = saved_high
+   dense[u32(179) + u32(701)] = direction == u32(0) ? { CNF_VAR_KEY - u32(1) } | { u32(32768) }
+   assert(problem_shape_valid(l, view(&dense)))
+   dense[u32(179) + u32(1087)] = first
+   refuse(l, span(&mem), view(&dense))
+   direction = direction + u32(1)
+  }
+  dense[HEADER_WORDS + u32(1)] = good[HEADER_WORDS + u32(1)]
   // Force a saturated hash range [tag - 32769, tag). Its upper half has
   // 16385 IDs, so a floor/floor split would miss the duplicate at tag - 1.
   dense[u32(4)] = u32(17)
@@ -154,6 +215,40 @@ main: (): i32 {
   assert(problem_shape_valid(l, view(&dense)))
   dense[u32(179) + u32(1087)] = u32(32768)
   refuse(l, span(&mem), view(&dense))
+  // Descriptor 3 contains a set cancellation byte. This constant problem
+  // has no variable IDs or BDD transitions to poll on its behalf.
+  constant: [17]u32
+  constant[0] = u32(1)
+  constant[2] = u32(1)
+  constant[8] = KIND_CONST
+  constant[10] = u32(1)
+  constant[14] = u32(1)
+  {
+   arena: [*]u32 = span(&mem)
+   check_root_batches(l, arena)
+   assert(solve(l, arena, view(&constant)) == STATUS_PROVEN)
+   stream_cancel_enabled = true
+   stream_cancel_ticks = u32(4095)
+   assert(!problem_shape_valid(l, view(&constant)) && stream_cancelled)
+   stream_cancelled = false
+   stream_cancel_ticks = u32(4095)
+   assert(finish_roots(l, arena, view(&constant)) == STATUS_CANCELLED)
+   stream_cancelled = false
+   stream_cancel_ticks = u32(4095)
+   solve_one(l, arena, view(&constant), u32(0), u32(0))
+   assert(stream_cancelled && out_len == u32(0))
+   stream_cancelled = false
+   stream_cancel_ticks = u32(0)
+   solve_begin(l, arena)
+   assert(solve_resume(l, arena, view(&good), u32(1)) == STATUS_RUNNING)
+   assert(arena[l.state_at + STATE_TERM] == u32(1))
+   stream_cancel_ticks = u32(4095)
+   assert(solve_resume(l, arena, view(&good), u32(0)) == STATUS_RUNNING)
+   assert(!stream_cancelled && stream_cancel_ticks == u32(4095))
+   assert(solve_resume(l, arena, view(&good), u32(1)) == STATUS_CANCELLED)
+   assert(arena[l.state_at + STATE_TERM] == u32(1))
+   stream_cancel_enabled = false
+  }
   stream_cancelled = true
   assert(!problem_shape_valid(l, view(&good)))
   assert(solve(l, span(&mem), view(&good)) == STATUS_CANCELLED)
@@ -247,7 +342,17 @@ main: (): i32 {
 		t.Fatalf("cc: %v\n%s", err, out)
 	}
 	started := time.Now()
-	if out, err := exec.CommandContext(ctx, bin).CombinedOutput(); err != nil {
+	bitmap, err := os.CreateTemp(dir, "cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bitmap.Close()
+	if _, err := bitmap.Write([]byte{1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.ExtraFiles = []*os.File{bitmap}
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("problem admission: %v\n%s", err, out)
 	}
 	t.Logf("compiled admission corpus (including 65536 select IDs): %s", time.Since(started))

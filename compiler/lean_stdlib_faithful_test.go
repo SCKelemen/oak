@@ -346,7 +346,7 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	c.pathInputs = []string{
 		"", ".", "/", "a/b/c", "a//b", "a/./b", "a/../b", "/../a", "abc/../..", "/a/b/../../..", "abc/def/..", ".//..//a",
 	}
-	// Sorts include three scalar sorts, grouped dedup and stable record sort.
+	// Sorts include three scalar sorts, grouped dedup, and stable sorts of packed and tagged records.
 	// Varint has encode+decode lines; bytes: hex enc/dec,
 	// b64 enc/dec; random: one line per seed; hash: crc and sha per input;
 	// f64: format, fixed, and eleven math functions per value; f32: format
@@ -355,7 +355,7 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	// text: validate, count, and a decode scan per input; grapheme: one
 	// boundary chain per input; normalize: nfc, nfd, is_nfc per input; url:
 	// one line per reference; path: one line per path.
-	c.lines = 5*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
+	c.lines = 6*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
 		13*len(c.f64Bits) + 3*len(c.f32Bits) + 2*len(c.floatTexts) + 7*len(c.kernelVecs) + 2*len(c.mathPairs) +
 		4*len(c.textInputs) + len(c.graphInputs) + 3*len(c.normInputs) + len(c.urlInputs) + len(c.pathInputs)
 	return c
@@ -492,6 +492,8 @@ put_f64: (x: f64): () { put_sep(); put_u64(bits_f64(x)) }
 put_f32: (x: f32): () { put_sep(); put_u64(bits_f32(x)) }
 `)
 	b.WriteString(leanFloatKernelsSource)
+	b.WriteString(stableQueueDriver)
+	b.WriteString(queueCaseData)
 	// Sorts.
 	for i, items := range c.sortInputs {
 		fmt.Fprintf(&b, "sort_case_%d: (): () {\n", i)
@@ -509,6 +511,23 @@ put_f32: (x: f32): () { put_sep(); put_u64(bits_f32(x)) }
 		b.WriteString("  result: Result[u32, sort.SortError] = sort.sort_stable_by(span(&ordered_rows), span(&scratch)[0:need], stable_key_order)\n")
 		b.WriteString("  assert(result ? | .Ok(n) => n == len(view(&ordered_rows)) | _ => false)\n")
 		fmt.Fprintf(&b, "  put_text(text_literal(\"stable %d\")); put_sep(); put_u64(u64(need)); put_u32s(view(&ordered_rows)); put_nl()\n", i)
+		fmt.Fprintf(&b, "  queue: [%d]QueueEntry\n  work: [%d]QueueEntry\n  keys: [%d]u32 = %s\n", len(items), max(1, len(items)/2), len(items), oakU32Array(items))
+		b.WriteString(`  j: u32 = 0
+  while j < len(view(&keys)) {
+    queue[j] = queue_entry(u16_trunc_u32(keys[j]), queue_ticket(j))
+    j = j+u32(1)
+  }
+  qr: Result[u32, sort.SortError] = sort_queue_entries(span(&queue), span(&work)[0:need])
+  assert(qr ? | .Ok(n) => n == len(view(&queue)) | _ => false)
+`)
+		fmt.Fprintf(&b, "  put_text(text_literal(\"queue %d\"))\n", i)
+		b.WriteString(`  j = u32(0)
+  while j < len(view(&queue)) {
+    put_sep(); put_u64(u64(queue[j].id.raw)); put_sep(); put_u64(queue[j].ticket)
+    j = j+u32(1)
+  }
+  put_nl()
+`)
 		b.WriteString("}\n")
 	}
 	// Varint.
@@ -748,6 +767,15 @@ def sortLines (i : Nat) (keys records : Array UInt32) : IO Unit := do
   | some (.Ok n, xs, _) =>
       IO.println (if n.toNat = records.size then s!"stable {i} {need.toNat}" ++ showU32s xs else "wrong length")
   | _ => IO.println "sort failed"
+  let queue : Array Oak.Stdlib.SortU32.QueueEntry := keys.mapIdx fun j k =>
+    let ticket : UInt64 := if j % 7 = 0 then 0 else if j % 7 = 1 then 0xffffffffffffffff
+      else ((j % 256).toUInt64 <<< 56) ||| 0x00123456789abcde
+    ⟨⟨k.toUInt16⟩, ticket⟩
+  match Oak.Stdlib.SortU32.sort_queue_entries queue (Array.replicate need.toNat default) fuel with
+  | some (.Ok n, xs, _) =>
+      let fields := xs.foldl (fun s row => s ++ s!" {row.id_.raw.toNat} {row.ticket.toNat}") ""
+      IO.println (if n.toNat = queue.size then s!"queue {i}{fields}" else "wrong queue length")
+  | _ => IO.println "queue sort failed"
 
 def varintWritten (r : Oak.Stdlib.Varint.Result_u32_VarintError) : UInt32 :=
   match r with

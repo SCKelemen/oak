@@ -65,7 +65,7 @@ func TestBDDUniqueARM64KeyWords(t *testing.T) {
 		// Sign-extend imm19, then scale the word displacement to bytes.
 		return pc + int(int32(word<<8)>>13)*4
 	}
-	var block, probe, loop []uint32
+	var entry, block, probe, loop []uint32
 	for pc := 0; pc+8 <= len(code); pc += 4 {
 		if binary.LittleEndian.Uint32(code[pc:]) != 0x6b05009f {
 			continue
@@ -97,6 +97,14 @@ func TestBDDUniqueARM64KeyWords(t *testing.T) {
 				header := end + 3*4
 				if trap < end+11*4 {
 					t.Fatal("mk loop image ends before the bucket dispatch")
+				}
+				// Entry through the unequal destination, then key, three setup
+				// words and the loop through its final trap cover the symbol.
+				if trap+4 != len(code) {
+					t.Fatal("mk loop image must reach the end of the function")
+				}
+				for at := 0; at < start; at += 4 {
+					entry = append(entry, binary.LittleEndian.Uint32(code[at:]))
 				}
 				for at := header; at <= trap; at += 4 {
 					loop = append(loop, binary.LittleEndian.Uint32(code[at:]))
@@ -130,6 +138,7 @@ func TestBDDUniqueARM64KeyWords(t *testing.T) {
 		}
 		b.WriteString("]\n")
 	}
+	writeWords("entryWords", entry)
 	writeWords("words", block)
 	writeWords("probeWords", probe)
 	writeWords("loopWords", loop)
