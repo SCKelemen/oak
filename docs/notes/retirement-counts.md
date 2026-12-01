@@ -92,3 +92,13 @@ the census counts among the hand-written files and which state no theorem.
 | 2026-11-28 22:31 | `6152059ba9` | 901 | 139,498 | 11,261 | 5,086 | 178 | 1,834 | 264 | 0 | 2 | 29 | 3 | 3 | 18 | 0 | 0 | 22 | 27,079 | 12,512 | 0 | 80 |
 | 2026-11-30 22:09 | `98c4b0fb3d` | 1,220 | 284,652 | 17,030 | 10,855 | 181 | 1,865 | 467 | 0 | 85 | 71 | 5 | 3 | 18 | 28 | 2,716 | 22 | 27,079 | 14,006 | 3,864 | 92 |
 | 2026-12-01 03:51 | `c5f863000f` | 1,257 | 298,451 | 17,644 | 11,469 | 183 | 1,882 | 467 | 0 | 128 | 82 | 5 | 3 | 18 | 28 | 2,716 | 22 | 27,079 | 14,308 | 3,913 | 94 |
+| 2026-12-01 06:49 | `ce77a30c00` | 1,257 | 298,758 | 17,665 | 11,490 | 183 | 1,882 | 467 | 0 | 314 | 252 | 5 | 3 | 18 | 28 | 2,716 | 22 | 27,079 | 14,313 | 3,924 | 95 |
+
+Two columns of the last row are not growth of the native side. Since
+`d398d35ea` the count of Oak theorems elsewhere includes 170 in the
+reviewers' programs under `regressions/differential`, and since
+`2a1a9bcdd` the count under `prove` includes the battery of false
+theorems and their true twins under `prove/testdata/false-theorems`
+(188 cases). Both are test inputs, as the 128 theorems under `prove`
+already were. The native law suite is the `spec/oak` column, which has
+not moved.

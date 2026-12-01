@@ -759,7 +759,7 @@ literal's `kids` takes a view of `Node`. The same holds for an instance of
 a generic record (`20-types.md` §11.2) and for a sum's payload that names
 a record declared after the sum. A record that stores itself, directly or
 through the types it stores, has no finite size and is refused
-(`recursive value type List has infinite size`).
+(`OAK-T0902`, `recursive value type List has infinite size`).
 
 What may be done with a value that holds a view or a span is the borrow
 checker's rule (`50-borrowing.md` §8b, §8c), and it does not depend on what
