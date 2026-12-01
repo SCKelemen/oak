@@ -1444,3 +1444,39 @@ These are within-round contrasts against the C-backed BDD workers over 16
 position-balanced rounds. General Oak program controls included sorting,
 hashing, binary search, parsing, and UTF-8 processing. Their CPU intervals
 included zero. [Raw pairs, binary identities and certificate checks](parameter-directory-and-register-reuse-arm64-2026-12-01.json).
+
+## Executing the bounded type model on whole formulas
+
+The benchmark constructs pairs of four-node types over three atoms. Each
+native Oak process reads the formulas, normalizes them, decides subtyping,
+and returns the first countermodel for each rejection. Its output must match
+all eight valuations evaluated independently for each pair.
+
+On an Apple M5 Max, the two bounded-model changes together used **50.42% less
+CPU** and retired **58.62% fewer instructions** in 32 position-balanced
+rounds of 131,072 pairs. The 95% sign interval for median CPU change was
+−51.26% to −49.83%. Changing the clause product alone saved 49.94% CPU.
+The countermodel change alone had a CPU interval of −0.79% to +1.15% on
+this mix of accepted and rejected types. A second seed with 131,072 pairs
+and 20 balanced runs saved 50.46% CPU on the native build.
+
+In a separate 24-pair source-to-proof measurement, the optimized type model,
+Oak solver lowerer and ARM64 register allocator together saved 9.18% CPU
+and 23.43% retired instructions on the 33-law lattice file. Standalone
+completeness and soundness requests saved 6.22% and 5.73% CPU. Every row
+agreed with Go. The 21 final LRAT records replayed against their exact clause
+formulas in Go, reproduced byte for byte on ARM64, and passed the Oak checker.
+Three deliberately false claims produced counterexamples. The public
+Lean projections matched across exporters. Elaborating that standalone file
+reported 20 failed theorem scripts, including loop claims at insufficient
+fuel. The checked-in Lean source refinements passed their separate kernel
+checks.
+
+To repeat the formula-program comparison, supply the two full versions of
+`spec/oak/lattice.oak` and an ARM64 Oak compiler.
+
+```sh
+python3 benchmarks/solver/lattice_formula_pairs.py before/lattice.oak after/lattice.oak --native --oak ./oak
+```
+
+[Measurements, source and binary identities, and per-law records](bounded-formula-runtime-arm64-2026-12-01.json).
