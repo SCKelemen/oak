@@ -102,3 +102,64 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// The witness pass and the confirmation of a refuting path settle an
+// input for every NaN too, over parameters no rung enumerates. An input
+// where the claim fails, or a trap fires, whichever NaN the operations
+// yield refutes the theorem (asm/theorem.go witnessRefutation and
+// settled); one that depends on which NaN is passed over. The Oak side
+// ran no witness pass over NaN leaves and confirmed no path there
+// (driver.oak nan_leaves): self left each claim here open, "a failing
+// assignment depends on which NaN an operation yields". Now it refutes
+// what Go refutes, at the same input: +0.0 where a sum is zero, a NaN
+// input where a product is a NaN, the trap a NaN's truncation fires, and
+// the product the diagrams find over two f32s. A claim on which NaN a
+// product is stays open, and so does a true claim the diagrams cannot
+// prove over the abstracted product.
+func TestOakRefutesForEveryNaN(t *testing.T) {
+	const source = `zero_sum: theorem (x: f64) { x + 0.0 != 0.0 }
+nan_prod: theorem (x: f64) { !is_nan(x * 0.0) }
+payload: theorem (x: f64) { u64_bits_f64(x * 0.0) != u64(0x7FF8000000000000) }
+holds: theorem (x: f64) { is_nan(x) || x * 1.0 == x }
+trunc_trap: theorem (x: f64) { i32_trunc_f64(x * 0.0) == i32(0) }
+small: theorem (x: f32, y: f32) { x * y != 4.0 || x != 2.0 || y != 2.0 }
+
+main: (): i32 = 0
+`
+	want := map[string]string{
+		"zero_sum":   "refuted   zero_sum: counterexample x=0x0p+00",
+		"nan_prod":   "refuted   nan_prod: counterexample x=NaN(0xfffffffffffffffe)",
+		"payload":    "open      payload:",
+		"holds":      "open      holds:",
+		"trunc_trap": "refuted   trunc_trap: the body traps at x=NaN(0xfffffffffffffffe)",
+		"small":      "refuted   small: counterexample x=0x1p+01, y=0x1p+01",
+	}
+	file := filepath.Join(t.TempDir(), "nan_inputs.oak")
+	if err := os.WriteFile(file, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	modes := [][]string{{"--solver", "self", "--cross", "none"}, nil, {"--solver", "go"}, {"--solver", "self", "--cross", "go"}}
+	for _, mode := range modes {
+		_, text := oak(t, append(append([]string{"prove"}, mode...), file)...)
+		lines := map[string]string{}
+		for _, line := range strings.Split(text, "\n") {
+			if fields := strings.Fields(line); len(fields) >= 2 && strings.HasSuffix(fields[1], ":") && fields[0] != "oak" {
+				lines[strings.TrimSuffix(fields[1], ":")] = line
+			}
+		}
+		for name, prefix := range want {
+			if !strings.HasPrefix(lines[name], prefix) {
+				t.Errorf("%v: want %q, got %q", mode, prefix, lines[name])
+			}
+		}
+		if strings.Contains(text, "disagree") {
+			t.Errorf("%v: a disagreement", mode)
+		}
+		if len(mode) == 4 && mode[3] == "go" && !strings.Contains(text, "the Go ladder agrees on 6 of 6 rows") {
+			t.Errorf("%v: want the Go ladder to agree on every row", mode)
+		}
+		if t.Failed() {
+			t.Fatalf("%v:\n%s", mode, text)
+		}
+	}
+}

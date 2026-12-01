@@ -695,8 +695,10 @@ func selfProve(target string, o proveOptions, stdout, stderr io.Writer) int {
 //
 // selfNaNFalsifier (ap_some_nan): the diagrams or the clause model of the
 // Oak lowering's own terms produced an assignment under which the claim is
-// false, which the Oak side does not confirm because an assignment of the
-// NaN leaves is one lane's choice. A Go refutation or a Go open row agrees
+// false, which the Oak side does not confirm: with the NaN leaves unknown
+// the claim does not fail there whichever NaN the operations yield
+// (driver.oak confirm_some_nan), and an assignment of the NaN leaves is
+// one lane's choice. A Go refutation or a Go open row agrees
 // with that. A Go `decided` does not: the claim then holds for every
 // assignment of the Go lowering's terms, NaNs included, and the Oak
 // lowering's terms have a falsifier — the two lowerings differ on the

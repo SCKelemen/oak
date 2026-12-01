@@ -475,14 +475,13 @@ solve_variant: (l: Layout, table_raw: c.Ptr, p: []u32, index: u32): () {
 // problem it built. Each stands for the NaN one application yields, which
 // is the implementation's (docs/spec/20-types.md section 11.3.3). The
 // diagrams quantify them with the parameters, so a proof holds for every
-// NaN; an evaluation at one assignment is one lane's choice. The
-// exhaustive rung settles each case for every NaN, with the NaN leaves
-// unknown (lower.oak tri_case), as the Go rung does: a case false or
-// trapping whichever NaN refutes, and one that depends on which leaves the
-// theorem open. Elsewhere, with any NaN leaf, nothing here refutes: the
-// witness pass is not run, and a refuting path is not confirmed and is
-// reported as outside this solver's reach, which hands the theorem to the
-// Go decider: it settles a claim for every NaN (asm/floats_nan.go).
+// NaN; an evaluation at one assignment is one lane's choice. So an
+// assignment is evaluated with the NaN leaves unknown (lower.oak
+// tri_eval_terms), as the Go decider does (asm/floats_nan.go): in the
+// exhaustive rung (tri_case), the witness pass (witness_pass_some_nan),
+// and the confirmation of a refuting path (confirm_some_nan), a claim
+// false or a trap firing whichever NaN refutes, and an assignment that
+// depends on which NaN refutes nothing.
 nan_leaves: (b: [*]u32): u32 = b[u32(7)]
 
 // lower_in_oak runs the Oak lowering on a syntax table into the built
@@ -509,10 +508,10 @@ lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: 
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
-    // A theorem with NaN leaves has no witness pass here: an input that
-    // fails under one NaN refutes nothing (nan_leaves).
-    (n < u32(0x80000000) && run_witness && nan_leaves(span(&bbuf)) == u32(0)) ? {
-      verdict: u32 = witness_check(lw, span(&wbuf), span(&bbuf), n, witness)
+    // Over NaN leaves an input refutes only where it does whichever NaN
+    // the operations yield (lower.oak witness_pass_some_nan).
+    (n < u32(0x80000000) && run_witness) ? {
+      verdict: u32 = witness_check(lw, span(&wbuf), span(&bbuf), n, witness, syn_leaves(sx))
       verdict == u32(0) ? { } | {
         whole: []u32 = view(&bbuf)
         built: []u32 = subslice(whole, u32(0), n)
@@ -958,8 +957,9 @@ reorder_views: (lw: Lower, work: [*]u32, source: []u32, dest: [*]u32, n: u32, sx
 }
 
 // witness_check runs the witness pass on the built problem and, on a
-// refutation, writes the verdict and the set leaf bits into witness.
-witness_check: (lw: Lower, w: [*]u32, b: [*]u32, used: u32, witness: [*]u32): u32 {
+// refutation, writes the verdict and the set leaf bits into witness. The
+// leaves from nan_base on are the NaN leaves (nan_leaves).
+witness_check: (lw: Lower, w: [*]u32, b: [*]u32, used: u32, witness: [*]u32, nan_base: u32): u32 {
   nterms: u32 = b[u32(0)]
   leaves: u32 = b[u32(1)]
   roots: u32 = b[u32(2)]
@@ -971,7 +971,7 @@ witness_check: (lw: Lower, w: [*]u32, b: [*]u32, used: u32, witness: [*]u32): u3
     w[lw.traps_at + r] = b[root_base + r]
     r = r + u32(1)
   }
-  verdict: u32 = witness_pass(lw, w, b, nterms, ntraps, claim, leaves, used)
+  verdict: u32 = nan_leaves(b) != u32(0) ? { witness_pass_some_nan(lw, w, b, nterms, ntraps, claim, leaves, nan_base) } | { witness_pass(lw, w, b, nterms, ntraps, claim, leaves, used) }
   verdict == u32(0) ? { } | {
     !witness_bits(lw, w, leaves, witness) ? { return u32(0) }
     witness[u32(0)] = verdict * u32(65536) + witness[u32(0)]
@@ -1001,21 +1001,47 @@ built_nan_leaves: (lw: Lower, built_raw: c.Ptr): u32 {
 // satisfy the claim: division by three is not any function of its
 // operands. An assignment the evaluation does not confirm is no
 // counterexample; a problem beyond the evaluator (a select) keeps the
-// diagrams' word.
-refutation_confirmed: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, bits: []u32, start: u32, count: u32): Bool {
+// diagrams' word. Over NaN leaves (from nan_base on) it is confirmed only
+// where it refutes whichever NaN the operations yield (confirm_some_nan).
+refutation_confirmed: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, bits: []u32, start: u32, count: u32, nan_base: u32): Bool {
   confirmed: Bool = true
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
-    confirmed = confirm_at(lw, span(&wbuf), span(&bbuf), bits, start, count)
+    confirmed = confirm_at(lw, span(&wbuf), span(&bbuf), bits, start, count, nan_base)
     released_w: c.Ptr = c.disown(wbuf)
     released_b: c.Ptr = c.disown(bbuf)
   }
   confirmed
 }
 
-confirm_at: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): Bool {
-  nan_leaves(b) != u32(0) ? { false } | { confirm_path(lw, w, b, bits, start, count) }
+confirm_at: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32, nan_base: u32): Bool {
+  nan_leaves(b) != u32(0) ? { confirm_some_nan(lw, w, b, bits, start, count, nan_base) } | { confirm_path(lw, w, b, bits, start, count) }
+}
+
+// confirm_some_nan confirms an assignment over NaN leaves where the claim
+// fails, or a trap fires, whichever NaN the operations yield there
+// (asm/theorem.go settled): the assignment's bits for the NaN leaves are
+// one lane's choice and are not read (lower.oak tri_eval_terms).
+confirm_some_nan: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32, nan_base: u32): Bool {
+  nterms: u32 = b[u32(0)]
+  leaves: u32 = b[u32(1)]
+  roots: u32 = b[u32(2)]
+  root_base: u32 = HEADER_WORDS + leaves * LEAF_WORDS + nterms * TERM_WORDS
+  ntraps: u32 = roots - u32(1)
+  claim: u32 = b[root_base + ntraps]
+  set_assignment(lw, w, b, bits, start, count)
+  tri_eval_terms(lw, w, b, nterms, nan_base) ? {
+    holds: Tri = tri_get(lw, w, claim)
+    fails: Bool = (holds.known & u64(1)) != u64(0) && (holds.value & u64(1)) == u64(0)
+    r: u32 = 0
+    while r < ntraps {
+      trap: Tri = tri_get(lw, w, b[root_base + r])
+      fails = fails || (trap.known & trap.value & u64(1)) != u64(0)
+      r = r + u32(1)
+    }
+    fails
+  } | { false }
 }
 
 confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): Bool {
@@ -1047,39 +1073,58 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
 // refutation (as refutation_confirmed reads it): the row then says the
 // body traps there, as the witness pass and the Go ladder say it
 // (asm.TrapRefutation), rather than naming a counterexample to the claim.
-refutation_trap: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, bits: []u32, start: u32, count: u32): Bool {
+refutation_trap: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, bits: []u32, start: u32, count: u32, nan_base: u32): Bool {
   fired: Bool = false
   unsafe {
     wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
     bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
-    fired = trap_fires(lw, span(&wbuf), span(&bbuf), bits, start, count)
+    fired = trap_fires(lw, span(&wbuf), span(&bbuf), bits, start, count, nan_base)
     released_w: c.Ptr = c.disown(wbuf)
     released_b: c.Ptr = c.disown(bbuf)
   }
   fired
 }
 
-trap_fires: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): Bool {
+trap_fires: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32, nan_base: u32): Bool {
   nterms: u32 = b[u32(0)]
   leaves: u32 = b[u32(1)]
   roots: u32 = b[u32(2)]
   root_base: u32 = HEADER_WORDS + leaves * LEAF_WORDS + nterms * TERM_WORDS
   ntraps: u32 = roots - u32(1)
   fired: Bool = false
-  (nan_leaves(b) == u32(0) && eval_assignment(lw, w, b, bits, start, count) >= u32(2)) ? {
+  nan_leaves(b) != u32(0) ? {
+    // Over NaN leaves, a trap that fires whichever NaN (confirm_some_nan).
+    set_assignment(lw, w, b, bits, start, count)
+    tri_eval_terms(lw, w, b, nterms, nan_base) ? {
+      r: u32 = 0
+      while r < ntraps {
+        trap: Tri = tri_get(lw, w, b[root_base + r])
+        fired = fired || (trap.known & trap.value & u64(1)) != u64(0)
+        r = r + u32(1)
+      }
+    } | { }
+  } | {
+  eval_assignment(lw, w, b, bits, start, count) >= u32(2) ? {
     r: u32 = 0
     while r < ntraps {
       fired = fired || (term_value(lw, w, b[root_base + r]) & u64(1)) != u64(0)
       r = r + u32(1)
     }
-  } | { }
+  } | { } }
   fired
 }
 
 // eval_assignment sets the leaves to the assignment's bits and evaluates
 // the terms (eval_terms_bounded's status: 2 and above evaluated).
 eval_assignment: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): u32 {
-  nterms: u32 = b[u32(0)]
+  set_assignment(lw, w, b, bits, start, count)
+  eval_terms_bounded(lw, w, b, b[u32(0)], WITNESS_QUANT_STEP_BUDGET + u32(2))
+}
+
+// set_assignment sets the leaves to the assignment's bits (`leaf * 64 +
+// bit`, count of them from bits[start]; the marks after them carry a high
+// bit and are skipped), the others zero.
+set_assignment: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): () {
   leaves: u32 = b[u32(1)]
   li: u32 = 0
   while li < leaves {
@@ -1098,7 +1143,6 @@ eval_assignment: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, coun
     } | { }
     i = i + u32(1)
   }
-  eval_terms_bounded(lw, w, b, nterms, WITNESS_QUANT_STEP_BUDGET + u32(2))
 }
 
 // solve_lowered solves the problem the Oak lowering built (n words at the
@@ -1117,7 +1161,7 @@ solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_r
     // A refutation stands only where the evaluation confirms it (confirm_at):
     // otherwise the diagrams differed under the abstraction of an
     // uninterpreted operation alone, and the bit level is undecided.
-    confirmed: Bool = solved.status == STATUS_REFUTED ? { confirm_at(lw, span(&wbuf), span(&bbuf), view(vars), u32(0), solved.kept) } | { true }
+    confirmed: Bool = solved.status == STATUS_REFUTED ? { confirm_at(lw, span(&wbuf), span(&bbuf), view(vars), u32(0), solved.kept, syn_leaves(sx)) } | { true }
     // An unconfirmed path over NaN leaves is the Go decider's to settle
     // (status 3, as a term outside this solver); any other is the
     // abstraction's alone.
