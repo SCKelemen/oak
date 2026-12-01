@@ -104,3 +104,35 @@ or to be wrong in them, as of 2026-12-01:
   this inventory's summary: the defects found after the review (D1 to
   D18), which is what these files mean by it, and the reviewers' nine
   programs as a suite, which is row A21 now.
+
+Later on 2026-12-01:
+
+- **`backends-native.md`, row NV-1** landed (#1215): `proven` needs the
+  machine code to trap exactly where the Oak body traps. What is open
+  under it is in the road map's landed log. Row N-03 (a generated
+  differential of the validator's model of a body against the
+  interpreter) has new evidence: a wrong program was `proven` for mixed
+  float widths because the model and the lowering shared one rule.
+- **`prover.md`**: B9 exists as a test in every solver mode (#1216,
+  #1222) and not yet as a release gate (#1217, open); the parity rows
+  moved (#1209, #1218, #1224). Rows B10 and G14: a design for
+  certificates of diagram verdicts is proposed in
+  [diagram-certificates-2026-12.md](../diagram-certificates-2026-12.md)
+  (#1226).
+- **`replace-lean.md`, row RL-4**: its first part, a count, exists
+  (#1210); the porting ledger does not.
+- **`tools-cli.md`, row DG-15**: the reachable common paths have codes
+  (#1219); 401 fallback sites are left, held by a test.
+- **`tools-modules.md`, row MP-17**: the pin is kept or the edit refused
+  (#1207); the tour's flag is fixed and its shell blocks are tested
+  (#1212). The parser's stack overflow is still in work.
+- **`performance.md`, row PERF-23** closed (#1214).
+- **`dogfood.md`, row N3, and `backends-c.md`, row A13's baseline**: the
+  nine programs and the result differential are in the tree (#1213).
+- **Not in any inventory, found since**: an integer converted to `f32`
+  was rounded twice outside compiled code (closed, #1221); an operator
+  with one `f32` and one `f64` operand is wrong on the native lane and in
+  the prover written in Oak (open); six conversions from a float to
+  `u128` are accepted and computed by no lane (the road map's Q55); the C
+  backend nests a bracket for each early return, so the C compiler stops
+  at 2,049 in a row.

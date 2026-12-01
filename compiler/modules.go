@@ -1228,7 +1228,7 @@ func (l *moduleLoader) parseSource(path, text string) (*packageFile, bool) {
 	if offset, ok := source.ValidateUTF8(text); !ok {
 		// The place is the first byte that is not UTF-8: the line it is
 		// on, and the column after the text before it.
-		l.reportFile(CodeManifest, path, "source is not valid UTF-8 at byte offset %d", offset).Range = byteOffsetRange(text, offset)
+		l.reportFile(CodeSourceEncoding, path, "source is not valid UTF-8 at byte offset %d", offset).Range = byteOffsetRange(text, offset)
 		return nil, false
 	}
 	l.nextFileID++
