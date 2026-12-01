@@ -968,8 +968,17 @@ wl_compute: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32): u32 {
       }
     }
   } | {
-  (kind == KIND_FLOAT && term_op(p, t) <= FOP_SDIV && term_a(p, t) != NONE) ? { wl_float(wl, m, p, t, w) } | { wl_structural(wl, m, p, t, w) } } } } } } } }
+  (kind == KIND_FLOAT && wl_foldable_float(term_op(p, t)) && term_a(p, t) != NONE) ? { wl_float(wl, m, p, t, w) } | { wl_structural(wl, m, p, t, w) } } } } } } } }
 }
+
+// wl_foldable_float: the operations folded over constant operands. The
+// lowering wraps each that can yield a NaN in its own NaN test (lower.oak
+// float_op), and the others yield none; fnan, fminnm, and fmaxnm, built
+// only outside theorems and with no NaN test, stay atoms, as do the RV64
+// quotients. The integer-to-float conversions stay atoms too: float_eval
+// rounds a 64-bit integer twice on the way to f32 (through f64), where a
+// conversion rounds once.
+wl_foldable_float: (op: u32): Bool = op == FOP_FADD || op == FOP_FSUB || op == FOP_FMUL || op == FOP_FDIV || op == FOP_FSQRT || op == FOP_FMA || op == FOP_FCVT || op == FOP_FCVTZS || op == FOP_FCVTZU || op == FOP_UDIV || op == FOP_SDIV
 
 // wl_float: an operation's form at width w: its value when every operand
 // is a constant, else its atom.
@@ -1889,7 +1898,7 @@ full_param_view: (p: []u32, t0: u32, w: u32): u32 {
         x: u32 = term_kind(p, term_a(p, t)) == KIND_PARAM ? { term_a(p, t) } | { term_b(p, t) }
         c: u32 = x == term_a(p, t) ? { term_b(p, t) } | { term_a(p, t) }
         d: u32 = term_kind(p, x) == KIND_PARAM ? { leaf_width(p, term_a(p, x)) } | { u32(0) }
-        (d > u32(0) && d <= u32(64) && is_const_term(p, c) && term_width(p, x) >= d && w >= d && (wterm_value(p, c) & mask64(d)) == mask64(d)) ? { term_a(p, x) } | { NONE }
+        (d > u32(0) && d <= u32(64) && term_width(p, t) >= d && is_const_term(p, c) && term_width(p, x) >= d && w >= d && (wterm_value(p, c) & mask64(d)) == mask64(d)) ? { term_a(p, x) } | { NONE }
       } | { NONE }
     }
   }
@@ -1904,7 +1913,9 @@ wl_bind_view: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32, v0: u64): () {
   // header word 7 counts any) is never bound: it stands for the NaN of
   // one application, which no hypothesis fixes (125-verification.md).
   nan_leaf_bound: Bool = leaf0 != NONE && p[u32(7)] != u32(0) && problem_leaves(p) >= NAN_LEAVES && leaf0 >= problem_leaves(p) - NAN_LEAVES
-  leaf: u32 = nan_leaf_bound ? { NONE } | { leaf0 }
+  // Nor is a quantifier's own leaf: the substitution would reach into the
+  // body, where the leaf ranges over its domain.
+  leaf: u32 = (nan_leaf_bound || (leaf0 != NONE && quantified_leaf(p, leaf0))) ? { NONE } | { leaf0 }
   leaf == NONE ? { } | {
     v: u64 = v0 & mask64(w)
     d: u32 = leaf_width(p, leaf)
@@ -1912,4 +1923,16 @@ wl_bind_view: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32, v0: u64): () {
       wl_binding(wl, m, leaf) == NONE ? { wl_bind(wl, m, leaf, v) } | { }
     }
   }
+}
+
+// quantified_leaf: whether a quantifier of the problem binds the leaf
+// (its term's value word, bdd.oak KIND_QUANT).
+quantified_leaf: (p: []u32, leaf: u32): Bool {
+  found: Bool = false
+  t: u32 = 0
+  while t < problem_terms(p) && !found {
+    found = term_kind(p, t) == KIND_QUANT && term_vlo(p, t) == leaf
+    t = t + u32(1)
+  }
+  found
 }
