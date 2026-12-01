@@ -46,9 +46,7 @@ main: (): i32 = 0
 		"trunc_in_range": "decided   trunc_in_range: by word-level normalization", "below": "decided   below: by word-level normalization",
 		"nan_not_below": "decided", "nan_unequal": "decided", "nan_equal": "refuted", "signaling_unordered": "decided",
 		"signaling_ordered": "refuted", "negative_zero_equal": "decided", "negative_zero_below": "refuted",
-		// The shell's bit level reads a trap's assignment as a counterexample;
-		// the Go ladder says the body traps there.
-		"nan64_unequal": "decided", "nan64_above": "refuted", "trunc64_traps": "refuted",
+		"nan64_unequal": "decided", "nan64_above": "refuted", "trunc64_traps": "refuted   trunc64_traps: the body traps at x=",
 	} {
 		if !strings.HasPrefix(rows[name], want) {
 			t.Errorf("want %q, got %q", want, rows[name])
