@@ -15,8 +15,9 @@
      Sleep       the port's commit with a fresh ticket
      Decline     the port's commit with a stale ticket
      Reprepare   pc 2 answers Prepare again
-     Release     sem_release: one fetch-add returns the permits and reads,
-                 from the prior word, whether any waiter is registered;
+     Release     sem_release: one compare-exchange returns the permits and
+                 reads, from the word it replaces, whether any waiter is
+                 registered;
                  if so a wake of every waiter is owed
      Wake        the port's wake(key, all): the epoch advances and every
                  sleeper wakes
@@ -122,7 +123,7 @@ Reprepare(t) ==
     /\ fresh' = [fresh EXCEPT ![t] = TRUE]
     /\ UNCHANGED <<permits, reg, owe>>
 
-(* The wake a release owes, read from the word before its fetch-add. *)
+(* The wake a release owes, read from the word its compare-exchange replaces. *)
 Owed(t) ==
     IF \E u \in Threads : reg[u] THEN All ELSE 0
 

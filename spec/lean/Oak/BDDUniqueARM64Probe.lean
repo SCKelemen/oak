@@ -92,7 +92,7 @@ def block (image : Array (BitVec 32)) (mem : Memory) (pcs : List Nat)
   guard (pc = stop)
   return out
 
-private def headerPCs := [0,1,3,4,5,7]
+def headerPCs := [0,1,3,4,5,7]
 private def rejectPCs := [8,61,62,63,64,90,91,92,93]
 
 def header (image : Array (BitVec 32)) (mem : Memory) (r : Registers) :=

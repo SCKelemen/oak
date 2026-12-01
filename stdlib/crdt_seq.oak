@@ -270,6 +270,22 @@ seq_union_into: (dst: [*]SeqNode, a: []SeqNode, b: []SeqNode): u32 {
   k
 }
 
+// seq_merge_nodes is seq_merge without the index: the join written into the
+// destination nodes and vector. The union is counted first only when
+// len(a) + len(b) exceeds the room, which is the capacity or SEQ_SLOT (the
+// most nodes a valid state has), whichever is less.
+seq_merge_nodes: (dst: [*]SeqNode, dst_vv: [*]u64, a: []SeqNode, a_vv: []u64, b: []SeqNode, b_vv: []u64): Result[u32, Error] {
+  len(a_vv) != len(dst_vv) || len(b_vv) != len(dst_vv) ? { .Err(.ShapeMismatch) } | {
+    room: u64 = len(dst) < SEQ_SLOT ? u64(len(dst)) | u64(SEQ_SLOT)
+    u64(len(a)) + u64(len(b)) <= room || seq_union_count(a, b) <= room ? {
+      _ = causal_frontier.causal_frontier_join_into(dst_vv, a_vv, b_vv)
+      .Ok(seq_union_into(dst, a, b))
+    } | {
+      .Err(.Full)
+    }
+  }
+}
+
 // seq_merge writes the join of two valid states into the destination nodes
 // and vector, which are distinct from the sources, and returns the node
 // count: the union of the nodes by id, a node held by both sides deleted
@@ -278,18 +294,24 @@ seq_union_into: (dst: [*]SeqNode, a: []SeqNode, b: []SeqNode): u32 {
 // join of two records of one id is the fieldwise maximum with the flags
 // OR-ed, which is those fields on correct input and a semilattice join on
 // any input.) Err(.ShapeMismatch) when the three vectors disagree in
-// length; Err(.Full), with the destination untouched, when the union does
-// not fit, counted first only when len(a) + len(b) exceeds the capacity.
-// The destination's index is not written: rebuild it with seq_index.
-pub seq_merge: (dst: [*]SeqNode, dst_vv: [*]u64, a: []SeqNode, a_vv: []u64, b: []SeqNode, b_vv: []u64): Result[u32, Error] {
-  len(a_vv) != len(dst_vv) || len(b_vv) != len(dst_vv) ? { .Err(.ShapeMismatch) } | {
-    u64(len(a)) + u64(len(b)) <= u64(len(dst)) || seq_union_count(a, b) <= u64(len(dst)) ? {
-      _ = causal_frontier.causal_frontier_join_into(dst_vv, a_vv, b_vv)
-      .Ok(seq_union_into(dst, a, b))
-    } | {
-      .Err(.Full)
+// length; Err(.Full) when the union does not fit the destination or has
+// more than SEQ_SLOT (2^31 - 1) nodes, which no valid state has. On error
+// nothing is written.
+//
+// `index` is the destination's index, or an empty span when it has none.
+// A merge can change a deleted bit and no count, so an index built before
+// it can describe the right number of nodes and the wrong document. On
+// success the merge therefore marks the index as describing no state
+// (index[0] = SEQ_NONE, which is no node count): every read and every
+// indexed operation answers Err(.ShapeMismatch) until seq_index rebuilds
+// it. The other index words are not written.
+pub seq_merge: (dst: [*]SeqNode, dst_vv: [*]u64, index: [*]u32, a: []SeqNode, a_vv: []u64, b: []SeqNode, b_vv: []u64): Result[u32, Error] {
+  seq_merge_nodes(dst, dst_vv, a, a_vv, b, b_vv) ?
+    | .Err(e) => .Err(e)
+    | .Ok(count) => {
+      len(index) != u32(0) ? { index[0] = SEQ_NONE }
+      .Ok(count)
     }
-  }
 }
 
 // seq_index rebuilds the index of `nodes` and returns the visible length.

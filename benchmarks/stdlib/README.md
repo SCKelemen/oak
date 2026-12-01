@@ -8,6 +8,11 @@ for Oak through Apple Clang 21 at `-O2`, 27.67 for a C lower-bound loop,
 and 66.06 for Go 1.27.3 `sort.Search`. To reproduce the comparison, run
 `python3 benchmarks/stdlib/run.py --only sort/lower_bound_by --samples 31 --output /tmp/search.json`.
 
+`sort/first_true` uses the same queries and checksum. Its Oak predicate
+captures the borrowed ID view and the lookup key. The C and Go references
+search for the same insertion point. Run
+`python3 benchmarks/stdlib/run.py --only sort/first_true --samples 31 --output /tmp/first-true.json`.
+
 `sort/equal_range_by` checks both endpoints of 100,000 lookups. The stored
 IDs project to 32,768 possible groups. Half the queries select a stored
 group and half fall in gaps. Oak, C, and Go each scan up to eight adjacent

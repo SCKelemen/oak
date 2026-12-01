@@ -6313,7 +6313,29 @@ func (g *generator) lowerStatementsBefore(stmts []ast.Statement, trailing ast.No
 }
 
 func (g *generator) lowerStatementList(stmts []ast.Statement, functionBody bool, retLabel string, trailing ast.Node) error {
-	release := lastUseOrder(lastUses(stmts, trailing), len(stmts))
+	// Parameter homes share the outermost scope with the function body.
+	// A calling function can release its callee-saved scalar homes after
+	// their last complete statement, including any nested loops. A tail
+	// self-call re-enters the body through the original parameter homes.
+	var params []string
+	if functionBody && g.lv != nil {
+		recursive := false
+		for call := range g.lv.calls {
+			if name, ok := call.Function.(*ast.Identifier); ok && name.Value == g.fn.Name.Value {
+				recursive = true
+				break
+			}
+		}
+		if !recursive {
+			for _, param := range g.fn.Parameters {
+				name := param.Name.Value
+				if r, ok := g.regs[name]; ok && r >= calleeLow && r <= calleeHigh {
+					params = append(params, name)
+				}
+			}
+		}
+	}
+	release := lastUseOrder(lastUses(stmts, trailing, params...), len(stmts))
 	for i := 0; i < len(stmts); i++ {
 		stmt := stmts[i]
 		last := functionBody && i == len(stmts)-1

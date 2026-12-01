@@ -68,8 +68,13 @@ package sync
 // deadlocks when a writer is waiting. Unlocking is not checked against
 // the locking thread. The cheap misuses trap: unlocking an unlocked mutex,
 // spin lock or reader-writer mutex, releasing a semaphore past 2^32 - 1
-// permits, a wait group count below zero, completing a once cell that is
-// not running. Contention is part of the contract: no primitive here is
+// permits, a wait group count past 2^31 - 1 or below zero, a
+// reader-writer mutex with 2^28 readers counted, completing a once cell
+// that is not running. A trap never publishes a state that admits a
+// thread: the check precedes the write (a compare-exchange of the checked
+// value), except in three places where the write is one unconditional
+// operation and the word it leaves is shown harmless at the operation
+// (`mutex_unlock`, `rw_read_enter`, `rw_read_unlock`). Contention is part of the contract: no primitive here is
 // fair (a running thread may take a lock ahead of a woken one, so a
 // waiter can starve while others keep arriving), none donates priority
 // to a holder (the event-count port does not know who holds), and there
@@ -177,7 +182,8 @@ pub mutex_try_lock: (m: [*]Mutex): Bool {
 
 // mutex_unlock releases the lock and answers whether the caller must wake
 // one waiter parked on the mutex's key. Traps when the mutex is not
-// locked. acq_rel: release publishes the critical section to the next
+// locked; the exchange has then written the 0 it read, so the trap leaves
+// the word as it was. acq_rel: release publishes the critical section to the next
 // holder; acquire makes the key a waiter installed before marking the
 // state contended visible to the wake that follows.
 pub mutex_unlock: (m: [*]Mutex): Bool {
@@ -311,14 +317,24 @@ pub sem_try_acquire: (s: [*]Semaphore, n: u32): Bool {
 
 // sem_release returns n permits and answers whether the caller must wake
 // every waiter on the semaphore's key (some waiter is registered). Traps
-// when the permits would pass 2^32 - 1. release: publishes the releaser's
-// work to the acquirer whose compare-exchange continues this release
-// sequence.
+// when the permits would pass 2^32 - 1, leaving the word as it was: the
+// sum is checked on the value the compare-exchange then replaces, so a
+// carry out of the permits never reaches the waiter count
+// (Oak.Stdlib.SyncWord.Sem.no_overflow). A fetch-add would be one
+// operation, but it publishes the carried word before the check can trap.
+// Lock-free; uncontended it is one load and one compare-exchange.
+// release: publishes the releaser's work to the acquirer whose
+// compare-exchange continues this release sequence.
 pub sem_release: (s: [*]Semaphore, n: u32): Bool {
   assert(n > u32(0))
-  prior: u64 = atomic_fetch_add_release(s[0].state, u64(n))
-  assert((prior & SEM_PERMITS) + u64(n) <= SEM_PERMITS)
-  (prior >> u64(32)) != u64(0)
+  cur: u64 = atomic_load_relaxed(s[0].state)
+  given: Bool = false
+  while !given {
+    assert((cur & SEM_PERMITS) + u64(n) <= SEM_PERMITS)
+    prior: u64 = atomic_compare_exchange_release_relaxed(s[0].state, cur, cur + u64(n))
+    prior == cur ? { given = true } | { cur = prior }
+  }
+  (cur >> u64(32)) != u64(0)
 }
 
 pub sem_key: (s: [*]Semaphore): u64 {
@@ -371,7 +387,7 @@ pub sem_acquire_step: (s: [*]Semaphore, w: [*]Waiter): Step {
       } | {
         assert((cur >> u64(32)) != u64(4294967295))
         // relaxed: registration publishes nothing; the releaser reads it
-        // from the prior value of its own fetch-add on this word.
+        // from the word its own compare-exchange replaces.
         atomic_compare_exchange_relaxed_relaxed(s[0].state, cur, cur + SEM_WAITER) == cur ? {
           w[0].registered = true
           w[0].pc = u32(2)
@@ -412,7 +428,16 @@ RW_WRITER_WAITING: u32 = 2
 RW_READER_WAITING: u32 = 4
 RW_FLAGS: u32 = 7
 RW_READER: u32 = 8
-RW_READER_LIMIT: u32 = 4294967288
+
+// A reader may be counted only while the word is below RW_READER_LIMIT:
+// at most 2^28 readers (phantoms included), half of what the 29-bit field
+// holds. The other half is headroom for `rw_read_enter`, which counts
+// before it looks: a thread that counts itself at or past the limit traps
+// and counts nothing more, so the count is at most 2^28 plus the number of
+// threads, and it cannot carry out of the word while the process has
+// fewer than 2^28 threads (Oak.Stdlib.SyncWord.Rw.no_overflow). The
+// compare-exchange paths check the same limit before they write.
+RW_READER_LIMIT: u32 = 2147483648
 
 pub RwMutex: type = struct(align: 128) {
   state: Atomic[u32]
@@ -439,9 +464,13 @@ pub rw_try_read: (m: [*]RwMutex): Bool {
 // rw_read_enter is the read lock's fast path: count first, then look.
 // True means the read lock is held. False means the caller is a phantom
 // and must run rw_read_lock_step from pc 1 (the drivers do), which
-// undoes the count. acquire: the fetch-add continues the release
-// sequence headed by the last writer's unlock, so its section
-// happens-before this reader's.
+// undoes the count. Traps when 2^28 readers are already counted; the
+// count this call added stays (the thread is gone), which the headroom
+// above RW_READER_LIMIT absorbs: the word still says "readers", never
+// "idle". The fast path stays one fetch-add because a compare-exchange
+// loop makes readers retry against each other. acquire: the fetch-add
+// continues the release sequence headed by the last writer's unlock, so
+// its section happens-before this reader's.
 pub rw_read_enter: (m: [*]RwMutex): Bool {
   prior: u32 = atomic_fetch_add_acquire(m[0].state, RW_READER)
   assert(prior < RW_READER_LIMIT)
@@ -450,7 +479,10 @@ pub rw_read_enter: (m: [*]RwMutex): Bool {
 
 // rw_read_unlock drops a read lock and answers whether the caller must
 // wake one writer (parked on key + 1): it was the last reader counted and
-// a writer waits. Traps when no reader is counted. release: a reader may
+// a writer waits. Traps when no reader is counted; the word that trap
+// leaves has every count bit set and the flags it had, so it admits no
+// writer and every later reader traps on the limit
+// (Oak.Stdlib.SyncWord.rw_uncount_unheld). release: a reader may
 // have written through interior atomics or its own private state the
 // next writer reads; it also keeps the writer's acquire ordered after
 // every reader's section.
@@ -660,12 +692,20 @@ pub once_try_begin: (o: [*]Once): OnceBegin {
 
 // once_complete marks the initializer finished and answers whether the
 // caller must wake every waiter on the key. Traps unless the once is
-// running. acq_rel: release publishes the initializer; acquire sees the
-// key a waiter installed.
+// running, leaving the word as it was: an exchange would mark a once that
+// never ran done, and a thread could take Ready from it before the trap.
+// The loop retries only against a waiter's mark (1 -> 2). acq_rel:
+// release publishes the initializer; acquire sees the key a waiter
+// installed.
 pub once_complete: (o: [*]Once): Bool {
-  prior: u32 = atomic_exchange_acq_rel(o[0].state, ONCE_DONE)
-  assert(prior == ONCE_RUNNING || prior == ONCE_RUNNING_WAITED)
-  prior == ONCE_RUNNING_WAITED
+  cur: u32 = atomic_load_relaxed(o[0].state)
+  completed: Bool = false
+  while !completed {
+    assert(cur == ONCE_RUNNING || cur == ONCE_RUNNING_WAITED)
+    prior: u32 = atomic_compare_exchange_acq_rel_acquire(o[0].state, cur, ONCE_DONE)
+    prior == cur ? { completed = true } | { cur = prior }
+  }
+  cur == ONCE_RUNNING_WAITED
 }
 
 pub once_key: (o: [*]Once): u64 {
@@ -724,12 +764,20 @@ pub WaitGroup: type = struct {
   key: Atomic[u64]
 }
 
-// wg_add raises the count by n. Traps past 2^31 - 1. relaxed: the count
-// publishes nothing by rising.
+// wg_add raises the count by n. Traps past 2^31 - 1, leaving the word as
+// it was: the sum is checked on the value the compare-exchange then
+// replaces, so no waiter can read a count that wrapped to zero
+// (Oak.Stdlib.SyncWord.Wg.no_overflow). relaxed: the count publishes
+// nothing by rising.
 pub wg_add: (g: [*]WaitGroup, n: u32): () {
   assert(n < u32(2147483648))
-  prior: u32 = atomic_fetch_add_relaxed(g[0].state, n * WG_ONE)
-  assert((prior >> u32(1)) + n < u32(2147483648))
+  cur: u32 = atomic_load_relaxed(g[0].state)
+  raised: Bool = false
+  while !raised {
+    assert((cur >> u32(1)) + n < u32(2147483648))
+    prior: u32 = atomic_compare_exchange_relaxed_relaxed(g[0].state, cur, cur + n * WG_ONE)
+    prior == cur ? { raised = true } | { cur = prior }
+  }
 }
 
 // wg_done lowers the count by one and answers whether the caller must

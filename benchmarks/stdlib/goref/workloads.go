@@ -940,6 +940,7 @@ func init() {
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })
 	register("sort/lower_bound_by", "go", sortSetup, sortLowerBound)
+	register("sort/first_true", "go", sortSetup, sortLowerBound)
 	register("sort/dedup_unique", "go", sortSetup, func() uint64 { return sortDedup(false) })
 	register("sort/dedup_groups", "go", sortSetup, func() uint64 { return sortDedup(true) })
 	register("sort/stable_random", "go", sortSetup, func() uint64 { return sortStable(sortRecords) })
