@@ -185,7 +185,9 @@ change that landed:
   identifiers the C compiler refuses; block arms read in place; counters
   that hold the front end's cost; the value differential as a suite.
 - The prover session intends to own certificates for diagram verdicts
-  (B10), the first step of the longest chain, if the owner agrees (Q45).
+  (B10), the first step of the longest chain, if the owner agrees (Q45),
+  and has proposed a design
+  ([diagram-certificates-2026-12.md](diagram-certificates-2026-12.md)).
 
 ## 1. What v1 is
 
@@ -455,7 +457,12 @@ entries, 14 are done, 24 done in part and 26 open. The path:
    enumeration (M). Running the certificate rung on the default path when
    the diagram exceeds its budget is the cheap first move: it is built, it
    is certified, and it already decides loop claims that the default ladder
-   leaves open. What is undecided is its cost in time.
+   leaves open. What is undecided is its cost in time. A design for the
+   diagram class is proposed by the prover session
+   ([diagram-certificates-2026-12.md](diagram-certificates-2026-12.md),
+   #1226): extended-resolution proofs from the diagram's own operations,
+   one definition step in both kernels, RUP the only inference, about two
+   months to the release check. Who owns it is Q45.
 4. A store that holds certificates, a re-check-only mode, and a manifest in
    a package archive (PP-15, TP-17).
 5. G18: counters in `--json`, a benchmark suite with a baseline and a CI

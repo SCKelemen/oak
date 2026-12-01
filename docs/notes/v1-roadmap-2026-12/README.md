@@ -115,7 +115,10 @@ Later on 2026-12-01:
   float widths because the model and the lowering shared one rule.
 - **`prover.md`**: B9 exists as a test in every solver mode (#1216,
   #1222) and not yet as a release gate (#1217, open); the parity rows
-  moved (#1209, #1218, #1224).
+  moved (#1209, #1218, #1224). Rows B10 and G14: a design for
+  certificates of diagram verdicts is proposed in
+  [diagram-certificates-2026-12.md](../diagram-certificates-2026-12.md)
+  (#1226).
 - **`replace-lean.md`, row RL-4**: its first part, a count, exists
   (#1210); the porting ledger does not.
 - **`tools-cli.md`, row DG-15**: the reachable common paths have codes
