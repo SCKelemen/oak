@@ -20,6 +20,7 @@ import (
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // Unit is one parsed `.oakasm` translation unit.
@@ -144,6 +145,18 @@ type Function struct {
 	// integer reductions unrolled four ways) — so the verifier judges the
 	// assembly against the body it was lowered from; nil when the source's.
 	Body ast.Expression
+	// CheckedTypes is the type checker's record of the program the Oak
+	// body comes from (typechecker.TypeEnvironment.CheckedExpressionType),
+	// for the verifier's Oak side: an operand's type is read from the
+	// record where the record has the node, and from the declarations
+	// (or not at all: contextTyped) where it does not. The record is keyed
+	// by node identity, so it answers only for the nodes the checker
+	// typed: a copy, a rewritten body (Body), a realization, and a node a
+	// lowering synthesized have no entry and are read as before. Set by
+	// the compiler for natively lowered bodies, whose Oak body is the
+	// checked program's; nil for a hand-written unit, whose signature and
+	// body are parsed from the unit and were never checked.
+	CheckedTypes *typechecker.TypeEnvironment
 	// Tables are the program's constant data symbols an `adrl` (AArch64)
 	// or `la` (RV64) may address, by symbol, with their sizes in bytes: the
 	// checker admits guarded element reads inside them (a read-only
