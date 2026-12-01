@@ -8821,10 +8821,22 @@ of `uuid_name_block` loses its proof (a loop body trap not re-derived).
 compiler's fixtures the bodies that lose a proof are the page-table
 walkers `map_page` (the root scope around its loops) and `unmap_page`
 (one source trap in 27 past the diagram budget), the binary search with
-`(hi - lo) / 3`, and a `main` whose trap-collecting lowering declines an
-untyped comparison; the same walker's `alloc_table` and `walk_leaf`, the
-binary search with `/ 2`, and the asserting `main` over an inlined
-callee keep theirs through the decisions above.
+`(hi - lo) / 3`, the paged search indexing `keys[mid * 512]` under
+`pages = len(keys) / 512`, and a `main` whose trap-collecting lowering
+declines an untyped comparison; the same walker's `alloc_table` and
+`walk_leaf`, the binary search with `/ 2`, the thirteen-loop
+`step_first`, and the asserting `main` over an inlined callee keep
+theirs through the decisions above. Four fixture tests that assert those
+lost proofs or elisions fail and are left failing, since what they
+assert is true of the code and not yet decidable by the verifier
+(`TestE2ENativeMapPageProvenByCases`,
+`TestE2ENativeStage2ReplicaProvenUnderEscalatedBudget`,
+`TestE2ENativeGuardLines`, `TestNativeShapesSearchElidesGuards`).
+Verifier time over thirty-odd fixture tests run alone, verdict cache
+off, three alternating rounds: 267 s median and 187 s minimum before,
+379 s and 346 s after, most of it in the two walker tests whose
+candidates now fail late (48 s to 136 s, 17 s to 75 s); the literal
+scanner's verdict test is 62 s to 68 s.
 
 *Callees.* A caller's verdict takes each callee it calls at the callee's
 Oak body (`Verdict.Callees`), in both directions of this obligation: the
