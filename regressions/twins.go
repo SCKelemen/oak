@@ -478,9 +478,15 @@ type twinFinding struct {
 	Owner, Text string
 }
 
-// claims reports whether a line of the ledger belongs to the finding.
+// claims reports whether a line of the ledger belongs to the finding. A
+// finding about a transformation is also about the twins that apply it
+// with others (twinComposed).
 func (f twinFinding) claims(line twinLine) bool {
-	if !slices.Contains(f.Transformations, line.Transformation) {
+	about := slices.Contains(f.Transformations, line.Transformation)
+	for _, step := range twinComposed[line.Transformation] {
+		about = about || slices.Contains(f.Transformations, step)
+	}
+	if !about {
 		return false
 	}
 	program := len(f.Programs) == 0

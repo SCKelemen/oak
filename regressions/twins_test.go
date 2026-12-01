@@ -380,6 +380,11 @@ The session reads the local another way.
 	if judged := judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinShuffle, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"}, findings); judged.Finding != "order" {
 		t.Errorf("a line of the second finding is claimed by %s", judged.Finding)
 	}
+	// A finding about a transformation is about a composition that has
+	// it as a step.
+	if judged := judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinRenameReorder, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"}, findings); judged.Finding != "order" {
+		t.Errorf("a line of a composition with a step of the second finding is claimed by %s", judged.Finding)
+	}
 	said := judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinHoist, Lane: twinLaneSession, Recorded: "says 5", Gave: "says 6"}, findings)
 	if said.Finding != "session-only" {
 		t.Errorf("a line of the session lane is claimed by %s", said.Finding)
