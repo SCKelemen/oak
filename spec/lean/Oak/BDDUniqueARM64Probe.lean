@@ -77,13 +77,18 @@ def step (mem : Memory) (pc : Nat) (r : Registers) : Op → Nat × Registers
 def decoded (image : Array (BitVec 32)) (addresses : List Nat) :=
   addresses.mapM fun pc => (decodeAt image pc).map (fun op => (pc,op))
 
--- The two public projections check the endpoint as well as all interior edges.
-def block (image : Array (BitVec 32)) (mem : Memory) (pcs : List Nat)
-    (start stop : Nat) (r : Registers) : Option Registers := do
+/-- Execute the listed word PCs in order, checking each next fetch against the
+previous instruction's actual destination. Return the final PC and registers. -/
+def walk (image : Array (BitVec 32)) (mem : Memory) (pcs : List Nat)
+    (start : Nat) (r : Registers) : Option (Nat × Registers) := do
   let ops ← decoded image pcs
-  let (pc, out) ← ops.foldlM (fun (pc,r) (place,op) => do
+  ops.foldlM (fun (pc,r) (place,op) => do
     guard (pc = place)
     pure (step mem pc r op)) (start,r)
+
+def block (image : Array (BitVec 32)) (mem : Memory) (pcs : List Nat)
+    (start stop : Nat) (r : Registers) : Option Registers := do
+  let (pc,out) ← walk image mem pcs start r
   guard (pc = stop)
   return out
 
@@ -135,7 +140,7 @@ theorem View.physical {l : Layout} {arena : Array UInt32} {s : ARM64Key.State} {
   exact load_at mem s.regs 20 ((l.unique_at+h).toNat*4) (arena.getD (l.unique_at+h).toNat 0)
     (Nat.lt_of_lt_of_le (Nat.add_lt_add_left scaled _) p.spanFits) (p.represented _ (valid h idx))
 
-private theorem View.frame {l arena mem r out} (v : View l arena mem r)
+theorem View.frame {l arena mem r out} (v : View l arena mem r)
     (d : out 19#5 = r 19#5) (a : out 20#5 = r 20#5) (n : read out 21#5 = read r 21#5) :
     View l arena mem out := by
   exact ⟨by simpa only [loadWord,d] using v.mask, by simpa only [loadWord,d] using v.start,
@@ -166,7 +171,7 @@ def successor (l : Layout) (h : UInt32) := (h+1) &&& l.umask
 theorem load_header {l arena mem r h hash} (s : Live l arena mem r h hash) :
     header image mem r = some (loaded r l.unique_at (l.unique_at+h) (entry l arena h)) := by
   have bound := UInt32.not_le.mpr (s.view.bound h s.index)
-  unfold header block
+  unfold header block walk
   rw [headerDecode]
   simp (disch := decide) [guard,headerOps,List.foldlM,step,operand,holds,read_put,load_put_other,
     s.view.start,s.slot,s.pending,NONE,bound,loaded]
@@ -177,7 +182,7 @@ private theorem reject_bucket {l arena mem r h hash} (s : Live l arena mem r h h
     (bucket : read r 26#5 = entry l arena h) (occupied : entry l arena h ≠ 0)
     (mismatch : l.umask < entry l arena h ^^^ hash) :
     reject image mem r = some (advanced r l.umask (entry l arena h) hash h) := by
-  unfold reject block
+  unfold reject block walk
   rw [rejectDecode]
   simp (disch := decide) [guard,rejectOps,List.foldlM,step,operand,holds,read_put,load_put_other,
     s.view.mask,s.slot,s.key,bucket,occupied,mismatch,advanced]
@@ -290,7 +295,7 @@ private theorem enter_prepared {l arena mem r} (v : View l arena mem r) :
     enter mem r = some (prepared r l.umask (read r 24#5)) := by
   let ops : List (Nat × Op) := [(0,.field 10 19 20),(1,.mask 23 24 10),(2,.allOnes 25)]
   have check : decoded ARM64Key.probeWords.toArray [0,1,2] = some ops := by decide +kernel
-  unfold enter block
+  unfold enter block walk
   rw [check]
   simp [guard,ops,List.foldlM,step,operand,read_put,v.mask,prepared,NONE]
 
