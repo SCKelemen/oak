@@ -164,14 +164,10 @@ var valueClasses = []valueClass{
 		Sentence: "For a floating-point argument beside one of a wider type, where widening it and reading its bits as the wider type differ most plainly: a negative value with a fraction, a quiet NaN with a payload of each sign, the largest subnormal value and the negative smallest one.",
 		Corner:   true,
 		values: func(op valueOperation, at int) []word {
-			types := op.operandTypes()
-			t, wider := types[at], false
-			for _, other := range types {
-				wider = wider || (other.floating() && other.Bits > t.Bits)
-			}
-			if !t.floating() || !wider {
+			if !op.widens(at) {
 				return nil
 			}
+			t := op.operandTypes()[at]
 			quiet := uint64(1) << (t.Fraction - 1)
 			payload := quiet | 0x5555555555555555&(quiet-1)
 			return []word{
