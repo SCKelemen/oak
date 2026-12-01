@@ -562,6 +562,9 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		oak := source.loops[k]
 		premise := scopePremise(k)
 		passed := hoisted(machine)
+		if trace {
+			fmt.Fprintf(os.Stderr, "verify loop trap domain: loop %d: %d guards recorded before it, passed premise %v\n", k+1, len(machine.trapsBefore), passed)
+		}
 		if !coveredUnder(k, premise, passed, oak.headerTrap, machine.headerTrap) {
 			return fmt.Sprintf("loop %d header trap-domain obligation is not proven: Oak may trap in the header where the machine does not", k+1), false
 		}

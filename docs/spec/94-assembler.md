@@ -8888,48 +8888,56 @@ the free symbol `len(T)`, so `subslice(T, 1, 2)` over four elements
 collected a trap no input reaches; it is now the declared count, as an
 index bound is.
 
-*What the converse costs.* A body whose machine form is correct can lose
-its proof where the decision procedure cannot re-derive why a source
-trap is unreachable or covered; it is then `witness-checked` and the
-candidate search (`opt.Search.RequireProven`) does not select it. Two
-kinds are known. First, guard elision resting on a bound through
-arithmetic the bit-level decision does not model (above). Second, a
-realization that is not equal on trapping inputs and never was:
-`rotr32(x, n) = (x >> n) | (x << (32 - n))` traps at `n = 0` and at
+*What the converse costs.* A body whose machine form is correct loses
+its proof where the decisions above cannot re-derive why a source trap is
+unreachable or covered; it is then `witness-checked` or trusted and the
+candidate search (`opt.Search.RequireProven`) does not select it. A
+realization that is not equal on trapping inputs is refused outright:
+`rotr32(x, n) = (x >> n) | (x << (32 - n))` trapped at `n = 0` and at
 `n >= 32`, `RORV` does not, and the realization of §9.as was admitted
-only because the one-way rule said nothing there. It is now a mismatch
-at `n = 0` and the function keeps its body as written. A rotation meant
-to be total is spelled with `bits.rotate_right_u32`, which has no
-trapping count.
+only because the one-way rule said nothing there. The three helpers of
+that shape (`rotr32` in stdlib/hash.oak, `rotl64` in stdlib/random.oak,
+`uuid_rotl32` in stdlib/uuid.oak) are now spelled as `bits.rotate_*`
+spells a rotation, both counts masked below the width, so they are total
+and realized again.
 
-Measured on the standard-library prelude lowered whole as an object
-(`examples/stdlib_builder.oak`, AArch64, 591 bodies, verdict cache off,
-the parent revision and this one run side by side on a loaded machine):
-473 proven, 44 witness-checked, 94 trusted before; 472, 45, 94 after;
-2,695 s and 2,694 s. Of the six realizations four remain: `rotl64` and
-`uuid_rotl32` are the rotations above, each a mismatch at a count of
-zero, and their callers hold the as-written helper again. One candidate
-of `uuid_name_block` loses its proof (a loop body trap not re-derived).
-`utf16_to_utf8` differs between runs of the parent alone (§9.as). In the
-compiler's fixtures the bodies that lose a proof are the page-table
-walkers `map_page` (the root scope around its loops) and `unmap_page`
-(one source trap in 27 past the diagram budget), the binary search with
-`(hi - lo) / 3`, the paged search indexing `keys[mid * 512]` under
-`pages = len(keys) / 512`, and a `main` whose trap-collecting lowering
-declines an untyped comparison; the same walker's `alloc_table` and
-`walk_leaf`, the binary search with `/ 2`, the thirteen-loop
-`step_first`, and the asserting `main` over an inlined callee keep
-theirs through the decisions above. Four fixture tests that assert those
-lost proofs or elisions fail and are left failing, since what they
-assert is true of the code and not yet decidable by the verifier
-(`TestE2ENativeMapPageProvenByCases`,
-`TestE2ENativeStage2ReplicaProvenUnderEscalatedBudget`,
-`TestE2ENativeGuardLines`, `TestNativeShapesSearchElidesGuards`).
-Verifier time over thirty-odd fixture tests run alone, verdict cache
-off, three alternating rounds: 267 s median and 187 s minimum before,
-379 s and 346 s after, most of it in the two walker tests whose
-candidates now fail late (48 s to 136 s, 17 s to 75 s); the literal
-scanner's verdict test is 62 s to 68 s.
+Measured on the final code against the revision it was merged onto
+(`ed2f4ecbe`), verdict cache off, one process at a time:
+
+- *The standard-library prelude lowered whole as an object*
+  (`examples/stdlib_builder.oak`, AArch64, 613 verdicts): 474 proven, 45
+  witness-checked, 94 trusted before and after, no function's verdict
+  kind changed, and the six realizations stand. One candidate is no
+  longer selected: the bottom-tested loop form of `uuid_name_block`,
+  whose source trap `j >= len(block)` in the loop body finds no machine
+  trap in the iteration and no guard recorded before the loop; the
+  function keeps its as-written form, proven. Three other bodies differ
+  by one "keeps its" note in either direction between the two runs
+  (`url_parse_authority`, `float_format_decimal_g`, `percent_encode`),
+  each on a trusted form in both. 1,265 s before and 1,144 s after, run
+  one after the other at loads of 65 to 149 and 19 to 70, so the two
+  times do not compare.
+- *The hypervisor examples* (`examples/hypervisor`, through
+  `TestE2ENativeSystemEffect*` and `TestE2ENativeBarrierExactWords`): 17
+  bodies, 11 proven and 6 trusted before and after.
+- *The compiler's fixtures*: every test matching `Native|Verif|Trap|Asm`
+  passes, the four that asserted the proofs the first version of this
+  rule lost among them (`TestE2ENativeMapPageProvenByCases`,
+  `TestE2ENativeStage2ReplicaProvenUnderEscalatedBudget`,
+  `TestE2ENativeGuardLines`, `TestNativeShapesSearchElidesGuards`).
+- *Verifier time* over thirty-odd fixture tests, three alternating
+  rounds, loads between 20 and 275: 212 s median and 193 s minimum
+  before, 246 s and 204 s after. `TestE2ENativeMapPageProvenByCases` is
+  41.6 s to 49.3 s (minimum 41.0 to 43.1), the stage-2 replica 17.5 s to
+  13.7 s, the literal scanner 52.2 s to 66.3 s. Past half again on the
+  median: `TestNativeShapesSearchElidesGuards`, 0.3 s to 6.6 s, of which
+  four fifths is building diagrams for the bound invariant of
+  `page_probe` (a candidate the abstraction does not prove is still
+  given to the diagrams; leaving that out lost the proof);
+  `TestE2ENativeNestedZeroingLoopProven`, 6.2 s to 11.3 s (minimum 6.0
+  to 7.6); `TestNativeShapesBitsInstructionSelection`, 5.2 s to 8.7 s
+  (minimum 5.1 to 5.8); `TestE2ENativeCalleeLoopReachedProven`, 2.5 s to
+  3.9 s; `TestE2ENativeGuardLines`, 1.5 s to 2.3 s.
 
 *Callees.* A caller's verdict takes each callee it calls at the callee's
 Oak body (`Verdict.Callees`), in both directions of this obligation: the
@@ -8951,8 +8959,21 @@ the width; a wrapping add for `u32_trapping_add`; an unchecked and a
 half-checked `i32_trunc_f32`; a length one past the span's handed to a
 callee; a dropped call to an asserting callee; a dropped per-iteration
 assert that no witness reaches, a moved one, a dropped header assert and
-a dropped assert after the loop; a guard sunk below a loop; and the
-positive controls, in-body elision among them.
+a dropped assert after the loop; a guard sunk below a loop; a guard kept
+on one side of a fork only; a scale that does not undo its quotient; and
+the positive controls, in-body elision among them.
+`asm/trap_domain_mechanisms_test.go` holds the bodies built against the
+deciding mechanisms themselves, each of which a mistake in one mechanism
+would prove: for the hoisted-guard premise, a guard between two loops
+(after the first loop's stores) and a guard on a sibling branch that does
+not dominate the loop; for the first-iteration projection, a machine loop
+guarded in its first iteration only against a source that asserts on
+every input, one guarded in every iteration but the first, and a rotated
+loop with each; for the returning-end decision, sixteen forks merged at
+their joins with the assert dropped or on the wrong side, and a guard
+missing on one of three returning paths; for the witness search, a body
+whose Oak run traps on a package cell the witness does not bind, which
+must be `witness-checked` and never a mismatch.
 
 **Summarized-loop trap admission (2026-09-17).** The same rare-trap
 counterexample existed at iteration 1234: the loop summarizer dropped the
