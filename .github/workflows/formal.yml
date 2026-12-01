@@ -278,6 +278,10 @@ jobs:
         working-directory: spec/lean
         run: lake env lean CheckBoundedScalarLaws.lean
 
+      - name: Check the three bounded four-node formula laws and their fuel threshold
+        working-directory: spec/lean
+        run: lake env lean CheckBoundedFormulaLaws.lean
+
       - name: Check the exact bounded DNF product
         working-directory: spec/lean
         run: lake env lean CheckBoundedProduct.lean
