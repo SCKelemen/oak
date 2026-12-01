@@ -1,0 +1,5 @@
+// The sum of the four elements wraps, so an element can be above it.
+// theorem: f_arr_param
+// go: refuted
+// probe: prove-engine/bat/i_loops.oak
+f_arr_param: theorem (a: [4]u32, i: u32) { a[i & u32(3)] <= a[u32(0)] + a[u32(1)] + a[u32(2)] + a[u32(3)] }

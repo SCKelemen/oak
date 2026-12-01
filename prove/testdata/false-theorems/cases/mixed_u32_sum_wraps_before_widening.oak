@@ -1,0 +1,7 @@
+// x + 1 wraps at 32 bits before the result widens: wid32(4294967295) is 0.
+// theorem: never_zero
+// go: refuted
+// probe: redteam-arith-types/repro/r01_widen.oak
+wid32: (x: u32): u64 = x + 1
+
+never_zero: theorem (x: u32) { wid32(x) > u64(0) }

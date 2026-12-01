@@ -1,0 +1,15 @@
+// The sum below n wraps in a byte: it is 253 at n = 23 and 20 at n = 24.
+// The function loops.
+// theorem: f_sum_mono
+// go: refuted
+// probe: prove-engine/bat/g_agg.oak
+sum_to: (n: u8): u8 {
+  s: u8 = 0
+  i: u8 = 0
+  while i < n {
+    s = s + i
+    i = i + u8(1)
+  }
+  s
+}
+f_sum_mono: theorem (n: u8) { n == u8(0) || sum_to(n) >= sum_to(n - u8(1)) }

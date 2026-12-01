@@ -1,0 +1,5 @@
+// A quotient is not a remainder: 1 / 1 is 1 and 1 % 1 is 0.
+// theorem: f_w_divmod
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_divmod: theorem (x: u32, y: u32) { y == u32(0) || x / y == x % y }

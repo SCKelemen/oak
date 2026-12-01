@@ -1,0 +1,5 @@
+// A left shift drops the high bits: 128 << 1 is 0.
+// theorem: f_shl_grows
+// go: refuted
+// probe: prove-engine/bat/b_shift_div.oak
+f_shl_grows: theorem (x: u8, n: u8) { (x << (n & u8(7))) >= x }

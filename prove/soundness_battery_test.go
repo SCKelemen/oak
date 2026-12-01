@@ -10,9 +10,10 @@ import (
 	"github.com/SCKelemen/oak/internal/provetest"
 )
 
-// batteryFloor is the number of cases the battery had when its table became
-// test data. The directory may grow; a battery smaller than this lost cases.
-const batteryFloor = 48
+// batteryFloor is the number of cases the battery has had: 48 when its table
+// became test data, 164 with the review's battery. The directory may grow; a
+// battery smaller than this lost cases.
+const batteryFloor = 164
 
 // TestSoundnessFalseTheoremBattery is the B9 / G13 release gate: a corpus of
 // distinct false, trapping, non-inductive, and stateful theorems spanning

@@ -1,0 +1,5 @@
+// Signed division rounds toward zero: -1 / 7 is 0, which is above -1.
+// theorem: f_w_sdivpos
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_sdivpos: theorem (x: i32) { x / i32(7) <= x }

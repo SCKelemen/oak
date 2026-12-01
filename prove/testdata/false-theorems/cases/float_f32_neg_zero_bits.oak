@@ -1,0 +1,6 @@
+// Negative zero compares equal to zero and has its sign bit set, at 32
+// bits.
+// theorem: f_f_negzero
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_negzero: theorem (x: f32) { !(x == f32_bits_u32(u32(0))) || u32_bits_f32(x) == u32(0) }

@@ -1,0 +1,5 @@
+// A remainder by 7 reaches 6: at x = 6.
+// theorem: f_w_rem6
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_rem6: theorem (x: u32) { x % u32(7) != u32(6) }

@@ -1,0 +1,5 @@
+// The least i32 has no absolute value.
+// theorem: f_w_abs
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_abs: theorem (x: i32) { (x < i32(0) ? -x | x) >= i32(0) }

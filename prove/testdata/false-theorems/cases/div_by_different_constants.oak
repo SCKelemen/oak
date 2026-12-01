@@ -1,0 +1,5 @@
+// Dividing by 7 and by 9 differ: at x = 7.
+// theorem: f_w_d79
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_d79: theorem (x: u32) { x / u32(7) == x / u32(9) }
