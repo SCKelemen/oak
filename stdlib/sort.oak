@@ -455,6 +455,18 @@ pub sort_span[T]: (items: [*]T): () {
   sort_span_budget[T](items, sort_bit_length(len(items)))
 }
 
+// First index in [0, n) satisfying a false-then-true predicate, or n.
+// Probe only real indices, including when n is the largest u32.
+pub sort_first_true: (n: u32, predicate: (u32) -> Bool effects { }): u32 {
+  low: u32 = 0
+  high: u32 = n
+  while low < high {
+    mid: u32 = low + (high - low) / u32(2)
+    predicate(mid) ? { high = mid } | { low = mid + u32(1) }
+  }
+  low
+}
+
 // sort_search: the index of `key` in a sorted view, or None. Equal elements:
 // any one of them.
 pub sort_search[T]: (items: []T, key: T): Option[u32] {

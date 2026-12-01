@@ -16,6 +16,9 @@ compare_key: (item: u32, key: u64): Ordering =
 
 pub bench_lower_bound_by: (items: []u32, key: u64): u32 = sort.sort_lower_bound_by(items, key, compare_key)
 
+pub bench_first_true: (items: []u32, key: u64): u32 =
+  sort.sort_first_true(len(items), fn(i: u32): Bool = u64(items[i]) >= key)
+
 compare_group: (item: u32, key: u64): Ordering {
   group: u64 = u64(item >> u32(17)) * u64(2)
   group < key ? .Less | (group == key ? .Equal | .Greater)

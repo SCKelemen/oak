@@ -172,14 +172,18 @@ jobs:
       - name: Check BDD node interning and its unique table
         working-directory: spec/lean
         run: |
-          lake build Oak.BDDUniqueInit Oak.BDDUniqueARM64Entry
+          lake build Oak.BDDUniqueInit Oak.BDDUniqueARM64Insert
           lake env lean CheckBDDUniqueState.lean
           lake env lean CheckBDDUniqueInit.lean
           lake env lean CheckBDDUniqueARM64Key.lean
           lake env lean CheckBDDUniqueARM64Probe.lean
           lake env lean CheckBDDUniqueARM64Hit.lean
+          lake build Oak.BDDUniqueProbeBound
+          lake env lean CheckBDDUniqueProbeBound.lean
           lake env lean CheckBDDUniqueARM64Miss.lean
           lake env lean CheckBDDUniqueARM64Entry.lean
+          lake env lean CheckBDDUniqueARM64Exhaust.lean
+          lake env lean CheckBDDUniqueARM64Insert.lean
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -198,7 +202,7 @@ jobs:
         run: |
           command -v cc
           go test ./compiler -run '^TestBDDUniqueARM64KeyWords$' -count=1 -timeout=10m
-          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
+          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSyntaxParameter.*|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
 
   native-bitwise-images:
     # Keep full-file fixed proofs and fresh compiler/writer correspondence
@@ -314,6 +318,14 @@ jobs:
         env:
           OAK_REQUIRE_SHIFT_GUARD_LEAN: '1'
         run: go test ./asm -run '^TestShiftTrapGuardRefinement$' -count=1 -v
+
+      - name: Check typed unsigned source against the scalar reader's claim and trap terms
+        env:
+          OAK_REQUIRE_ORACLES: '1'
+        run: |
+          go test ./asm -run '^TestScalarSourceTermsMatchLean$' -count=1 -timeout=10m -v
+          cd spec/lean
+          lake env lean CheckScalarSourceTerms.lean
 
       - name: Check bounded production correspondence
         run: go test ./asm -run 'TestAArch64Branch26RelocationMatchesLean|TestAArch64ADRL21PatchBoundaries|TestRV64PCRelMatchesLean|TestValidateCNFAllocationMatchesLean|TestValidateCNFTraceMatchesLean|TestNativeCNFReplay(Apply|Term|Word|WordPairs|Header|Finish|Settled|MetadataSettled|Recording)MatchesLean|TestNativeCNFReplayWordProjection' -count=1 -v

@@ -102,7 +102,7 @@ theorem saved_outside (m : Memory) (b : Nat) (r : Registers) (a : Nat) (apart : 
     saved m b r a = m a := by
   simp (disch := omega) only [saved,Oak.AArch64SpillMemory.store_outside]
 
-private theorem saved_load (m : Memory) (b : Nat) (r : Registers) (addr len : Nat)
+theorem saved_load (m : Memory) (b : Nat) (r : Registers) (addr len : Nat)
     (apart : addr+len≤b ∨ b+72≤addr) :
     loadBytes len (saved m b r) addr = loadBytes len m addr := by
   simp (disch := omega) only [saved,Oak.AArch64SpillMemory.load_disjoint]
@@ -116,7 +116,7 @@ theorem saved_represents {m ptr a} (b : Nat) (r : Registers) (p : Represents m p
   rw [saved_load _ _ _ _ _ (by omega)]
   exact p i hi
 
-private theorem load_saved (m : Memory) (b : Nat) (r : Registers) {i : Nat} (valid : i<9) :
+theorem load_saved (m : Memory) (b : Nat) (r : Registers) {i : Nat} (valid : i<9) :
     loadBytes 8 (saved m b r) (b+8*i) = r (BitVec.ofNat 5 (19+i)) := by
   have atSlot (m : Memory) (a : Nat) (v : BitVec 64) : loadBytes 8 (storeBytes 8 m a v) a = v :=
     Oak.AArch64SpillMemory.load_store .x64 m a v
@@ -124,7 +124,7 @@ private theorem load_saved (m : Memory) (b : Nat) (r : Registers) {i : Nat} (val
   rcases choices with h|h|h|h|h|h|h|h|h <;> subst i <;>
     simp (disch := omega) [saved,Oak.AArch64SpillMemory.load_disjoint,atSlot]
 
-private def homes (r : Registers) :=
+def homes (r : Registers) :=
   let r := writeReg r 19 (r 0#5)
   let r := writeReg r 20 (r 1#5)
   let r := writeW r 21 (readW r 2#5)
@@ -245,7 +245,7 @@ structure Inputs (l : Oak.CNFEmission.Layout) (a : Array UInt32) (m : Memory)
 def keyState (origin : BitVec 64) (s : State) : ARM64Key.State :=
   ⟨s.regs,origin+s.pc,BitVec.ofNat 64 s.sp,0⟩
 
-private theorem physical_homes {l a m b r} (p : Inputs l a m b r) (origin : BitVec 64) :
+theorem physical_homes {l a m b r} (p : Inputs l a m b r) (origin : BitVec 64) :
     let s := keyState origin ⟨homes r,b,saved m b r,60⟩
     ARM64Key.Physical l a s (saved m b r) ∧ ARM64Hit.Descriptors l (saved m b r) s.regs := by
   have layout (off : Nat) (bound : off+4≤24) :

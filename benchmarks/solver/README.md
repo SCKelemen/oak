@@ -1245,6 +1245,22 @@ soundness. Moving only `mk` cost 5.43% and 2.12%. Moving both cost 26.00%
 and 29.97%. Each contrast uses the same ten-worker baseline.
 [Raw samples, build identities, and certificate checks](bdd-cache-slot-arm64-2026-12-01.json).
 
+## Last use of ARM64 scalar parameters in BDD apply
+
+Oak's native AArch64 emitter can reuse a scalar parameter's callee-saved
+register after the last enclosing statement that mentions it. An input
+read inside a loop keeps its register through the entire loop. On the
+`0dd8313e` solver, BDD apply drops from 548 to 535 instructions, from 56
+to 42 stack accesses and from a 272-byte to a 240-byte frame.
+
+Across 72 paired complete proof requests per law with twelve native
+workers, the median CPU change was -1.14% for subtype completeness
+and -0.79% for soundness. Retired instructions fell
+0.89% and 1.02%, respectively. The 95% sign intervals
+for CPU were -2.03% to +0.26% and -2.50% to +0.93%.
+The exact printed verdicts, BDD node counts and binary LRAT records matched.
+[Worker placement, sample distributions and raw measurements](scalar-parameter-lifetimes-arm64-2026-12-01.json).
+
 ## Reusing ARM64 argument registers in BDD apply
 
 Oak's native AArch64 emitter can assign scalar locals to x2–x7 after the
@@ -1327,3 +1343,59 @@ program had identical native objects and both entry paths matched the independen
 C and Go checksum. The final compiler produced the same linked code for both
 programs as the compiler used for the timings.
 [Standalone program samples and code identities](../native/results/span-store-runtime-arm64-2026-11-30.json).
+
+## Packed syntax parameter tables
+
+Looking up a type or node in the Oak proof frontend used to sum every function's
+arity to locate the next table. Both source serializers store each function's
+starting parameter index. The last row's start plus its arity gives the same
+size in constant time, including when its arity is zero. The checked extraction
+proves equality with the sum for every packed directory. The Go and Oak
+serializers' actual output is checked against the packing premise on the
+specification corpus.
+
+On the M5 Max, the two full subtype requests previously visited 37,198,480 and
+12,033,273 function rows. Median hosted lowering CPU, with its nested witness
+phase subtracted within each measurement, fell from 16.38 to 5.49 ms for
+completeness and from 6.22 to 1.90 ms for soundness. Across 20 alternating
+full-process pairs with twelve native workers, median CPU fell 2.84% and 0.22%.
+The soundness CPU interval included zero. Retired instructions fell 4.29% and
+2.44%. The complete bit problems, clause formulas and independently replayed
+LRAT records matched byte for byte.
+
+In 16 hosted pairs the specification's pattern laws used 6.09% less median
+CPU. Generated theorems with 64, 128 and 255 reachable helpers used 15.23%,
+38.34% and 69.32% less. The 256-helper input retained the existing decline at
+the directory capacity. The reader runs through the C backend on both measured
+ARM64 placements. [Raw pairs, input hashes and certificate checks](syntax-parameter-directory-arm64-2026-12-01.json).
+
+## Parameter-table lookup and register reuse on ARM64
+
+The Oak solver's constant-time parameter-table lookup and the native scalar
+register allocator were measured together on an Apple M5 Max. Both builds
+used the same twelve Oak-native solver workers. Each fresh process read
+Oak source and checked its certificates. The 22 specification files produced
+the same verdicts, witnesses where requested, and Lean projections.
+
+| Full request | Paired median CPU change | Paired median retired instructions |
+| --- | ---: | ---: |
+| All 33 type-lattice laws | −2.12% | −4.69% |
+| Subtype completeness | −2.13% | −5.18% |
+| Subtype soundness | −2.59% | −3.52% |
+| All 15 pattern laws | −8.34% | −7.44% |
+| All effect laws | −2.77% | −3.39% |
+
+Each row uses 32 balanced pairs. A second set of 32 pairs for the two
+subtype requests gave CPU changes of −2.26% and −2.77%. The alignment,
+offset and subtraction controls had CPU intervals that included zero.
+A fresh build of the merged sources matched every file-backed Mach-O
+section of the timed executable. Both subtype proofs retained their exact
+formulas and independently replayed LRAT records.
+
+With the same optimized source and ten other workers fixed on Oak's native
+backend, selecting native `bdd_apply` alone cost 11.87% and 14.58% CPU on
+completeness and soundness. Selecting native `mk` alone cost 2.70% and 2.85%.
+These are within-round contrasts against the C-backed BDD workers over 16
+position-balanced rounds. General Oak program controls included sorting,
+hashing, binary search, parsing, and UTF-8 processing. Their CPU intervals
+included zero. [Raw pairs, binary identities and certificate checks](parameter-directory-and-register-reuse-arm64-2026-12-01.json).

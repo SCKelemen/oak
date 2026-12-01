@@ -1,0 +1,5 @@
+package main
+
+import("grapheme")
+
+pub bench_count: (text: []u8): u32 = grapheme.grapheme_count(text)

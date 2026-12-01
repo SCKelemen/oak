@@ -129,6 +129,45 @@ TestShortOutput: (): () {
 	})
 }
 
+func TestComparatorLawRejectsInconsistentOrders(t *testing.T) {
+	dir := fixture(t, map[string]string{
+		"oak.mod": "module example.com/comparator-law\n",
+		"order_test.oak": `package main
+import("cmp")
+import("testing/laws")
+bad_self: (a: u32, b: u32): Ordering =
+  a == u32(2) && b == u32(2) ? .Greater | cmp.compare(a, b)
+bad_reverse: (a: u32, b: u32): Ordering =
+  a == u32(1) && b == u32(2) ? .Equal | cmp.compare(a, b)
+cycle: (a: u32, b: u32): Ordering =
+  a == b ? .Equal | ((a + u32(1)) % u32(3) == b ? .Less | .Greater)
+// 0 ties with 1 and 1 ties with 2, but 0 is less than 2.
+bad_tie: (a: u32, b: u32): Ordering =
+  (a == u32(1) || b == u32(1)) ? .Equal | cmp.compare(a, b)
+TestSelfA: (): () = laws.law_comparator(u32(2), u32(1), u32(0), bad_self, u32(7302))
+TestSelfB: (): () = laws.law_comparator(u32(0), u32(2), u32(1), bad_self, u32(7302))
+TestSelfC: (): () = laws.law_comparator(u32(0), u32(1), u32(2), bad_self, u32(7302))
+TestReverseAB: (): () = laws.law_comparator(u32(2), u32(1), u32(0), bad_reverse, u32(7302))
+TestReverseBC: (): () = laws.law_comparator(u32(0), u32(1), u32(2), bad_reverse, u32(7302))
+TestReverseCA: (): () = laws.law_comparator(u32(1), u32(0), u32(2), bad_reverse, u32(7302))
+TestCycle: (): () = laws.law_comparator(u32(0), u32(1), u32(2), cycle, u32(7302))
+TestReversedCycle: (): () = laws.law_comparator(u32(2), u32(1), u32(0), cycle, u32(7302))
+TestTie: (): () = laws.law_comparator(u32(0), u32(1), u32(2), bad_tie, u32(7302))
+`,
+	})
+	checkLawFailures(t, dir, "invariant:7302", map[string][]TraceEvent{
+		"TestSelfA":         {{ID: lawTrace, A: 34, B: 3}},
+		"TestSelfB":         {{ID: lawTrace, A: 34, B: 3 | 1<<8 | 1<<32}},
+		"TestSelfC":         {{ID: lawTrace, A: 34, B: 3 | 2<<8 | 2<<32}},
+		"TestReverseAB":     {{ID: lawTrace, A: 34, B: 30 | 1<<32}},
+		"TestReverseBC":     {{ID: lawTrace, A: 34, B: 30 | 1<<8 | 2<<32}},
+		"TestReverseCA":     {{ID: lawTrace, A: 34, B: 30 | 2<<8}},
+		"TestCycle":         {{ID: lawTrace, A: 34, B: 6}},
+		"TestReversedCycle": {{ID: lawTrace, A: 34, B: 6}},
+		"TestTie":           {{ID: lawTrace, A: 34, B: 6}},
+	})
+}
+
 func checkLawFailures(t *testing.T, dir, failure string, want map[string][]TraceEvent) {
 	t.Helper()
 	code, results, stderr := runCLI(t, dir)
@@ -166,7 +205,7 @@ func TestLawsCatchMutations(t *testing.T) {
 		commands []Command
 	}
 	any := int64(-1)
-	noInput := int64(-2) // malformed bounds fail before visiting an element
+	noInput := int64(-2) // the clause reports no element index
 	const claimed = "sort.SortRange { start: 1, end: 3 }"
 	cases := []mutation{
 		// Algebra: one law each.
@@ -195,6 +234,9 @@ func TestLawsCatchMutations(t *testing.T) {
 		{name: "view order cycles on three lengths", file: "algebra_test.oak",
 			original: "slices.order(a, b) != Ordering.Greater", mutant: "len(a) == len(b) || (len(a) + u32(1)) % u32(3) == len(b)",
 			run: "^TestViewOrder$", failure: "invariant:7015", law: 12, clauses: []uint64{6}, first: any, second: any, input: any},
+		{name: "length comparator ties one view with every other", file: "algebra_test.oak",
+			original: "cmp.compare(len(a), len(b))", mutant: "(len(a) == u32(1) || len(b) == u32(1)) ? .Equal | cmp.compare(len(a), len(b))",
+			run: "^TestViewOrder$", failure: "invariant:7017", law: 34, clauses: []uint64{6}, first: any, second: any, input: noInput},
 		{name: "equal range reversed", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 3, end: 1 }",
 			run: "^PropertyEqualRangeLaw$", failure: "invariant:7016", law: 28, clauses: []uint64{27}, first: any, second: any, input: noInput},
 		{name: "equal range past view", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 1, end: 4294967295 }",
@@ -349,7 +391,7 @@ func TestLawsCatchMutations(t *testing.T) {
 				t.Fatalf("enumerated input index: %+v, want %d", input, c.input)
 			}
 			if c.input == noInput && input != nil {
-				t.Fatalf("unexpected element witness for invalid bounds: %+v", input)
+				t.Fatalf("unexpected element witness: %+v", input)
 			}
 			if c.commands != nil && !reflect.DeepEqual(results[0].Commands, c.commands) {
 				t.Fatalf("minimized history %+v, want %+v", results[0].Commands, c.commands)
