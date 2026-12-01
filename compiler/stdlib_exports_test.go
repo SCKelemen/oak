@@ -340,7 +340,7 @@ func exportTableParsesFor(t *testing.T, source string) uint64 {
 // export table where a compile pays it. The table used to parse every
 // library package the first time a name was asked about, and every program
 // that imports a library package asks, about the type parameters of the
-// library's own generics: 2.4 of the 2.9 billion instructions of building a
+// library's own generics: four fifths of the instructions of building a
 // hello world, and 98 percent of the bytes it allocated. The count here is
 // the packages the table parses, which depends on the program alone: none
 // for a program that is given no advice, and for a program that is given
