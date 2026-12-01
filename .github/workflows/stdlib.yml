@@ -99,7 +99,7 @@ jobs:
         run: |
           go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|SortSearchBy|SortBudgetFallback|SortDedupMatchesGo|SortStableBy|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
           go run . test --run '^PropertySortAdversarial$' --seed 42 --runs 500 examples/testing
-          go test ./testrunner -run '^Test(DedupLawRejectsIncorrectPrefixes|StableSortLawRejectsIncorrectRecords|ComparatorLawRejectsInconsistentOrders)$' -count=1
+          go test ./testrunner -run '^Test(DedupLawRejectsIncorrectPrefixes|StableSortLawRejectsIncorrectRecords|ComparatorLawRejectsInconsistentOrders|FirstTrueLawRejectsIncorrectBoundaries)$' -count=1
           go run . test --run '^(TestSortNestedPartitions|TestStableWorkspace|TestStableMergeRuns|TestStableMergePasses|(Test|Property)(FirstTrue|RecordSearch|DedupRuns|StableRecords))$' --seed 42 --runs 500 examples/sort
           go run . test --sim '^Sim(RecordSearch|DedupBatches|StableBatches)$' --seed 42 --runs 500 examples/sort
           go run . test --sanitize --fuzz '^Fuzz(FirstTrue|RecordSearch|HeapSortWindow|SortSpanWindow|DedupRuns|StableRecords)$' --seed 42 --runs 1000 examples/sort

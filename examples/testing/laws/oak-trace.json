@@ -33,6 +33,7 @@
             "32": "distributive_lattice",
             "33": "stable_sort",
             "34": "comparator",
+            "35": "first_true",
             "40": "exhaustive",
             "41": "exclusive",
             "42": "classifies",
