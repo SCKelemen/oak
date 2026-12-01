@@ -123,8 +123,17 @@ or fill an all-zero array in place. For medium templates, the emitter can use
 owns its writable bytes.
 The emitter rejects call cycles that would reenter a function
 with live slots. Each object is limited to 1 MiB and total reserved storage
-to 16 MiB. Explicit layout attributes and storage-backed variant payloads
-are outside this profile.
+to 16 MiB. Structs with explicit layout attributes are outside this profile.
+
+A variant can carry a naturally laid out named struct whose fields are all
+fixed-width integers up to 64 bits. Within a sum the record travels by
+value, one Wasm scalar per field in declaration order. Constructing the
+variant takes a snapshot. Later writes to the original record or calls that
+reuse its storage do not change the payload. Matching the variant binds an
+owned record with the original field layout. The tag and inactive payloads
+follow §2.4, including the limits on flattened values and function results.
+Array, view, span, SIMD and nested record fields are outside this payload
+representation.
 
 The byte scanner uses `simd.U8x16` load, store, splat, lane equality, bitwise AND/OR, table
 lookup, logical right shift, and any-nonzero. Wasm swizzle zeroes lanes whose
@@ -150,6 +159,9 @@ A package can import `utf8` and call `utf8.valid` or `utf8.locate` on a byte
 view. The `is_valid_utf8` builtin in a package build resolves to the same
 standard-library validator. `TestWasmDirectUTF8` checks verdicts and first
 error offsets against Go at vector boundaries and at the end of memory.
+The `grapheme` package can call the standard UTF-8 decoder through its
+`Result[TextScalar, TextError]` return type. `TestWasmGraphemeConformance`
+checks count, next boundary and every byte offset against Unicode 17.0.0.
 Each module passes the independent `oak.wasm.check.storage.v3` byte validator. The full stdlib literal scanner
 is exercised against an independent host oracle and across streaming chunk
 boundaries by `TestWasmDirectLiteralsScanner`.
