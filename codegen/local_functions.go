@@ -35,7 +35,9 @@ package codegen
 // (OAK-T0401, typechecker/closures.go): nothing reaches here that needs an
 // environment. A generic function declared inside a body is a template and
 // emits nothing; its instances are functions of the program. An extern
-// binding declared inside a body has no body to emit.
+// binding declared inside a body is a function of the unit as well: it has
+// no body, its foreign declaration is written with the unit's, and a call
+// of the name is a call of the C symbol (docs/spec/92-ffi.md section 2.3).
 
 import (
 	"fmt"
@@ -67,11 +69,12 @@ type localFunctionState struct {
 }
 
 // emittedLocally reports whether a function statement inside a body is one
-// the backend emits: a function with a body of its own. A template is
-// instantiated by the checker, and an extern binding or a declaration an
-// asm unit completes has no body.
+// the backend makes a function of the unit: a function with a body of its
+// own, and an extern binding, whose foreign declaration is written with
+// the unit's (docs/spec/92-ffi.md section 2.3). A template is instantiated
+// by the checker.
 func emittedLocally(fn *ast.FunctionStatement) bool {
-	return fn != nil && fn.Name != nil && fn.Body != nil && fn.ExternSymbol == "" && fn.Receiver == nil && len(fn.TypeParams) == 0
+	return fn != nil && fn.Name != nil && (fn.Body != nil || fn.ExternSymbol != "") && fn.Receiver == nil && len(fn.TypeParams) == 0
 }
 
 var (
