@@ -1,0 +1,5 @@
+// A claim without parameters that is false: 2^64 - 1 is not below 1.
+// theorem: f_const_cmp
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_const_cmp: theorem () { u64(0xFFFFFFFFFFFFFFFF) < u64(1) }

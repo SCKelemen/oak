@@ -1,0 +1,5 @@
+// The sum of the midpoint wraps before it is halved: a = b = 128 gives 0.
+// theorem: f_midpoint
+// go: refuted
+// probe: prove-engine/bat/a_wrap.oak
+f_midpoint: theorem (a: u8, b: u8) { a > b || (a + b) / u8(2) >= a }

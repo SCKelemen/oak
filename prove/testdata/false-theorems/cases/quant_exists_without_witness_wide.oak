@@ -1,0 +1,5 @@
+// A byte cannot equal nine bits of y: y = 256 has no witness.
+// theorem: f_q_wide
+// go: refuted
+// probe: prove-engine/bat/h_quant.oak
+f_q_wide: theorem (y: u32) { exists (x: u8) { u32(x) == (y & u32(511)) } }

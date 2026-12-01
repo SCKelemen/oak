@@ -1,0 +1,7 @@
+// A refined field is bounded by its own predicate, 8, not by 4.
+// theorem: t
+// go: refuted
+Head: type = u32 where value < u32(8)
+Cursor: type = struct { at: Head, n: u32 }
+t: theorem (c: Cursor) { c.at < u32(4) }
+main: (): i32 = 0

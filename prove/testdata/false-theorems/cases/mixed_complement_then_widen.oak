@@ -1,0 +1,7 @@
+// The complement of a byte is a byte: widened to u64 it is at most 255.
+// theorem: big
+// go: refuted
+// probe: redteam-arith-types/repro/w1.oak
+cplx: (x: u8): u64 = u64(^x)
+
+big: theorem (x: u8) { cplx(x) > u64(1000) }

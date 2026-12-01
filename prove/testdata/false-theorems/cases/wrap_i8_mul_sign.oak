@@ -1,0 +1,6 @@
+// A product of two positive i8 values wraps to a negative one: 16 * 8 is
+// -128.
+// theorem: f_mul_pos
+// go: refuted
+// probe: prove-engine/bat/a_wrap.oak
+f_mul_pos: theorem (x: i8, y: i8) { !(x > i8(0) && y > i8(0)) || x * y > i8(0) }

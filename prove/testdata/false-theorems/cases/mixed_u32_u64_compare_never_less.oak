@@ -1,0 +1,7 @@
+// A u32 is compared with a u64 at 64 bits: every u32 is below 4294967296.
+// theorem: never_less
+// go: refuted
+// probe: redteam-arith-types/repro/r25_mixed_compare.oak
+pub less: (a: u32, b: u64): Bool = a < b
+
+never_less: theorem (a: u32, b: u64) { b != u64(4294967296) || !less(a, b) }

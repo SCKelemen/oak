@@ -1,0 +1,6 @@
+// The refinement bounds its values by 10, not by 9: s = 9.
+// theorem: f_small_lt
+// go: refuted
+// probe: prove-engine/bat/g_agg.oak
+Small: type = u8 where value < u8(10)
+f_small_lt: theorem (s: Small) { s < u8(9) }

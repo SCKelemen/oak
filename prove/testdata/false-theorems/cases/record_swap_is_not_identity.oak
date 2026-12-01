@@ -1,0 +1,7 @@
+// Swapping the fields changes a record whose fields differ.
+// theorem: f_swap1
+// go: refuted
+// probe: prove-engine/bat/g_agg.oak
+Pair: type = struct { a: u8, b: u8 }
+swap: (p: Pair): Pair = Pair { a: p.b, b: p.a }
+f_swap1: theorem (p: Pair) { swap(p) == p }

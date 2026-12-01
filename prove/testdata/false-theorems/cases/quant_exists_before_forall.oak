@@ -1,0 +1,5 @@
+// No x has x * z == y for every z when y is not 0: z = 0 gives 0.
+// theorem: f_q_swap
+// go: refuted
+// probe: prove-engine/bat/h_quant.oak
+f_q_swap: theorem (y: u8) { exists (x: u8) { forall (z: u8) { x * z == y } } }

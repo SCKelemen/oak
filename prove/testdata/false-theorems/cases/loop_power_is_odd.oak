@@ -1,0 +1,15 @@
+// 3 to the 40th power is odd in any width, so it is never 0. The function
+// loops 40 times.
+// theorem: f_loop_const
+// go: refuted
+// probe: prove-engine/bat/i_loops.oak
+pow3: (x: u32): u32 {
+  r: u32 = 1
+  i: u32 = 0
+  while i < u32(40) {
+    r = r * u32(3)
+    i = i + u32(1)
+  }
+  r + x - x
+}
+f_loop_const: theorem (x: u32) { pow3(x) == u32(0) }

@@ -1,0 +1,8 @@
+// A signed argument widens by sign extension in the callee: add(0, -1) is
+// -1.
+// theorem: nonneg
+// go: refuted
+// probe: redteam-arith-types/repro/r27_native_signed_mixed.oak
+pub add: (a: i64, b: i32): i64 = a + b
+
+nonneg: theorem (b: i32) { add(i64(0), b) >= i64(0) }

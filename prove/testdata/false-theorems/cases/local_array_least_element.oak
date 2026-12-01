@@ -1,0 +1,8 @@
+// The least element of the local array is 1, not 2.
+// theorem: f_arr_val
+// go: refuted
+// probe: prove-engine/bat/g_agg.oak
+f_arr_val: theorem (i: u8) {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  a[u32(i) & u32(3)] >= u8(2)
+}

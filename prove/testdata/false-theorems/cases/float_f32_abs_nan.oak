@@ -1,0 +1,5 @@
+// The absolute value of a NaN is a NaN, which is not at or above a NaN.
+// theorem: f_f_absge
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_absge: theorem (x: f32) { abs(x) >= x }

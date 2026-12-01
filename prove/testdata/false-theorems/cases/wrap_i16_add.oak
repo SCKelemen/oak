@@ -1,0 +1,5 @@
+// Signed addition wraps: 32767 + 1 is -32768.
+// theorem: t
+// go: refuted
+t: theorem (x: i16) { x + i16(1) > x }
+main: (): i32 = 0

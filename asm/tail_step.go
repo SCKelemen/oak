@@ -32,9 +32,20 @@ func verifyScalarTailStep(fn *Function, sig *ast.FunctionStatement, body ast.Exp
 	}
 	lo := newLowering(sig)
 	lo.functions = helpers
+	// The machine side of a tail step has no trapping end (one is refused
+	// below), so the two-way trap-domain obligation is that the Oak step
+	// holds no trapping construct either: the lowering collects every trap
+	// of the conditions and payloads, and any one of them leaves the body
+	// to the general proof, which decides the trap sets.
+	lo.trapDomainTracked = true
 	expected := map[string]tailStepOutcome{}
 	if !collectTailStepOutcomes(lo, sig, peers, body, constTerm(1, 1), expected) {
 		return Verdict{}, false
+	}
+	for _, trap := range lo.traps {
+		if trap.kind != termConst || trap.value&1 != 0 {
+			return Verdict{}, false
+		}
 	}
 
 	state := &symbolicState{arch: ArchArm64, regs: map[int]*term{}, notes: &pathNotes{}}
@@ -51,7 +62,7 @@ func verifyScalarTailStep(fn *Function, sig *ast.FunctionStatement, body ast.Exp
 	exec := pathExecutor{arch: ArchArm64, fn: fn, items: fn.Items, labels: labels, tailJumps: []tailJump{},
 		declared: map[string]int{}, checkTailFrame: fn.Frame != 0,
 		hasResult: true, resultClass: resultClass, resultReg: Register{Class: resultClass}}
-	if _, _, _, ok := exec.run(0, state); !ok || len(exec.tailJumps) == 0 {
+	if _, _, _, ok := exec.run(0, state); !ok || len(exec.tailJumps) == 0 || exec.callTraps != nil {
 		return Verdict{}, false
 	}
 	maps.Copy(lo.fresh, exec.freshSyms)
@@ -94,7 +105,7 @@ func verifyScalarTailStep(fn *Function, sig *ast.FunctionStatement, body ast.Exp
 		}
 	}
 	names := slices.Sorted(maps.Keys(peers))
-	v := verdictWithCallees(Verdict{Kind: VerdictProven}, names, exec.summarized)
+	v := verdictWithCallees(Verdict{Kind: VerdictProven, trapsAdmitted: true}, names, exec.summarized)
 	v.Message = fmt.Sprintf("asm unit %s: proven equal at every scalar return or tail transfer to %s (relative to %s)", fn.Name, strings.Join(names, ", "), strings.Join(v.Callees, ", "))
 	return v, true
 }

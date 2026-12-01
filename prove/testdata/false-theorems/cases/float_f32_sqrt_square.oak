@@ -1,0 +1,6 @@
+// A rounded square root does not square back, as at x = 2.0, and the root
+// of a negative number is a NaN.
+// theorem: f_f_sqrt
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_sqrt: theorem (x: f32) { sqrt(x) * sqrt(x) == x }

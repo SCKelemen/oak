@@ -1,0 +1,12 @@
+// The theorem calls a function that writes a global: its result is 1 on
+// the first call only, so the claim is about a state and not about every
+// input.
+// theorem: t
+// go: open
+counter: u32 = 0
+bump: (): u32 {
+  counter = counter + u32(1)
+  counter
+}
+t: theorem () { bump() == u32(1) }
+main: (): i32 = 0

@@ -1,0 +1,5 @@
+// A NaN is not at or below itself.
+// theorem: f_f_d_refl
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_d_refl: theorem (x: f64) { x <= x }
