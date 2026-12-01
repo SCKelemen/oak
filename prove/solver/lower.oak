@@ -112,6 +112,11 @@ FI_SQRT: u32 = 9
 FI_FMA: u32 = 10
 FI_MIN_NUM: u32 = 11
 FI_MAX_NUM: u32 = 12
+FI_FLOOR: u32 = 13
+FI_CEIL: u32 = 14
+FI_TRUNC: u32 = 15
+FI_ROUND: u32 = 16
+FI_ROUND_EVEN: u32 = 17
 
 TY_SCALAR: u32 = 0
 TY_RECORD: u32 = 1
@@ -822,6 +827,15 @@ float_eval: (op: u32, w: u32, a: u64, y: u64, z: u64, wa: u32): u64 {
       w == u32(32) ? { fe_canonical(fe_bits32(sqrt(fe_f32(a))), u32(32)) } | { fe_canonical(u64_bits_f64(sqrt(f64_bits_u64(a))), u32(64)) }
     }
   } | {
+  (op >= FOP_FRINTM && op <= FOP_FRINTN) ? {
+    // Rounding to an integral value (docs/spec/20-types.md section 11.3.3,
+    // the table of integer rounding): a NaN operand is processed as for
+    // sqrt; the rest is the host's rounding at the operand's format.
+    nan: FeNaN = fe_arm_nan(w, u32(1), a, u64(0), u64(0))
+    nan.is ? { nan.bits } | {
+      w == u32(32) ? { fe_bits32(fe_round32(op, fe_f32(a))) } | { u64_bits_f64(fe_round64(op, f64_bits_u64(a))) }
+    }
+  } | {
   op == FOP_FMA ? {
     // The addend is examined first (FPProcessNaNs3 on addend, op1, op2).
     nan: FeNaN = fe_arm_nan(w, u32(3), z, a, y)
@@ -845,7 +859,18 @@ float_eval: (op: u32, w: u32, a: u64, y: u64, z: u64, wa: u32): u64 {
   } | {
   op == FOP_UCVTF ? { w == u32(32) ? { fe_bits32(f32_round_u64(a)) } | { fe_bits(f64_round_u64(a), w) } } | {
     fe_to_int(fe_f64(a, wa), w, op == FOP_FCVTZS)
-  } } } } } } } } }
+  } } } } } } } } } }
+}
+
+// fe_round32 and fe_round64 round to an integral value as the rounding
+// operation op names: floor, ceil, trunc, round (ties away from zero),
+// round_even (ties to even).
+fe_round32: (op: u32, x: f32): f32 {
+  op == FOP_FRINTM ? { floor(x) } | { op == FOP_FRINTP ? { ceil(x) } | { op == FOP_FRINTZ ? { trunc(x) } | { op == FOP_FRINTA ? { round(x) } | { round_even(x) } } } }
+}
+
+fe_round64: (op: u32, x: f64): f64 {
+  op == FOP_FRINTM ? { floor(x) } | { op == FOP_FRINTP ? { ceil(x) } | { op == FOP_FRINTZ ? { trunc(x) } | { op == FOP_FRINTA ? { round(x) } | { round_even(x) } } } }
 }
 
 // int_sdiv is the signed quotient of two w-bit patterns (Go's floatEval
@@ -1001,6 +1026,9 @@ float_intrinsic: (lw: Lower, w: [*]u32, b: [*]u32, code: u32, x: u32, y: u32, z:
     t_zero_extend(lw, w, b, t_bit(lw, w, b, t_cmp(lw, w, b, CC_LE, key_x, key_y)), width)
   } | {
   code == FI_SQRT ? { t_adapt(lw, w, b, float_op(lw, w, b, FOP_FSQRT, fw, x, NONE, NONE), width) } | {
+  // The rounding intrinsics are operation terms whose NaN is some NaN,
+  // as sqrt's (evaluator/nan_observation.go nanMints).
+  (code >= FI_FLOOR && code <= FI_ROUND_EVEN) ? { t_adapt(lw, w, b, float_op(lw, w, b, FOP_FRINTM + (code - FI_FLOOR), fw, x, NONE, NONE), width) } | {
   code == FI_FMA ? { t_adapt(lw, w, b, float_op(lw, w, b, FOP_FMA, fw, x, y, z), width) } | {
     // min, max, min_num, max_num: equal operands pick by sign, the rest
     // by order (floatMinMax, floatMinMaxNum); a NaN operand yields the
@@ -1036,7 +1064,7 @@ float_intrinsic: (lw: Lower, w: [*]u32, b: [*]u32, code: u32, x: u32, y: u32, z:
       }
     }
     t_adapt(lw, w, b, result, width)
-  } } } } } } } } }
+  } } } } } } } } } }
 }
 
 // float_shape is the Go lowering's floatWidthOf over the syntax: 0 for a
@@ -4328,9 +4356,9 @@ tri_is_nan: (v: Tri, width: u32): Bool {
 
 // tri_float: an operation over exact operands is its IEEE value
 // (float_eval). IEEE 754 makes an arithmetic operation, a square root, an
-// fma, and a conversion between the float widths a NaN when an operand is
-// one, whichever NaN that is: the exponent known, the fraction nonzero.
-// The rest is unknown.
+// fma, a conversion between the float widths, and a rounding to an
+// integral value a NaN when an operand is one, whichever NaN that is: the
+// exponent known, the fraction nonzero. The rest is unknown.
 tri_float: (lw: Lower, w: [*]u32, b: [*]u32, t: u32, width: u32, a: u32, bb: u32): Tri {
   op: u32 = tword(lw, w, b, t, u32(1))
   c: u32 = tword(lw, w, b, t, u32(5))
@@ -4343,7 +4371,7 @@ tri_float: (lw: Lower, w: [*]u32, b: [*]u32, t: u32, width: u32, a: u32, bb: u32
   exact: Bool = va.known == mask64(wa) && (bb == NONE || vb.known == mask64(wb)) && (c == NONE || vc.known == mask64(wc))
   exact ? { tri_exact(float_eval(op, width, va.value, vb.value, vc.value, wa), width) } | {
     nan_operand: Bool = tri_is_nan(va, wa) || (bb != NONE && tri_is_nan(vb, wb)) || (c != NONE && tri_is_nan(vc, wc))
-    propagates: Bool = op == FOP_FADD || op == FOP_FSUB || op == FOP_FMUL || op == FOP_FDIV || op == FOP_FSQRT || op == FOP_FMA || op == FOP_FNAN || op == FOP_FCVT
+    propagates: Bool = op == FOP_FADD || op == FOP_FSUB || op == FOP_FMUL || op == FOP_FDIV || op == FOP_FSQRT || op == FOP_FMA || op == FOP_FNAN || op == FOP_FCVT || (op >= FOP_FRINTM && op <= FOP_FRINTN)
     (propagates && nan_operand && (width == u32(32) || width == u32(64))) ? {
       Tri { value: float_exponent_mask(width), known: float_exponent_mask(width), nonzero: float_mantissa_mask(width) }
     } | { tri_unknown() }

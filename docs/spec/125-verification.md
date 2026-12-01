@@ -831,7 +831,10 @@ from the solver and the arithmetic used to split a record rank. Package state
 is an additional input to a theorem that accesses it (95-extraction.md §3).
 The finite interpreter enumerates explicit parameters and can read fixed
 globals. Access to mutable package storage or a host measurement leaves
-that evaluation open. The Lean statement takes the incoming package state
+that evaluation open. A top-level span over a list literal is mutable
+package storage, though no statement assigns the global: the literal is
+static storage (`90-backend.md` §6a), and every function the span is
+handed to may store through it. The Lean statement takes the incoming package state
 as parameters and checks the Boolean result of a state update. A theorem
 outside the lowering's subset keeps the interpreter. Direction
 (§6): the extent facts (`50-borrowing.md`) decide a linear fragment inside
@@ -1090,7 +1093,11 @@ does not reach is lowered to the decider's terms and serialized under
 every variable order that applies as a word table — and the law file's
 source bytes go along, once per run. The lexer and parser written in Oak
 (`prove/solver/tree.oak`) read them into the raw parse tree (identifiers,
-operators, and type names as strings, nothing resolved; the same grammar
+operators, and type names as strings, nothing resolved; a float literal as
+both patterns, each its exact value rounded once, ties to even, as the
+checker reads it, `decimal_float_big`, declining only a decimal literal of
+more than 250 significant digits or a hexadecimal one of more than 53
+significant bits; the same grammar
 as the Go front end over the law-file subset, run as a frame stack; a
 top-level declaration outside that subset, a generic one for instance, is
 skipped with its reason and the parse goes on at the next declaration, so
@@ -1111,8 +1118,9 @@ forms of the checked arithmetic family below 64-bit products; conversions,
 the saturating row between integers among them; the scalar
 instruction functions; the total float operations, comparisons,
 classifiers, `total_order`, `min`, and `max`, and the operation terms —
-`+ - * /`, `sqrt`, `fma`, `min_num`/`max_num`, `f32(x)`/`f64(x)`, the
-`_round_`, `_trunc_`, and `_saturating_` rows — as uninterpreted values
+`+ - * /`, `sqrt`, `fma`, `min_num`/`max_num`, `floor`, `ceil`, `trunc`,
+`round`, `round_even`, `f32(x)`/`f64(x)`, the `_round_`, `_trunc_`, and
+`_saturating_` rows — as uninterpreted values
 the solver keys by operation and operand bits (kind 6 of the problem
 table), folded to their IEEE value over known operand bits exactly as the
 Go constructor folds them, and in a theorem with a fresh leaf for the

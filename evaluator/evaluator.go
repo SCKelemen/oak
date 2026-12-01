@@ -2234,6 +2234,16 @@ func evalIndexOf(ie *ast.IndexExpression, left object.Object, env *object.Enviro
 }
 
 // Evaluate array literal: [elem1, elem2, ...]
+//
+// A literal in an owned-array context is the array, a value. A literal in a
+// view or span context is storage of its own, and its value is the view or
+// span that selects all of it (docs/spec/10-syntax.md section 2c): a
+// backend declares an unnamed array for it and a window over that
+// (docs/spec/90-backend.md section 6a). So every copy of a span over a
+// literal, an argument, a field, a second binding, selects the same
+// elements, and a store through one is read through the others. Each
+// evaluation of the literal is new storage, as each pass of a loop
+// initializes the backend's array again.
 func evalArrayLiteral(al *ast.ArrayLiteral, env *object.Environment) object.Object {
 	elements := []object.Object{}
 
@@ -2245,7 +2255,43 @@ func evalArrayLiteral(al *ast.ArrayLiteral, env *object.Environment) object.Obje
 		elements = append(elements, copyValue(elem)) // nested aggregates are values
 	}
 
-	return &object.Array{Elements: elements}
+	storage := &object.Array{Elements: elements}
+	if writable, borrowed := literalBorrow(al, env); borrowed {
+		return &object.View{Array: storage, Start: 0, Len: len(elements), Writable: writable}
+	}
+	return storage
+}
+
+// literalBorrow reports whether a list literal is a view or a span of its
+// own storage, and whether it is the span, which is writable. The shape on
+// the literal says: `[]T{ ... }` as written, or the shape the checker
+// stamped on a literal its context typed (typechecker.checkArrayLiteral),
+// `[]T` for a view and `[*]T` for a span. A literal without a shape is one
+// the checker could not spell or one no context typed, and the checker
+// installed in the environment tells the two apart
+// (typechecker.ListLiteralBorrow); without a checker it is an array.
+func literalBorrow(al *ast.ArrayLiteral, env *object.Environment) (writable, borrowed bool) {
+	if al.Type == nil {
+		return env.ListLiteralBorrow(al)
+	}
+	shape, isShape := al.Type.(*ast.IndexExpression)
+	if !isShape || shape.TypeForm != ast.IndexArrayType {
+		return false, false
+	}
+	// The extent of a view is the empty name and that of a span is `*`,
+	// as the parser and the checker's stamp write them; any other is the
+	// length of an owned array, a number or a constant's name.
+	extent, named := shape.Index.(*ast.Identifier)
+	if !named {
+		return false, false
+	}
+	switch extent.Value {
+	case "":
+		return false, true
+	case "*":
+		return true, true
+	}
+	return false, false
 }
 
 // evalRawAccessor implements the raw() accessor for ADT values with literal tags
