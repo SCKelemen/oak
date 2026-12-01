@@ -1241,6 +1241,7 @@ leaf_variable: (p: []u32, leaf: u32, bit: u32): u32 = p[HEADER_WORDS + leaf * LE
 // this helper, so all flattened map offsets have already been bounded.
 // A 1024-word bitmap checks a 32768-ID window in one scan. Large maps
 // start with the low window and record the bounds of the remaining IDs.
+// If those IDs arrive in strict order, they are already known to be distinct.
 // Wider sparse ranges use the same scratch as a hash table. If it fills,
 // both halves are checked independently, retaining all IDs in an odd split.
 // Oak.ProblemVariableWindows proves the bitmap identity and split coverage.
@@ -1255,6 +1256,8 @@ problem_variables_valid: (p: []u32): Bool {
   width: u32 = first_window ? { u32(32768) } | { CNF_VAR_KEY }
   sparse_min: u32 = CNF_VAR_KEY
   sparse_max: u32 = 0
+  ascending: Bool = true
+  descending: Bool = true
   depth: u32 = 0
   done: Bool = false
   ok: Bool = true
@@ -1291,8 +1294,8 @@ problem_variables_valid: (p: []u32): Bool {
               used = used + u32(1)
             }
           } | first_window ? {
-            v < sparse_min ? { sparse_min = v }
-            v > sparse_max ? { sparse_max = v }
+            v < sparse_min ? { sparse_min = v } | { descending = false }
+            v > sparse_max ? { sparse_max = v } | { ascending = false }
           }
         }
       } | { }
@@ -1300,7 +1303,7 @@ problem_variables_valid: (p: []u32): Bool {
     }
     first_window ? {
       first_window = false
-      done = sparse_min == CNF_VAR_KEY
+      done = ascending || descending
       !done ? {
         start = sparse_min
         width = sparse_max - sparse_min + u32(1)
