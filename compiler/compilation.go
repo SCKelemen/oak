@@ -588,7 +588,10 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		file := text.File(1)
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
-		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
+		// The identifiers the file spells are read before a return is
+		// lowered, as the loader reads a package's (parseSource): check
+		// holds a file that compiles alone to the reserved spellings.
+		root, original := parseWithSourceNameChecks(p, text.Text, text.Path, true)
 		if !comp.topLevelStatements {
 			p.RejectTopLevelStatements(root)
 		}
@@ -632,12 +635,22 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// asked here of the one file (compiler/redeclaration.go). The
 			// files `oak test` joins are one package too. The file is also
 			// held to the place of its imports as each file of a package is
-			// (section 3.2, compiler/import_rules.go). Both rules are read
-			// off the file as written, before a driver's rewrites add to it.
+			// (section 3.2, compiler/import_rules.go), and to the reserved
+			// spellings: no identifier of the source contains `__` or ends
+			// in a native ABI suffix (section 7), which the loader asks of
+			// every file of a package before it elaborates
+			// (moduleLoader.elaborate). The rules are read off the file as
+			// written, before a driver's rewrites add to it: the names a
+			// rewrite generates are the compiler's to spell.
 			issues := redeclarationDiagnostics(tree.Root, tree.Source.Path)
 			if !comp.joinedFiles {
 				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
 			}
+			reserved := tree.returnSourceDiagnostics
+			if len(reserved) == 0 {
+				reserved = reservedIdentifierDiagnostics(tree.Root, tree.Source.Path, true)
+			}
+			issues = append(issues, reserved...)
 			if err := comp.gate("modules", issues, nil); err != nil {
 				return nil, err
 			}
