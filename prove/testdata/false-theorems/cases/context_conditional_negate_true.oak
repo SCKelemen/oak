@@ -1,0 +1,15 @@
+// A conditional checked against an expected type has that type, each arm
+// checked against it (docs/spec/20-types.md section 3.1), and a prefix
+// operator hands down the type expected of it: in `v: u16 = -(b ? a | a)`
+// each arm widens to u16 first, and the negation of 33 is 65503. A reading
+// that negates at the u8 of the arms and widens after has 223 and refutes
+// this.
+// theorem: right
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/model-classes/context_conditional.oak
+right: theorem (b: Bool) {
+  a: u8 = u8(33)
+  v: u16 = -(b ? a | a)
+  v == u16(65503)
+}

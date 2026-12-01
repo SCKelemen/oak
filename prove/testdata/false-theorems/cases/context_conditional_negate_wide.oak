@@ -1,0 +1,13 @@
+// A conditional checked against an expected type has that type, each arm
+// checked against it (docs/spec/20-types.md section 3.1), and a prefix
+// operator hands down the type expected of it: in `v: u64 = -(b ? a | a)`
+// each arm widens to u64 first, and the negation of 33 is
+// 18446744073709551583. Negated as a u32 and widened after, it is
+// 4294967263, which is what the theorem claims.
+// theorem: wrong
+// go: refuted
+wrong: theorem (b: Bool) {
+  a: u32 = u32(33)
+  v: u64 = -(b ? a | a)
+  v == u64(4294967263)
+}

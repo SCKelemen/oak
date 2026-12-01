@@ -1,0 +1,11 @@
+// A float literal with no context of its own is an f64
+// (docs/spec/20-types.md section 11.3.2), so an intrinsic called on
+// literals alone is a call at f64, where 1.0e-40 is a normal number: the
+// claim is false. At f32 the literal is subnormal, which is what the
+// theorem claims. The validator's model, which the Go decider shares, read
+// the call at f32, and the default mode refuted the true claim beside this
+// one: the first class of this battery where the default mode was wrong.
+// theorem: tiny_is_not_normal
+// go: refuted
+// probe: fixes/probes/batch8/model-classes/is_normal.oak
+tiny_is_not_normal: theorem () { !is_normal(1.0e-40) }
