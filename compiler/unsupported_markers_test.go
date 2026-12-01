@@ -21,10 +21,13 @@ import (
 // docs/notes/library-language-requests-2026-11.md was 273 of the 528 twins
 // of the first table below.
 //
-// These tests hold the emitted C of everything the tree has to none of
-// them: the golden corpus, the regression corpus, the examples, every
-// package of the library, and the generated twins. The next shape that
-// reaches a marker fails here and not in a user's build.
+// The suites of regressions/ fail for a program of theirs that the C
+// compiler refuses, whatever stopped it: the corpus on its build lane, the
+// nine programs, and the result differential over the reviewers' programs
+// (regressions/README.md). These tests hold what those suites do not
+// build: the golden corpus, the examples, every package of the library,
+// and the generated twins. The next shape that reaches a marker fails here
+// and not in a user's build.
 const unsupportedMarker = "OAK_UNSUPPORTED_"
 
 // markerIn names the first marker in emitted C, or "".
@@ -40,7 +43,9 @@ func markerIn(code string) string {
 	return code[at:end]
 }
 
-func TestEmittedCOfTheCorporaHoldsNoUnsupportedMarker(t *testing.T) {
+// The golden corpus, and every file under examples/ and spec/oak/ that is a
+// program by itself.
+func TestEmittedCOfTheExamplesHoldsNoUnsupportedMarker(t *testing.T) {
 	skipInShort(t)
 	type program struct{ name, source string }
 	var programs []program
@@ -49,44 +54,36 @@ func TestEmittedCOfTheCorporaHoldsNoUnsupportedMarker(t *testing.T) {
 			programs = append(programs, program{"golden/" + golden.Name, golden.SourceCode})
 		}
 	}
-	// The regression corpus: every case whose header says the front end
-	// accepts it and states a build lane.
-	cases, err := filepath.Glob("../regressions/cases/*/*.oak")
-	if err != nil || len(cases) < 100 {
-		t.Fatalf("regression corpus: %d cases, %v", len(cases), err)
-	}
-	for _, path := range cases {
-		text, err := os.ReadFile(path)
+	for _, root := range []string{"../examples", "../spec/oak"} {
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".oak") {
+				return err
+			}
+			text, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if mainI32.Match(text) {
+				programs = append(programs, program{strings.TrimPrefix(path, "../"), string(text)})
+			}
+			return nil
+		})
 		if err != nil {
 			t.Fatal(err)
-		}
-		source := string(text)
-		if strings.Contains(source, "\n// frontend: accept\n") && strings.Contains(source, "\n// build: ") {
-			programs = append(programs, program{"regressions/" + filepath.Base(filepath.Dir(path)) + "/" + filepath.Base(path), source})
-		}
-	}
-	examples, _ := filepath.Glob("../examples/*.oak")
-	for _, path := range examples {
-		text, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if mainI32.Match(text) {
-			programs = append(programs, program{"examples/" + filepath.Base(path), string(text)})
 		}
 	}
 	emitted := 0
 	for _, p := range programs {
 		code, err := New().WithSource(filepath.Base(p.name), p.source).EmitC().Get()
 		if err != nil {
-			// A case that imports a package of the library is a module.
+			// A file that imports a package of the library is a module.
 			code, err = New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": p.source}).EmitC().Get()
 		}
 		if err != nil {
-			// A program that is not emitted has no C to look at: a case that
-			// needs a package directory, a target or a flag, or a golden
-			// program without an entry point.
-			t.Logf("%s is not emitted: %.120s", p.name, err.Error())
+			// A program that is not emitted has no C to look at: a file
+			// that needs the packages beside it, a target or a flag, or a
+			// golden program that is an error on purpose.
+			t.Logf("%s is not emitted: %.120s", p.name, strings.ReplaceAll(err.Error(), "\n", " "))
 			continue
 		}
 		emitted++
@@ -94,12 +91,13 @@ func TestEmittedCOfTheCorporaHoldsNoUnsupportedMarker(t *testing.T) {
 			t.Errorf("%s: the emitted C names %s", p.name, marker)
 		}
 	}
-	if emitted < 150 || emitted < len(programs)*9/10 {
+	t.Logf("%d of %d programs emitted", emitted, len(programs))
+	if emitted < 60 {
 		t.Fatalf("only %d of %d programs were emitted: the test looked at too little", emitted, len(programs))
 	}
 }
 
-// Every package directory under examples/ that is a program.
+// Every module under examples/, built as the package its directory is.
 func TestEmittedCOfTheExamplePackagesHoldsNoUnsupportedMarker(t *testing.T) {
 	skipInShort(t)
 	var directories []string
@@ -108,7 +106,7 @@ func TestEmittedCOfTheExamplePackagesHoldsNoUnsupportedMarker(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
-			if _, missing := os.Stat(filepath.Join(path, "main.oak")); missing == nil {
+			if _, missing := os.Stat(filepath.Join(path, "oak.mod")); missing == nil {
 				directories = append(directories, path)
 			}
 		}
@@ -121,6 +119,8 @@ func TestEmittedCOfTheExamplePackagesHoldsNoUnsupportedMarker(t *testing.T) {
 	for _, directory := range directories {
 		code, err := New().WithPackageDir(directory).EmitC().Get()
 		if err != nil {
+			// A library package, or one that needs a target or a flag.
+			t.Logf("%s is not emitted: %.120s", directory, strings.ReplaceAll(err.Error(), "\n", " "))
 			continue
 		}
 		emitted++
@@ -128,6 +128,7 @@ func TestEmittedCOfTheExamplePackagesHoldsNoUnsupportedMarker(t *testing.T) {
 			t.Errorf("%s: the emitted C names %s", directory, marker)
 		}
 	}
+	t.Logf("%d of %d example packages emitted", emitted, len(directories))
 	if emitted < 5 {
 		t.Fatalf("only %d of %d example packages were emitted", emitted, len(directories))
 	}
@@ -157,6 +158,7 @@ func TestEmittedCOfTheLibraryHoldsNoUnsupportedMarker(t *testing.T) {
 			t.Errorf("import(%q): the emitted C names %s", path, marker)
 		}
 	}
+	t.Logf("%d of %d library packages emitted", emitted, len(paths))
 	if emitted < len(paths)/2 {
 		t.Fatalf("only %d of %d library packages were emitted", emitted, len(paths))
 	}
