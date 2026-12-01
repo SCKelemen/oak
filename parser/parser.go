@@ -2215,7 +2215,7 @@ func (p *Parser) parseADTType() *ast.ADTType {
 // second same-line statement would silently change the declared type.
 func (p *Parser) finishTypeDeclaration(adt *ast.ADTType) *ast.ADTType {
 	if p.currentTokenIs(token.IDENT) && p.peekTokenIs(token.LPAREN) && p.peekToken.Line == p.currentToken.EndLine {
-		p.addErrorAtPeekToken("expected ':' before a variant payload type")
+		p.addCodedErrorAtToken(&p.peekToken, CodeUnexpectedToken, "expected ':' before a variant payload type")
 		return nil
 	}
 	return adt
@@ -2307,7 +2307,7 @@ func (p *Parser) parseInterfaceTypeFromName(name *ast.Identifier, params []*ast.
 	// Parse the method as a function signature
 	// Interface methods are function types: fn (self) method(...) -> ...
 	if !p.currentTokenIs(token.FN) {
-		p.addErrorAtCurrentToken(fmt.Sprintf("expected 'fn' in interface definition, got %s", p.currentToken.Literal))
+		p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, fmt.Sprintf("expected 'fn' in interface definition, got %s", p.currentToken.Literal))
 		return nil
 	}
 
@@ -2609,7 +2609,7 @@ func (p *Parser) parseTypePrimary() ast.Expression {
 			return p.parseFunctionTypeRow(&ast.FunctionTypeExpression{Token: openToken, Parameters: parameters, Return: returnType})
 		}
 		if len(parameters) > 1 {
-			p.addErrorAtCurrentToken("a parenthesized type list must be a function type: (T1, T2) -> R")
+			p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, "a parenthesized type list must be a function type: (T1, T2) -> R")
 			return nil
 		}
 		// currentToken is ')', last token of the type
@@ -2679,7 +2679,7 @@ func (p *Parser) parseTypePrimary() ast.Expression {
 		return ident
 
 	default:
-		p.addErrorAtCurrentToken("unexpected token in type expression: " + describeToken(p.currentToken))
+		p.addCodedErrorAtToken(&p.currentToken, CodeExpectedType, "unexpected token in type expression: "+describeToken(p.currentToken))
 		return nil
 	}
 }
@@ -3944,7 +3944,7 @@ func (p *Parser) parseRecordLiteral() ast.Expression {
 			// The field parser left currentToken on its final token, and we
 			// advanced exactly once. A later separator cannot justify silently
 			// dropping the unexpected token now at the cursor.
-			p.addErrorAtCurrentToken("expected ',' or '}' after record field value")
+			p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, "expected ',' or '}' after record field value")
 			return nil
 		}
 	}
@@ -4570,7 +4570,7 @@ func (p *Parser) parseConditionSugarArms(match *ast.MatchExpression) ast.Express
 		// used to parse as an or over the whole conditional. Refuse it and
 		// say what to write instead.
 		if _, block := falseBody.(*ast.BlockExpression); !block && p.peekTokenIs(token.PIPE) {
-			p.addErrorAtPeekToken("a `?` conditional has two arms and this `|` would start a third: inside a bare arm `|` is the arm separator, so write a bitwise or as `(a | b)` or brace the arm `{ a | b }`")
+			p.addCodedErrorAtToken(&p.peekToken, CodeConditionalThirdArm, "a `?` conditional has two arms and this `|` would start a third: inside a bare arm `|` is the arm separator, so write a bitwise or as `(a | b)` or brace the arm `{ a | b }`")
 			return nil
 		}
 	} else {
@@ -5049,7 +5049,7 @@ func (p *Parser) parseFunctionDefinitionWithStyle(name *ast.Identifier, legacy b
 
 	// Return annotation: ':' or '->'.
 	if legacy && !p.peekTokenIs(token.COLON) && !p.peekTokenIs(token.ARROW) {
-		p.addErrorAtPeekToken("expected ':' or '->' before function return type")
+		p.addCodedErrorAtToken(&p.peekToken, CodeUnexpectedToken, "expected ':' or '->' before function return type")
 		return nil
 	}
 	if p.peekTokenIs(token.COLON) || p.peekTokenIs(token.ARROW) {
@@ -5566,7 +5566,7 @@ func (p *Parser) parseADTTypeFromName(name *ast.Identifier) *ast.ADTType {
 		}
 	} else {
 		// Unknown syntax
-		p.addErrorAtCurrentToken("expected record type, type alias, or variant list after '=', got " + describeToken(p.currentToken))
+		p.addCodedErrorAtToken(&p.currentToken, CodeExpectedType, "expected record type, type alias, or variant list after '=', got "+describeToken(p.currentToken))
 		return nil
 	}
 
@@ -5668,7 +5668,7 @@ func (p *Parser) parseVarDeclFromNameAndTypeStart(name *ast.Identifier) *ast.Var
 			}
 			stmt.Measured = &ast.MeasuredClause{Lo: lo, Hi: hi}
 		default:
-			p.addErrorAtCurrentToken("the clause after a declaration's type is (section: \"name\"), (measured: lo, hi), or (threadgroup)")
+			p.addCodedErrorAtToken(&p.currentToken, CodeUnexpectedToken, "the clause after a declaration's type is (section: \"name\"), (measured: lo, hi), or (threadgroup)")
 			return nil
 		}
 		if !p.expectPeek(token.RPAREN) {

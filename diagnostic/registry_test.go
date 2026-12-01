@@ -705,45 +705,9 @@ func readGoSource(root string, out *problems) (goSource, error) {
 	if err != nil {
 		return source, err
 	}
-	fset := gotoken.NewFileSet()
-	var files []*ast.File
-	var paths []string
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		name := entry.Name()
-		if entry.IsDir() {
-			if path == root {
-				return nil
-			}
-			// Hidden directories, build output, test data, and the
-			// modules nested in this one are not this module's packages.
-			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "build" || name == "testdata" || name == "node_modules" {
-				return filepath.SkipDir
-			}
-			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			return nil
-		}
-		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		files = append(files, file)
-		rel, _ := filepath.Rel(root, path)
-		paths = append(paths, filepath.ToSlash(rel))
-		return nil
-	})
+	fset, files, paths, err := parseModule(root)
 	if err != nil {
 		return source, err
-	}
-	if len(files) == 0 {
-		return source, fmt.Errorf("no Go source found under %s", root)
 	}
 
 	position := func(i int, node ast.Node) string {
@@ -855,6 +819,52 @@ func readGoSource(root string, out *problems) (goSource, error) {
 		})
 	}
 	return source, nil
+}
+
+// parseModule parses every Go file of the module at root that is not a
+// test. paths are the files' names relative to root, in the order of files.
+func parseModule(root string) (*gotoken.FileSet, []*ast.File, []string, error) {
+	fset := gotoken.NewFileSet()
+	var files []*ast.File
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		name := entry.Name()
+		if entry.IsDir() {
+			if path == root {
+				return nil
+			}
+			// Hidden directories, build output, test data, and the
+			// modules nested in this one are not this module's packages.
+			if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "build" || name == "testdata" || name == "node_modules" {
+				return filepath.SkipDir
+			}
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		files = append(files, file)
+		rel, _ := filepath.Rel(root, path)
+		paths = append(paths, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if len(files) == 0 {
+		return nil, nil, nil, fmt.Errorf("no Go source found under %s", root)
+	}
+	return fset, files, paths, nil
 }
 
 // codeLiteral returns the string literal that gives a constant its code,

@@ -849,6 +849,13 @@ func (g *rvGenerator) adapt(r int, from, to scalar) error {
 	if sameType(from, to) {
 		return nil
 	}
+	if floatWidens(from, to) {
+		// docs/spec/20-types.md section 11.3.4: the implicit, exact
+		// widening of an operator's narrower float operand.
+		g.usedFloat = true
+		g.emit("fcvt"+fsuffix(to)+fsuffix(from), rvReg(r), rvReg(r))
+		return nil
+	}
 	if from.isFloat || to.isFloat {
 		return unsupported("an implicit conversion between %s and %s", from.name, to.name)
 	}

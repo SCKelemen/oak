@@ -1,0 +1,7 @@
+// -(2^58 + 2^34 + 1) is just past the tie between two f32 values, so it
+// rounds away from zero, to the pattern 0xdc800001. Rounded to f64 first
+// it falls on the tie, and from there to the even value nearer zero,
+// 0xdc800000, which is what the theorem claims.
+// theorem: signed_twice
+// go: refuted
+signed_twice: theorem () { u32_bits_f32(f32_round_i64(i64(-288230393331580929))) == u32(0xdc800000) }

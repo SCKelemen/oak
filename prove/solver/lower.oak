@@ -838,9 +838,13 @@ float_eval: (op: u32, w: u32, a: u64, y: u64, z: u64, wa: u32): u64 {
     // negated back (the conversion rounds symmetrically).
     neg: Bool = fe_sign(a, wa)
     mag: u64 = neg ? { (u64(0) - a) & mask64(wa) } | { a }
-    fe_bits(neg ? { -(f64_round_u64(mag)) } | { f64_round_u64(mag) }, w)
+    // One rounding from the integer (docs/spec/20-types.md section 11):
+    // through f64, a 64-bit integer would round twice on the way to f32.
+    w == u32(32) ? { fe_bits32(neg ? { -(f32_round_u64(mag)) } | { f32_round_u64(mag) }) } | {
+      fe_bits(neg ? { -(f64_round_u64(mag)) } | { f64_round_u64(mag) }, w)
+    }
   } | {
-  op == FOP_UCVTF ? { fe_bits(f64_round_u64(a), w) } | {
+  op == FOP_UCVTF ? { w == u32(32) ? { fe_bits32(f32_round_u64(a)) } | { fe_bits(f64_round_u64(a), w) } } | {
     fe_to_int(fe_f64(a, wa), w, op == FOP_FCVTZS)
   } } } } } } } } }
 }

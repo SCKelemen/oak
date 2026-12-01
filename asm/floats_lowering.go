@@ -40,10 +40,11 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 	case *ast.InfixExpression:
 		switch e.Operator {
 		case "+", "-", "*", "/":
-			if w, isFloat := lo.floatWidthOf(e.Left); isFloat {
-				return w, true
-			}
-			return lo.floatWidthOf(e.Right)
+			// The operation is at the wider operand's width: the narrower
+			// one widens (docs/spec/20-types.md section 11.3.4).
+			left, leftFloat := lo.floatWidthOf(e.Left)
+			right, rightFloat := lo.floatWidthOf(e.Right)
+			return max(left, right), leftFloat || rightFloat
 		}
 	case *ast.BlockExpression:
 		if typ, ok := lo.checkedScalar(e); ok {
@@ -136,12 +137,13 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 			case "is_nan", "is_finite", "is_infinite", "is_normal", "total_order":
 				return 0, false
 			}
+			widest := 0
 			for _, arg := range e.Arguments {
-				if w, isFloat := lo.floatWidthOf(arg); isFloat && w != 0 {
-					return w, true
+				if w, isFloat := lo.floatWidthOf(arg); isFloat {
+					widest = max(widest, w)
 				}
 			}
-			return 0, true
+			return widest, true
 		}
 	}
 	return 0, false
@@ -248,10 +250,15 @@ func floatCompare(op string, a, b *term, w int) (*term, bool) {
 // floatArgumentWidth picks the operand width of a float intrinsic call:
 // a typed argument's, else the context's.
 func (lo *oakLowering) floatArgumentWidth(call *ast.InvocationExpression, width int) int {
+	// The widest typed argument: narrower ones widen exactly first
+	// (docs/spec/20-types.md section 11.3.4), so the first argument's
+	// width is not the call's when a later one is wider.
+	widest := 0
 	for _, arg := range call.Arguments {
-		if w, isFloat := lo.floatWidthOf(arg); isFloat && w != 0 {
-			return w
-		}
+		widest = max(widest, lo.floatOperandWidth(arg))
+	}
+	if widest != 0 {
+		return widest
 	}
 	if width == 64 {
 		return 64
@@ -266,9 +273,16 @@ func (lo *oakLowering) lowerFloatIntrinsic(name string, call *ast.InvocationExpr
 	sign, magnitude, exponent, mantissa := floatMasks(w)
 	args := make([]*term, len(call.Arguments))
 	for i, arg := range call.Arguments {
-		value, reason, ok := lo.lower(arg, w)
+		own := lo.floatOperandWidth(arg)
+		if own == 0 || own == w {
+			own = w
+		}
+		value, reason, ok := lo.lower(arg, own)
 		if !ok {
 			return nil, reason, false
+		}
+		if own != w {
+			value = lo.floatOp("fcvt", w, value)
 		}
 		args[i] = value
 	}
@@ -525,4 +539,55 @@ func floatLiteralBits(value float64, width int) (*term, bool) {
 		return constTerm(math.Float64bits(value), 64), true
 	}
 	return nil, false
+}
+
+// lowerFloatOperands lowers the two operands of a floating-point operator
+// at the operation's width: the wider of the operands' own widths, with the
+// narrower operand widened exactly by `fcvt`, as the language says
+// (docs/spec/20-types.md section 11.3.4, "Widening between floating-point
+// types is implicit and exact"). An operand's width is the checker's
+// recorded type when there is one and the declaration-derived width
+// otherwise; it is never the other operand's. Reading an f32 at 64 bits is
+// not its f64: `a - b` over (f64, f32) computed on the f32's raw bits was
+// proven against machine code that made the same mistake. A literal has no
+// width of its own and is the operation's constant; fallback is the width
+// when both operands are literals.
+func (lo *oakLowering) lowerFloatOperands(leftExpr, rightExpr ast.Expression, fallback int) (left, right *term, width int, reason string, ok bool) {
+	leftWidth, rightWidth := lo.floatOperandWidth(leftExpr), lo.floatOperandWidth(rightExpr)
+	width = max(leftWidth, rightWidth)
+	if width == 0 {
+		width = fallback
+	}
+	if width != 32 && width != 64 {
+		return nil, nil, 0, fmt.Sprintf("a floating-point operation at %d bits", width), false
+	}
+	operand := func(expr ast.Expression, own int) (*term, string, bool) {
+		if own == 0 || own == width {
+			return lo.lower(expr, width)
+		}
+		value, reason, ok := lo.lower(expr, own)
+		if !ok {
+			return nil, reason, false
+		}
+		return lo.floatOp("fcvt", width, value), "", true
+	}
+	if left, reason, ok = operand(leftExpr, leftWidth); !ok {
+		return nil, nil, 0, reason, false
+	}
+	if right, reason, ok = operand(rightExpr, rightWidth); !ok {
+		return nil, nil, 0, reason, false
+	}
+	return left, right, width, "", true
+}
+
+// floatOperandWidth is one operand's own float width, 0 for a literal or a
+// non-float.
+func (lo *oakLowering) floatOperandWidth(expr ast.Expression) int {
+	if _, literal := expr.(*ast.FloatLiteral); !literal && lo.checkedTypes != nil {
+		if typ, ok := lo.checkedScalar(expr); ok && typ.float {
+			return typ.width
+		}
+	}
+	width, _ := lo.floatWidthOf(expr)
+	return width
 }

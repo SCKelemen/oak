@@ -335,7 +335,7 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 			continue
 		}
 		if cycle := findByValueCycle(name, decls, valueParams); len(cycle) > 0 {
-			tc.addError(adt, "recursive value type %s has infinite size (%s); use a view, span, or index handle for indirection", name, strings.Join(cycle, " -> "))
+			tc.addCodedError(adt, CodeRecursiveValueType, "recursive value type %s has infinite size (%s); use a view, span, or index handle for indirection", name, strings.Join(cycle, " -> "))
 			reported[name] = true
 		}
 	}

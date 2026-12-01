@@ -846,6 +846,7 @@ Family `M` (`15-diagnostics.md`). Structural tests assert each code.
 | `OAK-M0115` | `open import` binds a name that is already bound (section 3.2) |
 | `OAK-M0116` | ill-formed nested module (section 3.5) |
 | `OAK-M0117` | unqualified use of a name that is in scope only as `alias.member` of an imported package; the diagnostic names the package and the qualified spelling (section 3.4) |
+| `OAK-M0118` | library sugar that resolves to a member of a standard library package the program does not import; the diagnostic names the import to add (section 9) |
 | `OAK-M0201` | `derive.<kind>`: unknown kind |
 | `OAK-M0202` | derived declaration: signature does not match the kind |
 | `OAK-M0203` | derivation over an unsupported type or member |
@@ -865,7 +866,7 @@ they splice the embedded library into the program unqualified, exactly as
 before this chapter, and are accepted from any package of a build (loaded once).
 They cannot be bound or sealed (`OAK-M0111`). Their names are not `pub` and
 are not renamed; a user declaration colliding with a bootstrap export is
-rejected as before. Contextual codec forms (`from`, `encode`, `decode`,
+rejected as before (`OAK-T1003`, at the declaration's name). Contextual codec forms (`from`, `encode`, `decode`,
 `encoded_size`, `decode_located`) are not bootstrap exports and do not
 reserve ordinary declaration names (`71-codecs.md` §12).
 
@@ -913,7 +914,8 @@ The sugar runs after module elaboration and derivation and resolves those
 names to the imported packages' internal names; a name belonging to a
 library package the program did not import fails closed with a diagnostic
 naming the import to add (`encode` needs `import("json")`, text needs
-`import("strings")`). The flat prelude keeps the flat names.
+`import("strings")`). The diagnostic is `OAK-M0118`: at the name after the
+dot of a fluent call, and at the clause that asked for generated code. The flat prelude keeps the flat names.
 
 This resolution is the **compiler's internal route** and applies only to
 syntax the compiler generated. Its table is closed: the exported members of
