@@ -603,6 +603,23 @@ func TestStoreIntoAValueRunsWhereNoCodeIsGenerated(t *testing.T) {
 	}
 }
 
+// Behind the refusal the emitter still fails closed. A tree that was
+// checked without the restrictions of the compiled lanes is what the
+// emitter would be handed if the refusal missed a store: the root of the
+// place is left where it is written, and the C names a marker. No such
+// store is ever made in a temporary copy.
+func TestStoreIntoAValueFailsClosedInTheEmitter(t *testing.T) {
+	for _, program := range storesIntoAValue {
+		t.Run(program.name, func(t *testing.T) {
+			t.Parallel()
+			code := emitCWithoutCodegenChecks(t, "store.oak", program.source)
+			if marker := markerIn(code); marker != "OAK_UNSUPPORTED_LVALUE" && marker != "OAK_UNSUPPORTED_STORE_TARGET" {
+				t.Fatalf("the emitted C names %q, want the marker of a store with no place", marker)
+			}
+		})
+	}
+}
+
 // The refusal is at the store, and it is the only thing the compiled lanes
 // say of the program.
 func TestStoreIntoAValueIsRefusedAtTheStore(t *testing.T) {
