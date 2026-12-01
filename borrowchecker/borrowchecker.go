@@ -134,6 +134,9 @@ type BorrowChecker struct {
 	custodyStopped bool
 	// Quantifier binders are fresh scalar names in the body.
 	quantifierScalars map[string]int
+	// blockValues is what the rule for the value of a block knows
+	// (borrowchecker/block_value.go).
+	blockValues blockValueState
 }
 
 // New creates a new borrow checker
@@ -242,6 +245,15 @@ func (bc *BorrowChecker) checkUnsafeBlock(stmt *ast.UnsafeBlock, env *typechecke
 
 // checkBlockStatement handles block scoping for lexical borrowing
 func (bc *BorrowChecker) checkBlockStatement(block *ast.BlockStatement, env *typechecker.TypeEnvironment) {
+	bc.checkBlock(block, env, false)
+}
+
+// checkBlock checks a block's statements under block scoping. yieldsValue
+// says that the block stands where an expression does and that its value is
+// used: such a value may not borrow what the block declares
+// (borrowchecker/block_value.go), which is decided here, while the block's
+// locals and borrows are still live.
+func (bc *BorrowChecker) checkBlock(block *ast.BlockStatement, env *typechecker.TypeEnvironment, yieldsValue bool) {
 	bc.currentBlockDepth++
 	defer func() {
 		// At end of block, drop all borrows created in this block
@@ -251,12 +263,19 @@ func (bc *BorrowChecker) checkBlockStatement(block *ast.BlockStatement, env *typ
 
 	var bufferLocals []string
 	var blockLocals []string
-	for _, stmt := range block.Statements {
+	var declared []string
+	last := len(block.Statements) - 1
+	for i, stmt := range block.Statements {
 		if bc.custodyStopped {
 			break
 		}
+		// The value of a statement that is not its block's last is not used.
+		if unused, ok := stmt.(*ast.ExpressionStatement); ok && (unused.Discard || i < last) {
+			bc.setValueAside(unused.Expression)
+		}
 		bc.checkStatement(stmt, env)
 		if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Name != nil {
+			declared = append(declared, decl.Name.Value)
 			if bc.bufferOwners[decl.Name.Value] {
 				bufferLocals = append(bufferLocals, decl.Name.Value)
 			}
@@ -279,6 +298,9 @@ func (bc *BorrowChecker) checkBlockStatement(block *ast.BlockStatement, env *typ
 	// locals it may be bound through are still live.
 	if bc.pendingReturn != nil && block == bc.pendingReturn.bodyBlock && !bc.pendingReturn.checked {
 		bc.checkReturnedProvenance((&ast.BlockExpression{Block: block}).Result(), bc.pendingReturn, env)
+	}
+	if yieldsValue && !bc.custodyStopped {
+		bc.checkBlockValue(block, declared, env)
 	}
 }
 
@@ -403,6 +425,9 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	if body, ok := stmt.Body.(*ast.BlockExpression); ok && bc.pendingReturn != nil {
 		bc.pendingReturn.bodyBlock = body.Block
 	}
+	// The body's value is the function's result, which the rules above
+	// decide: not the rule for the value of a block.
+	bc.setValueAside(stmt.Body)
 	if bc.pendingReturn == nil {
 		bc.checkBorrowEscape(stmt, env)
 	}
@@ -872,6 +897,13 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 		// ends: a binding holds its own loans, and a temporary's are held
 		// here (borrowchecker/scrutinee.go).
 		scrutinee, temporary := bc.holdScrutinee(e, env)
+		if bc.valueSetAside(e) {
+			// An arm's value is the match's value: unused where the match's
+			// is, and the function's result where the match's is.
+			for _, arm := range e.Arms {
+				bc.setValueAside(arm.Body)
+			}
+		}
 		bc.checkCustodyChoices(len(e.Arms), func(i int) {
 			arm := e.Arms[i]
 			part, binder := boundPart(arm.Pattern)
@@ -921,6 +953,7 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 		bc.checkExpression(e.Payload, env)
 	case *ast.FunctionLiteral:
 		body := &ast.BlockExpression{Block: e.Body}
+		bc.setValueAside(body)
 		if len(bc.activeBorrows) != 0 {
 			bc.reportBorrow(e, CodeBorrowEscape, "function literals in a borrow scope require capture-lifetime analysis")
 		}
@@ -933,7 +966,11 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 		// body): statements are checked under block scoping, so borrows
 		// created inside are dropped when the block ends.
 		if e.Block != nil {
-			bc.checkBlockStatement(e.Block, env)
+			aside := bc.valueSetAside(e)
+			if result := e.Result(); result != nil && aside {
+				bc.setValueAside(result)
+			}
+			bc.checkBlock(e.Block, env, !aside)
 		}
 	default:
 		// Other expressions don't create borrows
