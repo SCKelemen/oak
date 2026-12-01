@@ -812,11 +812,12 @@ instance at such an argument had no symbol: a generic sum at one passed
 refused the argument.
 
 That is about the argument of a generic type. A generic function whose
-own type parameter binds to an array, a view or a function type still
-fails closed, as the paragraph on unmangleable arguments above says, and
-an instance of a generic type is a named argument whatever it holds:
-`keep(o)` with `o: Opt[[2]u8]` specializes. Whether a generic function
-should take an argument that has no name is not settled here.
+own type parameter binds to an array, a view, a span or a function type
+is still refused, as the fourth limit above says (`OAK-T1007`), and an
+instance of a generic type is a named argument whatever it holds:
+`keep(o)` with `o: Opt[[2]u8]` specializes. The spelling that identifies
+an instance would name such a specialization as well. Whether a generic
+function should take an argument that has no name is not settled here.
 
 A generic type may apply another generic type to its own parameters, in a
 record's field or a sum's payload and at any depth:

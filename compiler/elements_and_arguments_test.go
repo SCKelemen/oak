@@ -475,6 +475,101 @@ main: (): i32 {
 	})
 }
 
+// The body of a generic function holds an instance at an argument that
+// has no name like any other type, over the function's own type
+// parameter: its result, a parameter that binds the type parameter through
+// the instance, a local, an array of function values
+// (docs/spec/20-types.md section 11.2). The function is specialized at a
+// named argument, and the instance its copy holds is Opt[[2]u8]. Each of
+// these passed oak vet and stopped in the C compiler, and the record was
+// refused.
+func TestGenericBodyHoldsAnInstanceAtAnUnnamedArgument(t *testing.T) {
+	runsOnEveryLane(t, "generic_body", []struct{ name, source string }{
+		{"result", `
+Opt[T]: type =
+  | Some: T
+  | None
+
+pair[T]: (x: T): Opt[[2]T] = .Some([2]T{ x, x })
+
+main: (): i32 {
+  o: Opt[[2]u8] = pair(u8(42))
+  o ? | .Some(xs) => i32(xs[1]) | .None => 1
+}
+`},
+		{"parameter", `
+Opt[T]: type =
+  | Some: T
+  | None
+
+first[T]: (o: Opt[[2]T], d: T): T = o ? | .Some(xs) => xs[0] | .None => d
+
+main: (): i32 {
+  o: Opt[[2]u8] = .Some([2]u8{ u8(42), u8(1) })
+  i32(first(o, u8(0)))
+}
+`},
+		{"local of a record at a function type", `
+Box[T]: type = struct { v: T, n: u8 }
+
+keep: (x: u8): u8 = x
+
+apply[T]: (f: (T) -> T, x: T): T {
+  b: Box[(T) -> T] = Box { v: f, n: u8(1) }
+  g: (T) -> T = b.v
+  g(x)
+}
+
+main: (): i32 = i32(apply(keep, u8(42)))
+`},
+		{"array of function values", `
+keep: (x: u8): u8 = x
+
+drop: (x: u8): u8 = u8(0)
+
+choose[T]: (f: (T) -> T, g: (T) -> T, x: T): T {
+  fs: [2](T) -> T = [f, g]
+  h: (T) -> T = fs[0]
+  h(x)
+}
+
+main: (): i32 = i32(choose(keep, drop, u8(42)))
+`},
+		{"two specializations", `
+Opt[T]: type =
+  | Some: T
+  | None
+
+pair[T]: (x: T): Opt[[2]T] = .Some([2]T{ x, x })
+
+low: (x: u8): u8 {
+  o: Opt[[2]u8] = pair(x)
+  o ? | .Some(xs) => xs[0] | .None => u8(0)
+}
+
+wide: (x: u16): u16 {
+  o: Opt[[2]u16] = pair(x)
+  o ? | .Some(xs) => xs[1] | .None => u16(0)
+}
+
+main: (): i32 = i32(low(u8(40))) + i32(wide(u16(2)))
+`},
+		{"view of the parameter through a region", `
+Opt[T]: type =
+  | Some: T
+  | None
+
+head[T, R]: (src: View[T, R]): Opt[View[T, R]] = len(src) > 0 ? .Some(src) | .None
+
+main: (): i32 {
+  xs: [2]u8 = [u8(42), u8(7)]
+  o := head(view(&xs))
+  o ? | .Some(v) => i32(v[0]) | .None => 1
+}
+`},
+	})
+}
+
 // A view is stored in a generic sum the way the borrow rules let any sum
 // hold one: as the result of a function over a region
 // (docs/spec/50-borrowing.md section 8c). The instance is Opt at a view,

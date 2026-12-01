@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -301,8 +302,9 @@ func TestAlignmentFactIsNotPartOfAnInstance(t *testing.T) {
 }
 
 // What a generic function takes is not changed: its own type parameter
-// bound to an array fails closed, and an instance of a generic type is a
-// named argument whatever it holds.
+// bound to an array is the limit it was (OAK-T1007,
+// docs/spec/20-types.md section 11.2), and an instance of a generic type
+// is a named argument whatever it holds.
 func TestGenericFunctionAtAnUnnamedArgumentStaysRefused(t *testing.T) {
 	const direct = `
 keep[T]: (x: T): T = x
@@ -316,6 +318,11 @@ main: (): i32 {
 	checker.CheckProgram(parseProgram(direct))
 	if errs := checker.Errors(); len(errs) != 1 {
 		t.Errorf("keep at [2]u8: got %v, want the one refusal of an argument with no name", errs)
+	}
+	for _, d := range checker.Diagnostics() {
+		if d.Code != CodeNotSpecialized || !strings.Contains(d.Title, "[2]u8") {
+			t.Errorf("keep at [2]u8: got %s %q, want %s naming the argument", d.Code, d.Title, CodeNotSpecialized)
+		}
 	}
 	const instance = `
 Opt[T]: type = Some: T | None
