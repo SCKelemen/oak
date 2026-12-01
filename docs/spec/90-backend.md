@@ -1969,15 +1969,22 @@ compiler prefers. The backend closes the gap at every statement position
 - **Groups.** The operands of an operator, the receiver and arguments of a
   call, the elements of an array literal, the fields of a record literal,
   the operands of an index and the bounds of a slice form one
-  *unsequenced group*: siblings C may reorder.
+  *unsequenced group*: siblings C may reorder. The callee of a call is a
+  member only when the call evaluates it: a receiver, an element of a
+  table of functions. A name is not one, whether it names a function or a
+  form the backend lowers by its spelling: a member of a compiler-known
+  library, with its bracket or without (`c.own[u8]`, `c.msg_send[(c.Int)
+  -> c.Ptr]`, `c.disown`, `arm64.clz32`). Such a name has no C expression;
+  the arguments of the form are its group, as a call's are.
 - **Sensitivity.** A member is *effectful* when it contains a call the C
   compiler may move — a program function, a method, an extern, an atomic
   or runtime builtin, or any callee the backend does not know — and
   *sensitive* when it is effectful, or reads a global, or reads a
   variable an effectful sibling may write through a span, an address
-  argument or a method receiver. Casts, conversions, checked arithmetic,
-  float intrinsics, `len`, borrow constructions, layout queries and plain
-  reads no sibling can write are pure and stay inline.
+  argument or a method receiver. Casts, conversions (the `c.T(x)` of
+  `92-ffi.md` §2.2 among them), checked arithmetic, float intrinsics,
+  `len`, borrow constructions, layout queries and plain reads no sibling
+  can write are pure and stay inline.
 - **Sequencing.** When a group has two or more sensitive members, each is
   evaluated into a temporary `T oak__seq_N = member;` before the
   statement, in source order — a member's own inner temporaries first —
@@ -1985,6 +1992,20 @@ compiler prefers. The backend closes the gap at every statement position
   recorded for the member (`TypeChecker.ExpressionTypeAt`, keyed by
   position so lowering's rewrites keep it); a member with no C spelling
   falls back to `__typeof__`, which the golden corpus keeps at zero.
+- **Forms lowered in place.** A library call that is not a conversion (an
+  instruction function of `arm64` or `simd`, `c.disown(b)`) is lowered
+  where it stands and is never a temporary. When the members beside it
+  are evaluated ahead of the statement, each operand of it that has an
+  effect, can trap, or reads what a sibling may write is evaluated in the
+  form's place among them, and the form reads the temporaries: in
+  `three(a(), arm64.clz32(b()), d())` the calls run a, b, d. A form whose
+  lowering names an operand twice takes it as the parameter of a helper
+  (`c.borrow_string(p)`, `92-ffi.md` §2.7.4), so the operand is evaluated
+  once however it is written. The name of a form that reaches a temporary
+  all the same stops the build with an internal error at the form's
+  place. Not yet ordered: what such a call does itself (a barrier of
+  `arm64`, the bounds check of a `simd` load) against its siblings, and an
+  operand of it in a group where no other two members are sequenced.
 - **Conditional contexts.** Nothing is hoisted out of a match arm or the
   right operand of `&&`/`||`. When one of them needs sequencing, the
   construct is emitted in statement form — `T t;` then `if ( c ) { ...
@@ -2021,7 +2042,12 @@ compiled C to the specified value for every construct above and for the
 expression that exposed the gap; `compiler/e2e_match_value_position_test.go`
 crosses every expression context with every statement-only shape and
 requires each program to agree with the interpreter or be refused with a
-located error.
+located error; `compiler/e2e_foreign_arguments_test.go` crosses the forms
+lowered by name (the foreign forms of `92-ffi.md`, the atomic operations,
+the layout queries, an instruction function of each library) with every
+shape of argument, a call, a conditional, a match, a block and a field of
+a call's result among them, and requires each program to build and to
+agree with the same program with its operands bound to locals first.
 
 ## 16. The optimization system
 
