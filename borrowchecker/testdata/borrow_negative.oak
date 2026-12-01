@@ -70,11 +70,8 @@ bad_sub1: []u8 = subslice(v_ns8, 0)
 bad_sub2: []u8 = subslice(v_ns8)
 // EXPECT_BORROW_ERROR: subslice() expects exactly three arguments
 
-// 9. subslice(): first argument not a variable identifier
-arr_ns9: [4]u8 = [4]u8{ 1, 2, 3, 4 }
-
-bad_sub3: []u8 = subslice(view(&arr_ns9), 0, 2)
-// EXPECT_BORROW_ERROR: subslice() first argument must be a view or span variable
+// 9. (subslice() of a view written in place is a borrow of the view's
+// owner: borrow_positive.oak, case 5.)
 
 // 10. subslice() from a non-borrow variable
 plain_slice: []u8 = view(&arr_ns8)   // This is tracked, but we'll test with a different case

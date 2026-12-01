@@ -247,7 +247,7 @@ func (bc *BorrowChecker) bindMultipleRegionCall(call *ast.InvocationExpression, 
 		if b.source.isOwner {
 			bc.createViewBorrowWithRegion(b.source.name, name, bc.wholeOwnerRegion(b.source.name, env), call)
 		} else {
-			bc.createSubsliceWithRegion(b.source.name, name, nil, call)
+			bc.reborrowSource(b.source, name, call)
 		}
 	}
 	return true
@@ -297,6 +297,6 @@ func (bc *BorrowChecker) bindMultipleRegionProjection(expr ast.Expression, targe
 	if source.isOwner {
 		bc.createViewBorrowWithRegion(source.name, target, bc.wholeOwnerRegion(source.name, env), expr)
 	} else {
-		bc.createSubsliceWithRegion(source.name, target, nil, expr)
+		bc.reborrowSource(source, target, expr)
 	}
 }

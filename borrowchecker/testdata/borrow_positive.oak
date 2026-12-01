@@ -58,6 +58,12 @@ mid5: []u8 = subslice(v5, 1, 2)
 u5a: u8 = v5[0]
 u5b: u8 = mid5[1]
 
+// The source written in place: the subslice borrows the view's owner.
+arr5b: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+
+mid5b: []u8 = subslice(view(&arr5b), 0, 2)
+u5c: u8 = mid5b[1]
+
 // 6. view_as/span_as on existing tracked borrows
 arr6: [4]u8 = [4]u8{ 1, 2, 3, 4 }
 

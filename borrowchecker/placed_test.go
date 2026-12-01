@@ -13,8 +13,11 @@ import (
 // Every diagnostic of the borrow checker names a place
 // (docs/spec/15-diagnostics.md section 10). Eighteen checks of the builtin
 // borrow forms had no code of their own and were reported through a helper
-// that took no node: `subslice() first argument must be a view or span
-// variable`, with no line. Each names the call or the argument now.
+// that took no node: `view_as() argument must be a view variable`, with no
+// line. Each names the call or the argument now. The check this test first
+// named, of a subslice whose source is written in place, is gone: that
+// program borrows what its bound form borrows and is accepted (defect D27
+// of docs/notes/library-language-requests-2026-11.md).
 func TestABorrowFormErrorIsAtTheFormOrItsArgument(t *testing.T) {
 	for _, tt := range []struct {
 		name, source, want string
@@ -22,10 +25,10 @@ func TestABorrowFormErrorIsAtTheFormOrItsArgument(t *testing.T) {
 		at                 string
 	}{
 		{
-			name:   "a subslice of a call",
-			source: "main: (): i32 {\n  a: [4]u32 = [10, 20, 30, 42]\n  w: []u32 = subslice(view(&a), u32(3), u32(1))\n  i32_bits_u32(w[0])\n}\n",
-			want:   "subslice() first argument must be a view or span variable",
-			line:   3, at: "view(&a)",
+			name:   "a scalar view of a call",
+			source: "P: type = struct { x: u32, y: u32 }\nmain: (): i32 {\n  ps: [2]P\n  ps[0].x = u32(42)\n  v: []P = view(&ps)\n  w: []u32 = view_as[u32](subslice(v, u32(0), u32(2)))\n  i32_bits_u32(w[0])\n}\n",
+			want:   "view_as() argument must be a view variable",
+			line:   6, at: "subslice(v, u32(0), u32(2))",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
