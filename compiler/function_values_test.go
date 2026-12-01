@@ -690,6 +690,37 @@ main: (): i32 {
   i32_bits_u32(f(u32(41)) + (same(true) ? u32(1) | u32(0)))
 }
 `},
+		// The parameter of a generic function has its type once the other
+		// arguments have determined it, whichever comes first.
+		{"passed to a generic function", `
+same[T]: (v: T): T = v
+
+apply[T]: (f: (T) -> T, x: T): T = f(x)
+
+twice[T]: (x: T, f: (T) -> T): T = f(f(x))
+
+both[A, B]: (f: (A) -> A, g: (B) -> B, a: A, b: B): A = g(b) == b ? f(a) | a
+
+main: (): i32 = i32_bits_u32(apply(same, u32(10)) + twice(u32(10), same) + both(same, same, u32(22), u8(1)))
+`},
+		{"a function of another package passed to a generic function", `
+cmp := import("cmp")
+
+fold[T]: (xs: []T, start: T, f: (T, T) -> T): T {
+  acc: T = start
+  i: u32 = 0
+  while i < len(xs) {
+    acc = f(acc, xs[i])
+    i = i + u32(1)
+  }
+  acc
+}
+
+main: (): i32 {
+  xs: [3]u32 = [u32(50), u32(42), u32(60)]
+  i32_bits_u32(fold(view(&xs), u32(99), cmp.min))
+}
+`},
 	})
 }
 

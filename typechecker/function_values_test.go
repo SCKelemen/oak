@@ -337,6 +337,47 @@ main: (): i32 {
 	}
 }
 
+// A generic function passed to a generic function is the instance its
+// parameter asks for once the other arguments have determined the
+// parameter's type, in whatever order they stand. Where they do not
+// determine it, the value is refused as one that nothing determines.
+func TestGenericFunctionPassedToAGenericFunction(t *testing.T) {
+	checker := checkedFunctionValues(`same[T]: (v: T): T = v
+apply[T]: (f: (T) -> T, x: T): T = f(x)
+twice[T]: (x: T, f: (T) -> T): T = f(f(x))
+both[A, B]: (f: (A) -> A, g: (B) -> B, a: A, b: B): A = g(b) == b ? f(a) | a
+main: (): i32 = i32_bits_u32(apply(same, u32(10)) + twice(u32(10), same) + both(same, same, u32(22), u8(1)))
+`)
+	if errs := checker.Errors(); len(errs) != 0 {
+		t.Fatalf("check: %v", errs)
+	}
+	instances := map[string]bool{}
+	for _, fn := range checker.InstantiatedFunctions() {
+		if fn.Name != nil {
+			instances[fn.Name.Value] = true
+		}
+	}
+	for _, want := range []string{"same_u32", "same_u8", "apply_u32", "twice_u32", "both_u32_u8"} {
+		if !instances[want] {
+			t.Errorf("no instance %s: %v", want, instances)
+		}
+	}
+	undetermined := checkedFunctionValues(`same[T]: (v: T): T = v
+lift[T, U]: (f: (T) -> U, x: T): U = f(x)
+main: (): i32 = i32_bits_u32(lift(same, u32(42)))
+`)
+	var found bool
+	for _, d := range undetermined.Diagnostics() {
+		found = found || d.Code == CodeUndeterminedTypeParameter
+		if strings.Contains(d.Title, "bound to both") {
+			t.Errorf("the value is reported as an argument at two types: %q", d.Title)
+		}
+	}
+	if !found {
+		t.Errorf("a parameter type the other arguments do not determine: want %s, got %v", CodeUndeterminedTypeParameter, undetermined.Errors())
+	}
+}
+
 // A name stands for what its scope declares. A function declared inside a
 // body hides a generic function of the package: the call was rewritten to
 // the package's instance, on every lane. A generic function declared

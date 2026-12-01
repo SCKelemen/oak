@@ -802,6 +802,15 @@ whose function type the function cannot have, with another number of
 parameters or with one type parameter at two types, is a mismatch of the
 value and its position (`OAK-T1101`).
 
+An argument of a call of a generic function is such a position once the
+call's other arguments have determined the parameter's type, in whatever
+order the parameters stand: with `apply[T]: (f: (T) -> T, x: T): T`,
+`apply(same, u32(1))` takes `T` from `x`, and `same` is `same` at `u32`.
+Where the other arguments leave a type parameter of the parameter's type
+open (`lift[T, U]: (f: (T) -> U, x: T): U`), the value is refused
+(`OAK-T1005`). The call used to be refused as one argument at two types,
+under the fallback code.
+
 The name stands for what its scope declares. A function declared inside a
 body hides a generic function of the package, for a call and for a value
 (`10-syntax.md` §3); the call used to be rewritten to the package's

@@ -212,11 +212,27 @@ func (tc *TypeChecker) resolveGenericInvocation(expr *ast.InvocationExpression) 
 		paramSet[tp.Name.Value] = true
 	}
 	bindings := make(map[string]Type)
+	// A generic function named as an argument has no type of its own
+	// either: it is the instance its parameter asks for
+	// (checkGenericFunctionValue), and the parameter's type is known once
+	// the other arguments have determined it, `apply(same, u32(1))` with
+	// `apply[T]: (f: (T) -> T, x: T)`. It waits for them.
+	waits := func(i int) bool {
+		name, isName := expr.Arguments[i].(*ast.Identifier)
+		if !isName {
+			return false
+		}
+		if _, takesFunction := template.Parameters[i].Type.(*ast.FunctionTypeExpression); !takesFunction {
+			return false
+		}
+		_, isTemplate := tc.templateInScope(name.Value)
+		return isTemplate
+	}
 	// First infer from ordinary arguments. A field accessor has no concrete
 	// input type on its own, so it is resolved in the second pass after the
 	// value/container arguments have established the record type.
 	for i, param := range template.Parameters {
-		if _, accessor := expr.Arguments[i].(*ast.FieldAccessorExpression); accessor {
+		if _, accessor := expr.Arguments[i].(*ast.FieldAccessorExpression); accessor || waits(i) {
 			continue
 		}
 		argType := tc.checkExpression(expr.Arguments[i])
@@ -236,6 +252,23 @@ func (tc *TypeChecker) resolveGenericInvocation(expr *ast.InvocationExpression) 
 			return nil, true
 		}
 	}
+	for i, param := range template.Parameters {
+		if !waits(i) {
+			continue
+		}
+		var argType Type
+		if expected := tc.parameterTypeAt(param.Type, paramSet, bindings); expected != nil {
+			argType = tc.checkExpression(expr.Arguments[i], expected)
+		} else {
+			argType = tc.checkExpression(expr.Arguments[i])
+		}
+		if argType == nil {
+			return nil, true
+		}
+		if !tc.bindTypeParams(param.Type, argType, paramSet, bindings, expr, i+1) {
+			return nil, true
+		}
+	}
 	args := make([]Type, 0, len(template.TypeParams))
 	for _, tp := range template.TypeParams {
 		bound, ok := bindings[tp.Name.Value]
@@ -249,6 +282,46 @@ func (tc *TypeChecker) resolveGenericInvocation(expr *ast.InvocationExpression) 
 		return nil, true
 	}
 	return tc.invokeInstantiated(expr, template, args), true
+}
+
+// parameterTypeAt is the type a parameter of a template has under the
+// bindings its call has found so far, and nil while a type parameter it
+// names has none, or where the type is written in a form this does not
+// read (a length that is a parameter).
+func (tc *TypeChecker) parameterTypeAt(written ast.Expression, paramSet map[string]bool, bindings map[string]Type) Type {
+	env := NewEnclosedTypeEnvironment(tc.env)
+	determined := true
+	var read func(ast.Expression)
+	read = func(expr ast.Expression) {
+		switch t := expr.(type) {
+		case *ast.Identifier:
+			if t == nil || !paramSet[t.Value] {
+				return
+			}
+			bound, isBound := bindings[t.Value]
+			if _, isLength := bound.(*ConstIntType); !isBound || isLength {
+				determined = false
+				return
+			}
+			env.SetType(t.Value, bound)
+		case *ast.FunctionTypeExpression:
+			for _, parameter := range t.Parameters {
+				read(parameter)
+			}
+			read(t.Return)
+		case *ast.IndexExpression:
+			read(t.Left)
+			read(t.Index)
+		case *ast.IntegerLiteral:
+		default:
+			determined = false
+		}
+	}
+	read(written)
+	if !determined {
+		return nil
+	}
+	return tc.parseTypeExpressionInEnv(written, env)
 }
 
 // bindFieldAccessorTypeParams relates .field to a generic unary function
