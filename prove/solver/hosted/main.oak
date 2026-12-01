@@ -104,6 +104,22 @@ files_arena_words: (data: []u32): u32 {
   total
 }
 
+// files_max_bytes: the largest source file of the files section, which
+// the parser's workspace is sized for (tree.oak par_layout_for).
+files_max_bytes: (data: []u32): u32 {
+  nfiles: u32 = data[u32(1)]
+  most: u32 = 0
+  off: u32 = 2
+  f: u32 = 0
+  while f < nfiles {
+    nbytes: u32 = data[off]
+    most = nbytes > most ? { nbytes } | { most }
+    off = off + u32(1) + (nbytes + u32(3)) / u32(4)
+    f = f + u32(1)
+  }
+  most
+}
+
 // find_theorem finds the named theorem (its bytes in name, n of them) in
 // the parsed files: the file's table offset and length and the function
 // index, through out (3 words; word 3 the first parse failure's reason);
@@ -405,7 +421,7 @@ stream_solve_source: (data: []u32, count: u32, max_terms: u32, budget: u32, slot
   l: Layout = layout_for(budget, terms_cap)
   lw: Lower = lower_layout(lowered_terms, u32(64))
   ser: Ser = ser_layout(u32(65536), u32(131072))
-  par: Par = par_layout()
+  par: Par = par_layout_for(files_max_bytes(data))
   arena_words: u32 = files_arena_words(data)
   table_raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
   work_raw: c.Ptr = malloc(c.Size(lw.total * u32(4)))
