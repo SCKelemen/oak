@@ -856,7 +856,11 @@ Separately, the native verifier's trap exclusion now requires a
 symbolic implication from machine traps to collected source traps, without
 assuming the machine-returning domain. This closes the unsampled-extra-trap
 admission counterexamples at `b = 1234` and loop iteration 1234; unproved
-obligations stay evidence and are refused by the strict profile.
+obligations stay evidence and are refused by the strict profile. Since
+2026-11-30 the converse implication is required as well (collected source
+traps imply machine traps, docs/spec/94-assembler.md §8 "Two-way
+trap-domain admission"), which closes the dropped-guard admissions: an
+assert, a divisor check, or a callee's bound that the machine omits.
 `Oak.TrapDomainAdmission` proves the
 logical admission rule under explicit collector-soundness and observation
 equality premises, not the Go implementation or Arm exception execution.
