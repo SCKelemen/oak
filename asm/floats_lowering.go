@@ -495,16 +495,15 @@ func (lo *oakLowering) floatConversionTrapping(target string, operand ast.Expres
 		}
 		converted = floatTerm(op, targetBits, value)
 	case srcFloat:
-		if targetBits < 32 {
+		if targetBits < 32 && lo.nans == nil {
+			// The asm verifier's machine side does not model the narrow
+			// saturation (docs/spec/94-assembler.md); the theorem decider
+			// takes it (floatToInteger).
 			return nil, fmt.Sprintf("conversion of a float to %s (the narrow saturation is not modeled)", target), false
 		}
 		value, reason, ok := lo.lower(operand, srcFloatWidth)
 		if !ok {
 			return nil, reason, false
-		}
-		op := "fcvtzu"
-		if targetSigned {
-			op = "fcvtzs"
 		}
 		if trunc {
 			// Oak traps out of range; the obligation, the witness's trap,
@@ -520,7 +519,7 @@ func (lo *oakLowering) floatConversionTrapping(target string, operand ast.Expres
 				}
 			}
 		}
-		converted = floatTerm(op, targetBits, value)
+		converted = floatToInteger(value, targetBits, targetSigned, !trunc)
 	default:
 		return nil, fmt.Sprintf("conversion to %s", target), false
 	}
@@ -528,6 +527,37 @@ func (lo *oakLowering) floatConversionTrapping(target string, operand ast.Expres
 		return extendTerm(converted, targetBits, width, targetSigned), "", true
 	}
 	return truncate(converted, width), "", true
+}
+
+// floatToInteger converts a float x toward zero to a bits-wide integer:
+// fcvtzs or fcvtzu at the target's width, which saturates there and sends
+// NaN to zero. fcvtz* saturates at its own width, so an 8- or 16-bit
+// target converts at 32 bits, where every value of its range is exact, and
+// then is clamped to its range when clamp is set (the saturating row and
+// the constructor: evaluator/floats.go saturateFloatToInteger) or keeps
+// the low bits (the trunc and checked rows, whose values outside the range
+// trap or are Err). The twin of lower.oak step_float_conv and
+// clamp_narrow.
+func floatToInteger(x *term, bits int, signed, clamp bool) *term {
+	op := "fcvtzu"
+	if signed {
+		op = "fcvtzs"
+	}
+	if bits >= 32 {
+		return floatTerm(op, bits, x)
+	}
+	wide := floatTerm(op, 32, x)
+	if clamp {
+		if signed {
+			most := constTerm(mask(bits-1), 32)
+			least := constTerm(mask(32)^mask(bits-1), 32)
+			wide = iteTerm(cmpTerm("gt", wide, most), most, iteTerm(cmpTerm("lt", wide, least), least, wide))
+		} else {
+			most := constTerm(mask(bits), 32)
+			wide = iteTerm(cmpTerm("hi", wide, most), most, wide)
+		}
+	}
+	return truncate(wide, bits)
 }
 
 // floatLiteralBits is a literal at the context's width.
