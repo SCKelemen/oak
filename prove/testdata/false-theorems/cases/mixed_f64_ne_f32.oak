@@ -1,0 +1,8 @@
+// An f32 beside an f64 widens, exactly (docs/spec/20-types.md section
+// 11.3.4): with the f64 on the left, 1.0 != 1.0 is false. Without
+// widening, the f32's bits, 0x3f800000, are read as the low half of an
+// f64, a number near 5.3e-315, and the comparison is true, which is what
+// the theorem claims.
+// theorem: wrong_ne
+// go: refuted
+wrong_ne: theorem () { (f64_bits_u64(u64(0x3ff0000000000000)) != f32_bits_u32(u32(0x3f800000))) }
