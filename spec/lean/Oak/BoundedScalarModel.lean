@@ -127,14 +127,29 @@ theorem union_models (a b : UInt8) (v : Mask) :
   simp only [models, or_has]
   grind
 
--- The row table quantifies over one byte and two three-bit masks.
-set_option maxRecDepth 8192 in
-set_option maxHeartbeats 32000000 in
-private theorem row_table : ∀ (i z : Mask) (b : BitVec 8),
+-- Project one output bit through the row fold. Only the clause positions
+-- in the single-bit contribution need finite reduction (eight possibilities each).
+private def place (i : UInt32) (j : Nat) : UInt8 := (1 : UInt8) <<< (i ||| j.toUInt32).toUInt8
+
+private theorem rowFold (i : UInt32) (d out : UInt8) (z : Mask) (js : List Nat) :
+    bit (js.foldl (fun w j => if contains d j.toUInt32 then w ||| place i j else w) out) z =
+      (bit out z || js.any (fun j => contains d j.toUInt32 && bit (place i j) z)) := by
+  induction js generalizing out with
+  | nil => simp
+  | cons j js ih =>
+    simp only [List.foldl_cons, List.any_cons, ih]
+    cases contains d j.toUInt32 <;> simp [bit, UInt8.toBitVec_or, Bool.or_assoc]
+
+private theorem placed : ∀ i j z : Mask,
+    bit (place i.toNat.toUInt32 j.toNat) z = decide (i ||| j = z) := by decide +kernel
+
+private theorem row_mem (i z : Mask) (b : BitVec 8) :
     has (BoundedProduct.mergedRow i.toNat.toUInt32 ⟨b⟩) z ↔
       ∃ j, has ⟨b⟩ j ∧ i ||| j = z := by
-  unfold has
-  decide +kernel
+  change bit ((List.range 8).foldl
+    (fun w j => if contains ⟨b⟩ j.toUInt32 then w ||| place i.toNat.toUInt32 j else w) 0) z = true ↔ _
+  rw [rowFold, zero_bit, Bool.false_or, show List.range 8 = masks.map BitVec.toNat from rfl]
+  simp [List.any_eq_true, mask_mem, source_bit, placed, has]
 
 private def rowHits (a b : UInt8) (i : UInt32) (z : Mask) : Nat → Bool
   | 0 => false
@@ -158,7 +173,7 @@ theorem product_has (a b : UInt8) (z : Mask) :
   rw [merged_bits, zero_bit, Bool.false_or, asList, List.any_eq_true]
   simp only [mask_mem, true_and, source_bit a.toBitVec, Bool.and_eq_true]
   change (∃ i, has a i ∧ has (BoundedProduct.mergedRow i.toNat.toUInt32 b) z) ↔ _
-  simp only [row_table _ _ b.toBitVec]
+  simp only [row_mem _ _ b.toBitVec]
   grind
 
 theorem product_models (a b : UInt8) (v : Mask) :
