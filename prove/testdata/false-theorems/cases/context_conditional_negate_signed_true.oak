@@ -1,0 +1,14 @@
+// A conditional checked against an expected type has that type, each arm
+// checked against it (docs/spec/20-types.md section 3.1), and a prefix
+// operator hands down the type expected of it: in `v: i16 = -(b ? a | a)`
+// each arm widens to i16 first, and the negation of -128 is 128. A reading
+// that negates at the i8 of the arms, where -128 wraps to itself, and
+// widens after has -128 and refutes this.
+// theorem: right
+// claim: true
+// go: decided
+right: theorem (b: Bool) {
+  a: i8 = i8(-128)
+  v: i16 = -(b ? a | a)
+  v == i16(128)
+}

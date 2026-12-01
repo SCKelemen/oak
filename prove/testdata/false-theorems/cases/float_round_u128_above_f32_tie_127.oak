@@ -1,0 +1,8 @@
+// 2^127 + 2^103 + 1 is just past the tie between two f32 values, so it
+// rounds up, to the pattern 0x7f000001. Rounded to f64 first it falls on
+// the tie, and from there to the even value below, 0x7f000000, which is
+// what the theorem claims. Until the interpreter converted a u128 every
+// prover left this claim open; the case holds the conversion from then on.
+// theorem: twice
+// go: refuted
+twice: theorem () { u32_bits_f32(f32_round_u128((u128(1) << u128(127)) | (u128(1) << u128(103)) | u128(1))) == u32(0x7f000000) }
