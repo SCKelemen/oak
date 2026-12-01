@@ -121,10 +121,10 @@ show_bytes: (b: []u8): () {
   }
 }
 
-run_sync_receive: (e: [*]crdt.Dotted, ep: []u64, n: u32, vv: [*]u64, sl: [*]crdt.SyncSlot, sp: []u64, ns: u32, next: u64, base: u64, seen: u64, src: []u8, ge: [*]crdt.Dotted, gv: [*]u64): () {
+run_sync_receive: (e: [*]crdt.Dotted, ep: []u64, n: u32, vv: [*]u64, sl: [*]crdt.SyncSlot, sp: []u64, ns: u32, next: u64, base: u64, actor: u32, seen: u64, src: []u8, ge: [*]crdt.Dotted, gv: [*]u64): () {
   sync_fill(e, ep, n)
   sync_fill_slots(sl, sp, ns)
-  crdt.sync_receive(e, n, vv, sl, crdt.SyncLog { next: next, base: base, slots: ns }, seen, src, ge, gv) ?
+  crdt.sync_receive(e, n, vv, sl, crdt.SyncLog { next: next, base: base, slots: ns }, actor, seen, src, ge, gv) ?
     | .Err(err) => { emit(err_code(err)) }
     | .Ok(r) => {
       emit(u64(0))
@@ -176,8 +176,15 @@ run_sync_collect: (sl: [*]crdt.SyncSlot, sp: []u64, ns: u32, next: u64, base: u6
   newline()
 }
 
-run_sync_send: (dst: [*]u8, sl: []crdt.SyncSlot, next: u64, base: u64, acked: u64, e: []crdt.Dotted, vv: []u64): () {
-  crdt.sync_send(dst, sl, crdt.SyncLog { next: next, base: base, slots: len(sl) }, acked, e, vv) ?
+run_sync_echo: (lo: u64, hi: u64, before: u64, after: u64): () {
+  mine: crdt.SyncEcho = crdt.sync_echo(crdt.SyncEcho { lo: lo, hi: hi }, crdt.sync_open(before), crdt.sync_open(after))
+  emit(mine.lo)
+  emit(mine.hi)
+  newline()
+}
+
+run_sync_send: (dst: [*]u8, sl: []crdt.SyncSlot, next: u64, base: u64, to: u32, acked: u64, lo: u64, hi: u64, e: []crdt.Dotted, vv: []u64): () {
+  crdt.sync_send(dst, sl, crdt.SyncLog { next: next, base: base, slots: len(sl) }, to, acked, crdt.SyncEcho { lo: lo, hi: hi }, e, vv) ?
     | .Err(err) => { emit(err_code(err)) }
     | .Ok(sent) => {
       emit(u64(0))
@@ -217,10 +224,10 @@ def padSlots (xs : Array SyncSlot) (n : Nat) : Array SyncSlot := xs ++ blankSlot
 def logText (l : SyncLog) : String := hx l.next ++ hx l.base ++ h32 l.slots
 
 def caseSyncReceive (cap lcap g : Nat) (e : Array Dotted) (vv : Array UInt64) (sl : Array SyncSlot)
-    (next base seen : UInt64) (src : Array UInt8) : String := Id.run do
+    (next base : UInt64) (actor : UInt32) (seen : UInt64) (src : Array UInt8) : String := Id.run do
   let log : SyncLog := { next := next, base := base, slots := sl.size.toUInt32 }
   let some (got, e1, vv1, sl1, _, _) :=
-    sync_receive (pad e cap) e.size.toUInt32 vv (padSlots sl lcap) log seen src (blank g) (zeros vv.size) fuel | return "none"
+    sync_receive (pad e cap) e.size.toUInt32 vv (padSlots sl lcap) log actor seen src (blank g) (zeros vv.size) fuel | return "none"
   let head := match got with
     | .Err err => hx (ec err)
     | .Ok r => hx 0 ++ h32 r.count ++ logText r.log ++ hx r.seen ++ hb r.refused
@@ -258,10 +265,15 @@ def caseSyncCollect (lcap : Nat) (sl : Array SyncSlot) (next base : UInt64) (ack
     | .Ok l => hx 0 ++ logText l
   return head ++ ss sl1
 
-def caseSyncSend (room width : Nat) (sl : Array SyncSlot) (next base acked : UInt64) (e : Array Dotted)
-    (vv : Array UInt64) : String := Id.run do
+def caseSyncEcho (lo hi before after : UInt64) : String := Id.run do
+  let some mine := sync_echo { lo := lo, hi := hi } { next := before, base := before, slots := 0 }
+    { next := after, base := after, slots := 0 } fuel | return "none"
+  return hx mine.lo ++ hx mine.hi
+
+def caseSyncSend (room width : Nat) (sl : Array SyncSlot) (next base : UInt64) (to : UInt32) (acked lo hi : UInt64)
+    (e : Array Dotted) (vv : Array UInt64) : String := Id.run do
   let log : SyncLog := { next := next, base := base, slots := sl.size.toUInt32 }
-  let some (sent, dst) := sync_send (Array.replicate room 0) sl log acked e vv fuel | return "none"
+  let some (sent, dst) := sync_send (Array.replicate room 0) sl log to acked { lo := lo, hi := hi } e vv fuel | return "none"
   let head := match sent with
     | .Err err => hx (ec err)
     | .Ok s => hx 0 ++ h32 s.bytes ++ hx s.hi ++ hb s.full
@@ -385,9 +397,10 @@ func crdtSyncFaithfulPrograms(t *testing.T, random *rand.Rand) (oak, lean string
 			room := int(op.x >> 8)
 			begin()
 			fmt.Fprintf(&o, "  dst: [%d]u8\n  sync_fill(span(&e), view(&ep), u32(%d))\n  sync_fill_slots(span(&sl), view(&sp), u32(%d))\n", cfg.wire, len(entries), ns)
-			fmt.Fprintf(&o, "  run_sync_send(span(&dst)[u32(0):u32(%d)], view(&sl)[u32(0):u32(%d)], u64(%d), u64(%d), u64(%d), view(&e)[u32(0):u32(%d)], view(&vv))\n  show_bytes(view(&dst))\n  newline()\n",
-				room, ns, p.next, p.base, from, len(entries))
-			end(fmt.Sprintf("caseSyncSend %d %d %s %d %d %d %s %s", room, cfg.wire, ls, p.next, p.base, from, le, leanWords(p.vv)))
+			peer := int(op.x & 255)
+			fmt.Fprintf(&o, "  run_sync_send(span(&dst)[u32(0):u32(%d)], view(&sl)[u32(0):u32(%d)], u64(%d), u64(%d), u32(%d), u64(%d), u64(%d), u64(%d), view(&e)[u32(0):u32(%d)], view(&vv))\n  show_bytes(view(&dst))\n  newline()\n",
+				room, ns, p.next, p.base, peer, from, p.elo[peer], p.ehi[peer], len(entries))
+			end(fmt.Sprintf("caseSyncSend %d %d %s %d %d %d %d %d %d %s %s", room, cfg.wire, ls, p.next, p.base, peer, from, p.elo[peer], p.ehi[peer], le, leanWords(p.vv)))
 		case 6, 10:
 			var wire []byte
 			if op.op == 6 {
@@ -398,9 +411,15 @@ func crdtSyncFaithfulPrograms(t *testing.T, random *rand.Rand) (oak, lean string
 			seen := p.seen[op.y]
 			begin()
 			fmt.Fprintf(&o, "  src: %s\n  ge: [%d]crdt.Dotted\n  gv: [%d]u64\n", bytesDecl(wire), cfg.scratch, cfg.replicas)
-			fmt.Fprintf(&o, "  run_sync_receive(span(&e), view(&ep), u32(%d), span(&vv), span(&sl), view(&sp), u32(%d), u64(%d), u64(%d), u64(%d), view(&src)[u32(0):u32(%d)], span(&ge), span(&gv))\n",
-				len(entries), ns, p.next, p.base, seen, len(wire))
-			end(fmt.Sprintf("caseSyncReceive %d %d %d %s %s %s %d %d %d %s", cfg.capacity, cfg.logCap, cfg.scratch, le, leanWords(p.vv), ls, p.next, p.base, seen, leanBytes(wire)))
+			fmt.Fprintf(&o, "  run_sync_receive(span(&e), view(&ep), u32(%d), span(&vv), span(&sl), view(&sp), u32(%d), u64(%d), u64(%d), u32(%d), u64(%d), view(&src)[u32(0):u32(%d)], span(&ge), span(&gv))\n",
+				len(entries), ns, p.next, p.base, op.r, seen, len(wire))
+			end(fmt.Sprintf("caseSyncReceive %d %d %d %s %s %s %d %d %d %d %s", cfg.capacity, cfg.logCap, cfg.scratch, le, leanWords(p.vv), ls, p.next, p.base, op.r, seen, leanBytes(wire)))
+			// The sender's echo after a receive that numbered none, one or
+			// two changes.
+			after := p.next + uint64(random.Intn(3))
+			fmt.Fprintf(&o, "case_%d: (): () {\n  run_sync_echo(u64(%d), u64(%d), u64(%d), u64(%d))\n", lines, p.elo[op.y], p.ehi[op.y], p.next, after)
+			fmt.Fprintf(&calls, "  case_%d()\n", lines)
+			end(fmt.Sprintf("caseSyncEcho %d %d %d %d", p.elo[op.y], p.ehi[op.y], p.next, after))
 			// The acknowledgement of what the model is about to answer, read
 			// back against an old counter.
 			refused := random.Intn(4) == 0

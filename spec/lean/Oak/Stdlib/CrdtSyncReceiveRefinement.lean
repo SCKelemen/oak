@@ -24,8 +24,8 @@ Continues `CrdtSyncRefinement.lean` over the same extraction
   of the log; the log is unchanged or cut at `next + 1`.
 
 `CrdtSyncRelogRefinement.lean` continues with `sync_relog` and the
-invariant across every outcome of `sync_receive`. Not proved: that the
-bytes `sync_send` writes are a message `sync_scan` accepts, and what
+invariant across every outcome of `sync_receive_changes`. Not proved: that the
+bytes `sync_send_changes` writes are a message `sync_scan` accepts, and what
 `sync_apply` and `sync_join` store.
 -/
 
@@ -98,7 +98,7 @@ are not refusals (`sync_ack_advances`), not for `sync_ack`. -/
 theorem sync_ack_refusal_lowers :
     sync_ack ⟨5, 0, 0⟩ 5 #[1, 12, 3, 1] 10 = some (.Ok ⟨3, true⟩) := by decide +kernel
 
-/-! ## The causal-delivery guard of `sync_receive` -/
+/-! ## The causal-delivery guard of `sync_receive_changes` -/
 
 section Receive
 
@@ -109,9 +109,9 @@ variable (entries : Array Dotted) (count : UInt32) (vv : Array UInt64) (slots : 
 /-- A message `sync_scan` rejects is rejected with its error, and nothing
 is written. -/
 theorem sync_receive_malformed (e : Error) (hs : sync_scan src vv.size.toUInt32 fuel = some (.Err e)) :
-    sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (.Err e, entries, vv, slots, scratch, scratch_vv) := by
-  unfold sync_receive
+  unfold sync_receive_changes
   simp [hs]
 
 /-- **The guard: an interval that starts after `seen` is refused.** The
@@ -120,9 +120,9 @@ set, and nothing is written (`Refuses` of `CausalSync.tla`). -/
 theorem sync_receive_refuses (hs : sync_scan src vv.size.toUInt32 fuel = some (.Ok head))
     (hshape : (decide (count > entries.size.toUInt32) || decide (log.slots > slots.size.toUInt32)) = false)
     (hlo : head.lo > seen) :
-    sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (.Ok ⟨count, log, seen, true⟩, entries, vv, slots, scratch, scratch_vv) := by
-  unfold sync_receive
+  unfold sync_receive_changes
   simp [hs, hshape, hlo]
 
 /-- **A message wholly at or below `seen` is a duplicate**: the receipt
@@ -130,9 +130,9 @@ carries the count, the log and `seen` as given, and nothing is written. -/
 theorem sync_receive_duplicate (hs : sync_scan src vv.size.toUInt32 fuel = some (.Ok head))
     (hshape : (decide (count > entries.size.toUInt32) || decide (log.slots > slots.size.toUInt32)) = false)
     (hlo : ¬ head.lo > seen) (hhi : head.hi ≤ seen) :
-    sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (.Ok ⟨count, log, seen, false⟩, entries, vv, slots, scratch, scratch_vv) := by
-  unfold sync_receive
+  unfold sync_receive_changes
   simp [hs, hshape, hlo, hhi]
 
 theorem receive_deltas_not_refused (size : UInt32) (rc : SyncReceipt) (out : Array Dotted)
@@ -174,17 +174,17 @@ theorem receive_state_not_refused (size : UInt32) (rc : SyncReceipt) (out : Arra
         obtain ⟨_, _, _, _, _, _, hok, _⟩ := hif
         rw [← hok]
 
-/-- **`sync_receive` refuses exactly the intervals that start after
+/-- **`sync_receive_changes` refuses exactly the intervals that start after
 `seen`.** Whatever a successful call returns, its receipt says `refused`
 if and only if the scanned message's `lo` is above `seen`. A full state
 has `lo = 0` and is never refused. -/
 theorem sync_receive_refused_iff (hs : sync_scan src vv.size.toUInt32 fuel = some (.Ok head))
     (rc : SyncReceipt) (out : Array Dotted) (out_vv : Array UInt64) (out_slots : Array SyncSlot)
     (out_scratch : Array Dotted) (out_scratch_vv : Array UInt64)
-    (h : sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    (h : sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (.Ok rc, out, out_vv, out_slots, out_scratch, out_scratch_vv)) :
     rc.refused = true ↔ head.lo > seen := by
-  unfold sync_receive at h
+  unfold sync_receive_changes at h
   simp only [Option.bind_eq_bind, hs, Option.bind_some] at h
   split at h
   · simp at h
@@ -224,7 +224,7 @@ theorem sync_receive_refused_iff (hs : sync_scan src vv.size.toUInt32 fuel = som
 
 end Receive
 
-/-! ## What a successful `sync_receive` returns -/
+/-! ## What a successful `sync_receive_changes` returns -/
 
 theorem receive_loop1 (seen : UInt64) (src : Array UInt8) (fuel : Nat) :
     ∀ (at_ : UInt32) (seq : UInt64) (at' : UInt32) (seq' : UInt64), seq ≤ seen →
@@ -365,14 +365,14 @@ variable (entries : Array Dotted) (count : UInt32) (vv : Array UInt64) (slots : 
   (out_slots : Array SyncSlot) (out_scratch : Array Dotted) (out_scratch_vv : Array UInt64)
 
 /-- **`seen` only advances, and never past the message.** Whatever a
-successful `sync_receive` returns, the new `seen` is at least the old one,
+successful `sync_receive_changes` returns, the new `seen` is at least the old one,
 and is the old one or at most the scanned message's `hi`. -/
 theorem sync_receive_seen (hs : sync_scan src vv.size.toUInt32 fuel = some (.Ok head))
-    (h : sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    (h : sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (.Ok rc, out, out_vv, out_slots, out_scratch, out_scratch_vv)) :
     seen ≤ rc.seen ∧ (rc.seen = seen ∨ rc.seen ≤ head.hi) := by
   have hrefl : seen ≤ seen := by rw [UInt64.le_iff_toNat_le]; omega
-  unfold sync_receive at h
+  unfold sync_receive_changes at h
   simp only [Option.bind_eq_bind, hs, Option.bind_some] at h
   split at h
   · simp at h
@@ -419,16 +419,16 @@ theorem sync_receive_seen (hs : sync_scan src vv.size.toUInt32 fuel = some (.Ok 
               exact ⟨this.1, Or.inr this.2⟩
 
 /-- **A full-state message keeps the invariant of the log.** On a log with
-the invariant, a successful `sync_receive` of a state message returns the
+the invariant, a successful `sync_receive_changes` of a state message returns the
 slots it was given and a log that refines the model unchanged or the
 model's `start` at `next + 1` (the cut of `CausalSync.tla`: `D' = {}`,
 `base' = c + 1`, `c' = c + 1`). -/
 theorem sync_receive_state_refines {m : Model} (hm : Refines slots log m)
     (hs : sync_scan src vv.size.toUInt32 fuel = some (.Ok head)) (hk : head.kind = ENC_SYNC_STATE)
-    (h : sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    (h : sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (.Ok rc, out, out_vv, out_slots, out_scratch, out_scratch_vv)) :
     out_slots = slots ∧ (Refines slots rc.log m ∨ Refines slots rc.log (Model.start (m.next + 1))) := by
-  unfold sync_receive at h
+  unfold sync_receive_changes at h
   simp only [Option.bind_eq_bind, hs, Option.bind_some] at h
   split at h
   · simp at h
