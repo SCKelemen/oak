@@ -398,6 +398,9 @@ const (
 	// laneNative is `oak build --native`: the operations whose bodies the
 	// native backend lowers.
 	laneNative = "native"
+	// laneWasi is `oak build --target wasip1/wasm32`: the emitted C
+	// compiled for WebAssembly against wasi-libc, run under Node.
+	laneWasi = "wasip1"
 	// laneConstant is `oak build` of a program in which the operation is
 	// the constant initializer of a global: the compiler evaluates it.
 	laneConstant = "constant"
@@ -410,7 +413,7 @@ const (
 	laneProveSelf = "prove-self"
 )
 
-var valueLanes = []string{laneBuild, laneBuildOpt0, laneBuildOpt2, laneNative, laneConstant, laneRepl, laneProve, laneProveGo, laneProveSelf}
+var valueLanes = []string{laneBuild, laneBuildOpt0, laneBuildOpt2, laneNative, laneWasi, laneConstant, laneRepl, laneProve, laneProveGo, laneProveSelf}
 
 // lanesText spells what the lanes gave for a row: the lanes that gave the
 // same outcome together, in the order of valueLanes, as

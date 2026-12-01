@@ -56,6 +56,10 @@ type valueRun struct {
 	coverage valueCoverage
 	findings []valueFinding
 
+	// noWasi says what the wasip1 lane lacks on this host, or is empty;
+	// wasiRunner is the script that runs its modules under Node.
+	noWasi, wasiRunner string
+
 	mu sync.Mutex
 	// results holds what every part that ran gave.
 	results []*valuePartResult
@@ -80,9 +84,10 @@ type valuePartResult struct {
 	coverage valueCoverage
 	// remarks holds, for each of lines, what the lanes said about the row.
 	remarks []string
-	// refusedByCC holds the operations whose emitted C the C compiler
-	// refuses, with what it said.
-	refusedByCC map[int]string
+	// refusedByCC holds the operations whose emitted C a C compiler
+	// refuses, with what it said: the host's ("cc") and the one that
+	// compiles for WASI ("wasi").
+	refusedByCC map[string]map[int]string
 }
 
 func (r *valuePartResult) say(lane string, row int, text string) {
@@ -164,6 +169,25 @@ func TestValues(t *testing.T) {
 	if host := runtime.GOOS + "/" + runtime.GOARCH; v.ledger.Host != "" && host != v.ledger.Host {
 		t.Logf("%s was recorded on %s and this host is %s: a difference here is not, by itself, a change of the compiler (%s/README.md, \"Another host\")", ValueLedgerFile, v.ledger.Host, host, ValuesDir)
 	}
+	// The wasip1 lane needs Zig, which compiles the emitted C against
+	// wasi-libc, and a Node that starts, which is the engine tools/lanes
+	// runs Wasm with.
+	runner, err := filepath.Abs(filepath.Join(ValuesDir, "wasi.mjs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.wasiRunner = runner
+	if _, err := exec.LookPath("zig"); err != nil {
+		v.noWasi = "no zig on PATH, which compiles the emitted C for wasip1/wasm32"
+	} else if out, err := exec.CommandContext(t.Context(), "node", "--version").CombinedOutput(); err != nil {
+		v.noWasi = fmt.Sprintf("no Node that starts (%v %s), which runs the Wasm modules", err, strings.TrimSpace(string(out)))
+	}
+	if v.noWasi != "" {
+		if v.h.mode.RequireLanes {
+			t.Fatalf("%s=1, and the %s lane cannot run: %s", envRequireLanes, laneWasi, v.noWasi)
+		}
+		t.Logf("the %s lane does not run: %s (set %s=1 to make this a failure)", laneWasi, v.noWasi, envRequireLanes)
+	}
 	// The first `oak prove` of a compiler builds the solver written in
 	// Oak, once, before the parts prove at the same time.
 	v.h.warm.Do(func() { v.h.warmErr = v.h.warmProver(t.Context()) })
@@ -235,6 +259,8 @@ func (v *valueRun) part(t *testing.T, part valuePart) {
 		said:     map[string]map[int]string{},
 		reason:   map[string]map[int]string{},
 		failed:   map[string]error{},
+
+		refusedByCC: map[string]map[int]string{},
 	}
 	dir := filepath.Join(v.h.root, "values", filepath.FromSlash(part.Name()))
 	// OAK_REGRESSIONS_KEEP names a directory that outlives the run.
@@ -262,6 +288,11 @@ func (v *valueRun) part(t *testing.T, part valuePart) {
 		// `--native` builds through C alone and would repeat the build
 		// lane (the corpus's native lane, README.md).
 		lane(laneNative, func(dir string) error { return v.compiled(ctx, result, dir, laneNative, "--native") })
+	}
+	if v.noWasi == "" {
+		lane(laneWasi, func(dir string) error {
+			return v.compiled(ctx, result, dir, laneWasi, "--target", "wasip1/wasm32")
+		})
 	}
 	lane(laneRepl, func(dir string) error { return v.session(ctx, result, dir) })
 	lane(laneConstant, func(dir string) error { return v.constant(ctx, result, dir) })
@@ -324,12 +355,19 @@ func (v *valueRun) compiled(ctx context.Context, result *valuePartResult, dir, l
 		result.because(lane, k, reason)
 		result.say(lane, part.base(k), said)
 	}
-	// The operations the C compiler refused on an earlier lane are the
-	// same program text here.
-	for k, said := range result.refusedByCC {
+	// The operations a C compiler refused on an earlier lane are refused
+	// here: the lanes of one toolchain compile the same C.
+	toolchain := "cc"
+	if lane == laneWasi {
+		toolchain = "wasi"
+	}
+	for k, said := range result.refusedByCC[toolchain] {
 		leaveOut(k, coverageRefusedByCC, said)
 	}
 	binary := filepath.Join(dir, "program")
+	if lane == laneWasi {
+		binary += ".wasm"
+	}
 	var build ran
 	for {
 		if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(part.runtimeProgram(without, lane == laneNative)), 0o644); err != nil {
@@ -344,7 +382,7 @@ func (v *valueRun) compiled(ctx context.Context, result *valuePartResult, dir, l
 		// what was emitted for it (road map gate G12). That is a finding
 		// about the operations at fault, which are found by halving; the
 		// others still run.
-		if build.err == nil && !stopped(build) && build.signal == 0 && RefusalStatus(build.output()) == StatusRefusedC && len(result.refusedByCC) == 0 {
+		if build.err == nil && !stopped(build) && build.signal == 0 && RefusalStatus(build.output()) == StatusRefusedC && result.refusedByCC[toolchain] == nil {
 			var kept []int
 			for k := range part.Ops {
 				if !without[k] {
@@ -358,7 +396,7 @@ func (v *valueRun) compiled(ctx context.Context, result *valuePartResult, dir, l
 			if len(refused) == 0 {
 				return fmt.Errorf("the C compiler refuses the part's program, and accepts each half of its operations:\n%s", indent(lastLines(build.output(), 20)))
 			}
-			result.refusedByCC = refused
+			result.refusedByCC[toolchain] = refused
 			for k, said := range refused {
 				leaveOut(k, coverageRefusedByCC, said)
 			}
@@ -413,6 +451,64 @@ func (v *valueRun) compiled(ctx context.Context, result *valuePartResult, dir, l
 		return row
 	}
 	next := skip(0)
+	// printed takes one line the program printed, which is the row that
+	// comes next, and trapped the trap that ended a run: the row after
+	// the last line is the one that trapped, since a line is written
+	// before the next row starts.
+	printed := func(line string) error {
+		var row, first, second uint64
+		if _, err := fmt.Sscanf(line, "%16x %16x %16x", &row, &first, &second); err != nil || len(line) != 50 {
+			return fmt.Errorf("the program printed %q, which is not a row", line)
+		}
+		if next >= total || row != uint64(next) {
+			return fmt.Errorf("the program printed row %d where row %d of %d comes next", row, next, total)
+		}
+		k, _ := part.at(next)
+		outcomes[next] = part.Ops[k].canonical([2]uint64{first, second})
+		next = skip(next + 1)
+		return nil
+	}
+	trapped := func(said string) error {
+		if next >= total {
+			return fmt.Errorf("the program trapped after its last row: %s", said)
+		}
+		outcomes[next] = valueOutcome{Kind: outcomeTrap}
+		if said != "" {
+			result.say(lane, next, said)
+		}
+		next = skip(next + 1)
+		return nil
+	}
+	if lane == laneWasi {
+		// One process runs the module again after each trap
+		// (values/wasi.mjs); it is told which rows the program prints.
+		var ranges []string
+		for k := range part.Ops {
+			if !without[k] {
+				ranges = append(ranges, fmt.Sprintf("%d-%d", part.base(k), part.base(k)+len(part.Rows[k])-1))
+			}
+		}
+		run := v.within(ctx, valueRunLimits, dir, nil, "node", v.wasiRunner, binary, strings.Join(ranges, ","))
+		if run.err != nil || stopped(run) || run.signal != 0 || run.exit != 0 {
+			return fmt.Errorf("the program under Node (%s): %s\n%s", v.wasiRunner, describe(run), indent(lastLines(run.stderr, 8)))
+		}
+		for _, line := range strings.Split(strings.TrimRight(run.stdout, "\n"), "\n") {
+			var err error
+			switch line {
+			case "":
+			case "trap":
+				err = trapped("")
+			default:
+				err = printed(line)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if next < total {
+			return fmt.Errorf("the program ended before row %d of %d", next, total)
+		}
+	}
 	for next < total {
 		run := v.within(ctx, valueRunLimits, dir, nil, binary, strconv.Itoa(next))
 		if run.err != nil || stopped(run) {
@@ -422,32 +518,19 @@ func (v *valueRun) compiled(ctx context.Context, result *valuePartResult, dir, l
 			if line == "" {
 				continue
 			}
-			var row, first, second uint64
-			if _, err := fmt.Sscanf(line, "%16x %16x %16x", &row, &first, &second); err != nil || len(line) != 50 {
-				return fmt.Errorf("the program printed %q, which is not a row", line)
+			if err := printed(line); err != nil {
+				return err
 			}
-			if row != uint64(next) {
-				return fmt.Errorf("the program printed row %d where row %d comes next", row, next)
-			}
-			k, _ := part.at(next)
-			outcomes[next] = part.Ops[k].canonical([2]uint64{first, second})
-			next = skip(next + 1)
 		}
 		switch {
 		case run.signal == syscall.SIGTRAP || run.signal == syscall.SIGILL:
 			// Oak's trap is __builtin_trap: SIGTRAP on AArch64, SIGILL
-			// on x86. The row after the last line is the one that
-			// trapped: a line is written before the next row starts.
-			if next >= total {
-				return fmt.Errorf("the program trapped after its last row:\n%s", indent(lastLines(run.stderr, 5)))
+			// on x86.
+			if err := trapped(strings.TrimSpace(lastLines(run.stderr, 1))); err != nil {
+				return err
 			}
-			outcomes[next] = valueOutcome{Kind: outcomeTrap}
-			if said := strings.TrimSpace(lastLines(run.stderr, 1)); said != "" {
-				result.say(lane, next, said)
-			}
-			next = skip(next + 1)
 		case run.signal != 0 || run.exit != 0:
-			return fmt.Errorf("the program, started at row %d, ended at row %d: %s\n%s", next, next, describe(run), indent(lastLines(run.stderr, 5)))
+			return fmt.Errorf("the program ended at row %d: %s\n%s", next, describe(run), indent(lastLines(run.stderr, 5)))
 		case next < total:
 			return fmt.Errorf("the program ended with status 0 before row %d of %d", next, total)
 		}
@@ -1032,7 +1115,7 @@ func proverOutcome(theorems []valueTheorem, verdicts []proverVerdict) (outcome v
 
 // The lanes that compute a value, in the order their outcomes are stated
 // to the provers.
-var computingLanes = []string{laneBuild, laneBuildOpt0, laneBuildOpt2, laneNative, laneConstant, laneRepl}
+var computingLanes = []string{laneBuild, laneBuildOpt0, laneBuildOpt2, laneNative, laneWasi, laneConstant, laneRepl}
 
 // values are the distinct values the computing lanes gave for a row.
 func (r *valuePartResult) values(row int) []valueOutcome {
@@ -1247,7 +1330,9 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 	}
 	for lane, entries := range v.coverage {
 		for operation, entry := range entries {
-			if !ran[operation] {
+			// A lane that did not run here (the native lane off AArch64,
+			// the wasip1 lane without its tools) keeps what is recorded.
+			if !ran[operation] || gave[lane] == 0 {
 				if coverage[lane] == nil {
 					coverage[lane] = map[string]string{}
 				}
@@ -1356,4 +1441,39 @@ func (v *valueRun) refusedOperations(ctx context.Context, part valuePart, dir st
 		}
 	}
 	return refused, nil
+}
+
+// TestProverOutcome holds the reading of a prover's rows for one row of
+// the suite: the statement of each outcome the other lanes gave, and its
+// negation.
+func TestProverOutcome(t *testing.T) {
+	a := valueOutcome{Kind: outcomeValue, Words: [2]uint64{1, 0}}
+	b := valueOutcome{Kind: outcomeValue, Words: [2]uint64{2, 0}}
+	pair := func(outcome valueOutcome) []valueTheorem {
+		return []valueTheorem{{Outcome: outcome}, {Outcome: outcome, Negation: true}}
+	}
+	both := append(pair(a), pair(b)...)
+	said := func(status, text string) proverVerdict { return proverVerdict{status: status, said: text} }
+	for _, c := range []struct {
+		name     string
+		theorems []valueTheorem
+		verdicts []proverVerdict
+		want     valueOutcome
+	}{
+		{"the statement decided and its negation refuted", pair(a), []proverVerdict{said("decided", "all 1 cases"), said("refuted", "counterexample")}, a},
+		{"the statement proved", pair(a), []proverVerdict{said("proved", ""), said("open", "")}, a},
+		{"the second of two outcomes", both, []proverVerdict{said("refuted", "counterexample"), said("decided", ""), said("decided", ""), said("refuted", "")}, b},
+		{"every negation settled", both, []proverVerdict{said("refuted", ""), said("decided", ""), said("refuted", ""), said("decided", "")}, valueOutcome{Kind: outcomeOther}},
+		{"a statement and its negation settled", pair(a), []proverVerdict{said("decided", ""), said("decided", "")}, valueOutcome{Kind: outcomeInconsistent}},
+		{"two statements settled", both, []proverVerdict{said("decided", ""), said("refuted", ""), said("decided", ""), said("refuted", "")}, valueOutcome{Kind: outcomeInconsistent}},
+		{"the body traps", pair(a), []proverVerdict{said("refuted", "the body traps"), said("refuted", "the body traps")}, valueOutcome{Kind: outcomeTrap}},
+		{"the evaluation failed", pair(a), []proverVerdict{said("open", "evaluation failed at (no parameters): division by zero"), said("open", "evaluation failed at (no parameters): division by zero")}, valueOutcome{Kind: outcomeTrap}},
+		{"both refuted and no trap", pair(a), []proverVerdict{said("refuted", "counterexample"), said("refuted", "counterexample")}, valueOutcome{Kind: outcomeInconsistent}},
+		{"left open", pair(a), []proverVerdict{said("open", "outside the Oak lowering's subset"), said("open", "outside the Oak lowering's subset")}, valueOutcome{}},
+		{"a refuted statement and an open negation", pair(a), []proverVerdict{said("refuted", "counterexample"), said("open", "")}, valueOutcome{}},
+	} {
+		if got, _ := proverOutcome(c.theorems, c.verdicts); got != c.want {
+			t.Errorf("%s: the outcome is %+v, want %+v", c.name, got, c.want)
+		}
+	}
 }

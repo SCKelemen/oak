@@ -5,10 +5,10 @@ its operand types: **does every lane give the same value, or the same
 trap?**
 
 Oak has one semantics and several things that compute with it: the compiled
-program at each optimization level, the native backend, the compiler itself
-when it evaluates the constant initializer of a global, the interpreter
-behind the REPL, and the provers, which settle theorems about the same
-operations. Gate G10 of the road map
+program at each optimization level and for each target, the native
+backend, the compiler itself when it evaluates the constant initializer of
+a global, the interpreter behind the REPL, and the provers, which settle
+theorems about the same operations. Gate G10 of the road map
 (`docs/notes/v1-roadmap-2026-11.md` section 3) says that they agree. The
 corpus (`../cases/`) states what one program must do, and the result
 differential (`../differential/`) records what the compiler does with one.
@@ -23,7 +23,10 @@ agree; the result differential ran compiled programs, and the compiled
 program was right. The review found four defects of the same kind by hand:
 shifts at the width, signed division, a comparison at a narrower type, a
 float truncation. This suite is row A18 of the road map, "a lane
-differential on values", for the builtins.
+differential on values", for the builtins. With a compiler from before the
+repair of that rounding (#1221) it shows the defect on 93 rows of
+`f32_round_u64` and `f32_round_i64`, and on its first pass it found three
+more disagreements that nobody had reported; `findings.txt` has them.
 
 A row is one operation at one input. A pass says that on every row, every
 lane that has an outcome for the row has the same one, except on the rows
@@ -41,8 +44,8 @@ executable: it holds the recorded table of operations to the type checker,
 the classes of inputs to this page, the generated texts to the checker and
 the recorded files to each other. It takes a few seconds.
 
-The second runs the lanes. A pass is about LANES-CPU of processor time and
-takes about LANES-WALL at the default four jobs on a 16-core darwin/arm64
+The second runs the lanes. A pass is about twenty minutes of processor time
+and takes about eight at the default four jobs on a 16-core darwin/arm64
 host with other work on it, so it runs on request: without the variable
 `TestValues` is skipped.
 
@@ -84,7 +87,7 @@ operands; every three of the checker's words as a name
 (`arm64`, `simd`, `c`). What the checker accepts with a scalar result is an
 operation.
 
-`operations.tsv` records the answer: OPERATIONS-TOTAL operations today.
+`operations.tsv` records the answer: 845 operations today.
 
 | Family | Operations | What |
 | --- | ---: | --- |
@@ -187,7 +190,7 @@ One input is left out because the specification does not settle it:
 `min_num` and `max_num` of a signaling NaN beside a number yield the number
 or some NaN (section 11.3.5).
 
-ROWS-TOTAL rows with the recorded seed.
+That is 92,615 rows with the recorded seed.
 
 ## The lanes
 
@@ -196,6 +199,7 @@ ROWS-TOTAL rows with the recorded seed.
 | `build` | `oak build` at its defaults of the part's program, then the program. | What the program prints for the row, or a trap. |
 | `build-opt0`, `build-opt2` | The same program with `--opt 0` and with `--opt 2`. | The same. |
 | `native` | `oak build --native` of the same rows, on an AArch64 host. | The same, for the operations whose body the native backend lowers; it has nothing to say about a body it leaves to C. |
+| `wasip1` | `oak build --target wasip1/wasm32` of the program, then the module under Node (`wasi.mjs`). | The same; a trap is the module's `unreachable`. |
 | `constant` | `oak build` of a program in which each row is the constant initializer of a global, `g: T = op(literals)`, then the program. | What the global holds; a trap when the compiler says that the initializer does not fold. Nothing to say about an operation that is not a constant initializer. |
 | `repl` | `oak repl` with one expression for each word of each row on its standard input. | The number it answers, or a trap when the interpreter stops with an error. |
 | `prove` | `oak prove` at its defaults on theorems that state the row. | See below. |
@@ -239,13 +243,30 @@ lowers the operation by itself and checks the lowered body against the Oak
 body. A body the check refuses is left out of the program, and the
 operation is recorded as refused.
 
+**The `wasip1` lane** is the same C compiled by another C compiler for a
+32-bit target. It needs Zig, which compiles against wasi-libc, and a Node
+that starts, which is the engine `tools/lanes` runs Wasm with; without
+them the lane does not run, and says so (with
+`OAK_REQUIRE_REGRESSION_LANES=1` that is a failure). `wasi.mjs` is the
+minimal host of `tools/lanes/run.mjs` with the program's argument and its
+standard output added, and it runs the module again after a trap in one
+process.
+
 **The constant lane** is the compiler computing: it evaluates the
 initializers of globals with the interpreter and writes the results into
 the C as literals, or writes a C constant expression. The compiler stops at
-the first initializer it cannot evaluate and names neither the global nor
-its line, so a row that is expected to trap is built as a program of its
-own, and when the program of the other rows does not build, the rows at
-fault are found by asking for each row's C alone.
+the first initializer it cannot evaluate, and for most of them names
+neither the global nor its line. So a row on which the `build` lane
+trapped is given to the compiler by itself, and when the program of the
+other rows does not build, the rows at fault are taken out: by name where
+the compiler names one, and otherwise by asking for the C of each
+operation's rows and then of each row.
+
+**A program the C compiler refuses.** The emitted C of a program Oak
+accepts compiles (road map gate G12). When a part's program does not, the
+operations at fault are found by halving and left out, the others run,
+and `coverage.tsv` records the operation as `refused-by-cc` on the lanes
+of that C compiler.
 
 **The provers** are given, for each row, the outcome the lanes that compute
 gave it, as a theorem and as its negation:
@@ -289,14 +310,14 @@ modes' files hold 400 rows.
 A line of the ledger has six fields separated by tabs:
 
 ```
-f32_round_u64(u64)	0x8000008000000001	build,build-opt0,build-opt2,native=0x5f000001 constant,repl,prove,prove-go,prove-self=0x5f000000	0x5f000001	docs/spec/20-types.md section 11.3.4	integer-to-f32-rounds-twice
+f64 - f32	0x0000000000000000,0x3f800000	build,build-opt0,build-opt2,wasip1,constant,repl,prove-go=0xbff0000000000000 native,prove-self=0x800000003f800000	0xbff0000000000000	docs/spec/20-types.md section 11.3.4	mixed-float-operand-not-widened
 ```
 
 | Field | Value |
 | --- | --- |
 | operation | The operation with its operand types, as `operations.tsv` names it. |
 | input | The bit pattern of each operand in hexadecimal, separated by commas. A signed operand is read in two's complement and a float in its format. |
-| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0x5f000001`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
+| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0xbff0000000000000`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
 | right | The outcome the specification gives, or `unsettled`. |
 | where | The section that says so. |
 | finding | The block of `findings.txt` the two come from. |
@@ -304,13 +325,13 @@ f32_round_u64(u64)	0x8000008000000001	build,build-opt0,build-opt2,native=0x5f000
 A block of `findings.txt`:
 
 ```
-finding: integer-to-f32-rounds-twice
-operation: f32_round_u64(u64)
-operation: f32_round_i64(i64)
-wrong: constant repl prove prove-go prove-self
+finding: mixed-float-operand-not-widened
+operation: f64 - f32
+operation: f32 < f64
+wrong: native prove-self
 right: build
 where: docs/spec/20-types.md section 11.3.4
-owner: the interpreter and the provers
+owner: the native backend and its validator, and the Oak prover
 The account of the finding, in sentences.
 ```
 
@@ -325,7 +346,8 @@ line.
 
 An entry of `coverage.tsv` is a lane, an operation and a reason with a
 count: `left-to-c 113/113` (the native backend left the body to C),
-`refused` (its check of the lowered body failed), `not-constant` (the
+`refused` (its check of the lowered body failed), `refused-by-cc` (the C
+compiler refused what was emitted for the operation), `not-constant` (the
 compiler does not take the operation in a constant initializer), `open
 12/344` (a prover left that many of the operation's rows open). An
 operation every row of which has an outcome on a lane has no entry there.
@@ -381,9 +403,9 @@ The files are never edited by hand, `findings.txt` apart.
 The files were recorded on darwin/arm64, the only host the suite has run
 on. On another host a line can differ with no change of the compiler:
 
-- The `native` lane runs on an AArch64 host. Elsewhere it is not run, a
-  line recorded here still names it, and the test says that the line
-  changed.
+- The `native` lane runs on an AArch64 host, and the `wasip1` lane where
+  Zig and Node are. Where a lane is not run, a line recorded here still
+  names it, and the test says that the line changed.
 - The instruction functions of `arm64` have a portable realization on
   other targets, which this host does not run.
 - A trap is `SIGTRAP` on AArch64 and `SIGILL` on x86; both are a trap.
@@ -406,6 +428,7 @@ committing it, as `../differential/README.md` describes for its file.
 - **Lanes that are left.** `--verified` and `--link oak`: every body must
   be lowered and proven, the one that prints included, and a `main` that
   compared two operations against a table took a minute to be refused as
-  witnessed. The WebAssembly targets, which this host has no runtime for.
-  The `sat` and `wasm` modes of `oak prove`.
+  witnessed. Oak's own WebAssembly emitter (`core/wasm32`), which takes the
+  integer operations and refuses a float. The `sat` and `wasm` modes of
+  `oak prove`.
 - **Types that are left**, listed under "The operations".

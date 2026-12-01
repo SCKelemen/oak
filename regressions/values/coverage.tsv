@@ -286,6 +286,8 @@ native	u8_trapping_add(u8, u8)	left-to-c 103/103
 native	u8_trapping_mul(u8, u8)	left-to-c 107/107
 native	u8_trapping_sub(u8, u8)	left-to-c 108/108
 native	u8_trunc_u128(u128)	left-to-c 524/524
+wasip1	u128_saturating_f32(f32)	refused-by-cc 123/123
+wasip1	u128_saturating_f64(f64)	refused-by-cc 127/127
 constant	abs(f32)	not-constant 116/116
 constant	abs(f64)	not-constant 116/116
 constant	arm64.clz32(u32)	not-constant 140/140
