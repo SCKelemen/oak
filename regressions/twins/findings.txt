@@ -5,34 +5,6 @@
 # says the twin means what the original means, who it goes to, and an
 # account. A block has no blank line in it.
 
-finding: local-generic-replaces-package
-transformation: unused-local-generic
-where: docs/spec/10-syntax.md section 3; docs/spec/20-types.md section 11.2
-owner: the type checker (functions declared in a body, #1228)
-A generic function declared in a body is found by its name alone. One
-that stands after the generic function of the package with the same name
-replaces it for every call further down the file, whether anything calls
-the function that holds it or not. This program gives 2, and the source
-says 1:
-    pick[T]: (x: T, y: T): T = x
-    unused: (): u32 {
-      pick[T]: (x: T, y: T): T = y
-      u32(0)
-    }
-    main: (): i32 = i32_bits_u32(pick(u32(1), u32(2)))
-Section 3 puts the name of a function declared in a body in scope from its
-declaration to the end of the block that holds it, and no call of `main`
-stands there. The interpreter and both provers give 2 as well, so no
-comparison of lanes shows it; it was found by hand on 2026-12-01, and
-this suite is the check that would have. The copy shows only where it
-stands between the original and the calls: before the original, or after
-the last call, the program gives 1. A function that is not generic is not
-replaced (`unused-local-function` has no line). One line is a refusal:
-the copy of `differential/verify-redteam/p/f08.oak` has a region
-parameter, which is not inferred for a function declared in a body, so
-the call of the package's function, taken for the copy, is refused
-(`cannot infer type parameter R of pick`).
-
 finding: call-before-shape-generic
 transformation: reverse-declarations
 transformation: shuffle-declarations

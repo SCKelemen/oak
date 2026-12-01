@@ -33,6 +33,8 @@ import (
 // parameter `len: (u32) -> u32`, a local or a top-level binding that holds
 // a function. It is renamed the same way, a top-level binding through the
 // package and a parameter or a local through the function that binds it.
+// A function declared inside a body is renamed from its declaration to the
+// end of its block (shadowFunctionsDeclaredInBodies).
 // A binding that holds no function is never called, so it keeps its name
 // and the builtin keeps its calls: `len: u32 = len(v)` means what it did.
 //
@@ -132,6 +134,7 @@ func shadowCallableBinders(root *ast.Program) {
 			}
 		}
 		find(reflect.ValueOf(fn))
+		shadowFunctionsDeclaredInBodies(reflect.ValueOf(fn))
 		if len(renames) == 0 {
 			continue
 		}
@@ -149,6 +152,63 @@ func shadowCallableBinders(root *ast.Program) {
 	}
 }
 
+// shadowFunctionsDeclaredInBodies renames each function declared inside a
+// body under the name of a builtin, and every use of the name from the
+// declaration to the end of the block that holds it, which is where the
+// function is in scope (docs/spec/10-syntax.md section 3). Before the
+// declaration, and after the block, the name is the builtin's.
+//
+// A function declared inside a body is called by its name, and was not the
+// one called: `len` declared in a body was typed, lowered and emitted as
+// the builtin, on every lane, while the same declaration at package level
+// is the function (docs/spec/83-modules.md section 3.4). The C backend
+// took a plain call of one spelled like a layout query for the query, body
+// or not, and wrote a marker, so the name is taken whatever the function's
+// body.
+func shadowFunctionsDeclaredInBodies(value reflect.Value) {
+	switch value.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if value.IsNil() {
+			return
+		}
+		if block, isBlock := value.Interface().(*ast.BlockStatement); isBlock {
+			for i, stmt := range block.Statements {
+				declared, isFunction := stmt.(*ast.FunctionStatement)
+				if !isFunction || declared.Name == nil || declared.Receiver != nil || !calledLikeBuiltin(declared.Name.Value, false) {
+					continue
+				}
+				name, internal := declared.Name.Value, ast.BuiltinShadowName(declared.Name.Value)
+				visitor := &syntaxVisitor{
+					ident: func(id *ast.Identifier, label bool) {
+						if !label && id.Value == name {
+							id.Value = internal
+						}
+					},
+				}
+				// A block inside these statements that declares the name
+				// again is renamed with them, and keeps its own scope.
+				for _, later := range block.Statements[i:] {
+					visitor.walk(reflect.ValueOf(later), false)
+				}
+			}
+		}
+		shadowFunctionsDeclaredInBodies(value.Elem())
+	case reflect.Struct:
+		if value.Type() == tokenType {
+			return
+		}
+		for i := 0; i < value.NumField(); i++ {
+			if value.Type().Field(i).IsExported() {
+				shadowFunctionsDeclaredInBodies(value.Field(i))
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < value.Len(); i++ {
+			shadowFunctionsDeclaredInBodies(value.Index(i))
+		}
+	}
+}
+
 // constructorNameDiagnostic reports a root function declared under the
 // name of a primitive type.
 func constructorNameDiagnostic(stmt ast.Statement) *diagnostic.Diagnostic {
@@ -160,6 +220,56 @@ func constructorNameDiagnostic(stmt ast.Statement) *diagnostic.Diagnostic {
 		fmt.Sprintf("%s names a primitive type, and %s(x) constructs one in every package; a function may not take the name (Oak does not allow shadowing)", fn.Name.Value, fn.Name.Value))
 	d.AddHelp("give the function another name; a method, a field, a parameter or a local may be spelled like the type")
 	return d
+}
+
+// constructorNamesInBodies reports each function declared inside a body
+// under the name of a primitive type, as constructorNameDiagnostic reports
+// one of a package: the name is a constructor in every scope, so the
+// declaration was accepted and never called, and where the constructor
+// took the call's argument the program ran with the conversion.
+func constructorNamesInBodies(root *ast.Program) []*diagnostic.Diagnostic {
+	if root == nil {
+		return nil
+	}
+	var diags []*diagnostic.Diagnostic
+	var find func(value reflect.Value, inside bool)
+	find = func(value reflect.Value, inside bool) {
+		switch value.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if value.IsNil() {
+				return
+			}
+			if fn, isFunction := value.Interface().(*ast.FunctionStatement); isFunction {
+				if inside {
+					if d := constructorNameDiagnostic(fn); d != nil {
+						diags = append(diags, d)
+					}
+				}
+				if fn.Body != nil {
+					find(reflect.ValueOf(&fn.Body).Elem(), true)
+				}
+				return
+			}
+			find(value.Elem(), inside)
+		case reflect.Struct:
+			if value.Type() == tokenType {
+				return
+			}
+			for i := 0; i < value.NumField(); i++ {
+				if value.Type().Field(i).IsExported() {
+					find(value.Field(i), inside)
+				}
+			}
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < value.Len(); i++ {
+				find(value.Index(i), inside)
+			}
+		}
+	}
+	for _, stmt := range root.Statements {
+		find(reflect.ValueOf(stmt), false)
+	}
+	return diags
 }
 
 // shadowBuiltinFunctions renames the functions of a single-file root that
@@ -180,6 +290,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 			diags = append(diags, d)
 		}
 	}
+	diags = append(diags, constructorNamesInBodies(root)...)
 	shadowCallableBinders(root)
 	if len(renames) == 0 {
 		return diags

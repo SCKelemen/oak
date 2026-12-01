@@ -1,0 +1,36 @@
+// A function with an extensible-record parameter is a template of that
+// parameter's type, as a generic function is, and one declared inside a
+// body is its own: each body calls the function it declares, and `main`
+// returns 42. Found with the generic functions of D36: a session gave 80,
+// since the second body called the first body's function, and the build
+// stopped in the C compiler, where the declaration was emitted with a
+// parameter of no C type.
+// finding: library-language-requests-2026-11 D36
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided each_reads_its_own_field
+P: type = struct { name: u32, age: u32 }
+
+first: (p: P): u32 {
+  get: (r: { row | name: u32 }): u32 = r.name
+  get(p)
+}
+
+second: (p: P): u32 {
+  get: (r: { row | age: u32 }): u32 = r.age
+  get(p)
+}
+
+both: (): u32 {
+  p: P = P { name: 40, age: 2 }
+  first(p) * u32(100) + second(p)
+}
+
+each_reads_its_own_field: theorem () { both() == u32(4002) }
+
+main: (): i32 {
+  p: P = P { name: 40, age: 2 }
+  i32_bits_u32(first(p) + second(p))
+}

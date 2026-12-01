@@ -64,6 +64,7 @@ import Oak.AArch64BranchExecution
 import Oak.AArch64ControlFlow
 import Oak.AArch64ConditionProvenance
 import Oak.AArch64RegisterSelect
+import Oak.AArch64ZeroBranch
 import Oak.AArch64EdgeCopies
 import Oak.AArch64SpillMemory
 import Oak.AArch64ScaledAddend
@@ -464,6 +465,7 @@ import Oak.BDDUniqueARM64Insert
 import Oak.BDDUniqueARM64Total
 import Oak.BddComplement
 import Oak.BddCache
+import Oak.BDDBinaryFrames
 import Oak.IndexCongruence
 import Oak.IndexBounds
 import Oak.SolverScheduling

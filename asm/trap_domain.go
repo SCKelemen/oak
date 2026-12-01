@@ -148,6 +148,15 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 	// spent by a large source trap met earlier (a ninety-node end of
 	// literals.oak's count came back undecided with nothing left).
 	implies := newImplies()
+	// One allowance for every decision made an end, or a source trap, at a
+	// time (trapWork): past it the obligation in hand is not proven.
+	work := &trapWork{limit: trapWorkLimit}
+	defer func() {
+		trapWorkSpent.Add(int64(work.spent))
+		if work.spent != 0 && os.Getenv("OAK_VERIFY_TRACE_TRAP_WORK") != "" {
+			fmt.Fprintf(os.Stderr, "verify loop trap domain: %d of %d term nodes of the work allowance spent (exhausted=%v)\n", work.spent, work.limit, work.exhausted)
+		}
+	}()
 	check := func(premise, machineTrap, oakTrap *term) bool {
 		if machineTrap == nil {
 			return true
@@ -156,7 +165,15 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		if machine.kind == termConst && machine.value&1 == 0 || equalTerms(machine, oak) || termsEquivalent(machine, oak, 1) {
 			return true
 		}
+		// Every end at once, in one spelling of each side, before any
+		// decision whose cost grows with the ends (trapsCoveredBySpelling).
+		if trapsCoveredBySpelling(premise, machine, oak, false) {
+			return true
+		}
 		covers := func(sourceTrap *term) bool {
+			if !work.charge(premise, machine, sourceTrap) {
+				return false
+			}
 			return equalTerms(machine, sourceTrap) || termsEquivalent(machine, sourceTrap, 1) || guardedTrapsImply(premise, machine, sourceTrap, newImplies()) ||
 				decideAbstractingShared(premise, machine, sourceTrap, widthOf, true)
 		}
@@ -166,7 +183,7 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				// The arithmetic bounds of a direct vector load are small.
 				// A callee's projected first iteration can add thousands of
 				// unrelated source terms to the same disjunction.
-				if _, large := dagNodes(512, machine, direct); !large {
+				if _, large := dagNodes(512, machine, direct); !large && work.charge(premise, machine, direct) {
 					if holds, decided := newImplies()(premise, conjoin(machine, notTerm(direct)), constTerm(0, 1)); decided && holds {
 						return true
 					}
@@ -182,6 +199,9 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		// A conditional choice of memory versions can occur inside a second
 		// load's address. For each value of the selector, prove the source
 		// trap on every trapping machine path under the original premise.
+		if !work.charge(premise, machine, oak) {
+			return false
+		}
 		if guard := loopMemoryReadGuard(machine); guard != nil && trapPathsUnderReadChoice(premise, machine, oak, guard) {
 			return true
 		}
@@ -196,7 +216,7 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		// end's path is a premise, under which the implication decider
 		// settles the source traps' guards from the path's facts before
 		// any diagram, and the claim is that some source trap holds there.
-		proof := sourceTrapProof{source: oak}
+		proof := sourceTrapProof{source: oak, work: work}
 		for k, end := range trapDisjuncts(bad) {
 			if end.kind == termBinary && end.op == "and" {
 				path := binaryTerm("and", premise, end.left)
@@ -204,6 +224,9 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				// diagrams over a walker's end ran for minutes.
 				if proof.onPath(path, 0) {
 					continue
+				}
+				if !work.charge(path, oak) {
+					return false
 				}
 				if small, some := smallTraps(oak); some {
 					if holds, decided := newImplies()(path, small, constTerm(1, 1)); decided && holds {
@@ -213,6 +236,9 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				if holds, decided := implies(path, oak, constTerm(1, 1)); decided && holds {
 					continue
 				}
+			}
+			if !work.charge(premise, end) {
+				return false
 			}
 			if holds, decided := implies(premise, end, constTerm(0, 1)); decided && holds {
 				continue
@@ -290,11 +316,19 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		if oak.kind == termConst && oak.value&1 == 0 {
 			return true
 		}
-		proof := sourceTrapProof{source: machine, splitDisjunctions: true}
+		// Every source trap at once, in one spelling of each side, before
+		// any decision whose cost grows with the traps.
+		if trapsCoveredBySpelling(premise, oak, machine, true) {
+			return true
+		}
+		proof := sourceTrapProof{source: machine, splitDisjunctions: true, work: work}
 		never := machine.kind == termConst && machine.value&1 == 0
 		// The implication deciders of the first direction, with the two
 		// sides exchanged: each proves its second argument implies its
 		// third under the premise, whichever side the arguments are.
+		if !work.charge(premise, oak, machine) {
+			return false
+		}
 		if !never && (guardedTrapsImply(premise, oak, machine, backImplies) || decideAbstractingShared(premise, oak, machine, widthOf, true)) {
 			return true
 		}
@@ -303,11 +337,14 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				continue
 			}
 			path := binaryTerm("and", premise, truncate(trap, 1))
-			if lifted := liftTrapFacts(path); !never && (proof.onPath(lifted, 0) || guardChainCovers(lifted, machine) || coveredByCases(lifted, machine, &proof, func(path *term) bool {
+			if lifted := liftTrapFacts(path); !never && (proof.onPath(lifted, 0) || work.charge(lifted, machine) && guardChainCovers(lifted, machine) || coveredByCases(lifted, machine, &proof, func(path *term) bool {
 				holds, decided := newImplies()(constTerm(1, 1), truncate(path, 1), constTerm(0, 1))
 				return decided && holds
 			})) {
 				continue
+			}
+			if !work.charge(path, machine) {
+				return false
 			}
 			// A source trap that holds nowhere under the premise needs no
 			// machine guard: decided without the machine's terms.
@@ -366,23 +403,31 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		}
 		return premise
 	}
+	// An obligation left open after the allowance ran out says so: it was
+	// not decided, which is neither a proof nor a difference.
+	undecided := func(reason string) string {
+		if work.exhausted {
+			return fmt.Sprintf("%s (undecided: the trap-domain work allowance of %d term nodes was exhausted)", reason, work.limit)
+		}
+		return reason
+	}
 	// The first direction in every scope, then the converse in every scope.
 	for k, machine := range exec.loops {
 		oak := source.loops[k]
 		premise := scopePremise(k)
 		if !check(premise, machine.headerTrap, oak.headerTrap) {
-			return fmt.Sprintf("loop %d header trap-domain obligation is not proven", k+1), false
+			return undecided(fmt.Sprintf("loop %d header trap-domain obligation is not proven", k+1)), false
 		}
 		bodyPremise := binaryTerm("and", premise, truncate(oak.cond, 1))
 		// A source header trap also prevents this iteration from returning.
 		oakTrap := binaryTerm("or", trapOrFalse(oak.headerTrap), trapOrFalse(oak.bodyTrap))
 		if !check(bodyPremise, machine.bodyTrap, oakTrap) {
-			return fmt.Sprintf("loop %d body trap-domain obligation is not proven", k+1), false
+			return undecided(fmt.Sprintf("loop %d body trap-domain obligation is not proven", k+1)), false
 		}
 	}
 	rootTraps := disjoinTraps(source.traps)
 	if !check(typed, exec.trap, rootTraps) {
-		return "root trap-domain obligation around the loops is not proven", false
+		return undecided("root trap-domain obligation around the loops is not proven"), false
 	}
 	// innerFirst is the machine's own first-iteration traps of the loops
 	// directly inside a scope (0: the root), each under the machine's path
@@ -569,22 +614,25 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 			fmt.Fprintf(os.Stderr, "verify loop trap domain: loop %d: %d guards recorded before it, passed premise %v\n", k+1, len(machine.trapsBefore), passed)
 		}
 		if !coveredUnder(k, premise, passed, oak.headerTrap, machine.headerTrap) {
-			return fmt.Sprintf("loop %d header trap-domain obligation is not proven: Oak may trap in the header where the machine does not", k+1), false
+			return undecided(fmt.Sprintf("loop %d header trap-domain obligation is not proven: Oak may trap in the header where the machine does not", k+1)), false
 		}
 		bodyPremise := binaryTerm("and", premise, truncate(oak.cond, 1))
 		// A machine header trap likewise ends the iteration the source
 		// body traps in.
 		machineTrap := binaryTerm("or", trapOrFalse(machine.headerTrap), trapOrFalse(machine.bodyTrap))
 		if !coveredUnder(k, bodyPremise, passed, oak.bodyTrap, withInner(machineTrap, k+1)) {
-			return fmt.Sprintf("loop %d body trap-domain obligation is not proven: Oak may trap in the body where the machine does not", k+1), false
+			return undecided(fmt.Sprintf("loop %d body trap-domain obligation is not proven: Oak may trap in the body where the machine does not", k+1)), false
 		}
 	}
 	rootDirect := trapOrFalse(rootTraps)
 	if len(source.projectedTraps) != 0 {
 		rootDirect = trapOrFalse(omitProjectedTraps(rootDirect, source.projectedTraps, map[*term]*term{}))
 	}
-	if !machineReturnsRefuteTraps(exec, sigma, typed, disjunctsOf(rootDirect)) && !covered(typed, rootTraps, withInner(exec.trap, 0)) {
-		return "root trap-domain obligation around the loops is not proven: Oak may trap where the machine does not", false
+	// The whole root scope in one spelling first: the machine's returning
+	// ends are read once per source trap, the spelling once.
+	rootMachine := dropUnreachableTraps(trapOrFalse(substitute(withInner(exec.trap, 0), sigma)))
+	if !trapsCoveredBySpelling(typed, rootDirect, rootMachine, true) && !machineReturnsRefuteTraps(exec, sigma, typed, disjunctsOf(rootDirect)) && !covered(typed, rootTraps, withInner(exec.trap, 0)) {
+		return undecided("root trap-domain obligation around the loops is not proven: Oak may trap where the machine does not"), false
 	}
 	return "", true
 }
@@ -1233,7 +1281,7 @@ func coveredByCases(path, machineTrap *term, proof *sourceTrapProof, infeasible 
 	decisions := 8
 	var decide func(path *term, depth int) bool
 	decide = func(path *term, depth int) bool {
-		if budget <= 0 {
+		if budget <= 0 || !proof.work.charge(path, machineTrap) {
 			return false
 		}
 		budget--
@@ -1268,6 +1316,9 @@ func coveredByCases(path, machineTrap *term, proof *sourceTrapProof, infeasible 
 		return true
 	}
 	// The first attempt was made by the caller; start at the first split.
+	if !proof.work.charge(path, machineTrap) {
+		return false
+	}
 	cond := nestedCondition(path)
 	if cond == nil {
 		cond = undecidedMachineTest(path, machineTrap)
@@ -1594,6 +1645,10 @@ type sourceTrapProof struct {
 	// each test apart). An identity; the first direction's paths are the
 	// machine's branch conditions and are read as they were.
 	splitDisjunctions bool
+	// work is the allowance the proof's path decisions are charged to (the
+	// path's nodes and the source's, each time); nil is unlimited.
+	work        *trapWork
+	sourceNodes int
 }
 
 func (p *sourceTrapProof) onPath(path *term, depth int) bool {
@@ -1604,6 +1659,14 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 		return false
 	}
 	p.pathsLeft--
+	if p.work != nil {
+		if p.sourceNodes == 0 {
+			p.sourceNodes, _ = dagNodes(p.work.limit, p.source)
+		}
+		if !p.work.charge(path) || !p.work.chargeNodes(p.sourceNodes) {
+			return false
+		}
+	}
 	// Respelled before pruning: the machine's index masks and the Oak
 	// side's meet only once both are in the one spelling, and the facts
 	// are read from the respelled path.

@@ -71,10 +71,29 @@ type localFunctionState struct {
 // emittedLocally reports whether a function statement inside a body is one
 // the backend makes a function of the unit: a function with a body of its
 // own, and an extern binding, whose foreign declaration is written with
-// the unit's (docs/spec/92-ffi.md section 2.3). A template is instantiated
-// by the checker.
+// the unit's (docs/spec/92-ffi.md section 2.3). A template, generic or of
+// an extensible record, is instantiated by the checker.
 func emittedLocally(fn *ast.FunctionStatement) bool {
-	return fn != nil && fn.Name != nil && (fn.Body != nil || fn.ExternSymbol != "") && fn.Receiver == nil && len(fn.TypeParams) == 0
+	return fn != nil && fn.Name != nil && (fn.Body != nil || fn.ExternSymbol != "") && fn.Receiver == nil && len(fn.TypeParams) == 0 && !takesExtensibleRecord(fn)
+}
+
+// takesExtensibleRecord reports whether a function has a parameter whose
+// type is an extensible record, `{ r | name: u32 }`. Such a function is a
+// template of that parameter's type (docs/spec/40-records.md section 15):
+// the checker instantiates it for each record it is called with, as it
+// does a generic function, and the instances are functions of the program.
+// Declared inside a body it was emitted as it stands, with a parameter of
+// no C type, and the build stopped in the C compiler.
+func takesExtensibleRecord(fn *ast.FunctionStatement) bool {
+	for _, parameter := range fn.Parameters {
+		if parameter == nil {
+			continue
+		}
+		if record, isRecord := parameter.Type.(*ast.RecordLiteral); isRecord && record.Extension != nil {
+			return true
+		}
+	}
+	return false
 }
 
 var (

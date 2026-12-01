@@ -34,7 +34,20 @@ func (tc *TypeChecker) registerRowFunctionTemplate(fn *ast.FunctionStatement) {
 	if tc.rowFunctionTemplates == nil {
 		tc.rowFunctionTemplates = make(map[string]bool)
 	}
-	if tc.rowFunctionTemplates[fn.Name.Value] {
+	// A function declared inside a body is a template of its own, under a
+	// name of its own, as a generic function declared there is
+	// (templateDeclared): two bodies may each declare a function of one
+	// name with an extensible-record parameter.
+	name := fn.Name.Value
+	local := tc.insideBody()
+	if local {
+		if known, registered := tc.localTemplateDecls[fn]; registered {
+			tc.bindLocalTemplate(fn.Name.Value, known)
+			return
+		}
+		name = ast.LocalTemplateName(len(tc.localTemplateDecls), fn.Name.Value)
+	}
+	if tc.rowFunctionTemplates[name] {
 		return
 	}
 
@@ -72,9 +85,22 @@ func (tc *TypeChecker) registerRowFunctionTemplate(fn *ast.FunctionStatement) {
 	if tc.functionTemplateRowRequirements == nil {
 		tc.functionTemplateRowRequirements = make(map[string]map[string]*RecordType)
 	}
-	tc.functionTemplates[fn.Name.Value] = &template
-	tc.functionTemplateRowRequirements[fn.Name.Value] = requirements
-	tc.rowFunctionTemplates[fn.Name.Value] = true
+	if tc.templateNames == nil {
+		tc.templateNames = make(map[string]bool)
+	}
+	tc.templateNames[fn.Name.Value] = true
+	if local {
+		template.Name = &ast.Identifier{Token: fn.Name.Token, Value: name}
+		if tc.localTemplateDecls == nil {
+			tc.localTemplateDecls = make(map[*ast.FunctionStatement]*ast.FunctionStatement)
+			tc.localTemplateScopes = make(map[*ast.FunctionStatement]*TypeEnvironment)
+		}
+		tc.localTemplateDecls[fn] = &template
+		tc.bindLocalTemplate(fn.Name.Value, &template)
+	}
+	tc.functionTemplates[name] = &template
+	tc.functionTemplateRowRequirements[name] = requirements
+	tc.rowFunctionTemplates[name] = true
 }
 
 func (tc *TypeChecker) validateTemplateRowArguments(at ast.Node, template *ast.FunctionStatement, args []Type) bool {

@@ -1,0 +1,18 @@
+// A conditional may stand where the thing stored through stands. Each arm
+// is a block that yields a span of an array declared before the
+// conditional, and the store reaches the array the arm chose: `a[1]` is 40
+// afterwards and `b[1]` is still 2, so the program exits 42. Found after
+// the review: the program passed `oak vet` and stopped in the C compiler on
+// OAK_UNSUPPORTED_STORE_TARGET.
+// finding: library-language-requests-2026-11 D33
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+main: (): i32 {
+  flag: Bool = true
+  a: [4]u8 = [4]u8{ 1, 9, 3, 4 }
+  b: [4]u8 = [4]u8{ 5, 2, 7, 8 }
+  (flag ? { span(&a) } | { span(&b) })[1] = u8(40)
+  i32(a[1]) + i32(b[1])
+}
