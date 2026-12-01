@@ -1023,6 +1023,62 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
   root_base: u32 = HEADER_WORDS + leaves * LEAF_WORDS + nterms * TERM_WORDS
   ntraps: u32 = roots - u32(1)
   claim: u32 = b[root_base + ntraps]
+  status: u32 = eval_assignment(lw, w, b, bits, start, count)
+  fails: Bool = true
+  status >= u32(2) ? {
+    fails = (term_value(lw, w, claim) & u64(1)) != u64(1)
+    r: u32 = 0
+    while r < ntraps {
+      fails = fails || (term_value(lw, w, b[root_base + r]) & u64(1)) != u64(0)
+      r = r + u32(1)
+    }
+  } | {
+    // On quantifier step-budget exhaustion (status == 0), a bit-exact problem
+    // with no uninterpreted KIND_FLOAT terms keeps the BDD's counterexample;
+    // any problem with uninterpreted operations fails closed (unconfirmed).
+    status == u32(0) ? { fails = !problem_has_float(lw, w, b, nterms) } | { }
+  }
+  fails
+}
+
+// refutation_trap reports whether a trap root fires at the assignment of a
+// refutation (as refutation_confirmed reads it): the row then says the
+// body traps there, as the witness pass and the Go ladder say it
+// (asm.TrapRefutation), rather than naming a counterexample to the claim.
+refutation_trap: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, bits: []u32, start: u32, count: u32): Bool {
+  fired: Bool = false
+  unsafe {
+    wbuf: Buffer[u32] = c.own[u32](work_raw, lw.total)
+    bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
+    fired = trap_fires(lw, span(&wbuf), span(&bbuf), bits, start, count)
+    released_w: c.Ptr = c.disown(wbuf)
+    released_b: c.Ptr = c.disown(bbuf)
+  }
+  fired
+}
+
+trap_fires: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): Bool {
+  nterms: u32 = b[u32(0)]
+  leaves: u32 = b[u32(1)]
+  roots: u32 = b[u32(2)]
+  root_base: u32 = HEADER_WORDS + leaves * LEAF_WORDS + nterms * TERM_WORDS
+  ntraps: u32 = roots - u32(1)
+  fired: Bool = false
+  (nan_leaves(b) == u32(0) && eval_assignment(lw, w, b, bits, start, count) >= u32(2)) ? {
+    r: u32 = 0
+    while r < ntraps {
+      fired = fired || (term_value(lw, w, b[root_base + r]) & u64(1)) != u64(0)
+      r = r + u32(1)
+    }
+  } | { }
+  fired
+}
+
+// eval_assignment sets the leaves to the assignment's bits and evaluates
+// the terms (eval_terms_bounded's status: 2 and above evaluated).
+eval_assignment: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): u32 {
+  nterms: u32 = b[u32(0)]
+  leaves: u32 = b[u32(1)]
   li: u32 = 0
   while li < leaves {
     w[lw.snap_at + li * u32(2)] = u32(0)
@@ -1040,22 +1096,7 @@ confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: 
     } | { }
     i = i + u32(1)
   }
-  status: u32 = eval_terms_bounded(lw, w, b, nterms, WITNESS_QUANT_STEP_BUDGET + u32(2))
-  fails: Bool = true
-  status >= u32(2) ? {
-    fails = (term_value(lw, w, claim) & u64(1)) != u64(1)
-    r: u32 = 0
-    while r < ntraps {
-      fails = fails || (term_value(lw, w, b[root_base + r]) & u64(1)) != u64(0)
-      r = r + u32(1)
-    }
-  } | {
-    // On quantifier step-budget exhaustion (status == 0), a bit-exact problem
-    // with no uninterpreted KIND_FLOAT terms keeps the BDD's counterexample;
-    // any problem with uninterpreted operations fails closed (unconfirmed).
-    status == u32(0) ? { fails = !problem_has_float(lw, w, b, nterms) } | { }
-  }
-  fails
+  eval_terms_bounded(lw, w, b, nterms, WITNESS_QUANT_STEP_BUDGET + u32(2))
 }
 
 // solve_lowered solves the problem the Oak lowering built (n words at the

@@ -1,0 +1,8 @@
+// At the one value the guard admits, the f32 nearest the root of 2, the
+// f32 widens to 0x3ff6a09e60000000, and sqrt(2.0), a call at f64, is
+// 0x3ff6a09e667f3bcd: the two are not equal. A reading that compares at
+// f32 finds them equal and refutes this.
+// theorem: unequal_vector
+// claim: true
+// go: decided
+unequal_vector: theorem (x: u32) { x != u32(0x3fb504f3) || !(f32_bits_u32(x) == sqrt(2.0)) }
