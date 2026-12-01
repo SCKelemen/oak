@@ -63,7 +63,8 @@ For each target, in one process:
    leaves to the C backend has no forms here.
 2. **The regression corpus.** Every case of `regressions/cases/` whose
    header says the front end accepts it, lowered as an executable is: the
-   bodies its entry point reaches.
+   bodies its entry point reaches. A case that names an array of more
+   than 2^20 elements is left out ("What the census does not see").
 3. **The start stub.** Linux has one (`bl`, `movz`, `svc`); it is taken
    from the function the encoder is given (`asm.StartFunction`). On darwin
    the loader calls the entry and there is no stub.
@@ -246,6 +247,13 @@ list.
   census of two bodies of code, not of the emitter. The pull request that
   added the census lists the mnemonics `nativegen` can emit that it did
   not see.
+- **Programs of the corpus that name an array of more than 2^20
+  elements.** The lane's lowering is linear in the length of an array: it
+  zeroes a local with one instruction for every sixteen bytes, and lays
+  out a global that nothing writes as a table, byte for byte. A program
+  with an array of 2^32 elements is not lowered in the time or the memory
+  a test has, so the census does not try one; its log names the cases it
+  left out.
 - **The other lanes.** RV64 (`nativegen/rv64.go`), and the freestanding
   targets: their start stubs hold system instructions, and the AArch64
   one lowers without SIMD.
