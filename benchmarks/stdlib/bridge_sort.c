@@ -62,15 +62,19 @@ static uint32_t c_lower_bound(const uint32_t *items, uint32_t length, uint64_t k
   return low;
 }
 
-static uint64_t run_lower_bound(int backend) {
+static uint64_t run_index_queries(int backend, int use_predicate) {
   oak_view_u32 items = { sort_sorted, (u32)sort_count };
   for (size_t i = 0; i < sort_count; ++i) {
     uint64_t key = (uint64_t)sort_random[i] + (i & 1u);
-    sort_work[i] = backend == 0 ? oak_bench_lower_bound_by(items, key)
-                                : c_lower_bound(sort_sorted, (uint32_t)sort_count, key);
+    if (backend != 0) sort_work[i] = c_lower_bound(sort_sorted, (uint32_t)sort_count, key);
+    else if (use_predicate) sort_work[i] = oak_bench_first_true(items, key);
+    else sort_work[i] = oak_bench_lower_bound_by(items, key);
   }
   return bench_fnv_u32(sort_work, sort_count);
 }
+
+static uint64_t run_lower_bound(int backend) { return run_index_queries(backend, 0); }
+static uint64_t run_first_true(int backend) { return run_index_queries(backend, 1); }
 
 /* Project sorted IDs into duplicate groups. Odd query keys fall in gaps. */
 static uint64_t group_key(uint32_t id) { return (uint64_t)(id >> 17) * 2; }
@@ -166,6 +170,7 @@ BenchWorkload bench_workloads[] = {
   { "sort/sorted", { "oak", "c_qsort" }, 2, setup_all, run_sorted, teardown, 0, 0 },
   { "sort/reversed", { "oak", "c_qsort" }, 2, setup_all, run_reversed, teardown, 0, 0 },
   { "sort/lower_bound_by", { "oak", "c_lower_bound" }, 2, setup_all, run_lower_bound, teardown, 0, 0 },
+  { "sort/first_true", { "oak", "c_lower_bound" }, 2, setup_all, run_first_true, teardown, 0, 0 },
   { "sort/dedup_unique", { "oak", "c" }, 2, setup_all, run_dedup_unique, teardown, 0, 0 },
   { "sort/dedup_groups", { "oak", "c" }, 2, setup_all, run_dedup_groups, teardown, 0, 0 },
   { "sort/stable_random", { "oak", "c_qsort_ordinal" }, 2, setup_stable, run_stable_random, teardown, 0, 0 },

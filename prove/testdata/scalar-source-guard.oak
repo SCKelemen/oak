@@ -1,0 +1,15 @@
+guarded_sum: theorem (x: u8) {
+  x == u8(8) || (x <= u8(8) ? {
+    assert(x < u8(8))
+    u16(x) + u16(1) <= u16(8)
+  } | x > u8(8))
+}
+
+boundary_sum: theorem (x: u8) {
+  x == u8(9) || (x <= u8(8) ? {
+    assert(x < u8(8))
+    u16(x) + u16(1) <= u16(8)
+  } | x > u8(8))
+}
+
+main: (): i32 = 0

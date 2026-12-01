@@ -1770,7 +1770,7 @@ def dots_clear (entries : Array Dotted) (count : UInt32) (lo : UInt32) (hi : UIn
 def delta_count (delta : Result_Delta_Error) (fuel : Nat) : Option (Result_u32_Error) := do
   pure (match delta with | (.Ok d) => (Result_u32_Error.Ok d.count) | (.Err e) => (Result_u32_Error.Err e))
 
-def dots_apply_delta.loop1 (entries : Array Dotted) (size : DotSize) (vv : Array UInt64) (cloud : Array UInt64) (dead : Array Dotted) (in_range : Bool) (need : UInt32) (tight : Bool) (frees : Bool) (i : UInt32) : Nat → Option (Array Dotted × Array UInt64 × Array UInt64 × Bool × UInt32 × Bool × UInt32)
+def dots_apply_delta.loop1 (entries : Array Dotted) (size : DotSize) (vv : Array UInt64) (cloud : Array UInt64) (dead : Array Dotted) (in_range : Bool) (need : UInt64) (tight : Bool) (frees : Bool) (i : UInt32) : Nat → Option (Array Dotted × Array UInt64 × Array UInt64 × Bool × UInt64 × Bool × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (in_range && (decide (i < (dead.size.toUInt32)))) then do
@@ -1789,7 +1789,7 @@ def dots_apply_delta.loop1 (entries : Array Dotted) (size : DotSize) (vv : Array
             else (do
               pure false))
           let need ← (if r11 then (do
-              let need := (need + (1 : UInt32))
+              let need := (need + (1 : UInt64))
               pure need)
             else (do
               pure need))
@@ -1854,7 +1854,7 @@ def dots_apply_delta (entries : Array Dotted) (size : DotSize) (vv : Array UInt6
           pure ((r7 - (vv.getD r8.toNat (0 : UInt64))) != (1 : UInt64)))
         else (do
           pure false))
-      let need : UInt32 := (if r6 then (1 : UInt32) else (0 : UInt32))
+      let need : UInt64 := (if r6 then (1 : UInt64) else (0 : UInt64))
       let tight : Bool := (fresh && (size.count == (entries.size.toUInt32)))
       let frees : Bool := false
       let i : UInt32 := (0 : UInt32)
@@ -1864,7 +1864,7 @@ def dots_apply_delta (entries : Array Dotted) (size : DotSize) (vv : Array UInt6
           pure ((Result_DotSize_Error.Err Error.ActorOutOfRange), entries, vv, cloud, i))
         else (do
           let (r18, entries, vv, cloud, i) ← (
-            if ((decide (need > ((cloud.size.toUInt32) - size.cloud))) || (tight && (!frees))) then (do
+            if ((decide (need > (((cloud.size.toUInt32) - size.cloud).toUInt64))) || (tight && (!frees))) then (do
               pure ((Result_DotSize_Error.Err Error.Full), entries, vv, cloud, i))
             else (do
               let count : UInt32 := size.count
@@ -2569,17 +2569,18 @@ def seq_union_into (dst : Array SeqNode) (a : Array SeqNode) (b : Array SeqNode)
   let (dst, j, k) ← seq_union_into.loop3 dst b j k fuel
   pure (k, dst)
 
-def seq_merge (dst : Array SeqNode) (dst_vv : Array UInt64) (a : Array SeqNode) (a_vv : Array UInt64) (b : Array SeqNode) (b_vv : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array SeqNode × Array UInt64) := do
+def seq_merge_nodes (dst : Array SeqNode) (dst_vv : Array UInt64) (a : Array SeqNode) (a_vv : Array UInt64) (b : Array SeqNode) (b_vv : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array SeqNode × Array UInt64) := do
   let (r1, dst, dst_vv) ← (
     if (((a_vv.size.toUInt32) != (dst_vv.size.toUInt32)) || ((b_vv.size.toUInt32) != (dst_vv.size.toUInt32))) then (do
       pure ((Result_u32_Error.Err Error.ShapeMismatch), dst, dst_vv))
     else (do
+      let room : UInt64 := (if (decide ((dst.size.toUInt32) < SEQ_SLOT)) then ((dst.size.toUInt32).toUInt64) else (SEQ_SLOT.toUInt64))
       let r2 ← (
-        if (decide ((((a.size.toUInt32).toUInt64) + ((b.size.toUInt32).toUInt64)) <= ((dst.size.toUInt32).toUInt64))) then (do
+        if (decide ((((a.size.toUInt32).toUInt64) + ((b.size.toUInt32).toUInt64)) <= room)) then (do
           pure true)
         else (do
           let r3 ← seq_union_count a b fuel
-          pure (decide (r3 <= ((dst.size.toUInt32).toUInt64)))))
+          pure (decide (r3 <= room))))
       let (r4, dst, dst_vv) ← (
         if r2 then (do
           let (r5, dst_vv) ← causal_frontier_join_into dst_vv a_vv b_vv fuel
@@ -2589,6 +2590,20 @@ def seq_merge (dst : Array SeqNode) (dst_vv : Array UInt64) (a : Array SeqNode) 
           pure ((Result_u32_Error.Err Error.Full), dst, dst_vv)))
       pure (r4, dst, dst_vv)))
   pure (r1, dst, dst_vv)
+
+def seq_merge (dst : Array SeqNode) (dst_vv : Array UInt64) (index : Array UInt32) (a : Array SeqNode) (a_vv : Array UInt64) (b : Array SeqNode) (b_vv : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array SeqNode × Array UInt64 × Array UInt32) := do
+  let (r1, dst, dst_vv) ← seq_merge_nodes dst dst_vv a a_vv b b_vv fuel
+  let (r2, index) ← (match r1 with
+    | (.Err e) => (do
+      pure ((Result_u32_Error.Err e), index))
+    | (.Ok count) => (do
+      let index ← (if ((index.size.toUInt32) != (0 : UInt32)) then (do
+          let index := index.setIfInBounds 0 SEQ_NONE
+          pure index)
+        else (do
+          pure index))
+      pure ((Result_u32_Error.Ok count), index)))
+  pure (r2, dst, dst_vv, index)
 
 def seq_index.loop1 (scratch : Array UInt32) (nx : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
   | 0 => none

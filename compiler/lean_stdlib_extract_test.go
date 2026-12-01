@@ -280,12 +280,15 @@ slices_suffix: (s: []u32, p: []u32): Bool = has_suffix(s, p)
 slices_at: (s: []u32, p: []u32, off: u32): Bool = match_at(s, p, off)
 slices_span_at: (s: [*]u32, p: []u32, off: u32): Bool = match_at(view(s), p, off)
 `},
-	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: dequalifyDeps(stableQueueDriver, []string{"sort"}) + `
+	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", excludeRoots: []string{"sort_first_true"}, driver: dequalifyDeps(stableQueueDriver, []string{"sort"}) + `
 sort_u32_is_sorted: (items: []u32): Bool = sort_is_sorted[u32](items)
 sort_u32_insertion: (items: [*]u32): () { sort_insertion[u32](items) }
 sort_u32_heap: (items: [*]u32): () { sort_heap[u32](items) }
 sort_u32_span: (items: [*]u32): () { sort_span[u32](items) }
 sort_u32_search: (items: []u32, key: u32): Option[u32] = sort_search[u32](items, key)
+// One Boolean per possible callback argument represents its complete outcome table.
+sort_first_true_flags: (flags: []Bool): u32 =
+  sort_first_true(len(flags), fn(i: u32): Bool = flags[i])
 sort_u32_lower_bound: (items: []u32, key: u32): u32 = sort_lower_bound[u32](items, key)
 sort_compare_key: (item: u32, key: u16): Ordering = item < u32(key) ? .Less | (item == u32(key) ? .Equal | .Greater)
 sort_u32_lower_bound_by: (items: []u32, key: u16): u32 = sort_lower_bound_by(items, key, sort_compare_key)

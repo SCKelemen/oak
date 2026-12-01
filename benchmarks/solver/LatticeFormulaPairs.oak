@@ -1,0 +1,40 @@
+// The benchmark passes a regular file of 4096-byte blocks on standard input.
+formula_read: (fd: c.Int, p: c.Ptr, size: c.Size): c.Int64 = c.extern("read")
+formula_write: (fd: c.Int, p: c.Ptr, size: c.Size): c.Int64 = c.extern("write")
+
+read_batch: (dst: [*]u8): c.Int64 = formula_read(c.Int(0), c.span_mut_of(dst))
+
+load_formula: (input: []u8, at: u32): Formula {
+  Formula {
+    op: [4]u8{input[at], input[at + u32(1)], input[at + u32(2)], input[at + u32(3)]},
+    arg: [4]u8{input[at + u32(4)], input[at + u32(5)], input[at + u32(6)], input[at + u32(7)]}
+  }
+}
+
+formula_pair: (left: Formula, right: Formula): u8 {
+  is_subtype(left, right) ? { u8(8) } | {
+    model: u8 = dnf_countermodel(dnf_of(left), dnf_of(right))
+    model < u8(8) ? { model } | { u8(255) }
+  }
+}
+
+main: (): i32 {
+  input: [4096]u8
+  output: [256]u8
+  n: c.Int64 = read_batch(span(&input))
+  while n != c.Int64(0) {
+    n != c.Int64(4096) ? { return i32(1) } | { }
+    row: u32 = 0
+    while row < u32(256) {
+      at: u32 = row * u32(16)
+      left: Formula = load_formula(view(&input), at)
+      right: Formula = load_formula(view(&input), at + u32(8))
+      output[row] = formula_pair(left, right)
+      row = row + u32(1)
+    }
+    bytes: []u8 = view(&output)
+    formula_write(c.Int(1), c.span_of(bytes)) != c.Int64(256) ? { return i32(2) } | { }
+    n = read_batch(span(&input))
+  }
+  i32(0)
+}
