@@ -55,6 +55,7 @@ type valueSelect struct {
 	// transforming forms need.
 	whenTrue, whenFalse ast.Expression
 	inverted            bool
+	registerExtremum    bool // already emitted by the plain lowering
 }
 
 // sharedSelectOperand recognizes `c ? f(x) | x` where f is one of the
@@ -103,6 +104,44 @@ func isOneLiteral(e ast.Expression) bool {
 	return isConst && value == 1
 }
 
+// A plain one-expression block selects the same value as its expression.
+// Keep declarations, stores, early returns and ordered blocks on their paths.
+func selectArmIdentifier(expr ast.Expression) *ast.Identifier {
+	if b, ok := expr.(*ast.BlockExpression); ok && b.Block != nil &&
+		b.Block.Order == "" && b.Block.DeferredFrom == 0 && len(b.Block.Statements) == 1 {
+		expr = b.Result()
+	}
+	name, _ := expr.(*ast.Identifier)
+	return name
+}
+
+// A register min or max can select the same two values the comparison
+// already reads. This requires neither evaluating an untaken expression
+// nor loading a spilled variable. More general forms use the search lane.
+func (g *generator) registerMinMax(compare *ast.InfixExpression, t, f ast.Expression, typ scalar) (valueSelect, bool) {
+	switch compare.Operator {
+	case "<", "<=", ">", ">=":
+	default:
+		return valueSelect{}, false
+	}
+	left, lok := compare.Left.(*ast.Identifier)
+	right, rok := compare.Right.(*ast.Identifier)
+	if !lok || !rok {
+		return valueSelect{}, false
+	}
+	a, b := selectArmIdentifier(t), selectArmIdentifier(f)
+	if a == nil || b == nil || !(a.Value == left.Value && b.Value == right.Value ||
+		a.Value == right.Value && b.Value == left.Value) {
+		return valueSelect{}, false
+	}
+	l, lreg := g.regs[left.Value]
+	r, rreg := g.regs[right.Value]
+	if !lreg || !rreg || l < 0 || r < 0 || g.types[left.Value] != typ || g.types[right.Value] != typ {
+		return valueSelect{}, false
+	}
+	return valueSelect{mnemonic: "csel", compare: compare, whenTrue: a, whenFalse: b, registerExtremum: true}, true
+}
+
 // recognizeValueSelect reads a select form out of a value-position
 // conditional, or reports that the branch form stands.
 func (g *generator) recognizeValueSelect(e *ast.MatchExpression, typ scalar) (valueSelect, bool) {
@@ -114,7 +153,13 @@ func (g *generator) recognizeValueSelect(e *ast.MatchExpression, typ scalar) (va
 		return valueSelect{}, false
 	}
 	compare, isInfix := e.Scrutinee.(*ast.InfixExpression)
-	if !isInfix || operandsMayWrite(compare) {
+	if !isInfix {
+		return valueSelect{}, false
+	}
+	if form, ok := g.registerMinMax(compare, whenTrue, whenFalse, typ); ok {
+		return form, true
+	}
+	if !g.valueSelect || operandsMayWrite(compare) {
 		return valueSelect{}, false
 	}
 	if _, isComparison := conditionCodes[compare.Operator]; !isComparison {
@@ -196,7 +241,9 @@ func (g *generator) valueSelectForm(e *ast.MatchExpression, typ scalar) (int, bo
 	// csinc, csneg, and csinv compute in the register's width; a narrow
 	// type takes its mask after.
 	g.normalize(out, typ)
-	g.valueSelects++
+	if !form.registerExtremum {
+		g.valueSelects++
+	}
 	return out, true, nil
 }
 

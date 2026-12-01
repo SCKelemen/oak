@@ -14,8 +14,8 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-// v20 emits i8x16.eq in the storage profile.
-const wasmEncodeRevision = "oak.wasm.encode.v21/" + wasm.StorageProfile
+// v22 uses single loads and stores for small fixed-size object copies.
+const wasmEncodeRevision = "oak.wasm.encode.v22/" + wasm.StorageProfile
 
 const wasmAdmissionRevision = "oak.wasm.manifest-admission.v3/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.StorageValidator + "/" + check.CoreSpecRevision
 

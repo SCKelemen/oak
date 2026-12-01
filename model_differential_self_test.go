@@ -57,11 +57,16 @@ func TestOakShellAgreesWithTheInterpreterOnModelBodies(t *testing.T) {
 				opens["the whole file "+reason.FindString(text)]++
 				continue
 			}
+			// A file the front end rejects prints no rows, and its rows
+			// are not counted: that is a dump the test does not run, not
+			// rows the shell declined.
+			found := 0
 			for _, line := range strings.Split(text, "\n") {
 				m := row.FindStringSubmatch(line)
 				if m == nil {
 					continue
 				}
+				found++
 				status, body, kind, detail := m[1], m[3], m[4], m[5]
 				c := counts[kind]
 				switch status {
@@ -81,8 +86,15 @@ func TestOakShellAgreesWithTheInterpreterOnModelBodies(t *testing.T) {
 					opens[why]++
 				}
 				if (kind == "t" && status == "refuted") || (kind != "t" && status == "decided") {
-					wrong = append(wrong, fmt.Sprintf("%s\n    %s\n    %s", filepath.Base(file), mdBodyOf(string(source), "f"+body), line))
+					wrong = append(wrong, fmt.Sprintf("%s\n    %s\n    %s", filepath.Base(file), mdBodyOf(string(source), "body"+body), line))
 				}
+			}
+			if found == 0 {
+				head := text
+				if len(head) > 600 {
+					head = head[:600]
+				}
+				t.Errorf("%v: %s: no rows:\n%s", mode, filepath.Base(file), head)
 			}
 		}
 		t.Logf("%v: true rows %d decided, %d open, %d refuted; false twins %d refuted, %d open, %d decided; trap rows %d refuted, %d open, %d decided",

@@ -2099,8 +2099,10 @@ first_due_at_or_after: (deadlines: []u64, cutoff: u64): u32 =
 ```
 
 The result is `len(deadlines)` if every timestamp precedes the cutoff.
-For small test inputs, scan from the start until the predicate first
-succeeds and compare that index with the search result. [Packed byte keys, full-width indices and fuzz tests](../examples/sort/first_true_test.oak)
+In a test, `laws.checked_first_true(n, predicate, id)` returns the search
+result after checking the predicate on both sides of the boundary. It
+reports the first inconsistent index, including a false value after an
+earlier match. The check takes linear time and constant space. [Packed byte keys, full-width indices and fuzz tests](../examples/sort/first_true_test.oak)
 
 Use `sort_lower_bound_by` to find where a key belongs and `sort_search_by`
 to retrieve the first matching record. A pure comparator takes the stored
@@ -3157,6 +3159,8 @@ laws apply to records as well as scalars. Functions and operations:
 `law_commutative_by`, `law_associative_by`, `law_identity`, `law_absorbing`,
 `law_distributive`, `law_monotone_by`, `law_deterministic`. Relations:
 `law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
+Use `law_first_true` to test a proposed boundary in an index predicate, or
+`checked_first_true` to run and check Oak’s binary search with one callback.
 Use `law_comparator` for a callback returning `Ordering` and
 `law_comparator_views` when its operands are borrowed views.
 Use `law_total_order_views` for Boolean order and equality on views and

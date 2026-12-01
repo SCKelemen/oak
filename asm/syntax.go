@@ -938,6 +938,7 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 			return 0, fmt.Sprintf("call to %s", ident.Value), false
 		}
 		width, signed, _ := contractBits(&ast.Identifier{Value: target})
+		w.namedSourceType(ident.Value)
 		operand, reason, ok := w.expr(f, e.Arguments[0])
 		if !ok {
 			return 0, reason, false
@@ -1290,6 +1291,29 @@ func (w *syntaxWriter) condStmt(f *synFunction, match *ast.MatchExpression) (uin
 		return 0, reason, false
 	}
 	return w.node(synCondStmt, cond, then, otherwise, 0, 0, 0, -1), "", true
+}
+
+// namedSourceType allocates the source type of a named conversion row,
+// `{T}_{row}_{S}`, before the operand is serialized. The checker checks
+// the argument against S (docs/spec/20-types.md section 11.3.4), and the
+// serializer written in Oak hands S to the operand as its context there,
+// allocating it first (prove/solver/syntax.oak named_source_type), so a
+// conditional under `u16_trunc_u32(-(b ? a | a))` is at u32 in both
+// tables, as the checker types it here. A constructor has no source.
+func (w *syntaxWriter) namedSourceType(name string) {
+	_, _, source, isConv := typechecker.ConversionParts(name)
+	if !isConv {
+		return
+	}
+	width, signed, known := contractBits(&ast.Identifier{Value: source})
+	if !known || width <= 1 {
+		return
+	}
+	if source == "f32" || source == "f64" {
+		w.typeID(&oakType{kind: oakScalar, width: width, float: true})
+		return
+	}
+	w.scalarType(width, signed)
 }
 
 // integerLiteralOperand reports an integer literal, or one negated.
