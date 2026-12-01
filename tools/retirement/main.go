@@ -454,7 +454,8 @@ func brackets(line string) int {
 
 // addOak counts the theorems of one Oak source file under its directory:
 // spec/oak (the native law suite, which is the inventory's count of native
-// theorems), stdlib, prove, or elsewhere.
+// theorems), stdlib, prove, or elsewhere. A declaration is counted wherever
+// it is, so the last two also hold the inputs of tests and the examples.
 func (c *counts) addOak(name string, data []byte) {
 	n := oakTheorems(data)
 	if n == 0 {

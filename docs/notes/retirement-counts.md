@@ -42,7 +42,7 @@ continue. Each is implemented, with its rule, in
 | Lean files, lines, theorems | The `.lean` files under `spec/lean`. A theorem is a `theorem` or `lemma` declaration, found as the inventory's census found it: a reading of the source line by line, not a run of Lean. | [replace-lean.md](v1-roadmap-2026-12/replace-lean.md) §2 |
 | Hand-written | The theorems outside the generated checks. Those are the decoder batches (`Oak/ArmDecoderClassification`, `Oak/ArmDecoderPartition`) and the two fixture files beside `Oak/`. | the same |
 | Lean files elsewhere, theorems elsewhere | The `.lean` files outside `spec/lean`: the Sail bridge, the verification experiment and a few more. | not in the inventories |
-| `spec/oak`, `stdlib`, `prove` theorems, Oak theorems elsewhere | Declarations `name: theorem (` in `.oak` files, outside comments and strings (`docs/spec/125-verification.md` §2), by directory. `spec/oak` is the native law suite: the inventory's "native theorems". | replace-lean.md §2 |
+| `spec/oak`, `stdlib`, `prove` theorems, Oak theorems elsewhere | Declarations `name: theorem (` in `.oak` files, outside comments and strings (`docs/spec/125-verification.md` §2), by directory. `spec/oak` is the native law suite: the inventory's "native theorems". The rest are declarations and not a body of proofs: today those under `prove` are inputs of the prover's tests (`prove/testdata`), some of them false on purpose, and those elsewhere are regression cases and examples. | replace-lean.md §2 |
 | Model-checker jobs | Workflow jobs whose text names TLC, Apalache or Stateright. A job with a matrix is one job. | [model-checking.md](v1-roadmap-2026-12/model-checking.md) §2 |
 | Sail jobs | Workflow jobs whose text names Sail. | [instruction-models.md](v1-roadmap-2026-12/instruction-models.md) §2 |
 | Lean jobs | Workflow jobs whose text names Lean: the word `lean` or `lake` standing alone, or a download from `leanprover`. | replace-lean.md §1, row K6, which counts the workflow files |
@@ -52,8 +52,8 @@ continue. Each is implemented, with its rule, in
 | Lines beside it | The six files the inventory names beside it: `system_effects.go`, `rules.go`, `high_product.go`, `wordlevel.go`, `tail_step.go` and `loop_word.go` in `asm`. | the same, and its row E5 |
 | `asm` files | The Go files of `asm` that are not tests. The package also holds the assembler and the deciders, so this bounds the semantics; the inventory's "twelve new files" is its difference. | the same |
 
-A line is a newline, or a last line without one. The date is the commit's own,
-in UTC.
+Lines are a file's newlines, and one more for a last line that does not end
+in one. The date is the commit's own, in UTC.
 
 ## Where the counts and the inventories differ
 
@@ -63,7 +63,7 @@ hand-written theorems, with the same count as the census for each of the 1,220
 files; 467 native theorems; five jobs that run a model checker; three that run
 Sail; 28 TLA+ modules of 2,716 lines; 22 Sail files of 27,079 lines; 14,006
 lines of `asm/verify.go`. At `6152059b` it gives the inventories' numbers too,
-with one exception, and two of its columns need a caution.
+with one exception, and two columns need a caution.
 
 - **Lean lines at `6152059b`.** The inventories quote 139,497, which is the
   number of newlines; the census counts lines, and `Oak/ResourceFlow.lean` has
