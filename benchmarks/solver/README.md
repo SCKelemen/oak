@@ -1186,6 +1186,31 @@ the 12 hosted and 16 mixed ARM64 proof pairs, all 48 stress pairs per case,
 build commands, source and binary hashes, phase samples and oracle details.
 [ARM64 witness graph measurements](scalar-witness-graph-arm64-2026-11-30.json).
 
+## ARM64 binary BDD cache publication
+
+The binary cache writer takes a word offset into the arena. Oak can then inline
+the three stores into `bdd_apply`, removing a call and a 68-byte solver layout
+copy from every completed cache miss. The native worker's stack frame shrank
+from 384 to 304 bytes. Lean checks the slot and key from the production apply
+and restrict calls against the cache read-after-write theorem.
+
+| Full Oak proof | Median paired CPU change | 95% sign interval | Retired instructions |
+| --- | ---: | ---: | ---: |
+| Subtype completeness | −3.79% | −5.40% to −2.47% | −2.63% |
+| Subtype soundness | −5.53% | −6.80% to −3.13% | −2.86% |
+
+Each row covers 24 pairs on an Apple M5 Max with twelve native workers.
+Both proofs reproduced their clause and LRAT bytes. On the hosted C build,
+the CPU intervals included zero and instruction counts moved by less than
+0.02% in 20 pairs.
+
+Sixteen separate four-way rounds measured worker placement before the change.
+Holding the ten native SAT and certificate workers fixed, moving only
+`bdd_apply` to native code cost 21.80% CPU for completeness and 23.45% for
+soundness. Moving only `mk` cost 5.43% and 2.12%. Moving both cost 26.00%
+and 29.97%. Each contrast uses the same ten-worker baseline.
+[Raw samples, build identities, and certificate checks](bdd-cache-slot-arm64-2026-12-01.json).
+
 ## Witness checking, BDD batching and ARM64 span stores
 
 The baseline and candidate both execute twelve Oak-native solver workers on
