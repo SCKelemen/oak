@@ -11,13 +11,13 @@ both provers.
 What shows such a defect is a **twin**: the same program, rewritten in a
 way the specification says keeps its meaning. This suite takes each program
 the result differential records as built (`../differential/expected.tsv`),
-makes its twins, and puts each to two lanes:
+makes its twins, and has two lanes to put them to:
 
 - **the build**: the twin is built with `oak build` at its defaults and
   run, and held to the line recorded for the original;
-- **the session**: the twin is read by `oak repl`, the interpreter, which
-  then evaluates `main()`, and is held to what the session says of the
-  original in the same run.
+- **the session**, on request: the twin is read by `oak repl`, the
+  interpreter, which then evaluates `main()`, and is held to what the
+  session says of the original in the same run.
 
 A twin that gives another result, or that the compiler refuses, is a
 difference, and every difference is a finding: either of the compiler, or
@@ -43,9 +43,9 @@ each other.
 
 | Variable | Effect |
 | --- | --- |
-| `OAK_REGRESSIONS_TWINS=1` | Put every twin to both lanes and compare with `../differential/expected.tsv` and `ledger.tsv`. |
+| `OAK_REGRESSIONS_TWINS=1` | Build and run every twin and compare with `../differential/expected.tsv` and `ledger.tsv`. |
 | `OAK_REGRESSIONS_TWINS=update` | The same, and write `ledger.tsv` again instead of failing on a difference. |
-| `OAK_REGRESSIONS_TWINS_SESSION=0` | Leave the session lane out. Such a run compares and does not record. |
+| `OAK_REGRESSIONS_TWINS_SESSION=1` | Put the twins to the session lane too ("The session" below). Without it the lines of that lane are neither compared nor written again. |
 | `OAK_REGRESSIONS_TWINS_SEED=N` | Draw the shuffles and the samples from another seed. Such a run compares and does not record. |
 | `OAK_REGRESSIONS_JOBS=N` | Twins built and run at a time (default 4; `-parallel` bounds it too). |
 | `OAK_REGRESSIONS_OAK=path` | Test this `oak` executable instead of building one, as for the corpus. |
@@ -91,10 +91,10 @@ in the list.
 | `hoist-operand` | In each statement of a body, the call that is evaluated first below the statement's own expression is bound to a local on the line before, and the local stands in its place: a call whose result is a number or a `Bool`. | `docs/spec/10-syntax.md` section 3d |
 | `inline-local` | The other way: a local that holds the result of such a call and is read once, as the first thing the next statement evaluates, is taken away, and the call stands where it was read. | `docs/spec/10-syntax.md` section 3d |
 | `conditional-as-match` | Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for. One tree: built for one program in four. | `docs/spec/10-syntax.md` section 3a |
-| `match-as-conditional` | The other way: every match whose two arms are `true` and then `false` is written with positional branches. One tree: built for one program in four. | `docs/spec/10-syntax.md` section 3a |
+| `match-as-conditional` | The other way: every match whose two arms are `true` and then `false` is written with positional branches. One tree, and few programs have one: each is built. | `docs/spec/10-syntax.md` section 3a |
 | `block-around-tail` | In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer`. | `docs/spec/10-syntax.md` section 4c |
 | `while-by-indentation` | Every `while` body in braces is written by indentation. One tree: built for one program in four. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
-| `while-in-braces` | The other way: every `while` body written by indentation is put in braces. One tree: built for one program in four. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
+| `while-in-braces` | The other way: every `while` body written by indentation is put in braces. One tree, and few programs have one: each is built. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
 | `remove-unused` | A declaration of a body whose name the program spells nowhere else is taken away: a function, or a binding whose initializer is a literal, a conversion of one, or absent. | `docs/spec/10-syntax.md` sections 2, 3 and 3d |
 | `parenthesize-operands` | Every operand of an operator, every argument of a call and every index is put in parentheses, but one that begins its line. One tree: built for one program in four. | `docs/spec/20-types.md` section 11.3, "Grouping and evaluation order are semantics"; `docs/spec/10-syntax.md` sections 3b, 4a and 15 |
 | `rename-then-reorder` | Two together, for one program in four drawn from the seed: the names of the package and of the bodies are spelled another way, and then the declarations stand in the reverse order. | The sections of `rename-package`, `rename-locals` and `reverse-declarations` |
@@ -210,7 +210,9 @@ built: `TestTwinsFiles` fails for it, with no compiler, because either the
 parser reads two spellings of one tree as two, or the rewrite is wrong.
 That check is of every program. What reads one tree twice has one thing
 to say, so `TestTwins` builds these twins for one program in four, drawn
-from the seed.
+from the seed. The two that go from the longer spelling to the shorter
+(`match-as-conditional`, `while-in-braces`) apply to few programs, and each
+of those is built.
 
 A rewrite that does not read back the way it was meant makes no twin.
 
@@ -328,7 +330,7 @@ in a block of their own. Three things keep statements out of it:
 ## The programs
 
 The suite twins a program of the result differential when its line says
-`built` and the program ends: 602 of the 621 that are built. The other 19
+`built` and the program ends: 610 of the 629 that are built. The other 19
 are recorded as `timeout` and have no result to hold a twin to.
 
 A program that stands in a module (an `oak.mod` beside it or above it) is
@@ -359,14 +361,19 @@ The session is the cheap way to the interpreter, which is also what
 decides theorems for `oak prove`. It is given the program on its standard
 input, one declaration after the other as the file has them, and then
 `main()`, and what it answers to that is the program's value: `says 42`,
-or `says ERROR: assertion failed` for a trap.
+or `says ERROR: assertion failed` for a trap. A twin one of whose
+declarations the session does not take is `refused-session` with the first
+code the session reported: what it then says of `main()` follows from
+that.
 
 - The original is asked once, in the same run. Nothing records what the
   session says of a program, so a twin is held to its original and not to
   a file.
 - A program the session answers with a diagnostic gives nothing to hold a
-  twin to: the session did not run it. Its twins are put to the build
-  alone.
+  twin to: the session did not run it. Neither does one the session has
+  not answered for in twenty seconds: the interpreter takes minutes for a
+  loop of some hundred million turns that the built program runs in a
+  second. The twins of both are put to the build alone.
 - The session reads its input in order, so a twin whose declarations stand
   in another order, or in two files, is not put to it; nor is a program in
   a module.
@@ -388,17 +395,21 @@ LEDGER_EXAMPLE
 | transformation | The name of the rewrite. |
 | lane | `build` or `session`. |
 | original | On the build lane, the original's line of `expected.tsv`: status, exit, digest. On the session lane, what the session says of the original. |
-| twin | What the twin did, written the same way; for a refusal the first code (`refused-oak OAK-T1003`); `no-verdict` and how the compiler ended when it gave none. |
+| twin | What the twin did, written the same way; for a refusal the first code (`refused-oak OAK-T1003`, `refused-session OAK-P1001`); `no-verdict` and how the compiler ended when it gave none. |
 | where, owner, finding | From the block of `findings.txt` that claims the line: the section that says the twin means what the original means, who the line goes to, and the name of the block. |
 
 The file is written by `OAK_REGRESSIONS_TWINS=update` and never by hand.
 With a `-run` pattern the lines of the twins that ran are replaced and the
-others are kept. `findings.txt` is written by hand: a block for each
-finding, with the transformations it is about, optionally the programs,
-the lanes and what the twins gave, the section, the owner, and an account.
-`TestTwinsFiles` fails for a line no block claims and for a block that
-claims no line, so a difference is never recorded without what the
-specification says about it.
+others are kept, as are the lines of the session lane in a run without it.
+A line of seven fields is one written before the suite had lanes: it is
+read as a line of the build lane, so that a branch which took such a
+ledger in can write it again. `findings.txt` is written by hand: a block
+for each finding, with the transformations it is about, optionally the
+programs, the lanes and what the twins gave, the section, the owner, and
+an account. A finding about a transformation is also about the twins that
+apply it with others. `TestTwinsFiles` fails for a line no block claims
+and for a block that claims no line, so a difference is never recorded
+without what the specification says about it.
 
 ## When a twin differs
 
@@ -447,11 +458,11 @@ line of it here would say so. No line of the ledger is of that kind today.
 
 ## What it does not do
 
-- It puts a twin to the build and to the session. `oak prove` decides
-  theorems, and a twin is not put to it: that needs a theorem about each
-  program's result.
+- It puts a twin to the build and, on request, to the session. `oak prove`
+  decides theorems, and a twin is not put to it: that needs a theorem
+  about each program's result.
 - The session lane leaves out the twins it cannot read in order and the
-  programs it does not run.
+  programs it does not run, or not in twenty seconds.
 - Two transformations are composed for one program in four, in two
   combinations. The others are applied alone.
 - It does not twin a program that does not end, or one in a module that
