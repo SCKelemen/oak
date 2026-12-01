@@ -1,0 +1,10 @@
+// 2^127 + 2^74 + 1 is just past the tie between two f64 values, so it
+// rounds up, to the pattern 0x47e0000000000001. Converted a half at a
+// time, the high half, 2^63 + 2^10, is a tie of its own and rounds to
+// 2^63, the low bit is lost beside it, and the result is
+// 0x47e0000000000000, which is what the theorem claims. Until the
+// interpreter converted a u128 every prover left this claim open; the case
+// holds the conversion from then on.
+// theorem: twice
+// go: refuted
+twice: theorem () { u64_bits_f64(f64_round_u128((u128(1) << u128(127)) | (u128(1) << u128(74)) | u128(1))) == u64(0x47e0000000000000) }

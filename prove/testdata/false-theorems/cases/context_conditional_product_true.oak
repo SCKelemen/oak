@@ -1,0 +1,14 @@
+// A conditional checked against an expected type has that type, each arm
+// checked against it (docs/spec/20-types.md section 3.1), and an operator
+// hands the type expected of it to its left operand: in
+// `v: u16 = (b ? a | a) * (b ? a | a)` each arm widens to u16 first, and
+// the product of 200 and 200 is 40000. A reading that multiplies at the u8
+// of the arms and widens after has 64 and refutes this.
+// theorem: right
+// claim: true
+// go: decided
+right: theorem (b: Bool) {
+  a: u8 = u8(200)
+  v: u16 = (b ? a | a) * (b ? a | a)
+  v == u16(40000)
+}

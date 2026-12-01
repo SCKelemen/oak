@@ -1,0 +1,11 @@
+// A decimal literal is rounded once, from its decimal value, to the format
+// its context gives it (docs/spec/20-types.md section 11.3.2).
+// 8.46465253829956 lies just below the tie between two f32 values, so as
+// an f32 it rounds down, to the pattern 0x41076f37. A lexer that reads it
+// as an f64 first has the tie, rounds it to the even value above,
+// 0x41076f38, and refutes this.
+// theorem: once
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/f32-literal-twice/literal.oak
+once: theorem () { u32_bits_f32(f32(8.46465253829956)) == u32(0x41076f37) }

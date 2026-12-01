@@ -1,0 +1,9 @@
+// A float literal with no context of its own is an f64
+// (docs/spec/20-types.md section 11.3.2), so an intrinsic called on
+// literals alone is a call at f64, where 0x1p1000 is a finite number. No
+// f32 is that large, and a lowering that reads the call at f32 has an
+// infinity and refutes this.
+// theorem: huge_is_finite
+// claim: true
+// go: decided
+huge_is_finite: theorem () { is_finite(0x1p1000) }

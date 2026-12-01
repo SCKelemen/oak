@@ -1,0 +1,14 @@
+// A conditional checked against an expected type has that type, each arm
+// checked against it (docs/spec/20-types.md section 3.1), and an operator
+// hands the type expected of it to its left operand: in
+// `v: u16 = (b ? a | a) + a` the conditional is a u16, the right operand
+// widens to meet it, and the sum of 200 and 200 is 400. A reading that
+// adds at the u8 of the arms and widens after has 144 and refutes this.
+// theorem: right
+// claim: true
+// go: decided
+right: theorem (b: Bool) {
+  a: u8 = u8(200)
+  v: u16 = (b ? a | a) + a
+  v == u16(400)
+}
