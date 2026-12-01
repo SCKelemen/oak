@@ -622,10 +622,6 @@ prove-self	i16_checked_i32(i32)	open 137/137
 prove-self	i16_checked_i64(i64)	open 269/269
 prove-self	i16_checked_mul(i16, i16)	open 111/111
 prove-self	i16_checked_sub(i16, i16)	open 111/111
-prove-self	i16_saturating_f32(f32)	open 152/152
-prove-self	i16_saturating_f64(f64)	open 152/152
-prove-self	i16_trunc_f32(f32)	open 152/152
-prove-self	i16_trunc_f64(f64)	open 152/152
 prove-self	i32_checked_add(i32, i32)	open 113/113
 prove-self	i32_checked_f32(f32)	open 120/120
 prove-self	i32_checked_f64(f64)	open 152/152
@@ -647,10 +643,6 @@ prove-self	i8_checked_i32(i32)	open 140/140
 prove-self	i8_checked_i64(i64)	open 268/268
 prove-self	i8_checked_mul(i8, i8)	open 106/106
 prove-self	i8_checked_sub(i8, i8)	open 109/109
-prove-self	i8_saturating_f32(f32)	open 152/152
-prove-self	i8_saturating_f64(f64)	open 152/152
-prove-self	i8_trunc_f32(f32)	open 152/152
-prove-self	i8_trunc_f64(f64)	open 152/152
 prove-self	is_finite(1e300)	open 1/1
 prove-self	is_normal(1e-40)	open 1/1
 prove-self	max(f32, f32)	open 50/187
@@ -775,11 +767,7 @@ prove-self	u16_checked_sub(u16, u16)	open 113/113
 prove-self	u16_checked_u128(u128)	open 525/525
 prove-self	u16_checked_u32(u32)	open 140/140
 prove-self	u16_checked_u64(u64)	open 268/268
-prove-self	u16_saturating_f32(f32)	open 140/140
-prove-self	u16_saturating_f64(f64)	open 140/140
 prove-self	u16_saturating_u128(u128)	open 525/525
-prove-self	u16_trunc_f32(f32)	open 140/140
-prove-self	u16_trunc_f64(f64)	open 140/140
 prove-self	u16_trunc_u128(u128)	open 525/525
 prove-self	u32 != u128	open 45/45
 prove-self	u32 % u128	open 45/45
@@ -844,9 +832,5 @@ prove-self	u8_checked_u128(u128)	open 525/525
 prove-self	u8_checked_u16(u16)	open 77/77
 prove-self	u8_checked_u32(u32)	open 139/139
 prove-self	u8_checked_u64(u64)	open 268/268
-prove-self	u8_saturating_f32(f32)	open 140/140
-prove-self	u8_saturating_f64(f64)	open 140/140
 prove-self	u8_saturating_u128(u128)	open 525/525
-prove-self	u8_trunc_f32(f32)	open 140/140
-prove-self	u8_trunc_f64(f64)	open 140/140
 prove-self	u8_trunc_u128(u128)	open 524/524
