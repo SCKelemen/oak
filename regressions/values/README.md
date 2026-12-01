@@ -322,6 +322,9 @@ rows, is compared bit for bit.
 | `copysign(x, y)` with `x` narrower than `y`. The argument widens, which is a conversion between formats, and `copysign` then sets its sign. | Each gives a NaN with the sign of `y`: the outcome `+NaN` or `-NaN`. |
 | A result that reads the NaN a widened argument yields: `total_order` with a narrower argument that is a NaN, which orders that NaN ("at one of the two ends, which end and where within it unspecified"), and `copysign(x, y)` with `y` narrower than `x` and a NaN, which takes that NaN's sign. | Each gives a result the specification allows, false or true for `total_order` and `x` with either sign for `copysign`: the outcome `unspecified`. |
 
+With the recorded seed the second place is 22 rows and the third 63, all
+of them in the family `float-intrinsics-mixed`.
+
 **A trap is a value.** A lane that traps on a row where another gives a
 number disagrees with it.
 

@@ -507,20 +507,20 @@ prove-self	copysign(f32, f64)	open 22/150
 prove-self	copysign(f64, f32)	open 21/150
 prove-self	f16_bits_u16(u16)	open 74/74
 prove-self	f16_round_f32(f32)	open 686/686
-prove-self	f32 != f64	open 21/120
+prove-self	f32 != f64	open 21/150
 prove-self	f32 * f32	open 53/188
-prove-self	f32 * f64	open 47/120
+prove-self	f32 * f64	open 53/150
 prove-self	f32 + f32	open 48/188
-prove-self	f32 + f64	open 40/119
+prove-self	f32 + f64	open 46/149
 prove-self	f32 - f32	open 55/188
-prove-self	f32 - f64	open 43/120
+prove-self	f32 - f64	open 49/150
 prove-self	f32 / f32	open 55/188
-prove-self	f32 / f64	open 46/120
-prove-self	f32 < f64	open 23/120
-prove-self	f32 <= f64	open 22/120
-prove-self	f32 == f64	open 22/120
-prove-self	f32 > f64	open 24/120
-prove-self	f32 >= f64	open 22/120
+prove-self	f32 / f64	open 52/150
+prove-self	f32 < f64	open 23/150
+prove-self	f32 <= f64	open 22/150
+prove-self	f32 == f64	open 22/150
+prove-self	f32 > f64	open 24/150
+prove-self	f32 >= f64	open 22/150
 prove-self	f32(0.1000000000000000055511151231257827021181583404541015625)	open 1/1
 prove-self	f32(0.463376447558403)	open 1/1
 prove-self	f32(0x1.00000100000000000001p0)	open 1/1
@@ -551,20 +551,20 @@ prove-self	f32(f8e4m3)	open 256/256
 prove-self	f32(f8e5m2)	open 256/256
 prove-self	f32_round_f64(f64)	open 10/488
 prove-self	f32_round_u128(u128)	open 1452/1452
-prove-self	f64 != f32	open 23/120
-prove-self	f64 * f32	open 45/120
+prove-self	f64 != f32	open 23/150
+prove-self	f64 * f32	open 51/150
 prove-self	f64 * f64	open 55/187
-prove-self	f64 + f32	open 41/120
+prove-self	f64 + f32	open 47/150
 prove-self	f64 + f64	open 53/188
-prove-self	f64 - f32	open 40/120
+prove-self	f64 - f32	open 46/150
 prove-self	f64 - f64	open 53/188
-prove-self	f64 / f32	open 49/120
+prove-self	f64 / f32	open 55/150
 prove-self	f64 / f64	open 59/188
-prove-self	f64 < f32	open 20/119
-prove-self	f64 <= f32	open 20/120
-prove-self	f64 == f32	open 20/119
-prove-self	f64 > f32	open 22/120
-prove-self	f64 >= f32	open 20/120
+prove-self	f64 < f32	open 20/148
+prove-self	f64 <= f32	open 20/150
+prove-self	f64 == f32	open 20/149
+prove-self	f64 > f32	open 22/150
+prove-self	f64 >= f32	open 20/150
 prove-self	f64(0.1000000000000000055511151231257827021181583404541015625)	open 1/1
 prove-self	f64(0.463376447558403)	open 1/1
 prove-self	f64(0x1.00000100000000000001p0)	open 1/1
