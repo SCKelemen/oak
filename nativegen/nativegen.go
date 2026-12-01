@@ -6765,26 +6765,36 @@ func (g *generator) condition(expr ast.Expression, target string) error {
 
 var inverseCondition = map[string]string{"eq": "ne", "ne": "eq", "lo": "hs", "hs": "lo", "ls": "hi", "hi": "ls", "lt": "ge", "ge": "lt", "le": "gt", "gt": "le"}
 
-// unsignedOneBranch recognizes the exact unsigned comparison against one
-// whose branch is a zero/nonzero test. Oak.Forwarding.unsigned_lt_one_is_zero
-// is the local arithmetic equality; signed conditions and every other
-// immediate retain CMP so the transformation fails closed.
-func unsignedOneBranch(left, right asm.Operand, code string) (string, asm.Register, bool) {
+// compareZeroBranch selects a register zero test for an equivalent comparison
+// against an immediate. The #0 forms use the ARM64 condition lane. The
+// unsigned #1 identity also remains available to the translated RV lane.
+func compareZeroBranch(left, right asm.Operand, code string, arm64 bool) (string, asm.Register, bool) {
 	r, isRegister := left.(asm.Register)
-	one, isImmediate := right.(asm.Immediate)
+	imm, isImmediate := right.(asm.Immediate)
 	if !isRegister || (r.Class != asm.ClassW && r.Class != asm.ClassX) ||
 		r.Num < 0 || r.Num > 30 || r.ZeroRegister() || !isImmediate ||
-		one.Value != 1 || one.Shift != 0 || one.MSL {
+		imm.Shift != 0 || imm.MSL {
 		return "", asm.Register{}, false
 	}
-	switch code {
-	case "lo":
-		return "cbz", r, true
-	case "hs":
-		return "cbnz", r, true
-	default:
-		return "", asm.Register{}, false
+	switch imm.Value {
+	case 0:
+		if arm64 {
+			switch code {
+			case "ls":
+				return "cbz", r, true
+			case "hi":
+				return "cbnz", r, true
+			}
+		}
+	case 1:
+		switch code {
+		case "lo":
+			return "cbz", r, true
+		case "hs":
+			return "cbnz", r, true
+		}
 	}
+	return "", asm.Register{}, false
 }
 
 // conditionBranch evaluates a Bool expression and branches to target when
@@ -6905,7 +6915,7 @@ func (g *generator) conditionBranch(expr ast.Expression, target string, jumpIfFa
 					if jumpIfFalse {
 						code = inverseCondition[code]
 					}
-					if mnemonic, tested, zeroTest := unsignedOneBranch(left, right, code); zeroTest {
+					if mnemonic, tested, zeroTest := compareZeroBranch(left, right, code, !g.rvLane); zeroTest {
 						g.emit(mnemonic, tested, asm.Symbol{Name: target})
 						if computed >= 0 {
 							g.release(computed)
