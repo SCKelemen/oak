@@ -107,7 +107,7 @@ operands; every three of the checker's words as a name
 operation.
 
 `operations.tsv` records the answer: 845 operations today, and after them
-the 63 literals of "The literals" below.
+the 75 literals of "The literals" below.
 
 | Family | Operations | What |
 | --- | ---: | --- |
@@ -219,10 +219,11 @@ operations and says nothing about how a lane **reads a literal**. So each
 literal of the list `valueLiterals` is an operation of its own, without
 operands: `f32(8.46465253829956)`, observed through its bits like any
 other result, on every lane. A literal is converted to its type by one
-correct rounding of its exact value (section 11.3.2). These are the
-family `float-literals`, 63 operations of one row each; they are the
-suite's list, not the checker's, and the checker is asked to read each
-one.
+correct rounding of its exact value (section 11.3.2). The last two
+classes are an intrinsic called on literals alone, which the checker types
+at `f64` whatever `f32` would make of the literal. These are the family
+`float-literals`, 75 operations of one row each; they are the suite's
+list, not the checker's, and the checker is asked to read each one.
 
 | Class | Holds |
 | --- | --- |
@@ -235,6 +236,8 @@ one.
 | `literal-underflow` | Decimals below the smallest subnormal value: one that underflows to zero at both widths, and at each width one just below and one just above half the smallest subnormal value. |
 | `literal-negative-zero` | Zero and its negation, which a constructor reads as one literal. |
 | `literal-hexadecimal` | Hexadecimal literals: values both widths hold, the tie above one of binary32, and that tie with one more bit set beyond what binary64 holds, which rounds up once and down when it is rounded twice. |
+| `literal-arguments-bool` | A classification called on a literal alone, which is a call at f64 (section 11.3.5): of values that are subnormal or infinite at f32 and normal at f64, and of the two zeros in the total order. |
+| `literal-arguments-f64` | An intrinsic called on literals alone, whose result is an f64: a square root, an absolute value, a minimum, a rounding and a fused multiply-add of decimals that are not exact. |
 
 A literal that overflows its type is refused by the checker (`OAK-T1501`),
 on every lane alike, and is not a row.
@@ -471,10 +474,15 @@ committing it, as `../differential/README.md` describes for its file.
 
 - **It finds disagreements and does not say which lane is right.** That is
   `findings.txt`, by hand. A defect that every lane shares is not found.
-- **One operation at a time.** An expression of several operations is the
-  differential fuzz's (`compiler/differential_float_test.go`,
-  `compiler/differential_integer_test.go`), which compares the interpreter
-  with the C lane.
+- **One operation at a time, and no composition.** The suite does not
+  put operations together, and two classes of defect found while it was
+  written need that: a conditional typed by its context (`v: u16 = -(b ?
+  a | a)` over `u8` values) and a saturating or trapping arithmetic call
+  inside a larger body. Both came from a generator of typed expressions
+  run against the native validator. An expression of several operations
+  is also the differential fuzz's (`compiler/differential_float_test.go`,
+  `compiler/differential_integer_test.go`), which compares the
+  interpreter with the C lane.
 - **Closed theorems.** A prover is asked about an operation at given
   operands, which its exhaustive rung settles by evaluating. A theorem
   with a parameter, which the bit-level rung decides, is not asked, so

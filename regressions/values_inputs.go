@@ -765,6 +765,10 @@ type valueLiteralClass struct {
 	// each is read at.
 	Literals []string
 	Types    []string
+	// Calls marks a class whose entries are whole expressions, an
+	// intrinsic called on literals alone, and whose one type is the type
+	// of each result.
+	Calls bool
 }
 
 // valueLiterals are the literals, by class (docs/spec/20-types.md section
@@ -828,6 +832,20 @@ var valueLiterals = []valueLiteralClass{
 		Literals: []string{"0x1.8p1", "0x1p-126", "0x1.fffffep127", "0x1p-149", "0x1.000001p0", "0x1.00000100000000000001p0"},
 		Types:    []string{"f32", "f64"},
 	},
+	{
+		Name:     "literal-arguments-bool",
+		Sentence: "A classification called on a literal alone, which is a call at f64 (section 11.3.5): of values that are subnormal or infinite at f32 and normal at f64, and of the two zeros in the total order.",
+		Literals: []string{"is_normal(0x1p-130)", "is_finite(0x1p1000)", "is_infinite(0x1p1000)", "is_normal(1e-40)", "is_finite(1e300)", "is_nan(0.0)", "total_order(-0.0, 0.0)"},
+		Types:    []string{"Bool"},
+		Calls:    true,
+	},
+	{
+		Name:     "literal-arguments-f64",
+		Sentence: "An intrinsic called on literals alone, whose result is an f64: a square root, an absolute value, a minimum, a rounding and a fused multiply-add of decimals that are not exact.",
+		Literals: []string{"sqrt(2.0)", "abs(-0.0)", "min(0.1, 0.2)", "floor(-0.5)", "fma(0.1, 10.0, -1.0)"},
+		Types:    []string{"f64"},
+		Calls:    true,
+	},
 }
 
 // valueLiteralOperations are the literals as operations: each literal at
@@ -836,6 +854,10 @@ func valueLiteralOperations() []valueOperation {
 	var ops []valueOperation
 	for _, class := range valueLiterals {
 		for _, literal := range class.Literals {
+			if class.Calls {
+				ops = append(ops, valueOperation{Family: familyLiterals, Template: literal, Result: class.Types[0]})
+				continue
+			}
 			for _, name := range class.Types {
 				ops = append(ops, valueOperation{Family: familyLiterals, Template: name + "(" + literal + ")", Result: name})
 			}
