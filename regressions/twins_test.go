@@ -230,9 +230,12 @@ main: (): i32 = i32_bits_u32(first(u32(1)))
 			name: "a name a body declares and the package declares too is the package's to rename",
 			source: `seven: (): u32 = u32(7)
 
-use: (seven: u32, other: u32): u32 = seven + other
+use: (other: u32): u32 {
+  seven: (): u32 = u32(1)
+  seven() + other
+}
 
-main: (): i32 = i32_bits_u32(use(u32(1), seven()))
+main: (): i32 = i32_bits_u32(use(seven()))
 `,
 			locals: []string{"other"},
 			whole:  []string{"seven", "use"},

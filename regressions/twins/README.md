@@ -138,7 +138,7 @@ Comments, white space and the layout of every line that is not rewritten
 are the original's. Each twin is then read again by the parser and held to
 the tree it was meant to have: the original's declarations with the new
 spellings, the original's declarations in the other order, the original's
-declarations and the new ones after them. A rewrite that does not read
+declarations with the new ones among them. A rewrite that does not read
 back that way makes no twin.
 
 ### The names that are not rewritten
@@ -183,8 +183,9 @@ main: (): i32 = i32_bits_u32(pick(u32(1), u32(2)))
 Where it stands says nothing (`docs/spec/83-modules.md` section 2), and
 that is the point of the place: a compiler that reads the declarations in
 order meets the copy after the original and before the calls further down.
-At the end of the file, the twin of this program gave 1 with the compiler
-that gives 2 here.
+With the compiler of 2026-12-01 this twin gives 2, and gives 1, as the
+source says, when the added function stands at the end of the file or
+before `pick`.
 
 The copy has **another body**, so that a compiler which takes the copy for
 the original gives another result: a constant for a result that is a
@@ -220,6 +221,12 @@ result is observed"). One thing is read another way: a compiler that ends
 with neither an executable nor a refusal gives the differential no result,
 and gives this suite one (`no-verdict exit:70`), since the original was
 built.
+
+The verdict of `oak vet` is held with the build. `oak vet` is every
+semantic gate without generating code, and `oak build` passes the same
+gates before it emits: a twin that the front end refuses is a line
+`refused-oak` with the code of the refusal, and one that `oak vet` accepts
+and the C compiler refuses is a line `refused-c`.
 
 ## The ledger
 
