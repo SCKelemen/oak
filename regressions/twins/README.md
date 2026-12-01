@@ -35,11 +35,13 @@ ledger does not hold, and for a line of the ledger that no longer differs.
 OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
 ```
 
-PASS_TAKES So it does not run with `go test ./regressions`; the variable
-turns it on. Without it the test is skipped, and `TestTwinsFiles`
-(`../twins_test.go`) alone runs: it makes every twin, with no compiler, in
-about fifteen seconds, and holds the ledger, the findings and this page to
-each other.
+A pass makes 3,823 twins of 610 programs, builds and runs each, and gives
+1,767 of them to the session: about eighteen minutes at four jobs, and as
+much processor time, on a host that was busy with other work (2026-12-01).
+So it does not run with `go test ./regressions`; the variable turns it on. Without it the test is
+skipped, and `TestTwinsFiles` (`../twins_test.go`) alone runs: it makes
+every twin, with no compiler, in about ten seconds, and holds the ledger,
+the findings and this page to each other.
 
 | Variable | Effect |
 | --- | --- |
@@ -62,8 +64,11 @@ OAK_REGRESSIONS_TWINS=1 go test ./regressions -run 'TestTwins//verify-language/t
 
 With `-v`, the first line of the test's log names the seed and the last
 counts the twins of each transformation and says how many differ on each
-lane, how many observations gave no result, and how long the longest build
-and the longest run took. `go test ./regressions -run TestTwinsFiles -v`
+lane, how many twins the session lane compared and left out, how many
+observations gave no result, the processor time of the pass and of its
+sessions, and how long the longest build and the longest run took. The log
+of a program's first twin says why the program is not put to the session
+lane, when it is not. `go test ./regressions -run TestTwinsFiles -v`
 counts the twins without building one, and says for each transformation why
 programs have no twin of it.
 
@@ -381,7 +386,19 @@ that.
   in another order, or in two files, is not put to it; nor is a program in
   a module.
 
-SESSION_COUNT
+In the pass that recorded the ledger the session lane compared 1,767
+twins and left out 370: those of 89 programs the session does not run and
+of 9 it takes more than five seconds of processor time for.
+
+A session reads lines, and a file is not always the lines a session takes
+(`docs/spec/115-tooling.md` section 1: an input is one line, or several
+when a line stops inside a construct). A sum type whose variants each
+begin a line ends, as an input, after its first variant, and the session
+has a type of one variant and then a line it cannot read. Such a program
+is among those the session does not run, by the chapter's own rule, and it
+is no line of the ledger. What is a line is a twin the session does not
+take inside braces that are still open, where the chapter says the input
+goes on.
 
 ## The ledger
 
@@ -389,7 +406,8 @@ SESSION_COUNT
 original gives, eight fields separated by tabs:
 
 ```
-LEDGER_EXAMPLE
+cases/post-review/d20-generic-return-in-record-field.oak	block-around-tail	build	built 42 e3b0c44298	refused-oak OAK-T1101	docs/spec/10-syntax.md sections 2e and 4c	the parser's lowering of returns (parser/return.go)	return-in-bare-block
+cases/post-review/d20-generic-return-in-record-field.oak	block-around-tail	session	says 42	refused-session OAK-T1101	docs/spec/10-syntax.md sections 2e and 4c	the parser's lowering of returns (parser/return.go)	return-in-bare-block
 ```
 
 | Field | Value |
