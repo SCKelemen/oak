@@ -447,6 +447,7 @@ import Oak.BDDUniqueARM64Key
 import Oak.BDDUniqueARM64Probe
 import Oak.BDDUniqueARM64Hit
 import Oak.BDDUniqueARM64Miss
+import Oak.BDDUniqueProbeBound
 import Oak.BDDUniqueARM64Entry
 import Oak.BDDUniqueARM64Exhaust
 import Oak.BddComplement

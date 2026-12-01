@@ -178,6 +178,8 @@ jobs:
           lake env lean CheckBDDUniqueARM64Key.lean
           lake env lean CheckBDDUniqueARM64Probe.lean
           lake env lean CheckBDDUniqueARM64Hit.lean
+          lake build Oak.BDDUniqueProbeBound
+          lake env lean CheckBDDUniqueProbeBound.lean
           lake env lean CheckBDDUniqueARM64Miss.lean
           lake env lean CheckBDDUniqueARM64Entry.lean
           lake env lean CheckBDDUniqueARM64Exhaust.lean
