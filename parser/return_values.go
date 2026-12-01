@@ -478,7 +478,7 @@ func (lr *returnLowering) prepareReturnQuantifier(q *ast.QuantifierExpression) a
 		return q
 	}
 	if !lr.unit && lr.returnType == nil {
-		lr.p.addErrorAtToken(&q.Token, "a value returned from quantified iteration needs the function's return type annotated")
+		lr.p.addCodedErrorAtToken(&q.Token, CodeReturnRule, "a value returned from quantified iteration needs the function's return type annotated")
 		return q
 	}
 	lr.replaceQuantifierReturns(body, !q.Universal)

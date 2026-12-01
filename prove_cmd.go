@@ -14,6 +14,7 @@ import (
 	"github.com/SCKelemen/clix/v2"
 
 	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
@@ -587,6 +588,18 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 		}
 	}
 	if !crossCheck {
+		// Without the comparison, a theorem the shell made no row for would
+		// pass unseen: it is an open row of its own, and the run is not
+		// clean. With --cross go the comparison reports it as missing. A
+		// file the shell refused whole (status 2) says so already.
+		if missing := selfMissingRows(rows, model); code < 2 && len(missing) != 0 {
+			for _, row := range missing {
+				fmt.Fprintln(stdout, row)
+			}
+			if code == 0 {
+				code = 1
+			}
+		}
 		return code
 	}
 	// The Go ladder reuses the successfully checked model, row by row.
@@ -734,6 +747,36 @@ func compareSelfProveRows(rows string, results []prove.Result, stdout io.Writer)
 	}
 	fmt.Fprintf(stdout, "oak prove: the Go ladder agrees on %d of %d rows\n", agreed, len(results))
 	return valid
+}
+
+// selfMissingRows is an open row for each theorem of the checked model that
+// the shell's rows do not name, in declaration order. The protocols'
+// generated obligations (ProtocolProof) are reported through their
+// invariant's and their guards' rows, by the shell as by the ladder, and
+// are not asked for.
+func selfMissingRows(rows string, model *compiler.SemanticModel) []string {
+	named := map[string]bool{}
+	for _, line := range strings.Split(rows, "\n") {
+		// The ten-byte status column, then the name and ": ".
+		if len(line) > 10 {
+			if colon := strings.Index(line[10:], ": "); colon > 0 {
+				named[line[10:10+colon]] = true
+			}
+		}
+	}
+	var missing []string
+	for _, stmt := range model.Tree.Root.Statements {
+		fn, isFn := stmt.(*ast.FunctionStatement)
+		if !isFn || !fn.Theorem || fn.Name == nil || fn.ProtocolProof != nil || named[fn.Name.Value] {
+			continue
+		}
+		reason := "the Oak shell made no row for this theorem"
+		if op, isLaw := prove.IsLawObligation(fn.Name.Value); isLaw {
+			reason = fmt.Sprintf("a law of %s, whose obligation the Oak shell does not state yet", op)
+		}
+		missing = append(missing, fmt.Sprintf("%-10s%s: %s", prove.Open, fn.Name.Value, reason))
+	}
+	return missing
 }
 
 // snapshotLawSource gives the self-hosted shell the exact bytes checked by

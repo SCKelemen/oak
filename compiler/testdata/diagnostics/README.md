@@ -4,9 +4,11 @@ Each `.oak` file is compiled through the public `Compilation.EmitC()` pipeline a
 
 Filename contract:
 
-`<case>[.strict].error.<syntax|modules|typecheck|layout|static_assert|borrowcheck|discipline|effects|patterns|values>.<OAK-X0000>.oak`
+`<case>[.strict].error.<source|syntax|modules|typecheck|layout|static_assert|borrowcheck|discipline|effects|patterns|values>.<OAK-X0000>.oak`
 
-A `syntax` case is rejected by the parser, before any checking: its diagnostics are the parser's own, with the file, line and column of each. There is one case for every core syntax code (`OAK-P1001` to `OAK-P1007`), and one for a REPL directive in a source file. A case of a later phase keeps its statements inside a function, because a statement at the top level of a file is itself a syntax error (`OAK-P1007`).
+A `source` case is a file the compiler does not read as text: its bytes are not valid UTF-8 (`OAK-S0501`), and the diagnostic names the line and column of the first byte that is not. The case is not text either, so an editor that normalizes encodings must leave it alone.
+
+A `syntax` case is rejected by the parser, before any checking: its diagnostics are the parser's own, with the file, line and column of each. There is one case for every core syntax code (`OAK-P1001` to `OAK-P1007`, `OAK-P1010` to `OAK-P1012`), and one for a REPL directive in a source file. A case of a later phase keeps its statements inside a function, because a statement at the top level of a file is itself a syntax error (`OAK-P1007`).
 
 A `modules` case is a file that compiles alone and breaks an import rule of a file (`docs/spec/83-modules.md` §3): the check stage reports it before the library is spliced in, at the import, with the file, line and column. A program that imports a package by path is loaded as a package and is not a case of this corpus; `compiler/e2e_modules_test.go` and `compiler/import_rules_test.go` hold those.
 

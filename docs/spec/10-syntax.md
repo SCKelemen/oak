@@ -330,7 +330,8 @@ The rules: `return` is legal only inside a function body (a function
 literal owns its returns); a value in a unit function, or none in a valued
 one, is a diagnostic at the `return`; a value returned from inside a loop
 of a function literal without a return annotation needs the annotation
-(the cell needs a type; a guard clause does not). Type errors surface
+(the cell needs a type; a guard clause does not). A `return` that breaks
+one of these rules is `OAK-P1011`. Type errors surface
 through the ordinary checker on the lowered form. The names
 The lowering chooses fresh names for its temporaries. In single-file
 programs these spellings keep their source meaning. Package sources follow
@@ -552,7 +553,7 @@ Rules:
   (`cond ? f(a | b) | c` calls `f` with `a | b`; a block arm's
   statements read `|` as the operator); everywhere else, bare `|` is
   bitwise or. A Bool conditional has two arms, so a third
-  bare `|` after them is a **parse error** that names the fix
+  bare `|` after them is a **parse error** (`OAK-P1012`) that names the fix
   (`cond ? a | b | c` used to parse as `(cond ? a | b) | c`, an or over
   the whole conditional — the F16 misreading; it no longer parses).
 

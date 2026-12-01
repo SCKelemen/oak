@@ -53,7 +53,7 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 	tok := p.currentToken
 	p.sawReturn = true
 	if p.functionDepth == 0 {
-		p.addErrorAtCurrentToken("return is only allowed inside a function body")
+		p.addCodedErrorAtToken(&p.currentToken, CodeReturnRule, "return is only allowed inside a function body")
 	}
 	if p.peekTokenIs(token.RBRACE) || p.peekTokenIs(token.PIPE) || p.peekTokenIs(token.SEMI) || p.peekTokenIs(token.EOF) || p.peekToken.Line != tok.Line {
 		return &ast.ReturnStatement{Token: tok}
@@ -366,7 +366,7 @@ func (lr *returnLowering) saveReturn(ret *ast.ReturnStatement) []ast.Statement {
 		}
 		if ret.Value != nil {
 			if lr.returnType == nil {
-				lr.p.addErrorAtToken(&ret.Token, "a return with a value inside a loop needs the function's return type annotated")
+				lr.p.addCodedErrorAtToken(&ret.Token, CodeReturnRule, "a return with a value inside a loop needs the function's return type annotated")
 			}
 			lr.usesCell = true
 			out = append(out, &ast.AssignmentStatement{Token: ret.Token, Name: lr.ident(returnCell, ret.Token), Value: ret.Value})
@@ -577,11 +577,11 @@ func (lr *returnLowering) checkValue(ret *ast.ReturnStatement) bool {
 		return true
 	}
 	if lr.unit && ret.Value != nil {
-		lr.p.addErrorAtToken(&ret.Token, "a unit function returns no value; write `return`")
+		lr.p.addCodedErrorAtToken(&ret.Token, CodeReturnRule, "a unit function returns no value; write `return`")
 		return false
 	}
 	if !lr.unit && ret.Value == nil {
-		lr.p.addErrorAtToken(&ret.Token, "return needs the function's value; write `return e`")
+		lr.p.addCodedErrorAtToken(&ret.Token, CodeReturnRule, "return needs the function's value; write `return e`")
 		return false
 	}
 	return true

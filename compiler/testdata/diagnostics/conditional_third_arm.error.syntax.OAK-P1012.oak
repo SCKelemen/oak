@@ -1,0 +1,7 @@
+main: (): i32 {
+  flags: u32 = 6
+  kind: u32 = 1
+  ready: Bool = true
+  both: u32 = ready ? flags | kind | u32(0)
+  both == u32(7) ? 0 | 1
+}

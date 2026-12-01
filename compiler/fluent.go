@@ -28,7 +28,7 @@ func lowerStdlibFluent(program *ast.Program, names libraryNames) error {
 		}
 		target, err := names.resolve(name.Value)
 		if err != nil {
-			return nil, fmt.Errorf("fluent call .%s: %w", name.Value, err)
+			return nil, sugarImportError(name, fmt.Sprintf("fluent call .%s: %v", name.Value, err))
 		}
 		lowered := *call
 		lowered.Function = &ast.Identifier{Token: name.Token, Value: target}
