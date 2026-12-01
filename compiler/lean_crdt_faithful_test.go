@@ -336,10 +336,11 @@ emit_nodes: (nodes: []crdt.SeqNode): () {
   }
 }
 
-run_seq_merge: (dst: [*]crdt.SeqNode, dv: [*]u64, a: []crdt.SeqNode, ca: u32, av: []u64, b: []crdt.SeqNode, cb: u32, bv: []u64): u32 {
-  merged: Result[u32, crdt.Error] = crdt.seq_merge(dst, dv, a[u32(0):ca], av, b[u32(0):cb], bv)
+run_seq_merge: (dst: [*]crdt.SeqNode, dv: [*]u64, dx: [*]u32, a: []crdt.SeqNode, ca: u32, av: []u64, b: []crdt.SeqNode, cb: u32, bv: []u64): u32 {
+  merged: Result[u32, crdt.Error] = crdt.seq_merge(dst, dv, dx, a[u32(0):ca], av, b[u32(0):cb], bv)
   emit(code_u32(merged))
   emit(u64(value_u32(merged, u32(0))))
+  emit(u64(dx[0]))
   i: u32 = 0
   while i < len(dst) {
     emit(dst[i].id)
@@ -706,12 +707,12 @@ def seqShow (nodes : Array SeqNode) (n : UInt32) (vv : Array UInt64) (index : Ar
 def caseSeq (cap : Nat) (a b : Array (UInt32 × Bool)) : String := Id.run do
   let some (na, va, xa, ca) := seqBuild 0 a | return "none"
   let some (nb, vb, _, cb) := seqBuild 1 b | return "none"
-  let some (merged, dst, dv) :=
-    seq_merge (Array.replicate cap blankNode) (zeros 2) (na.extract 0 ca.toNat) va (nb.extract 0 cb.toNat) vb fuel
+  let some (merged, dst, dv, mx) :=
+    seq_merge (Array.replicate cap blankNode) (zeros 2) (zeros32 (4 * cap + 2)) (na.extract 0 ca.toNat) va (nb.extract 0 cb.toNat) vb fuel
     | return "none"
   let n := v32 0 merged
   let some (indexed, dx, _) :=
-    seq_index (dst.extract 0 n.toNat) (zeros32 (4 * cap + 2)) (zeros32 (6 * cap + 2)) fuel | return "none"
+    seq_index (dst.extract 0 n.toNat) mx (zeros32 (6 * cap + 2)) fuel | return "none"
   let some shown := seqShow dst n dv dx cap | return "none"
   let mut nodes := na
   let mut vv := va
@@ -726,7 +727,7 @@ def caseSeq (cap : Nat) (a b : Array (UInt32 × Bool)) : String := Id.run do
     text := text ++ r32 r
     count := v32 count r
   let some shown2 := seqShow nodes count vv index 16 | return "none"
-  return r32 merged ++ ns dst ++ hxs dv ++ r32 indexed ++ shown ++ text ++ shown2
+  return r32 merged ++ hx (mx.getD 0 0).toUInt64 ++ ns dst ++ hxs dv ++ r32 indexed ++ shown ++ text ++ shown2
 
 def bytes (n : Nat) : Array UInt8 := Array.replicate n 0
 def hbs (xs : Array UInt8) : String := String.join (xs.toList.map (fun b => hx b.toUInt64))
@@ -962,7 +963,7 @@ func crdtFaithfulPrograms(random *rand.Rand) (oak, lean string, lines int) {
 		fmt.Fprintf(&o, "  a: [16]crdt.SeqNode\n  av: [2]u64\n  ax: [66]u32\n  b: [16]crdt.SeqNode\n  bv: [2]u64\n  bx: [66]u32\n  out2: [16]u64\n")
 		fmt.Fprintf(&o, "  at: [%d]u64 = %s\n  bt: [%d]u64 = %s\n", max(len(a), 1), oakWords(a), max(len(b), 1), oakWords(b))
 		fmt.Fprintf(&o, "  ca: u32 = build_seq(span(&a), span(&av), span(&ax), u32(0), view(&at), u32(%d))\n  cb: u32 = build_seq(span(&b), span(&bv), span(&bx), u32(1), view(&bt), u32(%d))\n", na, nb)
-		fmt.Fprintf(&o, "  n: u32 = run_seq_merge(span(&dst), span(&dv), view(&a), ca, view(&av), view(&b), cb, view(&bv))\n  run_seq_index(view(&dst), n, span(&dx), span(&sc))\n  run_seq_show(view(&dst), n, view(&dv), view(&dx), span(&out))\n")
+		fmt.Fprintf(&o, "  n: u32 = run_seq_merge(span(&dst), span(&dv), span(&dx), view(&a), ca, view(&av), view(&b), cb, view(&bv))\n  run_seq_index(view(&dst), n, span(&dx), span(&sc))\n  run_seq_show(view(&dst), n, view(&dv), view(&dx), span(&out))\n")
 		fmt.Fprintf(&o, "  m: u32 = run_seq_apply(span(&a), ca, span(&av), span(&ax), view(&b), cb)\n  run_seq_show(view(&a), m, view(&av), view(&ax), span(&out2))\n  newline()\n")
 		end()
 		fmt.Fprintf(&l, "  IO.println (caseSeq %d %s %s)\n", capacity, leanA, leanB)

@@ -28,10 +28,13 @@ of `Oak.Stdlib.IntrusiveHashSet`.
   `hash_try_erase_table`: on a `Table`, for every hook index, the
   safe-mode form returns the stated error with both arrays unchanged, or
   `Ok` with the effect of the normal-mode form.
-- `try_erase_stale_drops_member` (evaluated by the kernel): the check of
-  `hash_try_erase` is `prev != i`, which a hook that is in no chain of
-  this bucket array can pass; the erase then cuts a member out of its
-  chain and the result still passes `hash_validate`.
+- `hash_holds_spec`: the membership walk of `hash_try_erase` returns true
+  exactly for a hook in a chain of this bucket array. So
+  `hash_try_erase_table` covers every hook index: a hook in no chain,
+  whatever its links are, gets `Err NotLinked` and nothing changes.
+- `try_erase_stale_refused` (evaluated by the kernel): a hook in no chain
+  whose `prev` link names a member is refused and both arrays are
+  unchanged.
 -/
 
 namespace Oak.Stdlib.Intrusive.HashSet
@@ -772,15 +775,96 @@ theorem hash_erase_total (buckets : Array UInt32) (nodes : Array HashNode) (i : 
   dsimp only
   split <;> split <;> exact ⟨_, _, rfl⟩
 
-/-- `hash_try_erase` on a table, for every hook index: out of range and
-an unlinked hook are reported with both arrays unchanged; a member is
-erased. A hook that is linked and in no chain of this table is not covered
-(`try_erase_stale_drops_member`). -/
+/-! ### `hash_holds`: the membership walk of `hash_try_erase` -/
+
+theorem holds_loop (nodes : Array HashNode) (i : UInt32) (hn : nodes.size < 4294967296)
+    (hi : i.toNat < nodes.size) :
+    ∀ (xs : List Nat) (p : Nat) (x steps : UInt32) (fuel : Nat),
+    Chain (Nx nodes) (Pv nodes) nodes.size p x.toNat xs →
+    steps.toNat + xs.length ≤ nodes.size → xs.length < fuel →
+    ∃ r s, hash_holds.loop1 nodes i nodes.size.toUInt32 x steps fuel = some (r, s) ∧
+      (r = i ↔ i.toNat ∈ xs) := by
+  intro xs
+  induction xs with
+  | nil =>
+    intro p x steps fuel h _ hf
+    cases fuel with
+    | zero => simp at hf
+    | succ fuel =>
+      have hx : x.toNat = NILn := h
+      have h2 : ¬ x < nodes.size.toUInt32 := by
+        rw [UInt32.lt_iff_toNat_lt, usz hn, hx]
+        unfold NILn
+        omega
+      have hxi : x ≠ i := by
+        intro c
+        rw [c] at hx
+        unfold NILn at hx
+        omega
+      rw [hash_holds.loop1, if_neg (by simp [h2])]
+      exact ⟨x, steps, rfl, by simp [hxi]⟩
+  | cons y ys ih =>
+    intro p x steps fuel h hs hf
+    cases fuel with
+    | zero => simp at hf
+    | succ fuel =>
+      obtain ⟨hxy, hy, _, ht⟩ := h
+      simp only [List.length_cons] at hs hf
+      rw [hash_holds.loop1]
+      by_cases hxi : x = i
+      · rw [if_neg (by simp [hxi])]
+        exact ⟨x, steps, rfl, by simp [hxi, ← hxy]⟩
+      · have h2 : x < nodes.size.toUInt32 := by
+          rw [UInt32.lt_iff_toNat_lt, usz hn, hxy]
+          exact hy
+        have h3 : steps < nodes.size.toUInt32 := by
+          rw [UInt32.lt_iff_toNat_lt, usz hn]
+          omega
+        rw [if_pos (by simp [hxi, h2, h3])]
+        dsimp only
+        have hne : i.toNat ≠ y := fun c => hxi (UInt32.toNat_inj.mp (hxy.trans c.symm))
+        obtain ⟨r, s, e, hr⟩ := ih x.toNat (nodes.getD x.toNat (default : HashNode)).next
+          (steps + 1) fuel (by rw [hxy]; exact ht) (by rw [add1 _ (by omega)]; omega) (by omega)
+        exact ⟨r, s, e, by rw [hr]; simp [hne]⟩
+
+/-- **`hash_holds` decides membership of the set**: on a table and a hook
+index in range it returns true exactly when the hook is in a chain,
+whatever the links of a hook outside the chains are; nothing changes. -/
+theorem hash_holds_spec {buckets : Array UInt32} {nodes : Array HashNode} {ch : Nat → List Nat}
+    (t : Table buckets nodes ch) {i : UInt32} (hi : i.toNat < nodes.size) {fuel : Nat}
+    (hf : nodes.size < fuel) :
+    ∃ r, hash_holds buckets nodes i fuel = some (r, buckets, nodes) ∧
+      (r = true ↔ ∃ b, i.toNat ∈ ch b) := by
+  have hb := ix_lt t.bpos t.bsz (Hs nodes i.toNat)
+  have hl := t.length_le (ix buckets (Hs nodes i.toNat))
+  obtain ⟨r, s, e, hr⟩ := holds_loop nodes i t.nsz hi (ch (ix buckets (Hs nodes i.toNat))) NILn
+    (buckets.getD (ix buckets (Hs nodes i.toNat)) (0 : UInt32)) 0 fuel (t.chain _ hb)
+    (by have : (0 : UInt32).toNat = 0 := rfl; omega) (by omega)
+  refine ⟨r == i, ?_, ?_⟩
+  · unfold hash_holds hash_bucket
+    simp only [bind, Option.bind, pure]
+    have e' : hash_holds.loop1 nodes i nodes.size.toUInt32 (buckets.getD
+        (((nodes.getD i.toNat (default : HashNode)).hash.toUInt32) &&&
+          ((buckets.size.toUInt32) - (1 : UInt32))).toNat (0 : UInt32)) 0 fuel = some (r, s) := e
+    rw [e']
+  · rw [beq_iff_eq, hr]
+    constructor
+    · exact fun h => ⟨_, h⟩
+    · rintro ⟨b, h⟩
+      have := (t.mem h).2.1
+      rw [this]
+      exact h
+
+/-- `hash_try_erase` on a table, for every hook index, with fuel above the
+number of hooks: out of range is reported; a hook in no chain (unlinked,
+holding stale links, or linked under another bucket array) is reported as
+`NotLinked`; both leave the arrays unchanged. A member is erased. -/
 theorem hash_try_erase_table {buckets : Array UInt32} {nodes : Array HashNode}
-    {ch : Nat → List Nat} (t : Table buckets nodes ch) (i : UInt32) (fuel : Nat) :
+    {ch : Nat → List Nat} (t : Table buckets nodes ch) (i : UInt32) {fuel : Nat}
+    (hf : nodes.size < fuel) :
     ∃ r buckets' nodes', hash_try_erase buckets nodes i fuel = some (r, buckets', nodes') ∧
       (nodes.size ≤ i.toNat → r = .Err .OutOfBounds ∧ buckets' = buckets ∧ nodes' = nodes) ∧
-      (i.toNat < nodes.size → Pv nodes i.toNat = i.toNat →
+      (i.toNat < nodes.size → (∀ b, i.toNat ∉ ch b) →
         r = .Err .NotLinked ∧ buckets' = buckets ∧ nodes' = nodes) ∧
       (∀ b0, i.toNat ∈ ch b0 → r = .Ok i ∧ ∃ pre post, ch b0 = pre ++ i.toNat :: post ∧
         Table buckets' nodes' (upd ch b0 (pre ++ post)) ∧ Hs nodes' = Hs nodes ∧
@@ -803,28 +887,34 @@ theorem hash_try_erase_table {buckets : Array UInt32} {nodes : Array HashNode}
           = false := by simp [h1, hbne]
       have k2 : ((nodes.getD i.toNat (default : HashNode)).prev == i) = false := by
         rw [beq_eq_false_iff_ne]; exact hprev
+      obtain ⟨hr, eh, hiff⟩ := hash_holds_spec t hi hf
       by_cases hmem : ∃ b0, i.toNat ∈ ch b0
       · obtain ⟨b0, hin⟩ := hmem
+        have hrt : hr = true := hiff.mpr ⟨b0, hin⟩
+        subst hrt
         obtain ⟨b', n', pre, post, e, he, tt, eH, eP, sb, sn⟩ := hash_erase_spec t hin fuel
         unfold hash_try_erase
         rw [k1, k2]
-        simp only [e, bind, Option.bind, pure, Bool.false_eq_true, ↓reduceIte]
-        refine ⟨_, _, _, rfl, fun h => by omega, fun _ h => absurd h hp, ?_⟩
+        simp only [eh, e, bind, Option.bind, pure, Bool.false_eq_true, ↓reduceIte, Bool.not_true]
+        refine ⟨_, _, _, rfl, fun h => by omega, fun _ h => absurd hin (h b0), ?_⟩
         intro b1 hin1
         have ebb : b1 = b0 := t.disjoint hin1 hin
         rw [ebb]
         exact ⟨rfl, pre, post, he, tt, eH, eP, sb, sn⟩
-      · -- linked, in no chain: the code runs `hash_erase`; nothing is claimed
-        obtain ⟨b', n', e⟩ := hash_erase_total buckets nodes i fuel
+      · have hrf : hr = false := by
+          cases hr with
+          | false => rfl
+          | true => exact absurd (hiff.mp rfl) hmem
+        subst hrf
         unfold hash_try_erase
         rw [k1, k2]
-        simp only [e, bind, Option.bind, pure, Bool.false_eq_true, ↓reduceIte]
-        exact ⟨_, _, _, rfl, fun h => by omega, fun _ h => absurd h hp,
+        simp only [eh, bind, Option.bind, pure, Bool.false_eq_true, ↓reduceIte, Bool.not_false]
+        exact ⟨_, _, _, rfl, fun h => by omega, fun _ _ => ⟨rfl, rfl, rfl⟩,
           fun b0 h => absurd ⟨b0, h⟩ hmem⟩
   · exact ⟨_, _, _, hash_try_erase_out_of_bounds t.nsz (by omega) fuel,
       fun _ => ⟨rfl, rfl, rfl⟩, fun h => absurd h hi, fun b0 h => absurd (t.mem h).2.2 hi⟩
 
-/-! ## The unchecked precondition of `hash_try_erase`
+/-! ## `hash_try_erase` refuses a hook with stale links
 
 Evaluated by the kernel on the extraction. -/
 
@@ -833,16 +923,14 @@ and its `prev` link names hook 0 (a stale or foreign hook). -/
 def staleNodes : Array HashNode := #[⟨1, 2, NIL⟩, ⟨3, NIL, 0⟩, ⟨2, NIL, 0⟩]
 
 /-- `hash_try_erase` of a hook that is linked and in no chain of the bucket
-array returns `Ok` and cuts a member out: before, the arrays validate and
-hash 2 is found at hook 2; after, they still validate and hash 2 is not
-found. -/
-theorem try_erase_stale_drops_member :
+array returns `Err NotLinked` and changes neither array: hash 2 is found at
+hook 2 before and after. (Before the membership walk `hash_holds` was added
+the check was `prev != i` alone, the call returned `Ok`, and hook 2 was cut
+out of its chain.) -/
+theorem try_erase_stale_refused :
     (hash_validate #[0] staleNodes 40).map (·.1) = some true ∧
     (hash_find #[0] staleNodes 2 40).map (·.1) = some 2 ∧
-    ((hash_try_erase #[0] staleNodes 1 40).bind fun r =>
-      (hash_validate r.2.1 r.2.2 40).bind fun v =>
-        (hash_find r.2.1 r.2.2 2 40).map fun f => (r.1, v.1, f.1))
-      = some (.Ok 1, true, NIL) := by decide
+    hash_try_erase #[0] staleNodes 1 40 = some (.Err .NotLinked, #[0], staleNodes) := by decide
 
 end Oak.Stdlib.Intrusive.HashSet
 

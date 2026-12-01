@@ -315,6 +315,7 @@ reports the pin of a line it removes.
 | `OAK_SYSROOT` | The sysroot a cross `clang` needs for a hosted target. |
 | `OAK_EMULATOR`, `OAK_EMULATOR_ARGS` | The user-mode emulator `oak run --target` executes a foreign Linux program or a WASI module with (default: `qemu-<arch>`, then `qemu-<arch>-static`, on PATH for Linux; `wasmtime run --dir=.` for `wasip1/wasm32`), and its arguments split on whitespace. |
 | `OAK_BACKTRACE` | Set to anything but the empty string or `0`, an internal compiler error prints the Go stack of the compiler after its one line (`15-diagnostics.md` §13.1). Unset, the line is all it prints. |
+| `OAK_STATS` | Set to anything but the empty string or `0`, a command prints one line of counters of the work it did on standard error when it ends (section 3.3). Unset, nothing is printed. |
 
 ### 3.1 The build cache
 
@@ -456,6 +457,74 @@ authenticated: whoever can write the directory as the current user decides
 what a later build accepts, and `oak build --verified` reads cached
 verdicts unless `--verify-fresh` is given. Entries are not trimmed; those
 of an earlier compiler stay until `oak clean --cache`.
+
+### 3.3 The counters
+
+The compiler counts its work in units that depend on the program it
+compiles and not on the machine or its load. With `OAK_STATS` set, a
+command prints the counts of its process on one line of standard error
+when its handler returns:
+
+```text
+oak stats: files=6 tokens=9307 nodes=4784 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 literal-only-visits=595 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 alloc-bytes=14747720 mallocs=83095
+```
+
+Each field is `name=value`, the value a decimal count; fields are
+separated by single spaces and a later compiler may add fields at the end
+of either group. A command that runs another `oak` (the solver `oak prove`
+builds) prints its own line and the child prints its own.
+
+| Counter | What is counted |
+|---|---|
+| `files` | Source texts parsed: the files of the program, each library package it loads, the core prelude, and text the compiler generates and parses. |
+| `tokens` | Tokens the parser read from them. Comments and white space are not tokens. |
+| `nodes` | Syntax nodes the parser built: the statements of each program and block, and the expressions. |
+| `library-packages` | Standard library packages loaded because the program imports them, directly or through another package. |
+| `export-parses` | Library packages parsed to say which of them exports a name the program does not declare (the advice to add an import, `83-modules.md` §9). |
+| `type-checks` | Programs type checked. A build that inlines calls checks the source as written and then the program it inlined into, so the count is more than one. |
+| `generalization-walks` | Types walked for their free variables when a binding is generalized (`25-type-inference.md` §13). |
+| `capture-bindings` | Names entered into a set of bound names by capture analysis. |
+| `literal-only-visits` | Nodes visited to answer whether an operand is built from literals alone (`25-type-inference.md` §3a), by the checker, the C backend and the static assertions. |
+| `inline-call-site-scans`, `inline-candidate-checks`, `inline-caller-scopes` | The inliner's: call sites looked at, callees considered, and scopes of callers built. |
+| `c-functions`, `c-bytes` | Functions the C backend emitted with a body, and bytes of C it produced. |
+| `alloc-bytes`, `mallocs` | The bytes and the objects the process allocated, as the Go runtime counts them. |
+
+The counters repeat exactly from run to run. The runtime's two do not
+(a hash table grows when its seed says so) and are close: on three inputs
+from a hello world to the largest package of this repository,
+`alloc-bytes` repeated within 0.3 percent and `mallocs` within 0.05
+percent. Counting is always on and is an addition; `OAK_STATS` decides
+only whether the line is printed.
+
+These are not the counts of `tools/retirement`
+(`docs/notes/retirement-counts.md`), which count what v1 is to retire in
+the repository, not what a compile costs.
+
+The counts are how the compiler holds its own cost, where a clock cannot:
+a cost that enters with a change shows in them whatever the machine is
+doing. `compiler/counters_test.go` holds three things in every run of the
+tests.
+
+- **Growth.** Six generated programs (`internal/scaling`) are compiled
+  with 500 functions and with 2,000; no count may be more than 4.4 times
+  as large for four times the program.
+- **A baseline.** `compiler/testdata/counters/baseline.txt` records, for a
+  hello world, a program that imports one library package, and the
+  package `prove/solver`, the number of type checks and what each
+  thousand tokens of source cost in every count of 1,000 or more. A value
+  may not differ from its line by more than the margin the file states.
+  A rise is a cost that entered with the change under test; a fall is a
+  gain, which is recorded so that a later rise is seen. A change that is
+  meant to move a count moves the file with it:
+  `OAK_COUNTERS=update go test ./compiler -run TestCounterBaseline`
+  writes it again, the file is never edited by hand, and the pull request
+  says, line by line, why the number moved. A change that is not meant to
+  is repaired, and the line stays. The runtime's two counts are compared
+  on the host the file names and on no other.
+- **Budgets.** On the same inputs, no library package is loaded that the
+  program does not import, each is loaded once, and none is parsed for
+  advice when the program is accepted. A command that compiles nothing
+  counts nothing (`oak env` prints every counter as zero).
 
 ## 4. Not provided, and why
 

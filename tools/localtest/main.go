@@ -210,7 +210,7 @@ func mainErr(jobs int, changed bool, base, run string, race, list, lean bool, ti
 			return err
 		}
 		for _, dir := range oakDirs {
-			chunks = append(chunks, &chunk{command: []string{oak, "test", dir}, dir: root, estimate: 30})
+			chunks = append(chunks, &chunk{command: []string{oak, oakVerb(filepath.Join(root, dir)), dir}, dir: root, estimate: 30})
 		}
 	}
 	sort.SliceStable(chunks, func(i, j int) bool { return chunks[i].estimate > chunks[j].estimate })
@@ -526,4 +526,19 @@ func output(dir, name string, args ...string) (string, error) {
 		return "", fmt.Errorf("%s %s: %v\n%s", name, strings.Join(args, " "), err, stderr.String())
 	}
 	return string(text), nil
+}
+
+// oakVerb is the oak command that checks an example directory: `test` when
+// it holds Oak tests, `vet` when it is a program only (`oak test` exits 2
+// with "no matching Oak tests" there, which is not a failure of the change).
+func oakVerb(dir string) string {
+	verb := "vet"
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, "_test.oak") {
+			verb = "test"
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return verb
 }

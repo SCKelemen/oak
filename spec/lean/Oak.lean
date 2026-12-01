@@ -113,6 +113,9 @@ import Oak.GlobalBorrowEffects
 import Oak.MatchLookahead
 import Oak.TypeLatticeRefinement
 import Oak.BoundedLattice
+import Oak.BoundedProduct
+import Oak.BoundedScalarLaws
+import Oak.BoundedFormulaLaws
 import Oak.TypeLatticeAtomIdentity
 import Oak.ADTSemantics
 import Oak.SemanticRecord
@@ -217,6 +220,7 @@ import Oak.Stdlib.CrdtSeqInsertRefinement
 import Oak.Stdlib.CrdtSeqApplyRefinement
 import Oak.Stdlib.CrdtSeqLocalRefinement
 import Oak.Stdlib.CrdtSeqShapeRefinement
+import Oak.Stdlib.CrdtSeqSyncRefinement
 import Oak.Stdlib.CrdtSeqLinkRefinement
 import Oak.Stdlib.CrdtSeqWalkRefinement
 import Oak.Stdlib.CrdtSeqIndexRefinement
@@ -398,6 +402,7 @@ import Oak.Stdlib.IntrusiveTreeErase
 import Oak.Stdlib.IntrusiveTreeEraseFixup
 import Oak.Stdlib.IntrusiveTreeBuild
 import Oak.Stdlib.IntrusiveTreeBulk
+import Oak.Stdlib.IntrusiveTreeOwns
 import Oak.Stdlib.IntrusiveTreeHistory
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.IntrusiveHeap
@@ -451,6 +456,7 @@ import Oak.BDDUniqueProbeBound
 import Oak.BDDUniqueARM64Entry
 import Oak.BDDUniqueARM64Exhaust
 import Oak.BDDUniqueARM64Insert
+import Oak.BDDUniqueARM64Total
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence

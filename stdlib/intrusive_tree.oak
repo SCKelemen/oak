@@ -655,13 +655,34 @@ pub rb_try_insert_unique: (nodes: [*]TreeNode, h: u32, i: u32): Result[u32, Erro
     }
   }
 }
-// rb_try_erase: Err(NotLinked) when hook i is in no tree. A hook linked
-// under a different header of the same hook array is not detected, and
-// the call does not return: the walk toward h never reaches it.
+// rb_owns: true when hook i is an element of the red-black tree under
+// header h. It walks the parent links from i and checks at every step that
+// the parent names the hook as a child, so a stale parent link or a hook
+// of another tree of the same hook array is not taken for an element. The
+// walk stops after 64 steps: 64 is at least the height 2 * log2(n + 1) of
+// a red-black tree of fewer than 2^32 hooks, so no element is cut off, and
+// the call returns for any hook contents.
+rb_owns: (nodes: [*]TreeNode, h: u32, i: u32): Bool {
+  n: u32 = len(nodes)
+  x: u32 = i
+  p: u32 = nodes[i].parent
+  steps: u32 = 0
+  while steps < u32(64) && p != h && p < n && (nodes[p].left == x || nodes[p].right == x) {
+    x = p
+    p = nodes[x].parent
+    steps = steps + u32(1)
+  }
+  p == h && nodes[h].left == x
+}
+
+// rb_try_erase: Err(NotLinked) when hook i is not an element of the tree
+// under h: unlinked, linked under another header of the same hook array,
+// or holding stale links (rb_owns). O(log n) more than rb_erase: one walk
+// from i to the root.
 pub rb_try_erase: (nodes: [*]TreeNode, h: u32, i: u32): Result[u32, Error] {
   check: u32 = tree_erase_check(nodes, h, i)
   check == u32(1) ? { .Err(.OutOfBounds) } | {
-    check == u32(2) ? { .Err(.NotLinked) } | {
+    check == u32(2) || !rb_owns(nodes, h, i) ? { .Err(.NotLinked) } | {
       rb_erase(nodes, h, i)
       .Ok(i)
     }

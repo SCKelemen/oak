@@ -800,6 +800,51 @@ python3 benchmarks/solver/lattice_pairs.py /path/to/baseline-lattice.oak \
   spec/oak/lattice.oak --oak /path/to/oak --native --pairs 64
 ```
 
+### Exact three-atom DNF product
+
+For each present left clause, the product worker adds its atoms to every right
+clause using three conditional shifts and masks. It then unions the resulting
+word into the output. The Lean theorem for the extracted loop proves equality
+to the exact word obtained by merging every pair of present clauses, including
+redundant clauses. A separate nested-loop oracle checked all 65,536 inputs in
+both compiled implementations.
+
+On an M5 Max, 24 alternating pairs of 32 complete native sweeps used 89.57%
+less process CPU and 88.59% fewer instructions. The compiler expanded the
+eight-row loop and the proven ARM64 body grew from 224 to 1,140 bytes.
+
+In 16 paired full source-to-verdict runs, the 33-law lattice suite used 8.43%
+less CPU with twelve native solver workers (95% sign interval 5.95–9.87%
+less) and 9.35% less CPU through the hosted solver. Go agreed on all 33 rows.
+Total clause formula bytes fell from 324,448 to 308,728, and checked binary
+LRAT bytes fell from 3,279,780 to 2,549,292. The completeness record grew by
+12,700 bytes. Commutativity changed from word normalization to a BDD decision
+with a 967-step certificate. With one permitted conflict, the BDD still
+decided that law and the optional certificate search gave no verdict.
+[Paired measurements and per-law certificate checks](dnf-product-arm64-2026-12-01.json).
+
+### First countermodel selection
+
+The selector returns zero for an empty uncovered mask or a set bit at index
+zero. For the other inputs it tests the lower group of indices first. Its
+verified ARM64 body shrank from 424 to 208 bytes. On an Apple M5 Max, the
+repository benchmark returned the same 65,536 oracle bytes and used 15.08%
+less CPU across 64 balanced pairs.
+
+| Workload, 24 independent pairs | Median paired CPU change (95% sign interval) | Median paired instruction change |
+| --- | ---: | ---: |
+| All DNF pairs | −15.28% (−19.99% to −11.48%) | −18.80% |
+| All pairs with the row loop also emitted by Oak | −17.91% (−20.93% to −13.64%) | −17.38% |
+| Subtype completeness, source to verdict | +1.98% (−0.11% to +3.18%) | +0.33% |
+| All 33 lattice laws, source to verdict | +0.86% (−0.44% to +3.99%) | +0.04% |
+
+All 33 public verdicts agreed with the independent Go solver. Three proof
+rows changed their work counts. Each of their serialized formulas and LRAT
+records shrank. The subtype completeness record fell from 614,372 to 592,080
+bytes while its LRAT step count rose from 12,773 to 12,785. Oak and Go
+replayed the records against their respective source formulas.
+[Builds, certificates and paired samples](countermodel-selection-arm64-2026-12-01.json).
+
 ## BDD scheduling inside subtype proofs
 
 Each transition of the BDD apply, ITE and restriction loops polls the
@@ -1399,3 +1444,55 @@ These are within-round contrasts against the C-backed BDD workers over 16
 position-balanced rounds. General Oak program controls included sorting,
 hashing, binary search, parsing, and UTF-8 processing. Their CPU intervals
 included zero. [Raw pairs, binary identities and certificate checks](parameter-directory-and-register-reuse-arm64-2026-12-01.json).
+
+## Executing the bounded type model on whole formulas
+
+The benchmark constructs pairs of four-node types over three atoms. Each
+native Oak process reads the formulas, normalizes them, decides subtyping,
+and returns the first countermodel for each rejection. Its output must match
+all eight valuations evaluated independently for each pair.
+
+On an Apple M5 Max, the two bounded-model changes together used **50.42% less
+CPU** and retired **58.62% fewer instructions** in 32 position-balanced
+rounds of 131,072 pairs. The 95% sign interval for median CPU change was
+−51.26% to −49.83%. Changing the clause product alone saved 49.94% CPU.
+The countermodel change alone had a CPU interval of −0.79% to +1.15% on
+this mix of accepted and rejected types. A second seed with 131,072 pairs
+and 20 balanced runs saved 50.46% CPU on the native build.
+
+In a separate 24-pair source-to-proof measurement, the optimized type model,
+Oak solver lowerer and ARM64 register allocator together saved 9.18% CPU
+and 23.43% retired instructions on the 33-law lattice file. Standalone
+completeness and soundness requests saved 6.22% and 5.73% CPU. Every row
+agreed with Go. The 21 final LRAT records replayed against their exact clause
+formulas in Go, reproduced byte for byte on ARM64, and passed the Oak checker.
+Three deliberately false claims produced counterexamples. The public
+Lean projections matched across exporters. Elaborating that standalone file
+reported 20 failed theorem scripts, including loop claims at insufficient
+fuel. Separate kernel proofs cover the same 33 extracted law bodies. Thirteen
+scalar laws hold at any fuel, sixteen scalar laws and all three four-node
+formula laws hold at fuel 9 or greater, and fuel 17 suffices for the nested
+containment law. [Extracted definitions](../../spec/lean/Oak/BoundedLawsExtracted.lean),
+[scalar proofs](../../spec/lean/Oak/BoundedScalarLaws.lean),
+[formula proofs](../../spec/lean/Oak/BoundedFormulaLaws.lean),
+[scalar controls](../../spec/lean/CheckBoundedScalarLaws.lean),
+[formula controls](../../spec/lean/CheckBoundedFormulaLaws.lean).
+
+The public CLI was timed separately with warm compiler caches. Each elapsed
+time includes starting the command, reading the full source, checking all 33
+laws, and reporting the verdicts. In 20 order-balanced pairs, the default
+`oak prove lattice.oak` went from 5.44 to 2.71 seconds (−50.89% paired).
+With `--solver self`, the medians were 5.58 and 2.82 seconds (−49.63%).
+With `--solver self --cross none` they were 1.13 and 1.03 seconds (−9.42%).
+Holding the final compiler fixed and changing only the Oak input model
+reduced elapsed time 57.18% with the Go solver and 7.30% with the
+self-hosted solver and cross-check disabled, across 16 further pairs.
+
+To repeat the formula-program comparison, supply the two full versions of
+`spec/oak/lattice.oak` and an ARM64 Oak compiler.
+
+```sh
+python3 benchmarks/solver/lattice_formula_pairs.py before/lattice.oak after/lattice.oak --native --oak ./oak
+```
+
+[Measurements, source and binary identities, and per-law records](bounded-formula-runtime-arm64-2026-12-01.json).

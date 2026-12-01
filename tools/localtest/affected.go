@@ -195,7 +195,7 @@ func selectAffected(root string, packages []*goPackage, files []string) (*affect
 		}
 		if _, err := os.Stat(filepath.Join(root, n, "oak.mod")); err == nil && oakImporter[n] {
 			plan.oak = append(plan.oak, n)
-			plan.notes = append(plan.notes, n+": no Go test names it; running `oak test` there")
+			plan.notes = append(plan.notes, n+": no Go test names it; running `oak test` there (`oak vet` if it holds no Oak tests)")
 			continue
 		}
 		plan.notes = append(plan.notes, "no test names "+n)

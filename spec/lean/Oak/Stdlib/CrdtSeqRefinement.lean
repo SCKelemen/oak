@@ -943,8 +943,10 @@ theorem seq_valid_cycle :
 /-- **The header test of the read functions does not detect a stale
 index** (kernel-checked). The one node is deleted, so the document is
 empty; the index is the one `seq_index` built before the deletion arrived
-(for instance by a `seq_merge` with a replica that deleted the node, which
-changes no count). `seq_len` answers 1 and `seq_read` writes the deleted
+(a caller that copies in the nodes of a replica that deleted the node,
+which changes no count, and keeps its index; `seq_merge` marks the index it
+is given, `seq_merge_marks` in `CrdtSeqMergeRefinement.lean`). `seq_len`
+answers 1 and `seq_read` writes the deleted
 value. `IndexReads` is a precondition of the read theorems that the code
 checks only in part (the node count). -/
 theorem seq_read_stale_index :
@@ -2477,13 +2479,13 @@ theorem seq_merge_disagree :
         { id_ := 5, parent := 0, right := 0, value := 9, flags := 1 }] #[5] 40 = some true ∧
     seq_valid #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
         { id_ := 5, parent := 1, right := 1, value := 9, flags := 0 }] #[5] 40 = some true ∧
-    (seq_merge #[default, default] #[0]
+    (seq_merge #[default, default] #[0] #[]
         #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
           { id_ := 5, parent := 0, right := 0, value := 9, flags := 1 }] #[5]
         #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
           { id_ := 5, parent := 1, right := 1, value := 9, flags := 0 }] #[5] 40) =
       some (.Ok 2, #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
-        { id_ := 5, parent := 1, right := 1, value := 9, flags := 1 }], #[5]) ∧
+        { id_ := 5, parent := 1, right := 1, value := 9, flags := 1 }], #[5], #[]) ∧
     seq_valid #[{ id_ := 1, parent := 0, right := 0, value := 1, flags := 1 },
         { id_ := 5, parent := 1, right := 1, value := 9, flags := 1 }] #[5] 40 = some false := by
   refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel

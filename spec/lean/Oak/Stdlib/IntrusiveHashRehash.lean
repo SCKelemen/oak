@@ -36,10 +36,10 @@ hook of `old` then has its old bucket index at or after the cursor
 - `hash_insert_frame`, `hash_erase_frame`: `hash_insert` and `hash_erase`
   with the links they leave unchanged (`Table.frame` carries a second
   table over the same hooks across them).
-- `try_erase_wrong_array` (evaluated by the kernel): during a rehash,
-  `hash_try_erase` given `old` for a hook that has moved to `new` returns
-  `Ok`, the hash is still found by `hash_split_find`, and `new` no longer
-  passes `hash_validate`. There is no safe-mode split form.
+- `try_erase_wrong_array_refused` (evaluated by the kernel): during a
+  rehash, `hash_try_erase` given `old` for a hook that has moved to `new`
+  returns `Err NotLinked` and changes nothing; given `new` it erases the
+  hook. There is no safe-mode split form.
 - `rehash_into_empty_loses` (evaluated by the kernel): an empty `new` is
   not rejected.
 -/
@@ -824,15 +824,19 @@ Evaluated by the kernel on the extraction. -/
 def movedNodes : Array HashNode := #[⟨0, 1, NIL⟩, ⟨2, NIL, 0⟩]
 
 /-- After one step of a rehash into a one-bucket `new`, both hooks are in
-`new`. `hash_try_erase` given `old` for hook 1 returns `Ok 1`; afterwards
-`hash_split_find` still finds hash 2 at hook 1 and `new` fails
-`hash_validate`. -/
-theorem try_erase_wrong_array :
+`new`. `hash_try_erase` given `old` for hook 1 returns `Err NotLinked` and
+changes neither `old` nor the hooks; `new` still passes `hash_validate`
+and `hash_split_find` finds hash 2 at hook 1. Given `new`, it returns
+`Ok 1`. (Before the membership walk `hash_holds` was added the first call
+returned `Ok 1` and `new` no longer passed `hash_validate`.) -/
+theorem try_erase_wrong_array_refused :
     ((hash_rehash_step #[0, NIL] #[NIL] movedNodes 0 1 40).bind fun s =>
       (hash_try_erase s.2.1 s.2.2.2 1 40).bind fun r =>
         (hash_split_find r.2.1 s.2.2.1 r.2.2 s.1 2 40).bind fun f =>
-          (hash_validate s.2.2.1 r.2.2 40).map fun v => (s.1, r.1, f.1, v.1))
-      = some (1, .Ok 1, 1, false) := by decide
+          (hash_validate s.2.2.1 r.2.2 40).bind fun v =>
+            (hash_try_erase s.2.2.1 s.2.2.2 1 40).map fun r2 =>
+              (s.1, r.1, decide (r.2.1 = s.2.1 ∧ r.2.2 = s.2.2.2), f.1, v.1, r2.1))
+      = some (1, .Err .NotLinked, true, 1, true, .Ok 1) := by decide
 
 /-- `hash_rehash_all` into an empty `new` (the nonempty bucket array that
 `Table` asks for is not checked): in the extraction, where a read out of

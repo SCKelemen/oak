@@ -10,6 +10,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/discipline"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
@@ -537,6 +538,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		}
 		return "", refusal
 	}
+	stats.CBytes.Add(uint64(len(output)))
 	return output, nil
 }
 
@@ -1407,6 +1409,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	if fn.ExternSymbol != "" || fn.Body == nil {
 		return
 	}
+	stats.CFunctions.Add(1)
 	if key, isMember := cg.trampolineMember[fn.Name.Value]; fn.Receiver == nil && isMember {
 		if !cg.trampolineEmitted[key] {
 			cg.trampolineEmitted[key] = true

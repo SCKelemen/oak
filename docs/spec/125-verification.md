@@ -1210,8 +1210,13 @@ go` the Go
 extractor's projection must match it byte for byte (`the Lean projection
 agrees with the Go extractor`; `TestOakShellAgrees` and
 `TestOakLeanAgrees` require it over the corpus, the Lean files
-included). The protocol invariants and liveness of §2a and §2b run in
-the shell as well (`prove/solver/explore.oak`): the obligations of every
+included). Adding `--check` runs the selected Lean executable and applies
+the per-statement evidence rules in §5 to the shell's open rows. With either
+cross mode the checker verifies the saved bytes against the checked source's
+extraction. With `--cross go` the decision comparison uses the original
+Oak verdicts before any Lean promotion.
+
+The protocol invariants and liveness of §2a and §2b run in the shell as well (`prove/solver/explore.oak`): the obligations of every
 invariant candidate and a probe function per protocol are generated as
 source text appended to the file and parsed again, the candidate's row is
 folded from the obligations' verdicts, and the reachable states are
@@ -1455,15 +1460,28 @@ a theorem) — and, when none applies whole, splits the statement on its
 matches and conditionals (a sum-type method's cases, a validity guard) and
 sends each case to the same deciders. A parameter of a refinement type
 (`20-types.md` §12) carries its predicate as a hypothesis `h_x`, which the
-deciders use. A statement none
-of them settles fails to check, and its proof is written by hand in a
-module that imports the projection; the projection is regenerated, never
-edited. The axioms of a checked statement are the standard three at most
+deciders use.
+
+`--lean` writes attempted obligations. A solver decision and successful
+file emission leave the generated tactic scripts to be checked by Lean.
+Some all-fuel statements are false. For example, an unconditionally
+entered extracted `while` returns `none` at zero fuel even when the Oak
+function terminates and returns true. A handwritten proof for such a
+function imports a definitions-only extraction of its ordinary function
+roots (via `Compilation.EmitLeanRoots`) and states a sufficient-fuel
+hypothesis. `Oak.BoundedProduct.product_exact` uses that pattern for
+the extracted lattice product. Its proof covers all operands and every
+fuel of at least nine.
+
+The axioms of a checked statement are the standard three at most
 (`propext`, `Classical.choice`, `Quot.sound`), as for every theorem in
 `spec/lean`. The `--check` driver feeds Lean the exact saved projection
 and asks for each open statement's axiom dependencies in the same process.
 Promotion requires Lean's report for that declaration. A direct or transitive
-`sorryAx` or another assumption leaves that row open.
+`sorryAx` or another assumption leaves that row open. A `decided` row
+keeps its independent solver evidence when its generated script fails.
+To require every emitted declaration to elaborate, run Lean on the
+file itself.
 
 What the projection does not say: the extractor's and the compiler's
 fidelity to the binary, which the extraction lane's tests and the
@@ -1627,9 +1645,19 @@ right DNF. Containment is then one mask test.
 `dnf_covered_exact` checks each bit against the clause-by-clause search.
 On rejection, `decide_complete` verifies the returned countermodel and
 `dnf_countermodel_first` verifies that every earlier left clause was covered.
-The Lean module `Oak.BoundedLattice` checks coverage, decision and witness
-properties of the extracted Oak functions for any fuel of at least nine.
-These bitvector proofs use Lean’s standard `bv_decide` native LRAT replay.
+The Lean module `Oak.BoundedLattice` checks that the extracted countermodel
+equals an ascending scan of the eight uncovered bits, including zero on the
+empty mask. This equality uses kernel reduction and holds for any fuel.
+The coverage, decision and witness proofs use Lean’s standard `bv_decide`
+native LRAT replay. The reference clause-coverage loop needs nine fuel.
+
+The module `Oak.BoundedScalarLaws` also proves all 30 scalar law bodies from
+the checked source over their original inputs. Thirteen return true at any
+fuel. Sixteen return true with nine or more fuel. The remaining law,
+`decide_is_containment`, compares the decision with a valuation scan nested
+inside a second loop and returns true with 17 or more fuel. The two thresholds
+are reached on concrete source inputs. These proofs use only standard Lean
+axioms, which formal CI checks for every law.
 
 | Lean law | Oak theorem (`spec/oak/lattice.oak`) | Rung |
 | --- | --- | --- |

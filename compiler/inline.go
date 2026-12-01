@@ -47,19 +47,20 @@ import (
 	"sort"
 	"strconv"
 	"sync"
-	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/discipline"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/token"
 )
 
-// Deterministic work counters for scaling tests (emit_scaling_perf_test.go).
+// Deterministic work counters for scaling tests (emit_scaling_perf_test.go,
+// counters_test.go): the process's (internal/stats).
 var (
-	inlineCandidateChecks   atomic.Uint64
-	inlineCallerScopesBuilt atomic.Uint64
-	inlineCallSiteScans     atomic.Uint64
+	inlineCandidateChecks   = &stats.InlineCandidateChecks
+	inlineCallerScopesBuilt = &stats.InlineCallerScopes
+	inlineCallSiteScans     = &stats.InlineCallSiteScans
 )
 
 // inlineHelperLines is the C backend's bound on a forced-inline helper's
