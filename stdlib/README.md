@@ -1641,9 +1641,9 @@ returns true exactly when that invariant holds, `hash_count` returns the
 number of members, `hash_find` followed by `hash_find_next` visits the
 members with a hash in chain order, and the safe-mode forms return the
 stated error or the normal-mode effect (`IntrusiveHashWalk.lean`;
-`hash_try_erase` accepts any hook whose `prev` link is not itself, so a
-hook that is linked into another bucket array is outside the proved
-cases); the incremental rehash is proved for every pair of bucket arrays
+`hash_try_erase` walks the chain of the hook's bucket, so a hook that is
+in no chain of the bucket array it is given, whatever its links, gets
+`NotLinked` and nothing changes); the incremental rehash is proved for every pair of bucket arrays
 (`IntrusiveHashRehash.lean`): a step keeps the invariant of a set in the
 middle of a rehash (both arrays well formed, the buckets of the old one
 below the cursor empty, every element of the new one with an old bucket
@@ -1771,9 +1771,12 @@ hook whose weight may be set: `tree_set_weight` on it after `tree_init`
 sets the header's count and `rb_validate` rejects the array
 (`set_weight_header_rejected`).
 
-`rb_try_erase` does not detect a hook linked under another header of the
-same hook array: on an element of another tree it does not return within
-the fuel that suffices for every element (`try_erase_foreign_stuck`).
+`rb_try_erase` returns `Ok` exactly for an element of the tree it is
+given: it walks the parent links to the header and checks each against
+the parent's child links (`rb_owns`, `IntrusiveTreeOwns.lean`), so a hook
+with stale links, or an element of a tree under another header of the
+same hook array, gets `NotLinked` and nothing changes
+(`try_erase_foreign_refused`).
 
 `IntrusiveTreeBuild.lean` proves the bulk build for every hook array:
 `rb_build_sorted` on a nonempty run of distinct hooks in range, none of
