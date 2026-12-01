@@ -273,18 +273,18 @@ func TestALineOfOperatorsCompiles(t *testing.T) {
 	}
 }
 
-// TestRunsPastTheirLimitAreOneError: what stands in a row has a limit of
-// its own, parser.MaxRunDepth nodes of the tree, because every pass behind
-// the parser descends that tree by recursion: a line of that many
-// operators, or parser.MaxReturnChain guard clauses one after another. One
-// more is one error, at the operator or the clause, with the code of the
-// nesting limit, and the command exits as it does for any syntax error.
+// TestRunsPastTheirLimitAreOneError: what stands in a row has limits of
+// its own, because every pass behind the parser descends the tree it makes
+// by recursion: a line of parser.MaxOperatorChain operators, and
+// parser.MaxReturnChain guard clauses one after another. One more is one
+// error, at the operator or the clause, with the code of the nesting
+// limit, and the command exits as it does for any syntax error.
 // The lowering of early returns descends once for each clause it accepts,
 // so the commands run on a stack of 128 MiB here, a quarter of what a
 // goroutine's stack can grow to.
 func TestRunsPastTheirLimitAreOneError(t *testing.T) {
 	const (
-		operators = parser.MaxRunDepth
+		operators = parser.MaxOperatorChain
 		clauses   = parser.MaxReturnChain
 	)
 	root := writeTree(t, map[string]string{

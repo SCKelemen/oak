@@ -16,8 +16,8 @@ import (
 // thousand conditionals deep when the lowering is done. None of that is
 // nesting the source wrote, and the nesting limit, which is counted as the
 // source is read, counts none of it (limits.go). But the passes behind the
-// parser descend that tree by recursion as they do any other, so it is
-// held to the limit on what stands in a row, MaxRunDepth, in two places:
+// parser descend that tree by recursion as they do any other, so it has
+// a limit of its own, MaxReturnChain, held in two places:
 //
 //   - while a body is lowered, the nodes that stand between the body and
 //     the continuation being built are counted (loweringDepth), so the
@@ -30,9 +30,10 @@ import (
 //
 // Function literals are lowered innermost first, and the height of each is
 // kept, so a body is measured once however many bodies stand around it.
-// The operators of a line are counted where the parser reads them, as the
-// nodes of a run too (limits.go); holdRunsTogether holds a file in which
-// the two kinds of run stand on one path.
+// The operators of a line are counted where the parser reads them
+// (limits.go), and they are nodes of the tree this measures;
+// holdRunsTogether holds a file in which a line stands over a lowered
+// function.
 
 // loweringDepth is what the lowering of one function body counts, shared
 // with the lowerings it starts for the bodies of its quantifiers.
@@ -93,17 +94,24 @@ func (lr *returnLowering) expressionTooDeep(expr ast.Expression) {
 	lr.tooDeep(&at)
 }
 
+// returnChainLimit is how far below the body of its function the lowering
+// may put the statements that follow a return, in nodes: where a run of
+// MaxReturnChain guard clauses puts the last of them.
+func (p *Parser) returnChainLimit() int {
+	return returnLevels * p.maxReturnChain
+}
+
 // loweredTreeLimit is the deepest tree a function body may be once its
-// returns are lowered, in nodes: the run of its returns, and what the
-// nesting limit lets the statements at the end of that run hold.
+// returns are lowered, in nodes: the chain of its returns, and what the
+// nesting limit lets the statements at the end of that chain hold.
 func (p *Parser) loweredTreeLimit() int {
-	return p.maxRun + treeLevels*p.maxDepth
+	return p.returnChainLimit() + treeLevels*p.maxDepth
 }
 
 // returnsNestTooDeep reports a function whose lowered returns pass their
 // limit, at the place that stands too deep, and stops the parser.
 func (p *Parser) returnsNestTooDeep(at token.Token) {
-	p.addCodedErrorAtToken(&at, CodeNestingLimit, fmt.Sprintf("the early returns of this function nest what follows them deeper here than %d in a row would, the limit of the parser, which reads no further: a return puts the statements after it into the branch that did not return (docs/spec/10-syntax.md sections 2e and 15)", p.maxRun/returnLevels))
+	p.addCodedErrorAtToken(&at, CodeNestingLimit, fmt.Sprintf("the early returns of this function nest what follows them deeper here than %d in a row would, the limit of the parser, which reads no further: a return puts the statements after it into the branch that did not return (docs/spec/10-syntax.md sections 2e and 15)", p.maxReturnChain))
 	p.stop()
 }
 
@@ -129,14 +137,15 @@ func (p *Parser) holdLoweredDepth(body *ast.BlockStatement, depth *loweringDepth
 	p.loweredHeights[body] = 1
 }
 
-// holdRunsTogether holds a file to the limit where a run of operators
-// stands over a function whose returns were lowered. Each is within the
-// limit where it was counted, the operators as the parser read them and
-// the returns as they were lowered, but the two are on one path of the
-// tree. Only a file whose longest run and deepest lowered body could pass
-// the limit together is looked at: its tree is measured, and when it is
-// over the limit the file is reported once and every lowered body of it
-// emptied, which leaves a tree that the run alone bounds.
+// holdRunsTogether holds a file to the depth a lowered function may have
+// where a line of operators stands over a function whose returns were
+// lowered. Each is within its limit where it was counted, the operators as
+// the parser read them and the returns as they were lowered, but the two
+// are on one path of the tree, which neither count sees whole. Only a file
+// whose longest line and deepest lowered body could pass that depth
+// together is looked at: its tree is measured, and when it is deeper the
+// file is reported once and every lowered body of it emptied, which leaves
+// a tree that the line alone bounds.
 func (p *Parser) holdRunsTogether(program *ast.Program) {
 	tallest := 0
 	for _, height := range p.loweredHeights {

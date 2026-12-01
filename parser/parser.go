@@ -59,15 +59,17 @@ type Parser struct {
 	// errorCount is the number of errors recorded. stopped is set when
 	// one of them passes its limit: the rest of the input then reads as
 	// its end and nothing more is recorded. maxDepth, maxRun and
-	// maxErrors are MaxNestingDepth, MaxRunDepth and MaxSyntaxErrors.
+	// maxErrors are MaxNestingDepth, MaxOperatorChain and MaxSyntaxErrors.
 	depth, run          int
 	longestRun          int
 	errorCount          int
 	maxDepth, maxErrors int
 	maxRun              int
 	stopped             bool
-	// loweredHeights is the height of the tree of each function body
-	// whose returns were lowered (return_depth.go).
+	// maxReturnChain is MaxReturnChain, the limit on what the lowering of
+	// early returns nests, and loweredHeights the height of the tree of
+	// each function body whose returns were lowered (return_depth.go).
+	maxReturnChain int
 	loweredHeights map[*ast.BlockStatement]int
 
 	// joined is the string literal the last fold of two literals made, and
@@ -86,7 +88,9 @@ func New(source token.Source) *Parser {
 		diagnostics: diagnostic.NewDiagnosticCollector(),
 		maxDepth:    MaxNestingDepth,
 		maxErrors:   MaxSyntaxErrors,
-		maxRun:      MaxRunDepth,
+		maxRun:      MaxOperatorChain,
+
+		maxReturnChain: MaxReturnChain,
 	}
 
 	// register functions

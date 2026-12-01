@@ -43,10 +43,11 @@ const stackBound = 16 << 20
 // under the node of the program.
 const treeBound = treeLevels*MaxNestingDepth + 1
 
-// runTreeBound is the deepest tree the parser returns for any source: a
-// row makes the tree MaxRunDepth nodes deeper at most, and what stands at
-// the end of a run of early returns nests as deep as anything may.
-const runTreeBound = MaxRunDepth + treeLevels*MaxNestingDepth + treeBound
+// runTreeBound is the deepest tree the parser returns for any source: what
+// stands in a row makes the tree returnLevels times MaxReturnChain nodes
+// deeper at most, and what stands at the end of a run of early returns
+// nests as deep as anything may.
+const runTreeBound = returnLevels*MaxReturnChain + treeLevels*MaxNestingDepth + treeBound
 
 // inMain puts statements into a function body.
 func inMain(body string) string {
@@ -355,11 +356,12 @@ func withRunStack(f func()) {
 	f()
 }
 
-// parseRuns parses input with the limit on what stands in a row set to
-// nodes, and the limit on nesting to levels.
+// parseRuns parses input with the limit on nesting set to levels and the
+// two limits on what stands in a row to nodes of the tree: that many
+// operators, and as many early returns as put what follows them that deep.
 func parseRuns(input string, levels, nodes int) (*ast.Program, *Parser) {
 	p := New(layout.New(scanner.New(input)))
-	p.maxDepth, p.maxRun = levels, nodes
+	p.maxDepth, p.maxRun, p.maxReturnChain = levels, nodes, nodes/returnLevels
 	return p.ParseProgram(), p
 }
 
@@ -431,27 +433,26 @@ func TestWhatStandsInARowIsNotNesting(t *testing.T) {
 	}
 }
 
-// TestRunLimit: what stands in a row has its own limit, MaxRunDepth nodes
-// of the tree, because every pass behind the parser descends that tree by
-// recursion. A line of MaxRunDepth operators raises nothing and one more
-// is one error at the operator; MaxReturnChain guard clauses one after
-// another raise nothing, and one more is refused at the first clause that
-// stands too deep, the same one however many follow it, with the body of
-// the function emptied: no pass is handed the tree the lowering would have
-// made of it.
+// TestRunLimit: what stands in a row has limits of its own, because every
+// pass behind the parser descends the tree it makes by recursion. A line
+// of MaxOperatorChain operators raises nothing and one more is one error
+// at the operator; MaxReturnChain guard clauses one after another raise
+// nothing, and one more is refused at the first clause that stands too
+// deep, the same one however many follow it, with the body of the function
+// emptied: no pass is handed the tree the lowering would have made of it.
 func TestRunLimit(t *testing.T) {
 	var (
 		program *ast.Program
 		p       *Parser
 	)
-	withRunStack(func() { program, p = parseInput(sum(MaxRunDepth), true) })
+	withRunStack(func() { program, p = parseInput(sum(MaxOperatorChain), true) })
 	if diagnostics := p.Diagnostics(); len(diagnostics) != 0 {
-		t.Fatalf("a line of %d operators raises:%s", MaxRunDepth, firstDiagnostics(diagnostics))
+		t.Fatalf("a line of %d operators raises:%s", MaxOperatorChain, firstDiagnostics(diagnostics))
 	}
-	if height, over := treeHeight(program, runTreeBound); over || height < MaxRunDepth {
-		t.Errorf("a line of %d operators parses to a tree %d nodes deep (deeper than %d: %v)", MaxRunDepth, height, runTreeBound, over)
+	if height, over := treeHeight(program, runTreeBound); over || height < MaxOperatorChain {
+		t.Errorf("a line of %d operators parses to a tree %d nodes deep (deeper than %d: %v)", MaxOperatorChain, height, runTreeBound, over)
 	}
-	for _, n := range []int{MaxRunDepth + 1, 2 * MaxRunDepth} {
+	for _, n := range []int{MaxOperatorChain + 1, 2 * MaxOperatorChain} {
 		withRunStack(func() { program, p = parseInput(sum(n), true) })
 		diagnostics := p.Diagnostics()
 		if len(diagnostics) != 1 || len(nestingLimits(diagnostics)) != 1 {
@@ -460,10 +461,10 @@ func TestRunLimit(t *testing.T) {
 		// The line is line 2: `  x := `, then a term of four characters
 		// for each operator, which stands third in it.
 		start := diagnostics[0].Range.Start
-		if want := 7 + 4*MaxRunDepth + 2; start.Line != 1 || start.Character != want {
+		if want := 7 + 4*MaxOperatorChain + 2; start.Line != 1 || start.Character != want {
 			t.Errorf("a line of %d operators: the limit is reported at %d:%d, want 2:%d", n, start.Line+1, start.Character+1, want+1)
 		}
-		if message := diagnostics[0].Message; !strings.Contains(message, "follow one another") || !strings.Contains(message, fmt.Sprint(MaxRunDepth)) {
+		if message := diagnostics[0].Message; !strings.Contains(message, "follow one another") || !strings.Contains(message, fmt.Sprint(MaxOperatorChain)) {
 			t.Errorf("a line of %d operators: the message does not say what stands in a row, or how much may: %s", n, message)
 		}
 		if _, over := treeHeight(program, runTreeBound); over {
@@ -606,8 +607,8 @@ func TestRunsOfBothKindsAreHeldTogether(t *testing.T) {
 	const (
 		levels = 32
 		nodes  = 400
-		chain  = 60  // guard clauses: 300 nodes
-		line   = 350 // operators
+		chain  = 70  // guard clauses: 350 nodes
+		line   = 390 // operators
 	)
 	bound := nodes + 2*treeLevels*levels + 1
 	literal := "(fn(c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", chain) + "  0\n})"
@@ -660,7 +661,7 @@ func TestTreeDepthIsBounded(t *testing.T) {
 	deepest, deepestHeight, longestRun, aboutTheLimit := 0, 0, 0, 0
 	for index, source := range fuzzseed.Sources(t, 1<<20) {
 		nests := func(limit int) bool {
-			_, p := parseRuns(source, limit, MaxRunDepth)
+			_, p := parseRuns(source, limit, MaxOperatorChain)
 			return len(nestingLimits(p.Diagnostics())) == 0
 		}
 		runs := func(nodes int) bool {

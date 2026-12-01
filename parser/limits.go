@@ -12,7 +12,7 @@ import (
 // descends by recursion, and so does every pass that reads its tree, so a
 // file may ask for more stack than a process has: two megabytes of `[`
 // ended the compiler and the language server with a Go stack overflow,
-// which no program recovers from. Three numbers bound what one file can
+// which no program recovers from. Four numbers bound what one file can
 // ask for. None is a rule of the language.
 
 // MaxNestingDepth is the deepest nesting the parser accepts: the number of
@@ -26,33 +26,41 @@ import (
 // it makes, and no length of it is a level: the operators of a line, where
 // `a + b + c` is `(a + b) + c`, and the statements after an early return,
 // which the lowering puts into the branch that did not return (return.go).
-// A row has the limit below.
+// A row has the two limits below.
 const MaxNestingDepth = 1024
 
-// MaxRunDepth is how deep the parser lets what stands in a row make the
-// tree, in nodes. An operator applied to what stands on its left puts that
-// operand one node down without any recursion in the parser, and so does a
-// call, an index, a field access and a `?` after an expression: each is
-// one node of a run (deepen). An early return puts the statements after it
-// five nodes down, returnLevels, when the returns of its function are
-// lowered (return_depth.go). Every pass behind the parser descends the
-// tree by recursion, so a line of operators or a run of guard clauses,
-// flat as it is written, costs those passes stack for each of its terms.
-// Past the limit the parser reports OAK-P1008 once, at the token or the
-// statement that passes it, and stops.
+// MaxOperatorChain is the number of operators that may follow one another.
+// An operator applied to what stands on its left puts that operand one
+// node down without any recursion in the parser, and so does a call, an
+// index, a field access and a `?` after an expression: each is one node of
+// a run (deepen), and a line of them, flat as it is written, is a tree as
+// deep as the line is long. Every pass behind the parser descends that
+// tree by recursion. Past the limit the parser reports OAK-P1008 once, at
+// the operator that passes it, and stops.
 //
-// The number is set by the stack. A node of a run costs the deepest pass
-// behind the parser between one and three and a half kilobytes of stack
-// (the most is an operator in the emitter of C), so a run as long as the
-// limit takes at most 340 MiB of the 512 MiB a goroutine's stack can grow
-// to, and a third of that in the checker. It is a line of 100,000
-// operators, or MaxReturnChain guard clauses one after another.
-const MaxRunDepth = 100000
+// The number is set by the stack. An operator costs the deepest pass
+// behind the parser between one and a half and three and a half kilobytes
+// of stack, the most in the emitter of C, so a line as long as the limit
+// takes 160 MiB of the 512 MiB a goroutine's stack can grow to in the
+// checker, and between 300 and 340 MiB in that emitter.
+const MaxOperatorChain = 100000
 
 // MaxReturnChain is the number of guard clauses, `c ? { return e }`, that
-// may stand one after another in a function: as many as put the last of
-// them MaxRunDepth nodes down.
-const MaxReturnChain = MaxRunDepth / returnLevels
+// may stand one after another in a function. A return puts the statements
+// after it into the branch that did not return when the returns of its
+// function are lowered (docs/spec/10-syntax.md section 2e), five nodes
+// down, returnLevels, so a run of guard clauses is a tree as deep as the
+// run is long. The limit is counted in the nodes of that tree
+// (return_depth.go): the statements after a return may stand returnLevels
+// times MaxReturnChain nodes below the body of their function, which a run
+// of MaxReturnChain guard clauses reaches, and a return that stands deeper
+// inside its statement reaches sooner. Past it the parser reports
+// OAK-P1008 once, at the statement that stands too deep, and stops.
+//
+// This number is set by the stack too: a guard clause costs the deepest
+// pass about five kilobytes of it, a kilobyte for a node, so a run as long
+// as the limit takes about 160 MiB.
+const MaxReturnChain = 32768
 
 // MaxSyntaxErrors is the number of syntax errors the parser reports for
 // one file. The error that reaches it carries a note that says so, and the
@@ -65,11 +73,12 @@ const MaxSyntaxErrors = 20
 // path of the tree, at most: a conditional whose branch is a block holds
 // its statements four nodes down (the match, the arm, the block expression
 // and the block). So the tree of a file is at most treeLevels times
-// MaxNestingDepth nodes deep where nothing stands in a long row, and a row
-// makes it at most MaxRunDepth nodes deeper: the operators of a line as
-// the parser reads them, the returns of a function as they are lowered
-// (return_depth.go). That is the bound every later pass may rely on;
-// limits_test.go holds the parser to it.
+// MaxNestingDepth nodes deep where nothing stands in a long row. A row
+// makes it deeper, the operators of a line by one node each as the parser
+// reads them and the returns of a function by returnLevels each as they
+// are lowered, and no tree is more than returnLevels times MaxReturnChain
+// nodes deeper for both (return_depth.go). That is the bound every later
+// pass may rely on; limits_test.go holds the parser to it.
 const treeLevels = 4
 
 // returnLevels is the number of nodes a guard clause puts between the
