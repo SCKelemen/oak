@@ -31,8 +31,10 @@ import (
 //
 // A binding of function type is called by its name as a function is: a
 // parameter `len: (u32) -> u32`, a local or a top-level binding that holds
-// a function. It is renamed the same way, a top-level binding through the
-// package and a parameter or a local through the function that binds it.
+// a function, and a function declared inside a body. It is renamed the
+// same way, a top-level binding through the package and a parameter, a
+// local or a function declared inside a body through the function that
+// binds it.
 // A binding that holds no function is never called, so it keeps its name
 // and the builtin keeps its calls: `len: u32 = len(v)` means what it did.
 //
@@ -114,6 +116,18 @@ func shadowCallableBinders(root *ast.Program) {
 					note(node.Name, node.Type, nil)
 				case *ast.VariableDeclaration:
 					note(node.Name, node.Type, node.Value)
+				case *ast.FunctionStatement:
+					// A function declared inside the body is called by
+					// its name too, and was not the one called: `len`
+					// declared in a body was typed, lowered and emitted
+					// as the builtin, on every lane, while the same
+					// declaration at package level is the function
+					// (docs/spec/83-modules.md section 3.4). The C backend
+					// took a plain call of one spelled like a layout query
+					// for the query, body or not, and wrote a marker.
+					if node != fn && node.Name != nil && node.Receiver == nil && calledLikeBuiltin(node.Name.Value, false) {
+						renames[node.Name.Value] = ast.BuiltinShadowName(node.Name.Value)
+					}
 				}
 				find(value.Elem())
 			case reflect.Struct:
@@ -162,6 +176,56 @@ func constructorNameDiagnostic(stmt ast.Statement) *diagnostic.Diagnostic {
 	return d
 }
 
+// constructorNamesInBodies reports each function declared inside a body
+// under the name of a primitive type, as constructorNameDiagnostic reports
+// one of a package: the name is a constructor in every scope, so the
+// declaration was accepted and never called, and where the constructor
+// took the call's argument the program ran with the conversion.
+func constructorNamesInBodies(root *ast.Program) []*diagnostic.Diagnostic {
+	if root == nil {
+		return nil
+	}
+	var diags []*diagnostic.Diagnostic
+	var find func(value reflect.Value, inside bool)
+	find = func(value reflect.Value, inside bool) {
+		switch value.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if value.IsNil() {
+				return
+			}
+			if fn, isFunction := value.Interface().(*ast.FunctionStatement); isFunction {
+				if inside {
+					if d := constructorNameDiagnostic(fn); d != nil {
+						diags = append(diags, d)
+					}
+				}
+				if fn.Body != nil {
+					find(reflect.ValueOf(&fn.Body).Elem(), true)
+				}
+				return
+			}
+			find(value.Elem(), inside)
+		case reflect.Struct:
+			if value.Type() == tokenType {
+				return
+			}
+			for i := 0; i < value.NumField(); i++ {
+				if value.Type().Field(i).IsExported() {
+					find(value.Field(i), inside)
+				}
+			}
+		case reflect.Slice, reflect.Array:
+			for i := 0; i < value.Len(); i++ {
+				find(value.Index(i), inside)
+			}
+		}
+	}
+	for _, stmt := range root.Statements {
+		find(reflect.ValueOf(stmt), false)
+	}
+	return diags
+}
+
 // shadowBuiltinFunctions renames the functions of a single-file root that
 // are spelled like a builtin, in the declaration and at every use, and
 // reports the ones spelled like a primitive type.
@@ -180,6 +244,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 			diags = append(diags, d)
 		}
 	}
+	diags = append(diags, constructorNamesInBodies(root)...)
 	shadowCallableBinders(root)
 	if len(renames) == 0 {
 		return diags
