@@ -144,6 +144,13 @@ cases/post-review/d29-foreign-buffer-count-is-a-call.oak	built	0	e3b0c44298
 cases/post-review/d29-foreign-buffer-operands-in-order.oak	built	0	e3b0c44298
 cases/post-review/d29-foreign-buffer-pointer-is-a-call.oak	built	0	e3b0c44298
 cases/post-review/d29-library-call-operand-keeps-its-turn.oak	built	0	e3b0c44298
+cases/post-review/d32-call-through-an-index.oak	built	42	e3b0c44298
+cases/post-review/d32-capture-of-a-declared-function.oak	refused-oak	-	-
+cases/post-review/d32-function-declared-inside-a-body-as-a-value.oak	built	42	e3b0c44298
+cases/post-review/d32-function-declared-inside-a-body.oak	built	42	e3b0c44298
+cases/post-review/d32-function-type-as-a-result.oak	built	42	e3b0c44298
+cases/post-review/d32-generic-function-as-a-value.oak	built	42	e3b0c44298
+cases/post-review/d32-generic-function-with-no-instance.oak	refused-oak	-	-
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
