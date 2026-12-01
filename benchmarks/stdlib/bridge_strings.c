@@ -83,6 +83,17 @@ static void match_setup(double scale) {
   }
   bench_workloads[4].items = match_count;
   bench_workloads[4].bytes = match_count * sizeof end_pattern;
+  bench_workloads[12].items = match_count;
+  bench_workloads[12].bytes = match_count * record_width;
+}
+
+static uint64_t run_index_rune(int backend) {
+  (void)backend;
+  static const u32 targets[] = {'/', 'x', 0xe9, 0xea};
+  uint64_t sum = 0;
+  for (size_t i = 0; i < match_count; ++i)
+    sum = 31 * sum + oak_bench_index_rune(match_rows[i], targets[(i / 4) % 4]);
+  return sum;
 }
 
 static uint64_t run_match(int backend) {
@@ -238,5 +249,6 @@ BenchWorkload bench_workloads[] = {
   { "strings/utf16_short_ascii_runs", { "oak" }, 1, short_ascii_utf16_setup, run_utf16, transcode_teardown, 0, 0 },
   { "strings/order_short", { "oak", "oak_scalar", "c_memcmp" }, 3, short_order_setup, run_order, match_teardown, 0, 0 },
   { "strings/order_long", { "oak", "oak_scalar", "c_memcmp" }, 3, long_order_setup, run_order, match_teardown, 0, 0 },
+  { "strings/index_rune", { "oak" }, 1, match_setup, run_index_rune, match_teardown, 0, 0 },
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

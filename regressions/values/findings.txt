@@ -2,8 +2,9 @@
 # ledger.tsv (README.md, "When the lanes disagree"). Written by hand: a
 # block for each finding, with the operations it is about, the lanes it
 # says are wrong, the lane whose outcome is right (or `undecided` and what
-# will decide it), the section that says so, who it goes to, and an
-# account.
+# will decide it), the section that says so, who it goes to, any theorems
+# that show it where no line does (they go to open-claims.txt when the
+# finding is repaired), and an account.
 
 finding: float-to-u128
 operation: u128_trunc_f32(f32)

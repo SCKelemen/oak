@@ -1,0 +1,40 @@
+// A file of more mistakes than the parser reports is rejected like any
+// file that does not parse, and is told about 20 of them, the last with a
+// note that the parser stopped (docs/spec/10-syntax.md section 15). Each
+// line below is a closing brace that closes nothing, 30 of them. Found
+// after the review, for its finding F8: 400 KB of `try` printed 100,000
+// diagnostics.
+// finding: library-language-requests-2026-11 D30; syntax-frontend F8
+// roadmap: A14
+// frontend: reject OAK-P1003
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+main: (): i32 = 0

@@ -297,17 +297,94 @@ func checkerOperations(t testing.TB) (operations, outside []valueOperation) {
 			members = append(members, first+second, first+"_"+second)
 		}
 	}
+	var libraryCallees []string
 	for _, library := range names {
 		known := map[string]bool{}
 		for _, member := range members {
 			if !known[member] && typechecker.KnownLibraryMember(library, member) {
 				known[member] = true
 				calls(library + "." + member)
+				libraryCallees = append(libraryCallees, library+"."+member)
 			}
 		}
 	}
 
-	for _, accepted := range askChecker(t, probes) {
+	accepted := askChecker(t, probes)
+
+	// The combinations of argument types. The calls above give a callee
+	// of two or three operands one type for all of them, and the checker
+	// accepts more: an intrinsic takes an f32 beside an f64 and widens it.
+	// Every callee that the checker accepted with two or three operands,
+	// and every name it calls a builtin or knows as the member of a
+	// library, is asked again with every combination of the scalar types
+	// that it was not asked with above.
+	several := map[string]bool{}
+	for _, op := range accepted {
+		if len(op.Operands) >= 2 && op.callee() != "" {
+			several[op.Template] = true
+		}
+	}
+	for _, name := range names {
+		if typechecker.CallBuiltinName(name) || typechecker.FloatIntrinsicName(name) {
+			several[name+"({0}, {1})"] = true
+		}
+	}
+	for _, name := range typechecker.Arm64IntrinsicNames() {
+		several["arm64."+name+"({0}, {1})"] = true
+	}
+	for _, callee := range libraryCallees {
+		several[callee+"({0}, {1})"] = true
+	}
+	templates := make([]string, 0, len(several))
+	for template := range several {
+		templates = append(templates, template)
+	}
+	slices.Sort(templates)
+	asked := map[string]bool{}
+	for _, probe := range probes {
+		asked[probe.Name()] = true
+	}
+	argumentTypes = argumentTypeCounts{templates: len(templates)}
+	var combinations []valueOperation
+	combine := func(template string, operands ...string) {
+		argumentTypes.tried++
+		if combination := (valueOperation{Template: template, Operands: operands}); !asked[combination.Name()] {
+			combinations = append(combinations, combination)
+		}
+	}
+	for _, template := range templates {
+		for _, a := range scalars {
+			for _, b := range scalars {
+				if !strings.Contains(template, "{2}") {
+					combine(template, a, b)
+					continue
+				}
+				for _, c := range scalars {
+					combine(template, a, b, c)
+				}
+			}
+		}
+	}
+	mixed := askChecker(t, combinations)
+	argumentTypes.asked = len(combinations)
+	count := func(ops []valueOperation, already bool) {
+		for _, op := range ops {
+			if _, _, scalar := op.resultType(); !scalar || !several[op.Template] {
+				continue
+			}
+			argumentTypes.accepted++
+			if already {
+				argumentTypes.already++
+			}
+			if !slices.ContainsFunc(op.Operands, func(operand string) bool { return operand != op.Operands[0] }) {
+				argumentTypes.oneType++
+			}
+		}
+	}
+	count(accepted, true)
+	count(mixed, false)
+
+	for _, accepted := range append(accepted, mixed...) {
 		if _, _, scalar := accepted.resultType(); !scalar {
 			outside = append(outside, accepted)
 			continue
@@ -331,6 +408,16 @@ func checkerOperations(t testing.TB) (operations, outside []valueOperation) {
 	sortValueOperations(operations)
 	return operations, outside
 }
+
+// argumentTypeCounts counts what the checker was asked about the
+// combinations of argument types: the callees of two or three operands,
+// the combinations of the scalar types they were tried with, and how many
+// of those the calls of one type had not asked; the combinations the
+// checker accepts with a scalar result, how many of them the calls of one
+// type had found already, and how many give every argument one type.
+type argumentTypeCounts struct{ templates, tried, asked, accepted, already, oneType int }
+
+var argumentTypes argumentTypeCounts
 
 // The table is asked for once in a test binary.
 var (

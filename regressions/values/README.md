@@ -32,10 +32,10 @@ model held to the language by a generated suite. It covers the builtins,
 one operation at a time ("What it does not do" says what is left of each
 row).
 
-Six of the disagreements it found were repaired before it landed, and
-each is the suite's evidence that it finds what it is for: the suite
-shows each with a compiler built from before the repair, and with the
-repair every one of its rows agrees.
+Seven of the disagreements it found are repaired, six of them before it
+landed, and each is the suite's evidence that it finds what it is for: the
+suite shows each with a compiler built from before the repair, and with
+the repair every one of its rows agrees.
 
 | Found | Rows | Repaired by |
 | --- | ---: | --- |
@@ -45,6 +45,16 @@ repair every one of its rows agrees.
 | The interpreter cannot convert a `u128` to a float: the REPL stops, a constant initializer does not build, `oak prove` leaves the theorem open. | 2,643 | #1240 |
 | The Oak prover's lexer reads an `f32` decimal literal through `f64`. | 2 | #1252 |
 | `oak prove` in its default mode refutes the true `is_normal(1e-40)` and its negation: the one wrong verdict of the default mode, on a row no cross-check looks at. | 1 | #1256 |
+| `oak prove` at its defaults and with `--solver go` settles which NaN the widening of an `f32` intrinsic argument yields, from the one the interpreter computes, where the compiled program computes another (found by the family `float-intrinsics-mixed`). | 13 | #1270 |
+
+One class it did not find, because every operation in it had all its
+arguments at one type: the prover written in Oak read an `f32` argument of
+a float intrinsic beside an `f64` as its bits (#1262, found through the
+bodies generated for the native validator). The family
+`float-intrinsics-mixed` was added for it, and "Every combination of
+argument types" below says how. With a compiler built from before that
+repair the family's lanes disagree on 2,281 of its 4,124 rows, in each of
+its 18 operations.
 
 What it found and is still open is in `findings.txt`.
 
@@ -64,9 +74,10 @@ executable: it holds the recorded table of operations to the type checker,
 the classes of inputs to this page, the generated texts to the checker and
 the recorded files to each other. It takes a few seconds.
 
-The second runs the lanes. A pass is sixteen to twenty minutes of processor
-time and takes six to ten at the default four jobs on a 16-core
-darwin/arm64 host, by how much other work is on it, so it runs on request:
+The second runs the lanes. A pass is about twenty-three minutes of
+processor time. At the default four jobs on a 16-core darwin/arm64 host
+it took thirteen to nineteen minutes while the host was busy with other
+work, and it takes less on a host it has to itself. So it runs on request:
 without the variable `TestValues` is skipped.
 
 | Variable | Effect |
@@ -86,10 +97,16 @@ OAK_REGRESSIONS_VALUES=1 go test ./regressions -run '^TestValues$/^float-convers
 OAK_REGRESSIONS_VALUES=1 go test ./regressions -run '^TestValues$/^integer-operators$/^03$' -count=1
 ```
 
+The subtest `claims` is not a family: it holds the claims of
+`open-claims.txt` and the theorems of `findings.txt` ("The recorded
+files").
+
 With `-v` the last lines of the log give the number of operations and rows,
-how many rows each lane had an outcome for, and the disagreements grouped
-by operation and by which lanes stood together, each group with its first
-row and what the lanes said about it. The first line gives the seed.
+how many rows each lane had an outcome for, on how many rows the lanes
+that compute gave two results the specification allows, and the
+disagreements grouped by operation and by which lanes stood together, each
+group with its first row and what the lanes said about it. The first line
+gives the seed.
 
 ## The operations
 
@@ -107,7 +124,23 @@ operands; every three of the checker's words as a name
 (`arm64`, `simd`, `c`). What the checker accepts with a scalar result is an
 operation.
 
-`operations.tsv` records the answer: 845 operations today, and after them
+**Every combination of argument types.** A callee of two or three
+operands is not only asked for with one type for all its arguments. Every
+callee the checker accepted with two or three operands, and every name it
+calls a builtin or knows as the member of a library, is asked with every
+combination of the scalar types: 407 callees, 108,032 combinations,
+104,056 of them beyond the calls of one type above. The checker accepts
+107 with a scalar result: the 89 that give every argument one type, which
+those calls had found, and 18 that are an intrinsic with an `f32` beside
+an `f64`, where the narrower argument widens (`copysign(f64, f32)`,
+`fma(f32, f64, f64)`). Those are the family `float-intrinsics-mixed`.
+Nothing else is off that diagonal: the members of the libraries, the
+instruction functions among them, and the checked arithmetic take exactly
+the types they declare. The operators are asked for between every two
+types above, and the count of a shift or of a rotation has the type of
+the value it moves.
+
+`operations.tsv` records the answer: 863 operations today, and after them
 the 75 literals of "The literals" below.
 
 | Family | Operations | What |
@@ -121,6 +154,7 @@ the 75 literals of "The literals" below.
 | `float-conversions` | 91 | `round` from every integer and from a wider format, `trunc`, `saturating` and `checked` from a float to an integer, `bits` between a format and its carrier, and the saturating narrowings of the 8-bit formats (section 11.3.4). |
 | `checked-arithmetic` | 72 | `{type}_{checked,saturating,trapping}_{add,sub,mul}` (section 11.1a). |
 | `float-intrinsics` | 36 | The eighteen intrinsics of section 11.3.5 at `f32` and at `f64`. |
+| `float-intrinsics-mixed` | 18 | The intrinsics of two and three operands with an `f32` beside an `f64`: `copysign`, `min`, `max`, `min_num`, `max_num` and `total_order` in both orders, and `fma` in its six. |
 | `machine-intrinsics` | 15 | The scalar instruction functions of `arm64` (`rev`, `rbit`, `clz`, `cnt`, `rorv`, `umulh`) and `simd.ctz` and `simd.popcount` (`92-ffi.md` section 3.2, `93-simd.md` section 1.2). |
 
 `TestValueOperations` (no compiler executable) asks the checker again and
@@ -151,10 +185,6 @@ Left out, each for the reason its test gives:
   `compiler/differential_atomic_*_test.go` hold them.
 - **What is not builtin.** The `bits`, `math` and `wide` packages are Oak
   source built from these operations.
-- **Operands of two types in a call.** An intrinsic is tried at one type
-  for all its operands; `min(x: f32, y: f64)` widens `x` and is `min` at
-  `f64`.
-
 ## The inputs
 
 An operand takes its values from classes. Each class is a rule in
@@ -175,6 +205,7 @@ and that the rows of an operation are the same each time they are made.
 | `nan-payloads` | Quiet and signaling NaNs with payloads, of both signs. |
 | `float-ones` | One and minus one. |
 | `float-ends` | The largest normal value and the smallest subnormal value. |
+| `beside-wider` | For a floating-point argument beside one of a wider type, where widening it and reading its bits as the wider type differ most plainly: a negative value with a fraction, a quiet NaN with a payload of each sign, the largest subnormal value and the negative smallest one. |
 | `float-bounds` | The smallest and the largest subnormal value and the smallest and the largest normal value, of both signs. |
 | `float-halves` | A half, one and a half, two, two and a half and three and a half, of both signs, the values beside one, and the largest value below a half: the ties of the rounding intrinsics and the values that round across them. |
 | `float-integers` | Where the format stops holding fractions and where it stops holding every integer, and the powers of two at the bounds of the integer types (2^7, 2^8, 2^15, 2^16, 2^31, 2^32, 2^63, 2^64) where the format reaches them: each with the value below it and the value above it, of both signs. |
@@ -188,13 +219,15 @@ The rows of an operation (`valueRows`):
 - **One operand:** every value of every class, then 16 random patterns.
 - **Two operands:** every pair of the values of the classes marked as
   corners (`zero-one`, `extremes`, `shift-counts`, `float-specials`,
-  `nans`, `float-ones`, `float-ends`, `booleans`), so a division has a
+  `nans`, `float-ones`, `float-ends`, `beside-wider`, `booleans`), so a division has a
   divisor of zero and of minus one against the minimum and a shift every
   count at and past the width; then 72 seeded pairs of the values of all
   the classes; then 16 pairs of random patterns. An operation of two
   different types takes 16 and 4.
 - **Three operands** (`fma`): every triple of the first six corner values,
-  then 96 seeded triples of class values and 32 random ones.
+  then 96 seeded triples of class values and 32 random ones. The narrower
+  of two floating-point arguments gives up two of its six for the five
+  values of `beside-wider`.
 
 A random pattern is drawn by a generator written in the suite (SplitMix64),
 seeded with the seed and the operation's name, so a seed gives the same
@@ -209,9 +242,11 @@ The inputs the ledger names are rows of every run, whatever the seed.
 
 One input is left out because the specification does not settle it:
 `min_num` and `max_num` of a signaling NaN beside a number yield the number
-or some NaN (section 11.3.5).
+or some NaN (section 11.3.5). A row whose result reads the NaN of a
+widened argument is a row, compared as "Two results the specification
+allows" says.
 
-That is 92,615 rows with the recorded seed.
+That is 97,338 rows with the recorded seed.
 
 ### The literals
 
@@ -273,6 +308,28 @@ compared bit for bit: the `bits` conversions, the constructor at a value's
 own width, unary minus, `abs` and `copysign`. So are the 8-bit storage
 formats, whose conversions yield a NaN the specification defines
 (section 11.3.1).
+
+**Two results the specification allows.** Which NaN an operation yields,
+its sign, its quiet bit and its payload, is the implementation's
+(`docs/spec/20-types.md` section 11.3.3), so where two lanes that compute
+give two results that differ only in that NaN, neither disagrees with the
+other. A prover that settles either does: a theorem is a claim about every
+conforming lane, and one that holds for one NaN the rule allows and fails
+for another is `open` (`125-verification.md`, "The NaN of an operation is
+some NaN, in every rung").
+
+The rule is about the NaN of an operation and about nothing else. It
+applies in three places; every other row, and every other result on these
+rows, is compared bit for bit.
+
+| Where | What the lanes that compute are held to |
+| --- | --- |
+| The NaN result of an operation: the arithmetic, `sqrt`, `fma`, the roundings, `min` and `max`, `min_num` and `max_num`, a conversion between formats. | Each gives a NaN: the outcome `NaN`. |
+| `copysign(x, y)` with `x` narrower than `y`. The argument widens, which is a conversion between formats, and `copysign` then sets its sign. | Each gives a NaN with the sign of `y`: the outcome `+NaN` or `-NaN`. |
+| A result that reads the NaN a widened argument yields: `total_order` with a narrower argument that is a NaN, which orders that NaN ("at one of the two ends, which end and where within it unspecified"), and `copysign(x, y)` with `y` narrower than `x` and a NaN, which takes that NaN's sign. | Each gives a result the specification allows, false or true for `total_order` and `x` with either sign for `copysign`: the outcome `unspecified`. |
+
+With the recorded seed the second place is 22 rows and the third 63, all
+of them in the family `float-intrinsics-mixed`.
 
 **A trap is a value.** A lane that traps on a row where another gives a
 number disagrees with it.
@@ -343,6 +400,23 @@ A theorem whose body traps is never settled (road map decision Q2), so on
 a row that traps everywhere a prover that settles the statement or its
 negation has given a value, and disagrees.
 
+Where the lanes that compute gave two results the specification allows
+("Two results the specification allows": two patterns of one NaN, false
+and true where the result is `unspecified`), each of the two is stated and
+denied as well. A prover is to settle that the result is a NaN and to
+leave open which: one that settles a pattern has that pattern as its
+outcome, whatever else it settled, one that settles the negation of a
+pattern has `another-value`, and either disagrees with the lanes that
+compute. On an `unspecified` row where those lanes all gave one result,
+that result is stated, and a prover that settles it stands with them: no
+lane says otherwise there.
+
+So a row shows a prover that says more than the specification only where
+two lanes that compute differ. Where they give one result, the claim can
+be written down: `open-claims.txt` lists closed claims that the
+specification leaves open, and every mode of `oak prove` is held to
+leaving each of them, and its negation, open.
+
 The theorem files are small. When the suite was written, `oak prove` in
 its default mode took time that grew with the square of the theorems of a
 file (2,000 closed theorems took a hundred times what 200 took), and
@@ -360,7 +434,8 @@ it refuses alone.
 | `operations.tsv` | The operations the type checker accepts: family, operation, result type. | `OAK_REGRESSIONS_VALUES=update go test ./regressions -run TestValueOperations` |
 | `ledger.tsv` | The rows on which the lanes disagree, with what each lane gave and what the specification says is right. | `OAK_REGRESSIONS_VALUES=update go test ./regressions -run TestValues`; the judgments also by `-run TestValuesFiles` |
 | `coverage.tsv` | For a lane and an operation, how many of the operation's rows the lane has nothing to say about, and why. | The same run of `TestValues`. |
-| `findings.txt` | What the specification says about the lines of the ledger. | **By hand.** It is the only one that is. |
+| `findings.txt` | What the specification says about the lines of the ledger. | **By hand.** |
+| `open-claims.txt` | Closed claims that the specification leaves open, which every mode of `oak prove` is to leave open. | **By hand.** A line that is not a comment is a claim. |
 
 A line of the ledger has seven fields separated by tabs. One of them, as
 it stood when the suite landed:
@@ -373,7 +448,7 @@ is_normal(0x1p-130)	-	build,build-opt0,build-opt2,wasip1,repl,prove-go=true prov
 | --- | --- |
 | operation | The operation with its operand types, as `operations.tsv` names it. |
 | input | The bit pattern of each operand in hexadecimal, separated by commas (`0x0000000000000000,0x3f800000`). A signed operand is read in two's complement and a float in its format. `-` for a literal, which has no operand. |
-| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0x5f000001`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
+| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0x5f000001`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `+NaN` or `-NaN` for a NaN whose sign `copysign` set, `unspecified` for a result the specification leaves to the lane, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
 | right | The outcome the specification gives, or `undecided` and what will decide it (`undecided: Q55`, a decision of the road map). |
 | where | The section that says so, or the sections that leave it open. |
 | owner | Who the line goes to. |
@@ -398,9 +473,26 @@ say which lane is right, with what will decide it. No lane is wrong on an
 undecided line: it records what each does until the decision is made. A line belongs to the first finding that names its
 operation and whose `wrong` lanes hold every lane that differs from the
 right outcome; without `wrong`, to the first that names its operation.
+
+A block can also hold `theorem:` lines, each a closed claim:
+
+```
+theorem: total_order(f32_bits_u32(u32(0x7fc00000)), f64_bits_u64(u64(0x3ff0000000000000)))
+```
+
+A theorem shows the finding where no line of the ledger does. The
+specification leaves the claim open, every lane that computes gives one
+result for it today, so no row disagrees, and the provers among `wrong`
+settle it all the same. `TestValues` states and denies each theorem in
+every mode of `oak prove` (the subtest `claims`), and fails, with
+`update` too, when a prover the finding calls wrong leaves one open or
+another prover gives one a verdict. When the finding is repaired its
+theorems go to `open-claims.txt`, where the same subtest holds every
+prover to leaving them open: they guard the repair where no row does.
+
 `TestValuesFiles` (no compiler executable) holds every line to its finding
 and fails for a line no finding claims and for a finding that claims no
-line.
+line and has no theorem.
 
 An entry of `coverage.tsv` is a lane, an operation and a reason with a
 count: `left-to-c 113/113` (the native backend left the body to C),
@@ -446,15 +538,19 @@ a lane does not run or decide as `coverage.tsv` says.
 
 - **A repair.** The change that makes the lanes agree runs the suite with
   `update`, the lines leave the ledger in that change, and when a finding
-  has no line left its block leaves `findings.txt`. From then on the rows
-  guard the repair: they are the classes' rows, and they must agree.
+  has no line left its block leaves `findings.txt`. A theorem of the block
+  goes to `open-claims.txt` when `TestValues` says that no prover settles
+  it any more, and a block that keeps one stays. From then on the rows
+  guard the repair, and the claims do: the rows are the classes' rows, and
+  they must agree.
 - **Another change of a line or of the coverage.** A lane that gives a
   different wrong value, a body the native backend now lowers or no longer
   lowers, a theorem a prover now leaves open: record it with `update` and
   say in the pull request, operation by operation, why it changed. If the
   change is not about that operation, it has a defect.
 
-The files are never edited by hand, `findings.txt` apart.
+The files are never edited by hand, `findings.txt` and `open-claims.txt`
+apart.
 
 ## Another host
 
@@ -485,6 +581,11 @@ committing it, as `../differential/README.md` describes for its file.
   is also the differential fuzz's (`compiler/differential_float_test.go`,
   `compiler/differential_integer_test.go`), which compares the
   interpreter with the C lane.
+- **A prover that says more than the specification** is found by a row
+  only where two lanes that compute give two results for it. A prover that
+  settles which NaN an operation yields where every lane computes the same
+  one is seen only through a claim of `open-claims.txt` or a theorem of
+  `findings.txt`, which someone wrote.
 - **Closed theorems.** A prover is asked about an operation at given
   operands, which its exhaustive rung settles by evaluating. A theorem
   with a parameter, which the bit-level rung decides, is not asked, so

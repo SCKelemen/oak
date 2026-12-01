@@ -833,6 +833,24 @@ float-intrinsics	total_order(f32, f32)	Bool
 float-intrinsics	total_order(f64, f64)	Bool
 float-intrinsics	trunc(f32)	f32
 float-intrinsics	trunc(f64)	f64
+float-intrinsics-mixed	copysign(f32, f64)	f64
+float-intrinsics-mixed	copysign(f64, f32)	f64
+float-intrinsics-mixed	fma(f32, f32, f64)	f64
+float-intrinsics-mixed	fma(f32, f64, f32)	f64
+float-intrinsics-mixed	fma(f32, f64, f64)	f64
+float-intrinsics-mixed	fma(f64, f32, f32)	f64
+float-intrinsics-mixed	fma(f64, f32, f64)	f64
+float-intrinsics-mixed	fma(f64, f64, f32)	f64
+float-intrinsics-mixed	max(f32, f64)	f64
+float-intrinsics-mixed	max(f64, f32)	f64
+float-intrinsics-mixed	max_num(f32, f64)	f64
+float-intrinsics-mixed	max_num(f64, f32)	f64
+float-intrinsics-mixed	min(f32, f64)	f64
+float-intrinsics-mixed	min(f64, f32)	f64
+float-intrinsics-mixed	min_num(f32, f64)	f64
+float-intrinsics-mixed	min_num(f64, f32)	f64
+float-intrinsics-mixed	total_order(f32, f64)	Bool
+float-intrinsics-mixed	total_order(f64, f32)	Bool
 machine-intrinsics	arm64.clz32(u32)	u32
 machine-intrinsics	arm64.clz64(u64)	u64
 machine-intrinsics	arm64.cnt32(u32)	u32

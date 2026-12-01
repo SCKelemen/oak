@@ -141,7 +141,8 @@ In the afternoon of 2026-12-01:
 
 - **`backends-native.md`, row NV-3**, to be read as "canonicalization has
   no step budget": the one unbounded case that was seen is fixed
-  (`692bd89b7`), and no input is known to need the budget. Row N-03
+  (`692bd89b7`); an input that needs the budget was found later the
+  same day (below). Row N-03
   landed for scalar expressions (#1256). The mixed-width float defect is
   closed on the native lane (#1229).
 - **`language-types.md`, rows X1, X2 and X3, and `dogfood.md`, row N2**:
@@ -158,3 +159,29 @@ In the afternoon of 2026-12-01:
   and wrong value that the road map's first section lists; `oak build`
   stops at the first initializer of a global that does not fold without
   naming it.
+
+Later the same afternoon:
+
+- **`backends-native.md`, row NV-3**: an input that needs the budget is
+  known. Verifying `le_init` of the Oak solver does not end in practical
+  time inside the case split that #1215 added, so the verified native
+  build of the solver cannot finish on the tip (found by the
+  native-validation session, in work there). **Row N-03 and what is
+  behind B4**: the validator reads the checker's types for the bodies
+  the native lane lowers (#1267).
+- **`language-types.md`**: SF-11 landed (#1220): the parser has limits
+  (the road map's Q61).
+- **`stdlib-hosted.md`**: `stdlib/VERIFICATION.md` is held to the
+  registry by a test (#1265, SC-16 in part). `net/tcp`, `net/quic` and
+  `net/stream` are imported by no test, `net/tls` is never executed,
+  `net/udp` has no Go test, and nobody owns `stdlib/net`.
+- **`prover.md`**: the parity rows moved again (#1262, #1266).
+- **Not in any inventory, found since**: a span over an array literal
+  passed to a function that stores through it is copied by the
+  interpreter, so a decided theorem is false of the built program
+  (open); a generic function declared inside a body is found by its
+  name alone on every lane (open); a type declared inside a body passes
+  `oak vet` and stops in the C compiler (in work); a global initialized
+  from a global declared after it passes `oak vet` and is refused by
+  `oak build`; the tour's nested-module program is refused as a single
+  file, with the fallback code.

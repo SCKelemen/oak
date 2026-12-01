@@ -1,0 +1,9 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4): max(1.0, 3.0)
+// is 3.0, the pattern 0x4008000000000000. Without widening, the f32's
+// bits, 0x40400000, are read as the low half of an f64, a number near
+// 5.3e-315, and the maximum is 1.0, the pattern 0x3ff0000000000000, which
+// is what the theorem claims.
+// theorem: wrong_max
+// go: refuted
+wrong_max: theorem () { u64_bits_f64(max(f64_bits_u64(u64(0x3ff0000000000000)), f32_bits_u32(u32(0x40400000)))) == u64(0x3ff0000000000000) }

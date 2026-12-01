@@ -1,0 +1,10 @@
+// An integer converts to a float by one rounding to nearest
+// (docs/spec/20-types.md section 11.3.4), and 5 is exact: as a u128 it
+// converts to the f32 5.0, the pattern 0x40a00000. Until the interpreter
+// converted a u128 every prover left this claim open; the case holds the
+// conversion from then on.
+// theorem: five
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/u128-to-float/theorem.oak
+five: theorem () { u32_bits_f32(f32_round_u128(u128(5))) == u32(0x40a00000) }

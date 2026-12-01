@@ -40,7 +40,7 @@ func TestLawsExample(t *testing.T) {
 		seen[result.Name] = true
 	}
 	for _, name := range []string{
-		"PropertyAlgebra", "TestViewOrder", "PropertyEqualRangeLaw", "PropertyLattices", "PropertyBandsPartition", "TestBandsPartitionEveryByte",
+		"PropertyAlgebra", "TestViewOrder", "PropertyFirstTrueLaw", "PropertyEqualRangeLaw", "PropertyLattices", "PropertyBandsPartition", "TestBandsPartitionEveryByte",
 		"TestDoorIsTotalAndDeterministic", "PropertyRecognizerDecides", "PropertyLedgerCommands",
 		"PropertyCreditsCommute", "PropertyCreditsConverge", "SimStoreCommitIsAtomicAndDurable",
 		"PropertyCausalFrontierLaws", "PropertyGCounterLaws", "PropertyPNCounterLaws", "PropertyLwwLaws",
@@ -168,6 +168,28 @@ TestTie: (): () = laws.law_comparator(u32(0), u32(1), u32(2), bad_tie, u32(7302)
 	})
 }
 
+func TestFirstTrueLawRejectsIncorrectBoundaries(t *testing.T) {
+	dir := fixture(t, map[string]string{
+		"oak.mod": "module example.com/first-true-law\n",
+		"boundary_test.oak": `package main
+import("testing/laws")
+never_called: (i: u32): Bool { assert(false); false }
+TestOutOfRange: (): () = laws.law_first_true(u32(2), u32(0xffffffff), never_called, u32(7303))
+early_true: (i: u32): Bool { assert(i <= u32(1)); i == u32(1) }
+TestLateBoundary: (): () = laws.law_first_true(u32(0xffffffff), u32(0xffffffff), early_true, u32(7303))
+late_false: (i: u32): Bool { assert(i <= u32(3)); i == u32(2) }
+TestHole: (): () = laws.law_first_true(u32(5), u32(2), late_false, u32(7303))
+TestFalseAtBoundary: (): () = laws.law_first_true(u32(1), u32(0), late_false, u32(7303))
+`,
+	})
+	checkLawFailures(t, dir, "invariant:7303", map[string][]TraceEvent{
+		"TestOutOfRange":      {{ID: lawTrace, A: 35, B: 27}},
+		"TestLateBoundary":    {{ID: lawInputTrace, A: 1}, {ID: lawTrace, A: 35, B: 13}},
+		"TestHole":            {{ID: lawInputTrace, A: 3}, {ID: lawTrace, A: 35, B: 14}},
+		"TestFalseAtBoundary": {{ID: lawInputTrace, A: 0}, {ID: lawTrace, A: 35, B: 14}},
+	})
+}
+
 func checkLawFailures(t *testing.T, dir, failure string, want map[string][]TraceEvent) {
 	t.Helper()
 	code, results, stderr := runCLI(t, dir)
@@ -237,6 +259,9 @@ func TestLawsCatchMutations(t *testing.T) {
 		{name: "length comparator ties one view with every other", file: "algebra_test.oak",
 			original: "cmp.compare(len(a), len(b))", mutant: "(len(a) == u32(1) || len(b) == u32(1)) ? .Equal | cmp.compare(len(a), len(b))",
 			run: "^TestViewOrder$", failure: "invariant:7017", law: 34, clauses: []uint64{6}, first: any, second: any, input: noInput},
+		{name: "deadline schedule ends out of order", file: "algebra_test.oak",
+			original: "times[7] = deadline+u32(1)", mutant: "times[7] = deadline-u32(1)",
+			run: "^PropertyFirstTrueLaw$", failure: "invariant:7019", law: 35, clauses: []uint64{14}, first: any, second: any, input: 6},
 		{name: "equal range reversed", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 3, end: 1 }",
 			run: "^PropertyEqualRangeLaw$", failure: "invariant:7016", law: 28, clauses: []uint64{27}, first: any, second: any, input: noInput},
 		{name: "equal range past view", file: "algebra_test.oak", original: claimed, mutant: "sort.SortRange { start: 1, end: 4294967295 }",
