@@ -1742,6 +1742,24 @@ def rb_try_insert_unique (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (fue
       pure (r3, nodes)))
   pure (r2, nodes)
 
+def rb_owns.loop1 (nodes : Array TreeNode) (h : UInt32) (n : UInt32) (x : UInt32) (p : UInt32) (steps : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((((decide (steps < (64 : UInt32))) && (p != h)) && (decide (p < n))) && (((nodes.getD p.toNat (default : TreeNode)).left == x) || ((nodes.getD p.toNat (default : TreeNode)).right == x))) then do
+      let x := p
+      let p := (nodes.getD x.toNat (default : TreeNode)).parent
+      let steps := (steps + (1 : UInt32))
+      rb_owns.loop1 nodes h n x p steps fuel
+    else pure (x, p, steps)
+
+def rb_owns (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (fuel : Nat) : Option (Bool × Array TreeNode) := do
+  let n : UInt32 := (nodes.size.toUInt32)
+  let x : UInt32 := i
+  let p : UInt32 := (nodes.getD i.toNat (default : TreeNode)).parent
+  let steps : UInt32 := (0 : UInt32)
+  let (x, p, steps) ← rb_owns.loop1 nodes h n x p steps fuel
+  pure (((p == h) && ((nodes.getD h.toNat (default : TreeNode)).left == x)), nodes)
+
 def rb_try_erase (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (fuel : Nat) : Option (Result_u32_Error × Array TreeNode) := do
   let (r1, nodes) ← tree_erase_check nodes h i fuel
   let check : UInt32 := r1
@@ -1751,11 +1769,17 @@ def rb_try_erase (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (fuel : Nat)
     else (do
       let (r3, nodes) ← (
         if (check == (2 : UInt32)) then (do
+          pure (true, nodes))
+        else (do
+          let (r4, nodes) ← rb_owns nodes h i fuel
+          pure ((!r4), nodes)))
+      let (r5, nodes) ← (
+        if r3 then (do
           pure ((Result_u32_Error.Err Error.NotLinked), nodes))
         else (do
-          let (r4, nodes) ← rb_erase nodes h i fuel
+          let (r6, nodes) ← rb_erase nodes h i fuel
           pure ((Result_u32_Error.Ok i), nodes)))
-      pure (r3, nodes)))
+      pure (r5, nodes)))
   pure (r2, nodes)
 
 def hash_mix (x : UInt64) (fuel : Nat) : Option (UInt64) := do
@@ -2036,6 +2060,23 @@ def hash_try_insert_unique (buckets : Array UInt32) (nodes : Array HashNode) (i 
       pure (r2, buckets, nodes)))
   pure (r1, buckets, nodes)
 
+def hash_holds.loop1 (nodes : Array HashNode) (i : UInt32) (n : UInt32) (x : UInt32) (steps : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (((x != i) && (decide (x < n))) && (decide (steps < n))) then do
+      let x := (nodes.getD x.toNat (default : HashNode)).next
+      let steps := (steps + (1 : UInt32))
+      hash_holds.loop1 nodes i n x steps fuel
+    else pure (x, steps)
+
+def hash_holds (buckets : Array UInt32) (nodes : Array HashNode) (i : UInt32) (fuel : Nat) : Option (Bool × Array UInt32 × Array HashNode) := do
+  let n : UInt32 := (nodes.size.toUInt32)
+  let (r1, buckets) ← hash_bucket buckets (nodes.getD i.toNat (default : HashNode)).hash fuel
+  let x : UInt32 := (buckets.getD r1.toNat (0 : UInt32))
+  let steps : UInt32 := (0 : UInt32)
+  let (x, steps) ← hash_holds.loop1 nodes i n x steps fuel
+  pure ((x == i), buckets, nodes)
+
 def hash_try_erase (buckets : Array UInt32) (nodes : Array HashNode) (i : UInt32) (fuel : Nat) : Option (Result_u32_Error × Array UInt32 × Array HashNode) := do
   let (r1, buckets, nodes) ← (
     if ((decide (i >= (nodes.size.toUInt32))) || ((buckets.size.toUInt32) == (0 : UInt32))) then (do
@@ -2043,11 +2084,17 @@ def hash_try_erase (buckets : Array UInt32) (nodes : Array HashNode) (i : UInt32
     else (do
       let (r2, buckets, nodes) ← (
         if ((nodes.getD i.toNat (default : HashNode)).prev == i) then (do
+          pure (true, buckets, nodes))
+        else (do
+          let (r3, buckets, nodes) ← hash_holds buckets nodes i fuel
+          pure ((!r3), buckets, nodes)))
+      let (r4, buckets, nodes) ← (
+        if r2 then (do
           pure ((Result_u32_Error.Err Error.NotLinked), buckets, nodes))
         else (do
-          let (r3, buckets, nodes) ← hash_erase buckets nodes i fuel
+          let (r5, buckets, nodes) ← hash_erase buckets nodes i fuel
           pure ((Result_u32_Error.Ok i), buckets, nodes)))
-      pure (r2, buckets, nodes)))
+      pure (r4, buckets, nodes)))
   pure (r1, buckets, nodes)
 
 def heap_init (slots : Array HeapSlot) (fuel : Nat) : Option (Unit × Array HeapSlot) := do
