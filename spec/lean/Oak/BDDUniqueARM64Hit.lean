@@ -267,7 +267,7 @@ theorem Match.of_state {l old a h v lo hi} (s : Oak.BDDUnique.State l old a)
   exact ⟨(mt (s.empty idx).mp occupied),finger,node ▸ slot.2.2.1,node ▸ vars.trans var,
     node ▸ lows.trans low,node ▸ highs.trans high⟩
 
-private theorem finished_ne {l n flip} (g : Geometry l) (valid : n<l.cap) (bit : flip ≤ (1 : UInt32)) :
+theorem finished_ne {l n flip} (g : Geometry l) (valid : n<l.cap) (bit : flip ≤ (1 : UInt32)) :
     (n <<< (1:UInt32)) ^^^ flip ≠ NONE := by
   intro eq
   have small := g.cap
