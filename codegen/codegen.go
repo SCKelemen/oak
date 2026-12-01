@@ -62,6 +62,11 @@ type CodeGenerator struct {
 	// (file-scope initializers, static_assert), where arithmetic must stay
 	// a plain operator rather than a helper call.
 	constantContext bool
+	// literalOnly answers which operands are built from literals alone,
+	// for the operators the generator folds or leaves plain
+	// (typechecker.LiteralOnly). The generator copies an operator it
+	// re-sequences and never rewrites one in place.
+	literalOnly typechecker.LiteralOnly
 	// inlineHelpers names the functions emitted as forced-inline helpers
 	// (OAK_INLINE): private, leaf, loop-free, and short.
 	entryFunction   string // Oak function called by the process entry wrapper
@@ -4514,7 +4519,7 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 	// and literal-only operands keep the plain operator so C integer constant
 	// expressions stay constant; an unrecorded expression also stays plain.
 	if helper, isArithmetic := arithmeticHelpers[expr.Operator]; isArithmetic && !cg.constantContext &&
-		!(typechecker.IsLiteralOnlyExpression(expr.Left) && typechecker.IsLiteralOnlyExpression(expr.Right)) {
+		!(cg.literalOnly.Is(expr.Left) && cg.literalOnly.Is(expr.Right)) {
 		// Floats keep the plain C operator: their rounding is fixed by the
 		// FP_CONTRACT pragma and the absence of fast-math, not by a helper.
 		if width, known := tc.ArithmeticType(expr.Token); known && !typechecker.IsFloatName(width) {
@@ -4583,7 +4588,7 @@ func (cg *CodeGenerator) integerComparisonType(expr *ast.InfixExpression, tc *ty
 //     parenthesized: `!a == b` was `( !( a ) == b )`, "logical not is only
 //     applied to the left hand side of this comparison".
 func (cg *CodeGenerator) emitComparisonOperand(expr *ast.InfixExpression, operand ast.Expression, left bool, tc *typechecker.TypeChecker) {
-	if wide, isInteger := cg.integerComparisonType(expr, tc); isInteger && !typechecker.IsLiteralOnlyExpression(operand) {
+	if wide, isInteger := cg.integerComparisonType(expr, tc); isInteger && !cg.literalOnly.Is(operand) {
 		if own, isPrimitive := cg.checkedType(operand, tc).(*typechecker.PrimitiveType); isPrimitive {
 			if narrow := tc.FixedWidthName(own.Name); narrow != "" && narrow != wide && integerWidens(narrow, tc.FixedWidthName(wide)) {
 				cg.output.WriteString(fmt.Sprintf("((%s)( ", wide))
@@ -4814,7 +4819,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		// Unary minus on a machine integer is total in its width: route
 		// through oak_neg_<type> (the checker recorded the width) except in
 		// constant contexts and on literal-only operands.
-		if operator == "-" && !cg.constantContext && !typechecker.IsLiteralOnlyExpression(e.Right) {
+		if operator == "-" && !cg.constantContext && !cg.literalOnly.Is(e.Right) {
 			if width, known := tc.ArithmeticType(e.Token); known {
 				cg.output.WriteString(fmt.Sprintf("oak_neg_%s( ", width))
 				cg.emitExpressionFragment(e.Right, tc)

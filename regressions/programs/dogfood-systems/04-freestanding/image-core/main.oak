@@ -1,0 +1,20 @@
+package main
+
+// A closed program for `--link oak-image`: the pure core of the header
+// codec only (no Result matches in main: the native lane left those to C).
+
+import("example.com/firmware/dns")
+
+main: (): i32 {
+  h: dns.Header = dns.Header {
+    id: u16(0x1234), response: false, opcode: u8(0), authoritative: false, truncated: false,
+    recursion_desired: true, recursion_available: false, rcode: u8(0),
+    qdcount: u16(1), ancount: u16(0), nscount: u16(0), arcount: u16(0),
+  }
+  b: [12]u8 = dns.header_bytes(h)
+  d: dns.Header = dns.header_of_bytes(b)
+  same: Bool = d.id == h.id && d.recursion_desired && d.qdcount == u16(1) && !d.response
+  wire: Bool = b[0] == u8(0x12) && b[1] == u8(0x34) && b[2] == u8(0x01) && b[5] == u8(1)
+  sizes: Bool = dns.pad4(u32(29)) == u32(32) && dns.question_wire_size(dns.name_wire_size(u32(11))) == u32(17)
+  same && wire && sizes ? 42 | 1
+}

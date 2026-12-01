@@ -1,0 +1,10 @@
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+pure: (ch: c.Int): c.Int = ch
+V: type = struct { v: c.Int }
+operator(+) add: (a: V, b: V): V = V { v: sys(a.v) }
+hot: (): i32 forbids { Os.Syscall } = {
+  a: V = V { v: c.Int(33) }
+  r: V = a + a
+  i32(r.v)
+}
+main: (): i32 = hot() == i32(33) ? i32(0) | i32(1)

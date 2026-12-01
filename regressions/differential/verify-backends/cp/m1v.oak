@@ -1,0 +1,8 @@
+pick_u8[T]: (x: T): i32 = i32(11)
+pick[T, U]: (x: U): i32 = i32(22)
+
+main: (): i32 {
+  a: i32 = pick_u8[u16](u16(1))
+  b: i32 = pick[u8, u16](u16(1))
+  a * i32(100) + b
+}

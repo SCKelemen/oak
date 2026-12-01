@@ -1,0 +1,3 @@
+// EXPECT: reject -- matmul-style folded length disagreeing with the argument
+flat[M: u32, K: u32]: (a: [M*K]u32): u32 = a[0]
+main: (): i32 = { a: [5]u32 = [1, 2, 3, 4, 5]; _ = flat[2, 3](a); 0 }

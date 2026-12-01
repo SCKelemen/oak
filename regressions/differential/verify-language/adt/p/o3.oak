@@ -1,0 +1,20 @@
+Leaf: type =
+  | A
+  | B
+
+Node: type =
+  | One: Leaf
+  | Zero
+
+Tree: type =
+  | T: Node
+  | E
+
+f: (t: Tree): i32 = t ?
+  | .T(n) -> 1
+  | .E -> 0
+
+main: (): i32 {
+  t: Tree = .T(.One(.B))
+  f(t)
+}

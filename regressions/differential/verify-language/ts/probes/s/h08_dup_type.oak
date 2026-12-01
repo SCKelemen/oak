@@ -1,0 +1,4 @@
+// EXPECT: reject -- two types with one name
+P: type = struct { x: u8 }
+P: type = struct { y: u32 }
+main: (): i32 = 0

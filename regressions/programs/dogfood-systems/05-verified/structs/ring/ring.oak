@@ -1,0 +1,96 @@
+package ring
+
+import(std)
+
+// A fixed-capacity FIFO ring buffer that owns its storage. Capacity is a
+// const parameter, so Ring[u8, 16] and Ring[u8, 64] are distinct types and
+// no operation allocates. A ring is mutated in place through a writable
+// span of one element (`[*]Ring[T, N]`): Oak has no `*T`.
+
+pub Ring[T, N: u32]: type = struct {
+  data: [N]T
+  head: u32
+  count: u32
+}
+
+pub PushResult: type = | Pushed | Full
+
+// --- pure index arithmetic (the subject of the theorems) -----------------
+
+// Slot of the i-th element counted from the oldest.
+pub slot: (head: u32, i: u32, capacity: u32): u32 = (head + i) % capacity
+
+// The head after one pop.
+pub advance: (head: u32, capacity: u32): u32 = head + u32(1) == capacity ? u32(0) | head + u32(1)
+
+// --- operations ------------------------------------------------------------
+
+pub length[T, N: u32]: (r: [*]Ring[T, N]): u32 = r[0].count
+
+pub is_empty[T, N: u32]: (r: [*]Ring[T, N]): Bool = r[0].count == u32(0)
+
+pub is_full[T, N: u32]: (r: [*]Ring[T, N]): Bool = r[0].count == N
+
+pub push[T, N: u32]: (r: [*]Ring[T, N], v: T): PushResult {
+  r[0].count == N ? { return .Full }
+  r[0].data[slot(r[0].head, r[0].count, N)] = v
+  r[0].count = r[0].count + u32(1)
+  .Pushed
+}
+
+// Overwrites the oldest element when full (the logging-buffer policy);
+// returns true when an element was dropped.
+pub push_overwrite[T, N: u32]: (r: [*]Ring[T, N], v: T): Bool {
+  r[0].count == N ? {
+    r[0].data[r[0].head] = v
+    r[0].head = advance(r[0].head, N)
+    return true
+  }
+  r[0].data[slot(r[0].head, r[0].count, N)] = v
+  r[0].count = r[0].count + u32(1)
+  false
+}
+
+pub pop[T, N: u32]: (r: [*]Ring[T, N]): Option[T] {
+  r[0].count == u32(0) ? { return .None }
+  v: T = r[0].data[r[0].head]
+  r[0].head = advance(r[0].head, N)
+  r[0].count = r[0].count - u32(1)
+  .Some(v)
+}
+
+pub peek[T, N: u32]: (r: [*]Ring[T, N], i: u32): Option[T] {
+  i >= r[0].count ? { return .None }
+  .Some(r[0].data[slot(r[0].head, i, N)])
+}
+
+pub clear[T, N: u32]: (r: [*]Ring[T, N]): () {
+  r[0].head = u32(0)
+  r[0].count = u32(0)
+}
+
+// Appends as much of `src` as fits; returns how many elements were taken.
+pub write[T, N: u32]: (r: [*]Ring[T, N], src: []T): u32 {
+  room: u32 = N - r[0].count
+  take: u32 = len(src) < room ? len(src) | room
+  i: u32 = 0
+  while i < take {
+    r[0].data[slot(r[0].head, r[0].count + i, N)] = src[i]
+    i = i + u32(1)
+  }
+  r[0].count = r[0].count + take
+  take
+}
+
+// Removes up to len(dst) elements into `dst`; returns how many were moved.
+pub read[T, N: u32]: (r: [*]Ring[T, N], dst: [*]T): u32 {
+  take: u32 = len(dst) < r[0].count ? len(dst) | r[0].count
+  i: u32 = 0
+  while i < take {
+    dst[i] = r[0].data[slot(r[0].head, i, N)]
+    i = i + u32(1)
+  }
+  r[0].head = slot(r[0].head, take, N)
+  r[0].count = r[0].count - take
+  take
+}

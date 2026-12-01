@@ -1,0 +1,6 @@
+// EXPECT: reject -- an int (signed) binding used as an array index (index type is u32)
+main: (): i32 = {
+  xs: [3]i32 = [1, 2, 3]
+  i := 1
+  xs[i]
+}

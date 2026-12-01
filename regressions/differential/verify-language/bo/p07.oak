@@ -1,0 +1,13 @@
+find: (buf: []u8, want: u8): []u8 {
+  i: u32 = 0
+  while i < len(buf) {
+    buf[i] == want ? { return subslice(buf, i, 1) }
+    i = i + 1
+  }
+  buf
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  f: []u8 = find(view(&data), 30)
+  i32(f[0])
+}

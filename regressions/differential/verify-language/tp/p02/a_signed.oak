@@ -1,0 +1,14 @@
+package main
+
+Idx: type = i32 where value < i32(8)
+
+TABLE: [8]u32 = [8]u32{ 1, 2, 3, 4, 5, 6, 7, 8 }
+
+get: (i: Idx): u32 = TABLE[i]
+
+pick: (n: i32): u32 = get(Idx(n))
+
+main: (): i32 = {
+  v: u32 = pick(i32(0) - i32(100000))
+  i32_bits_u32(v)
+}

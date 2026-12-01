@@ -1,0 +1,5 @@
+FILE: u32 = 40
+main: (): i32 {
+  x: u32 = FILE + u32(2)
+  i32_bits_u32(x)
+}

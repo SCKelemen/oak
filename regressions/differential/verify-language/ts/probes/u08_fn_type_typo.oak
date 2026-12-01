@@ -1,0 +1,6 @@
+// EXPECT: reject -- unknown type inside a function type
+g: (x: u32): u32 = x
+main: (): i32 = {
+  h: (Strng) -> u32 = g
+  0
+}

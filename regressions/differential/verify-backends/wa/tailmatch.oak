@@ -1,0 +1,8 @@
+sum_to: (n: u64, acc: u64): u64 = n ?
+  | 0 => acc
+  | _ => sum_to(n - u64(1), acc + n)
+
+main: (): i32 {
+  total: u64 = sum_to(u64(10000000), u64(0))
+  total == u64(50000005000000) ? i32(42) | i32(1)
+}

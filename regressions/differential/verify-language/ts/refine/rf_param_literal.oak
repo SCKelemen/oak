@@ -1,0 +1,8 @@
+// EXPECT: reject -- an out-of-range literal passed for a refined parameter
+Slot: type = u16 where value < u16(8)
+P: type = struct { table: [8]u8, secret: [8]u8 }
+at: (p: P, s: Slot): u8 = p.table[s]
+main: (): i32 = {
+  p: P = P { table: [0, 0, 0, 0, 0, 0, 0, 0], secret: [61, 62, 63, 64, 65, 66, 67, 68] }
+  i32(at(p, 13))
+}

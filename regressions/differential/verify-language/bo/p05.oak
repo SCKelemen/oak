@@ -1,0 +1,10 @@
+run[R]: (s: Span[u8, R], v: []u8): View[u8, R] = subslice(s, 0, 2)
+launder: (v: []u8, g: ([*]u8, []u8) -> []u8): []u8 {
+  local: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+  g(span(&local), v)
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = launder(view(&data), run)
+  i32(r[0])
+}

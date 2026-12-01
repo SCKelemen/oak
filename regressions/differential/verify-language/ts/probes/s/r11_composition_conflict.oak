@@ -1,0 +1,4 @@
+// EXPECT: reject -- composition with a duplicate field of a different type
+A: type = { x: i32 }
+B: type = A & { x: u8 }
+main: (): i32 = 0

@@ -1,0 +1,2 @@
+// EXPECT: reject -- inner literal of the wrong length
+main: (): i32 = { xs: [2][2]u32 = [[1, 2], [3]]; 0 }

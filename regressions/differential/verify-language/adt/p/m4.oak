@@ -1,0 +1,7 @@
+User: type = struct {
+  id: u64 `{ db_column: "user_id", primary_key: 1 }`
+}
+main: (): i32 {
+  u: User = User { id: 1 }
+  42
+}

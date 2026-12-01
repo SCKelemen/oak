@@ -1,0 +1,21 @@
+Shape: type =
+  | Circle: i32
+  | Square: i32
+  | Empty
+
+Hit: type =
+  | At: Shape
+  | Miss
+
+main: (): i32 {
+  a: Hit = .At(.Circle(1))
+  b: Hit = .At(.Circle(1))
+  c: Hit = .At(.Square(1))
+  d: Hit = .Miss
+  r: i32 = 0
+  (a == b) ? { r = r + 1 }
+  (a == c) ? { r = r + 2 }
+  (a != d) ? { r = r + 4 }
+  (d == Hit.Miss) ? { r = r + 8 }
+  r
+}

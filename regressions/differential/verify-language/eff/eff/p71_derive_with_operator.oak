@@ -1,0 +1,11 @@
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+pure: (ch: c.Int): c.Int = ch
+Inner: type = struct { v: c.Int }
+operator(==) inner_same: (a: Inner, b: Inner): Bool = sys(a.v) == b.v
+Outer: type = struct { i: Inner }
+outer_eq: (a: Outer, b: Outer): Bool = derive.equal
+hot: (): Bool forbids { Os.Syscall } = {
+  o: Outer = Outer { i: Inner { v: c.Int(33) } }
+  outer_eq(o, o)
+}
+main: (): i32 = hot() ? i32(0) | i32(1)

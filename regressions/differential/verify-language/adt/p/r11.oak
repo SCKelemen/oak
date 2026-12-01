@@ -1,0 +1,8 @@
+EmptyA: type = struct {}
+EmptyB: type = struct {}
+take: (a: EmptyA): i32 = 3
+main: (): i32 {
+  a: EmptyA = EmptyA {}
+  b: EmptyB = EmptyB {}
+  take(b)
+}

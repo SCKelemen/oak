@@ -1,0 +1,8 @@
+Color: type = Red | Green | Blue
+wild_inline: (c: Color): u32 = u32(10) + (c ?
+  | .Red => u32(1)
+  | _ => u32(2))
+main: (): i32 {
+  c: Color = .Red
+  wild_inline(c) == u32(11) ? 0 | 1
+}

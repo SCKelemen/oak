@@ -1,0 +1,10 @@
+// EXPECT: reject -- a base value laundered into a refined type through identity[Slot]
+Slot: type = u16 where value < u16(8)
+identity[T]: (value: T): T = value
+P: type = struct { table: [8]u8, secret: [8]u8 }
+main: (): i32 = {
+  p: P = P { table: [0, 0, 0, 0, 0, 0, 0, 0], secret: [61, 62, 63, 64, 65, 66, 67, 68] }
+  x: u16 = 14
+  s := identity[Slot](x)
+  i32(p.table[s])
+}

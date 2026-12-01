@@ -1,0 +1,5 @@
+// EXPECT: reject -- two ADTs with identical constructors are distinct
+Color: type = Red | Green
+Light: type = Red | Green
+f: (c: Color): i32 = 1
+main: (): i32 = { l: Light = Light.Red; f(l) }

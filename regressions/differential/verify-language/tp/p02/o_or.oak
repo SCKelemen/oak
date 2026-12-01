@@ -1,0 +1,15 @@
+package main
+
+W: type = u16 where value < u16(4) || value > u16(100)
+N: type = u16 where !(value >= u16(4))
+S: type = u16 where value + u16(1) < u16(5)
+M: type = u16 where value * u16(2) < u16(8)
+
+T: [4]u32 = [4]u32{ 1, 2, 3, 4 }
+
+rw: (i: W): u32 = T[i]
+rn: (i: N): u32 = T[i]
+rs: (i: S): u32 = T[i]
+rm: (i: M): u32 = T[i]
+
+main: (): i32 = 0

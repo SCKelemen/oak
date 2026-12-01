@@ -1,0 +1,9 @@
+// EXPECT: reject -- Option[u8] is not Option[u32]
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = {
+  y: Option[u8] = .Some(3)
+  x: Option[u32] = y
+  0
+}

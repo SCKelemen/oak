@@ -1,0 +1,6 @@
+absurd: theorem () {
+  n: never
+  b: Bool = n
+  b
+}
+main: (): i32 = 0

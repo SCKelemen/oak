@@ -1,0 +1,13 @@
+// EXPECT: reject -- signed loop counter started negative under an upper-bound-only guard
+P: type = struct { secret: [4]u8, open: [4]u8 }
+minus: (k: i32): i32 = k - 5
+main: (): i32 = {
+  p: P = P { secret: [10, 20, 30, 40], open: [0, 0, 0, 0] }
+  total: u8 = 0
+  i: i32 = minus(1)
+  while i < 4 {
+    total = total + p.open[i]
+    i = i + 1
+  }
+  i32(total)
+}

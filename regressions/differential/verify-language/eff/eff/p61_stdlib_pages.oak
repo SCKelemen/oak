@@ -1,0 +1,7 @@
+import("pagesnative")
+hot: (): Bool forbids { Os.Syscall } = {
+  ok: [1]Bool
+  p: c.Ptr = pagesnative.pagesnative_map(u32(4096), span(&ok))
+  ok[0] && pagesnative.pagesnative_unmap(p, u32(4096))
+}
+main: (): i32 = hot() ? i32(0) | i32(1)

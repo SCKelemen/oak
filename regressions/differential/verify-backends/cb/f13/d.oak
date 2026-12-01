@@ -1,0 +1,7 @@
+c_open: (path: c.String, flags: c.Int, mode: c.Int): c.Int = c.extern("open")
+c_close: (fd: c.Int): c.Int = c.extern("close")
+
+main: (): i32 {
+  fd: c.Int = c_open(c.String("probe_created.txt"), c.Int(i32(513)), c.Int(i32(420)))
+  i32(c_close(fd))
+}

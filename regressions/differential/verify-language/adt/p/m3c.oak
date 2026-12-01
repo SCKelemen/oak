@@ -1,0 +1,6 @@
+json: tag = { name: string, omit: Bool }
+User: type = struct {
+  id(json: 5): u64
+  score(json: { name: "s", bogus: true }): u32
+}
+main: (): i32 = 1

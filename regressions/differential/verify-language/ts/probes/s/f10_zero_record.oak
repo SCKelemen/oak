@@ -1,0 +1,4 @@
+// EXPECT: reject -- zero-initialized record with a refined field that excludes zero
+Pos: type = u8 where value > u8(0)
+R: type = struct { p: Pos }
+main: (): i32 = { r: R; 0 }

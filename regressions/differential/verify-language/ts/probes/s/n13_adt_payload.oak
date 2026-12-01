@@ -1,0 +1,5 @@
+// EXPECT: reject -- u32 payload for an Option[u8]
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = { x: u32 = 300; o: Option[u8] = .Some(x); 0 }

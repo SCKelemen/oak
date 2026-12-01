@@ -1,0 +1,7 @@
+// EXPECT: accept -- bounded quantifiers (10-syntax 3e)
+Color: type = Red | Green | Blue
+main: (): i32 = {
+  a: Bool = forall (x: u8) { x + u8(1) - u8(1) == x }
+  b: Bool = exists (c: Color) { c == .Blue }
+  (a && b) ? 0 | 1
+}

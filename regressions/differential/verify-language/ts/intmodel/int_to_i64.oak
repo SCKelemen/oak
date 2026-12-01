@@ -1,0 +1,6 @@
+// EXPECT: accept -- inferred int widened to i64 by constructor
+main: (): i32 = {
+  x := 5
+  y: i64 = i64(x)
+  y == 5 ? 0 | 9
+}

@@ -1,0 +1,14 @@
+opaque: (x: u64, n: u32) -> u64 {
+  r: u64 = x
+  i: u32 = u32(0)
+  while i < n {
+    r = r + u64(1)
+    i = i + u32(1)
+  }
+  r
+}
+
+main: () -> i32 = {
+  x: f64 = f64_bits_u64(opaque(u64(9221120237041090559), u32(1)))
+  i32_trunc_f64(x)
+}

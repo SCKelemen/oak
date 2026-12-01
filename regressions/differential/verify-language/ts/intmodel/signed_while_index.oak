@@ -1,0 +1,15 @@
+// EXPECT: reject -- signed loop counter under an upper-bound-only guard, started negative
+sum: (xs: [3]i32, start: i32): i32 = {
+  total: i32 = 0
+  i: i32 = start
+  while i < 3 {
+    total = total + xs[i]
+    i = i + 1
+  }
+  total
+}
+pick: (k: i32): i32 = k - 5
+main: (): i32 = {
+  xs: [3]i32 = [1, 2, 3]
+  sum(xs, pick(1)) & 0x7f
+}

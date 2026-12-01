@@ -1,0 +1,178 @@
+package dns
+
+import(testing)
+
+sample_header: (): Header = Header {
+  id: u16(0xBEEF), response: true, opcode: u8(2), authoritative: true, truncated: false,
+  recursion_desired: true, recursion_available: false, rcode: u8(3),
+  qdcount: u16(1), ancount: u16(2), nscount: u16(3), arcount: u16(4),
+}
+
+TestEndianHelpers: (): () {
+  test_check(be16(u8(0x12), u8(0x34)) == u16(0x1234), u32(100))
+  test_check(hi8(u16(0x1234)) == u8(0x12), u32(101))
+  test_check(lo8(u16(0x1234)) == u8(0x34), u32(102))
+  test_check(swap16(u16(0x1234)) == u16(0x3412), u32(103))
+}
+
+TestHeaderBytes: (): () {
+  buf: [12]u8
+  r: Result[u32, Error] = encode_header(span(&buf), sample_header())
+  ok: Bool = r ? | .Ok(n) => n == u32(12) | .Err(e) => false
+  test_check(ok, u32(110))
+  // id BE EF; flags: QR=1 opcode=2 AA=1 TC=0 RD=1 | RA=0 Z=0 rcode=3 => 0x95 0x03
+  test_check(buf[0] == u8(0xBE) && buf[1] == u8(0xEF), u32(111))
+  test_check(buf[2] == u8(0x95) && buf[3] == u8(0x03), u32(112))
+  test_check(buf[5] == u8(1) && buf[7] == u8(2) && buf[9] == u8(3) && buf[11] == u8(4), u32(113))
+  back: Bool = decode_header(view(&buf)) ? | .Ok(h) => h == sample_header() | .Err(e) => false
+  test_check(back, u32(114))
+}
+
+TestHeaderErrors: (): () {
+  short: [11]u8
+  truncated: Bool = decode_header(view(&short)) ? | .Ok(h) => false | .Err(e) => e == Error.Truncated(u32(12))
+  test_check(truncated, u32(120))
+  small: [11]u8
+  too_small: Bool = encode_header(span(&small), sample_header()) ? | .Ok(n) => false | .Err(e) => e == Error.BufferTooSmall(u32(12))
+  test_check(too_small, u32(121))
+  reserved: [12]u8
+  reserved[3] = u8(0x40)
+  z: Bool = decode_header(view(&reserved)) ? | .Ok(h) => false | .Err(e) => e == Error.ReservedBits
+  test_check(z, u32(122))
+}
+
+// "example.com" A IN, id 0x1234, RD set: the classic 29-byte query.
+TestQueryBytes: (): () {
+  buf: [64]u8
+  n: u32 = encode_query(span(&buf), u16(0x1234), str_bytes("example.com"), u16(1)) ? | .Ok(wrote) => wrote | .Err(e) => u32(0)
+  test_check_eq_u32(n, u32(29), u32(130))
+  expect: [29]u8 = [29]u8{
+    0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    7, 101, 120, 97, 109, 112, 108, 101, 3, 99, 111, 109, 0,
+    0x00, 0x01, 0x00, 0x01
+  }
+  i: u32 = 0
+  while i < u32(29) {
+    test_check(buf[i] == expect[i], u32(131))
+    i = i + u32(1)
+  }
+  whole: []u8 = view(&buf)
+  msg: []u8 = subslice(whole, u32(0), n)
+  parsed: Bool = decode_question(msg, HEADER_SIZE) ?
+    | .Ok(q) => q.name_wire == u32(13) && q.labels == u32(2) && q.qtype == u16(1) && q.qclass == u16(1) && q.next == u32(29)
+    | .Err(e) => false
+  test_check(parsed, u32(132))
+}
+
+TestNameErrors: (): () {
+  // A compression pointer is reported with its offset.
+  ptr: [2]u8 = [2]u8{ 0xC0, 0x0C }
+  p: Bool = scan_name(view(&ptr), u32(0)) ? | .Ok(s) => false | .Err(e) => e == Error.CompressionUnsupported(u32(0))
+  test_check(p, u32(140))
+  // A label that runs past the end of the message.
+  cut: [3]u8 = [3]u8{ 5, 97, 98 }
+  c: Bool = scan_name(view(&cut), u32(0)) ? | .Ok(s) => false | .Err(e) => e == Error.Truncated(u32(0))
+  test_check(c, u32(141))
+  // A 64-byte label length is not a label.
+  long: [2]u8 = [2]u8{ 64, 0 }
+  l: Bool = scan_name(view(&long), u32(0)) ? | .Ok(s) => false | .Err(e) => e == Error.LabelTooLong(u32(0))
+  test_check(l, u32(142))
+  // An empty label in presentation form is rejected by the encoder.
+  out: [32]u8
+  e2: Bool = encode_name(span(&out), u32(0), str_bytes("a..b")) ? | .Ok(n) => false | .Err(e) => e == Error.LabelTooLong(u32(2))
+  test_check(e2, u32(143))
+  // The root name is one zero byte.
+  root: Bool = encode_name(span(&out), u32(0), str_bytes("")) ? | .Ok(n) => n == u32(1) | .Err(e) => false
+  test_check(root && out[0] == u8(0), u32(144))
+  // An offset past the end is an error, never a trap.
+  off: Bool = scan_name(view(&ptr), u32(0xFFFFFFFF)) ? | .Ok(s) => false | .Err(e) => true
+  test_check(off, u32(145))
+}
+
+PropertyHeaderRoundTrip: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  h: Header = Header {
+    id: u16_trunc_u32(test_range(choices, data, u32(0), u32(65535))),
+    response: test_bool(choices, data),
+    opcode: u8_trunc_u32(test_range(choices, data, u32(0), u32(15))),
+    authoritative: test_bool(choices, data),
+    truncated: test_bool(choices, data),
+    recursion_desired: test_bool(choices, data),
+    recursion_available: test_bool(choices, data),
+    rcode: u8_trunc_u32(test_range(choices, data, u32(0), u32(15))),
+    qdcount: u16_trunc_u32(test_range(choices, data, u32(0), u32(65535))),
+    ancount: u16_trunc_u32(test_range(choices, data, u32(0), u32(65535))),
+    nscount: u16_trunc_u32(test_range(choices, data, u32(0), u32(65535))),
+    arcount: u16_trunc_u32(test_range(choices, data, u32(0), u32(65535))),
+  }
+  buf: [16]u8
+  wrote: Bool = encode_header(span(&buf), h) ? | .Ok(n) => n == HEADER_SIZE | .Err(e) => false
+  test_check(wrote, u32(200))
+  same: Bool = decode_header(view(&buf)) ? | .Ok(back) => back == h | .Err(e) => false
+  test_check(same, u32(201))
+  // The bytes after the header are untouched.
+  test_check(buf[12] == u8(0) && buf[15] == u8(0), u32(202))
+  h.response ? { testing_classify(u32(1)) } | { testing_classify(u32(2)) }
+}
+
+// Generates a legal presentation-form name, encodes a query, and checks
+// the decoder agrees with the length arithmetic.
+PropertyQueryRoundTrip: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  name: [80]u8
+  labels: u32 = test_range(choices, data, u32(1), u32(4))
+  used: u32 = 0
+  l: u32 = 0
+  while l < labels {
+    l > u32(0) ? {
+      name[used] = u8(46)
+      used = used + u32(1)
+    }
+    width: u32 = test_range(choices, data, u32(1), u32(15))
+    k: u32 = 0
+    while k < width {
+      name[used] = u8_trunc_u32(test_range(choices, data, u32(97), u32(122)))
+      used = used + u32(1)
+      k = k + u32(1)
+    }
+    l = l + u32(1)
+  }
+  whole_name: []u8 = view(&name)
+  dotted: []u8 = subslice(whole_name, u32(0), used)
+  qtype: u16 = u16_trunc_u32(test_range(choices, data, u32(1), u32(255)))
+  buf: [128]u8
+  n: u32 = encode_query(span(&buf), u16(7), dotted, qtype) ? | .Ok(wrote) => wrote | .Err(e) => u32(0)
+  test_check_eq_u32(n, HEADER_SIZE + question_wire_size(name_wire_size(used)), u32(210))
+  whole: []u8 = view(&buf)
+  msg: []u8 = subslice(whole, u32(0), n)
+  good: Bool = decode_question(msg, HEADER_SIZE) ?
+    | .Ok(q) => q.labels == labels && q.name_wire == name_wire_size(used) && q.qtype == qtype && q.next == n
+    | .Err(e) => false
+  test_check(good, u32(211))
+  // One byte short is always Truncated.
+  n > u32(0) ? {
+    cut: []u8 = subslice(whole, u32(0), n - u32(1))
+    short: Bool = decode_question(cut, HEADER_SIZE) ? | .Ok(q) => false | .Err(e) => true
+    test_check(short, u32(212))
+  }
+  labels > u32(2) ? { testing_classify(u32(10)) } | { testing_classify(u32(11)) }
+}
+
+// Arbitrary bytes: the decoder returns Ok or Err and never traps; when it
+// accepts, everything it reports lies inside the input.
+FuzzDecode: (data: []u8): () {
+  decode_header(data) ?
+    | .Ok(h) => { test_check(h.opcode < u8(16) && h.rcode < u8(16), u32(300)) }
+    | .Err(e) => { test_check(len(data) < HEADER_SIZE || e == Error.ReservedBits, u32(301)) }
+  start: u32 = len(data) < HEADER_SIZE ? u32(0) | HEADER_SIZE
+  decode_question(data, start) ?
+    | .Ok(q) => {
+      test_check(q.next <= len(data), u32(302))
+      test_check(q.name_wire >= u32(1) && q.name_wire <= MAX_NAME, u32(303))
+      test_check(q.next == start + question_wire_size(q.name_wire), u32(304))
+      testing_classify(u32(20))
+    }
+    | .Err(e) => { testing_classify(u32(21)) }
+}

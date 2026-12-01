@@ -1,0 +1,3 @@
+// EXPECT: reject -- u32 value for a u8 record field
+P: type = struct { a: u8 }
+main: (): i32 = { x: u32 = 300; p: P = P { a: x }; 0 }

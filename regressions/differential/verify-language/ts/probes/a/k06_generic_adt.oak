@@ -1,0 +1,12 @@
+// EXPECT: accept -- generic ADT, context-inferred constructors, exhaustive match
+Option[T]: type =
+  | Some: T
+  | None
+get: (o: Option[u32], fallback: u32): u32 = o ?
+  | .Some(x) => x
+  | .None => fallback
+main: (): i32 = {
+  a: Option[u32] = .Some(7)
+  b: Option[u32] = Option.None
+  (get(a, 1) == 7 && get(b, 1) == 1) ? 0 | 1
+}

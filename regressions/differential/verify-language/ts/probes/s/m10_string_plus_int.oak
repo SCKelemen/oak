@@ -1,0 +1,2 @@
+// EXPECT: reject -- string + integer
+main: (): i32 = { s := "a" + 1; 0 }

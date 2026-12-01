@@ -1,0 +1,3 @@
+// EXPECT: reject -- duplicate field in a struct declaration
+P: type = struct { x: u8, x: u32 }
+main: (): i32 = 0

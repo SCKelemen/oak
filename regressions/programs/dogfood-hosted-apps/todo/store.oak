@@ -1,0 +1,161 @@
+package main
+
+import("array_list")
+import("sort")
+import("strings")
+import("time")
+
+// Item is one to-do record. Its text is a byte range of the buffer the
+// record was parsed from (records may not hold views), so an Item is only
+// meaningful next to that buffer.
+Item: type = struct {
+  id: u32
+  done: Bool
+  created: i64
+  text_start: u32
+  text_len: u32
+}
+
+// The file is one record per line: id|done|created|text
+//   3|0|2026-11-29T00:12:33Z|buy milk
+separator: (): u8 = u8(124)
+
+// field_end is the offset of the next separator or newline at or after `from`.
+field_end: (data: []u8, from: u32): u32 {
+  at: u32 = from
+  while at < len(data) && data[at] != separator() && data[at] != u8(10) {
+    at = at + u32(1)
+  }
+  at
+}
+
+// line_end is the offset of the next newline at or after `from`.
+line_end: (data: []u8, from: u32): u32 {
+  at: u32 = from
+  while at < len(data) && data[at] != u8(10) {
+    at = at + u32(1)
+  }
+  at
+}
+
+// ParsedLine is one decoded line: ok is false when the line is malformed.
+ParsedLine: type = struct { ok: Bool, item: Item, next: u32 }
+
+no_item: (): Item = Item { id: u32(0), done: false, created: i64(0), text_start: u32(0), text_len: u32(0) }
+
+// parse_line decodes the record starting at `from`.
+parse_line: (data: []u8, from: u32): ParsedLine {
+  id_end: u32 = field_end(data, from)
+  done_end: u32 = id_end < len(data) ? field_end(data, id_end + u32(1)) | id_end
+  created_end: u32 = done_end < len(data) ? field_end(data, done_end + u32(1)) | done_end
+  end: u32 = line_end(data, created_end)
+  shaped: Bool = created_end < len(data) && data[id_end] == separator() && data[done_end] == separator() && data[created_end] == separator() && done_end == id_end + u32(2)
+  !shaped ? { ParsedLine { ok: false, item: no_item(), next: end } } | {
+    id: Result[u64, strings.TextParseError] = strings.text_parse_u64(data[from:id_end], u32(10))
+    flag: u8 = data[id_end + u32(1)]
+    at: Result[time.Zoned, time.TimeError] = time.parse_rfc3339(data[done_end + u32(1):created_end])
+    id_value: u64 = id ? | .Ok(n) => n | .Err(e) => u64(0)
+    created: i64 = at ? | .Ok(z) => z.instant.nanos | .Err(e) => i64(-1)
+    valid: Bool = id_value > u64(0) && id_value <= u64(4294967295) && (flag == u8(48) || flag == u8(49)) && created >= i64(0)
+    ParsedLine {
+      ok: valid,
+      item: Item { id: u32_trunc_u64(id_value), done: flag == u8(49), created: created, text_start: created_end + u32(1), text_len: end - created_end - u32(1) },
+      next: end
+    }
+  }
+}
+
+// Loaded is the outcome of parsing a whole file: on failure `line` is the
+// 1-based number of the first malformed line (0: more records than fit).
+Loaded: type = struct { ok: Bool, line: u32 }
+
+// load parses every line of `data` into the list. Blank lines are skipped.
+load: (data: []u8, cursor: [*]array_list.Cursor, items: [*]Item): Loaded {
+  at: u32 = 0
+  line: u32 = 1
+  outcome: Loaded = Loaded { ok: true, line: u32(0) }
+  while at < len(data) && outcome.ok {
+    data[at] == u8(10) ? { at = at + u32(1) } | {
+      parsed: ParsedLine = parse_line(data, at)
+      !parsed.ok ? { outcome = Loaded { ok: false, line: line } } | {
+        array_list.push(cursor, items, parsed.item) ? | .Ok(index) => {} | .Err(e) => { outcome = Loaded { ok: false, line: u32(0) } }
+      }
+      at = parsed.next < len(data) ? parsed.next + u32(1) | parsed.next
+    }
+    line = line + u32(1)
+  }
+  outcome
+}
+
+// next_id is one more than the largest id in use.
+next_id: (items: []Item, count: u32): u32 {
+  largest: u32 = 0
+  i: u32 = 0
+  while i < count {
+    items[i].id > largest ? { largest = items[i].id }
+    i = i + u32(1)
+  }
+  largest + u32(1)
+}
+
+// find_id is the index of the record with `id`, or `count`.
+find_id: (items: []Item, count: u32, id: u32): u32 {
+  i: u32 = 0
+  while i < count && items[i].id != id {
+    i = i + u32(1)
+  }
+  i
+}
+
+// append_line writes one record line. `text` is the buffer the item's range
+// refers to.
+append_line: (b: strings.TextBuilder, dst: [*]u8, item: Item, text: []u8): strings.TextBuilder {
+  stamp: [40]u8
+  n: u32 = 0
+  {
+    scratch: [*]u8 = span(&stamp)
+    n = time.format_rfc3339(scratch, time.instant_nanos(item.created), i32(0), u32(0)) ? | .Ok(written) => written | .Err(e) => u32(0)
+  }
+  stamp_text: []u8 = view(&stamp)
+  out: strings.TextBuilder = strings.append_u64(b, dst, u64(item.id))
+  out = strings.append_rune(out, dst, u32(124))
+  out = strings.append_rune(out, dst, item.done ? u32(49) | u32(48))
+  out = strings.append_rune(out, dst, u32(124))
+  out = strings.append_text(out, dst, stamp_text[u32(0):n])
+  out = strings.append_rune(out, dst, u32(124))
+  out = strings.append_text(out, dst, text[item.text_start:item.text_start + item.text_len])
+  strings.append_rune(out, dst, u32(10))
+}
+
+// serialize writes every record to `dst` and returns the builder.
+serialize: (dst: [*]u8, items: []Item, count: u32, text: []u8): strings.TextBuilder {
+  b: strings.TextBuilder = strings.text_builder()
+  i: u32 = 0
+  while i < count {
+    b = append_line(b, dst, items[i], text)
+    i = i + u32(1)
+  }
+  b
+}
+
+// order_key packs the listing order into one u64 the sort package can
+// compare (it has no comparator form): open items first, then oldest
+// first, then by position.
+order_key: (item: Item, index: u32): u64 {
+  seconds: u64 = u64_bits_i64(item.created / i64(1000000000))
+  (item.done ? u64(1) << u64(63) | u64(0)) | ((seconds & u64(140737488355327)) << u64(16)) | u64(index & u32(65535))
+}
+
+// listing_order fills keys[0..count) with the sorted listing order; the
+// item index is the low 16 bits of each key.
+listing_order: (keys: [*]u64, items: []Item, count: u32): () {
+  i: u32 = 0
+  while i < count {
+    keys[i] = order_key(items[i], i)
+    i = i + u32(1)
+  }
+  used: [*]u64 = subslice(keys, u32(0), count)
+  sort.sort_span[u64](used)
+}
+
+key_index: (key: u64): u32 = u32_trunc_u64(key & u64(65535))

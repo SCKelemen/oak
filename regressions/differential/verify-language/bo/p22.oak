@@ -1,0 +1,6 @@
+ident: (s: string): string = s
+main: (): i32 {
+  a: string = "hello"
+  b: string = ident(a)
+  i32_bits_u32(len(str_bytes(b)))
+}

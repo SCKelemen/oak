@@ -1,0 +1,26 @@
+import(std)
+import("host")
+
+Inner: type = Dot | Line: i64 | Big: u64
+Rec: type = struct { a: i8, b: i64, c: u64, on: Bool, k: Inner }
+
+rec_format: (v: Rec, dst: [*]u8): Result[u32, TextError] = derive.format
+
+fill: (dst: [*]u8): Bool {
+  w: Result[u32, TextError] = rec_format(Rec { a: -128, b: -9223372036854775807, c: 18446744073709551615, on: false, k: .Line(-1) }, dst)
+  text_result_ok(w)
+}
+
+tiny: (dst: [*]u8): Bool {
+  w: Result[u32, TextError] = rec_format(Rec { a: 1, b: 2, c: 3, on: true, k: .Dot }, dst)
+  text_result_ok(w)
+}
+
+main: (): i32 {
+  out: [160]u8
+  ok: Bool = fill(span(&out))
+  host.host_write_all(host.host_stdout(), view(&out))
+  small: [4]u8
+  ok2: Bool = tiny(span(&small))
+  (ok && !ok2) ? 42 | 1
+}
