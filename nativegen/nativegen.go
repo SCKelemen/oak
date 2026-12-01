@@ -6765,26 +6765,36 @@ func (g *generator) condition(expr ast.Expression, target string) error {
 
 var inverseCondition = map[string]string{"eq": "ne", "ne": "eq", "lo": "hs", "hs": "lo", "ls": "hi", "hi": "ls", "lt": "ge", "ge": "lt", "le": "gt", "gt": "le"}
 
-// unsignedOneBranch recognizes the exact unsigned comparison against one
-// whose branch is a zero/nonzero test. Oak.Forwarding.unsigned_lt_one_is_zero
-// is the local arithmetic equality; signed conditions and every other
-// immediate retain CMP so the transformation fails closed.
-func unsignedOneBranch(left, right asm.Operand, code string) (string, asm.Register, bool) {
+// compareZeroBranch selects a register zero test for an equivalent comparison
+// against an immediate. The #0 forms use the ARM64 condition lane. The
+// unsigned #1 identity also remains available to the translated RV lane.
+func compareZeroBranch(left, right asm.Operand, code string, arm64 bool) (string, asm.Register, bool) {
 	r, isRegister := left.(asm.Register)
-	one, isImmediate := right.(asm.Immediate)
+	imm, isImmediate := right.(asm.Immediate)
 	if !isRegister || (r.Class != asm.ClassW && r.Class != asm.ClassX) ||
 		r.Num < 0 || r.Num > 30 || r.ZeroRegister() || !isImmediate ||
-		one.Value != 1 || one.Shift != 0 || one.MSL {
+		imm.Shift != 0 || imm.MSL {
 		return "", asm.Register{}, false
 	}
-	switch code {
-	case "lo":
-		return "cbz", r, true
-	case "hs":
-		return "cbnz", r, true
-	default:
-		return "", asm.Register{}, false
+	switch imm.Value {
+	case 0:
+		if arm64 {
+			switch code {
+			case "ls":
+				return "cbz", r, true
+			case "hi":
+				return "cbnz", r, true
+			}
+		}
+	case 1:
+		switch code {
+		case "lo":
+			return "cbz", r, true
+		case "hs":
+			return "cbnz", r, true
+		}
 	}
+	return "", asm.Register{}, false
 }
 
 // conditionBranch evaluates a Bool expression and branches to target when
@@ -6905,7 +6915,7 @@ func (g *generator) conditionBranch(expr ast.Expression, target string, jumpIfFa
 					if jumpIfFalse {
 						code = inverseCondition[code]
 					}
-					if mnemonic, tested, zeroTest := unsignedOneBranch(left, right, code); zeroTest {
+					if mnemonic, tested, zeroTest := compareZeroBranch(left, right, code, !g.rvLane); zeroTest {
 						g.emit(mnemonic, tested, asm.Symbol{Name: target})
 						if computed >= 0 {
 							g.release(computed)
@@ -7188,12 +7198,8 @@ func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 		if arm, isConstant := constantArm(e); isConstant && arm != nil {
 			return g.expr(arm, &typ)
 		}
-		if g.valueSelect {
-			// One compare and one conditional select, no branch
-			// (nativegen/value_select.go).
-			if out, selected, err := g.valueSelectForm(e, typ); selected || err != nil {
-				return out, err
-			}
+		if out, selected, err := g.valueSelectForm(e, typ); selected || err != nil {
+			return out, err
 		}
 		whenTrue, whenFalse, isBool := boolConditional(e)
 		if !isBool {
@@ -7982,11 +7988,66 @@ func (g *generator) sourceOperand(expr ast.Expression, typ scalar, mnemonic stri
 			}
 		}
 	}
+	if !g.rvLane && (mnemonic == "add" || mnemonic == "sub") {
+		if index, shift, ok := g.scaledAddend(expr, typ); ok {
+			r, fixed, err := g.operand(index, typ)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			return asm.Shifted{Reg: reg(r, typ), Kind: "lsl", Amount: shift}, r, fixed, nil
+		}
+	}
 	r, fixed, err := g.operand(expr, typ)
 	if err != nil {
 		return nil, 0, false, err
 	}
 	return reg(r, typ), r, fixed, nil
+}
+
+// AArch64 ADD/SUB can scale their right register in the instruction. A
+// full-width product by 2^k has exactly the same low bits as that shift.
+// Require the product itself to have the result width, so a preceding
+// narrow multiplication still wraps before a wider addition.
+func (g *generator) scaledAddend(expr ast.Expression, typ scalar) (ast.Expression, int64, bool) {
+	product, ok := expr.(*ast.InfixExpression)
+	if !ok || product.Operator != "*" || g.tc == nil || typ.isFloat || typ.isVec ||
+		(typ.bits != 32 && typ.bits != 64) {
+		return nil, 0, false
+	}
+	productType, err := g.typeOf(product, &typ)
+	if err != nil || productType != typ {
+		return nil, 0, false
+	}
+	index := product.Left
+	scale, constant := g.literalScale(product.Right, typ)
+	if !constant {
+		index = product.Right
+		scale, constant = g.literalScale(product.Left, typ)
+	}
+	if !constant || scale < 2 || scale > mask64(typ.bits) || scale&(scale-1) != 0 {
+		return nil, 0, false
+	}
+	return index, int64(bits.TrailingZeros64(scale)), true
+}
+
+// Only skip an operand whose bits come directly from a checked literal or
+// a named constant. A compound scale must retain its own Oak arithmetic.
+func (g *generator) literalScale(expr ast.Expression, typ scalar) (uint64, bool) {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		if c, ok := g.constantOf(e.Value); ok && scalars[c.Type] == typ {
+			return c.Value & mask64(typ.bits), true
+		}
+	case *ast.IntegerLiteral:
+		return g.constantOperand(expr, typ)
+	case *ast.InvocationExpression:
+		if id, ok := e.Function.(*ast.Identifier); ok && scalars[id.Value] == typ && len(e.Arguments) == 1 {
+			if _, literal := e.Arguments[0].(*ast.IntegerLiteral); literal {
+				return g.constantOperand(expr, typ)
+			}
+		}
+	}
+	return 0, false
 }
 
 // addSubImmediate spells the constant field shared by AArch64 add, sub, and
@@ -10554,7 +10615,7 @@ func (g *generator) resultExpr(expr ast.Expression) error {
 			return err
 		}
 	case *ast.MatchExpression:
-		if g.valueSelect && g.result != nil && !g.result.isFloat {
+		if g.result != nil && !g.result.isFloat {
 			// One compare and one conditional select, no branch and no
 			// join (nativegen/value_select.go).
 			out, selected, err := g.valueSelectForm(e, *g.result)

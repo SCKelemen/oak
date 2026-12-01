@@ -289,6 +289,16 @@ and performs no UTF-8 validation. The string type supplies that guarantee.
 namespace `Oak.Stdlib.Strings`) connect these results to the checked view
 functions and to the byte predicates.
 
+`strings.index_rune(src: string, value: u32): Option[u32]` returns the
+UTF-8 byte offset of the first occurrence of the given Unicode scalar,
+relative to the start of `src`. An absent scalar, a surrogate, or a value
+above U+10FFFF yields `.None`. U+0000 and U+FFFD are searchable scalars.
+The search borrows the string, takes at most linear time in its byte
+length, and uses constant space. For one- and two-byte queries, the search
+checks 16 candidate starts at a time, then locates the first match in the
+block or tail. Wider queries decode one scalar at a time.
+The legacy byte-view function `text_index_rune` counts preceding scalars.
+
 `strings.order(left, right)` takes two `string` values and returns the core
 `Ordering`. It compares their unsigned UTF-8 bytes lexicographically. A
 proper prefix sorts first, embedded NUL is an ordinary byte, and strings

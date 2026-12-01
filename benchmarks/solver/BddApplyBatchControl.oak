@@ -106,6 +106,30 @@ long_run: (quantum: u32, signal: Bool): Bool {
   })
 }
 
+// A resumed high descent on a full stack publishes only the parent.
+full_stack: (): Bool {
+  l: Layout = layout_for(u32(1), u32(0))
+  old: [4096]u32
+  new: [4096]u32
+  solver_init(l, span(&old))
+  solver_init(l, span(&new))
+  old[l.state_at + STATE_SP] = u32(1)
+  new[l.state_at + STATE_SP] = u32(1)
+  old[l.state_at + STATE_RESULT] = u32(51)
+  new[l.state_at + STATE_RESULT] = u32(51)
+  old[l.stack_at + u32(3)] = u32(1)
+  new[l.stack_at + u32(3)] = u32(1)
+  old[l.stack_at + FRAME_WORDS] = u32(97)
+  new[l.stack_at + FRAME_WORDS] = u32(97)
+  setup(false, false, u32(0), false)
+  a: u32 = scalar_apply(l, span(&old), OP_AND, BDD_TRUE, BDD_TRUE)
+  setup(false, false, u32(0), false)
+  b: u32 = bdd_apply(l, span(&new), OP_AND, BDD_TRUE, BDD_TRUE)
+  a == b && same_arena(view(&old), view(&new)) && exceeded(l, span(&new)) &&
+    new[l.stack_at + u32(3)] == u32(2) && new[l.stack_at + u32(7)] == u32(51) &&
+    new[l.stack_at + FRAME_WORDS] == u32(97)
+}
+
 main: (): i32 {
   l: Layout = layout_for(u32(16), u32(0))
   ok: Bool = true
@@ -118,5 +142,5 @@ main: (): i32 {
     }
     i = i + u32(1)
   }
-  (ok && long_run(NONE, false) && long_run(u32(4096), false) && long_run(NONE, true)) ? { 0 } | { 1 }
+  (ok && full_stack() && long_run(NONE, false) && long_run(u32(4096), false) && long_run(NONE, true)) ? { 0 } | { 1 }
 }

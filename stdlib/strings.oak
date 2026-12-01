@@ -485,6 +485,50 @@ pub match_at: (src: string, needle: string, offset: u32): Bool =
 pub order: (left: string, right: string): Ordering =
   bytes.order(str_bytes(left), str_bytes(right))
 
+// For ASCII both tests address the same byte. For a two-byte scalar the
+// second load is shifted one byte, so matching lanes identify exact starts.
+text_rune_block: (src: []u8, i: u32, gap: u32, heads: simd.U8x16, tails: simd.U8x16): Bool {
+  a: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, i), heads)
+  b: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, i + gap), tails)
+  simd.any_u8x16(simd.and_u8x16(a, b))
+}
+
+text_find_short_rune: (src: []u8, first: u8, last: u8, gap: u32): Option[u32] {
+  count: u32 = len(src) > gap ? len(src) - gap | u32(0)
+  heads: simd.U8x16 = simd.splat_u8x16(first)
+  tails: simd.U8x16 = simd.splat_u8x16(last)
+  i: u32 = 0
+  while count - i >= u32(16) && !text_rune_block(src, i, gap, heads, tails) {
+    i = i + u32(16)
+  }
+  while i < count && (src[i] != first || src[i + gap] != last) {
+    i = i + u32(1)
+  }
+  i == count ? .None | .Some(i)
+}
+
+// Return the first matching scalar's UTF-8 byte offset within this string.
+pub index_rune: (src: string, value: u32): Option[u32] {
+  raw: []u8 = str_bytes(src)
+  value < u32(128) ? {
+    b: u8 = u8_trunc_u32(value)
+    text_find_short_rune(raw, b, b, u32(0))
+  } | value < u32(2048) ? {
+    first: u8 = u8_trunc_u32(u32(192) | (value >> u32(6)))
+    last: u8 = u8_trunc_u32(u32(128) | (value & u32(63)))
+    text_find_short_rune(raw, first, last, u32(1))
+  } | !utf8.is_scalar(value) ? { .None } | {
+    at: u32 = 0
+    found: Bool = false
+    while at < len(raw) && !found {
+      item: TextScalar = utf8_validated_scalar(raw, at)
+      found = item.value == value
+      !found ? { at = item.next }
+    }
+    found ? { .Some(at) } | { .None }
+  }
+}
+
 // Read operations require well-formed UTF-8 and trap on invalid input.
 pub text_require: (src: []u8): () { assert(is_valid_utf8(src)) }
 pub text_equal: (left: []u8, right: []u8): Bool {

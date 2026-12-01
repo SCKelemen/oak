@@ -726,7 +726,7 @@ copied or matched. Every position that has a type of its own is unaffected:
 an annotated binding, a parameter, a result, a field, an element and an
 assignment hand that type to the constructor.
 
-Three forms are held in the same way. A command that generates no code
+Four forms are held in the same way. A command that generates no code
 runs each, as it did, and what the language says of each is not settled:
 
 | What is written | Code | What the compiled lanes lack |
@@ -734,6 +734,7 @@ runs each, as it did, and what the language says of each is not settled:
 | A function declared inside a body, generic or not, that reads a binding of the function around it, a parameter, a local or the binder of a pattern: `k: u32 = 5`, then `add: (i: u32): u32 = i + k` | `OAK-T0401` | A place for the environment: the function is a function of the unit (§9). A session and `oak prove` run it in the environment it was declared in. Whether a declared function may capture is not settled (`60-effects-allocation.md` §11). |
 | A function literal that reads a binding of the function around it which holds a function value: `g := fn(): (u32) -> u32 = f`, with `f` a parameter | `OAK-T0401` | The same: the function lifted from the literal named a local of another function. A literal that reads a binding which holds no function is refused for every command (`60-effects-allocation.md` §11). |
 | A method named in brackets after a value of a sum type that declares it: `s[weight](x)` | `OAK-T1104` | The call. A name in brackets is an index, and a sum type has no elements; the reading of the name as a method, which a session and `oak prove` keep, was never lowered. Whether it is a form is not settled (`10-syntax.md` §13). |
+| A store into a value that has no name: the root of the store's place is a call, a conditional, a match, a block or a literal, and no step from it to the stored element or field selects through a span. `(flag ? a \| b)[i] = v`, `pick(a)[i] = v`, `make().n = v` | `OAK-T1106` | A binding for the store to reach: the value is held in a temporary, so the store would be made in a copy (§8). A session and `oak prove` store into the array a conditional selects, and into a copy of what a call returns. Whether the store is an error, a store into a copy, or a store into the place an arm names is not settled. |
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
@@ -1131,6 +1132,43 @@ the private `oak_0index` macro, which checks the index once. Its
 digit-prefixed suffix keeps the C name `oak_index` available to an Oak
 function named `index`.
 
+The thing indexed, sliced, measured or stored through need not be a name.
+Where the emitter cannot read the container off the way the expression is
+written (a conditional, a match or a block, a call through a function
+value, a string literal), it is the container of the type the checker gave
+the expression, spelled as a declaration of that type spells it, an
+element that is a function type or an instance of a generic sum included.
+It is evaluated once and in the order of §15, with the statements of its
+arms before the access: `(flag ? { view(&a) } | { view(&b) })[i]`,
+`len(flag ? s | t)`, `(flag ? fs | gs)[0](x)`. Before this such an access
+was written as a name the C compiler stops on
+(`OAK_UNSUPPORTED_INDEX_TARGET`, `OAK_UNSUPPORTED_LEN_TARGET`) for a
+program `oak vet` accepts.
+
+The root of a store's place need not be a name either. Where a step of
+the place selects through a span, the store reaches the span's storage
+whatever holds the span, and the root is held in a temporary before the
+store: `(flag ? { span(&a) } | { span(&b) })[i] = v`, `rest(s)[i].n = v`,
+and `hold(s).items[i] = v` for a record that holds a span. Such a store
+was written as `OAK_UNSUPPORTED_STORE_TARGET` or `OAK_UNSUPPORTED_LVALUE`.
+
+Where no step does, the root is an owned array or a record held by value,
+and the store would be made in a temporary that no binding reaches:
+`pick(a)[i] = v`, `make().n = v`, `(flag ? a | b)[i] = v`. What such a
+store means is not decided. The interpreter and the provers store into
+the array a conditional selects and into a copy of what a call returns; a
+store into the temporary would make `oak prove` decide a theorem that is
+false of the built program. Until it is decided the store is refused where
+code is generated (`OAK-T1106`, §5b), a session and `oak prove` run it as
+they did, and the emitter leaves such a root where it is written, so that
+a tree checked without the refusal stops in the C compiler and never
+stores into a copy.
+
+A row stored at an index the checker did not prove,
+`grid[i] = [10, 11, 12]`, is one argument of the checked store: the
+literal is parenthesized, as for `oak_0index`, because the braces of a
+compound literal do not group its commas for the preprocessor.
+
 ## 8a. Constant globals
 
 A top-level scalar binding (a fixed-width integer, float, or `Bool`) with a
@@ -1286,6 +1324,14 @@ collides with a program function. A binding inferred from a literal
 signature. Nested literals are lifted while the outer body is emitted, so
 their definitions precede it. There is no closure object and no
 allocation; the only indirection is the pointer the program wrote.
+
+An untyped literal (`fn(a, b) { ... }`, `10-syntax.md` §3c) is lifted the
+same way, with the signature it was checked with: each parameter `i32`
+and the result the type of its body, which is the signature a binding
+inferred from it is declared with. Before this the checker accepted one
+in a compiled program and the backend wrote it as a name the C compiler
+stops on (`OAK_UNSUPPORTED_UNTYPED_FUNCTION_LITERAL`), bound, passed or
+called.
 
 ## 10. Source/debug information
 
@@ -2174,8 +2220,14 @@ compiler prefers. The backend closes the gap at every statement position
   oak__seq_N;`, fills it by the statement-position match structure
   (the scrutinee evaluated once, exactly one arm selected, payload and
   catch-all bindings declared inside their arm, each arm ending in the
-  assignment of its value), and reads the temporary. The temporary's
-  name is the backend's own, so no binding of an arm can capture it. A
+  assignment of its value), and reads the temporary. `T` is spelled from
+  the checked type, since no C expression holds the value for
+  `__typeof__` to read: by the names of the sequencing rule above, by the
+  monomorphized name for an instance of a generic sum, and as its
+  declaration would spell it for an array, a view or a span whose element
+  is a function type or such an instance. A value that is itself a
+  function takes the pointer's declarator (§9). The temporary's name is
+  the backend's own, so no binding of an arm can capture it. A
   variable named bare ahead of such a member, which the member may
   assign, is read into a temporary first. A quantifier's body in this
   form is evaluated inside the quantifier's loop, once per assignment of

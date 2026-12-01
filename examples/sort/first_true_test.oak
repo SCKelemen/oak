@@ -2,14 +2,15 @@ package main
 
 import(testing)
 import("sort")
+import("testing/laws")
 import("bytes")
 
 // An index over packed, sorted byte keys. Both the arena and the lookup key
 // are borrowed. offsets has one terminal entry past the last key.
 find_label: (arena: []u8, offsets: []u32, needle: []u8): u32 {
   assert(len(offsets) > u32(0))
-  sort.sort_first_true(len(offsets) - u32(1), fn(i: u32): Bool =
-    bytes.order(arena[offsets[i]:offsets[i+u32(1)]], needle) != Ordering.Less)
+  laws.checked_first_true(len(offsets) - u32(1), fn(i: u32): Bool =
+    bytes.order(arena[offsets[i]:offsets[i+u32(1)]], needle) != Ordering.Less, u32(160))
 }
 
 find_cut: (n: u32, cut: u32): u32 =
@@ -40,6 +41,7 @@ TestFirstTrue: (): () {
   test_check_eq_u32(find_label(arena, offsets, arena[0:0]), u32(0), u32(155))
   test_check_eq_u32(find_label(arena, offsets, arena[3:5]), u32(2), u32(156))
   test_check_eq_u32(find_label(arena, offsets[2:5], arena[2:3]), u32(2), u32(157))
+  test_check_eq_u32(find_label(arena, offsets[4:5], arena[3:5]), u32(0), u32(161))
 }
 
 PropertyFirstTrue: (tape: []u8): () {
