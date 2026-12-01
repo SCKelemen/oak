@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,9 +13,10 @@ import (
 // (docs/spec/10-syntax.md section 3): a declaration of the body that
 // stands before it, and else the package's, and nothing where neither is.
 // Each generated program has a function of a body name one declaration, a
-// plain function, a generic function, a binding or an extern binding,
-// which the body declares before the function or after it, alone or
-// beside a function of the package with the same name. Its oracle is the
+// plain function, a generic function with a constraint or without, a
+// binding or an extern binding, which the body declares before the
+// function or after it, alone or beside a function of the package with
+// the same name. Its oracle is the
 // same program with the body's declaration under a name of its own, the
 // function naming the one the rule gives it: the two are one program, and
 // every lane must give them one result.
@@ -110,11 +112,46 @@ func TestNameInAFunctionDeclaredInABody(t *testing.T) {
 			})
 		})
 	}
-	// Three kinds of function, by 19 programs: a function and a generic
-	// function of the body each before and after and beside three kinds
-	// of package, a binding before, after and of the package, an extern
-	// binding before and after and beside two.
-	if len(programs) != 57 {
-		t.Errorf("%d programs, want 57", len(programs))
+	// Three kinds of function, by 25 programs: a function and a generic
+	// function of the body, with a constraint and without, each before
+	// and after and beside three kinds of package, a binding before,
+	// after and of the package, an extern binding before and after and
+	// beside two.
+	if len(programs) != 75 {
+		t.Errorf("%d programs, want 75", len(programs))
+	}
+}
+
+// The discipline analysis reads a name in a function declared inside a
+// body as the checker does: `use` stands above the body's `pick`, so it
+// calls the package's, which calls the function around it, and that
+// recursion consumes a frame at each turn (OAK-D0101,
+// docs/spec/85-discipline.md). The analysis put every function of a block
+// in scope in each of them, read the call as a call of the body's `pick`,
+// and did not see the recursion: the program passed `oak vet` and built,
+// and the same program with the body's declaration under a name of its
+// own was refused.
+func TestRecursionThroughANameTheBodyDeclaresLater(t *testing.T) {
+	const program = `pick: (k: u32): u32 = run(k) + u32(1)
+
+run: (k: u32): u32 {
+  use: (a: u32): u32 = pick(a)
+  %[1]s: (x: u32): u32 = x
+  k == u32(0) ? %[1]s(u32(0)) | use(k - u32(1))
+}
+
+main: (): i32 = i32_bits_u32(run(u32(3)))
+`
+	for _, declared := range []string{"pick_2", "pick"} {
+		source := fmt.Sprintf(program, declared)
+		for lane, check := range map[string]func(Compilation) error{
+			"a check":         func(c Compilation) error { _, err := c.Check().Get(); return err },
+			"a check for vet": func(c Compilation) error { _, err := c.WithCodegenChecks().Check().Get(); return err },
+			"a build":         func(c Compilation) error { _, err := c.EmitC().Get(); return err },
+		} {
+			if err := check(New().WithSource("main.oak", source)); err == nil || !strings.Contains(err.Error(), "OAK-D0101") {
+				t.Errorf("%s, with the body's function named %s: want OAK-D0101, got %v\n%s", lane, declared, err, source)
+			}
+		}
 	}
 }

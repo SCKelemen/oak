@@ -98,12 +98,12 @@ func TestGenericFunctionIsCalledWhereverItIsInScope(t *testing.T) {
 			})
 		})
 	}
-	// Eighteen kinds of declaration by seventeen places, less the two
-	// kinds that hold two functions in the two places inside a body, and
-	// the seven that need no type in the place between a function and its
-	// types.
-	if len(programs) != 295 {
-		t.Errorf("%d programs, want 295", len(programs))
+	// Eighteen kinds of declaration by seventeen places, less the four
+	// kinds that stay at package level in the two places inside a body,
+	// and the seven that need no type in the place between a function and
+	// its types.
+	if len(programs) != 291 {
+		t.Errorf("%d programs, want 291", len(programs))
 	}
 }
 

@@ -184,18 +184,24 @@ var kinds = []kind{
 		packageOnly: true,
 	},
 	{
-		name:     "recursive",
-		function: []string{"down[T]: (x: T, k: u32): u32 = k == u32(0) ? u32(3) | down(x, k - u32(1))"},
-		call:     "@down(u8(0), u32(2))",
-		value:    3,
+		// A function declared inside a body that calls itself is refused
+		// by the discipline analysis, generic or not (OAK-D0101): a call
+		// of a function of a body is never a turn of a loop there. So
+		// the two that call themselves stay at package level.
+		name:        "recursive",
+		function:    []string{"down[T]: (x: T, k: u32): u32 = k == u32(0) ? u32(3) | down(x, k - u32(1))"},
+		call:        "@down(u8(0), u32(2))",
+		value:       3,
+		packageOnly: true,
 	},
 	{
-		name:     "shape, recursive",
-		types:    []string{shapeXY, point},
-		function: []string{"walk[T: XY]: (v: T, k: u32): u32 = k == u32(0) ? v.x | walk(v, k - u32(1))"},
-		setup:    []string{aPoint},
-		call:     "@walk(p, u32(2))",
-		value:    3,
+		name:        "shape, recursive",
+		types:       []string{shapeXY, point},
+		function:    []string{"walk[T: XY]: (v: T, k: u32): u32 = k == u32(0) ? v.x | walk(v, k - u32(1))"},
+		setup:       []string{aPoint},
+		call:        "@walk(p, u32(2))",
+		value:       3,
+		packageOnly: true,
 	},
 	{
 		name:     "shape, not satisfied",

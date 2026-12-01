@@ -1,6 +1,7 @@
 package declorder
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -38,6 +39,8 @@ type NameProgram struct {
 // named is one kind of declaration a body can hold, under the name pick.
 type named struct {
 	name string
+	// types are what the declaration and its call need of the package.
+	types []string
 	// body is the declaration, with `@` for its name, and call is what
 	// the function writes to use it, an expression of type i32 that is 2
 	// for the body's declaration.
@@ -68,6 +71,14 @@ var nameds = []named{
 		generic: "pick[T]: (x: T): i32 = i32(1)",
 	},
 	{
+		name:    "a constrained generic function",
+		types:   []string{shapeXY, point},
+		body:    "@[T: XY]: (x: T): i32 = i32(2)",
+		call:    "@(P { x: 3, y: 4, tag: 7 })",
+		plain:   "pick: (x: P): i32 = i32(1)",
+		generic: "pick[T]: (x: T): i32 = i32(1)",
+	},
+	{
 		// A local under the name of a binding of the package is no
 		// program (docs/spec/83-modules.md section 3.4): the body's
 		// binding stands alone, and the package's is the control.
@@ -86,11 +97,11 @@ var nameds = []named{
 	},
 }
 
-// reader is one kind of function declared inside a body that names the
+// user is one kind of function declared inside a body that names the
 // declaration: text writes it around the expression it returns, types are
 // what it needs of the package, and setup and call are how the body calls
 // it.
-type reader struct {
+type user struct {
 	name  string
 	types []string
 	text  func(expression string) string
@@ -98,7 +109,7 @@ type reader struct {
 	call  string
 }
 
-var readers = []reader{
+var users = []user{
 	{
 		name: "a function",
 		text: func(expression string) string { return "use: (a: u16): i32 = " + expression },
@@ -133,7 +144,7 @@ const (
 // nameProgram writes one program: the package's declaration of the name,
 // if it has one, the body's before or after the function that names it,
 // and the oracle when the name is in scope in that function.
-func nameProgram(r reader, n named, packaged, beside string, where int) NameProgram {
+func nameProgram(r user, n named, packaged, beside string, where int) NameProgram {
 	name := r.name + " names " + n.name + "/"
 	switch where {
 	case declaredBefore:
@@ -152,6 +163,11 @@ func nameProgram(r reader, n named, packaged, beside string, where int) NameProg
 	// name, and the function naming the given one.
 	write := func(body, names string) string {
 		out := join(r.types)
+		for _, declared := range n.types {
+			if !slices.Contains(out, declared) {
+				out = append(out, declared)
+			}
+		}
 		if packaged != "" {
 			out = append(out, packaged)
 		}
@@ -196,11 +212,12 @@ func nameProgram(r reader, n named, packaged, beside string, where int) NameProg
 
 // NamesInBodies returns the generated programs about names: each kind of
 // function declared inside a body, naming each kind of declaration a body
-// can hold, declared before the function and after it, alone and beside a
-// function of the package with the same name.
+// can hold, a function, a generic function with a constraint or without,
+// a binding and an extern binding, declared before the function and after
+// it, alone and beside a function of the package with the same name.
 func NamesInBodies() []NameProgram {
 	var programs []NameProgram
-	for _, r := range readers {
+	for _, r := range users {
 		for _, n := range nameds {
 			for _, where := range []int{declaredBefore, declaredAfter} {
 				programs = append(programs, nameProgram(r, n, "", "alone", where))
