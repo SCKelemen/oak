@@ -303,7 +303,7 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 				continue
 			}
 			path := binaryTerm("and", premise, truncate(trap, 1))
-			if lifted := liftTrapFacts(path); !never && (proof.onPath(lifted, 0) || guardChainCovers(lifted, machine)) {
+			if lifted := liftTrapFacts(path); !never && (proof.onPath(lifted, 0) || guardChainCovers(lifted, machine) || coveredByCases(lifted, machine, &proof)) {
 				continue
 			}
 			// A source trap that holds nowhere under the premise needs no
@@ -893,6 +893,12 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 				}
 				continue
 			}
+			if coveredByCases(lifted, machineTrap, &proof) {
+				if trace {
+					fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered case by case on its path's conditionals\n", fn.Name, k)
+				}
+				continue
+			}
 			if _, large := dagNodes(smallTrapNodes, trap, machineTrap); !large {
 				if holds, decided := impliesEqual(trap, machineTrap, constTerm(1, 1), source.declaredWidth); decided && holds {
 					if trace {
@@ -1194,6 +1200,90 @@ func liftTrapFacts(path *term) *term {
 		parts[i] = truncate(lift(part), 1)
 	}
 	return conjoinAll(parts)
+}
+
+// coveredByCases decides that a source trap's path implies the machine's
+// trap condition by cases on the conditionals the path holds inside its
+// facts. A status read back through a store (`entry_count[leaf]` after a
+// decrement at a symbolic index, the walker's `empty`) is a conditional
+// on an index equality nested in a comparison, in whatever spelling the
+// lowering gave it; no lifting names every such spelling. A conditional's
+// condition either holds or does not: under each, the path is pruned (the
+// conditional settled wherever it occurs, by the condition's identity)
+// and decided again, down to a bounded depth. A case the pruning shows
+// infeasible is covered. A case split proves and never guesses.
+func coveredByCases(path, machineTrap *term, proof *sourceTrapProof) bool {
+	budget := 64
+	var decide func(path *term, depth int) bool
+	decide = func(path *term, depth int) bool {
+		if budget <= 0 {
+			return false
+		}
+		budget--
+		lifted := liftTrapFacts(path)
+		if proof.onPath(lifted, 0) || guardChainCovers(lifted, machineTrap) {
+			return true
+		}
+		if depth == 0 {
+			return false
+		}
+		cond := nestedCondition(path)
+		if cond == nil {
+			return false
+		}
+		for _, assumed := range []*term{truncate(cond, 1), notTerm(truncate(cond, 1))} {
+			under := pruneUnderFacts(assumed, []*term{path})[0]
+			if !decide(binaryTerm("and", assumed, truncate(under, 1)), depth-1) {
+				return false
+			}
+		}
+		return true
+	}
+	// The first attempt was made by the caller; start at the first split.
+	cond := nestedCondition(path)
+	if cond == nil {
+		return false
+	}
+	for _, assumed := range []*term{truncate(cond, 1), notTerm(truncate(cond, 1))} {
+		under := pruneUnderFacts(assumed, []*term{path})[0]
+		if !decide(binaryTerm("and", assumed, truncate(under, 1)), 5) {
+			return false
+		}
+	}
+	return true
+}
+
+// nestedCondition is the condition of a conditional inside a path's
+// facts that the path does not already hold or refute: the smallest one,
+// for a stable choice. nil when there is none.
+func nestedCondition(path *term) *term {
+	facts := newTrapFacts(conjunctsOf(truncate(path, 1)))
+	var best *term
+	bestSize := 0
+	seen := map[*term]bool{}
+	var walk func(t *term)
+	walk = func(t *term) {
+		if t == nil || seen[t] {
+			return
+		}
+		seen[t] = true
+		if t.kind == termIte && t.cond != nil && t.cond.kind != termConst {
+			id := facts.predicate(t.cond)
+			if !facts.holds[id] && !facts.refuted[id] {
+				if size := termSize(t.cond, map[*term]int{}); best == nil || size < bestSize {
+					best, bestSize = t.cond, size
+				}
+			}
+		}
+		walk(t.cond)
+		walk(t.left)
+		walk(t.right)
+		for _, arg := range t.args {
+			walk(arg)
+		}
+	}
+	walk(path)
+	return best
 }
 
 // splitTrapFacts reads each fact for the atomic facts it holds: a status
