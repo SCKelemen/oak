@@ -47,7 +47,7 @@ var fallbackHelpers = map[string][]string{
 // zero leaves fallbackPrinters.
 var fallbackSites = map[string]map[string]int{
 	"OAK-P0000": {"parser": 95},
-	"OAK-T0000": {"typechecker": 281},
+	"OAK-T0000": {"typechecker": 280},
 	"OAK-B0000": {"borrowchecker": 25},
 	"OAK-C0000": {"compiler": 35, "playground": 1, "server": 1},
 }
