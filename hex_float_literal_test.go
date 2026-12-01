@@ -52,3 +52,34 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// A decimal literal in an f32 context rounds once (docs/spec/20-types.md
+// section 11.3.2). The lexer written in Oak took the f32 pattern from the
+// f64 one, a second rounding, so for 8.46465253829956 (0x41076f37 as an
+// f32, 0x41076f38 through f64) --solver self decided the false claim and
+// refuted the true one. Where the first rounding lands exactly on an f32
+// tie from an inexact value, it now declines the literal; elsewhere the two
+// roundings agree, and an ordinary literal is read as before.
+func TestOakLexerRoundsAnF32LiteralOnce(t *testing.T) {
+	const source = `once: theorem () { u32_bits_f32(f32(8.46465253829956)) == u32(0x41076f37) }
+twice: theorem () { u32_bits_f32(f32(8.46465253829956)) == u32(0x41076f38) }
+tenth: theorem () { u32_bits_f32(f32(0.1)) == u32(0x3dcccccd) }
+tenth_wrong: theorem () { u32_bits_f32(f32(0.1)) == u32(0x3dccccce) }
+
+main: (): i32 = 0
+`
+	file := filepath.Join(t.TempDir(), "literal.oak")
+	if err := os.WriteFile(file, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, text := oak(t, "prove", "--solver", "self", "--cross", "none", file)
+	rows := map[string]string{}
+	for _, line := range strings.Split(text, "\n") {
+		if fields := strings.Fields(line); len(fields) >= 2 && strings.HasSuffix(fields[1], ":") && fields[0] != "oak" {
+			rows[strings.TrimSuffix(fields[1], ":")] = fields[0]
+		}
+	}
+	if rows["twice"] == "decided" || rows["once"] == "refuted" || rows["tenth"] != "decided" || rows["tenth_wrong"] != "refuted" {
+		t.Fatalf("rows %v:\n%s", rows, text)
+	}
+}

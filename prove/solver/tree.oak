@@ -683,7 +683,38 @@ decimal_float_value: (src: []u32, start: u32, n: u32): FloatBits {
   m: f64 = f64_round_u64(mantissa)
   v: f64 = neg ? { m / pow10_f64(mag) } | { m * pow10_f64(mag) }
   bits64: u64 = u64_bits_f64(v)
+  // The f32 pattern rounds the f64 one, which is the literal's value rounded
+  // once already. Every f32 tie is an f64, so the second rounding agrees
+  // with one rounding of the exact value unless the first landed exactly on
+  // an f32 tie from an inexact value (docs/spec/20-types.md section 11.3.2:
+  // a literal rounds once). That case is declined: 8.46465253829956 is
+  // 0x41076f37 as an f32, and 0x41076f38 through f64.
+  tie32: Bool = (bits64 & u64(0x1FFFFFFF)) == u64(0x10000000)
+  ok = ok && !(tie32 && !decimal_exact(mantissa, mag, neg))
   FloatBits { f32_bits: u32_bits_f32(f32_round_f64(v)), f64_lo: u32_trunc_u64(bits64), f64_hi: u32_trunc_u64(bits64 >> u64(32)), ok: ok }
+}
+
+// decimal_exact: whether mantissa times 10^mag (divided, when neg) is exact
+// in f64: a quotient when 5^mag divides the mantissa, a product when its odd
+// part has at most 53 bits.
+decimal_exact: (mantissa: u64, mag: u32, neg: Bool): Bool {
+  five: u64 = 1
+  k: u32 = 0
+  while k < mag {
+    five = five * u64(5)
+    k = k + u32(1)
+  }
+  neg ? { mantissa % five == u64(0) } | {
+    // The product without overflow (5^mag and the mantissa both below 2^53):
+    // compared through a division so nothing wraps.
+    (mantissa == u64(0) || five <= u64(0xFFFFFFFFFFFFFFFF) / mantissa) ? {
+      odd: u64 = mantissa * five
+      while odd != u64(0) && (odd & u64(1)) == u64(0) {
+        odd = odd >> u64(1)
+      }
+      odd < u64(9007199254740992)
+    } | { false }
+  }
 }
 
 // --- strings, nodes, lists, tables ---------------------------------------------------------
