@@ -31,6 +31,19 @@ main: (): i32 {
 
 func twinOf(t *testing.T, source, transformation string) twin {
 	t.Helper()
+	if twinSameTree[transformation] {
+		// Such a twin is built for a sample of the programs: the rewrite
+		// itself is asked.
+		s, err := readTwinSource(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, note, none := twinRewrites[transformation](s, nil)
+		if none != "" {
+			t.Fatalf("%s made no twin: %s", transformation, none)
+		}
+		return twin{Transformation: transformation, Source: text, Note: note}
+	}
 	twins, none := makeTwins("cases/twins/program.oak", source, DefaultTwinSeed)
 	for _, twin := range twins {
 		if twin.Transformation == transformation {
