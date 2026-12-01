@@ -1262,6 +1262,7 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 	ran := map[string]bool{} // the operations whose part gave every lane's result
 	rows, incomplete := 0, 0
 	gave := map[string]int{}
+	laneRan := map[string]bool{}
 	var lines []valueLine
 	var remarks []string
 	coverage := valueCoverage{}
@@ -1275,6 +1276,7 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 			ran[op.Name()] = true
 		}
 		for lane, outcomes := range result.outcomes {
+			laneRan[lane] = true
 			for _, outcome := range outcomes {
 				if outcome.Kind != outcomeNone {
 					gave[lane]++
@@ -1332,7 +1334,7 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 		for operation, entry := range entries {
 			// A lane that did not run here (the native lane off AArch64,
 			// the wasip1 lane without its tools) keeps what is recorded.
-			if !ran[operation] || gave[lane] == 0 {
+			if !ran[operation] || !laneRan[lane] {
 				if coverage[lane] == nil {
 					coverage[lane] = map[string]string{}
 				}
