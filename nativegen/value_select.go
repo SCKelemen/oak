@@ -55,6 +55,7 @@ type valueSelect struct {
 	// transforming forms need.
 	whenTrue, whenFalse ast.Expression
 	inverted            bool
+	registerExtremum    bool // already emitted by the plain lowering
 }
 
 // sharedSelectOperand recognizes `c ? f(x) | x` where f is one of the
@@ -138,7 +139,7 @@ func (g *generator) registerMinMax(compare *ast.InfixExpression, t, f ast.Expres
 	if !lreg || !rreg || l < 0 || r < 0 || g.types[left.Value] != typ || g.types[right.Value] != typ {
 		return valueSelect{}, false
 	}
-	return valueSelect{mnemonic: "csel", compare: compare, whenTrue: a, whenFalse: b}, true
+	return valueSelect{mnemonic: "csel", compare: compare, whenTrue: a, whenFalse: b, registerExtremum: true}, true
 }
 
 // recognizeValueSelect reads a select form out of a value-position
@@ -240,7 +241,9 @@ func (g *generator) valueSelectForm(e *ast.MatchExpression, typ scalar) (int, bo
 	// csinc, csneg, and csinv compute in the register's width; a narrow
 	// type takes its mask after.
 	g.normalize(out, typ)
-	g.valueSelects++
+	if !form.registerExtremum {
+		g.valueSelects++
+	}
 	return out, true, nil
 }
 

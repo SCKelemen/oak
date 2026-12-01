@@ -38,6 +38,9 @@ func TestRegisterMinMax(t *testing.T) {
 			if got != test.wantSelects {
 				t.Fatalf("got %d selects, want %d\n%s", got, test.wantSelects, Describe(body))
 			}
+			if ValueSelects(body) != 0 {
+				t.Fatal("plain lowering credited the optional value-select transform")
+			}
 			if v := asm.Verify(body, fn, fn.Body); v.Kind != asm.VerdictProven {
 				t.Fatal(v.Message)
 			}
