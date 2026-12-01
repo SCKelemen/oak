@@ -40,6 +40,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
@@ -130,6 +131,12 @@ type staticAsserts struct {
 	// specialization of a template shares the template's source positions
 	// with every other one, so a diagnostic in it names the instantiation.
 	function *ast.FunctionStatement
+	// literalOnly answers which operators of a claim are over literals
+	// alone, as the backend folds them (typechecker.LiteralOnly), and
+	// untyped keeps the answers of isUntyped. The pass reads the claims
+	// and rewrites none.
+	literalOnly typechecker.LiteralOnly
+	untyped     typechecker.OperatorAnswers
 }
 
 func (d *staticAsserts) layout() *layoutModel {
@@ -406,19 +413,45 @@ func (d *staticAsserts) untypedReadings(claim ast.Expression) string {
 	return found.readings
 }
 
+// untypedVisits counts the nodes isUntyped has visited, for the scaling
+// test of the claims (a count of work, as the counters of inline.go are).
+var untypedVisits atomic.Uint64
+
 // isUntyped reports whether an expression is built from integer literals
 // alone, with signs, complements and operators: no operand brings a type.
-func isUntyped(expr ast.Expression) bool {
+// typedPart asks it of every operand it descends into, so the answers of a
+// long operand are kept (typechecker.OperatorAnswers) and the operand is
+// walked once.
+func (d *staticAsserts) isUntyped(expr ast.Expression) bool {
+	visited := 0
+	answer := d.untypedWalk(expr, &visited)
+	untypedVisits.Add(uint64(visited))
+	return answer
+}
+
+func (d *staticAsserts) untypedWalk(expr ast.Expression, visited *int) bool {
+	*visited++
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
 		return true
 	case *ast.PrefixExpression:
-		return (e.Operator == "-" || e.Operator == "^") && isUntyped(e.Right)
+		if answer, kept := d.untyped.Kept(e); kept {
+			return answer
+		}
+		answer := (e.Operator == "-" || e.Operator == "^") && d.untypedWalk(e.Right, visited)
+		d.untyped.Keep(e, answer, *visited)
+		return answer
 	case *ast.InfixExpression:
+		if answer, kept := d.untyped.Kept(e); kept {
+			return answer
+		}
+		answer := false
 		switch e.Operator {
 		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
-			return isUntyped(e.Left) && isUntyped(e.Right)
+			answer = d.untypedWalk(e.Left, visited) && d.untypedWalk(e.Right, visited)
 		}
+		d.untyped.Keep(e, answer, *visited)
+		return answer
 	}
 	return false
 }
@@ -440,7 +473,7 @@ func convertsOperands(operator string) bool {
 // does its argument and a helper its operands, so the C type it was
 // computed in reaches no further.
 func (d *staticAsserts) typedPart(expr ast.Expression, found *untypedArithmetic, converted bool) {
-	if isUntyped(expr) {
+	if d.isUntyped(expr) {
 		d.writtenPart(expr, found, converted)
 		return
 	}
@@ -467,7 +500,7 @@ func (d *staticAsserts) typedPart(expr ast.Expression, found *untypedArithmetic,
 // total helper, where the checker recorded a fixed-width type of at most
 // 64 bits.
 func (d *staticAsserts) folds(operator *ast.InfixExpression) bool {
-	if !typechecker.IsLiteralOnlyExpression(operator) || !convertsOperands(operator.Operator) {
+	if !d.literalOnly.Is(operator) || !convertsOperands(operator.Operator) {
 		return false
 	}
 	switch name, _ := d.tc.ArithmeticType(operator.Token); name {
@@ -490,7 +523,7 @@ func (d *staticAsserts) writtenPart(expr ast.Expression, found *untypedArithmeti
 		typeName, _ := d.tc.ArithmeticType(e.Token)
 		// A negation of anything but literals, their signs and their
 		// operators goes through the total helper.
-		helper := e.Operator == "-" && !typechecker.IsLiteralOnlyExpression(e.Right)
+		helper := e.Operator == "-" && !d.literalOnly.Is(e.Right)
 		switch {
 		case typeName == "u128":
 			found.add(d.unfoldedReadings(e, typeName))
@@ -511,7 +544,7 @@ func (d *staticAsserts) writtenPart(expr ast.Expression, found *untypedArithmeti
 		// Arithmetic is a total helper, unless it is between literals
 		// alone at a type the backend does not fold at.
 		helper := convertsOperands(e.Operator)
-		if helper && typechecker.IsLiteralOnlyExpression(e) {
+		if helper && d.literalOnly.Is(e) {
 			typeName, _ := d.tc.ArithmeticType(e.Token)
 			found.add(d.unfoldedReadings(e, typeName))
 		}
