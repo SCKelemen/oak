@@ -1226,6 +1226,27 @@ public row, including its BDD node count and Oak-checked LRAT certificate
 length. Both production BDD workers retained their trusted machine verdicts.
 [Worker placements, controls and raw samples](argument-register-homes-arm64-2026-12-01.json).
 
+### BDD ITE transitions and pointwise bit-vector operations
+
+Across 20 paired complete source requests on Apple M5 Max, the hosted solver
+used 3.65% less CPU for subtype completeness and 2.86% less for soundness.
+With twelve selected ARM64-native workers the reductions were 1.96% and
+1.11%. Retired instructions fell 5.80% and 5.90% in that placement. The
+three smaller alignment, offset and subtraction controls changed CPU by
+−0.66% to +1.55% across both placements. Both subtype results reproduced
+their byte-identical LRAT records and passed independent Go replay.
+[Inputs, compiler and executable hashes, treatment order and raw pairs](bdd-ite-vectors-arm64-2026-12-01.json).
+
+The ITE worker carries each child result to its parent and charges transitions
+up to the next quantum or bitmap read. The pointwise bit-vector worker batches
+fresh terminal lanes and still appends every result to the transcript. Lean
+checks the actual terminal scan, the exact transcript writes and the final
+frame, cursor and charge for admitted widths. The executable controls compare
+all 4,096 two-variable ITE truth-table triples at each pause under 27
+schedules and exercise 2,207 pointwise cases, including all arena words and
+real bitmap reads. Run `python3 benchmarks/solver/bdd_vector_check.py prove/solver`
+with `oak` and the repository's Lean toolchain on `PATH`.
+
 ## Witness checking, BDD batching and ARM64 span stores
 
 The baseline and candidate both execute twelve Oak-native solver workers on

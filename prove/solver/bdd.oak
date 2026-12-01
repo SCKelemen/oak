@@ -636,101 +636,110 @@ ite_push: (l: Layout, mem: [*]u32, sp: u32, c: u32, t: u32, e: u32): () {
   mem[f + u32(3)] = u32(0)
 }
 
-ite_deliver: (l: Layout, mem: [*]u32, sp: u32, r: u32): () {
-  sp > u32(0) ? {
-    f: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
-    mem[f + u32(3)] == u32(1) ? { mem[f + u32(8)] = r } | { mem[f + u32(9)] = r }
-  } | { }
-}
-
-// A frame holds c,t,e,phase,v,ch,th,eh,lo,hi,flip. The cache's fourth
+// A frame holds c,t,e,phase,v,ch,th,eh,lo and flip (word 10). The high
+// child returns through result; STATE_RESULT preserves it on a pause. The cache's fourth
 // word is the result and its first word has tag 4, disjoint from apply
 // and restrict. Inputs use fewer than 28 bits, as in the binary cache.
 diagram_ite: (l: Layout, mem: [*]u32, c0: u32, t0: u32, e0: u32): u32 {
   result: u32 = BDD_FALSE
   sp: u32 = 1
+  root_paused: Bool = false
   mem[l.state_at + STATE_SP] > u32(0) ? {
     sp = mem[l.state_at + STATE_SP]
     result = mem[l.state_at + STATE_RESULT]
   } | {
-  ite_push(l, mem, u32(0), c0, t0, e0)
+    ite_push(l, mem, u32(0), c0, t0, e0)
+    folded: u32 = ite_terminal(c0, t0, e0)
+    folded != NONE ? {
+      stepped: Bool = work_tick(l.state_at, mem)
+      result = (stepped && !exceeded(l, mem)) ? { folded } | { BDD_FALSE }
+      // A fresh folding frame still takes its first tick. Preserve that frame
+      // for a zero-fuel retry unless a reported cancellation discards it.
+      root_paused = !stepped
+      sp = u32(0)
+    } | { }
   }
   while sp > u32(0) && work_tick(l.state_at, mem) {
-    exceeded(l, mem) ? { sp = u32(0)
-      result = BDD_FALSE } | {
-      f: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
-      phase: u32 = mem[f + u32(3)]
-      c: u32 = mem[f]
-      t: u32 = mem[f + u32(1)]
-      e: u32 = mem[f + u32(2)]
-      phase == u32(0) ? {
-        terminal: u32 = ite_terminal(c, t, e)
-        terminal != NONE ? {
-          sp = sp - u32(1)
-          result = terminal
-          ite_deliver(l, mem, sp, result)
-        } | {
-          (c & u32(1)) != u32(0) ? {
-            swap: u32 = t
-            t = e
-            e = swap
-            c = c ^ u32(1)
-          } | { }
-          flip: u32 = e & u32(1)
-          t = t ^ flip
-          e = e ^ flip
-          slot: u32 = l.cache_at + (hash3(c, t, e) & l.cmask) * u32(4)
-          key: u32 = u32(0x40000000) | c
-          (mem[slot] == key && mem[slot + u32(1)] == t && mem[slot + u32(2)] == e) ? {
-            result = mem[slot + u32(3)] ^ flip
+    extra: u32 = apply_batch_extra(l.state_at, mem)
+    left: u32 = extra + u32(1)
+    while left > u32(0) && sp > u32(0) {
+      left = left - u32(1)
+      exceeded(l, mem) ? { sp = u32(0)
+        result = BDD_FALSE } | {
+        f: u32 = l.stack_at + (sp - u32(1)) * FRAME_WORDS
+        phase: u32 = mem[f + u32(3)]
+        c: u32 = mem[f]
+        t: u32 = mem[f + u32(1)]
+        e: u32 = mem[f + u32(2)]
+        phase == u32(0) ? {
+          terminal: u32 = ite_terminal(c, t, e)
+          terminal != NONE ? {
             sp = sp - u32(1)
-            ite_deliver(l, mem, sp, result)
+            result = terminal
           } | {
-            vc: u32 = mem[l.var_at + (c >> u32(1))]
-            vt: u32 = mem[l.var_at + (t >> u32(1))]
-            ve: u32 = mem[l.var_at + (e >> u32(1))]
-            v: u32 = vc < vt ? { vc } | { vt }
-            v = ve < v ? { ve } | { v }
-            cl: u32 = vc == v ? { mem[l.low_at + (c >> u32(1))] ^ (c & u32(1)) } | { c }
-            tl: u32 = vt == v ? { mem[l.low_at + (t >> u32(1))] ^ (t & u32(1)) } | { t }
-            el: u32 = ve == v ? { mem[l.low_at + (e >> u32(1))] ^ (e & u32(1)) } | { e }
-            mem[f] = c
-            mem[f + u32(1)] = t
-            mem[f + u32(2)] = e
-            mem[f + u32(3)] = u32(1)
-            mem[f + u32(4)] = v
-            mem[f + u32(5)] = vc == v ? { mem[l.high_at + (c >> u32(1))] ^ (c & u32(1)) } | { c }
-            mem[f + u32(6)] = vt == v ? { mem[l.high_at + (t >> u32(1))] ^ (t & u32(1)) } | { t }
-            mem[f + u32(7)] = ve == v ? { mem[l.high_at + (e >> u32(1))] ^ (e & u32(1)) } | { e }
-            mem[f + u32(10)] = flip
-            sp >= l.stack_cap ? { mem[l.state_at + STATE_EXCEEDED] = u32(1) } | {
-              ite_push(l, mem, sp, cl, tl, el)
-              sp = sp + u32(1)
+            (c & u32(1)) != u32(0) ? {
+              swap: u32 = t
+              t = e
+              e = swap
+              c = c ^ u32(1)
+            } | { }
+            flip: u32 = e & u32(1)
+            t = t ^ flip
+            e = e ^ flip
+            slot: u32 = l.cache_at + (hash3(c, t, e) & l.cmask) * u32(4)
+            key: u32 = u32(0x40000000) | c
+            (mem[slot] == key && mem[slot + u32(1)] == t && mem[slot + u32(2)] == e) ? {
+              result = mem[slot + u32(3)] ^ flip
+              sp = sp - u32(1)
+            } | {
+              vc: u32 = mem[l.var_at + (c >> u32(1))]
+              vt: u32 = mem[l.var_at + (t >> u32(1))]
+              ve: u32 = mem[l.var_at + (e >> u32(1))]
+              v: u32 = vc < vt ? { vc } | { vt }
+              v = ve < v ? { ve } | { v }
+              cl: u32 = vc == v ? { mem[l.low_at + (c >> u32(1))] ^ (c & u32(1)) } | { c }
+              tl: u32 = vt == v ? { mem[l.low_at + (t >> u32(1))] ^ (t & u32(1)) } | { t }
+              el: u32 = ve == v ? { mem[l.low_at + (e >> u32(1))] ^ (e & u32(1)) } | { e }
+              mem[f] = c
+              mem[f + u32(1)] = t
+              mem[f + u32(2)] = e
+              mem[f + u32(3)] = u32(1)
+              mem[f + u32(4)] = v
+              mem[f + u32(5)] = vc == v ? { mem[l.high_at + (c >> u32(1))] ^ (c & u32(1)) } | { c }
+              mem[f + u32(6)] = vt == v ? { mem[l.high_at + (t >> u32(1))] ^ (t & u32(1)) } | { t }
+              mem[f + u32(7)] = ve == v ? { mem[l.high_at + (e >> u32(1))] ^ (e & u32(1)) } | { e }
+              mem[f + u32(10)] = flip
+              sp >= l.stack_cap ? { mem[l.state_at + STATE_EXCEEDED] = u32(1) } | {
+                ite_push(l, mem, sp, cl, tl, el)
+                sp = sp + u32(1)
+              }
             }
           }
-        }
-      } | {
-        phase == u32(1) ? {
-          mem[f + u32(3)] = u32(2)
-          sp >= l.stack_cap ? { mem[l.state_at + STATE_EXCEEDED] = u32(1) } | {
-            ite_push(l, mem, sp, mem[f + u32(5)], mem[f + u32(6)], mem[f + u32(7)])
-            sp = sp + u32(1)
-          }
         } | {
-          r: u32 = mk(l, mem, mem[f + u32(4)], mem[f + u32(8)], mem[f + u32(9)])
-          slot: u32 = l.cache_at + (hash3(c, t, e) & l.cmask) * u32(4)
-          mem[slot] = u32(0x40000000) | c
-          mem[slot + u32(1)] = t
-          mem[slot + u32(2)] = e
-          mem[slot + u32(3)] = r
-          result = r ^ mem[f + u32(10)]
-          sp = sp - u32(1)
-          ite_deliver(l, mem, sp, result)
+          phase == u32(1) ? {
+            mem[f + u32(8)] = result
+            mem[f + u32(3)] = u32(2)
+            sp >= l.stack_cap ? { mem[l.state_at + STATE_EXCEEDED] = u32(1) } | {
+              ite_push(l, mem, sp, mem[f + u32(5)], mem[f + u32(6)], mem[f + u32(7)])
+              sp = sp + u32(1)
+            }
+          } | {
+            r: u32 = mk(l, mem, mem[f + u32(4)], mem[f + u32(8)], result)
+            slot: u32 = l.cache_at + (hash3(c, t, e) & l.cmask) * u32(4)
+            mem[slot] = u32(0x40000000) | c
+            mem[slot + u32(1)] = t
+            mem[slot + u32(2)] = e
+            mem[slot + u32(3)] = r
+            result = r ^ mem[f + u32(10)]
+            sp = sp - u32(1)
+          }
         }
       }
     }
+    // The outer work_tick already charged one transition.
+    apply_charge_extra(l.state_at, mem, extra - left)
   }
-  mem[l.state_at + STATE_SP] = stream_cancelled ? { u32(0) } | { sp }
+  mem[l.state_at + STATE_SP] = stream_cancelled ? { u32(0) } | { root_paused ? { u32(1) } | { sp } }
   mem[l.state_at + STATE_RESULT] = result
   result
 }
@@ -886,6 +895,37 @@ and_constant: (a: Bits, lo: u32, hi: u32, width: u32): Bits {
 pointwise: (l: Layout, mem: [*]u32, op: u32, a: Bits, b: Bits, w: u32): Bits {
   out: Bits
   i: u32 = 0
+  // Each fresh terminal lane costs one tick and appends one transcript entry.
+  // Fold a whole vector only when the scalar calls cannot pause or poll.
+  cursor: u32 = mem[l.state_at + STATE_CURSOR]
+  (op <= OP_XOR && w > u32(0) && w <= u32(64) && mem[l.state_at + STATE_SCHEDULED] != u32(0) &&
+   mem[l.state_at + STATE_MODE] != u32(1) && !paused(l, mem) && !exceeded(l, mem) &&
+   mem[l.state_at + STATE_SP] == u32(0) && !stream_cancelled &&
+   cursor == mem[l.state_at + STATE_RECORDED] && cursor <= REPLAY_WORDS - w &&
+   w <= apply_batch_extra(l.state_at, mem)) ? {
+    folds: Bool = true
+    while i < w && folds {
+      out.at[i] = terminal_case(op, a.at[i], b.at[i])
+      folds = out.at[i] != NONE
+      i = i + u32(1)
+    }
+    folds ? {
+      i = u32(0)
+      while i < w {
+        mem[l.total + cursor + i] = out.at[i]
+        i = i + u32(1)
+      }
+      // Every scalar call overwrites the same four root-frame words.
+      last: u32 = w - u32(1)
+      push_frame(l, mem, u32(0), op, a.at[last], b.at[last])
+      mem[l.state_at + STATE_RESULT] = out.at[last]
+      mem[l.state_at + STATE_CURSOR] = cursor + w
+      mem[l.state_at + STATE_RECORDED] = cursor + w
+      apply_charge_extra(l.state_at, mem, w)
+      return out
+    } | { }
+    i = u32(0)
+  } | { }
   while i < w {
     out.at[i] = apply(l, mem, op, a.at[i], b.at[i])
     i = i + u32(1)
