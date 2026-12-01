@@ -15,6 +15,7 @@ import (
 
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/pkgargs"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/modules"
 )
 
@@ -736,6 +737,10 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// A line of counters after every command would be in the output the
+	// tests compare; the counters test asks for it in the processes it
+	// starts.
+	os.Unsetenv(stats.Env)
 	code := m.Run()
 	// A test that asks for the solver with the solver cache off builds it
 	// for this process alone (oakSolverBinary).
