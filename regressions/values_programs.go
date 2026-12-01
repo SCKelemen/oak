@@ -424,8 +424,18 @@ const (
 	// outcomeValue: the two words.
 	outcomeValue
 	// outcomeNaN: some NaN, of an operation whose NaN the specification
-	// leaves open (section 11.3.3).
+	// leaves open (section 11.3.3). Words[0] is zero, or says the sign of
+	// a NaN whose sign a sign-bit operation set: 1 for a clear sign bit
+	// and 2 for a set one.
 	outcomeNaN
+	// outcomeOpen: one of the results the specification allows on a row
+	// whose result it leaves to the lane (valueOperation.open).
+	outcomeOpen
+	// outcomePattern: the words, stated to a prover on a row where the
+	// specification allows other results too. It is a prover's outcome
+	// only: a prover that settles which of those results a row has says
+	// more than the specification does (valuePartResult.candidates).
+	outcomePattern
 	// outcomeTrap: the program stopped in Oak's trap, the interpreter
 	// reported the error the compiled program traps on, the initializer
 	// did not fold for that reason, or the prover found that the body
@@ -442,17 +452,26 @@ const (
 	outcomeRefused
 )
 
-// canonical is the outcome of an operation that yielded the words. A NaN
-// that an operation computed is some NaN: which one is unspecified
-// (section 11.3.3), so two lanes agree when both give one. A copy keeps
-// the pattern, and the 8-bit storage formats define the NaN their
-// conversions yield (section 11.3.1); those are compared bit for bit.
-func (op valueOperation) canonical(words [2]uint64) valueOutcome {
+// canonical is the outcome of an operation that yielded the words on the
+// row. A NaN that an operation computed is some NaN: which one is
+// unspecified (section 11.3.3), so two lanes agree when both give one. A
+// copy keeps the pattern, and the 8-bit storage formats define the NaN
+// their conversions yield (section 11.3.1); those are compared bit for
+// bit. Two cases lie between, both of a narrower argument that widens:
+// copysign of one sets the sign of whatever NaN the widening yields, so
+// its NaN is compared with its sign; and on a row whose result reads such
+// a NaN (open), every result the specification allows is one outcome.
+func (op valueOperation) canonical(row valueRow, words [2]uint64) valueOutcome {
 	t, checked, _ := op.resultType()
-	if !checked && t.floating() && t.Bits > 8 && !op.copies() && t.nan(word{Lo: words[0]}) {
-		return valueOutcome{Kind: outcomeNaN}
+	switch {
+	case op.open(row) && op.allows(row, words):
+		return valueOutcome{Kind: outcomeOpen}
+	case checked || !t.floating() || t.Bits <= 8 || op.copies() || !t.nan(word{Lo: words[0]}):
+		return valueOutcome{Kind: outcomeValue, Words: words}
+	case op.callee() == "copysign":
+		return valueOutcome{Kind: outcomeNaN, Words: [2]uint64{1 + words[0]>>(t.Bits-1)&1}}
 	}
-	return valueOutcome{Kind: outcomeValue, Words: words}
+	return valueOutcome{Kind: outcomeNaN}
 }
 
 // text spells an outcome as the recorded files hold it: a value in the
@@ -462,7 +481,9 @@ func (op valueOperation) text(outcome valueOutcome) string {
 	case outcomeNone:
 		return "-"
 	case outcomeNaN:
-		return "NaN"
+		return [...]string{"NaN", "+NaN", "-NaN"}[outcome.Words[0]]
+	case outcomeOpen:
+		return "unspecified"
 	case outcomeTrap:
 		return "trap"
 	case outcomeOther:
@@ -488,9 +509,10 @@ func (op valueOperation) text(outcome valueOutcome) string {
 }
 
 // claim is the Boolean expression that says the operation yields the
-// outcome on the row: the words one by one, or is_nan for some NaN. A row
-// on which every lane trapped has no value to state, and the claim states
-// zero: a prover must then settle neither it nor its negation.
+// outcome on the row: the words one by one, or is_nan for some NaN, with
+// its sign bit where a sign-bit operation set it. A row on which every
+// lane trapped has no value to state, and the claim states zero: a prover
+// must then settle neither it nor its negation.
 func (op valueOperation) claim(row valueRow, outcome valueOutcome) string {
 	closed := "(" + op.closed(row) + ")"
 	t, _, _ := op.resultType()
@@ -499,6 +521,9 @@ func (op valueOperation) claim(row valueRow, outcome valueOutcome) string {
 			// A storage format has no intrinsics: it widens, exactly.
 			return "is_nan(f32" + closed + ")"
 		}
+		if sign := outcome.Words[0]; sign != 0 {
+			return fmt.Sprintf("is_nan%s && (%s >> u64(%d)) == u64(%d)", closed, op.observation(closed)[0], t.Bits-1, sign-1)
+		}
 		return "is_nan" + closed
 	}
 	var parts []string
@@ -506,6 +531,17 @@ func (op valueOperation) claim(row valueRow, outcome valueOutcome) string {
 		parts = append(parts, fmt.Sprintf("%s == u64(%#x)", word, outcome.Words[i]))
 	}
 	return strings.Join(parts, " && ")
+}
+
+// claimsTheoremFile is the theorem file of some closed claims (the
+// theorems of a finding, the open claims file): each stated as t<n> and
+// denied as n<n>, numbered as theoremFile numbers its own.
+func claimsTheoremFile(claims []string) string {
+	var text strings.Builder
+	for i, claim := range claims {
+		fmt.Fprintf(&text, "t%d: theorem () { %s }\nn%d: theorem () { !(%s) }\n", 2*i, claim, 2*i+1, claim)
+	}
+	return text.String()
 }
 
 // valueTheorem is one theorem of a theorem file: the row and the outcome
