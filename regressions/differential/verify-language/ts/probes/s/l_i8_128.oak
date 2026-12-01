@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal 128 does not fit i8
+main: (): i32 = { x: i8 = 128; 0 }

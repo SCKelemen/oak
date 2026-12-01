@@ -1,0 +1,2 @@
+// EXPECT: reject -- constructor negative literal for unsigned
+main: (): i32 = { x := u8(-1); 0 }

@@ -1,0 +1,8 @@
+// EXPECT: reject -- a signed int value computed at run time used as an array index
+neg: (k: i32): i32 = k - 2
+main: (): i32 = {
+  xs: [3]i32 = [1, 2, 3]
+  i := 1
+  j := i - 2
+  xs[j]
+}

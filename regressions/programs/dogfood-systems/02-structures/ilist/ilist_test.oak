@@ -1,0 +1,106 @@
+package ilist
+
+import(testing)
+
+Task: type = struct { id: u16, priority: u8 }
+Timer: type = struct { deadline: u32 }
+
+raw_of: (o: Option[Handle[Task]]): u32 = o ? | .Some(h) => h.raw | .None => u32(0)
+id_of: (o: Option[Task]): u16 = o ? | .Some(t) => t.id | .None => u16(0xFFFF)
+
+TestPushRemoveMiddle: (): () {
+  store: [1]List[Task, 4]
+  l: [*]List[Task, 4] = span(&store)
+  init(l)
+  a: u32 = raw_of(push_back(l, Task { id: u16(1), priority: u8(3) }))
+  b: u32 = raw_of(push_back(l, Task { id: u16(2), priority: u8(2) }))
+  c: u32 = raw_of(push_back(l, Task { id: u16(3), priority: u8(1) }))
+  test_check(a != u32(0) && b != u32(0) && c != u32(0), u32(100))
+  test_check_eq_u32(length(l), u32(3), u32(101))
+  // unlink from the middle
+  test_check(id_of(remove(l, handle_of[Task](b))) == u16(2), u32(102))
+  // a stale handle is refused
+  test_check(id_of(remove(l, handle_of[Task](b))) == u16(0xFFFF), u32(103))
+  // order is preserved around the hole
+  test_check(id_of(pop_front(l)) == u16(1), u32(104))
+  test_check(id_of(pop_front(l)) == u16(3), u32(105))
+  test_check(id_of(pop_front(l)) == u16(0xFFFF), u32(106))
+  test_check_eq_u32(length(l), u32(0), u32(107))
+}
+
+TestExhaustionAndReuse: (): () {
+  store: [1]List[Timer, 2]
+  l: [*]List[Timer, 2] = span(&store)
+  init(l)
+  one: Bool = push_back(l, Timer { deadline: u32(10) }) ? | .Some(h) => true | .None => false
+  two: Bool = push_back(l, Timer { deadline: u32(20) }) ? | .Some(h) => true | .None => false
+  three: Bool = push_back(l, Timer { deadline: u32(30) }) ? | .Some(h) => true | .None => false
+  test_check(one && two && !three, u32(110))
+  front: u32 = pop_front(l) ? | .Some(t) => t.deadline | .None => u32(0)
+  test_check_eq_u32(front, u32(10), u32(111))
+  again: Bool = push_back(l, Timer { deadline: u32(40) }) ? | .Some(h) => true | .None => false
+  test_check(again, u32(112))
+  // walk: 20, 40
+  h: Handle[Timer] = first(l)
+  sum: u32 = 0
+  steps: u32 = 0
+  while steps < u32(4) && !is_null(h) {
+    // a match in operand position is emitted as `( /* match expression */ )`
+    deadline: u32 = get(l, h) ? | .Some(t) => t.deadline | .None => u32(0)
+    sum = sum * u32(100) + deadline
+    h = next(l, h)
+    steps = steps + u32(1)
+  }
+  test_check_eq_u32(sum, u32(2040), u32(113))
+}
+
+// Model-based: the list against an array of ids kept in insertion order.
+PropertyListMatchesModel: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]List[Task, 6]
+  l: [*]List[Task, 6] = span(&store)
+  init(l)
+  ids: [6]u16
+  handles: [6]u32
+  n: u32 = 0
+  serial: u16 = 1
+  steps: u32 = test_range(choices, data, u32(0), u32(50))
+  i: u32 = 0
+  while i < steps {
+    test_bool(choices, data) ? {
+      got: u32 = raw_of(push_back(l, Task { id: serial, priority: u8(0) }))
+      n == u32(6) ? { test_check(got == u32(0), u32(200)) } | {
+        test_check(got != u32(0), u32(201))
+        ids[n] = serial
+        handles[n] = got
+        n = n + u32(1)
+      }
+      serial = serial + u16(1)
+    } | {
+      n > u32(0) ? {
+        pick: u32 = test_range(choices, data, u32(0), n - u32(1))
+        test_check(id_of(remove(l, handle_of[Task](handles[pick]))) == ids[pick], u32(202))
+        k: u32 = pick + u32(1)
+        while k < n {
+          ids[k - u32(1)] = ids[k]
+          handles[k - u32(1)] = handles[k]
+          k = k + u32(1)
+        }
+        n = n - u32(1)
+      }
+    }
+    test_check_eq_u32(length(l), n, u32(203))
+    // the list order is the model order
+    h: Handle[Task] = first(l)
+    j: u32 = 0
+    while j < n {
+      test_check(id_of(get(l, h)) == ids[j], u32(204))
+      h = next(l, h)
+      j = j + u32(1)
+    }
+    test_check(is_null(h), u32(205))
+    i = i + u32(1)
+  }
+  n == u32(6) ? { testing_classify(u32(1)) }
+}

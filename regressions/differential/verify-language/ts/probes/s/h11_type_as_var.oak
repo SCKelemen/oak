@@ -1,0 +1,2 @@
+// EXPECT: reject -- a local named like a primitive type
+main: (): i32 = { u32: i32 = 1; u32 }

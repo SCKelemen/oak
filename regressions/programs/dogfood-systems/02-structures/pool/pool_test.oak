@@ -1,0 +1,119 @@
+package pool
+
+import(testing)
+
+index_of: (r: Result[Block, PoolError]): u32 = r ? | .Ok(b) => b.index | .Err(e) => u32(999)
+
+TestInitErrors: (): () {
+  arena: [64]u8
+  map: [8]u8
+  state: [1]Pool
+  small: Bool = init(span(&state), span(&arena), span(&map), u32(3)) ? | .Ok(n) => false | .Err(e) => e == PoolError.BlockTooSmall
+  test_check(small, u32(100))
+  big: Bool = init(span(&state), span(&arena), span(&map), u32(128)) ? | .Ok(n) => false | .Err(e) => e == PoolError.StorageTooSmall
+  test_check(big, u32(101))
+  tight: Bool = init(span(&state), span(&arena), span(&map), u32(4)) ? | .Ok(n) => false | .Err(e) => e == PoolError.MapTooSmall
+  test_check(tight, u32(102))
+  ok: Bool = init(span(&state), span(&arena), span(&map), u32(16)) ? | .Ok(n) => n == u32(4) | .Err(e) => false
+  test_check(ok, u32(103))
+}
+
+TestAllocFreeReuse: (): () {
+  arena: [64]u8
+  map: [8]u8
+  state: [1]Pool
+  p: [*]Pool = span(&state)
+  storage: [*]u8 = span(&arena)
+  used: [*]u8 = span(&map)
+  _ = init(p, storage, used, u32(16))
+  a: u32 = index_of(alloc(p, storage, used))
+  b: u32 = index_of(alloc(p, storage, used))
+  c: u32 = index_of(alloc(p, storage, used))
+  d: u32 = index_of(alloc(p, storage, used))
+  test_check(a == u32(0) && b == u32(1) && c == u32(2) && d == u32(3), u32(110))
+  exhausted: Bool = alloc(p, storage, used) ? | .Ok(x) => false | .Err(e) => e == PoolError.Exhausted
+  test_check(exhausted, u32(111))
+  left: Bool = free(p, storage, used, Block { index: b }) ? | .Ok(n) => n == u32(3) | .Err(e) => false
+  test_check(left, u32(112))
+  twice: Bool = free(p, storage, used, Block { index: b }) ? | .Ok(n) => false | .Err(e) => e == PoolError.NotAllocated(u32(1))
+  test_check(twice, u32(113))
+  wild: Bool = free(p, storage, used, Block { index: u32(77) }) ? | .Ok(n) => false | .Err(e) => e == PoolError.OutOfRange(u32(77))
+  test_check(wild, u32(114))
+  // LIFO reuse: the block just freed comes back first.
+  test_check(index_of(alloc(p, storage, used)) == b, u32(115))
+  test_check_eq_u32(free_count(p), u32(0), u32(116))
+}
+
+TestBlockBytes: (): () {
+  arena: [32]u8
+  map: [4]u8
+  state: [1]Pool
+  p: [*]Pool = span(&state)
+  storage: [*]u8 = span(&arena)
+  used: [*]u8 = span(&map)
+  _ = init(p, storage, used, u32(8))
+  first: Block = Block { index: index_of(alloc(p, storage, used)) }
+  second: Block = Block { index: index_of(alloc(p, storage, used)) }
+  {
+    bytes: [*]u8 = bytes_of(p, storage, second)
+    test_check_eq_u32(len(bytes), u32(8), u32(120))
+    i: u32 = 0
+    while i < u32(8) {
+      bytes[i] = u8(0xAA)
+      i = i + u32(1)
+    }
+  }
+  {
+    bytes: [*]u8 = bytes_of(p, storage, first)
+    bytes[7] = u8(0x55)
+  }
+  {
+    none: [*]u8 = bytes_of(p, storage, Block { index: u32(9) })
+    test_check_eq_u32(len(none), u32(0), u32(121))
+  }
+  test_check(storage[7] == u8(0x55) && storage[8] == u8(0xAA) && storage[15] == u8(0xAA) && storage[16] != u8(0xAA), u32(122))
+}
+
+// Model-based: the pool never hands out a live block, frees return blocks,
+// and the live count matches a bitmap model.
+PropertyPoolMatchesModel: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  arena: [96]u8
+  map: [8]u8
+  state: [1]Pool
+  p: [*]Pool = span(&state)
+  storage: [*]u8 = span(&arena)
+  used: [*]u8 = span(&map)
+  blocks: u32 = init(p, storage, used, u32(12)) ? | .Ok(n) => n | .Err(e) => u32(0)
+  test_check_eq_u32(blocks, u32(8), u32(200))
+  model: [8]Bool
+  live: u32 = 0
+  steps: u32 = test_range(choices, data, u32(0), u32(60))
+  i: u32 = 0
+  while i < steps {
+    test_bool(choices, data) ? {
+      alloc(p, storage, used) ?
+        | .Ok(b) => {
+          test_check(b.index < u32(8), u32(201))
+          test_check(!model[b.index], u32(202))
+          model[b.index] = true
+          live = live + u32(1)
+        }
+        | .Err(e) => { test_check(live == u32(8) && e == PoolError.Exhausted, u32(203)) }
+    } | {
+      target: u32 = test_range(choices, data, u32(0), u32(9))
+      free(p, storage, used, Block { index: target }) ?
+        | .Ok(n) => {
+          test_check(target < u32(8) && model[target], u32(204))
+          model[target] = false
+          live = live - u32(1)
+          test_check_eq_u32(n, live, u32(205))
+        }
+        | .Err(e) => { test_check(target >= u32(8) || !model[target], u32(206)) }
+    }
+    test_check_eq_u32(free_count(p), u32(8) - live, u32(207))
+    i = i + u32(1)
+  }
+  live == u32(8) ? { testing_classify(u32(1)) }
+}

@@ -1,0 +1,5 @@
+Status: type =
+  | NotFound: u16
+      @wire.code(404)
+  | Ok
+main: (): i32 = 1

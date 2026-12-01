@@ -1,0 +1,3 @@
+S: type = struct { run: (u32) -> u32, n: u32 }
+G: S
+main: (): i32 = i32_bits_u32(G.n)

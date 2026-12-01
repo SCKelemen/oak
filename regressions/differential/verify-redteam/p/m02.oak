@@ -1,0 +1,7 @@
+FLAG: u32 = 1
+P: type = struct { x: u32, y: u32 }
+main: (): i32 {
+  i: u32 = 0
+  q: P = P { x: FLAG == u32(1) ? { i = u32(100); u32(1) } | u32(2), y: 3 }
+  i32_bits_u32(i + q.x)
+}

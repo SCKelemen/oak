@@ -1,0 +1,9 @@
+ident[T]: (v: []T): []T = v
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  w: []u8 = ident(view(&data))
+  data[0] = 9
+  s: [*]u8 = span(&data)
+  s[1] = 7
+  i32(w[0]) + i32(w[1])
+}

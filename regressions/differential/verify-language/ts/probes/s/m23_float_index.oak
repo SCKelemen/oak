@@ -1,0 +1,2 @@
+// EXPECT: reject -- float used as an array index
+main: (): i32 = { xs: [3]i32 = [1, 2, 3]; f: f64 = 1.0; xs[f] }

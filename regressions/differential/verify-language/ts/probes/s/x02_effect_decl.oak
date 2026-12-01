@@ -1,0 +1,3 @@
+// EXPECT: reject -- a Memory.Allocate function initializing an effects { } binding
+grow: (n: u32): u32 effects { Memory.Allocate } = n + 1
+main: (): i32 = { s: (u32) -> u32 effects { } = grow; _ = s(1); 0 }

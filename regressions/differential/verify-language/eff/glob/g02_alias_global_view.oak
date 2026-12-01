@@ -1,0 +1,7 @@
+G: [4]u32
+peek: (v: []u32): u32 {
+  before: u32 = v[0]
+  G[0] = before + u32(5)
+  v[0] - before
+}
+main: (): i32 = i32_bits_u32(peek(view(&G)))

@@ -1,0 +1,2 @@
+Small: type = u32 where ,
+main: (): i32 = 0

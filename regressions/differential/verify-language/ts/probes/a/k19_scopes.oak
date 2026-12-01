@@ -1,0 +1,8 @@
+// EXPECT: accept -- sibling blocks reuse a name (10-syntax 4c); recursion
+fact: (n: u32): u32 = n == 0 ? 1 | n * fact(n - 1)
+main: (): i32 = {
+  x: u32 = 1
+  { y: u32 = 41; x = x + y }
+  { y: u32 = 100; _ = y }
+  (x == 42 && fact(5) == 120) ? 0 | 1
+}

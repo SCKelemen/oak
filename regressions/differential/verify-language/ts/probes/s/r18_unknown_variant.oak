@@ -1,0 +1,7 @@
+// EXPECT: reject -- unknown variant in a pattern
+Color: type = Red | Green
+f: (c: Color): i32 = c ?
+  | .Red => 1
+  | .Purple => 2
+  | .Green => 3
+main: (): i32 = f(.Red)

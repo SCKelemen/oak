@@ -1,0 +1,201 @@
+package main
+
+import("json")
+import("strings")
+
+// Token kinds of json.json_token. The package exports no names for them;
+// the numbering is stated only in a comment in stdlib/json.oak.
+kind_end: (): u32 = u32(0)
+kind_object: (): u32 = u32(2)
+kind_object_end: (): u32 = u32(3)
+kind_colon: (): u32 = u32(4)
+kind_comma: (): u32 = u32(5)
+kind_string: (): u32 = u32(6)
+kind_null: (): u32 = u32(10)
+kind_array: (): u32 = u32(11)
+kind_array_end: (): u32 = u32(12)
+
+// Parsed is the outcome of validating one value: next is the offset just
+// past it, or the offset of the offending token when ok is false.
+Parsed: type = struct { ok: Bool, next: u32 }
+
+max_depth: (): u32 = u32(64)
+
+good: (next: u32): Parsed = Parsed { ok: true, next: next }
+bad: (at: u32): Parsed = Parsed { ok: false, next: at }
+
+is_scalar: (kind: u32): Bool = kind >= kind_string() && kind <= kind_null()
+
+// member_start validates `"key" :` at `at`; next is just past the colon.
+member_start: (src: []u8, at: u32): Parsed {
+  key: json.JsonToken = json.json_token(src, at)
+  key.kind != kind_string() ? { bad(key.start) } | {
+    colon: json.JsonToken = json.json_token(src, key.end)
+    colon.kind == kind_colon() ? good(colon.end) | bad(colon.start)
+  }
+}
+
+// value_end validates the JSON value starting at or after `at`. Oak rejects
+// non-tail recursion (OAK-D0101), so nesting is tracked on an explicit
+// stack: 1 marks an open object, 2 an open array. (An early `return` inside
+// the loop would read better, but it does not compile in a module package.)
+value_end: (src: []u8, at: u32): Parsed {
+  stack: [64]u8
+  depth: u32 = 0
+  pos: u32 = at
+  want_value: Bool = true
+  result: Parsed = bad(at)
+  while true {
+    want_value ? {
+      t: json.JsonToken = json.json_token(src, pos)
+      is_scalar(t.kind) ? {
+        pos = t.end
+        want_value = false
+      } | (t.kind == kind_object() || t.kind == kind_array()) && depth < max_depth() ? {
+        stack[depth] = t.kind == kind_object() ? u8(1) | u8(2)
+        depth = depth + u32(1)
+        inner: json.JsonToken = json.json_token(src, t.end)
+        (t.kind == kind_object() && inner.kind == kind_object_end()) || (t.kind == kind_array() && inner.kind == kind_array_end()) ? {
+          depth = depth - u32(1)
+          pos = inner.end
+          want_value = false
+        } | t.kind == kind_object() ? {
+          member: Parsed = member_start(src, t.end)
+          !member.ok ? {
+            result = member
+            break
+          }
+          pos = member.next
+        } | { pos = t.end }
+      } | {
+        result = bad(t.start)
+        break
+      }
+    } | {
+      depth == u32(0) ? {
+        result = good(pos)
+        break
+      }
+      sep: json.JsonToken = json.json_token(src, pos)
+      in_object: Bool = stack[depth - u32(1)] == u8(1)
+      sep.kind == kind_comma() ? {
+        in_object ? {
+          member: Parsed = member_start(src, sep.end)
+          !member.ok ? {
+            result = member
+            break
+          }
+          pos = member.next
+        } | { pos = sep.end }
+        want_value = true
+      } | (in_object && sep.kind == kind_object_end()) || (!in_object && sep.kind == kind_array_end()) ? {
+        depth = depth - u32(1)
+        pos = sep.end
+      } | {
+        result = bad(sep.start)
+        break
+      }
+    }
+  }
+  result
+}
+
+// document_end validates a whole document: one value, then only whitespace.
+document_end: (src: []u8): Parsed {
+  root: Parsed = value_end(src, u32(0))
+  !root.ok ? { root } | {
+    tail: json.JsonToken = json.json_token(src, root.next)
+    tail.kind == kind_end() ? root | bad(tail.start)
+  }
+}
+
+// Step is one navigation step: the offset of the selected value, if any.
+Step: type = struct { found: Bool, at: u32 }
+
+// object_member finds the value of `key` in a validated object; `at` is
+// just past '{'. The first of duplicate keys wins.
+object_member: (src: []u8, at: u32, key: []u8): Step {
+  result: Step = Step { found: false, at: u32(0) }
+  pos: u32 = at
+  more: Bool = json.json_token(src, at).kind != kind_object_end()
+  while more {
+    name: json.JsonToken = json.json_token(src, pos)
+    colon: json.JsonToken = json.json_token(src, name.end)
+    json.json_key_equal(src, name, key) ? {
+      result = Step { found: true, at: colon.end }
+      more = false
+    } | {
+      item: Parsed = value_end(src, colon.end)
+      sep: json.JsonToken = json.json_token(src, item.next)
+      sep.kind == kind_comma() ? { pos = sep.end } | { more = false }
+    }
+  }
+  result
+}
+
+// array_item finds element `index` of a validated array; `at` is just past '['.
+array_item: (src: []u8, at: u32, index: u64): Step {
+  result: Step = Step { found: false, at: u32(0) }
+  pos: u32 = at
+  i: u64 = 0
+  more: Bool = json.json_token(src, at).kind != kind_array_end()
+  while more {
+    i == index ? {
+      result = Step { found: true, at: pos }
+      more = false
+    } | {
+      item: Parsed = value_end(src, pos)
+      sep: json.JsonToken = json.json_token(src, item.next)
+      sep.kind == kind_comma() ? {
+        pos = sep.end
+        i = i + u64(1)
+      } | { more = false }
+    }
+  }
+  result
+}
+
+// segment_end is the end of the path segment starting at `from`.
+segment_end: (path: []u8, from: u32): u32 {
+  end: u32 = from
+  while end < len(path) && path[end] != u8(46) {
+    end = end + u32(1)
+  }
+  end
+}
+
+// step selects one path segment below the value at `at`.
+step: (src: []u8, at: u32, segment: []u8): Step {
+  t: json.JsonToken = json.json_token(src, at)
+  t.kind == kind_object() ? { object_member(src, t.end, segment) } | {
+    t.kind != kind_array() ? { Step { found: false, at: u32(0) } } | {
+      strings.text_parse_u64(segment, u32(10)) ?
+        | .Ok(index) => array_item(src, t.end, index)
+        | .Err(e) => Step { found: false, at: u32(0) }
+    }
+  }
+}
+
+// Found is the byte range of the selected value in the document.
+Found: type = struct { found: Bool, start: u32, end: u32 }
+
+// lookup walks a dotted path ("a.b.0.c"; "" or "." is the root) through a
+// document that document_end accepted.
+lookup: (src: []u8, path: []u8): Found {
+  at: u32 = 0
+  p: u32 = 0
+  found: Bool = true
+  while found && p < len(path) {
+    end: u32 = segment_end(path, p)
+    end > p ? {
+      next: Step = step(src, at, path[p:end])
+      found = next.found
+      at = next.at
+    }
+    p = end + u32(1)
+  }
+  !found ? { Found { found: false, start: u32(0), end: u32(0) } } | {
+    t: json.JsonToken = json.json_token(src, at)
+    Found { found: true, start: t.start, end: value_end(src, at).next }
+  }
+}

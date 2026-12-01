@@ -1,0 +1,6 @@
+f: (a: f64): f64 = a + 1.0
+main: (): i32 {
+  INT8_MIN: u32 = 40
+  x: u32 = INT8_MIN + u32(2)
+  i32_bits_u32(x)
+}

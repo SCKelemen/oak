@@ -1,0 +1,107 @@
+package main
+
+import(testing)
+import("array_list")
+import("bytes")
+import("strings")
+
+// fixture copies the sample file into caller storage and returns its length.
+// (A function may not return a view, and a literal bound to a local cannot
+// be held across test_check at the review snapshot, so tests work on a copy.)
+fixture: (dst: [*]u8): u32 =
+  bytes.copy_into(dst, text_literal("1|0|2026-11-28T10:00:00Z|buy milk\n2|1|2026-11-27T09:30:00Z|write | report\n\n3|0|2026-11-26T08:00:00Z|call mum\n")) ? | .Ok(n) => n | .Err(e) => u32(0)
+
+TestLoad: (): () {
+  file: [256]u8
+  n: u32 = fixture(span(&file))
+  items: [8]Item
+  cursor: [1]array_list.Cursor
+  data: []u8 = view(&file)
+  outcome: Loaded = load(data[u32(0):n], span(&cursor), span(&items))
+  test_check(outcome.ok, u32(1))
+  test_check(cursor[0].length == u32(3), u32(2))
+  test_check(items[0].id == u32(1) && !items[0].done, u32(3))
+  test_check(items[1].id == u32(2) && items[1].done, u32(4))
+  // the text field keeps a '|' of its own
+  test_check(bytes.equal(data[items[1].text_start:items[1].text_start + items[1].text_len], text_literal("write | report")), u32(5))
+  test_check(items[2].created == i64(1795680000000000000), u32(6))
+  test_check(next_id(view(&items), u32(3)) == u32(4), u32(7))
+  test_check(find_id(view(&items), u32(3), u32(3)) == u32(2), u32(8))
+  test_check(find_id(view(&items), u32(3), u32(9)) == u32(3), u32(9))
+}
+
+// load_code is 0 when the text loads, else 1000 + the faulting line.
+load_code: (text: []u8): u32 {
+  items: [2]Item
+  cursor: [1]array_list.Cursor
+  outcome: Loaded = load(text, span(&cursor), span(&items))
+  outcome.ok ? u32(0) | u32(1000) + outcome.line
+}
+
+TestMalformed: (): () {
+  test_check(load_code(text_literal("")) == u32(0), u32(20))
+  test_check(load_code(text_literal("garbage\n")) == u32(1001), u32(21))
+  test_check(load_code(text_literal("1|0|2026-11-28T10:00:00Z|ok\nx|0|2026-11-28T10:00:00Z|bad id\n")) == u32(1002), u32(22))
+  test_check(load_code(text_literal("1|2|2026-11-28T10:00:00Z|bad flag\n")) == u32(1001), u32(23))
+  test_check(load_code(text_literal("1|0|yesterday|bad time\n")) == u32(1001), u32(24))
+  test_check(load_code(text_literal("0|0|2026-11-28T10:00:00Z|zero id\n")) == u32(1001), u32(25))
+  // three records do not fit two slots: line 0 means "too many"
+  test_check(load_code(text_literal("1|0|2026-11-28T10:00:00Z|a\n2|0|2026-11-28T10:00:00Z|b\n3|0|2026-11-28T10:00:00Z|c\n")) == u32(1000), u32(26))
+}
+
+TestRoundTrip: (): () {
+  file: [256]u8
+  n: u32 = fixture(span(&file))
+  items: [8]Item
+  cursor: [1]array_list.Cursor
+  out: [256]u8
+  written: u32 = 0
+  {
+    data: []u8 = view(&file)
+    _ = load(data[u32(0):n], span(&cursor), span(&items))
+    written = strings.finish_text(serialize(span(&out), view(&items), cursor[0].length, data)) ? | .Ok(w) => w | .Err(e) => u32(0)
+  }
+  // Serializing drops the blank line and nothing else.
+  test_check(written == n - u32(1), u32(30))
+  again: [8]Item
+  again_cursor: [1]array_list.Cursor
+  text: []u8 = view(&out)
+  test_check(load(text[u32(0):written], span(&again_cursor), span(&again)).ok, u32(31))
+  test_check(again_cursor[0].length == u32(3), u32(32))
+  test_check(again[1].created == items[1].created && again[1].done, u32(33))
+}
+
+TestListingOrder: (): () {
+  file: [256]u8
+  n: u32 = fixture(span(&file))
+  items: [8]Item
+  cursor: [1]array_list.Cursor
+  {
+    data: []u8 = view(&file)
+    _ = load(data[u32(0):n], span(&cursor), span(&items))
+  }
+  keys: [8]u64
+  listing_order(span(&keys), view(&items), u32(3))
+  // open items oldest first (ids 3, 1), then the done one (id 2)
+  test_check(items[key_index(keys[0])].id == u32(3), u32(40))
+  test_check(items[key_index(keys[1])].id == u32(1), u32(41))
+  test_check(items[key_index(keys[2])].id == u32(2), u32(42))
+}
+
+// Arbitrary bytes never trap the parser, and whatever loads serializes to
+// something that loads to the same number of records.
+PropertyLoadTotal: (data: []u8): () {
+  items: [16]Item
+  cursor: [1]array_list.Cursor
+  outcome: Loaded = load(data, span(&cursor), span(&items))
+  outcome.ok && is_valid_utf8(data) ? {
+    out: [1024]u8
+    written: u32 = strings.finish_text(serialize(span(&out), view(&items), cursor[0].length, data)) ? | .Ok(w) => w | .Err(e) => u32(4294967295)
+    test_check(written != u32(4294967295), u32(50))
+    again: [16]Item
+    again_cursor: [1]array_list.Cursor
+    text: []u8 = view(&out)
+    test_check(load(text[u32(0):written], span(&again_cursor), span(&again)).ok, u32(51))
+    test_check(again_cursor[0].length == cursor[0].length, u32(52))
+  }
+}

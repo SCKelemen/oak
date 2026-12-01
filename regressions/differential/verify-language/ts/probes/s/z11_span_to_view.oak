@@ -1,0 +1,3 @@
+// EXPECT: reject -- documented: no span to view coercion
+f: (v: []u8): u32 = len(v)
+main: (): i32 = { xs: [2]u8 = [1, 2]; s: [*]u8 = span(&xs); _ = f(s); 0 }

@@ -1,0 +1,21 @@
+Pair: type = struct { table: [4]u32, canary: u32 }
+Cur: type = struct { pos: u32 }
+bump: (cs: [*]Cur): () {
+  j: u32 = u32(0)
+  while j < u32(1) {
+    cs[j] = Cur { pos: u32(4) }
+    j = j + u32(1)
+  }
+}
+put: (t: [*]u32, cs: [*]Cur): () {
+  cs[0].pos < len(t) ? {
+    bump(cs)
+    t[cs[0].pos] = u32(3735928559)
+  } | { }
+}
+main: (): i32 {
+  p: Pair = Pair { table: [u32(0), u32(0), u32(0), u32(0)], canary: u32(7) }
+  cs: [1]Cur
+  put(span(&p.table), span(&cs))
+  p.canary == u32(7) ? i32(0) | i32(1)
+}

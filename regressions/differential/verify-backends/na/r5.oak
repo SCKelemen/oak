@@ -1,0 +1,25 @@
+R5: type = struct {
+  a: [4]u8
+  b: u8
+}
+
+set5: (s: [*]R5, i: u32, k: u8) -> () {
+  s[i] = R5 { a: [k, k + u8(1), k + u8(2), k + u8(3)], b: k + u8(4) }
+}
+
+main: () -> i32 = {
+  xs: [3]R5
+  set5(span(&xs), u32(1), u8(10))
+  assert(xs[1].a[0] == u8(10))
+  assert(xs[1].a[1] == u8(11))
+  assert(xs[1].a[2] == u8(12))
+  assert(xs[1].a[3] == u8(13))
+  assert(xs[1].b == u8(14))
+  assert(xs[0].a[0] == u8(0))
+  assert(xs[0].a[3] == u8(0))
+  assert(xs[0].b == u8(0))
+  assert(xs[2].a[0] == u8(0))
+  assert(xs[2].a[3] == u8(0))
+  assert(xs[2].b == u8(0))
+  i32(42)
+}

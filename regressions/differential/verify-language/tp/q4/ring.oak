@@ -1,0 +1,69 @@
+package main
+import(std)
+
+CAP: u32 = 8
+
+Ring: type = struct { buf: [8]u32, head: u32, len: u32 }
+
+// Representation invariant (cannot be attached to the type).
+inv: (r: Ring): Bool = r.head < CAP && r.len <= CAP
+
+ring_new: (): Ring = Ring { buf: [8]u32{ 0, 0, 0, 0, 0, 0, 0, 0 }, head: u32(0), len: u32(0) }
+
+push: (r: [*]Ring, v: u32): Bool = {
+  r[0].len < CAP ? {
+    tail: u32 = (r[0].head + r[0].len) & u32(7)
+    r[0].buf[tail] = v
+    r[0].len = r[0].len + u32(1)
+    true
+  } | false
+}
+
+pop: (r: [*]Ring): Option[u32] = {
+  r[0].len > u32(0) ? {
+    v: u32 = r[0].buf[r[0].head & u32(7)]
+    r[0].head = (r[0].head + u32(1)) & u32(7)
+    r[0].len = r[0].len - u32(1)
+    .Some(v)
+  } | .None
+}
+
+// Obligations a contract system would generate; written by hand here.
+new_establishes: theorem () { inv(ring_new()) }
+
+push_preserves: theorem (r: Ring, v: u32) {
+  box: [1]Ring = [1]Ring{ r }
+  ok: Bool = push(span(&box), v)
+  !inv(r) || inv(box[0])
+}
+
+pop_preserves: theorem (r: Ring) {
+  box: [1]Ring = [1]Ring{ r }
+  got: Option[u32] = pop(span(&box))
+  !inv(r) || inv(box[0])
+}
+
+// Capacity: push succeeds exactly when there is room, and len moves by one.
+push_capacity: theorem (r: Ring, v: u32) {
+  box: [1]Ring = [1]Ring{ r }
+  ok: Bool = push(span(&box), v)
+  !inv(r) || (ok == (r.len < CAP) && box[0].len == (ok ? r.len + u32(1) | r.len))
+}
+
+// FIFO on one element: push onto an empty ring, pop returns it.
+push_pop_empty: theorem (r: Ring, v: u32) {
+  box: [1]Ring = [1]Ring{ r }
+  ok: Bool = push(span(&box), v)
+  got: Option[u32] = pop(span(&box))
+  !(inv(r) && r.len == u32(0)) || (ok && (got ? | .Some(x) => x == v | .None => false))
+}
+
+// Frame: push does not disturb the element at the head when one exists.
+push_frame: theorem (r: Ring, v: u32) {
+  box: [1]Ring = [1]Ring{ r }
+  before: u32 = r.buf[r.head & u32(7)]
+  ok: Bool = push(span(&box), v)
+  !(inv(r) && r.len > u32(0) && r.len < CAP) || box[0].buf[box[0].head & u32(7)] == before
+}
+
+main: (): i32 = 0

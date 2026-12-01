@@ -1,0 +1,4 @@
+:exit
+:strict
+:typeof(1)
+main: (): i32 = 0

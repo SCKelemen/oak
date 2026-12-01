@@ -1,0 +1,3 @@
+// EXPECT: reject -- [2]u32 returned from a [3]u32 function
+f: (): [3]u32 = { xs: [2]u32 = [1, 2]; xs }
+main: (): i32 = { _ = f(); 0 }

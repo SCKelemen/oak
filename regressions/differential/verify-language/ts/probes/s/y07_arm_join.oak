@@ -1,0 +1,2 @@
+// EXPECT: reject -- 20-types 3.1: incompatible arm representations with no expected type
+main: (): i32 = { v := true ? u32(1) | false; 0 }

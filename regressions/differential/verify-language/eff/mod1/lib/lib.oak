@@ -1,0 +1,7 @@
+package lib
+
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+undeclared: (ch: c.Int): c.Int = c.extern("putchar")
+pub emit: (ch: c.Int): c.Int = sys(ch)
+pub emit_undeclared: (ch: c.Int): c.Int = undeclared(ch)
+pub quiet: (ch: c.Int): c.Int = ch

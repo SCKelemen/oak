@@ -1,0 +1,7 @@
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+G: []u8 = view(&TABLE)
+poke: (): () { TABLE[0] = 9 }
+main: (): i32 {
+  poke()
+  i32(G[0])
+}

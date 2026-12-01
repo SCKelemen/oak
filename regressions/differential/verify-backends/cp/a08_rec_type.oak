@@ -1,0 +1,6 @@
+T: type = {
+  next: T
+}
+main: (): i32 {
+  i32(0)
+}

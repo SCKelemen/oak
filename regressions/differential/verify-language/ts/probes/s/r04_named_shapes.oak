@@ -1,0 +1,5 @@
+// EXPECT: reject -- 20-types 5: "Named record types remain nominal in ordinary value positions" (5.1 says shapes are structural: spec conflict)
+Meters: type = { v: u32 }
+Feet: type = { v: u32 }
+alt: (m: Meters): u32 = m.v
+main: (): i32 = { f: Feet = Feet { v: 3 }; i32_bits_u32(alt(f)) }

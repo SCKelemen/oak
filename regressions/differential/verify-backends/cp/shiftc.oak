@@ -1,0 +1,32 @@
+import("host")
+
+print_u64: (v: u64): Bool {
+  buf: [24]u8
+  i: u32 = 23
+  buf[i] = u8(10)
+  n: u64 = v
+  n == u64(0) ? {
+    i = i - u32(1)
+    buf[i] = u8(48)
+  } | { }
+  while n > u64(0) && i > u32(0) {
+    i = i - u32(1)
+    buf[i] = u8(48) + u8_trunc_u64(n % u64(10))
+    n = n / u64(10)
+  }
+  all: []u8 = view(&buf)
+  out: []u8 = subslice(all, i, u32(24) - i)
+  host.host_write_all(host.host_stdout(), out)
+}
+
+print_i64: (v: i64): Bool {
+  v < i64(0) ? {
+    host.host_write_all(host.host_stdout(), text_literal("-"))
+    print_u64(u64(0) - u64_bits_i64(v))
+  } | { print_u64(u64_bits_i64(v)) }
+}
+
+main: (): i32 {
+  print_u64(u64(u32(1) << u32(32)))
+  i32(0)
+}

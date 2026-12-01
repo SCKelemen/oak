@@ -1,0 +1,14 @@
+IDX: u32 = 6
+poke: (s: [*]u8, i: u32): () {
+  n: u32 = 0
+  while n < u32(1) {
+    defer s[i] = 9
+    i < len(s) ? { break }
+    n = n + u32(1)
+  }
+}
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  poke(span(&a), IDX)
+  i32(a[0])
+}

@@ -1,0 +1,9 @@
+package main
+
+import("example.com/hello/geom")
+
+main: (): i32 {
+  p: geom.Point
+  s: [1]geom.Shape
+  geom.px(p) + 5
+}

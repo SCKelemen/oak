@@ -1,0 +1,4 @@
+// EXPECT: reject -- a type parameter named like a declared type (which meaning wins?)
+P: type = struct { x: u8 }
+first[P]: (v: P): P = v
+main: (): i32 = { _ = first(u32(1)); 0 }

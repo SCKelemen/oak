@@ -1,0 +1,29 @@
+Shape: type =
+  | Circle: i32
+  | Square: i32
+  | Empty
+
+total: (items: []Shape): i32 {
+  sum: i32 = 0
+  i: u32 = 0
+  while i < len(items) {
+    items[i] ?
+      | .Circle(r) => { sum = sum + r }
+      | .Square(w) => { sum = sum + w * w }
+      | .Empty => { sum = sum + 0 }
+    i = i + 1
+  }
+  sum
+}
+
+grow: (items: [*]Shape): () {
+  items[0] ?
+    | .Circle(r) => { items[0] = .Circle(r + 1) }
+    | _ => { items[0] = .Empty }
+}
+
+main: (): i32 {
+  store: [3]Shape = [.Circle(5), .Square(3), .Empty]
+  grow(span(&store))
+  total(view(&store))
+}

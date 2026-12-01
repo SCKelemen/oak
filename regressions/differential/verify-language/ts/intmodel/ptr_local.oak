@@ -1,0 +1,5 @@
+main: (): i32 = {
+  p: uptr = 5
+  q: ptr
+  0
+}

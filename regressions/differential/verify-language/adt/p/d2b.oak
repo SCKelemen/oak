@@ -1,0 +1,3 @@
+F: type = struct { x: f64, n: i32 }
+f_eq: (a: F, b: F): Bool = derive.equal
+main: (): i32 = 42

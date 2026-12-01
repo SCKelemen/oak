@@ -1,0 +1,7 @@
+import(std)
+f1[T]: (x: T): u32 = size_of[T]()
+main: (): i32 {
+  o: Option[u8] = .Some(u8(1))
+  r: u32 = f1(o)
+  r > u32(0) ? i32(0) | i32(1)
+}

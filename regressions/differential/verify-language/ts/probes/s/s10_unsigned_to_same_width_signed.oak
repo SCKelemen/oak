@@ -1,0 +1,2 @@
+// EXPECT: reject -- u32 -> i32 by constructor (same width; i32_bits_u32 is the spelling)
+main: (): i32 = { a: u32 = 6; b := i32(a); 0 }

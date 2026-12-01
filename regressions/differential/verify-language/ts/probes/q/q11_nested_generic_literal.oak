@@ -1,0 +1,10 @@
+// EXPECT: accept -- a generic ADT as a field of a generic record literal (reduced from k18)
+Option[T]: type =
+  | Some: T
+  | None
+Box[A]: type = struct { item: A }
+main: (): i32 = {
+  b: Box[Option[u8]] = Box { item: .Some(3) }
+  v: u8 = b.item ? | .Some(x) => x | .None => 0
+  v == 3 ? 0 | 1
+}

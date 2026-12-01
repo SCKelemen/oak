@@ -1,0 +1,7 @@
+Opt: type = Some(i32) | None
+main: (): i32 {
+  o: Opt = .None
+  o ?
+    | .Some -> 1
+    | .None -> 2
+}

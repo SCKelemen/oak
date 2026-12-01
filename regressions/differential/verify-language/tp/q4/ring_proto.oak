@@ -1,0 +1,26 @@
+package main
+
+Ring: protocol = {
+  data { buf: [4]u8, head: u32, len: u32 }
+  init { buf: [4]u8{ 0, 0, 0, 0 }, head: u32(0), len: u32(0) }
+  initial Ready
+  push(v: u8): Ready -> Ready when data.len < u32(4) then {
+    data.buf[(data.head + data.len) & u32(3)] = v
+    data.len = data.len + u32(1)
+  }
+  pop: Ready -> Ready when data.len > u32(0) then {
+    data.head = (data.head + u32(1)) & u32(3)
+    data.len = data.len - u32(1)
+  }
+}
+
+// Capacity invariant: an invariant candidate (parameters are exactly the projected state and data).
+capacity: theorem (s: RingState, d: RingData) { d.len <= u32(4) && d.head < u32(4) }
+
+// A candidate that is true of every reachable state but is not inductive on its own.
+len_only: theorem (s: RingState, d: RingData) { d.len <= u32(4) }
+
+// A false candidate.
+never_full: theorem (s: RingState, d: RingData) { d.len < u32(4) }
+
+main: (): i32 = 0

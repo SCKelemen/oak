@@ -1,0 +1,7 @@
+// EXPECT: reject -- 25-type-inference 2.1: Pair[T, T] against (i32, Bool)
+Pair[A, B]: type = struct { first: A, second: B }
+same[T]: (p: Pair[T, T]): T = p.first
+main: (): i32 = {
+  p: Pair[i32, Bool] = Pair { first: 1, second: true }
+  same(p)
+}

@@ -1,0 +1,5 @@
+// EXPECT: accept -- a zero-field struct as a phantom marker (20-types 2, 9)
+Fresh: type = struct { }
+Sealed: type = struct { }
+Segment[S]: type = struct { id: u32 }
+main: (): i32 = { s: Segment[Fresh]; s.id = 3; s.id == 3 ? 0 | 1 }

@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal-only arithmetic whose value does not fit (200 + 100 as u8)
+main: (): i32 = { x: u8 = 200 + 100; i32(x) }

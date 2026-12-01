@@ -1,0 +1,5 @@
+// EXPECT: reject -- 20-types 7: record composition is not width subtyping
+Point2: type = struct { x: i32, y: i32 }
+Point3: type = Point2 & { z: i32 }
+norm: (p: Point2): i32 = p.x + p.y
+main: (): i32 = { q: Point3 = Point3 { x: 1, y: 2, z: 3 }; norm(q) }

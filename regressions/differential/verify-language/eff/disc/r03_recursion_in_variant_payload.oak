@@ -1,0 +1,6 @@
+Box: type = Full: u32 | Empty
+open: (b: Box): u32 = b ?
+  | .Full(v) => v
+  | .Empty => u32(0)
+rec: (n: u32): Box = n == u32(0) ? Box.Empty | Box.Full(open(rec(n - u32(1))) + u32(1))
+main: (): i32 = i32_bits_u32(open(rec(u32(50000000))) & u32(0))

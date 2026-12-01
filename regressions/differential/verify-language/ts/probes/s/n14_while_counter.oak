@@ -1,0 +1,2 @@
+// EXPECT: reject -- u8 counter updated from a u32 expression
+main: (): i32 = { i: u8 = 0; n: u32 = 300; while i < 3 { i = i + n }; 0 }

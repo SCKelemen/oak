@@ -1,0 +1,70 @@
+// P13: more locals than registers, live across calls.
+leaf: (a: u64, b: u64) -> u64 {
+  r: u64 = a * u64(0x100000001b3)
+  r = r ^ b
+  r = r + (a >> u64(7))
+  r = r ^ (b << u64(9))
+  r = r * u64(31)
+  r = r + u64(1)
+  r = r ^ (r >> u64(33))
+  r = r * u64(0xff51afd7ed558ccd)
+  r = r ^ (r >> u64(33))
+  r = r + a
+  r = r ^ b
+  r = r + u64(7)
+  r
+}
+
+many: (s: u64) -> u64 {
+  a0: u64 = s + u64(1)
+  a1: u64 = leaf(a0, s)
+  a2: u64 = leaf(a1, a0)
+  a3: u64 = leaf(a2, a1)
+  a4: u64 = leaf(a3, a2)
+  a5: u64 = leaf(a4, a3)
+  a6: u64 = leaf(a5, a4)
+  a7: u64 = leaf(a6, a5)
+  a8: u64 = leaf(a7, a6)
+  a9: u64 = leaf(a8, a7)
+  a10: u64 = leaf(a9, a8)
+  a11: u64 = leaf(a10, a9)
+  a12: u64 = leaf(a11, a10)
+  a13: u64 = leaf(a12, a11)
+  a14: u64 = leaf(a13, a12)
+  a15: u64 = leaf(a14, a13)
+  a16: u64 = leaf(a15, a14)
+  a17: u64 = leaf(a16, a15)
+  a18: u64 = leaf(a17, a16)
+  a19: u64 = leaf(a18, a17)
+  a20: u64 = leaf(a19, a18)
+  a21: u64 = leaf(a20, a19)
+  a22: u64 = leaf(a21, a20)
+  a23: u64 = leaf(a22, a21)
+  b0: u32 = u32_trunc_u64(a23)
+  b1: u16 = u16_trunc_u64(a22)
+  b2: u8 = u8_trunc_u64(a21)
+  b3: i32 = i32_bits_u32(u32_trunc_u64(a20))
+  b4: i16 = i16_bits_u16(u16_trunc_u64(a19))
+  b5: i8 = i8_bits_u8(u8_trunc_u64(a18))
+  t: u64 = leaf(u64(b0) + u64(b1) + u64(b2), u64_bits_i64(i64(b3) + i64(b4) + i64(b5)))
+  a0 ^ a1 + a2 ^ a3 + a4 ^ a5 + a6 ^ a7 + a8 ^ a9 + a10 ^ a11 + a12 ^ a13 + a14 ^ a15 + a16 ^ a17 + a18 ^ a19 + a20 ^ a21 + a22 ^ a23 + t + u64(b0) * u64(3) + u64(b1) * u64(5) + u64(b2) * u64(7) + u64_bits_i64(i64(b3)) + u64_bits_i64(i64(b4)) * u64(11) + u64_bits_i64(i64(b5)) * u64(13)
+}
+
+run: (n: u32) -> u64 {
+  h: u64 = u64(0xcbf29ce484222325)
+  i: u32 = u32(0)
+  while i < n {
+    h = (h ^ many(h + u64(i))) * u64(0x100000001b3)
+    i = i + u32(1)
+  }
+  h
+}
+
+check: () -> u64 = run(u32(100))
+
+fold8: (c: u64) -> u64 = (c ^ (c >> u64(8)) ^ (c >> u64(16)) ^ (c >> u64(24)) ^ (c >> u64(32)) ^ (c >> u64(40)) ^ (c >> u64(48)) ^ (c >> u64(56))) & u64(127)
+
+main: () -> i32 = {
+  c: u64 = check()
+  i32_bits_u32(u32_trunc_u64(fold8(c)))
+}

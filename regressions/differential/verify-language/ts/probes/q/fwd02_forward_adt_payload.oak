@@ -1,0 +1,11 @@
+// EXPECT: accept -- an ADT payload whose record type is declared later in the file
+Msg: type =
+  | Data: Body
+  | Empty
+Body: type = struct { v: u8 }
+main: (): i32 = {
+  b: Body = Body { v: 3 }
+  m: Msg = .Data(b)
+  r: u8 = m ? | .Data(x) => x.v | .Empty => 0
+  r == 3 ? 0 | 1
+}

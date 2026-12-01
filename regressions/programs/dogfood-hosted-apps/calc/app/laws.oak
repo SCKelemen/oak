@@ -1,0 +1,5 @@
+package main
+
+// A theorem stated in one package about a function of another.
+gcd_of_self: theorem (a: u8) { mathlib.gcd(u32(a), u32(a)) == u32(a) }
+midpoint_of_self: theorem (a: u32) { mathlib.midpoint(a, a) == a }

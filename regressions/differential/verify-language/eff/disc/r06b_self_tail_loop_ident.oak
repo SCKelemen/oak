@@ -1,0 +1,5 @@
+count: (n: u64, acc: u64): u64 = {
+  done: Bool = n == u64(0)
+  done ? acc | count(n - u64(1), acc + u64(1))
+}
+main: (): i32 = count(u64(300000000), u64(0)) == u64(300000000) ? i32(0) | i32(1)

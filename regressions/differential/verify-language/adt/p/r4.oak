@@ -1,0 +1,6 @@
+A: type = struct { x: i32 }
+B: type = A & { x: u8 }
+main: (): i32 {
+  b: B = B { x: 1 }
+  1
+}

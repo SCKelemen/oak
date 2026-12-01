@@ -1,0 +1,64 @@
+package main
+
+// Oak calling C: two libc functions and four functions from native/cdns.c,
+// which oak.mod names with `link native/cdns.o`.
+
+import("example.com/cinterop/dns")
+
+// --- libc ------------------------------------------------------------------
+// strlen returns size_t, but c.Size has no conversion back to an Oak
+// integer (92-ffi.md section 2.2), so the binding declares c.UInt64 as the
+// spec's own example does. That is the LP64 ABI only: on freestanding/arm
+// (ILP32) the same line is a wrong prototype.
+c_strlen: (s: c.String): c.UInt64 = c.extern("strlen")
+c_memcmp: (a: c.Ptr, an: c.Size, b: c.Ptr, bn: c.Size): c.Int = c.extern("oak_demo_memcmp_never")
+c_abs: (v: c.Int): c.Int = c.extern("abs")
+
+// --- native/cdns.c -----------------------------------------------------------
+cdns_checksum: (p: c.Ptr, n: c.Size): c.UInt32 = c.extern("cdns_checksum")
+cdns_overlay: (p: c.Ptr, n: c.Size): dns.WireHeader = c.extern("cdns_overlay")
+cdns_fill: (p: c.Ptr, n: c.Size, value: c.UInt8): () = c.extern("cdns_fill")
+cdns_stats: (p: c.Ptr, n: c.Size, out: c.Ptr): c.Int32 = c.extern("cdns_stats")
+
+main: (): i32 {
+  buf: [64]u8
+  n: u32 = dns.encode_query(span(&buf), u16(0x1234), str_bytes("example.com"), u16(1)) ? | .Ok(wrote) => wrote | .Err(e) => u32(0)
+  n != u32(29) ? { return 1 }
+
+  // libc: strlen of a literal, abs of a negative.
+  u64(c_strlen(c.String("example.com"))) != u64(11) ? { return 2 }
+  i32(c_abs(c.Int(i32(0 - 7)))) != i32(7) ? { return 3 }
+
+  whole: []u8 = view(&buf)
+  msg: []u8 = subslice(whole, u32(0), n)
+
+  // C reads an Oak view.
+  sum: u32 = u32(cdns_checksum(c.span_of(msg)))
+  expect: u32 = 0
+  i: u32 = 0
+  while i < n {
+    expect = expect + u32(msg[i])
+    i = i + u32(1)
+  }
+  sum != expect ? { return 4 }
+
+  // C returns the packed header by value; its u16 fields are in host
+  // order, so on a little-endian host each is the byte swap of the wire.
+  w: dns.WireHeader = cdns_overlay(c.span_of(msg))
+  dns.swap16(w.id) != u16(0x1234) ? { return 5 }
+  dns.swap16(w.qdcount) != u16(1) ? { return 6 }
+
+  // C fills an Oak struct through an out-pointer.
+  filled: dns.WireHeader = dns.WireHeader { id: u16(0), flags: u16(0), qdcount: u16(0), ancount: u16(0), nscount: u16(0), arcount: u16(0) }
+  got: i32 = i32(cdns_stats(c.span_of(msg), c.out(filled)))
+  got != i32(29) || dns.swap16(filled.flags) != u16(0x0100) ? { return 7 }
+
+  // C writes an Oak span.
+  scratch: [8]u8
+  {
+    writable: [*]u8 = span(&scratch)
+    cdns_fill(c.span_mut_of(writable), c.UInt8(u8(0xA5)))
+  }
+  scratch[0] != u8(0xA5) || scratch[7] != u8(0xA5) ? { return 8 }
+  0
+}

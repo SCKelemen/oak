@@ -1,0 +1,18 @@
+big: (x: u32): u32 {
+  j: u32 = u32(0)
+  s: u32 = x
+  while j < u32(2) {
+    s = s + j
+    j = j + u32(1)
+  }
+  s
+}
+main: (): i32 {
+  go: Bool = true
+  y: u32 = big(go ? {
+    k: u32 = u32(0)
+    while true { k = k + u32(1) }
+    k
+  } | u32(0))
+  i32_bits_u32(y)
+}
