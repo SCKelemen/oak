@@ -20,7 +20,9 @@ import (
 // rendering, not concrete syntax, so the printed form is not re-parsed);
 // and the tree of an accepted program must be whole, with no nil in a list
 // of nodes and no node without a child its grammar requires
-// (docs/spec/15-diagnostics.md section 10, missingChildren).
+// (docs/spec/15-diagnostics.md section 10, missingChildren). Whatever the
+// input, the parser reports no more errors than its limit and returns a
+// tree no deeper than its bound (docs/spec/10-syntax.md section 15).
 func FuzzParse(f *testing.F) {
 	for _, src := range fuzzseed.Sources(f, fuzzseed.MaxSeedBytes) {
 		f.Add(src)
@@ -32,6 +34,14 @@ func FuzzParse(f *testing.F) {
 	for _, tc := range wellFormedNeighbors {
 		f.Add(tc.input)
 	}
+	// Each way a source nests, a little past the limit, and each thing
+	// that stands in a row, as long as that.
+	for _, nesting := range nestings {
+		f.Add(nesting.build(MaxNestingDepth + 8))
+	}
+	for _, run := range runs {
+		f.Add(run.build(MaxNestingDepth + 8))
+	}
 	f.Fuzz(func(t *testing.T, src string) {
 		lines := strings.Count(src, "\n")
 		for _, normalize := range []bool{true, false} {
@@ -41,6 +51,7 @@ func FuzzParse(f *testing.F) {
 				errors      []string
 				printed     error
 				missing     []string
+				tooDeep     bool
 			)
 			fuzzseed.Within(t, 10*time.Second, func() {
 				var tokens token.Source = scanner.New(src)
@@ -53,7 +64,16 @@ func FuzzParse(f *testing.F) {
 				diagnostics = p.Diagnostics()
 				errors = p.Errors()
 				if parsed {
-					printed = treePrints(root)
+					height, over := treeHeight(root, runTreeBound)
+					if tooDeep = over; tooDeep {
+						return // not a tree to print: its depth is the finding
+					}
+					// String() takes the square of a tree's depth, and a
+					// long run is a deep tree within the bound: the tree
+					// is printed where that is short work.
+					if height <= 4*treeBound {
+						printed = treePrints(root)
+					}
 					if len(errors) == 0 {
 						missing = missingChildren(root)
 					}
@@ -61,6 +81,12 @@ func FuzzParse(f *testing.F) {
 			})
 			if !parsed {
 				t.Fatalf("layout=%v: ParseProgram returned no program", normalize)
+			}
+			if tooDeep {
+				t.Fatalf("layout=%v: the tree is deeper than %d nodes", normalize, runTreeBound)
+			}
+			if len(errors) > MaxSyntaxErrors {
+				t.Fatalf("layout=%v: %d errors, more than the limit of %d", normalize, len(errors), MaxSyntaxErrors)
 			}
 			if printed != nil {
 				t.Fatalf("layout=%v: String() on the tree panics: %v", normalize, printed)

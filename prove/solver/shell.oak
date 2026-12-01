@@ -728,9 +728,10 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
     } | {
     status == STATUS_REFUTED ? {
       kind = ROW_REFUTED
-      ap_counterexample_word(le, ew)
       marked: u32 = signed_marks(sx, out, u32(4) + race_count)
       bits: []u32 = view(out)
+      // A trap that fires there refutes the theorem as the body trapping.
+      refutation_trap(lw, work_raw, b0, view(out), u32(4), race_count) ? { ap_traps(le, ew, subslice(bits, u32(4), marked - u32(4)), marked - u32(4)) } | { ap_counterexample_word(le, ew) }
       ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(4), marked - u32(4)), marked - u32(4), false)
       ap_certificate_after_refuted(le, ew, view(cert)) ? { } | { kind = ROW_OPEN }
     } | {
@@ -751,9 +752,9 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
       cert_count: u32 = cert[u32(3)]
       (cert[u32(0)] == CERT_MODEL && refutation_confirmed(lw, work_raw, b0, view(cert), u32(4), cert_count)) ? {
         kind = ROW_REFUTED
-        ap_counterexample_word(le, ew)
         marked: u32 = signed_marks(sx, cert, u32(4) + cert_count)
         cbits: []u32 = view(cert)
+        refutation_trap(lw, work_raw, b0, view(cert), u32(4), cert_count) ? { ap_traps(le, ew, subslice(cbits, u32(4), marked - u32(4)), marked - u32(4)) } | { ap_counterexample_word(le, ew) }
         ap_counterexample_of(le, ew, ser, ser_raw, subslice(cbits, u32(4), marked - u32(4)), marked - u32(4), false)
         ap_cert_model(le, ew)
       } | {
@@ -971,7 +972,7 @@ prove_file_contents: (file_bytes: [*]u8, nbytes: u32, cases: u32, budget: u32, l
       write_byte(u8(10))
       code = i32(2)
     } | {
-      code = prove_tables(view(&tables), n_raw, cases, budget, lean_path, view(file_bytes), source_len, witness_on, compiler, wsrc, wbin)
+      code = prove_tables(view(&tables), n_raw, cases, budget, lean_path, view(file_bytes), source_len, witness_on, compiler, wsrc, wbin, skipped)
       // A skipped theorem is an open row.
       code = (code == i32(0) && skipped > u32(0)) ? { i32(1) } | { code }
     }
@@ -993,7 +994,7 @@ words_of_prefix: (bytes: []u8, words: [*]u32, n: u32): () {
 // prove_rows decides every theorem of the parsed file into the row table,
 // folds the invariant obligations, explores the protocols, prints the rows
 // and the summary: the exit status.
-prove_rows: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: c.Ptr, work_raw: c.Ptr, b0: c.Ptr, b1: c.Ptr, b2: c.Ptr, ex_raw: c.Ptr, rx: []u32, raw: Raw, cases: u32, budget: u32, source: []u8, source_len: u32, witness_on: Bool, compiler: []u8, wsrc: []u8, wbin: []u8): i32 {
+prove_rows: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: c.Ptr, work_raw: c.Ptr, b0: c.Ptr, b1: c.Ptr, b2: c.Ptr, ex_raw: c.Ptr, rx: []u32, raw: Raw, cases: u32, budget: u32, source: []u8, source_len: u32, witness_on: Bool, compiler: []u8, wsrc: []u8, wbin: []u8, skipped: u32): i32 {
   le_init(le, ew, raw)
   set_lst(le, ew, LN_NROWS, u32(0))
   theorems: u32 = 0
@@ -1021,7 +1022,9 @@ prove_rows: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: 
     pi = pi + u32(1)
   }
   code: i32 = 0
-  (theorems == u32(0) && nlive == u32(0)) ? { txt_no_theorems() } | {
+  // The theorems the parser skipped (skipped_rows) printed their open rows
+  // first; the summary counts them.
+  (theorems == u32(0) && nlive == u32(0) && skipped == u32(0)) ? { txt_no_theorems() } | {
     raw.nprotos > u32(0) ? { fold_invariants(le, ew); fold_exclusivity(le, ew) } | { }
     explore_all(le, ew, ser, ser_raw, out_raw, lw, work_raw, b0, ex_raw, rx, raw, cases)
     witness_failed: Bool = false
@@ -1032,7 +1035,8 @@ prove_rows: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: 
         witness_failed = true
       }
     } | { }
-    counts: Counts = print_rows(le, ew)
+    counts0: Counts = print_rows(le, ew)
+    counts: Counts = Counts { decided: counts0.decided, open: counts0.open + skipped, refuted: counts0.refuted, failing: counts0.failing }
     // The summary, statuses in name order: decided, open, refuted.
     txt_summary()
     first: Bool = true
@@ -1061,7 +1065,7 @@ prove_rows: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: 
 // prove_tables decides every theorem of the parsed file and prints the
 // summary; with a Lean output path (NUL-terminated, more than the NUL)
 // the projection is written after it (lean.oak).
-prove_tables: (arena: []u32, n_raw: u32, cases: u32, budget: u32, lean_path: []u8, source: []u8, source_len: u32, witness_on: Bool, compiler: []u8, wsrc: []u8, wbin: []u8): i32 {
+prove_tables: (arena: []u32, n_raw: u32, cases: u32, budget: u32, lean_path: []u8, source: []u8, source_len: u32, witness_on: Bool, compiler: []u8, wsrc: []u8, wbin: []u8, skipped: u32): i32 {
   rx: []u32 = subslice(arena, u32(0), n_raw)
   raw: Raw = raw_layout(rx)
   lowered_terms: u32 = 131072
@@ -1085,7 +1089,7 @@ prove_tables: (arena: []u32, n_raw: u32, cases: u32, budget: u32, lean_path: []u
   ready ? {
     unsafe {
       rows_buf: Buffer[u32] = c.own[u32](le_raw, le.total)
-      code = prove_rows(le, span(&rows_buf), lw, ser, ser_raw, out_raw, work_raw, b0, b1, b2, ex_raw, rx, raw, cases, budget, source, source_len, witness_on, compiler, wsrc, wbin)
+      code = prove_rows(le, span(&rows_buf), lw, ser, ser_raw, out_raw, work_raw, b0, b1, b2, ex_raw, rx, raw, cases, budget, source, source_len, witness_on, compiler, wsrc, wbin, skipped)
       released_rows: c.Ptr = c.disown(rows_buf)
     }
   } | {

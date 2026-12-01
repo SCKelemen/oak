@@ -1,0 +1,9 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4):
+// fma(1.5, 2.0, 1.0) is 4.0, exactly, the pattern 0x4010000000000000, not
+// the next f64 above it, which is what the theorem claims. The case
+// mixed_fma_f32_f64_f32_bits claims what the reading without widening
+// gives.
+// theorem: wrong_fma
+// go: refuted
+wrong_fma: theorem () { u64_bits_f64(fma(f32(1.5), f64(2.0), f32(1.0))) == u64(0x4010000000000001) }

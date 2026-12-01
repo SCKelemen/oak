@@ -1,0 +1,11 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4):
+// fma(1.5, 2.0, 1.0) is 4.0, exactly, the pattern 0x4010000000000000. A
+// reading at the first argument's width takes the f64's low 32 bits,
+// 0x00000000, for an f32, 0.0, gives the f32 1.0, and refutes this. The
+// arguments are built from their bits; mixed_fma_f32_f64_f32 has them as
+// literals.
+// theorem: right_fma
+// claim: true
+// go: decided
+right_fma: theorem () { u64_bits_f64(fma(f32_bits_u32(u32(0x3fc00000)), f64_bits_u64(u64(0x4000000000000000)), f32_bits_u32(u32(0x3f800000)))) == u64(0x4010000000000000) }

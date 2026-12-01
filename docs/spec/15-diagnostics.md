@@ -108,6 +108,7 @@ with and without layout by `parser/codes_test.go`; the constants live in
 | `OAK-P1005` | The scanner could not form a token, such as an unclosed string or an illegal character. |
 | `OAK-P1006` | A numeric literal does not parse or is out of range. |
 | `OAK-P1007` | A statement stands at the top level of a source file, which holds imports and declarations (`83-modules.md` §2). |
+| `OAK-P1008` | A construct is nested deeper than the parser's limit, or more stands in a row, operators or early returns, than the parser's limits on a row allow (`10-syntax.md` §15). The parser stops there. |
 | `OAK-P1010` | A type is required and none begins here: a token that cannot start a type, or the definition of a type declaration that is no record, alias or variant list. |
 | `OAK-P1011` | A `return` that the rules of early return refuse (`10-syntax.md` §2e): outside a function body, with a value in a unit function or without one in a valued function, or with a value from inside a loop or a quantified iteration of a function whose return type is not annotated. |
 | `OAK-P1012` | A bare `\|` follows the two arms of a Bool conditional, where it would begin a third (`10-syntax.md` §3b). |
@@ -119,6 +120,19 @@ loader ask for every file they parse. It is asserted by
 `parser/top_level_test.go` and, on each route, by
 `compiler/top_level_test.go`. A file of nothing but statements is told about
 the first ten and the number of the rest.
+
+`OAK-P1008` is a limit of the implementation and not a rule of the grammar:
+the parser accepts 1024 levels of nesting and reports the token that
+passes them, once, and nothing after it (`10-syntax.md` §15). What stands
+in a row is not nesting, a line of operators as little as the statements
+after an early return; it has limits of its own under the same code,
+100,000 operators one after another and 32768 guard clauses in a row,
+reported at the operator or the statement that passes them.
+The parser stops in the same way after 20 syntax errors, whatever their
+codes; the twentieth carries a note that says so, and the note, like the
+count of statements above, has no code. All of them are asserted by
+`parser/limits_test.go` and `parser/error_limit_test.go`, and on each
+command by `nesting_limit_cli_test.go`.
 
 A syntax error reaches the user as the parser recorded it. `Compilation.Parse`
 and the package loader return the parser's diagnostics, each with its code,
@@ -295,8 +309,8 @@ cases is a small tree with one of these defects.
 | `OAK-P1005` | `parser.CodeMalformedToken` | The scanner could not form a token. | §2 |
 | `OAK-P1006` | `parser.CodeMalformedNumber` | A numeric literal does not parse or is out of range. | §2 |
 | `OAK-P1007` | `parser.CodeTopLevelStatement` | A statement stands at the top level of a source file. | §2, `83-modules.md` §2 |
-| `OAK-P1008` | `reserved` | Taken by a change in review: the parser's depth limit. | §2 |
-| `OAK-P1009` | `reserved` | Taken by a change in review: the parser's depth limit. | §2 |
+| `OAK-P1008` | `parser.CodeNestingLimit` | A construct is nested deeper than the parser's limit, or more stands in a row than its limits on a row allow; the limits are the implementation's, and the parser stops there. | §2, `10-syntax.md` §15 |
+| `OAK-P1009` | `retired` | Never printed. It was held for the parser's limit on the number of syntax errors of a file, whose line is a note on the last error and has no code. | §2, `10-syntax.md` §15 |
 | `OAK-P1010` | `parser.CodeExpectedType` | A type is required and none begins here. | §2 |
 | `OAK-P1011` | `parser.CodeReturnRule` | A `return` that the rules of early return refuse: outside a function body, with a value in a unit function or without one in a valued function, or with a value from inside a loop or a quantified iteration of a function whose return type is not annotated. | §2, `10-syntax.md` §2e |
 | `OAK-P1012` | `parser.CodeConditionalThirdArm` | A bare arm separator follows the two arms of a Bool conditional, where it would begin a third. | §2, `10-syntax.md` §3b |
@@ -1151,8 +1165,12 @@ program did not write, and now says that the condition must be `Bool`.
 | none: a plain error | `OAK-M0118` | Library sugar that resolves to a member of a standard library package the program does not import: a fluent builder call, at the name after the dot, and the code generated for a derived codec or a typed text literal, at the clause that asked for it. |
 | none: a plain error | `OAK-T1003` | A declaration under a name of the spliced standard library, at the name (`83-modules.md` §9: Oak has no shadowing). |
 
-`OAK-P1008` and `OAK-P1009` are held for a change in review and are not
-among these.
+`OAK-P1008` and `OAK-P1009` were held for a change in review and are not
+among these. That change is the parser's limits (`10-syntax.md` §15):
+`OAK-P1008` is new with it and replaces no code, and `OAK-P1009`, held for
+the limit on the number of syntax errors, was not needed, because that
+limit is a note on the last error, and is retired without having been
+printed.
 
 ### 2026-12-01: function values that passed `oak vet` and did not build
 

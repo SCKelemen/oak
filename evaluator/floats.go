@@ -353,6 +353,15 @@ func evalFloatIntrinsic(name string, call *ast.InvocationExpression, env *object
 		if isAbrupt(evaluated) {
 			return evaluated, true
 		}
+		// An argument narrower than the call is widened first
+		// (docs/spec/20-types.md section 11.3.4), and the widening is a
+		// conversion between formats: its NaN is an operation's, quieted as
+		// f64(x)'s is (floatConversion), so a claim on which NaN it is stays
+		// open (section 11.3.3). Read as it was, an f32 signaling NaN kept its
+		// pattern and the prover settled what the built program contradicts.
+		if v, isFloat := evaluated.(*object.Float); isFloat && v.Format == "" && v.Bits != 0 && v.Bits < width {
+			evaluated = operation(floatOf(quietNaN(v.Value), width), env)
+		}
 		f, carried, isFloat := floatOperand(evaluated, name, env)
 		if !isFloat {
 			return newError("%s requires floating-point operands, got %s", name, evaluated.Type()), true

@@ -1,0 +1,11 @@
+// A float literal with no context of its own is an f64
+// (docs/spec/20-types.md section 11.3.2), so an intrinsic called on
+// literals alone is a call at f64, where 0x1p-130 is a normal number: the
+// claim is false. At f32 the number is subnormal, which is what the
+// theorem claims, and the lowering written in Oak read the call there. The
+// lexer written in Oak reads this literal; it declines the decimal one of
+// float_is_normal_tiny_literal.
+// theorem: tiny_hex_is_not_normal
+// go: refuted
+// probe: fixes/probes/batch8/model-classes/literal_intrinsic.oak
+tiny_hex_is_not_normal: theorem () { !is_normal(0x1p-130) }

@@ -1,0 +1,11 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4):
+// total_order(1.0, 2.0) holds. Without widening, the f32's bits,
+// 0x40000000, are read as the low half of an f64, a number near 5.3e-315,
+// and 1.0 does not come before it, which is what the theorem claims. The
+// arguments are built from their bits, the f64 first;
+// mixed_total_order_f32_f64 has the f32 first, as literals.
+// theorem: wrong_total_order
+// go: refuted
+// probe: fixes/probes/batch8/mixed-intrinsic/theorems.oak
+wrong_total_order: theorem () { total_order(f64_bits_u64(u64(0x3ff0000000000000)), f32_bits_u32(u32(0x40000000))) == false }

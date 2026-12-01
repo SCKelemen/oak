@@ -1,0 +1,9 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4):
+// total_order(1.5, 2.0) holds. Without widening, the call is made at the
+// first argument's width: the f64's low 32 bits, 0x00000000, are read as
+// an f32, 0.0, and 1.5 does not come before 0.0, which is what the theorem
+// claims.
+// theorem: wrong_total_order
+// go: refuted
+wrong_total_order: theorem () { !total_order(f32(1.5), f64(2.0)) }

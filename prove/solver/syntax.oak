@@ -962,6 +962,7 @@ sr_emit: (s: Ser, w: [*]u32, kind: u32, a: u32, b: u32, c: u32, d: u32, vlo: u32
 }
 
 sn_kind: (s: Ser, w: [*]u32, n: u32): u32 = w[s.nodes_at + n * SYN_NODE_WORDS]
+sn_word: (s: Ser, w: [*]u32, n: u32, k: u32): u32 = w[s.nodes_at + n * SYN_NODE_WORDS + k]
 sn_type: (s: Ser, w: [*]u32, n: u32): u32 = w[s.nodes_at + n * SYN_NODE_WORDS + u32(7)]
 sn_is_float: (s: Ser, w: [*]u32, n: u32): Bool = sn_kind(s, w, n) == SYN_FLOATLIT || ty_float(s, w, sn_type(s, w, n))
 
@@ -1259,6 +1260,11 @@ conversion_target: (rx: []u32, raw: Raw, name: u32): Conv {
           rounding: Bool = is_name(op, u64(0x646E756F72), u64(0), u32(5)) || is_name(op, u64(0x6974617275746173), u64(0x676E), u32(10))
           bits_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), int_saturating: u32(0), int_checked: u32(0), ok: true } } | {
           trap: u32 = (trunc_row && is_float_name(source) && !is_float_name(target)) ? { u32(1) } | { u32(0) }
+          // The checked row from a float to an integer: a Result, Err on NaN
+          // and outside the target's open interval, else Ok of the value
+          // toward zero (evaluator/floats.go; lower.oak step_float_conv).
+          checked_float: Bool = is_name(op, u64(0x64656B63656863), u64(0), u32(7)) && is_float_name(source) && is_constructor_name(target)
+          checked_float ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), trunc_trap: u32(0), int_saturating: u32(0), int_checked: u32(1), ok: true } } | {
           (through_float && (trunc_row || rounding)) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), trunc_trap: trap, int_saturating: u32(0), int_checked: u32(0), ok: true } } | {
           trunc_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), int_saturating: u32(0), int_checked: u32(0), ok: true } } | {
           // The saturating row between integers: a narrower target of the
@@ -1272,7 +1278,7 @@ conversion_target: (rx: []u32, raw: Raw, name: u32): Conv {
           checked_op: Bool = is_name(op, u64(0x64656B63656863), u64(0), u32(7))
           (!through_float && (saturating_op || checked_op) && is_constructor_name(target) && is_constructor_name(source) && tc.ok && sc.ok && tc.signed == sc.signed && tc.width < sc.width) ? {
             out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), int_saturating: saturating_op ? { u32(1) } | { u32(0) }, int_checked: checked_op ? { u32(1) } | { u32(0) }, ok: true }
-          } | { } } } }
+          } | { } } } } }
         } | { }
       }
     }
@@ -1281,6 +1287,38 @@ conversion_target: (rx: []u32, raw: Raw, name: u32): Conv {
     ct: Contract = scalar_name_contract(target)
     out = Conv { width: ct.ok ? { ct.width } | { u32(0) }, signed: ct.signed ? { u32(1) } | { u32(0) }, is_float: is_float_name(target) ? { u32(1) } | { u32(0) }, float_conv: out.float_conv, constructor: out.constructor, trunc_trap: out.trunc_trap, int_saturating: out.int_saturating, int_checked: out.int_checked, ok: true }
   } | { }
+  out
+}
+
+// named_int_source: for a conversion `{f32|f64}_{op}_{source}` from an
+// integer type (the round row), the source's width and signedness,
+// encoded width + 256 * signed + 1; 0 otherwise (asm/syntax.go
+// namedSource). An integer literal such a conversion takes is of that type.
+named_int_source: (rx: []u32, raw: Raw, name: u32): u32 {
+  n: u32 = rs_len(rx, raw, name)
+  first: u32 = NONE
+  j: u32 = 0
+  while j < n && first == NONE {
+    rs_byte(rx, raw, name, j) == u32(95) ? { first = j } | { }
+    j = j + u32(1)
+  }
+  last: u32 = NONE
+  k: u32 = n
+  while k > u32(0) && last == NONE {
+    k = k - u32(1)
+    rs_byte(rx, raw, name, k) == u32(95) ? { last = k } | { }
+  }
+  out: u32 = 0
+  (first == NONE || last == NONE || last <= first) ? { } | {
+    target: Name16 = rs_segment(rx, raw, name, u32(0), first)
+    op: Name16 = rs_segment(rx, raw, name, first + u32(1), last - first - u32(1))
+    source: Name16 = rs_segment(rx, raw, name, last + u32(1), n - last - u32(1))
+    row: Bool = is_name(op, u64(0x636E757274), u64(0), u32(5)) || is_name(op, u64(0x646E756F72), u64(0), u32(5)) || is_name(op, u64(0x6974617275746173), u64(0x676E), u32(10))
+    sc: Contract = scalar_name_contract(source)
+    (row && is_float_name(target) && !is_float_name(source) && is_constructor_name(source) && sc.ok) ? {
+      out = sc.width + (sc.signed ? { u32(256) } | { u32(0) }) + u32(1)
+    } | { }
+  }
   out
 }
 
@@ -1536,6 +1574,7 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
                   w[at + u32(12)] = cv.trunc_trap
                   w[at + u32(13)] = cv.int_saturating
                   w[at + u32(14)] = cv.int_checked
+                  w[at + u32(11)] = named_int_source(rx, raw, name)
                   w[at + u32(2)] = CP_CONV
                   sr_push(s, w, X_EXPR, rl_item(rx, raw, args, u32(0)), f)
                 }
@@ -1665,9 +1704,20 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
     // over a float operand (the conversion toward zero).
     through_float: Bool = w[at + u32(9)] != u32(0) || (w[at + u32(10)] != u32(0) && sn_is_float(s, w, op))
     // d: 1 for a float target, 2 for the trapping trunc of a float to an
-    // integer (lower.oak step_float_conv), as asm/syntax.go writes it.
-    d: u32 = w[at + u32(12)] != u32(0) ? { u32(2) } | { w[at + u32(7)] }
-    through_float ? { sr_deliver(s, w, sr_emit(s, w, SYN_FLOATCONV, width, signed, op, d, u32(0), u32(0), typ)) } | {
+    // integer (lower.oak step_float_conv), as asm/syntax.go writes it; 3
+    // for the checked row from a float, whose value is its Result.
+    checked_float: Bool = w[at + u32(9)] != u32(0) && w[at + u32(14)] != u32(0)
+    d: u32 = checked_float ? { u32(3) } | { w[at + u32(12)] != u32(0) ? { u32(2) } | { w[at + u32(7)] } }
+    // An integer literal a named conversion turns into a float is of the
+    // named source type (f64_round_i8(5)), as the checker types it; alone
+    // it has no width (lower.oak step_float_conv, reason 47). It is that
+    // type's conversion of the literal, as asm/syntax.go writes it.
+    src_code: u32 = w[at + u32(11)]
+    lit: Bool = sn_kind(s, w, op) == SYN_INTLIT || (sn_kind(s, w, op) == SYN_PREFIX && sn_word(s, w, op, u32(1)) == u32(2) && sn_kind(s, w, sn_word(s, w, op, u32(2))) == SYN_INTLIT)
+    sw: u32 = (src_code - u32(1)) % u32(256)
+    ss: u32 = (src_code - u32(1)) / u32(256)
+    op2: u32 = (through_float && src_code != u32(0) && lit) ? { sr_emit(s, w, SYN_CONV, sw, ss, op, u32(0), u32(0), u32(0), sr_scalar_type(s, w, sw, ss, u32(0))) } | { op }
+    through_float ? { sr_deliver(s, w, sr_emit(s, w, SYN_FLOATCONV, width, signed, op2, d, u32(0), u32(0), checked_float ? { sr_checked_result(s, w, rx, raw, typ) } | { typ })) } | {
       // The checked row between integers is a Result (lower.oak
       // step_arithmetic, ARITH_CONV).
       w[at + u32(14)] != u32(0) ? { sr_deliver(s, w, sr_emit(s, w, SYN_ARITH, width, signed, op, NONE, ARITH_CONV, ARITH_CHECKED, sr_checked_result(s, w, rx, raw, typ))) } | {
