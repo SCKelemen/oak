@@ -114,6 +114,7 @@ import Oak.MatchLookahead
 import Oak.TypeLatticeRefinement
 import Oak.BoundedLattice
 import Oak.BoundedProduct
+import Oak.BoundedScalarLaws
 import Oak.TypeLatticeAtomIdentity
 import Oak.ADTSemantics
 import Oak.SemanticRecord

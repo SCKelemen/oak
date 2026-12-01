@@ -2,6 +2,11 @@ import Oak.BoundedLawsExtracted
 import Oak.BoundedProduct
 import Oak.BoundedLattice
 
+/-! Interpret an eight-bit DNF as the set of its three-bit clauses. A valuation
+models the DNF when one present clause is a subset of the valuation. A product
+clause is the union of a present clause from each operand. These interpretations
+permit algebraic proofs for all DNF words without enumerating triples of words. -/
+
 namespace Oak.BoundedScalarLaws
 open BoundedLawsExtracted
 
@@ -14,7 +19,7 @@ def holds (d v : UInt8) : Bool := (BoundedLawsExtracted.dnf_holds d v 9).getD fa
 
 theorem holdsRun (d v : UInt8) (fuel : Nat) :
     BoundedLawsExtracted.dnf_holds d v (fuel + 9) = some (holds d v) := by
-  simp [holds, BoundedLawsExtracted.dnf_holds, BoundedLawsExtracted.dnf_holds.loop1, BoundedLawsExtracted.dnf_has, BoundedLawsExtracted.clause_holds,
+  simp [holds, dnf_holds, dnf_holds.loop1, dnf_has, clause_holds,
     mergeSome, bind, pure, Option.bind]
 
 /-- Word of all unions of a left and a right clause. -/
@@ -36,8 +41,6 @@ def cover (d : UInt8) : UInt8 := (dnf_covered d 0).getD 0
 def accepts (a b : UInt8) : Bool := (a &&& ~~~(cover b)) == 0
 def witness (a b : UInt8) : UInt8 := (dnf_countermodel a b 0).getD 0
 
-theorem orIf (a b : Bool) : (if a then true else b) = (a || b) := by cases a <;> rfl
-theorem andIf (a b : Bool) : (if a then b else false) = (a && b) := by cases a <;> rfl
 
 theorem mask_mem (c : Mask) : c ∈ masks := by revert c; decide +kernel
 
@@ -78,22 +81,22 @@ theorem subset_word (a b : UInt8) :
   · intro h k hk
     have e := congrArg (fun w : UInt8 => bit w k) h
     have bound : k.toNat < 8 := k.isLt
-    simp [bit, UInt8.toBitVec_and, UInt8.toBitVec_not, BitVec.getLsbD_and,
-      BitVec.getLsbD_not, bound] at e
+    simp [bit, UInt8.toBitVec_and, UInt8.toBitVec_not, bound] at e
     simpa [has, bit, bound] using e hk
   · intro h
     apply word_ext
     intro k
     have bound : k.toNat < 8 := k.isLt
     have hk := h k
-    simp [bit, UInt8.toBitVec_and, UInt8.toBitVec_not, BitVec.getLsbD_and,
-      BitVec.getLsbD_not, bound, has, bit] at hk ⊢
+    simp [bit, UInt8.toBitVec_and, UInt8.toBitVec_not, bound, has] at hk ⊢
     exact hk
 
 set_option maxRecDepth 8192 in
 set_option maxHeartbeats 32000000 in
 theorem cover_table : ∀ (d : BitVec 8) (k : Mask),
-    has (cover ⟨d⟩) k ↔ ∃ c, has ⟨d⟩ c ∧ c ||| k = k := by unfold has; decide +kernel
+    has (cover ⟨d⟩) k ↔ ∃ c, has ⟨d⟩ c ∧ c ||| k = k := by
+  unfold has
+  decide +kernel
 
 theorem fits_refl (k : Mask) : fits k k := by simp [fits]
 theorem fits_trans : ∀ a b c : Mask, fits a b → fits b c → fits a c := by
@@ -129,7 +132,9 @@ set_option maxRecDepth 8192 in
 set_option maxHeartbeats 32000000 in
 private theorem row_table : ∀ (i z : Mask) (b : BitVec 8),
     has (BoundedProduct.mergedRow i.toNat.toUInt32 ⟨b⟩) z ↔
-      ∃ j, has ⟨b⟩ j ∧ i ||| j = z := by unfold has; decide +kernel
+      ∃ j, has ⟨b⟩ j ∧ i ||| j = z := by
+  unfold has
+  decide +kernel
 
 private def rowHits (a b : UInt8) (i : UInt32) (z : Mask) : Nat → Bool
   | 0 => false
@@ -142,7 +147,7 @@ private theorem merged_bits (a b out : UInt8) (i : UInt32) (z : Mask) (n : Nat) 
   | succ k ih =>
     rw [BoundedProduct.mergedRows, ih, rowHits]
     change (bit (if contains a i then out ||| BoundedProduct.mergedRow i b else out) z || _) = _
-    cases h : contains a i <;> simp [h, or_bit, Bool.or_assoc]
+    cases contains a i <;> simp [or_bit, Bool.or_assoc]
 
 theorem product_has (a b : UInt8) (z : Mask) :
     has (product a b) z ↔ ∃ i j, has a i ∧ has b j ∧ i ||| j = z := by
@@ -175,10 +180,14 @@ theorem witness_eq (a b : UInt8) :
   Option.some.inj (BoundedLattice.countermodel_eq_scan a b 0)
 
 private theorem selected : ∀ w : BitVec 8, w ≠ 0 →
-    has ⟨w⟩ (low (BoundedLattice.firstSetBit ⟨w⟩ 0 8)) := by unfold has; decide +kernel
+    has ⟨w⟩ (low (BoundedLattice.firstSetBit ⟨w⟩ 0 8)) := by
+  unfold has
+  decide +kernel
 
 theorem earliest : ∀ (w : BitVec 8) (i : Mask), has ⟨w⟩ i →
-    BoundedLattice.firstSetBit ⟨w⟩ 0 8 ≤ i.toNat.toUInt8 := by unfold has; decide +kernel
+    BoundedLattice.firstSetBit ⟨w⟩ 0 8 ≤ i.toNat.toUInt8 := by
+  unfold has
+  decide +kernel
 
 theorem uncovered_has (a b : UInt8) (k : Mask) :
     has (a &&& ~~~cover b) k ↔ has a k ∧ ¬models b k := by

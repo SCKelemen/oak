@@ -1633,6 +1633,14 @@ empty mask. This equality uses kernel reduction and holds for any fuel.
 The coverage, decision and witness proofs use Lean’s standard `bv_decide`
 native LRAT replay. The reference clause-coverage loop needs nine fuel.
 
+The module `Oak.BoundedScalarLaws` also proves all 30 scalar law bodies from
+the checked source over their original inputs. Thirteen return true at any
+fuel. Sixteen return true with nine or more fuel. The remaining law,
+`decide_is_containment`, compares the decision with a valuation scan nested
+inside a second loop and returns true with 17 or more fuel. The two thresholds
+are reached on concrete source inputs. These proofs use only standard Lean
+axioms, which formal CI checks for every law.
+
 | Lean law | Oak theorem (`spec/oak/lattice.oak`) | Rung |
 | --- | --- | --- |
 | `TypeLatticeRefinement.decide_sound`, `decide_complete` | `decide_sound`; `decide_complete` (the countermodel computed by `dnf_countermodel`); `decide_is_containment` (both at once against the pointwise semantics) | decided, bit level |
