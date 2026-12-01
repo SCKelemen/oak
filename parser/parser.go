@@ -55,7 +55,8 @@ type Parser struct {
 	endOfInput token.Token
 	// tokens and nodes count what this parser has read and built since it
 	// last reported them (counted): the tokens it advanced over, and the
-	// statements and expressions it made.
+	// nodes it made, which are the statements a program or a block takes
+	// and the expressions.
 	tokens, nodes int
 }
 
@@ -289,6 +290,7 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 		start, mark := p.currentToken, p.diagnosticMark()
 		stmt := p.parseStatement()
 		if stmt != nil {
+			p.nodes++
 			blocc.Statements = append(blocc.Statements, stmt)
 		} else {
 			p.requireStatement(start, mark)
@@ -304,15 +306,6 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 }
 
 func (p *Parser) parseStatement() ast.Statement {
-	stmt := p.parseStatementForm()
-	if stmt != nil {
-		p.nodes++
-	}
-	return stmt
-}
-
-// parseStatementForm parses the statement the current token begins.
-func (p *Parser) parseStatementForm() ast.Statement {
 	// Skip statement terminators (semicolons, etc.)
 	if p.currentTokenIs(token.SEMI) {
 		return nil
@@ -1331,6 +1324,7 @@ func (p *Parser) ParseProgramBeforeReturnLowering(inspect func(*ast.Program)) *a
 		start := p.currentToken
 		stmt := p.parseTopLevel()
 		if stmt != nil {
+			p.nodes++
 			program.Statements = append(program.Statements, p.foldImportBinding(stmt))
 		} else {
 			p.requireStatement(start, mark)

@@ -478,7 +478,7 @@ builds) prints its own line and the child prints its own.
 |---|---|
 | `files` | Source texts parsed: the files of the program, each library package it loads, the core prelude, and text the compiler generates and parses. |
 | `tokens` | Tokens the parser read from them. Comments and white space are not tokens. |
-| `nodes` | Statements and expressions the parser built. |
+| `nodes` | Syntax nodes the parser built: the statements of each program and block, and the expressions. |
 | `library-packages` | Standard library packages loaded because the program imports them, directly or through another package. |
 | `export-parses` | Library packages parsed to say which of them exports a name the program does not declare (the advice to add an import, `83-modules.md` §9). |
 | `type-checks` | Programs type checked. A build that inlines calls checks the source as written and then the program it inlined into, so the count is more than one. |

@@ -66,7 +66,8 @@ var (
 	// Tokens is the tokens the parser read from them; comments and white
 	// space are not tokens.
 	Tokens Counter
-	// Nodes is the statements and expressions the parser built.
+	// Nodes is the syntax nodes the parser built: the statements of each
+	// program and block, and the expressions.
 	Nodes Counter
 	// LibraryPackages is the standard library packages loaded because a
 	// program imports them, directly or through another package
