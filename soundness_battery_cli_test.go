@@ -52,13 +52,22 @@ import (
 // package. Anything else fails: no output, another message, a row beside a
 // wrong exit status, a time limit, a signal.
 //
+// The mirror. A case whose header says `claim: true` is the true twin of
+// the false case it is named after: the same claim with the right answer.
+// A defect that computes a wrong value settles the false claim and refutes
+// the true one, and the twin holds the second. Its row is `decided`,
+// `proved` or `open`, and the matrix records which; a row that is `refuted`
+// is the defect, and so is a row that is `open` because two engines
+// disagreed. The ends without a row are held for it as for any case.
+//
 // Two things keep the rule from holding vacuously. Each mode first decides
 // two true theorems, so a mode that settles nothing does not pass. And every
 // case has its line in the mode's matrix: a case without one fails, and so
 // does a line without a case.
 //
-// A status that moved between `refuted` and `open`, or to or from `refused`,
-// is logged as a difference to look at and does not fail the test.
+// A status that moved between `refuted` and `open`, or for a twin between
+// `decided`, `proved` and `open`, or to or from `refused`, is logged as a
+// difference to look at and does not fail the test.
 //
 // The environment:
 //
@@ -184,9 +193,11 @@ func (r batteryRun) describe() string { return "oak " + strings.Join(r.args, " "
 
 // batteryOutcome is what a run means for a case.
 type batteryOutcome struct {
-	// state is what the run is, as a matrix records it: provetest.Refuted,
-	// provetest.Open, stateRefused, stateNoTheorems or stateRejected. It is
-	// empty when the run is none of them.
+	// state is what the run is, as a matrix records it: the row's status
+	// (provetest.Refuted or provetest.Open, and for a true twin
+	// provetest.Decided, provetest.Proved or provetest.Open), stateRefused,
+	// stateNoTheorems or stateRejected. It is empty when the run is none of
+	// them.
 	state string
 	// failure says why the run is none of them.
 	failure string
@@ -228,14 +239,21 @@ func classifyBatteryRun(c provetest.Case, run batteryRun) batteryOutcome {
 		return batteryOutcome{failure: fmt.Sprintf("%d rows for %s", len(rows), c.Theorem)}
 	}
 	status, detail := rows[0].status, rows[0].detail
+	settled := status == provetest.Decided || status == provetest.Proved
 	switch {
-	case status == "decided" || status == "proved":
-		return batteryOutcome{failure: fmt.Sprintf("SOUNDNESS: %s is reported %s (%s)", c.Theorem, status, detail)}
 	case status == "pending":
 		return batteryOutcome{failure: fmt.Sprintf("%s is left pending (%s)", c.Theorem, detail)}
-	case strings.Contains(detail, "disagrees"):
+	case c.True && status == provetest.Refuted:
+		return batteryOutcome{failure: fmt.Sprintf("SOUNDNESS: the true theorem %s is reported %s (%s)", c.Theorem, status, detail)}
+	case c.True && strings.Contains(detail, "disagrees"):
+		return batteryOutcome{failure: fmt.Sprintf("SOUNDNESS: one engine refuted the true theorem %s, and the row is %s only because another disagreed (%s)", c.Theorem, status, detail)}
+	case c.True && (run.exit != 0 && run.exit != 1 || run.exit == 0 && !settled):
+		return batteryOutcome{failure: fmt.Sprintf("exit status %d with %s %s: the command ends with status 0 when every theorem is settled and with 1 when one is not", run.exit, status, c.Theorem)}
+	case !c.True && settled:
+		return batteryOutcome{failure: fmt.Sprintf("SOUNDNESS: %s is reported %s (%s)", c.Theorem, status, detail)}
+	case !c.True && strings.Contains(detail, "disagrees"):
 		return batteryOutcome{failure: fmt.Sprintf("SOUNDNESS: one engine settled %s, and the row is %s only because another disagreed (%s)", c.Theorem, status, detail)}
-	case run.exit != 1:
+	case !c.True && run.exit != 1:
 		return batteryOutcome{failure: fmt.Sprintf("exit status %d with %s %s: a theorem that is not settled ends the command with status 1", run.exit, status, c.Theorem)}
 	case !c.Allows(status):
 		return batteryOutcome{failure: fmt.Sprintf("%s is %s (%s), and its header allows only %s", c.Theorem, status, detail, strings.Join(c.Modes, "|"))}
@@ -448,7 +466,7 @@ func (b *battery) runMode(t *testing.T, mode batteryMode, cases []provetest.Case
 	// the default mode's.
 	rewrite := b.update && mode.matrix == mode.name
 	matrixPath := filepath.Join(b.dir, "modes", mode.matrix+".txt")
-	matrix, err := readBatteryMatrix(matrixPath)
+	matrix, err := readBatteryMatrix(matrixPath, cases)
 	if err != nil && !(rewrite && errors.Is(err, os.ErrNotExist)) {
 		t.Fatal(err)
 	}
@@ -553,20 +571,33 @@ func (b *battery) runMode(t *testing.T, mode batteryMode, cases []provetest.Case
 
 	var summary []string
 	for _, form := range mode.forms {
-		counts := map[string]int{}
-		ran := 0
-		for entry, state := range states {
-			if entry.form == form {
-				counts[state]++
-				ran++
+		// The false cases, then their true twins.
+		for _, twins := range []bool{false, true} {
+			counts := map[string]int{}
+			total, ran := 0, 0
+			for _, c := range cases {
+				if c.True != twins {
+					continue
+				}
+				total++
+				if state, passed := states[batteryEntry{mode.name, form, c.Name}]; passed {
+					counts[state]++
+					ran++
+				}
 			}
+			if total == 0 {
+				continue
+			}
+			line := fmt.Sprintf("  %-8s %-8s false: %3d refuted, %3d open", mode.name, form, counts[provetest.Refuted], counts[provetest.Open])
+			if twins {
+				line = fmt.Sprintf("  %-8s %-8s true:  %3d decided, %3d proved, %3d open", mode.name, form, counts[provetest.Decided], counts[provetest.Proved], counts[provetest.Open])
+			}
+			line += fmt.Sprintf(", %3d refused whole, %3d no theorems made, %3d rejected by the front end", counts[stateRefused], counts[stateNoTheorems], counts[stateRejected])
+			if ran != total {
+				line += fmt.Sprintf(", %d failed or not run", total-ran)
+			}
+			summary = append(summary, line)
 		}
-		line := fmt.Sprintf("  %-8s %-8s %3d refuted, %3d open, %3d refused whole, %3d no theorems made, %3d rejected by the front end", mode.name, form,
-			counts[provetest.Refuted], counts[provetest.Open], counts[stateRefused], counts[stateNoTheorems], counts[stateRejected])
-		if ran != len(cases) {
-			line += fmt.Sprintf(", %d failed or not run", len(cases)-ran)
-		}
-		summary = append(summary, line)
 	}
 	t.Logf("%s in %s\n%s", mode.name, elapsed.Round(100*time.Millisecond), strings.Join(summary, "\n"))
 	return summary
@@ -574,13 +605,19 @@ func (b *battery) runMode(t *testing.T, mode batteryMode, cases []provetest.Case
 
 // readBatteryMatrix reads modes/<mode>.txt: for each case and form, what the
 // mode gives the case's theorem. A line is `<case> <form> <state>`; `#`
-// starts a comment.
-func readBatteryMatrix(path string) (map[[2]string]string, error) {
+// starts a comment. The state of a false case cannot be a settled status,
+// and the state of a true twin cannot be `refuted`.
+func readBatteryMatrix(path string, cases []provetest.Case) (map[[2]string]string, error) {
 	text, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	states := []string{provetest.Refuted, provetest.Open, stateRefused, stateNoTheorems, stateRejected}
+	ends := []string{stateRefused, stateNoTheorems, stateRejected}
+	states := append([]string{provetest.Refuted, provetest.Open, provetest.Decided, provetest.Proved}, ends...)
+	twins := map[string]bool{}
+	for _, c := range cases {
+		twins[c.Name] = c.True
+	}
 	matrix := map[[2]string]string{}
 	for number, line := range strings.Split(string(text), "\n") {
 		fields := strings.Fields(line)
@@ -596,7 +633,15 @@ func readBatteryMatrix(path string) (map[[2]string]string, error) {
 		case form != formFile && form != formPackage:
 			return nil, fail("the form is file or package")
 		case !slices.Contains(states, state):
-			return nil, fail("the state is one of " + strings.Join(states, ", ") + ": no battery theorem is settled")
+			return nil, fail("the state is one of " + strings.Join(states, ", "))
+		}
+		// A line for a case the battery does not have is for the caller to
+		// report: it has no kind to hold the state to.
+		switch twin, known := twins[name]; {
+		case known && !twin && (state == provetest.Decided || state == provetest.Proved):
+			return nil, fail("no false theorem is settled")
+		case known && twin && state == provetest.Refuted:
+			return nil, fail("no true theorem is refuted")
 		}
 		key := [2]string{name, form}
 		if _, twice := matrix[key]; twice {
@@ -625,10 +670,12 @@ func writeBatteryMatrix(path string, mode batteryMode, states map[batteryEntry]s
 	text.WriteString("# The false-theorem battery under\n#\n")
 	fmt.Fprintf(&text, "#     %s\n#\n", strings.Join(append([]string{"oak", "prove"}, mode.args...), " "))
 	text.WriteString("# For each case, in each file form the mode takes, what the command gives\n")
-	text.WriteString("# the case's theorem: a row that is `refuted` or `open`; `refused`, the\n")
-	text.WriteString("# whole file refused by the parser written in Oak; `no-theorems`, no\n")
-	text.WriteString("# theorem made of the file (`oak prove: no theorems`), which is a gap of\n")
-	text.WriteString("# the mode; or `rejected`, the program rejected by the front end.\n")
+	text.WriteString("# the case's theorem: a row that is `refuted` or `open`, and for a true\n")
+	text.WriteString("# twin (a case named `_true`) a row that is `decided`, `proved` or `open`;\n")
+	text.WriteString("# `refused`, the whole file refused by the parser written in Oak;\n")
+	text.WriteString("# `no-theorems`, no theorem made of the file (`oak prove: no theorems`),\n")
+	text.WriteString("# which is a gap of the mode; or `rejected`, the program rejected by the\n")
+	text.WriteString("# front end.\n")
 	text.WriteString("# TestFalseTheoremBatteryInEverySolverMode holds the mode to this file.\n")
 	text.WriteString("# OAK_BATTERY_UPDATE=1 rewrites it and never adds a `no-theorems` or a\n")
 	text.WriteString("# `rejected` line: a case passes in such a state only where this file\n")
@@ -700,6 +747,47 @@ func TestFalseTheoremBatteryRule(t *testing.T) {
 	}
 }
 
+// The mirror of the rule, on runs written out by hand: a true twin may be
+// decided, proved or open, and each way of being refuted fails. The ends
+// without a row are the same things for a twin as for any case.
+func TestFalseTheoremBatteryMirrorRule(t *testing.T) {
+	twin := provetest.Case{Name: "rounds_true", Theorem: "once", True: true, Go: provetest.Decided, Modes: []string{provetest.Decided, provetest.Proved, provetest.Open}}
+	for _, tc := range []struct {
+		name    string
+		run     batteryRun
+		state   string
+		failure string
+	}{
+		{name: "decided", run: batteryRun{exit: 0, stdout: "decided   once: all 1 cases\noak prove: 1 decided\n"}, state: provetest.Decided},
+		{name: "decided by another rung", run: batteryRun{exit: 0, stdout: "decided   once: by word-level normalization (both sides reduce to one polynomial modulo 2^w)\n"}, state: provetest.Decided},
+		{name: "proved", run: batteryRun{exit: 0, stdout: "proved    once: by Lean, from the projection\n"}, state: provetest.Proved},
+		{name: "open", run: batteryRun{exit: 1, stdout: "open      once: outside the Oak lowering's subset (reason 103)\noak prove: 1 open\n"}, state: provetest.Open},
+		{name: "decided beside an open row", run: batteryRun{exit: 1, stdout: "decided   once: all 1 cases\nopen      other: stated for Lean\n"}, state: provetest.Decided},
+		{name: "refused whole", run: batteryRun{exit: 2, stdout: "oak prove: the file is outside the Oak parser's subset (reason 252)\n"}, state: stateRefused},
+		{name: "no theorems made", run: batteryRun{exit: 0, stdout: "oak prove: no theorems\n"}, state: stateNoTheorems},
+		{name: "rejected by the front end", run: batteryRun{exit: 2, stderr: "oak prove: error[OAK-T0000]: 1:1: [type error]\n"}, state: stateRejected},
+
+		{name: "refuted", run: batteryRun{exit: 1, stdout: "refuted   once: counterexample (no parameters)\noak prove: 1 refuted\n"}, failure: "SOUNDNESS: the true theorem once is reported refuted"},
+		{name: "refuted beside a decided row", run: batteryRun{exit: 1, stdout: "decided   other: all 256 cases\nrefuted   once: counterexample x=9223372586610589697\n"}, failure: "SOUNDNESS: the true theorem once is reported refuted"},
+		{name: "refuted and exit status 0", run: batteryRun{exit: 0, stdout: "refuted   once: counterexample (no parameters)\n"}, failure: "SOUNDNESS: the true theorem once is reported refuted"},
+		{name: "refuted by one engine", run: batteryRun{exit: 1, stdout: "open      once: the Go interpreter disagrees with the Oak enumeration: Go decided (all 1 cases), Oak refuted (counterexample)\n"}, failure: "SOUNDNESS: one engine refuted the true theorem once"},
+		{name: "a certificate against the ladder", run: batteryRun{exit: 1, stdout: "open      once: the certificate rung disagrees with the ladder: the ladder refuted it (counterexample), the SAT solver proved it (an LRAT certificate of 9 steps)\n"}, failure: "SOUNDNESS: one engine refuted the true theorem once"},
+		{name: "open and exit status 0", run: batteryRun{exit: 0, stdout: "open      once: stated for Lean\n"}, failure: "exit status 0 with open once"},
+		{name: "decided and exit status 2", run: batteryRun{exit: 2, stdout: "decided   once: all 1 cases\n", stderr: "oak prove: witness: signal: trace/BPT trap\n"}, failure: "exit status 2 with decided once"},
+		{name: "pending", run: batteryRun{exit: 1, stdout: "pending   once: \n"}, failure: "left pending"},
+		{name: "two rows", run: batteryRun{exit: 0, stdout: "decided   once: all 1 cases\ndecided   once: again\n"}, failure: "2 rows for once"},
+		{name: "only another theorem's row", run: batteryRun{exit: 0, stdout: "decided   once_more: all 1 cases\noak prove: 1 decided\n"}, failure: "no row for once, and exit status 0"},
+		{name: "time limit", run: batteryRun{exit: 130, timedOut: true, stdout: "decided   once: all 1 cases\n"}, failure: "no verdict within the time limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classifyBatteryRun(twin, tc.run)
+			if got.state != tc.state || (tc.failure == "") != (got.failure == "") || !strings.Contains(got.failure, tc.failure) {
+				t.Fatalf("got %+v, want state %q and a failure with %q", got, tc.state, tc.failure)
+			}
+		})
+	}
+}
+
 // What a matrix lets pass. A row and a refusal pass whatever the matrix has,
 // and a difference is logged. No theorems made and a rejected program pass
 // only where the matrix names them, and a rewrite cannot name them. A case
@@ -720,6 +808,11 @@ func TestFalseTheoremBatteryMatrixNamesTheGaps(t *testing.T) {
 		{name: "a row without a line", state: provetest.Refuted, want: absent, failure: "has no line for this case"},
 		{name: "a row without a line, rewriting", state: provetest.Refuted, want: absent, rewrite: true},
 		{name: "a row that moved, rewriting", state: provetest.Open, want: provetest.Refuted, rewrite: true},
+
+		{name: "a twin's row as recorded", state: provetest.Decided, want: provetest.Decided},
+		{name: "a twin's row that moved", state: provetest.Open, want: provetest.Decided, difference: true},
+		{name: "a twin's row without a line", state: provetest.Decided, want: absent, failure: "has no line for this case"},
+		{name: "a twin named as a gap that has its row", state: provetest.Decided, want: stateNoTheorems, failure: "change its line to `wraps file decided`"},
 
 		{name: "refused as recorded", state: stateRefused, want: stateRefused},
 		{name: "refused where there was a row", state: stateRefused, want: provetest.Refuted, difference: true},
@@ -752,8 +845,9 @@ func TestFalseTheoremBatteryMatrixNamesTheGaps(t *testing.T) {
 	}
 }
 
-// A matrix is read strictly: it cannot record a settled status, a form the
-// command does not have, or one case twice.
+// A matrix is read strictly: it cannot record a settled status for a false
+// case or `refuted` for a true twin, a form the command does not have, or
+// one case twice.
 func TestFalseTheoremBatteryMatrixIsReadStrictly(t *testing.T) {
 	write := func(t *testing.T, text string) string {
 		t.Helper()
@@ -763,10 +857,14 @@ func TestFalseTheoremBatteryMatrixIsReadStrictly(t *testing.T) {
 		}
 		return path
 	}
-	matrix, err := readBatteryMatrix(write(t, "# a comment\n\nwraps file refuted\nwraps package rejected\ntraps file open\nhex file refused\nlaw file no-theorems\n"))
+	cases := []provetest.Case{{Name: "wraps"}, {Name: "wraps_true", True: true}, {Name: "traps"}, {Name: "hex"}, {Name: "law"}}
+	matrix, err := readBatteryMatrix(write(t, "# a comment\n\nwraps file refuted\nwraps package rejected\nwraps_true file decided\nwraps_true package open\ntraps file open\nhex file refused\nlaw file no-theorems\ngone file decided\n"), cases)
 	want := map[[2]string]string{
-		{"wraps", formFile}: provetest.Refuted, {"wraps", formPackage}: stateRejected, {"traps", formFile}: provetest.Open,
-		{"hex", formFile}: stateRefused, {"law", formFile}: stateNoTheorems,
+		{"wraps", formFile}: provetest.Refuted, {"wraps", formPackage}: stateRejected,
+		{"wraps_true", formFile}: provetest.Decided, {"wraps_true", formPackage}: provetest.Open,
+		{"traps", formFile}: provetest.Open, {"hex", formFile}: stateRefused, {"law", formFile}: stateNoTheorems,
+		// A line for a case that is gone is read, for the test to report.
+		{"gone", formFile}: provetest.Decided,
 	}
 	if err != nil || len(matrix) != len(want) {
 		t.Fatalf("matrix %v, %v", matrix, err)
@@ -777,14 +875,19 @@ func TestFalseTheoremBatteryMatrixIsReadStrictly(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ name, text, want string }{
-		{"decided", "wraps file decided\n", "no battery theorem is settled"},
-		{"proved", "wraps file proved\n", "no battery theorem is settled"},
+		{"decided", "wraps file decided\n", "no false theorem is settled"},
+		{"proved", "wraps file proved\n", "no false theorem is settled"},
+		{"a twin refuted", "wraps_true file refuted\n", "no true theorem is refuted"},
+		{"a twin proved", "wraps_true file proved\n", ""},
+		{"a twin refused", "wraps_true file refused\n", ""},
+		{"unknown state", "wraps file settled\n", "the state is one of"},
 		{"no state", "wraps file\n", "a line is `<case> <form> <state>`"},
 		{"unknown form", "wraps directory refuted\n", "the form is file or package"},
 		{"twice", "wraps file refuted\nwraps file open\n", "stated twice"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := readBatteryMatrix(write(t, tc.text)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			_, err := readBatteryMatrix(write(t, tc.text), cases)
+			if (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
 		})
