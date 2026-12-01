@@ -589,10 +589,10 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 	}
 	if !crossCheck {
 		// Without the comparison, a theorem the shell made no row for would
-		// pass unseen (a law's obligation, which the Oak shell does not
-		// state yet): it is an open row of its own, and the run is not
-		// clean. With --cross go the comparison reports it as missing.
-		if missing := selfMissingRows(rows, model); len(missing) != 0 {
+		// pass unseen: it is an open row of its own, and the run is not
+		// clean. With --cross go the comparison reports it as missing. A
+		// file the shell refused whole (status 2) says so already.
+		if missing := selfMissingRows(rows, model); code < 2 && len(missing) != 0 {
 			for _, row := range missing {
 				fmt.Fprintln(stdout, row)
 			}
@@ -750,7 +750,10 @@ func compareSelfProveRows(rows string, results []prove.Result, stdout io.Writer)
 }
 
 // selfMissingRows is an open row for each theorem of the checked model that
-// the shell's rows do not name, in declaration order.
+// the shell's rows do not name, in declaration order. The protocols'
+// generated obligations (ProtocolProof) are reported through their
+// invariant's and their guards' rows, by the shell as by the ladder, and
+// are not asked for.
 func selfMissingRows(rows string, model *compiler.SemanticModel) []string {
 	named := map[string]bool{}
 	for _, line := range strings.Split(rows, "\n") {
@@ -764,7 +767,7 @@ func selfMissingRows(rows string, model *compiler.SemanticModel) []string {
 	var missing []string
 	for _, stmt := range model.Tree.Root.Statements {
 		fn, isFn := stmt.(*ast.FunctionStatement)
-		if !isFn || !fn.Theorem || fn.Name == nil || named[fn.Name.Value] {
+		if !isFn || !fn.Theorem || fn.Name == nil || fn.ProtocolProof != nil || named[fn.Name.Value] {
 			continue
 		}
 		reason := "the Oak shell made no row for this theorem"
