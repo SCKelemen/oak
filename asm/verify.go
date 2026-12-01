@@ -14199,7 +14199,7 @@ func (lo *oakLowering) checkedValue(e *ast.InvocationExpression, typ *oakType) (
 // low bits are the value. The bounds are saturatingConversion's.
 func (lo *oakLowering) checkedConversion(name, target, source string, operand ast.Expression) (value, overflow *term, reason string, ok bool) {
 	if source == "f32" || source == "f64" {
-		return lo.checkedFloatConversion(name, target, operand)
+		return lo.checkedFloatConversion(name, target, source, operand)
 	}
 	n, signed, knownTarget := integerBits(target)
 	m, sourceSigned, knownSource := integerBits(source)
@@ -14226,16 +14226,16 @@ func (lo *oakLowering) checkedConversion(name, target, source string, operand as
 // {target}_checked_f64: it is Err where the trunc row traps (truncRangeTrap:
 // NaN, or outside the target's open interval), else Ok of the float toward
 // zero (floatToInteger), as evaluator/floats.go truncateFloatToInteger and
-// checkedResult compute it. A float literal is refused, as the trunc row's
-// is.
-func (lo *oakLowering) checkedFloatConversion(name, target string, operand ast.Expression) (value, overflow *term, reason string, ok bool) {
+// checkedResult compute it. The operand takes the named source type, as
+// floatConversionTrapping's does.
+func (lo *oakLowering) checkedFloatConversion(name, target, source string, operand ast.Expression) (value, overflow *term, reason string, ok bool) {
 	n, signed, knownTarget := integerBits(target)
-	w, isFloat := lo.floatWidthOf(operand)
-	if !knownTarget || !isFloat {
+	if !knownTarget {
 		return nil, nil, fmt.Sprintf("call to %s", name), false
 	}
-	if w == 0 {
-		return nil, nil, "a float literal converted to an integer", false
+	w := 32
+	if source == "f64" {
+		w = 64
 	}
 	x, reason, ok := lo.lower(operand, w)
 	if !ok {
