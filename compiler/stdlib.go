@@ -382,12 +382,13 @@ type stdlibMember struct {
 //
 // So the table asks the library's text first. An exported declaration is
 // the word pub, its modifier if it has one, and the declared name
-// (parser.parsePubDeclaration; docs/spec/83-modules.md section 4), and one
-// pass over the sources, which parses nothing, lists for each name the
-// packages that spell it there. A name no package spells is exported by
-// none. A name some package spells is settled by parsing those packages,
-// each once: what a package exports is still what the parser says it is, as
-// it was when every package was parsed before the first question.
+// (docs/spec/83-modules.md sections 6.1 and 6.2; parser.parsePubDeclaration
+// accepts no other form). One pass over the sources, which parses nothing,
+// lists for each name the packages that spell it there. A name no package
+// spells is exported by none. A name some package spells is settled by
+// parsing those packages, each once: what a package exports is still what
+// the parser says it is, as it was when every package was parsed before the
+// first question.
 //
 // The table is the process's and is bounded by the library. Nothing a
 // program contains enters it, so a language server does not grow it.
@@ -463,7 +464,7 @@ func exportSpellings(text string, found func(name string)) {
 		if name < len(text) && text[name] == '(' {
 			closing := strings.IndexByte(text[name:], ')')
 			if closing < 0 {
-				return
+				continue
 			}
 			name = skipSourceSpace(text, name+closing+1)
 		}

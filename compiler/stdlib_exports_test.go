@@ -130,6 +130,7 @@ func TestExportSpellings(t *testing.T) {
 		{"public: u32 = u32(1)\nrepub name: u32 = u32(2)\npub_name: u32 = u32(3)\n", nil},
 		{"area: (r: f64): f64 = r\npub", nil},
 		{"pub (opaque", nil},
+		{"pub (opaque\npub later: u32 = u32(1)\n", []string{"later"}},
 		{"// pub in_a_comment: a name the parser never sees\n", []string{"in_a_comment"}},
 	} {
 		var got []string
