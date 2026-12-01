@@ -1182,7 +1182,12 @@ float_intrinsic_code: (nm: Name16): u32 {
   is_name(nm, u64(0x74727173), u64(0), u32(4)) ? { FI_SQRT } | {
   is_name(nm, u64(0x616D66), u64(0), u32(3)) ? { FI_FMA } | {
   is_name(nm, u64(0x6D756E5F6E696D), u64(0), u32(7)) ? { FI_MIN_NUM } | {
-  is_name(nm, u64(0x6D756E5F78616D), u64(0), u32(7)) ? { FI_MAX_NUM } | { NONE } } } } } } } } } } } } }
+  is_name(nm, u64(0x6D756E5F78616D), u64(0), u32(7)) ? { FI_MAX_NUM } | {
+  is_name(nm, u64(0x726F6F6C66), u64(0), u32(5)) ? { FI_FLOOR } | {
+  is_name(nm, u64(0x6C696563), u64(0), u32(4)) ? { FI_CEIL } | {
+  is_name(nm, u64(0x636E757274), u64(0), u32(5)) ? { FI_TRUNC } | {
+  is_name(nm, u64(0x646E756F72), u64(0), u32(5)) ? { FI_ROUND } | {
+  is_name(nm, u64(0x76655F646E756F72), u64(0x6E65), u32(10)) ? { FI_ROUND_EVEN } | { NONE } } } } } } } } } } } } } } } } } }
 }
 
 // float_intrinsic_arity is a code's argument count (asm/syntax.go
@@ -1191,14 +1196,6 @@ float_intrinsic_arity: (code: u32): u32 {
   code == FI_FMA ? { u32(3) } | {
     (code == FI_COPYSIGN || code == FI_TOTAL_ORDER || code == FI_MIN || code == FI_MAX || code == FI_MIN_NUM || code == FI_MAX_NUM) ? { u32(2) } | { u32(1) }
   }
-}
-
-// other_float_intrinsic: a float intrinsic outside the lowering's subset
-// (typechecker.FloatIntrinsicName less the codes above: the rounding
-// intrinsics).
-other_float_intrinsic: (nm: Name16): Bool {
-  is_name(nm, u64(0x726F6F6C66), u64(0), u32(5)) || is_name(nm, u64(0x6C696563), u64(0), u32(4)) || is_name(nm, u64(0x636E757274), u64(0), u32(5)) ||
-  is_name(nm, u64(0x646E756F72), u64(0), u32(5)) || is_name(nm, u64(0x76655F646E756F72), u64(0x6E65), u32(10))
 }
 
 // conversion_primitive: a name of the conversion grammar's primitive set
@@ -1580,7 +1577,6 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
             w[at + u32(8)] = u32(0)
             w[at + u32(2)] = CP_FLOAT_FIRST
           } | {
-            other_float_intrinsic(nm) ? { sr_fail(s, w, u32(112)) } | {
             arith: Arith = arithmetic_form(rx, raw, name)
             arith.ok ? {
               // A saturating or trapping operation: both operands at the
@@ -1615,7 +1611,7 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
                   sr_push_typed(s, w, rl_item(rx, raw, args, u32(0)), f, source_t)
                 }
               }
-            } }
+            }
           } } } }
         }
       }

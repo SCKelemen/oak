@@ -1115,8 +1115,9 @@ forms of the checked arithmetic family below 64-bit products; conversions,
 the saturating row between integers among them; the scalar
 instruction functions; the total float operations, comparisons,
 classifiers, `total_order`, `min`, and `max`, and the operation terms —
-`+ - * /`, `sqrt`, `fma`, `min_num`/`max_num`, `f32(x)`/`f64(x)`, the
-`_round_`, `_trunc_`, and `_saturating_` rows — as uninterpreted values
+`+ - * /`, `sqrt`, `fma`, `min_num`/`max_num`, `floor`, `ceil`, `trunc`,
+`round`, `round_even`, `f32(x)`/`f64(x)`, the `_round_`, `_trunc_`, and
+`_saturating_` rows — as uninterpreted values
 the solver keys by operation and operand bits (kind 6 of the problem
 table), folded to their IEEE value over known operand bits exactly as the
 Go constructor folds them, and in a theorem with a fresh leaf for the
