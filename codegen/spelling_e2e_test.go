@@ -14,8 +14,9 @@ import (
 // ASCII names that read like the C spelling of one of them
 // (docs/spec/90-backend.md, "C identifier mangling"). The first five are
 // the programs of the finding (docs/notes/v1-roadmap-2026-12/language-types.md,
-// A13 / X3): clang refused the first four with "character <U+200D> not
-// allowed in an identifier" and "unexpected character <U+FF41>".
+// A13 / X3): the C compiler refused the first four with "character
+// <U+200D> not allowed in an identifier" and "unexpected character
+// <U+FF41>".
 //
 // `café` is here twice, with the precomposed letter and with `e` and a
 // combining accent: two names that differ by normal form only, which the

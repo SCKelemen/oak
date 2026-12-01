@@ -12,6 +12,11 @@ package codegen
 //     cSymbol emits it as oak_<name>, or as oak_0_<name> when oak_<name> is
 //     a name the emitter itself may define.
 //
+// "As written" is in the characters C has: both mappings first spell the
+// name with cSpelling, which leaves a name of ASCII as it is and writes
+// every other character as an escape, so that no name of the program
+// holds a character the C compiler refuses.
+//
 // Three spellings also depend on the translation unit and are settled per
 // unit: a variable that shares its name with a top-level binding spelled
 // like a C library function (cVariable), the name of a type, which owns
@@ -338,8 +343,8 @@ func decimal(text string) bool {
 // cSpelling writes a name in the characters every C compiler takes in an
 // identifier: the letters and digits of ASCII and the underscore, which is
 // what C99 6.4.2.1 allows without a universal character name. It is the
-// one place a character of a name is respelled, and every name the backend
-// writes passes through it (docs/spec/90-backend.md, "C identifier
+// one place this backend respells a character of a name, and every name
+// it writes passes through it (docs/spec/90-backend.md, "C identifier
 // mangling"): the two mappings below call it first, and a name that is
 // made a part of a longer one (a variant in the constructor and the tag of
 // its type, a field in the name of a layout assertion, a function in the
@@ -363,6 +368,14 @@ func decimal(text string) bool {
 // escape, which begins with an underscore. A byte that is no encoding of a
 // code point is numbered above the last code point, so it is no
 // character's spelling either.
+//
+// The escape is not the elaborator's (modules.Escape, `_x` and six
+// digits), on purpose. A package-qualified name reaches this function
+// already written with that one, for the `@` and the `,` of a generic
+// package's arguments if for nothing else, and must stay as it is; with
+// one shape for both, this function would have to respell such a name or
+// to know where it came from. No name the compiler makes holds `_U` and
+// six digits.
 //
 // Which names a program may write is the language's question
 // (docs/spec/10-syntax.md); this function answers only how a name the

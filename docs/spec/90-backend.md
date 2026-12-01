@@ -1555,7 +1555,9 @@ translation unit:
 - names the emitter composes from two declarations (a trampoline
   `oak_tramp_<a>_<b>`, a layout assertion `oak_layout_off_<T>_<field>`,
   the constructor of a variant `tag_V` beside the tag of a variant `V`):
-  the compositions are not injective;
+  the compositions are not injective, and spelling their parts one by one
+  does not make them so (a field `U0000e9_x` of a record `A` beside a
+  field `x` of a record `Aé`);
 - the statics of the `oak test` harness (`oak_test_report`, …), which
   share the unit in a test build;
 - an identifier containing `__` that the single-file loader lets through
