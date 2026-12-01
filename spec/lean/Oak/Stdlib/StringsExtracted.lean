@@ -1274,6 +1274,85 @@ def strings_order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Opti
   let r1 ← order left right fuel
   pure r1
 
+def text_rune_block (src : Array UInt8) (i : UInt32) (gap : UInt32) (heads : (Vector UInt8 16)) (tails : (Vector UInt8 16)) (fuel : Nat) : Option (Bool) := do
+  let a : (Vector UInt8 16) := (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src i) heads)
+  let b : (Vector UInt8 16) := (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src (i + gap)) tails)
+  pure (Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.andMask a b))
+
+def text_find_short_rune.loop1 (src : Array UInt8) (gap : UInt32) (count : UInt32) (heads : (Vector UInt8 16)) (tails : (Vector UInt8 16)) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r1 ← (
+      if (decide ((count - i) >= (16 : UInt32))) then (do
+        let r2 ← text_rune_block src i gap heads tails fuel
+        pure (!r2))
+      else (do
+        pure false))
+    if r1 then do
+      let i := (i + (16 : UInt32))
+      text_find_short_rune.loop1 src gap count heads tails i fuel
+    else pure i
+
+def text_find_short_rune.loop2 (src : Array UInt8) (first : UInt8) (last : UInt8) (gap : UInt32) (count : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < count)) && (((src.getD i.toNat (0 : UInt8)) != first) || ((src.getD (i + gap).toNat (0 : UInt8)) != last))) then do
+      let i := (i + (1 : UInt32))
+      text_find_short_rune.loop2 src first last gap count i fuel
+    else pure i
+
+def text_find_short_rune (src : Array UInt8) (first : UInt8) (last : UInt8) (gap : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let count : UInt32 := (if (decide ((src.size.toUInt32) > gap)) then ((src.size.toUInt32) - gap) else (0 : UInt32))
+  let heads : (Vector UInt8 16) := (Oak.Simd.Bytes16.splat first)
+  let tails : (Vector UInt8 16) := (Oak.Simd.Bytes16.splat last)
+  let i : UInt32 := (0 : UInt32)
+  let i ← text_find_short_rune.loop1 src gap count heads tails i fuel
+  let i ← text_find_short_rune.loop2 src first last gap count i fuel
+  pure (if (i == count) then Option_u32.None else (Option_u32.Some i))
+
+def strings_index_rune.loop1 (value : UInt32) (raw : Array UInt8) (at_ : UInt32) (found : Bool) : Nat → Option (UInt32 × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (at_ < (raw.size.toUInt32))) && (!found)) then do
+      let r7 ← utf8_validated_scalar raw at_ fuel
+      let item : TextScalar := r7
+      let found := (item.value == value)
+      let at_ ← (if (!found) then (do
+          let at_ := item.next
+          pure at_)
+        else (do
+          pure at_))
+      strings_index_rune.loop1 value raw at_ found fuel
+    else pure (at_, found)
+
+def strings_index_rune (src : Array UInt8) (value : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let raw : Array UInt8 := src
+  let r1 ← (
+    if (decide (value < (128 : UInt32))) then (do
+      let b : UInt8 := (value.toUInt8)
+      let r2 ← text_find_short_rune raw b b (0 : UInt32) fuel
+      pure r2)
+    else (do
+      let r3 ← (
+        if (decide (value < (2048 : UInt32))) then (do
+          let first : UInt8 := (((192 : UInt32) ||| (value >>> (6 : UInt32))).toUInt8)
+          let last : UInt8 := (((128 : UInt32) ||| (value &&& (63 : UInt32))).toUInt8)
+          let r4 ← text_find_short_rune raw first last (1 : UInt32) fuel
+          pure r4)
+        else (do
+          let r5 ← utf8_pkg_is_scalar value fuel
+          let r6 ← (
+            if (!r5) then (do
+              pure Option_u32.None)
+            else (do
+              let at_ : UInt32 := (0 : UInt32)
+              let found : Bool := false
+              let (at_, found) ← strings_index_rune.loop1 value raw at_ found fuel
+              pure (if found then (Option_u32.Some at_) else Option_u32.None)))
+          pure r6))
+      pure r3))
+  pure r1
+
 def text_require (src : Array UInt8) (fuel : Nat) : Option (Unit) := do
   let () ← (if (Oak.Utf8Exec.valid src) then pure () else none)
   pure ()

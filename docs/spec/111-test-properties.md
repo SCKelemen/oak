@@ -152,6 +152,8 @@ reassociation; these functions are the executable check of such a claim.
 | `law_total_order_views(a, b, c, le, eq, id)` | the same three clauses on borrowed views of the same element type |
 | `law_comparator(a, b, c, compare, id)` | all nine results agree with a single ranking of the three operands, allowing ties |
 | `law_comparator_views(a, b, c, compare, id)` | the same law for a comparator on borrowed `[]T` views |
+| `law_first_true(n, at, predicate, id)` | `at ≤ n`, and the predicate is false before `at` and true from `at` through `n-1` |
+| `checked_first_true(n, predicate, id)` | runs `sort.sort_first_true`, checks that law, and returns the verified index |
 | `law_equal_range_by(items, key, bounds, compare, id)` | ordered, in-bounds endpoints and the expected ordering before, within and after the half-open range |
 | `law_dedup_by(before, prefix, same_run, same_value, id)` | the prefix contains exactly the first original value from each adjacent run |
 | `law_stable_sort_by(before, after, compare, same_value, id)` | every original record occurs at its stable rank in the output |
@@ -178,6 +180,24 @@ positions in the trace fields `first` and `second`. `CLAUSE_TRANSITIVE`
 uses all three inputs and includes cycles and inconsistent ties. Lean
 proves that the checker accepts exactly the tables obtained by assigning
 each operand a rank from 0 to 2 and comparing the ranks pairwise. [Comparator proof](../../spec/lean/Oak/Stdlib/ComparatorCheckLaws.lean)
+
+Use `law_first_true` to validate a proposed boundary from your own index.
+A boundary of zero means every item matches, and `n` means none do.
+For a runnable check of Oak's binary search, pass the predicate once
+to `checked_first_true`. Use a domain small enough to scan in full and a
+predicate that gives the same answer each time it sees an index.
+
+```oak
+at: u32 = laws.checked_first_true(len(times), fn(i: u32): Bool = times[i] >= cutoff, u32(7019))
+```
+
+The check allocates nothing and visits indices in ascending order, once
+each through the first contradiction. A boundary greater than `n` makes zero
+predicate calls and records `FIRST_TRUE` (35) with `CLAUSE_RANGE`. A
+true value before the boundary records `CLAUSE_BEFORE`. A false value at
+or above it records `CLAUSE_AFTER`. Both report the first contradictory
+index via `TRACE_INPUT`. The convenience function adds this O(n) check
+to the binary search. [Borrowed schedule example](../../examples/testing/laws/algebra_test.oak)
 
 `law_equal_range_by[T, K]` checks a proposed `sort.SortRange` for one lookup
 key. Reversed endpoints or an end past `len(items)` fail with `CLAUSE_RANGE`
@@ -745,7 +765,7 @@ of `simulation.linearizable`).
   backward, a counter join that keeps one side, sequence deltas delivered
   without retry — and each must fail one of its stated invariants.
 - *Laws, known-bad, and mutation of a system under test*
-  (`TestLawsCatchMutations`, 34 mutants): each changes one line — subtraction
+  (`TestLawsCatchMutations`, 35 mutants): each changes one line — subtraction
   for addition, xor for union, a view comparator that omits pairs, equates
   distinct prefixes or cycles on three lengths, a three-way comparator with
   inconsistent ties, a last-writer-wins merge without a total tiebreak, a
@@ -759,7 +779,10 @@ of `simulation.linearizable`).
   every failure must replay. Six of the mutants exercise equal ranges with
   reversed or out-of-view endpoints, omitted matches, an extra row or a
   disjoint match. They check the exact clause and, for row failures, the
-  first offending index in an offset view.
+  first offending index in an offset view. Another mutant moves the final
+  deadline earlier than the cutoff. Binary search still finds the first
+  match, and the first-true law reports the misplaced deadline at
+  view-relative index 6.
 
 Lean proves the extracted equal-range checker's verdict for every sequence
 of comparator outcomes that fits an Oak view. `check_orders_spec` identifies

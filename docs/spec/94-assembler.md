@@ -6109,6 +6109,13 @@ without asking the assembler checker to rediscover source arithmetic, while
 stale, forged, retargeted, or ambiguous references fail closed
 (`compiler/e2e_native_fact_transport_test.go`).
 
+An unsigned integer guard `x > 0` or `x <= 0` branches directly on
+the width-matched W or X register using `cbz` or `cbnz`. The branch
+preserves NZCV. Both successors require a fresh flag producer before
+reusing facts from this comparison. The decoded-word theorem
+`Oak.AArch64ZeroBranch.checked_step` relates the target and fall-through
+PCs to the source condition for every input word and flag state.
+
 **Condition selection (2026-09-15, AArch64 lane).** Four selections in
 the lowering of conditions and compares, each the mechanical layer's
 (`90-backend.md` §16 rule 2) and each gated by the verifier as every body
@@ -6304,6 +6311,21 @@ mov w0, w1
 b endif_5
 else_4: endif_5:
 ```
+
+The ordinary ARM64 lowering now emits this pair for integer minimum and
+maximum. The comparison uses `<`, `<=`, `>`, or `>=` on two identifiers
+of the result type that already reside in registers. Each arm selects one
+of those identifiers, in either order. A plain block containing just the
+identifier also qualifies. The general value-select forms remain candidates
+in the optimization search.
+
+`Oak.AArch64RegisterSelect.checked_extremum` decodes the two instruction
+words and proves the selected minimum or maximum for all 32- and 64-bit
+signed and unsigned inputs, including ties and a destination that aliases
+either input. The W form clears the high half of the destination register.
+The compiler test checks actual ELF words for all four comparisons, both
+arm orders and all four integer types. The theorem starts with the input
+values in their registers and covers the CMP/CSEL pair.
 
 Three arms are one instruction on their own, when both arms share a
 variable the machine can transform inside the select: `c ? x + 1 | x` is
@@ -6786,10 +6808,8 @@ Integers only: Oak's `a + b * c` over floats is two roundings, the
 multiplication's and the addition's (`20-types.md` §11.3.3, and the C
 backend's `-ffp-contract=off`), where `fmla` is one. The fused float
 form is a different function and is reached only through `simd.fma`. A
-product whose operand is a constant is left alone as well, since the
-strength reduction lowers `b * 4` to a shift and a shift with an add is
-two instructions where materializing the constant for a `madd` would be
-three.
+constant product operand excludes the `madd` form. For a power-of-two
+stride on the right, the shifted `add` or `sub` uses that scale directly.
 
 Measured on a `u32` dot product over 2^12 elements: the loop is seven
 instructions an element and becomes six, at 0.389–0.459 ns an element
@@ -6798,6 +6818,18 @@ whose spare issue slots absorbed the separate multiply, as with the
 vector block loads (`benchmarks/native/README.md` "Multiply-add forms").
 What the increment buys is the instruction itself, and the lanes whose
 cores have less spare issue than an M4 are where that tells.
+
+For a full-width 32- or 64-bit integer expression `base + index * 2^k` or
+`base - index * 2^k`, the native lowering uses the shifted register operand
+of `add` or `sub`. The operand before the product is evaluated first. The
+scale can occur on either side of the multiplication. The selector checks
+that the multiplication has the enclosing operation's width and that the
+literal or named constant is a representable power of two greater than one. The underlying
+modular identity is `Oak.StrengthReduction.scaled_add_sub`. The independent
+`Oak.AArch64ScaledAddend.checked` decoder connects the exact emitted
+word to Arm ASL addition or subtraction for any initial register state.
+The object gate covers four complete leaf arithmetic instructions and
+the six frame/cache address calculations in the native `bdd_apply` worker.
 
 **Vector block loads (2026-09-16, AArch64 lane;
 `nativegen/vector_blocks.go`).** For lanes wider than a byte the lowering

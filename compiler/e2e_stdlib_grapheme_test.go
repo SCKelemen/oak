@@ -109,12 +109,8 @@ func TestE2EStdlibGrapheme(t *testing.T) {
 	}
 }
 
-// TestE2EStdlibGraphemeConformance runs every line of the Unicode 17.0.0
-// GraphemeBreakTest.txt through the compiled segmenter: the boundary chain
-// must reproduce the ÷ marks exactly.
-func TestE2EStdlibGraphemeConformance(t *testing.T) {
-	skipInShort(t)
-	path := filepath.Join("..", "stdlib", "testdata", "GraphemeBreakTest-17.0.0.txt")
+func readGraphemeConformance(t *testing.T, path string) ([]byte, []int) {
+	t.Helper()
 	file, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +160,16 @@ func TestE2EStdlibGraphemeConformance(t *testing.T) {
 	if len(lines) < 700 {
 		t.Fatalf("only %d conformance lines parsed", len(lines))
 	}
+	return rows, lines
+}
+
+// TestE2EStdlibGraphemeConformance runs every line of the Unicode 17.0.0
+// GraphemeBreakTest.txt through the compiled segmenter: the boundary chain
+// must reproduce the ÷ marks exactly.
+func TestE2EStdlibGraphemeConformance(t *testing.T) {
+	skipInShort(t)
+	path := filepath.Join("..", "stdlib", "testdata", "GraphemeBreakTest-17.0.0.txt")
+	rows, lines := readGraphemeConformance(t, path)
 	src := `package main
 import("grapheme")
 putchar: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")

@@ -12,20 +12,11 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-// Flattened aggregates (the extended profile's `aggregates` form; Wasm
-// W3-lite, docs/spec/91-wasm.md section 2.3). OptIR stays a scalar SSA
-// language: a record or sum value is a fixed sequence of scalar leaves, held
-// in ordinary SSA values and environment bindings, passed as several
-// parameters and returned as several results. No memory, address, layout or
-// pointer is introduced, so nothing about Oak's representation policy for
-// structs is decided here; a value is only ever observed through its fields,
-// its tag and the payload of the variant that tag selects.
-//
-// Leaf order: a record's fields in declaration order (40-records.md); a sum's
-// u32 tag (the variant's declaration index) followed by every variant's
-// payload leaves in declaration order. A variant that is not active holds
-// zero leaves. Environment names are the binding name followed by '#'-joined
-// field and variant names; '#' cannot occur in an Oak identifier.
+// A flattened aggregate travels in scalar SSA values, with fields in declaration
+// order. A sum starts with its zero-based variant tag, followed by every
+// variant's payload in declaration order. Constructors zero the inactive leaves.
+// The Wasm storage profile also uses address and view descriptors for values
+// that live in linear memory (docs/spec/91-wasm.md).
 
 // optIRMaxLeaves bounds one flattened value; it matches the parameter limit
 // of the Wasm profile so every flattened value can cross a call.
@@ -33,15 +24,16 @@ const optIRMaxLeaves = 64
 
 // optIRShape is the flattened form of one checked value type.
 type optIRShape struct {
-	leaf     optir.Type // the scalar type of a leaf shape
-	name     string     // the declared aggregate name, for diagnostics
-	fields   []optIRShapeField
-	variants []optIRShapeVariant
-	object   *linearLayout
-	element  *linearLayout
-	vector   bool
-	byteView bool
-	sum      bool
+	leaf          optir.Type // the scalar type of a leaf shape
+	name          string     // the declared aggregate name, for diagnostics
+	fields        []optIRShapeField
+	variants      []optIRShapeVariant
+	payloadObject *optIRShape // owned record shape when these fields travel inside a sum
+	object        *linearLayout
+	element       *linearLayout
+	vector        bool
+	byteView      bool
+	sum           bool
 }
 
 type optIRShapeField struct {
@@ -76,8 +68,14 @@ func (shape *optIRShape) visit(prefix string, leaf func(path string, typ optir.T
 			}
 		}
 	default:
+		separator := "#"
+		if shape.payloadObject != nil {
+			// A scalar field named "address", "base" or "length" is data.
+			// Keep it distinct from the storage ABI's descriptor leaves.
+			separator = "."
+		}
 		for _, field := range shape.fields {
-			field.shape.visit(prefix+"#"+field.name, leaf)
+			field.shape.visit(prefix+separator+field.name, leaf)
 		}
 	}
 }
@@ -220,7 +218,10 @@ func (lowerer *optIRLowerer) shapeWithin(typ typechecker.Type, tok token.Token, 
 						return nil, err
 					}
 					if lowerer.profile.linearStorage && (payload.object != nil || payload.element != nil || payload.vector) {
-						return nil, refuseOptIR(tok, "storage-backed sum payloads are outside the Wasm profile")
+						payload, err = linearRecordPayloadShape(payload, tok)
+						if err != nil {
+							return nil, err
+						}
 					}
 					entry.payload = payload
 				}
@@ -430,7 +431,11 @@ func (lowerer *optIRLowerer) lowerVariant(expression *ast.VariantExpression, sha
 	switch {
 	case chosen.payload != nil && expression.Payload != nil:
 		var err error
-		payload, err = lowerer.lowerValueAs(expression.Payload, chosen.payload, region)
+		if chosen.payload.payloadObject != nil {
+			payload, err = lowerer.packRecordPayload(expression.Payload, chosen.payload, region, expression.Token)
+		} else {
+			payload, err = lowerer.lowerValueAs(expression.Payload, chosen.payload, region)
+		}
 		if err != nil {
 			return optIRValue{}, err
 		}
@@ -803,13 +808,12 @@ func (lowerer *optIRLowerer) finishConditionalLeaves(condition optir.Value, then
 	return out, nil
 }
 
-// optIRArm is one planned match arm: test is nil for a default arm; bind
-// introduces the arm's pattern variables into a lowerer and returns their
-// environment names.
+// An arm with no test is the default. A binding is local to the arm body.
 type optIRArm struct {
-	test func(*optIRLowerer, *optir.Region) optir.Value
-	bind func(*optIRLowerer) []string
-	body ast.Expression
+	test    func(*optIRLowerer, *optir.Region) optir.Value
+	binding string
+	value   optIRValue
+	body    ast.Expression
 }
 
 // lowerMatchValue lowers a match over a Bool, an integer or a sum value
@@ -864,7 +868,7 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 	arm := arms[0]
 	if arm.test == nil || len(arms) == 1 {
 		// The default arm, or the last arm of an exhaustive sum match.
-		unbind := lowerer.bindArm(arm)
+		unbind := lowerer.bindArm(arm, tok, region)
 		value, err := lowerer.lowerValueAs(arm.body, shape, region)
 		unbind()
 		return value, err
@@ -872,7 +876,7 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 	condition := arm.test(lowerer, region)
 	thenLowerer, elseLowerer := lowerer.clone(), lowerer.clone()
 	thenRegion, elseRegion := optir.Region{}, optir.Region{}
-	unbind := thenLowerer.bindArm(arm)
+	unbind := thenLowerer.bindArm(arm, tok, &thenRegion)
 	thenValue, err := thenLowerer.lowerValueAs(arm.body, shape, &thenRegion)
 	unbind()
 	if err != nil {
@@ -891,38 +895,32 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 // the outer value: leaving the binding in place let the merge after the
 // match read the payload as the outer variable, and deleting it lost the
 // outer variable altogether.
-func (lowerer *optIRLowerer) bindArm(arm optIRArm) func() {
-	if arm.bind == nil {
+func (lowerer *optIRLowerer) bindArm(arm optIRArm, tok token.Token, region *optir.Region) func() {
+	if arm.binding == "" {
 		return func() {}
 	}
-	outer := make(map[string]optir.Value, len(lowerer.env))
-	for name, value := range lowerer.env {
-		outer[name] = value
+	value := arm.value
+	if value.shape.payloadObject != nil {
+		value = lowerer.unpackRecordPayload(value, region, tok)
 	}
-	bound := arm.bind(lowerer)
+	names := value.shape.leafPaths()
+	outer := make(map[string]optir.Value, len(names))
+	for i, path := range names {
+		name := arm.binding + path
+		names[i] = name
+		if old, ok := lowerer.env[name]; ok {
+			outer[name] = old
+		}
+		lowerer.env[name] = value.leaves[i]
+	}
 	return func() {
-		for _, name := range bound {
-			if value, shadowed := outer[name]; shadowed {
-				lowerer.env[name] = value
+		for _, name := range names {
+			if old, ok := outer[name]; ok {
+				lowerer.env[name] = old
 			} else {
 				delete(lowerer.env, name)
 			}
 		}
-	}
-}
-
-func bindPattern(name string, value optIRValue) func(*optIRLowerer) []string {
-	return func(lowerer *optIRLowerer) []string {
-		if value.shape.leaf != "" {
-			lowerer.env[name] = value.leaves[0]
-			return []string{name}
-		}
-		lowerer.bindAggregate(name, value)
-		var names []string
-		for _, path := range value.shape.leafPaths() {
-			names = append(names, name+path)
-		}
-		return names
 	}
 }
 
@@ -956,7 +954,7 @@ func (lowerer *optIRLowerer) planSumArms(match *ast.MatchExpression, scrutinee o
 			if pattern.Name == nil {
 				return nil, refuseOptIR(arm.Token, "binding pattern has no name")
 			}
-			arms = append(arms, optIRArm{body: arm.Body, bind: bindPattern(pattern.Name.Value, scrutinee)})
+			arms = append(arms, optIRArm{body: arm.Body, binding: pattern.Name.Value, value: scrutinee})
 			for i := range shape.variants {
 				covered[i] = true
 			}
@@ -988,7 +986,8 @@ func (lowerer *optIRLowerer) planSumArms(match *ast.MatchExpression, scrutinee o
 					return nil, refuseOptIR(arm.Token, "variant %s has no payload to bind", variant.name)
 				}
 				value := optIRValue{shape: variant.payload, leaves: scrutinee.leaves[offsets[index] : offsets[index]+variant.payload.count()]}
-				planned.bind = bindPattern(payload.Name.Value, value)
+				planned.binding = payload.Name.Value
+				planned.value = value
 			default:
 				return nil, refuseOptIR(arm.Token, "nested pattern %T is outside the OptIR profile", pattern.Payload)
 			}
@@ -1017,7 +1016,7 @@ func (lowerer *optIRLowerer) planIntegerArms(match *ast.MatchExpression, scrutin
 			if pattern.Name == nil {
 				return nil, refuseOptIR(arm.Token, "binding pattern has no name")
 			}
-			return append(arms, optIRArm{body: arm.Body, bind: bindPattern(pattern.Name.Value, scalarOptIRValue(scrutinee))}), nil
+			return append(arms, optIRArm{body: arm.Body, binding: pattern.Name.Value, value: scalarOptIRValue(scrutinee)}), nil
 		case *ast.LiteralPattern:
 			spelling, ok := integerPatternSpelling(pattern.Value, scrutinee.Type)
 			if !ok {
