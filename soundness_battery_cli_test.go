@@ -47,10 +47,11 @@ import (
 //     make it pass.
 //
 // One more end is held as the third is: the front end rejects the program
-// with a diagnostic (status 2, no row), `rejected`, as the module loader
-// rejects a declaration that is named like a generated obligation in a
-// package. Anything else fails: no output, another message, a row beside a
-// wrong exit status, a time limit, a signal.
+// with a diagnostic (status 2, no row), `rejected`, as it rejects a
+// declaration that is named like a generated obligation, in a file given
+// alone and in a package (docs/spec/83-modules.md section 7). Anything else
+// fails: no output, another message, a row beside a wrong exit status, a
+// time limit, a signal.
 //
 // The mirror. A case whose header says `claim: true` is the true twin of
 // the false case it is named after: the same claim with the right answer.
