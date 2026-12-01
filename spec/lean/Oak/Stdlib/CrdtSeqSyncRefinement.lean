@@ -17,7 +17,7 @@ of its parent the node is on. This module proves, over the extraction
 * `seq_sync_op_delete`: it reads back the id from the slot of a delete.
 
 These are statements about the slot layout only. Nothing is proved here
-about `seq_sync_send`, `seq_sync_receive`, the encoding of an operation or
+about `seq_sync_send_changes`, `seq_sync_receive_changes`, the encoding of an operation or
 the in-place join of a full state; `stdlib/VERIFICATION.md` lists them as
 tested, not proved.
 -/
