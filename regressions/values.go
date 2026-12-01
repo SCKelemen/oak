@@ -39,6 +39,10 @@ const (
 	// ValueFindingsFile says, by hand, what the specification says is
 	// right for the lines of the ledger.
 	ValueFindingsFile = ValuesDir + "/findings.txt"
+	// ValueOpenClaimsFile lists, by hand, closed claims that the
+	// specification leaves open: every mode of `oak prove` is held to
+	// leave each of them open.
+	ValueOpenClaimsFile = ValuesDir + "/open-claims.txt"
 )
 
 const (
@@ -293,7 +297,9 @@ func (op valueOperation) conversionParts() (target, how, source string, ok bool)
 // `bits` conversions, the constructor at a value's own width, and the
 // sign-bit operations -x, abs and copysign. A copy keeps the whole pattern
 // of a NaN; the NaN an operation yields is some NaN, and the suite compares
-// it as one.
+// it as one. A copysign whose first argument is narrower than its result
+// is not a copy of that argument: the argument widens first, and a
+// widening is an operation.
 func (op valueOperation) copies() bool {
 	if _, how, _, isConversion := op.conversionParts(); isConversion {
 		return how == "bits"
@@ -301,8 +307,10 @@ func (op valueOperation) copies() bool {
 	switch callee := op.callee(); {
 	case op.Template == "-{0}":
 		return true
-	case callee == "abs" || callee == "copysign":
+	case callee == "abs":
 		return true
+	case callee == "copysign":
+		return op.Operands[0] == op.Result
 	case len(op.Operands) == 1 && callee == op.Operands[0]:
 		return op.Result == op.Operands[0]
 	}
@@ -321,7 +329,10 @@ const (
 	familyFloatConvert    = "float-conversions"
 	familyCheckedArith    = "checked-arithmetic"
 	familyFloatIntrinsics = "float-intrinsics"
-	familyMachine         = "machine-intrinsics"
+	// familyFloatIntrinsicsMixed are the intrinsics called with an f32
+	// beside an f64, where the narrower argument widens.
+	familyFloatIntrinsicsMixed = "float-intrinsics-mixed"
+	familyMachine              = "machine-intrinsics"
 	// familyLiterals are not the checker's operations: each is one
 	// floating-point literal, read at a type (valueLiterals).
 	familyLiterals = "float-literals"
@@ -330,7 +341,7 @@ const (
 // valueFamilies is the order the families are listed and run in.
 var valueFamilies = []string{
 	familyBool, familyInteger, familyIntegerMixed, familyFloat, familyConstructors,
-	familyIntegerConvert, familyFloatConvert, familyCheckedArith, familyFloatIntrinsics, familyMachine,
+	familyIntegerConvert, familyFloatConvert, familyCheckedArith, familyFloatIntrinsics, familyFloatIntrinsicsMixed, familyMachine,
 	familyLiterals,
 }
 
@@ -372,6 +383,9 @@ func (op valueOperation) family() string {
 		if _, isType := valueTypeNamed(parts[0]); isType {
 			return familyCheckedArith
 		}
+	}
+	if !sameType {
+		return familyFloatIntrinsicsMixed
 	}
 	return familyFloatIntrinsics
 }
@@ -420,6 +434,10 @@ const (
 )
 
 var valueLanes = []string{laneBuild, laneBuildOpt0, laneBuildOpt2, laneNative, laneWasi, laneConstant, laneRepl, laneProve, laneProveGo, laneProveSelf}
+
+// valueProverLanes are the lanes that settle a theorem about a row, where
+// the others compute the row.
+var valueProverLanes = []string{laneProve, laneProveGo, laneProveSelf}
 
 // lanesText spells what the lanes gave for a row: the lanes that gave the
 // same outcome together, in the order of valueLanes, as
@@ -564,8 +582,8 @@ func parseValueLedger(text []byte) (valueLedger, error) {
 }
 
 // valueFinding is one block of the findings file: what the specification
-// says about some lines of the ledger. It is written by hand, and it is
-// the only part of the suite's records that is.
+// says about some lines of the ledger. It is written by hand, as the open
+// claims file is and no other part of the suite's records.
 type valueFinding struct {
 	// Name labels the finding in the ledger's lines.
 	Name string
@@ -584,6 +602,12 @@ type valueFinding struct {
 	Where string
 	// Owner is who the finding goes to, and Text the account of it.
 	Owner, Text string
+	// Theorems are closed claims that show the finding where no line of
+	// the ledger does: the specification leaves each open, every lane that
+	// computes gives one result for it today, and the provers among Wrong
+	// settle it all the same. TestValues holds them (openClaims). When the
+	// finding is repaired they go to the open claims file.
+	Theorems []string
 }
 
 // rightUndecided starts the Right of a finding the specification does not
@@ -618,6 +642,9 @@ func parseValueFindings(text []byte) ([]valueFinding, error) {
 			if !slices.Contains(valueLanes, lane) {
 				return fmt.Errorf("%s: the finding %s names the lane %s, which is not one", ValueFindingsFile, f.Name, lane)
 			}
+		}
+		if len(f.Theorems) != 0 && !slices.ContainsFunc(f.Wrong, func(lane string) bool { return slices.Contains(valueProverLanes, lane) }) {
+			return fmt.Errorf("%s: the finding %s has a theorem and calls no prover wrong (%s): a theorem is what a prover settles and should leave open", ValueFindingsFile, f.Name, strings.Join(valueProverLanes, ", "))
 		}
 		for _, other := range findings {
 			if other.Name == f.Name {
@@ -659,6 +686,8 @@ func parseValueFindings(text []byte) ([]valueFinding, error) {
 			current.Where = value
 		case isField && key == "owner":
 			current.Owner = value
+		case isField && key == "theorem":
+			current.Theorems = append(current.Theorems, value)
 		default:
 			current.Text += line + "\n"
 		}
@@ -667,6 +696,23 @@ func parseValueFindings(text []byte) ([]valueFinding, error) {
 		return nil, err
 	}
 	return findings, nil
+}
+
+// parseValueOpenClaims reads the open claims file: a claim on each line
+// that is not blank and not a comment.
+func parseValueOpenClaims(text []byte) ([]string, error) {
+	var claims []string
+	for number, line := range strings.Split(string(text), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if slices.Contains(claims, line) {
+			return nil, fmt.Errorf("%s:%d: the claim is listed twice: %s", ValueOpenClaimsFile, number+1, line)
+		}
+		claims = append(claims, line)
+	}
+	return claims, nil
 }
 
 // judgeValueLine fills the fields of a line that say what is right and who

@@ -1,0 +1,24 @@
+# The value differential: closed claims that the specification leaves open
+# (README.md, "Two results the specification allows"). Each holds for one
+# NaN that an operation may yield and fails for another, so every mode of
+# `oak prove` is to leave it and its negation open, and TestValues holds
+# the provers to that. Written by hand: a line that is not a comment is a
+# claim. A claim comes here from the theorems of a finding when the finding
+# is repaired, and guards the repair where no row does, because every lane
+# that computes gives one result for it.
+
+# The NaN of an intrinsic's widened argument. `oak prove` at its defaults
+# and with `--solver go` settled these from the one NaN the interpreter
+# computed (repaired by #1270): the pattern of a widened quiet NaN with a
+# payload, where total_order puts a widened NaN beside a number, and the
+# sign copysign takes from a widened NaN.
+u64_bits_f64(copysign(f32_bits_u32(u32(0x7fc55555)), f64_bits_u64(u64(0x0)))) == u64(0x7ff8aaaaa0000000)
+total_order(f32_bits_u32(u32(0x7fc00000)), f64_bits_u64(u64(0x3ff0000000000000)))
+u64_bits_f64(copysign(f64_bits_u64(u64(0x3ff0000000000000)), f32_bits_u32(u32(0xffc00000)))) == u64(0xbff0000000000000)
+
+# The same with a signaling NaN, which the compiled program quiets as it
+# widens. Before the repair the interpreter kept it, the two lanes gave
+# two results, and 13 rows showed the provers settling one of them.
+u64_bits_f64(copysign(f32_bits_u32(u32(0x7fa00001)), f64_bits_u64(u64(0x0)))) == u64(0x7ffc000020000000)
+total_order(f32_bits_u32(u32(0x7fa00001)), f64_bits_u64(u64(0x7ff8000000000000)))
+total_order(f64_bits_u64(u64(0x7ff8000000000000)), f32_bits_u32(u32(0x7fa00001)))
