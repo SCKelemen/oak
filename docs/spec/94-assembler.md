@@ -8848,7 +8848,19 @@ sound on its own and none is a premise:
   `Oak.TrapDomainAdmission.covered_by_cases`). This is what `unmap_page`
   and `map_page` needed: nothing about them was over a budget that should
   rise; one source trap's path held a conditional no syntactic lifting
-  named.
+  named. Where the path holds no such conditional the split is on a test
+  of the machine's that the path leaves open, a conjunct of the machine
+  end with the fewest open conjuncts: the machine reaches one guard by two
+  paths where the source has one (a blocked fill leaves by its main
+  loop's exit or its remainder's and checks the same bound after either),
+  so the source trap is covered by the two ends together and by neither
+  alone. A case no input satisfies is covered; the path decision sees
+  that only where two facts are a comparison and its negation, so a small
+  case is also given to the bit-level decision for infeasibility, at most
+  eight times in one split (a machine test against the source's own
+  spelling of the same read, `free_stack[24 dom + ((fc - 1) and 65535)] <
+  24` beside `free_stack[(24 dom - 1) + (fc and 65535)] >= 24` under
+  `fc != 0`).
 - *A callee that cannot trap.* A summarized pure call's trap bit is
   uninterpreted. Where the machine inlines the call, the Oak side's bit
   has no machine trap to cover it. A callee whose body, lowered alone
@@ -8895,11 +8907,14 @@ candidate search (`opt.Search.RequireProven`) does not select it. A
 realization that is not equal on trapping inputs is refused outright:
 `rotr32(x, n) = (x >> n) | (x << (32 - n))` trapped at `n = 0` and at
 `n >= 32`, `RORV` does not, and the realization of §9.as was admitted
-only because the one-way rule said nothing there. The three helpers of
-that shape (`rotr32` in stdlib/hash.oak, `rotl64` in stdlib/random.oak,
-`uuid_rotl32` in stdlib/uuid.oak) are now spelled as `bits.rotate_*`
-spells a rotation, both counts masked below the width, so they are total
-and realized again.
+only because the one-way rule said nothing there. Two helpers of that
+shape (`rotr32` in stdlib/hash.oak, `uuid_rotl32` in stdlib/uuid.oak) are
+now spelled as `bits.rotate_*` spells a rotation, both counts masked below
+the width, so they are total and realized again; their Lean extracts are
+regenerated and their laws build. The third, `rotl64` in
+stdlib/random.oak, keeps its body as written: `Oak.Stdlib.RandomLaws`
+proves over the unmasked form. It traps at a count of zero, its
+realization is a mismatch there, and it is not realized.
 
 Measured on the final code against the revision it was merged onto
 (`ed2f4ecbe`), verdict cache off, one process at a time:
@@ -8907,7 +8922,10 @@ Measured on the final code against the revision it was merged onto
 - *The standard-library prelude lowered whole as an object*
   (`examples/stdlib_builder.oak`, AArch64, 613 verdicts): 474 proven, 45
   witness-checked, 94 trusted before and after, no function's verdict
-  kind changed, and the six realizations stand. One candidate is no
+  kind changed, and the six realizations stand (this run had `rotl64`
+  respelled as well; with it as written the realizations are five, and
+  `random_next` and `random_below` hold the as-written helper). One
+  candidate is no
   longer selected: the bottom-tested loop form of `uuid_name_block`,
   whose source trap `j >= len(block)` in the loop body finds no machine
   trap in the iteration and no guard recorded before the loop; the
@@ -8921,10 +8939,12 @@ Measured on the final code against the revision it was merged onto
   `TestE2ENativeSystemEffect*` and `TestE2ENativeBarrierExactWords`): 17
   bodies, 11 proven and 6 trusted before and after.
 - *The compiler's fixtures*: every test matching `Native|Verif|Trap|Asm`
-  passes, the four that asserted the proofs the first version of this
-  rule lost among them (`TestE2ENativeMapPageProvenByCases`,
+  passes, those that asserted the proofs and selections the first
+  version of this rule lost among them
+  (`TestE2ENativeMapPageProvenByCases`,
   `TestE2ENativeStage2ReplicaProvenUnderEscalatedBudget`,
-  `TestE2ENativeGuardLines`, `TestNativeShapesSearchElidesGuards`).
+  `TestE2ENativeGuardLines`, `TestNativeShapesSearchElidesGuards`,
+  `TestNativeLargeBlockedFillBacksOffUnprovenRotation`).
 - *Verifier time* over thirty-odd fixture tests, three alternating
   rounds, loads between 20 and 275: 212 s median and 193 s minimum
   before, 246 s and 204 s after. `TestE2ENativeMapPageProvenByCases` is
