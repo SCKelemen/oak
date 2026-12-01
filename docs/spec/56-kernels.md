@@ -322,8 +322,17 @@ position, `view`, `span`, or `scalar`; a view or span occupies two indices,
 data then length; a scalar one; a record parameter is its fields as
 `name.field`), then the fault buffer, the independence shape, and for a
 group kernel `threadgroup G`: the host dispatches `positions * G` threads
-in threadgroups of `G`, and each position is one threadgroup. The same information is `compiler.
-Compilation.EmitMetal()`'s `Result.Kernels` for tools in Go. The host binds
+in threadgroups of `G`, and each position is one threadgroup. The
+kernel's function in the source has the kernel's name. Where MSL cannot
+spell that name, the line ends with `entry F` and the function is `F`: a
+word MSL reserves takes an underscore after it, and a character outside
+ASCII is written as the C backend writes it, `_U` and six hexadecimal
+digits (`90-backend.md`, "C identifier mangling"), since the Metal
+compiler refuses the characters a C compiler does. Parameters, locals and
+the fields of a record are spelled the same way in the source, and the
+descriptor names them as the program does. The same information is `compiler.
+Compilation.EmitMetal()`'s `Result.Kernels` for tools in Go, whose
+`Kernel.Entry()` is the function's name. The host binds
 each view or span as a buffer of `element` values plus a `uint` length —
 `c.span_of`/`c.mut_span_of` (`92-ffi.md` section 2.5) are the Oak side of
 that boundary — scalars as single-value buffers, and a zeroed `uint` for

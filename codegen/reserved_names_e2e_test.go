@@ -771,7 +771,10 @@ var namePositions = []namePosition{
 	{
 		// A variant names a constructor, a tag and the member of the
 		// payload union. Only a name that starts with a capital or an
-		// underscore is one: `.red(x)` is a field accessor.
+		// underscore is one: `.red(x)` is a field accessor. The payload
+		// member is read by a binder and by a literal pattern, which wrote
+		// the variant's name where the member is declared under its C
+		// spelling: `.NULL(7)` read `.payload.NULL`.
 		name:   "variant",
 		admits: func(name string) bool { return name[0] == '_' || (name[0] >= 'A' && name[0] <= 'Z') },
 		declare: func(name string, n int, _ map[string]bool) []string {
@@ -784,6 +787,11 @@ var namePositions = []namePosition{
 				fmt.Sprintf("  zq_m%d: u32 = zq_c%d ?", n, n),
 				fmt.Sprintf("    | .%s(zq_w) => zq_w", name),
 				fmt.Sprintf("    | .ZqOther%d => 0", n),
+				fmt.Sprintf("  zq_l%d: u32 = zq_c%d ?", n, n),
+				fmt.Sprintf("    | .%s(%d) => 1", name, n),
+				fmt.Sprintf("    | .%s(zq_w) => 0", name),
+				fmt.Sprintf("    | .ZqOther%d => 0", n),
+				fmt.Sprintf("  assert(zq_l%d == 1)", n),
 				fmt.Sprintf("  zq_total = zq_total + zq_m%d", n),
 			}
 		},
