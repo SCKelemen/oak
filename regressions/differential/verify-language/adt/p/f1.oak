@@ -1,0 +1,9 @@
+TwoCmd: type = TTick: WakeArg | TStop
+WakeArg: type = struct { arg: u16, delta: u8 }
+
+main: (): i32 {
+  c: TwoCmd = .TTick(WakeArg { arg: 1, delta: 2 })
+  c ?
+    | .TTick(w) -> 7
+    | .TStop -> 0
+}

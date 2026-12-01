@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal 65536 does not fit u16
+main: (): i32 = { x: u16 = 65536; 0 }

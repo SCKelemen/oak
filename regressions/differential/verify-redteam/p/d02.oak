@@ -1,0 +1,16 @@
+IDX: u32 = 6
+SINK: u32 = 0
+note: (b: u8): () { SINK = SINK + u32(b) }
+peek: (v: []u8, i: u32): () {
+  n: u32 = 0
+  while n < u32(1) {
+    defer note(v[i])
+    i < len(v) ? { break }
+    n = n + u32(1)
+  }
+}
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  peek(view(&a), IDX)
+  i32_bits_u32(SINK)
+}

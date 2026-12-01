@@ -1,0 +1,4 @@
+// EXPECT: reject -- a literal of struct B initializing a binding of struct A
+A: type = struct { x: u8 }
+B: type = struct { x: u8 }
+main: (): i32 = { a: A = B { x: 1 }; 0 }

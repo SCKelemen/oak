@@ -1,0 +1,8 @@
+// EXPECT: accept -- refinement construction, flow to base, proven index
+Slot: type = u16 where value < u16(8)
+main: (): i32 = {
+  table: [8]u8 = [10, 11, 12, 13, 14, 15, 16, 17]
+  s: Slot = Slot(u16(5))
+  base: u16 = s
+  (table[s] == 15 && base == 5) ? 0 | 1
+}

@@ -1,0 +1,10 @@
+// EXPECT: accept -- operator definitions and uniform call syntax (10-syntax 13, 14)
+Vec: type = struct { x: i32, y: i32 }
+operator(+) add: (a: Vec, b: Vec): Vec = Vec { x: a.x + b.x, y: a.y + b.y }
+norm1: (v: Vec): i32 = v.x + v.y
+main: (): i32 = {
+  a: Vec = Vec { x: 1, y: 2 }
+  b: Vec = Vec { x: 3, y: 4 }
+  c: Vec = a + b
+  (c.norm1() == 10) ? 0 | 1
+}

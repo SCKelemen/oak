@@ -1,0 +1,4 @@
+// EXPECT: accept -- views, spans, len, proven loop index
+fill: (s: [*]u8, v: u8): () { i: u32 = 0; while i < len(s) { s[i] = v; i = i + 1 } }
+total: (v: []u8): u32 { t: u32 = 0; i: u32 = 0; while i < len(v) { t = t + u32(v[i]); i = i + 1 }; t }
+main: (): i32 = { xs: [4]u8; fill(span(&xs), 3); total(view(&xs)) == 12 ? 0 | 1 }

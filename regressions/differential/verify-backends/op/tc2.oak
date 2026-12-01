@@ -1,0 +1,6 @@
+is_even: (n: u32): Bool = n == u32(0) ? true | is_odd(n - u32(1))
+is_odd: (n: u32): Bool = n == u32(0) ? false | is_even(n - u32(1))
+
+main: (): i32 {
+  is_even(u32(3000000)) ? 0 | 1
+}

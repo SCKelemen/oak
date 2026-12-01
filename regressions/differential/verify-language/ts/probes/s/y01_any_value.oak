@@ -1,0 +1,2 @@
+// EXPECT: reject -- a u32 flowing into any (no implicit boxing, 20-types 2 and 3.1)
+main: (): i32 = { x: any = u32(5); 0 }

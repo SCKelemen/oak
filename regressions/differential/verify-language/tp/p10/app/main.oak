@@ -1,0 +1,10 @@
+package main
+lib := import("example.com/lib")
+
+T: [8]u32 = [8]u32{ 1, 2, 3, 4, 5, 6, 7, 8 }
+
+at: (i: lib.Slot): u32 = T[i]
+
+client_bound: theorem (x: u16) { at(lib.low(x)) >= u32(1) }
+
+main: (): i32 = i32_bits_u32(at(lib.low(u16(3)))) - 4

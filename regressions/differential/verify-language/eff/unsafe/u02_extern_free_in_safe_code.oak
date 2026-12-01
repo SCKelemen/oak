@@ -1,0 +1,8 @@
+c_malloc: (n: c.Size): c.Ptr effects { } = c.extern("malloc")
+c_free: (p: c.Ptr): () effects { } = c.extern("free")
+main: (): i32 forbids { Memory.Allocate } {
+  p: c.Ptr = c_malloc(c.Size(u32(16)))
+  c_free(p)
+  c_free(p)
+  i32(0)
+}

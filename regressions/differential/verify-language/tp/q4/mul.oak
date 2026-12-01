@@ -1,0 +1,8 @@
+package main
+t_mul8: theorem (a: u8, b: u8, c: u8) { u32(a) * (u32(b) + u32(c)) == u32(a) * u32(b) + u32(a) * u32(c) }
+t_mul16: theorem (a: u16, b: u16) { u32(a) * u32(b) == u32(b) * u32(a) }
+t_div_bound: theorem (a: u32, b: u32) { b == u32(0) || a / b <= a }
+t_rem_bound: theorem (a: u32, b: u32) { b == u32(0) || a % b < b }
+t_div7: theorem (a: u32) { a / u32(7) <= a }
+t_scale: theorem (i: u32, n: u32) { n > u32(1000) || i >= n || i * u32(12) + u32(11) < n * u32(12) }
+main: (): i32 = 0

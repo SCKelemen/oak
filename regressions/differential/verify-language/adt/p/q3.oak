@@ -1,0 +1,3 @@
+S: type = struct { x: i32, y: i64 }
+s_hash: (v: S): u64 = derive.hash
+main: (): i32 = 42

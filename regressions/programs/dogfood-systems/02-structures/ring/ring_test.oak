@@ -1,0 +1,114 @@
+package ring
+
+import(testing)
+
+Sample: type = struct { id: u16, level: u8 }
+
+// `opt == .None` type-checks but the C backend emits a raw struct `==`
+// for a generic ADT instance, so absence is tested by a match.
+absent: (o: Option[u8]): Bool = o ? | .Some(v) => false | .None => true
+
+TestFifoOrder: (): () {
+  store: [1]Ring[u8, 4]
+  r: [*]Ring[u8, 4] = span(&store)
+  test_check(is_empty(r), u32(100))
+  test_check(push(r, u8(1)) == PushResult.Pushed, u32(101))
+  test_check(push(r, u8(2)) == PushResult.Pushed, u32(102))
+  test_check(push(r, u8(3)) == PushResult.Pushed, u32(103))
+  test_check(push(r, u8(4)) == PushResult.Pushed, u32(104))
+  test_check(is_full(r), u32(105))
+  test_check(push(r, u8(5)) == PushResult.Full, u32(106))
+  test_check(option_or[u8](pop(r), u8(0)) == u8(1), u32(107))
+  test_check(option_or[u8](pop(r), u8(0)) == u8(2), u32(108))
+  test_check(push(r, u8(6)) == PushResult.Pushed, u32(109))
+  test_check(option_or[u8](peek(r, u32(2)), u8(0)) == u8(6), u32(110))
+  test_check(length(r) == u32(3), u32(111))
+}
+
+TestOverwrite: (): () {
+  store: [1]Ring[u16, 2]
+  r: [*]Ring[u16, 2] = span(&store)
+  test_check(!push_overwrite(r, u16(1)), u32(120))
+  test_check(!push_overwrite(r, u16(2)), u32(121))
+  test_check(push_overwrite(r, u16(3)), u32(122))
+  test_check(option_or[u16](pop(r), u16(0)) == u16(2), u32(123))
+  test_check(option_or[u16](pop(r), u16(0)) == u16(3), u32(124))
+  test_check(is_empty(r), u32(125))
+}
+
+TestRecordElements: (): () {
+  store: [1]Ring[Sample, 3]
+  r: [*]Ring[Sample, 3] = span(&store)
+  test_check(push(r, Sample { id: u16(7), level: u8(1) }) == PushResult.Pushed, u32(130))
+  got: Bool = pop(r) ? | .Some(s) => s.id == u16(7) && s.level == u8(1) | .None => false
+  test_check(got, u32(131))
+}
+
+TestBulk: (): () {
+  store: [1]Ring[u8, 8]
+  r: [*]Ring[u8, 8] = span(&store)
+  src: [6]u8 = [6]u8{ 1, 2, 3, 4, 5, 6 }
+  test_check_eq_u32(write(r, view(&src)), u32(6), u32(140))
+  test_check_eq_u32(write(r, view(&src)), u32(2), u32(141))
+  out: [5]u8
+  test_check_eq_u32(read(r, span(&out)), u32(5), u32(142))
+  test_check(out[0] == u8(1) && out[4] == u8(5), u32(143))
+  test_check_eq_u32(write(r, view(&src)), u32(5), u32(144))
+  rest: [8]u8
+  test_check_eq_u32(read(r, span(&rest)), u32(8), u32(145))
+  // 6, 1, 2 (from the second write's two, then...) checked against the model below
+  test_check(rest[0] == u8(6) && rest[1] == u8(1) && rest[2] == u8(2) && rest[3] == u8(1), u32(146))
+}
+
+// Model-based: the ring against a plain array used as a queue.
+PropertyRingMatchesModel: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]Ring[u8, 5]
+  r: [*]Ring[u8, 5] = span(&store)
+  model: [5]u8
+  model_len: u32 = 0
+  steps: u32 = test_range(choices, data, u32(0), u32(40))
+  i: u32 = 0
+  while i < steps {
+    op: u32 = test_range(choices, data, u32(0), u32(2))
+    op == u32(0) ? {
+      v: u8 = u8_trunc_u32(test_range(choices, data, u32(0), u32(255)))
+      result: PushResult = push(r, v)
+      model_len == u32(5) ? {
+        test_check(result == PushResult.Full, u32(200))
+      } | {
+        test_check(result == PushResult.Pushed, u32(201))
+        model[model_len] = v
+        model_len = model_len + u32(1)
+      }
+    }
+    op == u32(1) ? {
+      got: Option[u8] = pop(r)
+      model_len == u32(0) ? {
+        test_check(absent(got), u32(202))
+      } | {
+        test_check(option_or[u8](got, u8(0)) == model[0], u32(203))
+        k: u32 = 1
+        while k < model_len {
+          model[k - u32(1)] = model[k]
+          k = k + u32(1)
+        }
+        model_len = model_len - u32(1)
+      }
+    }
+    op == u32(2) ? {
+      at: u32 = test_range(choices, data, u32(0), u32(5))
+      seen: Option[u8] = peek(r, at)
+      at < model_len ? {
+        test_check(option_or[u8](seen, u8(0)) == model[at], u32(204))
+      } | {
+        test_check(absent(seen), u32(205))
+      }
+    }
+    test_check_eq_u32(length(r), model_len, u32(206))
+    i = i + u32(1)
+  }
+  model_len == u32(5) ? { testing_classify(u32(1)) }
+  model_len == u32(0) ? { testing_classify(u32(2)) }
+}

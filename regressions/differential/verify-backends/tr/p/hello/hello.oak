@@ -1,0 +1,6 @@
+import("host")
+
+main: (): i32 {
+  ok: Bool = host.host_write_all(host.host_stdout(), text_literal("hello from oak\n"))
+  ok ? 0 | 1
+}

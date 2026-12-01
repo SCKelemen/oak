@@ -1,0 +1,14 @@
+A: type = struct { x: u8 }
+B_C: type = struct { y: u64 }
+A_B: type = struct { p: u64, q: u64 }
+C: type = struct { z: u8 }
+first[T, U]: (a: T, b: U): T = a
+main: (): i32 {
+  a: A = A { x: 1 }
+  bc: B_C = B_C { y: 2 }
+  ab: A_B = A_B { p: 3, q: 4 }
+  c: C = C { z: 5 }
+  r1: A = first(a, bc)
+  r2: A_B = first(ab, c)
+  i32(r1.x) + i32_bits_u32(u32_trunc_u64(r2.q))
+}

@@ -1,0 +1,2 @@
+// EXPECT: reject -- an inner block redeclaring an outer local (no shadowing)
+main: (): i32 = { x: i32 = 1; { x: i32 = 2; _ = x }; x }

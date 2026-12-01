@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal 4294967296 does not fit uint
+main: (): i32 = { x: uint = 4294967296; 0 }

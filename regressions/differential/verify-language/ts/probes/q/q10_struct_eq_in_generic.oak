@@ -1,0 +1,4 @@
+// EXPECT: accept -- == on a struct inside an unconstrained generic (instantiation-time check: is aggregate equality allowed?)
+Point: type = struct { x: u32, y: u32 }
+eq[T]: (a: T, b: T): Bool = a == b
+main: (): i32 = { p: Point = Point { x: 1, y: 2 }; q: Point = Point { x: 1, y: 2 }; eq(p, q) ? 0 | 1 }

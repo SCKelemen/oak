@@ -1,0 +1,8 @@
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+pure: (ch: c.Int): c.Int = ch
+hot: (): i32 forbids { Os.Syscall } = {
+  fs: [1](c.Int) -> c.Int effects { } = [sys]
+  f: (c.Int) -> c.Int effects { } = fs[0]
+  i32(f(c.Int(33)))
+}
+main: (): i32 = hot() == i32(33) ? i32(0) | i32(1)

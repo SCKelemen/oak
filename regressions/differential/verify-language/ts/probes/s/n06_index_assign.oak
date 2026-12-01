@@ -1,0 +1,2 @@
+// EXPECT: reject -- u32 value stored into a [2]u8 element
+main: (): i32 = { x: u32 = 300; xs: [2]u8; xs[0] = x; 0 }

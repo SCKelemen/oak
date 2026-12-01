@@ -1,0 +1,7 @@
+// EXPECT: reject -- spec 25 3a: typed int variable with a fixed-width unsigned operand is an error
+main: (): i32 = {
+  x := 300
+  b: u32 = 1
+  z := x + b
+  0
+}

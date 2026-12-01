@@ -1,0 +1,2 @@
+// EXPECT: reject -- integer + Bool
+main: (): i32 = { x: i32 = 1 + true; 0 }

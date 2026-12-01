@@ -1,0 +1,9 @@
+import(std)
+Opt[T]: type =
+  | Some: T
+  | None
+main: (): i32 {
+  o: Opt[i32] = .Some(4)
+  .Some(v) := o
+  v
+}

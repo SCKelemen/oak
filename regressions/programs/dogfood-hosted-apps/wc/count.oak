@@ -1,0 +1,38 @@
+package main
+
+// Counts is the running state of a wc pass: totals so far, and whether the
+// last byte seen was inside a word (so a word split across two chunks is
+// counted once).
+Counts: type = struct {
+  lines: u64
+  words: u64
+  bytes: u64
+  in_word: Bool
+}
+
+counts_zero: (): Counts = Counts { lines: u64(0), words: u64(0), bytes: u64(0), in_word: false }
+
+// is_space follows C's isspace in the "C" locale: space, \t \n \v \f \r.
+is_space: (b: u8): Bool = b == u8(32) || (b >= u8(9) && b <= u8(13))
+
+// count_byte advances the state by one byte.
+count_byte: (c: Counts, b: u8): Counts {
+  space: Bool = is_space(b)
+  Counts {
+    lines: b == u8(10) ? c.lines + u64(1) | c.lines,
+    words: (!space && !c.in_word) ? c.words + u64(1) | c.words,
+    bytes: c.bytes + u64(1),
+    in_word: !space
+  }
+}
+
+// count_chunk folds count_byte over a chunk.
+count_chunk: (c: Counts, chunk: []u8): Counts {
+  state: Counts = c
+  i: u32 = 0
+  while i < len(chunk) {
+    state = count_byte(state, chunk[i])
+    i = i + u32(1)
+  }
+  state
+}

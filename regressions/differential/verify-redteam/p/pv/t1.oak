@@ -1,0 +1,20 @@
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+get: (i: u8): u8 = TABLE[i]
+oob_read_total: theorem (i: u8) { get(i) <= u8(255) }
+neg: (i: i8): u8 = i < 4 ? TABLE[i] | u8(0)
+neg_index_total: theorem (i: i8) { neg(i) <= u8(255) }
+sub: (i: u8): u8 {
+  v: []u8 = view(&TABLE)
+  s: []u8 = subslice(v, u32(i), u32(2))
+  s[0]
+}
+subslice_total: theorem (i: u8) { sub(i) <= u8(255) }
+wrap: (i: u8): u8 = TABLE[i - u8(1)]
+wrap_total: theorem (i: u8) { wrap(i) <= u8(255) }
+store: (i: u8): u8 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  a[i] = 9
+  a[0]
+}
+store_total: theorem (i: u8) { store(i) <= u8(255) }
+main: (): i32 = 0

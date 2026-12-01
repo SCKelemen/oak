@@ -1,0 +1,9 @@
+// EXPECT: reject -- phantom-indexed struct instantiations are distinct
+Thread: type = struct { }
+Timer: type = struct { }
+Idx[T]: type = struct { raw: u32 }
+use_thread: (i: Idx[Thread]): u32 = i.raw
+main: (): i32 = {
+  t: Idx[Timer] = Idx { raw: 4 }
+  i32(use_thread(t))
+}

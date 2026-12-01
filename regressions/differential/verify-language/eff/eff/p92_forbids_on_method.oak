@@ -1,0 +1,7 @@
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+Dev: type = Uart | Null
+fn (d: Dev) emit(ch: c.Int): c.Int forbids { Os.Syscall } = sys(ch)
+main: (): i32 {
+  d: Dev = Dev.Uart
+  i32(d.emit(c.Int(33))) == i32(33) ? i32(0) | i32(1)
+}

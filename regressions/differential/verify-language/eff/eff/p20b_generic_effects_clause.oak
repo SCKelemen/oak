@@ -1,0 +1,5 @@
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+pure: (ch: c.Int): c.Int = ch
+gdecl[T]: (x: T, ch: c.Int): c.Int effects { Os.Syscall } = ch
+hot: (): i32 forbids { Os.Syscall } = i32(gdecl(u32(1), c.Int(33)))
+main: (): i32 = hot() == i32(33) ? i32(0) | i32(1)

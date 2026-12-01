@@ -1,0 +1,3 @@
+// EXPECT: reject -- record field literal out of range
+P: type = struct { a: u8 }
+main: (): i32 = { p: P = P { a: 256 }; 0 }

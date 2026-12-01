@@ -1,0 +1,2 @@
+// EXPECT: reject -- i32 + u32
+main: (): i32 = { a: i32 = -1; b: u32 = 1; c := a + b; 0 }

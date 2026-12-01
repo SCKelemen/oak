@@ -1,0 +1,4 @@
+// EXPECT: reject -- a parameter shadowing a global
+limit: i32 = 10
+f: (limit: i32): i32 = limit
+main: (): i32 = f(1)

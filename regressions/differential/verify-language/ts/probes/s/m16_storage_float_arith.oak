@@ -1,0 +1,2 @@
+// EXPECT: reject -- arithmetic on the storage type f16 (20-types 11.3.1)
+main: (): i32 = { a: f16; b := a + a; 0 }

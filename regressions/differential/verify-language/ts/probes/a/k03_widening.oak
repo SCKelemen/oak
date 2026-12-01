@@ -1,0 +1,7 @@
+// EXPECT: accept -- implicit same-signedness widening; exit 0
+wide: (x: u64): u64 = x
+main: (): i32 = {
+  a: u8 = 200; b: u32 = a; c: u64 = b; d: i8 = -5; e: i64 = d
+  s: u64 = wide(a) + c
+  (b == 200 && s == 400 && e == -5) ? 0 | 1
+}

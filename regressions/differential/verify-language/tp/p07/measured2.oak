@@ -1,0 +1,9 @@
+package main
+
+GROUPS: u32 (measured: 1, 8) = 4
+
+is_four: theorem () { GROUPS == u32(4) }
+below_five: theorem (x: u8) { GROUPS < u32(5) }
+wide: theorem (x: u32) { x + GROUPS != x + u32(8) }
+
+main: (): i32 = GROUPS == u32(4) ? 0 | 9

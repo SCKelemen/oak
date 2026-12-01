@@ -1,0 +1,23 @@
+package main
+import("host")
+
+Pair: type = struct { secret: [4]u32, table: [4]u32 }
+
+read: (p: [*]Pair, n: i32): u32 = n < i32(4) ? p[0].table[n] | u32(0)
+
+poke: (p: [*]Pair, n: i32, v: u32): () = {
+  assert(n < i32(4))
+  p[0].table[n] = v
+}
+
+main: (): i32 = {
+  box: [1]Pair = [1]Pair{ Pair { secret: [4]u32{ 11, 22, 33, 44 }, table: [4]u32{ 1, 2, 3, 4 } } }
+  n: i32 = i32(0) - i32(2)
+  leaked: u32 = read(span(&box), n)
+  poke(span(&box), n, u32(99))
+  after: u32 = box[0].secret[2]
+  leaked == u32(33) && after == u32(99) ? {
+    host.host_write_all(host.host_stdout(), text_literal("OOB read and write through a guarded signed index\n"))
+    7
+  } | 0
+}

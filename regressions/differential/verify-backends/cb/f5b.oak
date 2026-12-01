@@ -1,0 +1,10 @@
+inv8: (a: u8): Bool = ^a == u8(255)
+gt8: (a: u8): Bool = ^a > u8(7)
+w16: (b: u16): u32 = u32(^b) + u32(1)
+main: (): i32 {
+  bad: i32 = 0
+  bad = inv8(u8(0)) ? bad | bad + 1
+  bad = gt8(u8(0)) ? bad | bad + 2
+  bad = w16(u16(1)) == u32(65535) ? bad | bad + 4
+  bad
+}

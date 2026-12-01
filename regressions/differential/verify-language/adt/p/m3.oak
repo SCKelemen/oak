@@ -1,0 +1,12 @@
+json: tag = { name: string, omit: Bool }
+pb: tag = { field: u32 }
+
+User: type = struct {
+  id(align: 8, json: "user_id", pb: 1): u64
+  score(json: { name: "score", omit: true }): u32
+}
+
+main: (): i32 {
+  u: User = User { id: 1, score: 2 }
+  (u.id == u64(1)) ? 42 | 1
+}

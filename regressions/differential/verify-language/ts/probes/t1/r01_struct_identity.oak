@@ -1,0 +1,8 @@
+// EXPECT: reject -- two named structs with the same shape are distinct
+A: type = struct { x: u8, y: u8 }
+B: type = struct { x: u8, y: u8 }
+f: (b: B): u8 = b.x
+main: (): i32 = {
+  a: A = A { x: 1, y: 2 }
+  i32(f(a))
+}

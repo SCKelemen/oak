@@ -1,0 +1,6 @@
+// EXPECT: reject -- recursive generic ADT by value
+Option[T]: type =
+  | Some: T
+  | None
+Chain: type = struct { next: Option[Chain], n: u8 }
+main: (): i32 = { c: Chain; 0 }

@@ -1,0 +1,4 @@
+main: (): i32 {
+  x: byte = byte(5)
+  x == byte(5) ? 0 | 1
+}

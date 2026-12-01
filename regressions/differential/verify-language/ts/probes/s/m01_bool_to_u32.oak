@@ -1,0 +1,2 @@
+// EXPECT: reject -- Bool initializer for u32
+main: (): i32 = { x: u32 = true; 0 }

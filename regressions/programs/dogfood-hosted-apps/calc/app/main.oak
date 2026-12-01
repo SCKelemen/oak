@@ -1,0 +1,13 @@
+package main
+
+import("host")
+import("example.com/calc/mathlib")
+
+main: (): i32 {
+  span_a: mathlib.Interval[u32] = mathlib.interval_of[u32](u32(30), u32(10))
+  span_b: mathlib.Interval[u32] = mathlib.interval_of[u32](u32(25), u32(40))
+  hull: mathlib.Interval[u32] = mathlib.interval_hull[u32](span_a, span_b)
+  good: Bool = mathlib.gcd(u32(84), u32(36)) == u32(12) && mathlib.midpoint(u32(4294967295), u32(4294967293)) == u32(4294967294) && hull.lo == u32(10) && hull.hi == u32(40) && mathlib.interval_overlaps[u32](span_a, span_b) && mathlib.interval_contains[u32](hull, mathlib.clamp(u32(99), u32(10), u32(40)))
+  _ = host.host_write_all(host.host_stdout(), good ? text_literal("calc: ok\n") | text_literal("calc: WRONG\n"))
+  good ? 0 | 1
+}

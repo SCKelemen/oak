@@ -1,0 +1,7 @@
+// EXPECT: reject -- int + i8 silently typed i8 (implicit narrowing of the int operand)
+main: (): i32 = {
+  x := 300
+  b: i8 = 1
+  w: i8 = x + b
+  i32(w)
+}

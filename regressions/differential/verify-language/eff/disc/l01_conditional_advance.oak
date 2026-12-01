@@ -1,0 +1,8 @@
+spin: (n: u32, go: Bool): u32 {
+  i: u32 = u32(0)
+  while i < n {
+    go ? { i = i + u32(1) } | { }
+  }
+  i
+}
+main: (): i32 = i32_bits_u32(spin(u32(3), false))

@@ -1,0 +1,11 @@
+A: type = struct { n: u8 }
+B: type = struct { n: u8 }
+Tagged[T]: type = struct { v: u64 }
+
+take_a: (t: Tagged[A]): u64 = t.v
+
+main: (): i32 {
+  a: Tagged[A] = Tagged { v: 1 }
+  b: Tagged[B] = Tagged { v: 2 }
+  take_a(b) == u64(2) ? 42 | 1
+}

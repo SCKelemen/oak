@@ -1,0 +1,6 @@
+import("host")
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  host.host_write_all(host.host_stdout(), text_literal("hi\n"))
+  i32(a[2])
+}

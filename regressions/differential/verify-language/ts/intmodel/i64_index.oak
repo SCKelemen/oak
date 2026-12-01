@@ -1,0 +1,6 @@
+// EXPECT: reject -- a u64 binding used as an array index (narrowing to u32)
+main: (): i32 = {
+  xs: [3]i32 = [1, 2, 3]
+  i: u64 = 4294967297
+  xs[i]
+}

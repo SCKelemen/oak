@@ -1,0 +1,4 @@
+// EXPECT: accept -- two type parameters inferred through a function-typed argument
+map1[T, U]: (f: (T) -> U, x: T): U = f(x)
+is_big: (n: u32): Bool = n > 100
+main: (): i32 = map1(is_big, u32(200)) ? 0 | 1

@@ -1,0 +1,4 @@
+// EXPECT: reject -- a Memory.Allocate function passed for an effects { } parameter (OAK-E0105)
+grow: (n: u32): u32 effects { Memory.Allocate } = n + 1
+launch: (step: (u32) -> u32 effects { }, x: u32): u32 = step(x)
+main: (): i32 = { _ = launch(grow, 1); 0 }

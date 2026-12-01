@@ -1,0 +1,3 @@
+// EXPECT: reject -- one const parameter bound to two lengths
+same[N: u32]: (a: [N]u32, b: [N]u32): u32 = a[0] + b[0]
+main: (): i32 = { a: [3]u32 = [1, 2, 3]; b: [4]u32 = [1, 2, 3, 4]; _ = same(a, b); 0 }

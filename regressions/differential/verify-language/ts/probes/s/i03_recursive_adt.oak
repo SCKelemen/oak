@@ -1,0 +1,5 @@
+// EXPECT: reject -- recursive ADT payload by value (no implicit boxing)
+Tree: type =
+  | Leaf
+  | Node: Tree
+main: (): i32 = { t: Tree = .Leaf; 0 }

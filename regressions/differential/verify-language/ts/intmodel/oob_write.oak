@@ -1,0 +1,9 @@
+// EXPECT: reject -- out-of-bounds WRITE from safe code: signed index, upper-bound-only guard
+P: type = struct { a: [4]u8, b: [4]u8 }
+minus: (k: i32): i32 = k - 2
+main: (): i32 = {
+  p: P
+  i: i32 = minus(1)
+  i < 4 ? { p.b[i] = 99 } | {}
+  i32(p.a[3])
+}

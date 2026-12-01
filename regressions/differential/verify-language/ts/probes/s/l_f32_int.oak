@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal 1 does not fit f32
+main: (): i32 = { x: f32 = 1; 0 }

@@ -1,0 +1,8 @@
+IDX: i32 = -3
+S: type = i32 where value < 4
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+get: (i: S): u8 = TABLE[i]
+main: (): i32 {
+  k: i32 = IDX
+  i32(get(S(k)))
+}

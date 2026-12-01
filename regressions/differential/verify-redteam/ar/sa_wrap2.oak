@@ -1,0 +1,4 @@
+// false under Oak's wrapping semantics: u8(200) + u8(100) is 44
+static_assert(u8(200) + u8(100) > u8(250))
+static_assert(u16(u8(255) + u8(1)) == u16(256))
+main: (): i32 = 7

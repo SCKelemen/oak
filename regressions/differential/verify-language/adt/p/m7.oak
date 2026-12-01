@@ -1,0 +1,6 @@
+Meters: type = u32
+main: (): i32 {
+  m: Meters = .u32
+  m ?
+    | .u32 -> 42
+}

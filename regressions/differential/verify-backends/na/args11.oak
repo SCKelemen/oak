@@ -1,0 +1,25 @@
+tail11: (a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, h: u32, i: u32, j: u32, k: u32) -> u32 {
+  total: u32 = i + j
+  total = total ^ k
+  total = total * u32(31) + a
+  total = total + b * u32(3)
+  total = total + c * u32(5)
+  total = total + d * u32(7)
+  total = total + e * u32(11)
+  total = total + f * u32(13)
+  total = total + g * u32(17)
+  total = total + h * u32(19)
+  total = total ^ (i << u32(3))
+  total = total ^ (j << u32(7))
+  total = total ^ (k << u32(11))
+  total
+}
+
+caller: (x: u32, y: u32, z: u32) -> u32 {
+  first: u32 = tail11(x, y, z, x, y, z, x, y, x, y, z)
+  tail11(x, y, z, x, y, z, x, y, z, first, x)
+}
+
+main: () -> i32 = {
+  i32_bits_u32(caller(u32(1), u32(2), u32(3)) & u32(127))
+}

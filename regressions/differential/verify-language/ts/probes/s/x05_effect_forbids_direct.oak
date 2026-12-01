@@ -1,0 +1,4 @@
+// EXPECT: reject -- forbids reaching a declared effect by name (OAK-E0101)
+grow: (n: u32): u32 effects { Memory.Allocate } = n + 1
+hot: (n: u32): u32 forbids { Memory.Allocate } = grow(n)
+main: (): i32 = { _ = hot(1); 0 }

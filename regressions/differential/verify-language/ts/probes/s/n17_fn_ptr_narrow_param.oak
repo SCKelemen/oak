@@ -1,0 +1,4 @@
+// EXPECT: reject -- (u8) -> u8 used as (u32) -> u8 would narrow the caller's argument
+f: (x: u8): u8 = x
+apply: (g: (u32) -> u8, v: u32): u8 = g(v)
+main: (): i32 = { _ = apply(f, 300); 0 }

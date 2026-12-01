@@ -1,0 +1,3 @@
+// EXPECT: reject -- function value u8 result used as u32 result: no implicit variance (different ABI)
+f: (x: u32): u8 = 7
+main: (): i32 = { h: (u32) -> u32 = f; i32_bits_u32(h(3)) }

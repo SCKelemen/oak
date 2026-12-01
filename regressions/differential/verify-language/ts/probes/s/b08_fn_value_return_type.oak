@@ -1,0 +1,3 @@
+// EXPECT: reject -- function value whose result is wider than the type says (u64 -> u32)
+f: (x: u32): u64 = u64(x)
+main: (): i32 = { h: (u32) -> u32 = f; _ = h(3); 0 }

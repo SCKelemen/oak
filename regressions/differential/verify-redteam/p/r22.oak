@@ -1,0 +1,11 @@
+BIG: u16 = 999
+Slot: type = u16 where value < u16(4)
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+get: (i: Slot): u8 = TABLE[i]
+Opt[T]: type = Some: T | None
+ident[T]: (x: T): T = x
+main: (): i32 {
+  a: u16 = ident(BIG)
+  s: Slot = ident(Slot(1))
+  i32(get(s)) + i32(a)
+}
