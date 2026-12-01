@@ -1,0 +1,25 @@
+// A method named in brackets after a value of a sum type, `s[weight](k)`,
+// is refused where code is generated, as the index it is written as:
+// OAK-T1104, at the brackets. A command that generates no code calls the
+// method, so `oak prove` decides the theorem. Found with the call through
+// an index of D32: every command read a name in brackets in callee
+// position as a method, so this shape passed `oak vet` and ran in a
+// session, and no compiled lane lowered it: the build stopped in the C
+// compiler on a marker. Whether the bracketed method is a form is not
+// settled.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// frontend: reject OAK-T1104
+// prove: decided law_weight
+Side: type = Left | Right
+
+fn (s: Side) weight(k: u32): u32 = s ? | .Left => k + u32(1) | .Right => k
+
+lw: (k: u32): u32 {
+  s: Side = .Left
+  s[weight](k)
+}
+
+law_weight: theorem (x: u8) { lw(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = i32_bits_u32(lw(u32(41)))
