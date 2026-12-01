@@ -33,6 +33,9 @@ type twin struct {
 	// Source is the twin's text and Note what was rewritten, for the
 	// message of a difference.
 	Source, Note string
+	// Second is the text of a second file, for a twin that is two files
+	// of one package.
+	Second string
 }
 
 // twinRewrites are the rewrites of the transformations, by name. Each
@@ -58,6 +61,7 @@ var twinRewrites = map[string]func(s *twinSource, draw *rand.Rand) (text, note, 
 	TwinWhileLayout:   func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinWhileLayout) },
 	TwinWhileBraces:   func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinWhileBraces) },
 	TwinRemoveUnused:  func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinRemoveUnused) },
+	TwinParentheses:   func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinParentheses) },
 }
 
 // makeTwins rewrites the source of a program by each transformation that
@@ -78,22 +82,56 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 	path.Write([]byte(program))
 	made := map[string]string{}
 	for _, transformation := range twinTransformations {
-		text, note, why := twinRewrites[transformation.Name](s, rand.New(rand.NewPCG(seed, path.Sum64())))
+		var text, second, note, why string
+		switch steps := twinComposed[transformation.Name]; {
+		case steps != nil:
+			text, note, why = twinCompose(source, steps, seed, path.Sum64())
+		case transformation.Name == TwinSplit:
+			text, second, note, why = s.split()
+		default:
+			text, note, why = twinRewrites[transformation.Name](s, rand.New(rand.NewPCG(seed, path.Sum64())))
+		}
 		switch {
 		case why != "":
 		case text == source:
 			why = "the rewrite is the program as it stands"
-		case made[text] != "":
-			why = "the same text as its twin under " + made[text]
+		case made[text+"\x00"+second] != "":
+			why = "the same text as its twin under " + made[text+"\x00"+second]
 		}
 		if why != "" {
 			none[transformation.Name] = why
 			continue
 		}
-		made[text] = transformation.Name
-		twins = append(twins, twin{Transformation: transformation.Name, Source: text, Note: note})
+		made[text+"\x00"+second] = transformation.Name
+		twins = append(twins, twin{Transformation: transformation.Name, Source: text, Note: note, Second: second})
 	}
 	return twins, none
+}
+
+// twinCompose applies transformations one after the other, each to what
+// the one before made, for the programs the seed draws.
+func twinCompose(source string, steps []string, seed, path uint64) (text, note, none string) {
+	if rand.New(rand.NewPCG(seed, path)).IntN(twinSampleOne) != 0 {
+		return "", "", fmt.Sprintf("not among the programs the seed draws for it, one in %d", twinSampleOne)
+	}
+	text = source
+	var notes []string
+	for _, step := range steps {
+		s, err := readTwinSource(text)
+		if err != nil {
+			return "", "", err.Error()
+		}
+		next, said, why := twinRewrites[step](s, rand.New(rand.NewPCG(seed, path)))
+		if why != "" || next == text {
+			continue
+		}
+		text = next
+		notes = append(notes, step+": "+said)
+	}
+	if len(notes) < 2 {
+		return "", "", "fewer than two of its transformations apply to the program"
+	}
+	return text, strings.Join(notes, "\n"), ""
 }
 
 // twinUnread starts the reason of a program the suite could not read at
@@ -131,6 +169,8 @@ type twinSource struct {
 	blocks  []*ast.BlockStatement
 	matches []*ast.MatchExpression
 	whiles  []*ast.WhileStatement
+	// bodies are the bodies of the functions of the package.
+	bodies []ast.Expression
 	// declared counts the functions and bindings of the package under a
 	// name, of every kind, and scalars holds the result of a function of
 	// the package when it is a number or a Bool.
@@ -177,6 +217,8 @@ type twinStatement struct {
 	shape uint64
 	// line is the line of its first token, 1-based.
 	line int
+	// clause marks the package clause.
+	clause bool
 	// pinned marks a package clause and an import, which stay where they
 	// are. ordered marks a declaration that keeps its place among the
 	// others so marked: a binding, whose initializer may read a constant
@@ -339,7 +381,9 @@ func (s *twinSource) look(program *ast.Program) {
 			entry.line = first.Line
 		}
 		switch statement.(type) {
-		case *ast.PackageStatement, *ast.ImportStatement:
+		case *ast.PackageStatement:
+			entry.pinned, entry.clause = true, true
+		case *ast.ImportStatement:
 			entry.pinned = true
 		case *ast.FunctionStatement, *ast.ADTType, *ast.InterfaceType:
 		default:
@@ -657,6 +701,9 @@ func (s *twinSource) declaration(node any, walk *twinWalk) {
 			name.inPackage++
 		}
 	case *ast.FunctionStatement:
+		if !walk.inBody && walk.opaque == "" && n.Body != nil && !n.Theorem {
+			s.bodies = append(s.bodies, n.Body)
+		}
 		if n.Name != nil && !walk.inBody && !walk.inModule && walk.opaque == "" && n.Receiver == nil {
 			s.declared[n.Name.Value]++
 			if result, named := n.ReturnType.(*ast.Identifier); named && (twinNumbers[result.Value] || result.Value == "Bool") {
@@ -1241,4 +1288,58 @@ func (s *twinSource) append(added string, declarations int) (text, none string) 
 		return "", "the program with the declarations added does not read back as its declarations and the new ones"
 	}
 	return text, ""
+}
+
+// split cuts the program in two files of one package. Files are a storage
+// spelling of a package, not a semantic boundary: all package-level
+// declarations of all files share one package scope
+// (docs/spec/83-modules.md section 2), and an import serves every file
+// (section 3.3). The second file holds the declarations from the middle
+// on, in the order they had, so the two files read one after the other are
+// the program as it was written. They are functions, types and interfaces:
+// the cut moves down past the last declaration that keeps its place among
+// the others, since what the specification says of a binding's order it
+// says of one file (docs/spec/60-effects-allocation.md section 10a). A
+// package clause stands in both files.
+func (s *twinSource) split() (first, second, note, none string) {
+	before, segments, none := s.segments()
+	if none != "" {
+		return "", "", "", none
+	}
+	cut := (len(s.statements) + 1) / 2
+	clause := ""
+	for i, statement := range s.statements {
+		if (statement.pinned || statement.ordered) && i >= cut {
+			cut = i + 1
+		}
+		if statement.clause {
+			if strings.ContainsAny(statement.label, "[ ") || i != 0 {
+				return "", "", "", "a package clause the suite does not copy"
+			}
+			clause = "package " + statement.label + "\n\n"
+		}
+	}
+	if cut < 1 || cut >= len(s.statements) {
+		return "", "", "", "no cut leaves functions, types and interfaces alone for a second file"
+	}
+	first = before + strings.Join(segments[:cut], "")
+	second = clause + strings.Join(segments[cut:], "")
+
+	// The two files read back as the declarations of the program, in order.
+	was := s.printed()
+	one, err := twinReread(first)
+	if err != nil {
+		return "", "", "", "the first file does not read back: " + err.Error()
+	}
+	two, err := twinReread(second)
+	if err != nil {
+		return "", "", "", "the second file does not read back: " + err.Error()
+	}
+	if clause != "" && len(two) > 0 {
+		two = two[1:]
+	}
+	if !slices.Equal(slices.Concat(one, two), was) {
+		return "", "", "", "the two files do not read back as the declarations of the program"
+	}
+	return first, second, fmt.Sprintf("in a second file: the declarations from %s on", s.statements[cut].label), ""
 }

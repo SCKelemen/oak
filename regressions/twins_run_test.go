@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -18,7 +19,17 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/SCKelemen/oak/repl"
 )
+
+// envTwinSession turns the session lane off with 0: the twins are then put
+// to the build lane alone.
+const envTwinSession = "OAK_REGRESSIONS_TWINS_SESSION"
+
+// The time limits of a session, shortest first, as for a build: a session
+// stopped at one limit is tried again at the next.
+var twinSessionLimits = []time.Duration{20 * time.Second, time.Minute}
 
 // twinRun is one run of TestTwins.
 type twinRun struct {
@@ -30,32 +41,46 @@ type twinRun struct {
 	findings []twinFinding
 	update   bool
 	seed     uint64
+	// session says that the twins are put to the session lane too.
+	session bool
 
 	mu sync.Mutex
 	// made counts the twins of each transformation, and observed holds
-	// what each twin that gave a result did, by the key of its line.
+	// what each twin that gave a result did on a lane, by the key of its
+	// line.
 	made     map[string]int
 	observed map[string]string
-	// lines are the twins that did not give what is recorded.
+	// lines are the twins that did not give what their original gives.
 	lines []twinLine
-	// unresolved counts the twins that gave no result and stale the
-	// programs that do not give their own line.
+	// unresolved counts the observations that gave no result and stale
+	// the programs that do not give their own line.
 	unresolved, stale int
-	originals         map[string]*twinOriginal
+	// answered counts the twins the session lane compared.
+	answered  int
+	originals map[string]*twinOriginal
 }
 
 // twinOriginal is what a program does when it is observed as its twins
-// are, which is asked once, when a twin of it differs.
+// are: built in a copy, which is asked once, when a twin of it differs,
+// and read by the session, which is asked for the first of its twins that
+// the session is given.
 type twinOriginal struct {
-	once    sync.Once
+	built   sync.Once
 	outcome string
 	log     string
 	err     error
+
+	asked  sync.Once
+	answer string
+	// speaks says that the session runs the program: its answer is a value
+	// or a trap, and no diagnostic.
+	speaks bool
 }
 
 // twinWork is one twin to observe.
 type twinWork struct {
 	program, source string
+	module          *twinModule
 	twin            twin
 }
 
@@ -63,18 +88,20 @@ type twinWork struct {
 // built in each way the suite has that keeps its meaning
 // (twins/README.md), builds each twin with the compiler under test at its
 // defaults, runs it, and holds it to the line of the expected file for the
-// original. It takes minutes, so it runs on request:
+// original. A twin that keeps the order of its declarations is also read
+// by the session, the interpreter, and held to what the session says of
+// the original. It takes minutes, so it runs on request:
 //
 //	OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
 //
-// A twin that does not give that line fails unless the ledger has the
-// difference, and a line of the ledger whose twin gives the recorded
-// result again fails too. With OAK_REGRESSIONS_TWINS=update neither fails:
-// the differences are written to the ledger instead. A twin that gave no
-// result (a build that was stopped at its last time limit, a command that
-// did not start) fails in both modes.
+// A twin that does not give what its original gives fails unless the
+// ledger has the difference, and a line of the ledger whose twin gives the
+// original's result again fails too. With OAK_REGRESSIONS_TWINS=update
+// neither fails: the differences are written to the ledger instead. A twin
+// that gave no result (a build that was stopped at its last time limit, a
+// command that did not start) fails in both modes.
 func TestTwins(t *testing.T) {
-	r := &twinRun{seed: DefaultTwinSeed, made: map[string]int{}, observed: map[string]string{}, originals: map[string]*twinOriginal{}}
+	r := &twinRun{seed: DefaultTwinSeed, session: true, made: map[string]int{}, observed: map[string]string{}, originals: map[string]*twinOriginal{}}
 	switch mode := os.Getenv(envTwins); mode {
 	case "":
 		t.Skipf("the twins take minutes and run on request: set %s=1 (%s/README.md)", envTwins, TwinsDir)
@@ -93,6 +120,16 @@ func TestTwins(t *testing.T) {
 	}
 	if r.update && r.seed != DefaultTwinSeed {
 		t.Fatalf("%s=update records the twins of the seed %d; a run with %s=%d compares and does not record", envTwins, DefaultTwinSeed, envTwinSeed, r.seed)
+	}
+	switch text := os.Getenv(envTwinSession); text {
+	case "", "1":
+	case "0":
+		r.session = false
+		if r.update {
+			t.Fatalf("%s=update records both lanes; a run with %s=0 compares and does not record", envTwins, envTwinSession)
+		}
+	default:
+		t.Fatalf("%s=%q: 0 leaves the session lane out", envTwinSession, text)
 	}
 	jobs := defaultJobs
 	if text := os.Getenv(envJobs); text != "" {
@@ -129,12 +166,16 @@ func TestTwins(t *testing.T) {
 	work := map[string][]twinWork{}
 	for _, program := range programs {
 		source := string(read(filepath.FromSlash(program)))
+		module, _, err := twinModuleOf(".", program)
+		if err != nil {
+			t.Fatal(err)
+		}
 		twins, none := makeTwins(program, source, r.seed)
 		if why := none[TwinRenameLocals]; strings.HasPrefix(why, twinUnread) {
 			t.Errorf("%s is recorded as built, and %s", program, why)
 		}
 		for _, twin := range twins {
-			work[twin.Transformation] = append(work[twin.Transformation], twinWork{program, source, twin})
+			work[twin.Transformation] = append(work[twin.Transformation], twinWork{program, source, module, twin})
 			r.made[twin.Transformation]++
 		}
 	}
@@ -153,7 +194,7 @@ func TestTwins(t *testing.T) {
 		t.Logf("%s was recorded on %s and this host is %s: a twin is held to what the original does there (%s/README.md, \"Another host\")",
 			ExpectedFile, r.expected.Host, host, TwinsDir)
 	}
-	t.Logf("the shuffles are drawn from the seed %d", r.seed)
+	t.Logf("the shuffles and the samples are drawn from the seed %d", r.seed)
 	started := time.Now()
 	// Cleanup runs after the parallel twins have finished.
 	t.Cleanup(func() { r.finish(t, len(programs), work, time.Since(started)) })
@@ -171,14 +212,74 @@ func TestTwins(t *testing.T) {
 	}
 }
 
-// twin observes one twin and holds it to the line of its original.
-func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
-	program, transformation := item.program, item.twin.Transformation
-	want, _ := r.expected.Result(program)
-	recorded := twinOutcome(want, "")
-	name := fmt.Sprintf("%04d-%s", index, strings.ReplaceAll(differentialName(program), "/", "__"))
-	gave, log, err := r.observe(t.Context(), filepath.Join(r.d.h.root, "twins", transformation, name), program, item.twin.Source)
+// twinSessionReads reports a transformation whose twins the session can
+// read when it reads the original: the session takes its input in order,
+// one declaration after the other, so a twin whose declarations stand in
+// another order, or in two files, is not for it.
+func twinSessionReads(transformation string) bool {
+	switch transformation {
+	case TwinReverse, TwinShuffle, TwinSplit, TwinRenameReorder, TwinAddReorder:
+		return false
+	}
+	return true
+}
 
+// twin observes one twin and holds it to its original: on the build lane
+// to the line of the expected file, on the session lane to what the
+// session says of the original.
+func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
+	want, _ := r.expected.Result(item.program)
+	name := fmt.Sprintf("%04d-%s", index, strings.ReplaceAll(differentialName(item.program), "/", "__"))
+	work := filepath.Join(r.d.h.root, "twins", item.twin.Transformation, name)
+
+	gave, log, err := r.observe(t.Context(), work, item, item.twin)
+	r.hold(t, item, twinLaneBuild, twinOutcome(want, ""), gave, log, err, func() (string, string, error) {
+		original := r.original(item)
+		original.built.Do(func() {
+			original.outcome, original.log, original.err = r.observe(t.Context(), work+"-original", item, twin{Source: item.source})
+		})
+		return original.outcome, original.log, original.err
+	})
+
+	if !r.session || item.module != nil || !twinSessionReads(item.twin.Transformation) {
+		return
+	}
+	original := r.original(item)
+	original.asked.Do(func() {
+		answer, err := r.ask(t.Context(), work+"-original-session", item.source)
+		original.answer, original.speaks = answer, err == nil && !strings.Contains(answer, "error[")
+	})
+	if !original.speaks {
+		// The session does not run the original: it gives nothing to hold
+		// a twin to.
+		return
+	}
+	answer, err := r.ask(t.Context(), work+"-session", item.twin.Source)
+	r.mu.Lock()
+	r.answered++
+	r.mu.Unlock()
+	r.hold(t, item, twinLaneSession, original.answer, answer, "", err, nil)
+}
+
+// original returns the record of a program observed as its twins are.
+func (r *twinRun) original(item twinWork) *twinOriginal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	original := r.originals[item.program]
+	if original == nil {
+		original = &twinOriginal{}
+		r.originals[item.program] = original
+	}
+	return original
+}
+
+// hold compares what a twin gave on a lane with what its original gives
+// there and with the ledger. again, when there is one, observes the
+// original the way the twin was observed: a twin that differs says
+// something of the twin only when the original still gives what is
+// recorded for it.
+func (r *twinRun) hold(t *testing.T, item twinWork, lane, recorded, gave, log string, err error, again func() (string, string, error)) {
+	program, transformation := item.program, item.twin.Transformation
 	rerun := fmt.Sprintf("go test ./regressions -run '^TestTwins$/^%s$/^%s$' -count=1", transformation, strings.ReplaceAll(differentialName(program), "/", "$/^"))
 	if r.seed != DefaultTwinSeed {
 		rerun = fmt.Sprintf("%s=%d %s", envTwinSeed, r.seed, rerun)
@@ -187,111 +288,157 @@ func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
 		r.mu.Lock()
 		r.unresolved++
 		r.mu.Unlock()
-		t.Fatalf("no result: %v%s\nThe machine or the test decided this, not the twin, and nothing is recorded for it. Run it again: %s=1 %s",
-			err, shown(log), envTwins, rerun)
+		t.Errorf("no result on the %s lane: %v%s\nThe machine or the test decided this, not the twin, and nothing is recorded for it. Run it again: %s=1 %s",
+			lane, err, shown(log), envTwins, rerun)
+		return
 	}
-	key := twinLine{Program: program, Transformation: transformation}.key()
-	line, known := r.ledger.line(program, transformation)
-	// The shuffles of the ledger are those of its seed.
-	held := transformation != TwinShuffle || r.seed == r.ledger.Seed
+	differs := twinLine{Program: program, Transformation: transformation, Lane: lane, Recorded: recorded, Gave: gave}
+	line, known := r.ledger.line(program, transformation, lane)
+	// The shuffles and the samples of the ledger are those of its seed.
+	held := r.seed == r.ledger.Seed || (transformation != TwinShuffle && twinComposed[transformation] == nil)
 	if gave == recorded {
 		r.mu.Lock()
-		r.observed[key] = gave
+		r.observed[differs.key()] = gave
 		r.mu.Unlock()
 		if known && held && !r.update {
-			t.Errorf("the twin gives what is recorded for the program, and %s has a line that says it gave\n  %s\nA line that no longer differs leaves the ledger, with the finding that claimed it when that was its last (%s): %s=update %s",
-				TwinLedgerFile, line.Gave, TwinFindingsFile, envTwins, rerun)
+			t.Errorf("on the %s lane the twin gives what its original gives, and %s has a line that says it gave\n  %s\nA line that no longer differs leaves the ledger, with the finding that claimed it when that was its last (%s): %s=update %s",
+				lane, TwinLedgerFile, line.Gave, TwinFindingsFile, envTwins, rerun)
 		}
 		return
 	}
 
-	// The twin differs. That says something of the twin only when the
-	// program still does what is recorded for it, observed as the twin was.
-	original := r.original(t.Context(), index, item)
-	switch {
-	case original.err != nil:
-		r.mu.Lock()
-		r.unresolved++
-		r.mu.Unlock()
-		t.Fatalf("the twin gave\n  %s\nand the program, observed the same way to compare, gave no result: %v%s\nRun it again: %s=1 %s",
-			gave, original.err, shown(original.log), envTwins, rerun)
-	case original.outcome != recorded:
-		r.mu.Lock()
-		r.stale++
-		r.mu.Unlock()
-		t.Fatalf("the program itself does not give what %s records for it\n  recorded: %s\n  gave:     %s%s\nThat is the result differential's to report (%s/README.md), and nothing is said of the twin, which gave\n  %s",
-			ExpectedFile, recorded, original.outcome, shown(original.log), DifferentialDir, gave)
+	if again != nil {
+		outcome, originalLog, err := again()
+		switch {
+		case err != nil:
+			r.mu.Lock()
+			r.unresolved++
+			r.mu.Unlock()
+			t.Errorf("the twin gave\n  %s\nand the program, observed the same way to compare, gave no result: %v%s\nRun it again: %s=1 %s",
+				gave, err, shown(originalLog), envTwins, rerun)
+			return
+		case outcome != recorded:
+			r.mu.Lock()
+			r.stale++
+			r.mu.Unlock()
+			t.Errorf("the program itself does not give what %s records for it\n  recorded: %s\n  gave:     %s%s\nThat is the result differential's to report (%s/README.md), and nothing is said of the twin, which gave\n  %s",
+				ExpectedFile, recorded, outcome, shown(originalLog), DifferentialDir, gave)
+			return
+		}
 	}
-	differs := judgeTwinLine(twinLine{Program: program, Transformation: transformation, Recorded: recorded, Gave: gave}, r.findings)
+	differs = judgeTwinLine(differs, r.findings)
 	r.mu.Lock()
-	r.observed[key] = gave
+	r.observed[differs.key()] = gave
 	r.lines = append(r.lines, differs)
 	r.mu.Unlock()
 
 	about := twinTransformations[twinTransformationNamed(transformation)]
-	account := fmt.Sprintf("  program:  %s\n  recorded: %s\n  the twin: %s\n  %s: %s\n  It keeps the meaning by %s.\n  %s%s",
-		program, recorded, gave, transformation, about.Does, about.Keeps, item.twin.Note, shown(log))
+	account := fmt.Sprintf("  program:      %s\n  lane:         %s\n  the original: %s\n  the twin:     %s\n  %s: %s\n  It keeps the meaning by %s.\n  %s%s",
+		program, lane, recorded, gave, transformation, about.Does, about.Keeps, item.twin.Note, shown(log))
 	keep := fmt.Sprintf("To have the twin's source, name a directory to keep it in: %s=<dir> %s=1 %s", envKeep, envTwins, rerun)
 	switch {
 	case r.update:
 		// The line is written when every twin has finished.
 		t.Logf("differs, and is recorded\n%s", account)
 	case !known || !held:
-		t.Errorf("a twin does not give what its original is recorded to give\n%s\nEither the transformation does not keep the meaning of this program, and it is the suite that is repaired; or it does, and this is a finding: record it (%s=update %s) and say in %s what the specification gives. %s",
+		t.Errorf("a twin does not give what its original gives\n%s\nEither the transformation does not keep the meaning of this program, and it is the suite that is repaired; or it does, and this is a finding: record it (%s=update %s) and say in %s what the specification gives. %s",
 			account, envTwins, rerun, TwinFindingsFile, keep)
 	case line.Recorded != recorded || line.Gave != gave:
-		t.Errorf("a twin that is known to differ differs another way\n%s\n  %s has: recorded %s, the twin %s (%s)\nIf the change is meant, record it and say why in the pull request: %s=update %s. %s",
+		t.Errorf("a twin that is known to differ differs another way\n%s\n  %s has: the original %s, the twin %s (%s)\nIf the change is meant, record it and say why in the pull request: %s=update %s. %s",
 			account, TwinLedgerFile, line.Recorded, line.Gave, line.Finding, envTwins, rerun, keep)
 	default:
-		t.Logf("differs as %s records (%s): %s", TwinLedgerFile, line.Finding, gave)
+		t.Logf("differs on the %s lane as %s records (%s): %s", lane, TwinLedgerFile, line.Finding, gave)
 	}
 }
 
-// original observes a program as its twins are observed: its text, in a
-// directory of its own. It is asked once for a program.
-func (r *twinRun) original(ctx context.Context, index int, item twinWork) *twinOriginal {
-	r.mu.Lock()
-	original := r.originals[item.program]
-	if original == nil {
-		original = &twinOriginal{}
-		r.originals[item.program] = original
+// lay writes a twin's files under dir and returns what `oak build` is
+// given: the file, for a twin of one file; the directory, for one of two.
+// A program that stands in a module is laid out in a copy of the module
+// and of the directories its manifest replaces dependencies with, beside
+// one another as they are.
+func (r *twinRun) lay(dir string, item twinWork, made twin) (target string, err error) {
+	file := filepath.Join(dir, path.Base(item.program))
+	if item.module != nil {
+		for _, copied := range append([]string{item.module.Root}, item.module.Beside...) {
+			if err := copyTree(filepath.FromSlash(copied), filepath.Join(dir, path.Base(copied))); err != nil {
+				return "", err
+			}
+		}
+		inside, err := filepath.Rel(filepath.FromSlash(item.module.Root), filepath.FromSlash(item.program))
+		if err != nil {
+			return "", err
+		}
+		file = filepath.Join(dir, path.Base(item.module.Root), inside)
+	} else if made.Second != "" {
+		// A package is a directory.
+		file = filepath.Join(dir, strings.TrimSuffix(path.Base(item.program), ".oak"), path.Base(item.program))
 	}
-	r.mu.Unlock()
-	original.once.Do(func() {
-		name := fmt.Sprintf("%s-%04d-%s", item.twin.Transformation, index, strings.ReplaceAll(differentialName(item.program), "/", "__"))
-		original.outcome, original.log, original.err = r.observe(ctx, filepath.Join(r.d.h.root, "twins", "original", name), item.program, item.source)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return "", err
+	}
+	if made.Second == "" {
+		return file, os.WriteFile(file, []byte(made.Source), 0o644)
+	}
+	// Two files of one package, read in the order of their names.
+	if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	stem := strings.TrimSuffix(file, ".oak")
+	for i, text := range []string{made.Source, made.Second} {
+		if err := os.WriteFile(fmt.Sprintf("%s_%d.oak", stem, i+1), []byte(text), 0o644); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Dir(file), nil
+}
+
+// copyTree copies the files of a directory, and of the directories under
+// it, to another.
+func copyTree(from, to string) error {
+	return filepath.WalkDir(from, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		inside, err := filepath.Rel(from, file)
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(filepath.Join(to, inside), 0o755)
+		}
+		content, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(to, inside), content, 0o644)
 	})
-	return original
 }
 
-// observe builds a text as the program of the given path with the compiler
-// under test and runs what was built, the way the result differential
-// observes a program (differential.observe): the same commands, the same
-// time limits, the same reading of how each ended. The text is written to
-// a file of the program's name in a directory of its own, and what was
-// built runs in an empty one beside it. gave is what happened, as
-// twinOutcome writes it. log is what explains it: the compiler's output for
-// a twin that was not built, the program's standard error otherwise. An
-// error means there is no result: the machine or the test, not the text,
-// decided the outcome.
+// observe builds a twin with the compiler under test and runs what was
+// built, the way the result differential observes a program
+// (differential.observe): the same commands, the same time limits, the
+// same reading of how each ended. The twin is written to a directory of
+// its own, and what was built runs in an empty one beside it. gave is what
+// happened, as twinOutcome writes it. log is what explains it: the
+// compiler's output for a twin that was not built, the program's standard
+// error otherwise. An error means there is no result: the machine or the
+// test, not the twin, decided the outcome.
 //
 // One thing is read another way. A compiler that ends with neither an
 // executable nor a refusal has no result in the differential, where no
 // line could record it. Here it is one, since the original was built.
-func (r *twinRun) observe(ctx context.Context, work, program, text string) (gave, log string, err error) {
+func (r *twinRun) observe(ctx context.Context, work string, item twinWork, made twin) (gave, log string, err error) {
 	d := r.d
-	result := Result{Path: program, Exit: NotRun, Digest: NotRun}
+	result := Result{Path: item.program, Exit: NotRun, Digest: NotRun}
 	if err := os.RemoveAll(work); err != nil {
 		return "", "", err
 	}
-	source := filepath.Join(work, "source", path.Base(program))
 	run := filepath.Join(work, "run")
-	for _, dir := range []string{filepath.Dir(source), run} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return "", "", err
-		}
+	if err := os.MkdirAll(run, 0o755); err != nil {
+		return "", "", err
 	}
-	if err := os.WriteFile(source, []byte(text), 0o644); err != nil {
+	source, err := r.lay(filepath.Join(work, "source"), item, made)
+	if err != nil {
 		return "", "", err
 	}
 	binary := filepath.Join(run, "program")
@@ -315,7 +462,7 @@ func (r *twinRun) observe(ctx context.Context, work, program, text string) (gave
 			break
 		}
 	}
-	d.slowest(&d.slowBuild, program, time.Since(started))
+	d.slowest(&d.slowBuild, item.program, time.Since(started))
 	log = build.output()
 	switch {
 	case ctx.Err() != nil:
@@ -354,7 +501,7 @@ func (r *twinRun) observe(ctx context.Context, work, program, text string) (gave
 		}
 	}
 	if !ended.timedOut {
-		d.slowest(&d.slowRun, program, time.Since(started))
+		d.slowest(&d.slowRun, item.program, time.Since(started))
 	}
 	log = string(stderr.data)
 	switch {
@@ -377,13 +524,77 @@ func (r *twinRun) observe(ctx context.Context, work, program, text string) (gave
 	return twinOutcome(result, ""), log, nil
 }
 
+// ask gives a program to the session, `oak repl`, on its standard input,
+// one declaration after the other as the file has them, and then `main()`.
+// It returns what the session answered to that (twinAnswer). The session
+// is the interpreter that also decides theorems, so its answer is the
+// interpreter's value of the program.
+func (r *twinRun) ask(ctx context.Context, work, text string) (answer string, err error) {
+	if err := os.RemoveAll(work); err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(work)
+	input := strings.TrimRight(text, "\n") + "\n\nmain()\n"
+	// Values go to standard output and errors to standard error: one
+	// stream keeps them in order.
+	var output head
+	var session ran
+	for _, limit := range twinSessionLimits {
+		output = head{limit: 1 << 20}
+		session = r.d.within(ctx, limit, work, func(cmd *exec.Cmd) {
+			cmd.Stdin = strings.NewReader(input)
+			cmd.Stdout, cmd.Stderr = &output, &output
+		}, r.d.h.oak, "repl")
+		if !stopped(session) || ctx.Err() != nil {
+			break
+		}
+	}
+	switch {
+	case ctx.Err() != nil:
+		return "", fmt.Errorf("the test was stopped during the session: %v", context.Cause(ctx))
+	case session.err != nil:
+		return "", fmt.Errorf("`oak repl` did not start: %v", session.err)
+	case session.timedOut:
+		// A slow machine is not an answer.
+		return "", fmt.Errorf("`oak repl` was stopped at each of its %d time limits, the last of them %s", len(twinSessionLimits), twinSessionLimits[len(twinSessionLimits)-1])
+	case session.signal == syscall.SIGKILL:
+		return "", errors.New("`oak repl` was killed (SIGKILL), and not by this test")
+	case session.signal != 0:
+		return "ends on " + signalName(session.signal), nil
+	}
+	return twinAnswer(string(output.data)), nil
+}
+
+// twinAnswer reads from what a session printed what it answered to the
+// last thing it was given: what stands between its last two prompts, on
+// one line and no longer than a line of the ledger can well hold.
+func twinAnswer(transcript string) string {
+	parts := strings.Split(transcript, repl.PROMPT)
+	if len(parts) < 3 {
+		return "says nothing"
+	}
+	answer := strings.Join(strings.Fields(parts[len(parts)-2]), " ")
+	if answer == "" {
+		return "says nothing"
+	}
+	if len(answer) > 160 {
+		answer = answer[:160] + "..."
+	}
+	return "says " + answer
+}
+
 // finish reports the run and, with update, writes the ledger.
 func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork, wall time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	differ := map[string]int{}
+	lanes := map[string]int{}
 	for _, line := range r.lines {
 		differ[line.Transformation]++
+		lanes[line.Lane]++
 	}
 	total := 0
 	var each []string
@@ -391,8 +602,8 @@ func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork,
 		total += r.made[transformation.Name]
 		each = append(each, fmt.Sprintf("%s %d (%d differ)", transformation.Name, r.made[transformation.Name], differ[transformation.Name]))
 	}
-	t.Logf("seed %d: %d twins of %d programs: %s. Gave a result: %d; differ from %s: %d; without a result: %d; of a program that does not give its own line: %d. %s wall, %s CPU in the commands run; the longest build took %s, and the longest run of a twin that ended %s",
-		r.seed, total, programs, strings.Join(each, ", "), len(r.observed), ExpectedFile, len(r.lines), r.unresolved, r.stale,
+	t.Logf("seed %d: %d twins of %d programs: %s. Differ on the build lane: %d; on the session lane, which compared %d twins: %d; observations without a result: %d; of a program that does not give its own line: %d. %s wall, %s CPU in the commands run; the longest build took %s, and the longest run of a twin that ended %s",
+		r.seed, total, programs, strings.Join(each, ", "), lanes[twinLaneBuild], r.answered, lanes[twinLaneSession], r.unresolved, r.stale,
 		wall.Round(100*time.Millisecond), time.Duration(r.d.h.cpu.Load()).Round(100*time.Millisecond), r.d.slowBuild, r.d.slowRun)
 	if !r.update {
 		return
@@ -402,13 +613,23 @@ func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork,
 	// twins a -run pattern left out or that gave none are kept, and those
 	// of twins that are not made any more are dropped.
 	made := map[string]bool{}
+	twins := 0
 	for _, items := range work {
 		for _, item := range items {
-			made[twinLine{Program: item.program, Transformation: item.twin.Transformation}.key()] = true
+			twins++
+			for _, lane := range []string{twinLaneBuild, twinLaneSession} {
+				made[twinLine{Program: item.program, Transformation: item.twin.Transformation, Lane: lane}.key()] = true
+			}
 		}
 	}
 	host := runtime.GOOS + "/" + runtime.GOARCH
-	if r.ledger.Host != "" && host != r.ledger.Host && len(r.observed) != len(made) {
+	built := 0
+	for key := range r.observed {
+		if strings.HasSuffix(key, "\t"+twinLaneBuild) {
+			built++
+		}
+	}
+	if r.ledger.Host != "" && host != r.ledger.Host && built != twins {
 		t.Errorf("%s was recorded on %s and this host is %s: its lines cannot be replaced a few at a time; record every twin here, or none", TwinLedgerFile, r.ledger.Host, host)
 		return
 	}
@@ -435,4 +656,20 @@ func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork,
 		return
 	}
 	t.Logf("wrote %s: %d lines, of which %d observed in this run and %d kept; %d of twins that are not made any more removed", TwinLedgerFile, len(ledger.Lines), len(r.lines), kept, dropped)
+}
+
+// TestTwinAnswer holds the reading of what a session printed: the answer
+// to the last input stands between the last two prompts.
+func TestTwinAnswer(t *testing.T) {
+	for transcript, want := range map[string]string{
+		repl.PROMPT + ": fn(u32) -> u32\n" + repl.PROMPT + repl.PROMPT + "42\n" + repl.PROMPT + "\nGoodbye!\n":                                       "says 42",
+		repl.PROMPT + ": fn() -> i32\n" + repl.PROMPT + "ERROR: assertion failed\n" + repl.PROMPT + "\nGoodbye!\n":                                   "says ERROR: assertion failed",
+		repl.PROMPT + "typecheck failed:\n\terror[OAK-T1001]: repl.oak:3:19: [type error] undefined variable: main\n" + repl.PROMPT + "\nGoodbye!\n": "says typecheck failed: error[OAK-T1001]: repl.oak:3:19: [type error] undefined variable: main",
+		repl.PROMPT + repl.PROMPT + "\nGoodbye!\n": "says nothing",
+		"": "says nothing",
+	} {
+		if got := twinAnswer(transcript); got != want {
+			t.Errorf("the answer read from %q is %q, want %q", transcript, got, want)
+		}
+	}
 }

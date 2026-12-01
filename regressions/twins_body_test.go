@@ -64,9 +64,18 @@ func (s *twinSource) plan() {
 	s.planTails()
 	s.planWhiles()
 	s.planRemovals()
+	s.planParentheses()
 	// The tree is lowered when the parser goes on: nothing reads it again.
-	s.blocks, s.matches, s.whiles = nil, nil, nil
+	s.blocks, s.matches, s.whiles, s.bodies = nil, nil, nil, nil
 }
+
+// twinAnotherTree is why a twin is not made when its tree is not the
+// original's and the transformation is one of two spellings the
+// specification gives one tree: a conditional and its match, a block in
+// braces and by indentation, an operand in parentheses. TestTwinsFiles
+// fails for it: either the parser reads the two spellings as two trees,
+// which is a finding, or the rewrite is wrong.
+const twinAnotherTree = "the twin does not read as the tree of the original"
 
 // edited applies the plan of a transformation and reads the twin again.
 func (s *twinSource) edited(name string) (text, note, none string) {
@@ -96,8 +105,11 @@ func (s *twinSource) edited(name string) (text, note, none string) {
 		return "", "", "the rewritten program does not read back as the same declarations"
 	}
 	for i, statement := range again.statements {
-		if statement.label != s.statements[i].label || (plan.same && statement.shape != s.statements[i].shape) {
+		if statement.label != s.statements[i].label {
 			return "", "", "the rewritten program does not read back as the same declarations"
+		}
+		if plan.same && statement.shape != s.statements[i].shape {
+			return "", "", twinAnotherTree
 		}
 	}
 	spelled := map[string]int{}
@@ -590,7 +602,11 @@ func (s *twinSource) planTails() {
 		// A brace on the line after a name or a closing bracket is read with
 		// it, as the record literal of a type (`Point` and then `{`): the
 		// new block begins after a statement that ends in neither.
-		for begin < end && (s.tokens[lasts[begin-1]].TokenKind == token.IDENT || s.tokens[lasts[begin-1]].TokenKind == token.RBRACK) {
+		// And braces whose content reads as record syntax are a record: a
+		// name and a colon, and then a comma or the closing brace before
+		// any `=` (section 4c; parser.recordLiteralAhead).
+		for begin < end && (s.tokens[lasts[begin-1]].TokenKind == token.IDENT || s.tokens[lasts[begin-1]].TokenKind == token.RBRACK ||
+			s.readsAsRecord(firsts[begin], lasts[end-1])) {
 			begin++
 		}
 		if begin >= end {
@@ -612,6 +628,47 @@ func (s *twinSource) planTails() {
 		plan.notes = append(plan.notes, fmt.Sprintf("in a block of their own: lines %d to %d", s.tokens[firsts[begin]].Line, s.tokens[lasts[end-1]].Line))
 	}
 	s.plans[TwinBlockTail] = plan
+}
+
+// readsAsRecord reports whether the tokens from first to last, put in
+// braces in statement position, are read as a record and not as a block
+// (docs/spec/10-syntax.md section 4c): a name and a colon followed, outside
+// any bracket, by a comma or by the closing brace before any `=`, `:=` or
+// `;`; or a name and a `|`.
+func (s *twinSource) readsAsRecord(first, last int) bool {
+	if s.tokens[first].TokenKind != token.IDENT || first+1 > last {
+		return false
+	}
+	switch s.tokens[first+1].TokenKind {
+	case token.PIPE:
+		return true
+	case token.COLON:
+	default:
+		return false
+	}
+	depth := 0
+	for _, tok := range s.tokens[first+2 : last+1] {
+		switch tok.TokenKind {
+		case token.LPAREN, token.LBRACK, token.LBRACE:
+			depth++
+		case token.RPAREN, token.RBRACK:
+			depth--
+		case token.RBRACE:
+			if depth == 0 {
+				return true
+			}
+			depth--
+		case token.COMMA:
+			if depth == 0 {
+				return true
+			}
+		case token.ASSIGN, token.COLON_ASSIGN, token.SEMI:
+			if depth == 0 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // planWhiles writes each loop body in braces by indentation, and each one
@@ -785,4 +842,207 @@ func twinInert(value ast.Expression) bool {
 		return named && twinNumbers[callee.Value] && len(v.Arguments) == 1 && twinInert(v.Arguments[0]) && v.Arguments[0] != nil
 	}
 	return false
+}
+
+// twinGrouped are the operators whose operands the suite puts in
+// parentheses: those of arithmetic, of comparison, of logic and of bits.
+var twinGrouped = map[string]bool{
+	"+": true, "-": true, "*": true, "/": true, "%": true,
+	"==": true, "!=": true, "<": true, "<=": true, ">": true, ">=": true,
+	"&&": true, "||": true, "&": true, "|": true, "^": true, "<<": true, ">>": true,
+}
+
+// planParentheses puts every operand of an operator, every argument of a
+// call and every index in parentheses. The specification says of
+// parentheses that they group, and that the grouping of an expression is
+// exactly its parse tree (docs/spec/20-types.md section 11.3, "Grouping
+// and evaluation order are semantics"); an operand that is one already is
+// grouped as it was. The tree has no node for a parenthesis, so the twin
+// is held to having the original's tree, and a parser that reads the two
+// as two trees is found without a compiler.
+//
+// Three things the syntax chapter says of a parenthesis bound the rewrite
+// (docs/spec/10-syntax.md): a line that begins with one begins a statement
+// (section 4a), so an operand that begins its line is left as it is;
+// inside one a bare `|` is the operator and not the separator of arms
+// (section 3b), which changes nothing for an operand that already was
+// one; and each is a level of nesting (section 15), so a twin nested
+// deeper than the parser reads is not made.
+func (s *twinSource) planParentheses() {
+	plan := &twinPlan{same: true}
+	for _, body := range s.bodies {
+		s.parenthesize(plan, body)
+	}
+	if len(plan.edits) != 0 {
+		plan.notes = append(plan.notes, fmt.Sprintf("in parentheses: %d operands", len(plan.edits)/2))
+	}
+	s.plans[TwinParentheses] = plan
+}
+
+// group puts one operand in parentheses, when the suite can place it and
+// it does not begin its line.
+func (s *twinSource) group(plan *twinPlan, operand ast.Expression) {
+	start, end, ok := s.extent(operand)
+	if !ok {
+		return
+	}
+	if at, found := s.at[start]; !found {
+		return
+	} else if _, alone := s.indent(at); alone {
+		return
+	}
+	plan.edit(start, start, "(")
+	plan.edit(end, end, ")")
+}
+
+// extent returns the bytes of an expression, for the kinds the suite can
+// place: a name, a literal, a call, an index, a member, an operator with
+// its operands. The brackets that close a call or an index are of it; a
+// parenthesis around it is not, which the tree does not hold.
+func (s *twinSource) extent(expression ast.Expression) (start, end int, ok bool) {
+	switch e := expression.(type) {
+	case *ast.Identifier:
+		if at, found := s.place(e.Token); found && e.Origin == ast.OriginalIdentifier && e.Token.Literal == e.Value && s.tokens[at].TokenKind == token.IDENT {
+			return e.Token.ByteStart, e.Token.ByteEnd, true
+		}
+	case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean:
+		first, found := twinFirstToken(reflect.ValueOf(expression))
+		last, _ := twinLastToken(reflect.ValueOf(expression))
+		if _, placed := s.place(first); found && placed && first.ByteStart == last.ByteStart {
+			return first.ByteStart, first.ByteEnd, true
+		}
+	case *ast.InvocationExpression:
+		start, _, ok = s.extent(e.Function)
+		open, found := s.place(e.Token)
+		if !ok || !found || s.tokens[open].TokenKind != token.LPAREN {
+			return 0, 0, false
+		}
+		if closes, found := s.closing(open); found {
+			return start, s.tokens[closes].ByteEnd, true
+		}
+	case *ast.IndexExpression:
+		start, _, ok = s.extent(e.Left)
+		if !ok || e.TypeForm != 0 {
+			return 0, 0, false
+		}
+		if e.Dot {
+			_, end, ok = s.extent(e.Index)
+			return start, end, ok
+		}
+		open, found := s.place(e.Token)
+		if !found || s.tokens[open].TokenKind != token.LBRACK {
+			return 0, 0, false
+		}
+		if closes, found := s.closing(open); found {
+			return start, s.tokens[closes].ByteEnd, true
+		}
+	case *ast.PrefixExpression:
+		_, end, ok = s.extent(e.Right)
+		if _, found := s.place(e.Token); ok && found {
+			return e.Token.ByteStart, end, true
+		}
+	case *ast.InfixExpression:
+		start, _, ok = s.extent(e.Left)
+		if !ok {
+			return 0, 0, false
+		}
+		_, end, ok = s.extent(e.Right)
+		return start, end, ok
+	}
+	return 0, 0, false
+}
+
+// parenthesize walks the expressions of a body that are values and groups
+// their operands. It does not enter a type, a pattern, or the arguments of
+// a builtin that may take something other than a value.
+func (s *twinSource) parenthesize(plan *twinPlan, expression ast.Expression) {
+	switch e := expression.(type) {
+	case *ast.InfixExpression:
+		if twinGrouped[e.Operator] {
+			s.group(plan, e.Left)
+			s.group(plan, e.Right)
+			s.parenthesize(plan, e.Right)
+		}
+		s.parenthesize(plan, e.Left)
+	case *ast.PrefixExpression:
+		if e.Operator == "-" || e.Operator == "!" || e.Operator == "^" {
+			s.group(plan, e.Right)
+			s.parenthesize(plan, e.Right)
+		}
+	case *ast.InvocationExpression:
+		switch callee := e.Function.(type) {
+		case *ast.Identifier:
+			if ordinary, _ := s.callOf(callee.Value); !ordinary {
+				return
+			}
+		case *ast.IndexExpression:
+			if !callee.Dot {
+				return
+			}
+			s.parenthesize(plan, callee.Left)
+		default:
+			return
+		}
+		for _, argument := range e.Arguments {
+			s.group(plan, argument)
+			s.parenthesize(plan, argument)
+		}
+	case *ast.IndexExpression:
+		if e.TypeForm != 0 {
+			return
+		}
+		s.parenthesize(plan, e.Left)
+		if !e.Dot {
+			s.group(plan, e.Index)
+			s.parenthesize(plan, e.Index)
+		}
+	case *ast.MatchExpression:
+		s.parenthesize(plan, e.Scrutinee)
+		for _, arm := range e.Arms {
+			if arm != nil {
+				s.parenthesize(plan, arm.Body)
+			}
+		}
+	case *ast.BlockExpression:
+		if e.Block != nil {
+			s.parenthesizeStatements(plan, e.Block.Statements)
+		}
+	case *ast.FunctionLiteral:
+		if e.Body != nil {
+			s.parenthesizeStatements(plan, e.Body.Statements)
+		}
+	case *ast.ArrayLiteral:
+		for _, element := range e.Elements {
+			s.parenthesize(plan, element)
+		}
+	}
+}
+
+func (s *twinSource) parenthesizeStatements(plan *twinPlan, statements []ast.Statement) {
+	for _, statement := range statements {
+		switch st := statement.(type) {
+		case *ast.VariableDeclaration:
+			s.parenthesize(plan, st.Value)
+		case *ast.AssignmentStatement:
+			s.parenthesize(plan, st.Value)
+		case *ast.ExpressionStatement:
+			s.parenthesize(plan, st.Expression)
+		case *ast.ReturnStatement:
+			s.parenthesize(plan, st.Value)
+		case *ast.IndexAssignmentStatement:
+			if st.Target != nil {
+				s.parenthesize(plan, st.Target)
+			}
+			s.parenthesize(plan, st.Value)
+		case *ast.WhileStatement:
+			s.parenthesize(plan, st.Condition)
+			if st.Body != nil {
+				s.parenthesizeStatements(plan, st.Body.Statements)
+			}
+		case *ast.BlockStatement:
+			s.parenthesizeStatements(plan, st.Statements)
+		case *ast.FunctionStatement:
+			s.parenthesize(plan, st.Body)
+		}
+	}
 }
