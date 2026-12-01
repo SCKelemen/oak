@@ -32,7 +32,7 @@ model held to the language by a generated suite. It covers the builtins,
 one operation at a time ("What it does not do" says what is left of each
 row).
 
-Five of the disagreements it found were repaired before it landed, and
+Six of the disagreements it found were repaired before it landed, and
 each is the suite's evidence that it finds what it is for: the suite
 shows each with a compiler built from before the repair, and with the
 repair every one of its rows agrees.
@@ -44,6 +44,7 @@ repair every one of its rows agrees.
 | The prover written in Oak makes the same error, and `oak prove --solver self` decides the false statement. | 857 | #1231 |
 | The interpreter cannot convert a `u128` to a float: the REPL stops, a constant initializer does not build, `oak prove` leaves the theorem open. | 2,643 | #1240 |
 | The Oak prover's lexer reads an `f32` decimal literal through `f64`. | 2 | #1252 |
+| `oak prove` in its default mode refutes the true `is_normal(1e-40)` and its negation: the one wrong verdict of the default mode, on a row no cross-check looks at. | 1 | #1256 |
 
 What it found and is still open is in `findings.txt`.
 
@@ -384,7 +385,7 @@ A block of `findings.txt`:
 finding: oak-prover-reads-literal-argument-at-f32
 operation: is_normal(0x1p-130)
 operation: is_finite(0x1p1000)
-wrong: prove prove-self
+wrong: prove-self
 right: build
 where: docs/spec/20-types.md section 11.3.5
 owner: the Oak prover's lowering (the owner of the prover)
