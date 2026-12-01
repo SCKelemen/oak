@@ -101,14 +101,14 @@ var builtinTypeConstructors = map[string]bool{
 
 // namesWithoutDeclaration is every name the resolver gives a meaning in a
 // type without a declaration of it: the builtin types, the builtin type
-// constructors, the encoding tags Str takes
-// (docs/spec/70-strings.md section 3) and the custody state every Buffer
-// starts in (docs/spec/92-ffi.md section 2.8.5). The resolver reads these
-// names where it meets them; TestBuiltinTypeNamesAreWhatTheResolverKnows
-// asks it about every name its sources spell and holds this table to the
-// answers, both ways.
+// constructors and the encoding tags Str takes
+// (docs/spec/70-strings.md section 3). The resolver reads these names
+// where it meets them; TestBuiltinTypeNamesAreWhatTheResolverKnows asks it
+// about every name its sources spell and holds this table to the answers,
+// both ways. A custody state of Buffer is not among them: any name may be
+// one, so it is told by its place (BufferCustodyState).
 var namesWithoutDeclaration = func() map[string]bool {
-	names := map[string]bool{HostCustody: true}
+	names := map[string]bool{}
 	for _, table := range []map[string]bool{builtinTypeNames, builtinTypeConstructors, stringEncodings} {
 		for name := range table {
 			names[name] = true

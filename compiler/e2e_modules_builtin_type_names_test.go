@@ -7,33 +7,39 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-// The names a type holds without a declaration stay the checker's own when
-// a package exports a type of the same name (docs/spec/83-modules.md
-// sections 1 and 3.2: a qualified import binds its alias and nothing
-// else). The pass that reads type positions before the checker runs
-// (unqualifiedTypeDiagnostics) listed the builtin types itself and lacked
-// the constructors View, Span, Buffer and Str and the encodings of Str, so
-// one exported `View` made `View[u8, R]` an error (OAK-M0117) in every
-// package that imported its package, and one in a library package would
-// have done so in every program that imports any library package. The
-// pass now asks the checker (typechecker.BuiltinTypeName), which
-// typechecker.TestBuiltinTypeNamesAreWhatTheResolverKnows holds to the
-// resolver.
+// What a type means without a declaration stays the checker's own when a
+// package exports a type of the same name: adding an export to a package
+// cannot change the meaning of, or break, a program that imports it
+// qualified (docs/spec/83-modules.md section 3.4). The pass that reads
+// type positions before the checker runs (unqualifiedTypeDiagnostics)
+// listed the builtin types itself and lacked the constructors View, Span,
+// Buffer and Str and the encodings of Str, so one exported `View` made
+// `View[u8, R]` an error (OAK-M0117) in every package that imported its
+// package, and one in a library package would have done so in every
+// program that imports any library package. It also took the custody
+// state of `Buffer[T, S]`, a marker and never a type, for a type. The
+// pass now asks the checker for the names (typechecker.BuiltinTypeName,
+// held to the resolver by
+// typechecker.TestBuiltinTypeNamesAreWhatTheResolverKnows) and for the
+// place of a custody state (typechecker.BufferCustodyState).
 
 // shadowedBuiltins are the names the package of the tests exports as
-// types: the eight the pass lacked, the custody state Host, and four it
-// had.
+// types: the eight the pass lacked and four it had.
 var shadowedBuiltins = []string{
-	"View", "Span", "Buffer", "Str", "Utf8", "Utf16", "Utf32", "Ascii", "Host",
+	"View", "Span", "Buffer", "Str", "Utf8", "Utf16", "Utf32", "Ascii",
 	"Atomic", "Bool", "string", "u8",
 }
+
+// shadowedCustodyStates are two more: the state every buffer starts in
+// and one a program chooses.
+var shadowedCustodyStates = []string{"Host", "Device"}
 
 // shadowsPackage is a package that exports a type under each of those
 // names and uses one of them itself.
 func shadowsPackage() string {
 	var source strings.Builder
 	source.WriteString("package shadows\n\n")
-	for _, name := range shadowedBuiltins {
+	for _, name := range append(append([]string{}, shadowedBuiltins...), shadowedCustodyStates...) {
 		source.WriteString("pub " + name + ": type = struct { w: i32 }\n")
 	}
 	source.WriteString("\npub width: (v: View): i32 = v.w\n")
@@ -48,7 +54,7 @@ const usesBuiltins = `package main
 
 IMPORTS
 
-Holder: type = struct { data: Buffer[u8], kept: Buffer[u8, Host], n: u32 }
+Holder: type = struct { data: Buffer[u8], kept: Buffer[u8, Host], lent: Buffer[u8, Device], n: u32 }
 
 counter: [1]Atomic[u32]
 
@@ -82,7 +88,9 @@ func usesBuiltinsProgram(imports, width string) string {
 }
 
 // Every name the tests shadow is one the checker knows without a
-// declaration, so the cases below are about the table the pass reads.
+// declaration, so the cases below are about the table the pass reads; a
+// custody state is not in it, and neither is a name the checker does not
+// know.
 func TestShadowedBuiltinTypeNamesAreTheCheckers(t *testing.T) {
 	for _, name := range shadowedBuiltins {
 		if !typechecker.BuiltinTypeName(name) || !builtinTypeName(name) {
@@ -94,7 +102,7 @@ func TestShadowedBuiltinTypeNamesAreTheCheckers(t *testing.T) {
 			t.Errorf("%s is no longer left alone in a type position", name)
 		}
 	}
-	for _, name := range []string{"Ptr", "Device", "Option", "T", "Shape"} {
+	for _, name := range append([]string{"Ptr", "Option", "T", "Shape"}, shadowedCustodyStates...) {
 		if builtinTypeName(name) {
 			t.Errorf("%s is taken for a builtin: an unqualified use of a package's %s would go unreported until the checker runs", name, name)
 		}
@@ -134,7 +142,9 @@ func TestE2EModulesUnimportedBuiltinTypeNameExportsReserveNothing(t *testing.T) 
 // The advice is not lost with the names. A bare View is no builtin form,
 // so where a package exports a View the checker's unknown type is still
 // restated with the spelling to write, and where only an unimported
-// library package does, it still gains the import to add.
+// library package does, it still gains the import to add. A name that
+// only spells a custody state somewhere else is reported as before, by
+// the pass that runs first.
 func TestE2EModulesUnqualifiedTypeNamedLikeABuiltinIsStillAdvisedOn(t *testing.T) {
 	const bare = `package main
 IMPORTS
@@ -148,6 +158,15 @@ main: (): i32 = 0
 	if !strings.Contains(adviceText(d), `{ View } := import("example.com/hello/shadows")`) {
 		t.Errorf("the advice lacks the import by name:\n%s", adviceText(d))
 	}
+
+	expectUnqualifiedMember(t, map[string]string{
+		"shadows/shadows.oak": shadowsPackage(),
+		"main.oak": `package main
+import("example.com/hello/shadows")
+Holder: type = struct { lent: Buffer[u8, Device], n: u32 }
+measure: (v: Device): i32 = 0
+main: (): i32 = shadows.width(shadows.View { w: 2 })
+`}, "modules", 4, 14, "package example.com/hello/shadows", "write shadows.Device")
 
 	withStdlibFixture(t, "shadows", shadowsPackage())
 	rejected := packageDiagnostics(t, map[string]string{

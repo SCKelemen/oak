@@ -131,12 +131,10 @@ func resolverSpelledNames(t *testing.T) map[string]bool {
 // left out of the table; a name the table has and the resolver does not
 // know fails too.
 func TestBuiltinTypeNamesAreWhatTheResolverKnows(t *testing.T) {
-	// The names of the table the probes cannot ask about. `()` is not
-	// spelled like a name; TestBuiltinTypeNamesAreTheResolversOwn asks the
-	// resolver about it. A custody state is any name not declared
-	// (docs/spec/92-ffi.md section 2.8.5), so asking tells nothing: Host is
-	// the one the resolver has by name, held below.
-	unasked := map[string]bool{"()": true, HostCustody: true}
+	// The one name of the table the probes cannot ask about: `()` is not
+	// spelled like a name. TestBuiltinTypeNamesAreTheResolversOwn asks the
+	// resolver about it.
+	unasked := map[string]bool{"()": true}
 
 	candidates := resolverSpelledNames(t)
 	spelled := len(candidates)
@@ -174,16 +172,60 @@ func TestBuiltinTypeNamesAreWhatTheResolverKnows(t *testing.T) {
 	if place, isKnown := resolverKnows("NoSuchBuiltin"); isKnown {
 		t.Errorf("the resolver is said to know NoSuchBuiltin as %s: the probes no longer tell a known name from an unknown one", place)
 	}
+}
 
-	// Host is the custody state Buffer[T] has (HostCustody), by that name.
-	tc := New(object.NewEnvironment())
-	short := tc.parseTypeExpression(parseTypeSyntax(t, "Buffer[u8]"))
-	long := tc.parseTypeExpression(parseTypeSyntax(t, "Buffer[u8, "+HostCustody+"]"))
-	other := tc.parseTypeExpression(parseTypeSyntax(t, "Buffer[u8, Device]"))
-	if short == nil || long == nil || other == nil || !short.Equals(long) || short.Equals(other) {
-		t.Errorf("Buffer[u8] = %v, Buffer[u8, %s] = %v, Buffer[u8, Device] = %v: want the first two one type and the third another", short, HostCustody, long, other)
+// A custody state of an owned buffer is any name the program chooses
+// (docs/spec/92-ffi.md section 2.8.5), so the table cannot hold it and
+// asking the resolver about a name tells nothing: every name is a state.
+// BufferCustodyState tells one by its place, and reads that place as the
+// resolver does: the name it returns is the custody of the type the
+// resolver makes, and where it returns none the resolver makes no buffer
+// in a state of its own.
+func TestBufferCustodyStateReadsTheFormAsTheResolverDoes(t *testing.T) {
+	for _, c := range []struct {
+		syntax, state string
+	}{
+		{"Buffer[u8, Device]", "Device"},
+		{"Buffer[u8, Host]", "Host"},
+		{"Buffer[f32, Kernel]", "Kernel"},
+		{"Buffer[u8]", ""},
+		{"Atomic[u32]", ""},
+		{"Str[Utf8]", ""},
+		{"[]u8", ""},
+		{"[4]u8", ""},
+		{"u8", ""},
+	} {
+		expr := parseTypeSyntax(t, c.syntax)
+		state := BufferCustodyState(expr)
+		if got := identifierName(state); got != c.state {
+			t.Errorf("BufferCustodyState(%s) = %q, want %q", c.syntax, got, c.state)
+			continue
+		}
+		tc := New(object.NewEnvironment())
+		resolved := tc.parseTypeExpression(expr)
+		buffer, isBuffer := resolved.(*BufferType)
+		switch {
+		case state != nil && (!isBuffer || buffer.CustodyState() != state.Value):
+			t.Errorf("%s: the resolver makes %v, not a buffer in the state %s", c.syntax, resolved, state.Value)
+		case state == nil && isBuffer && buffer.CustodyState() != HostCustody:
+			t.Errorf("%s: the resolver makes a buffer in the state %s, and BufferCustodyState finds no state", c.syntax, buffer.CustodyState())
+		}
 	}
-	if !BuiltinTypeName(HostCustody) {
-		t.Errorf("BuiltinTypeName does not list %s, the custody state the resolver gives Buffer[T]", HostCustody)
+	// The region of a view is not a custody state, and neither is the
+	// second argument of any other application.
+	for _, syntax := range []string{"View[u8, Device]", "Pair[u8, Device]"} {
+		if state := BufferCustodyState(parseTypeSyntax(t, syntax)); state != nil {
+			t.Errorf("BufferCustodyState(%s) = %s, want none", syntax, state.Value)
+		}
 	}
+	if BuiltinTypeName(HostCustody) || BuiltinTypeName("Device") {
+		t.Errorf("a custody state is listed as a builtin type name: a state is told by its place, and `h: %s` must stay an unknown type", HostCustody)
+	}
+}
+
+func identifierName(id *ast.Identifier) string {
+	if id == nil {
+		return ""
+	}
+	return id.Value
 }

@@ -166,15 +166,32 @@ func locatedModuleDiagnostic(id *ast.Identifier, title string) *diagnostic.Diagn
 // of it; a package member of the same name never makes it an unqualified
 // reference to that member. The names are the checker's own
 // (typechecker.BuiltinTypeName): its builtin types, the constructors
-// View, Span, Buffer, Str and Atomic, the encodings of Str and the custody
-// state Host. This file once listed them itself and had the types alone,
-// so a package that exported a type named View made `View[u8, R]` an
-// error in every package that imported it. Two more names are not the
-// checker's: `type`, the kind of a type member in a sealed signature
+// View, Span, Buffer, Str and Atomic, and the encodings of Str. This file
+// once listed them itself and had the types alone, so a package that
+// exported a type named View made `View[u8, R]` an error in every package
+// that imported it. Two more names are not the checker's: `type`, the
+// kind of a type member in a sealed signature
 // (docs/spec/83-modules.md section 6.3), and `Self`, which that list held
 // and no chapter defines.
 func builtinTypeName(name string) bool {
 	return name == "type" || name == "Self" || typechecker.BuiltinTypeName(name)
+}
+
+// custodyStates collects the identifiers that stand as the custody state
+// of an owned buffer, the `S` of `Buffer[T, S]`. A state is a bare marker
+// name and never a type (docs/spec/92-ffi.md section 2.8.5), `Host` or any
+// name the program chooses, so no list can hold them: they are told by
+// their place, as the checker reads it (typechecker.BufferCustodyState).
+func custodyStates(program *ast.Program) map[*ast.Identifier]bool {
+	states := map[*ast.Identifier]bool{}
+	(&syntaxVisitor{expr: func(slot reflect.Value) {
+		if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
+			if state := typechecker.BufferCustodyState(expr); state != nil {
+				states[state] = true
+			}
+		}
+	}}).walk(reflect.ValueOf(program), false)
+	return states
 }
 
 var (
@@ -283,7 +300,10 @@ func typeParameterNames(program *ast.Program) map[string]bool {
 // local binding — so the position cannot denote anything; the diagnostic then
 // names the qualified spelling. With library packages loaded, an undeclared
 // type that only an unimported standard library package exports is reported
-// the same way, naming the import to add.
+// the same way, naming the import to add. A name the checker knows without
+// a declaration (builtinTypeName) and the custody state of a buffer
+// (custodyStates) are never such positions: an export cannot change what
+// they mean (docs/spec/83-modules.md section 3.4).
 func unqualifiedTypeDiagnostics(tree *SyntaxTree) []*diagnostic.Diagnostic {
 	info := tree.Modules
 	if info == nil {
@@ -299,6 +319,7 @@ func unqualifiedTypeDiagnostics(tree *SyntaxTree) []*diagnostic.Diagnostic {
 		}
 	}
 	var parameters, bound map[string]bool
+	var custody map[*ast.Identifier]bool
 	type site struct {
 		pkg, file string
 		rng       lsp.Range
@@ -324,8 +345,9 @@ func unqualifiedTypeDiagnostics(tree *SyntaxTree) []*diagnostic.Diagnostic {
 		if parameters == nil {
 			parameters = typeParameterNames(tree.Root)
 			bound = boundNames(tree.Root)
+			custody = custodyStates(tree.Root)
 		}
-		if parameters[name] || bound[name] {
+		if parameters[name] || bound[name] || custody[id] {
 			return
 		}
 		key := site{pkg: pkg, file: file, rng: diagnostic.NodeToRange(id), name: name}
