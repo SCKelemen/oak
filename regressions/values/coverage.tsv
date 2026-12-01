@@ -17,10 +17,6 @@ native	copysign(f32, f32)	left-to-c 188/188
 native	copysign(f64, f64)	left-to-c 186/186
 native	f16_bits_u16(u16)	left-to-c 74/74
 native	f16_round_f32(f32)	left-to-c 686/686
-native	f32 * f64	refused 120/120
-native	f32 + f64	refused 119/119
-native	f32 - f64	refused 120/120
-native	f32 / f64	refused 120/120
 native	f32(bf16)	left-to-c 104/104
 native	f32(f16)	left-to-c 86/86
 native	f32(f8e4m3)	left-to-c 256/256
@@ -448,10 +444,10 @@ constant	u8_trapping_sub(u8, u8)	not-constant 108/108
 prove	bf16_round_f32(f32)	open 10/488
 prove	f16_round_f32(f32)	open 10/686
 prove	f32 != f64	open 17/120
-prove	f32 * f64	open 85/120
-prove	f32 + f64	open 93/119
-prove	f32 - f64	open 94/120
-prove	f32 / f64	open 92/120
+prove	f32 * f64	open 66/120
+prove	f32 + f64	open 81/119
+prove	f32 - f64	open 77/120
+prove	f32 / f64	open 73/120
 prove	f32 < f64	open 30/120
 prove	f32 <= f64	open 34/120
 prove	f32 == f64	open 16/120
@@ -473,10 +469,6 @@ prove	f8e5m2_round_f32(f32)	open 10/686
 prove	f8e5m2_saturating_f32(f32)	open 10/686
 prove-go	bf16_round_f32(f32)	open 10/488
 prove-go	f16_round_f32(f32)	open 10/686
-prove-go	f32 * f64	open 19/120
-prove-go	f32 + f64	open 12/119
-prove-go	f32 - f64	open 17/120
-prove-go	f32 / f64	open 19/120
 prove-go	f8e4m3_round_f32(f32)	open 76/416
 prove-go	f8e4m3_saturating_f32(f32)	open 10/416
 prove-go	f8e5m2_round_f32(f32)	open 10/686
@@ -500,6 +492,33 @@ prove-self	f32 - f32	open 55/188
 prove-self	f32 - f64	open 41/120
 prove-self	f32 / f32	open 55/188
 prove-self	f32 / f64	open 46/120
+prove-self	f32(0.1000000000000000055511151231257827021181583404541015625)	open 1/1
+prove-self	f32(0.463376447558403)	open 1/1
+prove-self	f32(0x1.00000100000000000001p0)	open 1/1
+prove-self	f32(0x1.000001p0)	open 1/1
+prove-self	f32(0x1.8p1)	open 1/1
+prove-self	f32(0x1.fffffep127)	open 1/1
+prove-self	f32(0x1p-126)	open 1/1
+prove-self	f32(0x1p-149)	open 1/1
+prove-self	f32(1.00000000000000011102230246251565404236316680908203124)	open 1/1
+prove-self	f32(1.00000000000000011102230246251565404236316680908203125)	open 1/1
+prove-self	f32(1.00000000000000011102230246251565404236316680908203126)	open 1/1
+prove-self	f32(1.000000059604644775390624)	open 1/1
+prove-self	f32(1.000000059604644775390625)	open 1/1
+prove-self	f32(1.000000059604644775390626)	open 1/1
+prove-self	f32(1.1754942e-38)	open 1/1
+prove-self	f32(1.1754944e-38)	open 1/1
+prove-self	f32(1e-400)	open 1/1
+prove-self	f32(1e-45)	open 1/1
+prove-self	f32(2.2250738585072014e-308)	open 1/1
+prove-self	f32(2.225073858507201e-308)	open 1/1
+prove-self	f32(2.4703282292062327e-324)	open 1/1
+prove-self	f32(2.4703282292062328e-324)	open 1/1
+prove-self	f32(3.14159265358979323846264338327950288419716939937510)	open 1/1
+prove-self	f32(3.4028235e38)	open 1/1
+prove-self	f32(5e-324)	open 1/1
+prove-self	f32(7.0064923216240853e-46)	open 1/1
+prove-self	f32(7.0064923216240854e-46)	open 1/1
 prove-self	f32(bf16)	open 104/104
 prove-self	f32(f16)	open 86/86
 prove-self	f32(f8e4m3)	open 256/256
@@ -514,6 +533,34 @@ prove-self	f64 - f32	open 21/120
 prove-self	f64 - f64	open 53/188
 prove-self	f64 / f32	open 24/120
 prove-self	f64 / f64	open 59/188
+prove-self	f64(0.1000000000000000055511151231257827021181583404541015625)	open 1/1
+prove-self	f64(0.463376447558403)	open 1/1
+prove-self	f64(0x1.00000100000000000001p0)	open 1/1
+prove-self	f64(0x1.000001p0)	open 1/1
+prove-self	f64(0x1.8p1)	open 1/1
+prove-self	f64(0x1.fffffep127)	open 1/1
+prove-self	f64(0x1p-126)	open 1/1
+prove-self	f64(0x1p-149)	open 1/1
+prove-self	f64(1.00000000000000011102230246251565404236316680908203124)	open 1/1
+prove-self	f64(1.00000000000000011102230246251565404236316680908203125)	open 1/1
+prove-self	f64(1.00000000000000011102230246251565404236316680908203126)	open 1/1
+prove-self	f64(1.000000059604644775390624)	open 1/1
+prove-self	f64(1.000000059604644775390625)	open 1/1
+prove-self	f64(1.000000059604644775390626)	open 1/1
+prove-self	f64(1.1754942e-38)	open 1/1
+prove-self	f64(1.1754944e-38)	open 1/1
+prove-self	f64(1.7976931348623157e308)	open 1/1
+prove-self	f64(1e-400)	open 1/1
+prove-self	f64(1e-45)	open 1/1
+prove-self	f64(2.2250738585072014e-308)	open 1/1
+prove-self	f64(2.225073858507201e-308)	open 1/1
+prove-self	f64(2.4703282292062327e-324)	open 1/1
+prove-self	f64(2.4703282292062328e-324)	open 1/1
+prove-self	f64(3.14159265358979323846264338327950288419716939937510)	open 1/1
+prove-self	f64(3.4028235e38)	open 1/1
+prove-self	f64(5e-324)	open 1/1
+prove-self	f64(7.0064923216240853e-46)	open 1/1
+prove-self	f64(7.0064923216240854e-46)	open 1/1
 prove-self	f64(f32)	open 10/116
 prove-self	f64_round_u128(u128)	open 1191/1191
 prove-self	f8e4m3_bits_u8(u8)	open 42/42

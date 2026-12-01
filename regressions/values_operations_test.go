@@ -315,6 +315,19 @@ func checkerOperations(t testing.TB) (operations, outside []valueOperation) {
 		accepted.Family = accepted.family()
 		operations = append(operations, accepted)
 	}
+	// The literals are the suite's own list. The checker is asked to
+	// read each one, at the type the list gives it.
+	literals := valueLiteralOperations()
+	read := map[string]string{}
+	for _, accepted := range askChecker(t, literals) {
+		read[accepted.Name()] = accepted.Result
+	}
+	for _, literal := range literals {
+		if got := read[literal.Name()]; got != literal.Result {
+			t.Fatalf("the checker reads the literal %s as %q, and the suite lists it as %s", literal.Name(), got, literal.Result)
+		}
+		operations = append(operations, literal)
+	}
 	sortValueOperations(operations)
 	return operations, outside
 }

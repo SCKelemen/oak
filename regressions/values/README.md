@@ -22,11 +22,27 @@ path. The battery of false theorems compared `f64` and the ties, which
 agree; the result differential ran compiled programs, and the compiled
 program was right. The review found four defects of the same kind by hand:
 shifts at the width, signed division, a comparison at a narrower type, a
-float truncation. This suite is row A18 of the road map, "a lane
-differential on values", for the builtins. With a compiler from before the
-repair of that rounding (#1221) it shows the defect on 93 rows of
-`f32_round_u64` and `f32_round_i64`, and on its first pass it found three
-more disagreements that nobody had reported; `findings.txt` has them.
+float truncation.
+
+The suite is the first generated differential of three rows of the road
+map: A18, "a lane differential on values"; B4, one lowering from Oak to
+terms that is "held to the interpreter and the C lane by A18"; and N-03 of
+`docs/notes/v1-roadmap-2026-12/backends-native.md`, the native validator's
+model held to the language by a generated suite. It covers the builtins,
+one operation at a time ("What it does not do" says what is left of each
+row).
+
+Two of the disagreements of its first pass were repaired before it
+landed, and each is the suite's evidence that it finds what it is for.
+With a compiler built from `2a1a9bcdd`, before #1221, it shows the
+rounding on 93 rows of `f32_round_u64` and `f32_round_i64`: right on the
+compiled lanes, twice-rounded in the constant initializer, the REPL and
+all three modes of `oak prove`. With one built from `1dad489cc`, before
+#1229, it shows the native lane computing 16 operators of an `f32` and an
+`f64` without widening the `f32`, on 560 rows, while the native validator
+called the lowered bodies proven (it refused the bodies of four more).
+With the repairs every one of those rows agrees. What it found and is
+still open is in `findings.txt`.
 
 A row is one operation at one input. A pass says that on every row, every
 lane that has an outcome for the row has the same one, except on the rows
@@ -87,7 +103,8 @@ operands; every three of the checker's words as a name
 (`arm64`, `simd`, `c`). What the checker accepts with a scalar result is an
 operation.
 
-`operations.tsv` records the answer: 845 operations today.
+`operations.tsv` records the answer: 845 operations today, and after them
+the 63 literals of "The literals" below.
 
 | Family | Operations | What |
 | --- | ---: | --- |
@@ -191,6 +208,33 @@ One input is left out because the specification does not settle it:
 or some NaN (section 11.3.5).
 
 That is 92,615 rows with the recorded seed.
+
+### The literals
+
+The operands above are bit patterns, which is right for comparing
+operations and says nothing about how a lane **reads a literal**. So each
+literal of the list `valueLiterals` is an operation of its own, without
+operands: `f32(8.46465253829956)`, observed through its bits like any
+other result, on every lane. A literal is converted to its type by one
+correct rounding of its exact value (section 11.3.2). These are the
+family `float-literals`, 63 operations of one row each; they are the
+suite's list, not the checker's, and the checker is asked to read each
+one.
+
+| Class | Holds |
+| --- | --- |
+| `literal-double-rounding` | Decimals that are not ties of binary32 and whose rounding to binary64 is one: read through binary64, they round twice and to the other neighbor. |
+| `literal-beside-ties` | The tie above one at each precision (1 + 2^-24 and 1 + 2^-53), written out in full, and the decimals one digit below it and one digit above it. |
+| `literal-bounds-f32` | The shortest decimal of the largest and the smallest normal value and of the largest and the smallest subnormal value of binary32. |
+| `literal-bounds-f64` | The same four of binary64; read at f32 the three small ones underflow to zero. |
+| `literal-largest-f64` | The shortest decimal of the largest value of binary64, which binary32 does not hold. |
+| `literal-long` | Decimals with more digits than either width holds: fifty digits of pi, and the exact value of the binary64 nearest to a tenth. |
+| `literal-underflow` | Decimals below the smallest subnormal value: one that underflows to zero at both widths, and at each width one just below and one just above half the smallest subnormal value. |
+| `literal-negative-zero` | Zero and its negation, which a constructor reads as one literal. |
+| `literal-hexadecimal` | Hexadecimal literals: values both widths hold, the tie above one of binary32, and that tie with one more bit set beyond what binary64 holds, which rounds up once and down when it is rounded twice. |
+
+A literal that overflows its type is refused by the checker (`OAK-T1501`),
+on every lane alike, and is not a row.
 
 ## The lanes
 
@@ -307,10 +351,10 @@ modes' files hold 400 rows.
 | `coverage.tsv` | For a lane and an operation, how many of the operation's rows the lane has nothing to say about, and why. | The same run of `TestValues`. |
 | `findings.txt` | What the specification says about the lines of the ledger. | **By hand.** It is the only one that is. |
 
-A line of the ledger has six fields separated by tabs:
+A line of the ledger has seven fields separated by tabs:
 
 ```
-f64 - f32	0x0000000000000000,0x3f800000	build,build-opt0,build-opt2,wasip1,constant,repl,prove-go=0xbff0000000000000 native,prove-self=0x800000003f800000	0xbff0000000000000	docs/spec/20-types.md section 11.3.4	mixed-float-operand-not-widened
+f64 - f32	0x0000000000000000,0x3f800000	build,build-opt0,build-opt2,native,wasip1,constant,repl,prove-go=0xbff0000000000000 prove-self=another-value	0xbff0000000000000	docs/spec/20-types.md section 11.3.4	the Oak prover, prove/solver (the owner of the prover)	oak-prover-mixed-float-operand-not-widened
 ```
 
 | Field | Value |
@@ -318,26 +362,28 @@ f64 - f32	0x0000000000000000,0x3f800000	build,build-opt0,build-opt2,wasip1,const
 | operation | The operation with its operand types, as `operations.tsv` names it. |
 | input | The bit pattern of each operand in hexadecimal, separated by commas. A signed operand is read in two's complement and a float in its format. |
 | lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0xbff0000000000000`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
-| right | The outcome the specification gives, or `unsettled`. |
-| where | The section that says so. |
-| finding | The block of `findings.txt` the two come from. |
+| right | The outcome the specification gives, or `undecided` and what will decide it (`undecided: Q55`, a decision of the road map). |
+| where | The section that says so, or the sections that leave it open. |
+| owner | Who the line goes to. |
+| finding | The block of `findings.txt` the three come from. |
 
 A block of `findings.txt`:
 
 ```
-finding: mixed-float-operand-not-widened
+finding: oak-prover-mixed-float-operand-not-widened
 operation: f64 - f32
 operation: f32 < f64
-wrong: native prove-self
+wrong: prove-self
 right: build
 where: docs/spec/20-types.md section 11.3.4
-owner: the native backend and its validator, and the Oak prover
+owner: the Oak prover, prove/solver (the owner of the prover)
 The account of the finding, in sentences.
 ```
 
 `right` names a lane whose outcome is the right one on every line of the
-finding, or is `trap`, or is `unsettled` where the specification does not
-say which lane is right. A line belongs to the first finding that names its
+finding, or is `trap`, or is `undecided` where the specification does not
+say which lane is right, with what will decide it. No lane is wrong on an
+undecided line: it records what each does until the decision is made. A line belongs to the first finding that names its
 operation and whose `wrong` lanes hold every lane that differs from the
 right outcome; without `wrong`, to the first that names its operation.
 `TestValuesFiles` (no compiler executable) holds every line to its finding
@@ -366,7 +412,7 @@ and what a lane said about it.
    to make a row agree.
 2. **Say what is right.** Work out from the specification which outcome is
    the right one, and add a block to `findings.txt` with the section. If
-   the specification does not say, the finding is `unsettled`, and the pull
+   the specification does not say, the finding is `undecided`, and the pull
    request lists it under "Decisions for the maintainer".
 3. **Record the rows:**
 
@@ -424,7 +470,16 @@ committing it, as `../differential/README.md` describes for its file.
   with the C lane.
 - **Closed theorems.** A prover is asked about an operation at given
   operands, which its exhaustive rung settles by evaluating. A theorem
-  with a parameter, which the bit-level rung decides, is not asked.
+  with a parameter, which the bit-level rung decides, is not asked, so
+  the lowering from Oak to terms (road map row B4) is compared only where
+  a closed theorem reaches it.
+- **The native validator's model is not a lane.** The native lane compares
+  what the lowered code computes. What the validator's model of the Oak
+  body says is seen only through the build: a body it refuses is recorded
+  as `refused` in `coverage.tsv`, and a wrong lowering it calls proven
+  shows as a wrong value, as the operators of an `f32` and an `f64` did.
+  A model that is wrong where the lowering is right, and proves it by
+  another error, is not seen; that is the rest of row N-03.
 - **Lanes that are left.** `--verified` and `--link oak`: every body must
   be lowered and proven, the one that prints included, and a `main` that
   compared two operations against a table took a minute to be refused as

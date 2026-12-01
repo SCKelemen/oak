@@ -248,12 +248,20 @@ func TestValueClasses(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed := map[string]string{}
-	for _, match := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\| ([^|\n]+) \\|$").FindAllStringSubmatch(string(page), -1) {
+	for _, match := range regexp.MustCompile("(?m)^\\| `([a-z0-9-]+)` \\| ([^|\n]+) \\|$").FindAllStringSubmatch(string(page), -1) {
 		listed[match[1]] = strings.TrimSpace(match[2])
 	}
 	for _, class := range valueClasses {
 		if listed[class.Name] != class.Sentence {
 			t.Errorf("%s/README.md lists the class %s as %q, and its sentence is %q", ValuesDir, class.Name, listed[class.Name], class.Sentence)
+		}
+	}
+	for _, class := range valueLiterals {
+		if listed[class.Name] != class.Sentence {
+			t.Errorf("%s/README.md lists the class of literals %s as %q, and its sentence is %q", ValuesDir, class.Name, listed[class.Name], class.Sentence)
+		}
+		if len(class.Literals) == 0 || len(class.Types) == 0 {
+			t.Errorf("the class of literals %s is empty", class.Name)
 		}
 	}
 }
@@ -432,9 +440,9 @@ owner: the prover
 An integer is rounded to f64 first.
 It is then rounded again.
 
-finding: unsettled-shift
+finding: undecided-shift
 operation: u8 << u8
-right: unsettled
+right: undecided: Q99
 where: docs/spec/20-types.md section 11
 owner: the maintainer
 Nothing says.
@@ -443,7 +451,7 @@ Nothing says.
 		t.Fatalf("the findings read as %+v: %v", findings, err)
 	}
 	judged := judgeValueLine(valueLine{Operation: "f32_round_u64(u64)", Input: "0x8000008000000001", Lanes: "build,native=0x5f000001 constant,repl=0x5f000000"}, findings)
-	if judged.Right != "0x5f000001" || judged.Finding != "rounds-twice" || judged.Where != "docs/spec/20-types.md section 11.3.4" {
+	if judged.Right != "0x5f000001" || judged.Finding != "rounds-twice" || judged.Where != "docs/spec/20-types.md section 11.3.4" || judged.Owner != "the prover" {
 		t.Errorf("the line is judged %+v", judged)
 	}
 	// A lane the finding does not call wrong differs: the finding does not
@@ -451,8 +459,8 @@ Nothing says.
 	if other := judgeValueLine(valueLine{Operation: "f32_round_u64(u64)", Input: "0x1", Lanes: "build=0x5f000001 native=0x5f000000"}, findings); other.Finding != unjudged {
 		t.Errorf("a line with another lane wrong is judged %+v", other)
 	}
-	if open := judgeValueLine(valueLine{Operation: "u8 << u8", Input: "0x01,0x08", Lanes: "build=trap constant=0x00"}, findings); open.Right != rightUnsettled || open.Finding != "unsettled-shift" {
-		t.Errorf("a line of an unsettled finding is judged %+v", open)
+	if open := judgeValueLine(valueLine{Operation: "u8 << u8", Input: "0x01,0x08", Lanes: "build=trap constant=0x00"}, findings); open.Right != "undecided: Q99" || open.Finding != "undecided-shift" || open.Owner != "the maintainer" {
+		t.Errorf("a line of an undecided finding is judged %+v", open)
 	}
 	for _, bad := range []string{
 		"finding: a\nright: build\nwhere: x\nowner: y\ntext\n",
@@ -466,7 +474,7 @@ Nothing says.
 		}
 	}
 
-	ledger := valueLedger{Host: "darwin/arm64", Seed: DefaultValueSeed, Lines: []valueLine{judged, {Operation: "u8 << u8", Input: "0x01,0x08", Lanes: "build=trap constant=0x00", Right: unjudged, Where: unjudged, Finding: unjudged}}}
+	ledger := valueLedger{Host: "darwin/arm64", Seed: DefaultValueSeed, Lines: []valueLine{judged, {Operation: "u8 << u8", Input: "0x01,0x08", Lanes: "build=trap constant=0x00", Right: unjudged, Where: unjudged, Owner: unjudged, Finding: unjudged}}}
 	text := formatValueLedger(ledger)
 	read, err := parseValueLedger(text)
 	if err != nil || read.Host != ledger.Host || read.Seed != ledger.Seed || len(read.Lines) != 2 || !bytes.Equal(formatValueLedger(read), text) {
@@ -477,9 +485,10 @@ Nothing says.
 	}
 	for _, bad := range []string{
 		"u8 << u8\t0x01\tbuild=trap\n",
-		"u8 << u8\t0x01\tbuild\t?\t?\t?\n",
-		"u8 << u8\t0x01\tnolane=trap\t?\t?\t?\n",
-		"u8 << u8\t0x01\tbuild=trap repl=0x00\t?\t?\t?\nu8 << u8\t0x01\tbuild=trap repl=0x01\t?\t?\t?\n",
+		"u8 << u8\t0x01\tbuild=trap repl=0x00\t?\t?\t?\n",
+		"u8 << u8\t0x01\tbuild\t?\t?\t?\t?\n",
+		"u8 << u8\t0x01\tnolane=trap\t?\t?\t?\t?\n",
+		"u8 << u8\t0x01\tbuild=trap repl=0x00\t?\t?\t?\t?\nu8 << u8\t0x01\tbuild=trap repl=0x01\t?\t?\t?\t?\n",
 	} {
 		if _, err := parseValueLedger([]byte(bad)); err == nil {
 			t.Errorf("this ledger is accepted:\n%s", bad)
@@ -558,8 +567,8 @@ func TestValuesFiles(t *testing.T) {
 		case judged.Finding == unjudged:
 			t.Errorf("%s: no finding claims the line of %s at %s (%s): say in %s what the specification gives for it", ValueLedgerFile, line.Operation, line.Input, line.Lanes, ValueFindingsFile)
 		case judged != line:
-			t.Errorf("%s: the line of %s at %s says right %s (%s, %s), and %s gives %s (%s, %s): write it again with %s=update go test ./regressions -run TestValuesFiles",
-				ValueLedgerFile, line.Operation, line.Input, line.Right, line.Where, line.Finding, ValueFindingsFile, judged.Right, judged.Where, judged.Finding, envValues)
+			t.Errorf("%s: the line of %s at %s says right %s (%s, %s, %s), and %s gives %s (%s, %s, %s): write it again with %s=update go test ./regressions -run TestValuesFiles",
+				ValueLedgerFile, line.Operation, line.Input, line.Right, line.Where, line.Owner, line.Finding, ValueFindingsFile, judged.Right, judged.Where, judged.Owner, judged.Finding, envValues)
 		}
 		claimed[judged.Finding]++
 	}

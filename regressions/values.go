@@ -322,12 +322,16 @@ const (
 	familyCheckedArith    = "checked-arithmetic"
 	familyFloatIntrinsics = "float-intrinsics"
 	familyMachine         = "machine-intrinsics"
+	// familyLiterals are not the checker's operations: each is one
+	// floating-point literal, read at a type (valueLiterals).
+	familyLiterals = "float-literals"
 )
 
 // valueFamilies is the order the families are listed and run in.
 var valueFamilies = []string{
 	familyBool, familyInteger, familyIntegerMixed, familyFloat, familyConstructors,
 	familyIntegerConvert, familyFloatConvert, familyCheckedArith, familyFloatIntrinsics, familyMachine,
+	familyLiterals,
 }
 
 // family places an operation by its shape and its types.
@@ -342,6 +346,8 @@ func (op valueOperation) family() string {
 	result, _, _ := op.resultType()
 	callee := op.callee()
 	switch {
+	case len(types) == 0:
+		return familyLiterals
 	case strings.Contains(callee, "."):
 		return familyMachine
 	case callee == "" && allBool:
@@ -471,14 +477,15 @@ type valueLine struct {
 	// Lanes is what each lane gave (lanesText).
 	Lanes string
 	// Right is the outcome the specification gives, Where the section that
-	// says so, and Finding the block of the findings file that both come
-	// from. A line no finding claims has "?" in each.
-	Right, Where, Finding string
+	// says so, Owner who the line goes to, and Finding the block of the
+	// findings file that the three come from. A line no finding claims has
+	// "?" in each.
+	Right, Where, Owner, Finding string
 }
 
 func (l valueLine) key() string { return l.Operation + "\t" + l.Input }
 
-// unjudged fills the three fields of a line no finding claims.
+// unjudged fills the four fields of a line no finding claims.
 const unjudged = "?"
 
 // valueLedger is the ledger file.
@@ -512,9 +519,9 @@ func formatValueLedger(ledger valueLedger) []byte {
 	var text strings.Builder
 	text.WriteString(valueLedgerHeader)
 	fmt.Fprintf(&text, "# host: %s\n# seed: %d\n", ledger.Host, ledger.Seed)
-	text.WriteString("# operation\tinput\tlanes\tright\twhere\tfinding\n")
+	text.WriteString("# operation\tinput\tlanes\tright\twhere\towner\tfinding\n")
 	for _, line := range lines {
-		fmt.Fprintf(&text, "%s\t%s\t%s\t%s\t%s\t%s\n", line.Operation, line.Input, line.Lanes, line.Right, line.Where, line.Finding)
+		fmt.Fprintf(&text, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", line.Operation, line.Input, line.Lanes, line.Right, line.Where, line.Owner, line.Finding)
 	}
 	return []byte(text.String())
 }
@@ -540,10 +547,10 @@ func parseValueLedger(text []byte) (valueLedger, error) {
 			continue
 		}
 		fields := strings.Split(line, "\t")
-		if len(fields) != 6 {
-			return valueLedger{}, fmt.Errorf("%s:%d: want operation, input, lanes, right, where and finding, separated by tabs", ValueLedgerFile, number)
+		if len(fields) != 7 {
+			return valueLedger{}, fmt.Errorf("%s:%d: want operation, input, lanes, right, where, owner and finding, separated by tabs", ValueLedgerFile, number)
 		}
-		entry := valueLine{fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]}
+		entry := valueLine{fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6]}
 		if _, err := laneOutcomes(entry.Lanes); err != nil {
 			return valueLedger{}, fmt.Errorf("%s:%d: %v", ValueLedgerFile, number, err)
 		}
@@ -568,18 +575,25 @@ type valueFinding struct {
 	// when the lanes that differ from the right outcome are among them.
 	Wrong []string
 	// Right says which outcome is right: the name of a lane whose outcome
-	// it is on every line, "trap", or "unsettled" where the specification
-	// does not say.
+	// it is on every line, "trap", or "undecided" where the specification
+	// does not say, followed by what will decide it ("undecided: Q55", a
+	// decision of the road map).
 	Right string
-	// Where is the section of the specification that says so.
+	// Where is the section of the specification that says so, or the
+	// sections that leave it open.
 	Where string
 	// Owner is who the finding goes to, and Text the account of it.
 	Owner, Text string
 }
 
-// rightUnsettled is the Right of a finding the specification does not
-// settle: a decision for the maintainer.
-const rightUnsettled = "unsettled"
+// rightUndecided starts the Right of a finding the specification does not
+// settle: no lane is wrong until the decision is made.
+const rightUndecided = "undecided"
+
+// undecided reports a finding that waits for a decision.
+func (f valueFinding) undecided() bool {
+	return f.Right == rightUndecided || strings.HasPrefix(f.Right, rightUndecided+": ")
+}
 
 // parseValueFindings reads the findings file: blocks separated by blank
 // lines, each `key: value` lines and then text.
@@ -597,8 +611,8 @@ func parseValueFindings(text []byte) ([]valueFinding, error) {
 			return fmt.Errorf("%s: the finding %s names no operation", ValueFindingsFile, f.Name)
 		case f.Right == "" || f.Where == "" || f.Owner == "" || strings.TrimSpace(f.Text) == "":
 			return fmt.Errorf("%s: the finding %s needs right, where, owner and a sentence that says what is wrong", ValueFindingsFile, f.Name)
-		case f.Right != rightUnsettled && f.Right != "trap" && !slices.Contains(valueLanes, f.Right):
-			return fmt.Errorf("%s: the finding %s has right: %s, which is not a lane, trap or %s", ValueFindingsFile, f.Name, f.Right, rightUnsettled)
+		case !f.undecided() && f.Right != "trap" && !slices.Contains(valueLanes, f.Right):
+			return fmt.Errorf("%s: the finding %s has right: %s, which is not a lane, trap or %s", ValueFindingsFile, f.Name, f.Right, rightUndecided)
 		}
 		for _, lane := range f.Wrong {
 			if !slices.Contains(valueLanes, lane) {
@@ -655,12 +669,12 @@ func parseValueFindings(text []byte) ([]valueFinding, error) {
 	return findings, nil
 }
 
-// judge fills the fields of a line that say what is right, from the first
-// finding that claims the line: one that names its operation and whose
-// wrong lanes hold every lane that differs from the right outcome. A line
-// no finding claims is left unjudged.
+// judgeValueLine fills the fields of a line that say what is right and who
+// the line goes to, from the first finding that claims the line: one that
+// names its operation and whose wrong lanes hold every lane that differs
+// from the right outcome. A line no finding claims is left unjudged.
 func judgeValueLine(line valueLine, findings []valueFinding) valueLine {
-	line.Right, line.Where, line.Finding = unjudged, unjudged, unjudged
+	line.Right, line.Where, line.Owner, line.Finding = unjudged, unjudged, unjudged, unjudged
 	outcomes, err := laneOutcomes(line.Lanes)
 	if err != nil {
 		return line
@@ -678,7 +692,7 @@ func judgeValueLine(line valueLine, findings []valueFinding) valueLine {
 			right = outcome
 		}
 		claimed := true
-		if right != rightUnsettled && len(finding.Wrong) != 0 {
+		if !finding.undecided() && len(finding.Wrong) != 0 {
 			for lane, outcome := range outcomes {
 				if outcome != right && !slices.Contains(finding.Wrong, lane) {
 					claimed = false
@@ -686,7 +700,7 @@ func judgeValueLine(line valueLine, findings []valueFinding) valueLine {
 			}
 		}
 		if claimed {
-			line.Right, line.Where, line.Finding = right, finding.Where, finding.Name
+			line.Right, line.Where, line.Owner, line.Finding = right, finding.Where, finding.Owner, finding.Name
 			return line
 		}
 	}

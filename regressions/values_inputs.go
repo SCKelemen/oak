@@ -4,7 +4,7 @@ import (
 	"hash/fnv"
 	"math"
 	"math/big"
-	"slices"
+	"math/bits"
 	"strings"
 )
 
@@ -466,7 +466,7 @@ func floatTies(source, format valueType) []word {
 	least := lowest - format.Fraction // the exponent of the least subnormal value
 	for _, j := range []uint64{0, 1, 2, last} {
 		odd := 2*j + 1
-		high := 63 - leadingZeros(odd)
+		high := bits.Len64(odd) - 1
 		exponent := least - 1 + high
 		if field := exponent + int(source.bias()); field >= 1 {
 			beside(uint64(field), (odd-1<<high)<<(source.Fraction-high))
@@ -478,14 +478,6 @@ func floatTies(source, format valueType) []word {
 		}
 	}
 	return values
-}
-
-func leadingZeros(v uint64) int {
-	n := 0
-	for mask := uint64(1) << 63; mask != 0 && v&mask == 0; mask >>= 1 {
-		n++
-	}
-	return n
 }
 
 // boundValues are the values of a floating-point source at and beside each
@@ -611,8 +603,12 @@ type valueRow struct {
 }
 
 // key identifies the input of a row within its operation: the operands'
-// patterns, as the recorded files spell them.
+// patterns, as the recorded files spell them, or "-" for an operation
+// that has no operand.
 func (row valueRow) key(op valueOperation) string {
+	if len(row.Operands) == 0 {
+		return noOperands
+	}
 	parts := make([]string, len(row.Operands))
 	for i, t := range op.operandTypes() {
 		parts[i] = row.Operands[i].hex(t.Bits)
@@ -620,8 +616,14 @@ func (row valueRow) key(op valueOperation) string {
 	return strings.Join(parts, ",")
 }
 
+// noOperands is the input of the one row of an operation without operands.
+const noOperands = "-"
+
 // parseValueInput reads what key writes.
 func parseValueInput(op valueOperation, text string) (valueRow, error) {
+	if len(op.Operands) == 0 && text == noOperands {
+		return valueRow{From: "ledger"}, nil
+	}
 	parts := strings.Split(text, ",")
 	if len(parts) != len(op.Operands) {
 		return valueRow{}, errOperandCount(op, text)
@@ -678,6 +680,9 @@ func valueRows(op valueOperation, seed uint64) []valueRow {
 	}
 	draw := func(values []word) word { return values[random.below(len(values))] }
 	switch len(types) {
+	case 0:
+		// A literal is its own input.
+		add("literal")
 	case 1:
 		for _, value := range every[0] {
 			add(from[0][value], value)
@@ -749,14 +754,92 @@ func addValueRows(op valueOperation, rows []valueRow, more []valueRow) []valueRo
 	return rows
 }
 
-// valueClassOf names the classes that hold a pattern for an operand, for a
-// message about a row.
-func valueClassOf(op valueOperation, at int, value word) []string {
-	var names []string
-	for _, class := range valueClasses {
-		if slices.Contains(class.values(op, at), value) {
-			names = append(names, class.Name)
+// valueLiteralClass is a class of floating-point literals. The operands of
+// the checker's operations are bit patterns, which is right for comparing
+// operations and says nothing about how a lane reads a literal: each
+// literal here is an operation of its own without operands, `f32(1.5)`,
+// observed through its bits like any other result.
+type valueLiteralClass struct {
+	Name, Sentence string
+	// Literals are spelled as the source spells them; Types are the types
+	// each is read at.
+	Literals []string
+	Types    []string
+}
+
+// valueLiterals are the literals, by class (docs/spec/20-types.md section
+// 11.3.2: a literal is converted to its type by one correct rounding of
+// its exact value).
+var valueLiterals = []valueLiteralClass{
+	{
+		Name:     "literal-double-rounding",
+		Sentence: "Decimals that are not ties of binary32 and whose rounding to binary64 is one: read through binary64, they round twice and to the other neighbor.",
+		Literals: []string{"8.46465253829956", "1.60561865568161", "0.463376447558403"},
+		Types:    []string{"f32", "f64"},
+	},
+	{
+		Name:     "literal-beside-ties",
+		Sentence: "The tie above one at each precision (1 + 2^-24 and 1 + 2^-53), written out in full, and the decimals one digit below it and one digit above it.",
+		Literals: []string{
+			"1.000000059604644775390624", "1.000000059604644775390625", "1.000000059604644775390626",
+			"1.00000000000000011102230246251565404236316680908203124", "1.00000000000000011102230246251565404236316680908203125", "1.00000000000000011102230246251565404236316680908203126",
+		},
+		Types: []string{"f32", "f64"},
+	},
+	{
+		Name:     "literal-bounds-f32",
+		Sentence: "The shortest decimal of the largest and the smallest normal value and of the largest and the smallest subnormal value of binary32.",
+		Literals: []string{"3.4028235e38", "1.1754944e-38", "1.1754942e-38", "1e-45"},
+		Types:    []string{"f32", "f64"},
+	},
+	{
+		Name:     "literal-bounds-f64",
+		Sentence: "The same four of binary64; read at f32 the three small ones underflow to zero.",
+		Literals: []string{"2.2250738585072014e-308", "2.225073858507201e-308", "5e-324"},
+		Types:    []string{"f32", "f64"},
+	},
+	{
+		Name:     "literal-largest-f64",
+		Sentence: "The shortest decimal of the largest value of binary64, which binary32 does not hold.",
+		Literals: []string{"1.7976931348623157e308"},
+		Types:    []string{"f64"},
+	},
+	{
+		Name:     "literal-long",
+		Sentence: "Decimals with more digits than either width holds: fifty digits of pi, and the exact value of the binary64 nearest to a tenth.",
+		Literals: []string{"3.14159265358979323846264338327950288419716939937510", "0.1000000000000000055511151231257827021181583404541015625"},
+		Types:    []string{"f32", "f64"},
+	},
+	{
+		Name:     "literal-underflow",
+		Sentence: "Decimals below the smallest subnormal value: one that underflows to zero at both widths, and at each width one just below and one just above half the smallest subnormal value.",
+		Literals: []string{"1e-400", "7.0064923216240853e-46", "7.0064923216240854e-46", "2.4703282292062327e-324", "2.4703282292062328e-324"},
+		Types:    []string{"f32", "f64"},
+	},
+	{
+		Name:     "literal-negative-zero",
+		Sentence: "Zero and its negation, which a constructor reads as one literal.",
+		Literals: []string{"0.0", "-0.0"},
+		Types:    []string{"f32", "f64"},
+	},
+	{
+		Name:     "literal-hexadecimal",
+		Sentence: "Hexadecimal literals: values both widths hold, the tie above one of binary32, and that tie with one more bit set beyond what binary64 holds, which rounds up once and down when it is rounded twice.",
+		Literals: []string{"0x1.8p1", "0x1p-126", "0x1.fffffep127", "0x1p-149", "0x1.000001p0", "0x1.00000100000000000001p0"},
+		Types:    []string{"f32", "f64"},
+	},
+}
+
+// valueLiteralOperations are the literals as operations: each literal at
+// each of its types.
+func valueLiteralOperations() []valueOperation {
+	var ops []valueOperation
+	for _, class := range valueLiterals {
+		for _, literal := range class.Literals {
+			for _, name := range class.Types {
+				ops = append(ops, valueOperation{Family: familyLiterals, Template: name + "(" + literal + ")", Result: name})
+			}
 		}
 	}
-	return names
+	return ops
 }

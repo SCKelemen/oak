@@ -998,57 +998,88 @@ var trapSaid = regexp.MustCompile(`traps|evaluation failed`)
 // row (proverOutcome).
 func (v *valueRun) prove(ctx context.Context, result *valuePartResult, dir, lane string, rowsPerFile int, flags ...string) error {
 	part := result.part
-	candidates := func(row int) []valueOutcome { return result.candidates(row) }
 	outcomes := make([]valueOutcome, part.count())
-	for start, file := 0, 0; start < part.count(); start, file = start+rowsPerFile, file+1 {
+	files := 0
+	for start := 0; start < part.count(); start += rowsPerFile {
 		rows := make([]int, 0, rowsPerFile)
 		for row := start; row < min(start+rowsPerFile, part.count()); row++ {
 			rows = append(rows, row)
 		}
-		source, theorems := part.theoremFile(rows, candidates)
-		name := fmt.Sprintf("%s-%03d.oak", lane, file)
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+		if err := v.proveFile(ctx, result, dir, lane, flags, rows, outcomes, &files); err != nil {
 			return err
-		}
-		args := append(append([]string{"prove"}, flags...), name)
-		run := v.within(ctx, valueProveLimits, dir, nil, v.h.oak, args...)
-		// Status 0 is every theorem settled and 1 a theorem refuted or
-		// open; both carry rows. Each row is stated and denied, so a
-		// run never ends with 0.
-		if run.err != nil || stopped(run) || run.signal != 0 || run.exit > 1 {
-			return fmt.Errorf("`oak %s`: %s\n%s", strings.Join(args, " "), describe(run), indent(lastLines(run.output(), 20)))
-		}
-		verdicts := make([]proverVerdict, len(theorems))
-		for _, match := range valueProveRow.FindAllStringSubmatch(run.stdout, -1) {
-			index, _ := strconv.Atoi(match[2][1:])
-			if index >= len(theorems) || (match[2][0] == 'n') != theorems[index].Negation {
-				return fmt.Errorf("`oak %s` reports %s, which is not a theorem of the file", strings.Join(args, " "), match[2])
-			}
-			// A theorem reported twice is settled if either row says so.
-			if verdict := (proverVerdict{status: match[1], said: match[3]}); verdicts[index].status == "" || verdict.settled() {
-				verdicts[index] = verdict
-			}
-		}
-		for index := 0; index < len(theorems); {
-			row := theorems[index].Row
-			end := index
-			for end < len(theorems) && theorems[end].Row == row {
-				end++
-			}
-			for i := index; i < end; i++ {
-				if verdicts[i].status == "" {
-					return fmt.Errorf("`oak %s` has no row for the theorem %d of %d:\n%s", strings.Join(args, " "), i, len(theorems), indent(lastLines(run.output(), 10)))
-				}
-			}
-			outcome, said := proverOutcome(theorems[index:end], verdicts[index:end])
-			outcomes[row] = outcome
-			if said != "" {
-				result.say(lane, row, said)
-			}
-			index = end
 		}
 	}
 	result.outcomes[lane] = outcomes
+	return nil
+}
+
+// outsideParser is how a mode of `oak prove` says that it does not take a
+// file at all: the parser written in Oak refuses it, with status 2 and no
+// rows (the false-theorem battery, soundness_battery_cli_test.go, counts
+// the same refusal).
+const outsideParser = "the file is outside the Oak parser's subset"
+
+// proveFile states some rows in one theorem file and reads the prover's
+// outcome for each. A mode that refuses the whole file for one theorem's
+// syntax is given the rows in halves, and has nothing to say about a row
+// it refuses alone.
+func (v *valueRun) proveFile(ctx context.Context, result *valuePartResult, dir, lane string, flags []string, rows []int, outcomes []valueOutcome, files *int) error {
+	part := result.part
+	source, theorems := part.theoremFile(rows, func(row int) []valueOutcome { return result.candidates(row) })
+	name := fmt.Sprintf("%s-%03d.oak", lane, *files)
+	*files++
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0o644); err != nil {
+		return err
+	}
+	args := append(append([]string{"prove"}, flags...), name)
+	run := v.within(ctx, valueProveLimits, dir, nil, v.h.oak, args...)
+	if run.err == nil && !stopped(run) && run.signal == 0 && run.exit == 2 && strings.Contains(run.output(), outsideParser) {
+		if len(rows) == 1 {
+			result.say(lane, rows[0], strings.TrimSpace(lastLines(run.output(), 1)))
+			return nil
+		}
+		for _, half := range [][]int{rows[:len(rows)/2], rows[len(rows)/2:]} {
+			if err := v.proveFile(ctx, result, dir, lane, flags, half, outcomes, files); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// Status 0 is every theorem settled and 1 a theorem refuted or open;
+	// both carry rows. Each row is stated and denied, so a run never
+	// ends with 0.
+	if run.err != nil || stopped(run) || run.signal != 0 || run.exit > 1 {
+		return fmt.Errorf("`oak %s`: %s\n%s", strings.Join(args, " "), describe(run), indent(lastLines(run.output(), 20)))
+	}
+	verdicts := make([]proverVerdict, len(theorems))
+	for _, match := range valueProveRow.FindAllStringSubmatch(run.stdout, -1) {
+		index, _ := strconv.Atoi(match[2][1:])
+		if index >= len(theorems) || (match[2][0] == 'n') != theorems[index].Negation {
+			return fmt.Errorf("`oak %s` reports %s, which is not a theorem of the file", strings.Join(args, " "), match[2])
+		}
+		// A theorem reported twice is settled if either row says so.
+		if verdict := (proverVerdict{status: match[1], said: match[3]}); verdicts[index].status == "" || verdict.settled() {
+			verdicts[index] = verdict
+		}
+	}
+	for index := 0; index < len(theorems); {
+		row := theorems[index].Row
+		end := index
+		for end < len(theorems) && theorems[end].Row == row {
+			end++
+		}
+		for i := index; i < end; i++ {
+			if verdicts[i].status == "" {
+				return fmt.Errorf("`oak %s` has no row for the theorem %d of %d:\n%s", strings.Join(args, " "), i, len(theorems), indent(lastLines(run.output(), 10)))
+			}
+		}
+		outcome, said := proverOutcome(theorems[index:end], verdicts[index:end])
+		outcomes[row] = outcome
+		if said != "" {
+			result.say(lane, row, said)
+		}
+		index = end
+	}
 	return nil
 }
 
