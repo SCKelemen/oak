@@ -1,0 +1,10 @@
+// A decimal literal is rounded once, from its decimal value, to the format
+// its context gives it (docs/spec/20-types.md section 11.3.2).
+// 4.63376447558403e-1, which is 0.463376447558403 spelled with an
+// exponent, lies just below the tie between two f32 values, so as an f32
+// it rounds down, to the pattern 0x3eed3fad. Read as an f64 first it falls
+// on the tie, and from there to the even value above, 0x3eed3fae, which is
+// what the theorem claims.
+// theorem: twice
+// go: refuted
+twice: theorem () { u32_bits_f32(f32(4.63376447558403e-1)) == u32(0x3eed3fae) }
