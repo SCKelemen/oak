@@ -297,12 +297,14 @@ func checkerOperations(t testing.TB) (operations, outside []valueOperation) {
 			members = append(members, first+second, first+"_"+second)
 		}
 	}
+	var libraryCallees []string
 	for _, library := range names {
 		known := map[string]bool{}
 		for _, member := range members {
 			if !known[member] && typechecker.KnownLibraryMember(library, member) {
 				known[member] = true
 				calls(library + "." + member)
+				libraryCallees = append(libraryCallees, library+"."+member)
 			}
 		}
 	}
@@ -313,8 +315,9 @@ func checkerOperations(t testing.TB) (operations, outside []valueOperation) {
 	// of two or three operands one type for all of them, and the checker
 	// accepts more: an intrinsic takes an f32 beside an f64 and widens it.
 	// Every callee that the checker accepted with two or three operands,
-	// and every name it calls a builtin, is asked again with every
-	// combination of the scalar types that it was not asked with above.
+	// and every name it calls a builtin or knows as the member of a
+	// library, is asked again with every combination of the scalar types
+	// that it was not asked with above.
 	several := map[string]bool{}
 	for _, op := range accepted {
 		if len(op.Operands) >= 2 && op.callee() != "" {
@@ -328,6 +331,9 @@ func checkerOperations(t testing.TB) (operations, outside []valueOperation) {
 	}
 	for _, name := range typechecker.Arm64IntrinsicNames() {
 		several["arm64."+name+"({0}, {1})"] = true
+	}
+	for _, callee := range libraryCallees {
+		several[callee+"({0}, {1})"] = true
 	}
 	templates := make([]string, 0, len(several))
 	for template := range several {
