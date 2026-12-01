@@ -316,12 +316,13 @@ func (p *Parser) parseStatement() ast.Statement {
 	if !ok {
 		return nil
 	}
-	stmt := p.parseStatementLevel()
+	stmt := p.statement()
 	p.ascend(outer)
 	return stmt
 }
 
-func (p *Parser) parseStatementLevel() ast.Statement {
+// statement parses the statement of the level parseStatement opened.
+func (p *Parser) statement() ast.Statement {
 	// Skip statement terminators (semicolons, etc.)
 	if p.currentTokenIs(token.SEMI) {
 		return nil
@@ -536,12 +537,13 @@ func (p *Parser) parseExpression(precedence Precedence) ast.Expression {
 	if !ok {
 		return nil
 	}
-	expr := p.parseExpressionLevel(precedence)
+	expr := p.expression(precedence)
 	p.ascend(outer)
 	return expr
 }
 
-func (p *Parser) parseExpressionLevel(precendece Precedence) ast.Expression {
+// expression parses the expression of the level parseExpression opened.
+func (p *Parser) expression(precendece Precedence) ast.Expression {
 	// Delimiters can end an optional expression. Operators cannot: an
 	// infix-only operator here is a missing operand, not an empty expression.
 	if p.currentTokenIs(token.COMMA) || p.currentTokenIs(token.SEMI) ||
@@ -2543,12 +2545,13 @@ func (p *Parser) parseTypeExpression() ast.Expression {
 	if !ok {
 		return nil
 	}
-	typ := p.parseTypeExpressionLevel()
+	typ := p.typeExpression()
 	p.ascend(outer)
 	return typ
 }
 
-func (p *Parser) parseTypeExpressionLevel() ast.Expression {
+// typeExpression parses the type of the level parseTypeExpression opened.
+func (p *Parser) typeExpression() ast.Expression {
 	// `type` in type position is the abstract type member of an import
 	// signature shape (docs/spec/83-modules.md section 6.3); parseTypePrimary
 	// admits it as an identifier the type checker interprets.
@@ -4800,12 +4803,13 @@ func (p *Parser) parsePattern() ast.Pattern {
 	if !ok {
 		return nil
 	}
-	pattern := p.parsePatternLevel()
+	pattern := p.pattern()
 	p.ascend(outer)
 	return pattern
 }
 
-func (p *Parser) parsePatternLevel() ast.Pattern {
+// pattern parses the pattern of the level parsePattern opened.
+func (p *Parser) pattern() ast.Pattern {
 	// Check for .Variant shorthand (DOT followed by IDENT)
 	if p.currentTokenIs(token.DOT) && p.peekTokenIs(token.IDENT) {
 		// This is .Variant form - parse as variant pattern

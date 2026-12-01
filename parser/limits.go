@@ -27,9 +27,9 @@ import (
 // operator, call, index, field access and `?` after an expression counts
 // one level as well (deepen). An early return nests the statements after
 // it into the branch that did not return when the function is complete
-// (parser/return.go), so the tree of a function with early returns is
-// measured after that (maxTreeDepth).
-const MaxNestingDepth = 1000
+// (return.go), so the tree of a function with early returns is measured
+// when that is done (return_depth.go).
+const MaxNestingDepth = 1024
 
 // MaxSyntaxErrors is the number of syntax errors the parser reports for
 // one file. The error that reaches it carries a note that says so, and the
@@ -117,8 +117,8 @@ func (p *Parser) report(d *diagnostic.Diagnostic) {
 
 // stop ends the parse where it stands: the rest of the input reads as its
 // end, so every production that is open returns as it does for a file that
-// ends early, without descending again, and nothing more is reported. The
-// tree holds what was complete.
+// ends early, and nothing more is reported. The tree holds what was
+// complete.
 func (p *Parser) stop() {
 	if p.stopped {
 		return

@@ -115,7 +115,7 @@ loader ask for every file they parse. It is asserted by
 the first ten and the number of the rest.
 
 `OAK-P1008` is a limit of the implementation and not a rule of the grammar:
-the parser accepts 1000 levels of nesting and reports the token that
+the parser accepts 1024 levels of nesting and reports the token that
 passes them, once, and nothing after it (`10-syntax.md` §15). The parser
 stops in the same way after 20 syntax errors, whatever their codes; the
 twentieth carries a note that says so, and the note, like the count of

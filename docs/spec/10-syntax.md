@@ -1220,7 +1220,7 @@ levels.
 
 | Code | Rule |
 | --- | --- |
-| `OAK-P1008` | No construct of a file is nested more than 1000 levels deep (`parser.MaxNestingDepth`). The error is at the token that passes the limit, and nothing is reported after it: `nesting is deeper than 1000 levels here, the limit of the parser, which reads no further`. |
+| `OAK-P1008` | No construct of a file is nested more than 1024 levels deep (`parser.MaxNestingDepth`). The error is at the token that passes the limit, and nothing is reported after it: `nesting is deeper than 1024 levels here, the limit of the parser, which reads no further`. |
 
 **What a level is.** The limit is on the depth of the syntax tree, however
 the source builds it:
@@ -1244,12 +1244,12 @@ the source builds it:
   not return (§2e), so a function body that is flat as written is a tree
   as deep as its returns are many. That tree is measured when it is built.
   It may be four nodes deep for each level of nesting the limit leaves the
-  function, which is 798 guard clauses one after another in a function at
+  function, which is 817 guard clauses one after another in a function at
   the top level of a file; a function over that is reported with the same
   code, at the statement that stands too deep.
 
 **What the passes behind the parser may rely on.** The tree of a file is at
-most 4000 nodes deep, four for each level: a conditional whose branch is a
+most 4096 nodes deep, four for each level: a conditional whose branch is a
 block holds the block's statements four nodes down. A pass that walks the
 tree by recursion is bounded by that. `parser/limits_test.go` holds the
 parser to it for every construct that nests, for every Oak file of the

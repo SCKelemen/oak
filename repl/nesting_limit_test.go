@@ -24,9 +24,10 @@ func TestSessionHoldsTheParsersLimits(t *testing.T) {
 	previous := debug.SetMaxStack(64 << 20)
 	defer debug.SetMaxStack(previous)
 
-	// The input is level 1 and its expression level 2, so the 1000th
-	// parenthesis stands past the limit. A sum is one level for its left
-	// operand: 997 parentheses around one reach the limit.
+	// The input is level 1 and its expression level 2, so the parenthesis
+	// that stands past the limit is as many as the limit has levels. A sum
+	// is one level for its left operand: three parentheses fewer than that
+	// around one reach the limit.
 	stdout, stderr, status := run(t, strings.Join([]string{
 		nested(100*limit, "1"),
 		nested(limit-3, "40 + 2"),

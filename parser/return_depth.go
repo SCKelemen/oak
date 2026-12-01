@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"reflect"
+	"sort"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
@@ -171,9 +172,13 @@ func (m *treeMeasure) height(v reflect.Value, depth int) int {
 		}
 		return deepest
 	case reflect.Map:
+		// In the order of the keys, so that the place a tree passes the
+		// limit at is the same from run to run.
+		keys := v.MapKeys()
+		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
 		deepest := 0
-		for iter := v.MapRange(); iter.Next(); {
-			if height := m.height(iter.Value(), depth); height > deepest {
+		for _, key := range keys {
+			if height := m.height(v.MapIndex(key), depth); height > deepest {
 				deepest = height
 			}
 		}

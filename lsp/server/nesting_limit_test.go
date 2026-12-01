@@ -63,8 +63,9 @@ func TestServerHoldsTheParsersLimits(t *testing.T) {
 	if len(diags) != 1 || diags[0]["code"] != parser.CodeNestingLimit {
 		t.Fatalf("a document past the limit: want %s alone, got %d diagnostic(s): %.300v", parser.CodeNestingLimit, len(diags), diags)
 	}
-	// The 1000th parenthesis stands at level 1001: line 3, after the 16
-	// characters before the first.
+	// The parenthesis that stands one level past the limit is as many as
+	// the limit has levels: on line 3, after the 16 characters before the
+	// first.
 	var at struct {
 		Start struct{ Line, Character int }
 	}

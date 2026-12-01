@@ -153,7 +153,7 @@ func TestEveryRecursionIsBounded(t *testing.T) {
 		t.Fatalf("the test no longer reads the parser: %d productions registered, levels counted in %v", len(registered), counts)
 	}
 	for _, production := range registered {
-		edges["Parser.parseExpressionLevel"][production] = true
+		edges["Parser.expression"][production] = true
 	}
 
 	// The groups of functions that reach themselves, with the functions

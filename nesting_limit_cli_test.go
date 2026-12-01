@@ -45,19 +45,23 @@ func errorLines(output string) []string {
 // the code and the place of the token that passes it, and exits as it does
 // for any syntax error.
 func TestNestingPastTheLimitIsOneError(t *testing.T) {
-	const units = 100 * parser.MaxNestingDepth
+	const (
+		limit = parser.MaxNestingDepth
+		units = 100 * limit
+	)
 	cases := []struct {
 		name, source string
 		column       int // of the token that passes the limit, on line 1
 	}{
 		// The statement is level 1 and its value level 2. A parenthesis, a
-		// bracket and a minus each open one more level, so the 1000th stands
-		// at level 1001. An operator of a chain is one level for what stands
-		// on its left: the 999th field access is the one too many.
-		{"parentheses", "main: (): i32 = " + strings.Repeat("(", units) + "0" + strings.Repeat(")", units) + "\n", 16 + 1000},
-		{"brackets", strings.Repeat("[", units), 1000},
-		{"negations", "main: (): i32 = " + strings.Repeat("-", units) + "1\n", 16 + 1000},
-		{"field accesses", "main: (): i32 = a" + strings.Repeat(".a", units) + "\n", 16 + 2*999},
+		// bracket and a minus each open one more level, so the one that
+		// stands past the limit is as many as the limit has levels. An
+		// operator of a chain is one level for what stands on its left:
+		// the field access one before that is the one too many.
+		{"parentheses", "main: (): i32 = " + strings.Repeat("(", units) + "0" + strings.Repeat(")", units) + "\n", 16 + limit},
+		{"brackets", strings.Repeat("[", units), limit},
+		{"negations", "main: (): i32 = " + strings.Repeat("-", units) + "1\n", 16 + limit},
+		{"field accesses", "main: (): i32 = a" + strings.Repeat(".a", units) + "\n", 16 + 2*(limit-1)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -114,10 +118,11 @@ func clipOutput(output string) string {
 // TestNestingAtTheLimitCompiles is the other side of the limit: a program
 // nested as deep as the parser accepts goes through every pass behind the
 // parser, on the same stack, and the program it builds runs. The limit
-// leaves 998 parentheses around the value of a top-level function (the
-// function is level 1 and its value level 2), 998 operators in a chain, and
-// 798 guard clauses in a row, whose lowering nests each under the one
-// before it (section 2e).
+// leaves the value of a top-level function two levels fewer than it has
+// (the function is level 1 and its value level 2), for parentheses and for
+// the operators of a chain alike, and about four fifths as many guard
+// clauses in a row, whose lowering nests each under the one before it
+// (section 2e).
 func TestNestingAtTheLimitCompiles(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler")
