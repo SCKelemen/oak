@@ -12,12 +12,13 @@ import (
 )
 
 // A pass that writes a name, or moves syntax that holds one, must not
-// change what the name means (docs/spec/90-backend.md section 9b).
+// change what the name means (docs/spec/90-backend.md section 17).
 //
-// An identifier is looked up again by its spelling wherever it lands, by
-// the checker, the interpreter and each backend, so a pass that puts a
-// name in a new place has changed the program unless the spelling finds
-// there what it found before. Four passes of this package do that:
+// An identifier carries no resolution: the checker, the interpreter and
+// each backend look its spelling up again wherever it stands. A pass that
+// puts a name in a new place has therefore changed the program unless the
+// spelling finds there what it found before. Four passes of this package
+// do that:
 //
 //   - the capturing-literal pass (closures.go) moves a literal bound to a
 //     local to its one use, lifts a capturing literal to a function of the
@@ -29,30 +30,29 @@ import (
 //   - derivation (derive.go) writes parameters and locals of its own into
 //     the bodies it generates.
 //
-// Each of them is built so that the name it lands means what it meant:
-// it renames what it moves to a spelling no program can write, renames
-// the binder that stands in the way, or leaves alone what it cannot move
-// unchanged. This file is the check on that, which does not rest on the
-// passes being right. A pass says, for each identifier it wrote or moved,
-// which binder of the body it must find where it now stands (or none: the
-// name is the package's), and for each declaration it put into a body
-// that only the identifiers it moved with it may find it. When the last
-// pass has run and every lane still shares one tree, the compilation
-// resolves the bodies again (name_scopes.go) and holds each record to
-// what the scope finds. A difference is the compiler's mistake, and the
-// program it would have built computes something the source does not say:
-// the build stops with an internal error at the identifier.
+// Each is built so that the name it lands means what it meant: it gives
+// what it moves, or the binder that stands in the way, a spelling no
+// program can write, or it leaves alone what it cannot move unchanged.
+// This file is the check on that, and it does not rest on the passes
+// being right. A pass says, for each identifier it wrote or moved, which
+// binder of the body it must find where it now stands (or none: the name
+// is the package's), and for each declaration it put into a body, that
+// only the identifiers it moved with it may find it. When the last pass
+// has run and every lane still shares one tree, the compilation resolves
+// the bodies again (name_scopes.go) and holds each record to what the
+// scope finds. A difference is the compiler's mistake, and the program it
+// would have built computes something the source does not say: the build
+// stops with an internal error at the identifier.
 
 // movedNames is the record of one compilation: what the names the passes
 // wrote must mean.
 type movedNames struct {
-	// means maps an identifier a pass wrote or moved to the binder it
-	// must resolve to in the body it stands in; nil for a name no body
-	// binds.
+	// means maps an identifier a pass wrote or moved to the binder it must
+	// resolve to in the body it stands in.
 	means map[*ast.Identifier]movedName
 	// owned maps a declaration a pass put into a body to the pass: only
 	// the identifiers of means may resolve to it.
-	owned map[ast.Node]string
+	owned map[any]string
 	// unrepaired names the passes a test runs without their repair, to
 	// show what the check stops (moved_names_test.go). Empty in every
 	// compilation a command makes.
@@ -61,8 +61,17 @@ type movedNames struct {
 
 // movedName is what one written identifier must mean.
 type movedName struct {
-	binder ast.Node
+	// binder is the node that must bind the name where it stands
+	// (nameScope.binder); nil for a name no body binds, the package's.
+	binder any
 	pass   string
+	// name is the spelling the pass left the identifier with. The checker
+	// respells some names after the passes have run: a call of a generic
+	// function takes the name of the instance it resolved to
+	// (typechecker/genericfn.go). Such a name was resolved by the checker
+	// where it stands and is the checker's to answer for; the record made
+	// for the earlier spelling says nothing about the new one.
+	name string
 }
 
 // The passes, as the check names them.
@@ -74,25 +83,25 @@ const (
 )
 
 func newMovedNames() *movedNames {
-	return &movedNames{means: map[*ast.Identifier]movedName{}, owned: map[ast.Node]string{}}
+	return &movedNames{means: map[*ast.Identifier]movedName{}, owned: map[any]string{}}
 }
 
 // record notes that id, written or moved by pass, must find binder.
-func (m *movedNames) record(pass string, id *ast.Identifier, binder ast.Node) {
+func (m *movedNames) record(pass string, id *ast.Identifier, binder any) {
 	if m != nil && id != nil {
-		m.means[id] = movedName{binder: binder, pass: pass}
+		m.means[id] = movedName{binder: binder, pass: pass, name: id.Value}
 	}
 }
 
 // own notes that pass put the declaration into a body.
-func (m *movedNames) own(pass string, binder ast.Node) {
+func (m *movedNames) own(pass string, binder any) {
 	if m != nil && binder != nil {
 		m.owned[binder] = pass
 	}
 }
 
 // meant returns the binder recorded for id.
-func (m *movedNames) meant(id *ast.Identifier) (ast.Node, bool) {
+func (m *movedNames) meant(id *ast.Identifier) (any, bool) {
 	if m == nil {
 		return nil, false
 	}
@@ -113,12 +122,10 @@ func (m *movedNames) follow(copyOf func(node any) (any, bool)) {
 	if m == nil || len(m.means)+len(m.owned) == 0 {
 		return
 	}
-	binderOf := func(binder ast.Node) ast.Node {
+	binderOf := func(binder any) any {
 		if binder != nil {
 			if copied, isCopied := copyOf(binder); isCopied {
-				if node, isNode := copied.(ast.Node); isNode {
-					return node
-				}
+				return copied
 			}
 		}
 		return binder
@@ -133,7 +140,7 @@ func (m *movedNames) follow(copyOf func(node any) (any, bool)) {
 		recorded.binder = binderOf(recorded.binder)
 		means[id] = recorded
 	}
-	owned := make(map[ast.Node]string, len(m.owned))
+	owned := make(map[any]string, len(m.owned))
 	for binder, pass := range m.owned {
 		owned[binderOf(binder)] = pass
 	}
@@ -147,6 +154,28 @@ func spelledLikeBuiltin(name string) bool {
 	return typechecker.CallBuiltinName(name) || typechecker.ConstructorTypeName(name) || typechecker.LayoutQueryName(name)
 }
 
+// describeBinder says what a binder is, for the internal error.
+func describeBinder(binder any) string {
+	at := func(line, column int) string { return fmt.Sprintf("%d:%d", line, column) }
+	switch b := binder.(type) {
+	case nil:
+		return "no binder of the body (the package's name)"
+	case *ast.FunctionParameter:
+		return "the parameter or binder at " + at(b.Token.Line, b.Token.Column)
+	case *ast.VariableDeclaration:
+		return "the local declared at " + at(b.Token.Line, b.Token.Column)
+	case *ast.BindingPattern:
+		return "the arm's binder at " + at(b.Token.Line, b.Token.Column)
+	case *ast.FunctionStatement:
+		return "the function declared in the body at " + at(b.Token.Line, b.Token.Column)
+	case *ast.Identifier:
+		return "the literal's parameter at " + at(b.Token.Line, b.Token.Column)
+	case *ast.TypeParameter:
+		return "the type parameter at " + at(b.Token.Line, b.Token.Column)
+	}
+	return fmt.Sprintf("%T", binder)
+}
+
 // failures resolves every body of program and returns one line for each
 // recorded identifier that finds another binder than the one recorded, and
 // for each identifier no pass wrote that finds a declaration a pass put
@@ -157,40 +186,24 @@ func (m *movedNames) failures(program *ast.Program) []string {
 	}
 	var failures []string
 	var owner string
-	describe := func(binder ast.Node) string {
-		switch b := binder.(type) {
-		case nil:
-			return "no binder of the body (the package's name)"
-		case *ast.FunctionParameter:
-			return fmt.Sprintf("the parameter or binder at %d:%d", b.Token.Line, b.Token.Column)
-		case *ast.VariableDeclaration:
-			return fmt.Sprintf("the local declared at %d:%d", b.Token.Line, b.Token.Column)
-		case *ast.BindingPattern:
-			return fmt.Sprintf("the arm's binder at %d:%d", b.Token.Line, b.Token.Column)
-		case *ast.FunctionStatement:
-			return fmt.Sprintf("the function declared in the body at %d:%d", b.Token.Line, b.Token.Column)
-		case *ast.Identifier:
-			return fmt.Sprintf("the literal's parameter at %d:%d", b.Token.Line, b.Token.Column)
-		case *ast.TypeParameter:
-			return fmt.Sprintf("the type parameter at %d:%d", b.Token.Line, b.Token.Column)
-		}
-		return fmt.Sprintf("%T", binder)
-	}
 	walk := nameWalk{use: func(id *ast.Identifier, scope *nameScope, callee bool) {
+		if callee && spelledLikeBuiltin(id.Value) {
+			return
+		}
 		found := scope.find(id.Value)
 		if recorded, written := m.means[id]; written {
-			if found != recorded.binder && !(callee && spelledLikeBuiltin(id.Value)) {
+			if found != recorded.binder && id.Value == recorded.name {
 				failures = append(failures, fmt.Sprintf("%s at %d:%d in %s, written by %s, finds %s and meant %s",
-					ast.SourceSpelling(id.Value), id.Token.Line, id.Token.Column, owner, recorded.pass, describe(found), describe(recorded.binder)))
+					id.Value, id.Token.Line, id.Token.Column, owner, recorded.pass, describeBinder(found), describeBinder(recorded.binder)))
 			}
 			return
 		}
 		if found == nil {
 			return
 		}
-		if pass, put := m.owned[found]; put && !(callee && spelledLikeBuiltin(id.Value)) {
+		if pass, put := m.owned[found]; put {
 			failures = append(failures, fmt.Sprintf("%s at %d:%d in %s finds %s, which %s put there",
-				ast.SourceSpelling(id.Value), id.Token.Line, id.Token.Column, owner, describe(found), pass))
+				id.Value, id.Token.Line, id.Token.Column, owner, describeBinder(found), pass))
 		}
 	}}
 	for _, stmt := range program.Statements {
@@ -225,28 +238,25 @@ func checkMovedNames(program *ast.Program, m *movedNames) {
 // in the same order.
 type bodyNames struct {
 	uses    []*ast.Identifier
-	binders []ast.Node
+	binders []any
 	// found is the binder of each use, nil for a name the body does not
-	// bind; scopes is the scope each use stands in, and callee whether it
-	// is the callee of a call.
-	found  []ast.Node
-	scopes []*nameScope
+	// bind, and callee whether the use is the callee of a call.
+	found  []any
 	callee []bool
 	// inside reports the binders the body itself declares.
-	inside map[ast.Node]bool
+	inside map[any]bool
 }
 
 // namesOf resolves an expression that stands in scope.
 func namesOf(expr ast.Expression, scope *nameScope) *bodyNames {
-	names := &bodyNames{inside: map[ast.Node]bool{}}
+	names := &bodyNames{inside: map[any]bool{}}
 	walk := nameWalk{
 		use: func(id *ast.Identifier, scope *nameScope, callee bool) {
 			names.uses = append(names.uses, id)
 			names.found = append(names.found, scope.find(id.Value))
-			names.scopes = append(names.scopes, scope)
 			names.callee = append(names.callee, callee)
 		},
-		bound: func(binder ast.Node) {
+		bound: func(binder any) {
 			names.binders = append(names.binders, binder)
 			names.inside[binder] = true
 		},
@@ -267,14 +277,39 @@ func scopesOf(fn *ast.FunctionStatement) map[ast.Expression]*nameScope {
 	return scopes
 }
 
+// binderName returns the identifier a binder declares.
+func binderName(binder any) *ast.Identifier {
+	switch b := binder.(type) {
+	case *ast.FunctionParameter:
+		return b.Name
+	case *ast.VariableDeclaration:
+		return b.Name
+	case *ast.BindingPattern:
+		return b.Name
+	case *ast.FunctionStatement:
+		return b.Name
+	case *ast.Identifier:
+		return b
+	case *ast.TypeParameter:
+		return b.Name
+	}
+	return nil
+}
+
 // renameBinder gives a binder of fn's body, and every identifier that
-// resolves to it, the spelling to. The identifiers keep the program's
-// spelling for a diagnostic (ast.Identifier.SourceSpelling).
-func renameBinder(fn *ast.FunctionStatement, binder ast.Node, to string) {
+// resolves to it, the spelling prefix + its name, and returns it. A prefix
+// holds `__` or begins with a digit, so the spelling is one no program can
+// write (docs/spec/83-modules.md section 7) and nothing the program names
+// can find the binder afterwards, nor the binder hide anything the program
+// names. The identifiers keep the program's spelling for a diagnostic
+// (ast.Identifier.SourceSpelling).
+func renameBinder(fn *ast.FunctionStatement, binder any, prefix string) string {
+	declared := binderName(binder)
+	if declared == nil {
+		return ""
+	}
+	to := prefix + declared.Value
 	rename := func(id *ast.Identifier) {
-		if id == nil {
-			return
-		}
 		if id.Origin == ast.OriginalIdentifier {
 			id.Token.Literal = id.Value
 			id.Origin = ast.RenamedSourceIdentifier
@@ -291,29 +326,19 @@ func renameBinder(fn *ast.FunctionStatement, binder ast.Node, to string) {
 	for _, id := range uses {
 		rename(id)
 	}
-	switch b := binder.(type) {
-	case *ast.FunctionParameter:
-		rename(b.Name)
+	if param, isParameter := binder.(*ast.FunctionParameter); isParameter {
 		// A literal names a typed parameter twice (ast.FunctionLiteral).
 		walkSyntax(reflect.ValueOf(fn), func(node any) bool {
 			if literal, isLiteral := node.(*ast.FunctionLiteral); isLiteral {
-				for i, param := range literal.Parameters {
-					if param == b && i < len(literal.Arguments) && literal.Arguments[i] != b.Name {
+				for i, own := range literal.Parameters {
+					if own == param && i < len(literal.Arguments) && literal.Arguments[i] != nil && literal.Arguments[i] != declared {
 						rename(literal.Arguments[i])
 					}
 				}
 			}
 			return true
 		})
-	case *ast.VariableDeclaration:
-		rename(b.Name)
-	case *ast.BindingPattern:
-		rename(b.Name)
-	case *ast.FunctionStatement:
-		rename(b.Name)
-	case *ast.Identifier:
-		rename(b)
-	case *ast.TypeParameter:
-		rename(b.Name)
 	}
+	rename(declared)
+	return to
 }

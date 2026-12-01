@@ -328,8 +328,9 @@ func (d *deriver) helper(kind, typeName string, node ast.Node) (string, bool) {
 // `derive.hash` was refused, "parameter 'v' already declared in outer
 // scope ... in the code the compiler generated", for a program that
 // names nothing twice. The binder and the names that mean it take a
-// spelling no program writes; a helper with no such name is as it was.
-// (The binder of an arm may be spelled like a declaration, and is.)
+// spelling no program writes (docs/spec/90-backend.md section 17); a
+// helper with no such name is as it was. The binder of an arm may be
+// spelled like a declaration, and is left.
 func (d *deriver) clearNames(fn *ast.FunctionStatement) {
 	if d.declared == nil {
 		d.declared = map[string]bool{}
@@ -346,7 +347,7 @@ func (d *deriver) clearNames(fn *ast.FunctionStatement) {
 			}
 		}
 	}
-	var clashing []ast.Node
+	var clashing []any
 	for _, param := range fn.Parameters {
 		if param != nil && param.Name != nil && d.declared[param.Name.Value] {
 			clashing = append(clashing, param)
@@ -359,14 +360,7 @@ func (d *deriver) clearNames(fn *ast.FunctionStatement) {
 		return true
 	})
 	for _, binder := range clashing {
-		name := ""
-		switch b := binder.(type) {
-		case *ast.FunctionParameter:
-			name = b.Name.Value
-		case *ast.VariableDeclaration:
-			name = b.Name.Value
-		}
-		renameBinder(fn, binder, "__derive_"+name)
+		renameBinder(fn, binder, "__drv_")
 	}
 }
 

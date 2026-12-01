@@ -40,25 +40,41 @@ type nameScope struct {
 	// of a literal), an *ast.Identifier (an untyped parameter of a
 	// literal), an *ast.VariableDeclaration, an *ast.BindingPattern, an
 	// *ast.FunctionStatement declared in a body, an *ast.TypeParameter.
-	binder ast.Node
+	binder any
+	// hides reports a binder the language lets take a name that is already
+	// in scope: the binder of an arm or of a quantifier, a parameter of a
+	// literal, a function declared in a body. A parameter or receiver of a
+	// function, a local and a type parameter may not (OAK-T1003,
+	// docs/spec/10-syntax.md section 3), so a pass that renamed one out of
+	// the way of a name it moved would build a program the checker refuses.
+	hides bool
 }
 
-// find returns the node that binds name at this place, nil when the body
-// binds none.
-func (s *nameScope) find(name string) ast.Node {
+// entry returns the innermost binding of name at this place, nil when the
+// body binds none.
+func (s *nameScope) entry(name string) *nameScope {
 	for ; s != nil; s = s.parent {
 		if s.name == name {
-			return s.binder
+			return s
 		}
 	}
 	return nil
 }
 
-func (s *nameScope) bind(name *ast.Identifier, binder ast.Node) *nameScope {
+// find returns the node that binds name at this place, nil when the body
+// binds none.
+func (s *nameScope) find(name string) any {
+	if bound := s.entry(name); bound != nil {
+		return bound.binder
+	}
+	return nil
+}
+
+func (s *nameScope) bind(name *ast.Identifier, binder any, hides bool) *nameScope {
 	if name == nil || name.Value == "_" || name.Value == "" {
 		return s
 	}
-	return &nameScope{parent: s, name: name.Value, binder: binder}
+	return &nameScope{parent: s, name: name.Value, binder: binder, hides: hides}
 }
 
 // nameWalk visits a body in evaluation order with the scope of each place.
@@ -71,7 +87,7 @@ type nameWalk struct {
 	// at, when set, is told every expression before its parts are walked.
 	at func(expr ast.Expression, scope *nameScope)
 	// bound, when set, is told every binder as it comes into scope.
-	bound func(binder ast.Node)
+	bound func(binder any)
 }
 
 // function walks a function: one of the package with scope nil, or one
@@ -83,22 +99,22 @@ func (w *nameWalk) function(fn *ast.FunctionStatement, scope *nameScope) {
 	}
 	for _, param := range fn.TypeParams {
 		if param != nil {
-			scope = w.declare(scope, param.Name, param)
+			scope = w.declare(scope, param.Name, param, false)
 		}
 	}
 	if fn.Receiver != nil {
-		scope = w.declare(scope, fn.Receiver.Name, fn.Receiver)
+		scope = w.declare(scope, fn.Receiver.Name, fn.Receiver, false)
 	}
 	for _, param := range fn.Parameters {
 		if param != nil {
-			scope = w.declare(scope, param.Name, param)
+			scope = w.declare(scope, param.Name, param, false)
 		}
 	}
 	w.expression(fn.Body, scope)
 }
 
-func (w *nameWalk) declare(scope *nameScope, name *ast.Identifier, binder ast.Node) *nameScope {
-	next := scope.bind(name, binder)
+func (w *nameWalk) declare(scope *nameScope, name *ast.Identifier, binder any, hides bool) *nameScope {
+	next := scope.bind(name, binder, hides)
 	if next != scope && w.bound != nil {
 		w.bound(binder)
 	}
@@ -122,7 +138,7 @@ func (w *nameWalk) statement(stmt ast.Statement, scope *nameScope) *nameScope {
 	case nil:
 	case *ast.VariableDeclaration:
 		w.expression(s.Value, scope)
-		return w.declare(scope, s.Name, s)
+		return w.declare(scope, s.Name, s, false)
 	case *ast.AssignmentStatement:
 		if s.Name != nil {
 			w.use(s.Name, scope, false)
@@ -157,7 +173,7 @@ func (w *nameWalk) statement(stmt ast.Statement, scope *nameScope) *nameScope {
 			w.function(s, scope)
 			return scope
 		}
-		after := w.declare(scope, s.Name, s)
+		after := w.declare(scope, s.Name, s, true)
 		w.function(s, after)
 		return after
 	case *ast.BreakStatement, *ast.ADTType, *ast.ImportStatement:
@@ -201,6 +217,13 @@ func (w *nameWalk) expression(expr ast.Expression, scope *nameScope) {
 		if e.Extension != nil {
 			w.use(e.Extension, scope, false)
 		}
+		// A literal holds its values twice, by name for the checker and in
+		// written order (ast.RecordLiteral): one node in a tree as parsed,
+		// two in a copy of it. Both are read, so that a name is found
+		// whichever a stage reads.
+		for _, value := range e.FieldValues {
+			w.expression(value, scope)
+		}
 		for _, field := range e.FieldOrder {
 			w.expression(field.Value, scope)
 		}
@@ -228,16 +251,16 @@ func (w *nameWalk) expression(expr ast.Expression, scope *nameScope) {
 	case *ast.FunctionLiteral:
 		inner := scope
 		for i, arg := range e.Arguments {
-			var binder ast.Node = arg
+			var binder any = arg
 			if i < len(e.Parameters) && e.Parameters[i] != nil {
 				binder = e.Parameters[i]
 			}
-			inner = w.declare(inner, arg, binder)
+			inner = w.declare(inner, arg, binder, true)
 		}
 		if len(e.Arguments) == 0 {
 			for _, param := range e.Parameters {
 				if param != nil {
-					inner = w.declare(inner, param.Name, param)
+					inner = w.declare(inner, param.Name, param, true)
 				}
 			}
 		}
@@ -246,10 +269,15 @@ func (w *nameWalk) expression(expr ast.Expression, scope *nameScope) {
 		inner := scope
 		for _, binder := range e.Binders {
 			if binder != nil {
-				inner = w.declare(inner, binder.Name, binder)
+				inner = w.declare(inner, binder.Name, binder, true)
 			}
 		}
-		w.expression(e.Body, inner)
+		if e.Body != nil {
+			if w.at != nil {
+				w.at(e.Body, inner)
+			}
+			w.block(e.Body.Block, inner)
+		}
 	case *ast.VariantExpression:
 		w.expression(e.Payload, scope)
 	case *ast.TryExpression:
@@ -264,7 +292,7 @@ func (w *nameWalk) expression(expr ast.Expression, scope *nameScope) {
 func (w *nameWalk) pattern(pattern ast.Pattern, scope *nameScope) *nameScope {
 	switch p := pattern.(type) {
 	case *ast.BindingPattern:
-		return w.declare(scope, p.Name, p)
+		return w.declare(scope, p.Name, p, true)
 	case *ast.VariantPattern:
 		return w.pattern(p.Payload, scope)
 	}

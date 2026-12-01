@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/typechecker"
@@ -55,7 +56,9 @@ func rewriteOperatorCalls(program *ast.Program, tc *typechecker.TypeChecker, mov
 // binder `plus` it was refused, "plus is not a two-parameter function".
 // The binder and the names that mean it take a spelling no program
 // writes, so the operator finds the package's function and the body is
-// otherwise what it was. A program with no such binder is not touched.
+// otherwise what it was. A local or a parameter of that spelling is left
+// for the checker, which refuses the declaration (OAK-T1003), and a
+// program with no such binder is not touched.
 func unhideOperatorFunctions(program *ast.Program, moved *movedNames) {
 	if program == nil || !moved.repairs(passOperators) {
 		return
@@ -75,27 +78,33 @@ func unhideOperatorFunctions(program *ast.Program, moved *movedNames) {
 		if !isFunction || fn.Body == nil {
 			continue
 		}
-		var hiding []ast.Node
-		seen := map[ast.Node]bool{}
-		walk := nameWalk{
-			use: func(*ast.Identifier, *nameScope, bool) {},
-			at: func(expr ast.Expression, scope *nameScope) {
-				infix, isInfix := expr.(*ast.InfixExpression)
-				if !isInfix || scope == nil {
-					return
-				}
-				for _, name := range bound[infix.Operator] {
-					if binder := scope.find(name); binder != nil && !seen[binder] {
-						seen[binder] = true
-						hiding = append(hiding, binder)
+		// Renaming one binder can bring another of the same spelling,
+		// further out, into the operator's sight: resolve again until
+		// none stands there.
+		for round := 0; round < 64; round++ {
+			var hiding []any
+			walk := nameWalk{
+				use: func(*ast.Identifier, *nameScope, bool) {},
+				at: func(expr ast.Expression, scope *nameScope) {
+					infix, isInfix := expr.(*ast.InfixExpression)
+					if !isInfix || scope == nil {
+						return
 					}
-				}
-			},
-		}
-		walk.function(fn, nil)
-		for _, binder := range hiding {
-			renamed++
-			renameBinder(fn, binder, fmt.Sprintf("__oak_hidden_%d", renamed))
+					for _, name := range bound[infix.Operator] {
+						if there := scope.entry(name); there != nil && there.hides && !slices.Contains(hiding, there.binder) {
+							hiding = append(hiding, there.binder)
+						}
+					}
+				},
+			}
+			walk.function(fn, nil)
+			if len(hiding) == 0 {
+				break
+			}
+			for _, binder := range hiding {
+				renamed++
+				renameBinder(fn, binder, fmt.Sprintf("__opfn%d_", renamed))
+			}
 		}
 	}
 }
