@@ -73,9 +73,10 @@ executable: it holds the recorded table of operations to the type checker,
 the classes of inputs to this page, the generated texts to the checker and
 the recorded files to each other. It takes a few seconds.
 
-The second runs the lanes. A pass is sixteen to twenty minutes of processor
-time and takes six to ten at the default four jobs on a 16-core
-darwin/arm64 host, by how much other work is on it, so it runs on request:
+The second runs the lanes. A pass is about twenty-three minutes of
+processor time. At the default four jobs on a 16-core darwin/arm64 host
+it took thirteen and eighteen minutes while the host was busy with other
+work, and it takes less on a host it has to itself. So it runs on request:
 without the variable `TestValues` is skipped.
 
 | Variable | Effect |
