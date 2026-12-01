@@ -1001,7 +1001,9 @@ Q43 and Q48.
   and the validator's instruction semantics in Go from 12,512 lines to
   14,006. The native side grew too, from 264 theorems to 467, but the
   three streams that end in a deletion (C, D, E) have a moving end until
-  Q38, Q40 and Q45 are answered.
+  Q38, Q40 and Q45 are answered. `go run ./tools/retirement` counts all of
+  these at a commit, and [retirement-counts.md](retirement-counts.md) keeps
+  the record, one row per commit.
 - **Decisions.** 153 rows of the register are open and no row of §6 has an
   answer. The breaking ones are nearly free today and are not after a
   release; one (the reserved words) already costs six declarations.
