@@ -63,7 +63,7 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 				if j > 0 {
 					out.WriteString(", ")
 				}
-				fmt.Fprintf(&out, "%s_tag_%s", cType, variant.Name.Value)
+				out.WriteString(variantTag(cType, variant.Name.Value))
 			}
 			out.WriteString(" }; ")
 			tag = domain + "[" + counter + "]"
