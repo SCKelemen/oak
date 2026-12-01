@@ -78,8 +78,9 @@ private theorem hit_via {origin k input} :
 
 /-- For every pair of incoming edges, the one executable dispatcher returns
 the extracted Oak edge and writes an arena representing the extracted result.
-The extra Oak fuel is arbitrary. Both the uniform sufficient fuel and the
-bound on actual bucket reads depend only on the allocated mask. -/
+The caller recovers X19–X30, SP and the return address. The extra Oak fuel
+is arbitrary. Both the uniform sufficient fuel and the bound on actual bucket
+reads depend only on the allocated mask. -/
 theorem total {cap terms variants : UInt32} {allocFuel : Nat} {l old a m b r}
     (admit : Oak.CNFEmission.bdd_allocation_fits cap terms variants allocFuel=some true)
     (built : Oak.CNFEmission.layout_for cap terms allocFuel=some l) (rel : BDDUnique.State l old a)
@@ -89,14 +90,15 @@ theorem total {cap terms variants : UInt32} {allocFuel : Nat} {l old a m b r}
     ∃ out edge arena, run origin (l.umask.toNat+1) ⟨r,b+80,m,0⟩=some out ∧
       Oak.CNFEmission.mk l a (read r 3#5) (read r 4#5) (read r 5#5) (fuel+2+l.umask.toNat)=some (edge,arena) ∧
       out.buckets≤l.umask.toNat+1 ∧ out.regs 0#5=edge.toBitVec.zeroExtend 64 ∧
-      out.sp=b+80 ∧ out.target=r 30#5 ∧ Represents out.mem (r 1#5).toNat arena := by
+      out.sp=b+80 ∧ out.target=r 30#5 ∧ (∀ q : BitVec 5, 19≤q.toNat → q.toNat≤30 → out.regs q=r q) ∧
+      Represents out.mem (r 1#5).toNat arena := by
   have opened := ARM64Entry.entry_branch origin m b r aligned room
   have space : l.total.toNat≤a.size := rel.sameSize ▸ rel.space
   by_cases equal : read r 4#5=read r 5#5
   · rw [if_pos equal] at opened
-    obtain ⟨⟨out,finish,result,sp,ret,_,_,_,represented⟩,src⟩ :=
+    obtain ⟨⟨out,finish,result,sp,ret,regs,_,_,represented⟩,src⟩ :=
       ARM64Entry.equal_return origin m b r l a (fuel+2+l.umask.toNat) aligned room equal
-    exact ⟨_,_,_,equal_run opened rfl finish,src,Nat.zero_le _,result,sp,ret,
+    exact ⟨_,_,_,equal_run opened rfl finish,src,Nat.zero_le _,result,sp,ret,regs,
       represented _ _ p.represented p.spanApart⟩
   rw [if_neg equal] at opened
   let q := ARM64Entry.keyState origin ⟨r,b+80,m,0⟩
@@ -107,21 +109,24 @@ theorem total {cap terms variants : UInt32} {allocFuel : Nat} {l old a m b r}
   have enough : k<l.umask.toNat+1 := by omega
   rcases lastCase with empty | hit
   · by_cases full : l.cap≤count l a
-    · obtain ⟨⟨out,finish,result,sp,ret,_,_,represented,_⟩,src⟩ :=
+    · obtain ⟨⟨out,finish,result,sp,ret,regs,_,represented,_⟩,src⟩ :=
         ARM64Exhaust.abi_exhaust origin p fields rel.geo space aligned room equal path empty full extra
       have actual := probed_run ARM64Exhaust.visit k
         (fun h => (ARM64Run.exhaust_segment h).weaken (by decide)) opened rfl enough finish
-      exact ⟨_,_,_,actual,sameFuel ▸ src,enough,result,sp,ret,represented⟩
-    · obtain ⟨⟨out,finish,result,sp,ret,_,_,represented,_⟩,src⟩ :=
+      exact ⟨_,_,_,actual,sameFuel ▸ src,enough,result,sp,ret,regs,represented⟩
+    · obtain ⟨⟨out,finish,result,sp,ret,regs,_,represented,_⟩,src⟩ :=
         ARM64Insert.abi_insert origin p fields rel.geo space separate aligned room equal path empty
           (UInt32.not_le.mp full) extra
       have actual := probed_run ARM64Insert.visit k ARM64Run.insert_segment opened rfl enough finish
-      exact ⟨_,_,_,actual,sameFuel ▸ src,enough,result,sp,ret,represented⟩
-  · obtain ⟨⟨out,finish,result,sp,ret,_,represented⟩,src⟩ :=
+      exact ⟨_,_,_,actual,sameFuel ▸ src,enough,result,sp,ret,regs,represented⟩
+  · obtain ⟨⟨out,finish,result,sp,ret,_,represented,reloaded⟩,src⟩ :=
       ARM64Entry.unequal_return origin p rel.geo space aligned room equal path hit extra
+    have regs := ARM64Exhaust.restored_registers (out:=out.regs) (r:=r)
+      (fun i valid => (reloaded.slots i valid).trans (ARM64Entry.load_saved m b r valid))
+      reloaded.x28 reloaded.x29 reloaded.link
     rw [hit_via] at finish
     have actual := probed_run hitWorker k hit_summary opened rfl enough finish
-    exact ⟨_,_,_,actual,sameFuel ▸ src,enough,result,sp,ret,represented⟩
+    exact ⟨_,_,_,actual,sameFuel ▸ src,enough,result,sp,ret,regs,represented⟩
 
 /-- A returning extracted call simultaneously returns the same edge in the
 unpacked reference table and establishes the interner relation for the next call. -/

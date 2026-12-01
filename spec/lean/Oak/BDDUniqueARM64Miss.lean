@@ -257,7 +257,8 @@ theorem home_hit {l a mem k last} (s : ARM64Key.State) (p : Physical l a s mem)
     (aligned : s.sp.toNat%16=0) (room : s.sp.toNat+80<2^64) (fuel : Nat) :
     let edge := ((entry l a last &&& l.umask) <<< (1:UInt32)) ^^^ ARM64Key.flip s
     (∃ out, homeReturning k mem s = some out ∧ out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧
-      out.sp = s.sp.toNat+80 ∧ (s.pc + BitVec.ofNat 64 ARM64Hit.tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem) ∧
+      out.sp = s.sp.toNat+80 ∧ (s.pc + BitVec.ofNat 64 ARM64Hit.tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem ∧
+      ARM64Hit.Reloaded mem s.sp.toNat s.regs out.regs) ∧
     Oak.CNFEmission.mk l a (read s.regs 3#5) (read s.regs 4#5) (read s.regs 5#5) (fuel+2+k) = some (edge,a) := by
   obtain ⟨start,setup,homes,live⟩ := ARM64Probe.home_homes s (ARM64Probe.View.physical p g space)
   have allNodes (n : UInt32) (valid : n<l.cap) : NodeView l a mem start n := by

@@ -279,16 +279,18 @@ theorem unequal_return {l a m b r k last} (origin : BitVec 64) (p : Inputs l a m
     (∃ out, returningHit origin k ⟨r,b+80,m,0⟩ = some out ∧
       out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧ out.sp = b+80 ∧
       (origin+60+BitVec.ofNat 64 ARM64Hit.tailOffset)+out.pc = r 30#5 ∧
-      out.mem = saved m b r ∧ Represents out.mem (r 1#5).toNat a) ∧
+      out.mem = saved m b r ∧ Represents out.mem (r 1#5).toNat a ∧
+      ARM64Hit.Reloaded (saved m b r) b (homes r) out.regs) ∧
     Oak.CNFEmission.mk l a (read r 3#5) (read r 4#5) (read r 5#5) (fuel+2+k) = some (edge,a) := by
   let s := keyState origin ⟨homes r,b,saved m b r,60⟩
   have bsp : s.sp.toNat=b := by
     change b % (2^64) = b
     exact Nat.mod_eq_of_lt (by omega)
   obtain ⟨phys,desc⟩ := physical_homes p origin
-  obtain ⟨⟨out,finish,result,sp,ret,frame⟩,source⟩ := ARM64Miss.home_hit s phys desc g space different path hit
+  obtain ⟨⟨out,finish,result,sp,ret,frame,reloaded⟩,source⟩ := ARM64Miss.home_hit s phys desc g space different path hit
     (bsp ▸ aligned) (bsp ▸ room) fuel
-  refine ⟨⟨out,?_,result,bsp ▸ sp,ret,frame,frame ▸ saved_represents b r p.represented p.spanApart⟩,source⟩
+  refine ⟨⟨out,?_,result,bsp ▸ sp,ret,frame,frame ▸ saved_represents b r p.represented p.spanApart,
+    bsp ▸ reloaded⟩,source⟩
   simp only [returningHit,entry_branch _ _ _ _ aligned room,if_neg different,Option.bind_eq_bind,Option.bind_some]
   exact finish
 

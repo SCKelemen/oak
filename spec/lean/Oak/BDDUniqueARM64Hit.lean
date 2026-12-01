@@ -202,7 +202,8 @@ private theorem reachReturn {l a mem r h hash} (live : ARM64Probe.Live l a mem r
     (view : NodeView l a mem r (entry l a h &&& l.umask))
     (done : ((entry l a h &&& l.umask) <<< (1:UInt32)) ^^^ read r 6#5 ≠ NONE) :
     ∃ out, matchedPath image mem r = some out ∧
-      read out 25#5 = ((entry l a h &&& l.umask) <<< (1:UInt32)) ^^^ read r 6#5 ∧ out 30#5 = r 30#5 := by
+      read out 25#5 = ((entry l a h &&& l.umask) <<< (1:UInt32)) ^^^ read r 6#5 ∧
+      out 28#5=r 28#5 ∧ out 29#5=r 29#5 ∧ out 30#5=r 30#5 := by
   let e := entry l a h
   let n := e &&& l.umask
   let rd := ARM64Probe.loaded r l.unique_at (l.unique_at+h) e
@@ -247,7 +248,9 @@ private theorem reachReturn {l a mem r h hash} (live : ARM64Probe.Live l a mem r
     have first : ARM64Probe.header image mem r = some rd := ARM64Probe.load_header live
     simp only [first,sel,varRun,lowRun,highRun,Option.bind_eq_bind,Option.bind_some]
     exact last
-  · simpa [finished,raw_put] using hf 30#5 (by decide)
+  · exact ⟨by simpa [finished,raw_put] using hf 28#5 (by decide),
+      by simpa [finished,raw_put] using hf 29#5 (by decide),
+      by simpa [finished,raw_put] using hf 30#5 (by decide)⟩
 
 /-- The mask, decoded index, and passing fingerprint follow from the interner's
 representation invariant and agreement on the normalized triple. -/
@@ -305,18 +308,29 @@ def returning (code : Array (BitVec 32)) (mem : Memory) (origin : BitVec 64) (sp
   let finished ← matchedPath code mem r
   epilogue code origin mem sp finished
 
+/-- Values at the end of the matched-node path: X19–X27 are loaded
+from the actual incoming frame, and X28–X30 survive the path in registers. -/
+structure Reloaded (m : Memory) (sp : Nat) (before after : Registers) : Prop where
+  slots : ∀ i : Nat, i<9 → after (BitVec.ofNat 5 (19+i)) =
+    Oak.AArch64SpillMemory.loadBytes 8 m (sp+8*i)
+  x28 : after 28#5=before 28#5
+  x29 : after 29#5=before 29#5
+  link : after 30#5=before 30#5
+
 theorem live_hit {l a mem r h hash} (live : ARM64Probe.Live l a mem r h hash) (g : Geometry l)
     (hit : Match l a h hash (read r 3#5) (read r 7#5) (read r 22#5))
     (view : NodeView l a mem r (entry l a h &&& l.umask)) (bit : read r 6#5 ≤ 1)
     (origin : BitVec 64) (sp fuel : Nat) (aligned : sp%16=0) (room : sp+80<2^64) :
     let edge := ((entry l a h &&& l.umask) <<< (1:UInt32)) ^^^ read r 6#5
     (∃ out, returning image mem origin sp r = some out ∧ out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧
-      out.sp = sp+80 ∧ origin+out.pc = r 30#5 ∧ out.mem = mem) ∧
+      out.sp = sp+80 ∧ origin+out.pc = r 30#5 ∧ out.mem = mem ∧ Reloaded mem sp r out.regs) ∧
     Oak.CNFEmission.mk.loop1 l a (read r 3#5) (read r 6#5) (read r 7#5) (read r 22#5)
       hash h NONE (fuel+2) = some (a,h,edge) := by
-  obtain ⟨placed,run,edge,link⟩ := reachReturn live hit view (finished_ne g hit.node bit)
-  obtain ⟨out,finish,result,stack,ret,frame⟩ := epilogue_returns origin mem sp placed aligned room
-  refine ⟨⟨out,?_,edge ▸ result,stack,ret.trans link,frame⟩,source_hit g hit bit fuel⟩
+  obtain ⟨placed,run,edge,x28,x29,link⟩ := reachReturn live hit view (finished_ne g hit.node bit)
+  obtain ⟨out,finish,result,stack,ret,frame,slots,rest28,rest29,rest30⟩ :=
+    epilogue_restores origin mem sp placed aligned room
+  refine ⟨⟨out,?_,edge ▸ result,stack,ret.trans link,frame,
+    ⟨slots,rest28.trans x28,rest29.trans x29,rest30.trans link⟩⟩,source_hit g hit bit fuel⟩
   simp only [returning,run,Option.bind_eq_bind,Option.bind_some,finish]
 
 /-- The selected code region begins at the taken unequal-cofactor destination.
@@ -390,7 +404,8 @@ theorem finish_homes {l a mem r last} (s : ARM64Key.State) (homes : Homes s r)
     let edge := ((entry l a last &&& l.umask) <<< (1:UInt32)) ^^^ ARM64Key.flip s
     (∃ out, returning image mem (s.pc + BitVec.ofNat 64 tailOffset) s.sp.toNat r = some out ∧
       out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧ out.sp = s.sp.toNat+80 ∧
-      (s.pc + BitVec.ofNat 64 tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem) ∧
+      (s.pc + BitVec.ofNat 64 tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem ∧
+      Reloaded mem s.sp.toNat s.regs out.regs) ∧
     Oak.CNFEmission.mk.loop1 l a (read s.regs 3#5) (ARM64Key.flip s) (ARM64Key.low s) (ARM64Key.high s)
       (ARM64Key.key s) last NONE (fuel+2) = some (a,last,edge) := by
   have here := NodeView.physical p desc g space hit.node
@@ -400,10 +415,11 @@ theorem finish_homes {l a mem r last} (s : ARM64Key.State) (homes : Homes s r)
   have hitR : Match l a last (ARM64Key.key s) (read r 3#5) (read r 7#5) (read r 22#5) := by
     rw [homes.var,homes.low,homes.high]; exact hit
   have bit : ARM64Key.flip s ≤ 1 := UInt32.and_le_right
-  obtain ⟨⟨out,run,result,stack,ret,frame⟩,loop⟩ := live_hit live g hitR atR (homes.sign ▸ bit)
+  obtain ⟨⟨out,run,result,stack,ret,frame,reloaded⟩,loop⟩ := live_hit live g hitR atR (homes.sign ▸ bit)
     (s.pc+BitVec.ofNat 64 tailOffset) s.sp.toNat fuel aligned room
   rw [homes.var,homes.sign,homes.low,homes.high] at loop
-  exact ⟨⟨out,run,homes.sign ▸ result,stack,ret.trans homes.link,frame⟩,loop⟩
+  exact ⟨⟨out,run,homes.sign ▸ result,stack,ret.trans homes.link,frame,
+    ⟨reloaded.slots,reloaded.x28.trans homes.x28,reloaded.x29.trans homes.x29,reloaded.link.trans homes.link⟩⟩,loop⟩
 
 /-- Matching after any finite run of rejected fingerprints returns the exact complemented edge.
 All W inputs may have dirty X upper halves. Geometry supplies the three span
@@ -419,7 +435,8 @@ theorem home_hit {l a mem k last} (s : ARM64Key.State) (p : Physical l a s mem)
     (aligned : s.sp.toNat % 16 = 0) (room : s.sp.toNat+80 < 2^64) (fuel : Nat) :
     let edge := ((entry l a last &&& l.umask) <<< (1:UInt32)) ^^^ ARM64Key.flip s
     (∃ out, homeReturning k mem s = some out ∧ out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧
-      out.sp = s.sp.toNat+80 ∧ (s.pc + BitVec.ofNat 64 tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem) ∧
+      out.sp = s.sp.toNat+80 ∧ (s.pc + BitVec.ofNat 64 tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem ∧
+      Reloaded mem s.sp.toNat s.regs out.regs) ∧
     Oak.CNFEmission.mk l a (read s.regs 3#5) (read s.regs 4#5) (read s.regs 5#5) (fuel+2+k) = some (edge,a) := by
   obtain ⟨start,setup,initial,home⟩ := ARM64Probe.home_homes s (ARM64Probe.View.physical p g space)
   obtain ⟨r,skips,live,fr⟩ := rejection_run misses home

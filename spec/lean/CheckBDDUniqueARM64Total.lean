@@ -28,11 +28,15 @@ private def small (n i : Nat) : UInt32 :=
 
 private def observed (code : Array (BitVec 32)) (n v lo hi : Nat) (len := 3178) (slots := 4) :=
   let m := memory (descriptor 2 0 2 4 6 3 3162) (small n)
-  (run 0x4000 slots ⟨registers len v lo hi,0x40050,m,0⟩ code).map fun out =>
+  let r := registers len v lo hi
+  (run 0x4000 slots ⟨r,0x40050,m,0⟩ code).map fun out =>
     let cell := fun (i : Nat) => (read32 out.mem (0x8000+i*4)).toNat
-    [(out.regs 0#5).toNat,out.buckets,out.sp,out.target.toNat,cell 3162,cell 3163]
+    let changed := (List.range 12).foldl (fun (mask : Nat) i =>
+      let q := BitVec.ofNat 5 (19+i)
+      if out.regs q=r q then mask else mask+2^i) 0
+    [(out.regs 0#5).toNat,out.buckets,out.sp,out.target.toNat,cell 3162,cell 3163,changed]
 
-private def expected (edge seen count flag : Nat) := some [edge,seen,0x40050,0x1200,count,flag]
+private def expected (edge seen count flag : Nat) (changed := 0) := some [edge,seen,0x40050,0x1200,count,flag,changed]
 
 -- One dispatcher receives no prescribed path. The equal case even takes
 -- zero loop fuel and a zero-length span. Odd inputs re-use complemented edges.
@@ -47,6 +51,10 @@ example : observed image 1 1 7 7 0 0 = expected 7 0 1 0 ∧
 example : observed (image.set! 17 0x54000142) 1 1 0 2 = expected 0 1 1 1 ∧
     (observed (image.set! 93 0x14000000) 2 5 1 3).isNone ∧
     (observed image 2 5 1 3 3163).isNone := by decide +kernel
+
+-- Load X27 from X26's saved slot. The node-hit edge, SP, return target,
+-- bucket count and arena cells still agree. Only X27 (bit 8) is corrupted.
+example : observed (image.set! 101 0xf9401ffb) 2 1 1 3 = expected 3 1 2 0 256 := by decide +kernel
 
 -- Generate the deep collision fixture with actual allocator, initialization
 -- and insertions. Two distinct exact hash collisions, a masked collision and
@@ -68,6 +76,7 @@ private def wrapped : Option Bool := do
   let out ← run 0x4000 (l.umask.toNat+1) ⟨r,0x40050,m,0⟩
   return edge==13 && out.regs 0#5==edge.toBitVec.zeroExtend 64 && out.buckets==6 &&
     out.sp==0x40050 && out.target==r 30#5 &&
+    (List.range 12).all (fun i => let q := BitVec.ofNat 5 (19+i); out.regs q==r q) &&
     (List.range next.size).all (fun i => read32 out.mem (0x8000+i*4)==(next.getD i 0).toBitVec)
 
 #guard wrapped == some true
