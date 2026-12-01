@@ -32,20 +32,20 @@ model held to the language by a generated suite. It covers the builtins,
 one operation at a time ("What it does not do" says what is left of each
 row).
 
-Three of the disagreements of its first pass were repaired before it
-landed, and each is the suite's evidence that it finds what it is for.
-With a compiler built from `2a1a9bcdd`, before #1221, it shows the
-rounding on 93 rows of `f32_round_u64` and `f32_round_i64`: right on the
-compiled lanes, twice-rounded in the constant initializer, the REPL and
-all three modes of `oak prove`. With one built from `1dad489cc`, before
-#1229, it shows the native lane computing 16 operators of an `f32` and an
-`f64` without widening the `f32`, on 560 rows, while the native validator
-called the lowered bodies proven (it refused the bodies of four more).
-With one built from `368980211`, before #1231, it shows the prover
-written in Oak making the same error on 857 rows of the 20 operators,
-where `oak prove --solver self` decided the false statement. With the
-repairs every one of those rows agrees. What it found and is still open
-is in `findings.txt`.
+Five of the disagreements it found were repaired before it landed, and
+each is the suite's evidence that it finds what it is for: the suite
+shows each with a compiler built from before the repair, and with the
+repair every one of its rows agrees.
+
+| Found | Rows | Repaired by |
+| --- | ---: | --- |
+| An integer to `f32` is rounded twice in the interpreter, in a constant initializer and in all three modes of `oak prove`. | 93 | #1221 |
+| The native lane does not widen the `f32` operand of an operator of an `f32` and an `f64`, and its validator calls the lowered bodies proven. | 560 | #1229 |
+| The prover written in Oak makes the same error, and `oak prove --solver self` decides the false statement. | 857 | #1231 |
+| The interpreter cannot convert a `u128` to a float: the REPL stops, a constant initializer does not build, `oak prove` leaves the theorem open. | 2,643 | #1240 |
+| The Oak prover's lexer reads an `f32` decimal literal through `f64`. | 2 | #1252 |
+
+What it found and is still open is in `findings.txt`.
 
 A row is one operation at one input. A pass says that on every row, every
 lane that has an outcome for the row has the same one, except on the rows
@@ -361,17 +361,18 @@ it refuses alone.
 | `coverage.tsv` | For a lane and an operation, how many of the operation's rows the lane has nothing to say about, and why. | The same run of `TestValues`. |
 | `findings.txt` | What the specification says about the lines of the ledger. | **By hand.** It is the only one that is. |
 
-A line of the ledger has seven fields separated by tabs:
+A line of the ledger has seven fields separated by tabs. One of them, as
+it stood when the suite landed:
 
 ```
-f32(8.46465253829956)	-	build,build-opt0,build-opt2,native,wasip1,constant,repl,prove,prove-go=0x41076f37 prove-self=another-value	0x41076f37	docs/spec/20-types.md section 11.3.2	the Oak prover's lexer (the owner of the prover)	oak-prover-reads-f32-literal-through-f64
+is_normal(0x1p-130)	-	build,build-opt0,build-opt2,wasip1,repl,prove-go=true prove-self=another-value	true	docs/spec/20-types.md section 11.3.5	the Oak prover's lowering (the owner of the prover)	oak-prover-reads-literal-argument-at-f32
 ```
 
 | Field | Value |
 | --- | --- |
 | operation | The operation with its operand types, as `operations.tsv` names it. |
 | input | The bit pattern of each operand in hexadecimal, separated by commas (`0x0000000000000000,0x3f800000`). A signed operand is read in two's complement and a float in its format. `-` for a literal, which has no operand. |
-| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0x41076f37`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
+| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0x5f000001`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
 | right | The outcome the specification gives, or `undecided` and what will decide it (`undecided: Q55`, a decision of the road map). |
 | where | The section that says so, or the sections that leave it open. |
 | owner | Who the line goes to. |
@@ -380,13 +381,13 @@ f32(8.46465253829956)	-	build,build-opt0,build-opt2,native,wasip1,constant,repl,
 A block of `findings.txt`:
 
 ```
-finding: oak-prover-reads-f32-literal-through-f64
-operation: f32(8.46465253829956)
-operation: f32(1.60561865568161)
-wrong: prove-self
+finding: oak-prover-reads-literal-argument-at-f32
+operation: is_normal(0x1p-130)
+operation: is_finite(0x1p1000)
+wrong: prove prove-self
 right: build
-where: docs/spec/20-types.md section 11.3.2
-owner: the Oak prover's lexer (the owner of the prover)
+where: docs/spec/20-types.md section 11.3.5
+owner: the Oak prover's lowering (the owner of the prover)
 The account of the finding, in sentences.
 ```
 

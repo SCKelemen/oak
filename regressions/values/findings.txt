@@ -5,23 +5,6 @@
 # will decide it), the section that says so, who it goes to, and an
 # account.
 
-finding: u128-to-float-not-evaluated
-operation: f32_round_u128(u128)
-operation: f64_round_u128(u128)
-wrong: constant repl prove prove-go
-right: build
-where: docs/spec/20-types.md section 11.3.4
-owner: the interpreter (the owner of the prover)
-The round row is defined "for every integer type", u128 among them
-(section 11), and every conversion is total. The interpreter stops on
-every input with "requires a u128 operand, got U128". So the REPL reports
-an error, `oak build` refuses a program that has the conversion in a
-constant initializer ("does not fold"), which `oak vet` accepts, and
-`oak prove` leaves every theorem about it open in its default mode and
-with `--solver go` ("evaluation failed"). The compiled program computes
-the value. The suite reads the interpreter's error as its trap, which is
-what these lines record.
-
 finding: float-to-u128
 operation: u128_trunc_f32(f32)
 operation: u128_trunc_f64(f64)
@@ -49,22 +32,24 @@ upper half is ones. The lines record what each lane does until the
 decision is made; if the six are refused, the operations leave the table
 and the lines with them.
 
-finding: oak-prover-reads-f32-literal-through-f64
-operation: f32(8.46465253829956)
-operation: f32(1.60561865568161)
-operation: f32(0.463376447558403)
-wrong: prove-self
+finding: oak-prover-reads-literal-argument-at-f32
+operation: is_normal(0x1p-130)
+operation: is_finite(0x1p1000)
+operation: is_infinite(0x1p1000)
+operation: is_normal(1e-40)
+wrong: prove prove-self
 right: build
-where: docs/spec/20-types.md section 11.3.2
-owner: the Oak prover's lexer (the owner of the prover)
-A literal is "converted to the target format by correct rounding (round
-to nearest, ties to even) from the exact decimal value": once. The lexer
-of the prover written in Oak takes the f32 pattern of a decimal by
-rounding its f64 pattern, which is two roundings. These decimals are not
-ties of binary32, and their rounding to binary64 is one, so the second
-rounding goes to the even neighbor: `f32(8.46465253829956)` is
-0x41076f37, and with `--solver self` `oak prove` refutes that and settles
-its negation. The compiled lanes, the constant initializer, the REPL and
-the other two modes read the literal once. The third decimal is outside
-what the Oak parser takes today, so that mode has nothing to say about
-it and it has no line.
+where: docs/spec/20-types.md section 11.3.5
+owner: the Oak prover's lowering (the owner of the prover)
+An intrinsic is generic over f32 and f64, and a call whose arguments are
+literals alone is a call at f64: the type checker types it so, and the
+compiled lanes, the REPL and `--solver go` evaluate it so. The prover
+written in Oak reads the literal at f32, where 2^-130 and 1e-40 are
+subnormal and 2^1000 is infinite. With `--solver self` `oak prove`
+refutes the true statement of each hexadecimal call and settles its
+negation (`another-value`), and the default mode leaves those open
+because the Go interpreter disagrees with the Oak enumeration. For the
+decimal, `is_normal(1e-40)`, the default mode does not leave it open: it
+refutes the statement and its negation, one by each engine, which is the
+outcome `inconsistent`; the Oak parser does not take the decimal in the
+self mode.
