@@ -1186,6 +1186,40 @@ the 12 hosted and 16 mixed ARM64 proof pairs, all 48 stress pairs per case,
 build commands, source and binary hashes, phase samples and oracle details.
 [ARM64 witness graph measurements](scalar-witness-graph-arm64-2026-11-30.json).
 
+## Integrated ARM64 solver and BDD cache runtime
+
+On an Apple M5 Max, the complete subtype proofs used less CPU in all 24
+pairs after three changes. The ARM64 backend reuses incoming argument
+registers after moving their values to local storage. The Oak solver passes
+the cache row to its writer and batches eligible conditional and pointwise
+BDD operations. Both builds placed the same twelve workers on Oak's native
+backend. Each timed process read Oak source and finished checking its proof.
+
+| Oak proof | Median CPU before | Median CPU after | Median paired CPU change | Retired instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Subtype completeness | 1,099.3 ms | 990.6 ms | −9.80% | −10.97% |
+| Subtype soundness | 573.1 ms | 511.2 ms | −10.48% | −11.61% |
+| Alignment | 8.6 ms | 8.5 ms | −0.04% | −0.81% |
+| Offset | 153.1 ms | 146.6 ms | −4.40% | −3.31% |
+| Subtraction | 296.3 ms | 287.6 ms | −4.06% | −2.78% |
+
+The 95% sign intervals for paired CPU change were −10.46% to −8.35% for
+completeness and −11.97% to −8.54% for soundness. The alignment interval
+included zero. In a separate 16-pair comparison using the optimized solver,
+switching only `bdd_apply` and `mk` from C-backed to native increased CPU
+by 17.73% and 20.72% on the two subtype proofs.
+
+Both subtype proofs reproduced their clause formulas and exact LRAT records.
+The twelve-worker solver matched the public Go-cross-checked shell's exit
+status, output and Lean projection on all 22 specification files. The full
+native BDD workers retain their trusted machine-verifier verdicts.
+After the outer cancellation changes landed, 16 further pairs measured just
+the ITE and pointwise changes on the merged allocator and cache writer.
+They reduced retired instructions by 6.10% and 6.28%. Median paired CPU
+fell by 2.71% and 2.34% respectively. The soundness CPU interval included
+zero. Both executables passed the updated cancellation and proof controls.
+[Build identities, raw measurements, and certificate checks](integrated-bdd-runtime-arm64-2026-12-01.json).
+
 ## ARM64 binary BDD cache publication
 
 The binary cache writer takes a word offset into the arena. Oak can then inline
