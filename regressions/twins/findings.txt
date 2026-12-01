@@ -48,7 +48,11 @@ scope, wherever it stands in the file, so the two orders are one program.
 A leak of gate G12 (docs/notes/v1-roadmap-2026-11.md): no program of the
 result differential is refused by the C compiler, and each of these is
 one with its declarations in another order. A generic function without a
-constraint is called from above its declaration and builds.
+constraint is called from above its declaration and builds: the checker
+records the template of a generic function before it checks any body only
+when no type parameter has a constraint (`functionTemplates`,
+typechecker/typechecker.go), and the call of one it has not recorded is
+left as it is written.
 
 finding: inferred-binding-declared-later
 transformation: reverse-declarations
@@ -64,6 +68,9 @@ binding is read from above and the program builds. Section 2 gives the
 two declarations one scope; the order that
 docs/spec/60-effects-allocation.md section 10a makes part of a program is
 that of an initializer and the constant it reads, not that of a function
-and a binding. Either the checker is wrong to refuse, or the
-specification is to say that an inferred binding is in scope from its
-declaration on; until one of the two, the twin differs.
+and a binding. The checker says as much of itself: "package scope is
+order-independent for annotated globals", whose types it records before
+it checks a body (typechecker/typechecker.go). Either it is to do the
+same for an inferred one, or the specification is to say that an inferred
+binding is in scope from its declaration on; until one of the two, the
+twin differs.
