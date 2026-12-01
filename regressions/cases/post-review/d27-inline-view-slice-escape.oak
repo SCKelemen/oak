@@ -1,0 +1,28 @@
+// A slice of a view written in place does not outlive the view's owner:
+// `leak` returns a slice of a view of its own local `rs` in the region of
+// its parameter, and is rejected, as it is when the view is bound to a
+// local first. Accepting the inline form where the bound form is accepted
+// must not accept this one. When the owner of the inline form could not be
+// established the program was rejected for that reason (OAK-B0109) as well.
+// finding: library-language-requests-2026-11 D27
+// roadmap: A7
+// frontend: reject OAK-B0113
+find: (src: []u8, needle: u8): u32 {
+  i: u32 = 0
+  while i < len(src) && src[i] != needle { i = i + 1 }
+  i
+}
+
+R: type = struct { data: [4]u8, n: u32 }
+
+leak[Rg]: (anchor: View[u8, Rg]): View[u8, Rg] {
+  rs: [1]R
+  rs[0].data = [1, 2, 3, 4]
+  view(&rs[0].data)[u32(0):u32(4)]
+}
+
+main: (): i32 {
+  keep: [4]u8 = [5, 6, 7, 8]
+  got: []u8 = leak(view(&keep))
+  i32_bits_u32(find(got, u8(3))) + 40
+}

@@ -133,6 +133,11 @@ func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typech
 			return checkedRead
 		}
 	}
+	if cConversionCall(call) {
+		// `c.T(x)` is a cast, as `u32(x)` is (docs/spec/92-ffi.md
+		// section 2.2).
+		return totalRead
+	}
 	ident, ok := call.Function.(*ast.Identifier)
 	if !ok {
 		return effectfulCall
@@ -167,12 +172,18 @@ func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typech
 }
 
 // unhoistable marks the argument shapes the call site expands itself
-// (boundary spans, C strings, argv, out parameters) and the expressions
-// with no value to hold: they are never moved into a temporary. A name is
-// not one of them: a read of a global, or of a local an effectful sibling
-// may write, holds the value it had in source order, so it is copied out
-// before the call (`buf[cursor] = next_byte()` with next_byte advancing
-// cursor read cursor after the call and stored past the array).
+// (boundary spans, C strings, argv, out parameters), the library forms the
+// emitter lowers where they stand, and the expressions with no value to
+// hold: they are never moved into a temporary. A name is not one of them:
+// a read of a global, or of a local an effectful sibling may write, holds
+// the value it had in source order, so it is copied out before the call
+// (`buf[cursor] = next_byte()` with next_byte advancing cursor read cursor
+// after the call and stored past the array). A conversion `c.T(x)` is not
+// one either: it is a cast, and is held like `u32(x)`.
+//
+// A member that is not moved still has operands. When its siblings are
+// evaluated ahead of the statement, the operands of it that could tell
+// are too (sequencer.holdOperands), so the member stays in its turn.
 func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 	switch e := expr.(type) {
 	case *ast.FunctionLiteral, *ast.StringLiteral, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
@@ -196,7 +207,7 @@ func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 			return true
 		}
 		if _, _, ok := libraryCallTarget(e); ok {
-			return true
+			return !cConversionCall(e)
 		}
 		if cg.custodyTransitionOperand(e) != nil {
 			return true
@@ -267,9 +278,9 @@ func (cg *CodeGenerator) collectEffects(expr ast.Expression, tc *typechecker.Typ
 			e.global = true
 		}
 	case *ast.InvocationExpression:
-		if _, isIdent := x.Function.(*ast.Identifier); !isIdent {
-			cg.collectEffects(x.Function, tc, e)
-		}
+		// The callee contributes what it evaluates: a receiver, or a
+		// callee that is itself a value. The name of a form reads nothing.
+		cg.collectEffects(cg.calleeOperand(x), tc, e)
 		for _, arg := range x.Arguments {
 			cg.collectEffects(arg, tc, e)
 		}
@@ -420,8 +431,8 @@ func (s *sequencer) summarizeFlags(expr ast.Expression) effectFlags {
 	}
 	switch x := expr.(type) {
 	case *ast.InvocationExpression:
-		if _, isIdent := x.Function.(*ast.Identifier); !isIdent {
-			visitChild(x.Function)
+		if operand := s.cg.calleeOperand(x); operand != nil {
+			visitChild(operand)
 		}
 		for _, arg := range x.Arguments {
 			visitChild(arg)
@@ -778,7 +789,12 @@ func (cg *CodeGenerator) groupOf(expr ast.Expression) []ast.Expression {
 
 // calleeOperand is the part of a callee that is evaluated: the receiver of
 // a method call, or a callee expression that is not a plain name. A named
-// function is not an operand.
+// function is not an operand, and neither is the name of a library form,
+// with its bracket or without: `c.own[u8]` and `c.msg_send[(c.Int) ->
+// c.Ptr]` are spellings the emitter reads at the call (docs/spec/92-ffi.md
+// sections 2.7, 2.8 and 2.12), C has no expression for them, and a call
+// whose callee was replaced by a temporary is one the emitter no longer
+// knows.
 func (cg *CodeGenerator) calleeOperand(call *ast.InvocationExpression) ast.Expression {
 	switch fn := call.Function.(type) {
 	case *ast.Identifier, *ast.FieldAccessorExpression:
@@ -789,6 +805,9 @@ func (cg *CodeGenerator) calleeOperand(call *ast.InvocationExpression) ast.Expre
 				return nil
 			}
 			return fn.Left
+		}
+		if libraryFormCallee(fn) {
+			return nil
 		}
 	}
 	return call.Function
@@ -1095,6 +1114,8 @@ func (s *sequencer) sequenceGroup(members []ast.Expression) []ast.Expression {
 					inner = cg.hoist(inner, original, tc)
 				}
 			}
+		} else if sensitive != nil {
+			inner = s.holdOperands(inner, original, i, summaries)
 		}
 		if inner != original {
 			if out == nil {
@@ -1109,14 +1130,100 @@ func (s *sequencer) sequenceGroup(members []ast.Expression) []ast.Expression {
 	return out
 }
 
+// holdOperands keeps a library form in its turn. The form is lowered where
+// it stands (unhoistable), so once the members after it are evaluated
+// ahead of the statement it would run after them: `three(a(), arm64.clz32(
+// b()), d())` ran a, d, b. Its operands are what can tell, so each operand
+// that has an effect, can trap, or reads what a sibling of the form may
+// write is evaluated here, in the form's place among its siblings, and
+// the form reads the temporaries. written is the member before its own
+// groups were sequenced: an operand that is already a temporary of those
+// is left alone.
+func (s *sequencer) holdOperands(member, written ast.Expression, index int, summaries []effects) ast.Expression {
+	call, isCall := member.(*ast.InvocationExpression)
+	source, wasCall := written.(*ast.InvocationExpression)
+	if !isCall || !wasCall || len(source.Arguments) != len(call.Arguments) || !libraryValueCall(call) {
+		return member
+	}
+	cg, tc := s.cg, s.tc
+	var held []ast.Expression
+	for i, arg := range call.Arguments {
+		operand := arg
+		_, named := arg.(*ast.Identifier)
+		switch {
+		case named && arg != source.Arguments[i]:
+			// A temporary of the form's own group.
+		case cg.unhoistable(arg):
+			operand = s.holdOperands(arg, source.Arguments[i], index, summaries)
+		default:
+			residual := cg.summarize(arg, tc)
+			if residual.effectful || residual.mayTrap || cg.conflicts(residual, index, summaries) {
+				operand = cg.hoist(arg, source.Arguments[i], tc)
+			}
+		}
+		if operand != arg {
+			if held == nil {
+				held = append([]ast.Expression(nil), call.Arguments...)
+			}
+			held[i] = operand
+		}
+	}
+	if held == nil {
+		return member
+	}
+	rebuilt := *call
+	rebuilt.Arguments = held
+	return &rebuilt
+}
+
 // hoist evaluates a member into a fresh temporary at the current statement
 // position and returns the temporary's name as the expression to read.
 func (cg *CodeGenerator) hoist(value, original ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
+	if cg.refuseHeldFormName(value, tc) {
+		return value
+	}
 	name, cType := cg.sequenceTemporary(value, original, tc)
 	cg.write(fmt.Sprintf("  %s %s = ", cType, name))
 	cg.emitExpressionFragment(value, tc)
 	cg.output.WriteString(";\n")
 	return &ast.Identifier{Token: tokenOf(original), Value: name}
+}
+
+// refuseHeldFormName is the pass's guard on its own groups: the name of a
+// library form, `c.disown` or `c.own[u8]`, is never a member (calleeOperand)
+// and has no C expression to hold. Before calleeOperand knew the bracketed
+// names, the C compiler was handed `__typeof__( c.own[ u8 ] ) oak__seq_0 =
+// c.own[ u8 ];` for a program `oak vet` had accepted. A name that reaches
+// a temporary all the same is a defect of this pass, so the build stops
+// with the form's place, as it does for a value with no statement position
+// (docs/spec/90-backend.md section 15), and the C compiler never sees it.
+// A local or a global named like a library is a value and is not refused,
+// and neither is anything the checker gave a type: a form's name has none.
+func (cg *CodeGenerator) refuseHeldFormName(value ast.Expression, tc *typechecker.TypeChecker) bool {
+	name := value
+	if bracketed, isIndex := value.(*ast.IndexExpression); isIndex && !bracketed.Dot {
+		name = bracketed.Left
+	}
+	access, isAccess := name.(*ast.IndexExpression)
+	if !isAccess || !access.Dot {
+		return false
+	}
+	base, isIdent := access.Left.(*ast.Identifier)
+	if !isIdent || !typechecker.CompilerKnownLibrary(base.Value) || cg.isLocalName(base.Value) {
+		return false
+	}
+	if _, global := cg.globalTypes[base.Value]; global {
+		return false
+	}
+	if _, isMember := access.Index.(*ast.Identifier); !isMember {
+		return false
+	}
+	if tc != nil && tc.Env() != nil && tc.Env().CheckedExpressionType(value) != nil {
+		return false
+	}
+	at := tokenOf(value)
+	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: internal error: the sequencing pass took the name of the form %s for a value to evaluate ahead of its statement; this is a defect of the compiler, not of the program", at.Line, at.Column, value.String()))
+	return true
 }
 
 // hoistStatementForm evaluates a conditional construct whose chosen part
