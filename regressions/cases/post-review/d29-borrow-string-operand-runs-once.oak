@@ -1,0 +1,31 @@
+// The operand of `c.borrow_string(p)` runs once: the view's base and its
+// length are of the one string the operand returned. The call written
+// there counts its runs; the program reads "hello" through the view and
+// exits 0 when the count is 1. Found after the review: the lowering wrote
+// the operand twice, once for the base and once under the scan for the
+// terminator, so a call ran twice, and a call that returns another string
+// each time gave a view with the base of one and the length of the other.
+// finding: library-language-requests-2026-11 D29
+// roadmap: A1, A13
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+strdup: (s: c.String): c.Ptr = c.extern("strdup")
+free: (p: c.Ptr): () = c.extern("free")
+
+word: (log: [*]u32, p: c.Ptr): c.Ptr {
+  log[0] = log[0] + u32(1)
+  p
+}
+
+main: (): i32 {
+  log: [1]u32
+  p: c.Ptr = strdup(c.String("hello"))
+  status: i32 = 1
+  unsafe {
+    text: []u8 = c.borrow_string(word(span(&log), p))
+    status = (len(text) == u32(5) && text[1] == u8(101)) ? 0 | 2
+  }
+  free(p)
+  status == 0 && log[0] != u32(1) ? 3 | status
+}
