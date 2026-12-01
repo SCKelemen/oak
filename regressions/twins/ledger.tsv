@@ -5,9 +5,4 @@
 # host: darwin/arm64
 # seed: 20261201
 # program	transformation	recorded	gave	where	owner	finding
-cases/adt-patterns-records/f08-composed-record-constrains.oak	reverse-declarations	built 37 e3b0c44298	refused-c	docs/spec/83-modules.md section 2	the type checker (instances of a generic function with a shape constraint)	call-before-shape-generic
 cases/c-backend/07-inferred-list-literal.oak	reverse-declarations	built 42 e3b0c44298	refused-oak OAK-T1001	docs/spec/83-modules.md section 2	the type checker (the scope of the package)	inferred-binding-declared-later
-cases/type-system/f08-struct-satisfies-shape-constraint.oak	reverse-declarations	built 10 e3b0c44298	refused-c	docs/spec/83-modules.md section 2	the type checker (instances of a generic function with a shape constraint)	call-before-shape-generic
-differential/verify-language/adt/p/r2.oak	reverse-declarations	built 30 e3b0c44298	refused-c	docs/spec/83-modules.md section 2	the type checker (instances of a generic function with a shape constraint)	call-before-shape-generic
-differential/verify-language/ts/probes/a/k09_shape_constraint.oak	reverse-declarations	built 0 e3b0c44298	refused-c	docs/spec/83-modules.md section 2	the type checker (instances of a generic function with a shape constraint)	call-before-shape-generic
-differential/verify-language/ts/probes/a/k09_shape_constraint.oak	shuffle-declarations	built 0 e3b0c44298	refused-c	docs/spec/83-modules.md section 2	the type checker (instances of a generic function with a shape constraint)	call-before-shape-generic

@@ -5,27 +5,6 @@
 # says the twin means what the original means, who it goes to, and an
 # account. A block has no blank line in it.
 
-finding: call-before-shape-generic
-transformation: reverse-declarations
-transformation: shuffle-declarations
-gave: refused-c
-where: docs/spec/83-modules.md section 2
-owner: the type checker (instances of a generic function with a shape constraint)
-A call of a generic function whose type parameter has a shape constraint
-(`length2[T: XY]`) is made into a call of an instance only when the
-function is declared above the caller. Below it, `oak vet` accepts the
-program and the C compiler refuses what is emitted: `call to undeclared
-function 'length2'`. Section 2 gives every declaration of a package one
-scope, wherever it stands in the file, so the two orders are one program.
-A leak of gate G12 (docs/notes/v1-roadmap-2026-11.md): no program of the
-result differential is refused by the C compiler, and each of these is
-one with its declarations in another order. A generic function without a
-constraint is called from above its declaration and builds: the checker
-records the template of a generic function before it checks any body only
-when no type parameter has a constraint (`functionTemplates`,
-typechecker/typechecker.go), and the call of one it has not recorded is
-left as it is written.
-
 finding: inferred-binding-declared-later
 transformation: reverse-declarations
 transformation: shuffle-declarations
