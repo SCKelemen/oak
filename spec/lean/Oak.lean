@@ -465,6 +465,7 @@ import Oak.BDDUniqueARM64Insert
 import Oak.BDDUniqueARM64Total
 import Oak.BddComplement
 import Oak.BddCache
+import Oak.BDDBinaryFrames
 import Oak.IndexCongruence
 import Oak.IndexBounds
 import Oak.SolverScheduling

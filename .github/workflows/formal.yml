@@ -167,7 +167,9 @@ jobs:
 
       - name: Check diagram cache collisions, bounds, and proof axioms
         working-directory: spec/lean
-        run: lake env lean CheckBddCache.lean
+        run: |
+          lake env lean CheckBddCache.lean
+          lake build Oak.BDDBinaryFrames && lake env lean CheckBDDBinaryFrames.lean
 
       - name: Check BDD node interning and its unique table
         working-directory: spec/lean

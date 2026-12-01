@@ -33,3 +33,24 @@ func TestBuiltinShadowSpelling(t *testing.T) {
 		}
 	}
 }
+
+// A generic function declared inside a body is known under a name of its
+// own, which a message spells as the program wrote the function.
+func TestLocalTemplateSpelling(t *testing.T) {
+	for text, want := range map[string]string{
+		LocalTemplateName(3, "pick"):                           "pick",
+		LocalTemplateName(12, "pick") + "_u32":                 "pick_u32",
+		"cannot instantiate " + LocalTemplateName(0, "pick"):   "cannot instantiate pick",
+		LocalTemplateName(1, BuiltinShadowName("len")) + "[T]": "len[T]",
+		"x0in3_pick":   "x0in3_pick",
+		"0in_pick":     "0in_pick",
+		"0inx_pick":    "0inx_pick",
+		"0in3pick":     "0in3pick",
+		"a 0in7_b, c":  "a b, c",
+		"pick and len": "pick and len",
+	} {
+		if got := SourceSpelling(text); got != want {
+			t.Errorf("SourceSpelling(%q) = %q, want %q", text, got, want)
+		}
+	}
+}

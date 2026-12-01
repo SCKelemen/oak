@@ -34,7 +34,13 @@ const (
 	// reads of the record (checkedTypeSpelling). A verdict stored before
 	// was reached on the declaration-derived reading alone, and a body it
 	// left trusted may now be proven; none is read.
-	verdictCacheNamespace     = "verdict-cache-17-checked-types"
+	//
+	// 18: a loop body's trap-domain obligation is decided in one spelling
+	// of each scope first, and what is decided past it is charged to a work
+	// allowance that fails closed (asm/trap_spelling.go). A verdict stored
+	// before may be evidence where the spelling now proves, or a proof
+	// that the allowance now leaves undecided; none is read.
+	verdictCacheNamespace     = "verdict-cache-18-trap-work"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

@@ -45,7 +45,7 @@ sub_wide: (a: u64, i: u64): u64 = a - i * u64(0x8000000000000000)
 	checkAArch64SourceLean(t, "AArch64ScaledAddend", examples)
 }
 
-// The six nonzero W-ADD strides in the BDD worker address four frame slots
+// The five nonzero W-ADD strides in the BDD worker address three frame slots
 // and two operation-cache slots. Check each fetched word in program order
 // against the independent register roles and frame/cache stride from assembly.
 func TestAArch64ScaledAddendBDDObjectLean(t *testing.T) {
@@ -65,7 +65,7 @@ func TestAArch64ScaledAddendBDDObjectLean(t *testing.T) {
 	}
 	regs := [...]struct{ dst, base, index, shift int }{
 		{27, 9, 16, 4}, {27, 9, 11, 4}, {13, 9, 10, 2},
-		{5, 10, 26, 4}, {15, 9, 26, 4}, {14, 11, 9, 2},
+		{5, 10, 26, 4}, {14, 11, 9, 2},
 	}
 	if len(scaled) != len(regs) {
 		t.Fatalf("want %d frame/cache adds in bdd_apply, got %08x", len(regs), scaled)

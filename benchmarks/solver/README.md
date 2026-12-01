@@ -1496,3 +1496,51 @@ python3 benchmarks/solver/lattice_formula_pairs.py before/lattice.oak after/latt
 ```
 
 [Measurements, source and binary identities, and per-law records](bounded-formula-runtime-arm64-2026-12-01.json).
+
+### ARM64 instructions and high-child stores in binary BDD apply
+
+Oak’s ARM64 backend selects register min/max with a conditional select, scales
+power-of-two indices in ADD/SUB operands, and tests unsigned order against zero
+with CBZ/CBNZ. The Oak solver checks one span for the parent updates and the
+high child’s four header words. The linked native `bdd_apply` went from 535 to
+489 instructions.
+
+On an Apple M5 Max, 20 four-way balanced rounds gave the following median
+within-round changes with both BDD workers and ten SAT/LRAT workers emitted
+directly for ARM64. Each sample runs a fresh solver on the Oak source. Both
+builds include the same contextual operand-typing revision. Compilation and
+the independent Go cross-check are outside the timed interval.
+
+| Source proof | CPU change | 95% sign interval for median CPU change | Retired instructions |
+| --- | ---: | ---: | ---: |
+| Subtype completeness | −3.15% | −5.59% to −2.29% | −5.23% |
+| Subtype soundness | −4.42% | −7.37% to −2.19% | −5.80% |
+| All 33 bounded-lattice laws | −3.47% | −6.02% to −2.27% | −4.71% |
+
+With the compiler fixed and the BDD workers compiled through C, the high-child
+source change alone gave CPU changes of −2.53%, −1.78% and −2.06% on
+the same three requests in 16 further pairs. Its extra CPU benefit with native
+BDD emission was inconclusive. An earlier 16-round cohort saw native soundness
+use 1.44% more CPU with that source change. The two-helper experiment that
+also rewrote the low-child path slowed native completeness by 3.59%.
+
+With the final changes and ten other workers fixed, selecting direct ARM64
+emission for `bdd_apply` alone used 13.16% more CPU on completeness and 12.45% more on
+soundness. This 12-round placement experiment used the pre-contextual-typing
+syntax worker. Both configurations execute compiled Oak programs on ARM64.
+
+Lean checked the encoded min/max, scaled address and unsigned branch instructions.
+It also checked the extracted high-child writes against scalar updates for
+every admitted arena and active depth with room for a child. The whole
+`bdd_apply` machine-code refinement remains open. All 22 specification files
+matched the public verdicts and Lean projections. The two large subtype LRAT
+certificates reproduced byte for byte and replayed independently. On the merged
+branch, every file-backed Mach-O section matched the timed native executable.
+
+Run the per-law and full-module CPU and elapsed comparison with two built solver executables.
+
+```sh
+python3 benchmarks/solver/proof_pairs.py before-solver after-solver --oak ./oak --full-source
+```
+
+[Raw rounds, binary identities, matched branch targets and replay hashes](bdd-apply-instructions-arm64-2026-12-01.json).

@@ -167,6 +167,10 @@ cases/post-review/d34-fullwidth-letter-in-a-name.oak	built	0	e3b0c44298
 cases/post-review/d34-names-that-differ-by-normal-form.oak	built	0	e3b0c44298
 cases/post-review/d34-zero-width-joiner-in-a-name.oak	built	0	e3b0c44298
 cases/post-review/d34-zero-width-non-joiner-in-a-name.oak	built	0	e3b0c44298
+cases/post-review/d36-builtin-name-declared-in-a-body.oak	built	99	e3b0c44298
+cases/post-review/d36-generic-declared-in-a-body-not-called.oak	built	1	e3b0c44298
+cases/post-review/d36-generic-declared-in-two-bodies.oak	built	12	e3b0c44298
+cases/post-review/d36-record-function-declared-in-two-bodies.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298

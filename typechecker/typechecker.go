@@ -750,6 +750,21 @@ type TypeChecker struct {
 	// the scope that declares each and its name there
 	// (typechecker/genericfn.go, templateInScope).
 	localTemplates map[*TypeEnvironment]map[string]*ast.FunctionStatement
+	// localTemplateDecls is, for each generic function declared inside a
+	// body, the template the checker knows it as: the declaration under a
+	// name of its own (ast.LocalTemplateName), so that its instances are
+	// its own and not its name's. localTemplateScopes is the scope each
+	// was declared in, by that template.
+	localTemplateDecls  map[*ast.FunctionStatement]*ast.FunctionStatement
+	localTemplateScopes map[*ast.FunctionStatement]*TypeEnvironment
+	// templateNames holds every name a template of the unit was declared
+	// with, in the package or in a body.
+	templateNames map[string]bool
+	// specializationScope is the scope the template being specialized was
+	// declared in, while its instance is checked, and nil for a template
+	// of the package: the names of templates in an instance's body are
+	// read there (templateInScope).
+	specializationScope *TypeEnvironment
 	// valueConflict is set while the name of a generic function is typed
 	// as a value: a type parameter two positions bind to two types is
 	// written here and not reported as an argument's
@@ -1130,6 +1145,10 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 					tc.functionTemplates = make(map[string]*ast.FunctionStatement)
 				}
 				tc.functionTemplates[fn.Name.Value] = fn
+				if tc.templateNames == nil {
+					tc.templateNames = make(map[string]bool)
+				}
+				tc.templateNames[fn.Name.Value] = true
 			}
 		}
 	}
@@ -3535,7 +3554,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// and is rewritten to the instantiation (typechecker/genericfn.go).
 	if validCall && funcScheme != nil && len(funcScheme.Constraints) > 0 {
 		if funcIdent, ok := expr.Function.(*ast.Identifier); ok {
-			if template, isTemplate := tc.functionTemplates[funcIdent.Value]; isTemplate {
+			if template, isTemplate := tc.templateInScope(funcIdent.Value); isTemplate {
 				tc.specializeConstrainedCall(expr, template, funcScheme, bindings)
 			}
 		}
@@ -4339,7 +4358,7 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 		if _, bound := tc.env.Get(callee); bound {
 			return true
 		}
-		_, isTemplate := tc.functionTemplates[callee]
+		_, isTemplate := tc.templateInScope(callee)
 		return isTemplate
 	}
 	if visible(name) {

@@ -6829,7 +6829,9 @@ modular identity is `Oak.StrengthReduction.scaled_add_sub`. The independent
 `Oak.AArch64ScaledAddend.checked` decoder connects the exact emitted
 word to Arm ASL addition or subtraction for any initial register state.
 The object gate covers four complete leaf arithmetic instructions and
-the six frame/cache address calculations in the native `bdd_apply` worker.
+all five indexed frame/cache address calculations in the native `bdd_apply`
+worker. The high-child descent addresses its header at a fixed offset within
+the checked parent/child span.
 
 **Vector block loads (2026-09-16, AArch64 lane;
 `nativegen/vector_blocks.go`).** For lanes wider than a byte the lowering
@@ -9248,6 +9250,73 @@ their joins with the assert dropped or on the wrong side, and a guard
 missing on one of three returning paths; for the witness search, a body
 whose Oak run traps on a package cell the witness does not bind, which
 must be `witness-checked` and never a mismatch.
+
+**Trap-domain decision cost (2026-12-01).** The two-way obligation of a
+body with summarized loops (`decideLoopTrapDomains`) decided a scope one
+machine end, or one source trap, at a time, and each such decision
+spelled its path and the whole other side again. A scope with n ends over
+terms of m nodes therefore cost n times m, with no bound over the whole.
+The prover's `le_init` (three fill loops, then two calls taken at their
+Oak bodies) has a root scope of 1053 machine ends and 1063 source traps
+over 124 thousand term nodes on each side; its first direction alone was
+still being decided, end by end and each end in about a second, when the
+run was stopped after 44 minutes. Two things bound that work now.
+
+*One spelling of the scope.* `trapsCoveredBySpelling`
+(`asm/trap_spelling.go`) decides `premise and from implies to` for the
+two trap conditions of a scope, in either direction, from one spelling of
+each side: every disjunct of `from` must hold, among its own conjuncts
+and the premise's, every conjunct of one disjunct of `to`, or hold a
+conjunct together with its negation. That is
+`Oak.TrapDomainAdmission.guard_coverage`, with the conjunctions of the
+two sides as the rows, and it is the last step of the path decision the
+ends were already decided by, without the pruning before it. In the
+converse direction a conjunct of the machine's end may instead be the
+exact negation of the last conjunct of another machine end with the same
+earlier conjuncts, as a chain of machine guards reads
+(`Oak.TrapDomainAdmission.guard_chain_covers`). Its cost is the two
+sides' nodes and their conjuncts. It runs before every decision whose
+cost grows with the ends, answers only a proof, and leaves anything else
+to the decisions that were there. No new statement is needed in Lean: the
+two theorems named are the ones the decisions it stands before rest on.
+As for them, that the Go code finds equal conjuncts by term identity is
+not established there.
+
+*A work allowance.* The decisions past the spelling are charged to one
+allowance per `decideLoopTrapDomains` call (`trapWork`): the distinct term
+nodes of a scope's two sides for each decision of the whole scope, and of
+a path and the other side for each decision of one end or one source
+trap. The unit is a term node, counted on the term DAG, so the count does
+not depend on wall-clock time, on scheduling, or on the order a map is
+read in. The allowance is 4,194,304 (2^22) term nodes (`trapWorkLimit`).
+Once it is spent no further decision is made and the obligation in hand
+is reported not proven, with `(undecided: the trap-domain work allowance
+of 4194304 term nodes was exhausted)` in the reason; the verdict is then
+`witness-checked`, or `trusted` where no witness completed, as for any
+obligation left undecided. Exhaustion is never proof and never a
+mismatch: the allowance only ever declines to decide, so it needs no
+theorem. The implication deciders keep their own node allowances as
+before. `OAK_VERIFY_TRACE_TRAP_WORK=1` prints what each decision spent.
+
+Tests: `asm/trap_domain_cost_test.go`. A loop followed by 250 calls
+taken at their Oak body, a thousand trapping ends on each side, is
+proven with nothing charged to the allowance, where it took one to two
+minutes before. With the allowance lowered to one node, a hoisted guard
+that the decisions past the spelling prove is `witness-checked` with the
+reason, and a body that drops one call's assert is not proven and is a
+mismatch only on a concrete witness.
+
+The judgment that a pure finite callee never traps (`calleeNeverTraps`)
+is compositional as of the same date. The callee's body is lowered once,
+a nested call to a pure finite callee as an application whose trap bit is
+dropped only where that callee never traps by this judgment. An
+application's result is unconstrained, so a body that collects no trap
+over it collects none over the callee's real results; a trap that only
+the real result would rule out keeps the bit, which declines and never
+proves. Before, nested calls were expanded, at the cost of the number of
+call paths: the diamond call graph of depth 25 in
+`TestNativeCallChainLinearScaling` did not finish and grew past 18 GB.
+It is proven in under a second.
 
 **Summarized-loop trap admission (2026-09-17).** The same rare-trap
 counterexample existed at iteration 1234: the loop summarizer dropped the
