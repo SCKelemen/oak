@@ -66,7 +66,9 @@ func TestModelDifferentialDump(t *testing.T) {
 		if compiled == nil || reject != "" {
 			return
 		}
-		name := fmt.Sprintf("f%d", bodies)
+		// Not f<N>: f16, f32 and f64 name primitive types, and a function
+		// may not take a type's name (OAK-T1003).
+		name := fmt.Sprintf("body%d", bodies)
 		var theorems strings.Builder
 		for r, row := range inputs {
 			result, err := compiled.interpret(row)
