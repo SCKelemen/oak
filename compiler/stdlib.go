@@ -112,7 +112,7 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	}
 	for _, stmt := range user {
 		if name := declarationName(stmt); exports[name] {
-			return fmt.Errorf("import: declaration %q conflicts with a standard library export", name)
+			return libraryExportConflict(stmt, name)
 		}
 	}
 	tree.Root.Statements = append(declarations, user...)

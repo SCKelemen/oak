@@ -73,20 +73,23 @@ argument, a return, an array element). They are asserted by
 | --- | --- |
 | `OAK-T1001` | A name has no binding in scope. |
 | `OAK-T1002` | A type position names no type. |
-| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). |
+| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). |
 | `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is, and a type, a constant or another declaration's parameter where a view or a span takes its region (`20-types.md` §11.0a). |
-| `OAK-T1101` | A value's type is not the type its position requires. |
-| `OAK-T1102` | A condition (`if`, `while`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
-| `OAK-T1103` | An operator's operands are outside its domain, such as mixed widths, signed bitwise operands or non-`Bool` logic. |
+| `OAK-T1101` | A value's type is not the type its position requires: a binding, an argument, a return, an assignment, a match arm, an element, an index, a field of a literal, a literal pattern. |
+| `OAK-T1102` | A condition (`if`, `while`, `c ? a \| b`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
+| `OAK-T1103` | An operator's operands are outside its domain, such as mixed widths, mixed signedness, signed bitwise operands or non-`Bool` logic. |
+| `OAK-T1104` | A value is indexed or sliced, or a field of it is named, read or assigned, and its type has neither elements nor fields. |
+| `OAK-T1105` | A conversion between numeric types is not one that its form performs: a constructor that would narrow or change signedness, a narrowing whose source is not wider, a reinterpretation at another width, a rounding that would widen (`20-types.md` §11.1, §11.3.4). |
 | `OAK-T1201` | A call passes the wrong number of arguments. |
 | `OAK-T1202` | A call's callee is not a function. |
-| `OAK-T1301` | A field access names a field the record lacks. |
+| `OAK-T1301` | A field access or a record literal names a field the record lacks. |
 | `OAK-T1302` | A record literal omits a required field. |
 | `OAK-T1401` | A variant the ADT does not declare. |
 | `OAK-T1402` | A payload given to a bare variant, or missing from one that needs it. |
 | `OAK-T1501` | A literal lies outside its type's range. |
 | `OAK-T1502` | An array literal's element count differs from its type's length. |
 | `OAK-T1503` | A constant shift count is at or beyond the operand's width. |
+| `OAK-T1601` | A `break` stands outside a loop body (`85-discipline.md` §3a). |
 
 Each core type code also has a public-pipeline case in
 `compiler/testdata/diagnostics`.
@@ -104,6 +107,9 @@ with and without layout by `parser/codes_test.go`; the constants live in
 | `OAK-P1005` | The scanner could not form a token, such as an unclosed string or an illegal character. |
 | `OAK-P1006` | A numeric literal does not parse or is out of range. |
 | `OAK-P1007` | A statement stands at the top level of a source file, which holds imports and declarations (`83-modules.md` §2). |
+| `OAK-P1010` | A type is required and none begins here: a token that cannot start a type, or the definition of a type declaration that is no record, alias or variant list. |
+| `OAK-P1011` | A `return` that the rules of early return refuse (`10-syntax.md` §2e): outside a function body, with a value in a unit function or without one in a valued function, or with a value from inside a loop or a quantified iteration of a function whose return type is not annotated. |
+| `OAK-P1012` | A bare `\|` follows the two arms of a Bool conditional, where it would begin a third (`10-syntax.md` §3b). |
 
 `OAK-P1007` is a rule of the file, not of the grammar a block and the REPL
 share. The parser reports it when asked to
@@ -269,6 +275,7 @@ cases is a small tree with one of these defects.
 | `OAK-M0115` | `compiler.CodeOpenCollision` | An `open import` binds a name that is already bound. | `83-modules.md` §3.2 |
 | `OAK-M0116` | `compiler.CodeNestedModule` | A nested module is ill-formed: an invalid or reserved name, a name declared twice, or one a subdirectory package also claims. | `83-modules.md` §3.5 |
 | `OAK-M0117` | `compiler.CodeUnqualifiedMember` | A name is used unqualified that is in scope only as a member of an imported package. | `83-modules.md` §3.4 |
+| `OAK-M0118` | `compiler.CodeSugarImport` | Library sugar (a fluent builder call, a derived codec, a typed text literal) resolves to a member of a standard library package that the program does not import. | `83-modules.md` §9 |
 | `OAK-M0201` | `compiler.CodeDeriveUnknown` | `derive.<kind>` for a kind the compiler does not implement. | `83-modules.md` §6.6 |
 | `OAK-M0202` | `compiler.CodeDeriveSignature` | The signature of a derived declaration does not match its kind. | `83-modules.md` §6.6 |
 | `OAK-M0203` | `compiler.CodeDeriveUnsupported` | A derivation over a type the generator cannot traverse. | `83-modules.md` §6.6 |
@@ -287,6 +294,11 @@ cases is a small tree with one of these defects.
 | `OAK-P1005` | `parser.CodeMalformedToken` | The scanner could not form a token. | §2 |
 | `OAK-P1006` | `parser.CodeMalformedNumber` | A numeric literal does not parse or is out of range. | §2 |
 | `OAK-P1007` | `parser.CodeTopLevelStatement` | A statement stands at the top level of a source file. | §2, `83-modules.md` §2 |
+| `OAK-P1008` | `reserved` | Taken by a change in review: the parser's depth limit. | §2 |
+| `OAK-P1009` | `reserved` | Taken by a change in review: the parser's depth limit. | §2 |
+| `OAK-P1010` | `parser.CodeExpectedType` | A type is required and none begins here. | §2 |
+| `OAK-P1011` | `parser.CodeReturnRule` | A `return` that the rules of early return refuse: outside a function body, with a value in a unit function or without one in a valued function, or with a value from inside a loop or a quantified iteration of a function whose return type is not annotated. | §2, `10-syntax.md` §2e |
+| `OAK-P1012` | `parser.CodeConditionalThirdArm` | A bare arm separator follows the two arms of a Bool conditional, where it would begin a third. | §2, `10-syntax.md` §3b |
 | `OAK-R0000` | `diagnostic.CodeReprGeneric` | Fallback of the family; nothing prints it. | §2 |
 | `OAK-R0301` | `compiler.CodeLayoutClaim` | The declared layout claim of a record does not hold. | `40-records.md` §6a |
 | `OAK-R0302` | `compiler.CodeStaticAssert` | A `static_assert` is false, or cannot be evaluated at compile time. | `40-records.md` §6b |
@@ -299,6 +311,7 @@ cases is a small tree with one of these defects.
 | `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
 | `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
 | `OAK-S0401` | `typechecker.CodeScalableLocality` | A scalable vector or an active extent is not block-local: it is a record field, a global, a parameter, a result or an array element. | `93-simd.md` §4 |
+| `OAK-S0501` | `compiler.CodeSourceEncoding` | A source file is not valid UTF-8. | `70-strings.md` §8 |
 | `OAK-T0000` | `diagnostic.CodeTypeGeneric` | Fallback of the family: a type error that has no code of its own yet. | §2 |
 | `OAK-T0101` | `typechecker.CodeConstraintRequirementMissing` | A generic constraint refers to a requirement that nothing declares. | `20-types.md` §8 |
 | `OAK-T0102` | `typechecker.CodeConstraintRequirementInvalid` | A generic constraint names something that is neither a record shape nor an interface. | `20-types.md` §8 |
@@ -320,6 +333,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0701` | `typechecker.CodeGuardWrap` | Unsigned arithmetic inside an ordering comparison wraps before the guard sees it; information, never a rejection. | `85-discipline.md` §6a |
 | `OAK-T0801` | `typechecker.CodeCallableInitializer` | Storage that holds a function value has no initializer; there is no callable zero value. | `60-effects-allocation.md` §10a |
 | `OAK-T0901` | `typechecker.CodeNotValueType` | A type that has no runtime representation is written as the type of a value. | `20-types.md` §3.2, `90-backend.md` §5b |
+| `OAK-T0902` | `typechecker.CodeRecursiveValueType` | A type stores itself by value, directly or through the types it stores, and so has no finite size. | `40-records.md` §13a |
 | `OAK-T1001` | `typechecker.CodeUndefinedName` | A name has no binding in scope. | §2 |
 | `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
 | `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
@@ -330,6 +344,8 @@ cases is a small tree with one of these defects.
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
+| `OAK-T1104` | `typechecker.CodeNotIndexable` | A value is indexed or sliced, or a field of it is named, and its type has neither elements nor fields. | §2 |
+| `OAK-T1105` | `typechecker.CodeConversion` | A conversion between numeric types is not one that its form performs. | §2, `20-types.md` §11.1, §11.3.4 |
 | `OAK-T1201` | `typechecker.CodeArgumentCount` | A call passes the wrong number of arguments. | §2 |
 | `OAK-T1202` | `typechecker.CodeNotCallable` | The callee of a call is not a function. | §2 |
 | `OAK-T1301` | `typechecker.CodeUnknownField` | A field access or a literal names a field the record lacks. | §2 |
@@ -339,6 +355,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1501` | `typechecker.CodeLiteralRange` | A literal lies outside the range of its type. | §2 |
 | `OAK-T1502` | `typechecker.CodeArrayLength` | The element count of an array literal differs from the length of its type. | §2 |
 | `OAK-T1503` | `typechecker.CodeShiftCountRange` | A constant shift count is at or beyond the width of the operand. | §2 |
+| `OAK-T1601` | `typechecker.CodeBreakOutsideLoop` | A `break` stands outside a loop body. | §2, `85-discipline.md` §3a |
 | `OAK-V0001` | `typechecker.CodeTheoremShape` | A theorem declaration is outside the statable shape. | `125-verification.md` §2 |
 | `OAK-V0101` | `prove.CodeTheoremRefuted` | A theorem or protocol property is refuted by a counterexample. | `125-verification.md` §2 |
 | `OAK-V0102` | `prove.CodeTheoremOpen` | A theorem or protocol property could not be decided within the proof ladder. | `125-verification.md` §2 |
@@ -913,7 +930,7 @@ code, says what was generated, and names a generated function by what it
 was generated for and not by its internal name:
 
 ```text
-error[OAK-T0000]: 2:23: [type error] cannot widen i32 to u64 (...)
+error[OAK-T1105]: 2:23: [type error] cannot widen i32 to u64 (...)
   = note: in the code the compiler generated for derive.hash of S
 warning[OAK-D0103]: 5:53: loop in the JSON reader of Inner has no statically evident bound
   = note: in the code the compiler generated for the JSON reader of Inner
@@ -1099,6 +1116,39 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-01: codes for the fallback diagnostics programs meet most
+
+Most of the fallback diagnostics `oak vet` printed over the programs of
+the v1 review, the corpus, the examples and the tour were of a few classes,
+the first mistakes of a newcomer among them (v1 road map, `tools-cli`
+DG-15). Each of those classes now prints a code. Where the registry had the
+class already, the diagnostic prints that code; a class without one takes a
+new code. No message changed but one: a condition of `c ? a | b` that is
+not `Bool` was reported as a literal pattern of the wrong type, which the
+program did not write, and now says that the condition must be `Bool`.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0000` | `OAK-T0902` | A type that stores itself by value (`recursive value type ... has infinite size`). |
+| `OAK-T0000` | `OAK-T1101` | A value of another type than its position requires, at these positions: an assignment to a variable, a field or an element (a narrowing one too), a match arm, a field of a record literal, an index or a slice bound, a literal pattern, and an element of an array literal whose signedness is not that of the elements before it. |
+| `OAK-T0000` | `OAK-T1102` | The condition of a Bool conditional `c ? a \| b` that is not `Bool`. |
+| `OAK-T0000` | `OAK-T1103` | Operands of mixed signedness (`cannot mix signed and unsigned types`), the operand of a prefix operator (`!`, `-`, `^`), and `%` on floating-point operands. The mixed signedness of array elements is `OAK-T1101`: one message was printed for the two. |
+| `OAK-T0000` | `OAK-T1104` | An index, a slice or a field of a value whose type has neither elements nor fields, read or assigned. |
+| `OAK-T0000` | `OAK-T1105` | A numeric conversion that its form does not perform: `cannot widen`, `invalid narrowing`, `invalid reinterpretation`, and the constructor and `round` rows of the floating-point types. |
+| `OAK-T0000` | `OAK-T1301` | A record literal that names a field the record lacks. |
+| `OAK-T0000` | `OAK-T1601` | `break` outside a loop. |
+| `OAK-P0000` | `OAK-P1001` | A required token that is not next, at these sites: `fn` in an interface, the separator after a field of a record literal, the `:` before a variant's payload, the `:` or `->` before a result type, the clause after a declaration's type, the `->` after a parenthesized list of types, an item of a list. |
+| `OAK-P0000` | `OAK-P1010` | A type that is required and does not begin (`unexpected token in type expression`, and the definition of a type declaration). |
+| `OAK-P0000` | `OAK-P1011` | A `return` that the rules of early return refuse. |
+| `OAK-P0000` | `OAK-P1012` | A third arm after the two of a Bool conditional. |
+| `OAK-M0112` | `OAK-S0501` | A source file of a package that is not valid UTF-8. `OAK-M0112` is a defect of a manifest or of the module graph alone. |
+| none: a plain error | `OAK-S0501` | A single source file that is not valid UTF-8. It names the line and column of the first byte that is not. |
+| none: a plain error | `OAK-M0118` | A fluent builder call whose function belongs to a standard library package the program does not import, at the name after the dot. |
+| none: a plain error | `OAK-T1003` | A declaration under a name of the spliced standard library, at the name (`83-modules.md` §9: Oak has no shadowing). |
+
+`OAK-P1008` and `OAK-P1009` are held for a change in review and are not
+among these.
 
 ### 2026-11-30: a generic function that is not specialized says why
 

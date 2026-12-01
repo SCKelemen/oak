@@ -57,6 +57,8 @@ const (
 	CodeTypeMismatch     = "OAK-T1101" // a value's type is not the one its position requires
 	CodeConditionNotBool = "OAK-T1102" // a condition is not Bool (no truthiness)
 	CodeOperandTypes     = "OAK-T1103" // an operator's operands are outside its domain
+	CodeNotIndexable     = "OAK-T1104" // a value is indexed, sliced or has a field named, and its type has neither elements nor fields
+	CodeConversion       = "OAK-T1105" // a conversion between numeric types that its form does not perform
 
 	// Calls.
 	CodeArgumentCount = "OAK-T1201" // a call passes the wrong number of arguments
@@ -74,6 +76,9 @@ const (
 	CodeLiteralRange    = "OAK-T1501" // a literal outside its type's range
 	CodeArrayLength     = "OAK-T1502" // an array literal's element count differs from its type's length
 	CodeShiftCountRange = "OAK-T1503" // a constant shift count at or beyond the operand's width
+
+	// Statements.
+	CodeBreakOutsideLoop = "OAK-T1601" // a break outside a loop body (docs/spec/85-discipline.md section 3a)
 )
 
 // addCodedError is addError with a stable code: the message, its "[type

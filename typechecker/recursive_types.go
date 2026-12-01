@@ -213,6 +213,11 @@ func (tc *TypeChecker) zeroContainsNeverSeen(typ Type, seen map[Type]bool) bool 
 	return false
 }
 
+// CodeRecursiveValueType reports a type that stores itself by value,
+// directly or through the types it stores, and so has no finite size
+// (docs/spec/40-records.md section 13a).
+const CodeRecursiveValueType = "OAK-T0902"
+
 // checkRecursiveValueTypes rejects by-value recursive type declarations whose
 // storage size is infinite: self- or mutually-recursive records, non-empty
 // fixed arrays of a recursive type, recursive sum payloads, generic-mediated
@@ -335,7 +340,7 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 			continue
 		}
 		if cycle := findByValueCycle(name, decls, valueParams); len(cycle) > 0 {
-			tc.addError(adt, "recursive value type %s has infinite size (%s); use a view, span, or index handle for indirection", name, strings.Join(cycle, " -> "))
+			tc.addCodedError(adt, CodeRecursiveValueType, "recursive value type %s has infinite size (%s); use a view, span, or index handle for indirection", name, strings.Join(cycle, " -> "))
 			reported[name] = true
 		}
 	}

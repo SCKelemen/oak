@@ -1889,7 +1889,7 @@ func (tc *TypeChecker) checkStatement(stmt ast.Statement) {
 		// A break leaves the innermost while (docs/spec/85-discipline.md
 		// section 3); outside a loop body there is nothing to leave.
 		if tc.loopDepth == 0 {
-			tc.addError(s, "break outside a while loop")
+			tc.addCodedError(s, CodeBreakOutsideLoop, "break outside a while loop")
 		}
 	case *ast.IfStatement:
 		tc.checkIfStatement(s)
@@ -2175,7 +2175,7 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 	switch expr.Operator {
 	case "!":
 		if !rightType.Equals(&BoolType{}) {
-			tc.addError(expr, "operator ! requires bool, got %s", rightType)
+			tc.addCodedError(expr, CodeOperandTypes, "operator ! requires bool, got %s", rightType)
 			return nil
 		}
 		return &BoolType{}
@@ -2189,7 +2189,7 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		if prim, ok := rightType.(*PrimitiveType); ok && prim.Name[0] == 'u' {
 			return tc.recordNegation(expr, prim)
 		}
-		tc.addError(expr, "operator ^ (complement) requires an unsigned fixed-width operand, got %s", rightType)
+		tc.addCodedError(expr, CodeOperandTypes, "operator ^ (complement) requires an unsigned fixed-width operand, got %s", rightType)
 		return nil
 	case "-":
 		// Negation is total in the operand's own width: two's-complement
@@ -2205,7 +2205,7 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 			// unary minus is exactly that.
 			return prim
 		}
-		tc.addError(expr, "operator - requires a numeric type, got %s", rightType)
+		tc.addCodedError(expr, CodeOperandTypes, "operator - requires a numeric type, got %s", rightType)
 		return nil
 	default:
 		tc.addError(expr, "unknown prefix operator: %s", expr.Operator)
@@ -2300,7 +2300,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 			return tc.checkFloatArithmetic(expr, leftType, rightType)
 		}
 		if tc.isNumericType(leftType) && tc.isNumericType(rightType) {
-			return tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, leftType, rightType))
+			return tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, CodeOperandTypes, leftType, rightType))
 		}
 		tc.addCodedError(expr, CodeOperandTypes, "operator + requires numeric types or strings, got %s and %s", leftType, rightType)
 		return nil
@@ -2313,7 +2313,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 			tc.addCodedError(expr, CodeOperandTypes, "operator %s requires numeric types, got %s and %s", expr.Operator, leftType, rightType)
 			return nil
 		}
-		return tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, leftType, rightType))
+		return tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, CodeOperandTypes, leftType, rightType))
 	case "==", "!=":
 		if tc.isFloatLike(leftType) || tc.isFloatLike(rightType) {
 			return tc.checkFloatComparison(expr, leftType, rightType)
@@ -2323,7 +2323,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		if tc.isNumericType(leftType) && tc.isNumericType(rightType) {
 			// Recorded so the interpreter compares in the operands' width
 			// and signedness, as the compiled comparison does.
-			if tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, leftType, rightType)) == nil {
+			if tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, CodeOperandTypes, leftType, rightType)) == nil {
 				return nil
 			}
 			return &BoolType{}
@@ -2394,7 +2394,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 			tc.addCodedError(expr, CodeOperandTypes, "operator %s requires numeric types, got %s and %s", expr.Operator, leftType, rightType)
 			return nil
 		}
-		if tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, leftType, rightType)) == nil {
+		if tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, CodeOperandTypes, leftType, rightType)) == nil {
 			return nil
 		}
 		tc.noteGuardWrap(expr, leftType, rightType)
@@ -2433,7 +2433,11 @@ func IsLiteralOnlyExpression(expr ast.Expression) bool {
 // promoteNumericTypes returns the wider of two numeric types
 // Implements widening conversions: u8 -> u16 -> u32 -> u64, i8 -> i16 -> i32 -> i64
 // No implicit conversion between signed and unsigned
-func (tc *TypeChecker) promoteNumericTypes(node ast.Node, left, right Type) Type {
+// The mix is reported under code, which says where the two types meet: the
+// operands of an operator are outside its domain (CodeOperandTypes), and an
+// element of an array literal is not of the type of the elements before it
+// (CodeTypeMismatch). The words are the same and the mistakes are two.
+func (tc *TypeChecker) promoteNumericTypes(node ast.Node, code string, left, right Type) Type {
 	// The common type is a base type: a refined operand contributes its
 	// width and never its predicate (docs/spec/20-types.md section 12), so
 	// neither `[s, n]` nor `s + n` with s: Slot and n: u16 is a Slot.
@@ -2456,7 +2460,7 @@ func (tc *TypeChecker) promoteNumericTypes(node ast.Node, left, right Type) Type
 
 	// No implicit conversion between signed and unsigned
 	if leftIsSigned != rightIsSigned {
-		tc.addError(node, "cannot mix signed and unsigned types: %s and %s", left, right)
+		tc.addCodedError(node, code, "cannot mix signed and unsigned types: %s and %s", left, right)
 		return left
 	}
 
@@ -3735,7 +3739,7 @@ func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Exp
 		default:
 			hint = "a change of signedness is explicit: reinterpret at one width with {target}_bits_{source} and narrow or widen within one signedness"
 		}
-		tc.addError(args[0], "cannot widen %s to %s (must be same signedness and source must be narrower or equal); %s", argPrim.Name, typeName, hint)
+		tc.addCodedError(args[0], CodeConversion, "cannot widen %s to %s (must be same signedness and source must be narrower or equal); %s", argPrim.Name, typeName, hint)
 		return nil
 	}
 
@@ -3964,7 +3968,7 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 		return tc.checkFloatConversion(funcName, targetType, operation, sourceType, args[0])
 	}
 	if operation == "round" {
-		tc.addError(args[0], "%s: round converts to a floating-point type; integers narrow with trunc, saturating, or checked", funcName)
+		tc.addCodedError(args[0], CodeConversion, "%s: round converts to a floating-point type; integers narrow with trunc, saturating, or checked", funcName)
 		return nil
 	}
 
@@ -3975,11 +3979,11 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 		sameWidth := tc.getTypeWidth(sourceType) == tc.getTypeWidth(targetType)
 		crossSign := (sourceType[0] == 'i') != (targetType[0] == 'i')
 		if !sameWidth || !crossSign {
-			tc.addError(args[0], "invalid reinterpretation: %s_bits_%s requires the same width and opposite signedness", targetType, sourceType)
+			tc.addCodedError(args[0], CodeConversion, "invalid reinterpretation: %s_bits_%s requires the same width and opposite signedness", targetType, sourceType)
 			return nil
 		}
 	} else if !tc.isValidNarrowing(sourceType, targetType) {
-		tc.addError(args[0], "invalid narrowing: cannot narrow %s to %s (must be same signedness and source must be wider)", sourceType, targetType)
+		tc.addCodedError(args[0], CodeConversion, "invalid narrowing: cannot narrow %s to %s (must be same signedness and source must be wider)", sourceType, targetType)
 		return nil
 	}
 
@@ -4359,7 +4363,7 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 		record, isRecord := seqType.(*RecordType)
 		fieldIdent, isIdent := stmt.Target.Index.(*ast.Identifier)
 		if !isRecord || !isIdent {
-			tc.addError(stmt.Target.Left, "cannot assign a field of %s", seqType)
+			tc.addCodedError(stmt.Target.Left, CodeNotIndexable, "cannot assign a field of %s", seqType)
 			return
 		}
 		if record.Name != "" && !tc.checkOpaqueProjection(stmt.Target.Token, record.Name, stmt.Target, "write a field of") {
@@ -4376,14 +4380,14 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 		}
 		valueType := tc.checkExpression(stmt.Value, fieldType)
 		if valueType != nil && !tc.isAssignable(valueType, fieldType) {
-			tc.addError(stmt.Value, "cannot assign %s to field %s of type %s", valueType, fieldIdent.Value, fieldType)
+			tc.addCodedError(stmt.Value, CodeTypeMismatch, "cannot assign %s to field %s of type %s", valueType, fieldIdent.Value, fieldType)
 		}
 		return
 	}
 
 	arrType, ok := seqType.(*ArrayType)
 	if !ok {
-		tc.addError(stmt.Target.Left, "cannot index-assign into %s", seqType)
+		tc.addCodedError(stmt.Target.Left, CodeNotIndexable, "cannot index-assign into %s", seqType)
 		return
 	}
 	indexType := tc.checkExpression(stmt.Target.Index, &PrimitiveType{Name: "u32"})
@@ -4394,12 +4398,12 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 	}
 	if indexType != nil {
 		if !tc.isSequenceInteger(indexType) {
-			tc.addError(stmt.Target.Index, "index must be an integer, got %s", indexType)
+			tc.addCodedError(stmt.Target.Index, CodeTypeMismatch, "index must be an integer, got %s", indexType)
 		}
 	}
 	valueType := tc.checkExpression(stmt.Value, arrType.ElementType)
 	if valueType != nil && !tc.isAssignable(valueType, arrType.ElementType) {
-		tc.addError(stmt.Value, "cannot assign %s to element type %s", valueType, arrType.ElementType)
+		tc.addCodedError(stmt.Value, CodeTypeMismatch, "cannot assign %s to element type %s", valueType, arrType.ElementType)
 	}
 }
 
@@ -4504,7 +4508,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			// Unreachable or error - use never type
 			armType = &NeverType{}
 		} else if expected != nil && !tc.isAssignable(armType, expected) {
-			tc.addError(arm.Body, "match arm: expected type %s, got %s", expected, armType)
+			tc.addCodedError(arm.Body, CodeTypeMismatch, "match arm: expected type %s, got %s", expected, armType)
 		}
 		armTypes = append(armTypes, armType)
 
@@ -4606,7 +4610,11 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 			return nil
 		}
 		if !litType.Equals(expectedType) {
-			tc.addError(p.Value, "pattern literal type %s does not match expected type %s", litType, expectedType)
+			if conditionalArm(p) {
+				tc.addCodedError(p.Value, CodeConditionNotBool, "condition of `?` must be Bool, got %s", expectedType)
+				return nil
+			}
+			tc.addCodedError(p.Value, CodeTypeMismatch, "pattern literal type %s does not match expected type %s", litType, expectedType)
 			return nil
 		}
 		if str, isString := p.Value.(*ast.StringLiteral); isString {
@@ -4913,7 +4921,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		}
 		sort.Strings(unknown)
 		for _, name := range unknown {
-			tc.addError(expr, "record literal: %s has no field %s", expectedRecord.DisplayName(), name)
+			tc.addCodedError(expr, CodeUnknownField, "record literal: %s has no field %s", expectedRecord.DisplayName(), name)
 			valid = false
 		}
 		for _, name := range expectedRecord.orderedFieldNames() {
@@ -4925,7 +4933,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 				continue
 			}
 			if given != nil && !tc.isAssignable(given, declared) {
-				tc.addError(expr, "record literal: field %s expects %s, got %s", name, declared, given)
+				tc.addCodedError(expr, CodeTypeMismatch, "record literal: field %s expects %s, got %s", name, declared, given)
 				valid = false
 			}
 		}
@@ -5037,7 +5045,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		}
 		// Index must be an integer type
 		if !tc.isSequenceInteger(indexType) {
-			tc.addError(expr.Index, "array index must be numeric type, got %s", indexType)
+			tc.addCodedError(expr.Index, CodeTypeMismatch, "array index must be numeric type, got %s", indexType)
 			return nil
 		}
 		// An index of a refined type is below the refinement's bound
@@ -5049,7 +5057,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		return arrayType.ElementType
 	}
 
-	tc.addError(expr, "index expression not supported for type: %s", leftType)
+	tc.addCodedError(expr, CodeNotIndexable, "index expression not supported for type: %s", leftType)
 	return nil
 }
 
@@ -5087,7 +5095,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 			return nil
 		}
 		if !tc.isSequenceInteger(lowType) {
-			tc.addError(expr.Low, "slice low bound must be numeric type, got %s", lowType)
+			tc.addCodedError(expr.Low, CodeTypeMismatch, "slice low bound must be numeric type, got %s", lowType)
 			return nil
 		}
 	}
@@ -5098,7 +5106,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 			return nil
 		}
 		if !tc.isSequenceInteger(highType) {
-			tc.addError(expr.High, "slice high bound must be numeric type, got %s", highType)
+			tc.addCodedError(expr.High, CodeTypeMismatch, "slice high bound must be numeric type, got %s", highType)
 			return nil
 		}
 	}
@@ -5136,7 +5144,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 		}
 	}
 
-	tc.addError(expr, "slice expression not supported for type: %s", seqType)
+	tc.addCodedError(expr, CodeNotIndexable, "slice expression not supported for type: %s", seqType)
 	return nil
 }
 
@@ -5588,14 +5596,14 @@ func (tc *TypeChecker) checkAssignmentStatement(stmt *ast.AssignmentStatement) {
 						valueWidth := tc.getTypeWidth(valuePrim.Name)
 						if varWidth < valueWidth {
 							// This is a narrowing case - suggest narrowing function
-							tc.addError(stmt, "assignment: variable %s has type %s, cannot assign %s (use %s_trunc_%s(...) or %s_checked_%s(...) for narrowing)",
+							tc.addCodedError(stmt, CodeTypeMismatch, "assignment: variable %s has type %s, cannot assign %s (use %s_trunc_%s(...) or %s_checked_%s(...) for narrowing)",
 								stmt.Name.Value, varType, valueType, varPrim.Name, valuePrim.Name, varPrim.Name, valuePrim.Name)
 							return
 						}
 					}
 				}
 			}
-			tc.addError(stmt, "assignment: variable %s has type %s, cannot assign %s", stmt.Name.Value, varType, valueType)
+			tc.addCodedError(stmt, CodeTypeMismatch, "assignment: variable %s has type %s, cannot assign %s", stmt.Name.Value, varType, valueType)
 		}
 	}
 	if valueType != nil && !tc.hasErrorsSince(before) {
@@ -6724,7 +6732,7 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 		if !latticeAtomIdentical(elemType, commonType) {
 			// Try to find a common type (promotion)
 			if tc.isNumericType(elemType) && tc.isNumericType(commonType) {
-				commonType = tc.promoteNumericTypes(expr.Elements[i], commonType, elemType)
+				commonType = tc.promoteNumericTypes(expr.Elements[i], CodeTypeMismatch, commonType, elemType)
 				if commonType == nil {
 					if i+1 < len(expr.Elements) {
 						tc.addCodedError(expr.Elements[i+1], CodeTypeMismatch, "array element %d: incompatible types %s and %s", i+1, firstType, elemType)
