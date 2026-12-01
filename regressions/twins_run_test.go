@@ -23,8 +23,9 @@ import (
 	"github.com/SCKelemen/oak/repl"
 )
 
-// envTwinSession turns the session lane off with 0: the twins are then put
-// to the build lane alone.
+// envTwinSession turns the session lane on with 1. A session costs several
+// times what a build costs, so the twins are put to the build lane alone
+// unless it is asked for.
 const envTwinSession = "OAK_REGRESSIONS_TWINS_SESSION"
 
 // The time limits of a session, shortest first, as for a build: a session
@@ -91,11 +92,13 @@ type twinWork struct {
 // built in each way the suite has that keeps its meaning
 // (twins/README.md), builds each twin with the compiler under test at its
 // defaults, runs it, and holds it to the line of the expected file for the
-// original. A twin that keeps the order of its declarations is also read
-// by the session, the interpreter, and held to what the session says of
-// the original. It takes minutes, so it runs on request:
+// original. It takes minutes, so it runs on request:
 //
 //	OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
+//
+// With OAK_REGRESSIONS_TWINS_SESSION=1 a twin that keeps the order of its
+// declarations is also read by the session, the interpreter, and held to
+// what the session says of the original.
 //
 // A twin that does not give what its original gives fails unless the
 // ledger has the difference, and a line of the ledger whose twin gives the
@@ -104,7 +107,7 @@ type twinWork struct {
 // that gave no result (a build that was stopped at its last time limit, a
 // command that did not start) fails in both modes.
 func TestTwins(t *testing.T) {
-	r := &twinRun{seed: DefaultTwinSeed, session: true, made: map[string]int{}, observed: map[string]string{}, unasked: map[string]bool{}, originals: map[string]*twinOriginal{}}
+	r := &twinRun{seed: DefaultTwinSeed, made: map[string]int{}, observed: map[string]string{}, unasked: map[string]bool{}, originals: map[string]*twinOriginal{}}
 	switch mode := os.Getenv(envTwins); mode {
 	case "":
 		t.Skipf("the twins take minutes and run on request: set %s=1 (%s/README.md)", envTwins, TwinsDir)
@@ -125,14 +128,11 @@ func TestTwins(t *testing.T) {
 		t.Fatalf("%s=update records the twins of the seed %d; a run with %s=%d compares and does not record", envTwins, DefaultTwinSeed, envTwinSeed, r.seed)
 	}
 	switch text := os.Getenv(envTwinSession); text {
-	case "", "1":
-	case "0":
-		r.session = false
-		if r.update {
-			t.Fatalf("%s=update records both lanes; a run with %s=0 compares and does not record", envTwins, envTwinSession)
-		}
+	case "", "0":
+	case "1":
+		r.session = true
 	default:
-		t.Fatalf("%s=%q: 0 leaves the session lane out", envTwinSession, text)
+		t.Fatalf("%s=%q: 1 puts the twins to the session lane too", envTwinSession, text)
 	}
 	jobs := defaultJobs
 	if text := os.Getenv(envJobs); text != "" {
@@ -249,8 +249,8 @@ func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
 	}
 	original := r.original(item)
 	original.asked.Do(func() {
-		answer, err := r.ask(t.Context(), work+"-original-session", item.source)
-		original.answer, original.speaks = answer, err == nil && !strings.Contains(answer, "error[")
+		answer, _, err := r.ask(t.Context(), work+"-original-session", item.source)
+		original.answer, original.speaks = answer, err == nil && !strings.HasPrefix(answer, twinSessionRefused) && !strings.Contains(answer, "error[")
 	})
 	if !original.speaks {
 		// The session does not run the original: it gives nothing to hold
@@ -260,11 +260,11 @@ func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
 		r.mu.Unlock()
 		return
 	}
-	answer, err := r.ask(t.Context(), work+"-session", item.twin.Source)
+	answer, log, err := r.ask(t.Context(), work+"-session", item.twin.Source)
 	r.mu.Lock()
 	r.answered++
 	r.mu.Unlock()
-	r.hold(t, item, twinLaneSession, original.answer, answer, "", err, nil)
+	r.hold(t, item, twinLaneSession, original.answer, answer, log, err, nil)
 }
 
 // original returns the record of a program observed as its twins are.
@@ -340,7 +340,7 @@ func (r *twinRun) hold(t *testing.T, item twinWork, lane, recorded, gave, log st
 
 	about := twinTransformations[twinTransformationNamed(transformation)]
 	account := fmt.Sprintf("  program:      %s\n  lane:         %s\n  the original: %s\n  the twin:     %s\n  %s: %s\n  It keeps the meaning by %s.\n  %s%s",
-		program, lane, recorded, gave, transformation, about.Does, about.Keeps, item.twin.Note, shown(log))
+		program, lane, recorded, gave, transformation, about.Does, about.Keeps, strings.ReplaceAll(item.twin.Note, "\n", "\n  "), shown(log))
 	keep := fmt.Sprintf("To have the twin's source, name a directory to keep it in: %s=<dir> %s=1 %s", envKeep, envTwins, rerun)
 	switch {
 	case r.update:
@@ -532,15 +532,16 @@ func (r *twinRun) observe(ctx context.Context, work string, item twinWork, made 
 
 // ask gives a program to the session, `oak repl`, on its standard input,
 // one declaration after the other as the file has them, and then `main()`.
-// It returns what the session answered to that (twinAnswer). The session
-// is the interpreter that also decides theorems, so its answer is the
-// interpreter's value of the program.
-func (r *twinRun) ask(ctx context.Context, work, text string) (answer string, err error) {
+// It returns what the session answered (twinAnswer), and the session's
+// words for a declaration it did not take. The session is the interpreter
+// that also decides theorems, so its answer is the interpreter's value of
+// the program.
+func (r *twinRun) ask(ctx context.Context, work, text string) (answer, log string, err error) {
 	if err := os.RemoveAll(work); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := os.MkdirAll(work, 0o755); err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer os.RemoveAll(work)
 	input := strings.TrimRight(text, "\n") + "\n\nmain()\n"
@@ -560,36 +561,47 @@ func (r *twinRun) ask(ctx context.Context, work, text string) (answer string, er
 	}
 	switch {
 	case ctx.Err() != nil:
-		return "", fmt.Errorf("the test was stopped during the session: %v", context.Cause(ctx))
+		return "", "", fmt.Errorf("the test was stopped during the session: %v", context.Cause(ctx))
 	case session.err != nil:
-		return "", fmt.Errorf("`oak repl` did not start: %v", session.err)
+		return "", "", fmt.Errorf("`oak repl` did not start: %v", session.err)
 	case session.timedOut:
 		// A slow machine is not an answer.
-		return "", fmt.Errorf("`oak repl` was stopped at each of its %d time limits, the last of them %s", len(twinSessionLimits), twinSessionLimits[len(twinSessionLimits)-1])
+		return "", "", fmt.Errorf("`oak repl` was stopped at each of its %d time limits, the last of them %s", len(twinSessionLimits), twinSessionLimits[len(twinSessionLimits)-1])
 	case session.signal == syscall.SIGKILL:
-		return "", errors.New("`oak repl` was killed (SIGKILL), and not by this test")
+		return "", "", errors.New("`oak repl` was killed (SIGKILL), and not by this test")
 	case session.signal != 0:
-		return "ends on " + signalName(session.signal), nil
+		return "ends on " + signalName(session.signal), "", nil
 	}
-	return twinAnswer(string(output.data)), nil
+	answer, log = twinAnswer(string(output.data))
+	return answer, log, nil
 }
 
-// twinAnswer reads from what a session printed what it answered to the
-// last thing it was given: what stands between its last two prompts, on
-// one line and no longer than a line of the ledger can well hold.
-func twinAnswer(transcript string) string {
+// twinAnswer reads what a session printed. The session prompts for each
+// input and answers it before the next prompt, so the answer to the last
+// input, `main()`, stands between the last two prompts: it is returned on
+// one line, no longer than a line of the ledger can well hold. A
+// declaration the session did not take comes first: the function it
+// declares is unknown from then on, and what the session says of `main()`
+// is about that, so the first code it reported is returned instead
+// (twinSessionRefused), with the session's words as the log.
+func twinAnswer(transcript string) (answer, log string) {
 	parts := strings.Split(transcript, repl.PROMPT)
 	if len(parts) < 3 {
-		return "says nothing"
+		return "says nothing", ""
 	}
-	answer := strings.Join(strings.Fields(parts[len(parts)-2]), " ")
+	for _, declared := range parts[1 : len(parts)-2] {
+		if code := errorCode.FindStringSubmatch(declared); code != nil {
+			return twinSessionRefused + " " + code[1], strings.TrimSpace(strings.ReplaceAll(declared, repl.CONTINUATION_PROMPT, ""))
+		}
+	}
+	answer = strings.Join(strings.Fields(parts[len(parts)-2]), " ")
 	if answer == "" {
-		return "says nothing"
+		return "says nothing", ""
 	}
 	if len(answer) > 160 {
 		answer = answer[:160] + "..."
 	}
-	return "says " + answer
+	return "says " + answer, ""
 }
 
 // finish reports the run and, with update, writes the ledger.
@@ -616,8 +628,9 @@ func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork,
 	}
 
 	// The lines of the twins that gave a result are replaced, those of the
-	// twins a -run pattern left out or that gave none are kept, and those
-	// of twins that are not made any more are dropped.
+	// twins a -run pattern left out or that gave none are kept, as are
+	// those of a lane that did not run, and those of twins that are not
+	// made any more are dropped.
 	made := map[string]bool{}
 	twins := 0
 	for _, items := range work {
@@ -671,10 +684,16 @@ func TestTwinAnswer(t *testing.T) {
 		repl.PROMPT + ": fn(u32) -> u32\n" + repl.PROMPT + repl.PROMPT + "42\n" + repl.PROMPT + "\nGoodbye!\n":                                       "says 42",
 		repl.PROMPT + ": fn() -> i32\n" + repl.PROMPT + "ERROR: assertion failed\n" + repl.PROMPT + "\nGoodbye!\n":                                   "says ERROR: assertion failed",
 		repl.PROMPT + "typecheck failed:\n\terror[OAK-T1001]: repl.oak:3:19: [type error] undefined variable: main\n" + repl.PROMPT + "\nGoodbye!\n": "says typecheck failed: error[OAK-T1001]: repl.oak:3:19: [type error] undefined variable: main",
+		// A declaration that was not taken is what is read, not the answer
+		// that follows from it.
+		repl.PROMPT + repl.CONTINUATION_PROMPT + "syntax failed:\n\terror[OAK-P1001]: 4:9: expected next token to be '{', received 'i'\n\terror[OAK-P1004]: 1:15: missing closing brace\n" +
+			repl.PROMPT + "typecheck failed:\n\terror[OAK-T1001]: repl.oak:1:19: [type error] undefined variable: main\n" + repl.PROMPT + "\nGoodbye!\n": "refused-session OAK-P1001",
+		repl.PROMPT + ": fn() -> u32\n" + repl.PROMPT + "typecheck failed:\n\terror[OAK-T1101]: repl.oak:1:1: [type error] function pick: expected return type u32, got ()\n" +
+			repl.PROMPT + "7\n" + repl.PROMPT + "\nGoodbye!\n": "refused-session OAK-T1101",
 		repl.PROMPT + repl.PROMPT + "\nGoodbye!\n": "says nothing",
 		"": "says nothing",
 	} {
-		if got := twinAnswer(transcript); got != want {
+		if got, _ := twinAnswer(transcript); got != want {
 			t.Errorf("the answer read from %q is %q, want %q", transcript, got, want)
 		}
 	}

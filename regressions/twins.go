@@ -94,12 +94,15 @@ var twinComposed = map[string][]string{
 const twinSampleOne = 4
 
 // twinSameTree are the transformations that write a program another way
-// the specification calls the same tree. Every program's twin is held to
-// the tree of its original without a compiler (TestTwinsFiles); one in
-// twinSampleOne, drawn from the seed and the program's path, is built and
-// run as well, since what reads one tree twice has one thing to say.
-var twinSameTree = map[string]bool{
-	TwinAsMatch: true, TwinAsConditional: true, TwinWhileLayout: true, TwinWhileBraces: true, TwinParentheses: true,
+// the specification calls the same tree, each with the share of the
+// programs whose twin is built and run: one in so many, drawn from the
+// seed and the program's path. Every program's twin is held to the tree of
+// its original without a compiler (TestTwinsFiles), and what reads one
+// tree twice has one thing to say, so a sample is built. The two that go
+// from the longer spelling to the shorter apply to few programs of the
+// differential, and each of those is built.
+var twinSameTree = map[string]int{
+	TwinAsMatch: twinSampleOne, TwinAsConditional: 1, TwinWhileLayout: twinSampleOne, TwinWhileBraces: 1, TwinParentheses: twinSampleOne,
 }
 
 // twinTransformation is one rewrite of a program that keeps its meaning.
@@ -169,7 +172,7 @@ var twinTransformations = []twinTransformation{
 	},
 	{
 		Name:  TwinAsConditional,
-		Does:  "The other way: every match whose two arms are `true` and then `false` is written with positional branches. One tree: built for one program in four.",
+		Does:  "The other way: every match whose two arms are `true` and then `false` is written with positional branches. One tree, and few programs have one: each is built.",
 		Keeps: "`docs/spec/10-syntax.md` section 3a",
 	},
 	{
@@ -184,7 +187,7 @@ var twinTransformations = []twinTransformation{
 	},
 	{
 		Name:  TwinWhileBraces,
-		Does:  "The other way: every `while` body written by indentation is put in braces. One tree: built for one program in four.",
+		Does:  "The other way: every `while` body written by indentation is put in braces. One tree, and few programs have one: each is built.",
 		Keeps: "`docs/spec/00-constitution.md`, \"Syntax equivalence\"; `docs/spec/10-syntax.md` section 4",
 	},
 	{
@@ -322,6 +325,12 @@ func twinOutcome(result Result, code string) string {
 // was built.
 const twinNoVerdict = "no-verdict"
 
+// twinSessionRefused starts what the session lane has for a twin one of
+// whose declarations the session did not take: "refused-session
+// OAK-P1001", with the first code it reported. What the session then says
+// of `main()` follows from that, and is not recorded.
+const twinSessionRefused = "refused-session"
+
 // twinLine is one line of the ledger: a twin that does not give what its
 // original is recorded to give.
 type twinLine struct {
@@ -415,6 +424,12 @@ func parseTwinLedger(text []byte) (twinLedger, error) {
 			continue
 		}
 		fields := strings.Split(line, "\t")
+		if len(fields) == 7 {
+			// A line written before the suite had lanes is of the build
+			// lane: a branch that took such a ledger in is read, and the
+			// next update writes it with its lanes.
+			fields = slices.Insert(fields, 2, twinLaneBuild)
+		}
 		if len(fields) != 8 {
 			return twinLedger{}, fmt.Errorf("%s:%d: want program, transformation, lane, original, twin, where, owner and finding, separated by tabs", TwinLedgerFile, number)
 		}

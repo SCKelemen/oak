@@ -31,7 +31,7 @@ main: (): i32 {
 
 func twinOf(t *testing.T, source, transformation string) twin {
 	t.Helper()
-	if twinSameTree[transformation] {
+	if twinSameTree[transformation] != 0 {
 		// Such a twin is built for a sample of the programs: the rewrite
 		// itself is asked.
 		s, err := readTwinSource(source)
@@ -404,8 +404,15 @@ The session reads the local another way.
 		t.Error("the ledger is not written the same way twice")
 	}
 
+	// A line written before the suite had lanes is of the build lane.
+	before, err := parseTwinLedger([]byte("cases/a.oak\trename-locals\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n"))
+	if err != nil || len(before.Lines) != 1 || before.Lines[0].Lane != twinLaneBuild || before.Lines[0].Gave != "built 2 e3b0c44298" {
+		t.Errorf("a line of seven fields read as %+v, %v", before.Lines, err)
+	}
+
 	for name, malformed := range map[string]string{
-		"seven fields":          "cases/a.oak\trename-locals\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n",
+		"six fields":            "cases/a.oak\trename-locals\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\n",
+		"nine fields":           "cases/a.oak\trename-locals\tbuild\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\t?\n",
 		"no transformation":     "cases/a.oak\trename\tbuild\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n",
 		"no lane":               "cases/a.oak\trename-locals\tprove\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n",
 		"no difference":         "cases/a.oak\trename-locals\tbuild\tbuilt 1 e3b0c44298\tbuilt 1 e3b0c44298\t?\t?\t?\n",

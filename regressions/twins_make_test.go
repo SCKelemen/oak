@@ -95,8 +95,8 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 		case why != "":
 		case text == source:
 			why = "the rewrite is the program as it stands"
-		case twinSameTree[transformation.Name] && !twinDrawn(seed, path.Sum64(), transformation.Name):
-			why = fmt.Sprintf("it has the tree of its original, and is built for one program in %d", twinSampleOne)
+		case twinSameTree[transformation.Name] > 1 && !twinDrawn(seed, path.Sum64(), transformation.Name):
+			why = fmt.Sprintf("it has the tree of its original, and is built for one program in %d", twinSameTree[transformation.Name])
 		case made[text+"\x00"+second] != "":
 			why = "the same text as its twin under " + made[text+"\x00"+second]
 		}
