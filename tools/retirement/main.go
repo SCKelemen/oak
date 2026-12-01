@@ -8,15 +8,15 @@
 //	Lean       files, lines and theorems under spec/lean, the generated
 //	           checks apart from the rest, and the Lean files elsewhere
 //	Oak        theorem declarations in Oak source, by directory
-//	checkers   the workflow jobs that run TLC, Apalache, Stateright, Sail or
-//	           Lean; the TLA+ modules and the Sail sources
+//	checkers   the workflow jobs that name TLC, Apalache, Stateright, Sail
+//	           or Lean; the TLA+ modules and the Sail sources
 //	semantics  the instruction semantics kept in Go under asm
 //
 // It builds and runs none of those tools. It is a count and not a rule:
-// nothing here fails because a number grew. The definitions continue the
-// inventories of 2026-12-01 (docs/notes/v1-roadmap-2026-12), so that the
-// series they started can be continued; each is stated where it is
-// implemented below, and docs/notes/retirement-counts.md keeps the record.
+// nothing here fails because a number grew. The definitions are those of
+// the inventories of 2026-12-01 (docs/notes/v1-roadmap-2026-12), so that
+// their series continues; each is stated below where it is implemented.
+// docs/notes/retirement-counts.md keeps the record.
 //
 // Usage:
 //
@@ -90,14 +90,14 @@ type stated struct {
 	Theorems int `json:"theorems"`
 }
 
-// checkedJob is a workflow job that runs at least one external checker.
+// checkedJob is a workflow job that names at least one external checker.
 type checkedJob struct {
 	Workflow string   `json:"workflow"`
 	Job      string   `json:"job"`
 	Tools    []string `json:"tools"`
 }
 
-// usage counts the jobs that run one tool and the workflow files they are in.
+// usage counts the jobs that name a tool and the workflow files they are in.
 type usage struct {
 	Jobs      int `json:"jobs"`
 	Workflows int `json:"workflows"`
@@ -264,8 +264,6 @@ func directory(name string) string {
 var (
 	leanModifiers    = []string{"private", "protected", "noncomputable", "unsafe", "partial", "nonrec", "public", "meta", "scoped", "local"}
 	leanDeclarations = []string{"theorem", "lemma", "def", "abbrev", "instance", "inductive", "structure", "class", "axiom", "opaque", "example"}
-	// leanContinuations belong to the declaration before them.
-	leanContinuations = []string{"termination_by", "decreasing_by"}
 	// leanClosers end the declaration before them.
 	leanClosers = []string{"import", "namespace", "end", "open", "set_option"}
 	// leanCommands end the declaration before them, and the census then
@@ -305,10 +303,6 @@ func leanTheorems(src []byte) int {
 		switch {
 		case leanAttributesOnly(line):
 			reading = false
-		case leanStarts(head, leanContinuations):
-			if reading {
-				depth += brackets(line)
-			}
 		case leanStarts(head, leanClosers):
 			reading = false
 		case leanStarts(head, leanCommands), leanHashCommand(head):
@@ -559,20 +553,20 @@ func oakTheorems(src []byte) int {
 
 // Workflows.
 
-// checkers are the external tools and how a job that runs one is
-// recognized: the job's text in its workflow file names the tool. That is
-// how the inventories counted (a search of .github/workflows), and it gives
-// their numbers: three jobs that run a model checker at 6152059b and five at
+// checkers are the external tools, and how a job that runs one is
+// recognized: its text in the workflow file names the tool. That is how the
+// inventories counted (a search of .github/workflows), and it gives their
+// numbers: three jobs that run a model checker at 6152059b and five at
 // 98c4b0fb3 (model-checking.md, section 2), one workflow whose three jobs
 // run Sail (instruction-models.md, section 2), and 10 of 31 workflow files
 // that use Lean (replace-lean.md, row K6).
 //
 // Lean is named by the word `lean` or `lake` standing alone, as a command
-// or in a step's name, or by a download from the leanprover organization;
-// a path, a file name or a test's name that contains the word does not
-// count. Naming is weaker than running, in both directions: a job that
+// or in the name of a step, or by a download from the leanprover
+// organization. A path, a file name or the name of a test that contains the
+// word does not name it. Naming is not running, either way: a job that
 // reaches a tool only through a script, with nothing in its own text to say
-// so, is not seen, and a job that names a tool without starting it is.
+// so, is not counted, and a job that names a tool and does not start it is.
 var checkers = []struct {
 	tool  string
 	model bool // a model checker, which gate G16 retires
@@ -586,7 +580,7 @@ var checkers = []struct {
 }
 
 // addWorkflow counts the jobs of one workflow file and, for each tool, those
-// that run it.
+// that name it.
 func (c *counts) addWorkflow(file string, data []byte) {
 	c.Workflows.Files++
 	// once counts a workflow file the first time one of its jobs is counted.
@@ -695,8 +689,12 @@ func (c *counts) addSemantics(name string, data []byte) {
 // countDir counts the files under a directory. It does not enter .git or
 // .lake (the Lean build directory, as in the census).
 func countDir(root string) (*counts, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
 	c := newCounts()
-	err := filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -734,26 +732,24 @@ func countCommit(rev string) (*counts, error) {
 	if rev == "" || strings.HasPrefix(rev, "-") {
 		return nil, fmt.Errorf("%q does not name a commit", rev)
 	}
-	head, err := git(nil, "log", "-1", "--format=%H %cI", rev, "--")
+	out, err := git(nil, "rev-parse", "--verify", rev+"^{commit}")
 	if err != nil {
-		return nil, err
-	}
-	hash, date, _ := strings.Cut(strings.TrimSpace(string(head)), " ")
-	when, err := time.Parse(time.RFC3339, date)
-	if err != nil {
-		return nil, fmt.Errorf("%s: commit date: %w", rev, err)
+		return nil, fmt.Errorf("%q does not name a commit: %w", rev, err)
 	}
 	c := newCounts()
-	c.Commit, c.Date = hash, when.UTC().Format(time.RFC3339)
+	c.Commit = strings.TrimSpace(string(out))
+	if c.Date, err = commitDate(c.Commit); err != nil {
+		return nil, err
+	}
 
 	// Each entry of the listing is "<mode> <type> <object>\t<path>\0".
-	tree, err := git(nil, "ls-tree", "-r", "-z", "--full-tree", hash)
+	out, err = git(nil, "ls-tree", "-r", "-z", "--full-tree", c.Commit)
 	if err != nil {
 		return nil, err
 	}
 	var names []string
 	var objects bytes.Buffer
-	for entry := range strings.SplitSeq(string(tree), "\x00") {
+	for entry := range strings.SplitSeq(string(out), "\x00") {
 		meta, name, ok := strings.Cut(entry, "\t")
 		fields := strings.Fields(meta)
 		if !ok || len(fields) != 3 || fields[1] != "blob" || fields[0] == "120000" || !counted(name) {
@@ -763,29 +759,49 @@ func countCommit(rev string) (*counts, error) {
 		objects.WriteString(fields[2] + "\n")
 	}
 	// Each answer is "<object> blob <size>\n", the contents, and a newline.
-	blobs, err := git(&objects, "cat-file", "--batch")
+	out, err = git(&objects, "cat-file", "--batch")
 	if err != nil {
 		return nil, err
 	}
-	in := bufio.NewReader(bytes.NewReader(blobs))
+	blobs := bufio.NewReader(bytes.NewReader(out))
 	for _, name := range names {
-		header, err := in.ReadString('\n')
-		fields := strings.Fields(header)
+		answer, err := blobs.ReadString('\n')
+		fields := strings.Fields(answer)
 		if err != nil || len(fields) != 3 || fields[1] != "blob" {
-			return nil, fmt.Errorf("%s: cannot read %s: %q", rev, name, strings.TrimSpace(header))
+			return nil, fmt.Errorf("%s: cannot read %s: %q", rev, name, strings.TrimSpace(answer))
 		}
 		size, err := strconv.Atoi(fields[2])
 		if err != nil {
 			return nil, fmt.Errorf("%s: cannot read %s: %w", rev, name, err)
 		}
 		data := make([]byte, size+1)
-		if _, err := io.ReadFull(in, data); err != nil {
+		if _, err := io.ReadFull(blobs, data); err != nil {
 			return nil, fmt.Errorf("%s: cannot read %s: %w", rev, name, err)
 		}
 		c.add(name, data[:size])
 	}
 	c.finish()
 	return c, nil
+}
+
+// commitDate is a commit's committer date in UTC, from the line
+// "committer NAME <EMAIL> SECONDS ZONE" of its header.
+func commitDate(commit string) (string, error) {
+	header, err := git(nil, "cat-file", "commit", commit)
+	if err != nil {
+		return "", err
+	}
+	_, line, _ := strings.Cut("\n"+string(header), "\ncommitter ")
+	line, _, _ = strings.Cut(line, "\n")
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return "", fmt.Errorf("%s: no committer date", commit)
+	}
+	seconds, err := strconv.ParseInt(fields[len(fields)-2], 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("%s: committer date: %w", commit, err)
+	}
+	return time.Unix(seconds, 0).UTC().Format(time.RFC3339), nil
 }
 
 func git(stdin io.Reader, args ...string) ([]byte, error) {
@@ -829,9 +845,9 @@ var measures = []struct {
 	{"`stdlib` theorems", "Oak theorems under `stdlib`", func(c *counts) int { return c.Oak.Stdlib.Theorems }},
 	{"`prove` theorems", "Oak theorems under `prove`", func(c *counts) int { return c.Oak.Prove.Theorems }},
 	{"Oak theorems elsewhere", "Oak theorems elsewhere", func(c *counts) int { return c.Oak.Elsewhere.Theorems }},
-	{"Model-checker jobs", "Workflow jobs that run TLC, Apalache or Stateright", func(c *counts) int { return c.Workflows.ModelCheckers.Jobs }},
-	{"Sail jobs", "Workflow jobs that run Sail", func(c *counts) int { return c.Workflows.ByTool["Sail"].Jobs }},
-	{"Lean jobs", "Workflow jobs that run Lean", func(c *counts) int { return c.Workflows.ByTool["Lean"].Jobs }},
+	{"Model-checker jobs", "Workflow jobs that name TLC, Apalache or Stateright", func(c *counts) int { return c.Workflows.ModelCheckers.Jobs }},
+	{"Sail jobs", "Workflow jobs that name Sail", func(c *counts) int { return c.Workflows.ByTool["Sail"].Jobs }},
+	{"Lean jobs", "Workflow jobs that name Lean", func(c *counts) int { return c.Workflows.ByTool["Lean"].Jobs }},
 	{"TLA+ modules", "TLA+ modules under `spec/tla`", func(c *counts) int { return c.TLA.SpecTLA.Files }},
 	{"TLA+ lines", "TLA+ lines under `spec/tla`", func(c *counts) int { return c.TLA.SpecTLA.Lines }},
 	{"Sail files", "Sail files", func(c *counts) int { return c.Sail.Files }},
@@ -962,7 +978,7 @@ func printTable(w io.Writer, c *counts) {
 	line("  elsewhere", c.Oak.Elsewhere.Files, c.Oak.Elsewhere.Theorems)
 
 	fmt.Fprintln(w)
-	head("Workflow jobs that run an external checker", "jobs", "workflows")
+	head("Workflow jobs that name an external checker", "jobs", "workflows")
 	for _, k := range checkers {
 		line("  "+k.tool, c.Workflows.ByTool[k.tool].Jobs, c.Workflows.ByTool[k.tool].Workflows)
 		if k.tool == "Stateright" {
@@ -1036,10 +1052,8 @@ func run(args []string, stdout io.Writer) error {
 }
 
 func main() {
-	if err := run(os.Args[1:], os.Stdout); err != nil {
-		if !errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintln(os.Stderr, "retirement:", err)
-		}
+	if err := run(os.Args[1:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, "retirement:", err)
 		os.Exit(2)
 	}
 }

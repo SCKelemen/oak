@@ -511,17 +511,26 @@ func TestWorkflowTools(t *testing.T) {
 	}
 }
 
-// gitIn runs git in a fixture repository. Its commits have one author and the
-// given date, whatever the configuration of the machine.
+// gitIn runs git in a fixture repository, for a commit of the given date.
+// Neither it nor the command under test sees the configuration of the
+// machine, or a repository that the environment names.
 func gitIn(t *testing.T, dir, date string, args ...string) {
 	t.Helper()
+	for _, variable := range os.Environ() {
+		if name, _, _ := strings.Cut(variable, "="); strings.HasPrefix(name, "GIT_") {
+			t.Setenv(name, "") // restores it after the test
+			os.Unsetenv(name)
+		}
+	}
+	for name, value := range map[string]string{
+		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_SYSTEM": os.DevNull,
+		"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid", "GIT_AUTHOR_DATE": date,
+		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid", "GIT_COMMITTER_DATE": date,
+	} {
+		t.Setenv(name, value)
+	}
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull,
-		"GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_AUTHOR_DATE="+date,
-		"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid", "GIT_COMMITTER_DATE="+date,
-	)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
@@ -541,7 +550,7 @@ func TestCommit(t *testing.T) {
 	root := tree(t, files)
 	gitIn(t, root, "2026-12-01T12:34:56+01:00", "init", "--quiet")
 	gitIn(t, root, "2026-12-01T12:34:56+01:00", "add", "--all")
-	gitIn(t, root, "2026-12-01T12:34:56+01:00", "commit", "--quiet", "--no-gpg-sign", "--message", "fixture")
+	gitIn(t, root, "2026-12-01T12:34:56+01:00", "commit", "--quiet", "--message", "fixture")
 	t.Chdir(root)
 
 	var got counts
@@ -574,7 +583,7 @@ func TestCommit(t *testing.T) {
 		t.Errorf("a change that is not committed was counted:\n%swant:\n%s", got, row)
 	}
 	gitIn(t, root, "2026-12-02T00:00:00Z", "add", "--all")
-	gitIn(t, root, "2026-12-02T00:00:00Z", "commit", "--quiet", "--no-gpg-sign", "--message", "more")
+	gitIn(t, root, "2026-12-02T00:00:00Z", "commit", "--quiet", "--message", "more")
 
 	want := "Retirement counts from `" + first[:10] + "` to `"
 	const rows = "` (`go run ./tools/retirement --diff`):\n" + `
