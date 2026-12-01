@@ -8743,10 +8743,42 @@ Two refinements keep legitimate loop proofs:
   below, or at or above, its value at the loop's entry, unsigned; and the
   guard's closure), keeping the candidates one iteration preserves under
   the guard and the candidates still standing. No machine fact enters it.
-  Under it the elided guard's source trap holds nowhere. A bound that
-  needs more than this (the division in `lo + (hi - lo) / 3`, which the
-  bit-level decision does not model) is not re-derived, and that body is
-  `witness-checked`.
+  Under it the elided guard's source trap holds nowhere.
+- *Bounds through division and scaling.* `mid = lo + (hi - lo) / 3` stays
+  below `hi` because a quotient by three is below its dividend, and
+  `keys[mid * 512]` is in range under `mid < len(keys) / 512` because a
+  number below a quotient, scaled back, is below the dividend. The
+  diagrams do not model `udiv`, and a comparison of a word with another
+  shifted nine bits has no small diagram under any variable order. Where
+  an implication of a loop's converse obligation or of its bound invariant
+  is not decided as it stands, it is decided again with every unsigned
+  quotient by a constant (a `udiv`, or a logical right shift by a
+  constant, the quotient by a power of two) and every scaling by the same
+  constant of a quotient that occurs (a multiplication, or a left shift)
+  replaced by an unknown, under the theorems of unsigned division about
+  the unknowns (`abstractArithmetic`, asm/arith_abstraction.go). For
+  q = floor(a / c) at width w with c >= 1:
+
+  | Fact | Lean (`Oak.TrapDomainAdmission`) |
+  | --- | --- |
+  | q <= a | `quotient_le` |
+  | c >= 2 and a != 0 implies q < a | `quotient_lt` |
+  | q <= floor((2^w - 1) / c) | `quotient_bound` |
+  | x < q implies x*c < a, and x*c does not wrap | `scaled_below_quotient` |
+  | x <= q implies x*c <= a | `scaled_at_most_quotient` |
+  | a - q*c < c, and q*c does not wrap | `remainder_lt` |
+
+  and for a `udiv` by a divisor b that is not a constant, `b != 0 implies
+  q <= a` (`quotient_le_any_divisor`) with AArch64's `b == 0 implies
+  q == 0`. The remainder fact is assumed only where the others do not
+  decide: it sets a quotient scaled back against its dividend, the
+  misaligned comparison the abstraction exists to avoid. The abstraction
+  is a generalization: every valuation of the original extends to the
+  unknowns by giving each the value its term has, and that extension
+  satisfies the facts because they are theorems, so it proves and never
+  refutes. `TestArithmeticAbstractionFactsAreTheorems` evaluates every
+  fact the Go code states on every eight-bit dividend. Nothing in it
+  names a divisor, a width, or a function.
 
 Direction 2 is decided by whichever of these succeeds first; each is
 sound on its own and none is a premise:
@@ -8766,7 +8798,18 @@ sound on its own and none is a premise:
   trap set against the machine's whole trap condition is beyond the
   diagrams. It applies to a straight-line body and to the root scope of a
   loop proof; a loop's header and body have no returning ends of their
-  own.
+  own. Three readings make the facts meet the traps, each an identity or
+  a consequence of the end's own facts: a conjunction the machine did not
+  trap on (a summarized callee's trap is its path and its condition) is a
+  guard of its own, passed where every conjunct but the last holds
+  (`denied_conjunction_is_guard`); a status fact is split into its atomic
+  facts, a conditional with a false arm being its condition's negation
+  and the other arm (`conditional_false_arm`); and a source trap's
+  conjuncts are read under one another, since where the trap holds all of
+  them do. An end whose facts set one term equal to two constants is
+  infeasible. A merged end (the paths past the path budget are joined)
+  holds few facts and refutes little; that is the conservative side, and
+  the decisions below then stand in.
 - *The implication deciders of direction 1, the sides exchanged*
   (`guardedTrapsImply`, `decideAbstractingShared`): each proves one
   Boolean term implies another under a premise, whichever side its
@@ -8793,6 +8836,19 @@ sound on its own and none is a premise:
   rewritten to the conditional of the comparisons and a negated
   disjunction to the conjunction of negations before the path decision
   (`liftTrapFacts`). Both are identities.
+- *Cases on a nested conditional.* A status read back through a store at
+  a symbolic index (`entry_count[leaf]` after a decrement, the walker's
+  `empty`) is a conditional on an index equality nested inside a
+  comparison, in whatever spelling the lowering gave it. Where the path
+  decision fails, the source trap's path is decided by cases on the
+  smallest such condition it neither holds nor refutes: under the
+  condition and under its negation the path is pruned, the conditional
+  settled wherever it occurs, and decided again, to a depth of six and
+  sixty-four cases (`coveredByCases`;
+  `Oak.TrapDomainAdmission.covered_by_cases`). This is what `unmap_page`
+  and `map_page` needed: nothing about them was over a budget that should
+  rise; one source trap's path held a conditional no syntactic lifting
+  named.
 - *A callee that cannot trap.* A summarized pure call's trap bit is
   uninterpreted. Where the machine inlines the call, the Oak side's bit
   has no machine trap to cover it. A callee whose body, lowered alone

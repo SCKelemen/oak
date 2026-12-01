@@ -190,6 +190,30 @@ theorem converse_from_returning_ends {Input : Type}
   obtain ⟨e, he, holds⟩ := cover i hi returns
   exact refute e he i hi holds returns traps
 
+/-- A conjunction that does not hold is a guard of its own: where every
+conjunct but the last holds, the last does not. A summarized callee's trap
+is its path and its condition; a machine that did not trap passed it. -/
+theorem denied_conjunction_is_guard (path fired : Prop) (denied : ¬ (path ∧ fired)) :
+    path → ¬ fired :=
+  fun onPath fires => denied ⟨onPath, fires⟩
+
+/-- A conditional with a false arm is its condition's negation and the
+other arm: how a status fact `c ? 0 : b` is read for its atomic facts. -/
+theorem conditional_false_arm (c b : Prop) [Decidable c] :
+    (if c then False else b) ↔ (¬ c ∧ b) := by
+  by_cases h : c <;> simp [h]
+
+/-- Coverage by cases on a condition the source trap's path holds inside a
+fact: under the condition and under its negation the path, pruned, implies
+the machine trap, so the path does. -/
+theorem covered_by_cases (cond path machineTrap : Prop)
+    (whenTrue : cond → path → machineTrap)
+    (whenFalse : ¬ cond → path → machineTrap) : path → machineTrap := by
+  intro onPath
+  by_cases h : cond
+  · exact whenTrue h onPath
+  · exact whenFalse h onPath
+
 /-! ## Unsigned quotients
 
 The facts `asm/arith_abstraction.go` assumes about a quotient it replaces by
