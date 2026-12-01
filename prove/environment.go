@@ -91,8 +91,8 @@ func proofEnvironment(model *compiler.SemanticModel) (*object.Environment, error
 // no statement writes the global, so it is not a variable global, and yet
 // what a theorem reads through it is the state the calls before left. It
 // is package state as a global some statement assigns is. A span of a named
-// global needs no rule here: the borrow makes that global variable, and
-// the span's initializer reads it.
+// global is package state twice over: the borrow makes that global
+// variable, and the span's initializer reads it.
 //
 // A view is read-only, and a global aggregate that holds a borrow of a
 // literal is refused where borrows are checked (OAK-B0109).

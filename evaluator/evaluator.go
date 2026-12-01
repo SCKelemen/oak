@@ -2278,9 +2278,9 @@ func literalBorrow(al *ast.ArrayLiteral, env *object.Environment) (writable, bor
 	if !isShape || shape.TypeForm != ast.IndexArrayType {
 		return false, false
 	}
-	// The extent of a view is the empty name and that of a span is `*`
-	// (ast.IndexExpression.Align); any other is the length of an owned
-	// array, a number or a constant's name.
+	// The extent of a view is the empty name and that of a span is `*`,
+	// as the parser and the checker's stamp write them; any other is the
+	// length of an owned array, a number or a constant's name.
 	extent, named := shape.Index.(*ast.Identifier)
 	if !named {
 		return false, false
