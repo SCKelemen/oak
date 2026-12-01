@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -37,6 +36,27 @@ const shown = 40
 // slowProgram is how long one program's lowering takes before the log
 // names it.
 const slowProgram = 10 * time.Second
+
+// libraryShards is how many parts the library is lowered in.
+const libraryShards = 4
+
+// librarySource is the program that imports the whole library: the
+// bootstrap module, the testing module, and every package of
+// stdlib.Packages under a name of its own, since two packages may end in
+// the same word.
+func librarySource() (source string, packages int) {
+	paths := make([]string, 0, len(stdlib.Packages))
+	for path := range stdlib.Packages {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	var text strings.Builder
+	text.WriteString("import(std)\nimport(testing)\n")
+	for i, path := range paths {
+		fmt.Fprintf(&text, "p%d := import(%q)\n", i, path)
+	}
+	return text.String(), len(paths)
+}
 
 // A tally is what the census saw of one form.
 type tally struct {
@@ -176,84 +196,29 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 	k := newTake(validator)
 	defer k.observe()()
 
-	// The library: the bootstrap module and every package, each imported
-	// by a program of its own. A function is lowered once: by the first
-	// program that holds it. The programs after it name the functions
-	// they add (OAK_NATIVE_ONLY), so the prelude is not lowered a hundred
-	// times. To know which functions a program adds, its front end is run
-	// first, without the lane: all of those at once, since they share
-	// nothing.
+	// The library: one program that imports the bootstrap module, the
+	// testing module and every package. It is lowered in shards, so that no
+	// lowering holds every body of the library at once:
+	// OAK_NATIVE_ONLY=shard:i/n names the functions whose name hashes to i
+	// of n (compiler/native_bodies.go). The shards partition the functions,
+	// so each is lowered once, and the realizations proposed for it once.
 	started := time.Now()
-	paths := make([]string, 0, len(stdlib.Packages))
-	for path := range stdlib.Packages {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	type program struct {
-		label, source string
-		comp          compiler.Compilation
-		functions     []string
-		err           error
-	}
-	programs := []*program{
-		{label: "import(std)", source: "import(std)\n"},
-		{label: "import(testing)", source: "import(std)\nimport(testing)\n"},
-	}
-	for _, path := range paths {
-		programs = append(programs, &program{label: fmt.Sprintf("import(%q)", path), source: fmt.Sprintf("import(%q)\n", path)})
-	}
-	var checking sync.WaitGroup
-	slots := make(chan struct{}, min(runtime.GOMAXPROCS(0), 8))
-	for _, p := range programs {
-		p.comp = compiler.New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": p.source}).WithImportsBeforeUse().WithTarget(tgt)
-		checking.Add(1)
-		go func() {
-			defer checking.Done()
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			model, err := p.comp.Check().Get()
-			if err != nil {
-				p.err = err
-				return
-			}
-			p.functions = functionNames(model.Tree.Root)
-		}()
-	}
-	checking.Wait()
-	frontEnds := time.Since(started)
-	lowered := map[string]bool{}
-	var failed, slow []string
-	for _, p := range programs {
-		if p.err != nil {
-			failed = append(failed, p.label+": "+said(p.err))
-			continue
+	source, packages := librarySource()
+	libraryProgram := compiler.New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source}).WithImportsBeforeUse().WithTarget(tgt).WithNativeBodies()
+	k.from = "the library"
+	asked := 0
+	for shard := range libraryShards {
+		t.Setenv("OAK_NATIVE_ONLY", fmt.Sprintf("shard:%d/%d", shard, libraryShards))
+		model, err := libraryProgram.Check().Get()
+		if err != nil {
+			t.Fatalf("%s: the program that imports the whole library was not lowered (shard %d of %d), so the census has no forms for it: %s", name, shard, libraryShards, said(err))
 		}
-		var added []string
-		for _, function := range p.functions {
-			if !lowered[function] {
-				lowered[function] = true
-				added = append(added, function)
-			}
-		}
-		if len(added) == 0 {
-			continue
-		}
-		t.Setenv("OAK_NATIVE_ONLY", strings.Join(added, ","))
-		k.from = p.label
-		begun := time.Now()
-		if _, err := p.comp.WithNativeBodies().Check().Get(); err != nil {
-			failed = append(failed, p.label+": "+said(err))
-		}
-		if took := time.Since(begun); took > slowProgram {
-			slow = append(slow, fmt.Sprintf("%s (%d functions, %s)", p.label, len(added), took.Round(time.Second)))
-		}
+		asked = len(functionNames(model.Tree.Root))
 	}
 	t.Setenv("OAK_NATIVE_ONLY", "")
 	library := time.Since(started)
 	libraryBodies, libraryFunctions := k.bodies, len(k.functions)
-	if len(failed) != 0 {
-		t.Errorf("%s: %d of the library's %d programs were not lowered, so their forms are missing:\n  %s", name, len(failed), len(programs), strings.Join(failed, "\n  "))
-	}
+	var slow []string
 
 	// The corpus: each program the front end is to accept, lowered as an
 	// executable is: the bodies its entry point reaches.
@@ -262,11 +227,12 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accepted, refusedCases := 0, []string(nil)
+	tried, accepted, refusedCases := 0, 0, []string(nil)
 	for _, c := range cases {
 		if !c.Frontend.Accept {
 			continue
 		}
+		tried++
 		comp, err := pkgargs.Compilation(c.Path)
 		if err != nil {
 			t.Fatal(err)
@@ -298,9 +264,9 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 		k.see(start)
 		stub = k.instructions - before
 	}
-	t.Logf("%s: the library, %d programs, %d functions, %d bodies in %s (%s of it the front ends alone); the corpus, %d of %d cases lowered and %d not, %d bodies in %s; the start stub, %d instructions; the seam checker refused %d bodies, which are not counted",
-		name, len(programs)-len(failed), libraryFunctions, libraryBodies, library.Round(time.Second), frontEnds.Round(time.Second),
-		accepted, len(cases), len(refusedCases), k.bodies-libraryBodies-min(stub, 1), corpus.Round(time.Second), stub, k.refused)
+	t.Logf("%s: the library, %d packages and the two modules in one program, %d functions with a body of their own, %d of them lowered, %d bodies in %s; the corpus, %d cases, %d of the %d the front end accepts lowered and %d not, %d bodies in %s; the start stub, %d instructions; the seam checker refused %d bodies, which are not counted",
+		name, packages, asked, libraryFunctions, libraryBodies, library.Round(time.Second),
+		len(cases), accepted, tried, len(refusedCases), k.bodies-libraryBodies-min(stub, 1), corpus.Round(time.Second), stub, k.refused)
 	if len(slow) != 0 {
 		t.Logf("%s: the programs that took more than %s: %s", name, slowProgram, strings.Join(slow, "; "))
 	}
