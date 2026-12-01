@@ -1,0 +1,11 @@
+tail: (buf: []u8, flag: Bool): u32 {
+  t: []u8 = flag ? {
+    n: u32 = len(buf) - u32(1)
+    subslice(buf, n, 1)
+  } | { buf }
+  u32(t[0])
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  i32_bits_u32(tail(view(&data), true))
+}

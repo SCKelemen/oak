@@ -1,0 +1,9 @@
+// EXPECT: accept -- function values, a typed literal and an effect row
+double: (x: u32): u32 = x * 2
+apply: (f: (u32) -> u32, x: u32): u32 = f(x)
+launch: (step: (u32) -> u32 effects { }, x: u32): u32 forbids { Memory.Allocate } = step(x)
+main: (): i32 = {
+  h: (u32) -> u32 = double
+  inc := fn(x: u32): u32 = x + 1
+  (apply(h, 4) == 8 && apply(inc, 4) == 5 && launch(double, 3) == 6) ? 0 | 1
+}

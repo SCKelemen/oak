@@ -1,0 +1,11 @@
+halves: (s: [*]u8): u32 {
+  lo: [*]u8 = subslice(s, 0, 2)
+  hi: [*]u8 = subslice(s, 2, 2)
+  lo[0] = 1
+  hi[0] = 2
+  u32(lo[0]) + u32(hi[0])
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  i32_bits_u32(halves(span(&data)))
+}

@@ -1,0 +1,17 @@
+import(std)
+Ordering: type = Less | Equal | Greater
+V: type = struct { major: i32, minor: i32 }
+v_cmp: (a: V, b: V): Ordering = derive.compare
+
+main: (): i32 {
+  r: i32 = 0
+  x: Ordering = v_cmp(V { major: -1, minor: 5 }, V { major: 1, minor: 0 })
+  y: Ordering = v_cmp(V { major: 2, minor: -3 }, V { major: 2, minor: -4 })
+  x ?
+    | .Less -> { r = r + 1 }
+    | _ -> { r = r + 0 }
+  y ?
+    | .Greater -> { r = r + 2 }
+    | _ -> { r = r + 0 }
+  r
+}

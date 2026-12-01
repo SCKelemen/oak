@@ -1,0 +1,14 @@
+Opt[T]: type =
+  | Some: T
+  | None
+
+f: (x: Opt[i32]): i32 = x ?
+  | .Some(v) -> (x ?
+      | .None -> 0
+      | .Some(w) -> w)
+  | .None -> 0
+
+main: (): i32 {
+  a: Opt[i32] = .Some(4)
+  f(a)
+}

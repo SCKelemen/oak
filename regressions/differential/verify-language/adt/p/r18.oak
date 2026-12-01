@@ -1,0 +1,19 @@
+State: type =
+  | Idle
+  | Busy: u32
+
+Slot: type = struct { s: State, n: u32 }
+
+main: (): i32 {
+  slots: [3]Slot
+  r: i32 = 0
+  slots[1].s ?
+    | .Idle -> { r = r + 1 }
+    | .Busy(n) -> { r = r + 2 }
+  one: State
+  one ?
+    | .Idle -> { r = r + 4 }
+    | .Busy(n) -> { r = r + 8 }
+  (slots[2].n == u32(0)) ? { r = r + 16 }
+  r
+}

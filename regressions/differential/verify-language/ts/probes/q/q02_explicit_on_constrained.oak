@@ -1,0 +1,5 @@
+// EXPECT: accept -- explicit type argument on a shape-constrained generic (10-syntax 9 says this currently rejects)
+XY: type = { x: f32, y: f32 }
+length2[T: XY]: (value: T): f32 = value.x * value.x + value.y * value.y
+Point: type = struct { x: f32, y: f32 }
+main: (): i32 = { p: Point = Point { x: 3.0, y: 4.0 }; length2[Point](p) == 25.0 ? 0 | 1 }

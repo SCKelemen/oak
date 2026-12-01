@@ -1,0 +1,34 @@
+package dnsapi
+
+// The C ABI surface of the codec: Oak functions a C program calls.
+
+import("example.com/cinterop/dns")
+
+// What C gets back from a header decode: a status and the natural record.
+pub Decoded: type = struct {
+  ok: Bool
+  header: dns.Header
+}
+
+// Encodes a one-question query into dst; returns the message length, or 0.
+export("oakdns_encode_query") pub encode_query: (dst: [*]u8, id: u16, name: []u8, qtype: u16): u32 {
+  dns.encode_query(dst, id, name, qtype) ? | .Ok(n) => n | .Err(e) => u32(0)
+}
+
+// Decodes the 12-byte header.
+export("oakdns_decode_header") pub decode_header: (msg: []u8): Decoded {
+  empty: dns.Header = dns.Header {
+    id: u16(0), response: false, opcode: u8(0), authoritative: false, truncated: false,
+    recursion_desired: false, recursion_available: false, rcode: u8(0),
+    qdcount: u16(0), ancount: u16(0), nscount: u16(0), arcount: u16(0),
+  }
+  dns.decode_header(msg) ? | .Ok(h) => Decoded { ok: true, header: h } | .Err(e) => Decoded { ok: false, header: empty }
+}
+
+// Wire length of the question that starts at `offset`, or 0 when malformed.
+export("oakdns_question_size") pub question_size: (msg: []u8, offset: u32): u32 {
+  dns.decode_question(msg, offset) ? | .Ok(q) => q.next - offset | .Err(e) => u32(0)
+}
+
+// A scalar-only entry point (no view or span structs to build on the C side).
+export("oakdns_pad4") pub pad4: (n: u32): u32 = dns.pad4(n)

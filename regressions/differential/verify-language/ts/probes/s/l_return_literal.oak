@@ -1,0 +1,3 @@
+// EXPECT: reject -- return literal out of range
+f: (): u8 = 256
+main: (): i32 = { _ = f(); 0 }

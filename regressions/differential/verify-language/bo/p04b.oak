@@ -1,0 +1,17 @@
+Frame[R]: type = struct { kind: u32, payload: View[u8, R] }
+FrameError: type = | Short | Bad
+Res[T, E]: type = Good: T | Fail: E
+parse[R]: (src: View[u8, R]): Res[Frame[R], FrameError] = len(src) < u32(2) ? { .Fail(.Short) } | { .Good(Frame { kind: u32(src[0]), payload: subslice(src, u32(1), len(src) - u32(1)) }) }
+
+leak: (buf: []u8, flag: Bool): []u8 {
+  local: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+  a: Res[Frame, FrameError] = parse(view(&local))
+  b: Res[Frame, FrameError] = parse(buf)
+  flag ? { a ? | .Good(f) => f.payload | .Fail(e) => buf } | { b ? | .Good(f) => f.payload | .Fail(e) => buf }
+}
+
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = leak(view(&data), true)
+  i32(r[0])
+}

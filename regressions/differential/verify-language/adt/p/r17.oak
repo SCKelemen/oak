@@ -1,0 +1,17 @@
+Inner: type = struct { c: i32 }
+Mid: type = struct { b: Inner, arr: [2]Inner }
+Outer: type = struct { a: Mid }
+
+bump: (o: Outer): i32 {
+  o.a.b.c = 100
+  o.a.b.c
+}
+
+main: (): i32 {
+  o: Outer = Outer { a: Mid { b: Inner { c: 1 }, arr: [Inner { c: 2 }, Inner { c: 3 }] } }
+  o.a.b.c = 5
+  o.a.arr[1].c = 7
+  r: i32 = bump(o)
+  // by-value: callee mutation must not leak; expect 5 + 7 + 100 = 112
+  o.a.b.c + o.a.arr[1].c + r
+}

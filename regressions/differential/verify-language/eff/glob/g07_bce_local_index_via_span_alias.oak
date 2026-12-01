@@ -1,0 +1,16 @@
+IDX: u32 = 0
+TABLE: [4]u32
+smash: (): () {
+  j: u32 = u32(0)
+  while j < u32(1) {
+    IDX = u32(1000000)
+    j = j + u32(1)
+  }
+}
+get: (t: []u32): u32 {
+  IDX < len(t) ? {
+    smash()
+    t[IDX]
+  } | u32(0)
+}
+main: (): i32 = i32_bits_u32(get(view(&TABLE)))

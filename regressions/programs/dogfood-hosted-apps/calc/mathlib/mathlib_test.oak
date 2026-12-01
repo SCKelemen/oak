@@ -1,0 +1,52 @@
+package mathlib
+
+import(testing)
+
+TestGcd: (): () {
+  test_check(gcd(u32(84), u32(36)) == u32(12), u32(1))
+  test_check(gcd(u32(0), u32(7)) == u32(7), u32(2))
+  test_check(gcd(u32(7), u32(0)) == u32(7), u32(3))
+  test_check(gcd(u32(0), u32(0)) == u32(0), u32(4))
+  test_check(gcd(u32(4294967295), u32(65535)) == u32(65535), u32(5))
+}
+
+TestMidpointDoesNotOverflow: (): () {
+  test_check(midpoint(u32(4294967295), u32(4294967293)) == u32(4294967294), u32(10))
+  test_check(midpoint(u32(0), u32(4294967295)) == u32(2147483647), u32(11))
+  test_check(midpoint(u32(7), u32(7)) == u32(7), u32(12))
+}
+
+TestInterval: (): () {
+  i: Interval[u32] = interval_of[u32](u32(9), u32(3))
+  test_check(i.lo == u32(3) && i.hi == u32(9), u32(20))
+  test_check(interval_contains[u32](i, u32(3)) && interval_contains[u32](i, u32(9)) && !interval_contains[u32](i, u32(10)), u32(21))
+  // the same structure over a signed element type
+  s: Interval[i64] = interval_of[i64](i64(5), i64(-5))
+  test_check(s.lo == i64(-5) && interval_contains[i64](s, i64(0)), u32(22))
+}
+
+// gcd divides both arguments and is symmetric.
+PropertyGcd: (data: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  a: u32 = test_range(choices, data, u32(0), u32(100000))
+  b: u32 = test_range(choices, data, u32(0), u32(100000))
+  g: u32 = gcd(a, b)
+  test_check(g == gcd(b, a), u32(30))
+  g == u32(0) ? { test_check(a == u32(0) && b == u32(0), u32(31)) } | {
+    test_check(a % g == u32(0) && b % g == u32(0), u32(32))
+  }
+}
+
+// The hull of two intervals contains every point of both.
+PropertyHull: (data: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  a: Interval[u32] = interval_of[u32](test_range(choices, data, u32(0), u32(1000)), test_range(choices, data, u32(0), u32(1000)))
+  b: Interval[u32] = interval_of[u32](test_range(choices, data, u32(0), u32(1000)), test_range(choices, data, u32(0), u32(1000)))
+  x: u32 = test_range(choices, data, u32(0), u32(1000))
+  hull: Interval[u32] = interval_hull[u32](a, b)
+  test_check(hull.lo <= hull.hi, u32(40))
+  interval_contains[u32](a, x) || interval_contains[u32](b, x) ? { test_check(interval_contains[u32](hull, x), u32(41)) }
+  test_check(clamp(x, hull.lo, hull.hi) >= hull.lo && clamp(x, hull.lo, hull.hi) <= hull.hi, u32(42))
+}

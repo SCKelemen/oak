@@ -1,0 +1,5 @@
+// EXPECT: reject -- unit passed where a nominal empty struct is expected
+Marker: type = struct { }
+f: (m: Marker): i32 = 1
+g: (): () = {}
+main: (): i32 = f(g())

@@ -1,0 +1,3 @@
+// EXPECT: reject -- generic body is ill-typed for every T (adds a Bool to T), never instantiated
+broken[T]: (x: T): T = x + true
+main: (): i32 = 0

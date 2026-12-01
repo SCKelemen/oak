@@ -1,0 +1,9 @@
+Cur: type = struct { pos: u32 }
+get: (buf: []u8): []u8 = buf
+fn (c: Cur) get(x: [4]u8) -> []u8 { x[0:2] }
+main: (): i32 {
+  c: Cur = Cur { pos: 0 }
+  arr: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = c.get(arr)
+  i32(r[0])
+}

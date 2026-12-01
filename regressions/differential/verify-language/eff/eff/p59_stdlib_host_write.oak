@@ -1,0 +1,3 @@
+import("host")
+hot: (): Bool forbids { Os.Syscall, Thread.Block, Memory.Allocate } = host.host_write_all(host.host_stdout(), text_literal("!"))
+main: (): i32 = hot() ? i32(0) | i32(1)

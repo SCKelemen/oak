@@ -1,0 +1,2 @@
+// EXPECT: reject -- an array of any
+main: (): i32 = { xs: [4]any; 0 }

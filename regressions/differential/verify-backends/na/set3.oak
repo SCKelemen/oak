@@ -1,0 +1,15 @@
+R3: type = struct {
+  a: u8
+  b: u8
+  c: u8
+}
+
+set3: (s: [*]R3, i: u32, k: u8) -> () {
+  s[i] = R3 { a: k, b: k + u8(1), c: k + u8(2) }
+}
+
+main: () -> i32 = {
+  xs: [3]R3
+  set3(span(&xs), u32(1), u8(10))
+  i32(xs[1].c) + i32(30)
+}

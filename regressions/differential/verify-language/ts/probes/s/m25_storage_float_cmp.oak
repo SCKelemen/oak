@@ -1,0 +1,2 @@
+// EXPECT: reject -- comparison on the storage type f16
+main: (): i32 = { a: f16; (a == a) ? 1 | 0 }

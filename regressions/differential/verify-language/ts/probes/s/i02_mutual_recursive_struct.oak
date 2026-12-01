@@ -1,0 +1,4 @@
+// EXPECT: reject -- mutually recursive structs
+A: type = struct { b: B, n: u8 }
+B: type = struct { a: A, n: u8 }
+main: (): i32 = { a: A; 0 }

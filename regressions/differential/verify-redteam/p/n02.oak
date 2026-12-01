@@ -1,0 +1,11 @@
+IDX: u32 = 6
+FLAG: u32 = 0
+peek: (v: []u8, i: u32, flag: Bool): u8 {
+  ok: Bool = true
+  flag ? { ok = i < len(v) }
+  ok ? v[i] | u8(0)
+}
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  i32(peek(view(&a), IDX, FLAG == u32(1)))
+}

@@ -1,0 +1,2 @@
+// EXPECT: reject -- u32_trunc_u8 is not a narrowing
+main: (): i32 = { x: u8 = 3; y := u32_trunc_u8(x); 0 }

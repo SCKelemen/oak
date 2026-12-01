@@ -1,0 +1,8 @@
+// EXPECT: reject -- two distinct nominal empty structs
+Marker: type = struct { }
+Other: type = struct { }
+f: (m: Marker): i32 = 1
+main: (): i32 = {
+  o: Other
+  f(o)
+}

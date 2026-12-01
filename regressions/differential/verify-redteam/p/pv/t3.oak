@@ -1,0 +1,9 @@
+COUNTER: u32 = 0
+spin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))
+next: (): u32 {
+  COUNTER = COUNTER + u32(1) + spin(u32(2))
+  COUNTER == u32(1) ? u32(1) | u32(0)
+}
+pick: (): i32 = next() ? | 0 => 10 | 1 => 20 | _ => 30
+pick_is_20: theorem () { pick() == 20 }
+main: (): i32 = pick()

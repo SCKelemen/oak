@@ -1,0 +1,3 @@
+// EXPECT: reject -- struct containing an array of itself
+S: type = struct { kids: [2]S, n: u8 }
+main: (): i32 = { s: S; 0 }

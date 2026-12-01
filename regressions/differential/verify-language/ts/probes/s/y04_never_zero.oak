@@ -1,0 +1,2 @@
+// EXPECT: reject -- a zero-initialized binding of type never (no inhabitants)
+main: (): i32 = { x: never; 0 }

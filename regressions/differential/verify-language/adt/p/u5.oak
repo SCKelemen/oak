@@ -1,0 +1,19 @@
+Box[T]: type =
+  | Put: T
+  | Nil
+
+Envelope[T]: type =
+  | Wrap: Box[Bool]
+  | Other: T
+
+f: (e: Envelope[i32]): i32 {
+  r: i32 = 0
+  e ?
+    | .Wrap(.Put(true)) -> { r = 1 }
+  r
+}
+
+main: (): i32 {
+  a: Envelope[i32] = .Wrap(.Nil)
+  f(a) + 40
+}

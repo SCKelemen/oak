@@ -1,0 +1,4 @@
+// EXPECT: reject -- occurs check: a function applied to itself
+selfapp[T]: (f: T): T = f(f)
+id: (x: u32): u32 = x
+main: (): i32 = { _ = selfapp(id); 0 }

@@ -1,0 +1,4 @@
+c_puts: (s: c.Ptr): c.Int = c.extern("puts")
+main: (): i32 {
+  0
+}

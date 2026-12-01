@@ -1,0 +1,5 @@
+// EXPECT: accept -- inferred literal binding returned from an i32 function
+main: (): i32 = {
+  x := 5
+  x
+}

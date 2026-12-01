@@ -1,0 +1,10 @@
+A: type = { x: u8, y: u32 }
+B: type = { y: u32, x: u8 }
+
+get_y: (b: B): u32 = b.y
+
+main: (): i32 {
+  a: A = A { x: 1, y: 7 }
+  b: B = a
+  (get_y(a) == u32(7) && b.x == u8(1)) ? 42 | 1
+}

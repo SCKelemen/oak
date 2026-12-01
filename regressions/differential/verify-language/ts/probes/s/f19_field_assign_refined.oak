@@ -1,0 +1,4 @@
+// EXPECT: reject -- a base value assigned to a refined record field
+Pos: type = u8 where value > u8(0)
+R: type = struct { p: Pos }
+main: (): i32 = { r: R = R { p: Pos(1) }; z: u8 = 0; r.p = z; i32(r.p) }

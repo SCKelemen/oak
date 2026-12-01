@@ -1,0 +1,4 @@
+// EXPECT: accept -- an unconstrained T supports ==, <, + at instantiation time
+eq[T]: (a: T, b: T): Bool = a == b
+sum3[T]: (a: T, b: T, c: T): T = a + b + c
+main: (): i32 = (eq(u8(3), u8(3)) && sum3(u64(1), u64(2), u64(3)) == 6 && !eq(true, false)) ? 0 | 1

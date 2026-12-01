@@ -1,0 +1,5 @@
+// EXPECT: reject -- bool is not Bool
+main: (): i32 = {
+  flag: bool = true
+  flag ? 1 | 0
+}
