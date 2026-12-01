@@ -4001,26 +4001,31 @@ call that returns one has written nothing.
   step: a store sized to that bound never reports `Full`.
   `sync_open(next)` starts or restarts a log;
   `sync_record(slots, log, delta, dead)` numbers and logs the change a
-  `_delta` mutator made; `sync_send(dst, slots, log, acked, entries, vv)`
-  writes the message for one neighbor; `sync_receive(entries, count, vv,
-  slots, log, seen, src, scratch, scratch_vv)` applies or refuses one and
-  logs what it applied for this replica's other neighbors;
+  `_delta` mutator made; `sync_send(dst, slots, log, to, acked, echo,
+  entries, vv)` writes the message for the neighbor named `to`;
+  `sync_receive(entries, count, vv, slots, log, actor, seen, src, scratch,
+  scratch_vv)` applies or refuses one and logs what it applied for this
+  replica's other neighbors; `sync_echo(echo, before, after)` keeps, per
+  neighbor, the latest run of changes that neighbor sent, which is not
+  sent back to it (section 15.12: on a line of three replicas relaying
+  144 changes, 2,114 bytes of messages against 3,625 without, a count);
   `sync_ack_encode(dst, seen, refused)` and `sync_ack(log, acked, src)`
   carry the acknowledgement; `sync_collect(slots, log, acked)` drops what
   every neighbor has acknowledged. Messages may be lost, duplicated and
   reordered, and replicas may crash: the store and `SyncLog.next` must be
-  durable, the log and the acknowledged counters need not be. Measured:
+  durable, the log, the acknowledged counters and the echoes need not be.
+  Measured:
   387 ns per change sent, validated, applied, logged again and
   acknowledged in a store of 1,000 entries, with 7 bytes of message and 32
   bytes of log per change. Sequences travel under the same algorithm
   (section 15.10): `seq_sync_record_insert(slots, log, node)` and
   `seq_sync_record_delete(slots, log, id)` log what `seq_insert` and
-  `seq_delete` returned, `seq_sync_send(dst, slots, log, acked, nodes,
-  vv)` writes the operations a neighbor lacks or the full state, and
-  `seq_sync_receive(nodes, count, vv, index, slots, log, seen, src,
-  scratch, scratch_vv, words)` applies or refuses a message and keeps the
-  index current; the log, the acknowledgements and `sync_collect` are
-  shared. A replica that applies only contiguous intervals never lacks a
+  `seq_delete` returned, `seq_sync_send(dst, slots, log, to, acked, echo,
+  nodes, vv)` writes the operations a neighbor lacks or the full state,
+  and `seq_sync_receive(nodes, count, vv, index, slots, log, actor, seen,
+  src, scratch, scratch_vv, words)` applies or refuses a message and keeps
+  the index current; the log, the acknowledgements, the echo and
+  `sync_collect` are shared. A replica that applies only contiguous intervals never lacks a
   node's parent or right origin, so no delta is retried. Tested against a
   model; not proved and not measured.
 - **Causal stability** (section 15.11), for the one dot-store type that
@@ -4048,9 +4053,11 @@ dots, so old counts would return: the reset anomaly); for the sequence, an
 order-statistic tree (positions in O(log n)), the FugueMax order,
 tombstone reclamation, run-length coding in the encoding, rich-text marks,
 a move operation and a JSON document type; for the anti-entropy layer,
-delta-groups (an interval travels as its deltas, not as their join),
-relay suppression (a delta is sent back to the neighbor it came from),
-and membership changes; and a frontier protocol over the encoding.
+delta-groups (an interval travels as its deltas, not as their join), an
+origin per logged record (a neighbor is spared the latest run it sent,
+section 15.12, not every delta it ever sent; a delta still reaches a
+replica once from each neighbor that got it first), and membership
+changes; and a frontier protocol over the encoding.
 
 Security: a merge accepts any well-formed state, so a replica that can
 submit states can inflate a counter, forge another actor's dots, or pin an

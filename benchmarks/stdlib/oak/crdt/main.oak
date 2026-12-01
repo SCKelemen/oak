@@ -324,12 +324,12 @@ pub bench_sync_ship: (a: []crdt.Dotted, a_vv: []u64, a_slots: []crdt.SyncSlot, n
   messages: u64 = 0
   failed: Bool = false
   while acked < next && !failed {
-    crdt.sync_send(span(&packet), a_slots, log, acked, a, a_vv) ?
+    crdt.sync_send(span(&packet), a_slots, log, u32(1), acked, crdt.SyncEcho { lo: u64(0), hi: u64(0) }, a, a_vv) ?
       | .Err(e) => { failed = true }
       | .Ok(sent) => {
         bytes = bytes + u64(sent.bytes)
         messages = messages + u64(1)
-        crdt.sync_receive(b, count, b_vv, b_slots, peer, seen, view(&packet)[u32(0):sent.bytes], scratch, scratch_vv) ?
+        crdt.sync_receive(b, count, b_vv, b_slots, peer, u32(1), seen, view(&packet)[u32(0):sent.bytes], scratch, scratch_vv) ?
           | .Err(e) => { failed = true }
           | .Ok(got) => {
             count = got.count

@@ -3,7 +3,7 @@ import Oak.Stdlib.CrdtSyncJoinRefinement
 /-!
 # Oak.Stdlib.CrdtSyncReceiveStateRefinement — receiving a full state
 
-The extracted `sync_receive_state` and the state branch of `sync_receive`
+The extracted `sync_receive_state` and the state branch of `sync_receive_changes`
 (`stdlib/crdt_sync.oak`), composed from the scan of a state message
 (`CrdtSyncStateRefinement.lean`), the dot-store decoder
 (`CrdtCodecDecodeRefinement.lean`) and the in-place join
@@ -26,13 +26,13 @@ The extracted `sync_receive_state` and the state branch of `sync_receive`
   outcome is `StateOutcome`**, for a receiver state with sorted entries.
 * `StateOutcome.checked`: for a receiver state `dots_valid` accepts, the
   state after is again one, and denotes `DotStore.join` of the two.
-* `sync_receive_state_accepted`: **`sync_receive` on any state message
+* `sync_receive_state_accepted`: **`sync_receive_changes` on any state message
   `sync_scan` accepts**, with `seen < hi` and sequence numbers left: the
   call returns for every fuel from
   `2 * len(src) + len(entries) + len(scratch) + len(vv) + 32` on, the
   slots are returned as given, and the outcome is `StateOutcome` for the
   state the message holds.
-* `sync_send_receive_state`: **`sync_send` → `sync_receive`.** The bytes a
+* `sync_send_receive_state`: **`sync_send_changes` → `sync_receive_changes`.** The bytes a
   sender wrote for a counter below its log's base, received: the outcome is
   `StateOutcome` for the sender's state and the sender's `next`.
 
@@ -229,12 +229,12 @@ theorem sync_receive_state_spec (entries : Array Dotted) (size : UInt32) (vv : A
     · exact Or.inr (fun h => hshape ⟨h1, h⟩)
     · exact Or.inl h1
 
-/-! ## `sync_receive` of a state message -/
+/-! ## `sync_receive_changes` of a state message -/
 
-/-- **`sync_receive` on any state message it accepts.** For bytes that
+/-- **`sync_receive_changes` on any state message it accepts.** For bytes that
 `sync_scan` accepts as a state message, a receiver state with sorted
 entries inside its array, a log inside its storage, `seen < hi` and a
-sequence number left (`log.next < 2^63 - 1`): `sync_receive` returns, for
+sequence number left (`log.next < 2^63 - 1`): `sync_receive_changes` returns, for
 every fuel from `2 * len(src) + len(entries) + len(scratch) + len(vv) + 32`
 on; the slots are returned as given; and the outcome is `StateOutcome` for
 the state the message holds. Nothing is assumed about who wrote the
@@ -250,7 +250,7 @@ theorem sync_receive_state_accepted (src : Array UInt8) (hs : src.size < 2 ^ 32)
     (hf : 2 * src.size + entries.size + scratch.size + vv.size + 32 ≤ fuel) :
     StateMsg src head ∧
     ∃ r entries' vv' scratch' scratch_vv',
-      sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+      sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
         some (r, entries', vv', slots, scratch', scratch_vv') ∧
       StateOutcome entries count vv log head.hi (msgState src head) scratch scratch_vv
         (r, entries', vv', scratch', scratch_vv') := by
@@ -282,15 +282,15 @@ theorem sync_receive_state_accepted (src : Array UInt8) (hs : src.size < 2 ^ 32)
   have c5 : (head.kind == ENC_SYNC_STATE) = true := by rw [hk]; rfl
   obtain ⟨r, entries', vv', scratch', scratch_vv'⟩ := res
   refine ⟨r, entries', vv', scratch', scratch_vv', ?_, hout⟩
-  unfold sync_receive
+  unfold sync_receive_changes
   simp only [hscan, c1, c2, c3, c4, c5, eres, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
     Option.bind_some, Option.pure_def]
 
-/-- **`sync_send` → `sync_receive`: the receiver joins the sender's
-state.** Whenever `sync_send` succeeds for a counter below the base of a
+/-- **`sync_send_changes` → `sync_receive_changes`: the receiver joins the sender's
+state.** Whenever `sync_send_changes` succeeds for a counter below the base of a
 log with `next ≤ 2^63 - 1`, the bytes it wrote, received by a replica with
 sorted entries inside its array, a log inside its storage, a sequence
-number left and `seen` below the sender's `next`: `sync_receive` returns,
+number left and `seen` below the sender's `next`: `sync_receive_changes` returns,
 for every fuel from `2 * bytes + len(entries) + len(scratch) + len(vv) + 32`
 on; the slots are as given; and the outcome is `StateOutcome` for the
 sender's entries and vector, numbered with the sender's `next`. -/
@@ -299,7 +299,7 @@ theorem sync_send_receive_state (dst : Array UInt8) (sslots : Array SyncSlot) (s
     (hlo : acked < slog.base) (hhi : acked < slog.next) (hmax : slog.next.toNat ≤ 2 ^ 63 - 1)
     (hd : dst.size < 2 ^ 32) (hse : sentries.size < 2 ^ 32) (hsvv : svv.size < 2 ^ 32) (sfuel : Nat)
     (hsf : sentries.size + svv.size + 12 ≤ sfuel) (sent : SyncSent) (out : Array UInt8)
-    (hsend : sync_send dst sslots slog acked sentries svv sfuel = some (.Ok sent, out))
+    (hsend : sync_send_changes dst sslots slog acked sentries svv sfuel = some (.Ok sent, out))
     (entries : Array Dotted) (count : UInt32) (vv : Array UInt64) (slots : Array SyncSlot) (log : SyncLog)
     (seen : UInt64) (scratch : Array Dotted) (scratch_vv : Array UInt64) (fuel : Nat)
     (he : entries.size < 2 ^ 32) (hv : vv.size < 2 ^ 32) (hsl : slots.size < 2 ^ 32)
@@ -310,7 +310,7 @@ theorem sync_send_receive_state (dst : Array UInt8) (sslots : Array SyncSlot) (s
     sent.hi = slog.next ∧ sent.full = true ∧ DotsChecked (stateOf sentries svv #[]) ∧
     (out.extract 0 sent.bytes.toNat).toList = stateMsg slog.next sentries.toList svv.toList ∧
     ∃ r entries' vv' scratch' scratch_vv',
-      sync_receive entries count vv slots log seen (out.extract 0 sent.bytes.toNat) scratch scratch_vv fuel =
+      sync_receive_changes entries count vv slots log seen (out.extract 0 sent.bytes.toNat) scratch scratch_vv fuel =
         some (r, entries', vv', slots, scratch', scratch_vv') ∧
       StateOutcome entries count vv log slog.next ⟨sentries.toList, svv, []⟩ scratch scratch_vv
         (r, entries', vv', scratch', scratch_vv') := by
@@ -349,7 +349,7 @@ vector `(0, 1)`; the message is the state `(7, dot (0, 1))` under `(1, 0)`,
 numbered 3. The receiver ends with both entries, the vector `(1, 1)`,
 `seen = 3` and its log cut at 1. -/
 theorem sync_receive_state_joins :
-    (sync_receive #[⟨5, 281474976710657⟩, default] 1 #[0, 1] #[] ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[⟨5, 281474976710657⟩, default] 1 #[0, 1] #[] ⟨0, 0, 0⟩ 0
         #[1, 11, 3, 1, 8, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 1] #[default] #[0, 0]
         40).map (fun p => (p.1, p.2.1.toList, p.2.2.1.toList)) =
       some (.Ok ⟨2, ⟨1, 1, 0⟩, 3, false⟩, [⟨5, 281474976710657⟩, ⟨7, 1⟩], [1, 1]) := by decide +kernel
@@ -357,12 +357,12 @@ theorem sync_receive_state_joins :
 /-- **A join that does not fit is `Full`, and the state is as it was.** The
 same message at a store with room for one entry. -/
 theorem sync_receive_state_full :
-    (sync_receive #[⟨5, 281474976710657⟩] 1 #[0, 1] #[] ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[⟨5, 281474976710657⟩] 1 #[0, 1] #[] ⟨0, 0, 0⟩ 0
         #[1, 11, 3, 1, 8, 2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 1] #[default] #[0, 0]
         40).map (fun p => (p.1, p.2.1.toList, p.2.2.1.toList)) =
       some (.Err .Full, [⟨5, 281474976710657⟩], [0, 1]) := by decide +kernel
 
-/-- **`sync_receive` does not check that the receiver's entries are
+/-- **`sync_receive_changes` does not check that the receiver's entries are
 sorted** (outside `sync_receive_state_spec`: `EntriesSorted`). The store
 holds `(9, dot 1)` then `(7, dot 2)`, out of order, under the vector `(2)`;
 the message is the state `(7, dot 2)` under `(2)`. The join keeps
@@ -370,13 +370,13 @@ the message is the state `(7, dot 2)` under `(2)`. The join keeps
 two entries in order the same call keeps it
 (`sync_receive_state_sorted`). -/
 theorem sync_receive_state_unsorted :
-    (sync_receive #[⟨9, 1⟩, ⟨7, 2⟩] 2 #[2] #[] ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[⟨9, 1⟩, ⟨7, 2⟩] 2 #[2] #[] ⟨0, 0, 0⟩ 0
         #[1, 11, 3, 1, 8, 1, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 7, 0, 2] #[default] #[0]
         40).map (fun p => (p.1, p.2.2.1.toList)) =
       some (.Ok ⟨0, ⟨1, 1, 0⟩, 3, false⟩, [2]) := by decide +kernel
 
 theorem sync_receive_state_sorted :
-    (sync_receive #[⟨7, 2⟩, ⟨9, 1⟩] 2 #[2] #[] ⟨0, 0, 0⟩ 0
+    (sync_receive_changes #[⟨7, 2⟩, ⟨9, 1⟩] 2 #[2] #[] ⟨0, 0, 0⟩ 0
         #[1, 11, 3, 1, 8, 1, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 7, 0, 2] #[default] #[0]
         40).map (fun p => (p.1, p.2.1.toList.take 1, p.2.2.1.toList)) =
       some (.Ok ⟨1, ⟨1, 1, 0⟩, 3, false⟩, [⟨7, 2⟩], [2]) := by decide +kernel
