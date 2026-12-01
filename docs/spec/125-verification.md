@@ -1061,10 +1061,14 @@ refinement of that implementation. This optimization does not change the
 standalone Oak lowering or the certificate acceptance rules.
 
 When the right operand of `&&` or `||` depends on a symbolic guard,
-a called function can update its own locals and run counted loops with
-concrete iteration bounds. A trap in the call is an obligation only for
-inputs that reach it. The source solver declines a guarded write through
-a borrowed span, including a span forwarded by another function.
+a called function can update its own locals, an element at any index
+included (`out.x[n] = v` in a copy of a register file), and run counted
+loops with concrete iteration bounds. A trap in the call is an obligation
+only for inputs that reach it. The Go lowering declines a guarded store
+into the callee's parameters, a package cell or span memory
+(`asm/verify.go` `calleeLocalPlace`). The source solver declines a guarded
+write through a borrowed span, including a span forwarded by another
+function.
 The Go verifier also requires each loop test to fold before taking
 the next iteration under a symbolic guard.
 
@@ -1075,7 +1079,12 @@ every variable order that applies as a word table — and the law file's
 source bytes go along, once per run. The lexer and parser written in Oak
 (`prove/solver/tree.oak`) read them into the raw parse tree (identifiers,
 operators, and type names as strings, nothing resolved; the same grammar
-as the Go front end over the law-file subset, run as a frame stack), the
+as the Go front end over the law-file subset, run as a frame stack; a
+top-level declaration outside that subset, a generic one for instance, is
+skipped with its reason and the parse goes on at the next declaration, so
+a theorem skipped itself is `open` with `outside the Oak parser's subset
+(reason N)`, one that names a skipped declaration is declined by the
+serializer, and the others are lowered as usual, `px_recover`), the
 serializer written in Oak (`prove/solver/syntax.oak`) resolves, types,
 and lays out that tree into the syntax table of the lowering written in
 Oak when the theorem is in that lowering's subset (integers, Bool, floats
@@ -1130,8 +1139,10 @@ backend and kept, and the pending theorems of a run are streamed to it on
 standard input, one process per order at the same time, each theorem
 taking the first verdict within the budget (the race the Go decider runs
 across goroutines, run across processes). Settled jobs publish a per-theorem
-cancellation byte: losing workers skip that job or stop at a BDD polling
-point, then continue the batch. Output is flushed after each theorem.
+cancellation byte. Losing workers skip that job or stop at a polling
+point while checking the problem, blasting terms or examining roots. A
+worker that observes cancellation continues the batch without emitting a
+verdict for that job. Output is flushed after each theorem.
 Cancellation selects no new evidence and preserves the Oak-lowering
 preference and all admission checks. Standalone multi-order races preserve
 their BDD stacks across 4,096-transition quanta; a bounded per-term result

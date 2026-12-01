@@ -5785,6 +5785,13 @@ type oakLowering struct {
 	quantifierTraps    *[]*term
 	reach              []*term
 	conditionalOperand bool // a nonconstant short-circuit guard controls this operand
+	// scope numbers the call scope the lowering is in (0 for the body
+	// itself, then one more for each inlined callee entered, never
+	// reused); scopes counts them; scopeParams names the current callee's
+	// parameters; guardScope is the scope of the innermost nonconstant
+	// short-circuit guard (calleeLocalPlace).
+	scope, scopes, guardScope int
+	scopeParams               map[string]bool
 	// unwinding is, in the theorem decider, how many iterations a
 	// data-dependent loop is unrolled to (unwindLoop; 0 elsewhere, where
 	// such a loop is an induction event), and unwound the conditions,
@@ -8859,6 +8866,40 @@ func spanReadLeaves(v *oakValue) uint64 {
 	return total
 }
 
+// calleeLocalPlace recognizes a place, at any index, in a local that a
+// callee declared after the innermost short-circuit guard. The callee was
+// entered inside the guarded operand, and the local is neither one of its
+// parameters (a borrow copies a parameter's final value back to the
+// caller) nor a package cell nor span memory, so a store into it reaches
+// past the operand only through the call's value, which the guard
+// conditions as it does the rest of the operand. Its index's trap is an
+// obligation under the guard's path like any other.
+func (lo *oakLowering) calleeLocalPlace(target *ast.IndexExpression) bool {
+	if target == nil || lo.scope <= lo.guardScope {
+		return false
+	}
+	var root ast.Expression = target
+	for {
+		index, ok := root.(*ast.IndexExpression)
+		if !ok {
+			break
+		}
+		root = index.Left
+	}
+	id, ok := root.(*ast.Identifier)
+	if !ok || lo.scopeParams[id.Value] || lo.localSpans[id.Value] {
+		return false
+	}
+	local, ok := lo.locals[id.Value]
+	if !ok || local.agg == nil || local.agg.hasSpan() {
+		return false
+	}
+	if cell, isCell := lo.cells[id.Value]; isCell && cell == local {
+		return false
+	}
+	return true
+}
+
 // joinedLocalPlace recognizes fields and constant-index elements stored entirely
 // in a snapshotted local. Span-backed memory has a separate write log.
 func (lo *oakLowering) joinedLocalPlace(target *ast.IndexExpression) bool {
@@ -8887,7 +8928,7 @@ func (lo *oakLowering) joinedLocalPlace(target *ast.IndexExpression) bool {
 }
 
 func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, bool) {
-	if lo.quantifierTraps != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target)) {
+	if lo.quantifierTraps != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target) && !lo.calleeLocalPlace(s.Target)) {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if name, contract, isSpan := lo.spanAssignment(s); isSpan {
@@ -10032,6 +10073,13 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 		}
 	}
 	saved := lo.locals
+	savedScope, savedScopeParams := lo.scope, lo.scopeParams
+	lo.scopes++
+	lo.scope = lo.scopes
+	lo.scopeParams = make(map[string]bool, len(callee.Parameters))
+	for _, param := range callee.Parameters {
+		lo.scopeParams[param.Name.Value] = true
+	}
 	savedPrimitiveScope := lo.primitiveScope
 	lo.primitiveScope = sourcePrimitiveScope(callee)
 	savedFloats := lo.floats
@@ -10068,6 +10116,7 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 			lo.fenceCall, lo.fenceCallee = 0, ""
 		}
 		lo.locals = saved
+		lo.scope, lo.scopeParams = savedScope, savedScopeParams
 	}, "", true
 }
 
@@ -11278,12 +11327,15 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 		if conditional && len(lo.locals) != 0 && ast.ExpressionMayWrite(infix.Right, func(*ast.InvocationExpression) bool { return false }, nil) {
 			skipped = lo.snapshotLocals()
 		}
-		prior := lo.conditionalOperand
+		prior, priorScope := lo.conditionalOperand, lo.guardScope
 		lo.conditionalOperand = prior || conditional
+		if conditional {
+			lo.guardScope = lo.scope
+		}
 		restore := lo.underPath(guard)
 		right, reason, okR := lo.lowerCondition(infix.Right)
 		restore()
-		lo.conditionalOperand = prior
+		lo.conditionalOperand, lo.guardScope = prior, priorScope
 		if !okR {
 			return nil, reason, false
 		}
