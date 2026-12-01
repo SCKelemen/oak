@@ -301,5 +301,6 @@ func TestFloatToIntegerRowsInEveryLowering(t *testing.T) {
 		if t.Failed() {
 			t.Fatalf("%v: %d rows; the output:\n%s", mode, checked, text)
 		}
+		t.Logf("%v: %d rows", mode, checked)
 	}
 }
