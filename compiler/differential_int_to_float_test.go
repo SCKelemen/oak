@@ -4,11 +4,13 @@ package compiler
 // `fN_round_iM`: round to nearest even, an integer not exactly
 // representable rounding like any other value). The inputs are 64-bit
 // integers where rounding to f64 and then to f32 differs from rounding
-// once, the ties beside them, and the extremes. The compiled C program
-// and the interpreter must both give math/big's exact rounding; the
-// interpreter rounded through float64 and gave 0x5f000000 for
-// f32_round_u64(0x8000008000000001), where the program computes
-// 0x5f000001.
+// once, the ties beside them, and the extremes. Each is converted at run
+// time and in a global's constant initializer, which the C backend folds
+// through the interpreter (codegen/globals.go emitFoldedConstant). The
+// compiled program and the interpreter must give math/big's exact rounding
+// on both roads; the interpreter rounded through float64 and gave
+// 0x5f000000 for f32_round_u64(0x8000008000000001), and so did the
+// compiled global, where the program computes 0x5f000001 at run time.
 
 import (
 	"fmt"
@@ -94,21 +96,27 @@ hex: (v: u64): () {
 }
 
 `)
-	for k, c := range cases {
+	convert := func(c conversion, x string) string {
 		switch {
 		case c.width == 32 && c.signed:
-			fmt.Fprintf(&src, "case_%d: (x: u64): u64 = u64(u32_bits_f32(f32_round_i64(i64_bits_u64(x))))\n", k)
+			return "u64(u32_bits_f32(f32_round_i64(i64_bits_u64(" + x + "))))"
 		case c.width == 32:
-			fmt.Fprintf(&src, "case_%d: (x: u64): u64 = u64(u32_bits_f32(f32_round_u64(x)))\n", k)
+			return "u64(u32_bits_f32(f32_round_u64(" + x + ")))"
 		case c.signed:
-			fmt.Fprintf(&src, "case_%d: (x: u64): u64 = u64_bits_f64(f64_round_i64(i64_bits_u64(x)))\n", k)
-		default:
-			fmt.Fprintf(&src, "case_%d: (x: u64): u64 = u64_bits_f64(f64_round_u64(x))\n", k)
+			return "u64_bits_f64(f64_round_i64(i64_bits_u64(" + x + ")))"
 		}
+		return "u64_bits_f64(f64_round_u64(" + x + "))"
+	}
+	for k, c := range cases {
+		fmt.Fprintf(&src, "case_%d: (x: u64): u64 = %s\n", k, convert(c, "x"))
+		fmt.Fprintf(&src, "global_%d: u64 = %s\n", k, convert(c, fmt.Sprintf("u64(0x%x)", c.value)))
 	}
 	src.WriteString("\nmain: (): i32 {\n")
 	for k, c := range cases {
 		fmt.Fprintf(&src, "  hex(case_%d(u64(0x%x)))\n", k, c.value)
+	}
+	for k := range cases {
+		fmt.Fprintf(&src, "  hex(global_%d)\n", k)
 	}
 	src.WriteString("  0\n}\n")
 
@@ -117,8 +125,8 @@ hex: (v: u64): () {
 		t.Fatalf("compiled program exited (%d, abnormal=%v)", code, abnormal)
 	}
 	lines := strings.Fields(stdout)
-	if len(lines) != len(cases) {
-		t.Fatalf("compiled program printed %d results, want %d:\n%s", len(lines), len(cases), stdout)
+	if len(lines) != 2*len(cases) {
+		t.Fatalf("compiled program printed %d results, want %d:\n%s", len(lines), 2*len(cases), stdout)
 	}
 	model, err := New().WithSource("inttofloat.oak", src.String()).Check().Get()
 	if err != nil {
@@ -144,8 +152,17 @@ hex: (v: u64): () {
 			t.Fatalf("case %d returned %s", k, result.Inspect())
 		}
 		interpreted := uint64(integer.Value)
-		if compiled != want || interpreted != want {
-			t.Errorf("f%d of %#x (signed %v): reference %#x, compiled %#x, interpreter %#x", c.width, c.value, c.signed, want, compiled, interpreted)
+		folded, err := strconv.ParseUint(lines[len(cases)+k], 16, 64)
+		if err != nil {
+			t.Fatalf("global %d: bad hex %q", k, lines[len(cases)+k])
+		}
+		global := evaluator.Eval(parser.New(layout.New(scanner.New(fmt.Sprintf("global_%d", k)))).ParseProgram(), env)
+		globalValue, ok := global.(*object.Integer)
+		if !ok {
+			t.Fatalf("global %d is %s", k, global.Inspect())
+		}
+		if compiled != want || interpreted != want || folded != want || uint64(globalValue.Value) != want {
+			t.Errorf("f%d of %#x (signed %v): reference %#x; at run time compiled %#x, interpreter %#x; as a global compiled %#x, interpreter %#x", c.width, c.value, c.signed, want, compiled, interpreted, folded, uint64(globalValue.Value))
 		}
 	}
 }
