@@ -422,10 +422,31 @@ px_lex: (p: Par, w: [*]u32, src: []u32, n: u32): () {
       start: u32 = i
       kind: u32 = T_INT
       (b == u32(48) && (b1 == u32(120) || b1 == u32(88) || b1 == u32(98) || b1 == u32(66))) ? {
+        hex: Bool = b1 == u32(120) || b1 == u32(88)
         i = i + u32(2)
         while i < n && (is_hex_byte(src_byte(src, i)) || src_byte(src, i) == u32(95)) { i = i + u32(1) }
-        // A hexadecimal float (a `p` exponent or a fraction) is outside the subset.
-        (i < n && (src_byte(src, i) == u32(112) || src_byte(src, i) == u32(80) || src_byte(src, i) == u32(46))) ? { px_fail(p, w, u32(252)) } | { }
+        // A hexadecimal float: the mantissa's fraction, then its binary
+        // exponent, which it needs (docs/spec/20-types.md section 11.3.2:
+        // a bare `0x1.8` would be member access).
+        j: u32 = i
+        (hex && j < n && src_byte(src, j) == u32(46)) ? {
+          j = j + u32(1)
+          while j < n && (is_hex_byte(src_byte(src, j)) || src_byte(src, j) == u32(95)) { j = j + u32(1) }
+        } | { }
+        has_exp: Bool = hex && j < n && (src_byte(src, j) == u32(112) || src_byte(src, j) == u32(80))
+        has_exp ? {
+          j = j + u32(1)
+          (j < n && (src_byte(src, j) == u32(43) || src_byte(src, j) == u32(45))) ? { j = j + u32(1) } | { }
+          digits: u32 = j
+          while j < n && (is_digit_byte(src_byte(src, j)) || src_byte(src, j) == u32(95)) { j = j + u32(1) }
+          j == digits ? { px_fail(p, w, u32(252)) } | {
+            kind = T_FLOAT
+            i = j
+          }
+        } | {
+          // A fraction without its exponent is no float literal.
+          (hex && j > i) ? { px_fail(p, w, u32(252)) } | { }
+        }
       } | {
         while i < n && (is_digit_byte(src_byte(src, i)) || src_byte(src, i) == u32(95)) { i = i + u32(1) }
         (i < n && (src_byte(src, i) == u32(114) || src_byte(src, i) == u32(82))) ? {
@@ -570,6 +591,66 @@ pow10_f64: (e: u32): f64 {
 }
 
 float_value: (src: []u32, start: u32, n: u32): FloatBits {
+  b1: u32 = n > u32(1) ? { src_byte(src, start + u32(1)) } | { u32(0) }
+  (src_byte(src, start) == u32(48) && (b1 == u32(120) || b1 == u32(88))) ? { hex_float_value(src, start, n) } | { decimal_float_value(src, start, n) }
+}
+
+// hex_float_value reads a hexadecimal float literal (`0x` mantissa, `p`
+// binary exponent): ok when its value is exact in f64, a mantissa of at most
+// 53 significant bits scaled into the normal range, so the f64 pattern is the
+// literal's and the f32 pattern one rounding of it.
+hex_float_value: (src: []u32, start: u32, n: u32): FloatBits {
+  mantissa: u64 = 0
+  fraction: u32 = 0
+  in_fraction: Bool = false
+  wide: Bool = false
+  exp_sign: Bool = false
+  exp: u32 = 0
+  in_exp: Bool = false
+  k: u32 = 2
+  while k < n {
+    c: u32 = src_byte(src, start + k)
+    in_exp ? {
+      c == u32(45) ? { exp_sign = true } | { (c == u32(43) || c == u32(95)) ? { } | { exp = exp < u32(100000) ? { exp * u32(10) + (c - u32(48)) } | { exp } } }
+    } | {
+      c == u32(46) ? { in_fraction = true } | {
+      (c == u32(112) || c == u32(80)) ? { in_exp = true } | {
+      c == u32(95) ? { } | {
+        // Past 60 bits the mantissa is no longer exact here.
+        mantissa >= (u64(1) << u64(60)) ? { wide = true } | { mantissa = mantissa * u64(16) + u64(hex_value(c)) }
+        in_fraction ? { fraction = fraction + u32(1) } | { }
+      } } }
+    }
+    k = k + u32(1)
+  }
+  // The binary exponent: exp (signed) minus four bits a fraction digit.
+  e: i64 = (exp_sign ? { i64(0) - i64(exp) } | { i64(exp) }) - i64(fraction) * i64(4)
+  // Trailing zero bits move into the exponent.
+  while mantissa != u64(0) && (mantissa & u64(1)) == u64(0) {
+    mantissa = mantissa >> u64(1)
+    e = e + i64(1)
+  }
+  top: i64 = 0
+  while top < i64(64) && (mantissa >> u64_bits_i64(top)) > u64(1) {
+    top = top + i64(1)
+  }
+  // The value's binary exponent stays normal in f64.
+  ok: Bool = !wide && mantissa < u64(9007199254740992) && (mantissa == u64(0) || (top + e >= i64(-1022) && top + e <= i64(1023)))
+  v: f64 = f64_round_u64(mantissa)
+  steps: i64 = 0
+  while ok && steps < e {
+    v = v * 2.0
+    steps = steps + i64(1)
+  }
+  while ok && steps > e {
+    v = v * 0.5
+    steps = steps - i64(1)
+  }
+  bits64: u64 = u64_bits_f64(v)
+  FloatBits { f32_bits: u32_bits_f32(f32_round_f64(v)), f64_lo: u32_trunc_u64(bits64), f64_hi: u32_trunc_u64(bits64 >> u64(32)), ok: ok }
+}
+
+decimal_float_value: (src: []u32, start: u32, n: u32): FloatBits {
   mantissa: u64 = 0
   digits: u32 = 0
   fraction: u32 = 0
