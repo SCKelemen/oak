@@ -17,6 +17,7 @@ func TestCoreTypeCodes(t *testing.T) {
 		line, column int    // 1-based position of the primary range
 		message      string // a fragment of the current wording
 	}{
+		{"OAK-T0902", "Node: type = struct { value: i32, next: Node }\nmain: (): i32 = 0\n", 1, 1, "recursive value type Node has infinite size (Node -> Node)"},
 		{"OAK-T1001", "main: (): i32 = missing\n", 1, 17, "undefined variable: missing"},
 		{"OAK-T1002", "main: (): i32 {\n  s: Nope = .A\n  0\n}\n", 2, 13, "ADT type Nope not found"},
 		{"OAK-T1003", "main: (): i32 {\n  x: i32 = 1\n  x: i32 = 2\n  x\n}\n", 3, 3, "variable x already declared"},

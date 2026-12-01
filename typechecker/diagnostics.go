@@ -37,6 +37,9 @@ const (
 // codes"). Each identifies one semantic condition wherever it arises; the
 // message says where.
 const (
+	// Types.
+	CodeRecursiveValueType = "OAK-T0902" // a type that stores itself by value has no finite size (docs/spec/40-records.md section 13a)
+
 	// Names and declarations.
 	CodeUndefinedName = "OAK-T1001" // a name with no binding in scope
 	CodeUnknownType   = "OAK-T1002" // a type position names no type

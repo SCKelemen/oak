@@ -71,6 +71,7 @@ argument, a return, an array element). They are asserted by
 
 | Code | Condition |
 | --- | --- |
+| `OAK-T0902` | A type stores itself by value, directly or through the types it stores, and so has no finite size (`40-records.md` §13a). |
 | `OAK-T1001` | A name has no binding in scope. |
 | `OAK-T1002` | A type position names no type. |
 | `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). |
