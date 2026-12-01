@@ -206,6 +206,19 @@ func floatConversion(name, target, op, source string, operand object.Object, env
 				return floatOf(float64(uint64(v.Value)), bits)
 			}
 			return floatOf(float64(v.Value), bits)
+		case *object.U128:
+			// A 128-bit integer rounds once as well, from its exact value: to
+			// nearest even at the target's precision, and to infinity past
+			// the largest finite value, as IEEE 754 converts.
+			exact := new(big.Float).SetMode(big.ToNearestEven)
+			if bits == 32 {
+				exact.SetPrec(24).SetInt(v.Big())
+				rounded, _ := exact.Float32()
+				return floatOf(float64(rounded), bits)
+			}
+			exact.SetPrec(53).SetInt(v.Big())
+			rounded, _ := exact.Float64()
+			return floatOf(rounded, bits)
 		case *object.Float:
 			// f32_round_f64 is a conversion: a NaN arrives quiet.
 			return operation(floatOf(quietNaN(v.Value), bits), env)
