@@ -171,6 +171,16 @@ cases/post-review/d36-builtin-name-declared-in-a-body.oak	built	99	e3b0c44298
 cases/post-review/d36-generic-declared-in-a-body-not-called.oak	built	1	e3b0c44298
 cases/post-review/d36-generic-declared-in-two-bodies.oak	built	12	e3b0c44298
 cases/post-review/d36-record-function-declared-in-two-bodies.oak	built	42	e3b0c44298
+cases/post-review/d38-constrained-generic-called-above-its-declaration.oak	built	42	e3b0c44298
+cases/post-review/d38-extern-binding-called-by-a-function-of-its-body.oak	built	42	e3b0c44298
+cases/post-review/d38-function-of-a-body-and-a-later-declaration.oak	built	42	e3b0c44298
+cases/post-review/d38-generic-in-a-body-and-a-later-declaration.oak	built	42	e3b0c44298
+cases/post-review/d38-generic-in-a-body-calls-a-function-of-the-body.oak	built	42	e3b0c44298
+cases/post-review/d38-generic-in-a-body-reads-a-binding.oak	refused-oak	-	-
+cases/post-review/d38-interface-declared-below-its-use.oak	built	42	e3b0c44298
+cases/post-review/d38-member-label-is-no-capture.oak	built	42	e3b0c44298
+cases/post-review/d38-recursion-through-a-name-declared-later.oak	refused-oak	-	-
+cases/post-review/d38-region-function-declared-in-a-body.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
