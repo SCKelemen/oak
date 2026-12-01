@@ -9272,6 +9272,18 @@ that the decisions past the spelling prove is `witness-checked` with the
 reason, and a body that drops one call's assert is not proven and is a
 mismatch only on a concrete witness.
 
+The judgment that a pure finite callee never traps (`calleeNeverTraps`)
+is compositional as of the same date. The callee's body is lowered once,
+a nested call to a pure finite callee as an application whose trap bit is
+dropped only where that callee never traps by this judgment. An
+application's result is unconstrained, so a body that collects no trap
+over it collects none over the callee's real results; a trap that only
+the real result would rule out keeps the bit, which declines and never
+proves. Before, nested calls were expanded, at the cost of the number of
+call paths: the diamond call graph of depth 25 in
+`TestNativeCallChainLinearScaling` did not finish and grew past 18 GB.
+It is proven in under a second.
+
 **Summarized-loop trap admission (2026-09-17).** The same rare-trap
 counterexample existed at iteration 1234: the loop summarizer dropped the
 trap branch, then proved the remaining counter transition inductively.
