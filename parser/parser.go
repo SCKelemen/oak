@@ -55,19 +55,19 @@ type Parser struct {
 
 	// The parser's limits (limits.go; docs/spec/10-syntax.md section 15).
 	// depth is the number of levels of nesting open around the current
-	// token and reach the deepest level of the tree under the open one;
+	// token and run the longest run of the tree under the open one;
 	// errorCount is the number of errors recorded. stopped is set when
-	// either passes its limit: the rest of the input then reads as its
-	// end and nothing more is recorded. maxDepth and maxErrors are
-	// MaxNestingDepth and MaxSyntaxErrors.
-	depth, reach        int
+	// one of them passes its limit: the rest of the input then reads as
+	// its end and nothing more is recorded. maxDepth, maxRun and
+	// maxErrors are MaxNestingDepth, MaxRunDepth and MaxSyntaxErrors.
+	depth, run          int
+	longestRun          int
 	errorCount          int
 	maxDepth, maxErrors int
+	maxRun              int
 	stopped             bool
-	// maxReturnChain is MaxReturnChain, the bound on what the lowering of
-	// early returns nests, and loweredHeights the height of the tree of
-	// each function body whose returns were lowered (return_depth.go).
-	maxReturnChain int
+	// loweredHeights is the height of the tree of each function body
+	// whose returns were lowered (return_depth.go).
 	loweredHeights map[*ast.BlockStatement]int
 
 	// joined is the string literal the last fold of two literals made, and
@@ -86,8 +86,7 @@ func New(source token.Source) *Parser {
 		diagnostics: diagnostic.NewDiagnosticCollector(),
 		maxDepth:    MaxNestingDepth,
 		maxErrors:   MaxSyntaxErrors,
-
-		maxReturnChain: MaxReturnChain,
+		maxRun:      MaxRunDepth,
 	}
 
 	// register functions
@@ -1439,6 +1438,7 @@ func (p *Parser) ParseProgramBeforeReturnLowering(inspect func(*ast.Program)) *a
 		for _, pending := range p.pendingReturns {
 			p.lowerReturnBody(pending)
 		}
+		p.holdRunsTogether(program)
 		p.pendingReturns = nil
 		p.globalReturnValues = nil
 		p.staticReturnFunctions = nil
@@ -1651,9 +1651,9 @@ func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 				joined := left.Token
 				joined.Literal = p.joinedLiteral.String()
 				// One literal stands where the operator and its operands
-				// stood: a literal split over any number of lines nests
-				// nothing (limits.go).
-				p.reach = p.depth
+				// stood: a literal split over any number of lines is no
+				// run (limits.go).
+				p.run = 0
 				p.joined = &ast.StringLiteral{BaseNode: left.BaseNode, Token: joined, Value: p.joinedValue.String()}
 				return p.joined
 			}

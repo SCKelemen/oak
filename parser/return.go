@@ -114,7 +114,7 @@ func (p *Parser) lowerReturns(body *ast.BlockStatement, typ ast.Expression, anno
 // tree that comes of it to the limit on what early returns nest
 // (return_depth.go).
 func (p *Parser) lowerReturnBody(pending pendingReturnBody) {
-	depth := &loweringDepth{limit: p.returnChainLimit()}
+	depth := &loweringDepth{limit: p.maxRun}
 	p.rewriteReturns(pending, depth)
 	p.holdLoweredDepth(pending.body, depth)
 }

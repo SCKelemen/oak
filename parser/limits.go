@@ -20,39 +20,39 @@ import (
 // place of a file. Past it the parser reports OAK-P1008 once, at the token
 // that passes it, and stops.
 //
-// What counts is what the source nests, however the tree is built. A
-// production that can hold itself counts one level when it is entered
-// (descend). An operator applied to what stands on its left puts that
-// operand one level down without any recursion, `a + b + c` being
-// `(a + b) + c`, so each operator, call, index, field access and `?` after
-// an expression counts one level as well (deepen).
-//
-// Statements that follow one another are not nested, and no number of them
-// is a level. The levels are counted as the source is read, before the
-// returns of a function are lowered (return.go), so what that lowering
-// makes of the statements after an early return is not counted here. It
-// has a bound of its own, MaxReturnChain.
+// What counts is what the source nests: a production that can hold itself
+// counts one level when it is entered (descend), and the parser recurses
+// once for each. What stands in a row is not nested, however deep a tree
+// it makes, and no length of it is a level: the operators of a line, where
+// `a + b + c` is `(a + b) + c`, and the statements after an early return,
+// which the lowering puts into the branch that did not return (return.go).
+// A row has the limit below.
 const MaxNestingDepth = 1024
 
-// MaxReturnChain is the longest chain the parser makes of early returns:
-// the number of guard clauses, `c ? { return e }`, that may stand one after
-// another in a function. A return puts the statements after it into the
-// branch that did not return (docs/spec/10-syntax.md section 2e), so a run
-// of guard clauses, flat as it is written, is a tree as deep as the run is
-// long, and every pass behind the parser descends that tree by recursion.
-// The nesting limit does not count it. This limit does, in the nodes of
-// the tree (return_depth.go): the statements after a return may stand
-// returnLevels times MaxReturnChain nodes below the body of their function,
-// which a run of MaxReturnChain guard clauses reaches, and a return that
-// stands deeper inside its statement reaches sooner. Past it the parser
-// reports OAK-P1008 once, at the statement that stands too deep, and stops.
+// MaxRunDepth is how deep the parser lets what stands in a row make the
+// tree, in nodes. An operator applied to what stands on its left puts that
+// operand one node down without any recursion in the parser, and so does a
+// call, an index, a field access and a `?` after an expression: each is
+// one node of a run (deepen). An early return puts the statements after it
+// five nodes down, returnLevels, when the returns of its function are
+// lowered (return_depth.go). Every pass behind the parser descends the
+// tree by recursion, so a line of operators or a run of guard clauses,
+// flat as it is written, costs those passes stack for each of its terms.
+// Past the limit the parser reports OAK-P1008 once, at the token or the
+// statement that passes it, and stops.
 //
-// The number is set by the stack. The deepest walk behind the parser, the
-// reflective one of the compiler's checks, takes about five kilobytes of
-// stack for a guard clause, so a run as long as the limit takes about
-// 160 MiB of the 512 MiB a goroutine's stack can grow to; the lowering
-// itself takes about two kilobytes for a clause.
-const MaxReturnChain = 32768
+// The number is set by the stack. A node of a run costs the deepest pass
+// behind the parser between one and three and a half kilobytes of stack
+// (the most is an operator in the emitter of C), so a run as long as the
+// limit takes at most 340 MiB of the 512 MiB a goroutine's stack can grow
+// to, and a third of that in the checker. It is a line of 100,000
+// operators, or MaxReturnChain guard clauses one after another.
+const MaxRunDepth = 100000
+
+// MaxReturnChain is the number of guard clauses, `c ? { return e }`, that
+// may stand one after another in a function: as many as put the last of
+// them MaxRunDepth nodes down.
+const MaxReturnChain = MaxRunDepth / returnLevels
 
 // MaxSyntaxErrors is the number of syntax errors the parser reports for
 // one file. The error that reaches it carries a note that says so, and the
@@ -65,10 +65,11 @@ const MaxSyntaxErrors = 20
 // path of the tree, at most: a conditional whose branch is a block holds
 // its statements four nodes down (the match, the arm, the block expression
 // and the block). So the tree of a file is at most treeLevels times
-// MaxNestingDepth nodes deep where no function returns early, and the body
-// of a function that does is at most returnLevels times MaxReturnChain
-// nodes deeper than that (return_depth.go). That is the bound every later
-// pass may rely on; limits_test.go holds the parser to it.
+// MaxNestingDepth nodes deep where nothing stands in a long row, and a row
+// makes it at most MaxRunDepth nodes deeper: the operators of a line as
+// the parser reads them, the returns of a function as they are lowered
+// (return_depth.go). That is the bound every later pass may rely on;
+// limits_test.go holds the parser to it.
 const treeLevels = 4
 
 // returnLevels is the number of nodes a guard clause puts between the
@@ -81,41 +82,45 @@ const returnLevels = 5
 // to be parsed and returns what ascend needs to close it. It reports false,
 // with the diagnostic recorded, when the level would be one too many.
 //
-// depth is the number of open levels. reach is the deepest level of the
-// tree built so far under the level that is open: a level starts with a
-// reach of its own depth, and hands the deepest reach of what it held to
-// the level around it when it closes.
+// depth is the number of open levels. run is the longest run of the tree
+// built so far under the level that is open: the most nodes that operators
+// and their like have put on one path of it. A level starts without a run,
+// and hands the longest of what it held to the level around it when it
+// closes. longestRun is the longest of the file.
 func (p *Parser) descend() (outer int, ok bool) {
 	if p.depth >= p.maxDepth {
 		p.nestedTooDeep(&p.currentToken)
 		return 0, false
 	}
-	outer = p.reach
+	outer = p.run
 	p.depth++
-	p.reach = p.depth
+	p.run = 0
 	return outer, true
 }
 
 // ascend closes the level descend opened.
 func (p *Parser) ascend(outer int) {
 	p.depth--
-	if outer > p.reach {
-		p.reach = outer
+	if outer > p.run {
+		p.run = outer
 	}
 }
 
 // deepen records that a node is about to be built above everything the open
-// level has built so far, which moves all of it one level down: the left
+// level has built so far, which moves all of it one node down: the left
 // operand of an operator, the callee of a call, the scrutinee of a `?`.
-// This is how a chain reaches any depth without recursion. at is the token
-// that asks for the node. It reports false, with the diagnostic recorded,
-// when the tree would be one level too deep.
+// This is how a row of operators makes a tree of any depth without
+// recursion. at is the token that asks for the node. It reports false,
+// with the diagnostic recorded, when the run would be one node too long.
 func (p *Parser) deepen(at *token.Token) bool {
-	if p.reach >= p.maxDepth {
-		p.nestedTooDeep(at)
+	if p.run >= p.maxRun {
+		p.runTooLong(at)
 		return false
 	}
-	p.reach++
+	p.run++
+	if p.run > p.longestRun {
+		p.longestRun = p.run
+	}
 	return true
 }
 
@@ -123,6 +128,13 @@ func (p *Parser) deepen(at *token.Token) bool {
 // stops the parser.
 func (p *Parser) nestedTooDeep(at *token.Token) {
 	p.addCodedErrorAtToken(at, CodeNestingLimit, fmt.Sprintf("nesting is deeper than %d levels here, the limit of the parser, which reads no further (docs/spec/10-syntax.md section 15)", p.maxDepth))
+	p.stop()
+}
+
+// runTooLong reports the limit on a run at the token that passes it and
+// stops the parser.
+func (p *Parser) runTooLong(at *token.Token) {
+	p.addCodedErrorAtToken(at, CodeNestingLimit, fmt.Sprintf("more than %d operators, calls and accesses follow one another here, the limit of the parser, which reads no further (docs/spec/10-syntax.md section 15)", p.maxRun))
 	p.stop()
 }
 

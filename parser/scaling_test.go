@@ -64,7 +64,7 @@ func (c *countingTokens) NextToken() token.Token {
 }
 
 // readSource scans, normalizes and parses input and returns what that cost.
-// With lifted set the parser's two limits are out of the way, so the count
+// With lifted set the parser's limits are out of the way, so the count
 // is the work of the algorithms under them.
 func readSource(input string, lifted bool) frontEndWork {
 	scanned := &countingTokens{Source: scanner.New(input)}
@@ -73,7 +73,7 @@ func readSource(input string, lifted bool) frontEndWork {
 	runtime.ReadMemStats(&before)
 	p := New(taken)
 	if lifted {
-		p.maxDepth, p.maxErrors = 1<<30, 1<<30
+		p.maxDepth, p.maxErrors, p.maxRun = 1<<30, 1<<30, 1<<30
 	}
 	p.ParseProgram()
 	runtime.ReadMemStats(&after)

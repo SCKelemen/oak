@@ -34,13 +34,13 @@ func FuzzParse(f *testing.F) {
 	for _, tc := range wellFormedNeighbors {
 		f.Add(tc.input)
 	}
-	// Each way a source nests, a little past the limit, and each list the
-	// lowering of early returns makes a chain of.
+	// Each way a source nests, a little past the limit, and each thing
+	// that stands in a row, as long as that.
 	for _, nesting := range nestings {
 		f.Add(nesting.build(MaxNestingDepth + 8))
 	}
-	for _, chain := range returnChains {
-		f.Add(chain.build(MaxNestingDepth + 8))
+	for _, run := range runs {
+		f.Add(run.build(MaxNestingDepth + 8))
 	}
 	f.Fuzz(func(t *testing.T, src string) {
 		lines := strings.Count(src, "\n")
@@ -64,14 +64,13 @@ func FuzzParse(f *testing.F) {
 				diagnostics = p.Diagnostics()
 				errors = p.Errors()
 				if parsed {
-					height, over := treeHeight(root, loweredTreeBound)
+					height, over := treeHeight(root, runTreeBound)
 					if tooDeep = over; tooDeep {
 						return // not a tree to print: its depth is the finding
 					}
 					// String() takes the square of a tree's depth, and a
-					// long chain of early returns is a deep tree within
-					// the bound: the tree is printed where that is short
-					// work.
+					// long run is a deep tree within the bound: the tree
+					// is printed where that is short work.
 					if height <= 4*treeBound {
 						printed = treePrints(root)
 					}
@@ -84,7 +83,7 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("layout=%v: ParseProgram returned no program", normalize)
 			}
 			if tooDeep {
-				t.Fatalf("layout=%v: the tree is deeper than %d nodes", normalize, loweredTreeBound)
+				t.Fatalf("layout=%v: the tree is deeper than %d nodes", normalize, runTreeBound)
 			}
 			if len(errors) > MaxSyntaxErrors {
 				t.Fatalf("layout=%v: %d errors, more than the limit of %d", normalize, len(errors), MaxSyntaxErrors)
