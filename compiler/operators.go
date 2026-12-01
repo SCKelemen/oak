@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/SCKelemen/oak/ast"
@@ -13,7 +14,14 @@ import (
 // carrying the operator's token so diagnostics and line directives keep
 // the source position. The rewrite is the whole lowering of operator
 // definitions: no later phase knows they exist.
-func rewriteOperatorCalls(program *ast.Program, tc *typechecker.TypeChecker) {
+//
+// The identifier the rewrite writes is looked up where it lands, like any
+// other, so it must find the function the operator is bound to: a
+// function of the package. unhideOperatorFunctions has taken every binder
+// of that spelling out of the way before the program was checked, and the
+// rewrite records what it wrote for the check that follows it
+// (moved_names.go).
+func rewriteOperatorCalls(program *ast.Program, tc *typechecker.TypeChecker, moved *movedNames) {
 	visitor := &syntaxVisitor{expr: func(slot reflect.Value) {
 		infix, isInfix := slot.Interface().(*ast.InfixExpression)
 		if !isInfix {
@@ -23,12 +31,71 @@ func rewriteOperatorCalls(program *ast.Program, tc *typechecker.TypeChecker) {
 		if !bound {
 			return
 		}
+		written := &ast.Identifier{Token: infix.Token, Value: callee}
+		moved.record(passOperators, written, nil)
 		call := &ast.InvocationExpression{
 			Token:     infix.Token,
-			Function:  &ast.Identifier{Token: infix.Token, Value: callee},
+			Function:  written,
 			Arguments: []ast.Expression{infix.Left, infix.Right},
 		}
 		slot.Set(reflect.ValueOf(ast.Expression(call)))
 	}}
 	visitor.walk(reflect.ValueOf(program), false)
+}
+
+// unhideOperatorFunctions renames, before the program is checked, each
+// binder of a body that is spelled like a function an operator is bound
+// to and has a use of that operator in its scope: a function declared in
+// the body, the binder of an arm or of a quantifier, a parameter of a
+// literal. An operator means the function of the package it is bound to
+// (docs/spec/10-syntax.md section 14), and both the checker and the
+// rewrite find that function by its name where the operator stands: with
+// `operator(+) plus` and a function `plus` declared in the body, `p + q`
+// was typed against the body's function and called it, and under an arm's
+// binder `plus` it was refused, "plus is not a two-parameter function".
+// The binder and the names that mean it take a spelling no program
+// writes, so the operator finds the package's function and the body is
+// otherwise what it was. A program with no such binder is not touched.
+func unhideOperatorFunctions(program *ast.Program, moved *movedNames) {
+	if program == nil || !moved.repairs(passOperators) {
+		return
+	}
+	bound := map[string][]string{}
+	for _, stmt := range program.Statements {
+		if fn, isFunction := stmt.(*ast.FunctionStatement); isFunction && fn.Operator != "" && fn.Name != nil && fn.Receiver == nil {
+			bound[fn.Operator] = append(bound[fn.Operator], fn.Name.Value)
+		}
+	}
+	if len(bound) == 0 {
+		return
+	}
+	renamed := 0
+	for _, stmt := range program.Statements {
+		fn, isFunction := stmt.(*ast.FunctionStatement)
+		if !isFunction || fn.Body == nil {
+			continue
+		}
+		var hiding []ast.Node
+		seen := map[ast.Node]bool{}
+		walk := nameWalk{
+			use: func(*ast.Identifier, *nameScope, bool) {},
+			at: func(expr ast.Expression, scope *nameScope) {
+				infix, isInfix := expr.(*ast.InfixExpression)
+				if !isInfix || scope == nil {
+					return
+				}
+				for _, name := range bound[infix.Operator] {
+					if binder := scope.find(name); binder != nil && !seen[binder] {
+						seen[binder] = true
+						hiding = append(hiding, binder)
+					}
+				}
+			},
+		}
+		walk.function(fn, nil)
+		for _, binder := range hiding {
+			renamed++
+			renameBinder(fn, binder, fmt.Sprintf("__oak_hidden_%d", renamed))
+		}
+	}
 }

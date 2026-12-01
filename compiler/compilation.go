@@ -181,6 +181,9 @@ type Compilation struct {
 	// is several files joined (compiler/import_rules.go).
 	importsBeforeUse bool
 	joinedFiles      bool
+	// unrepairedNames names the passes a test runs without their repair
+	// (compiler/moved_names.go). Never set by a command.
+	unrepairedNames map[string]bool
 	// codegenChecks holds the program to what the code generator lowers
 	// (compiler/match_lowering.go, compiler/value_types.go,
 	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
@@ -720,10 +723,24 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := lowerTry(tree.Root); err != nil {
 			return nil, err
 		}
+		// A pass that writes a name or moves syntax that holds one says
+		// what the name must mean where it lands, and the compilation holds
+		// the tree every lane shares to it (compiler/moved_names.go). The
+		// record is kept by a compilation held to what the code generator
+		// lowers, and by no other.
+		var moved *movedNames
+		if comp.codegenChecks {
+			moved = newMovedNames()
+			moved.unrepaired = comp.unrepairedNames
+		}
+		// A binder spelled like a function an operator is bound to is out
+		// of the operator's way before anything is typed
+		// (compiler/operators.go).
+		unhideOperatorFunctions(tree.Root, moved)
 		// Capturing literals in the one justified shape are specialized
 		// away before checking (compiler/closures.go); every other capture
 		// reaches the checker and its OAK-T0401.
-		specializeCapturingLiterals(tree.Root)
+		specializeCapturingLiterals(tree.Root, moved)
 		if comp.simulation {
 			if err := checkSimulation(tree.Root, comp.simulationBindings); err != nil {
 				return nil, err
@@ -786,7 +803,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		var sourceCheck inlineSourceCheck
 		if comp.options.InlineHelpers {
 			ice.Enter(ice.Inline)
-			optimizations, sourceCheck, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes)
+			optimizations, sourceCheck, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes, moved)
 			if err != nil {
 				return nil, comp.entryPointFirst(err, tree, publicRoot)
 			}
@@ -796,6 +813,8 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		var typeDiagnostics []*diagnostic.Diagnostic
 		if sourceCheck.unchanged != nil {
 			tree.Root, tc = sourceCheck.unchanged.Tree.Root, sourceCheck.unchanged.TypeChecker
+			// The tree the lanes read is the copy the source check typed.
+			moved.follow(sourceCheck.copyOf)
 		} else {
 			tc = newTypeChecker()
 			watchInlineSeams(tc, sourceCheck.seams)
@@ -862,8 +881,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// the plain call it denotes, so the borrow checker, discipline,
 		// lowering, codegen, and the interpreter never see an operator.
 		if sourceCheck.unchanged == nil {
-			rewriteOperatorCalls(tree.Root, tc)
+			rewriteOperatorCalls(tree.Root, tc, moved)
 		}
+		// The last pass that writes a name has run, and every lane reads
+		// this tree: each name a pass wrote means what the pass meant, or
+		// the compiler stops here (compiler/moved_names.go).
+		checkMovedNames(tree.Root, moved)
 
 		// Borrows inside packed records (compiler/packed_borrows.go): a view
 		// or span over an owned array that a packed record leaves unaligned

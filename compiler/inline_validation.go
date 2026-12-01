@@ -20,6 +20,19 @@ type inlineSourceCheck struct {
 	unchanged   *SemanticModel
 	// seams are the typed boundaries of the calls that were inlined.
 	seams []inlineSeam
+	// copies maps each node of the tree the passes worked on to its copy
+	// in the unchanged model's tree.
+	copies map[any]reflect.Value
+}
+
+// copyOf returns the node of the unchanged model's tree that is the copy
+// of a node of the tree the passes worked on.
+func (check inlineSourceCheck) copyOf(node any) (any, bool) {
+	copied, found := check.copies[node]
+	if !found || !copied.IsValid() || !copied.CanInterface() {
+		return nil, false
+	}
+	return copied.Interface(), true
 }
 
 // inlineCheckedCalls lazily checks the unchanged source on the first proposed
@@ -27,7 +40,7 @@ type inlineSourceCheck struct {
 // in private bodies. This preserves call-scoped obligations, including arguments
 // that disappear from the expanded body, and avoids a second source check when
 // there is no substitution to make.
-func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *typechecker.TypeChecker, checkTypes func(*typechecker.TypeChecker, *ast.Program)) (OptimizationReport, inlineSourceCheck, error) {
+func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *typechecker.TypeChecker, checkTypes func(*typechecker.TypeChecker, *ast.Program), moved *movedNames) (OptimizationReport, inlineSourceCheck, error) {
 	var targets map[*ast.InvocationExpression]string
 	var sourceCheck inlineSourceCheck
 	var sourceErr error
@@ -47,7 +60,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		sourceCheck.diagnostics = append(sourceCheck.diagnostics, tc.Diagnostics()...)
 		// Operator calls must have their resolved names before their borrow
 		// effects are checked, just as in the ordinary semantic pipeline.
-		rewriteOperatorCalls(source.Root, tc)
+		rewriteOperatorCalls(source.Root, tc, moved)
 		ice.Enter(ice.BorrowCheck)
 		loans := checkProgramLoans(source.Root, tc)
 		if err := comp.gate("borrowcheck", loans, source.Modules); err != nil {
@@ -56,6 +69,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		sourceCheck.diagnostics = append(sourceCheck.diagnostics, loans...)
 		ice.Resume(outer)
 		sourceCheck.unchanged = &SemanticModel{Tree: &source, TypeChecker: tc}
+		sourceCheck.copies = copies
 		for node, copied := range copies {
 			call, isCall := node.(*ast.InvocationExpression)
 			if !isCall {
@@ -80,7 +94,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		sourceCheck.unchanged = nil
 		return true
 	}
-	report, seams := optimizeBeforeSpecialization(tree.Root, Protocols(tree), allows)
+	report, seams := optimizeBeforeSpecialization(tree.Root, Protocols(tree), allows, moved)
 	sourceCheck.seams = seams
 	return report, sourceCheck, sourceErr
 }
