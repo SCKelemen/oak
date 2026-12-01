@@ -649,6 +649,9 @@ type TypeChecker struct {
 	// arithmeticTypes records the fixed-width result type of each arithmetic
 	// expression (position-keyed), so the backend emits the total helper.
 	arithmeticTypes map[tokenKey]string
+	// literalOnly answers which operands are built from literals alone
+	// while a program or an expression is checked (literal_only.go).
+	literalOnly LiteralOnly
 	// refinements are the declared refinement types by name, and
 	// refinementChecks the constructions by call position
 	// (typechecker/refinements.go).
@@ -1009,6 +1012,9 @@ func constParameterKind(param *ast.TypeParameter) string {
 
 func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	stats.TypeChecks.Add(1)
+	// What was kept about this tree is dropped with the check of it: a
+	// later pass may hand the checker rewritten expressions.
+	defer tc.literalOnly.Forget()
 	if !tc.checkPackageCallableNames(program) {
 		return
 	}
@@ -1829,6 +1835,7 @@ func (tc *TypeChecker) CheckExpression(expr ast.Expression) (result Type) {
 	tc.beginMonomorphicTransaction()
 	defer func() {
 		tc.finishMonomorphicTransaction(result != nil && !tc.hasErrorsSince(before))
+		tc.literalOnly.Forget()
 	}()
 	return tc.checkExpression(expr)
 }
@@ -2258,7 +2265,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		return isVariant && v.TypeName == nil
 	}
 	var leftType, rightType Type
-	if (IsLiteralOnlyExpression(expr.Left) && !IsLiteralOnlyExpression(expr.Right)) || (comparison && bareVariant(expr.Left) && !bareVariant(expr.Right)) {
+	if (tc.literalOnly.Is(expr.Left) && !tc.literalOnly.Is(expr.Right)) || (comparison && bareVariant(expr.Left) && !bareVariant(expr.Right)) {
 		rightType = tc.checkExpression(expr.Right, operandExpected)
 		leftType = tc.checkExpression(expr.Left, peerContext(rightType))
 	} else {
@@ -2417,16 +2424,29 @@ func (tc *TypeChecker) isNumericType(typ Type) bool {
 // IsLiteralOnlyExpression reports whether an expression is built only from
 // integer literals, unary signs, arithmetic, and bitwise operators, so its
 // type comes entirely from context rather than from any typed operand.
+//
+// It walks the expression each time it is asked. A pass that asks it of the
+// operands of every operator it visits asks through a LiteralOnly record
+// (literal_only.go), which gives the same answers without walking a long
+// operand once for every operator above it.
 func IsLiteralOnlyExpression(expr ast.Expression) bool {
+	visited := 0
+	answer := literalOnlyWalk(expr, &visited)
+	literalOnlyVisits.Add(uint64(visited))
+	return answer
+}
+
+func literalOnlyWalk(expr ast.Expression, visited *int) bool {
+	*visited++
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral, *ast.FloatLiteral:
 		return true
 	case *ast.PrefixExpression:
-		return (e.Operator == "-" || e.Operator == "+") && IsLiteralOnlyExpression(e.Right)
+		return (e.Operator == "-" || e.Operator == "+") && literalOnlyWalk(e.Right, visited)
 	case *ast.InfixExpression:
 		switch e.Operator {
 		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
-			return IsLiteralOnlyExpression(e.Left) && IsLiteralOnlyExpression(e.Right)
+			return literalOnlyWalk(e.Left, visited) && literalOnlyWalk(e.Right, visited)
 		}
 	}
 	return false
@@ -7813,7 +7833,7 @@ func (tc *TypeChecker) noteGuardWrap(cmp *ast.InfixExpression, leftType, rightTy
 // literal, or a fixed-width conversion of one (`u32(1)`), the spelling Oak
 // programs use for typed constants.
 func (tc *TypeChecker) literalOperand(expr ast.Expression) bool {
-	if IsLiteralOnlyExpression(expr) {
+	if tc.literalOnly.Is(expr) {
 		return true
 	}
 	call, ok := expr.(*ast.InvocationExpression)
@@ -7824,7 +7844,7 @@ func (tc *TypeChecker) literalOperand(expr ast.Expression) bool {
 	if !ok || tc.FixedWidthName(ident.Value) == "" {
 		return false
 	}
-	return IsLiteralOnlyExpression(call.Arguments[0])
+	return tc.literalOnly.Is(call.Arguments[0])
 }
 
 // checkDispatchClauses validates every `dispatch { feature: function }`

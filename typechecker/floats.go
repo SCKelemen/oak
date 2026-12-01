@@ -400,7 +400,7 @@ func (tc *TypeChecker) checkFloatIntrinsic(name string, expr *ast.InvocationExpr
 	}
 	var width *PrimitiveType
 	for _, arg := range expr.Arguments {
-		if IsLiteralOnlyExpression(arg) {
+		if tc.literalOnly.Is(arg) {
 			continue
 		}
 		argType := tc.checkExpression(arg)
@@ -420,7 +420,7 @@ func (tc *TypeChecker) checkFloatIntrinsic(name string, expr *ast.InvocationExpr
 		width = &PrimitiveType{Name: "f64"}
 	}
 	for _, arg := range expr.Arguments {
-		if !IsLiteralOnlyExpression(arg) {
+		if !tc.literalOnly.Is(arg) {
 			continue
 		}
 		if tc.checkExpression(arg, width) == nil {
