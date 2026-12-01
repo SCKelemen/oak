@@ -1775,7 +1775,17 @@ step_expr_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
           // integer operators have no float reading.
           ((sn_is_float(s, w, left) || sn_is_float(s, w, ret)) && code < IOP_EQ && code != IOP_ADD && code != IOP_SUB && code != IOP_MUL && code != IOP_DIV) ? { sr_fail(s, w, u32(109)) } | {
             code >= IOP_EQ ? { typ = sr_bool_type(s, w) } | { }
-            sr_deliver(s, w, sr_emit(s, w, SYN_INFIX, code, left, ret, u32(0), u32(0), u32(0), typ))
+            // An f32 beside an f64 widens, implicitly and exactly
+            // (docs/spec/20-types.md section 11.3.4), as an explicit f64(x)
+            // does: a float conversion node over the narrower operand. A
+            // float literal has no type of its own and takes its context.
+            lt: u32 = sn_type(s, w, left)
+            both: Bool = lt != NONE && rt != NONE && ty_kind(s, w, lt) == TY_SCALAR && ty_kind(s, w, rt) == TY_SCALAR && ty_float(s, w, lt) && ty_float(s, w, rt)
+            lw: u32 = both ? { ty_word(s, w, lt, u32(7)) } | { u32(0) }
+            rw: u32 = both ? { ty_word(s, w, rt, u32(7)) } | { u32(0) }
+            l2: u32 = (both && lw < rw) ? { sr_emit(s, w, SYN_FLOATCONV, rw, u32(0), left, u32(1), u32(0), u32(0), rt) } | { left }
+            r2: u32 = (both && rw < lw) ? { sr_emit(s, w, SYN_FLOATCONV, lw, u32(0), ret, u32(1), u32(0), u32(0), lt) } | { ret }
+            sr_deliver(s, w, sr_emit(s, w, SYN_INFIX, code, l2, r2, u32(0), u32(0), u32(0), typ))
           }
         }
       }
