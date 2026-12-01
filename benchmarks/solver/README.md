@@ -1245,6 +1245,22 @@ soundness. Moving only `mk` cost 5.43% and 2.12%. Moving both cost 26.00%
 and 29.97%. Each contrast uses the same ten-worker baseline.
 [Raw samples, build identities, and certificate checks](bdd-cache-slot-arm64-2026-12-01.json).
 
+## Last use of ARM64 scalar parameters in BDD apply
+
+Oak's native AArch64 emitter can reuse a scalar parameter's callee-saved
+register after the last enclosing statement that mentions it. An input
+read inside a loop keeps its register through the entire loop. On the
+`0dd8313e` solver, BDD apply drops from 548 to 535 instructions, from 56
+to 42 stack accesses and from a 272-byte to a 240-byte frame.
+
+Across 72 paired complete proof requests per law with twelve native
+workers, the median CPU change was -1.14% for subtype completeness
+and -0.79% for soundness. Retired instructions fell
+0.89% and 1.02%, respectively. The 95% sign intervals
+for CPU were -2.03% to +0.26% and -2.50% to +0.93%.
+The exact printed verdicts, BDD node counts and binary LRAT records matched.
+[Worker placement, sample distributions and raw measurements](scalar-parameter-lifetimes-arm64-2026-12-01.json).
+
 ## Reusing ARM64 argument registers in BDD apply
 
 Oak's native AArch64 emitter can assign scalar locals to x2–x7 after the
