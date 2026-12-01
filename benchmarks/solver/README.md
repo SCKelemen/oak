@@ -372,6 +372,17 @@ for dense ranges and a hash table for wider ranges. The validator alone took
 microseconds. Standalone calls on small sparse maps took up to 14 nanoseconds
 longer in the recorded run. [Variable-map measurements](variable-map-admission-arm64-2026-11-29.json).
 
+During the first bitmap scan, the validator also tracks whether IDs above
+32,767 arrive in strictly increasing or decreasing order. Either condition
+establishes uniqueness for those IDs. A change of direction or equality
+preserves the full range check. On 65,536 ascending sparse IDs, median
+validation time over eleven pairs went from 12.49 to 0.18 ms on macOS ARM64,
+15.14 to 0.15 ms on Linux ARM64 and 33.59 to 0.16 ms in Node's Wasm engine.
+The low-window bitmap still detects low-ID duplicates across leaves and select
+slots. For 8,192 shuffled IDs the fallback used 0.63% more Wasmtime fuel.
+The end-to-end benchmark is `BenchmarkOakOrderedVariableMap`.
+[Paired samples, frame hashes and Wasmtime fuel](ordered-variable-map-arm64-wasm-2026-12-01.json).
+
 The table compares revision `6d2c86d5` with the growing gate table, variable-map
 validator, streaming proof reader and ARM64 inliner changes together. The
 native backend compiled the four SAT workers listed above. The times are CPU

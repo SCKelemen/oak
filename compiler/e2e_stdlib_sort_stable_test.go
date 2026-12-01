@@ -93,6 +93,8 @@ func TestE2EStdlibSortStableByMatchesGo(t *testing.T) {
 		{"unstable_merge", "compare(items[left - u32(1)], scratch[right - u32(1)]) == Ordering.Greater", "compare(items[left - u32(1)], scratch[right - u32(1)]) != Ordering.Less"},
 		{"skip_last_scratch_copy", "while j < right {", "while j + u32(1) < right {"},
 		{"skip_leftover_right", "while right > u32(0) {", "while right > u32(1) {"},
+		{"skip_partial_pair", "while width < n - lo {", "while width <= (n - lo) / u32(2) {"},
+		{"skip_final_pass", "while width < n {", "while width < n && width < n - width {"},
 		{"overestimate_workspace", "previous < tail ? tail | previous", "n / u32(2)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

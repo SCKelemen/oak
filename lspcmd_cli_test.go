@@ -18,8 +18,19 @@ func TestLspAcceptsLanguageClientFlags(t *testing.T) {
 	saved := os.Stdin
 	os.Stdin = reader
 	t.Cleanup(func() { os.Stdin = saved })
-	exit := `{"jsonrpc":"2.0","method":"exit"}`
-	fmt.Fprintf(writer, "Content-Length: %d\r\n\r\n%s", len(exit), exit)
+	// A client that leaves in order: the server answers an exit that no
+	// shutdown came before with status 1, as the protocol says it must
+	// (Language Server Protocol 3.17, "Exit Notification"), and this test
+	// is about the flags, not about a client that goes away mid-session.
+	// https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#exit
+	for _, message := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"processId":null,"rootUri":null,"capabilities":{}}}`,
+		`{"jsonrpc":"2.0","method":"initialized","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"shutdown"}`,
+		`{"jsonrpc":"2.0","method":"exit"}`,
+	} {
+		fmt.Fprintf(writer, "Content-Length: %d\r\n\r\n%s", len(message), message)
+	}
 	writer.Close()
 	if code, out := oak(t, "lsp", "--stdio", "--clientProcessId=1"); code != 0 {
 		t.Fatalf("oak lsp --stdio --clientProcessId=1: exit %d\n%s", code, out)

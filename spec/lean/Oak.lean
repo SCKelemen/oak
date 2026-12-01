@@ -328,6 +328,7 @@ import Oak.Stdlib.SortDedupLaws
 import Oak.Stdlib.SortStableLaws
 import Oak.Stdlib.SortStableInsertion
 import Oak.Stdlib.SortStablePair
+import Oak.Stdlib.SortStablePasses
 import Oak.Stdlib.TensorLaws
 import Oak.Views
 import Oak.Stdlib.StridedExtracted
@@ -442,6 +443,7 @@ import Oak.BDDUnique
 import Oak.BDDUniqueInit
 import Oak.BDDUniqueARM64Key
 import Oak.BDDUniqueARM64Probe
+import Oak.BDDUniqueARM64Hit
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence
