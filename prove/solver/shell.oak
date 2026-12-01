@@ -896,7 +896,8 @@ prove_file_contents: (file_bytes: [*]u8, nbytes: u32, cases: u32, budget: u32, l
   // the file is parsed again with.
   nwords: u32 = (nbytes + GEN_MAX + u32(3)) / u32(4)
   words_raw: c.Ptr = malloc(c.Size((nwords + u32(1)) * u32(4)))
-  par: Par = par_layout()
+  // Sized for the source with its generated obligations.
+  par: Par = par_layout_for(nbytes + GEN_MAX)
   par_raw: c.Ptr = malloc(c.Size(par.total * u32(4)))
   arena_words: u32 = (nbytes + GEN_MAX) * u32(16) + u32(16384)
   arena_raw: c.Ptr = malloc(c.Size(arena_words * u32(4)))

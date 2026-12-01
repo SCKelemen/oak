@@ -122,6 +122,13 @@ PROTO_WORDS: u32 = 20
 // the declaration's first token and the reason it failed.
 PX_SKIPS: u32 = 256
 PX_STATE_WORDS: u32 = 64
+// The capacities above are for a source of up to PX_SCALE_BYTES bytes
+// (about 0.3 to 0.45 tokens a byte); par_layout_for multiplies the ones
+// that grow with the source (every table but the frames, the protocols
+// and their extra words) by one more for each further PX_SCALE_BYTES, up
+// to PX_SCALE_MAX times.
+PX_SCALE_BYTES: u32 = 131072
+PX_SCALE_MAX: u32 = 32
 
 // State words.
 PS_FAILED: u32 = 0
@@ -196,28 +203,65 @@ Par: type = struct {
   skips_at: u32,
   state_at: u32,
   total: u32,
-  out_total: u32
+  out_total: u32,
+  // The capacities of the tables that grow with the source.
+  cap_tokens: u32,
+  cap_strings: u32,
+  cap_pool: u32,
+  cap_types: u32,
+  cap_funcs: u32,
+  cap_params: u32,
+  cap_records: u32,
+  cap_fields: u32,
+  cap_adts: u32,
+  cap_variants: u32,
+  cap_nodes: u32,
+  cap_lists: u32,
+  cap_acc: u32,
+  cap_skips: u32
 }
 
-par_layout: (): Par {
+// par_layout: the workspace for a source of up to PX_SCALE_BYTES bytes.
+par_layout: (): Par = par_layout_for(u32(0))
+
+// par_layout_for: the workspace for a source of up to n bytes (the
+// generated obligations included): the default capacities times
+// 1 + n / PX_SCALE_BYTES, at most PX_SCALE_MAX.
+par_layout_for: (n: u32): Par {
+  steps: u32 = n / PX_SCALE_BYTES
+  k: u32 = steps >= PX_SCALE_MAX ? { PX_SCALE_MAX } | { steps + u32(1) }
+  cap_tokens: u32 = PX_TOKENS * k
+  cap_strings: u32 = PX_STRINGS * k
+  cap_pool: u32 = PX_POOL_WORDS * k
+  cap_types: u32 = PX_TYPES * k
+  cap_funcs: u32 = PX_FUNCS * k
+  cap_params: u32 = PX_PARAMS * k
+  cap_records: u32 = PX_RECORDS * k
+  cap_fields: u32 = PX_FIELDS * k
+  cap_adts: u32 = PX_ADTS * k
+  cap_variants: u32 = PX_VARIANTS * k
+  cap_nodes: u32 = PX_NODES * k
+  cap_lists: u32 = PX_LISTS * k
+  cap_acc: u32 = PX_ACC * k
+  cap_skips: u32 = PX_SKIPS * k
   tokens_at: u32 = 0
-  strings_at: u32 = tokens_at + PX_TOKENS * PX_TOKEN_WORDS
-  pool_at: u32 = strings_at + PX_STRINGS * u32(2)
-  types_at: u32 = pool_at + PX_POOL_WORDS
-  funcs_at: u32 = types_at + PX_TYPES * u32(4)
-  params_at: u32 = funcs_at + PX_FUNCS * u32(8)
-  records_at: u32 = params_at + PX_PARAMS * u32(4)
-  fields_at: u32 = records_at + PX_RECORDS * u32(4)
-  adts_at: u32 = fields_at + PX_FIELDS * u32(4)
-  variants_at: u32 = adts_at + PX_ADTS * u32(4)
-  nodes_at: u32 = variants_at + PX_VARIANTS * u32(4)
-  lists_at: u32 = nodes_at + PX_NODES * u32(8)
-  frames_at: u32 = lists_at + PX_LISTS
+  strings_at: u32 = tokens_at + cap_tokens * PX_TOKEN_WORDS
+  pool_at: u32 = strings_at + cap_strings * u32(2)
+  types_at: u32 = pool_at + cap_pool
+  funcs_at: u32 = types_at + cap_types * u32(4)
+  params_at: u32 = funcs_at + cap_funcs * u32(8)
+  records_at: u32 = params_at + cap_params * u32(4)
+  fields_at: u32 = records_at + cap_records * u32(4)
+  adts_at: u32 = fields_at + cap_fields * u32(4)
+  variants_at: u32 = adts_at + cap_adts * u32(4)
+  nodes_at: u32 = variants_at + cap_variants * u32(4)
+  lists_at: u32 = nodes_at + cap_nodes * u32(8)
+  frames_at: u32 = lists_at + cap_lists
   acc_at: u32 = frames_at + PX_FRAMES * PX_FRAME_WORDS
-  pextra_at: u32 = acc_at + PX_ACC
+  pextra_at: u32 = acc_at + cap_acc
   protos_at: u32 = pextra_at + PX_PEXTRA
   skips_at: u32 = protos_at + PX_PROTOS * PROTO_WORDS
-  state_at: u32 = skips_at + PX_SKIPS * u32(2)
+  state_at: u32 = skips_at + cap_skips * u32(2)
   Par {
     tokens_at: tokens_at,
     strings_at: strings_at,
@@ -238,7 +282,21 @@ par_layout: (): Par {
     state_at: state_at,
     skips_at: skips_at,
     total: state_at + PX_STATE_WORDS,
-    out_total: RAW_HEADER + PX_STRINGS * u32(2) + PX_POOL_WORDS + PX_TYPES * u32(4) + PX_FUNCS * u32(8) + PX_PARAMS * u32(4) + PX_RECORDS * u32(4) + PX_FIELDS * u32(4) + PX_ADTS * u32(4) + PX_VARIANTS * u32(4) + PX_NODES * u32(8) + PX_LISTS + PX_PROTOS * PROTO_WORDS
+    out_total: RAW_HEADER + cap_strings * u32(2) + cap_pool + cap_types * u32(4) + cap_funcs * u32(8) + cap_params * u32(4) + cap_records * u32(4) + cap_fields * u32(4) + cap_adts * u32(4) + cap_variants * u32(4) + cap_nodes * u32(8) + cap_lists + PX_PROTOS * PROTO_WORDS,
+    cap_tokens: cap_tokens,
+    cap_strings: cap_strings,
+    cap_pool: cap_pool,
+    cap_types: cap_types,
+    cap_funcs: cap_funcs,
+    cap_params: cap_params,
+    cap_records: cap_records,
+    cap_fields: cap_fields,
+    cap_adts: cap_adts,
+    cap_variants: cap_variants,
+    cap_nodes: cap_nodes,
+    cap_lists: cap_lists,
+    cap_acc: cap_acc,
+    cap_skips: cap_skips
   }
 }
 
@@ -268,7 +326,7 @@ tok_line: (p: Par, w: [*]u32, i: u32): u32 = w[tok_at(p, i) + u32(3)]
 
 px_push_token: (p: Par, w: [*]u32, kind: u32, start: u32, n: u32, line: u32): () {
   i: u32 = pst(p, w, PS_NTOKENS)
-  i >= PX_TOKENS ? { px_fail(p, w, u32(250)) } | {
+  i >= p.cap_tokens ? { px_fail(p, w, u32(250)) } | {
     at: u32 = tok_at(p, i)
     w[at] = kind
     w[at + u32(1)] = start
@@ -539,7 +597,7 @@ ppool_byte: (p: Par, w: [*]u32, at: u32): u32 = (w[p.pool_at + at / u32(4)] >> (
 
 ppool_push: (p: Par, w: [*]u32, b: u32): () {
   at: u32 = pst(p, w, PS_POOL)
-  at >= PX_POOL_WORDS * u32(4) ? { px_fail(p, w, u32(256)) } | {
+  at >= p.cap_pool * u32(4) ? { px_fail(p, w, u32(256)) } | {
     shift: u32 = (at % u32(4)) * u32(8)
     word: u32 = p.pool_at + at / u32(4)
     w[word] = (w[word] & (NONE ^ (u32(255) << shift))) | (b << shift)
@@ -566,7 +624,7 @@ px_intern: (p: Par, w: [*]u32, src: []u32, start: u32, n: u32): u32 {
     i = i + u32(1)
   }
   found == NONE ? {
-    count >= PX_STRINGS ? { px_fail(p, w, u32(257)) } | {
+    count >= p.cap_strings ? { px_fail(p, w, u32(257)) } | {
       at: u32 = p.strings_at + count * u32(2)
       w[at] = pst(p, w, PS_POOL)
       w[at + u32(1)] = n
@@ -586,7 +644,7 @@ px_intern_token: (p: Par, w: [*]u32, src: []u32, i: u32): u32 = px_intern(p, w, 
 
 px_node: (p: Par, w: [*]u32, kind: u32, a: u32, b: u32, c: u32, vlo: u32, vhi: u32): u32 {
   n: u32 = pst(p, w, PS_NNODES)
-  n >= PX_NODES ? { px_fail(p, w, u32(258)) } | {
+  n >= p.cap_nodes ? { px_fail(p, w, u32(258)) } | {
     at: u32 = p.nodes_at + n * u32(8)
     w[at] = kind
     w[at + u32(1)] = a
@@ -608,7 +666,7 @@ pn_c: (p: Par, w: [*]u32, n: u32): u32 = w[p.nodes_at + n * u32(8) + u32(3)]
 
 px_type: (p: Par, w: [*]u32, kind: u32, a: u32, b: u32): u32 {
   n: u32 = pst(p, w, PS_NTYPES)
-  n >= PX_TYPES ? { px_fail(p, w, u32(259)) } | {
+  n >= p.cap_types ? { px_fail(p, w, u32(259)) } | {
     at: u32 = p.types_at + n * u32(4)
     w[at] = kind
     w[at + u32(1)] = a
@@ -621,7 +679,7 @@ px_type: (p: Par, w: [*]u32, kind: u32, a: u32, b: u32): u32 {
 
 px_acc_push: (p: Par, w: [*]u32, v: u32): () {
   sp: u32 = pst(p, w, PS_ACC_SP)
-  sp >= PX_ACC ? { px_fail(p, w, u32(260)) } | {
+  sp >= p.cap_acc ? { px_fail(p, w, u32(260)) } | {
     w[p.acc_at + sp] = v
     set_pst(p, w, PS_ACC_SP, sp + u32(1))
   }
@@ -632,7 +690,7 @@ px_acc_list: (p: Par, w: [*]u32, base: u32): u32 {
   sp: u32 = pst(p, w, PS_ACC_SP)
   start: u32 = pst(p, w, PS_NLISTS)
   count: u32 = sp - base
-  start + count > PX_LISTS ? { px_fail(p, w, u32(261)) } | {
+  start + count > p.cap_lists ? { px_fail(p, w, u32(261)) } | {
     i: u32 = 0
     while i < count {
       w[p.lists_at + start + i] = w[p.acc_at + base + i]
@@ -646,7 +704,7 @@ px_acc_list: (p: Par, w: [*]u32, base: u32): u32 {
 
 px_add_param: (p: Par, w: [*]u32, name: u32, texpr: u32): () {
   n: u32 = pst(p, w, PS_NPARAMS)
-  n >= PX_PARAMS ? { px_fail(p, w, u32(262)) } | {
+  n >= p.cap_params ? { px_fail(p, w, u32(262)) } | {
     at: u32 = p.params_at + n * u32(4)
     w[at] = name
     w[at + u32(1)] = texpr
@@ -658,7 +716,7 @@ px_add_param: (p: Par, w: [*]u32, name: u32, texpr: u32): () {
 
 px_add_func: (p: Par, w: [*]u32, name: u32, pstart: u32, nparams: u32, ret: u32, body: u32, flags: u32): () {
   n: u32 = pst(p, w, PS_NFUNCS)
-  n >= PX_FUNCS ? { px_fail(p, w, u32(263)) } | {
+  n >= p.cap_funcs ? { px_fail(p, w, u32(263)) } | {
     at: u32 = p.funcs_at + n * u32(8)
     w[at] = name
     w[at + u32(1)] = pstart
@@ -687,7 +745,7 @@ px_set_span: (p: Par, w: [*]u32, start: u32): () {
 
 px_add_field: (p: Par, w: [*]u32, name: u32, texpr: u32): () {
   n: u32 = pst(p, w, PS_NFIELDS)
-  n >= PX_FIELDS ? { px_fail(p, w, u32(264)) } | {
+  n >= p.cap_fields ? { px_fail(p, w, u32(264)) } | {
     at: u32 = p.fields_at + n * u32(4)
     w[at] = name
     w[at + u32(1)] = texpr
@@ -699,7 +757,7 @@ px_add_field: (p: Par, w: [*]u32, name: u32, texpr: u32): () {
 
 px_add_record: (p: Par, w: [*]u32, name: u32, start: u32, count: u32): () {
   n: u32 = pst(p, w, PS_NRECORDS)
-  n >= PX_RECORDS ? { px_fail(p, w, u32(265)) } | {
+  n >= p.cap_records ? { px_fail(p, w, u32(265)) } | {
     at: u32 = p.records_at + n * u32(4)
     w[at] = name
     w[at + u32(1)] = start
@@ -714,7 +772,7 @@ px_add_record: (p: Par, w: [*]u32, name: u32, start: u32, count: u32): () {
 
 px_add_variant: (p: Par, w: [*]u32, name: u32, tag: u32, payload: u32): () {
   n: u32 = pst(p, w, PS_NVARIANTS)
-  n >= PX_VARIANTS ? { px_fail(p, w, u32(266)) } | {
+  n >= p.cap_variants ? { px_fail(p, w, u32(266)) } | {
     at: u32 = p.variants_at + n * u32(4)
     w[at] = name
     w[at + u32(1)] = tag
@@ -726,7 +784,7 @@ px_add_variant: (p: Par, w: [*]u32, name: u32, tag: u32, payload: u32): () {
 
 px_add_adt: (p: Par, w: [*]u32, name: u32, start: u32, count: u32): () {
   n: u32 = pst(p, w, PS_NADTS)
-  n >= PX_ADTS ? { px_fail(p, w, u32(267)) } | {
+  n >= p.cap_adts ? { px_fail(p, w, u32(267)) } | {
     at: u32 = p.adts_at + n * u32(4)
     w[at] = name
     w[at + u32(1)] = start
@@ -2138,7 +2196,7 @@ line_start: (p: Par, w: [*]u32, src: []u32, i: u32): Bool {
 px_recover: (p: Par, w: [*]u32, src: []u32): Bool {
   file: u32 = pfr_at(p, u32(0))
   n: u32 = pst(p, w, PS_NSKIPS)
-  ok: Bool = pst(p, w, PS_SP) >= u32(2) && w[file] == P_BLOCK && w[file + u32(2)] == u32(2) && n < PX_SKIPS
+  ok: Bool = pst(p, w, PS_SP) >= u32(2) && w[file] == P_BLOCK && w[file + u32(2)] == u32(2) && n < p.cap_skips
   ok ? {
     start: u32 = pst(p, w, PS_SNAP_CUR)
     w[p.skips_at + n * u32(2)] = start
