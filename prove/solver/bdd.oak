@@ -466,16 +466,17 @@ terminal_case: (op: u32, x: u32, y: u32): u32 {
   }
 }
 
+cache_slot: (l: Layout, op: u32, x: u32, y: u32): u32 = l.cache_at + (hash3(op, x, y) & l.cmask) * u32(4)
+
 cache_get: (l: Layout, mem: [*]u32, op: u32, x: u32, y: u32): u32 {
-  e: u32 = l.cache_at + (hash3(op, x, y) & l.cmask) * u32(4)
+  e: u32 = cache_slot(l, op, x, y)
   (mem[e] == ((op << u32(28)) | x) && mem[e + u32(1)] == y) ? { mem[e + u32(2)] } | { NONE }
 }
 
-cache_put: (l: Layout, mem: [*]u32, op: u32, x: u32, y: u32, r: u32): () {
-  e: u32 = l.cache_at + (hash3(op, x, y) & l.cmask) * u32(4)
-  mem[e] = (op << u32(28)) | x
-  mem[e + u32(1)] = y
-  mem[e + u32(2)] = r
+cache_put: (slot: u32, mem: [*]u32, op: u32, x: u32, y: u32, r: u32): () {
+  mem[slot] = (op << u32(28)) | x
+  mem[slot + u32(1)] = y
+  mem[slot + u32(2)] = r
 }
 
 push_frame: (l: Layout, mem: [*]u32, sp: u32, op: u32, x: u32, y: u32): () {
@@ -602,7 +603,7 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
             }
           } | {
             r: u32 = mk(l, mem, mem[f + u32(4)], mem[f + u32(7)], result)
-            cache_put(l, mem, op, x, y, r)
+            cache_put(cache_slot(l, op, x, y), mem, op, x, y, r)
             sp = sp - u32(1)
             result = r
           }
@@ -815,7 +816,7 @@ restrict_run: (l: Layout, mem: [*]u32, e0: u32, v: u32, value: u32): u32 {
         }
       } | {
         r: u32 = mk(l, mem, mem[l.var_at + idx], mem[f + u32(2)], mem[f + u32(3)])
-        cache_put(l, mem, OP_RESTRICT, e, key, r)
+        cache_put(cache_slot(l, OP_RESTRICT, e, key), mem, OP_RESTRICT, e, key, r)
         sp = sp - u32(1)
         result = r
         restrict_deliver(l, mem, sp, r)
