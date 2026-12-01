@@ -364,8 +364,8 @@ func leanStrip(src []byte) []byte {
 
 const spaces = " \t\r\f\v"
 
-// leanHead skips the attributes and the modifiers a line starts with.
-func leanHead(line string) string {
+// leanAttributes skips the `@[...]` groups a line starts with.
+func leanAttributes(line string) string {
 	for strings.HasPrefix(line, "@[") {
 		end := strings.IndexByte(line, ']')
 		if end < 0 {
@@ -373,6 +373,19 @@ func leanHead(line string) string {
 		}
 		line = strings.TrimLeft(line[end+1:], spaces)
 	}
+	return line
+}
+
+// leanAttributesOnly reports whether a line holds attributes and nothing
+// else. They belong to the declaration after them.
+func leanAttributesOnly(line string) bool {
+	line = strings.TrimLeft(line, " \t")
+	return strings.HasPrefix(line, "@[") && leanAttributes(line) == ""
+}
+
+// leanHead skips the attributes and the modifiers a line starts with.
+func leanHead(line string) string {
+	line = leanAttributes(line)
 	for again := true; again; {
 		again = false
 		for _, m := range leanModifiers {
@@ -406,23 +419,6 @@ func leanHashCommand(text string) bool {
 	rest, ok := strings.CutPrefix(text, "#")
 	name := strings.TrimLeft(rest, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
 	return ok && name != rest && !continuesWord(name)
-}
-
-// leanAttributesOnly reports whether a line holds attributes and nothing
-// else. They belong to the declaration after them.
-func leanAttributesOnly(line string) bool {
-	line = strings.TrimLeft(line, " \t")
-	if !strings.HasPrefix(line, "@[") {
-		return false
-	}
-	for strings.HasPrefix(line, "@[") {
-		end := strings.IndexByte(line, ']')
-		if end < 0 {
-			return false
-		}
-		line = strings.TrimLeft(line[end+1:], spaces)
-	}
-	return line == ""
 }
 
 // continuesWord reports whether text starts with a letter, a digit or an
@@ -564,10 +560,12 @@ func oakTheorems(src []byte) int {
 //
 // Lean is named by the word `lean` or `lake` standing alone, as a command
 // or in the name of a step, or by a download from the leanprover
-// organization. A path, a file name or the name of a test that contains the
-// word does not name it. Naming is not running, either way: a job that
-// reaches a tool only through a script, with nothing in its own text to say
-// so, is not counted, and a job that names a tool and does not start it is.
+// organization. A path, a file name, a variable or the name of a test that
+// contains the word does not name it.
+//
+// Naming is not running, either way: a job that reaches a tool only through
+// a script, with nothing in its own text to say so, is not counted, and a
+// job that names a tool and does not start it is.
 var checkers = []struct {
 	tool  string
 	model bool // a model checker, which gate G16 retires
@@ -577,7 +575,7 @@ var checkers = []struct {
 	{"Apalache", true, regexp.MustCompile(`(?i)apalache`)},
 	{"Stateright", true, regexp.MustCompile(`(?i)stateright`)},
 	{"Sail", false, regexp.MustCompile(`(?i)sail`)},
-	{"Lean", false, regexp.MustCompile(`(?i)(^|[\s;&|(])(lake|lean)(\s|$)|leanprover`)},
+	{"Lean", false, regexp.MustCompile(`(?i)(^|[\s;&|("'])(lake|lean)([\s;&|)"',.:]|$)|leanprover`)},
 }
 
 // addWorkflow counts the jobs of one workflow file and, for each tool, those
