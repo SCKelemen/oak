@@ -851,6 +851,11 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 				return 0, fmt.Sprintf("the float intrinsic %s with %d arguments", ident.Value, len(args)), false
 			}
 			typ := floatType
+			if typ < 0 {
+				// With no typed argument the call is an f64, as the checker
+				// types it (docs/spec/20-types.md section 11.3.2).
+				typ, _, _ = w.typeID(&oakType{kind: oakScalar, width: 64, float: true})
+			}
 			if code >= 2 && code <= 6 {
 				typ = w.scalarType(1, false)
 			}

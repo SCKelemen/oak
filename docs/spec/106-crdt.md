@@ -420,10 +420,12 @@ any. A delete moves nothing. `seq_merge` is one pass; `seq_index` as
 above.
 
 **Tombstones are permanent.** A node costs 40 bytes from its insertion
-on, deleted or not, and nothing reclaims it: dropping a deleted node is
-sound only when no replica can still insert next to it (causal stability),
-which needs a stability frontier over a known membership that the caller
-would have to supply. `Full` is back-pressure.
+on, deleted or not, and nothing reclaims it. Causal stability (section
+15.11) is not enough for a sequence: the insert rule names a deleted node
+as a parent or a right origin however long ago every replica saw the
+delete, so a replica that dropped one could not apply the next insert
+beside it. Section 15.11 says what would be needed. `Full` is
+back-pressure.
 
 **Tested, model-checked, proved.** The state lattice is proved as a model
 (section 9). Over the extracted code, `seq_valid` is proved to decide the
@@ -442,7 +444,7 @@ Fugue's non-interleaving was found (section 13, rows 12 to 14).
 **Not provided** (follow-ups): an order-statistic tree over a slab with
 `u32` links, for positions and inserts in `O(log n)`; the FugueMax order;
 run-length coding in the encoding (section 14.6); tombstone reclamation
-under causal stability;
+(section 15.11 says why causal stability alone does not give it);
 rich-text marks; a move operation; a JSON document type.
 
 ## 7. Deltas
@@ -1294,7 +1296,7 @@ Division of labor, and its limits:
 | `AESeq` | sequence (Fugue): nodes `[id, parent, side]` and deleted ids; inserts at every visible position, deletes of every visible element; the document order as the recursive traversal | every delivered element is in the order exactly once; the document is exactly the delivered elements no delivered delete names; every element lies after the neighbor it was inserted after and before the one it was inserted before (intention preservation); `NonInterleaving` (forward: the earliest element with a given left origin directly follows it) | as above (2 replicas with 4 operations and 3 replicas with 3: safety only) |
 | `AEOrMap` | observed-remove map with register values over the same dots and context; a put is a dotted event, a key removal is not | a key is present exactly when a delivered put of it is unobserved by every delivered put and removal, and its siblings are exactly those puts: observed-remove, update-wins, other keys untouched | as above (3 replicas with 3 operations: safety only) |
 | `DeltaReplication` (`DRGCounter`, `DROrSet`) | Almeida et al. 2018, Algorithm 2: buffer, sequence numbers, acks, garbage collection, crash of volatile state, full-state fallback | the three above, and `AckSound` (what was buffered below an acknowledged number has reached the acknowledger) | `Converges` under weak fairness of sending and strong fairness of receipt, G-Counter with one operation only |
-| `CausalSync` (`CSOrSet`, `CSGCounter`) | the layer of section 15, action for action: `sync_record`; `sync_send` (the interval or the full state) and a sender that sends ahead of the acknowledgements; `sync_receive` with its refusal, its duplicate rule and the log cut after a full state; `sync_ack` with the send that follows a refusal; `sync_collect`; a full log dropping its oldest record; a crash that loses the log, the acknowledged counters and, optionally, `seen`. The network is a set (duplication, reordering) with loss | the three above, and `CausalMerging` (every join so far met the causal delta-merging condition), `SeenSound` (a replica holds everything the sender held at the change it has `seen`), `LogCovers` (the log is exactly the deltas of the changes `base .. next - 1`), `Numbered`, `QuiescentEqual` (replicas that have applied each other's every change are equal); for the set, `Bound` (**at most one entry per actor per element, at every replica, in every reachable state**) and `VectorContext` (the context is a version vector) | `Converges` under weak fairness of sending and strong fairness of receipt and acknowledgement, G-Counter: one operation with loss and any number of crashes; two operations with one crash that loses `seen`, without loss |
+| `CausalSync` (`CSOrSet`, `CSGCounter`) | the layer of section 15, action for action: `sync_record`; `sync_send` (the interval or the full state; with `Echo = TRUE` the echo message and the interval that stops at the echo, section 15.12) and a sender that sends ahead of the acknowledgements; `sync_receive` with its refusal, its duplicate rule, the log cut after a full state and, with `Echo = TRUE`, the echo it keeps and the echo message it takes or refuses; `sync_ack` with the send that follows a refusal; `sync_collect`; a full log dropping its oldest record; a crash that loses the log, the acknowledged counters, the echoes and, optionally, `seen`. The network is a set (duplication, reordering) with loss | the three above, and `CausalMerging` (every join so far met the causal delta-merging condition), `SeenSound` (a replica holds everything the sender held at the change it has `seen`), `LogCovers` (the log is exactly the deltas of the changes `base .. next - 1`), `Numbered`, `QuiescentEqual` (replicas that have applied each other's every change are equal), `EchoSound` (what a replica held at the end of a neighbor's echo is what it held at its start joined with things that neighbor holds); for the set, `Bound` (**at most one entry per actor per element, at every replica, in every reachable state**) and `VectorContext` (the context is a version vector) | `Converges` under weak fairness of sending and strong fairness of receipt and acknowledgement, G-Counter: one operation with loss and any number of crashes; two operations with one crash that loses `seen`, without loss |
 | `CausalContext` | vector plus cloud, compaction | `Exact` (covered dots are the observed dots), `CompactPreserves` | — |
 | `Hlc` | Kulkarni et al. 2014, figure 5, clocks within a skew | `BoundedDrift` (`l - pt <= Skew`), `CounterBounded`, `Dominates`, `Increases` | — |
 
@@ -1322,8 +1324,9 @@ clause after the Lean definitions):
 | `seq_index`, `seq_read` (the document order) | — (not modeled) | `AESeq!Order`, `Visible`, `Agrees`, `NonInterleaving` |
 | `ctx_add`, `ctx_compact` | `Context`, `compact_ext` | `CausalContext!Observe`, `Compact` |
 | `sync_record`, `sync_collect`, the log and its overflow | — (tested, not modeled) | `CausalSync!Record`, `GC`, `Trim`, `LogCovers` |
-| `sync_send` | — | `CausalSync!Send`, `SendAhead`, `Message` |
-| `sync_receive` | `Semilattice.apply_interval`, `Sync.Inv.interval`, `Sync.Inv.join` | `CausalSync!Deliver`, `Refuses`, `CausalMerging`, `SeenSound` |
+| `sync_send` | — | `CausalSync!Send`, `SendAhead`, `Message`, `EchoMsg`, `IntervalTo` |
+| `sync_receive` | `Semilattice.apply_interval`, `Sync.Inv.interval`, `Sync.Inv.join` | `CausalSync!Deliver`, `DeliverEcho`, `Refuses`, `CausalMerging`, `SeenSound` |
+| `sync_echo`, the echo per neighbor (section 15.12) | — | `CausalSync!Echoed`, `InEcho`, `BelowEcho`, `EchoSound` |
 | `sync_ack_encode`, `sync_ack` | — | `CausalSync!Ack`, `Acked` |
 | the per-actor entry bound (sections 7, 11, 15.1) | `Sync.Bounded`, `Sync.Inv.bounded`, `interval_bounded` | `CSOrSet!Bound`, `VectorContext` |
 | `hlc_now`, `hlc_recv` (packed word) | `hlc_now_spec`, `hlc_recv_dominates` | `Hlc!Send`, `Recv` (the pair) |
@@ -1365,15 +1368,28 @@ load:
 | Hlc | Nodes = {1, 2, 3},MaxPt = 2,Skew = 1,MaxEvents = 4 | TypeOK Bounded BoundedDrift CounterBounded Dominates LastSane Increases | ok | 35564 | 2s |
 | DRGCounter | Replicas = {1, 2},MaxOps = 2 | NoInvention SEC TypeProperty AckSound Monotone | ok | 670017 | 33s |
 | DROrSet | Replicas = {1, 2},MaxOps = 2,Elems = {1} | NoInvention SEC TypeProperty AckSound Monotone | ok | 1016273 | 65s |
-| CSOrSet | Replicas = {1, 2},Writers = {1, 2},MaxOps = 2,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1 | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual Bound VectorContext | ok | 206656 | 24s |
-| CSGCounter | Replicas = {1, 2},Writers = {1, 2},MaxOps = 1,SeenDurable = FALSE,Loss = TRUE,MaxFaults = 0 | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual Monotone Converges | ok | 3373 | 16s |
-| CSOrSet | Replicas = {1, 2},Writers = {1, 2},MaxOps = 2,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 0 | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual Bound VectorContext Monotone | ok | 1508845 | 66s |
-| CSOrSet | Replicas = {1, 2},Writers = {1},MaxOps = 3,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1 | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual Bound VectorContext Monotone | ok | 18819926 | 687s |
-| CSOrSet | Replicas = {1, 2, 3},Writers = {1},MaxOps = 1,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1 | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual Bound VectorContext Monotone | ok | 163707 | 26s |
-| CSGCounter | Replicas = {1, 2},Writers = {1},MaxOps = 2,SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1 | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual Monotone Converges | ok | 22974 | 309s |
+| CSOrSet | Replicas = {1, 2},Writers = {1, 2},MaxOps = 2,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1,Echo = FALSE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Bound VectorContext | ok | 206656 | 7s |
+| CSGCounter | Replicas = {1, 2},Writers = {1, 2},MaxOps = 1,SeenDurable = FALSE,Loss = TRUE,MaxFaults = 0,Echo = FALSE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Monotone Converges | ok | 3373 | 39s |
+| CSOrSet | Replicas = {1, 2},Writers = {1, 2},MaxOps = 2,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1,Echo = TRUE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Bound VectorContext | ok | 115606 | 5s |
+| CSGCounter | Replicas = {1, 2},Writers = {1, 2},MaxOps = 1,SeenDurable = FALSE,Loss = TRUE,MaxFaults = 0,Echo = TRUE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Monotone Converges | ok | 4045 | 34s |
+| CSOrSet | Replicas = {1, 2},Writers = {1},MaxOps = 3,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1,Echo = FALSE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual Bound VectorContext Monotone | ok | 18819926 | 687s |
+| CSOrSet | Replicas = {1, 2},Writers = {1, 2},MaxOps = 2,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 0,Echo = FALSE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Bound VectorContext Monotone | ok | 1508845 | 86s |
+| CSOrSet | Replicas = {1, 2, 3},Writers = {1},MaxOps = 1,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1,Echo = FALSE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Bound VectorContext Monotone | ok | 163707 | 15s |
+| CSGCounter | Replicas = {1, 2},Writers = {1},MaxOps = 2,SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1,Echo = FALSE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Monotone Converges | ok | 22974 | 404s |
+| CSOrSet | Replicas = {1, 2},Writers = {1, 2},MaxOps = 2,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 0,Echo = TRUE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Bound VectorContext Monotone | ok | 1684347 | 92s |
+| CSOrSet | Replicas = {1, 2, 3},Writers = {1},MaxOps = 1,Elems = {1},SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1,Echo = TRUE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Bound VectorContext Monotone | ok | 256217 | 17s |
+| CSGCounter | Replicas = {1, 2},Writers = {1},MaxOps = 2,SeenDurable = FALSE,Loss = FALSE,MaxFaults = 1,Echo = TRUE | NoInvention SEC TypeProperty CausalMerging SeenSound LogCovers Numbered QuiescentEqual EchoSound Monotone Converges | ok | 21811 | 334s |
 
-The `CausalSync` rows (the first two are in the quick run, the others in
-the full one) have four more constants. `Writers` are the replicas that
+The `CausalSync` rows (the first four are in the quick run, the others
+in the full one) were run again for section 15.12 on a loaded machine,
+which is where their times come from, except the three-operation row:
+it is the earlier run, made before `Echo` and `EchoSound` existed, and
+was not repeated (with `Echo = FALSE` the echoes stay empty, and the five
+rows that were repeated have the state counts they had). That instance
+was not run with `Echo = TRUE`. The `CausalSync` rows have five more constants. `Echo = TRUE` is the
+layer with the echoes of section 15.12; `Echo = FALSE` keeps every echo
+empty and is the layer without them, with the state counts it had before
+the constant existed. `Writers` are the replicas that
 mutate; the others only relay. `SeenDurable = FALSE` lets a crash lose
 `seen`. `Loss = TRUE` lets the network drop messages: the safety runs
 leave it out, because a message that is never received is lost already
@@ -1390,7 +1406,8 @@ code may send a prefix. Liveness is stated with strong fairness of every
 receipt and, separately, of the receipts that are applied: the network
 is a set that never forgets, so without the second condition a network
 that delivered one refused message forever, and never the one the
-receiver is waiting for, would count as fair. With two operations and
+receiver is waiting for, would count as fair; an echo message is a
+message like the others in both conditions. With two operations and
 loss the liveness check did not finish in the time available (914,536
 distinct states, eight fairness conditions) and is not claimed.
 
@@ -1417,7 +1434,7 @@ collecting an unacknowledged delta does not break safety in Algorithm 2,
 because the fallback then sends the full state; it costs bandwidth, not
 correctness, and is caught as soon as the fallback is weakened too.
 
-For `CausalSync`, seven more, each checked against the statement it
+For `CausalSync`, nine more, each checked against the statement it
 breaks rather than against the whole list. A receiver that applies an
 interval wherever it starts violates `Bound` — TLC's trace is the history
 of section 7: an add, its removal and a second add at one replica, the
@@ -1430,7 +1447,12 @@ receiver's log (three replicas: the third never gets the change) each
 violate `SeenSound` and `QuiescentEqual`. A crash that loses the sequence
 number violates `QuiescentEqual`: the neighbors take the renumbered
 changes for duplicates, which is the paper's reason for keeping the
-counter durable. None survives. In particular the early collection that
+counter durable. With `Echo = TRUE` and two writers, an echo extended
+over the changes a replica numbered between two receives from its
+neighbor violates `EchoSound` (the neighbor is told that a change of the
+replica's own is one it sent), and an echo message taken although it
+starts after what its receiver has applied violates `SeenSound`. None
+survives. In particular the early collection that
 Algorithm 2's fallback masks is caught here, because this module keeps
 the log's base explicitly, as the Oak code does, instead of reading it
 off the buffer.
@@ -1453,7 +1475,7 @@ which is what the mutation shows.
 | 2P-Set | 8 bytes per element added plus 8 per element removed | elements ever added | tombstones |
 | LWW-Element-Set | 24 bytes per element ever touched | elements ever touched | removed elements keep their record |
 | OR-Set | 16 bytes per entry, 8 per actor, 8 per cloud dot | live elements; at most one entry per actor per element once that actor's earlier deltas have arrived (section 7), and at every step under the anti-entropy layer (section 15) | nothing: a removal frees its entries |
-| Remove-wins set | 16 bytes per entry, 8 per actor, 8 per cloud dot | elements ever added or removed; at most one entry per actor per element once that actor's earlier deltas have arrived (section 7), and at every step under section 15 | one entry per element ever touched: a removal is an entry |
+| Remove-wins set | 16 bytes per entry, 8 per actor, 8 per cloud dot | elements ever added or removed; at most one entry per actor per element once that actor's earlier deltas have arrived (section 7), and at every step under section 15 | one entry per element ever touched: a removal is an entry, until it is causally stable and `rwset_forget_delta` removes it (section 15.11) |
 | MV-Register | 16 bytes per sibling (at most one per actor), 8 per actor | concurrent writers | nothing |
 | OR-Map | 16 bytes per entry, 8 per actor, 8 per cloud dot, for the whole map (one shared context) | live keys times: concurrent writers (register), live elements times concurrent adders (set), contributing actors (counter); at most one entry per actor per key, or per key and element, once that actor's earlier deltas have arrived (section 7), and at every step under section 15 | nothing: a key removal frees the key's entries |
 | Sequence | 40 bytes per node, 8 per actor; derived, not state: an index of 16 bytes per node of capacity plus 8, and 24 bytes per node of scratch during a rebuild | elements ever inserted | every node: a deleted element keeps its 40 bytes (tombstone) |
@@ -1584,7 +1606,7 @@ stress-tested here.
 | 42 | automerge/automerge-perf, `README.md`, branch `master`; josephg/editing-traces, `sequential_traces/README.md`. | Character-level editing trace of a paper | **Adopted** (benchmark input) | CC BY 4.0; 259,778 edits; the common yardstick |
 | 43 | Jahns. crdt-benchmarks, `README.md`, branch `main`. github.com/dmonad/crdt-benchmarks | Benchmark B4 and published results | Noted | Figures in section 4 |
 | 44 | Almeida, Shoker, Baquero (row 5), §6, Definitions 4–6, Proposition 2, Corollary 1; §6.1, Algorithm 2 and Proposition 3. (Full text, read again for section 15.) | Delta-intervals; the causal delta-merging condition; anti-entropy with a durable sequence number, a volatile delta buffer and acknowledgement map, garbage collection, and the full state when the buffer does not reach back | **Adopted** (section 15) | Makes every reachable state one that full-state merges produce, which is what the per-actor entry bound needs; the receiver checks the condition itself, intervals travel record by record, and a received full state cuts the log instead of entering it |
-| 45 | Enes, Almeida, Baquero, Leitão. "Efficient Synchronization of State-based CRDTs." ICDE 2019, arXiv:1803.02750. (**Not read for this work**; cited for the two optimizations it is known for.) | Avoiding back-propagation of a delta to the neighbor it came from; removing redundant state from received delta-groups | Follow-up | The layer relays a received delta to every neighbor, its sender included (section 15.8) |
+| 45 | Enes, Almeida, Baquero, Leitão. "Efficient Synchronization of State-based CRDTs." ICDE 2019, arXiv:1803.02750. (Section IV's paragraph on back-propagation read for section 15.12; **the rest not read**, and cited for the two optimizations it is known for.) | Avoiding back-propagation of a delta to the neighbor it came from; removing redundant state from received delta-groups | Follow-up | Back-propagation is avoided with one interval per neighbor instead of the paper's origin per buffer entry (section 15.12); redundant state is removed by the record, not within one (section 15.8) |
 
 ---
 
@@ -2110,10 +2132,10 @@ changed only by the `_delta` mutators, each followed by `sync_record`, and
 by `sync_receive`; a `dots_apply_delta` or `dots_merge` beside the layer
 is a change the layer has not numbered.
 
-The sequence (section 6.1) is not covered: its deltas are not dot-store
-deltas, and it refuses out-of-order deltas on its own. The counters,
-registers and sorted sets have no per-actor bound to protect and need no
-layer; their deltas may arrive in any order.
+The sequence (section 6.1) travels under the same algorithm with its own
+records and messages (15.10): its deltas are not dot-store deltas. The
+counters, registers and sorted sets have no per-actor bound to protect and
+need no layer; their deltas may arrive in any order.
 
 ### 15.2 State, and what must be durable
 
@@ -2125,6 +2147,7 @@ All of it is the caller's storage.
 | `SyncLog.next`, the number of the next change | `c` | **must** | stored no later than the state it numbers: a stored `next` may be ahead of the stored state, never behind; both are stored before any message that reflects them is sent, an acknowledgement included: it is sent only once the state it acknowledges is stored |
 | the log: the slots, `SyncLog.base`, `SyncLog.slots` | `D` | no | after a restart `sync_open(next)`: empty, starting at `next` |
 | `acked[j]`, per neighbor: what `j` has acknowledged | `A` | no | zero after a restart, which makes the next send to `j` a full state |
+| `echo[j]`, per neighbor: the latest run of this replica's changes that are what `j` sent it (15.12) | — | no | empty after a restart |
 | `seen[i]`, per neighbor: the changes of `i` applied here | — | may | kept, it must not be ahead of the stored state (store the state first); lost, it restarts at zero: the replica refuses intervals until a full state arrives, and its refusal asks for one |
 
 `next` must be durable for the reason the paper gives: a replica that
@@ -2147,8 +2170,9 @@ replica no longer has. Such a replica must rejoin under a new actor index.
 | --- | --- |
 | `sync_open(next): SyncLog` | the log of a replica that starts (`next` 0) or restarts with its durable sequence number |
 | `sync_record(slots, log, delta, dead): Result[SyncLog, Error]` | numbers the change a `_delta` mutator made and logs its delta; `delta` is the mutator's result, `dead` the buffer it wrote the replaced entries to |
-| `sync_send(dst, slots, log, acked, entries, vv): Result[SyncSent, Error]` | writes the message for one neighbor: nothing, the deltas from `acked` on, or the full state |
-| `sync_receive(entries, count, vv, slots, log, seen, src, scratch, scratch_vv): Result[SyncReceipt, Error]` | applies a deltas or state message from one neighbor, or refuses it |
+| `sync_send(dst, slots, log, to, acked, echo, entries, vv): Result[SyncSent, Error]` | writes the message for the neighbor named `to`: nothing, the deltas from `acked` on (up to that neighbor's echo), the echo message, or the full state |
+| `sync_receive(entries, count, vv, slots, log, actor, seen, src, scratch, scratch_vv): Result[SyncReceipt, Error]` | applies a deltas, state or echo message from one neighbor, or refuses it; `actor` is this replica's own name |
+| `sync_echo(echo, before, after): SyncEcho` | a neighbor's echo after a receive from it: `before` is the log passed to `sync_receive`, `after` the log in its receipt (15.12) |
 | `sync_ack_encode(dst, seen, refused): Result[u32, Error]` | writes the acknowledgement of a receipt |
 | `sync_ack(log, acked, src): Result[SyncAcked, Error]` | reads a neighbor's acknowledgement: the neighbor's new counter, and whether it refused |
 | `sync_collect(slots, log, acked): Result[SyncLog, Error]` | drops the records every neighbor has acknowledged; `acked` is one counter per neighbor |
@@ -2156,12 +2180,16 @@ replica no longer has. Such a replica must rejoin under a new actor index.
 `SyncSlot = { seq, key, dot }` is one entry of one logged delta (24 bytes);
 `SyncLog = { next, base, slots }`; `SyncSent = { bytes, hi, full }`;
 `SyncReceipt = { count, log, seen, refused }`; `SyncAcked = { acked,
-refused }`. The neighbors, their order in `acked` and the transport are the
-caller's; the layer does not name replicas. One exchange:
+refused }`; `SyncEcho = { lo, hi }`. The neighbors, their order in `acked`
+and the transport are the caller's. The layer names a replica in one
+place: an echo message carries the name of its addressee (15.12), which is
+what `to` and `actor` are — the replica's actor index, or any number the
+replicas agree on. One exchange:
 
 ```
-sender    sync_send(dst, slots[0:log.slots], log, acked[j], entries[0:count], vv)
-receiver  receipt = sync_receive(entries, count, vv, slots, log, seen[i], bytes, scratch, scratch_vv)
+sender    sync_send(dst, slots[0:log.slots], log, j, acked[j], echo[j], entries[0:count], vv)
+receiver  receipt = sync_receive(entries, count, vv, slots, log, own name, seen[i], bytes, scratch, scratch_vv)
+          echo[i] = sync_echo(echo[i], log, receipt.log)
           count, log, seen[i] = receipt.count, receipt.log, receipt.seen
           sync_ack_encode(dst, receipt.seen, receipt.refused)
 sender    a = sync_ack(log, acked[j], bytes);  acked[j] = a.acked
@@ -2175,7 +2203,7 @@ the state nor the log nor the destination buffer (the scratch of
 
 ### 15.4 Messages
 
-Three encodings in the conventions of section 14.3 (a version byte `01`, a
+Four encodings in the conventions of section 14.3 (a version byte `01`, a
 type byte, canonical LEB128 integers). A decoder accepts exactly what an
 encoder writes for the same replica count, checks everything before its
 first store and never traps.
@@ -2199,6 +2227,11 @@ refuses, and a state with a cloud. A full state is the interval `[0, hi)`.
 1: the receiver has applied the sender's changes below `n`; 1 when it
 refused a message that started after `n`.
 
+**Echo** (`10`): `[version type to lo hi]`: the sender's changes
+`lo .. hi - 1` are what the replica named `to` sent it (15.12). A decoder
+refuses a replica other than `to`, `lo >= hi`, `hi` above `2^63 - 1`, a
+missing integer and a trailing byte (`Invalid`).
+
 Replica 0 of two adds 7, removes it, and adds it again: three changes,
 under the dots (0, 1), none, and (0, 2).
 
@@ -2218,6 +2251,8 @@ under the dots (0, 1), none, and (0, 2).
 
 01 0C 03 00                 acknowledged below 3
 01 0C 01 01                 refused: this replica is at 1
+
+01 10 00 01 02              to replica 0: my change 1 is what you sent
 ```
 
 A deltas message carries the interval record by record, not joined into
@@ -2242,8 +2277,16 @@ fails for lack of room: what a small log costs is full-state sends.
 buffer; `Overflow` when `next` is `2^63 - 1`; `Invalid` for a delta no
 mutator produces (a zero dot, removed entries out of order).
 
-**Sending** (`sync_send`), for a neighbor whose counter is `acked`:
+**Sending** (`sync_send`), for a neighbor whose counter is `acked` and
+whose echo is `[echo.lo, echo.hi)`. An echo that is empty or ends after
+`next` is ignored. In this order:
 
+- `echo.lo <= acked < echo.hi`: the **echo message** for
+  `[acked, echo.hi)`, addressed to `to`; `hi` is `echo.hi`. Neither the
+  log nor the state is read, so this holds also when `acked < base`.
+  `Full` when `dst` is shorter than the message.
+- `base <= acked < echo.lo`: the records from `acked` on, as below, but
+  none at or after `echo.lo`.
 - `acked >= next`: nothing; `bytes` is 0.
 - `acked < base`: the log does not reach back that far (after a restart,
   after the log dropped records): the **full state**, numbered `next`.
@@ -2261,7 +2304,11 @@ safe choice; a sender may pass a later one to send ahead of the
 acknowledgements, and then learns from a refusal where the neighbor is.
 
 **Receiving** (`sync_receive`), with `seen` the changes of this neighbor
-already applied:
+already applied. An **echo message** is handled apart: `Invalid` when it
+is malformed, empty, or addressed to another replica than `actor`; then
+`ShapeMismatch` as in step 1; then it is refused when `lo > seen`, and
+otherwise `seen` becomes the greater of itself and `hi`. The state and the
+log are not touched. For the other two messages:
 
 1. The bytes are checked (`Invalid`, `ActorOutOfRange`), then the sizes
    (`ShapeMismatch` when `count` or `log.slots` exceeds its storage).
@@ -2295,9 +2342,15 @@ already applied:
    `seen` at that record, which is sent again. Between replicas that
    follow this protocol with stores sized to the bound, every record fits.
 
+**Keeping the echo.** After every successful `sync_receive` from neighbor
+`i` the receiver sets `echo[i] = sync_echo(echo[i], log, receipt.log)`: a
+receive that numbered nothing leaves the echo; the run it numbered,
+`[log.next, receipt.log.next)`, extends a non-empty echo that ends at
+`log.next` and replaces any other.
+
 **Acknowledging.** The receiver sends `sync_ack_encode(dst, receipt.seen,
-receipt.refused)` after every successful `sync_receive`, duplicates and
-refusals included. `sync_ack` returns the neighbor's new counter: the
+receipt.refused)` after every successful `sync_receive`, duplicates,
+refusals and echo messages included. `sync_ack` returns the neighbor's new counter: the
 greater of the old one and `n` (old and duplicated acknowledgements do
 nothing), or, for a refusal, `n` itself with `refused` set. A neighbor
 that refused is waiting at `n`: the sender sends again at once, from `n`,
@@ -2318,15 +2371,19 @@ log goes.
 | messages reordered | a later interval arriving first is refused, or, if it starts at or below `seen`, applied; the earlier one is then a duplicate |
 | an acknowledgement lost, duplicated or late | the counter is a maximum; a lost one costs a repeated interval |
 | a sender with a wrong counter, or sending ahead | refused; the refusal carries the receiver's `seen` |
-| a crash and restart, with the store and `next` | the log and the counters are gone: full states to each neighbor, once |
+| a crash and restart, with the store and `next` | the log, the counters and the echoes are gone: full states to each neighbor, once |
 | the same, with `seen` lost | the replica refuses intervals until each neighbor's full state arrives |
 | a log too small | records are dropped early; the neighbors behind them get full states |
-| a message for another replica than its addressee | applied or refused by the same rule: an interval of `i` is valid at any replica that has `i`'s earlier changes |
+| a deltas or state message for another replica than its addressee | applied or refused by the same rule: an interval of `i` is valid at any replica that has `i`'s earlier changes |
+| an echo message for another replica than its addressee | `Invalid`: it is true of its addressee only, and names it |
+| an echo message lost, duplicated, late or out of order | as for an interval: lost, it is sent again; below `seen`, nothing; after `seen`, refused |
 
 Not tolerated: a replica that loses its store or its `next` and keeps its
 actor index; a faulty or malicious sender (section 8: a forged interval
-can claim any `lo` and remove any entry it names; authenticate the
-sender).
+can claim any `lo` and remove any entry it names, and a forged echo can
+claim that any interval is the receiver's own; authenticate the sender);
+and a receiver that attributes a message to another sender than the one
+that wrote it, which was already so for intervals.
 
 One cost to know: a full state that changes its receiver cuts the
 receiver's log, so in a group where full states are frequent (many
@@ -2345,8 +2402,8 @@ over the store and the scratch. Garbage collection moves the records
 kept.
 
 Memory: 24 bytes per entry a logged delta names, one record per change
-not yet acknowledged by every neighbor; 8 bytes per neighbor for `acked`
-and 8 for `seen`; the scratch for a full state, as many entries as the
+not yet acknowledged by every neighbor; 8 bytes per neighbor for `acked`,
+8 for `seen` and 16 for the echo; the scratch for a full state, as many entries as the
 largest neighbor's store.
 
 Measured (`benchmarks/stdlib`, `crdt/sync_ship_*`; `RESULTS.md` has the
@@ -2370,13 +2427,14 @@ at 1,000 the protocol's share shows.
 - **Delta-groups.** An interval is its records; the join of an interval
   into one delta-group (smaller when entries come and go within it) is
   not computed.
-- **The optimizations of later work** (Enes, Almeida, Baquero, Leitão,
-  "Efficient Synchronization of State-based CRDTs", 2019): a delta
-  received from a neighbor is logged and sent back to that neighbor, where
-  it is a duplicate that changes nothing; in a full mesh every delta is
-  relayed once by every replica. Avoiding back-propagation needs the
-  origin of each record, removing redundant state a comparison per
-  record; neither is provided.
+- **The rest of the optimizations of later work** (Enes, Almeida,
+  Baquero, Leitão, "Efficient Synchronization of State-based CRDTs",
+  2019). Back-propagation is avoided for the latest run a neighbor sent
+  (15.12), not for every record: there is no origin per record. Redundant
+  state is removed by the record: a received record that changes nothing
+  is not logged, but one that changes something is logged whole, and in a
+  full mesh a delta still reaches a replica once from each neighbor that
+  held it first.
 - **Membership.** The neighbors are whatever counters the caller passes
   to `sync_collect`; a neighbor that never acknowledges holds the log
   until it overflows. Adding or removing replicas is the caller's, as it
@@ -2389,8 +2447,9 @@ at 1,000 the protocol's share shows.
 Tests. `compiler/e2e_stdlib_crdt_sync_test.go` (`TestE2EStdlibCrdtSync`,
 compiled and interpreted) compares the package with a Go model written
 from this section — a state as a set of entries and a vector, joined by
-definition; the log as a list of records — over nine generated traces of
-3 to 5 replicas (add-wins sets, maps of registers, maps of counters; logs
+definition; the log as a list of records — over twelve generated traces of
+3 to 5 replicas (add-wins sets, maps of registers, maps of counters, and
+remove-wins sets with the reports and the forgetting of 15.11; logs
 of 5 to 512 slots): mutations, sends from the acknowledged counter, from
 other counters and into short buffers, deliveries late, twice, out of
 order and to another replica than the addressee, acknowledgements,
@@ -2399,7 +2458,8 @@ messages (mutations of real ones), and two calm traces without crashes,
 wrong counters or misdelivered messages and with logs that never
 overflow, where intervals carry the traffic. After every
 operation the result code, the message bytes and the replica's whole
-protocol state (entries, vector, log, counters) must equal the model's.
+protocol state (entries, vector, log, counters, echoes) must equal the
+model's. Every trace runs with the echoes of 15.12.
 In the seven traces without forged messages the stores are sized exactly
 to the bound,
 and the model checks at every step that every store holds at most one
@@ -2418,22 +2478,28 @@ may fail, the bound and validity are checked at every step at every
 replica, and the replicas must be equal after the network quiesces
 (liveness). `testrunner/crdt_sync_planted_test.go` plants a receiver that
 applies an interval wherever it starts (`examples/crdt/plant.oak`) and
-requires the simulation to find it: found at case 6 of 400, as a delta
-that no longer fits; the correct receiver passes 400 cases, 242 of them
-with refusals, 187 with full-state fallbacks and 157 with crashes.
+requires the simulation to find it: found at case 8 of 400, as a delta
+that no longer fits; the correct receiver passes 400 cases, 251 of them
+with refusals, 191 with full-state fallbacks, 155 with crashes and 390
+with echo messages.
 `compiler/lean_crdt_sync_faithful_test.go` (`TestLeanCrdtSyncFaithful`)
 runs the Lean extraction and the compiled package on the operations of
 one generated trace, forged messages included, each from the state the
 model held before it — `sync_record` after a mutator, `sync_send`,
-`sync_receive`, `sync_ack_encode` with `sync_ack`, `sync_collect`: 299
-cases — and compares result, state, log and message bytes line for line;
+`sync_receive` with `sync_echo`, `sync_ack_encode` with `sync_ack`,
+`sync_collect`: 371 cases — and compares result, state, log and message
+bytes line for line;
 it is what ties the theorems about the extraction, below, to the compiled
 code. The benchmark's Go twin (`goref/crdt_sync.go`) is a third
 implementation of the messages whose bytes must equal Oak's on every run.
 
 Model checking: `spec/tla/crdt/CausalSync.tla` (section 10).
 
-Proofs (`spec/lean/Oak/Stdlib/CrdtSyncLaws.lean`). On the models:
+Proofs (`spec/lean/Oak/Stdlib/CrdtSyncLaws.lean`). The theorems below
+are about `sync_send_changes` and `sync_receive_changes`, the functions
+inside `sync_send` and `sync_receive` that write and apply the deltas and
+state messages; 15.12 says what the public functions add around them, and
+proves that they add nothing where no echo is in play. On the models:
 `Semilattice.apply_interval` (Proposition 2 in the receiver's form: for
 any join-semilattice, joining the deltas of an interval one by one into a
 state above the interval's start gives the join with the interval's end);
@@ -2525,7 +2591,7 @@ with a non-empty interval that ends within `2^63 - 1` and, from the
 position in the header, `hi - lo` records that each hold an entry and are
 ones `sync_delta_ok` accepts. `sync_skip_some` and `sync_apply_next`:
 `sync_skip` and `sync_apply` return the position after the record.
-`sync_receive_refines`: **every outcome of `sync_receive` keeps the
+`sync_receive_refines`: **every outcome of `sync_receive_changes` keeps the
 invariant of the log** — the slot storage keeps its size; an error
 returns the slots as given; and a receipt's log has the invariant over
 the returned slots, for a model whose `next` moved forward by at most
@@ -2565,7 +2631,7 @@ size is the length of the record's bytes), `sync_record_put_spec` and
 `sync_send_deltas_spec` (the bytes written are `msgOf acked hi` of the
 records taken). `sync_send_scan`: **for a log with the invariant whose
 slots are exactly the storage and a counter inside the log
-(`base <= acked < next`), `sync_send` either returns `Full` with the
+(`base <= acked < next`), `sync_send_changes` either returns `Full` with the
 destination as given — and then the header, counted with the length of
 `next`, and the record numbered `acked` do not fit — or sends `n >= 1`
 records: `hi = acked + n`, the destination keeps its size and every byte
@@ -2594,7 +2660,7 @@ with the header sized for `next`", at most 9 bytes more than the message.
 
 Applying a sent record
 (`spec/lean/Oak/Stdlib/CrdtSyncApplyRefinement.lean`), for a record whose
-bytes are in place — the encoding `sync_send` writes — and a state
+bytes are in place — the encoding `sync_send_changes` writes — and a state
 `dots_valid` accepts, held without a cloud. `sync_fits_spec`: `sync_fits`
 returns, with the entries and the vector as given, and when it answers
 `true` the record fits the state (`Fits`): the removed dots are in the
@@ -2616,7 +2682,7 @@ dot-store lemmas of section 9 and inherit their `bv_decide` axioms
 Receiving a deltas message
 (`spec/lean/Oak/Stdlib/CrdtSyncDeltasRefinement.lean`), forward, for a
 message that is the encoding of records — `msgOf lo hi rs`, what
-`sync_send` writes. `sync_fits_iff`: on a state whose entries are sorted,
+`sync_send_changes` writes. `sync_fits_iff`: on a state whose entries are sorted,
 `sync_fits` answers `true` exactly when the record fits (`Fits`).
 `Run cap s rs k q` is the model of the loop: the records `rs` applied to
 `s` in order, each one that fits by `Applied`, until one does not fit or
@@ -2630,7 +2696,7 @@ deltas of the first `k` records, in order.
 accepts, held without a cloud, with `count` inside the storage; its log
 has the invariant; every dot of the message names an actor of its vector;
 `lo ≤ seen < hi`; and the log has sequence numbers left for the records
-from `seen` on. Then `sync_receive` returns, for every fuel from
+from `seen` on. Then `sync_receive_changes` returns, for every fuel from
 `slen rs + len(entries) + len(slots) + 17` on, and the outcome is
 `Received` for the records from `seen` on**; the `seen - lo` records
 below `seen` are skipped. `Received` is one of two things. When the first
@@ -2640,7 +2706,7 @@ is a receipt, not `refused`: `k ≥ 1` records were applied, `seen`
 advanced by `k`, the storage kept its sizes, the state is a `Run` of the
 records from `seen` on, and the log has the invariant with `next` moved
 by at most `k`. `sync_send_receive_deltas` is the same statement for the
-bytes `sync_send` wrote from a log with the invariant, for
+bytes `sync_send_changes` wrote from a log with the invariant, for
 `acked ≤ seen < sent.hi`. `Received.join`: under the conditions of
 `Run.join` the state after is again one `dots_valid` accepts and denotes
 the join of the state before with the deltas of the `k` records applied;
@@ -2659,7 +2725,7 @@ result is not the join: a record that adds and removes the same entry
 (`03 07 00 01 07 00 01`) at a state that holds it leaves no entry, where
 the join keeps it (`sync_receive_live_dead`); a record that removes
 `(8, dot 1)` at a state holding `(7, dot 1)` keeps the entry, where the
-join drops it (`sync_receive_two_keys`). And `sync_receive` does not check
+join drops it (`sync_receive_two_keys`). And `sync_receive_changes` does not check
 the state it is given: at a store that holds `(7, dot 1)` under a vector
 that has not seen dot 1, receiving that entry stores it twice
 (`sync_receive_unchecked_state`).
@@ -2681,7 +2747,7 @@ denotes). An interval of records therefore has one accepted encoding.
 `sync_fits_iff`, `sync_apply_spec` and `sync_apply_join` hold at every
 record of every accepted message. `sync_receive_deltas_accepted`: **for
 any bytes `sync_scan` accepts as a deltas message, under the receiver
-conditions above, `sync_receive` returns for every fuel from
+conditions above, `sync_receive_changes` returns for every fuel from
 `len(src) + len(entries) + len(slots) + 17` on, and the outcome is
 `Received` for the records the message reads as, from `seen` on** —
 nothing is assumed about who wrote the bytes.
@@ -2691,7 +2757,7 @@ The full-state message is refined the same way
 model: `stateMsg hi es vv` is `01 0B`, the shortest encoding of `hi`,
 then `encDots es vv []` of section 14. `sync_send_state_spec` and
 `sync_send_state_outcomes`: **for a counter below the log's base,
-`sync_send` has three outcomes** — `Invalid` when `dots_valid` refuses
+`sync_send_changes` has three outcomes** — `Invalid` when `dots_valid` refuses
 the state with an empty cloud, `Full` when `dst` is shorter than
 `stateMsg log.next` of the state, both with `dst` as given; otherwise
 exactly those bytes from position 0, every later byte as it was, and the
@@ -2704,9 +2770,9 @@ the state it holds; `sync_scan_state_of` gives the same for any accepted
 header of kind state. `sync_scan_state_encoded` is the converse: every
 `stateMsg hi` of a state `dots_valid` accepts without a cloud, with
 `0 < hi ≤ 2^63 - 1`, is accepted, whatever `actors` is (the replica
-count of a state message is checked by `sync_receive`, not by the scan),
+count of a state message is checked by `sync_receive_changes`, not by the scan),
 and holds that state. `sync_send_state_scan` composes them: **the bytes
-`sync_send` wrote for a counter below the base of a log with
+`sync_send_changes` wrote for a counter below the base of a log with
 `next ≤ 2^63 - 1` are accepted by `sync_scan` with the state header for
 `log.next`, holding the sender's entries and vector.** The bound on
 `next` is the precondition of `sync_open` and part of the log's
@@ -2760,12 +2826,12 @@ sorted. `StateOutcome.checked`: when the receiver's state is one
 `StateMsg.checked`). `sync_receive_state_accepted`: **for any bytes
 `sync_scan` accepts as a state message, with `seen < hi`,
 `log.next < 2^63 - 1`, the count inside the entries and the log inside
-its storage, `sync_receive` returns for every fuel from
+its storage, `sync_receive_changes` returns for every fuel from
 `2 * len(src) + len(entries) + len(scratch) + len(vv) + 32` on, returns
 the slots as given, and its outcome is `StateOutcome` for the state the
 message holds** — nothing is assumed about who wrote the bytes. With
 `sync_receive_state_refines` above, the log keeps its invariant.
-`sync_send_receive_state`: **the bytes `sync_send` wrote for a counter
+`sync_send_receive_state`: **the bytes `sync_send_changes` wrote for a counter
 below its log's base, received, give `StateOutcome` for the sender's
 entries and vector, numbered with the sender's `next`.** The entry
 statements depend on the three standard axioms; `StateOutcome.checked`
@@ -2777,7 +2843,7 @@ holding `(5, dot (1, 1))` under `(0, 1)` leaves both entries, the vector
 `(1, 1)`, `seen = 3` and the log cut at 1 (`sync_receive_state_joins`);
 at a store with room for one entry it is `Full` with the entry and the
 vector as they were (`sync_receive_state_full`). And the receiver's
-entries must be sorted, which `sync_receive` does not check: a store
+entries must be sorted, which `sync_receive_changes` does not check: a store
 holding `(9, dot 1)` then `(7, dot 2)`, out of order, under the vector
 `(2)`, receiving the state `(7, dot 2)` under `(2)`, ends with no entry,
 where the join keeps `(7, dot 2)` (`sync_receive_state_unsorted`; with
@@ -2791,3 +2857,509 @@ proved: the Lean theorems are the inductive steps, not the induction over
 executions); the counter-valued map's increment against `Inv` (its drop
 is by actor, not by key; it is in the differential traces); liveness
 beyond the model checker's instances.
+
+### 15.10 Sequences
+
+The same algorithm for the sequence of section 6.1, in the same file. What
+the causal condition buys a sequence is not a bound but closure:
+`seq_apply_insert` refuses a node whose parent or right origin has not
+arrived and `seq_apply_delete` a delete whose node has not arrived, and
+both leave the retry to the caller. A replica that applies the interval
+`[lo, hi)` of a neighbor only when it holds everything the neighbor held
+at `lo` never meets either case: the neighbor held the parent, the right
+origin or the node when it numbered the change, so each is in its state at
+`lo` or in an earlier change of the interval. No retry queue is needed,
+and a replica that has fallen behind the log is sent the state.
+
+A sequence has its own log, its own counters and its own echo per
+neighbor. The log type, the durability rules of 15.2, the acknowledgement,
+the echo and garbage collection are those of the dot store: `sync_open`,
+`sync_echo`, `sync_ack_encode`, `sync_ack` and `sync_collect` serve both. The state must be changed only
+by `seq_insert` and `seq_delete`, each followed by its record call, and by
+`seq_sync_receive`.
+
+| Function | What it does |
+| --- | --- |
+| `seq_sync_record_insert(slots, log, node): Result[SyncLog, Error]` | numbers and logs a local insert; `node` is what `seq_insert` returned |
+| `seq_sync_record_delete(slots, log, id): Result[SyncLog, Error]` | numbers and logs a local delete; `id` is what `seq_delete` returned |
+| `seq_sync_send(dst, slots, log, to, acked, echo, nodes, vv): Result[SyncSent, Error]` | writes the message for the neighbor named `to`: nothing, the operations from `acked` on (up to that neighbor's echo), the echo message, or the full state |
+| `seq_sync_receive(nodes, count, vv, index, slots, log, actor, seen, src, scratch, scratch_vv, words): Result[SyncReceipt, Error]` | applies a sequence deltas, state or echo message from one neighbor, or refuses it; the index is current afterwards |
+
+**The log.** A change is one operation. An insert takes two slots,
+`{ seq | live, key: value, dot: id }` then `{ seq, key: parent, dot: right
+origin }`; a delete one, `{ seq, key: 0, dot: id }`. Which side a node is
+on is not stored: by the rules of a well-formed node (`seq_node_ok`) it is
+a left child exactly when its right origin is its parent and that parent
+is not the root. A full log drops its oldest operations and an operation
+larger than the whole log empties it, as in 15.5.
+
+**Messages.** A dot is two integers, its actor and its sequence number;
+the root is `00 00`.
+
+**Deltas** (`0D`): `[version type lo hi]`, then `hi - lo` operations in
+order. An operation starts with a head:
+
+| Head | Operation | Fields after the head |
+| --- | --- | --- |
+| `00` | delete | id |
+| `01` | insert, a left child | id, parent, value |
+| `02` | insert, a right child without a right origin | id, parent (the root allowed), value |
+| `03` | insert, a right child with a right origin | id, parent (the root allowed), right origin, value |
+
+One operation has one encoding. A decoder refuses `lo >= hi`, `hi` above
+`2^63 - 1`, a head above 3, an actor above 65535, a sequence number above
+`2^48 - 1`, a sequence number of 0 except in the root `00 00` where the
+root is allowed, a node that is not well formed (its own parent or right
+origin; a parent or right origin by its actor that is not earlier; under
+head `03` a right origin equal to the parent), a missing operation and a
+trailing byte (`Invalid`); then a dot whose actor is at or above the
+receiver's replica count (`ActorOutOfRange`).
+
+**State** (`0E`): `[version type hi]`, then the sequence encoding of the
+sender's state (section 14, type `09`) to the end of the message. A
+decoder refuses `hi` of 0 or above `2^63 - 1` and whatever `seq_decode`
+refuses.
+
+Replica 0 of two types "ab", inserts "c" between them, "d" after "c", and
+deletes "a": five changes, and the document "cdb".
+
+```
+01 0D 00 05                 the interval [0, 5)
+02 00 01 00 00 61           change 0: (0, 1), right child of the root, "a"
+02 00 02 00 01 62           change 1: (0, 2), right child of (0, 1), "b"
+01 00 03 00 02 63           change 2: (0, 3), left child of (0, 2), "c"
+03 00 04 00 03 00 02 64     change 3: (0, 4), right child of (0, 3),
+                            right origin (0, 2), "d"
+00 00 01                    change 4: delete (0, 1)
+
+01 0E 05                    the full state, numbered 5
+01 09 02 04                 a sequence: n = 2, 4 nodes
+04 04                       actor 0: vector word 4, 4 nodes
+03 61  11 62  10 63  19 02 64
+00 00                       actor 1: vector word 0, no node
+```
+
+**Receiving** follows 15.5: a message that starts after `seen` is refused
+and changes nothing; one wholly below `seen` is a duplicate; otherwise the
+operations from `seen` on are applied in order with `seq_apply_insert` and
+`seq_apply_delete`, and each one that changed the state is logged for this
+replica's other neighbors. The first operation to apply is the call's
+error if it is refused, with nothing changed; a later one that is refused
+ends the call successfully with `seen` at that operation, and it is sent
+again. Between replicas that follow the protocol the only refusal is
+`Full`, storage with no room for a new node.
+
+A full state is decoded into the scratch and joined into the nodes in
+place, from the back, and the index is rebuilt. Everything that can
+refuse it is decided before the first store to the state:
+
+- it disagrees with the state on a node both hold, in any field but the
+  deleted bit (`Invalid`): the join would not be a union;
+- the join does not fit the nodes, or `words` is shorter than
+  `seq_scratch_words` of the join (`Full`);
+- its nodes are not a tree (`Invalid`). The decoder accepts an encoding
+  whose parent links form a cycle (section 14); `seq_index` refuses it,
+  and is run on the decoded nodes first, with the state's own index as its
+  output, which the rebuild then overwrites.
+
+A state that adds something cuts the log (15.5). So a full state costs two
+index builds and one pass over both node arrays; an operation costs what
+`seq_apply_insert` or `seq_apply_delete` costs, plus the copy into the
+log.
+
+A call that returns an error has not changed the nodes, the vector, the
+index or the log. As for a dot store, the state is the caller's to keep
+valid, and a replica that does not follow the protocol can make two
+replicas disagree for good: an insert under an id that the id's actor
+later uses for another node is accepted where it arrives first and
+refused elsewhere.
+
+Left out, beyond 15.8: run-length coding of typed runs in a deltas
+message (an insert is about six bytes); tombstone reclamation (15.11).
+
+**Echo** (`11`): `[version type to lo hi]`, as for the dot store (15.4,
+15.12), with its own type, so that an echo of one log is refused by the
+other. Sending and receiving follow 15.5 and 15.12 with `seq_sync_send`
+and `seq_sync_receive`.
+
+**Verification.** Tests, and facts about the log and about what the echo
+adds; the protocol for sequences is not proved and not model-checked.
+`compiler/e2e_stdlib_crdt_seq_sync_test.go` (`TestE2EStdlibCrdtSeqSync`,
+compiled and interpreted) compares the package with a Go model written
+from this section — the Fugue model of `TestE2EStdlibCrdtSeq` with a
+vector, joined by definition; the log as a list of operations — over
+seven generated traces of 2 to 4 replicas (logs of 1 to 512 slots):
+inserts and deletes, sends from the acknowledged counter, from other
+counters and into short buffers, deliveries late, twice, out of order and
+to another replica than the addressee, acknowledgements, garbage
+collection, crashes with and without `seen`, and in two traces forged
+messages: mutations of real ones, and well-formed messages no correct
+sender writes (an absent parent, an absent right origin, a held node with
+another value, a delete of an absent node after an insert that applies, a
+state whose nodes are each other's parent, a state that disagrees with
+the receiver's). After every operation the result code, the message
+bytes and the replica's whole protocol state (nodes, vector, the document
+read through the index, log, counters, echoes) must equal the model's, and
+the kept index must equal one rebuilt from the nodes. Every trace runs
+with the echoes of 15.12. In the five traces without forged messages the
+model requires that no delivery of a message is answered with an error —
+an echo message delivered to another replica than its addressee excepted,
+which must be `Invalid` — and that the replicas hold the same nodes and
+read the same document at quiescence. `TestE2EStdlibCrdtSeqSyncRelay` is
+the count of 15.12 for sequences.
+`examples/crdt/seq_sync_test.oak`: `TestCrdtSeqSyncVectors` (the bytes
+above, a prefix into a short buffer, a duplicate, a refused gap, the state
+after a restart and the log cut it causes), `TestCrdtSeqSyncErrors` (every
+refusal, with the state it must leave) and `TestCrdtSeqSyncConverges`
+(three replicas typing and deleting, each exchanging with both others
+with echoes, half of the exchanges lost and every message delivered
+twice, equal after closing exchanges, with echo messages sent).
+
+Proved over the extraction
+(`spec/lean/Oak/Stdlib/CrdtSeqSyncRefinement.lean`), about the slot layout
+only: `side_of_ok` (for a well-formed node that is not deleted the flags
+are a function of the parent and the right origin, which is why the log
+does not store the side), `seq_sync_op_insert` (**the two slots written
+for an insert read back as exactly the node that was logged**, for any
+node `seq_sync_record_insert` accepts) and `seq_sync_op_delete` (the one
+slot of a delete reads back as its id). They use `bv_decide` for three
+facts about one 64-bit word.
+
+Not proved: any statement about `seq_sync_send_changes` and
+`seq_sync_receive_changes`, the functions inside `seq_sync_send` and
+`seq_sync_receive` that write and apply the deltas and state messages
+(they are extracted, and the existing theorems about `seq_apply_insert`,
+`seq_apply_delete`, `seq_index` and the log functions they call still
+hold, but no theorem composes them; what the public functions add around
+them is proved, 15.12); the round trip of an operation's
+encoding; that the in-place join equals `seq_merge`; the frame of a
+refused call; the closure argument above for every execution; and
+`TestLeanCrdtSyncFaithful` does not run these functions, so nothing but
+the shared compiler ties their extraction to the compiled code.
+`CausalSync.tla` models the dot-store layer only.
+
+### 15.11 Causal stability, and what can be reclaimed
+
+**What is kept for something that is gone.** Of the types that travel
+under this layer, two keep state for what was removed:
+
+| Type | Kept | Reclaimed |
+| --- | --- | --- |
+| Add-wins set, MV-register, flags, OR-Map | nothing: a removal frees its entries | — |
+| Remove-wins set | the remove entry of a removed element, and the add entries that remove did not observe | `rwset_forget_delta`, once every entry of the element is causally stable |
+| Sequence | every deleted node | not provided; see the end of this section |
+
+The 2P-Set and the LWW-Element-Set (section 5) are not dot stores and do
+not travel under this layer; nothing here applies to them.
+
+**Causal stability.** An event is causally stable at a replica when every
+event that replica has yet to receive is causally after it (Baquero,
+Almeida, Shoker, "Making Operation-Based CRDTs Operation-Based", DAIS
+2014). A remove entry is needed only so that an add concurrent with the
+remove loses; once the remove is stable no such add can arrive.
+
+The counters of this layer do not show stability. `acked[j]` says that
+neighbor `j` holds what this replica held at one of its changes; it does
+not say what else `j` had created by then, and an add `j` made before it
+saw the remove may still be on its way. Stability needs each member's
+vector. So each member reports its vector, and a replica keeps the latest
+vector it has of every member in a matrix of `n * n` words, row `k` for
+actor `k`. The membership is the `n` actors of the vector: fixed, one
+replica per actor. A dot `(a, s)` is stable at the replica with vector
+`vv` when, for every member `k`,
+
+```
+matrix[k][a] >= s          k has seen the event
+matrix[k][k] <= vv[k]      this replica holds every event k created before its report
+```
+
+The second line is the half that is easy to leave out. Without it a
+replica would forget a remove that every member has seen while an add
+that one of them made first is still in flight, and that add would win.
+
+| Function | What it does |
+| --- | --- |
+| `stable_encode(dst, actor, vv): Result[u32, Error]` | writes the report of `actor`, whose vector is `vv`; `ActorOutOfRange`, or `Full` with nothing written |
+| `stable_receive(matrix, vv, src): Result[u32, Error]` | reads a report and raises its actor's row to it, word by word; returns the actor; `vv` is the receiver's vector and gives `n`; `ShapeMismatch` when the matrix is not `n * n` words, `Invalid` when `src` is not exactly one report for `n` members from one of them; nothing written on error |
+| `stable_dot(matrix, vv, dot): Bool` | the rule above; false for a matrix of the wrong size, a dot that is none, or an actor outside the vector |
+| `rwset_forget_delta(entries, count, vv, matrix, elem, dead): Result[Delta, Error]` | removes every entry of `elem` when the element holds a remove entry and each of its entries, add or remove, is stable; otherwise changes nothing and returns an empty delta; `ShapeMismatch`, `Invalid` for an element of 2^63 or more, `Full` when `dead` is short; nothing written on error |
+
+```
+report   01 0F actor n word[0] .. word[n-1]
+```
+
+The report of actor 1 of three, whose vector is `[3, 300, 0]`, is
+`01 0F 01 03 03 AC 02 00`. Reports may be lost, duplicated, delayed,
+reordered and relayed by anyone: a member's vectors only grow, so the
+word-by-word maximum of the reports received is the latest one. A replica
+reports to itself the same way.
+
+**Forgetting is a change.** `rwset_forget_delta` is a mutator like the
+others: its delta names the entries it removed, goes to `sync_record`, and
+reaches the other replicas as a numbered change. One replica can therefore
+forget alone, whenever it sees stability, and the others follow; two
+replicas that forget the same entries produce deltas that are duplicates
+of each other. The vectors do not move: forgetting is not an event of the
+set.
+
+**Why reads do not change.** Let `E` be the entries of an absent element
+at a replica, all stable there.
+
+1. An event the replica lacks was created by some member `k` under a
+   sequence number above the replica's vector word for `k` (the context
+   is a vector, 15.1), so above row `k`'s own word, so after `k`'s report,
+   when `k` had seen every dot of `E`.
+2. So every event on the element that the replica lacks is causally after
+   all of `E`. In the history without forgetting, the earliest of them
+   were created by replicas that still held `E` and replace all of it;
+   the later ones arrive after those (15.1). Until one arrives the
+   element is absent with `E` or without it; from then on `E` is gone
+   either way.
+3. A replica that still holds `E` receives the forgetting before any
+   later change of the replica that forgot, by the causal condition.
+   Forgetting without logging the delta would break exactly this: a later
+   add from the forgetting replica names only the entries its author
+   held, and a replica that still held the remove entry would keep the
+   element absent.
+
+A present element is never forgotten: it holds no remove entry.
+
+**Rules for the caller.** The matrix is volatile; lost, it restarts at
+zero and nothing is stable until the members report again. A report must
+not be ahead of the stored state it reflects (15.2). A member that never
+reports, or an actor index no replica uses, blocks all forgetting. A
+report is trusted as its member's word: one that claims more than the
+member has seen makes an entry look stable that is not, as a forged
+message can already make replicas disagree (15.6). Adding or removing
+members is out of scope: the matrix has no notion of a member that left.
+The state must be under this layer (a vector context, no cloud).
+
+**Cost.** The matrix is `8 * n * n` bytes; a report at most `4 + 10 n`
+bytes; `stable_dot` reads `2 n` words; forgetting an element costs that
+per entry it holds, two binary-search probes, and the move that closes
+the gap. Not measured.
+
+**Why a sequence keeps its tombstones.** Three facts; both cases of the
+first are pinned by `TestCrdtSeqTombstoneIsStillNamed` in
+`examples/crdt/reclaim_test.oak`.
+
+1. The insert rule (section 6) names deleted nodes for as long as they
+   exist. An insert after a visible node that has a right child becomes a
+   left child of the first node of that subtree, deleted or not; an insert
+   after a visible node without one records the next node of the
+   traversal, deleted or not, as its right origin. Both happen however
+   long ago every replica saw the delete. A replica that had dropped the
+   node would refuse the insert (`Invalid`: an absent parent or right
+   origin), and replicas that had not would accept it.
+2. Deletes have no dots, so no vector says when a replica saw one. The
+   reports above can show that every member has seen an insert; they
+   cannot show that every member has seen a delete.
+3. A deleted node that has a live descendant cannot be dropped without
+   giving that descendant another parent. Text typed left to right is a
+   chain of right children, so a delete in the middle of it keeps the
+   rest of the text below it.
+
+What would be sound without changing the tree, worked out on paper for
+this section and neither implemented nor checked by a machine: a subtree
+may be dropped when all its nodes are deleted, no node outside it names
+one inside as its right origin, and the node just before it in the
+traversal is deleted too, all of this in a state that every member holds
+and since which this replica has received everything the members created
+before they held it. No later insert can then name a node of the subtree.
+That needs a second counter in the acknowledgement (the acknowledging
+replica's own, which is a change of the message format of 15.4) and a
+record of when each candidate became eligible, and it reclaims only
+deleted runs at the end of a branch, less their first node. It was not
+built: the cost is a protocol change and the gain excludes the common
+case.
+
+Reclaiming the common case needs re-parenting, and re-parenting moves the
+place a concurrent insert lands in, so every member must switch at the
+same cut. That is a membership-wide agreement: an epoch that every member
+confirms (consensus, or a stable cut acknowledged by all), messages that
+carry the epoch, and operations of an older epoch refused or rebased. It
+is the larger change that tombstone reclamation for sequences waits for.
+
+**Verification.** Tests; nothing here is proved or model-checked.
+`TestE2EStdlibCrdtSync` (15.9) runs three more traces of remove-wins sets
+(3 and 4 replicas; one calm, one with a log of 16 slots), with reports
+written, read late, twice and out of order, catch-up points after which
+entries are stable while the replicas go on changing, and two ambushes:
+a remove that one member has not been shown to have seen, and a remove
+that every member has seen but that one member answered first with an add
+still in flight. As for the other traces, the result code, the message
+bytes and the whole protocol state, with the matrix, must equal the
+model's after every operation, compiled and interpreted. In addition,
+after every operation and at every replica, what the set reads for each
+element must equal what the history of adds and removes says (an element
+is present when an add that no later event observed survives and no such
+remove does), computed from the events the replica's vector covers and
+knowing nothing of entries, messages or forgetting. Each trace must
+forget while the replicas are still changing, be refused for a missing
+row, and be refused for the second line of the rule alone; at the end,
+with every replica level and one round of reports, every remove entry
+must go, everywhere.
+
+`TestE2EStdlibCrdtSyncForgetGuards` runs the model with one guard removed
+at a time (the second line of the rule; one row allowed not to cover the
+dot; forgetting without logging the delta) and requires the same checks
+to fail: the first two as a wrong read, the third as replicas that differ
+at quiescence. `examples/crdt/reclaim_test.oak` has the report bytes and
+every refusal of `stable_receive` (`TestCrdtStableReport`) and a
+three-replica run of both blocked cases and of forgetting
+(`TestCrdtForgetWaitsForStability`).
+
+Not proved: the argument above; any statement about the four functions
+(they are extracted, with no theorem about them); that
+`rwset_forget_delta` leaves the store valid (it removes one contiguous
+range with `dots_clear`, whose specification is proved for its other
+callers). `TestLeanCrdtSyncFaithful` does not run these functions.
+
+### 15.12 Echoes: what a neighbor sent is not sent back
+
+A replica that receives a change from neighbor `j` and is changed by it
+numbers it and logs it for its other neighbors (15.5, rule 6). Before
+this section it also sent it back to `j`, where it changed nothing: on a
+line A - B - C every change of A that B relays to C returned to A, and
+every change of C to C. This is the back-propagation of Enes, Almeida,
+Baquero, Leitão, "Efficient Synchronization of State-based CRDTs" (ICDE
+2019, <https://arxiv.org/abs/1803.02750>), section IV, whose remedy
+(Algorithm 1, lines 5, 11 and 20) tags every entry of the buffer with its
+origin and leaves the entries tagged `j` out of what goes to `j`.
+
+**The rule here.** The tag is one interval per neighbor, not one word per
+log slot. `echo[j] = [lo, hi)` is the latest run of this replica's own
+change numbers that are what `j` sent it. It is kept by `sync_echo` after
+each receive from `j`: the numbers one receive assigned are one run,
+`[log.next, receipt.log.next)`; it extends a non-empty echo that ends
+where it starts, and replaces any other. A send to `j` (15.5) then stops
+at the echo, replaces the echo by an **echo message** of three integers,
+`[to lo hi]`, and continues after it. The receiver of an echo message
+that has applied the sender's changes below `lo` sets `seen` to `hi`
+without having been sent a byte of them, and acknowledges; so the
+sender's counter, and with it garbage collection, advance as if the
+changes had been sent.
+
+**Why it is safe.** A change this replica numbered while it received a
+message from `j` is the join into its state of something `j` sent: a
+delta of `j`'s log, or `j`'s full state. `j` held it when it sent it —
+both are stored before a message that reflects them is sent (15.2) — and
+a state only grows, so its join into `j`'s state is `j`'s state. Hence,
+writing `X(n)` for this replica's state when its counter was `n`: if
+every change in `[lo, hi)` is what `j` sent, `X(hi)` is `X(lo)` joined
+with things `j` holds, and a `j` that holds `X(lo)` holds `X(hi)`. That
+is what `seen = hi` asserts (`SeenSound`, section 10), and it is the
+causal delta-merging condition for the next interval. The receiver's
+test `lo <= seen` is the same one that guards an interval. A full state
+received from `j` that changed this replica is one numbered change
+without a record (15.5, rule 5), and is echoed like the others.
+
+**What it covers, and what it does not.**
+
+- One run per neighbor. A change that `j` sent and that is not in `j`'s
+  latest run is sent back to `j` as before: correct, and wasted. That
+  happens when this replica numbers a change of its own, or one from
+  another neighbor, between two receives from `j`, and `j` has not
+  acknowledged the earlier run when the later one arrives. A tag per slot
+  would cover it; it would cost a word in every slot of every log (24 to
+  32 bytes), a marker per record on the wire, and the slot layout and
+  deltas format the proofs of 15.9 are about. The echo costs 16 bytes per
+  neighbor and one message of about five bytes per run, and leaves both
+  as they were.
+- A full state too: where the log no longer reaches back to `acked` but
+  `acked` is inside the echo, the echo message goes out instead of the
+  full state.
+- One message per call, as before. A neighbor that is behind an echo
+  takes up to three: the changes before it, the echo, the changes after
+  it. A caller that wants them in one period calls `sync_send` again with
+  `acked` set to the `hi` of what it just sent (sending ahead, 15.5).
+- Not a neighbor that holds a change from elsewhere. In a full mesh a
+  delta still reaches a replica once from each neighbor that got it
+  first; only the neighbor it came from is spared.
+
+**What it asks of the caller.** An echo message is true of its addressee
+only, where a deltas or state message is good for any replica that holds
+what precedes it. So it names the addressee and `sync_receive` refuses it
+at any other replica; the replicas need names they agree on (their actor
+indexes). The sender's echo must be right, as its numbering must: it is,
+when `sync_echo` is called with the log before and after each successful
+receive from that neighbor, nothing else writes it, and it is emptied
+with the log after a restart. And, as before, a receiver must know who
+sent a message: an echo attributed to another sender advances the wrong
+`seen`, as an interval would.
+
+**Verification.** Model checking: `CausalSync.tla` with `Echo = TRUE`
+(section 10) is the rule action for action — `Echoed` (`sync_echo`), the
+three cases of `Message`, `RecvEcho` — and adds `EchoSound`: what a
+replica held at the end of a neighbor's echo is what it held at its start
+joined with things that neighbor holds. It holds with the statements of
+15.9 on every instance checked, liveness included; with `Echo = FALSE`
+the module has the state graph it had before. Two seeded bugs are found:
+an echo extended over changes numbered in between violates `EchoSound`,
+and an echo message taken although it starts after `seen` violates
+`SeenSound`.
+
+Tests. Every trace of `TestE2EStdlibCrdtSync` and
+`TestE2EStdlibCrdtSeqSync` (15.9, 15.10) runs with echoes, byte for byte
+against the models, including echo messages refused, received twice, sent
+where the log no longer reached back, and delivered to a replica they do
+not name; the replicas of the unforged traces are equal at quiescence.
+`TestE2EStdlibCrdtSyncEchoGuards` runs two histories on the line
+0 - 1 - 2 through the model with one guard removed — an echo message
+taken by another replica; an echo extended over a change numbered in
+between — and requires a replica to end without a change; the model as
+specified ends equal, and the package runs both histories against it.
+`SimCrdtSyncCausal` (15.9) keeps echoes under loss, duplication,
+reordering, partitions and crashes; `testrunner/crdt_sync_planted_test.go`
+plants the second fault in it (`PLANT` 2) and requires the simulation to
+find it: found at case 9 of 400, as replicas that never agree.
+`TestCrdtSyncEcho` (`examples/crdt/sync_test.oak`) has the bytes and
+every case of the rule.
+
+`TestE2EStdlibCrdtSyncRelay` and `TestE2EStdlibCrdtSeqSyncRelay` count
+what the package writes, with and without echoes, for the same changes at
+the two ends of a line whose replicas exchange with their neighbors until
+all have acknowledged everything (acknowledgements not counted; both
+runs are executed by the package and must match the model byte for
+byte):
+
+| Line | Changes | With echoes | Without |
+| --- | --- | --- | --- |
+| 3 dot stores | 144 | 2,114 bytes, 263 records, 96 messages (48 echo) | 3,625 bytes, 511 records, 84 messages |
+| 5 dot stores | 144 | 4,198 bytes, 519 records, 192 messages (96 echo) | 7,309 bytes, 1,023 records, 180 messages |
+| 3 sequences | 96 | 1,410 bytes, 190 operations, 64 messages (32 echo) | 2,456 bytes, 376 operations, 56 messages |
+| 5 sequences | 96 | 2,814 bytes, 378 operations, 128 messages (64 echo) | 4,944 bytes, 752 operations, 120 messages |
+
+These are counts, not timings. With echoes a record that changes its
+receiver crosses each link once; without, it also returns across each
+link it crossed. The price is the echo messages and their
+acknowledgements.
+
+Proved over the extraction
+(`spec/lean/Oak/Stdlib/CrdtSyncEchoRefinement.lean`; `propext`,
+`Classical.choice` and `Quot.sound` only): the three cases of `sync_echo`
+(`sync_echo_same`, `sync_echo_extends`, `sync_echo_replaces`);
+`sync_send_in_echo` (**with the counter inside the echo, `sync_send` is
+the echo message for `[acked, echo.hi)`** and reads neither the log nor
+the state), `sync_send_below_echo` (below the echo and inside the log, it
+is `sync_send_changes` on the log cut at the echo's start) and
+`sync_send_plain` (**in every other case `sync_send` is
+`sync_send_changes`**; `sync_send_no_echo` for an empty echo,
+`sync_send_past_echo` for a neighbor that has acknowledged it);
+`sync_receive_not_echo` and `sync_receive_changes_type` (**on a deltas or
+state message `sync_receive` is `sync_receive_changes`**), so every
+theorem of 15.9 is a theorem about the public functions wherever no echo
+is in play; `sync_receive_echo` (**an echo message changes neither the
+state nor the log**: every array is returned as given, and a receipt has
+the count and the log as given, `seen` not lowered, and `seen` as given
+when refused); `sync_echo_get_addressee` (an accepted echo message names
+the replica that accepted it); and the send and not-an-echo statements
+for `seq_sync_send` and `seq_sync_receive`.
+
+Not proved: that the bytes of an echo message read back as the interval
+written (the tests have the bytes); the argument under "Why it is safe"
+for every execution (model-checked on bounded instances with the dot
+store's protocol, tested for both; sequences are not model-checked,
+15.10); and `sync_send_below_echo` is not composed with the log invariant
+of 15.9 (that the cut log has it is not shown, so the theorems about
+`sync_send_changes` are not carried to that case).

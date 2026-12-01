@@ -89,9 +89,12 @@ mutate "unacknowledged delta collected (masked by the fallback)" DeltaReplicatio
 # The causal delta anti-entropy layer (CausalSync.tla). Each bug is checked
 # against the statement it breaks, not against the whole list, so the table
 # says what the bug costs.
-cs_set="Replicas = {1, 2};Writers = {1};MaxOps = 3;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1"
-cs_two="Replicas = {1, 2};Writers = {1};MaxOps = 2;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1"
-cs_three="Replicas = {1, 2, 3};Writers = {1};MaxOps = 1;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1"
+cs_set="Replicas = {1, 2};Writers = {1};MaxOps = 3;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1;Echo = FALSE"
+cs_two="Replicas = {1, 2};Writers = {1};MaxOps = 2;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1;Echo = FALSE"
+cs_three="Replicas = {1, 2, 3};Writers = {1};MaxOps = 1;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1;Echo = FALSE"
+# Echoes (section 15.12): two writers, so that a replica numbers a change of
+# its own between two receives from its neighbor.
+cs_echo="Replicas = {1, 2};Writers = {1, 2};MaxOps = 3;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1;Echo = TRUE"
 mutate "receiver applies an interval wherever it starts (no causal delta-merging check)" CausalSync.tla \
   'Refuses(j, m) == m.lo > S[j][m.from]' 'Refuses(j, m) == FALSE' \
   CSOrSet "$cs_set" "Bound" violated
@@ -122,4 +125,14 @@ mutate "a crash loses the sequence number (the counter is not durable)" CausalSy
   /\ A'"'"' = [A EXCEPT ![i] = [j \in Replicas |-> 0]]
   /\ UNCHANGED <<X, S, net, seen, log, causal>>' \
   CSOrSet "$cs_two" "QuiescentEqual" violated
+mutate "an echo extended over changes numbered in between (no test that the runs are adjacent)" CausalSync.tla \
+  'ELSE IF e.lo < e.hi /\ e.hi = before THEN [lo |-> e.lo, hi |-> after]' 'ELSE IF e.lo < e.hi THEN [lo |-> e.lo, hi |-> after]' \
+  CSOrSet "$cs_echo" "EchoSound" violated
+mutate "an echo message taken although it starts after what the receiver has applied" CausalSync.tla \
+  '  /\ IF m.lo > S[j][i]
+     THEN /\ net'"'"' = net \cup {Ack(j, i, S[j][i], TRUE)}
+          /\ UNCHANGED S' '  /\ IF FALSE
+     THEN /\ net'"'"' = net \cup {Ack(j, i, S[j][i], TRUE)}
+          /\ UNCHANGED S' \
+  CSOrSet "$cs_echo" "SeenSound QuiescentEqual" violated
 [ "$failures" -eq 0 ] || { echo "$failures mutations behaved unexpectedly" >&2; exit 1; }

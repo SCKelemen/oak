@@ -59,11 +59,11 @@ func literalOnlyLine(shape string, n int) string {
 func TestLiteralOnlyQuestionIsLinearInABuild(t *testing.T) {
 	visits := func(source string) uint64 {
 		t.Helper()
-		before := typechecker.LiteralOnlyVisits() + untypedVisits.Load()
+		before := typechecker.LiteralOnlyVisits()
 		if _, err := New().WithSource("main.oak", source).EmitC().Get(); err != nil {
 			t.Fatalf("the program is rejected: %v", err)
 		}
-		return typechecker.LiteralOnlyVisits() + untypedVisits.Load() - before
+		return typechecker.LiteralOnlyVisits() - before
 	}
 	for _, shape := range []string{
 		"literals",

@@ -14,6 +14,7 @@ import (
 
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/ice"
+	"github.com/SCKelemen/oak/internal/stats"
 )
 
 // InternalError is the exit status of a command that a failure of the
@@ -43,6 +44,11 @@ func guard(cmd *clix.Command) {
 			ice.Enter(ice.Driver)
 			err = run(ctx)
 			ice.Resume(outer)
+			// The work the command did, on one line, when the environment
+			// asks for it (docs/spec/115-tooling.md section 3.3).
+			if stats.Requested() {
+				fmt.Fprintln(ctx.App.Err, stats.Line())
+			}
 			return err
 		}
 	}

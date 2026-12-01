@@ -6,7 +6,7 @@ import Oak.Stdlib.CrdtDotsAssignRefinement
 
 Over the extracted `sync_fits` and `sync_apply` of `stdlib/crdt_sync.oak`,
 for a record whose bytes are in place (`At src start (encRec r)`: what
-`sync_send` writes, `CrdtSyncSendRefinement.lean`), against the
+`sync_send_changes` writes, `CrdtSyncSendRefinement.lean`), against the
 specification of `dots_apply_delta` (`Applied`,
 `CrdtDotsAssignRefinement.lean`) on a state without a cloud.
 

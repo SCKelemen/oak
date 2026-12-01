@@ -1,0 +1,25 @@
+// A function declared inside a body is passed, bound and returned as the
+// value it is, and the program exits 42 on the C lane. Found by the
+// inventory of 2026-12-01 (dogfood A13 N2): `apply(by_key, x)` passed
+// `oak vet` and was `use of undeclared identifier 'by_key'` in the C
+// compiler. The request is the one behind it: a comparator or a callback
+// next to its use.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// probe: fixes/probes/batch8/function-values/nested_passed.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+apply: (f: (u32) -> u32, x: u32): u32 = f(x)
+
+make: (): (u32) -> u32 {
+  add5: (i: u32): u32 = i + u32(5)
+  add5
+}
+
+main: (): i32 {
+  by_key: (i: u32): u32 = i + u32(5)
+  held: (u32) -> u32 = by_key
+  made: (u32) -> u32 = make()
+  i32_bits_u32(apply(by_key, u32(2)) + held(u32(10)) + made(u32(15)))
+}

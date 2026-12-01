@@ -1,17 +1,19 @@
 # Regression suites of the v1 readiness review
 
-Three suites of programs live here. Each is a test of this Go package, and
-each drives the `oak` command from outside, as a user does.
+Four suites live here. Each is a test of this Go package, and each drives
+the `oak` command from outside, as a user does.
 
 | Suite | Holds | What a pass says | Takes |
 | --- | --- | --- | --- |
 | The corpus (this page) | `cases/`: one small program per finding of the review (`docs/notes/v1-review-2026-11/`) or defect found since, with a header that states the **correct** behavior on each lane. `ledger.txt`: the lanes that still fail. | Oak does what is right, case by case. | About a minute. |
 | The nine programs ([programs/README.md](programs/README.md)) | `programs/`: four hosted applications and five systems programs that two reviewers wrote against the language from outside, as they wrote them. | Real programs build, pass their tests and run. | About fifteen seconds. |
 | The result differential ([differential/README.md](differential/README.md)) | `differential/`: 1,015 single-file programs of the reviewers, and `expected.tsv`, which records what the compiler does **today** with each of them and with each case of the corpus. | A change alters the programs it is about, and no others. | About two minutes at four jobs, five on a busy host. On request. |
+| The value differential ([values/README.md](values/README.md)) | `values/`: the builtin operations on scalars, as the type checker gives them, and a list of float literals; the classes of their inputs; and `ledger.tsv`, the inputs on which the lanes are known to disagree. Its programs are generated. | For an operation at an input, every lane gives the same value or the same trap: the C lane at three optimization levels and for WASI, the native lane, a constant initializer, the REPL and three modes of `oak prove`. | Six to ten minutes at four jobs. On request. |
 
 ```sh
 go test ./regressions                                   # the corpus and the nine programs
 OAK_REGRESSIONS_DIFFERENTIAL=1 go test ./regressions -run TestDifferential -count=1 -timeout 60m
+OAK_REGRESSIONS_VALUES=1 go test ./regressions -run TestValues -count=1 -timeout 90m
 ```
 
 The times are those of a 16-core darwin/arm64 host with other work on it.
@@ -19,7 +21,9 @@ The times are those of a 16-core darwin/arm64 host with other work on it.
 The corpus and the differential are not two of the same thing. A case of
 the corpus states what is right, and a lane that does not do it is a
 failure or a line of the ledger. A line of the differential states what the
-compiler does, right or wrong, and fails when that changes.
+compiler does, right or wrong, and fails when that changes. The value
+differential holds the lanes to each other: it fails when two of them give
+different outcomes for a row that its ledger does not hold.
 
 The suites are item 3 of "What to do first" in the road map
 (`docs/notes/v1-roadmap-2026-11.md` section 5; rows A18 and A21). Until CI
@@ -34,6 +38,14 @@ OAK_REGRESSIONS_OAK=$PWD/build/oak go test ./regressions -count=1
 OAK_REGRESSIONS_OAK=$PWD/build/oak OAK_REGRESSIONS_DIFFERENTIAL=1 go test ./regressions -run TestDifferential -count=1 -timeout 60m
 ```
 
+Run the value differential as well before pushing a change to the
+interpreter, to what a prover computes for an operation, or to the code a
+backend emits for an operator, a conversion or an intrinsic:
+
+```sh
+OAK_REGRESSIONS_OAK=$PWD/build/oak OAK_REGRESSIONS_VALUES=1 go test ./regressions -run TestValues -count=1 -timeout 90m
+```
+
 ## When a suite fails
 
 | Suite | A failure is | What to do |
@@ -41,6 +53,7 @@ OAK_REGRESSIONS_OAK=$PWD/build/oak OAK_REGRESSIONS_DIFFERENTIAL=1 go test ./regr
 | The corpus | A lane that is not in the ledger failed: a regression, or a new case without its ledger line. | Repair the compiler. A line is never added to the ledger to quiet a lane that used to pass ("The ledger", below). |
 | The nine programs | A step of a program failed: a build, the number of tests that pass, an exit status. | Repair the compiler. A program is not edited to pass ([programs/README.md](programs/README.md), "When a step fails"). |
 | The result differential | A program's result is not its line of `expected.tsv`. | Decide, program by program, whether the change is about that program. If it is, record the new line and say why in the pull request; if it is not, the change has a defect ([differential/README.md](differential/README.md), "When a line changes"). |
+| The value differential | Two lanes give different outcomes for a row that `values/ledger.tsv` does not hold, or a line of it no longer holds. | A disagreement is a finding: report it, say in `values/findings.txt` what the specification gives for it, and record the row. A repair takes its lines out of the ledger in the same change ([values/README.md](values/README.md), "When the lanes disagree" and "When a line changes"). |
 
 A step that hit a time limit on a loaded machine is run again alone before
 it is believed. A test that is skipped says why with `go test -v`: a lane or
