@@ -305,8 +305,8 @@ line of it here would say so. No line of the ledger is of that kind today.
   expected file records. The interpreter and the provers read the same
   tree, and a twin is not put to them. A cheap way to the interpreter is
   the session, given the program and then `main()` on its standard input:
-  by hand it gave, for each twin of the ledger that builds, the value the
-  built twin exits with. It reads its input in order, so it is no lane for
+  by hand it gave, for each twin of the ledger that builds, the result the
+  built twin ends with. It reads its input in order, so it is no lane for
   a reordering.
 - It makes each twin by one transformation. Two are not composed.
 - It does not twin a program in a module or one that does not end.
