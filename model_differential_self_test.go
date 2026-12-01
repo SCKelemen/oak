@@ -18,7 +18,8 @@ import (
 // fixes made to the Go model; the bodies that caught the model's classes
 // (a conditional typed by its context, a saturating or trapping call's
 // type, a literal-only float intrinsic) caught the shell's too, until
-// #1257 and the fix for literal-only intrinsics. Each row is a theorem
+// #1257 and #1262 (which also widens a float intrinsic's f32 argument
+// beside an f64, read as its zero-extended pattern). Each row is a theorem
 // named by what it must be (k<body>_<row>_t true, _f its false twin, _trap
 // a row where the interpreter traps): a true row refuted, or a false or a
 // trapping row decided, fails the test. An open row is counted by reason;
