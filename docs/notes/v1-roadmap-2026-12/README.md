@@ -136,3 +136,25 @@ Later on 2026-12-01:
   `u128` are accepted and computed by no lane (the road map's Q55); the C
   backend nests a bracket for each early return, so the C compiler stops
   at 2,049 in a row.
+
+In the afternoon of 2026-12-01:
+
+- **`backends-native.md`, row NV-3**, to be read as "canonicalization has
+  no step budget": the one unbounded case that was seen is fixed
+  (`692bd89b7`), and no input is known to need the budget. Row N-03
+  landed for scalar expressions (#1256). The mixed-width float defect is
+  closed on the native lane (#1229).
+- **`language-types.md`, rows X1, X2 and X3, and `dogfood.md`, row N2**:
+  function values on the C lane (#1228) and identifiers outside ASCII
+  (#1223) build. SF-11 is in work.
+- **`performance.md`, row PERF-8**: the first half landed (#1225).
+- **`prover.md`**: B9 is a release gate (#1217); the parity rows moved
+  again (#1230, #1231, #1232, #1252, #1257).
+- **`stdlib-core.md`, row N2, and `freeze.md`, row LB2**: the held
+  contract defects of `sync`, `intrusive` and `crdt` are fixed (#1243,
+  #1244, #1248); what stays open by decision is in the road map's landed
+  log.
+- **Not in any inventory, found since**: the classes of wrong verdict
+  and wrong value that the road map's first section lists; `oak build`
+  stops at the first initializer of a global that does not fold without
+  naming it.
