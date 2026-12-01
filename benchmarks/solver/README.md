@@ -1534,7 +1534,8 @@ It also checked the extracted high-child writes against scalar updates for
 every admitted arena and active depth with room for a child. The whole
 `bdd_apply` machine-code refinement remains open. All 22 specification files
 matched the public verdicts and Lean projections. The two large subtype LRAT
-certificates reproduced byte for byte and replayed independently.
+certificates reproduced byte for byte and replayed independently. On the merged
+branch, every file-backed Mach-O section matched the timed native executable.
 
 Run the per-law and full-module CPU and elapsed comparison with two built solver executables.
 

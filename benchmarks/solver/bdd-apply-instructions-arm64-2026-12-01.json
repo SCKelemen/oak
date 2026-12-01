@@ -2743,6 +2743,44 @@
         "frame": "sub\tsp, sp, #0xf0"
       }
     },
+    "merged_build": {
+      "revision": "07891e2b939af055cae112d3801307e615bcf879",
+      "sha256": "3a3c559e7de361ce57e214569f385e8adeed31c3e3cb4bba51c1e7bfae8223df",
+      "compared_with": "release-high",
+      "compared_file_backed_mach_o_sections": {
+        "__TEXT,__text": [
+          843888,
+          "2f5a4c254b0add3212756d28bc20ce58ac09a9610b6ab233d15befcc1d8d7d1b"
+        ],
+        "__TEXT,__stubs": [
+          264,
+          "91711e6716e562be10c2eae7767fb727bf65c2ccb9710c652f532baf3a0a685c"
+        ],
+        "__TEXT,__const": [
+          1424,
+          "a7032819d122a4298c6b17dd647026882bacfd73ff67db0f523d59e956893681"
+        ],
+        "__TEXT,__cstring": [
+          647,
+          "124375055aa13c73d661a75ad5e0f00e76d1c9b8f222321ebf6b8e9b2bdcc9d1"
+        ],
+        "__TEXT,__unwind_info": [
+          1760,
+          "b29898b830dbf14b99396cb2f7ee6d4dfd19c4c4abc87b551d7d575f283d8d94"
+        ],
+        "__TEXT,__eh_frame": [
+          248,
+          "245bceca198ac69af4ef89fa70a0da041dc8f9bbf5b37f9a5bae1937b15b5116"
+        ],
+        "__DATA_CONST,__got": [
+          208,
+          "779e26e1703fb08ef47b045e675a2c02d485a9f89bedd4a543802bc0d29e4850"
+        ]
+      },
+      "different_sections": {},
+      "oak_lrat_replay": true,
+      "normal_build_cache_enabled": true
+    },
     "scalar_schedule": "768 truth-table/operation pairs across 27 schedules, the full-stack high-child control and three long operations, on hosted and direct ARM64 builds.",
     "lean": "The extracted high-child helper refines scalar writes under allocator and active-stack bounds. The kernel checked the aggregate Oak import with 762 build jobs and the high-child axiom allowlist. It checked the complete mk image and the instruction-site theorems. Whole-function refinement of native bdd_apply is open."
   },
