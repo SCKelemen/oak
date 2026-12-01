@@ -152,7 +152,13 @@ func TestFloatToIntegerRowsInEveryLowering(t *testing.T) {
 		}
 	}
 	src.WriteString("\n")
-	type row struct{ name, want string }
+	// Each theorem's text and verdict; self marks the ones the Oak shell,
+	// which takes about a tenth of a second for each, decides too: every
+	// eleventh case, with its false twin, every fourth trap, and the laws.
+	type row struct {
+		text, name, want string
+		self             bool
+	}
 	var rows []row
 	n := 0
 	for _, w := range []int{32, 64} {
@@ -181,18 +187,16 @@ func TestFloatToIntegerRowsInEveryLowering(t *testing.T) {
 				}
 				for _, c := range cases {
 					n++
-					fmt.Fprintf(&src, "k%d: theorem () { c_%s_%s_%s(%s) == u64(%d) }\n", n, target.name, c.op, source, operand, c.want)
-					rows = append(rows, row{fmt.Sprintf("k%d", n), "decided"})
-					// Every fifth case's false twin.
-					if n%5 == 0 {
-						fmt.Fprintf(&src, "k%d_false: theorem () { c_%s_%s_%s(%s) == u64(%d) }\n", n, target.name, c.op, source, operand, c.want^1)
-						rows = append(rows, row{fmt.Sprintf("k%d_false", n), "refuted"})
+					call := fmt.Sprintf("c_%s_%s_%s(%s)", target.name, c.op, source, operand)
+					rows = append(rows, row{fmt.Sprintf("k%d: theorem () { %s == u64(%d) }\n", n, call, c.want), fmt.Sprintf("k%d", n), "decided", n%11 == 0})
+					// Every fifth case's false twin, and the self cases'.
+					if n%5 == 0 || n%11 == 0 {
+						rows = append(rows, row{fmt.Sprintf("k%d_false: theorem () { %s == u64(%d) }\n", n, call, c.want^1), fmt.Sprintf("k%d_false", n), "refuted", n%11 == 0})
 					}
 				}
 				if !inRange && !math.IsNaN(x) && (target.bits < 32 || n%3 == 0) {
 					n++
-					fmt.Fprintf(&src, "k%d_traps: theorem () { c_%s_trunc_%s(%s) == u64(0) }\n", n, target.name, source, operand)
-					rows = append(rows, row{fmt.Sprintf("k%d_traps", n), "refuted"})
+					rows = append(rows, row{fmt.Sprintf("k%d_traps: theorem () { c_%s_trunc_%s(%s) == u64(0) }\n", n, target.name, source, operand), fmt.Sprintf("k%d_traps", n), "refuted", n%4 == 0})
 				}
 			}
 		}
@@ -224,30 +228,48 @@ func TestFloatToIntegerRowsInEveryLowering(t *testing.T) {
 		if target.bits < 32 {
 			ok = inside[target.name]
 		}
-		fmt.Fprintf(&src, "law_checked_%s: theorem (x: u32) { a: f32 = f32_bits_u32(x)\n  c_%s_checked_f32(a) == ((%s) ? { %s } | { u64(%d) }) }\n",
+		text := fmt.Sprintf("law_checked_%s: theorem (x: u32) { a: f32 = f32_bits_u32(x)\n  c_%s_checked_f32(a) == ((%s) ? { %s } | { u64(%d) }) }\n",
 			target.name, target.name, interval[target.name], ok, floatIntegerErr)
-		rows = append(rows, row{"law_checked_" + target.name, "decided"})
+		rows = append(rows, row{text, "law_checked_" + target.name, "decided", true})
 	}
-	src.WriteString(`law_saturating_u8: theorem (x: u32) { a: f32 = f32_bits_u32(x)
+	saturating := map[string]string{"u8": `law_saturating_u8: theorem (x: u32) { a: f32 = f32_bits_u32(x)
   c_u8_saturating_f32(a) == (u32_saturating_f32(a) > u32(255) ? { u64(255) } | { u64(u32_saturating_f32(a)) }) }
-law_saturating_u16: theorem (x: u32) { a: f32 = f32_bits_u32(x)
+`, "u16": `law_saturating_u16: theorem (x: u32) { a: f32 = f32_bits_u32(x)
   c_u16_saturating_f32(a) == (u32_saturating_f32(a) > u32(65535) ? { u64(65535) } | { u64(u32_saturating_f32(a)) }) }
-law_saturating_i8: theorem (x: u32) { a: f32 = f32_bits_u32(x)
+`, "i8": `law_saturating_i8: theorem (x: u32) { a: f32 = f32_bits_u32(x)
   v: i32 = i32_saturating_f32(a)
   c_i8_saturating_f32(a) == (v > i32(127) ? { u64(127) } | { v < i32(-128) ? { u64(128) } | { u64(u8_bits_i8(i8_trunc_i32(v))) } }) }
-law_saturating_i16: theorem (x: u32) { a: f32 = f32_bits_u32(x)
+`, "i16": `law_saturating_i16: theorem (x: u32) { a: f32 = f32_bits_u32(x)
   v: i32 = i32_saturating_f32(a)
   c_i16_saturating_f32(a) == (v > i32(32767) ? { u64(32767) } | { v < i32(-32768) ? { u64(32768) } | { u64(u16_bits_i16(i16_trunc_i32(v))) } }) }
-`)
+`}
 	for _, name := range []string{"u8", "u16", "i8", "i16"} {
-		rows = append(rows, row{"law_saturating_" + name, "decided"})
+		rows = append(rows, row{saturating[name], "law_saturating_" + name, "decided", true})
 	}
-	src.WriteString("\nmain: (): i32 = 0\n")
-	file := filepath.Join(t.TempDir(), "float_integer.oak")
-	if err := os.WriteFile(file, []byte(src.String()), 0o644); err != nil {
-		t.Fatal(err)
+	// The whole file for the default mode and Go; the self cases for the
+	// Oak shell.
+	write := func(name string, self bool) string {
+		var file strings.Builder
+		file.WriteString(src.String())
+		for _, r := range rows {
+			if r.self || !self {
+				file.WriteString(r.text)
+			}
+		}
+		file.WriteString("\nmain: (): i32 = 0\n")
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(file.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
+	whole, part := write("float_integer.oak", false), write("float_integer_self.oak", true)
 	for _, mode := range [][]string{nil, {"--solver", "go"}, {"--solver", "self", "--cross", "go"}} {
+		self := mode != nil && mode[1] == "self"
+		file := whole
+		if self {
+			file = part
+		}
 		args := append(append([]string{"prove"}, mode...), file)
 		_, text := oak(t, args...)
 		got := map[string]string{}
@@ -259,7 +281,12 @@ law_saturating_i16: theorem (x: u32) { a: f32 = f32_bits_u32(x)
 				got[name], lines[name] = fields[0], line
 			}
 		}
+		checked := 0
 		for _, r := range rows {
+			if self && !r.self {
+				continue
+			}
+			checked++
 			if got[r.name] != r.want {
 				t.Errorf("%v: want %s %s, got: %s", mode, r.name, r.want, lines[r.name])
 			}
@@ -272,7 +299,7 @@ law_saturating_i16: theorem (x: u32) { a: f32 = f32_bits_u32(x)
 			t.Errorf("%v: a disagreement:\n%s", mode, text)
 		}
 		if t.Failed() {
-			t.Fatalf("%v: %d rows; the output:\n%s", mode, len(rows), text)
+			t.Fatalf("%v: %d rows; the output:\n%s", mode, checked, text)
 		}
 	}
 }
