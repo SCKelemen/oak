@@ -560,38 +560,47 @@ func TestRunsAreHeldToTheirLimit(t *testing.T) {
 }
 
 // The limit on early returns is on the tree of a whole function, with the
-// function literals in it: a literal at the end of a chain of returns
-// stands as deep as the chain, and its own returns chain below that. Each
-// body here is within the limit by itself; the tree of all of them is held
-// to it when the outermost is measured (return_depth.go).
+// functions in it, a literal or a function declared inside the body: one
+// at the end of a chain of returns stands as deep as the chain, and its
+// own returns chain below that. Each body here is within the limit by
+// itself; the tree of all of them is held to it when the outermost is
+// measured (return_depth.go).
 func TestReturnChainsOfNestedFunctionsAreMeasuredTogether(t *testing.T) {
 	const chain = 64
 	nodes := returnLevels * chain
 	bound := nodes + treeLevels*MaxNestingDepth + treeBound
-	nested := func(literals int) string {
-		var source strings.Builder
-		source.WriteString("f: (c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", chain))
-		for i := 0; i < literals; i++ {
-			source.WriteString("  g := fn(c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", chain))
-		}
-		source.WriteString(repeat("  0\n}\n", literals+1))
-		return source.String()
-	}
-	// The chain of one body is as many nodes as the limit, and the measure
-	// allows a body that and treeLevels nodes for each level of nesting.
-	fits := treeLevels * MaxNestingDepth / nodes
-	if _, p := parseRuns(nested(fits-1), MaxNestingDepth, nodes); len(p.Diagnostics()) != 0 {
-		t.Fatalf("%d function literals, each at the end of a chain of %d returns, raise:%s", fits-1, chain, firstDiagnostics(p.Diagnostics()))
-	}
-	for _, literals := range []int{fits + 2, 4 * fits} {
-		program, p := parseRuns(nested(literals), MaxNestingDepth, nodes)
-		diagnostics := p.Diagnostics()
-		if len(diagnostics) != 1 || len(nestingLimits(diagnostics)) != 1 || !strings.Contains(diagnostics[0].Message, "early returns") {
-			t.Fatalf("%d function literals: want the limit and nothing else, got:%s", literals, firstDiagnostics(diagnostics))
-		}
-		if _, over := treeHeight(program, bound); over {
-			t.Errorf("%d function literals parse to a tree deeper than %d nodes", literals, bound)
-		}
+	for _, inner := range []struct{ name, open string }{
+		{"function literals", "  g := fn(c: Bool): i32 {\n"},
+		{"functions declared inside a body", "  g: (c: Bool): i32 {\n"},
+	} {
+		t.Run(inner.name, func(t *testing.T) {
+			nested := func(functions int) string {
+				var source strings.Builder
+				source.WriteString("f: (c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", chain))
+				for i := 0; i < functions; i++ {
+					source.WriteString(inner.open + repeat("  c ? { return 1 } | {}\n", chain))
+				}
+				source.WriteString(repeat("  0\n}\n", functions+1))
+				return source.String()
+			}
+			// The chain of one body is as many nodes as the limit, and the
+			// measure allows a body that and treeLevels nodes for each
+			// level of nesting.
+			fits := treeLevels * MaxNestingDepth / nodes
+			if _, p := parseRuns(nested(fits-1), MaxNestingDepth, nodes); len(p.Diagnostics()) != 0 {
+				t.Fatalf("%d functions, each at the end of a chain of %d returns, raise:%s", fits-1, chain, firstDiagnostics(p.Diagnostics()))
+			}
+			for _, functions := range []int{fits + 2, 4 * fits} {
+				program, p := parseRuns(nested(functions), MaxNestingDepth, nodes)
+				diagnostics := p.Diagnostics()
+				if len(diagnostics) != 1 || len(nestingLimits(diagnostics)) != 1 || !strings.Contains(diagnostics[0].Message, "early returns") {
+					t.Fatalf("%d functions: want the limit and nothing else, got:%s", functions, firstDiagnostics(diagnostics))
+				}
+				if _, over := treeHeight(program, bound); over {
+					t.Errorf("%d functions parse to a tree deeper than %d nodes", functions, bound)
+				}
+			}
+		})
 	}
 }
 
