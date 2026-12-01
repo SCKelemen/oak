@@ -67,6 +67,11 @@ type Parser struct {
 	// loweredHeights is the height of the tree of each function body
 	// whose returns were lowered (return_depth.go).
 	loweredHeights map[*ast.BlockStatement]int
+
+	// joined is the string literal the last fold of two literals made, and
+	// joinedLiteral and joinedValue its text (parseInfixExpression).
+	joined                     *ast.StringLiteral
+	joinedLiteral, joinedValue *strings.Builder
 }
 
 func New(source token.Source) *Parser {
@@ -1625,13 +1630,26 @@ func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 	if exp.Operator == "+" {
 		if left, isLiteral := exp.Left.(*ast.StringLiteral); isLiteral {
 			if right, isLiteral := exp.Right.(*ast.StringLiteral); isLiteral {
+				// The left literal of every fold of a chain after the
+				// first is the one the fold before it made. Its text is
+				// kept in two builders, and the next piece is appended to
+				// them: joining the two strings copied the whole literal
+				// for each of its pieces.
+				if left != p.joined {
+					p.joinedLiteral, p.joinedValue = new(strings.Builder), new(strings.Builder)
+					p.joinedLiteral.WriteString(left.Token.Literal)
+					p.joinedValue.WriteString(left.Value)
+				}
+				p.joinedLiteral.WriteString(right.Token.Literal)
+				p.joinedValue.WriteString(right.Value)
 				joined := left.Token
-				joined.Literal = left.Token.Literal + right.Token.Literal
+				joined.Literal = p.joinedLiteral.String()
 				// One literal stands where the operator and its operands
 				// stood: a literal split over any number of lines nests
 				// nothing (limits.go).
 				p.reach = p.depth
-				return &ast.StringLiteral{BaseNode: left.BaseNode, Token: joined, Value: left.Value + right.Value}
+				p.joined = &ast.StringLiteral{BaseNode: left.BaseNode, Token: joined, Value: p.joinedValue.String()}
+				return p.joined
 			}
 		}
 	}
