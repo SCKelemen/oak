@@ -196,7 +196,7 @@ func (cg *CodeGenerator) dispatchParameterList(fn *ast.FunctionStatement) (param
 	parts, names := []string{}, []string{}
 	for _, param := range fn.Parameters {
 		if param.Variadic {
-			parts = append(parts, cg.emitViewType(cg.parseTypeExpression(param.Type))+" "+cg.cVariable(param.Name.Value))
+			parts = append(parts, cg.emitViewType(cg.elementCType(param.Type))+" "+cg.cVariable(param.Name.Value))
 		} else {
 			parts = append(parts, cg.cParameter(param.Type, param.Name.Value))
 		}

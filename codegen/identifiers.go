@@ -31,9 +31,11 @@ package codegen
 // Names the compiler makes up are not Oak identifiers and pass through
 // both mappings unchanged: they contain `__`, which no Oak identifier may
 // (docs/spec/83-modules.md section 7), or begin with a digit, which no
-// identifier can. Names the FFI binds (docs/spec/92-ffi.md sections 2.3
-// and 2.9) are C's own spellings and are never mapped; FFISymbolClaim
-// lets the C stage refuse one the generated C already uses.
+// identifier can: a lifted literal, a method, the pointer type of a
+// function-typed element (codegen/function_types.go). Names the FFI binds
+// (docs/spec/92-ffi.md sections 2.3 and 2.9) are C's own spellings and are
+// never mapped; FFISymbolClaim lets the C stage refuse one the generated C
+// already uses.
 
 import (
 	"strings"
@@ -356,10 +358,11 @@ func cIdent(name string) string {
 
 // valueEscape and symbolEscape are the two escape prefixes. The symbol
 // escape puts a digit where an Oak name would start, like the lifted
-// literals (oak_0lit_<n>), the labels of addressed globals (oak_0g_<name>)
+// literals (oak_0lit_<n>), the labels of addressed globals (oak_0g_<name>),
+// the pointer types of function-typed elements (oak_0fnptr_<signature>)
 // and the method length prefix (oak_6Handle_merge): no Oak name, escaped
 // or not, can produce it, so nothing else has to be reserved for it, and
-// the underscore after the zeros keeps it apart from those three.
+// the underscore after the zeros keeps it apart from those four.
 const (
 	valueEscape  = "oak_id_"
 	symbolEscape = "oak_0_"

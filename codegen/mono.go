@@ -84,8 +84,13 @@ func (cg *CodeGenerator) specializeADT(template *ast.ADTType, inst typechecker.I
 }
 
 // argumentExpression renders a mangled argument atom back to type syntax:
-// numeric atoms are const parameters, everything else a type name.
+// numeric atoms are const parameters, the atom of an array, a view, a span
+// or a function type is that type (typechecker/structural_atoms.go), and
+// everything else a type name.
 func argumentExpression(atom string) ast.Expression {
+	if structural, ok := typechecker.StructuralAtomSyntax(atom); ok {
+		return structural
+	}
 	numeric := len(atom) > 0
 	for i := 0; i < len(atom); i++ {
 		if atom[i] < '0' || atom[i] > '9' {
