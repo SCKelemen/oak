@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,7 +15,8 @@ import (
 // identity (§6). freeTypeVarBinders decides which those are. The tests below
 // pin that decision for the cases the environment walk exists for, so that
 // the walk can be made cheaper without generalizing a monomorphic binding;
-// the last test holds its cost to the size of the program.
+// the last two tests hold its cost, and the cost of the capture analysis
+// that decides the barriers, to the size of the program.
 
 // genericBodyScopes builds the scope chain the checker holds while it checks
 // a block in the body of `fn [T: ...] f(p: T)`: the package scope, the
@@ -558,5 +560,97 @@ func TestGeneralizationCostIsLinearInDeclarations(t *testing.T) {
 				t.Fatalf("cost(2000) = %d exceeds 4.4 x cost(500) = %d: generalization is not linear in the number of declarations", large, small)
 			}
 		})
+	}
+}
+
+// generalizationConstsProgram: the chain shape with one package-level
+// constant for each function, read by that function inside its loop. The
+// program has n declarations: n/2 constants and n/2 functions.
+func generalizationConstsProgram(n int) string {
+	var b strings.Builder
+	pairs := n / 2
+	for i := 0; i < pairs; i++ {
+		fmt.Fprintf(&b, "K%d: u64 = u64(%d)\n", i, uint64(6364136223846793005)+2*uint64(i))
+	}
+	b.WriteString("fx0: (x: u64): u64 = x * u64(3) + K0\n")
+	for i := 1; i < pairs; i++ {
+		fmt.Fprintf(&b, `fx%d: (x: u64): u64 {
+  acc: u64 = x
+  i: u32 = u32(0)
+  while i < u32(4) {
+    acc = acc * K%d + u64(i)
+    i = i + u32(1)
+  }
+  acc > u64(%d) ? acc ^ fx%d(x) | acc + u64(%d)
+}
+`, i, i, i, i-1, i)
+	}
+	fmt.Fprintf(&b, "main: (): i32 {\n  r: u64 = fx%d(u64(7))\n  (r & u64(1)) == u64(0) ? 0 | 1\n}\n", pairs-1)
+	return b.String()
+}
+
+// captureCostFor type checks one generated program and returns what capture
+// analysis did for it: the names it entered into a set of bound names, and
+// the bytes the whole check allocated.
+func captureCostFor(t *testing.T, source string) (bindings, allocated uint64) {
+	t.Helper()
+	p := parser.New(scanner.New(source))
+	program := p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatalf("parse: %d errors, first: %s", len(errs), errs[0])
+	}
+	tc := setupTypeChecker(source)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	bindings = captureBindings.Load()
+	tc.CheckProgram(program)
+	bindings = captureBindings.Load() - bindings
+	runtime.ReadMemStats(&after)
+	if errs := tc.Errors(); len(errs) != 0 {
+		t.Fatalf("check: %d errors, first: %s", len(errs), errs[0])
+	}
+	return bindings, after.TotalAlloc - before.TotalAlloc
+}
+
+// TestCaptureAnalysisCostIsLinearInDeclarations holds the cost of capture
+// analysis (functionCaptureFactsWithBound) to the size of the package. The
+// walk copied its set of bound names for every block and once more for every
+// function, and the pass that resolves the barriers of templates starts each
+// walk with every package-level binding bound (resolveTemplateBarriers): a
+// package of n constants and n functions cost n squared.
+//
+// Two counts, and no clock. The first is the names the analysis enters into
+// a set of bound names, which depends on the program alone. The walk this
+// test was written against entered 770,488, 12,081,988 and 48,163,988 of
+// them for 1,000, 4,000 and 8,000 declarations (15.7 and 4.0 times as many
+// for 4 and 2 times the program); the walk that copies nothing enters 8,000,
+// 32,000 and 64,000. A program k times the size may cost at most 1.1 k times
+// as much.
+//
+// The second is the bytes the whole check allocates, for a copy that comes
+// back by a road the first count is not on. It was 53 MB, 706 MB and 2,723
+// MB (13.2 and 3.9 times), and is 13 MB, 51 MB and 103 MB (4.0 and 2.0
+// times). The allocator rounds, so the bound is looser: 1.5 k times.
+func TestCaptureAnalysisCostIsLinearInDeclarations(t *testing.T) {
+	sizes := []uint64{1000, 4000, 8000}
+	bindings := make([]uint64, len(sizes))
+	allocated := make([]uint64, len(sizes))
+	for i, n := range sizes {
+		bindings[i], allocated[i] = captureCostFor(t, generalizationConstsProgram(int(n)))
+		t.Logf("%d declarations: %d names bound, %d bytes allocated", n, bindings[i], allocated[i])
+	}
+	if bindings[0] == 0 {
+		t.Fatalf("capture analysis bound no name for %d declarations: the counter is not counting", sizes[0])
+	}
+	for i := 1; i < len(sizes); i++ {
+		small, large := sizes[i-1], sizes[i]
+		if 10*small*bindings[i] > 11*large*bindings[i-1] {
+			t.Errorf("%d names bound for %d declarations and %d for %d: more than 1.1 x %d/%d times as many, so capture analysis is not linear in the number of declarations",
+				bindings[i], large, bindings[i-1], small, large, small)
+		}
+		if 10*small*allocated[i] > 15*large*allocated[i-1] {
+			t.Errorf("%d bytes allocated for %d declarations and %d for %d: more than 1.5 x %d/%d times as many, so checking is not linear in the number of declarations",
+				allocated[i], large, allocated[i-1], small, large, small)
+		}
 	}
 }
