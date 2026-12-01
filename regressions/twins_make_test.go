@@ -858,9 +858,10 @@ func (s *twinSource) rename(pick func(*twinName) bool) (text, note, none string)
 		return "", "", "the renamed program does not read back as the same declarations"
 	}
 	// The tree prints some of its nodes with no space between them, so a
-	// new spelling is found wherever it stands, and not as a word. No new
-	// spelling is the end of another: each ends in the mark and a number,
-	// and what stands before is the old spelling whole.
+	// new spelling is found wherever it stands, and not as a word. Where
+	// one new spelling is the end of another, the longer begins first and
+	// is the one found. A name of the program that ends in a new spelling
+	// is spelled back too, the comparison fails, and there is no twin.
 	spelledBack := strings.NewReplacer(back...)
 	for i, declaration := range printed {
 		if spelledBack.Replace(declaration) != was[i] {
