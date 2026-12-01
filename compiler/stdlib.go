@@ -4,11 +4,15 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/stdlib"
+	"github.com/SCKelemen/oak/util"
 )
 
 // The spliced bootstrap library is one package, `std`, and its text is
@@ -362,44 +366,195 @@ type stdlibExport struct {
 	Kind    modules.MemberKind
 }
 
-var (
-	stdlibExportsOnce sync.Once
-	// stdlibExportIndex maps a member name to the packages exporting it,
-	// sorted by package path.
-	stdlibExportIndex map[string][]stdlibExport
+// stdlibMember is an exported member as its package declares it.
+type stdlibMember struct {
+	Name string
+	Kind modules.MemberKind
+}
+
+// stdlibExportTable answers which standard library packages export a name.
+// Only advice reads it: the import to add for a name nothing declares
+// (OAK-M0117, compiler/unqualified.go) and the package a flat sugar name
+// belongs to. A compile that gives no such advice must not pay for it, and
+// every compile asks: the type parameters of the library's own generics are
+// names nothing declares until the pass has looked. Parsing every package to
+// answer that none exports `T` was four fifths of building a hello world.
+//
+// So the table asks the library's text first. An exported declaration is
+// the word pub, its modifier if it has one, and the declared name
+// (parser.parsePubDeclaration; docs/spec/83-modules.md section 4), and one
+// pass over the sources, which parses nothing, lists for each name the
+// packages that spell it there. A name no package spells is exported by
+// none. A name some package spells is settled by parsing those packages,
+// each once: what a package exports is still what the parser says it is, as
+// it was when every package was parsed before the first question.
+//
+// The table is the process's and is bounded by the library. Nothing a
+// program contains enters it, so a language server does not grow it.
+type stdlibExportTable struct {
+	spellingsOnce sync.Once
+	// spelled maps a name to the packages that spell it after pub, sorted
+	// by package path.
+	spelled map[string][]string
+	// sugarSpelled holds the names that may be flat sugar names: the ones
+	// a sugar package spells after pub, and the compatibility spellings.
+	sugarSpelled map[string]bool
+
+	mu sync.Mutex
+	// parsed holds the exported members of each package parsed so far, in
+	// declaration order.
+	parsed map[string]stdlibPackageMembers
+
+	sugarOnce sync.Once
 	// sugarOwners maps a flat sugar name to the package it resolves into.
 	sugarOwners map[string]string
-)
+}
 
-func loadStdlibExports() {
-	stdlibExportsOnce.Do(func() {
-		stdlibExportIndex = map[string][]stdlibExport{}
-		sugarOwners = map[string]string{}
-		paths := make([]string, 0, len(stdlib.Packages))
-		for path := range stdlib.Packages {
-			paths = append(paths, path)
+// stdlibPackageMembers is what one parse of a package found. A package that
+// does not parse exports nothing and owns no compatibility spelling.
+type stdlibPackageMembers struct {
+	members []stdlibMember
+	ok      bool
+}
+
+// stdlibExports is the table every compilation of the process shares.
+var stdlibExports = &stdlibExportTable{}
+
+// stdlibExportParses counts the library packages the table has parsed. The
+// count depends on the names asked about and not on the machine, so a test
+// holds it at zero for programs that are given no advice
+// (TestExportTableParsesNothingForAcceptedPrograms).
+var stdlibExportParses atomic.Uint64
+
+// stdlibPackagePaths lists the registered library packages in path order.
+func stdlibPackagePaths() []string {
+	paths := make([]string, 0, len(stdlib.Packages))
+	for path := range stdlib.Packages {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// exportSpellings calls found on every name the text may export: the
+// identifier that follows the word pub, after pub's parenthesized modifier
+// when it has one. The parser accepts an exported declaration in no other
+// form. A comment or a string with the word in it yields a name as well;
+// that costs a parse of the package when the name is asked about, and
+// changes no answer.
+func exportSpellings(text string, found func(name string)) {
+	const word = "pub"
+	for next := 0; ; {
+		at := strings.Index(text[next:], word)
+		if at < 0 {
+			return
 		}
-		sort.Strings(paths)
-		for _, path := range paths {
-			tree, err := New().WithSource(path+".oak", stdlib.Packages[path]).Parse().Get()
-			if err != nil {
-				continue
+		start := next + at
+		next = start + len(word)
+		if start > 0 && asciiIdentifierByte(text[start-1]) {
+			continue
+		}
+		if size := identifierPrefix(text[next:]); size != 0 {
+			// A longer word: public, publish.
+			next += size
+			continue
+		}
+		name := skipSourceSpace(text, next)
+		if name < len(text) && text[name] == '(' {
+			closing := strings.IndexByte(text[name:], ')')
+			if closing < 0 {
+				return
 			}
-			for _, stmt := range tree.Root.Statements {
-				name, kind, exported, _, _ := declarationMember(stmt)
-				if name == "" || !exported {
-					continue
-				}
-				stdlibExportIndex[name] = append(stdlibExportIndex[name], stdlibExport{Package: path, Kind: kind})
-				if sugarPackage(path) {
-					sugarOwners[name] = path
-				}
+			name = skipSourceSpace(text, name+closing+1)
+		}
+		if size := identifierPrefix(text[name:]); size != 0 {
+			found(text[name : name+size])
+		}
+	}
+}
+
+// asciiIdentifierByte reports whether b is an ASCII letter, digit or '_'.
+func asciiIdentifierByte(b byte) bool {
+	return b == '_' || ('a' <= b && b <= 'z') || ('A' <= b && b <= 'Z') || ('0' <= b && b <= '9')
+}
+
+// identifierPrefix is the length in bytes of the identifier characters text
+// begins with, by the scanner's own rule (util.IsIdentifierChar).
+func identifierPrefix(text string) int {
+	size := 0
+	for size < len(text) {
+		if b := text[size]; b < utf8.RuneSelf {
+			if !asciiIdentifierByte(b) {
+				break
 			}
+			size++
+			continue
+		}
+		r, width := utf8.DecodeRuneInString(text[size:])
+		if !util.IsIdentifierChar(r) {
+			break
+		}
+		size += width
+	}
+	return size
+}
+
+// skipSourceSpace returns the first offset at or after at that is not white
+// space (util.IsWhitespace).
+func skipSourceSpace(text string, at int) int {
+	for at < len(text) && (text[at] == ' ' || text[at] == '\t' || text[at] == '\n' || text[at] == '\r') {
+		at++
+	}
+	return at
+}
+
+// spellings reads the library's text once.
+func (t *stdlibExportTable) spellings() {
+	t.spellingsOnce.Do(func() {
+		t.spelled = map[string][]string{}
+		t.sugarSpelled = map[string]bool{}
+		for _, path := range stdlibPackagePaths() {
+			sugar := sugarPackage(path)
+			exportSpellings(stdlib.Packages[path], func(name string) {
+				if packages := t.spelled[name]; len(packages) == 0 || packages[len(packages)-1] != path {
+					t.spelled[name] = append(packages, path)
+				}
+				if sugar {
+					t.sugarSpelled[name] = true
+				}
+			})
 			for _, compatibility := range stdlib.CompatibilityNames[path] {
-				sugarOwners[compatibility.Name] = path
+				t.sugarSpelled[compatibility.Name] = true
 			}
 		}
 	})
+}
+
+// members parses a library package, the first time it is asked about, and
+// returns its exported members in declaration order.
+func (t *stdlibExportTable) members(path string) stdlibPackageMembers {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if known, done := t.parsed[path]; done {
+		return known
+	}
+	stdlibExportParses.Add(1)
+	var found stdlibPackageMembers
+	if tree, err := New().WithSource(path+".oak", stdlib.Packages[path]).Parse().Get(); err == nil {
+		found.ok = true
+		for _, stmt := range tree.Root.Statements {
+			name, kind, exported, _, _ := declarationMember(stmt)
+			if name == "" || !exported {
+				continue
+			}
+			found.members = append(found.members, stdlibMember{Name: name, Kind: kind})
+		}
+	}
+	if t.parsed == nil {
+		t.parsed = map[string]stdlibPackageMembers{}
+	}
+	t.parsed[path] = found
+	return found
 }
 
 // sugarOwner reports which standard library package a flat name of the
@@ -407,16 +562,50 @@ func loadStdlibExports() {
 // stdlib.CompatibilityNames). No other name is owned: the core prelude's
 // names and every other package's members are not flat names.
 func sugarOwner(flat string) (string, bool) {
-	loadStdlibExports()
-	owner, ok := sugarOwners[flat]
+	t := stdlibExports
+	t.spellings()
+	if !t.sugarSpelled[flat] {
+		return "", false
+	}
+	t.sugarOnce.Do(func() {
+		t.sugarOwners = map[string]string{}
+		for _, path := range stdlibPackagePaths() {
+			sugar, compatibilities := sugarPackage(path), stdlib.CompatibilityNames[path]
+			if !sugar && len(compatibilities) == 0 {
+				continue
+			}
+			found := t.members(path)
+			if !found.ok {
+				continue
+			}
+			if sugar {
+				for _, member := range found.members {
+					t.sugarOwners[member.Name] = path
+				}
+			}
+			for _, compatibility := range compatibilities {
+				t.sugarOwners[compatibility.Name] = path
+			}
+		}
+	})
+	owner, ok := t.sugarOwners[flat]
 	return owner, ok
 }
 
 // stdlibExporters lists the standard library packages that export a member
 // of the given name, sorted by package path.
 func stdlibExporters(name string) []stdlibExport {
-	loadStdlibExports()
-	return stdlibExportIndex[name]
+	t := stdlibExports
+	t.spellings()
+	var exporters []stdlibExport
+	for _, path := range t.spelled[name] {
+		for _, member := range t.members(path).members {
+			if member.Name == name {
+				exporters = append(exporters, stdlibExport{Package: path, Kind: member.Kind})
+			}
+		}
+	}
+	return exporters
 }
 
 func declarationName(stmt ast.Statement) string {
