@@ -15,9 +15,11 @@ import (
 // that round to f32 and their true twins, 228 with the operators that have
 // an f32 beside an f64 and theirs, 258 with the f32 literals a second
 // rounding moves, the u128 that converts to a float, the conditionals typed
-// by their context and the intrinsic on a tiny literal, and theirs. The
-// directory may grow; a battery smaller than this lost cases.
-const batteryFloor = 258
+// by their context and the intrinsic on a tiny literal, and theirs, 284
+// with the intrinsics called on literals alone, those with an f32 argument
+// beside an f64, and theirs. The directory may grow; a battery smaller than
+// this lost cases.
+const batteryFloor = 284
 
 // TestSoundnessFalseTheoremBattery is the B9 / G13 release gate: a corpus of
 // distinct false, trapping, non-inductive, and stateful theorems spanning
