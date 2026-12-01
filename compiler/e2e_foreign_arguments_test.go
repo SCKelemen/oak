@@ -21,8 +21,8 @@ import (
 // their effects").
 //
 // The C lane lost such a form in three ways, all in the pass that makes C
-// evaluate operands left to right (codegen/sequence.go; docs/spec/
-// 90-backend.md section 15):
+// evaluate operands left to right (codegen/sequence.go;
+// docs/spec/90-backend.md section 15):
 //
 //   - The callee `c.own[u8]` was taken for a value that is evaluated. Beside
 //     an argument that is a call, the pass held it in a temporary,
@@ -31,7 +31,8 @@ import (
 //     with a bracket did that.
 //   - A conversion `c.T(f())` was never held, so a call inside it stayed
 //     where it was while the calls after it were moved ahead of it:
-//     `three(a(), c.UInt32(b()), d())` ran a, d, b.
+//     `three(a(), c.UInt32(b()), d())` ran a, d, b. An instruction
+//     function of `arm64` or `simd` in the middle did the same.
 //   - `c.borrow_string(f())` wrote its operand twice, and called f twice:
 //     the view's base came from one call and its length from the other.
 //
@@ -660,5 +661,54 @@ main: (): i32 {
 	_, code, abnormal := buildAndRunFrom(t, "helper", New().WithSource("helper.oak", program))
 	if abnormal || code != 7 {
 		t.Fatalf("exit = %d, abnormal %t, want 7\n%s", code, abnormal, program)
+	}
+}
+
+// A conversion that is held is held in the C type it converts to, for
+// every row of the conversion table (docs/spec/92-ffi.md section 2.2):
+// with a call inside the conversion and a call after it, both are
+// evaluated ahead of the statement, and the temporary of the first is a
+// `size_t`, an `int8_t`, a `double`. The program converts back where the
+// table has an inverse, and checks the value and the order of the calls.
+func TestHeldConversionHasItsCType(t *testing.T) {
+	for _, conversion := range []struct{ member, operand, five string }{
+		{"Int8", "i8", "5"}, {"Int16", "i16", "5"}, {"Int32", "i32", "5"}, {"Int64", "i64", "5"},
+		{"UInt8", "u8", "5"}, {"UInt16", "u16", "5"}, {"UInt32", "u32", "5"}, {"UInt64", "u64", "5"},
+		{"Char", "u8", "5"}, {"Int", "i32", "5"}, {"UInt", "u32", "5"}, {"Size", "u32", "5"},
+		{"Float", "f32", "5.0"}, {"Double", "f64", "5.0"},
+	} {
+		t.Run("c."+conversion.member, func(t *testing.T) {
+			t.Parallel()
+			// `c.Size` has no conversion back; its consumer answers the
+			// other argument.
+			back, want := conversion.operand+"(a)", "five"
+			if conversion.member == "Size" {
+				back, want = "b", "u32(2)"
+			}
+			program := fmt.Sprintf(`tick: (log: [*]u32, mark: u32): u32 {
+  log[0] = log[0] * u32(10) + mark
+  mark
+}
+
+make: (log: [*]u32): %[2]s {
+  _ = tick(log, u32(1))
+  made: %[2]s = %[3]s
+  made
+}
+
+pub take: (a: c.%[1]s, b: u32): %[2]s = %[4]s
+
+main: (): i32 {
+  log: [1]u32
+  five: %[2]s = %[3]s
+  got: %[2]s = take(c.%[1]s(make(span(&log))), tick(span(&log), u32(2)))
+  got == %[5]s ? (log[0] == u32(12) ? 7 | 3) | 2
+}
+`, conversion.member, conversion.operand, conversion.five, back, want)
+			_, code, abnormal := buildAndRunFrom(t, "conversion", New().WithSource("conversion.oak", program))
+			if abnormal || code != 7 {
+				t.Fatalf("exit = %d, abnormal %t, want 7\n%s", code, abnormal, program)
+			}
+		})
 	}
 }
