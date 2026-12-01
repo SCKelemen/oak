@@ -800,6 +800,29 @@ python3 benchmarks/solver/lattice_pairs.py /path/to/baseline-lattice.oak \
   spec/oak/lattice.oak --oak /path/to/oak --native --pairs 64
 ```
 
+### Exact three-atom DNF product
+
+For each present left clause, the product worker adds its atoms to every right
+clause using three conditional shifts and masks. It then unions the resulting
+word into the output. The Lean theorem for the extracted loop proves equality
+to the exact word obtained by merging every pair of present clauses, including
+redundant clauses. A separate nested-loop oracle checked all 65,536 inputs in
+both compiled implementations.
+
+On an M5 Max, 24 alternating pairs of 32 complete native sweeps used 89.57%
+less process CPU and 88.59% fewer instructions. The compiler expanded the
+eight-row loop and the proven ARM64 body grew from 224 to 1,140 bytes.
+
+In 16 paired full source-to-verdict runs, the 33-law lattice suite used 8.43%
+less CPU with twelve native solver workers (95% sign interval 5.95–9.87%
+less) and 9.35% less CPU through the hosted solver. Go agreed on all 33 rows.
+Total clause formula bytes fell from 324,448 to 308,728, and checked binary
+LRAT bytes fell from 3,279,780 to 2,549,292. The completeness record grew by
+12,700 bytes. Commutativity changed from word normalization to a BDD decision
+with a 967-step certificate. With one permitted conflict, the BDD still
+decided that law and the optional certificate search gave no verdict.
+[Paired measurements and per-law certificate checks](dnf-product-arm64-2026-12-01.json).
+
 ### First countermodel selection
 
 The selector returns zero for an empty uncovered mask or a set bit at index
@@ -1390,3 +1413,34 @@ CPU. Generated theorems with 64, 128 and 255 reachable helpers used 15.23%,
 38.34% and 69.32% less. The 256-helper input retained the existing decline at
 the directory capacity. The reader runs through the C backend on both measured
 ARM64 placements. [Raw pairs, input hashes and certificate checks](syntax-parameter-directory-arm64-2026-12-01.json).
+
+## Parameter-table lookup and register reuse on ARM64
+
+The Oak solver's constant-time parameter-table lookup and the native scalar
+register allocator were measured together on an Apple M5 Max. Both builds
+used the same twelve Oak-native solver workers. Each fresh process read
+Oak source and checked its certificates. The 22 specification files produced
+the same verdicts, witnesses where requested, and Lean projections.
+
+| Full request | Paired median CPU change | Paired median retired instructions |
+| --- | ---: | ---: |
+| All 33 type-lattice laws | −2.12% | −4.69% |
+| Subtype completeness | −2.13% | −5.18% |
+| Subtype soundness | −2.59% | −3.52% |
+| All 15 pattern laws | −8.34% | −7.44% |
+| All effect laws | −2.77% | −3.39% |
+
+Each row uses 32 balanced pairs. A second set of 32 pairs for the two
+subtype requests gave CPU changes of −2.26% and −2.77%. The alignment,
+offset and subtraction controls had CPU intervals that included zero.
+A fresh build of the merged sources matched every file-backed Mach-O
+section of the timed executable. Both subtype proofs retained their exact
+formulas and independently replayed LRAT records.
+
+With the same optimized source and ten other workers fixed on Oak's native
+backend, selecting native `bdd_apply` alone cost 11.87% and 14.58% CPU on
+completeness and soundness. Selecting native `mk` alone cost 2.70% and 2.85%.
+These are within-round contrasts against the C-backed BDD workers over 16
+position-balanced rounds. General Oak program controls included sorting,
+hashing, binary search, parsing, and UTF-8 processing. Their CPU intervals
+included zero. [Raw pairs, binary identities and certificate checks](parameter-directory-and-register-reuse-arm64-2026-12-01.json).

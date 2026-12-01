@@ -497,6 +497,30 @@ func TestE2EStdlibSyncMisuseTraps(t *testing.T) {
   sync.sem_init(s, u32(4294967295))
   ignored: Bool = sync.sem_release(s, u32(1))
 `,
+		"wait group raised past its range": `  gs: [1]sync.WaitGroup
+  g: [*]sync.WaitGroup = span(&gs)
+  sync.wg_add(g, u32(2147483647))
+  sync.wg_add(g, u32(1))
+`,
+		"wait group raised by 2^31": `  gs: [1]sync.WaitGroup
+  g: [*]sync.WaitGroup = span(&gs)
+  sync.wg_add(g, u32(2147483648))
+`,
+		"once completed twice": `  os: [1]sync.Once
+  o: [*]sync.Once = span(&os)
+  sync.once_try_begin(o) ? | .Run => { } | .Ready => { } | .Busy => { }
+  first: Bool = sync.once_complete(o)
+  second: Bool = sync.once_complete(o)
+`,
+		"reader counted past 2^28 readers": `  ms: [1]sync.RwMutex
+  m: [*]sync.RwMutex = span(&ms)
+  i: u32 = 0
+  while i < u32(268435456) {
+    assert(sync.rw_try_read(m))
+    i = i + 1
+  }
+  ignored: Bool = sync.rw_read_enter(m)
+`,
 		"wait group below zero": `  gs: [1]sync.WaitGroup
   g: [*]sync.WaitGroup = span(&gs)
   sync.wg_add(g, u32(1))
@@ -525,6 +549,62 @@ func TestE2EStdlibSyncMisuseTraps(t *testing.T) {
 				t.Fatalf("expected a trap, got a clean exit")
 			}
 		})
+	}
+}
+
+// The last transition inside each range succeeds, and a refused one is
+// not a trap: the checks that precede the write are exact at the boundary
+// (stdlib/sync.oak, "Misuse contracts"; the traps one step further are in
+// TestE2EStdlibSyncMisuseTraps).
+func TestE2EStdlibSyncRangeBoundaries(t *testing.T) {
+	program := `package main
+
+import("sync")
+
+main: (): i32 {
+  ss: [1]sync.Semaphore
+  s: [*]sync.Semaphore = span(&ss)
+  sync.sem_init(s, u32(4294967293))
+  assert(!sync.sem_release(s, u32(2)))
+  assert(sync.sem_available(s) == u32(4294967295))
+  assert(sync.sem_try_acquire(s, u32(4294967295)))
+  assert(sync.sem_available(s) == u32(0))
+  assert(!sync.sem_release(s, u32(4294967295)))
+  assert(sync.sem_available(s) == u32(4294967295))
+
+  gs: [1]sync.WaitGroup
+  g: [*]sync.WaitGroup = span(&gs)
+  sync.wg_add(g, u32(2147483646))
+  sync.wg_add(g, u32(0))
+  sync.wg_add(g, u32(1))
+  assert(sync.wg_count(g) == u32(2147483647))
+  assert(!sync.wg_done(g))
+  assert(sync.wg_count(g) == u32(2147483646))
+
+  os: [1]sync.Once
+  o: [*]sync.Once = span(&os)
+  ran: u32 = sync.once_try_begin(o) ? | .Run => u32(1) | .Ready => u32(2) | .Busy => u32(3)
+  assert(ran == u32(1))
+  assert(!sync.once_complete(o))
+  assert(sync.once_is_done(o))
+  again: u32 = sync.once_try_begin(o) ? | .Run => u32(1) | .Ready => u32(2) | .Busy => u32(3)
+  assert(again == u32(2))
+
+  ms: [1]sync.RwMutex
+  m: [*]sync.RwMutex = span(&ms)
+  assert(sync.rw_read_enter(m))
+  assert(sync.rw_try_read(m))
+  assert(sync.rw_readers(m) == u32(2))
+  assert(!sync.rw_read_unlock(m))
+  assert(!sync.rw_read_unlock(m))
+  assert(sync.rw_try_write(m))
+  42
+}
+`
+	want := interpretModule(t, syncModule(t, program))
+	exit, abnormal := buildPackageAndRun(t, New().WithPackageDir(syncModule(t, program)))
+	if abnormal || int64(exit) != want || exit != 42 {
+		t.Fatalf("interpreter %d, compiled exit %d abnormal %v, want 42", want, exit, abnormal)
 	}
 }
 

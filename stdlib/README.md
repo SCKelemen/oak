@@ -361,8 +361,12 @@ and Oak has no target constant for it.
 (the language refuses), and unlocking is not checked against the locking
 thread. The cheap misuses trap: unlocking an unlocked `Mutex`, `SpinLock`
 or `RwMutex`, releasing a semaphore past 2^32 − 1 permits, a wait group
-count below zero, completing a once that is not running, an unbalanced
-sequence write. There is no poisoning.
+count past 2^31 − 1 or below zero, counting a reader when 2^28 are counted,
+completing a once that is not running, an unbalanced sequence write. A
+trap does not first publish a state that lets another thread in: the check
+is made on the value a compare-exchange then replaces, or (the two reader
+fetch-adds) the word left behind is shown to admit nobody. There is no
+poisoning.
 
 **Under contention.** No primitive is fair: a running thread may take a
 lock ahead of the waiter that was just woken, so progress is guaranteed
@@ -1637,9 +1641,9 @@ returns true exactly when that invariant holds, `hash_count` returns the
 number of members, `hash_find` followed by `hash_find_next` visits the
 members with a hash in chain order, and the safe-mode forms return the
 stated error or the normal-mode effect (`IntrusiveHashWalk.lean`;
-`hash_try_erase` accepts any hook whose `prev` link is not itself, so a
-hook that is linked into another bucket array is outside the proved
-cases); the incremental rehash is proved for every pair of bucket arrays
+`hash_try_erase` walks the chain of the hook's bucket, so a hook that is
+in no chain of the bucket array it is given, whatever its links, gets
+`NotLinked` and nothing changes); the incremental rehash is proved for every pair of bucket arrays
 (`IntrusiveHashRehash.lean`): a step keeps the invariant of a set in the
 middle of a rehash (both arrays well formed, the buckets of the old one
 below the cursor empty, every element of the new one with an old bucket
@@ -1767,9 +1771,12 @@ hook whose weight may be set: `tree_set_weight` on it after `tree_init`
 sets the header's count and `rb_validate` rejects the array
 (`set_weight_header_rejected`).
 
-`rb_try_erase` does not detect a hook linked under another header of the
-same hook array: on an element of another tree it does not return within
-the fuel that suffices for every element (`try_erase_foreign_stuck`).
+`rb_try_erase` returns `Ok` exactly for an element of the tree it is
+given: it walks the parent links to the header and checks each against
+the parent's child links (`rb_owns`, `IntrusiveTreeOwns.lean`), so a hook
+with stale links, or an element of a tree under another header of the
+same hook array, gets `NotLinked` and nothing changes
+(`try_erase_foreign_refused`).
 
 `IntrusiveTreeBuild.lean` proves the bulk build for every hook array:
 `rb_build_sorted` on a nonempty run of distinct hooks in range, none of
