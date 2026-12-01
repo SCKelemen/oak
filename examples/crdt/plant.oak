@@ -7,6 +7,9 @@
 //   1 the receiver applies an interval wherever it starts: it skips the
 //     causal delta-merging condition (lo <= seen) and joins deltas whose
 //     predecessors it has not applied
+//   2 a node extends a neighbor's echo over every change it numbers after
+//     it (sync_echo without the test that the runs are adjacent): changes
+//     that neighbor never sent are not sent to it
 package main
 
 PLANT: u32 = 0
