@@ -6829,7 +6829,9 @@ modular identity is `Oak.StrengthReduction.scaled_add_sub`. The independent
 `Oak.AArch64ScaledAddend.checked` decoder connects the exact emitted
 word to Arm ASL addition or subtraction for any initial register state.
 The object gate covers four complete leaf arithmetic instructions and
-the six frame/cache address calculations in the native `bdd_apply` worker.
+all five indexed frame/cache address calculations in the native `bdd_apply`
+worker. The high-child descent addresses its header at a fixed offset within
+the checked parent/child span.
 
 **Vector block loads (2026-09-16, AArch64 lane;
 `nativegen/vector_blocks.go`).** For lanes wider than a byte the lowering
