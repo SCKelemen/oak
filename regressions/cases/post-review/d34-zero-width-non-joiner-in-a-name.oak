@@ -1,0 +1,23 @@
+// A name the front end accepts is not what stops the C compiler. Each name
+// below holds U+200C, a zero width non-joiner, between its two letters: a
+// top-level binding, a record, its field and a local. The program builds
+// and exits 0. Found after the review: `oak vet` passed and the C compiler
+// refused the identifier, which the backend had written as it stood
+// ("character <U+200C> not allowed in an identifier").
+// Whether an identifier may hold such a character is not settled (road map
+// inventory language-types, LQ4). If the language refuses it, this case
+// states `frontend: reject` and loses its other lines.
+// finding: library-language-requests-2026-11 D34
+// roadmap: A13
+// probe: roadmap-2026-12/work/language-types/mine/id_zwnj.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+a‌b: u32 = 1
+
+R‌S: type = struct { f‌g: u32 }
+
+main: (): i32 {
+  p‌q: R‌S = R‌S { f‌g: a‌b + u32(1) }
+  p‌q.f‌g == u32(2) ? 0 | 1
+}

@@ -1,0 +1,36 @@
+// Two names that differ by normal form only are two names in the compiled
+// program, as they are to the checker. The first of each pair below is
+// written with U+00E9, the precomposed letter, and the second with `e`
+// and U+0301, the combining accent: two top-level bindings, two fields
+// of one record and two functions. Each holds its own value; the program
+// exits 0. Found after the review: the pair passed `oak vet` and the C
+// compiler refused the second name of each ("character <U+0301> not
+// allowed in an identifier"). A backend that made the two one name to get
+// past the C compiler would build this program and give 2.
+// Whether the language takes both spellings, one, or neither is not
+// settled (road map inventory language-types, LQ4). If it refuses or
+// normalizes them, this case states `frontend: reject` and loses its other
+// lines.
+// finding: library-language-requests-2026-11 D34
+// roadmap: A13
+// probe: roadmap-2026-12/work/language-types/mine/id_nfc.oak
+// probe: roadmap-2026-12/work/language-types/mine/id_nfd.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+café: u32 = 1
+café: u32 = 20
+
+Carte: type = struct {
+  thé: u32
+  thé: u32
+}
+
+entrée: (): u32 = u32(300)
+entrée: (): u32 = u32(4000)
+
+main: (): i32 {
+  carte: Carte = Carte { thé: u32(50000), thé: u32(600000) }
+  total: u32 = café + café + entrée() + entrée() + carte.thé + carte.thé
+  total == u32(654321) ? 0 | 2
+}

@@ -1,0 +1,25 @@
+// A name the front end accepts is not what stops the C compiler. The names
+// below are written with a letter and a combining mark after it: `cafe`
+// and U+0301, the acute accent, for a top-level binding, and `E`, U+0301
+// and `tat` for a sum type whose variants are written the same way. The
+// program builds and exits 0. Found after the review: `oak vet` passed and
+// the C compiler refused the identifier, which the backend had written as
+// it stood ("character <U+0301> not allowed in an identifier").
+// Whether an identifier may hold such a character is not settled (road map
+// inventory language-types, LQ4). If the language refuses it, this case
+// states `frontend: reject` and loses its other lines.
+// finding: library-language-requests-2026-11 D34
+// roadmap: A13
+// probe: roadmap-2026-12/work/language-types/mine/id_nfd.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+café: u32 = 1
+
+État: type = Fermé: u32 | Ouvert
+
+compte: (état: État): u32 = état ?
+  | .Fermé(n) => n
+  | .Ouvert => u32(0)
+
+main: (): i32 = compte(.Fermé(café)) + compte(.Ouvert) == u32(1) ? 0 | 1
