@@ -177,6 +177,9 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 	}
 	lo.arch = x.arch
 	lo.records, lo.adts, lo.constants = x.fn.Records, x.fn.ADTs, x.fn.Constants
+	// The callee's body is the checked program's too: its nodes are in the
+	// same record, each under its own identity.
+	lo.checkedTypes = x.fn.CheckedTypes
 	// The span arguments bound to the caller's owned frame arrays, written
 	// back after the body (asm/span_args.go).
 	var frameBorrows []frameBorrow

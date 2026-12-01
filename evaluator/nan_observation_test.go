@@ -71,6 +71,9 @@ func TestFloatConsumersAreClassified(t *testing.T) {
 		},
 		"evalMinusPrefixOperatorExpression": {evaluator.UseNegate},
 		"evalFloatConstructor":              {evaluator.UseConstructorCopy, evaluator.UseConstructorWiden, evaluator.UseConstructorStorage},
+		// An intrinsic's argument narrower than the call is widened as
+		// f64(x) is; an operation's NaN reaches the intrinsic's own row.
+		"evalFloatIntrinsic": {evaluator.UseConstructorWiden},
 		// Reached only through evalFloatConversion, which reads an
 		// operation's NaN by floatConversionUse first.
 		"floatConversion":  {evaluator.UseRoundFloat, evaluator.UseSaturatingInteger, evaluator.UseCheckedInteger, evaluator.UseTruncInteger, evaluator.UseBits, evaluator.UseStorageConversion},
