@@ -848,6 +848,7 @@ machine-intrinsics	simd.ctz_u32(u32)	u32
 machine-intrinsics	simd.ctz_u64(u64)	u64
 machine-intrinsics	simd.popcount_u32(u32)	u32
 machine-intrinsics	simd.popcount_u64(u64)	u64
+float-literals	abs(-0.0)	f64
 float-literals	f32(-0.0)	f32
 float-literals	f32(0.0)	f32
 float-literals	f32(0.1000000000000000055511151231257827021181583404541015625)	f32
@@ -911,3 +912,14 @@ float-literals	f64(5e-324)	f64
 float-literals	f64(7.0064923216240853e-46)	f64
 float-literals	f64(7.0064923216240854e-46)	f64
 float-literals	f64(8.46465253829956)	f64
+float-literals	floor(-0.5)	f64
+float-literals	fma(0.1, 10.0, -1.0)	f64
+float-literals	is_finite(0x1p1000)	Bool
+float-literals	is_finite(1e300)	Bool
+float-literals	is_infinite(0x1p1000)	Bool
+float-literals	is_nan(0.0)	Bool
+float-literals	is_normal(0x1p-130)	Bool
+float-literals	is_normal(1e-40)	Bool
+float-literals	min(0.1, 0.2)	f64
+float-literals	sqrt(2.0)	f64
+float-literals	total_order(-0.0, 0.0)	Bool
