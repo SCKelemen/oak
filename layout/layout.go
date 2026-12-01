@@ -55,8 +55,15 @@ func New(src token.Source) *Normalizer {
 	}
 	raw := make([]token.Token, len(sample), capacity)
 	copy(raw, sample[:])
+	size := 0
+	if file != nil {
+		size = len(file.Text)
+	}
 	for {
 		tok := src.NextToken()
+		if len(raw) == cap(raw) {
+			raw = withRoom(raw, tok.ByteStart, size)
+		}
 		raw = append(raw, tok)
 		if tok.TokenKind == token.EOF {
 			break
@@ -64,6 +71,30 @@ func New(src token.Source) *Normalizer {
 	}
 	tokens, steps := normalize(raw)
 	return &Normalizer{tokens: tokens, file: file, steps: steps}
+}
+
+// withRoom returns tokens, which is full, with room for more: for as many
+// as the rest of the file holds if it goes on as it began, read being the
+// bytes behind the tokens so far and size the bytes of the file. The room
+// is never more than five times what has been read, so a file that ends in
+// one long comment or string still reserves nothing for its bytes, and
+// never less than a quarter more.
+//
+// The growth append gives a large slice copies it some five times over
+// before a long file is read: six megabytes of parentheses, six million
+// tokens, held 2.7 GB on the way to a stream of 580 MB.
+func withRoom(tokens []token.Token, read, size int) []token.Token {
+	held := len(tokens)
+	room := 2 * held
+	if read > 0 && size > read {
+		rest := float64(held) * float64(size-read) / float64(read)
+		if room = held + int(1.02*rest) + 64; room > 5*held {
+			room = 4 * held
+		}
+	}
+	grown := make([]token.Token, held, max(room, held+held/4+64))
+	copy(grown, tokens)
+	return grown
 }
 
 // NextToken implements token.Source.
