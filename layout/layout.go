@@ -21,6 +21,9 @@ type Normalizer struct {
 	tokens []token.Token
 	index  int
 	file   *source.File
+	// steps is the number of tokens normalization stepped over, its loop
+	// and its scans together: what scaling_test.go holds linear.
+	steps int
 }
 
 // New consumes source once and constructs a deterministic normalized stream.
@@ -41,7 +44,8 @@ func New(src token.Source) *Normalizer {
 	for i := range sample {
 		sample[i] = src.NextToken()
 		if sample[i].TokenKind == token.EOF {
-			return &Normalizer{tokens: normalize(slices.Clone(sample[:i+1])), file: file}
+			tokens, steps := normalize(slices.Clone(sample[:i+1]))
+			return &Normalizer{tokens: tokens, file: file, steps: steps}
 		}
 	}
 	capacity := 2 * len(sample)
@@ -51,14 +55,46 @@ func New(src token.Source) *Normalizer {
 	}
 	raw := make([]token.Token, len(sample), capacity)
 	copy(raw, sample[:])
+	size := 0
+	if file != nil {
+		size = len(file.Text)
+	}
 	for {
 		tok := src.NextToken()
+		if len(raw) == cap(raw) {
+			raw = withRoom(raw, tok.ByteStart, size)
+		}
 		raw = append(raw, tok)
 		if tok.TokenKind == token.EOF {
 			break
 		}
 	}
-	return &Normalizer{tokens: normalize(raw), file: file}
+	tokens, steps := normalize(raw)
+	return &Normalizer{tokens: tokens, file: file, steps: steps}
+}
+
+// withRoom returns tokens, which is full, with room for more: for as many
+// as the rest of the file holds if it goes on as it began, read being the
+// bytes behind the tokens so far and size the bytes of the file. The room
+// is never more than five times what has been read, so a file that ends in
+// one long comment or string still reserves nothing for its bytes, and
+// never less than a quarter more.
+//
+// The growth append gives a large slice copies it some five times over
+// before a long file is read: six megabytes of parentheses, six million
+// tokens, held 2.7 GB on the way to a stream of 580 MB.
+func withRoom(tokens []token.Token, read, size int) []token.Token {
+	held := len(tokens)
+	room := 2 * held
+	if read > 0 && size > read {
+		rest := float64(held) * float64(size-read) / float64(read)
+		if room = held + int(1.02*rest) + 64; room > 5*held {
+			room = 4 * held
+		}
+	}
+	grown := make([]token.Token, held, max(room, held+held/4+64))
+	copy(grown, tokens)
+	return grown
 }
 
 // NextToken implements token.Source.
@@ -108,7 +144,9 @@ type pendingBody struct {
 	optional bool // identifier-first signatures may be definition-less asm declarations
 }
 
-func normalize(raw []token.Token) []token.Token {
+// normalize returns the normalized stream and the number of tokens it
+// stepped over to make it.
+func normalize(raw []token.Token) ([]token.Token, int) {
 	// Most explicitly braced files need no edits. Copy runs of input only
 	// when inserting a token, so those files can keep their original slice.
 	var out []token.Token
@@ -126,6 +164,7 @@ func normalize(raw []token.Token) []token.Token {
 	}
 	bodies := make([]layoutBody, 0, 8)
 	headers := make(map[int]pendingBody)
+	groups := &brackets{tokens: raw}
 	explicitDepth := 0
 	headerEnd := -1
 	typeEnd := -1
@@ -215,7 +254,7 @@ func normalize(raw []token.Token) []token.Token {
 		// its types or clauses. Waiting until that boundary keeps multiline
 		// parameters, return types, and clause braces out of layout decisions.
 		if tok.TokenKind == token.FN || (tok.TokenKind == token.IDENT && !continuation && i > typeEnd) {
-			if end, ok := callableHeaderEnd(raw, i, lineIndent); ok {
+			if end, ok := callableHeaderEnd(groups, i, lineIndent); ok {
 				if end > headerEnd {
 					headerEnd = end
 				}
@@ -229,7 +268,7 @@ func normalize(raw []token.Token) []token.Token {
 		// `callback: () -> T` inside an explicit record must never open a
 		// layout body merely because its next field is more indented.
 		if i >= typeEnd {
-			if end, ok := declaredTypeEnd(raw, i); ok {
+			if end, ok := declaredTypeEnd(groups, i); ok {
 				typeEnd = end
 			}
 		}
@@ -270,10 +309,11 @@ func normalize(raw []token.Token) []token.Token {
 		havePrevious = true
 	}
 
+	steps := len(groups.tokens) + groups.steps
 	if out == nil {
-		return raw
+		return raw, steps
 	}
-	return append(out, raw[copied:]...)
+	return append(out, raw[copied:]...), steps
 }
 
 func synthetic(kind token.TokenKind, at token.Token) token.Token {
