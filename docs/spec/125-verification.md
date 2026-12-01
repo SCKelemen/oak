@@ -1615,9 +1615,11 @@ right DNF. Containment is then one mask test.
 `dnf_covered_exact` checks each bit against the clause-by-clause search.
 On rejection, `decide_complete` verifies the returned countermodel and
 `dnf_countermodel_first` verifies that every earlier left clause was covered.
-The Lean module `Oak.BoundedLattice` checks coverage, decision and witness
-properties of the extracted Oak functions for any fuel of at least nine.
-These bitvector proofs use Lean’s standard `bv_decide` native LRAT replay.
+The Lean module `Oak.BoundedLattice` checks that the extracted countermodel
+equals an ascending scan of the eight uncovered bits, including zero on the
+empty mask. This equality uses kernel reduction and holds for any fuel.
+The coverage, decision and witness proofs use Lean’s standard `bv_decide`
+native LRAT replay. The reference clause-coverage loop needs nine fuel.
 
 | Lean law | Oak theorem (`spec/oak/lattice.oak`) | Rung |
 | --- | --- | --- |

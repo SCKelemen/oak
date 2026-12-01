@@ -75,16 +75,21 @@ dnf_decide: (d1: u8, d2: u8): Bool = (d1 & ^dnf_covered(d2)) == u8(0)
 // witness).
 dnf_countermodel: (d1: u8, d2: u8): u8 {
   uncovered: u8 = d1 & ^dnf_covered(d2)
-  found: Bool = false
-  model: u8 = 0
-  c: u32 = 0
-  while c < u32(8) {
-    failing: Bool = dnf_has(uncovered, c)
-    model = (failing && !found) ? { u8_trunc_u32(c) } | { model }
-    found = found || failing
-    c = c + u32(1)
+  // Zero is both the accepted-pair result and the index of the lowest bit.
+  // Otherwise choose the lower nonempty group until just one index remains.
+  (uncovered == u8(0) || (uncovered & u8(1)) != u8(0)) ? { u8(0) } | {
+    (uncovered & u8(0x0e)) != u8(0) ? {
+      (uncovered & u8(2)) != u8(0) ? { u8(1) } | {
+        (uncovered & u8(4)) != u8(0) ? { u8(2) } | { u8(3) }
+      }
+    } | {
+      (uncovered & u8(0x30)) != u8(0) ? {
+        (uncovered & u8(0x10)) != u8(0) ? { u8(4) } | { u8(5) }
+      } | {
+        (uncovered & u8(0x40)) != u8(0) ? { u8(6) } | { u8(7) }
+      }
+    }
   }
-  model
 }
 
 // Semantic containment, spelled out: the left DNF implies the right one at
