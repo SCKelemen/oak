@@ -1,0 +1,6 @@
+outer[T]: (x: T, v: u32): u32 {
+  inner: (n: u32): u32 = n * 2
+  inner(v)
+}
+
+main: (): i32 = i32_bits_u32(outer[u8](u8(1), u32(21)))

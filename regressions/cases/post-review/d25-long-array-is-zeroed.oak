@@ -1,0 +1,23 @@
+// An array of 2^32 elements has a zero value in a compiled program, as a
+// global and as a local: the program builds and exits 42. Found after the
+// review, in what #1104 left: `big: [4294967296]u8` passed `oak vet`, and
+// `oak build` stopped in the C compiler on `initializer for aggregate with
+// no elements requires explicit braces`, because the C compiler counts the
+// elements of an initializer in 32 bits and the emitter wrote `{0}`. With
+// one element more the same program built. The local is in a function that
+// is not called: a frame of 4 GiB is more than a stack holds.
+// finding: library-language-requests-2026-11 D25
+// roadmap: A13
+// probe: fixes/probes/batch6/g5-literal-length.oak
+// frontend: accept
+// build: exit 42
+big: [4294967296]u8
+
+rows: [2][4294967296]u8
+
+unused: (): u8 {
+  a: [4294967296]u8
+  a[0]
+}
+
+main: (): i32 = 42

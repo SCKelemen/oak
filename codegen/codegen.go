@@ -6372,9 +6372,10 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		if info := cg.classifyContainer(stmt.Type); info.kind == containerOwnedArray {
 			cg.write(fmt.Sprintf("  %s %s", cg.parseTypeExpression(stmt.Type), cg.cVariable(varName)))
 			if stmt.Value == nil {
-				// A zero-length array has no element to zero: its wrapper
+				// A zero-length array has no element to zero, and one of
+				// 2^32 or more has none the C compiler counts: the wrapper
 				// takes the empty initializer ({0} names an element).
-				cg.output.WriteString(zeroArrayInitializer(info.length))
+				cg.output.WriteString(zeroArrayInitializer(cg.arrayDimensions(info)...))
 			} else if literal, isLiteral := stmt.Value.(*ast.ArrayLiteral); isLiteral {
 				cg.output.WriteString(" = ")
 				cg.emitArrayInitializer(literal, tc)

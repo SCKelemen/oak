@@ -594,6 +594,10 @@ Rules:
   to a plain top-level C function (`90-backend.md` §9); the expression is
   that function's address — no closure object, no allocation, no indirect
   dispatch beyond the pointer the program itself asked for.
+- A literal in a generic function is specialized with it, and its
+  parameters, its result and its body may name the type parameters
+  (`20-types.md` §11.2). It may not capture a binding that is declared
+  with a type parameter (`OAK-T1007`).
 
 Motivation recorded in `docs/notes/roadmap-authority-resources.md` (asks,
 tier 2): resource fixtures needed literals whose parameters are handles.

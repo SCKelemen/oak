@@ -294,6 +294,7 @@ cases is a small tree with one of these defects.
 | `OAK-R0304` | `compiler.CodePackedBorrow` | A view or span is taken over an array of a packed record that the record's layout does not align for the array's elements. | `40-records.md` §6a, §13 |
 | `OAK-R0305` | `compiler.CodeRecordLayout` | A declared record, or an instantiation of a record template, has a field with no established placement, so the code generators cannot lay it out. | `40-records.md` §6 |
 | `OAK-R0306` | `compiler.CodeTypeSize` | A type the program lays out is larger than the largest type the compiled lanes lay out for the target. | `90-backend.md` §6b |
+| `OAK-R0307` | `compiler.CodeArrayLength` | `len`, a view, a span or a slice takes the length of an owned array of more elements than the `u32` a compiled lane holds a length in. | `90-backend.md` §6d |
 | `OAK-R0401` | `compiler.CodeSectionSpelling` | The section name of a static is not spelled for the object format of the target. | `65-machine-memory.md`, "Placement of statics" |
 | `OAK-R0402` | `compiler.CodeAtomicExtension` | An atomic cell in a build for a RISC-V processor that does not have the A extension. | `69-riscv-memory-refinement.md` §3 |
 | `OAK-S0000` | `diagnostic.CodeSourceGeneric` | Fallback of the family; nothing prints it. | §2 |
@@ -325,6 +326,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a, `90-backend.md` §5b |
 | `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments. A restriction of the compiled lanes. | `90-backend.md` §5b, `30-adts-patterns.md` §2 |
 | `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
+| `OAK-T1007` | `typechecker.CodeNotSpecialized` | A generic function has no specialization for a call, for a reason that is specialization's and not the function's: the same function written at the type is not refused for it. The declaration or the body holds something the copy of a specialization does not carry (a function declared inside the body, a binding with the name of a type parameter, a function literal's capture of a binding declared with a type parameter, a type parameter where the syntax holds a type by one name and the argument is an application), or the call gives a type argument no specialization is named by (an array, a view, a span, a function type, a record shape no declaration names). | `20-types.md` §11.2 |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
@@ -507,8 +509,8 @@ that knows a type by its name or by a type expression of a declaration
 errors of the layout builtins, the claims and refusals of the layout
 model with its reasons (`OAK-R0302`, `OAK-R0303`), the borrow inside a
 packed record (`OAK-R0304`), with its notes and its help line, the
-record without a layout (`OAK-R0305`) and the type over the size limit
-(`OAK-R0306`) take it:
+record without a layout (`OAK-R0305`), the type over the size limit
+(`OAK-R0306`) and the length a lane does not hold (`OAK-R0307`) take it:
 
 ```text
 static_assert failed: size_of[Opt[u8]]() == u32(9) is false: the left side is 8 and the right side is 9
@@ -1097,6 +1099,20 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-11-30: a generic function that is not specialized says why
+
+Every reason a generic function had no specialization printed one message
+under the type fallback, `cannot instantiate f: type arguments must be
+mangleable concrete types`, at the call: a type argument without a name,
+which the message is about, and equally a construct of the body, a name or
+a type the copy of a specialization does not carry. Each reason now has
+its own message under one code, at the construct in the function or at
+the call for what the call gives (`20-types.md` §11.2).
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0000` | `OAK-T1007` | A generic function that is not specialized for a call (section 2.1). What no function written at those arguments would be accepted with keeps the fallback and has its own sentence: a length that is no length at the arguments (`[N-4]T` at `N = 2`), a type argument that is not passed to a function (a `Buffer`), and the instantiation limits (depth, count). |
 
 ### 2026-11-30: the size limit has its own code
 
