@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -247,23 +248,31 @@ const counterBaselineFile = "testdata/counters/baseline.txt"
 // counterBaseline is the baseline file: the margins it states, and a value
 // for each input and counter it holds.
 type counterBaseline struct {
+	host    string             // the host the values were recorded on, as GOOS/GOARCH
 	margin  map[string]float64 // percent, by counter; "" is every other counter
 	values  map[string]float64 // "input counter"
 	written []string           // the keys in file order
 }
+
+// counterHost is this host as the baseline names one.
+const counterHost = runtime.GOOS + "/" + runtime.GOARCH
 
 func readCounterBaseline(t *testing.T) counterBaseline {
 	t.Helper()
 	baseline := counterBaseline{margin: map[string]float64{}, values: map[string]float64{}}
 	file, err := os.Open(counterBaselineFile)
 	if err != nil {
-		t.Fatalf("%v (write it with OAK_COUNTERS=write go test ./compiler -run TestCounterBaseline)", err)
+		t.Fatalf("%v (write it with OAK_COUNTERS=update go test ./compiler -run TestCounterBaseline)", err)
 	}
 	defer file.Close()
 	lines := bufio.NewScanner(file)
 	for number := 1; lines.Scan(); number++ {
 		fields := strings.Fields(lines.Text())
 		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		if fields[0] == "host" && len(fields) == 2 {
+			baseline.host = fields[1]
 			continue
 		}
 		value, err := strconv.ParseFloat(fields[len(fields)-1], 64)
@@ -279,7 +288,7 @@ func readCounterBaseline(t *testing.T) counterBaseline {
 			baseline.values[key] = value
 			baseline.written = append(baseline.written, key)
 		default:
-			t.Fatalf("%s:%d: want `margin [counter] percent` or `input counter value`", counterBaselineFile, number)
+			t.Fatalf("%s:%d: want `host os/arch`, `margin [counter] percent` or `input counter value`", counterBaselineFile, number)
 		}
 	}
 	if _, stated := baseline.margin[""]; !stated {
@@ -316,15 +325,18 @@ func (c counted) held() (names []string, values []float64) {
 // testdata/counters/baseline.txt: a value that is held may not differ from
 // its line by more than the margin the file states. A rise is a cost that
 // entered with the change under test; a fall is a gain, which the baseline
-// has to record or the next rise is not seen. Either way the change that
-// moves a count moves the baseline with it:
+// has to record or the next rise is not seen. As for the result
+// differential (regressions/differential/README.md), there are two cases.
+// The change is meant to move the count: it moves the baseline with it,
 //
-//	OAK_COUNTERS=write go test ./compiler -run TestCounterBaseline
+//	OAK_COUNTERS=update go test ./compiler -run TestCounterBaseline
 //
-// rewrites the file from the counts of the tree as it stands, and the diff
-// of the file is what the change costs.
+// which writes the file again from the counts of the tree as it stands,
+// and its pull request says, line by line, why the number moved. Or it is
+// not: then the change is repaired and the line stays. The file is never
+// edited by hand.
 func TestCounterBaseline(t *testing.T) {
-	write := os.Getenv("OAK_COUNTERS") == "write"
+	write := os.Getenv("OAK_COUNTERS") == "update"
 	var baseline counterBaseline
 	if write {
 		baseline = counterBaseline{margin: map[string]float64{"": 10, stats.AllocBytes: 25}}
@@ -333,6 +345,16 @@ func TestCounterBaseline(t *testing.T) {
 		}
 	} else {
 		baseline = readCounterBaseline(t)
+		if baseline.host == "" {
+			t.Fatalf("%s names no host", counterBaselineFile)
+		}
+	}
+	// The counters are the same on every host. What the runtime allocates
+	// is a host's: its two counts are compared on the host the file was
+	// recorded on and nowhere else.
+	otherHost := !write && baseline.host != counterHost
+	if otherHost {
+		t.Logf("the baseline was recorded on %s and this is %s: %s and %s are not compared", baseline.host, counterHost, stats.AllocBytes, stats.Mallocs)
 	}
 	var body strings.Builder
 	seen := map[string]bool{}
@@ -368,6 +390,7 @@ func TestCounterBaseline(t *testing.T) {
 					t.Logf("%s: its rates are not compared: the tokens they are for include texts the baseline does not count", input.name)
 				}
 			case exact || otherTexts:
+			case otherHost && (name == stats.AllocBytes || name == stats.Mallocs):
 			case values[i] > want*(1+margin/100):
 				t.Errorf("%s: %s is %.2f for a thousand tokens, %.1f%% above the baseline's %.2f (margin %.0f%%): a cost has entered",
 					input.name, name, values[i], 100*(values[i]/want-1), want, margin)
@@ -380,6 +403,7 @@ func TestCounterBaseline(t *testing.T) {
 	if write {
 		var header strings.Builder
 		header.WriteString(counterBaselineHeader)
+		fmt.Fprintf(&header, "host %s\n", counterHost)
 		margins := make([]string, 0, len(baseline.margin))
 		for counter := range baseline.margin {
 			margins = append(margins, counter)
@@ -407,7 +431,7 @@ func TestCounterBaseline(t *testing.T) {
 		}
 	}
 	if t.Failed() {
-		t.Log("if the change is meant to move these counts, move the baseline in the same change: OAK_COUNTERS=write go test ./compiler -run TestCounterBaseline")
+		t.Log("if the change is meant to move these counts, move the baseline in the same change: OAK_COUNTERS=update go test ./compiler -run TestCounterBaseline")
 	}
 }
 
@@ -432,10 +456,18 @@ const counterBaselineHeader = `# What a compile costs on three fixed inputs, hel
 # The rule: a value may not differ from its line by more than the margin,
 # in percent, stated below (alloc-bytes has its own: the bytes a token
 # costs depend on the shape of the code more than the other counts do).
-# A rise is a cost that entered; a fall is a gain to record. The change
-# that moves a count moves this file with it:
+# A rise is a cost that entered; a fall is a gain to record. When the
+# change under test is meant to move a count, it moves this file with it,
 #
-#   OAK_COUNTERS=write go test ./compiler -run TestCounterBaseline
+#   OAK_COUNTERS=update go test ./compiler -run TestCounterBaseline
+#
+# and its pull request says, line by line, why the number moved. When it
+# is not meant to, the change is repaired and the line stays. The file is
+# written by that command and never edited by hand, the margins excepted.
+#
+# The counters are the same on every host. alloc-bytes and mallocs are the
+# Go runtime's and are compared on the host named below, where they were
+# recorded, and on no other.
 #
 `
 

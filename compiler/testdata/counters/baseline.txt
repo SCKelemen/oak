@@ -19,11 +19,20 @@
 # The rule: a value may not differ from its line by more than the margin,
 # in percent, stated below (alloc-bytes has its own: the bytes a token
 # costs depend on the shape of the code more than the other counts do).
-# A rise is a cost that entered; a fall is a gain to record. The change
-# that moves a count moves this file with it:
+# A rise is a cost that entered; a fall is a gain to record. When the
+# change under test is meant to move a count, it moves this file with it,
 #
-#   OAK_COUNTERS=write go test ./compiler -run TestCounterBaseline
+#   OAK_COUNTERS=update go test ./compiler -run TestCounterBaseline
 #
+# and its pull request says, line by line, why the number moved. When it
+# is not meant to, the change is repaired and the line stays. The file is
+# written by that command and never edited by hand, the margins excepted.
+#
+# The counters are the same on every host. alloc-bytes and mallocs are the
+# Go runtime's and are compared on the host named below, where they were
+# recorded, and on no other.
+#
+host darwin/arm64
 margin 10
 margin alloc-bytes 25
 
@@ -32,25 +41,27 @@ hello type-checks 2
 hello nodes 523.12
 hello capture-bindings 267.81
 hello c-bytes 7009.05
-hello alloc-bytes 1291334.84
-hello mallocs 7678.09
+hello alloc-bytes 1294120.49
+hello mallocs 7679.81
 strings other-files 8
 strings type-checks 2
 strings nodes 502.13
 strings generalization-walks 19.31
 strings capture-bindings 193.63
+strings literal-only-visits 74.65
 strings c-bytes 5790.52
-strings alloc-bytes 1810705.36
-strings mallocs 7313.95
+strings alloc-bytes 1810870.75
+strings mallocs 7313.88
 solver other-files 6
 solver type-checks 3
-solver nodes 569.13
-solver generalization-walks 88.15
-solver capture-bindings 649.56
-solver inline-call-site-scans 6.15
-solver inline-candidate-checks 6.65
-solver inline-caller-scopes 4.22
-solver c-functions 4.19
-solver c-bytes 8886.93
-solver alloc-bytes 4142594.28
-solver mallocs 20750.67
+solver nodes 569.21
+solver generalization-walks 90.97
+solver capture-bindings 666.44
+solver literal-only-visits 443.76
+solver inline-call-site-scans 6.25
+solver inline-candidate-checks 6.81
+solver inline-caller-scopes 4.43
+solver c-functions 4.25
+solver c-bytes 9060.44
+solver alloc-bytes 4130114.38
+solver mallocs 20900.81

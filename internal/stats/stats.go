@@ -87,6 +87,10 @@ var (
 	// CaptureBindings is the names capture analysis entered into a set of
 	// bound names (typechecker: boundNames).
 	CaptureBindings Counter
+	// LiteralOnlyVisits is the nodes visited to answer whether an operand
+	// is built from literals alone, for the checker, the C backend and
+	// the static assertions (typechecker.LiteralOnly).
+	LiteralOnlyVisits Counter
 	// InlineCallSiteScans, InlineCandidateChecks and InlineCallerScopes
 	// are the inliner's: call sites looked at, callees considered, and
 	// scopes of callers built (compiler/inline.go).
@@ -112,6 +116,7 @@ var counters = [...]struct {
 	{"type-checks", &TypeChecks},
 	{"generalization-walks", &GeneralizationWalks},
 	{"capture-bindings", &CaptureBindings},
+	{"literal-only-visits", &LiteralOnlyVisits},
 	{"inline-call-site-scans", &InlineCallSiteScans},
 	{"inline-candidate-checks", &InlineCandidateChecks},
 	{"inline-caller-scopes", &InlineCallerScopes},

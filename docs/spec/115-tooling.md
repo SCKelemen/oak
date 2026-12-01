@@ -466,7 +466,7 @@ command prints the counts of its process on one line of standard error
 when its handler returns:
 
 ```text
-oak stats: files=6 tokens=9307 nodes=4867 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 alloc-bytes=14766016 mallocs=83123
+oak stats: files=6 tokens=9307 nodes=4867 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 literal-only-visits=595 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 alloc-bytes=14747720 mallocs=83095
 ```
 
 Each field is `name=value`, the value a decimal count; fields are
@@ -484,6 +484,7 @@ builds) prints its own line and the child prints its own.
 | `type-checks` | Programs type checked. A build that inlines calls checks the source as written and then the program it inlined into, so the count is more than one. |
 | `generalization-walks` | Types walked for their free variables when a binding is generalized (`25-type-inference.md` §13). |
 | `capture-bindings` | Names entered into a set of bound names by capture analysis. |
+| `literal-only-visits` | Nodes visited to answer whether an operand is built from literals alone (`25-type-inference.md` §3a), by the checker, the C backend and the static assertions. |
 | `inline-call-site-scans`, `inline-candidate-checks`, `inline-caller-scopes` | The inliner's: call sites looked at, callees considered, and scopes of callers built. |
 | `c-functions`, `c-bytes` | Functions the C backend emitted with a body, and bytes of C it produced. |
 | `alloc-bytes`, `mallocs` | The bytes and the objects the process allocated, as the Go runtime counts them. |
@@ -494,6 +495,10 @@ from a hello world to the largest package of this repository,
 `alloc-bytes` repeated within 0.3 percent and `mallocs` within 0.05
 percent. Counting is always on and is an addition; `OAK_STATS` decides
 only whether the line is printed.
+
+These are not the counts of `tools/retirement`
+(`docs/notes/retirement-counts.md`), which count what v1 is to retire in
+the repository, not what a compile costs.
 
 The counts are how the compiler holds its own cost, where a clock cannot:
 a cost that enters with a change shows in them whatever the machine is
@@ -509,10 +514,13 @@ tests.
   thousand tokens of source cost in every count of 1,000 or more. A value
   may not differ from its line by more than the margin the file states.
   A rise is a cost that entered with the change under test; a fall is a
-  gain, which is recorded so that a later rise is seen. The change that
-  moves a count moves the file in the same commit:
-  `OAK_COUNTERS=write go test ./compiler -run TestCounterBaseline`
-  rewrites it, and its diff is what the change costs.
+  gain, which is recorded so that a later rise is seen. A change that is
+  meant to move a count moves the file with it:
+  `OAK_COUNTERS=update go test ./compiler -run TestCounterBaseline`
+  writes it again, the file is never edited by hand, and the pull request
+  says, line by line, why the number moved. A change that is not meant to
+  is repaired, and the line stays. The runtime's two counts are compared
+  on the host the file names and on no other.
 - **Budgets.** On the same inputs, no library package is loaded that the
   program does not import, each is loaded once, and none is parsed for
   advice when the program is accepted. A command that compiles nothing
