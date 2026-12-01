@@ -14,7 +14,7 @@ open Oak.LRATHeaderMemory (Represents read32)
 open ARM64Key (Reg read put raw_put read_put loadWord load_at)
 open ARM64Probe (image Op decoded block walk step operand holds load_put_other)
 
-private def testPCs := [8,10,11,12,14,15,16,18,19]
+def testPCs := [8,10,11,12,14,15,16,18,19]
 private def testOps : List (Nat × Op) :=
   [(8,.branch 26 (.literal 0) .ne 61),(10,.field 11 19 52),(11,.add 11 11 (.literal 0)),
    (12,.branch 11 (.word 21) .hs 104),(14,.indexed 27 20 11),(15,.field 11 19 0),
@@ -77,7 +77,7 @@ def applyAction (pc : Nat) (r : Registers) (m : Memory) : Action → Nat × Regi
   | .store s base i => (pc+1,r,writeWord m (r base) (read r i) (read r s))
   | .union d a b => (pc+1,put r d (read r a ||| read r b),m)
 
-private def finishPCs := [20,21,23,24,25,26,60,93,0,1]
+def finishPCs := [20,21,23,24,25,26,60,93,0,1]
 private def finishOps : List (Nat × Action) :=
   [(20,.literal 10 1),(21,.probe (.branch 11 (.word 21) .hs 104)),(23,.store 10 20 11),
    (24,.move 10 31),(25,.probe (.xor 25 6 10)),(26,.probe (.jump 60)),(60,.probe (.jump 93)),

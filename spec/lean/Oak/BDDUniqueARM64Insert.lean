@@ -15,7 +15,7 @@ open ARM64Probe (image Op decoded block walk step operand holds load_put_other)
 open ARM64Exhaust (Action actions actionBlock applyAction writeWord)
 open ARM64Publication (bytes storeAt insertion)
 
-private def testPCs := [8,10,11,12,14,15,16]
+def testPCs := [8,10,11,12,14,15,16]
 private def testOps : List (Nat × Op) :=
   [(8,.branch 26 (.literal 0) .ne 61),(10,.field 11 19 52),(11,.add 11 11 (.literal 0)),
    (12,.branch 11 (.word 21) .hs 104),(14,.indexed 27 20 11),(15,.field 11 19 0),
@@ -33,7 +33,7 @@ private theorem test_run {l a m r} (v : ARM64Exhaust.View l a m r) (empty : read
   simp (disch := decide) [guard,testOps,List.foldlM,step,operand,holds,read_put,load_put_other,
     v.state,v.capacity,v.countWord,empty,within,room,prepared]
 
-private def colPCs (p : Nat) := [p,p+1,p+2,p+4]
+def colPCs (p : Nat) := [p,p+1,p+2,p+4]
 private def colOps (p off : Nat) (src : Reg) : List (Nat × Action) :=
   [(p,.probe (.field 11 19 off)),(p+1,.probe (.add 11 11 (.word 27))),
    (p+2,.probe (.branch 11 (.word 21) .hs 104)),(p+4,.store src 20 11)]
@@ -54,7 +54,7 @@ private theorem column {p off src m r base n v}
     field,node,value,distinct,real,safe,columnReg,Nat.add_assoc]
   rfl
 
-private def bucketPCs := [42,43,44,45,46,47,48,49,51]
+def bucketPCs := [42,43,44,45,46,47,48,49,51]
 private def bucketOps : List (Nat × Action) :=
   [(42,.probe (.field 11 19 16)),(43,.probe (.add 11 11 (.word 23))),
    (44,.probe (.field 10 19 20)),(45,.probe (.allOnes 12)),(46,.probe (.xor 10 10 12)),
@@ -79,7 +79,7 @@ private theorem bucket {m r base h mask hash n}
     load_put_other,baseWord,maskWord,slot,query,node,safe,bucketReg,packed,NONE]
   rfl
 
-private def countPCs := [52,53,54,55,57,58,59,60,93,0,1]
+def countPCs := [52,53,54,55,57,58,59,60,93,0,1]
 private def countOps : List (Nat × Action) :=
   [(52,.probe (.field 12 19 52)),(53,.probe (.add 12 12 (.literal 0))),
    (54,.probe (.add 11 27 (.literal 1))),(55,.probe (.branch 12 (.word 21) .hs 104)),
