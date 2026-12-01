@@ -399,6 +399,13 @@ func cSpelling(name string) string {
 	return spelled.String()
 }
 
+// CSpelling is cSpelling for the other emitters that write a name of the
+// program into a language with C's identifiers: the Metal lane
+// (codegen/metal), whose compiler refuses the same characters.
+func CSpelling(name string) string {
+	return cSpelling(name)
+}
+
 // writeEscape writes the escape of one character: `_U` and six lowercase
 // hexadecimal digits, which hold every code point and the 256 numbers
 // above them that cSpelling gives stray bytes.
