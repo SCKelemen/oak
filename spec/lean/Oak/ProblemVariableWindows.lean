@@ -70,4 +70,38 @@ theorem split_exact (start width v : UInt32) (admitted : start.toNat + width.toN
   simp only [inWindow_iff, hmid, UInt32.toNat_sub_of_le _ _ hle, hleft]
   omega
 
+/-- A direction flag survives the first scan precisely while each high ID
+    improves its running extreme. While the flag survives, that extreme
+    is the most recently visited high ID. -/
+def records (before : UInt32 → UInt32 → Prop) [DecidableRel before]
+    (extreme : UInt32) : List UInt32 → Bool
+  | [] => true
+  | x :: xs => decide (before extreme x) && records before x xs
+
+private theorem records_pairwise {r : UInt32 → UInt32 → Prop} [DecidableRel r]
+    (trans : ∀ a b c, r a b → r b c → r a c) (bound : UInt32) (xs : List UInt32)
+    (h : records r bound xs = true) : (bound :: xs).Pairwise r := by
+  induction xs generalizing bound with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [records, Bool.and_eq_true, decide_eq_true_eq] at h
+    have tail := ih x h.2
+    apply List.pairwise_cons.mpr
+    refine ⟨?_, tail⟩
+    intro y hy
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact h.1
+    · exact trans _ _ _ h.1 (List.rel_of_pairwise_cons tail hy)
+
+/-- The upper IDs are distinct when either flag survives, including when
+    low-window IDs intervened and were checked separately in the bitmap. -/
+theorem ordered_high_ids_nodup (high : List UInt32)
+    (h : records (· < ·) 0 high = true ∨ records (· > ·) (2^30) high = true) :
+    high.Nodup := by
+  rcases h with up | down
+  · have all := records_pairwise (r := (· < ·)) (fun _ _ _ => UInt32.lt_trans) _ _ up
+    exact (List.pairwise_cons.mp all).2.imp UInt32.ne_of_lt
+  · have all := records_pairwise (r := (· > ·)) (fun _ _ _ h₁ h₂ => UInt32.lt_trans h₂ h₁) _ _ down
+    exact (List.pairwise_cons.mp all).2.imp (fun h => (UInt32.ne_of_lt h).symm)
+
 end Oak.ProblemVariableWindows

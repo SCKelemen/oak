@@ -39,7 +39,7 @@ example : tag 1 0 = tag 0 0x10000000 ∧ restrict_cache_key 0 0 0 = restrict_cac
 
 run_cmd do
   for name in [``allocated, ``Geometry.edge, ``slot_bounds, ``tag_injective, ``restrict_key, ``restrict_distinct,
-      ``matches_entry, ``read_eq, ``publish_row, ``read_after_publish, ``cleared, ``empty_binary, ``empty_apply] do
+      ``matches_entry, ``read_eq, ``restrict_publish, ``publish_row, ``read_after_publish, ``cleared, ``empty_binary, ``empty_apply] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"

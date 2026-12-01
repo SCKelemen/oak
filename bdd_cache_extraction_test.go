@@ -20,8 +20,13 @@ func withBDDCache(t *testing.T, program *ast.Program) *ast.Program {
 		if !ok {
 			continue
 		}
+		// Project each production write, including the slot expression and the
+		// key sent to that slot. The cache proof checks both call sites.
 		switch fn.Name.Value {
+		case "bdd_apply":
+			out.Statements = append(out.Statements, binaryCachePublication(t, fn, "apply_cache_put", "op", "x", "y", "r"))
 		case "restrict_run":
+			out.Statements = append(out.Statements, binaryCachePublication(t, fn, "restrict_cache_put", "e", "key", "r"))
 			first := fn.Body.(*ast.BlockExpression).Block.Statements[0]
 			key, ok := first.(*ast.VariableDeclaration)
 			if !ok || key.Name.Value != "key" {
@@ -102,6 +107,39 @@ func withBDDCache(t *testing.T, program *ast.Program) *ast.Program {
 		t.Fatal("missing production cache operations")
 	}
 	return &out
+}
+
+func binaryCachePublication(t *testing.T, fn *ast.FunctionStatement, name string, params ...string) *ast.FunctionStatement {
+	t.Helper()
+	var publication *ast.InvocationExpression
+	visitBDDCacheBlocks(fn.Body.(*ast.BlockExpression).Block, func(body []ast.Statement) {
+		for _, stmt := range body {
+			expr, ok := stmt.(*ast.ExpressionStatement)
+			if !ok {
+				continue
+			}
+			call, ok := expr.Expression.(*ast.InvocationExpression)
+			if !ok || call.Function.String() != "cache_put" {
+				continue
+			}
+			if publication != nil {
+				t.Fatalf("ambiguous cache publication in %s", fn.Name)
+			}
+			publication = call
+		}
+	})
+	if publication == nil {
+		t.Fatalf("missing cache publication in %s", fn.Name)
+	}
+	projection := *fn
+	projection.Name = &ast.Identifier{Value: name}
+	projection.ReturnType = &ast.Identifier{Value: "()"}
+	projection.Parameters = slices.Clone(fn.Parameters[:2])
+	for _, n := range params {
+		projection.Parameters = append(projection.Parameters, &ast.FunctionParameter{Name: &ast.Identifier{Value: n}, Type: &ast.Identifier{Value: "u32"}})
+	}
+	projection.Body = publication
+	return &projection
 }
 
 func visitBDDCacheBlocks(b *ast.BlockStatement, visit func([]ast.Statement)) {
