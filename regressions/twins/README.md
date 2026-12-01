@@ -205,7 +205,7 @@ whose signature names types of the package or of the language alone.
 ## The programs
 
 The suite twins a program of the result differential when its line says
-`built` and the program ends. 592 programs are, of the 620 that are built:
+`built` and the program ends. 593 programs are, of the 621 that are built:
 
 - a program recorded as `timeout` (19 are) has no result to hold a twin
   to;
