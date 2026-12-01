@@ -274,9 +274,10 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		}
 		// Check if this is a method call: recv.method(args). The dotted
 		// form is one; an index in callee position, `fs[i](x)`, is a call
-		// of the element (docs/spec/10-syntax.md section 13).
-		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok && indexExpr.Dot {
-			if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
+		// of the element (docs/spec/10-syntax.md section 13). A method
+		// named in brackets is still called (bracketedMethod).
+		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok {
+			if methodName, ok := indexExpr.Index.(*ast.Identifier); ok && (indexExpr.Dot || bracketedMethod(node, methodName, env)) {
 				// This is a method call: recv.method(args)
 				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env, tail)
 			}
@@ -1705,6 +1706,24 @@ func evalFunctionStatement(fn *ast.FunctionStatement, env *object.Environment) o
 }
 
 // evalMethodCall evaluates a method call: recv.method(args)
+// bracketedMethod reports whether a callee written with brackets and a
+// name, `s[weight](x)`, is the method call the interpreter read every such
+// callee as before the tree told a dot from a bracket. It is one where the
+// checker resolved a method for it (typechecker, checkBracketedMethodCall:
+// the receiver is a value of a sum type that declares the method). In a
+// program that was not checked it is one where the name is no binding, and
+// so no index. Any other name in brackets is an index, and the call is a
+// call of the element. Whether the bracketed method is a form is not
+// settled (docs/spec/10-syntax.md section 13); a session and `oak prove`
+// ran it, and run it.
+func bracketedMethod(node *ast.InvocationExpression, name *ast.Identifier, env *object.Environment) bool {
+	if node.ResolvedMethod != "" {
+		return true
+	}
+	_, bound := env.Get(name.Value)
+	return !bound
+}
+
 func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args []ast.Expression, env *object.Environment, tail bool) object.Object {
 	// Evaluate receiver
 	recv := Eval(recvExpr, env)

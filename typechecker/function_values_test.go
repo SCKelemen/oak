@@ -7,16 +7,30 @@ import (
 	"github.com/SCKelemen/oak/ast"
 )
 
-// checkedFunctionValues checks a program and returns its checker.
+// checkedFunctionValues checks a program and returns its checker. A
+// checker made without a compilation is held to what the code generator
+// lowers (SetCompiledLaneChecks).
 func checkedFunctionValues(source string) *TypeChecker {
 	checker := setupTypeChecker(source)
 	checker.CheckProgram(parseProgram(source))
 	return checker
 }
 
+// checkedWhereNoCodeIsGenerated checks a program as a command that
+// generates no code does: a session, `oak prove`.
+func checkedWhereNoCodeIsGenerated(source string) (*TypeChecker, *ast.Program) {
+	checker := setupTypeChecker(source)
+	checker.SetCompiledLaneChecks(false)
+	program := parseProgram(source)
+	checker.CheckProgram(program)
+	return checker, program
+}
+
 // A function declared inside a body that reads a binding of the function
-// around it is refused under the literal's code, at the declaration, with
-// the bindings it reads (docs/spec/60-effects-allocation.md section 11).
+// around it is refused for the compiled lanes under the literal's code, at
+// the declaration, with the bindings it reads
+// (docs/spec/60-effects-allocation.md section 11). It is a restriction of
+// those lanes: a check for a command that generates no code says nothing.
 func TestDeclaredFunctionCaptureHasTheLiteralsCode(t *testing.T) {
 	for _, program := range []struct {
 		name, title string
@@ -60,6 +74,12 @@ func TestDeclaredFunctionCaptureHasTheLiteralsCode(t *testing.T) {
 			}
 			if d.Range.Start.Line+1 != program.line {
 				t.Errorf("reported at line %d, want the declaration on line %d", d.Range.Start.Line+1, program.line)
+			}
+			if !checker.CompiledLaneRefusal(d) {
+				t.Errorf("the capture is not recorded as a restriction of the compiled lanes")
+			}
+			if uncompiled, _ := checkedWhereNoCodeIsGenerated(program.source); len(uncompiled.Errors()) != 0 {
+				t.Errorf("a check that generates no code: want no error, got %v", uncompiled.Errors())
 			}
 		})
 	}
@@ -111,21 +131,48 @@ main: (): i32 {
 	}
 }
 
-// A function literal captures a binding of the function around it that
-// holds a function value, as it captures any other. A function of the
-// package, and one declared inside the body, are code pointers.
+// For the compiled lanes a function literal captures a binding of the
+// function around it that holds a function value, as it captures any
+// other; a check that generates no code takes it for the code pointer its
+// type says, as it did. A function of the package, and one declared inside
+// the body, are code pointers for both. A binding that holds no function
+// is a capture for both, and then the diagnostic is no restriction of the
+// compiled lanes.
 func TestFunctionLiteralCapturesABindingThatHoldsAFunction(t *testing.T) {
-	captured := checkedFunctionValues(`one: (v: u32): u32 = v + u32(1)
+	const held = `one: (v: u32): u32 = v + u32(1)
 run: (f: (u32) -> u32): u32 {
   g := fn(): (u32) -> u32 = f
   h: (u32) -> u32 = g()
   h(u32(41))
 }
-`)
+`
+	captured := checkedFunctionValues(held)
 	diagnostics := captured.Diagnostics()
 	if len(diagnostics) != 1 || diagnostics[0].Code != CodeClosureCaptureStorage || !strings.Contains(diagnostics[0].Title, "closure captures [f]") {
 		t.Errorf("a parameter that holds a function: got %v, want one %s naming f", captured.Errors(), CodeClosureCaptureStorage)
+	} else if !captured.CompiledLaneRefusal(diagnostics[0]) {
+		t.Errorf("the capture of a function value is not recorded as a restriction of the compiled lanes")
 	}
+	if uncompiled, _ := checkedWhereNoCodeIsGenerated(held); len(uncompiled.Errors()) != 0 {
+		t.Errorf("a check that generates no code: want no error, got %v", uncompiled.Errors())
+	}
+
+	const both = `one: (v: u32): u32 = v + u32(1)
+run: (f: (u32) -> u32, k: u32): u32 {
+  g := fn(i: u32): u32 = f(i) + k
+  g(u32(36))
+}
+`
+	compiled := checkedFunctionValues(both)
+	diagnostics = compiled.Diagnostics()
+	if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Title, "closure captures [f k]") || compiled.CompiledLaneRefusal(diagnostics[0]) {
+		t.Errorf("a function value and a local, for the compiled lanes: got %v, want both named in a refusal of every command", compiled.Errors())
+	}
+	uncompiled, _ := checkedWhereNoCodeIsGenerated(both)
+	if diagnostics = uncompiled.Diagnostics(); len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Title, "closure captures [k]") {
+		t.Errorf("a function value and a local, where no code is generated: got %v, want the local named", uncompiled.Errors())
+	}
+
 	if errs := checkedFunctionValues(`one: (v: u32): u32 = v + u32(1)
 main: (): i32 {
   inner: (v: u32): u32 = one(v)
@@ -441,20 +488,71 @@ main: (): i32 {
 `).Errors(); len(errs) != 0 {
 		t.Errorf("a name as the index: want no error, got %v", errs)
 	}
-	bracketed := checkedFunctionValues(`Side: type = Left | Right
+	const bracketed = `Side: type = Left | Right
 fn (s: Side) weight(k: u32): u32 = s ? | .Left => k + u32(1) | .Right => k
 main: (): i32 {
   s: Side = .Left
   i32_bits_u32(s[weight](u32(41)))
 }
-`)
-	errs := bracketed.Errors()
-	if len(errs) == 0 || !strings.Contains(strings.Join(errs, "\n"), "index expression not supported for type: Side") {
-		t.Errorf("a method name in brackets: want the index refused, got %v", errs)
+`
+	// A method named in brackets is the index it is written as for the
+	// compiled lanes, which never lowered the other reading.
+	compiled := checkedFunctionValues(bracketed)
+	diagnostics := compiled.Diagnostics()
+	if len(diagnostics) != 1 || diagnostics[0].Code != CodeNotIndexable || !strings.Contains(diagnostics[0].Title, "index expression not supported for type: Side") {
+		t.Errorf("a method name in brackets, for the compiled lanes: want the index refused, got %v", compiled.Errors())
+	} else {
+		if !compiled.CompiledLaneRefusal(diagnostics[0]) {
+			t.Errorf("the refusal is not recorded as a restriction of the compiled lanes")
+		}
+		if diagnostics[0].Range.Start.Line+1 != 5 {
+			t.Errorf("reported at line %d, want the call on line 5", diagnostics[0].Range.Start.Line+1)
+		}
 	}
-	for _, message := range errs {
-		if strings.Contains(message, "method calls only supported") {
-			t.Errorf("the index is still read as a method call: %s", message)
+	// A check that generates no code reads it as the method, as it did,
+	// and records the method for the interpreter.
+	uncompiled, program := checkedWhereNoCodeIsGenerated(bracketed)
+	if errs := uncompiled.Errors(); len(errs) != 0 {
+		t.Fatalf("a method name in brackets, where no code is generated: want no error, got %v", errs)
+	}
+	resolved := "no call found"
+	for _, statement := range program.Statements {
+		fn, isFunction := statement.(*ast.FunctionStatement)
+		if !isFunction || fn.Name == nil || fn.Name.Value != "main" {
+			continue
+		}
+		block, isBlock := fn.Body.(*ast.BlockExpression)
+		if !isBlock || len(block.Block.Statements) == 0 {
+			continue
+		}
+		last, isExpression := block.Block.Statements[len(block.Block.Statements)-1].(*ast.ExpressionStatement)
+		if !isExpression {
+			continue
+		}
+		if outer, isCall := last.Expression.(*ast.InvocationExpression); isCall && len(outer.Arguments) == 1 {
+			if call, isCall := outer.Arguments[0].(*ast.InvocationExpression); isCall {
+				resolved = call.ResolvedMethod
+			}
+		}
+	}
+	if resolved != "Side::weight" {
+		t.Errorf("the call resolved %q, want the method Side::weight", resolved)
+	}
+	// A name that is no method of the type is an index for every command.
+	for mode, check := range map[string]func(string) *TypeChecker{
+		"the compiled lanes": checkedFunctionValues,
+		"no code generated":  func(source string) *TypeChecker { checker, _ := checkedWhereNoCodeIsGenerated(source); return checker },
+	} {
+		checker := check(strings.Replace(bracketed, "s[weight]", "s[nosuch]", 1))
+		found := false
+		for _, d := range checker.Diagnostics() {
+			found = found || (d.Code == CodeNotIndexable && !checker.CompiledLaneRefusal(d))
+			if strings.Contains(d.Title, "method calls only supported") || strings.Contains(d.Title, "not found for type") {
+				t.Errorf("%s: the index is still read as a method call: %s", mode, d.Title)
+			}
+		}
+		if !found {
+			t.Errorf("%s: a name that is no method: want the index refused by the language, got %v", mode, checker.Errors())
 		}
 	}
 }

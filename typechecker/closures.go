@@ -28,41 +28,66 @@ var closureBuiltins = map[string]bool{
 // checkClosureCaptures reports OAK-T0401 when the function literal captures
 // enclosing non-function bindings. Top-level function references are direct
 // code pointers, not environment.
+//
+// A binding of the function around the literal that holds a function value
+// is refused beside them for the compiled lanes alone
+// (SetCompiledLaneChecks, docs/spec/90-backend.md section 5b):
+// `g := fn(): (u32) -> u32 = f`, with f a parameter or a local, passed the
+// check as a code pointer by its type, and the lifted function named a
+// local of another function, which stopped the C compiler. A command that
+// generates no code evaluates the literal in its environment, as it did,
+// and what a capture means is not settled.
 func (tc *TypeChecker) checkClosureCaptures(fn *ast.FunctionLiteral) {
 	captures := tc.closureCaptures(fn, tc.literalCaptures)
+	compiledAlone := len(captures) == 0
+	if tc.CompiledLaneChecks() {
+		captures = tc.closureCaptures(fn, tc.compiledLaneCaptures)
+	}
 	if len(captures) == 0 {
 		return
 	}
 	// A capture that a specialization of a generic function is left with
 	// because its type is a type parameter has a diagnostic of its own
 	// (genericfn.go).
-	if tc.reportGenericCapture(fn, captures) {
+	if !compiledAlone && tc.reportGenericCapture(fn, captures) {
 		return
 	}
 	d := tc.addTypeDiagnostic(fn, CodeClosureCaptureStorage,
 		fmt.Sprintf("closure captures %v without established environment storage", captures))
+	if compiledAlone {
+		d.AddNote("a function value that a function around the literal holds is known only where that function runs: no compiled lane has a place to keep it for the literal, and a command that generates no code evaluates the literal in its environment (docs/spec/60-effects-allocation.md section 11, docs/spec/90-backend.md section 5b)")
+		d.AddHelp("pass the function value as a parameter of the literal")
+		tc.noteCompiledLaneRefusal(d)
+		return
+	}
 	d.AddNote("a capturing closure's environment must live in explicitly justified storage: a non-escaping stack frame, caller-owned storage, an arena/region, or static storage (Oak.ClosureCapture)")
 	d.AddNote("capturing a local never silently heap-promotes it; storage justification surfaces are planned")
 	d.AddNote("one shape is justified today (60-effects-allocation.md section 11): a literal passed — directly, or bound to a local used once — to a top-level, non-generic Oak function whose parameter only flows into calls (its own, or those of functions it forwards the parameter to), capturing parameters or annotated locals of scalar type (fixed-width and platform integers, Bool, f32, f64), string, a plain-data record or sum type, or a view or span of a scalar or named non-generic plain type, that the literal does not rebind — the compiler specializes the callee chain for the call site and passes the captured values as arguments")
 	d.AddHelp("pass the value as a parameter, or use a captureless function value")
 }
 
-// checkLocalFunctionCaptures reports OAK-T0401 when a function declared
-// inside a body reads a binding of the function around it: a parameter, a
-// local, the binder of a pattern. It is the literal's rule for the declared
-// form (docs/spec/60-effects-allocation.md section 11). Such a function is
-// a code pointer as a literal is, and the declaration was accepted with its
-// capture: the interpreter ran it out of the enclosing environment, and no
-// compiled lane had a place to keep one, so the program passed `oak vet`
-// and stopped in the C compiler.
+// checkLocalFunctionCaptures reports OAK-T0401, for the compiled lanes,
+// when a function declared inside a body reads a binding of the function
+// around it: a parameter, a local, the binder of a pattern. It is the
+// literal's code for the declared form (docs/spec/60-effects-allocation.md
+// section 11). The declaration was accepted with its capture: the
+// interpreter ran it out of the enclosing environment, and no compiled
+// lane had a place to keep one, so the program passed `oak vet` and
+// stopped in the C compiler.
+//
+// It is a restriction of the compiled lanes and no rule of the language
+// (SetCompiledLaneChecks, docs/spec/90-backend.md section 5b): a command
+// that generates no code runs the function in the environment it was
+// declared in, as it did. Whether a declared function may capture, and
+// what a capture means, is not settled.
 //
 // What is not a capture needs no environment: the function's own name, a
 // function of the package, a function declared before it inside the same
 // body (each a code pointer), and a package-level binding, which is static
-// storage. A literal is refused the last one as well (literalCaptures); the
-// two forms agree about the bindings of the function around them.
+// storage. A literal is refused the last one on every lane
+// (literalCaptures).
 func (tc *TypeChecker) checkLocalFunctionCaptures(stmt *ast.FunctionStatement) {
-	if stmt == nil || stmt.Name == nil || stmt.Body == nil || !tc.insideBody() {
+	if stmt == nil || stmt.Name == nil || stmt.Body == nil || !tc.insideBody() || !tc.CompiledLaneChecks() {
 		return
 	}
 	binders := []*ast.Identifier{stmt.Name}
@@ -85,9 +110,10 @@ func (tc *TypeChecker) checkLocalFunctionCaptures(stmt *ast.FunctionStatement) {
 	}
 	d := tc.addTypeDiagnostic(stmt.Name, CodeClosureCaptureStorage,
 		fmt.Sprintf("function %s captures %v without established environment storage", ast.SourceSpelling(stmt.Name.Value), captures))
-	d.AddNote("a function declared inside a body is a code pointer, as a function literal is: it has no environment to keep a binding of the function around it in (docs/spec/60-effects-allocation.md section 11)")
+	d.AddNote("a function declared inside a body is a code pointer for the compiled lanes, as a function literal is: it has no environment to keep a binding of the function around it in, and a command that generates no code runs it in the environment it was declared in (docs/spec/60-effects-allocation.md section 11, docs/spec/90-backend.md section 5b)")
 	d.AddNote("capturing a local never silently heap-promotes it; storage justification surfaces are planned")
 	d.AddHelp("pass the value as a parameter of the function")
+	tc.noteCompiledLaneRefusal(d)
 }
 
 // insideBody reports whether the checker is inside the body of a function:
@@ -116,16 +142,25 @@ func (tc *TypeChecker) enclosingBinding(name string) bool {
 	return false
 }
 
-// literalCaptures is what a function literal captures: every binding in
-// scope that is not a function, a package-level one included, and a
-// binding of a function around it that holds a function value. The second
-// had no check: `g := fn(): (u32) -> u32 = f`, with f a parameter or a
-// local, passed as a code pointer by its type, and the lifted function
-// named a local of another function.
+// literalCaptures is what a function literal captures on every lane: every
+// binding in scope that is not a function, a package-level one included.
 func (tc *TypeChecker) literalCaptures(name string) bool {
 	scheme, ok := tc.env.Get(name)
 	if !ok || scheme == nil {
 		return false // undefined names are ordinary type errors, not captures
+	}
+	_, isFunction := scheme.Type.(*FunctionType)
+	return !isFunction
+}
+
+// compiledLaneCaptures is what a function literal captures for the
+// compiled lanes: what it captures on every lane, and a binding of a
+// function around it that holds a function value. A function of the
+// package and a function declared inside a body are code pointers.
+func (tc *TypeChecker) compiledLaneCaptures(name string) bool {
+	scheme, ok := tc.env.Get(name)
+	if !ok || scheme == nil {
+		return false
 	}
 	if _, isFunction := scheme.Type.(*FunctionType); isFunction {
 		// A direct code pointer needs no environment; a function value

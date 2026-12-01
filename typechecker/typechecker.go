@@ -3256,10 +3256,17 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// whatever the index is: it used to be read as a method `i` of `fs`
 	// when the index was a name, from before the tree told a dot from a
 	// bracket, and was refused as a method call on something that has
-	// none while `fs[0](x)` was a call.
-	if indexExpr, ok := expr.Function.(*ast.IndexExpression); ok && indexExpr.Dot {
+	// none while `fs[0](x)` was a call. What that reading did run, a
+	// method named in brackets after a value of a sum type, is kept for
+	// the commands that ran it (checkBracketedMethodCall).
+	if indexExpr, ok := expr.Function.(*ast.IndexExpression); ok {
 		if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
-			return tc.checkDotCall(expr, indexExpr, methodName)
+			if indexExpr.Dot {
+				return tc.checkDotCall(expr, indexExpr, methodName)
+			}
+			if result, isMethod := tc.checkBracketedMethodCall(expr, indexExpr, methodName); isMethod {
+				return result
+			}
 		}
 	}
 
@@ -4271,6 +4278,48 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 	expr.Function = &ast.Identifier{Token: member.Token, Value: callee}
 	expr.Arguments = append([]ast.Expression{access.Left}, expr.Arguments...)
 	return tc.checkInvocationExpression(expr)
+}
+
+// checkBracketedMethodCall types `s[weight](x)` where s is a value of a
+// sum type that declares the method weight, and reports false for every
+// other callee written with brackets, which is an index
+// (docs/spec/10-syntax.md section 13).
+//
+// The checker and the interpreter read any name in brackets in callee
+// position as a method, from before the tree told a dot from a bracket.
+// For this one shape the reading worked: `oak vet` accepted the call, a
+// session and `oak prove` ran the method, and no compiled lane lowered it,
+// so a build stopped in the C compiler on a marker. A sum type has no
+// elements, so the shape is no index either. Whether it is a form is not
+// settled. Until it is, the commands that ran it run it, and it is refused
+// for the compiled lanes (SetCompiledLaneChecks, docs/spec/90-backend.md
+// section 5b) as the index it is written as, so that `oak vet` agrees with
+// `oak build`.
+func (tc *TypeChecker) checkBracketedMethodCall(expr *ast.InvocationExpression, access *ast.IndexExpression, member *ast.Identifier) (Type, bool) {
+	recvType := tc.checkExpression(access.Left)
+	if recvType == nil {
+		return nil, true
+	}
+	adt, isSum := recvType.(*ADTType)
+	if !isSum {
+		return nil, false
+	}
+	key := fmt.Sprintf("%s::%s", adt.Name, member.Value)
+	if _, declared := tc.env.Get(key); !declared {
+		return nil, false
+	}
+	before := len(tc.Diagnostics())
+	// The interpreter calls the method the checker resolved, as for the
+	// dotted form (evaluator.go).
+	expr.ResolvedMethod = key
+	result := tc.checkMethodCall(access.Left, member.Value, expr.Arguments)
+	if tc.CompiledLaneChecks() && !tc.hasErrorsSince(before) {
+		d := tc.addTypeDiagnostic(access, CodeNotIndexable, fmt.Sprintf("index expression not supported for type: %s", recvType))
+		d.AddNote(fmt.Sprintf("a name in brackets is an index for the compiled lanes, and %s has no elements; a command that generates no code calls the method %s, as it did before a bracket was told from a dot, and whether that is a form is not settled (docs/spec/10-syntax.md section 13, docs/spec/90-backend.md section 5b)", recvType, member.Value))
+		d.AddHelp(fmt.Sprintf("write the method call with a dot: .%s(...)", member.Value))
+		tc.noteCompiledLaneRefusal(d)
+	}
+	return result, true
 }
 
 // uniformCallee names the function recv.name(...) calls: name itself when

@@ -254,22 +254,36 @@ main: (): i32 = first() + second()
 	}
 }
 
-// A function declared inside a body that reads a binding of the function
-// around it is a capture, and is held to the literal's rule under its code
-// (OAK-T0401, docs/spec/60-effects-allocation.md section 11). It was
-// accepted: the interpreter ran it, and no compiled lane has a place for
-// the environment. A binding that holds a function value is a capture for
-// both forms; a literal took it for a code pointer by its type.
-func TestFunctionDeclaredInsideABodyMayNotCapture(t *testing.T) {
-	for _, program := range []struct{ name, names, source string }{
-		{"declared, a local", "function add captures [k]", `
+// functionValueRefusedWhereCodeIsGenerated holds a program to a refusal of
+// the compiled lanes: a build refuses it, and so does a check that is held
+// to what the code generator lowers, which is what `oak vet` asks for, with
+// the code and the words given.
+func functionValueRefusedWhereCodeIsGenerated(t *testing.T, comp func() Compilation, code, says string) {
+	t.Helper()
+	for lane, check := range map[string]func() error{
+		"a build":         func() error { _, err := comp().EmitC().Get(); return err },
+		"a native build":  func() error { _, err := comp().WithNativeBodies().EmitNative(HostObjectFormat()).Get(); return err },
+		"a check for vet": func() error { _, err := comp().WithCodegenChecks().Check().Get(); return err },
+	} {
+		if err := check(); err == nil || !strings.Contains(err.Error(), code) || !strings.Contains(err.Error(), says) {
+			t.Errorf("%s: want %s saying %q, got %v", lane, code, says, err)
+		}
+	}
+}
+
+// capturingFunctions are functions that read a binding of the function
+// around them: a function declared inside a body, and a literal that reads
+// a binding which holds a function value. Each main gives 42 where the
+// program runs.
+var capturingFunctions = []struct{ name, names, source string }{
+	{"declared, a local", "function add captures [k]", `
 main: (): i32 {
   k: u32 = 5
   add: (i: u32): u32 = i + k
   i32_bits_u32(add(u32(37)))
 }
 `},
-		{"declared, a parameter", "function add captures [k]", `
+	{"declared, a parameter", "function add captures [k]", `
 run: (k: u32): u32 {
   add: (i: u32): u32 = i + k
   add(u32(37))
@@ -277,7 +291,7 @@ run: (k: u32): u32 {
 
 main: (): i32 = i32_bits_u32(run(u32(5)))
 `},
-		{"declared, the binder of a pattern", "function add captures [k]", `
+	{"declared, the binder of a pattern", "function add captures [k]", `
 Opt: type = Some: u32 | None
 
 main: (): i32 {
@@ -288,7 +302,7 @@ main: (): i32 {
   } | .None => 1
 }
 `},
-		{"declared, a parameter that holds a function", "function g captures [f]", `
+	{"declared, a parameter that holds a function", "function g captures [f]", `
 one: (v: u32): u32 = v + u32(1)
 
 run: (f: (u32) -> u32, x: u32): u32 {
@@ -298,7 +312,7 @@ run: (f: (u32) -> u32, x: u32): u32 {
 
 main: (): i32 = i32_bits_u32(run(one, u32(41)))
 `},
-		{"declared, through one declared inside it", "function outer captures [k]", `
+	{"declared, through one declared inside it", "function outer captures [k]", `
 main: (): i32 {
   k: u32 = 5
   outer: (i: u32): u32 {
@@ -308,14 +322,43 @@ main: (): i32 {
   i32_bits_u32(outer(u32(37)))
 }
 `},
-		{"literal, a local", "closure captures [k]", `
+	// The environment is the one the function was declared in: it is
+	// read when the function runs, written through, and outlives the
+	// call that made it.
+	{"declared, the binding written after it and through it", "function bump captures [total]", `
 main: (): i32 {
-  k: u32 = 5
-  add := fn(i: u32): u32 = i + k
-  i32_bits_u32(add(u32(37)))
+  total: u32 = 0
+  bump: (): () { total = total + u32(1) }
+  total = u32(40)
+  bump()
+  bump()
+  i32_bits_u32(total)
 }
 `},
-		{"literal, a local that holds a function", "closure captures [f]", `
+	{"declared, returned from the function that holds the binding", "function add captures [k]", `
+make: (k: u32): (u32) -> u32 {
+  add: (i: u32): u32 = i + k
+  add
+}
+
+main: (): i32 {
+  f: (u32) -> u32 = make(u32(5))
+  g: (u32) -> u32 = make(u32(100))
+  i32_bits_u32(f(u32(37)) + g(u32(0)) - u32(100))
+}
+`},
+	{"literal, a parameter that holds a function", "closure captures [f]", `
+one: (v: u32): u32 = v + u32(1)
+
+run: (f: (u32) -> u32): u32 {
+  g := fn(): (u32) -> u32 = f
+  h: (u32) -> u32 = g()
+  h(u32(41))
+}
+
+main: (): i32 = i32_bits_u32(run(one))
+`},
+	{"literal, a local that holds a function", "closure captures [f]", `
 one: (v: u32): u32 = v + u32(1)
 
 main: (): i32 {
@@ -325,19 +368,70 @@ main: (): i32 {
   i32_bits_u32(h(u32(41)))
 }
 `},
-	} {
+}
+
+// A function declared inside a body that reads a binding of the function
+// around it, and a literal that reads such a binding which holds a
+// function value, are refused where code is generated, under the literal's
+// code (OAK-T0401, docs/spec/60-effects-allocation.md section 11,
+// docs/spec/90-backend.md section 5b). Each passed `oak vet` and stopped in
+// the C compiler: no compiled lane has a place for the environment.
+func TestCapturingFunctionIsRefusedWhereCodeIsGenerated(t *testing.T) {
+	for _, program := range capturingFunctions {
 		t.Run(program.name, func(t *testing.T) {
 			t.Parallel()
 			source := strings.TrimSpace(program.source) + "\n"
-			comp := func() Compilation { return New().WithSource("capture.oak", source) }
-			for lane, check := range map[string]func() error{
-				"a build": func() error { _, err := comp().EmitC().Get(); return err },
-				"a check": func() error { _, err := comp().Check().Get(); return err },
-			} {
-				if err := check(); err == nil || !strings.Contains(err.Error(), "OAK-T0401") || !strings.Contains(err.Error(), program.names) {
-					t.Errorf("%s: want OAK-T0401 saying %q, got %v", lane, program.names, err)
-				}
+			functionValueRefusedWhereCodeIsGenerated(t, func() Compilation { return New().WithSource("capture.oak", source) }, "OAK-T0401", program.names)
+		})
+	}
+}
+
+// The same programs are Oak for a command that generates no code: a
+// session and `oak prove` ran each in the environment the function was
+// declared in, and run it, with the value they gave. Whether a declared
+// function may capture, and what a capture means, is not settled.
+func TestCapturingFunctionRunsWhereNoCodeIsGenerated(t *testing.T) {
+	for _, program := range capturingFunctions {
+		t.Run(program.name, func(t *testing.T) {
+			t.Parallel()
+			source := strings.TrimSpace(program.source) + "\n"
+			if got := interpretCheckedCompilation(t, New().WithSource("capture.oak", source)); got != 42 {
+				t.Errorf("interpreted %d, want 42", got)
 			}
+		})
+	}
+}
+
+// A literal that reads a binding which holds no function is refused by
+// every command, as it was: that is the rule for a literal
+// (docs/spec/60-effects-allocation.md section 11). With a function value
+// beside it the compiled lanes name both and the other commands the one.
+func TestLiteralCaptureOfAValueIsRefusedByEveryCommand(t *testing.T) {
+	const scalar = `main: (): i32 {
+  k: u32 = 5
+  add := fn(i: u32): u32 = i + k
+  i32_bits_u32(add(u32(37)))
+}
+`
+	const both = `one: (v: u32): u32 = v + u32(1)
+
+run: (f: (u32) -> u32, k: u32): u32 {
+  g := fn(i: u32): u32 = f(i) + k
+  g(u32(36))
+}
+
+main: (): i32 = i32_bits_u32(run(one, u32(5)))
+`
+	for _, program := range []struct{ name, source, checked, compiled string }{
+		{"a local", scalar, "closure captures [k]", "closure captures [k]"},
+		{"a function value and a local", both, "closure captures [k]", "closure captures [f k]"},
+	} {
+		t.Run(program.name, func(t *testing.T) {
+			comp := func() Compilation { return New().WithSource("capture.oak", program.source) }
+			if _, err := comp().Check().Get(); err == nil || !strings.Contains(err.Error(), "OAK-T0401") || !strings.Contains(err.Error(), program.checked) {
+				t.Errorf("a check: want OAK-T0401 saying %q, got %v", program.checked, err)
+			}
+			functionValueRefusedWhereCodeIsGenerated(t, comp, "OAK-T0401", program.compiled)
 		})
 	}
 }
@@ -870,42 +964,93 @@ main: (): i32 {
 	})
 }
 
-// Only the dotted form is a method call. `h[weight](x)` on a sum type with
-// a method was read as that method by the checker and the interpreter and
-// stopped in the C compiler on a marker; it is an index of a value that
-// has none, on every lane.
-func TestBracketedNameIsNotAMethodCall(t *testing.T) {
-	const declarations = `
+const sideWithAMethod = `
 Side: type = Left | Right
 
 fn (s: Side) weight(k: u32): u32 = s ? | .Left => k + u32(1) | .Right => k
 `
-	t.Run("dotted", func(t *testing.T) {
-		source := strings.TrimSpace(declarations+`
+
+// bracketedMethods name a method in brackets after a value of a sum type
+// that declares it. Each main gives 42 where the program runs.
+var bracketedMethods = []struct{ name, source string }{
+	{"a local", sideWithAMethod + `
+main: (): i32 {
+  s: Side = .Left
+  i32_bits_u32(s[weight](u32(41)))
+}
+`},
+	{"the result of a call", sideWithAMethod + `
+pick: (): Side = .Left
+
+main: (): i32 = i32_bits_u32(pick()[weight](u32(41)))
+`},
+	// A binding of the method's name does not make the brackets an
+	// index: a sum type has no elements.
+	{"beside a binding of that name", sideWithAMethod + `
+main: (): i32 {
+  s: Side = .Left
+  weight: u32 = 0
+  i32_bits_u32(s[weight](u32(41)) + weight)
+}
+`},
+}
+
+// The dotted form is the method call (docs/spec/10-syntax.md section 13),
+// on every lane.
+func TestDottedMethodCallRunsOnEveryLane(t *testing.T) {
+	source := strings.TrimSpace(sideWithAMethod+`
 main: (): i32 {
   s: Side = .Left
   i32_bits_u32(s.weight(u32(41)))
 }
 `) + "\n"
-		checkOnEveryLane(t, "method_dotted", func() Compilation { return New().WithSource("method_dotted.oak", source) }, 42, false)
-	})
-	t.Run("bracketed", func(t *testing.T) {
-		source := strings.TrimSpace(declarations+`
+	checkOnEveryLane(t, "method_dotted", func() Compilation { return New().WithSource("method_dotted.oak", source) }, 42, false)
+}
+
+// A method named in brackets, `s[weight](x)`, is refused where code is
+// generated, as the index it is written as (OAK-T1104): no compiled lane
+// ever lowered the reading, and a build stopped in the C compiler on a
+// marker for a program `oak vet` accepted.
+func TestBracketedMethodIsRefusedWhereCodeIsGenerated(t *testing.T) {
+	for _, program := range bracketedMethods {
+		t.Run(program.name, func(t *testing.T) {
+			t.Parallel()
+			source := strings.TrimSpace(program.source) + "\n"
+			functionValueRefusedWhereCodeIsGenerated(t, func() Compilation { return New().WithSource("method_bracketed.oak", source) }, "OAK-T1104", "index expression not supported for type: Side")
+		})
+	}
+}
+
+// A command that generates no code calls the method, as it did before the
+// tree told a dot from a bracket. Whether the bracketed method is a form
+// is not settled.
+func TestBracketedMethodRunsWhereNoCodeIsGenerated(t *testing.T) {
+	for _, program := range bracketedMethods {
+		t.Run(program.name, func(t *testing.T) {
+			t.Parallel()
+			source := strings.TrimSpace(program.source) + "\n"
+			if got := interpretCheckedCompilation(t, New().WithSource("method_bracketed.oak", source)); got != 42 {
+				t.Errorf("interpreted %d, want 42", got)
+			}
+		})
+	}
+}
+
+// A name in brackets that is no method of the receiver's type is an index
+// on every lane: of a sum type, which has no elements, it is refused by
+// every command.
+func TestBracketedNameThatIsNoMethodIsAnIndex(t *testing.T) {
+	source := strings.TrimSpace(sideWithAMethod+`
 main: (): i32 {
   s: Side = .Left
-  i32_bits_u32(s[weight](u32(41)))
+  i32_bits_u32(s[nosuch](u32(41)))
 }
 `) + "\n"
-		comp := func() Compilation { return New().WithSource("method_bracketed.oak", source) }
-		for lane, check := range map[string]func() error{
-			"a build": func() error { _, err := comp().EmitC().Get(); return err },
-			"a check": func() error { _, err := comp().Check().Get(); return err },
-		} {
-			if err := check(); err == nil || !strings.Contains(err.Error(), "index expression not supported for type: Side") {
-				t.Errorf("%s: want the index refused, got %v", lane, err)
-			}
-		}
-	})
+	comp := func() Compilation { return New().WithSource("method_bracketed.oak", source) }
+	if _, err := comp().Check().Get(); err == nil || !strings.Contains(err.Error(), "index expression not supported for type: Side") {
+		t.Errorf("a check: want the index refused, got %v", err)
+	}
+	functionValueRefusedWhereCodeIsGenerated(t, comp, "OAK-T1104", "index expression not supported for type: Side")
 }
 
 // A match on a sum type whose value is a function is called where it
