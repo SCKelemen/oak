@@ -4347,7 +4347,12 @@ syn_type_str: (le: Lem, ew: [*]u32, ser: Ser, sw: [*]u32, rx: []u32, raw: Raw, t
       ty_float(ser, sw, tcur) ? { base = lc(le, ew, width == u32(32) ? { LC_FLOAT32 } | { LC_FLOAT }) } | {
         width == u32(1) ? { base = lc(le, ew, LC_BOOL) } | { base = int_lean(le, ew, width, ty_word(ser, sw, tcur, u32(8)) != u32(0)) }
       }
-    } | { base = ident(le, ew, rx, raw, sr_type_key_a(ser, sw, tcur)) }
+    } | {
+      // A sum the serializer made itself (a checked form's Result) has no
+      // declaration to name: the projection does not state it.
+      key: u32 = sr_type_key_a(ser, sw, tcur)
+      base = key >= SR_SYNTHETIC_KEY ? { NONE } | { ident(le, ew, rx, raw, key) }
+    }
   }
   out: u32 = base
   (base != NONE && depth > u32(0)) ? {

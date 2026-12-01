@@ -1793,12 +1793,26 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
       signed ? { t_ite(lw, w, b, t_cmp(lw, w, b, CC_LT, product, t_const(lw, w, b, u32(0), wide)), least, most) } | { most }
     } | {
       signed ? { minuend_side } | { kind == ARITH_ADD ? { most } | { least } } }
+    node_vhi(sx, node) == u32(2) ? {
+      // The checked form: a Result, Err (variant 1) where the exact result
+      // left the range, else Ok (variant 0) of the wrapped result; Err's
+      // Overflow has one variant, its tag 0 (syntax.oak sr_checked_result).
+      typ: u32 = node_type(sx, node)
+      block: u32 = zero_block(lw, w, b, sx, typ)
+      block == NONE ? { } | {
+        set_leaf(lw, w, block, u32(0), t_ite(lw, w, b, overflow, t_const(lw, w, b, variant_tag(sx, typ, u32(1)), u32(32)), t_const(lw, w, b, variant_tag(sx, typ, u32(0)), u32(32))))
+        set_leaf(lw, w, block, variant_offset(sx, typ, u32(0)), wrapped)
+        set_ret_agg(lw, w, typ, block)
+      }
+      pop_frame_l(lw, w)
+    } | {
     result: u32 = node_vhi(sx, node) == u32(0) ? { t_ite(lw, w, b, overflow, bound, wrapped) } | {
       add_trap(lw, w, b, overflow)
       wrapped
     }
     set_state(lw, w, LS_RET, n < width ? { t_extend(lw, w, b, result, n, width, signed) } | { t_truncate(lw, w, b, result, width) })
     pop_frame_l(lw, w)
+    }
   } }
 }
 
@@ -2420,6 +2434,8 @@ step_agg: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
     pop_frame_l(lw, w)
   } | {
   kind == SYN_CALL ? { step_call(lw, w, b, sx, f, node, u32(0), phase) } | {
+  // A checked arithmetic form's Result (step_arithmetic).
+  kind == SYN_ARITH ? { step_arithmetic(lw, w, b, sx, f, node, u32(32), phase, state(lw, w, LS_RET)) } | {
   kind == SYN_FIELD ? {
     base_node: u32 = node_a(sx, node)
     phase == u32(0) ? {
@@ -2487,7 +2503,7 @@ step_agg: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
     pop_frame_l(lw, w)
     push_frame_l(lw, w, F_MATCH, node, typ)
     w[frame_at(lw, w, state(lw, w, LS_SP) - u32(1)) + u32(6)] = u32(1)
-  } | { fail_at(lw, w, u32(15)) } } } } } } } } } }
+  } | { fail_at(lw, w, u32(15)) } } } } } } } } } } }
 }
 
 // Compare one child at a time. Stack space depends on nesting depth, so a
