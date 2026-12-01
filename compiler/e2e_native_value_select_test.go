@@ -112,8 +112,8 @@ func TestE2ENativeValueSelectForms(t *testing.T) {
 	if got := counts("clamp_sum"); got["csel"] < 1 {
 		t.Errorf("clamp_sum must select inside its loop, got %v:\n%s", got, nativegen.Describe(units["clamp_sum"]))
 	}
-	if nativegen.ValueSelects(units["clamp_sum"]) < 1 {
-		t.Errorf("clamp_sum must report a value select, got %d", nativegen.ValueSelects(units["clamp_sum"]))
+	if n := nativegen.ValueSelects(units["third"]); n != 1 {
+		t.Errorf("third must report its conditional-select candidate, got %d", n)
 	}
 	_, code, abnormal := buildAndRunFrom(t, "native_value_select", comp)
 	if abnormal || code != 45 {

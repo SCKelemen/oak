@@ -1,0 +1,23 @@
+// A function declared inside a body under the name of a builtin is the one
+// its name calls there, as it is when it is declared at package level:
+// `uses` returns 99. The inventory of 2026-12-01 found `len` declared in a
+// body typed, lowered and emitted as the builtin on every lane, so the
+// program returned 3 and the declared function was never called.
+// finding: library-language-requests-2026-11 D36
+// roadmap: A13
+// probe: fixes/probes/batch8/local-generics/builtin_len.oak
+// frontend: accept
+// build: exit 99
+// sanitize: clean
+// prove: decided calls_the_declared
+uses: (): u32 {
+  len: (x: [3]u8): u32 = u32(99)
+  a: [3]u8 = [1, 2, 3]
+  len(a)
+}
+
+calls_the_declared: theorem () { uses() == u32(99) }
+
+main: (): i32 {
+  i32_bits_u32(uses())
+}

@@ -43,8 +43,25 @@ def projection(directory):
     return "\n\n".join(parts) + "\n"
 
 
+def scalar_high_child(source):
+    """Recover the independent parent updates and the original scalar child push."""
+    grouped = """            sp >= l.stack_cap ? {
+              mem[f + u32(7)] = result
+              mem[f + u32(3)] = u32(2)
+              mem[l.state_at + STATE_EXCEEDED] = u32(1)
+            } | {
+              start_high_child(mem, f, op, result)"""
+    scalar = """            mem[f + u32(7)] = result
+            mem[f + u32(3)] = u32(2)
+            sp >= l.stack_cap ? {
+              mem[l.state_at + STATE_EXCEEDED] = u32(1)
+            } | {
+              push_frame(l, mem, sp, op, mem[f + u32(5)], mem[f + u32(6)])"""
+    return once(source, grouped, scalar)
+
+
 def scalar_worker(bdd):
-    """Undo just the scheduler wrapper. Preserve every frame access and branch."""
+    """Recover scalar scheduling and the individual high-child frame stores."""
     source = bdd["bdd_apply"]
     begin = """    extra: u32 = apply_batch_extra(l.state_at, mem)
     left: u32 = extra + u32(1)
@@ -60,7 +77,7 @@ def scalar_worker(bdd):
     if not head.endswith("  while sp > u32(0) && work_tick(l.state_at, mem) {\n"):
         raise ValueError("the first transition must pass the scalar tick")
     check_transition_accesses(bdd, inner)
-    return head + "\n".join(line[2:] for line in inner.splitlines()) + tail
+    return head + "\n".join(line[2:] for line in scalar_high_child(inner).splitlines()) + tail
 
 
 def check_transition_accesses(bdd, inner):
@@ -78,7 +95,7 @@ def check_transition_accesses(bdd, inner):
         if re.search(r"\bstate_at\b", accesses):
             raise ValueError("unexamined scheduler arena access inside a transition")
         for name in re.findall(r"\b(\w+)\(", body):
-            if name == "u32":
+            if name in ("u32", "subslice"):
                 continue
             if name not in bdd:
                 raise ValueError(f"unexamined transition call: {name}")
@@ -119,7 +136,7 @@ def runtime_check(path, solver, scalar, oak, native):
         _, status = os.waitpid(pid, 0)
         if os.waitstatus_to_exitcode(status):
             raise RuntimeError(f"{mode}: arena, poll trace or truth-table mismatch")
-        print(f"{mode}: 768 operation/truth-table pairs × 27 schedules and three "
+        print(f"{mode}: 768 operation/truth-table pairs × 27 schedules, the full-stack high descent, and three "
               "long operations agree at every boundary.")
 
 

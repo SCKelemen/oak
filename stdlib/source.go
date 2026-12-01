@@ -727,7 +727,7 @@ func initFlatteners() {
 		// a `.` it is a field named like a package (the `Url` record's `path`), so
 		// the leading context is kept and only the qualifier is dropped.
 		qualification = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
-		const stringOps = `(match_at|has_prefix|has_suffix|order)\b`
+		const stringOps = `(match_at|has_prefix|has_suffix|order|index_rune)\b`
 		stringOpName = regexp.MustCompile(`(^|[^.\w])` + stringOps)
 		stringOpRef = regexp.MustCompile(`(^|[^.\w])strings\.` + stringOps)
 		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|block_equal|prefix_len|order_word|equal|match_at|has_prefix|has_suffix|find|find_last|fill|copy_at|move_within|order|compare)\b`)

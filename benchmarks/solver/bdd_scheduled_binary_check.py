@@ -36,7 +36,7 @@ def worker(directory, external=False):
     poll = once(driver["cancel_poll"], PREAD, "    polls = polls + u32(1)\n    stream_cancelled = reported")
     parts = ["package main", cnf["CNF_INITIAL_SLOTS"]]
     parts.extend(bdd[n] for n in SHARED + ["cache_slot", "charge_quantum", "work_tick_polled", "apply_batch_extra", "apply_charge_extra",
-                                        "scheduled_binary", "bdd_apply"])
+                                        "start_high_child", "scheduled_binary", "bdd_apply"])
     parts.extend(driver[n] for n in ["stream_cancel_enabled", "stream_cancelled", "stream_cancel_ticks", "cancel_tick"])
     setup = SETUP
     if external:

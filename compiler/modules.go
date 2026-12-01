@@ -1763,6 +1763,9 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 		// what a call of the name means in its function, in any package
 		// (compiler/builtin_shadow.go).
 		shadowCallableBinders(file.Root)
+		// Nor does a body declare a function under the name of a primitive
+		// type.
+		l.diagnostics = append(l.diagnostics, constructorNamesInBodies(file.Root)...)
 		for _, stmt := range file.Root.Statements {
 			name, kind, exported, opaque, renamable := declarationMember(stmt)
 			if name == "" {

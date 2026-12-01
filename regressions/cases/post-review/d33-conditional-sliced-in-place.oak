@@ -1,0 +1,19 @@
+// A conditional may stand where the thing sliced stands, and where the
+// thing measured stands. Each arm is a block that yields a view of an array
+// declared before the conditional; the slice's first element is 40 and its
+// length 2, so the program exits 42. Found after the review: the program
+// passed `oak vet` and stopped in the C compiler on
+// OAK_UNSUPPORTED_INDEX_TARGET and OAK_UNSUPPORTED_LEN_TARGET.
+// finding: library-language-requests-2026-11 D33
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+main: (): i32 {
+  flag: Bool = true
+  a: [4]u8 = [4]u8{ 1, 40, 3, 4 }
+  b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+  x: u8 = (flag ? { view(&a) } | { view(&b) })[u32(1):u32(3)][0]
+  n: u32 = len((flag ? { view(&a) } | { view(&b) })[u32(1):u32(3)])
+  i32(x) + i32_bits_u32(n)
+}
