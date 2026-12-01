@@ -135,16 +135,22 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 // package's `same[T]`, on every lane: the checker rewrote it to the
 // instance before any lane ran.
 func (tc *TypeChecker) templateInScope(name string) (*ast.FunctionStatement, bool) {
+	// Every template is in the table under its name, one declared inside
+	// a body too: a name that is not there is no template in any scope,
+	// which is the answer for almost every name the checker asks about.
+	template, isTemplate := tc.functionTemplates[name]
+	if !isTemplate {
+		return nil, false
+	}
 	if tc.globalEnv != nil {
 		for env := tc.env; env != nil && env != tc.globalEnv; env = env.outer {
 			if _, bound := env.store[name]; bound {
-				template, declared := tc.localTemplates[env][name]
-				return template, declared
+				local, declared := tc.localTemplates[env][name]
+				return local, declared
 			}
 		}
 	}
-	template, isTemplate := tc.functionTemplates[name]
-	return template, isTemplate
+	return template, true
 }
 
 // IsFunctionTemplate reports whether name is a registered generic function.
