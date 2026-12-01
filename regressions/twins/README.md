@@ -28,12 +28,13 @@ ledger does not hold, and for a line of the ledger that no longer differs.
 OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
 ```
 
-A pass builds and runs about TWINS twins. It is about CPU of processor time
-and takes WALL at the default four jobs on a 16-core darwin/arm64 host with
-other work on it, so it does not run with `go test ./regressions`; the
-variable turns it on. Without it the test is skipped, and `TestTwinsFiles`
-(`../twins_test.go`) alone runs: it makes every twin, with no compiler, and
-holds the ledger, the findings and this page to each other.
+A pass builds and runs about 2,300 twins. It is about nine minutes of
+processor time, and at the default four jobs it took 23 minutes on a
+16-core darwin/arm64 host that was busy with other work. So it does not
+run with `go test ./regressions`; the variable turns it on. Without it the
+test is skipped, and `TestTwinsFiles` (`../twins_test.go`) alone runs: it
+makes every twin, with no compiler, in about five seconds, and holds the
+ledger, the findings and this page to each other.
 
 | Variable | Effect |
 | --- | --- |
