@@ -55,8 +55,11 @@ type twinRun struct {
 	// unresolved counts the observations that gave no result and stale
 	// the programs that do not give their own line.
 	unresolved, stale int
-	// answered counts the twins the session lane compared.
+	// answered counts the twins the session lane compared, and unasked
+	// holds the lines of the session lane whose program the session does
+	// not run any more: there is nothing to hold their twins to.
 	answered  int
+	unasked   map[string]bool
 	originals map[string]*twinOriginal
 }
 
@@ -101,7 +104,7 @@ type twinWork struct {
 // that gave no result (a build that was stopped at its last time limit, a
 // command that did not start) fails in both modes.
 func TestTwins(t *testing.T) {
-	r := &twinRun{seed: DefaultTwinSeed, session: true, made: map[string]int{}, observed: map[string]string{}, originals: map[string]*twinOriginal{}}
+	r := &twinRun{seed: DefaultTwinSeed, session: true, made: map[string]int{}, observed: map[string]string{}, unasked: map[string]bool{}, originals: map[string]*twinOriginal{}}
 	switch mode := os.Getenv(envTwins); mode {
 	case "":
 		t.Skipf("the twins take minutes and run on request: set %s=1 (%s/README.md)", envTwins, TwinsDir)
@@ -252,6 +255,9 @@ func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
 	if !original.speaks {
 		// The session does not run the original: it gives nothing to hold
 		// a twin to.
+		r.mu.Lock()
+		r.unasked[twinLine{Program: item.program, Transformation: item.twin.Transformation, Lane: twinLaneSession}.key()] = true
+		r.mu.Unlock()
 		return
 	}
 	answer, err := r.ask(t.Context(), work+"-session", item.twin.Source)
@@ -638,7 +644,7 @@ func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork,
 	for _, line := range r.ledger.Lines {
 		_, observed := r.observed[line.key()]
 		switch {
-		case !made[line.key()]:
+		case !made[line.key()] || r.unasked[line.key()]:
 			dropped++
 		case !observed:
 			kept++

@@ -29,7 +29,7 @@ type twinEdit struct {
 
 // twinPlan is what one of these transformations does to a program: its
 // edits, what each is for the message of a difference, and whether the
-// twin's tree is to print as the original's does.
+// twin is to have the tree of the original (twinShape).
 type twinPlan struct {
 	edits []twinEdit
 	notes []string
@@ -461,7 +461,7 @@ func (s *twinSource) planInlines() {
 // the match on true and false it is sugar for, and each such match with
 // positional branches (docs/spec/10-syntax.md section 3a: "all of these
 // are the same match"). The parser makes one tree of the two, so the twin
-// is held to printing as the original does.
+// is held to the tree of the original.
 func (s *twinSource) planConditionals() {
 	asMatch, asConditional := &twinPlan{same: true}, &twinPlan{same: true}
 	for _, match := range s.matches {
@@ -674,8 +674,8 @@ func (s *twinSource) readsAsRecord(first, last int) bool {
 // planWhiles writes each loop body in braces by indentation, and each one
 // written by indentation in braces (docs/spec/00-constitution.md, "Syntax
 // equivalence": the two are spellings of one syntax tree and one
-// semantics; docs/spec/10-syntax.md section 4). The twin is held to
-// printing as the original does.
+// semantics; docs/spec/10-syntax.md section 4). The twin is held to the
+// tree of the original.
 func (s *twinSource) planWhiles() {
 	layout, braces := &twinPlan{same: true}, &twinPlan{same: true}
 	for _, loop := range s.whiles {

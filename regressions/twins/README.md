@@ -356,9 +356,9 @@ or `says ERROR: assertion failed` for a trap.
 - The original is asked once, in the same run. Nothing records what the
   session says of a program, so a twin is held to its original and not to
   a file.
-- A program the session does not run gives nothing to hold a twin to: one
-  that calls a foreign function, or that the session answers with a
-  diagnostic. Its twins are put to the build alone.
+- A program the session answers with a diagnostic gives nothing to hold a
+  twin to: the session did not run it. Its twins are put to the build
+  alone.
 - The session reads its input in order, so a twin whose declarations stand
   in another order, or in two files, is not put to it; nor is a program in
   a module.
