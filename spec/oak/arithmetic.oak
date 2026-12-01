@@ -35,3 +35,27 @@ sat_conv_clamps: theorem (a: u32) { u8_saturating_u32(a) == (a > u32(255) ? u8(2
 sat_conv_keeps: theorem (a: u64) { a > u64(4294967295) || u64(u32_saturating_u64(a)) == a }
 sat_conv_signed: theorem (a: i64) { i64(i32_saturating_i64(a)) <= a || a < i64(0) - i64(2147483648) }
 sat_conv_signed_floor: theorem (a: i32) { a >= i32(0) - i32(32768) || i16_saturating_i32(a) == i16(0) - i16(32767) - i16(1) }
+
+// A conditional or a match checked against an expected type has that type
+// (docs/spec/20-types.md section 3.1). Under `-`, `^` or an arithmetic
+// operator that hands it a wider type, its arms widen first; an operand
+// with a type of its own keeps it, and an operator's right operand takes
+// the left one's type. Both serializers type the conditional this way:
+// asm/syntax.go from the checker, prove/solver/syntax.oak by the checker's
+// rules (sr_context_type).
+context_negation: theorem (b: Bool, a: u8) { v: u16 = -(b ? a | a)
+  v == u16(0) - u16(a) }
+context_complement: theorem (b: Bool, a: u8) { v: u16 = ^(b ? a | a)
+  v == u16(65535) - u16(a) }
+context_product: theorem (b: Bool, a: u8) { v: u16 = (b ? a | a) * (b ? a | a)
+  v == u16(a) * u16(a) }
+context_signed: theorem (b: Bool, a: i8) { v: i16 = -(b ? a | a)
+  v == i16(0) - i16(a) }
+context_match: theorem (k: u8, a: u8) { v: u16 = -(k ? | 0 => a | _ => a)
+  v == u16(0) - u16(a) }
+context_peer: theorem (b: Bool, a: u8) { v: u16 = a + (b ? a | a)
+  v == u16(a + a) }
+context_left: theorem (b: Bool, a: u8) { v: u16 = (b ? a | a) + a
+  v == u16(a) + u16(a) }
+context_wide: theorem (b: Bool, a: u32) { v: u64 = -(b ? a | a)
+  v == u64(0) - u64(a) }

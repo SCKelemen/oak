@@ -7003,7 +7003,7 @@ func RecordStoreFallback(fn *Function, sig *ast.FunctionStatement) string {
 	if len(fn.Composites) == 0 {
 		return ""
 	}
-	lo := &oakLowering{records: fn.Records, adts: fn.ADTs, functions: fn.Callees, globals: fn.Globals, constants: fn.Constants, primitiveScope: sourcePrimitiveScope(sig)}
+	lo := &oakLowering{records: fn.Records, adts: fn.ADTs, functions: fn.Callees, globals: fn.Globals, constants: fn.Constants, primitiveScope: sourcePrimitiveScope(sig), checkedTypes: fn.CheckedTypes}
 	lo.bindRecordSpans(fn, sig)
 	if len(lo.recordSpans) == 0 {
 		return ""
@@ -11547,6 +11547,31 @@ func (lo *oakLowering) checkedScalar(expr ast.Expression) (oakType, bool) {
 	return oakType{}, false
 }
 
+// CheckedTypeSpelling spells what the Oak side reads of the checker's
+// record for one expression (checkedScalar: the width, the signedness, and
+// whether it is a float), "" where it reads nothing — the node has no
+// entry, or its type is not a scalar the Oak side models. A verdict over a
+// function with checked types attached (Function.CheckedTypes) depends on
+// these readings and on nothing else of the record, so a cache of verdicts
+// keys them (compiler/verdict_cache.go).
+func CheckedTypeSpelling(types *typechecker.TypeEnvironment, expr ast.Expression) string {
+	if types == nil || expr == nil {
+		return ""
+	}
+	typ, ok := (&oakLowering{checkedTypes: types}).checkedScalar(expr)
+	if !ok {
+		return ""
+	}
+	sign, class := "u", "int"
+	if typ.signed {
+		sign = "s"
+	}
+	if typ.float {
+		class = "float"
+	}
+	return fmt.Sprintf("%s%d%s", sign, typ.width, class)
+}
+
 // valueContract reads a value's representation. A comparison expression
 // produces Bool even though its own two operands are compared more widely.
 func (lo *oakLowering) valueContract(expr ast.Expression) (int, bool, bool) {
@@ -12295,6 +12320,7 @@ func prepareLowering(fn *Function, sig *ast.FunctionStatement, concrete map[stri
 	lowering := newLowering(sig)
 	lowering.arch = fn.Arch
 	lowering.records, lowering.adts = fn.Records, fn.ADTs
+	lowering.checkedTypes = fn.CheckedTypes
 	lowering.constants = fn.Constants
 	lowering.globals = fn.Globals
 	lowering.bindRecordSpans(fn, sig)

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/semir"
 
 	"github.com/SCKelemen/oak/ast"
@@ -740,6 +741,23 @@ type TypeChecker struct {
 	provenIndices          map[tokenKey]bool
 	// auditElision keeps every proven access checked (SetElisionAudit).
 	auditElision bool
+	// declaredFunctions are the bindings inside bodies that are declared
+	// functions: the name a function has in its own body, and the name of
+	// a function declared inside a body. Reading one is no capture
+	// (typechecker/closures.go).
+	declaredFunctions map[*TypeScheme]bool
+	// localTemplates are the generic functions declared inside bodies, by
+	// the scope that declares each and its name there
+	// (typechecker/genericfn.go, templateInScope).
+	localTemplates map[*TypeEnvironment]map[string]*ast.FunctionStatement
+	// valueConflict is set while the name of a generic function is typed
+	// as a value: a type parameter two positions bind to two types is
+	// written here and not reported as an argument's
+	// (typechecker/genericfn.go, bindingConflict).
+	valueConflict *string
+	// calleeName is the name in callee position of the call being checked,
+	// while that name is typed.
+	calleeName *ast.Identifier
 	// selfSignature is the signature bound for recursion in the body of the
 	// package function being checked (checkFunctionStatement); nil in a
 	// method's body and outside a body. A call whose callee resolves to it
@@ -1010,6 +1028,7 @@ func constParameterKind(param *ast.TypeParameter) string {
 }
 
 func (tc *TypeChecker) CheckProgram(program *ast.Program) {
+	stats.TypeChecks.Add(1)
 	// What was kept about this tree is dropped with the check of it: a
 	// later pass may hand the checker rewritten expressions.
 	defer tc.literalOnly.Forget()
@@ -2031,6 +2050,11 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 	case *ast.Boolean:
 		return &BoolType{}
 	case *ast.Identifier:
+		// The name of a generic function is a value where the position
+		// gives it a function type (typechecker/genericfn.go).
+		if instance, generic := tc.checkGenericFunctionValue(e, expected); generic {
+			return instance
+		}
 		return tc.checkIdentifier(e)
 	case *ast.PrefixExpression:
 		return tc.checkPrefixExpression(e, expected)
@@ -3229,13 +3253,22 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	}
 
 	// recv.member(args): a method call or uniform call syntax
-	// (docs/spec/10-syntax.md section 13).
+	// (docs/spec/10-syntax.md section 13). Only the dotted form is one. An
+	// index in callee position, `fs[i](x)`, is a call of the element,
+	// whatever the index is: it used to be read as a method `i` of `fs`
+	// when the index was a name, from before the tree told a dot from a
+	// bracket, and was refused as a method call on something that has
+	// none while `fs[0](x)` was a call. What that reading did run, a
+	// method named in brackets after a value of a sum type, is kept for
+	// the commands that ran it (checkBracketedMethodCall).
 	if indexExpr, ok := expr.Function.(*ast.IndexExpression); ok {
 		if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
 			if indexExpr.Dot {
 				return tc.checkDotCall(expr, indexExpr, methodName)
 			}
-			return tc.checkMethodCall(indexExpr.Left, methodName.Value, expr.Arguments)
+			if result, isMethod := tc.checkBracketedMethodCall(expr, indexExpr, methodName); isMethod {
+				return result
+			}
 		}
 	}
 
@@ -3257,7 +3290,14 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// receiver and selector prepended, checked below as an extern call.
 		funcType = tc.checkMessageSendCallee(expr, signature)
 	} else {
+		// The name of the function called is not a value: a constrained
+		// generic function is typed here by its scheme, and specialized
+		// below once the call has met its contract
+		// (checkGenericFunctionValue).
+		outerCallee := tc.calleeName
+		tc.calleeName, _ = expr.Function.(*ast.Identifier)
 		funcType = tc.checkExpression(expr.Function)
+		tc.calleeName = outerCallee
 	}
 	if funcType == nil {
 		return nil
@@ -4240,6 +4280,49 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 	expr.Function = &ast.Identifier{Token: member.Token, Value: callee}
 	expr.Arguments = append([]ast.Expression{access.Left}, expr.Arguments...)
 	return tc.checkInvocationExpression(expr)
+}
+
+// checkBracketedMethodCall types `s[weight](x)` where s is a value of a
+// sum type that declares the method weight, and reports false for every
+// other callee written with brackets, which is an index
+// (docs/spec/10-syntax.md section 13).
+//
+// The checker and the interpreter read any name in brackets in callee
+// position as a method, from before the tree told a dot from a bracket.
+// For this one shape the reading worked: `oak vet` accepted the call, a
+// session and `oak prove` ran the method, and no compiled lane lowered it,
+// so a build stopped in the C compiler on a marker. A sum type has no
+// elements, so the shape is no index either. Whether it is a form is not
+// settled. Until it is, the commands that ran it run it, and it is refused
+// for the compiled lanes (SetCompiledLaneChecks, docs/spec/90-backend.md
+// section 5b) as the index it is written as, so that `oak vet` agrees with
+// `oak build`.
+func (tc *TypeChecker) checkBracketedMethodCall(expr *ast.InvocationExpression, access *ast.IndexExpression, member *ast.Identifier) (Type, bool) {
+	recvType := tc.checkExpression(access.Left)
+	if recvType == nil {
+		return nil, true
+	}
+	adt, isSum := recvType.(*ADTType)
+	if !isSum {
+		return nil, false
+	}
+	key := fmt.Sprintf("%s::%s", adt.Name, member.Value)
+	if _, declared := tc.env.Get(key); !declared {
+		return nil, false
+	}
+	before := len(tc.Diagnostics())
+	// The call is left as it is written, with no method recorded on it,
+	// which is how it was left: the interpreter finds the method by the
+	// value's type (evaluator.go), and every analysis after the checker
+	// sees the call it saw.
+	result := tc.checkMethodCall(access.Left, member.Value, expr.Arguments)
+	if tc.CompiledLaneChecks() && !tc.hasErrorsSince(before) {
+		d := tc.addTypeDiagnostic(access, CodeNotIndexable, fmt.Sprintf("index expression not supported for type: %s", recvType))
+		d.AddNote(fmt.Sprintf("a name in brackets is an index for the compiled lanes, and %s has no elements; a command that generates no code calls the method %s, as it did before a bracket was told from a dot, and whether that is a form is not settled (docs/spec/10-syntax.md section 13, docs/spec/90-backend.md section 5b)", recvType, member.Value))
+		d.AddHelp(fmt.Sprintf("write the method call with a dot: .%s(...)", member.Value))
+		tc.noteCompiledLaneRefusal(d)
+	}
+	return result, true
 }
 
 // uniformCallee names the function recv.name(...) calls: name itself when
@@ -5836,7 +5919,11 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			Variadic:   isVariadic,
 		})
 		tc.selfSignature = funcEnv.store[stmt.Name.Value]
+		tc.noteDeclaredFunction(tc.selfSignature)
 	}
+	// A function declared inside a body may not read a binding of the
+	// function around it (typechecker/closures.go).
+	tc.checkLocalFunctionCaptures(stmt)
 
 	// Save current environment and switch to function environment
 	oldEnv := tc.env
@@ -5925,6 +6012,12 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		funcScheme = predeclared
 	}
 	tc.env.Set(key, funcScheme)
+	if tc.insideBody() {
+		// The name of a function declared inside a body is a function to
+		// what follows it there, not a value the body holds
+		// (typechecker/closures.go).
+		tc.noteDeclaredFunction(funcScheme)
+	}
 }
 
 func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {

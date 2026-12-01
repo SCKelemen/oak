@@ -1008,7 +1008,36 @@ sr_push: (s: Ser, w: [*]u32, kind: u32, node: u32, f: u32): () {
       w[at + k] = u32(0)
       k = k + u32(1)
     }
+    // An expression frame expects no type until sr_push_typed gives one:
+    // type 0 is a type (the first one built).
+    kind == X_EXPR ? { w[at + u32(7)] = NONE } | { }
     set_sst(s, w, ST_SP, sp + u32(1))
+  }
+}
+
+// sr_numeric_expected: an expected type an arithmetic, bitwise, or
+// numeric prefix operator hands its operands, as the checker does
+// (typechecker checkPrefixExpression, checkInfixExpression): a numeric or
+// float scalar; else NONE.
+sr_numeric_expected: (s: Ser, w: [*]u32, t: u32): u32 = (t != NONE && ty_kind(s, w, t) == TY_SCALAR && ty_word(s, w, t, u32(7)) > u32(1)) ? { t } | { NONE }
+
+// sr_context_type: the type of a context-typed expression (a conditional,
+// a match, a block in value position) whose arms or value have the type
+// arm: the expected type when there is one, as the checker types it
+// (typechecker checkMatchExpressionContext returns the expected type, an
+// arm assignable to it), else the arm's. `v: u16 = -(b ? a | a)` over a u8
+// is a negation at u16; read at u8 it was 223, not 65503.
+sr_context_type: (s: Ser, w: [*]u32, expected: u32, arm: u32): u32 = expected == NONE ? { arm } | { expected }
+
+// sr_context_conflict: an expected type the serializer cannot adopt over
+// the arm's: a float of another width, whose arms would need a conversion
+// the lowering does not insert (reason 168), or a scalar against an
+// aggregate.
+sr_context_conflict: (s: Ser, w: [*]u32, expected: u32, arm: u32): Bool {
+  (expected == NONE || arm == NONE || expected == arm) ? { false } | {
+    (ty_kind(s, w, expected) != TY_SCALAR || ty_kind(s, w, arm) != TY_SCALAR) ? { true } | {
+      ty_float(s, w, expected) || ty_float(s, w, arm)
+    }
   }
 }
 
@@ -1570,15 +1599,32 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
       base: u32 = w[at + u32(4)]
       is_float_call ? {
         code: u32 = w[at + u32(5)]
+        // The widest float argument's type: a narrower one widens exactly
+        // first (docs/spec/20-types.md section 11.3.4; asm/floats_lowering.go
+        // floatArgumentWidth), a float conversion node over it, as an f32
+        // beside an f64 in an operator does. Read at the wider width, its
+        // pattern was zero-extended, not converted.
         float_type: u32 = NONE
         k: u32 = 0
         while k < nargs {
           argt: u32 = sn_type(s, w, w[s.acc_at + base + k])
-          (float_type == NONE && ty_float(s, w, argt)) ? { float_type = argt } | { }
+          (ty_float(s, w, argt) && (float_type == NONE || ty_word(s, w, argt, u32(7)) > ty_word(s, w, float_type, u32(7)))) ? { float_type = argt } | { }
+          k = k + u32(1)
+        }
+        k = 0
+        while k < nargs && float_type != NONE {
+          arg: u32 = w[s.acc_at + base + k]
+          argt: u32 = sn_type(s, w, arg)
+          (ty_float(s, w, argt) && ty_word(s, w, argt, u32(7)) < ty_word(s, w, float_type, u32(7))) ? {
+            w[s.acc_at + base + k] = sr_emit(s, w, SYN_FLOATCONV, ty_word(s, w, float_type, u32(7)), u32(0), arg, u32(1), u32(0), u32(0), float_type)
+          } | { }
           k = k + u32(1)
         }
         nargs != float_intrinsic_arity(code) ? { sr_fail(s, w, u32(117)) } | {
-          typ: u32 = (code >= FI_IS_NAN && code <= FI_TOTAL_ORDER) ? { sr_bool_type(s, w) } | { float_type }
+          // With no typed argument the call is an f64, as the checker types
+          // it (docs/spec/20-types.md section 11.3.2): beside an f32 it widens
+          // the f32, `x == sqrt(2.0)` comparing at f64.
+          typ: u32 = (code >= FI_IS_NAN && code <= FI_TOTAL_ORDER) ? { sr_bool_type(s, w) } | { float_type == NONE ? { sr_scalar_type(s, w, u32(64), u32(0), u32(1)) } | { float_type } }
           list: u32 = acc_list(s, w, base)
           sr_deliver(s, w, sr_emit(s, w, SYN_FLOATCALL, code, list, nargs, u32(0), u32(0), u32(0), typ))
         }
@@ -1804,7 +1850,10 @@ step_expr_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
     code == NONE ? { sr_fail(s, w, u32(107)) } | {
       phase == u32(0) ? {
         w[at + u32(2)] = u32(1)
-        sr_push(s, w, X_EXPR, rn_b(rx, raw, node), f)
+        // `-` and `^` hand the expected type to their operand, so a
+        // conditional under one takes it (typechecker
+        // checkPrefixExpression); `!` is Bool.
+        code == u32(0) ? { sr_push(s, w, X_EXPR, rn_b(rx, raw, node), f) } | { sr_push_typed(s, w, rn_b(rx, raw, node), f, sr_numeric_expected(s, w, w[at + u32(7)])) }
       } | {
         typ: u32 = code == u32(0) ? { sr_bool_type(s, w) } | { sn_type(s, w, ret) }
         sr_deliver(s, w, sr_emit(s, w, SYN_PREFIX, code, ret, u32(0), u32(0), u32(0), u32(0), typ))
@@ -1814,16 +1863,21 @@ step_expr_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
   kind == RAW_INFIX ? {
     code: u32 = infix_code(rs_name(rx, raw, rn_a(rx, raw, node)))
     code == NONE ? { sr_fail(s, w, u32(108)) } | {
+      // An arithmetic or bitwise operator hands the expected type to its
+      // operands; a comparison hands none (typechecker checkInfixExpression).
+      operand_expected: u32 = code <= IOP_MOD ? { sr_numeric_expected(s, w, w[at + u32(7)]) } | { NONE }
       phase == u32(0) ? {
         w[at + u32(2)] = u32(1)
-        sr_push(s, w, X_EXPR, rn_b(rx, raw, node), f)
+        sr_push_typed(s, w, rn_b(rx, raw, node), f, operand_expected)
       } | {
         phase == u32(1) ? {
           w[at + u32(5)] = ret
           w[at + u32(2)] = u32(2)
           // The right operand takes the left's type as its context (a bare
-          // `.Variant` beside a sum-typed operand, as the checker reads it).
-          sr_push_typed(s, w, rn_c(rx, raw, node), f, sn_type(s, w, ret))
+          // `.Variant` beside a sum-typed operand, a conditional beside a
+          // typed one, as the checker reads it), else the expected type.
+          lt: u32 = sn_type(s, w, ret)
+          sr_push_typed(s, w, rn_c(rx, raw, node), f, lt != NONE ? { lt } | { operand_expected })
         } | {
           left: u32 = w[at + u32(5)]
           typ: u32 = sn_type(s, w, left)
@@ -1917,7 +1971,10 @@ step_expr_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
           then_id: u32 = w[at + u32(8)]
           typ: u32 = sn_type(s, w, then_id)
           typ == NONE ? { typ = sn_type(s, w, ret) } | { }
-          sr_deliver(s, w, sr_emit(s, w, SYN_COND, w[at + u32(5)], then_id, ret, u32(0), u32(0), u32(0), typ))
+          expected: u32 = w[at + u32(7)]
+          sr_context_conflict(s, w, expected, typ) ? { sr_fail(s, w, u32(168)) } | {
+            sr_deliver(s, w, sr_emit(s, w, SYN_COND, w[at + u32(5)], then_id, ret, u32(0), u32(0), u32(0), sr_context_type(s, w, expected, typ)))
+          }
         }
       }
     }
@@ -2080,10 +2137,15 @@ step_block_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
             sr_push(s, w, X_EXPR, rn_a(rx, raw, stmt), f)
           } | { sr_fail(s, w, u32(136)) } } } } }
         } | {
-          typ: u32 = w[at + u32(7)]
-          n: u32 = sst(s, w, ST_ACC_SP) - base
-          start: u32 = acc_list(s, w, base)
-          sr_deliver(s, w, sr_emit(s, w, SYN_BLOCK, start, n, u32(0), u32(0), u32(0), u32(0), typ))
+          // A block in value position is typed by its context, as a
+          // conditional is (sr_context_type).
+          last: u32 = w[at + u32(7)]
+          expected: u32 = w[at + u32(11)]
+          sr_context_conflict(s, w, expected, last) ? { sr_fail(s, w, u32(168)) } | {
+            n: u32 = sst(s, w, ST_ACC_SP) - base
+            start: u32 = acc_list(s, w, base)
+            sr_deliver(s, w, sr_emit(s, w, SYN_BLOCK, start, n, u32(0), u32(0), u32(0), u32(0), sr_context_type(s, w, expected, last)))
+          }
         }
       }
     }
@@ -2207,9 +2269,13 @@ step_match_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
         } | { sr_fail(s, w, u32(148)) } } } }
       } | {
         narms == u32(0) ? { sr_fail(s, w, u32(149)) } | {
-          typ: u32 = value ? { w[at + u32(7)] } | { NONE }
-          start: u32 = acc_list(s, w, base)
-          sr_deliver(s, w, sr_emit(s, w, value ? { SYN_MATCH } | { SYN_MATCHSTMT }, w[at + u32(9)], start, narms, u32(0), u32(0), u32(0), typ))
+          arm_t: u32 = value ? { w[at + u32(7)] } | { NONE }
+          expected: u32 = value ? { w[at + u32(15)] } | { NONE }
+          sr_context_conflict(s, w, expected, arm_t) ? { sr_fail(s, w, u32(168)) } | {
+            typ: u32 = value ? { sr_context_type(s, w, expected, arm_t) } | { NONE }
+            start: u32 = acc_list(s, w, base)
+            sr_deliver(s, w, sr_emit(s, w, value ? { SYN_MATCH } | { SYN_MATCHSTMT }, w[at + u32(9)], start, narms, u32(0), u32(0), u32(0), typ))
+          }
         }
       }
     } | { }

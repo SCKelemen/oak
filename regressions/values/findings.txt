@@ -1,0 +1,33 @@
+# The value differential: what the specification says about the lines of
+# ledger.tsv (README.md, "When the lanes disagree"). Written by hand: a
+# block for each finding, with the operations it is about, the lanes it
+# says are wrong, the lane whose outcome is right (or `undecided` and what
+# will decide it), the section that says so, who it goes to, and an
+# account.
+
+finding: float-to-u128
+operation: u128_trunc_f32(f32)
+operation: u128_trunc_f64(f64)
+operation: u128_saturating_f32(f32)
+operation: u128_saturating_f64(f64)
+operation: u128_checked_f32(f32)
+operation: u128_checked_f64(f64)
+right: undecided: Q55
+where: docs/spec/20-types.md sections 11 and 11.3.4
+owner: the owner of the language (road map decision Q55)
+Not a defect of one lane: whether these six conversions exist is decision
+Q55 of the road map (docs/notes/v1-roadmap-2026-11.md). Section 11.3.4
+gives `uM_trunc_fN`, `uM_saturating_fN` and `uM_checked_fN` for the
+unsigned types without excepting u128; section 11 gives u128 only the
+conversions that "come back down", and the checker's own advice for
+`u128(x: f64)` is to widen the u64 conversion. The type checker accepts
+the six, and no lane computes them. The compiled program traps on every
+input of `trunc` (`u128_trunc_f32(0.0)` among them), yields Err for every
+input of `checked`, and does not compile for `saturating` (the emitted C
+names `UINT128_MAX`, which nothing declares). The interpreter, and with
+it the REPL and two modes of `oak prove`, is right below 2^64 and clamps
+at 2^64 - 1 above it. A constant initializer holds a third value: the
+interpreter's, written into the C as a signed literal, so from 2^63 its
+upper half is ones. The lines record what each lane does until the
+decision is made; if the six are refused, the operations leave the table
+and the lines with them.

@@ -63,6 +63,7 @@ type nativeDriver struct {
 	described      map[*asm.Function]string
 	baseReached    []string
 	baseReachedSet bool
+	checkedKey     *checkedTypeKey // the checked-type part of this function's verdict keys (checkedTypeKey)
 	// verdicts keeps the verifier's verdict by body for the compiler's
 	// report; verified/fromCache (and the value counters for parallel runs)
 	// tally the cache's use.
@@ -137,6 +138,9 @@ func (d *nativeDriver) Materialize(c *opt.Candidate) error {
 	// (asm.Function.Callees, docs/spec/94-assembler.md §8).
 	fn.Callees = d.functions
 	fn.Externs = d.externs
+	// The verifier reads operand types from the checker's record of the
+	// program (asm.Function.CheckedTypes).
+	fn.CheckedTypes = checkedTypesOf(d.tc)
 	c.Body = fn
 	if os.Getenv("OAK_NATIVE_DUMP") == "candidates" {
 		// A debugging aid: every candidate body as lowered, before the
@@ -238,7 +242,36 @@ func (d *nativeDriver) verdictKey(compilerDigest string, fn *asm.Function) strin
 		fnStrings = d.shared.fnStrings
 		calleeDigests = d.shared.calleeDigests
 	}
-	return verdictCacheKeyWithDigests(compilerDigest, d.describe(fn), d.sourceString(), d.baseReachedCallees(), fnStrings, calleeDigests, fn, d.written(), d.functions, d.declarations)
+	return verdictCacheKeyChecked(compilerDigest, d.describe(fn), d.sourceString(), d.baseReachedCallees(), fnStrings, calleeDigests, d.checkedTypeKey(fn), fn, d.written(), d.functions, d.declarations)
+}
+
+// checkedTypeKey is the checked-type part of this function's verdict keys,
+// taken once for the driver: the spelling of the function as written, and
+// the pass's digests of the program functions when they were taken over
+// the record the body carries. nil for a body without the record.
+func (d *nativeDriver) checkedTypeKey(fn *asm.Function) *checkedTypeKey {
+	if fn.CheckedTypes == nil {
+		return nil
+	}
+	if d.checkedKey == nil {
+		d.checkedKey = &checkedTypeKey{own: checkedTypeSpelling(fn.CheckedTypes, d.written()), ownSet: true}
+		if d.shared != nil && d.shared.checkedTypes == fn.CheckedTypes {
+			d.checkedKey.digests = d.shared.checkedTypeDigests
+		}
+	}
+	return d.checkedKey
+}
+
+// checkedTypesOf is the checker's record of the program's expression types
+// as the verifier is handed it (asm.Function.CheckedTypes), nil without a
+// checker. The record is keyed by node identity, and the bodies the lane
+// lowers and the verifier judges are the nodes this checker typed
+// (docs/spec/94-assembler.md, "The checker's types in the verifier").
+func checkedTypesOf(tc *typechecker.TypeChecker) *typechecker.TypeEnvironment {
+	if tc == nil {
+		return nil
+	}
+	return tc.Env()
 }
 
 // verify holds a lowered body to the function as written. A realized

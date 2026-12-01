@@ -9,6 +9,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/util"
 )
@@ -52,6 +53,22 @@ type Parser struct {
 	// reached it: where anchor reports a diagnostic about a token that
 	// carries no position.
 	endOfInput token.Token
+	// tokens and nodes count what this parser has read and built since it
+	// last reported them (counted): the tokens it advanced over, and the
+	// nodes it made, which are the statements a program or a block takes
+	// and the expressions.
+	tokens, nodes int
+}
+
+// counted reports a parsed source text to the process's counters
+// (internal/stats): one file, its tokens, its nodes. The parser counts in
+// its own fields as it goes, which costs an increment, and adds them here
+// once.
+func (p *Parser) counted() {
+	stats.Files.Add(1)
+	stats.Tokens.Add(uint64(p.tokens))
+	stats.Nodes.Add(uint64(p.nodes))
+	p.tokens, p.nodes = 0, 0
 }
 
 func New(source token.Source) *Parser {
@@ -175,6 +192,7 @@ func (p *Parser) registerInfix(TokenKind token.TokenKind, fn infixParseFn) {
 }
 
 func (p *Parser) nextToken() {
+	p.tokens++
 	p.currentToken = p.peekToken
 	p.peekToken = p.source.NextToken()
 
@@ -272,6 +290,7 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 		start, mark := p.currentToken, p.diagnosticMark()
 		stmt := p.parseStatement()
 		if stmt != nil {
+			p.nodes++
 			blocc.Statements = append(blocc.Statements, stmt)
 		} else {
 			p.requireStatement(start, mark)
@@ -516,6 +535,7 @@ func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
 	if leftExp == nil {
 		return nil
 	}
+	p.nodes++
 
 	// After prefix parse, currentToken is still the prefix token (prefix parsers don't advance)
 	// peekToken is what comes after the expression
@@ -536,6 +556,7 @@ func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
 				if leftExp == nil {
 					return nil
 				}
+				p.nodes++
 				continue
 			}
 		}
@@ -560,6 +581,7 @@ func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
 			if leftExp == nil {
 				return nil
 			}
+			p.nodes++
 			continue
 		}
 
@@ -573,6 +595,7 @@ func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
 		if leftExp == nil {
 			return nil
 		}
+		p.nodes++
 
 		// After infix parse, check if we should stop
 		// (infix parsers like parseIndexExpression may have advanced past stop tokens)
@@ -1291,6 +1314,7 @@ func (p *Parser) ParseProgram() *ast.Program {
 // tree immediately before return lowering renames or discards statements.
 // The observer runs only when the program has pending return bodies.
 func (p *Parser) ParseProgramBeforeReturnLowering(inspect func(*ast.Program)) *ast.Program {
+	defer p.counted()
 	p.parsingProgram = true
 	program := &ast.Program{}
 	program.Statements = []ast.Statement{}
@@ -1300,6 +1324,7 @@ func (p *Parser) ParseProgramBeforeReturnLowering(inspect func(*ast.Program)) *a
 		start := p.currentToken
 		stmt := p.parseTopLevel()
 		if stmt != nil {
+			p.nodes++
 			program.Statements = append(program.Statements, p.foldImportBinding(stmt))
 		} else {
 			p.requireStatement(start, mark)

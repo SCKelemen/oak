@@ -1,0 +1,22 @@
+// A function literal that reads a binding of the function around it which
+// holds a function value is refused where code is generated: OAK-T0401, at
+// the literal. A command that generates no code evaluates the literal in
+// its environment, so `oak prove` decides the theorem. Found beside the
+// declared form of D32: the literal took the binding for a code pointer by
+// its type and passed `oak vet`, and the function lifted from it named a
+// local of another function, which stopped the C compiler.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// frontend: reject OAK-T0401
+// prove: decided law_pick
+one: (v: u32): u32 = v + u32(1)
+
+pick: (f: (u32) -> u32, x: u32): u32 {
+  g := fn(): (u32) -> u32 = f
+  h: (u32) -> u32 = g()
+  h(x)
+}
+
+law_pick: theorem (x: u8) { pick(one, u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = i32_bits_u32(pick(one, u32(41)))

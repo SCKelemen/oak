@@ -373,23 +373,23 @@ through_sync: (): Bool {
   na: u32 = d.count
   assert(la.next == u64(3) && la.slots == u32(3) && c_value(view(&a)[u32(0):na]) == u64(2))
   // The interval [2, 3) alone: refused, nothing changes.
-  sent: crdt.SyncSent = ok_sent(crdt.sync_send(span(&msg), view(&alog)[u32(0):la.slots], la, u64(2), view(&a)[u32(0):na], view(&av)))
+  sent: crdt.SyncSent = ok_sent(crdt.sync_send(span(&msg), view(&alog)[u32(0):la.slots], la, u32(0), u64(2), crdt.SyncEcho { lo: u64(0), hi: u64(0) }, view(&a)[u32(0):na], view(&av)))
   assert(sent.bytes != u32(0) && !sent.full && sent.hi == u64(3))
-  got: crdt.SyncReceipt = ok_receipt(crdt.sync_receive(span(&b), u32(0), span(&bv), span(&blog), lb, u64(0), view(&msg)[u32(0):sent.bytes], span(&scratch), span(&scratch_vv)))
+  got: crdt.SyncReceipt = ok_receipt(crdt.sync_receive(span(&b), u32(0), span(&bv), span(&blog), lb, u32(0), u64(0), view(&msg)[u32(0):sent.bytes], span(&scratch), span(&scratch_vv)))
   assert(got.refused && got.count == u32(0) && got.seen == u64(0) && bv[0] == u64(0))
   // The interval [0, 3): one entry, the value 2, and B relays three changes.
-  sent = ok_sent(crdt.sync_send(span(&msg), view(&alog)[u32(0):la.slots], la, u64(0), view(&a)[u32(0):na], view(&av)))
+  sent = ok_sent(crdt.sync_send(span(&msg), view(&alog)[u32(0):la.slots], la, u32(0), u64(0), crdt.SyncEcho { lo: u64(0), hi: u64(0) }, view(&a)[u32(0):na], view(&av)))
   assert(sent.bytes != u32(0) && !sent.full && sent.hi == u64(3))
-  got = ok_receipt(crdt.sync_receive(span(&b), u32(0), span(&bv), span(&blog), lb, u64(0), view(&msg)[u32(0):sent.bytes], span(&scratch), span(&scratch_vv)))
+  got = ok_receipt(crdt.sync_receive(span(&b), u32(0), span(&bv), span(&blog), lb, u32(0), u64(0), view(&msg)[u32(0):sent.bytes], span(&scratch), span(&scratch_vv)))
   lb = got.log
   nb: u32 = got.count
   assert(!got.refused && nb == u32(1) && got.seen == u64(3) && lb.next == u64(3) && lb.slots == u32(3))
   assert(c_own(view(&b)[u32(0):nb], u32(0)) == u32(1) && c_value(view(&b)[u32(0):nb]) == u64(2) && c_same(view(&a)[u32(0):na], view(&b)[u32(0):nb]))
   // The restored replica, with seen = 2 for B, takes B's interval [2, 3).
   ls: crdt.SyncLog = crdt.sync_open(la.next)
-  sent = ok_sent(crdt.sync_send(span(&msg), view(&blog)[u32(0):lb.slots], lb, u64(2), view(&b)[u32(0):nb], view(&bv)))
+  sent = ok_sent(crdt.sync_send(span(&msg), view(&blog)[u32(0):lb.slots], lb, u32(0), u64(2), crdt.SyncEcho { lo: u64(0), hi: u64(0) }, view(&b)[u32(0):nb], view(&bv)))
   assert(sent.bytes != u32(0) && !sent.full && sent.hi == u64(3))
-  got = ok_receipt(crdt.sync_receive(span(&s), ns, span(&sv), span(&slog), ls, u64(2), view(&msg)[u32(0):sent.bytes], span(&scratch), span(&scratch_vv)))
+  got = ok_receipt(crdt.sync_receive(span(&s), ns, span(&sv), span(&slog), ls, u32(0), u64(2), view(&msg)[u32(0):sent.bytes], span(&scratch), span(&scratch_vv)))
   assert(!got.refused && got.count == u32(2) && got.seen == u64(3) && sv[0] == u64(2))
   assert(c_at(view(&s)[u32(0):got.count], u32(0), u64(2), u32(0), u64(2)) && c_at(view(&s)[u32(0):got.count], u32(1), u64(5), u32(0), u64(1)))
   assert(c_own(view(&s)[u32(0):got.count], u32(0)) == u32(2) && c_value(view(&s)[u32(0):got.count]) == u64(7))

@@ -16,6 +16,7 @@ import (
 	"github.com/SCKelemen/oak/nativegen"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/optir"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // nativeMaterializationShared holds the immutable, per-pass spellings and
@@ -27,14 +28,19 @@ type nativeMaterializationShared struct {
 	fnStrings     map[string]string
 	directCallees map[string][]string
 	calleeDigests map[string]string
-	laneTail      []byte
-	declTail      []byte
-	globalsPtr    uintptr
-	globalsLen    int
-	aggPtr        uintptr
-	aggLen        int
-	tablesPtr     uintptr
-	tablesLen     int
+	// checkedTypes is the checker's record the verifier is handed, and
+	// checkedTypeDigests the callee digests over what it reads of the
+	// record under each function (coverCheckedTypes); nil until covered.
+	checkedTypes       *typechecker.TypeEnvironment
+	checkedTypeDigests map[string]string
+	laneTail           []byte
+	declTail           []byte
+	globalsPtr         uintptr
+	globalsLen         int
+	aggPtr             uintptr
+	aggLen             int
+	tablesPtr          uintptr
+	tablesLen          int
 }
 
 func mapIdentity[K comparable, V any](m map[K]V) (uintptr, int) {
@@ -86,6 +92,23 @@ func newNativeMaterializationShared(
 		tablesPtr:     tPtr,
 		tablesLen:     tLen,
 	}
+}
+
+// coverCheckedTypes takes, once for the pass and before any worker reads
+// the shared state, the digests of what the verifier reads of the
+// checker's record under each program function, for the verdict keys
+// (checkedTypeKey).
+func (s *nativeMaterializationShared) coverCheckedTypes(types *typechecker.TypeEnvironment, functions map[string]*ast.FunctionStatement) {
+	if s == nil || types == nil {
+		return
+	}
+	roots := make([]string, 0, len(functions))
+	for name := range functions {
+		roots = append(roots, name)
+	}
+	sort.Strings(roots)
+	s.checkedTypes = types
+	s.checkedTypeDigests = computeCalleeDigests(roots, functions, checkedTypeSpellings(types, roots, functions), s.directCallees)
 }
 
 func (s *nativeMaterializationShared) matchesLaneEnv(lane nativegen.Lane) bool {
