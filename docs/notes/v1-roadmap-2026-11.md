@@ -1,8 +1,11 @@
 # Oak v1: what remains
 
 Opened 2026-11-28. Rewritten 2026-11-29 after a readiness review of
-`specification`. This note says what v1 is, what the review found, what must
-hold before v1.0 is tagged, and the order of the work. It builds on the
+`specification`. The state of every item was taken again on 2026-12-01: the
+first section below, the State columns of §3, the paragraphs dated
+2026-12-01 in §4, and §5 are from that inventory. This note says what v1
+is, what the review found, what must hold before v1.0 is tagged, and the
+order of the work. It builds on the
 [production plan](production-arm64-wasm-2026-11.md), whose gates G1–G9 it
 reuses unchanged, and on [STABILITY](../spec/STABILITY.md) (what will stay),
 [STATUS](../spec/STATUS.md) (what exists) and [RELEASING](../RELEASING.md).
@@ -17,6 +20,114 @@ months, **XL** more. A work item cites the review report and item it comes
 from (for example `CB-01` is item 1 of the C backend report, and
 `hosted H1` item 1 of the hosted-runtime report), where the reproduction and
 the acceptance test are written out.
+
+## Where it stands on 2026-12-01
+
+This section and the State columns of §3 were written from an inventory of
+every item. Sixteen readers, one per part of a workstream, each took the
+rows of §4 and the work items and open questions of its review reports,
+found the state of each at `specification` @ `98c4b0fb3` by reading the
+tree and by running the reviewers' programs with a compiler built from that
+commit, and ordered what is left. The sessions that work on the prover, on
+native validation and on the library each sent their own list of what is
+open. The inventories are in
+[v1-roadmap-2026-12/](v1-roadmap-2026-12/README.md); this note is their
+summary, and where the two differ the inventory is the evidence.
+
+**In short.** The compiler is nearer to sound than it was on 2026-11-28 and
+much faster, the native prover decides more and has not been caught
+settling a false theorem since the first re-run, and the standard library
+has doubled. None of the nineteen gates of §3 holds yet. Four things decide
+whether v1 finishes, and only the first is engineering.
+
+1. **The work.** 1,042 entries were inventoried: 186 are done, 277 are done
+   in part, 420 are open and 151 wait on a decision. What is left before
+   v1.0 is about 320 small items, 230 medium and 45 large (the table
+   below; an item that two streams list is counted twice).
+2. **The decisions.** The questions of §6, of the reviews and of this week
+   are 424, in 181 rows once merged. No row of §6 has an answer recorded.
+   Every row of the language freeze waits on at least one answer, and so do
+   the standard library's cut, the command line's contract, and how much of
+   the Lean replacement v1.0 needs. §6 gives the order: ten first, in five
+   sittings.
+3. **A gate on commits.** Nothing gates `specification`. CI is stalled:
+   each workflow's slot is held by a run that waits for a runner, a verdict
+   arrives 9 to 24 hours late for about one commit in two hundred, and 646
+   commits have landed since the last green run. The branch is unprotected
+   and work lands by direct push from several sessions. The only checks
+   that complete are run by hand by the session that merges fixes: the
+   whole `compiler` package, the regression corpus, sweeps over the
+   examples, and a differential that builds and runs 1,193 programs before
+   and after a change. In four days that gate and the re-runs of the
+   review's tables found five silent wrong values and a use-after-scope
+   read that no test caught, and on one night direct pushes turned four
+   tests red and removed, by accident, the link error that had kept a
+   simulated entropy source out of a product.
+4. **What v1 is to retire is growing.** `spec/lean` doubled in two days,
+   from 11,261 theorems to 17,030. Five workflow jobs run TLC, Apalache or
+   Stateright where three did, and 28 modules that exist only in TLA+ were
+   added. The validator's hand-written instruction semantics grew by 1,500
+   lines. Nobody owns workstream E, nobody is working on certificates for
+   the verdicts that decide most rows, and only clause verdicts carry one.
+
+| Workstream | Gates | Entries | Done | In part | Open | Decision | Left before 1.0 | Who is on it today |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| A. Language: types, patterns, syntax, arithmetic | G10, G12 | 85 | 31 | 18 | 29 | 7 | 29 S, 15 M, 5 L | the fix effort |
+| A. Language: borrows, effects, memory, concurrency | G11 | 89 | 26 | 21 | 29 | 13 | 31 S, 19 M, 3 L | the fix effort |
+| A. C backend, optimizer, pipeline | G10, G11, G12 | 93 | 31 | 21 | 18 | 22 | 26 S, 13 M, 2 L | the fix effort |
+| A, R. Native lanes, Wasm, cross targets | G10, G11, G6 | 69 | 6 | 16 | 41 | 6 | 30 S, 15 M, 1 L | the native-validation session (the validator only) |
+| B. The prover | G13, G14, G18 | 66 | 14 | 24 | 26 | 1 | 16 S, 20 M, 6 L | the prover session |
+| C. Replacing Lean | G15, G14 | 96 | 14 | 16 | 47 | 17 | 17 S, 17 M, 7 L | the prover session (stage C1); nobody on C0, C3, C4 |
+| D. Model checking | G16 | 38 | 2 | 8 | 17 | 10 | 6 S, 11 M, 4 L, 1 XL | nobody |
+| E. Instruction models | G17 | 37 | 1 | 2 | 24 | 10 | 7 S, 5 M, 2 L | nobody |
+| F. Performance | G9, G18 | 27 | 5 | 4 | 12 | 4 | 9 S, 10 M, 2 L | two fixes assigned |
+| L. The freeze | G19, G5 | 40 | 0 | 15 | 20 | 5 | 12 S, 10 M, 2 L | waits on the owner |
+| S. Core and text library | G7 | 71 | 10 | 17 | 19 | 25 | 16 S, 16 M, 3 L | the library session (new packages) |
+| S. Crypto, hosted runtime, networking | G7, G6 | 59 | 4 | 13 | 32 | 9 | 18 S, 13 M, 2 L | nobody |
+| A, S, T. The reviewers' programs and the examples | | 65 | 17 | 23 | 23 | 2 | 20 S, 27 M, 3 L, 1 XL | one regression assigned |
+| T. Command line, diagnostics, testing | G8, G5 | 73 | 13 | 24 | 30 | 6 | 28 S, 12 M, 1 L | the fix effort (diagnostics) |
+| T. Modules, editors, documentation | G8, G5 | 76 | 11 | 34 | 26 | 5 | 32 S, 11 M, 2 L | the owner, by direct push |
+| R. CI, releases, governance | G1 to G4 | 58 | 1 | 21 | 27 | 9 | 27 S, 17 M | nobody |
+| **Total** | | **1,042** | **186** | **277** | **420** | **151** | about 320 S, 230 M, 45 L, 2 XL | |
+
+Eight entries are obsolete or could not be determined. The streams count
+alike but not identically: most list their reports' open questions as
+entries, and the freeze keeps its questions in the register of §6.
+
+**What is solid.** These held on every run made for this note.
+
+- The safe subset as the red team attacked it: all 23 critical and high
+  findings hold on the default build, under both sanitizer recipes, with
+  `--native` and with `--verified`, and so do 129 of its programs on the
+  default build.
+- Verdicts: no false or trapping theorem of the review's battery is
+  settled in any solver mode that runs, and the prover written in Oak never
+  contradicts the Go one over 267 files of theorems.
+- The cache in front of the front end noticed every one of 35 edits tried
+  against it, and `--verified` no longer believes a verdict file that was
+  edited.
+- Speed, measured in instructions: start-up is 6% of what it was, a rebuild
+  of an unchanged program costs 118 million where it cost 5 to 29 billion,
+  a check of 8,000 functions is linear, and a native build of a call chain
+  no longer explodes.
+- Eight of the reviewers' nine real programs build and pass their tests,
+  five of the workarounds they needed are gone, and more of their theorems
+  are decided.
+
+**What is not.** Each of these is assigned or is a decision of §6.
+
+- A view of a block's local can be read after the block ends (found
+  2026-12-01; undefined behavior in safe code; fix in work).
+- A program built on a simulated entropy source or a simulated disk links
+  and runs since `73e74e6f`.
+- One of the nine real programs no longer builds (a call as an argument of
+  `c.own`; fix in work), and nothing builds those programs in any gate.
+- The networking library's critical finding (one idle client stops every
+  server built on `http.serve`) was never re-run and is unchanged in the
+  source.
+- A law that `oak prove` refutes is still consumed by the build (Q37).
+
+What to do, and in which order, is §5.
 
 ## 1. What v1 is
 
@@ -130,34 +241,36 @@ toolchain. Its hardening items below come from the other reports.
 ## 3. The bar
 
 A release is v1.0 when the production gates G1–G9 and the gates below hold on
-the release commit.
+the release commit. The State column was rewritten on 2026-12-01 from the
+[inventories](v1-roadmap-2026-12/README.md); what closed before that is in the
+landed log of §8.
 
-| Gate | Requirement | State on 2026-11-29 |
+| Gate | Requirement | State on 2026-12-01 |
 | --- | --- | --- |
-| G10 One semantics | The interpreter, the C lane at every optimization level, the native lane and the WASI lane agree on values and output over the corpus and over generated programs, checked on every commit. A verdict names the source body it judged. | No such gate. The regression corpus (#854) holds 104 of the review's reproductions and checks them on the front end, the C lane, the sanitizers and `oak prove` when someone runs it; nothing runs it, or a lane differential, on every commit. Every corpus case passes at `2910a38e`. Three defects found on 2026-11-30 are what such a gate would have caught. The specialization of a generic function dropped parts of its template, so an `order left` reduction and a store whose value can return computed wrong values without a diagnostic (#1102). A list literal whose first element is a constant zero was an empty view on the C lane (#1112). And an inlined call takes its argument's type where the callee declares a wider result, so `n := wide(b)` wrapped at eight bits on every compiled lane, `--verified` included, while `oak prove` decided the theorem about it (#1118). A fourth was a regression from one of the fixes: #1084 narrowed an operand of a mixed-width comparison, which the second re-run found a day later (#1116). Since then the fix effort's own gate builds and runs 1,193 of the reviewers' programs with the compiler before and after a change and compares what they return. That is a first piece of this gate, run by hand. |
-| G11 Safe subset | No known way for safe code to reach undefined behavior. Emitted C is clean under AddressSanitizer and UndefinedBehaviorSanitizer over the corpus and the committed probe sets. A removed check is a discharged obligation. | All 23 critical and high findings of the red team are fixed on the C lane, under the sanitizers and with `--native` at `2285984a` and again at `712782a3`, and so are the eleven critical backend findings ([re-run](v1-reverify-2026-11-29.md), [second re-run](v1-reverify-2026-11-30.md)); the corpus's memory-safety, borrow and type-system cases pass on every lane. A view or span over a field that a packed record leaves unaligned is refused (#1047). A register made from an address needs `unsafe` and is a recorded assumption (#1067). Open: `borrowing-ownership` F7 (an unmarked resource parameter consumed twice, Q6), the machine operations that still need no `unsafe` (Q24), and bounds elision that still rests on pattern matching. The tail-call defects D16 and D17 are closed: the shapes they named upstream (`02bfada7`, `ff9a2309`), and the two those rules missed by #1009, which decides by the borrow checker's loan owner. |
-| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | A missing or ill-shaped `main`, a name the generated C uses, a recursive value type and a statement the parser cannot finish are diagnostics now (#869, #938, `0fb7e7e3`, #907), and so are a statement at the top level of a file (#1054), `==` on operands the C compiler cannot compare (#1051), a layout builtin over a type with no placement (#1046) and a name bound under a nested variant pattern (#1057). A compiler panic is one `OAK-I0001` line (#874). Type-argument counts are checked (#1062), the nested payloads of a generic sum are instantiated (#1063), private functions are internal to the emitted C (#1064), and values with no compiled representation are refused by `vet` and `build` alike (#1053). A record the C lane cannot lay out is refused and a valid program no longer makes the C compiler print (#1084). An unannotated binding is declared with the type the checker gave it, a string among them, and a binding of `()` is refused where code is generated (#1081). The four leaks found after the re-run are closed: a type argument that nothing determines is a diagnostic (#1107), a type named behind a view before its declaration compiles (#1106), a type over the target's size limit is refused (#1104), and an unannotated list literal has storage (#1112). Open, from those changes' own lists: an array length of 2^32 or more written as a literal, an array inside a generic sum's argument (`Opt[[4]u8]`), a list literal of function values, a function literal or a `forall` in a generic body, and a marker on a generic function that is accepted and ignored (Q31). Annotated machine-sized names (`int`, `uint`, `uptr`, `byte`, `rune`) build since `f0d3dbc5`; the conversions `int(5)` and `uint(5)` still pass `oak vet` and fail in the C compiler (Q4), and statements still need no separator (Q5). |
-| G13 True verdicts | A false or trapping theorem is never reported settled, in any solver mode or file form. A corpus of false theorems is a release gate. Everything stated is checked: theorems in test files, laws, `static_assert`. | Every false or trapping theorem the review found `decided` is `refuted` or `open` with `--solver oak`, `go`, `self` and `sat` at `2285984a` ([re-run](v1-reverify-2026-11-29.md)); `--solver wasm` and the Lean check of `prove-engine` F3 did not run. Theorems in `*_test.oak` are proved (#862), `static_assert` is decided by Oak (#886), and a proof and a build share one data model (#904). A body that traps is `refuted` at the trapping input with the default solver, `go`, `oak`, `sat` and `self` (#1043), and a true invariant that is not inductive is `open` (#1019). Open: `--verified` accepts a cached verdict its owner rewrote; no corpus of false theorems gates a release (B9). |
-| G14 Certified verdicts | Every settled row carries a certificate a kernel written in Oak checked. Caches hold certificates or are bound to the compiler's content hash, live in an owner-checked directory, and are never the only basis of a `--verified` build. | SAT verdicts are certified by two kernels. Diagram and enumeration verdicts are not. Verdict and solver caches are plain files in the temporary directory. |
-| G15 Lean replaced | No claim in the v1 evidence statement cites Lean. `oak prove` and its statuses name no external tool. See Q1 for how much of `spec/lean` must be gone. | 96 of 104 proved rows in `STATUS.md` cite Lean. The native corpus is 264 finite-domain theorems. |
-| G16 Model checkers replaced | Safety, liveness under fairness, deadlock and reachability are checked natively with replayable counterexample traces. TLC, Apalache and Stateright are not run by any workflow. | A native explicit-state checker exists and matches Stateright's counts; it is nondeterministic on one path, reports a non-inductive invariant as refuted, and names a state without a trace. |
-| G17 Sail replaced | The instructions the compiler emits have one description in Oak source from which the validator's semantics are taken. Sail is not run by any workflow. | No Oak file describes an instruction. One instruction has about a dozen descriptions across Go, Lean and Sail. |
-| G18 Fast proofs | Deterministic budgets in CI: the native law suite cold in 60 s, certificates alone in 10 s, one obligation in 1 s at the 95th percentile, 1 million protocol states per second. `oak prove` accepts a time limit and stops when told to. | 0.11 s warm floor. Multiplication stops at 10 bits; `x * y == x * y` over `u64` is open. 5,000–11,000 states per second. No time limit. |
-| G19 Decided surface | The decision register (§6 and the review) is closed. One grammar is normative and the parser accepts no other. Future words are reserved. A feature gate and an enforced language version exist. `STABILITY.md` has a row for every surface and no row contradicts behavior. | None of these hold. |
+| G10 One semantics | The interpreter, the C lane at every optimization level, the native lane and the WASI lane agree on values and output over the corpus and over generated programs, checked on every commit. A verdict names the source body it judged. | **Does not hold.** Nothing compares lanes on every commit. What exists: the regression corpus, checked on the front end, the C lane, the sanitizers and `oak prove` when someone runs it; `tools/lanes` with 24 generated programs that have fixed seeds and no effects; and, outside the tree, the fix effort's differential, which builds and runs 1,193 of the reviewers' programs before and after a change. No piece compares standard output between lanes, optimization levels are compared on one program, and the corpus's native lanes run in no CI job. Four silent wrong values on 2026-11-30 (#1102, #1112, #1116, #1118) and a use-after-scope read on 2026-12-01 were each found by a re-run, not by a test. |
+| G11 Safe subset | No known way for safe code to reach undefined behavior. Emitted C is clean under AddressSanitizer and UndefinedBehaviorSanitizer over the corpus and the committed probe sets. A removed check is a discharged obligation. | **Does not hold: one way is known.** A view of an array that a block declares, yielded by the block and read where it stands, passes `oak vet` and reads the array after the block ended (`borrowing-ownership` F11; returns different values at `--opt 0` and `--opt 2`; fix in work). Otherwise the 23 critical and high findings of the red team hold on the default build, both sanitizer recipes, `--native` and `--verified`, and 129 of its programs hold on the default build. The standing sanitizer run lacks `-O2` and the probe sets. Open: `borrowing-ownership` F7 (Q6); the machine operations that need no `unsafe`, and externs and trusted assembler units that are not recorded assumptions (Q24), so "safe code" is not yet checkable; in native validation "the Oak body traps" does not yet imply "the machine code traps", so a dropped check can be `proven`; a simulated realization (`entropysim`, `replace io => iosim`) builds into a product since `73e74e6f`; a removed bounds check still rests on pattern matching. |
+| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | **Does not hold.** Eight kinds of program pass `oak vet` and fail in the C compiler, among them `int(5)`, `uint(5)` and `uptr(7)` (Q4), a generic function used as a value, a function whose value is a function literal, an untyped function literal, a function declared inside a body, and an identifier that holds a zero-width joiner, a combining mark or a fullwidth letter. The front end is unbounded on hostile input: 15 of the reviewers' 168 inputs run past 20 seconds, three of four generators are quadratic, there is no nesting limit, and a 2,000-term expression passes `oak vet` and crashes the C compiler. A C failure still reaches the user as the C compiler's text. What closed since the review is in §8, each shape a diagnostic or a build now; every diagnostic has a place (#1145). |
+| G13 True verdicts | A false or trapping theorem is never reported settled, in any solver mode or file form. A corpus of false theorems is a release gate. Everything stated is checked: theorems in test files, laws, `static_assert`. | **Its first sentence holds on everything that was run.** The review's battery of false theorems has none settled under `oak`, `go`, `sat` (230 rows each) or `self` (187 rows), and the third re-run found no false or trapping theorem decided in 21 new ones. `--solver wasm` has been run by nobody. No release gate holds any of this (B9). `oak prove` states and refutes the laws of scalar functions, and the build still consumes a refuted law (Q37). `--verified` verifies afresh since `98020e38`. |
+| G14 Certified verdicts | Every settled row carries a certificate a kernel written in Oak checked. Caches hold certificates or are bound to the compiler's content hash, live in an owner-checked directory, and are never the only basis of a `--verified` build. | **Holds for one kind of row.** Only clause verdicts carry a certificate (LRAT, checked by a kernel in Go and one in Oak), and only under `--solver sat`, inside `--solver self` and with `--certify`. The default mode certifies 0 of 477 decided rows; `--solver self` 153 of 314. Diagram, enumeration, word-level, exploration and native `proven` verdicts carry none, and nobody is working on certificates for diagrams, which decide most rows. The cache sentence holds for `--verified`; a plain `--native` build still believes a verdict file its owner edited, and a solver planted in the user's own proof cache still runs. |
+| G15 Lean replaced | No claim in the v1 evidence statement cites Lean. `oak prove` and its statuses name no external tool. See Q1 for how much of `spec/lean` must be gone. | **Further away than at the review.** `spec/lean` went from 901 files and 11,261 theorems to 1,220 files and 17,030 theorems in two days; three quarters of the new theorems are library proofs over the extraction, and none has a completed CI run. 96 of 108 proved rows in `STATUS.md` cite Lean. The native corpus went from 264 theorems to 467, and decides in a second round trips that take hundreds of lines of Lean. The ledger of stage C0 has not started. |
+| G16 Model checkers replaced | Safety, liveness under fairness, deadlock and reachability are checked natively with replayable counterexample traces. TLC, Apalache and Stateright are not run by any workflow. | **Further away than at the review.** Five workflow jobs run TLC, Apalache or Stateright, where three did, and 28 modules that exist only in TLA+ were added for the library. Natively: safety, with a shortest path that is replayed before it is reported; two forms of liveness, with fairness per step name only and no lasso; no form for deadlock or reachability; traces are not yet replay artifacts of `oak test`; no compiled engine. The two unsound verdicts the review found are fixed and held by tests. |
+| G17 Sail replaced | The instructions the compiler emits have one description in Oak source from which the validator's semantics are taken. Sail is not run by any workflow. | **Not started, and nobody owns it.** No Oak file describes an instruction. `formal-sail.yml` runs its three jobs on every pull request, unchanged. The validator's hand-written semantics in Go grew from 12,512 lines to 14,006. `stdlib/bits.oak` states what six instructions compute and the native lane selects them by proof (#1060), which is the bridge of row E4 in miniature. |
+| G18 Fast proofs | Deterministic budgets in CI: the native law suite cold in 60 s, certificates alone in 10 s, one obligation in 1 s at the 95th percentile, 1 million protocol states per second. `oak prove` accepts a time limit and stops when told to. | **The mechanisms exist; nothing is held.** Every rung has a counted budget, the command has a time limit and stops on a signal. There is no single budget, no reason codes, no baseline of counters and no CI job, and none of the four numbers is measured. The default mode races its variable orders, so the effort it reports differs from run to run. A word-level rung decides `x * y == x * y` over `u64` in zero nodes; it is Go only and has no certificate. Exploration was last measured at 5,000 to 11,000 states per second. |
+| G19 Decided surface | The decision register (§6 and the review) is closed. One grammar is normative and the parser accepts no other. Future words are reserved. A feature gate and an enforced language version exist. `STABILITY.md` has a row for every surface and no row contradicts behavior. | **None of the six conditions holds.** The register is 424 questions in 181 rows, and no row of §6 has an answer recorded. No word is reserved; `oak 99.0.0` in a manifest builds; `experimental` is an unknown directive; `10-syntax.md` has no grammar; `STABILITY.md` has the same seven frozen rows; `CHANGELOG.md` exists with no rule behind it. |
 
 Where the production gates stand:
 
-| Gate | State | Left for v1 |
+| Gate | State on 2026-12-01 | Left for v1 |
 | --- | --- | --- |
-| G1 Target CI | `arm64-hosts.yml` has no green run on `specification`. Hash, crypto and hosted-runtime tests run only on x86-64. About 10% of tests skip on the main lane. | A green run of the whole suite on a tier-1 host for every commit, with a per-commit ledger showing each test passed on some lane. |
+| G1 Target CI | **CI is stalled, not red.** Each workflow's slot is held by a run that waits for a runner, so later pushes are replaced behind it; a verdict arrives 9 to 24 hours late, for about one commit in two hundred. 646 commits have landed since the last green `CI` run (2026-11-28). `ARM64 hosts` has one green run of 634; the native-solver lane has never completed. The branch is unprotected. Hash, crypto and hosted-runtime tests run only on x86-64. | A verdict for every batch within the hour on the three targets, a required check, and a per-commit ledger showing each test passed on some lane. |
 | G2 Agreement | Superseded in strength by G10. | Nothing beyond G10. |
-| G3 Known failures | The corpus's known-failure list (`regressions/ledger.txt`) is empty at `2910a38e`: all 287 lane checks of its 104 cases pass. Findings without a corpus case are in no list, and several compiler-package tests are red on the tip. | An empty list. |
-| G4 Releases | The draft-release workflow exists; `v0.1.0` is not tagged. Archives are arm64 only. | Tag, archives for the hosts Q12 decides, signing if Q13 says so. |
-| G5 Compatibility | 7 surfaces frozen, 22 stabilizing, 4 direction; no release notes yet; no change control exists. | G19, plus a `## Changes` rule enforced in CI. |
-| G6 Hosted runtime | Works for a command-line program through the C lane on all three targets. No host facility exists under `--link oak`. `io` can open a file read-only since `a371c0cf`; the operation that creates what it opens, paths over 63 bytes and `stat` at 4 GiB are open (`stdlib-hosted` F2). | A general file package; Q9 decides whether hosted programs are in the verified profile at 1.0. |
-| G7 Standard library | Five qualified packages are stabilizing. The flat prelude injects 77 names. Two naming regimes and five failure conventions coexist. | Workstream S. |
-| G8 Diagnostics and tooling | 59% of emission sites use a fallback code; syntax errors reach the user without position or code. | Workstream T. |
-| G9 Performance | The one CI threshold has 650–1,300× headroom. Type checking is quadratic in declarations. | Workstream F. |
+| G3 Known failures | The corpus's known-failure list is empty. On the tip one root test is red (`TestLspAcceptsLanguageClientFlags`, since the language server's lifecycle change) and one does not finish (`TestOakShellAgreesNative`). Findings without a corpus case are in no list. | An empty list, held by a run. |
+| G4 Releases | No tag, no release, no tag ruleset. The draft-release workflow exists; its three green rehearsals predate the notices step. Eight build outputs are tracked in the repository. Archives are arm64 only. | Tag `v0.1.0` from a qualified commit; archives for the hosts Q12 decides; signing if Q13 says so. |
+| G5 Compatibility | 7 surfaces frozen. A changelog and a contributing guide exist (`c11b6402`); no rule in CI, no release notes, no change process. | G19, plus a `## Changes` rule enforced in CI. |
+| G6 Hosted runtime | Works for a command-line program through the C lane on the three targets. Paths to 4,096 bytes, a read-only file system reported as `Access` and `stat` at 2^32 bytes work since `0b299995`. Nothing that writes to the host links under `--link oak` or `--verified`: a six-line hello is refused. There is no general file package: no sequential or append access, no `rmdir`. | A general file package on the three targets with its simulated twin; Q9 decides whether hosted programs are in the verified profile at 1.0. |
+| G7 Standard library | 100 packages, where the review counted 56; 2,560 public declarations, where it counted 1,166. Ten are stabilizing and 83 have no mark. The flat prelude injects 80 names, and one library import still exposes all of them. Two naming regimes and six failure conventions coexist. | Workstream S: the cut (Q7), then one sweep per package. |
+| G8 Diagnostics and tooling | The registry holds 147 specific codes; 450 of 784 emission sites (57%) still use a fallback code, and the number of such sites grew. Every diagnostic has a line and a column, and a place in generated code (#1145). `oak test` names no source location for a failure. | Workstream T. |
+| G9 Performance | Measured again on 2026-12-01, in instructions: start-up 1,827 million to 110 million; a rebuild of an unchanged program 5.2 to 28.6 billion to 118 million; a check of 8,000 functions 134 to 254 billion to about 20 billion, linear on five shapes; an empty `import(std)` binary 397,840 bytes to 16,848. Two costs entered with fixes on 2026-11-29 and are being removed (F10, F11). Nothing gates any of it in CI. | Workstream F: a gate on deterministic counters. |
 
 ## 4. The work
 
@@ -194,6 +307,52 @@ this note's; the Sources column gives the reports' IDs.
 A18 is what keeps the rest fixed. Without it the same classes of defect
 return with the next hundred commits.
 
+**On 2026-12-01.** Four inventories:
+[types, patterns, syntax and arithmetic](v1-roadmap-2026-12/language-types.md),
+[borrows, effects, memory and concurrency](v1-roadmap-2026-12/language-memory.md),
+[the C backend, the optimizer and the pipeline](v1-roadmap-2026-12/backends-c.md),
+[the native lanes, Wasm and cross targets](v1-roadmap-2026-12/backends-native.md).
+Of 336 entries, 94 are done, 76 done in part, 117 open and 48 wait on a
+decision. The table above cites 30 of the C backend's 57 items; the
+inventories hold the rest. The path to the three gates:
+
+1. Now, with no decision. Refuse a block's value that carries a borrow of
+   the block's own local (A7; in work). Make a call work as an argument of
+   `c.own` and `c.borrow` (in work). Close the shapes that pass `oak vet`
+   and fail in the C compiler: a generic function as a value, function
+   values on the C lane, identifiers the C compiler refuses. Bound the
+   parser and the emitter on hostile input (SF-11, CP-12).
+2. G10 as a job (A18). Commit the reviewers' probe sets and the result
+   differential, with a baseline in which no program is refused by the C
+   compiler. Extend `tools/lanes` with the interpreter and every
+   optimization level, comparing output and traps over generated programs
+   that have effects and fresh seeds. Run the sanitizers at `-O2` and the
+   corpus's native lanes on an arm64 job. Then make it a required check
+   (R1), and put the defects of 2026-11-30 back one at a time to see each
+   one fail it.
+3. After Q6, resource parameters: the one critical finding of the borrow
+   area. After Q24, the machine operations and recorded assumptions, which
+   make "safe code" checkable. After Q4 and Q5, the integer model and the
+   grammar chain, with workstream L.
+4. Native validation: the two-way trap obligation (in work in the
+   native-validation session), then a bound on canonicalization, then a
+   census of the library's verdicts. Until the first a dropped check can be
+   `proven`; until the second the native CI lanes do not finish.
+5. Last and longest: a removed bounds check as a discharged obligation (A5,
+   L; behind B4, C1 and G18), and the native verdict against the body
+   before Oak-level rewrites (W11, L).
+
+Two rows are added to the table above by this inventory:
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| A19 | The reviewers' nine real programs in the tree as a suite, built and tested on every lane with the corpus. One of them broke on 2026-11-29 and nothing noticed. | `dogfood-systems` §6; inventory N3 | M |
+| A20 | The medium and low probes re-run on a schedule, not only the critical and high rows. A finding that was medium because something else was broken becomes critical when that is fixed: `borrowing-ownership` F11 did. | inventory, 2026-12-01 | S each run |
+
+Nobody is on: the lane differential as a job, the three generators (TS-16,
+APR-5, AR-14), host facilities under `--link oak`, the bounds on hostile
+input.
+
 ### B. A prover whose verdicts are true (G13, G14)
 
 | # | Item | Sources | Size |
@@ -208,6 +367,38 @@ return with the next hundred commits.
 | B8 | A command fit for CI: `--json` with a version, distinct exit statuses for false and unknown, package patterns and qualified imports, a time limit and cancellation, fuel for the witness pass, one deterministic step budget with reason codes, the solver shipped prebuilt. | PE-10, CLI-08, CLI-09, MC-08, PP-03–PP-06, PP-08, RL-6, SH-01, SH-02, SH-04 | M each |
 | B9 | A soundness regression corpus as a release gate: the false-theorem battery in every solver mode and both file forms, and a 50-run determinism test. | PE-05, RL-21 | M |
 | B10 | Certificates for every settled row, checked by one kernel with a Go twin; an evidence class per row and `--require certificate`. | RL-7, SH-03, SH-04, SH-11, ISA-09 | L |
+
+**On 2026-12-01.** [Inventory](v1-roadmap-2026-12/prover.md). Of 66
+entries, 14 are done, 24 done in part and 26 open. The path:
+
+1. G13 held, not only true: ratify Q2; commit the false-theorem corpus and
+   run it in every solver mode and both file forms as a check the release
+   workflow depends on (B9, M). Before it, a winner in the default mode that
+   does not read the clock (PE-15, S): six identical runs of one file give
+   five different outputs today, with the same statuses.
+2. G14, first step: settle the status words (Q46), then put an evidence
+   class on every row with `--require certificate` (SH-04, M). It turns
+   "how much is uncertified" into a count.
+3. G14, the core: certificates for diagram verdicts, with a definition rule
+   in both kernels (PE-12, L); for the word level and `u128` (L); for
+   enumeration (M). Running the certificate rung on the default path when
+   the diagram exceeds its budget is the cheap first move: it is built, it
+   is certified, and it already decides loop claims that the default ladder
+   leaves open. What is undecided is its cost in time.
+4. A store that holds certificates, a re-check-only mode, and a manifest in
+   a package archive (PP-15, TP-17).
+5. G18: counters in `--json`, a benchmark suite with a baseline and a CI
+   job (PP-06); one step budget with reason codes (PP-05).
+
+Parity of the prover written in Oak, in the prover session's order:
+recovery at top-level declarations in the Oak parser (78 of 267 files of
+theorems are refused whole today, most over one generic declaration),
+generics, the token capacity, then the word-level forms, checked forms,
+constant tables, `where` types and globals. Over those 267 files the two
+never give opposite verdicts.
+
+Nobody is on B9, the evidence class, or certificates for diagrams and for
+the word level.
 
 ### C. Native proof beyond the bit level: replacing Lean (G15)
 
@@ -240,6 +431,38 @@ bootstrap compiler through 1.x and are the declared trusted boundary.
 Self-hosting the compiler before 1.0 would cost about 95,000 lines for the C
 lane alone and would prove nothing by itself.
 
+**On 2026-12-01.** [Inventory](v1-roadmap-2026-12/replace-lean.md). Of 96
+entries, 14 are done, 16 done in part, 47 open and 17 wait on a decision.
+Stage C0 has not started. C1 has mostly landed as capability: the round
+trip of a variable-length integer for every `u64` is decided in a second,
+where its Lean proof is 908 lines. C2 has clause certificates and an
+evidence format for one theorem. C3 and C4 have nothing. The review's
+estimate of nine to fifteen months for the whole replacement is void: the
+tree supports no burn-down until the ledger exists, and `spec/lean` doubled
+while the plan was being read.
+
+1. Decide Q1 and the rule for new Lean (Q38); land the ledger (RL-4) and
+   the rule (RL-5). Until then the end of the path moves every day.
+2. A certificate for every kind of verdict (with workstream B).
+3. Obligations from the checker for bounds, matches and loops (FE-7,
+   SH-07; L). It needs G18 to hold with certificates on.
+4. Coverage and borrow certificates; the type lattice and extents from one
+   source (RL-17, RL-18).
+5. The generated evidence statement, with no Lean row (FE-4, FE-10).
+
+That is three large and three medium items in sequence: seven to eight
+months at the sizes' upper bounds, from the day step 1 is done and
+diagram certificates have an owner. The loop rule with lemmas (RL-15,
+RL-10) is the bulk of stage C3 and should start now whatever Q1 says: the
+binary search needs it, and so does every library law over a loop.
+
+What must be Oak source for the evidence statement to cite no external
+prover is small, and most of it exists: the kernel (it lacks a definition
+rule, a check of rewrite steps and a replay rule); the encoders (the Oak
+lowering lacks checked forms, tables, globals and `where` types); and the
+shell that says which evidence settles a row, which is Go in the default
+mode. Nothing in `spec/lean` is needed for the statement to be true.
+
 ### D. Native model checking: replacing TLC, Apalache and Stateright (G16)
 
 | # | Item | Sources | Size |
@@ -252,6 +475,25 @@ lane alone and would prove nothing by itself.
 | D6 | A benchmark suite (two-phase commit, Paxos and Raft at small bounds) with a CI gate. | MC-11 | M |
 | D7 | Retire Stateright; pin TLC, then replace it; port the downstream TLA+ modules that are to be claimed. | MC-12, MC-13 | S, then M |
 | D8 | Bounded checking with k-induction, then IC3; symmetry reduction. | P1 items of the model-checking report | L |
+
+**On 2026-12-01.** [Inventory](v1-roadmap-2026-12/model-checking.md). Of 38
+entries, 2 are done, 8 done in part, 17 open and 10 wait on a decision.
+
+1. Three decisions: the four semantics of D3; what becomes of the in-tree
+   TLA+ at v1.0 (Q40); which of the four explorers now in the tree the one
+   engine replaces. And a rule, now, against new jobs that run an external
+   checker.
+2. Property forms, fairness per thread, and lassos as replay artifacts (D5,
+   MC-17, D1); then the port of `sync`, which retires its TLA+ job.
+   Stateright can retire earlier.
+3. The compiled engine (D2, L) with the test-host hooks (D4), then the
+   benchmark gate (D6). This is all of G18's clause on protocol states.
+4. Scenario exploration in `oak test`, or wider protocol data; then the
+   port of `crdt`, whose largest instance is 18.8 million states.
+5. The TLA+ export settled, and the Oak explorer taking payload steps;
+   then Java leaves CI.
+
+Nobody is on any of it.
 
 ### E. Native instruction-set models: replacing Sail (G17)
 
@@ -267,6 +509,26 @@ lane alone and would prove nothing by itself.
 RV64, system-level state, IEEE floats in the model and a native check of the
 memory-model litmus tests are 1.x (Q11).
 
+**On 2026-12-01.** [Inventory](v1-roadmap-2026-12/instruction-models.md).
+Of 37 entries, 1 is done, 2 done in part, 24 open and 10 wait on a
+decision. Nothing has started and the stream has no owner, while the code
+its last step deletes grows daily.
+
+1. An owner (Q45); Q11 (RV64 and the Sail workflow) and Q18 (the basis of
+   the tables generated from Arm's XML); then a census test of the forms
+   the native lane emits for darwin/arm64 and linux/arm64, which fixes the
+   scope at about a hundred mnemonics.
+2. E3: `isa/arm64` in Oak (L), in three parallel slices. It can start
+   today, in the subset both lowerings accept.
+3. E4: every form proven by today's verifier against its model function
+   (M).
+4. E5: the path executor takes each term from the model, class by class
+   (L). It needs B4.
+5. E6: retire the Sail material and reword the claims (S).
+
+Four to five months for one worker, about three with E3 in parallel.
+WebAssembly needs nothing from this stream while Q10 stays "no".
+
 ### F. Performance (G9, G18)
 
 | # | Item | Sources | Size |
@@ -280,6 +542,45 @@ memory-model litmus tests are 1.x (Q11).
 | F7 | A deterministic performance gate in `ci.yml` (work counters, a scaling ratio, sizes, residual bounds checks), and a nightly wall-clock run on tier-1 hardware with a public page. | PERF-8, PERF-9 | M each |
 | F8 | Trap timing specified; `Bool` one byte or unspecified. | PERF-13, PERF-17, CB-10, DS-10 | S |
 | F9 | The size of a token. `token.Token` is 96 bytes, 48 of them six 64-bit positions, and every syntax node holds its tokens by value. Measured on 2026-11-30, when a change under review added one pointer to it: eight bytes more cost 3.3 to 5.9% of the bytes one check allocates, on the largest Oak package in the tree and on two 1.6 MB files. The change was reworked to keep 96 bytes. Positions as 32-bit integers would take 24 bytes off every token. | measured 2026-11-30 (#1145) | M |
+
+**On 2026-12-01.** [Inventory](v1-roadmap-2026-12/performance.md) and
+[measurement](v1-roadmap-2026-12/performance-measurement.md), in
+instructions retired and peak memory, because the machine was too loaded
+for time to mean anything. Of 27 entries, 5 are done, 4 done in part, 12
+open and 4 wait on a decision. F2 and F3 are done. F1 holds except with
+package-level bindings: 8,000 functions with 8,000 constants take 112
+billion instructions to check. F5 is fixed for call chains (a chain of 60
+costs 23.8 billion where it cost 527.7) and worse for programs that call
+the library (a 20-line one costs 327 billion and 3.6 GB, 40 times its C
+build).
+
+1. F10 and F11, now (S each; assigned). Both costs entered with fixes on
+   2026-11-29, before the fix effort's gate measured anything.
+2. F7: the counter gate in CI (M), straight after, so that its baseline
+   records the gains.
+3. After Q14: `--opt 2` by default, and `--opt` on `oak test`. Generated
+   code at the default level retires 3.9 to 5.5 times the instructions it
+   does at level 2, and since unused code is stripped the library no longer
+   pays for the difference at compile time.
+4. F12, then F13.
+5. The nightly wall-clock run and its public page.
+
+Four rows are added to the table above by the measurement:
+
+| # | Item | Sources | Size |
+| --- | --- | --- | --- |
+| F10 | A function's capture facts computed without copying the set of bound names. Quadratic in a package since #915: 25% of the instructions and 60% of the bytes of building the largest Oak package. Measured removed, with identical emitted C: 52.8 billion instructions to 32.6. | PERF-19 | S |
+| F11 | No index of the library's exports on every compile. Since #893 every library package is parsed to build an index that one suggestion reads: four fifths of a hello-world build. Measured removed: 2,786 million instructions to 476. | PERF-20 | S |
+| F12 | One type check per build. Once a helper is inlined the tree is cloned and checked again; a build costs 2.2 times a check. | PERF-21 | M |
+| F13 | Library code that a program did not change is not checked again. Today any edit, a comment included, costs the whole front end. | PERF-5 | M, then L |
+
+F9 is not first. Tokens are a third to two thirds of what a check
+allocates, and a 72-byte token would save 9 to 16% of it; the two trivia
+slices that every syntax node carries and that are always empty are 16 to
+21% of what a check keeps, and are cheaper to remove. Also measured: the
+REPL's long line is quadratic in one function (PERF-23), and a program with
+8,000 generic instantiations is refused by a cap of 2,048 that no chapter
+states (PERF-24).
 
 ### L. The language freeze (G19, G5)
 
@@ -297,6 +598,31 @@ memory-model litmus tests are 1.x (Q11).
 | L10 | `STABILITY.md` rewritten with a row per surface; undecided text removed from chapters to be frozen; a change log with a CI rule; committed API snapshots and release notes as a compatibility gate; a written change process for 1.x. | LDF-11, LDF-12, DOC-06, APR-15, BO-11, PE-11, TP-09, CIR-13, RH-14 | S |
 | L11 | The requests from library work that shape signatures, decided before the library cut: a span reborrowed as a view, a mutable borrow of one record, function values that read the caller's storage, an index type bound to its array. Field parameters, a prefetch hint and const-length spans follow 1.0. | [requests](library-language-requests-2026-11.md) R1–R10, SC-04, SC-15, NET-02, BO-2 | M |
 
+**On 2026-12-01.** [Inventory, with the decision register](v1-roadmap-2026-12/freeze.md).
+Of 40 entries, none is done in full, 15 are done in part, 20 are open and 5
+wait on a decision. The stream is short in work, about twelve small items,
+ten medium and two large, and long in decisions: nothing in it can start
+before one.
+
+1. The owner's decisions, in the five sittings of §6.
+2. One migration in v0.2, in this order, because a user should migrate
+   once: reserve words (L1); the separator, the removal of spellings with a
+   formatter that rewrites, and the written grammar (L2); the integer model
+   (L4); results that must be used (L6). §5 used to put L4 and L6 in v0.5.
+   They reject programs that compile today, so they belong here.
+3. In parallel: the feature gate and the enforced `oak` line (L3).
+4. What the library cut needs from the language (L5, L7, L11), before
+   v0.5.
+5. The record (L10) and the conformance files (LDF-19, L); then one
+   release-candidate cycle with Oak OS and the database.
+
+The cheap breaking changes are nearly free today: 5,385 declarations are
+in the canonical form against about 70 lines in other spellings, and no
+`.oak` file of the corpus uses a machine-sized name. They get dearer with
+every release, and one already has: at the review no file used a word of
+the proposed reserved list, and six declarations do now, one of them a
+public library function.
+
 ### S. The standard library cut (G7)
 
 | # | Item | Sources | Size |
@@ -312,6 +638,38 @@ memory-model litmus tests are 1.x (Q11).
 | S9 | Documentation comments and a generated reference; a law file per v1 package. | SC-11, SC-12, CLI-10, DOC-10 | L |
 | S10 | Target constants the library needs, the cache-line size first: `rings` pads to 64 bytes and an Apple M4 has 128-byte lines. | [requests](library-language-requests-2026-11.md) R5 | S |
 
+**On 2026-12-01.** Three inventories:
+[core and text](v1-roadmap-2026-12/stdlib-core.md),
+[crypto, hosted runtime and networking](v1-roadmap-2026-12/stdlib-hosted.md),
+[the reviewers' programs and the examples](v1-roadmap-2026-12/dogfood.md).
+Of 195 entries, 31 are done, 53 done in part, 74 open and 36 wait on a
+decision. The library grew from 56 packages to 100 in two days. A proposed
+cut for Q7 puts 26 packages in the promise, folds 2 into others, marks 28
+experimental and leaves 44 to the inventories of their own areas. Among
+the 26: eleven need a rename, none of their eleven state records is
+opaque, seventeen have no test suite that imports them by path, and five
+did not exist at the review.
+
+1. Q7, with the placement of the new packages; whether flat `import(std)`
+   is in 1.0 and what is in scope with no import; the surface style (names,
+   one failure convention, one convention for mutable state).
+2. The four core types become language items and the other prelude names
+   leave (S1 with L5).
+3. Migration off `import(std)`: 55 example files, 117 files under
+   `compiler/`, 47 documentation files. The longest piece.
+4. One sweep per package over the cut.
+5. The hosted runtime (G6): the failure convention and the file API
+   decided, then a general file package on the three targets with its
+   simulated twin (L); up to three months after the decision.
+
+Needing no decision, and able to start now: the hosted, hash and crypto
+tests on the arm64 hosts; the nine real programs as a suite (A19). A rule
+for simulated realizations in a product waits on Q39. The networking
+library went the opposite way to the review's recommendation: it is
+`stdlib/net/*` now and the release workflow ships its archive. Its
+critical finding, that one idle client stops every server built on
+`http.serve`, was never re-run and is unchanged in the source.
+
 ### T. Tools and contracts (G8, G5)
 
 | # | Item | Sources | Size |
@@ -326,6 +684,34 @@ memory-model litmus tests are 1.x (Q11).
 | T8 | The C interface: the `c.*` conversion table completed; the generated header treated as a product. | DS-11, DS-12 | M |
 | T9 | Language server and editors: the extension starts the server; a crash boundary; one package rule shared with the command line; every diagnostic of the module published and kept current; analysis off the request loop with a front-end cache; hover, definition and completion from the checked model; theorem verdicts shown in the editor; the extension built and published from CI. | LE-01, LE-03–LE-16 | M each |
 
+**On 2026-12-01.** Two inventories:
+[command line, diagnostics and testing](v1-roadmap-2026-12/tools-cli.md),
+[modules, editors and documentation](v1-roadmap-2026-12/tools-modules.md).
+Of 149 entries, 24 are done, 58 done in part, 56 open and 11 wait on a
+decision. Most of what closed in modules, the language server and the
+documentation closed by direct pushes on 2026-11-30 and has no CI verdict.
+
+1. Decisions that remove things in use, before v0.2: the legacy
+   command-line forms (`oak file.oak`, `--file`, the REPL on bare `oak`,
+   the global `-v`); test packages without a `package` clause, and whether
+   a failure is named by a number or by a source location; what is stable
+   about a diagnostic; the formats of `oak.mod` and `api.json`, the version
+   rules of `modules-packages` F7 and F8 among them.
+2. Diagnostics: the path form and the policy, then diagnostics as JSON
+   (DG-08, M).
+3. Testing: failure locations (TI-06), expected-trap and compile-fail
+   forms (TI-13), then the conformance suite (TI-08, L), which needs
+   `oak test` on WASI.
+4. The specification's own examples compiled in CI (81 of its 228 `oak`
+   blocks pass `oak vet` as written), and the reference built on them.
+5. The suite green on three targets (R1), then the freeze tests at the
+   release candidate.
+
+Untouched: the Go API boundary (T7; 79 importable package directories and
+no statement) and the `c.*` conversion table (T8). The language server
+still analyses on its request loop with no cancellation, and no machine
+has ever built or started the editor extension.
+
 ### R. Targets, CI and releases (G1–G4, G6)
 
 | # | Item | Sources | Size |
@@ -337,32 +723,163 @@ memory-model litmus tests are 1.x (Q11).
 | R5 | Processor names owned by Oak; the freestanding link contract written. | targets T6, T7, T10 | M |
 | R6 | Repository protection and process: rulesets for the default branch and `v*` tags; one required check behind a merge queue; a read-only workflow token, pinned actions and digest-pinned downloads; security features on and a security policy; tracked build outputs removed; rules for agents and a claim mechanism, so two sessions cannot take one branch or worktree. | CIR-01–CIR-03, CIR-10, CIR-15, CIR-16, RH-04–RH-07, RH-10, RH-11 | S each |
 
-## 5. The releases
+**On 2026-12-01.** [Inventory](v1-roadmap-2026-12/release.md). Of 58
+entries, 1 is done, 21 done in part, 27 open and 9 wait on a decision.
+What remains is 27 small items and 17 medium; nothing is larger unless the
+project is renamed.
+
+1. The owner decides the name and module path (Q17), whether direct pushes
+   to `specification` end (Q44), and runner capacity.
+2. Cancel the stale queued runs, fix what is red, and get one green `CI`,
+   `ARM64 hosts` and `Checkpoint` run on a candidate commit.
+3. `v0.1.0`: remove the eight tracked build outputs; put notices in the
+   Arm-derived source and record the basis of the Arm tables (Q18); a `v*`
+   tag ruleset; a rehearsal that includes the notices step; a notes file;
+   the tag.
+4. `v0.2`: a fast lane plus one full run per batch, one aggregate required
+   check, and only then a branch ruleset; nightlies that file an issue when
+   red.
+5. The per-commit ledger, and the whole suite on a tier-1 host.
+
+At most about two months of work by the sizes, and none of it starts
+without the decisions. Until step 4 the only gate is the one run by hand.
+A local gate could also run linux/arm64 and WASI programs: one inventory
+did, in a container and under a WASI runtime, and none does as a rule.
+
+The adversarial security review of the toolchain was stopped and never
+done. It is the owner's to commission.
+
+## 5. The order, and the releases
+
+### What to do first
+
+In the order that removes the most risk for the least work. The first six
+need no decision.
+
+1. **Close what is known to be unsound.** The view of a block's local
+   (A7), the call as an argument of `c.own` (one of the nine real programs
+   does not build without it), then the shapes that pass `oak vet` and fail
+   in the C compiler. The first two are in work.
+2. **Take back the two costs** that entered with fixes (F10, F11), then put
+   the counter gate in CI so that they stay gone (F7).
+3. **Make the gate a job.** Commit the reviewers' probe sets, the result
+   differential and the nine real programs to the tree (A18, A19), and run
+   them with the corpus on every batch on an arm64 host. Until CI gives a
+   verdict within the hour this is the same run by hand that it is today,
+   but from the tree and for every session, not for one.
+4. **Hold what is true about verdicts.** The false-theorem corpus in every
+   solver mode, as a check the release workflow depends on (B9), after a
+   default mode whose winner does not read the clock (PE-15).
+5. **Count what is to be retired.** The ledger of stage C0 on every commit:
+   Lean files and theorems, workflow jobs that run an external checker,
+   lines of instruction semantics outside Oak. Whether the growth stops is
+   a decision (Q38, Q40); that it is seen is not.
+6. **Start the two long chains that nobody owns.** Certificates for diagram
+   verdicts (B10) and `isa/arm64` in Oak (E3). Each is about two months,
+   each is on a critical path, and neither waits on anything but an owner
+   (Q45).
+7. **The owner's first sitting** (§6): the integer model, the separator
+   and the spellings, the reserved words. They release the one migration
+   of v0.2, and each gets dearer by the week.
+
+### The critical paths
+
+Lengths are at the upper bounds of the sizes (S two days, M two weeks, L
+two months) for the items in sequence; the sizes are the review's and the
+inventories' estimates.
+
+| To | Path | Length |
+| --- | --- | --- |
+| G10, G11, G12 | Items 1 and 3 above; resource parameters after Q6; the machine operations after Q24; the two-way trap obligation in native validation, then a bound on canonicalization | Weeks, once the gate is a job; fifteen weeks for the native chain |
+| G13 | Item 4 above | Two to three weeks |
+| G14, G15 | Certificates for diagram verdicts (L); an evidence class per row and a store that holds certificates (M, M); obligations from the checker (L); coverage and borrow certificates, the lattice and extents (L); the generated evidence statement (M) | Seven to eight months from the day Q1 is answered and the first step has an owner |
+| G16 | Three decisions; property forms and replay; the compiled engine (L); the ports of `sync` and `crdt`; the TLA+ export | The longest stream if all the in-tree TLA+ is ported (XL); shorter if part is withdrawn (Q40) |
+| G17 | An owner and two decisions; `isa/arm64` in Oak (L); every form proven against its model (M); the validator reads the model (L); Sail retired (S) | Four to five months for one worker, three with the second step in parallel |
+| G18 | Counters and a baseline in CI (M); one budget with reason codes (M); the compiled engine of G16 for the clause on states | With G14 and G16 |
+| G19 | The five sittings; one migration (L1, L2, L4, L6); the gate and the version line (L3); the record (L10) and the conformance files (L); one release-candidate cycle | About three months of work after the answers |
+| G7, G6 | Q7 and the surface style; the prelude leaves; migration off `import(std)`; one sweep per package. The file API; a general file package (L) | Three to four months after the answers |
+| G1 to G4 | Three decisions; a green run on a candidate; `v0.1.0`; a required check and a branch ruleset; the ledger | About two months of work after the answers |
+
+G14 with G15 is the longest chain of work, and G19 the longest chain of
+decisions. The other streams fit beside them: almost all of the 320 small
+items and most of the 230 medium ones depend on nothing but a worker, and
+the fix effort has landed 97 changes in four days at that size. So the
+date of v1.0 is set by three things and not by the count of items: when
+the first decisions are taken, when the two unowned chains get owners, and
+whether a gate stands between a push and the branch while the rest is
+done.
+
+### The releases
 
 Releases are checkpoints on the workstreams, not phases: the workstreams run
 in parallel, and each release names the gates that must hold.
 
 | Release | Meaning | Must hold | Main content |
 | --- | --- | --- | --- |
-| v0.1.0 | The first tag (in flight). | Host tests pass on both ARM64 hosts; the commit is qualified before it is tagged, because a pushed tag is a permanent Go module version. | R4 and R6 as far as the tag needs them (Q17, notices, tag protection). Release notes list the confirmed findings of this review as known failures. |
-| v0.2 | Sound by default. | G10, G11, G12, G13; G1–G3. | Workstream A; B1–B9; the cheap breaking changes of L (L1–L3), made now because each later release makes them dearer. |
-| v0.3 | The native proof core. | G14, G18. | B10; C0–C2; D1–D6; E1–E4; F1–F7. |
+| v0.1.0 | The first tag (in flight). | Host tests pass on both ARM64 hosts; the commit is qualified before it is tagged, because a pushed tag is a permanent Go module version. | R4 and R6 as far as the tag needs them (Q17, Q18, notices, tag protection, the tracked build outputs removed). Release notes list the confirmed findings of this review as known failures. |
+| v0.2 | Sound by default. | G10, G11, G12, G13; G1–G3. | Workstream A, with A19 and A20; B1–B9; F7, F10 and F11; the breaking changes of L as one migration (L1, L2, L4, L6) and the gate with the version line (L3), made now because each later release makes them dearer. |
+| v0.3 | The native proof core. | G14, G18. | B10; C0–C2; D1–D6; E1–E4; F1–F6, F12, F13. |
 | v0.4 | The replacements. | G16, G17; G15 as Q1 scopes it. | C3 and the part of C4 that Q1 puts before v1; D7; E5, E6. |
-| v0.5 | The cut. | G19; G5–G9. | L4–L10; S; T; R. |
-| v1.0-rc | The freeze. | Every gate. | A release candidate used by Oak OS and the database for one cycle without a change to a frozen surface. |
+| v0.5 | The cut. | G19; G5–G9. | L5, L7–L11; S; T; R. |
+| v1.0-rc | The freeze. | Every gate. | A release candidate used by Oak OS and the database for one cycle without a change to a frozen surface. Neither consumer is in the repository, and no job builds one today. |
 | v1.0 | | | Tag and publish. |
 
-Stages C0–C2 are estimated at about four months and the whole replacement of
-Lean at nine to fifteen; the estimates are the review's and are uncertain.
-The ledger of C0 replaces them with a burn-down.
+The review estimated stages C0–C2 at about four months and the whole
+replacement of Lean at nine to fifteen. The second figure no longer means
+anything: the estate to replace doubled in two days. The ledger of C0
+replaces both with counts on every commit.
 
 ## 6. Decisions
 
-Decisions only the owner can make, with the review's recommendation. The
-review holds about 340 more, each with a recommended answer.
-Q19 to Q36 came out of the fixes: each is a place where a fix stopped short
-because the answer is a rule of the language. Their recommendations are the
-fix effort's, not the review's.
+Decisions only the owner can make, with the review's recommendation.
+Q19 to Q37 came out of the fixes: each is a place where a fix stopped short
+because the answer is a rule of the language. Q38 to Q47 came out of the
+inventory of 2026-12-01. Their recommendations are the fix effort's and the
+inventories', not the review's.
+
+The table below is the part of the register that has a number in this
+note. The whole register is in the
+[freeze inventory](v1-roadmap-2026-12/freeze.md), section 5: the questions
+of this section, of the reviews and of this week, 424 in all, merged into
+181 rows. 153 rows are open. 16 have an answer that a change implements
+and that nobody has stated; 5 are decided by other sections of this note
+or by `STABILITY.md`. **No row of this section has an answer recorded.**
+
+### The order to decide in
+
+Ranked by the work each answer releases, by whether it breaks programs,
+and by how fast waiting gets dearer. Ids that are not Q numbers are the
+register's.
+
+| Order | Decide | It releases | Breaking | What waiting costs |
+| --- | --- | --- | --- | --- |
+| 1 | **Q4**, the integer model, with index types, constant overflow, lengths (Q29) and widening (Q36) | L4; the largest open leak of G12; the name of the mathematical integer for stage C3 | Yes | The tree moved once without the answer: `f0d3dbc5` made the annotated names build where the recommendation was to reserve them. Every release adds `x := 5` and `int` to users' code. |
+| 2 | **Q5**, the statement separator, with the spellings that go (GR1 to GR3, GR9) | All of L2: the separator, the removal, the formatter, the written grammar; the reference (T6) | Yes | Nearly free today: 5,385 declarations in the canonical form against about 70 lines in others. After a release it is a migration of users' code. |
+| 3 | **The reserved words** (W1), with the builtin names (Q23) | L1; the proof words of stage C0; the width names of E1; the concurrency words of L8; everything §1 calls additive after 1.0 | Yes | Not in this section until now. A word a program has taken cannot be reserved: at the review no file used one, and six declarations do today. |
+| 4 | **What the `oak` line and the feature gate mean** (V1, V2) | L3, and through the gate L7, Q15 and S3; every warning added after 1.0 | No | Not in this section until now. Without the version line the first new warning of the strict profile after 1.0 is a break. |
+| 5 | **Q6**, resource parameters | A8; the one critical finding of the borrow area that still reproduces; resource-typed library signatures | Yes | A terminal obligation cannot be added to a frozen library protocol. |
+| 6 | **Q1**, with **Q38** | C3, C4, C5; what v0.4 is; whether v1 is four months of proof work or many more | No | By the week: 319 Lean files were added in two days, each one more to retire. |
+| 7 | **Q7**, the library's cut, with Q8 | All of workstream S; the API baseline; what an archive carries | Leaving a package out later is | 44 packages were registered since the review, without a tier. |
+| 8 | **The core types** (CT1, CT2), with Q20 and Q32 | L5; the freeze of `try`; S1 | Yes | The reports disagree on a name (`Option` or `Optional`); the rename has not started, so keeping is free today. |
+| 9 | **Q16**, the reference semantics, with Q2 (ratify) and Q22 | B4; the oracle of the lane differential (A18); C1 | No | Until one semantics is named, a disagreement between lanes is two defects or none. |
+| 10 | **The method, ownership and must-use rules** (M1, O1, U1) | L6, L7, L11; every cursor-taking and failure-returning library signature | The signatures are, once cut | Each is cheap before the library's cut and impossible after it. |
+
+Before the first tag, whatever else: Q17 (the name fixes the module path),
+Q18, whether the Go packages are an API (V10), and the soundness sentence
+(V4), which applies only to tags made after it.
+
+Free to ratify in the first sitting, because the change is on the tip and
+the review recommended it: Q2 and the register's GR14, I8, I10, I11, O2,
+O7, ED10, ED11, PS27, PS28, PS29, PS34 and the five of N14.
+
+**Five sittings** hold every open row: (1) the surface, orders 1 to 3; (2)
+the promise, order 4, with Q10, Q12 to Q15, Q17, Q18 and Q44; (3)
+resources, effects and run time, order 5, with Q24, Q25 and Q42; (4)
+proofs, orders 6 and 9, with Q3, Q37, Q38, Q40, Q45 to Q47; (5) the
+library, orders 7, 8 and 10, with Q26 to Q28, Q30, Q33, Q34, Q39, Q41 and
+Q43.
+
+### The numbered decisions
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
@@ -403,6 +920,16 @@ fix effort's, not the review's.
 | Q35 | A list literal without an expected type. `10-syntax.md` section 2c says it is rejected; the checker has always typed `a := [x, y]` as a read-only view of the literal's own storage, and since #1112 the C lane builds what the interpreter and `oak prove` already ran. Such a binding cannot be passed to a `[]u8` parameter: the two view types print alike and differ. | An owned `[N]T`: it is what the annotated form means, it can be passed and stored, and it needs no unnamed storage. Until then the specification says what the checker does. |
 | Q36 | Conversions the specification and the checker read differently, found while the inliner was fixed (#1118). `20-types.md` section 11.1 says an unsigned value also widens into a strictly wider signed type, and the checker refuses `signed: (v: u8): i32 = v`. `byte(21) + byte(21)` is refused where `x + x` with `x: byte` is a `u8` sum. Separately, the inliner's guard stops the build with an internal error when a boundary does not hold its declared type; the alternative keeps the call. | Make the checker do what section 11.1 says, since the widening loses no value, and give `byte(21)` the type a `byte` binding has. Keep the guard as it is: a boundary that fails is a defect of the pass and should be seen. |
 | Q37 | A law the prover refutes. Since `e6ab8f66` `oak prove` states the laws of scalar functions and refutes a false one with a counterexample. The build still consumes it: the program that declares `law_minus_associative` builds, also under `--profile strict`, and exits 9, and `oak vet --profile strict` lists each law as "declared, not checked" and counts no assumption. This is what is left of `types-as-proofs` F4. | A law is an assumption until it is decided. `--profile strict` and `--verified` count an undecided law as a recorded assumption and do not rewrite by it; a refuted law is an error in every profile. The default build consumes a law that is declared and not refuted, and says so. The cost is one prover run in a strict build, which the proof cache carries. |
+| Q38 | New Lean, and what G15 retires. Every refinement proof the library work landed in the week of the review is Lean over the extraction: about 40 modules, 76% of the 5,502 theorems in new files. v1's second commitment and G15 say no claim cites Lean. The library session puts three options: (a) treat the Lean as the specification and oracle that the native system must re-derive; (b) stop adding Lean for the library until stages C0 to C2 exist; (c) scope Q1 so that library proofs may cite Lean at 1.0. | Not (c). Admit new Lean only where its statement and invariants are Oak source, its class of claim has no native rung yet, and it is about extracted code; count the rest as debt in the ledger of C0 from now. Lean about models, finite facts and the SAT search, which two kernels already check, is debt today. |
+| Q39 | A simulated realization in a product. A program seeded from `entropysim` builds and prints the same bytes on every run, and a module with `replace io => iosim` builds into an executable on a simulated disk. Both failed to link at the review, by accident: `73e74e6f` strips unused code, and the undefined test-host symbols went with it. `120-io.md` names `replace` as the selection mechanism and says nothing that refuses the product (`stdlib-hosted` H8, `stdlib-crypto` C17). | One rule for both: a simulated realization is accepted by `oak test` and refused by `oak build`, `oak run` and `oak install` unless the manifest declares the product a simulation, with a diagnostic that names the import or the directive. |
+| Q40 | External checkers at v1.0. Five workflow jobs run TLC, Apalache or Stateright, where three did at the review, and 28 modules exist only in TLA+, with library claims resting on them (`sync`, `crdt`, a UUID generator, a filter). G16 says none is run by any workflow. | A rule now: no new job that runs an external checker. For what is in the tree: port `sync`, replace the rest by exploring the Oak code, and withdraw the claims that does not reach. Porting everything makes workstream D the longest of all. |
+| Q41 | The order of phases. `oak vet` and `oak build` stop at different errors on one file (`OAK-R0305` against `OAK-B0109`), because a build checks borrows at the inliner's source check, before the layout phases, and `oak vet` after them. No chapter orders the phases. None of the reviewers' 9,267 programs is affected. Found by #1145, which left it. | The pipeline's order for every command: the borrow gate of the source check is replayed where the pipeline checks borrows, and nothing is inlined into a source that failed it. |
+| Q42 | What exhausting the stack means, from #1150. Linux targets are built with stack probes since that change. Darwin targets built by zig have none and no flag adds them; freestanding targets have no contract; the host's compiler is not identified, so a guard size only gcc takes cannot be passed to it; a Linux build needs gcc 8 or clang 11 and cannot turn the probes off. | A trap, with probes required on the first-tier targets. Build Darwin targets with the host's `cc` when the host is a Mac. For freestanding targets, a stack limit that the startup declares. |
+| Q43 | Generic bodies, from #1137. A function literal in a generic function that captures a binding declared with a type parameter is refused with its own diagnostic, where the function written at the type builds; building it means running the capture pass on each specialization. A function declared inside a generic body is refused; at a concrete type it passes `oak vet` and fails in the C compiler. One code (`OAK-T1007`) covers four limits of specialization. | Leave the capture refused until captures are settled per specialization, and say so in `20-types.md`. Lower a function declared inside a body on the C lane or refuse it where code is generated, for both forms at once. Keep one code. |
+| Q44 | Direct pushes, and who may tag. `specification` is unprotected; several sessions and the owner push to it directly; CI gives a verdict for about one commit in two hundred, hours late. Everything of R6, and so G1, waits on this. | Two moves: a ruleset on `v*` tags now, and a ruleset on the branch once a batch gets a verdict within the hour. Until then, every session runs the gate from the tree (A18) before it pushes. |
+| Q45 | Owners. Nothing of workstream E has started and nobody is on it; nobody is on certificates for diagram verdicts, on the loop rule of stage C3, on the false-theorem corpus as a release gate, on the compiled exploration engine, or on the lane differential as a job. Two of these are the first steps of the two longest chains (§5). | Name an owner for each before v0.2 is planned. Certificates for diagram verdicts and `isa/arm64` in Oak first: each is about two months and waits on nothing else. |
+| Q46 | The contract of `oak prove`: the status words, exit statuses that tell a false theorem from an undecided one (both are 1 today), which flags are promised, and a kind word for an invariant, since a theorem is read as a protocol invariant by the shape of its parameter list (`types-as-proofs` F7). | Settle the words and the exit statuses before the evidence class of G14 is designed, because the class is reported in them. `name: invariant (…) { … }` for the kind. |
+| Q47 | Budgets in native validation, from the session that works on it: stop verifying sibling candidates after one fails by exhausting its budget (about a quarter of validation time; it may miss an optimized form that is provable), and split the test that builds the whole verified solver into a cheap half that does not verify and a nightly half that does. | Both, with a counter that records how many candidates were not tried, so the cost of the first can be seen. |
 
 ## 7. Risks
 
@@ -415,9 +942,37 @@ fix effort's, not the review's.
   coefficients without its notice, and the release archives ship Go, gRPC,
   QUIC and other libraries without theirs. E2 and R4 cover these. This needs
   the owner's attention before the first tag, independent of the rest.
-- **Velocity against a gate.** About a hundred commits a day land on
-  `specification` from several sessions, and most CI runs are cancelled
-  before a verdict. Until A18 and R1 hold, a fix can regress unseen.
+- **Velocity against a gate.** About two hundred commits a day land on
+  `specification` from several sessions, many of them by direct push, and
+  CI gives a verdict for about one in two hundred, hours late. Until A18
+  and R1 hold, a change can regress unseen: five silent wrong values and a
+  use-after-scope read were found in four days, each by a re-run and none
+  by a test.
+- **What v1 is to retire grows faster than what retires it.** In the two
+  days after the review `spec/lean` went from 11,261 theorems to 17,030,
+  the workflow jobs that run an external model checker from three to five,
+  and the validator's instruction semantics in Go from 12,512 lines to
+  14,006. The native side grew too, from 264 theorems to 467, but the
+  three streams that end in a deletion (C, D, E) have a moving end until
+  Q38, Q40 and Q45 are answered.
+- **Decisions.** 153 rows of the register are open and no row of §6 has an
+  answer. The breaking ones are nearly free today and are not after a
+  release; one (the reserved words) already costs six declarations.
+- **A finding's severity is not fixed.** `borrowing-ownership` F11 was
+  medium at the review because the C backend could not compile its
+  programs. A later fix made them compile, and it became undefined
+  behavior in safe code. The re-runs cover what was critical or high on the
+  day of the review; A20 makes the re-run of the rest a routine.
+- **The re-run tables are not the whole review.** The 191 findings of §8
+  are those the review gave to its five verifiers. The networking report's
+  critical finding and one of its high ones were never among them, and at
+  least 41 high findings sit in reports that no table covers (CI,
+  documentation, the language server, performance, prover performance,
+  instruction models, self-hosting). The inventories cover every item.
+- **One machine.** Every check that completes today runs on one machine
+  that all the sessions share. On the night of 2026-11-30 it ran out of
+  memory twice and eleven agents were cut off in the middle of their work.
+
 - **The trusted boundary at 1.0.** Type checking and borrow checking stay in
   Go and outside every proof. The lane differential, the sanitizer gate and a
   dynamic exclusivity monitor are the cover until they are Oak source.
@@ -426,9 +981,10 @@ fix effort's, not the review's.
   Q1 keeps until a native proof exists.
 - **Obligations on every build.** A5 and C4 put the prover on the build path,
   so G18 has to hold first.
-- **Scope.** The plan lists about a hundred rows before v1.0, standing for
-  449 items in the reports. Cutting scope means moving surfaces out of the promise (S3,
-  L3), not weakening G10–G14.
+- **Scope.** The plan lists about a hundred rows before v1.0. The
+  inventories count about 320 small items, 230 medium and 45 large behind
+  them. Cutting scope means moving surfaces out of the promise (S3, L3),
+  not weakening G10–G14.
 - **One implementation.** The Go bootstrap compiler is the only compiler.
   The conformance suite (T5) is the preparation for a second.
 
@@ -444,8 +1000,9 @@ not the whole item. "Corpus of #854" means the regression corpus proposed in
 that pull request was run against a compiler built from the named commit and
 the lanes of the finding's cases passed.
 
-The review's 191 critical and high findings were re-run on 2026-11-29 at
-`2285984a`: 106 fixed, 31 fixed in part, 50 reproduce. The
+The review's five verifiers were given 191 findings, the critical and high
+ones of the reports whose findings a program can reproduce. They were re-run
+on 2026-11-29 at `2285984a`: 106 fixed, 31 fixed in part, 50 reproduce. The
 [re-run note](v1-reverify-2026-11-29.md) lists what was left by what it
 waited on. They were run again on 2026-11-30 at `712782a3`: 138 fixed, 24
 fixed in part, 27 reproduce and 2 could not be run, and no finding that was
@@ -454,6 +1011,17 @@ is left. A targeted run the same evening at `69d33c94`, after 43 commits
 that had not passed this effort's gate, found nothing that had come back and
 moved four rows: 142 fixed, 21 fixed in part, 27 reproduce and 1 could not
 be run. The [third note](v1-reverify-2026-11-30-evening.md) says what it ran.
+
+The 191 are not every critical and high finding of the review. The
+networking report's first finding, rated critical (one idle client stops
+every server built on `http.serve`), and its fourth were never given to a
+verifier and have not been re-run; by the source the first is unchanged.
+The reports on CI, documentation, the language server, performance, prover
+performance, instruction models and self-hosting hold at least 41 high
+findings that no table covers. On 2026-12-01 every item of every report,
+whatever its severity, was inventoried at `98c4b0fb3`
+([v1-roadmap-2026-12/](v1-roadmap-2026-12/README.md)); the first section
+of this note gives the counts.
 
 ### Landed since the review
 
@@ -598,3 +1166,14 @@ be run. The [third note](v1-reverify-2026-11-30-evening.md) says what it ran.
 | T4 | `modules-packages` F5, one more part | An unpinned download fails closed. `oak mod edit --require` to a new version still drops the pin silently. | `e6ab8f66` | re-run at `69d33c94` |
 | B3 | `replace-tla-modelcheck` F6, more parts: `--solver self` disagreed with the Go ladder and misprinted arrays | Arrays print as the Go ladder prints them, and a full table of reachable states is held. Payload steps remain. | #1131, #1132 | re-run at `69d33c94` |
 | S8 | `lib-networking` 3, one more part: the test doubles' externs declared fewer effects than they perform | `forbids { Memory.Allocate, Host.Read, Host.Write }` over `grpctest.enqueue` is refused. The other externs of `stdlib/net` were not audited again. | `e6ab8f66` | the one probe, at `69d33c94` |
+| A, G11 | MS-16 (`redteam-memory-safety`) and CB-20: nothing asked the C compiler for stack probes, so a frame larger than the guard page could step over it | Every driver passes `-fstack-clash-protection` for a Linux target, and a 4 KiB guard to a GNU linux/arm64 compiler. Nothing was run for Linux: the evidence is the assembly the compilers write, which a test reads. Darwin targets built by zig and freestanding targets have no probes (Q42). | #1150 | the gate without the whole `compiler` package (no checker or emitted-C change); differential 0 of 1,193 |
+| T3 | DG-05, and the two items #1108 left: a diagnostic in generated code or from the module loader had no place | Every diagnostic has a line and a column. One in a derived body, a codec, a protocol's machine or a literal set is at the clause that asked for the code and says what was generated; a loader's error is at the directive or the import. Over the reviewers' 9,267 programs, 318 diagnostics without a line became 0. `token.Token` stays 96 bytes, held by a test: a first version that grew it by a pointer cost 3 to 6% of the bytes a check allocates and was sent back. Open: Q41. | #1145 | whole `compiler` package; sweeps; differential 0 of 1,193 |
+| A9 | Left by #1102: a generic function that held a function literal or a quantifier had no specialization, and `T.Variant(v)` was no constructor | Both are copied with the function, and the variant is built where `T` is a sum type. Each reason a generic function is not specialized has its own sentence at the construct (`OAK-T1007`). A field of an opaque record read in a generic function that another package instantiates is no longer refused. Open: Q43. | #1137 | whole `compiler` package on a stack with #1170; sweeps; differential |
+| A, G12 | From Q29: an array of 2^32 elements or more was the C compiler's error when zeroed, and `len`, `view`, `span` and a whole slice of one took the count modulo 2^32; `oak prove` and the REPL built zero values of any size | A zero value of any length is emitted. The uses that need a `u32` length are refused where code is generated (`OAK-R0307`). The interpreter and the validator share a bound of 2^24 leaves for a zero value, and a global over it holds the error. Whether an array's length is a `u32` stays open (Q29). | #1170 | the same stack; differential: the one program it is about |
+| T1 | Outside the review: two tests of #873 relied on the prover being slow, and `211de423` made it fast | Their commands get a solver that never answers, through `OAK_CC`. Nothing outside the test file. | #1185 | 30 runs in a row under load; each fails with the signal forwarding or the limit's kill switched off |
+| R1 | Outside the review: tests red on the tip after changes that passed no gate. Nine `compiler` tests that were red when the fix effort began, and two more for one night; an inventory of `STABILITY.md` rows after four were added; a language-server test whose client exited without shutting down | Fixtures refreshed, the native validator's cases fixed by its session, four evidence entries for the new rows, and a client that leaves in order. One root test still does not finish (`TestOakShellAgreesNative`). | #1128, #1134, #1146, #1152, #1166, #1182; #1180, #1187 | each test before and after; the whole `compiler` package at `8b72edf9` has no failure but two that #1182 fixed one commit later |
+| B7 | `cli-dx` 2, `native-arm64` F3 and `optimizer` F6, the part under `--verified`: a cached verdict that its owner rewrote was believed | `--verified` verifies afresh: with every cached verdict rewritten to proven, the build takes none from the cache and refuses. A plain `--native` build still believes the file, and a solver planted in the user's own proof cache still runs. | `98020e38` | run by three inventories at `98c4b0fb3` |
+| S6 | `stdlib-hosted` F2, more parts | Paths to 4,096 bytes, a read-only file system reported as `Access`, and `stat` at 2^32 bytes. | `0b299995` | run by the inventory at `98c4b0fb3` |
+| B4, C1 | `types-as-proofs` F5, one more part: the binary search over four elements | Past the diagram's budget a claim is tried over a control skeleton, in which each comparison of data is one shared bit and only a proof counts. The range claim is decided on every solver path. The two claims that relate the result to the array's values stay open: they need loop invariants. | #1184, #1186 | reported by their author; not re-run |
+| F1, F3 | PERF-1, PERF-2, PERF-3, PERF-6: checking and emission superlinear, 1.8 billion instructions before `main`, nothing unused eliminated | A check of 8,000 functions costs about 20 billion instructions where it cost 134 to 254, and is linear on five shapes; `oak version` costs 110 million where it cost 1,827; an empty `import(std)` binary is 16,848 bytes where it was 397,840. With package-level bindings the check is still quadratic (F10). Stripping unused code also removed the link error that kept a simulated realization out of a product (Q39). | #858, `73e74e6f` | measured in instructions at `98c4b0fb3` |
+| F5 | `native-arm64` F4 and `compiler-pipeline` F8, the half about call chains | A native build of a call chain of 60 costs 23.8 billion instructions where it cost 527.7, and from 50 to 60 it grows 1.23 times where it grew 7.9. A program that calls the library got dearer: a 20-line one costs 327 billion instructions and 3.6 GB. | `211de423` | measured at `98c4b0fb3` against the second re-run's figures |
