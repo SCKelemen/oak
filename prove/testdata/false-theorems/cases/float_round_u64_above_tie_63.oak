@@ -1,0 +1,8 @@
+// 2^63 + 2^39 + 1 is just past the tie between two f32 values, so it
+// rounds up, to the pattern 0x5f000001. Rounded to f64 first it falls on
+// the tie, and from there to the even value below, 0x5f000000, which is
+// what the theorem claims.
+// theorem: twice
+// go: refuted
+// probe: fixes/probes/batch8/f32-round-twice/twice.oak
+twice: theorem () { u32_bits_f32(f32_round_u64(u64(0x8000008000000001))) == u32(0x5f000000) }

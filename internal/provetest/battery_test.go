@@ -58,8 +58,48 @@ func TestParseCaseDefaults(t *testing.T) {
 	}
 }
 
-// No header can state a settled status, and a header that is not understood
-// is an error: an expectation must not silently fail to apply.
+// A true twin says that its claim is true, is named for it, and may be
+// decided, proved or open: never refuted.
+func TestParseCaseReadsATrueTwin(t *testing.T) {
+	const source = "// The sum of two bytes commutes.\n// theorem: commutes\n// claim: true\n// go: decided\ncommutes: theorem (x: u8, y: u8) { x + y == y + x }\n"
+	c, err := ParseCase("wraps_true", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.True || c.Go != Decided || !slices.Equal(c.Modes, []string{Decided, Proved, Open}) {
+		t.Fatalf("twin: %+v", c)
+	}
+	if c.Allows(Refuted) || !c.Allows(Decided) || !c.Allows(Proved) || !c.Allows(Open) {
+		t.Fatalf("modes %v allow the wrong statuses", c.Modes)
+	}
+	if c, err := ParseCase("wraps_true", []byte(strings.Replace(source, "go: decided", "go: open", 1))); err != nil || c.Go != Open {
+		t.Fatalf("a twin the Go ladder leaves open: %+v, %v", c, err)
+	}
+	if c, err := ParseCase("wraps", []byte("// The sum wraps at 255.\n// theorem: t\n// claim: false\n// go: refuted\nt: theorem (x: u8) { x + u8(1) > x }\n")); err != nil || c.True {
+		t.Fatalf("a case that says its claim is false: %+v, %v", c, err)
+	}
+	for _, tc := range []struct{ name, file, header, want string }{
+		{"refuted", "wraps_true", "// theorem: t\n// claim: true\n// go: refuted\n", "no true theorem is refuted"},
+		{"modes", "wraps_true", "// theorem: t\n// claim: true\n// go: decided\n// modes: open\n", "does not state modes"},
+		{"no status", "wraps_true", "// theorem: t\n// claim: true\n", "does not state the Go ladder's status"},
+		{"proved by the Go ladder", "wraps_true", "// theorem: t\n// claim: true\n// go: proved\n", "is decided or open"},
+		{"not named for it", "wraps", "// theorem: t\n// claim: true\n// go: decided\n", "is named <case>_true"},
+		{"a false case named as a twin", "wraps_true", "// theorem: t\n// go: refuted\n", "is named <case>_true"},
+		{"a false case named as a twin, settled", "wraps_true", "// theorem: t\n// go: decided\n", "is named <case>_true"},
+		{"neither true nor false", "wraps_true", "// theorem: t\n// claim: maybe\n// go: decided\n", "is not true or false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseCase(tc.file, []byte("// The sum of two bytes commutes.\n"+tc.header+"t: theorem (x: u8, y: u8) { x + y == y + x }\n"))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// No header can state a settled status for a false theorem, and a header
+// that is not understood is an error: an expectation must not silently fail
+// to apply.
 func TestParseCaseRefuses(t *testing.T) {
 	const body = "t: theorem (x: u8) { x + u8(1) > x }\n"
 	for _, tc := range []struct{ name, header, want string }{
@@ -113,6 +153,40 @@ func TestLoadBatteryRefusesWhatIsNotACase(t *testing.T) {
 	}
 	if _, err := LoadBattery(dir); err == nil || !strings.Contains(err.Error(), "not a battery case") {
 		t.Fatalf("got %v, want the directory refused", err)
+	}
+}
+
+// A true twin is read only beside the false case it is named after.
+func TestLoadBatteryPairsATwinWithItsCase(t *testing.T) {
+	const wraps = "// The sum wraps.\n// theorem: t\n// go: refuted\nt: theorem (x: u8) { x + u8(1) > x }\n"
+	const twin = "// The sum wraps to 0 at 255 and is above x elsewhere.\n// theorem: t\n// claim: true\n// go: decided\nt: theorem (x: u8) { x == u8(255) || x + u8(1) > x }\n"
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string // a part of the error; empty when the battery loads
+	}{
+		{"a case and its twin", map[string]string{"wraps.oak": wraps, "wraps_true.oak": twin}, ""},
+		{"a twin alone", map[string]string{"wraps_true.oak": twin}, "there is no case wraps"},
+		{"a twin beside another case", map[string]string{"shifts.oak": wraps, "wraps_true.oak": twin}, "there is no case wraps"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "cases"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, source := range tc.files {
+				if err := os.WriteFile(filepath.Join(dir, "cases", name), []byte(source), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cases, err := LoadBattery(dir)
+			switch {
+			case tc.want == "" && (err != nil || len(cases) != len(tc.files)):
+				t.Fatalf("got %d cases and %v", len(cases), err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("got %v, want an error with %q", err, tc.want)
+			}
+		})
 	}
 }
 

@@ -10955,27 +10955,17 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			}
 			return zeroExtend(truncate(cond, width), width), "", true
 		}
-		if w, isFloat := lo.floatWidthOf(e.Left); isFloat || func() bool { w, isFloat = lo.floatWidthOf(e.Right); return isFloat }() {
-			// Floating-point arithmetic: the IEEE operation at the operands'
-			// width as an uninterpreted term (asm/floats_ops.go); the
+		if _, isFloat := lo.floatWidthOf(e.Left); isFloat || func() bool { _, isFloat = lo.floatWidthOf(e.Right); return isFloat }() {
+			// Floating-point arithmetic: the IEEE operation at the wider
+			// operand's width as an uninterpreted term (asm/floats_ops.go),
+			// the narrower operand widened first (lowerFloatOperands); the
 			// backends never contract, so `a * b + c` is two operations.
-			if w == 0 {
-				if other, ok := lo.floatWidthOf(e.Right); ok && other != 0 {
-					w = other
-				} else {
-					w = width
-				}
-			}
 			op, known := map[string]string{"+": "fadd", "-": "fsub", "*": "fmul", "/": "fdiv"}[e.Operator]
 			if !known {
 				return nil, fmt.Sprintf("floating-point %s", e.Operator), false
 			}
-			left, reason, okL := lo.lower(e.Left, w)
-			if !okL {
-				return nil, reason, false
-			}
-			right, reason, okR := lo.lower(e.Right, w)
-			if !okR {
+			left, right, w, reason, ok := lo.lowerFloatOperands(e.Left, e.Right, width)
+			if !ok {
 				return nil, reason, false
 			}
 			return adaptWidth(lo.floatOp(op, w, left, right), width), "", true
@@ -11376,21 +11366,11 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 			return equal, "", true
 		}
 	}
-	if w, isFloat := lo.floatWidthOf(infix.Left); isFloat || func() bool { w, isFloat = lo.floatWidthOf(infix.Right); return isFloat }() {
-		// IEEE comparison over the bit patterns (asm/floats_lowering.go).
-		if w == 0 {
-			if other, ok := lo.floatWidthOf(infix.Right); ok && other != 0 {
-				w = other
-			} else {
-				w = 64
-			}
-		}
-		left, reason, okL := lo.lower(infix.Left, w)
-		if !okL {
-			return nil, reason, false
-		}
-		right, reason, okR := lo.lower(infix.Right, w)
-		if !okR {
+	if _, isFloat := lo.floatWidthOf(infix.Left); isFloat || func() bool { _, isFloat = lo.floatWidthOf(infix.Right); return isFloat }() {
+		// IEEE comparison over the bit patterns (asm/floats_lowering.go),
+		// at the wider operand's width (lowerFloatOperands).
+		left, right, w, reason, ok := lo.lowerFloatOperands(infix.Left, infix.Right, 64)
+		if !ok {
 			return nil, reason, false
 		}
 		compared, ok := floatCompare(infix.Operator, left, right, w)

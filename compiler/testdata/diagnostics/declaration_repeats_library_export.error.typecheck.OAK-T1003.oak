@@ -1,0 +1,5 @@
+import(std)
+
+Option: type = Present | Absent
+
+main: (): i32 = 0

@@ -1,0 +1,7 @@
+// The claim of float_round_u64_above_tie_54 for a parameter that a guard
+// holds to the one value: there the conversion gives 0x5a800001, not
+// 0x5a800000. A 64-bit parameter is not enumerated, so other rungs answer
+// this claim than answer the constant one.
+// theorem: twice_vector
+// go: refuted
+twice_vector: theorem (x: u64) { x != u64(0x0040000040000001) || u32_bits_f32(f32_round_u64(x)) == u32(0x5a800000) }
