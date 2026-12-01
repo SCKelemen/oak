@@ -3854,6 +3854,44 @@ witness_pass: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32, claim:
   witness_remaining(lw, w, b, nterms, ntraps, claim, leaves, m, rem)
 }
 
+// witness_pass_some_nan is the witness pass over a theorem with NaN leaves
+// (asm/theorem.go witnessRefutation). The fixed inputs are of the
+// parameters the claim mentions, the leaves below nan_base: a NaN leaf is
+// no parameter. On each the terms are evaluated with the NaN leaves
+// unknown (tri_eval_terms): an input where a trap fires whichever NaN the
+// operations yield refutes the theorem by the trap (4), one where the
+// claim fails whichever refutes it (1), and one that depends on which is
+// passed over. A term outside that evaluation ends the pass, refuting
+// nothing.
+witness_pass_some_nan: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32, claim: u32, leaves: u32, nan_base: u32): u32 {
+  m: u32 = mentioned_leaves(lw, w, b, nterms, nan_base)
+  w[lw.path_at] = u32(0x7F4A7C15)
+  w[lw.path_at + u32(1)] = u32(0x9E3779B9)
+  total: u32 = witness_count(m)
+  verdict: u32 = 0
+  k: u32 = 0
+  while k < total && verdict == u32(0) {
+    fill_witness(lw, w, b, k, leaves, m)
+    !tri_eval_terms(lw, w, b, nterms, nan_base) ? { return u32(0) }
+    verdict = tri_witness_verdict(lw, w, ntraps, claim)
+    k = k + u32(1)
+  }
+  verdict
+}
+
+// tri_witness_verdict: 4 when a trap fires whichever NaN, else 1 when the
+// claim fails whichever, else 0.
+tri_witness_verdict: (lw: Lower, w: [*]u32, ntraps: u32, claim: u32): u32 {
+  r: u32 = 0
+  while r < ntraps {
+    trap: Tri = tri_get(lw, w, w[lw.traps_at + r])
+    (trap.known & trap.value & u64(1)) != u64(0) ? { return u32(4) }
+    r = r + u32(1)
+  }
+  holds: Tri = tri_get(lw, w, claim)
+  ((holds.known & u64(1)) != u64(0) && (holds.value & u64(1)) == u64(0)) ? { u32(1) } | { u32(0) }
+}
+
 witness_verdict: (lw: Lower, w: [*]u32, ntraps: u32, claim: u32): u32 {
   r: u32 = 0
   while r < ntraps {
@@ -4114,16 +4152,268 @@ set_param_value: (lw: Lower, w: [*]u32, sx: []u32, dom: [*]u64, t0: u32, idx0: u
   ok
 }
 
+// --- a case under every NaN (asm/floats_nan.go triEvaluator) ---------------
+
+// A theorem whose operations may yield a NaN has a NaN leaf for each
+// application (some_nan), and an evaluation that sets every leaf is one
+// lane's choice of each NaN (driver.oak nan_leaves). The exhaustive rung
+// settles a case for every NaN instead, as the Go rung does (asm.Cases):
+// tri_eval_terms evaluates the terms at the parameters' values with the
+// NaN leaves unknown, keeping per term what is known of its value whatever
+// they are. The bits in the known mask have the value's bits there, and
+// the nonzero mask, when not zero, is a mask under which the value has a
+// set bit: the twin of Go's triValue. A term no NaN leaf reaches is its
+// concrete value. A NaN some_nan builds is known by its shape: the
+// exponent, the quiet bit unless an operand may be signaling, and a
+// nonzero fraction, so a test of NaN-ness is known and a read of the sign
+// or the payload is not. The value goes to the leaf store as eval_terms
+// writes it, zero where unknown, and the masks to the known region: the
+// lowering is done with its entries once the problem is built
+// (compact_terms reuses them).
+Tri: type = struct { value: u64, known: u64, nonzero: u64 }
+
+ALL_BITS: u64 = 0xFFFFFFFFFFFFFFFF
+
+tri_unknown: (): Tri = Tri { value: u64(0), known: u64(0), nonzero: u64(0) }
+
+// tri_exact is a value every bit of which is known.
+tri_exact: (value: u64, width: u32): Tri = Tri { value: value & mask64(width), known: mask64(width), nonzero: u64(0) }
+
+tri_get: (lw: Lower, w: [*]u32, t: u32): Tri {
+  k: u32 = lw.known_at + t * KNOWN_WORDS
+  known: u64 = (u64(w[k + u32(1)]) << u64(32)) | u64(w[k])
+  nonzero: u64 = (u64(w[k + u32(3)]) << u64(32)) | u64(w[k + u32(2)])
+  Tri { value: term_value(lw, w, t), known: known, nonzero: nonzero }
+}
+
+tri_set: (lw: Lower, w: [*]u32, t: u32, v: Tri): () {
+  value: u64 = v.value & v.known
+  w[lw.leaves_at + t * u32(2)] = u32_trunc_u64(value)
+  w[lw.leaves_at + t * u32(2) + u32(1)] = u32_trunc_u64(value >> u64(32))
+  k: u32 = lw.known_at + t * KNOWN_WORDS
+  w[k] = u32_trunc_u64(v.known)
+  w[k + u32(1)] = u32_trunc_u64(v.known >> u64(32))
+  w[k + u32(2)] = u32_trunc_u64(v.nonzero)
+  w[k + u32(3)] = u32_trunc_u64(v.nonzero >> u64(32))
+}
+
+// tri_ones is a mask under which the value certainly has a bit set, or
+// zero (triValue.set).
+tri_ones: (v: Tri): u64 = v.nonzero | (v.known & v.value)
+
+// tri_adapt reads an operand at another width (triAdapt): zero-extended,
+// with the bits above it known zero; truncated, with a nonzero mask kept
+// only when it lies inside.
+tri_adapt: (v: Tri, from: u32, to: u32): Tri {
+  m: u64 = mask64(to)
+  from < to ? { Tri { value: v.value, known: v.known | (m ^ mask64(from)), nonzero: v.nonzero } } | {
+    from > to ? {
+      inside: Bool = (v.nonzero & (ALL_BITS ^ m)) == u64(0)
+      Tri { value: v.value & m, known: v.known & m, nonzero: inside ? { v.nonzero } | { u64(0) } }
+    } | { v }
+  }
+}
+
+tri_operand: (lw: Lower, w: [*]u32, b: [*]u32, t: u32, width: u32): Tri = tri_adapt(tri_get(lw, w, t), twidth(lw, w, b, t), width)
+
+// tri_binary: an operator over two exact operands is its value; and, or,
+// xor, and a shift by an exact count keep the bits they fix; the rest is
+// unknown.
+tri_binary: (lw: Lower, w: [*]u32, b: [*]u32, t: u32, width: u32, a: u32, bb: u32): Tri {
+  m: u64 = mask64(width)
+  op: u32 = tword(lw, w, b, t, u32(1))
+  l: Tri = tri_operand(lw, w, b, a, width)
+  r: Tri = bb == NONE ? { tri_exact(u64(0), width) } | { tri_operand(lw, w, b, bb, width) }
+  (l.known == m && r.known == m) ? { tri_exact(fold_binary(op, l.value, r.value, width), width) } | {
+  op == BOP_AND ? {
+    known: u64 = (l.known & r.known) | (l.known & (ALL_BITS ^ l.value)) | (r.known & (ALL_BITS ^ r.value))
+    left_inside: Bool = r.known == m && l.nonzero != u64(0) && (l.nonzero & (ALL_BITS ^ r.value)) == u64(0)
+    right_inside: Bool = l.known == m && r.nonzero != u64(0) && (r.nonzero & (ALL_BITS ^ l.value)) == u64(0)
+    Tri { value: l.value & r.value & known, known: known, nonzero: left_inside ? { l.nonzero } | { right_inside ? { r.nonzero } | { u64(0) } } }
+  } | {
+  op == BOP_OR ? {
+    known: u64 = (l.known & r.known) | (l.known & l.value) | (r.known & r.value)
+    Tri { value: (l.value | r.value) & known, known: known, nonzero: l.nonzero | r.nonzero }
+  } | {
+  op == BOP_XOR ? { Tri { value: (l.value ^ r.value) & l.known & r.known, known: l.known & r.known, nonzero: u64(0) } } | {
+  ((op == BOP_SHL || op == BOP_SHR) && r.known == m) ? {
+    n: u64 = r.value % u64(width)
+    op == BOP_SHL ? { Tri { value: (l.value << n) & m, known: ((l.known << n) | mask64(u32_trunc_u64(n))) & m, nonzero: u64(0) } } | {
+      Tri { value: l.value >> n, known: (l.known >> n) | (m ^ (m >> n)), nonzero: u64(0) }
+    }
+  } | { tri_unknown() } } } } }
+}
+
+// tri_cmp: a comparison of two exact operands is its value; equality is
+// known false where a known bit differs or one side, exact, is zero under
+// the other's nonzero mask; otherwise only the bits above the first are
+// known (zero). An IEEE comparison with an operand certainly a NaN is
+// unordered whichever NaN it is: `!=` holds and the rest fail. Go builds
+// the comparison as bits that test for a NaN first (floatCompare), and
+// its evaluator knows the same of them; here it is one term.
+tri_cmp: (lw: Lower, w: [*]u32, b: [*]u32, t: u32, width: u32, a: u32, bb: u32): Tri {
+  code: u32 = tword(lw, w, b, t, u32(1))
+  ow: u32 = twidth(lw, w, b, a)
+  om: u64 = mask64(ow)
+  l: Tri = tri_get(lw, w, a)
+  r: Tri = tri_operand(lw, w, b, bb, ow)
+  (l.known == om && r.known == om) ? { tri_exact(fold_cmp(code, l.value, r.value, ow), width) } | {
+  (code >= FCMP_EQ && (tri_is_nan(l, ow) || tri_is_nan(r, ow))) ? { tri_exact(code == FCMP_NE ? { u64(1) } | { u64(0) }, width) } | {
+    differ: Bool = (l.known & r.known & (l.value ^ r.value)) != u64(0)
+    left_set: Bool = r.known == om && l.nonzero != u64(0) && (r.value & l.nonzero) == u64(0)
+    right_set: Bool = l.known == om && r.nonzero != u64(0) && (l.value & r.nonzero) == u64(0)
+    ((code == CC_EQ || code == CC_NE) && (differ || left_set || right_set)) ? { tri_exact(code == CC_NE ? { u64(1) } | { u64(0) }, width) } | {
+      Tri { value: u64(0), known: mask64(width) ^ u64(1), nonzero: u64(0) }
+    }
+  } }
+}
+
+// zero_test_mask is the mask M when the condition c is the test
+// `(x & M) == 0` of the very term x, and zero otherwise (zeroTestMask).
+zero_test_mask: (lw: Lower, w: [*]u32, b: [*]u32, c: u32, x: u32): u64 {
+  (tkind(lw, w, b, c) != KIND_CMP || tword(lw, w, b, c, u32(1)) != CC_EQ) ? { return u64(0) }
+  left: u32 = tword(lw, w, b, c, u32(3))
+  right: u32 = tword(lw, w, b, c, u32(4))
+  (left == NONE || right == NONE || !is_const(lw, w, b, right) || tvalue(lw, w, b, right) != u64(0)) ? { return u64(0) }
+  (tkind(lw, w, b, left) != KIND_BINARY || tword(lw, w, b, left, u32(1)) != BOP_AND || twidth(lw, w, b, left) != twidth(lw, w, b, x)) ? { return u64(0) }
+  la: u32 = tword(lw, w, b, left, u32(3))
+  lb: u32 = tword(lw, w, b, left, u32(4))
+  (la == x && lb != NONE && is_const(lw, w, b, lb)) ? { return tvalue(lw, w, b, lb) & mask64(twidth(lw, w, b, x)) }
+  (lb == x && is_const(lw, w, b, la)) ? { return tvalue(lw, w, b, la) & mask64(twidth(lw, w, b, x)) }
+  u64(0)
+}
+
+// tri_narrow is an arm's own narrowest mask with a set bit: a NaN's
+// fraction, not the exponent bits it is also known to have set; of an arm
+// known only by its set bits, those inside the other arm's mask.
+tri_narrow: (x: Tri, other: Tri): u64 {
+  ones: u64 = x.known & x.value
+  x.nonzero != u64(0) ? { x.nonzero } | {
+    (other.nonzero != u64(0) && (ones & other.nonzero) != u64(0)) ? { ones & other.nonzero } | { ones }
+  }
+}
+
+// tri_ite: a known selector bit picks its arm (bit 0, as eval_terms reads
+// it). Otherwise the arms' agreeing bits are known, and the value has a
+// set bit where both arms have one. The second arm is taken where the
+// condition fails: when the condition tests that arm for zero under a
+// mask, the arm has a bit set under it there, the shape of a NaN whose
+// quiet bit is not forced (some_nan).
+tri_ite: (lw: Lower, w: [*]u32, b: [*]u32, t: u32, width: u32, a: u32, bb: u32): Tri {
+  c: u32 = tword(lw, w, b, t, u32(5))
+  cv: Tri = tri_get(lw, w, c)
+  selects: Bool = (cv.known & cv.value & u64(1)) != u64(0) || cv.nonzero == u64(1)
+  passes: Bool = (cv.known & u64(1)) != u64(0) && (cv.value & u64(1)) == u64(0)
+  selects ? { tri_operand(lw, w, b, a, width) } | {
+  passes ? { tri_operand(lw, w, b, bb, width) } | {
+    l: Tri = tri_operand(lw, w, b, a, width)
+    r0: Tri = tri_operand(lw, w, b, bb, width)
+    r: Tri = Tri { value: r0.value, known: r0.known, nonzero: r0.nonzero | (zero_test_mask(lw, w, b, c, bb) & mask64(width)) }
+    known: u64 = l.known & r.known & (ALL_BITS ^ (l.value ^ r.value))
+    both: Bool = tri_ones(l) != u64(0) && tri_ones(r) != u64(0)
+    Tri { value: l.value & known, known: known, nonzero: both ? { tri_narrow(l, r) | tri_narrow(r, l) } | { u64(0) } }
+  } }
+}
+
+// tri_is_nan: a float operand certainly a NaN, its exponent known all ones
+// and its fraction known nonzero, by a set bit or by its nonzero mask.
+tri_is_nan: (v: Tri, width: u32): Bool {
+  (width == u32(32) || width == u32(64)) ? {
+    exponent: u64 = float_exponent_mask(width)
+    mantissa: u64 = float_mantissa_mask(width)
+    fraction: Bool = (v.known & v.value & mantissa) != u64(0) || (v.nonzero != u64(0) && (v.nonzero & (ALL_BITS ^ mantissa)) == u64(0))
+    (v.known & v.value & exponent) == exponent && fraction
+  } | { false }
+}
+
+// tri_float: an operation over exact operands is its IEEE value
+// (float_eval). IEEE 754 makes an arithmetic operation, a square root, an
+// fma, and a conversion between the float widths a NaN when an operand is
+// one, whichever NaN that is: the exponent known, the fraction nonzero.
+// The rest is unknown.
+tri_float: (lw: Lower, w: [*]u32, b: [*]u32, t: u32, width: u32, a: u32, bb: u32): Tri {
+  op: u32 = tword(lw, w, b, t, u32(1))
+  c: u32 = tword(lw, w, b, t, u32(5))
+  wa: u32 = twidth(lw, w, b, a)
+  wb: u32 = bb == NONE ? { u32(0) } | { twidth(lw, w, b, bb) }
+  wc: u32 = c == NONE ? { u32(0) } | { twidth(lw, w, b, c) }
+  va: Tri = tri_get(lw, w, a)
+  vb: Tri = bb == NONE ? { tri_exact(u64(0), u32(64)) } | { tri_get(lw, w, bb) }
+  vc: Tri = c == NONE ? { tri_exact(u64(0), u32(64)) } | { tri_get(lw, w, c) }
+  exact: Bool = va.known == mask64(wa) && (bb == NONE || vb.known == mask64(wb)) && (c == NONE || vc.known == mask64(wc))
+  exact ? { tri_exact(float_eval(op, width, va.value, vb.value, vc.value, wa), width) } | {
+    nan_operand: Bool = tri_is_nan(va, wa) || (bb != NONE && tri_is_nan(vb, wb)) || (c != NONE && tri_is_nan(vc, wc))
+    propagates: Bool = op == FOP_FADD || op == FOP_FSUB || op == FOP_FMUL || op == FOP_FDIV || op == FOP_FSQRT || op == FOP_FMA || op == FOP_FNAN || op == FOP_FCVT
+    (propagates && nan_operand && (width == u32(32) || width == u32(64))) ? {
+      Tri { value: float_exponent_mask(width), known: float_exponent_mask(width), nonzero: float_mantissa_mask(width) }
+    } | { tri_unknown() }
+  }
+}
+
+// tri_eval_terms evaluates every term in order at the parameters' leaf
+// values, with the leaves from nan_base on (the NaN leaves, nan_leaf)
+// unknown: false when a term is outside it (a select, a quantifier).
+tri_eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, nan_base: u32): Bool {
+  ok: Bool = true
+  t: u32 = 0
+  while t < nterms && ok {
+    kind: u32 = tkind(lw, w, b, t)
+    width: u32 = twidth(lw, w, b, t)
+    a: u32 = tword(lw, w, b, t, u32(3))
+    bb: u32 = tword(lw, w, b, t, u32(4))
+    v: Tri = tri_unknown()
+    kind == KIND_PARAM ? { v = a >= nan_base ? { tri_unknown() } | { tri_exact(leaf_value(lw, w, a), width) } } | {
+    kind == KIND_CONST ? { v = tri_exact(tvalue(lw, w, b, t), width) } | {
+    kind == KIND_BINARY ? { v = tri_binary(lw, w, b, t, width, a, bb) } | {
+    kind == KIND_CMP ? { v = tri_cmp(lw, w, b, t, width, a, bb) } | {
+    kind == KIND_ITE ? { v = tri_ite(lw, w, b, t, width, a, bb) } | {
+    kind == KIND_FLOAT ? { v = tri_float(lw, w, b, t, width, a, bb) } | { ok = false } } } } } }
+    tri_set(lw, w, t, v)
+    t = t + u32(1)
+  }
+  ok
+}
+
+// tri_case is a case's verdict with every NaN left open (asm.Cases.At): 4
+// when a trap obligation fires whichever NaN an operation yields, 0 when
+// the claim holds whichever, 7 when it fails whichever, and 8 when the
+// claim or a trap depends on which.
+tri_case: (lw: Lower, w: [*]u32, ntraps: u32, claim: u32): u32 {
+  depends: Bool = false
+  verdict: u32 = 0
+  r: u32 = 0
+  while r < ntraps && verdict == u32(0) {
+    trap: Tri = tri_get(lw, w, w[lw.traps_at + r])
+    (trap.known & u64(1)) == u64(0) ? { depends = true } | {
+      (trap.value & u64(1)) != u64(0) ? { verdict = u32(4) } | { }
+    }
+    r = r + u32(1)
+  }
+  holds: Tri = tri_get(lw, w, claim)
+  verdict != u32(0) ? { verdict } | {
+    (depends || (holds.known & u64(1)) == u64(0)) ? { u32(8) } | {
+      (holds.value & u64(1)) != u64(0) ? { u32(0) } | { u32(7) }
+    }
+  }
+}
+
 // enumerate_theorem evaluates the built terms on every assignment of the
 // parameters: 5 when the claim holds on all (count in *out_count), 7 with
 // the falsifying assignment left in the snapshot region, 4 with the
 // assignment that fires a trap obligation left there (the theorem is
 // refuted), 6 when the terms are outside the evaluator (the Go interpreter
-// then decides).
+// then decides). With NaN leaves (nan_leaves) each case is settled for
+// every NaN (tri_case), and the first case false or trapping whichever NaN
+// refutes, as the Go rung's (prove/prove.go enumerateCases): a case that
+// depends on which NaN is passed over, and with one and no refutation the
+// verdict is 6.
 enumerate_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, nterms: u32, ntraps: u32, claim: u32, leaves: u32, total: u64): u32 {
   f: u32 = syn_theorem(sx)
   nparams: u32 = fn_param_count(sx, f)
   pstart: u32 = fn_param_start(sx, f)
+  with_nans: Bool = nan_leaves(b) != u32(0)
+  nan_base: u32 = syn_leaves(sx)
+  depends: Bool = false
   verdict: u32 = 0
   k: u64 = 0
   while k < total && verdict == u32(0) {
@@ -4143,6 +4433,12 @@ enumerate_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, nte
       !set_param_value(lw, w, sx, dom, t, param_leaf_start(sx, pstart + i), rest % d) ? { verdict = u32(6) } | { }
       rest = rest / d
     }
+    (verdict == u32(0) && with_nans) ? {
+      tri_eval_terms(lw, w, b, nterms, nan_base) ? {
+        settled: u32 = tri_case(lw, w, ntraps, claim)
+        settled == u32(8) ? { depends = true } | { verdict = settled }
+      } | { verdict = u32(6) }
+    } | {
     (verdict == u32(0) && eval_terms(lw, w, b, nterms)) ? {
       // A trap obligation that fires refutes the theorem at this input
       // (125-verification.md section 3): verdict 4, as the witness pass
@@ -4153,10 +4449,10 @@ enumerate_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, nte
         r = r + u32(1)
       }
       verdict = (verdict == u32(0) && (term_value(lw, w, claim) & u64(1)) != u64(1)) ? { u32(7) } | { verdict }
-    } | { verdict = u32(6) }
+    } | { verdict = u32(6) } }
     k = k + u64(1)
   }
-  verdict == u32(0) ? { u32(5) } | { verdict }
+  verdict == u32(0) ? { depends ? { u32(6) } | { u32(5) } } | { verdict }
 }
 
 // lower_probe lowers a function root (serialize_function's table) for
