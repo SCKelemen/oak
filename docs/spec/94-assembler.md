@@ -1171,7 +1171,7 @@ What is proven, and what is not:
 | Trusted: meaning | what any of these instructions does — that `msr hcr_el2` changes the hypervisor configuration, that `dsb` waits, that `tlbi` invalidates, that an `isb` is where a register write takes effect, that the sequence is a correct protocol. Two bodies with the same events in the same order are equal under any meaning; no meaning is claimed |
 | Trusted: encoding | that the assembler encodes each instruction as Arm specifies (§9; the cold-entry and barrier words are pinned through Arm's decoder below) |
 | Trusted: the names | that the register an Oak function names, and the instruction the catalog gives a function, are the ones the programmer meant; and the registers an `eret` leaves to its target beyond those the Oak body hands over |
-| Trusted: the Oak traps | the event conditions are compared against the Oak traps the lowering collects (the bounds checks, asserts, and operations of §8); a trapping construct outside that collection is outside this comparison as it is outside the trap-domain obligation |
+| Trusted: the Oak traps | the event conditions are compared against the Oak traps the lowering collects (the bounds checks, asserts, and operations of §8); a trapping construct outside that collection is outside this comparison as it is outside the trap-domain obligation. The comparison of event conditions is in both directions on every well-typed input, as the trap-domain obligation itself is since 2026-11-30 (§8, "Two-way trap-domain admission"): a body with events is proven only when both are |
 | Not claimed | the stores that precede a trap, on an input that traps (as for every body, §8); the relative order of stores to two different spans between two events |
 | Not claimed: frame loads | the place of a load from the body's own frame (a spill reloaded, a saved register restored). The frame is the body's private memory under the seam checker's stack discipline, and the Oak body has no load to compare it with: a local is a value, not memory. A body that changes the translation of its own stack is outside what either side describes |
 
@@ -4204,8 +4204,11 @@ unchanged and decides the same implication, between the constant the
 machine passes and the constant the source declares: a call that passes a
 shorter length traps where Oak does not and is refused
 (`asm/table_view_call_bounds_test.go`); a longer length traps only where
-Oak already traps, which the one-way trap-domain admission rule leaves
-without a result obligation. `hits_feed` and the `main` that feeds two chunks are
+Oak already traps, which the one-way trap-domain admission rule of that
+date left without an obligation. That was a hole: the callee reads past
+the table on the indices between the two lengths. Since 2026-11-30 the
+admission is two-way ("Two-way trap-domain admission" below) and a longer
+length is refused as a shorter one is. `hits_feed` and the `main` that feeds two chunks are
 proven under the verified profile, each resting on its callees taken at
 their Oak bodies and so on their own verdicts
 (`TestE2EVerifiedLiteralStream`).
@@ -8577,14 +8580,420 @@ the branch (`asm/trap_domain_facts_test.go`,
 `Oak.TrapDomainAdmission.admit_on_source_returns` proves the admission rule
 assuming the collected predicates are sound and the value/effect equality
 holds on the machine-returning domain. It is not a formal verification of
-the Go collector or decider. The rule is one-way partial correctness:
-source-trapping inputs do not acquire a result/effect obligation, and it
-does not equate trap kinds or effects before trapping. Architectural
+the Go collector or decider. At this date the rule was one-way partial
+correctness: source-trapping inputs acquired no obligation at all, so a
+machine body that returned where Oak traps was admitted. That rule is
+superseded by "Two-way trap-domain admission (2026-11-30)" below, which
+adds the converse; it still does not equate trap kinds or effects before
+trapping. Architectural
 exception entry, handler non-resumption, and concurrent memory ordering
 are separate obligations.
 Regressions include unseen and misplaced traps, matching guards, span
 reads/writes, vector returns, SIMD index overflow, and strict-profile
 refusal before ELF or Mach-O emission.
+
+**Two-way trap-domain admission (2026-11-30).** The independent admission
+above proved one direction only: a machine trap implies a collected Oak
+trap. Inputs on which the Oak body traps carried no obligation, so a
+machine body that kept running there was reported proven equal. Three
+bodies showed it on the tip of that date: `{ assert(a > u64(3)); a }`
+against `ret` with the assert dropped; `a / b` against a bare `udiv`; and
+a caller that passed a four-element table to `read(v, i) = v[i]` with an
+ABI length of 100, where the callee, taken at its Oak body, then read far
+past the table on the indices 4 to 99. All three were proven, the third
+with no finding from `Check`. A dropped assert is a dropped check, and the
+third is a memory-safety violation in code labeled proven.
+
+*The rule.* A body is `proven` only if, on every well-typed input,
+
+1. the machine reaches a trap end only where the Oak body traps (the
+   obligation above, unchanged), and
+2. the Oak body traps only where the machine reaches a trap end (new),
+
+and the result, package state, and span memory are equal wherever neither
+traps (unchanged). Together: **the Oak body traps if and only if the
+machine traps**, on every well-typed input. `Oak.TrapDomainAdmission`
+states it (`admit_two_way`), states what it is worth as outcomes
+(`two_way_outcomes_equal`: a run is a trap or an observation, and the two
+runs are equal), and exhibits the hole of the one-way rule
+(`one_way_admits_a_dropped_guard`: every premise of
+`admit_on_source_returns` holds of a source that always traps and a
+machine that never does).
+
+*What is compared.* Trap sets, never individual guards. The Oak trap set
+is the disjunction of the collected source traps, each its path condition
+and its own condition; the machine trap set is the disjunction of the
+trapping ends' path conditions, with a summarized callee's Oak traps under
+the path of its call. Direction 2 is decided source trap by source trap:
+the trap is a premise under which some machine end must hold
+(`oakTrapsCovered`; in a loop proof, `covered` in
+`decideLoopTrapDomains`). A guard the body itself makes redundant is
+therefore elided at no cost: after `assert(len(s) >= 1)` the bound of
+`s[0]` lies inside the assert's trap set, a second division by the same
+divisor adds nothing to the first one's, and a weaker assert after a
+stronger one holds nowhere new
+(`Oak.TrapDomainAdmission.elided_guard_inside_trap_set`;
+`TestTwoWayTrapDomainInBodyElision`).
+
+*Premises.* The only premise of either direction is a well-typed input:
+union tags within their variants, declared widths, a Bool that is its bit,
+a span that is its ABI pair with the length the caller gave, and a table
+or top-level array at its declared count. Nothing else is admitted, and in
+particular:
+
+- The typechecker's index proofs (`IndexProven`, the `index-in-extent`
+  facts the `elide-guards` candidates consume) are not premises. They are
+  flow-sensitive facts about the body's own text, so every one of them is
+  in principle re-derivable from the body, and the verifier must re-derive
+  it: the elided guard's source trap has to hold nowhere under its own
+  path, or lie inside a machine trap. Where the decision procedure does
+  that, the elision costs nothing; where it cannot (a bound established
+  through a relation the term language does not carry), the body is
+  `witness-checked` with the reason, never proven. The seam checker's
+  facts (`Check`, §7) are the same: they admit the access as memory-safe
+  and say nothing to this obligation.
+- There are no caller-established facts. Oak has no `requires` clause and
+  no call-site contract that the verifier could discharge at every call
+  site, and typestate fact indices (docs/spec/112-protocols.md section 5a)
+  are phantom types with no runtime guard to elide. A body whose elision
+  would need one is not proven. If such a contract is added, it becomes a
+  premise only when it is specified and something establishes it at every
+  call site (`coverage_under_established_fact`); until then one
+  well-typed input on which Oak traps and the machine returns refutes the
+  body (`uncovered_source_trap_refutes`).
+- Assuming the machine does not trap is circular in direction 1 and is
+  never a premise there. In direction 2 it is the contrapositive of the
+  claim. It is used in one place: a loop iteration's direction-2
+  obligation may assume that the machine passed the guards it evaluated
+  before reaching the loop (below).
+
+*Scope of the claim.* Claimed: Oak traps iff the machine traps; equal
+results and effects where neither does. Not claimed:
+
+- the kind of trap. Every Oak trap is one `brk`/`ebreak`; a failed assert
+  and a failed bound are not told apart;
+- the stores made before a trap, on an input that traps. A machine body
+  that stores and then traps where Oak traps before storing is proven.
+  Covering this would take the system-effect model's treatment (§8, the
+  ordered events) applied to traps: each trap an event, with the stores
+  before it compared as ordered logs under the trap's path. That needs
+  trap ends matched one to one across the two sides, which a comparison
+  of trap sets deliberately does not have, so it would cost every elided
+  or merged guard its proof unless the matching were made up to
+  redundancy. It is not cheap and is not done;
+- termination. In straight-line code the claim is total. Through a
+  summarized loop it is by induction along the coupled iterations: the
+  first iteration in which one side traps is the first in which the other
+  does (`admit_loop_prefix_two_way`). A machine guard sunk below a loop,
+  where the Oak body checks in the loop, has the same trap set as inputs
+  and is still refused: the claim never rests on the machine loop
+  terminating after the iteration Oak trapped in
+  (`TestTwoWayTrapDomainHoistNeedsTheGuardBeforeTheLoop`);
+- completeness of the source trap collector. Direction 1 needs the
+  collected traps to be sound, direction 2 needs them to be complete, and
+  neither is proven of the Go lowering (`admit_two_way` takes both as
+  hypotheses). The collected families are the failed assert, the zero
+  divisor, the shift count at the width (variable or constant), the
+  trapping arithmetic forms, the truncating float conversion out of
+  range, every span, array, table, record-field and vector bound, the
+  subslice bound, the 64-bit index above 2^32, and a summarized call's
+  trap bit. A construct that traps and is outside the lowering's subset
+  (a refinement construction, a quantifier body that may trap, a constant
+  index past an array) makes the lowering decline, and the body is not
+  proven.
+
+*Every path to `proven`, and what carries the obligation.*
+
+| Path | Direction 2 |
+| --- | --- |
+| Straight-line scalar, record, and unit bodies (`verifyChunkSingle`) | `verifyTrapDomain`, now run whether or not the machine has a trapping end: a machine that never traps obliges the Oak body never to trap |
+| Tier-1 compositional summaries (`abstractAllPure`) and the Tier-2 fallback | the same function. A summarized pure call contributes one uninterpreted trap bit over its complete finite input on both sides, so the two bits are the same term exactly when the arguments are proven equal; a span argument is never abstracted |
+| Callees taken at their Oak bodies | the callee's collected traps join the machine trap set under the machine's own arguments, the length register included, so a fabricated length changes the machine's trap set and not Oak's. The callee's own body carries its own two-way verdict, which the verified profile requires |
+| Two-chunk record results | each chunk's run decides the obligation; the combined verdict is admitted only if both were |
+| Record results through memory | one run, one decision |
+| Vector results (`verifyVectorResult`) | `verifyTrapDomain` per half; both halves must be admitted. No concrete trap witness is sought on this path, so an undecided obligation is `witness-checked`, not a mismatch |
+| Summarized loops (`decideLoopTrapDomains`) | each loop's header and body and the root scope, under the same source-only premises as direction 1: a source header trap implies a machine header trap; under the source continue condition a source body trap implies a machine header or body trap; a root source trap implies a root machine trap |
+| Rotated loops (the source reaches a header the machine loop skips) | the zero-trip source header must trap nowhere, or only where the machine traps around the loop (`admit_extra_source_entry`); otherwise "loop N may trap in a source header the machine skips" |
+| Scalar tail steps (`verifyScalarTailStep`) | the machine side has no trapping end, so the Oak step must hold no trapping construct; one that does leaves the body to the general proof |
+| System effects (`verifySystemEffects`) | unchanged: it runs after the admission and already compares event conditions in both directions |
+| Any other path | the last gate of `Verify` (`requireTrapAdmission`, beside the system-effect gate): a verdict of proof that does not carry the admission becomes `witness-checked`, "this proof path does not decide the two-way trap-domain obligation" |
+
+Two refinements keep legitimate loop proofs:
+
+- *A guard hoisted before a loop.* The machine checks once before the
+  loop what the Oak body checks in every iteration. Direction 1 already
+  justifies the hoisted guard by the source's first-iteration trap
+  projected to the root. Direction 2 lets the iteration assume the machine
+  passed the trapping ends it had recorded when it reached the loop,
+  restricted to ends that are in the final trap condition and read no
+  loop state. These are guards evaluated before the loop on this path or
+  on another branch, so a machine that has not trapped passed them. A
+  guard placed after the loop is not among them.
+- *A first-iteration trap projected to the enclosing scope.* The source
+  lowering states a loop's first-iteration trap twice, in the loop and in
+  the scope around it. The copy is covered by the loop's own obligations
+  and is left out of the enclosing scope's direction 2; where it reaches
+  the comparison respelled, the machine's own first-iteration trap of the
+  same loop, under the machine's path to the loop, covers it.
+- *A bound the body establishes across iterations.* The typechecker
+  proves `keys[mid]` in range in a binary search from `hi <= len(keys)`,
+  and the lowering elides the guard. That fact is no premise, so
+  direction 2 re-derives it: for each loop it computes a source-only
+  inductive invariant over the loop's own scalars (each stays at or
+  below, or at or above, its value at the loop's entry, unsigned; and the
+  guard's closure), keeping the candidates one iteration preserves under
+  the guard and the candidates still standing. No machine fact enters it.
+  Under it the elided guard's source trap holds nowhere.
+- *Bounds through division and scaling.* `mid = lo + (hi - lo) / 3` stays
+  below `hi` because a quotient by three is below its dividend, and
+  `keys[mid * 512]` is in range under `mid < len(keys) / 512` because a
+  number below a quotient, scaled back, is below the dividend. The
+  diagrams do not model `udiv`, and a comparison of a word with another
+  shifted nine bits has no small diagram under any variable order. Where
+  an implication of a loop's converse obligation or of its bound invariant
+  is not decided as it stands, it is decided again with every unsigned
+  quotient by a constant (a `udiv`, or a logical right shift by a
+  constant, the quotient by a power of two) and every scaling by the same
+  constant of a quotient that occurs (a multiplication, or a left shift)
+  replaced by an unknown, under the theorems of unsigned division about
+  the unknowns (`abstractArithmetic`, asm/arith_abstraction.go). For
+  q = floor(a / c) at width w with c >= 1:
+
+  | Fact | Lean (`Oak.TrapDomainAdmission`) |
+  | --- | --- |
+  | q <= a | `quotient_le` |
+  | c >= 2 and a != 0 implies q < a | `quotient_lt` |
+  | q <= floor((2^w - 1) / c) | `quotient_bound` |
+  | x < q implies x*c < a, and x*c does not wrap | `scaled_below_quotient` |
+  | x <= q implies x*c <= a | `scaled_at_most_quotient` |
+  | a - q*c < c, and q*c does not wrap | `remainder_lt` |
+
+  and for a `udiv` by a divisor b that is not a constant, `b != 0 implies
+  q <= a` (`quotient_le_any_divisor`) with AArch64's `b == 0 implies
+  q == 0`. The remainder fact is assumed only where the others do not
+  decide: it sets a quotient scaled back against its dividend, the
+  misaligned comparison the abstraction exists to avoid. The abstraction
+  is a generalization: every valuation of the original extends to the
+  unknowns by giving each the value its term has, and that extension
+  satisfies the facts because they are theorems, so it proves and never
+  refutes. `TestArithmeticAbstractionFactsAreTheorems` evaluates every
+  fact the Go code states on every eight-bit dividend. Nothing in it
+  names a divisor, a width, or a function.
+
+Direction 2 is decided by whichever of these succeeds first; each is
+sound on its own and none is a premise:
+
+- *From the machine's returning ends.* The ends of a run cover every
+  input, since each fork keeps both sides, so an input on which the
+  machine does not trap follows a returning end. On that end the path's
+  branch conditions hold, and so does the negation of every guard the
+  path passed: a trapping end is "path and guard", and where its path
+  holds and the machine did not trap, the guard did not fire. A summarized
+  callee's traps are passed the same way. Under those facts, the machine's
+  own atomic tests, each source trap is pruned and must come out refuted
+  (`machineReturnsRefuteTraps`;
+  `Oak.TrapDomainAdmission.converse_from_returning_ends`, which takes the
+  coverage as a hypothesis). This is direction 1's path decision turned
+  around, and it decides a page walker's status chains where a source
+  trap set against the machine's whole trap condition is beyond the
+  diagrams. It applies to a straight-line body and to the root scope of a
+  loop proof; a loop's header and body have no returning ends of their
+  own. Three readings make the facts meet the traps, each an identity or
+  a consequence of the end's own facts: a conjunction the machine did not
+  trap on (a summarized callee's trap is its path and its condition) is a
+  guard of its own, passed where every conjunct but the last holds
+  (`denied_conjunction_is_guard`); a status fact is split into its atomic
+  facts, a conditional with a false arm being its condition's negation
+  and the other arm (`conditional_false_arm`); and a source trap's
+  conjuncts are read under one another, since where the trap holds all of
+  them do. An end whose facts set one term equal to two constants is
+  infeasible. A merged end (the paths past the path budget are joined)
+  holds few facts and refutes little; that is the conservative side, and
+  the decisions below then stand in.
+- *The implication deciders of direction 1, the sides exchanged*
+  (`guardedTrapsImply`, `decideAbstractingShared`): each proves one
+  Boolean term implies another under a premise, whichever side its
+  arguments come from. A source trap is also set against the machine's
+  small ends alone, as direction 1 tries the small source traps: the Oak
+  side's `96 g + 16 > len(tables)` is answered by the one machine end
+  `len < 16 or 96 g > len - 16`, where the whole trap condition of a
+  thirteen-loop nest's scope is past the allowance (`step_first`).
+- *The machine's guard chain.* The machine's end for its k-th guard is
+  "guards 1 to k-1 passed and guard k failed"; the Oak lowering does not
+  conjoin "every earlier assert held" onto a later trap. A source trap is
+  covered when each conjunct of some machine end either holds on the
+  trap's path or is the exact negation of the last conjunct of another
+  end with the same earlier conjuncts (`guardChainCovers`): by induction
+  along the conjuncts, the machine trapped at one of those ends or at
+  this one (`Oak.TrapDomainAdmission.guard_chain_covers`). It uses term
+  identity and the negation of a comparison only,
+  so it decides traps over a summarized call's uninterpreted result,
+  which no diagram does.
+- *Status chains.* The Oak side carries a status computed through
+  conditionals as one term, `(c ? 5 : (d ? 4 : 0)) eq 0`, and a
+  short-circuit as `not (a or b)`; the machine's path holds each test as a
+  branch condition. A comparison of a conditional with a constant is
+  rewritten to the conditional of the comparisons and a negated
+  disjunction to the conjunction of negations before the path decision
+  (`liftTrapFacts`). Both are identities.
+- *Cases on a nested conditional.* A status read back through a store at
+  a symbolic index (`entry_count[leaf]` after a decrement, the walker's
+  `empty`) is a conditional on an index equality nested inside a
+  comparison, in whatever spelling the lowering gave it. Where the path
+  decision fails, the source trap's path is decided by cases on the
+  smallest such condition it neither holds nor refutes: under the
+  condition and under its negation the path is pruned, the conditional
+  settled wherever it occurs, and decided again, to a depth of six and
+  sixty-four cases (`coveredByCases`;
+  `Oak.TrapDomainAdmission.covered_by_cases`). This is what `unmap_page`
+  and `map_page` needed: nothing about them was over a budget that should
+  rise; one source trap's path held a conditional no syntactic lifting
+  named. Where the path holds no such conditional the split is on a test
+  of the machine's that the path leaves open, a conjunct of the machine
+  end with the fewest open conjuncts: the machine reaches one guard by two
+  paths where the source has one (a blocked fill leaves by its main
+  loop's exit or its remainder's and checks the same bound after either),
+  so the source trap is covered by the two ends together and by neither
+  alone. A case no input satisfies is covered; the path decision sees
+  that only where two facts are a comparison and its negation, so a small
+  case is also given to the bit-level decision for infeasibility, at most
+  eight times in one split (a machine test against the source's own
+  spelling of the same read, `free_stack[24 dom + ((fc - 1) and 65535)] <
+  24` beside `free_stack[(24 dom - 1) + (fc and 65535)] >= 24` under
+  `fc != 0`).
+- *A callee that cannot trap.* A summarized pure call's trap bit is
+  uninterpreted. Where the machine inlines the call, the Oak side's bit
+  has no machine trap to cover it. A callee whose body, lowered alone
+  with every call expanded and every trap collected, collects none has
+  the constant-false bit on both sides (`calleeNeverTraps`).
+- *A guard the machine decided by inlining.* Where direction 2 fails with
+  call applications on the Oak side, the Oak traps are collected once
+  more with every call lowered from its body, and that trap set is
+  compared with the same machine trap set.
+
+*Verdict kinds.* A concrete input on which the Oak witness run traps and
+the machine's concrete run completes with a value, its trap condition
+false under the same valuation (a witness input does not bind a package
+cell or the length of a span of records, and the machine run forks on
+what is left open), is a `mismatch`, "Oak
+traps where the machine yields a value", with the input
+(`oakTrapsWhereMachineYields`; the witness pass of a loop proof). The
+search runs only after direction 2 was left undecided or refuted. Without
+such an input the verdict is `witness-checked`: "the Oak trap-domain
+obligation is not proven, Oak may trap where the machine does not". A
+symbolic refutation alone is not reported as a mismatch, because its
+counterexample may assign a summarized call's unspecified bits. Neither is
+ever `proven`.
+
+*The fabricated length.* The caller above is refused by this obligation
+and not by `Check`. `Check` is a memory-safety seam over one body: it
+admits the caller, which performs no load, and has no model of what a
+callee does with the length it is handed. The two-way obligation is where
+the callee's Oak body meets the machine's actual arguments. Lengths 3 and
+1 fail direction 1 as before; 5 and 100 now fail direction 2, as a
+mismatch at the first witness index past the table. A `Check` rule that a
+span argument's (base, length) pair names a region the caller holds would
+be a second, independent guard and is not added here.
+
+*A fix the converse exposed.* The bound of a subslice over a table was
+the free symbol `len(T)`, so `subslice(T, 1, 2)` over four elements
+collected a trap no input reaches; it is now the declared count, as an
+index bound is.
+
+*What the converse costs.* A body whose machine form is correct loses
+its proof where the decisions above cannot re-derive why a source trap is
+unreachable or covered; it is then `witness-checked` or trusted and the
+candidate search (`opt.Search.RequireProven`) does not select it. A
+realization that is not equal on trapping inputs is refused outright:
+`rotr32(x, n) = (x >> n) | (x << (32 - n))` trapped at `n = 0` and at
+`n >= 32`, `RORV` does not, and the realization of §9.as was admitted
+only because the one-way rule said nothing there. Two helpers of that
+shape (`rotr32` in stdlib/hash.oak, `uuid_rotl32` in stdlib/uuid.oak) are
+now spelled as `bits.rotate_*` spells a rotation, both counts masked below
+the width, so they are total and realized again; their Lean extracts are
+regenerated and their laws build. The third, `rotl64` in
+stdlib/random.oak, keeps its body as written: `Oak.Stdlib.RandomLaws`
+proves over the unmasked form. It traps at a count of zero, its
+realization is a mismatch there, and it is not realized.
+
+Measured on the final code against the revision it was merged onto
+(`ed2f4ecbe`), verdict cache off, one process at a time:
+
+- *The standard-library prelude lowered whole as an object*
+  (`examples/stdlib_builder.oak`, AArch64, 613 verdicts): 474 proven, 45
+  witness-checked, 94 trusted before and after, no function's verdict
+  kind changed, and the six realizations stand (this run had `rotl64`
+  respelled as well; with it as written the realizations are five, and
+  `random_next` and `random_below` hold the as-written helper). One
+  candidate is no
+  longer selected: the bottom-tested loop form of `uuid_name_block`,
+  whose source trap `j >= len(block)` in the loop body finds no machine
+  trap in the iteration and no guard recorded before the loop; the
+  function keeps its as-written form, proven. Three other bodies differ
+  by one "keeps its" note in either direction between the two runs
+  (`url_parse_authority`, `float_format_decimal_g`, `percent_encode`),
+  each on a trusted form in both. 1,265 s before and 1,144 s after, run
+  one after the other at loads of 65 to 149 and 19 to 70, so the two
+  times do not compare.
+- *The hypervisor examples* (`examples/hypervisor`, through
+  `TestE2ENativeSystemEffect*` and `TestE2ENativeBarrierExactWords`): 17
+  bodies, 11 proven and 6 trusted before and after.
+- *The compiler's fixtures*: every test matching `Native|Verif|Trap|Asm`
+  passes, those that asserted the proofs and selections the first
+  version of this rule lost among them
+  (`TestE2ENativeMapPageProvenByCases`,
+  `TestE2ENativeStage2ReplicaProvenUnderEscalatedBudget`,
+  `TestE2ENativeGuardLines`, `TestNativeShapesSearchElidesGuards`,
+  `TestNativeLargeBlockedFillBacksOffUnprovenRotation`).
+- *Verifier time* over thirty-odd fixture tests, three alternating
+  rounds, loads between 20 and 275: 212 s median and 193 s minimum
+  before, 246 s and 204 s after. `TestE2ENativeMapPageProvenByCases` is
+  41.6 s to 49.3 s (minimum 41.0 to 43.1), the stage-2 replica 17.5 s to
+  13.7 s, the literal scanner 52.2 s to 66.3 s. Past half again on the
+  median: `TestNativeShapesSearchElidesGuards`, 0.3 s to 6.6 s, of which
+  four fifths is building diagrams for the bound invariant of
+  `page_probe` (a candidate the abstraction does not prove is still
+  given to the diagrams; leaving that out lost the proof);
+  `TestE2ENativeNestedZeroingLoopProven`, 6.2 s to 11.3 s (minimum 6.0
+  to 7.6); `TestNativeShapesBitsInstructionSelection`, 5.2 s to 8.7 s
+  (minimum 5.1 to 5.8); `TestE2ENativeCalleeLoopReachedProven`, 2.5 s to
+  3.9 s; `TestE2ENativeGuardLines`, 1.5 s to 2.3 s.
+
+*Callees.* A caller's verdict takes each callee it calls at the callee's
+Oak body (`Verdict.Callees`), in both directions of this obligation: the
+caller's claim that it traps exactly where Oak traps assumes the callee's
+machine body traps exactly where the callee's Oak body does. That is the
+callee's own verdict to earn. A caller over a callee that is
+witness-checked, trusted, or left to C is therefore proven *relative to*
+that callee and no more; the verified profile closes over the dependency
+and refuses it ("caller (via callee)"), and `opt.Search.RequireProven`
+selects on the relative verdict as before. The label of such a caller is
+unchanged by this section.
+
+The verdict-cache namespace changes (`verdict-cache-16-two-way-traps-ordering`, which also separates proofs stored before the ordering decision of asm/ordering.go):
+a proof stored under the one-way rule is not read. Adversarial cases are
+`asm/trap_domain_two_way_test.go`: the three bodies above; a dropped,
+weakened, and strengthened assert; a dropped divisor check for `/` and
+`%`; an unguarded and an over-wide shift guard and a constant count at
+the width; a wrapping add for `u32_trapping_add`; an unchecked and a
+half-checked `i32_trunc_f32`; a length one past the span's handed to a
+callee; a dropped call to an asserting callee; a dropped per-iteration
+assert that no witness reaches, a moved one, a dropped header assert and
+a dropped assert after the loop; a guard sunk below a loop; a guard kept
+on one side of a fork only; a scale that does not undo its quotient; and
+the positive controls, in-body elision among them.
+`asm/trap_domain_mechanisms_test.go` holds the bodies built against the
+deciding mechanisms themselves, each of which a mistake in one mechanism
+would prove: for the hoisted-guard premise, a guard between two loops
+(after the first loop's stores) and a guard on a sibling branch that does
+not dominate the loop; for the first-iteration projection, a machine loop
+guarded in its first iteration only against a source that asserts on
+every input, one guarded in every iteration but the first, and a rotated
+loop with each; for the returning-end decision, sixteen forks merged at
+their joins with the assert dropped or on the wrong side, and a guard
+missing on one of three returning paths; for the witness search, a body
+whose Oak run traps on a package cell the witness does not bind, which
+must be `witness-checked` and never a mismatch.
 
 **Summarized-loop trap admission (2026-09-17).** The same rare-trap
 counterexample existed at iteration 1234: the loop summarizer dropped the
