@@ -102,7 +102,7 @@ theorem saved_outside (m : Memory) (b : Nat) (r : Registers) (a : Nat) (apart : 
     saved m b r a = m a := by
   simp (disch := omega) only [saved,Oak.AArch64SpillMemory.store_outside]
 
-private theorem saved_load (m : Memory) (b : Nat) (r : Registers) (addr len : Nat)
+theorem saved_load (m : Memory) (b : Nat) (r : Registers) (addr len : Nat)
     (apart : addr+len≤b ∨ b+72≤addr) :
     loadBytes len (saved m b r) addr = loadBytes len m addr := by
   simp (disch := omega) only [saved,Oak.AArch64SpillMemory.load_disjoint]
@@ -116,7 +116,7 @@ theorem saved_represents {m ptr a} (b : Nat) (r : Registers) (p : Represents m p
   rw [saved_load _ _ _ _ _ (by omega)]
   exact p i hi
 
-private theorem load_saved (m : Memory) (b : Nat) (r : Registers) {i : Nat} (valid : i<9) :
+theorem load_saved (m : Memory) (b : Nat) (r : Registers) {i : Nat} (valid : i<9) :
     loadBytes 8 (saved m b r) (b+8*i) = r (BitVec.ofNat 5 (19+i)) := by
   have atSlot (m : Memory) (a : Nat) (v : BitVec 64) : loadBytes 8 (storeBytes 8 m a v) a = v :=
     Oak.AArch64SpillMemory.load_store .x64 m a v
@@ -124,7 +124,7 @@ private theorem load_saved (m : Memory) (b : Nat) (r : Registers) {i : Nat} (val
   rcases choices with h|h|h|h|h|h|h|h|h <;> subst i <;>
     simp (disch := omega) [saved,Oak.AArch64SpillMemory.load_disjoint,atSlot]
 
-private def homes (r : Registers) :=
+def homes (r : Registers) :=
   let r := writeReg r 19 (r 0#5)
   let r := writeReg r 20 (r 1#5)
   let r := writeW r 21 (readW r 2#5)
@@ -144,7 +144,7 @@ private theorem prologue (origin : BitVec 64) (m : Memory) (b : Nat) (r : Regist
       all_goals split <;> first | omega | rfl
   rfl
 
-private theorem run_add (code : Array (BitVec 32)) (origin : BitVec 64) (i j : Nat) (s : State) :
+theorem run_add (code : Array (BitVec 32)) (origin : BitVec 64) (i j : Nat) (s : State) :
     run code origin (i+j) s = (run code origin i s).bind (run code origin j) := by
   induction i generalizing s with
   | zero => simp [run]
@@ -245,7 +245,7 @@ structure Inputs (l : Oak.CNFEmission.Layout) (a : Array UInt32) (m : Memory)
 def keyState (origin : BitVec 64) (s : State) : ARM64Key.State :=
   ⟨s.regs,origin+s.pc,BitVec.ofNat 64 s.sp,0⟩
 
-private theorem physical_homes {l a m b r} (p : Inputs l a m b r) (origin : BitVec 64) :
+theorem physical_homes {l a m b r} (p : Inputs l a m b r) (origin : BitVec 64) :
     let s := keyState origin ⟨homes r,b,saved m b r,60⟩
     ARM64Key.Physical l a s (saved m b r) ∧ ARM64Hit.Descriptors l (saved m b r) s.regs := by
   have layout (off : Nat) (bound : off+4≤24) :
@@ -279,16 +279,18 @@ theorem unequal_return {l a m b r k last} (origin : BitVec 64) (p : Inputs l a m
     (∃ out, returningHit origin k ⟨r,b+80,m,0⟩ = some out ∧
       out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧ out.sp = b+80 ∧
       (origin+60+BitVec.ofNat 64 ARM64Hit.tailOffset)+out.pc = r 30#5 ∧
-      out.mem = saved m b r ∧ Represents out.mem (r 1#5).toNat a) ∧
+      out.mem = saved m b r ∧ Represents out.mem (r 1#5).toNat a ∧
+      ARM64Hit.Reloaded (saved m b r) b (homes r) out.regs) ∧
     Oak.CNFEmission.mk l a (read r 3#5) (read r 4#5) (read r 5#5) (fuel+2+k) = some (edge,a) := by
   let s := keyState origin ⟨homes r,b,saved m b r,60⟩
   have bsp : s.sp.toNat=b := by
     change b % (2^64) = b
     exact Nat.mod_eq_of_lt (by omega)
   obtain ⟨phys,desc⟩ := physical_homes p origin
-  obtain ⟨⟨out,finish,result,sp,ret,frame⟩,source⟩ := ARM64Miss.home_hit s phys desc g space different path hit
+  obtain ⟨⟨out,finish,result,sp,ret,frame,reloaded⟩,source⟩ := ARM64Miss.home_hit s phys desc g space different path hit
     (bsp ▸ aligned) (bsp ▸ room) fuel
-  refine ⟨⟨out,?_,result,bsp ▸ sp,ret,frame,frame ▸ saved_represents b r p.represented p.spanApart⟩,source⟩
+  refine ⟨⟨out,?_,result,bsp ▸ sp,ret,frame,frame ▸ saved_represents b r p.represented p.spanApart,
+    bsp ▸ reloaded⟩,source⟩
   simp only [returningHit,entry_branch _ _ _ _ aligned room,if_neg different,Option.bind_eq_bind,Option.bind_some]
   exact finish
 

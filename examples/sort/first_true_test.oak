@@ -1,0 +1,78 @@
+package main
+
+import(testing)
+import("sort")
+import("bytes")
+
+// An index over packed, sorted byte keys. Both the arena and the lookup key
+// are borrowed. offsets has one terminal entry past the last key.
+find_label: (arena: []u8, offsets: []u32, needle: []u8): u32 {
+  assert(len(offsets) > u32(0))
+  sort.sort_first_true(len(offsets) - u32(1), fn(i: u32): Bool =
+    bytes.order(arena[offsets[i]:offsets[i+u32(1)]], needle) != Ordering.Less)
+}
+
+find_cut: (n: u32, cut: u32): u32 =
+  sort.sort_first_true(n, fn(i: u32): Bool {
+    assert(i < n)
+    i >= cut
+  })
+
+TestFirstTrue: (): () {
+  n: u32 = 0
+  while n <= u32(64) {
+    cut: u32 = 0
+    while cut <= n + u32(1) {
+      test_check_eq_u32(find_cut(n, cut), cut < n ? cut | n, u32(150))
+      cut = cut + u32(1)
+    }
+    n = n + u32(1)
+  }
+  largest: u32 = u32(0xffffffff)
+  test_check_eq_u32(find_cut(largest, u32(0)), u32(0), u32(151))
+  test_check_eq_u32(find_cut(largest, u32(0x80000000)), u32(0x80000000), u32(152))
+  test_check_eq_u32(find_cut(largest, largest-u32(1)), largest-u32(1), u32(153))
+  test_check_eq_u32(find_cut(largest, largest), largest, u32(154))
+  packed: [5]u8 = [0, 0, 255, 0, 255]
+  ends: [5]u32 = [0, 0, 1, 3, 5]
+  arena: []u8 = view(&packed)
+  offsets: []u32 = view(&ends)
+  test_check_eq_u32(find_label(arena, offsets, arena[0:0]), u32(0), u32(155))
+  test_check_eq_u32(find_label(arena, offsets, arena[3:5]), u32(2), u32(156))
+  test_check_eq_u32(find_label(arena, offsets[2:5], arena[2:3]), u32(2), u32(157))
+}
+
+PropertyFirstTrue: (tape: []u8): () {
+  choices: [1]TestChoices
+  n: u32 = test_u32(span(&choices), tape)
+  cut: u32 = test_u32(span(&choices), tape)
+  test_check_eq_u32(find_cut(n, cut), cut < n ? cut | n, u32(158))
+}
+
+// Search a subindex containing empty and one-byte keys with a borrowed
+// needle of arbitrary length. A linear scan supplies the reference index.
+FuzzFirstTrue: (tape: []u8): () {
+  choices: [1]TestChoices
+  packed: [64]u8
+  ends: [66]u32
+  n: u32 = len(tape) < u32(64) ? len(tape) | u32(64)
+  i: u32 = 0
+  while i < n {
+    packed[i] = tape[i]
+    ends[i+u32(2)] = i+u32(1)
+    i = i+u32(1)
+  }
+  sort.sort_span(span(&packed)[0:n])
+  start: u32 = test_range(span(&choices), tape, u32(0), n+u32(1))
+  end: u32 = test_range(span(&choices), tape, start, n+u32(1))
+  offsets: []u32 = view(&ends)[start:end+u32(1)]
+  arena: []u8 = view(&packed)[0:n]
+  x: u32 = test_range(span(&choices), tape, u32(0), len(tape))
+  y: u32 = test_range(span(&choices), tape, x, len(tape))
+  needle: []u8 = tape[x:y]
+  at: u32 = 0
+  while at < end-start && bytes.order(arena[offsets[at]:offsets[at+u32(1)]], needle) == Ordering.Less {
+    at = at + u32(1)
+  }
+  test_check_eq_u32(find_label(arena, offsets, needle), at, u32(159))
+}

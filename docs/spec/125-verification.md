@@ -403,8 +403,20 @@ result. Given the encoding of that obligation and a checked allocation
 trace, a proven fold or an accepted clause proof gives equal outcomes.
 Lean also proves the reader's two-width complement rule for signed widening
 and the sign-extension/truncation round trip for any ordered pair of widths.
-The source reader and its correspondence to the formal inputs remain
-executable checks. [Lean statement and proof](../../spec/lean/Oak/ScalarTranslation.lean)
+[Boolean outcome theorem](../../spec/lean/Oak/ScalarTranslation.lean)
+
+For unsigned `u8`, `u16`, `u32` and `u64`, Lean proves that literals,
+parameters, widening and wrapping addition have the same value in the source
+model and in the reader's term model. The proof covers all six comparisons.
+For assertions, Boolean branches and short-circuit OR with total guards, it
+also proves that a trap term fires exactly when evaluation reaches a failing
+assertion. Formal CI projects the checked Go AST and the actual reader terms
+separately and checks their agreement on all sixteen operand-width pairs,
+the widening laws and the guarded assertion fixture. The Go frontend and
+those projections remain trusted. Composing this result with the Boolean
+outcome theorem still requires evidence that the actual bit projection and
+gate encoding preserve the claim and traps.
+[Unsigned source proof](../../spec/lean/Oak/ScalarSourceTerms.lean) · [Go correspondence test](../../asm/scalar_source_lean_test.go)
 
 ### Offline mixed-width rewrite pilot
 
@@ -1615,9 +1627,11 @@ right DNF. Containment is then one mask test.
 `dnf_covered_exact` checks each bit against the clause-by-clause search.
 On rejection, `decide_complete` verifies the returned countermodel and
 `dnf_countermodel_first` verifies that every earlier left clause was covered.
-The Lean module `Oak.BoundedLattice` checks coverage, decision and witness
-properties of the extracted Oak functions for any fuel of at least nine.
-These bitvector proofs use Lean’s standard `bv_decide` native LRAT replay.
+The Lean module `Oak.BoundedLattice` checks that the extracted countermodel
+equals an ascending scan of the eight uncovered bits, including zero on the
+empty mask. This equality uses kernel reduction and holds for any fuel.
+The coverage, decision and witness proofs use Lean’s standard `bv_decide`
+native LRAT replay. The reference clause-coverage loop needs nine fuel.
 
 | Lean law | Oak theorem (`spec/oak/lattice.oak`) | Rung |
 | --- | --- | --- |

@@ -1,0 +1,1441 @@
+{
+  "base": "0dd8313e70606be8a02d6d758b500f4f9fe0dce9",
+  "candidate": "126b0140c0d1fb7f082822da9112e9b323aa2ee7",
+  "platform": "Darwin 25.6.0 arm64",
+  "chip": "Apple M5 Max",
+  "build": "OAKCACHE=off oak build --native of prove/solver with prove/solver/hosted/main.oak as entry. Both sides select the recorded OAK_NATIVE_ONLY worker set and link other workers via the hosted backend.",
+  "method": "Fresh solver process per sample. Set OAK_SOLVER_MODE=prove, OAK_PROVE_FILE to the complete named source, and OAK_PROVE_CASES=65536. Warm each pair of input and binary. Every timed public output must byte-match the first two lines of an independently Go-cross-checked oak prove --solver self --cross go report. CPU is wait4 user plus system, wall from the monotonic clock, instructions and cycles from Darwin process resource usage. Pair deltas compare each candidate to its matched baseline.",
+  "metric_columns": [
+    "median_baseline",
+    "median_candidate",
+    "median_paired_percent",
+    "pairs_candidate_lower",
+    "95pct_sign_interval_low_percent",
+    "95pct_sign_interval_high_percent"
+  ],
+  "builds": {
+    "base2": {
+      "sha256": "87dc1e0f194417436134ff53824eea5bda5253c4e1141b1ac9c37d4b1c8e116f",
+      "direct_workers": {
+        "mk": "not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "bdd_apply": "not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75"
+      },
+      "bdd_apply_instructions": 548,
+      "bdd_apply_sp_accesses": 56,
+      "bdd_apply_frame_bytes": 272
+    },
+    "params2": {
+      "sha256": "b886c5c4fb6c40cc4cb48a6848134a62f4dc501220ed8393a4a01a9f2cb51818",
+      "direct_workers": {
+        "mk": "not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "bdd_apply": "not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75"
+      },
+      "bdd_apply_instructions": 535,
+      "bdd_apply_sp_accesses": 42,
+      "bdd_apply_frame_bytes": 240
+    },
+    "pairs2": {
+      "sha256": "5ab7da13e1574690dbe73a0400546c7b0c0d9d9c3c54655bc6c2400c92aae17c",
+      "direct_workers": {
+        "mk": "not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "bdd_apply": "not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75"
+      },
+      "bdd_apply_instructions": 542,
+      "bdd_apply_sp_accesses": 50,
+      "bdd_apply_frame_bytes": 272
+    },
+    "zero2": {
+      "sha256": "1af33aa8e3515d28a0a625dc3f2ff9b2d51462efd4bbdea7ad01241603f4c7c9",
+      "direct_workers": {
+        "mk": "not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "bdd_apply": "not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75"
+      },
+      "bdd_apply_instructions": 543,
+      "bdd_apply_sp_accesses": 56,
+      "bdd_apply_frame_bytes": 272
+    },
+    "initializer2": {
+      "sha256": "e6521694d02ac40fafe842ce09a70ced45f8e2a677f661c48ad17f5d13e3c06e",
+      "direct_workers": {
+        "mk": "not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "bdd_apply": "not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75"
+      },
+      "bdd_apply_instructions": 548,
+      "bdd_apply_sp_accesses": 56,
+      "bdd_apply_frame_bytes": 272
+    },
+    "base12": {
+      "sha256": "91c792be156083307b6e46f9ccce0b247bbeb23c4b09612cbcec25e2afa23ecd",
+      "direct_workers": {
+        "mk": "not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "bdd_apply": "not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "sat_watch": "proven equal to its Oak body in the span memory it writes (mem)",
+        "sat_propagate": "agrees with its Oak body on 96 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_heap_up": "proven equal to its Oak body at the bit level \u2014 data-dependent loop coupled inductively (i\u2194r7, done\u2194r9) and the span memory it writes (mem) [using spelling rules: mask_cover]",
+        "sat_heap_down": "proven equal to its Oak body at the bit level \u2014 2 nested data-dependent loops coupled inductively (done\u2194r19, i\u2194r15, j\u2194r24, r23 = best_rank + (((((at lo ((n add 2) shr 2)) ? (loop1.mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295) : (mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295)) shl 32) or ((4294967295 sub ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))])) and 4294967295)) sub ((((at lo ((n add 2) shr 2)) ? (loop1.mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295) : ((at lo ((n add 2) shr 2)) ? (mem[(activity_at add loop1.mem[(heap_at add ((loop1.i shl 2) add 1))])] and 4294967295) : (mem[(activity_at add mem[(heap_at add ((loop1.i shl 2) add 1))])] and 4294967295))) shl 32) or ((4294967295 sub ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))])) and 4294967295))), best\u2194r21, child\u2194r22) and the span memory it writes (mem) [using spelling rules: mask_view, mask_idempotent, mask_cover]",
+        "sat_mark_clause": "agrees with its Oak body on 120 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_analyze_from": "agrees with its Oak body on 75 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_subsume": "not verified (a store to package global out_len in a loop body (in a loop body)) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "sat_record_word": "proven equal to its Oak body in the span memory it writes (mem)",
+        "sat_record_words": "agrees with its Oak body on 120 concrete inputs (evidence, not proof: the conditions for reaching loop 1 were not proven equal)",
+        "sat_record_learnt": "agrees with its Oak body on 138 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)"
+      },
+      "bdd_apply_instructions": 548,
+      "bdd_apply_sp_accesses": 56,
+      "bdd_apply_frame_bytes": 272
+    },
+    "params12": {
+      "sha256": "d0ca25085030a31d67910e41232c835a5f2b233a85aca3c46b766f6e947c1f7a",
+      "direct_workers": {
+        "mk": "not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "bdd_apply": "not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "sat_watch": "proven equal to its Oak body in the span memory it writes (mem)",
+        "sat_propagate": "agrees with its Oak body on 96 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_heap_up": "proven equal to its Oak body at the bit level \u2014 data-dependent loop coupled inductively (i\u2194r7, done\u2194r9) and the span memory it writes (mem) [using spelling rules: mask_cover]",
+        "sat_heap_down": "proven equal to its Oak body at the bit level \u2014 2 nested data-dependent loops coupled inductively (done\u2194r19, i\u2194r15, j\u2194r24, r23 = best_rank + (((((at lo ((n add 2) shr 2)) ? (loop1.mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295) : (mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295)) shl 32) or ((4294967295 sub ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))])) and 4294967295)) sub ((((at lo ((n add 2) shr 2)) ? (loop1.mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295) : ((at lo ((n add 2) shr 2)) ? (mem[(activity_at add loop1.mem[(heap_at add ((loop1.i shl 2) add 1))])] and 4294967295) : (mem[(activity_at add mem[(heap_at add ((loop1.i shl 2) add 1))])] and 4294967295))) shl 32) or ((4294967295 sub ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))])) and 4294967295))), best\u2194r21, child\u2194r22) and the span memory it writes (mem) [using spelling rules: mask_view, mask_idempotent, mask_cover]",
+        "sat_mark_clause": "agrees with its Oak body on 120 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_analyze_from": "agrees with its Oak body on 75 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_subsume": "not verified (a store to package global out_len in a loop body (in a loop body)) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "sat_record_word": "proven equal to its Oak body in the span memory it writes (mem)",
+        "sat_record_words": "agrees with its Oak body on 120 concrete inputs (evidence, not proof: the conditions for reaching loop 1 were not proven equal)",
+        "sat_record_learnt": "agrees with its Oak body on 138 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)"
+      },
+      "bdd_apply_instructions": 535,
+      "bdd_apply_sp_accesses": 42,
+      "bdd_apply_frame_bytes": 240
+    },
+    "pairs12": {
+      "sha256": "ddfa6d57f9d270467ddfac62c9a75dd5e5e821f8e4f7974b953ddbfab7b01ed0",
+      "direct_workers": {
+        "mk": "not verified (the loop proof's diagram budget ran out in the coupling search, no completed witness) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "bdd_apply": "not verified (a call to work_tick whose body contains a call to work_tick_polled whose body contains a call to cancel_tick whose body contains a call to cancel_poll whose body contains a local of type c.Int64) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "sat_watch": "proven equal to its Oak body in the span memory it writes (mem)",
+        "sat_propagate": "agrees with its Oak body on 96 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_heap_up": "proven equal to its Oak body at the bit level \u2014 data-dependent loop coupled inductively (i\u2194r7, done\u2194r9) and the span memory it writes (mem) [using spelling rules: mask_cover]",
+        "sat_heap_down": "proven equal to its Oak body at the bit level \u2014 2 nested data-dependent loops coupled inductively (done\u2194r19, i\u2194r15, j\u2194r24, r23 = best_rank + (((((at lo ((n add 2) shr 2)) ? (loop1.mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295) : (mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295)) shl 32) or ((4294967295 sub ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))])) and 4294967295)) sub ((((at lo ((n add 2) shr 2)) ? (loop1.mem[(activity_at add ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))]))] and 4294967295) : ((at lo ((n add 2) shr 2)) ? (mem[(activity_at add loop1.mem[(heap_at add ((loop1.i shl 2) add 1))])] and 4294967295) : (mem[(activity_at add mem[(heap_at add ((loop1.i shl 2) add 1))])] and 4294967295))) shl 32) or ((4294967295 sub ((at lo ((n add 2) shr 2)) ? loop1.mem[(heap_at add ((loop1.i shl 2) add 1))] : mem[(heap_at add ((loop1.i shl 2) add 1))])) and 4294967295))), best\u2194r21, child\u2194r22) and the span memory it writes (mem) [using spelling rules: mask_view, mask_idempotent, mask_cover]",
+        "sat_mark_clause": "agrees with its Oak body on 120 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_analyze_from": "agrees with its Oak body on 75 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)",
+        "sat_subsume": "not verified (a store to package global out_len in a loop body (in a loop body)) \u2014 trusted per docs/spec/94-assembler.md \u00a75",
+        "sat_record_word": "proven equal to its Oak body in the span memory it writes (mem)",
+        "sat_record_words": "agrees with its Oak body on 120 concrete inputs (evidence, not proof: the conditions for reaching loop 1 were not proven equal)",
+        "sat_record_learnt": "agrees with its Oak body on 138 concrete inputs (evidence, not proof: the loop proof's diagram budget ran out in the coupling search)"
+      },
+      "bdd_apply_instructions": 542,
+      "bdd_apply_sp_accesses": 50,
+      "bdd_apply_frame_bytes": 272
+    }
+  },
+  "series": {
+    "screen": {
+      "binaries": [
+        "base2",
+        "params2",
+        "pairs2",
+        "zero2"
+      ],
+      "pairs_per_input": 8,
+      "seed": 274935,
+      "summary": {
+        "params2": {
+          "is_subtype_complete": {
+            "cpu_us": [
+              1161829.5,
+              1157231.5,
+              -1.955,
+              5,
+              -4.264,
+              3.776
+            ],
+            "elapsed_us": [
+              2975728.5,
+              3122808.5,
+              -3.539,
+              5,
+              -33.195,
+              15.244
+            ],
+            "instructions": [
+              5810627819.5,
+              5772163873.0,
+              -0.715,
+              8,
+              -1.731,
+              -0.183
+            ],
+            "cycles": [
+              3780969666.0,
+              3811903957.5,
+              -0.318,
+              4,
+              -11.601,
+              8.607
+            ]
+          },
+          "is_subtype_sound": {
+            "cpu_us": [
+              582324.0,
+              575457.0,
+              -1.162,
+              7,
+              -3.76,
+              0.708
+            ],
+            "elapsed_us": [
+              1494110.5,
+              1396145.5,
+              -3.774,
+              4,
+              -13.555,
+              30.129
+            ],
+            "instructions": [
+              3211961828.0,
+              3174005141.5,
+              -1.126,
+              8,
+              -1.386,
+              -0.692
+            ],
+            "cycles": [
+              1882135487.5,
+              1821907402.0,
+              -2.453,
+              7,
+              -6.15,
+              0.139
+            ]
+          }
+        },
+        "pairs2": {
+          "is_subtype_complete": {
+            "cpu_us": [
+              1161829.5,
+              1142430.5,
+              -1.45,
+              4,
+              -6.17,
+              2.554
+            ],
+            "elapsed_us": [
+              2975728.5,
+              2801867.5,
+              -19.309,
+              5,
+              -55.321,
+              17.169
+            ],
+            "instructions": [
+              5810627819.5,
+              5791359106.0,
+              -0.526,
+              6,
+              -0.627,
+              0.405
+            ],
+            "cycles": [
+              3780969666.0,
+              3693587419.0,
+              -2.226,
+              4,
+              -13.027,
+              2.143
+            ]
+          },
+          "is_subtype_sound": {
+            "cpu_us": [
+              582324.0,
+              576398.5,
+              -1.523,
+              5,
+              -7.523,
+              3.109
+            ],
+            "elapsed_us": [
+              1494110.5,
+              1370708.0,
+              -3.353,
+              6,
+              -29.603,
+              26.633
+            ],
+            "instructions": [
+              3211961828.0,
+              3194786947.0,
+              -0.575,
+              6,
+              -0.744,
+              0.185
+            ],
+            "cycles": [
+              1882135487.5,
+              1813070176.0,
+              -1.157,
+              4,
+              -11.861,
+              5.947
+            ]
+          }
+        },
+        "zero2": {
+          "is_subtype_complete": {
+            "cpu_us": [
+              1161829.5,
+              1147352.0,
+              -0.692,
+              5,
+              -5.389,
+              5.885
+            ],
+            "elapsed_us": [
+              2975728.5,
+              3319557.5,
+              -7.31,
+              6,
+              -35.118,
+              83.388
+            ],
+            "instructions": [
+              5810627819.5,
+              5770146894.0,
+              -0.656,
+              7,
+              -1.412,
+              0.122
+            ],
+            "cycles": [
+              3780969666.0,
+              3753120108.0,
+              -2.406,
+              5,
+              -8.084,
+              6.373
+            ]
+          },
+          "is_subtype_sound": {
+            "cpu_us": [
+              582324.0,
+              594220.5,
+              1.248,
+              3,
+              -2.978,
+              5.365
+            ],
+            "elapsed_us": [
+              1494110.5,
+              1515289.0,
+              0.7,
+              4,
+              -21.765,
+              21.12
+            ],
+            "instructions": [
+              3211961828.0,
+              3184506564.5,
+              -0.832,
+              7,
+              -1.415,
+              0.196
+            ],
+            "cycles": [
+              1882135487.5,
+              1934988935.5,
+              2.161,
+              3,
+              -4.859,
+              11.001
+            ]
+          }
+        }
+      }
+    },
+    "init-screen": {
+      "binaries": [
+        "base2",
+        "initializer2"
+      ],
+      "pairs_per_input": 8,
+      "seed": 438176,
+      "summary": {
+        "initializer2": {
+          "is_subtype_complete": {
+            "cpu_us": [
+              1044930.0,
+              1051799.5,
+              0.978,
+              3,
+              -2.275,
+              7.835
+            ],
+            "elapsed_us": [
+              1434381.5,
+              1453099.0,
+              4.975,
+              2,
+              -7.317,
+              38.459
+            ],
+            "instructions": [
+              5742169997.5,
+              5745758484.0,
+              0.037,
+              3,
+              -0.133,
+              0.26
+            ],
+            "cycles": [
+              3596647921.5,
+              3646422446.5,
+              0.797,
+              3,
+              -2.053,
+              8.505
+            ]
+          },
+          "is_subtype_sound": {
+            "cpu_us": [
+              527039.5,
+              525725.5,
+              0.495,
+              4,
+              -10.968,
+              11.612
+            ],
+            "elapsed_us": [
+              666985.0,
+              663717.0,
+              1.174,
+              4,
+              -53.067,
+              62.92
+            ],
+            "instructions": [
+              3172240693.0,
+              3170713308.0,
+              -0.016,
+              4,
+              -0.275,
+              0.293
+            ],
+            "cycles": [
+              1782896761.5,
+              1753851861.5,
+              0.738,
+              4,
+              -17.998,
+              20.845
+            ]
+          }
+        }
+      }
+    },
+    "holdout": {
+      "binaries": [
+        "base12",
+        "params12",
+        "pairs12"
+      ],
+      "pairs_per_input": 24,
+      "seed": 921347,
+      "summary": {
+        "params12": {
+          "is_subtype_complete": {
+            "cpu_us": [
+              1012978.0,
+              1009506.0,
+              -2.406,
+              13,
+              -4.248,
+              0.829
+            ],
+            "elapsed_us": [
+              1126886.0,
+              1143183.0,
+              -4.192,
+              16,
+              -11.078,
+              4.837
+            ],
+            "instructions": [
+              5778934944.0,
+              5723851917.5,
+              -0.902,
+              24,
+              -0.978,
+              -0.816
+            ],
+            "cycles": [
+              3642165686.5,
+              3570191953.5,
+              -2.343,
+              15,
+              -5.137,
+              1.331
+            ]
+          },
+          "is_subtype_sound": {
+            "cpu_us": [
+              530665.5,
+              518818.0,
+              -2.1,
+              16,
+              -5.132,
+              1.917
+            ],
+            "elapsed_us": [
+              579900.5,
+              559602.5,
+              -0.14,
+              12,
+              -12.074,
+              3.645
+            ],
+            "instructions": [
+              3219322273.0,
+              3186494688.5,
+              -1.03,
+              24,
+              -1.079,
+              -0.995
+            ],
+            "cycles": [
+              1833116338.0,
+              1824053473.0,
+              -0.608,
+              13,
+              -8.378,
+              5.346
+            ]
+          },
+          "align_up_minimal_8": {
+            "cpu_us": [
+              5588.0,
+              5258.0,
+              -4.015,
+              17,
+              -9.666,
+              1.692
+            ],
+            "elapsed_us": [
+              11083.0,
+              9967.0,
+              -5.587,
+              14,
+              -11.53,
+              5.042
+            ],
+            "instructions": [
+              59889548.0,
+              59760860.5,
+              -0.11,
+              16,
+              -0.327,
+              0.054
+            ],
+            "cycles": [
+              19630490.5,
+              20065429.5,
+              0.265,
+              12,
+              -5.772,
+              3.96
+            ]
+          },
+          "offset_under_bound": {
+            "cpu_us": [
+              150974.5,
+              150743.5,
+              -0.872,
+              15,
+              -3.784,
+              1.666
+            ],
+            "elapsed_us": [
+              167034.5,
+              167325.0,
+              -0.858,
+              13,
+              -5.106,
+              4.158
+            ],
+            "instructions": [
+              1417494982.0,
+              1410879716.0,
+              -0.491,
+              24,
+              -0.519,
+              -0.46
+            ],
+            "cycles": [
+              528785080.0,
+              511294372.5,
+              -2.571,
+              15,
+              -4.891,
+              0.97
+            ]
+          },
+          "subtraction_under_bounds": {
+            "cpu_us": [
+              293277.0,
+              292851.5,
+              -0.289,
+              13,
+              -1.123,
+              0.948
+            ],
+            "elapsed_us": [
+              327557.0,
+              317081.0,
+              -0.615,
+              13,
+              -5.098,
+              3.593
+            ],
+            "instructions": [
+              2885200047.5,
+              2873647852.0,
+              -0.402,
+              24,
+              -0.435,
+              -0.381
+            ],
+            "cycles": [
+              1019327543.0,
+              1009139191.0,
+              -0.704,
+              15,
+              -2.68,
+              0.64
+            ]
+          }
+        },
+        "pairs12": {
+          "is_subtype_complete": {
+            "cpu_us": [
+              1012978.0,
+              1018374.5,
+              -0.403,
+              15,
+              -3.698,
+              2.116
+            ],
+            "elapsed_us": [
+              1126886.0,
+              1227406.0,
+              0.471,
+              12,
+              -11.801,
+              4.507
+            ],
+            "instructions": [
+              5778934944.0,
+              5757017215.0,
+              -0.361,
+              24,
+              -0.396,
+              -0.303
+            ],
+            "cycles": [
+              3642165686.5,
+              3567016376.0,
+              -1.24,
+              14,
+              -4.287,
+              1.501
+            ]
+          },
+          "is_subtype_sound": {
+            "cpu_us": [
+              530665.5,
+              511965.0,
+              -1.641,
+              15,
+              -5.465,
+              1.428
+            ],
+            "elapsed_us": [
+              579900.5,
+              547540.5,
+              -2.01,
+              16,
+              -10.933,
+              1.053
+            ],
+            "instructions": [
+              3219322273.0,
+              3205013176.5,
+              -0.478,
+              24,
+              -0.521,
+              -0.419
+            ],
+            "cycles": [
+              1833116338.0,
+              1812006126.0,
+              -1.645,
+              17,
+              -4.808,
+              0.572
+            ]
+          },
+          "align_up_minimal_8": {
+            "cpu_us": [
+              5588.0,
+              5553.5,
+              -2.015,
+              13,
+              -7.302,
+              8.079
+            ],
+            "elapsed_us": [
+              11083.0,
+              11436.5,
+              1.789,
+              10,
+              -8.94,
+              11.213
+            ],
+            "instructions": [
+              59889548.0,
+              59405485.0,
+              -0.79,
+              23,
+              -0.932,
+              -0.634
+            ],
+            "cycles": [
+              19630490.5,
+              19336229.0,
+              1.535,
+              10,
+              -8.778,
+              7.312
+            ]
+          },
+          "offset_under_bound": {
+            "cpu_us": [
+              150974.5,
+              150674.0,
+              0.043,
+              11,
+              -1.451,
+              1.933
+            ],
+            "elapsed_us": [
+              167034.5,
+              161611.0,
+              0.575,
+              11,
+              -6.44,
+              3.499
+            ],
+            "instructions": [
+              1417494982.0,
+              1402674659.0,
+              -1.027,
+              24,
+              -1.099,
+              -0.983
+            ],
+            "cycles": [
+              528785080.0,
+              508100660.0,
+              -2.221,
+              16,
+              -4.314,
+              0.886
+            ]
+          },
+          "subtraction_under_bounds": {
+            "cpu_us": [
+              293277.0,
+              298017.0,
+              1.253,
+              7,
+              -0.784,
+              2.634
+            ],
+            "elapsed_us": [
+              327557.0,
+              324874.0,
+              2.134,
+              7,
+              -2.124,
+              4.634
+            ],
+            "instructions": [
+              2885200047.5,
+              2853893683.5,
+              -1.076,
+              24,
+              -1.144,
+              -1.053
+            ],
+            "cycles": [
+              1019327543.0,
+              1021392840.0,
+              0.043,
+              12,
+              -2.797,
+              2.55
+            ]
+          }
+        }
+      }
+    },
+    "confirm": {
+      "binaries": [
+        "base12",
+        "params12"
+      ],
+      "pairs_per_input": 48,
+      "seed": 486137,
+      "summary": {
+        "params12": {
+          "is_subtype_complete": {
+            "cpu_us": [
+              1066765.5,
+              1054266.5,
+              -1.05,
+              30,
+              -2.026,
+              0.614
+            ],
+            "elapsed_us": [
+              1523841.5,
+              1502386.0,
+              -0.228,
+              25,
+              -5.53,
+              4.477
+            ],
+            "instructions": [
+              5782985722.5,
+              5732013182.0,
+              -0.883,
+              48,
+              -0.935,
+              -0.833
+            ],
+            "cycles": [
+              3740457670.0,
+              3675640900.5,
+              0.051,
+              24,
+              -2.026,
+              1.744
+            ]
+          },
+          "is_subtype_sound": {
+            "cpu_us": [
+              538095.0,
+              535695.0,
+              0.222,
+              23,
+              -2.505,
+              1.473
+            ],
+            "elapsed_us": [
+              708993.5,
+              709485.0,
+              1.084,
+              20,
+              -2.79,
+              6.695
+            ],
+            "instructions": [
+              3221862551.5,
+              3189118563.0,
+              -1.011,
+              48,
+              -1.042,
+              -0.957
+            ],
+            "cycles": [
+              1858559157.5,
+              1836658147.0,
+              0.717,
+              22,
+              -2.654,
+              3.182
+            ]
+          }
+        }
+      }
+    }
+  },
+  "pooled_12_worker_subtype": {
+    "is_subtype_complete": {
+      "cpu_us": [
+        1041727.0,
+        1039320.5,
+        -1.143,
+        43,
+        -2.033,
+        0.263
+      ],
+      "elapsed_us": [
+        1365521.0,
+        1341853.5,
+        -2.267,
+        41,
+        -5.335,
+        2.112
+      ],
+      "instructions": [
+        5781089141.0,
+        5730401692.5,
+        -0.892,
+        72,
+        -0.927,
+        -0.861
+      ],
+      "cycles": [
+        3700462200.0,
+        3647477152.5,
+        -1.429,
+        39,
+        -2.244,
+        1.101
+      ]
+    },
+    "is_subtype_sound": {
+      "cpu_us": [
+        535588.5,
+        527024.5,
+        -0.792,
+        39,
+        -2.505,
+        0.93
+      ],
+      "elapsed_us": [
+        664860.5,
+        653440.5,
+        0.893,
+        32,
+        -1.998,
+        2.643
+      ],
+      "instructions": [
+        3221685249.5,
+        3188053743.5,
+        -1.022,
+        72,
+        -1.037,
+        -0.999
+      ],
+      "cycles": [
+        1854027345.5,
+        1832270804.5,
+        0.354,
+        35,
+        -2.654,
+        2.268
+      ]
+    }
+  },
+  "cases": {
+    "subtraction_under_bounds": {
+      "source_sha256": "10ea84ab683459bfc086cf5f30992b4f43a8b21c9a05661cf763f101c0d8e5d9",
+      "oracle": [
+        "decided   subtraction_under_bounds: at the bit level (85877 BDD nodes); an LRAT certificate of 79726 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ],
+      "source_file": "spec/oak/extents.oak"
+    },
+    "align_up_minimal_8": {
+      "source_sha256": "6203500d1ac4fc027e7b3192546855871a73e173eb1c7bad6647082b324ad001",
+      "oracle": [
+        "decided   align_up_minimal_8: at the bit level (2098 BDD nodes); an LRAT certificate of 2921 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ],
+      "source_file": "spec/oak/layout.oak"
+    },
+    "offset_under_bound": {
+      "source_sha256": "d4ac61b660757142a29c8e304da0d455a07dce638a1b41ee387e157e878f1132",
+      "oracle": [
+        "decided   offset_under_bound: at the bit level (70097 BDD nodes); an LRAT certificate of 42412 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ],
+      "source_file": "spec/oak/extents.oak"
+    },
+    "is_subtype_sound": {
+      "source_sha256": "8afab115d76551ac8aef3849a4758eeb4a01d906f2cdf5618df7f68d35a628d8",
+      "oracle": [
+        "decided   is_subtype_sound: at the bit level (481062 BDD nodes, parameters in blocks); an LRAT certificate of 13713 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ],
+      "source_file": "spec/oak/lattice.oak"
+    },
+    "is_subtype_complete": {
+      "source_sha256": "36faa366ec9db1f85e5d6766daff79472d08906dfa5e755ac37809add68771d8",
+      "oracle": [
+        "decided   is_subtype_complete: at the bit level (1100045 BDD nodes, parameters in blocks); an LRAT certificate of 12773 steps, lowered to clauses in Oak and checked in Oak",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ],
+      "source_file": "spec/oak/lattice.oak"
+    }
+  },
+  "source_extraction": "Each named Oak file is reproduced byte-for-byte by deleting its other single-line theorem declarations, retaining all other lines.",
+  "screening_candidates": {
+    "params": "Return a scalar parameter home in x19 through x28 to the allocator after its last enclosing statement in a calling function. Exclude self-recursive bodies. The entry and exit calling convention is the same.",
+    "pairs": "Pair adjacent eight-byte caller-save words at encodable offsets across genuine calls. Experimental.",
+    "zero": "Select CBZ and CBNZ for unsigned <= 0 and > 0 branch conditions. Experimental.",
+    "initializer": "Release final-use integer register inputs of a let after computing its scalar initializer and before assigning its home. Experimental."
+  },
+  "checks": {
+    "machine": "TestNativeParameterLastUse proves 32-bit and 64-bit versions of a two-iteration loop and its following calls against the original Oak body for all initial parameter values, with the callee taken at its Oak body. It verifies that the first parameter register is reused after its last loop iteration. Replacing the next local with zero produces VerdictMismatch. Running the control against the original allocator fails its reuse requirement.",
+    "mk": "The full 576-byte linked mk symbol is identical in all eight tested binaries. TestBDDUniqueARM64KeyWords passes. The matched bytes also passed the upstream CheckBDDUniqueARM64Exhaust.lean kernel gate from 7199acf0.",
+    "compiler": "All nativegen tests and the compiler controls for call liveness, caller homes, sibling tail calls, stack argument trampolines, record span arguments, span calls and integer/vector stack arguments passed.",
+    "solver": "All four screen and three holdout binaries passed the 512-formula bdd_boolean_differential.py oracle at all ten capacity/cancellation settings. The held-out proofs have byte-equal checked public rows, including BDD nodes and LRAT certificate steps. Both recorded subtype LRAT files were reproduced byte for byte for baseline and candidate, independently replayed and checked against the exact formulas."
+  },
+  "profile": {
+    "method": "/usr/bin/sample for 3 seconds at a requested 1 ms interval on the direct-two baseline. The process proved ten separately named copies of the complete subtype theorem in a single Oak source.",
+    "top_Oak_leaves": {
+      "oak_mk": 90,
+      "oak_bdd_apply": 86,
+      "oak_blast_term_kind": 25,
+      "oak_diagram_ite": 20
+    },
+    "note": "The list reports leaf samples in the wall-clock profile."
+  },
+  "host_load_observation": "During the two-binary confirmation, uptime at 10:03 local reported 1-, 5-, and 15-minute load averages of 265.41, 180.37 and 144.48 on 18 logical CPUs. RNG order balances each series. Separate per-series ranges and raw samples show the timing dispersion.",
+  "mk_sha256": {
+    "base2": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+    "params2": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+    "pairs2": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+    "zero2": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+    "initializer2": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+    "base12": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+    "params12": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c",
+    "pairs12": "a2ed2ba8f75b193b3ccb8043f18a7ddb773f381a8c9b3acf0933a6643c17609c"
+  },
+  "certificate_replay": {
+    "is_subtype_complete": {
+      "go": {
+        "additions": 6037,
+        "deletions": 6736,
+        "exact_formula_match": true,
+        "formula": {
+          "bytes": 92768,
+          "clauses": 6690,
+          "sha256": "5cd1eabc92892bd4e8a1dcb81c32608076f9f6161e91ab06352def8f78489285",
+          "vars": 2139
+        },
+        "public_step_count": 12773,
+        "record": {
+          "bytes": 614372,
+          "sha256": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d"
+        },
+        "truncation_rejected": true
+      },
+      "sha256": {
+        "base12": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d",
+        "params12": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d"
+      }
+    },
+    "is_subtype_sound": {
+      "go": {
+        "additions": 7004,
+        "deletions": 6709,
+        "exact_formula_match": true,
+        "formula": {
+          "bytes": 91008,
+          "clauses": 6558,
+          "sha256": "b291100b1ba8f14cc05b9c06db115211eab3f57801c4f2a3943f767f49801007",
+          "vars": 2103
+        },
+        "public_step_count": 13713,
+        "record": {
+          "bytes": 764396,
+          "sha256": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742"
+        },
+        "truncation_rejected": true
+      },
+      "sha256": {
+        "base12": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742",
+        "params12": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742"
+      }
+    }
+  },
+  "boolean_differential": [
+    [
+      2,
+      false,
+      {
+        "2": 512
+      },
+      "2aafb34c6b9461682d63a46df24d449bd0f18965c76a67d74179a5666d587c3a"
+    ],
+    [
+      2,
+      true,
+      {
+        "2": 409
+      },
+      "2744eccb28dd7174f5e8137ef497a1c7f4e0979868e24cab5ae1135b688c5a83"
+    ],
+    [
+      7,
+      false,
+      {
+        "2": 407,
+        "1": 66,
+        "0": 39
+      },
+      "4c614883d43a21cc350e143bb75afd69e6f4c88e7329c4c53ef593d4c38e9b3c"
+    ],
+    [
+      7,
+      true,
+      {
+        "1": 49,
+        "2": 331,
+        "0": 29
+      },
+      "ff5f928c8ceb8358cef3a8b4458d7088e778b2ae3c3140ab6d6a5215cbd3e416"
+    ],
+    [
+      17,
+      false,
+      {
+        "2": 259,
+        "1": 168,
+        "0": 85
+      },
+      "af16e7701310ce359260f54863c44ff4a403c4c4bcae6cb229042fd844e3a8f8"
+    ],
+    [
+      17,
+      true,
+      {
+        "1": 135,
+        "2": 206,
+        "0": 68
+      },
+      "418fd2c103829c6537ba25b2d83455a49619a4d38aff67ff524b142c00c0fa34"
+    ],
+    [
+      128,
+      false,
+      {
+        "0": 150,
+        "1": 362
+      },
+      "9224b9d360d26f7f47be24681648e48778a8d3e97c8c94d1597831f3c7bef017"
+    ],
+    [
+      128,
+      true,
+      {
+        "1": 291,
+        "0": 118
+      },
+      "7522e24ef1c62d799f04cf6f7a75a4412654c9540596629f51311c23afe9d2c2"
+    ],
+    [
+      4096,
+      false,
+      {
+        "0": 150,
+        "1": 362
+      },
+      "9224b9d360d26f7f47be24681648e48778a8d3e97c8c94d1597831f3c7bef017"
+    ],
+    [
+      4096,
+      true,
+      {
+        "1": 291,
+        "0": 118
+      },
+      "7522e24ef1c62d799f04cf6f7a75a4412654c9540596629f51311c23afe9d2c2"
+    ]
+  ],
+  "raw_format": "Each trial is [order, baseline, candidate, ...] in the series binary order. The order is a list of indices for the screen and holdout or the first index for a two-binary confirmation. Each sample is [CPU microseconds, wall microseconds, instructions, cycles].",
+  "raw": {
+    "screen": {
+      "is_subtype_complete": [
+        [[3,2,1,0],[1132042,2483085,5783117531,3680865294],[1098084,2423474,5713545637,3573977254],[1141195,2909415,5753817738,3714004435],[1137546,4553679,5755869999,3599093224]],
+        [[0,3,2,1],[1204677,3043149,5830497328,4031152254],[1153305,2893979,5781019250,3864294677],[1130345,2235291,5793920895,3673563177],[1139754,2359468,5776551173,3705259182]],
+        [[1,0,3,2],[1166756,4187629,5790415137,3865492733],[1191613,3991732,5779823268,4054862386],[1181361,3193972,5799747627,3872432462],[1138071,3567572,5741750907,3734352997]],
+        [[2,1,0,3],[1181663,3338331,5811113010,3893971242],[1159083,3568112,5777294356,3661819691],[1143666,2694320,5778671476,3713611661],[1196095,3325960,5786171536,3993894064]],
+        [[1,3,2,0],[1156903,2810604,5833852909,3676166800],[1133785,2334766,5732858713,3759513238],[1160555,2940950,5800866894,3730154145],[1116990,2620490,5751477540,3580964035]],
+        [[0,1,3,2],[1155451,2908308,5816710624,3696446599],[1184301,3351638,5763736458,3977497453],[1116109,2346258,5788797317,3485196207],[1154950,2679829,5763742615,3771887219]],
+        [[2,0,1,3],[1189056,5106425,5810142629,4174685606],[1155854,3411336,5776713975,3690397500],[1127311,2281516,5778502412,3630865069],[1173109,3313155,5791930347,3899585957]],
+        [[3,2,0,1],[1116457,2534790,5781615406,3559341670],[1158609,2718383,5767613771,3865679787],[1144973,2944098,5805025111,3635614248],[1182162,3387291,5788665622,3786172109]]
+      ],
+      "is_subtype_sound": [
+        [[1,0,2,3],[579092,1432688,3178438866,1875118850],[573244,1464868,3143542421,1833546861],[565204,1191046,3184327613,1801233560],[596220,1167269,3184683235,1954832483]],
+        [[2,3,1,0],[608638,1531111,3219547535,2020643875],[612950,1992423,3193349575,1966325307],[562850,1077850,3195596028,1780979104],[610521,1854475,3206155855,1922458316]],
+        [[3,1,0,2],[576517,1851136,3214300341,1889152125],[569024,2166415,3169737733,1810267943],[565500,2327512,3191249485,1783333556],[589122,1804517,3168826553,1976816378]],
+        [[0,2,3,1],[578187,1516240,3209163878,1825113734],[577670,1327423,3171093911,1804862607],[596165,1920065,3194893062,1933646176],[609208,1714570,3184329894,2025888748]],
+        [[2,0,1,3],[601964,1471981,3201704913,1957383515],[579331,1272460,3179564028,1837003467],[604936,1460824,3205957425,2067579847],[584036,1151607,3172565188,1947519555]],
+        [[3,2,0,1],[585556,1075535,3215914031,1834911364],[570814,1098960,3185010999,1798253993],[569627,1051665,3194680832,1784868311],[580246,1112112,3186357800,1836204348]],
+        [[0,1,3,2],[572446,1340738,3209623315,1755026324],[566578,1210333,3172568716,1757474292],[583170,1280592,3185867692,1824906792],[592221,1360315,3182897620,1886953395]],
+        [[1,3,2,0],[606734,1671280,3219231258,1915874900],[583950,1490772,3175441567,1863074448],[599842,1584279,3203449911,1923805768],[598179,1670263,3192499411,1879188633]]
+      ]
+    },
+    "init-screen": {
+      "is_subtype_complete": [
+        [0,[1083311,1465267,5753792995,3906682719],[1070046,1494523,5746122248,3923577967]],
+        [0,[982402,1082645,5742772804,3588400770],[1033001,1411675,5745394720,3630050516]],
+        [0,[1040385,1496705,5744925704,3399625279],[1026975,1387186,5740057320,3516003219]],
+        [1,[1027180,1279997,5741567191,3588395410],[1107661,1772273,5755005843,3893596679]],
+        [1,[1049475,1403496,5740918933,3604895073],[1025603,1300953,5739141124,3542061573]],
+        [0,[1026950,1288262,5739866803,3620795154],[1038960,1347192,5754816758,3546443544]],
+        [1,[1061276,1698772,5744698107,3584033277],[1110548,2128317,5749057388,3813673236]],
+        [1,[1056336,1493506,5740387436,3711545775],[1064639,1573780,5741959944,3662794377]]
+      ],
+      "is_subtype_sound": [
+        [1,[494085,543717,3168164996,1681125244],[515898,561816,3171017612,1751933082]],
+        [0,[557998,866179,3179275692,1878969721],[588287,1014197,3188599604,1965800407]],
+        [0,[512693,637135,3173813254,1740145405],[572225,1038022,3175893493,2102880168]],
+        [1,[519529,616608,3170496132,1774133514],[484565,544484,3167736173,1572405588]],
+        [1,[496792,567285,3168456217,1640702985],[492269,552156,3166977182,1601445029]],
+        [1,[552476,1110105,3175409044,1954142604],[491878,521008,3166666126,1602442575]],
+        [0,[536701,773204,3172087194,1844156505],[535553,765618,3170409004,1755770641]],
+        [0,[534550,696835,3172394192,1791660009],[540983,854604,3172889324,1860971712]]
+      ]
+    },
+    "holdout": {
+      "is_subtype_complete": [
+        [[1,2,0],[902259,915394,5771410975,3472890047],[850881,866560,5716972119,3417475385],[875654,893659,5752312361,3428710443]],
+        [[2,0,1],[999304,1065051,5780953443,3505571667],[953961,977244,5717253571,3325501241],[977248,1044094,5758057446,3557693010]],
+        [[0,1,2],[973181,1014533,5779136134,3624621228],[852595,874873,5719868569,3167777573],[863785,875005,5750356344,3349555517]],
+        [[0,2,1],[806401,814896,5770253910,3360730998],[776874,791443,5715809293,3265977915],[770558,780464,5749215270,3235860521]],
+        [[2,1,0],[970684,1043772,5778548044,3575546546],[978382,1020638,5722029324,3531616891],[991222,1043176,5756410201,3532335800]],
+        [[1,0,2],[968546,1001505,5771449905,3388693945],[976976,1022658,5720603904,3433802002],[1049878,1251540,5762726392,3837688064]],
+        [[2,0,1],[975342,1006931,5774227353,3806092034],[938258,969116,5720721269,3569930994],[985431,1020970,5753380374,3786189228]],
+        [[0,2,1],[988518,1080664,5773400412,3701764869],[992497,1045229,5724050575,3440549216],[1030232,1264179,5758960908,3576339742]],
+        [[2,1,0],[1029552,1281549,5786952664,3701093417],[1038088,1153532,5728173805,3570452913],[1045833,1434454,5759488681,3703092993]],
+        [[1,0,2],[1100126,1635612,5783010467,3807857905],[1056426,1468192,5731912412,3643018405],[1044523,1262557,5754863977,3515341823]],
+        [[1,2,0],[1004362,1053626,5773549240,3593952525],[1007006,1248971,5726267039,3633523705],[1001255,1064145,5756071346,3494414054]],
+        [[0,1,2],[1042906,1231533,5777384591,3714795315],[1003937,1095102,5722459999,3593467764],[1011772,1264595,5756606782,3493816418]],
+        [[2,1,0],[1056902,1460010,5779518298,3637218272],[1012006,1232812,5720934731,3462301366],[1017822,1203272,5755130973,3481278467]],
+        [[0,2,1],[1032198,1222876,5779266504,3582138563],[1068441,1576415,5732676098,3712274207],[1027076,1357689,5757414685,3498707531]],
+        [[1,2,0],[1021594,1080572,5776944509,3699830983],[1038134,1132834,5731986670,3776684463],[980750,1042228,5753677079,3419470730]],
+        [[2,0,1],[1001173,1173108,5778733754,3592346602],[967138,993708,5717028001,3525311812],[998486,1034666,5756198530,3716928355]],
+        [[1,0,2],[982213,1040068,5774029178,3759357455],[968335,991938,5721770391,3562492734],[1018927,1086946,5759647762,3831448827]],
+        [[0,1,2],[995723,1024391,5770730546,3541737351],[1023234,1197334,5723653260,3692738574],[1043027,1263711,5756619745,3690701630]],
+        [[2,0,1],[1135946,2271010,5794821830,3958135617],[1065016,1529907,5749593764,3710194759],[1124474,2352622,5776977517,4026031089]],
+        [[0,1,2],[1038902,1450850,5789153121,3653179822],[1100488,2035216,5760347283,3843406395],[1091720,1659662,5786866839,3708022836]],
+        [[2,1,0],[1149082,2380432,5783899256,3743640826],[1090689,1945862,5731893029,3878650944],[993588,1132422,5764460431,3480563160]],
+        [[0,2,1],[1053498,1388430,5781171699,3480616788],[1068222,1512346,5740839408,3770498998],[1078526,1408619,5764864050,3664959945]],
+        [[1,2,0],[1174241,2627365,5794029144,3923234140],[1033473,1247923,5728897578,3569548403],[1115889,2167472,5773137187,3737818527]],
+        [[1,0,2],[1125694,2200841,5826413986,3647113101],[1132694,2397305,5781482120,3693917472],[1122282,1854474,5794856627,3678234102]]
+      ],
+      "is_subtype_sound": [
+        [[1,0,2],[508667,521849,3217675837,1815573576],[492936,523996,3189812935,1915855582],[500001,519475,3205216070,1777775989]],
+        [[2,1,0],[483552,500771,3217884165,1764986378],[493518,506817,3184532947,1747948787],[504475,545270,3204810283,1775086758]],
+        [[0,1,2],[468834,485064,3218271235,1850659100],[428764,436123,3183419809,1690333048],[439134,446693,3202030204,1747894931]],
+        [[1,2,0],[438335,453963,3216904149,1807443487],[388360,397657,3183028529,1618121584],[404022,413625,3203420948,1667193026]],
+        [[0,2,1],[441794,465896,3216590144,1782146266],[482305,507678,3187470363,1877414992],[441809,458111,3202184588,1708113610]],
+        [[2,0,1],[485549,516226,3218163287,1679630704],[507120,535044,3186250681,1816450785],[498517,520860,3204072567,1746841754]],
+        [[2,1,0],[500437,520377,3219037645,1793806727],[526681,623906,3188044074,1937074914],[491857,508155,3203199319,1735020530]],
+        [[2,0,1],[490267,511875,3219886339,1880067271],[477652,507234,3186500927,1890473848],[497790,517267,3203885505,1932651245]],
+        [[1,2,0],[551302,779446,3223830183,1903577325],[575654,1563487,3191890707,1971982656],[546861,694230,3206986795,1812057518]],
+        [[0,2,1],[539856,955670,3218740784,1813585453],[520563,696498,3185826827,1661640284],[563004,749401,3206768210,1811954734]],
+        [[1,0,2],[526755,565435,3219606901,1902353880],[517840,554135,3186488450,1831656161],[513964,544218,3202833118,1859299715]],
+        [[0,1,2],[549055,895397,3226919868,1993101297],[519796,629059,3186849368,1852134754],[501427,549811,3203497368,1699029064]],
+        [[1,0,2],[540232,602847,3217616570,1709511116],[527035,912023,3185097692,1729982550],[554461,668319,3205799041,1833229685]],
+        [[0,1,2],[556887,621144,3222332724,1939683176],[547098,666828,3187566630,1876456627],[525141,619589,3206011768,1812105679]],
+        [[2,0,1],[501755,545636,3218108383,1704459542],[511374,541867,3184961484,1842058591],[541281,643319,3209173188,1955443929]],
+        [[0,2,1],[498338,509303,3216763322,1769081002],[501887,523607,3184619104,1881362269],[503668,527986,3202388223,1781255638]],
+        [[2,1,0],[511227,529336,3217660131,1906883220],[492166,502244,3183709333,1771792923],[509966,522900,3203273239,1883850932]],
+        [[1,2,0],[600498,1798580,3228947802,2129412734],[524319,565070,3186325256,1758828878],[528328,619600,3209260810,1841929918]],
+        [[2,0,1],[597873,1575616,3225610816,1963429524],[553931,1174807,3192389068,1754731492],[565202,945197,3210100227,1962897976]],
+        [[0,2,1],[541775,594366,3222301001,1893198721],[494745,522604,3183974154,1712976452],[495242,525310,3202495563,1674812319]],
+        [[2,1,0],[577377,1304090,3221805792,1928804000],[547745,820663,3197464233,1732853963],[568268,865899,3212137071,1837134827]],
+        [[1,0,2],[534576,661346,3222890054,1771693190],[548968,767237,3190809107,1834320476],[515105,595250,3207577158,1754512231]],
+        [[1,2,0],[594706,1191405,3237996476,1897998844],[589922,1222891,3189389696,2022989989],[577443,1204749,3220351923,1887104469]],
+        [[0,1,2],[563819,876541,3247499752,1746868692],[559428,893673,3194656412,1742481951],[571870,928591,3229751650,1840078153]]
+      ],
+      "align_up_minimal_8": [
+        [[0,2,1],[5238,8595,59946132,18890398],[4633,7604,59616571,17067429],[4577,7523,59259388,19332474]],
+        [[0,1,2],[5070,8707,59917540,20492680],[4958,8749,59721313,20055385],[5838,8925,59436780,18752724]],
+        [[2,1,0],[4891,8837,59835626,20617002],[4412,8163,59707648,16937756],[4561,8047,59430836,18474502]],
+        [[1,2,0],[4491,7555,59741725,19647815],[4689,8046,59861008,20425926],[4128,7293,59235953,17062375]],
+        [[1,0,2],[4956,8576,59870712,20175860],[4661,8888,59691667,18332980],[4771,8323,59312901,20563910]],
+        [[2,0,1],[5588,9984,60184332,20835269],[5306,17435,59678602,21451821],[6567,11556,59649333,19975034]],
+        [[1,0,2],[5204,8485,59799407,18052110],[4701,8985,59794286,20258111],[4824,8322,59334604,20488647]],
+        [[0,1,2],[6440,15349,60649795,18114655],[6378,14211,60563672,18095242],[5813,11305,60571179,20552088]],
+        [[1,2,0],[5682,26610,59927415,19246554],[5548,13529,59880771,18296381],[5362,20909,59281389,20787689]],
+        [[2,1,0],[5588,15792,59927922,17254773],[5577,14091,60685603,20345681],[5896,21374,59490598,18750668]],
+        [[2,0,1],[5665,10586,59830991,19491390],[5130,8978,59629901,20750099],[5840,11918,59497514,17159854]],
+        [[0,2,1],[5335,14100,60092679,19581000],[5549,9878,59674178,17350885],[5294,11703,59319107,21412020]],
+        [[0,2,1],[5615,13154,60038272,21752984],[5201,12915,59763905,20112817],[6449,25571,59310874,17882194]],
+        [[1,2,0],[5703,14311,59926829,19094191],[5136,9267,59935121,19912074],[4994,14359,59252303,19339984]],
+        [[0,1,2],[5623,11623,59989497,21009425],[6319,12209,59820990,19302505],[5247,14195,59238257,21221623]],
+        [[1,0,2],[4973,8138,59805185,20366173],[5647,10421,59958945,19190632],[5370,8849,59273963,18578343]],
+        [[2,0,1],[4729,8909,59763697,19722457],[4809,8104,59731491,20075474],[5280,9908,59521376,20074129]],
+        [[2,1,0],[6103,14428,59759814,16062779],[5367,10056,59753886,20637063],[5554,10692,59380134,16061290]],
+        [[1,0,2],[6949,11820,59983521,20373559],[6209,17342,60035186,19818052],[6357,12027,59477830,21239963]],
+        [[2,0,1],[5368,10253,59800925,20809768],[5184,9804,59681022,20096696],[5553,11015,59658127,21218759]],
+        [[0,1,2],[6265,11580,59873980,16489965],[5591,11869,59673824,20664518],[6772,12153,59494081,17695774]],
+        [[1,2,0],[5059,12670,59725771,19613166],[5210,10150,59757816,20197146],[6045,11317,59288098,15717682]],
+        [[2,1,0],[6407,12477,59896346,18749790],[6817,13202,59988484,19461267],[6198,12705,59909262,21301551]],
+        [[0,2,1],[5867,10508,59882750,20561341],[5597,9794,59939967,20692179],[6341,12186,59637498,16434781]]
+      ],
+      "offset_under_bound": [
+        [[1,0,2],[136565,143630,1416602428,514577268],[127725,132646,1410951397,492724704],[132943,142229,1402680775,505784914]],
+        [[1,2,0],[140216,145303,1416537439,489115133],[143091,147877,1410016277,519212535],[146513,154122,1402390058,502905650]],
+        [[2,0,1],[122387,127729,1416288916,499052158],[118768,123867,1409617732,480472297],[127258,132227,1402447645,521528840]],
+        [[2,1,0],[121783,126392,1416128698,511112386],[114775,121868,1410301177,462758485],[120800,128128,1402157222,490015616]],
+        [[0,2,1],[141068,150939,1417383086,532484075],[145189,157215,1411045689,526890310],[145880,154252,1402917828,472983636]],
+        [[0,1,2],[144829,165709,1420879442,534896755],[150553,176608,1412903545,508734665],[144947,151583,1401935761,520043481]],
+        [[2,0,1],[137964,146460,1416935588,544136083],[137891,144483,1410008817,508788293],[140566,147373,1402356366,520650914]],
+        [[0,2,1],[145387,155691,1417606878,513877972],[147809,156843,1410390575,521608754],[150439,161160,1402022477,499401765]],
+        [[1,0,2],[158758,184184,1419327772,520674963],[152352,201625,1411985566,524764793],[156750,175374,1404787296,530097529]],
+        [[1,2,0],[159396,192641,1419235223,502225797],[158706,189340,1411800994,506275058],[158703,209747,1402353539,494898781]],
+        [[0,1,2],[156259,168360,1418054658,517049557],[150934,167742,1410700311,498295907],[150909,156418,1402049748,496269465]],
+        [[2,1,0],[149628,176438,1416717683,528018557],[147791,165397,1410808035,514812749],[147457,165076,1403459951,528303638]],
+        [[1,0,2],[161954,197265,1416075995,533320526],[160807,201145,1411120847,479984273],[154059,175257,1403843863,510312711]],
+        [[2,1,0],[152321,171270,1419063271,529551603],[153756,167507,1411371886,561270088],[153431,199041,1406942560,534245884]],
+        [[0,2,1],[146468,160048,1418302613,539315834],[147274,167143,1411258495,525284723],[149819,162062,1402882262,536321336]],
+        [[0,1,2],[148367,155046,1416919117,510462691],[141338,147130,1410105402,493336783],[136764,144627,1402244204,496514591]],
+        [[1,2,0],[143155,151028,1416740434,535703950],[147723,158788,1409950155,540899711],[144862,151823,1402668543,550782986]],
+        [[2,0,1],[164969,232567,1418699438,557909987],[158727,199019,1411771568,493682912],[171010,240705,1406078837,575808966]],
+        [[0,1,2],[165679,245190,1421064144,551888049],[162471,192860,1411004743,537863378],[162782,208122,1403385274,481489313]],
+        [[2,0,1],[152579,213152,1423268619,536617411],[151000,170419,1411555700,571638742],[152587,169175,1403520824,466589540]],
+        [[2,1,0],[162354,174500,1417745018,546319437],[165893,177671,1410530251,492644463],[165493,174137,1402312989,538102246]],
+        [[0,2,1],[160265,177493,1421310017,556335391],[154073,161893,1410106629,471288907],[161041,180393,1402766691,505888609]],
+        [[1,0,2],[155925,162553,1416409468,507851462],[163389,194219,1409430558,514571387],[154089,159050,1401303437,449172496]],
+        [[1,2,0],[170749,178229,1416958479,475609287],[164284,225576,1411852594,513800452],[162572,195240,1404194107,519108540]]
+      ],
+      "subtraction_under_bounds": [
+        [[1,2,0],[240923,246953,2883088779,975759782],[238548,246734,2872653047,963529380],[236768,270966,2852600062,948170148]],
+        [[1,0,2],[277106,292527,2884985289,1004277220],[292561,298370,2872434570,989359199],[280973,296266,2855856150,1078906802]],
+        [[2,0,1],[293458,332568,2893379221,1081410531],[275952,298487,2878513600,1084414889],[289818,318865,2858122548,1087824208]],
+        [[0,2,1],[231449,237107,2883508736,964381839],[228204,233632,2872183110,959651294],[234017,238827,2852015639,988978268]],
+        [[2,1,0],[286679,307528,2886188154,1028931447],[285328,299192,2873221028,955593553],[291453,300782,2853026634,1023603360]],
+        [[0,1,2],[292002,333071,2889864310,1076482839],[294769,316092,2875105725,1084306575],[299639,317312,2853608347,1004649358]],
+        [[0,2,1],[289547,299585,2883973544,1011200998],[286565,293857,2872476825,1011735721],[291488,306806,2853619469,1013587834]],
+        [[1,2,0],[299240,404653,2889602907,1079863008],[291933,318070,2874435989,1008705341],[294397,353500,2853414412,1049658776]],
+        [[2,1,0],[303521,435930,2885740219,1104455447],[303982,364238,2874995920,1017419328],[301141,344205,2855242170,1063169948]],
+        [[1,0,2],[294820,397004,2889306281,1030495683],[293142,339434,2873316731,1002880114],[301478,536304,2856248514,1121444342]],
+        [[2,0,1],[288921,301584,2884946082,1053752702],[286713,308458,2873431588,1060498884],[296532,309154,2853924742,1052172382]],
+        [[0,1,2],[291707,328056,2884655397,987487862],[310005,364861,2874900967,968245700],[309824,436810,2856273936,1044145067]],
+        [[0,2,1],[310225,352372,2885088697,983291106],[306741,331506,2873422095,976090080],[321094,359915,2854050769,970864521]],
+        [[0,1,2],[301033,339829,2889200092,1043535803],[309645,392450,2877954028,1067527637],[315208,343913,2853442674,1005140434]],
+        [[2,1,0],[296018,318434,2885311398,1021731662],[300497,330082,2873864116,1014831850],[308421,333190,2853385260,1011765578]],
+        [[1,2,0],[286571,298210,2885871482,1062945060],[291461,308925,2874107085,1056444066],[292966,304553,2853862625,1043433984]],
+        [[2,0,1],[287572,307086,2884230012,1000736015],[277173,285279,2872512805,1015471952],[282881,300565,2853555837,1010149979]],
+        [[1,0,2],[280878,290253,2883041611,1016923424],[283106,293421,2873172275,1007322171],[290334,302476,2852941401,1042438273]],
+        [[1,0,2],[317997,487467,2886023186,1074974450],[321523,725761,2875389575,999538334],[315415,665436,2858643687,1094522798]],
+        [[0,1,2],[293096,317958,2884724825,1005121206],[287275,302236,2871733047,933761535],[294185,330883,2854018409,970806630]],
+        [[2,1,0],[323313,495537,2884009072,982192989],[326342,689854,2875930834,1009573041],[334603,642343,2854623859,1019182320]],
+        [[2,0,1],[314775,342762,2886324298,1040110484],[316148,338852,2874257892,987130254],[303803,424766,2858760460,1106971091]],
+        [[0,2,1],[296280,327058,2884243404,1007375355],[295965,333870,2873264299,1041781968],[299502,314748,2853034863,936111226]],
+        [[1,2,0],[328281,430198,2888699547,953097062],[323876,484565,2876748549,1010076354],[330732,439023,2854708662,979680511]]
+      ]
+    },
+    "confirm": {
+      "is_subtype_complete": [
+        [1,[1094045,1366062,5788837051,3814643977],[1118873,1923403,5741305824,3728843599]],
+        [1,[1020558,1142890,5776158714,3395889741],[1001811,1148598,5720850835,3258538463]],
+        [1,[1048513,1319434,5780180444,3499630218],[1034071,1312533,5729649398,3428711696]],
+        [0,[1039903,1233038,5778265187,3509185590],[995939,1068338,5723614296,3430424617]],
+        [0,[1064957,1284939,5780158679,3864775178],[998640,1068469,5724513202,3434783728]],
+        [0,[1040548,1110748,5775519784,3781360646],[1025465,1140747,5728692469,3726639136]],
+        [0,[1012341,1143056,5776764627,3559336726],[1033605,1097587,5724612069,3742339845]],
+        [1,[1001884,1079481,5775310648,3448027596],[1016052,1114286,5725474989,3550098066]],
+        [0,[1011265,1051387,5775735513,3572865462],[988870,1045459,5721045251,3521435133]],
+        [1,[1034253,1172772,5777691297,3740820967],[1001171,1103234,5729792136,3559245926]],
+        [0,[1109133,1646165,5785919162,3665181215],[1104374,1548946,5736107675,3756177088]],
+        [1,[1073253,1573079,5795522813,3658757183],[1033653,1536614,5730258702,3567860514]],
+        [0,[1098193,1680850,5797103206,3641345331],[1097600,1829314,5749571592,3683746945]],
+        [0,[1106285,1584845,5781064199,3889914684],[1084440,1784429,5732897628,3795399118]],
+        [1,[1040307,1610896,5773331363,3618867197],[1117277,1749863,5731731371,3985314940]],
+        [0,[1102180,1864740,5785184395,3847904569],[1115881,1880030,5739931786,3978667143]],
+        [0,[1105481,1771341,5791382935,3889748465],[1136369,2046315,5744308250,4189769525]],
+        [1,[1029078,1307938,5776808512,3485147174],[1067274,1525698,5737359837,3656063543]],
+        [0,[1070769,1453658,5782170001,3789284196],[1048285,1365285,5730544683,3653697152]],
+        [1,[1070401,1474604,5787237982,3749450393],[1020515,1248606,5725637059,3513674796]],
+        [1,[1077287,1364980,5783589843,3840716109],[1064002,1424988,5726603568,3777599483]],
+        [1,[1107413,1725385,5791467459,3984589822],[1066461,1508983,5738422536,3866712459]],
+        [0,[1020246,1198213,5777701401,3486905862],[1045827,1259810,5730159717,3758791663]],
+        [0,[1055226,1347765,5781114083,3734732974],[1044120,1511749,5731838265,3667534856]],
+        [1,[1033821,1466725,5781368877,3695784237],[985311,1211002,5723707412,3271399172]],
+        [1,[1068574,1903422,5782381602,3884321238],[1040507,1382772,5729388989,3701734185]],
+        [0,[1184318,4821095,5793907216,3966141355],[1160318,2709004,5748093451,3996161821]],
+        [0,[1167759,5576815,5821681747,3740094373],[1155536,2932714,5745481251,3858735798]],
+        [1,[1196058,4216362,5845035174,3887011432],[1186929,4405111,5790354963,3875860463]],
+        [1,[1156626,3093154,5788602920,3935246156],[1177629,4565471,5747482985,3950579522]],
+        [1,[1056044,2299316,5780883012,3704495432],[1053849,2179189,5734870107,3651935900]],
+        [1,[1148068,2924843,5794661236,3967788739],[1107579,2177336,5732188099,4012687120]],
+        [1,[1168296,3290164,5793255542,4040572371],[1063877,2259693,5732428568,3840190104]],
+        [0,[1093538,2087875,5789636427,3852804674],[1141560,2946538,5739661775,3883040987]],
+        [0,[1078970,2219238,5787673131,3912795853],[1092808,1624924,5736083179,3981865075]],
+        [0,[1169836,3073040,5801421469,4029593178],[1054684,1260801,5742846345,3619595843]],
+        [0,[1012737,1143750,5785764040,3560662218],[1023790,1240764,5729108432,3771712687]],
+        [1,[977457,1058816,5780292610,3450627052],[983459,1164742,5730099978,3487068871]],
+        [1,[990612,1084297,5778337558,3689759101],[970477,1040491,5733514355,3633981278]],
+        [1,[1082619,1590225,5786429035,3756940792],[1037498,1583238,5728439267,3627673424]],
+        [0,[1080081,1583350,5786363861,3566132971],[1063872,1495789,5733314150,3633388959]],
+        [0,[1108498,1962106,5795082340,3920676852],[1056071,1453271,5731264287,3629869159]],
+        [0,[1034641,1301505,5779611423,3254248298],[1035514,1318422,5732669499,3626432021]],
+        [1,[1014426,1166471,5775336642,3366309725],[1006511,1166276,5723255439,3387848453]],
+        [0,[1003956,1104818,5778663482,3451541718],[1014660,1283938,5728721527,3511753661]],
+        [0,[1002361,1113641,5774119798,3518959223],[1944405,24707721,5747726450,3619158564]],
+        [1,[1038917,2460099,5798719199,3865637531],[1156116,231410842,5742834142,4250830212]],
+        [1,[988344,1759614,5789494193,4199856575],[1077906,1540007023,5756647197,4622227856]]
+      ],
+      "is_subtype_sound": [
+        [1,[551918,707009,3221220081,1767345950],[540169,723047,3186616891,1657840786]],
+        [1,[505921,563339,3217625937,1540738045],[505290,577164,3187795892,1707088054]],
+        [1,[522915,589162,3219259871,1755906222],[513340,571301,3186921120,1719633592]],
+        [1,[542866,668375,3221846500,2032471285],[517116,548325,3185752230,1825094935]],
+        [1,[508540,527646,3217344884,1736529942],[495202,521346,3183458721,1690449832]],
+        [1,[531165,582819,3220375245,1922805289],[525574,569989,3187270935,1868722489]],
+        [0,[540811,580695,3219242098,1968280345],[527265,572389,3186846823,1901057003]],
+        [1,[497542,515240,3216604957,1680063284],[500099,534247,3187679053,1693936322]],
+        [0,[527830,561863,3218118399,1869416452],[535605,621775,3188370399,1933420795]],
+        [1,[531927,561707,3218769116,1977823429],[516999,546037,3187156268,1840430846]],
+        [1,[576809,920945,3227784871,2075339283],[535946,701203,3190830183,1940623353]],
+        [1,[544494,795485,3223850202,1710421077],[553037,876007,3189283392,1767558663]],
+        [1,[550056,875635,3224752976,1712529701],[555171,881934,3191887575,1779859405]],
+        [1,[570255,992258,3219626330,1857395591],[569365,951416,3194260531,1860262916]],
+        [0,[532401,1330405,3221293881,1875336746],[554990,1518983,3192345112,2055926042]],
+        [0,[549162,1291231,3226128447,1762997636],[615081,2488735,3213723810,1957710398]],
+        [0,[601101,1219300,3230900925,2026640062],[570931,1043682,3190678628,1878166500]],
+        [0,[544389,676953,3222544058,1778292227],[549510,807501,3192984168,1915297281]],
+        [1,[517259,612352,3218952023,1690772508],[518621,623456,3187269759,1750054582]],
+        [0,[505702,550979,3220561088,1698537645],[468746,511568,3184704231,1479034244]],
+        [0,[512899,613426,3219605833,1705229320],[520809,593207,3186052620,1760909314]],
+        [0,[552044,710978,3222868794,1825188369],[538115,634019,3190520826,1793651171]],
+        [0,[531264,590402,3221939151,1859722724],[539249,629931,3189368685,1919538056]],
+        [0,[536601,611821,3221878603,1873207354],[521242,586763,3188606693,1828109278]],
+        [0,[565767,943906,3231070677,2003558265],[524032,710536,3187942942,1768445956]],
+        [0,[532765,871075,3221435652,1932325920],[543499,1552060,3187407331,1973574398]],
+        [0,[546657,1333929,3225705593,1860682784],[538092,1071307,3189880094,1847869759]],
+        [0,[579344,980043,3224925113,1983021937],[589517,1071155,3194958365,2046197999]],
+        [0,[598705,1340748,3249877713,2026437208],[632193,2892153,3228763853,2107527681]],
+        [1,[615106,2708973,3226726907,2027755620],[589179,1320776,3197798685,1917085406]],
+        [1,[540529,2015980,3219600883,1953680568],[593924,2033936,3195455926,1970382717]],
+        [1,[529167,1295526,3225155723,1807036450],[499295,1523792,3187968633,1732333626]],
+        [0,[617399,1883867,3231945803,2049174933],[522796,1606642,3192626754,1825180989]],
+        [0,[556742,1512266,3222781912,1933865412],[531081,1019433,3189857456,1954999648]],
+        [1,[582919,1027773,3228047875,2093252694],[527014,1133648,3192722400,1832885448]],
+        [1,[567334,843612,3223268742,1932762762],[578763,1025478,3193267145,2090359833]],
+        [0,[507164,603913,3223090847,1808911000],[519638,609322,3192254558,1819928561]],
+        [0,[495509,545074,3219392346,1749971147],[505031,552008,3189225354,1804319039]],
+        [1,[502562,562659,3220638028,1814252767],[488609,537598,3187237231,1722720326]],
+        [0,[528065,627886,3221564707,1967880988],[536944,688939,3189011772,1909742501]],
+        [1,[561509,832504,3224932733,1835651373],[562522,837913,3187755040,1877286841]],
+        [1,[541778,734908,3219975963,1712033575],[552969,828491,3190917488,1801533219]],
+        [0,[539589,730651,3221807434,1693080884],[541439,758674,3188622285,1715637776]],
+        [0,[497933,551670,3217633454,1662435198],[535785,640053,3187336812,1844797538]],
+        [1,[520503,600279,3221918064,1757262754],[527725,561583,3188063413,1748094384]],
+        [1,[487772,548683,3217785391,1635328907],[493416,589486,3186182554,1687359997]],
+        [1,[507153,927547,3226440366,2151904670],[1304368,12772843,3208321255,2256569653]],
+        [0,[470120,699435,3227943212,1973983620],[448823,708434,3190382158,1902119885]]
+      ]
+    }
+  }
+}

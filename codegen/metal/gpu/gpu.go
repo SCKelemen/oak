@@ -182,7 +182,7 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 		return Result{}, err
 	}
 	defer os.RemoveAll(dir)
-	m := manifest{Source: filepath.Join(dir, "kernels.metal"), Kernel: k.Name, Threads: uint64(grid), Threadgroup: k.Threadgroup}
+	m := manifest{Source: filepath.Join(dir, "kernels.metal"), Kernel: k.Entry(), Threads: uint64(grid), Threadgroup: k.Threadgroup}
 	if k.Threadgroup > 0 {
 		m.Threads = uint64(grid) * uint64(k.Threadgroup)
 	}

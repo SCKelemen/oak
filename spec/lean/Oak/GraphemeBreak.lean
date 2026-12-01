@@ -166,6 +166,23 @@ def advance (st : State) (cur : Sym) : State :=
       else if cur.incb == .extend && st.conjunct ≥ 1 then st.conjunct
       else 0 }
 
+/-- The four classes occurring in ASCII. Their auxiliary properties are
+    InCB=None and not pictographic, checked against the UCD extract. -/
+def GCB.IsASCIIClass (g : GCB) : Prop :=
+  g = .other ∨ g = .cr ∨ g = .lf ∨ g = .control
+
+/-- After an ASCII block the last byte determines the entire state,
+    independently of the state at block entry. -/
+theorem advance_ascii (st : State) (g : GCB) (h : g.IsASCIIClass) :
+    advance st ⟨g, .none, false⟩ = ⟨g, 0, 0, 0⟩ := by
+  rcases h with rfl | rfl | rfl | rfl <;> simp [advance] <;> rfl
+
+/-- Inside an ASCII block the counter may subtract precisely its CRLF pairs. -/
+theorem breaks_ascii_pair (st : State) (a b : GCB) (ha : a.IsASCIIClass) (hb : b.IsASCIIClass) :
+    breaks (advance st ⟨a, .none, false⟩) ⟨b, .none, false⟩ = !(a == .cr && b == .lf) := by
+  rw [advance_ascii st a ha]
+  rcases ha with rfl | rfl | rfl | rfl <;> rcases hb with rfl | rfl | rfl | rfl <;> decide
+
 /-- The state after the history: the oldest scalar is consumed first, which
     is the order `grapheme_next` folds `grapheme_advance` over the text. -/
 def run : List Sym → State

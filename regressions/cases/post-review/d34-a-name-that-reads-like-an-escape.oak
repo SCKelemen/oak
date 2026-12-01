@@ -1,0 +1,29 @@
+// The backend writes a character outside ASCII as `_U` and six hexadecimal
+// digits (docs/spec/90-backend.md, "C identifier mangling"). A name of
+// ASCII that reads like such a spelling is still its own name: below,
+// `caf` and U+00E9 is one top-level binding, `caf_U0000e9` another, and
+// the spelling that one takes in turn a third; the same three are the
+// fields of a record. Each holds its own value and the program exits 0.
+// The case holds the spelling to being injective: with an escape that
+// left an ASCII name as it was written, two of the three would be one
+// variable, and the C compiler would call it a redefinition.
+// finding: library-language-requests-2026-11 D34
+// roadmap: A13
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+café: u32 = 1
+caf_U0000e9: u32 = 20
+caf_U00005fU0000e9: u32 = 300
+
+Trois: type = struct {
+  thé: u32
+  th_U0000e9: u32
+  th_U00005fU0000e9: u32
+}
+
+main: (): i32 {
+  t: Trois = Trois { thé: u32(4000), th_U0000e9: u32(50000), th_U00005fU0000e9: u32(600000) }
+  total: u32 = café + caf_U0000e9 + caf_U00005fU0000e9 + t.thé + t.th_U0000e9 + t.th_U00005fU0000e9
+  total == u32(654321) ? 0 | 2
+}

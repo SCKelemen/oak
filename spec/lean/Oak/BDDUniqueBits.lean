@@ -48,12 +48,16 @@ private theorem loop_power {n p q fuel} (initial : ∃ k, p.toNat = 2^k)
       subst q
       exact ⟨initial,UInt32.le_iff_toNat_le.mp (UInt32.not_lt.mp more)⟩
 
+/-- The allocated size is a power of two and covers the requested indices. -/
+theorem next_pow2_size {n q : UInt32} {fuel : Nat} (room : n.toNat ≤ 2147483648)
+    (run : next_pow2 n fuel = some q) : (∃ k, q.toNat = 2^k) ∧ n.toNat ≤ q.toNat :=
+  loop_power (p := 1) ⟨0,rfl⟩ room (by simpa [next_pow2] using run)
+
 theorem fits {n cap q fuel : _} (small : cap.toNat ≤ 1073741824) (node : n < cap)
     (r : next_pow2 (cap*2) fuel = some q) : n &&& (q-1) = n := by
   have dbl : (cap*2).toNat = cap.toNat*2 := by
     rw [UInt32.toNat_mul, show (2:UInt32).toNat=2 by rfl, Nat.mod_eq_of_lt (by omega)]
-  have first : next_pow2.loop1 (cap*2) 1 fuel = some q := by simpa [next_pow2] using r
-  obtain ⟨⟨k,pow⟩,hi⟩ := loop_power (p:=1) ⟨0,rfl⟩ (by rw [dbl]; omega) first
+  obtain ⟨⟨k,pow⟩,hi⟩ := next_pow2_size (n := cap*2) (by rw [dbl]; omega) r
   have pos := Nat.two_pow_pos k
   have sub : (1:UInt32) ≤ q := UInt32.le_iff_toNat_le.mpr (by change 1 ≤ q.toNat; omega)
   have lt := UInt32.lt_iff_toNat_lt.mp node

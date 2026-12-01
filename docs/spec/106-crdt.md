@@ -340,10 +340,13 @@ right origin is its parent), `value` the element, `flags` bit 0 for a
 right child and bit 1 for deleted. The CRDT state is the nodes, strictly
 increasing by id in the live prefix of the caller's array, and a version
 vector `[n]u64` holding the greatest sequence number per actor. The join
-`seq_merge(dst, dst_vv, a, a_vv, b, b_vv)` is the two-pointer union by id
-with the deleted bits OR-ed and the vectors' pointwise maximum, the shape
-of `lwwset_merge`, with the same count-first capacity rule and an
-untouched destination on `Full`.
+`seq_merge(dst, dst_vv, index, a, a_vv, b, b_vv)` is the two-pointer union
+by id with the deleted bits OR-ed and the vectors' pointwise maximum, the
+shape of `lwwset_merge`, with the same count-first capacity rule and an
+untouched destination on `Full`. A union of more than `2^31 - 1` nodes,
+the most a valid state has, is `Full` whatever the destination's length.
+`index` is the destination's index, or an empty span when it has none; on
+success the merge marks it as describing no state (below).
 
 **Canonical statement.** The node array and the vector are canonical:
 two replicas that hold the same nodes and the same deletions hold the same
@@ -384,10 +387,15 @@ worst case and `O(n)` when parents precede their children in the array
 (typed text), with `6n + 2` words of scratch (`seq_scratch_words`) and
 neither recursion nor a stack: the child links are threaded. It is
 `Invalid`, with the index untouched, when the nodes are not a tree (a
-parent is absent, or the parent links form a cycle). After a `seq_merge`
-the destination's index is stale and the caller rebuilds it; the mutators
-check the node count recorded in the index and report `ShapeMismatch`
-when it does not match.
+parent is absent, or the parent links form a cycle). The reads and the
+mutators check the node count recorded in the index and report
+`ShapeMismatch` when it does not match. A merge can change a deleted bit
+and no count, so that check alone would accept an index built before the
+merge; `seq_merge` therefore stores `2^32 - 1`, which is no node count, in
+the first word of the index it is given, and every read and mutator
+answers `ShapeMismatch` until `seq_index` has rebuilt it. An index the
+caller does not pass to the merge is not marked and must not be used with
+the merged nodes.
 
 **Operations.** `seq_insert(nodes, count, vv, index, actor, position,
 value)` inserts at a position among the visible elements and returns the
@@ -599,7 +607,13 @@ answers cover the interleaving examples of the papers (forward and
 backward runs, the multi-replica backward case, Fugue's figures 6 and 7,
 and figures 2 and 4 of Kleppmann et al. 2019), idempotent and commuting
 deletes, deltas refused before their origins, and every error path with a
-comparison of the whole state before and after. `PropertyCrdtSeq`
+comparison of the whole state before and after. Every merge of the traces
+is given the replica's index and is followed by an assertion that
+`seq_len` refuses it; the error script merges a replica that shows a node
+with one that deleted it, checks that a failed merge leaves the index as
+it was, and that after the merge each read and each mutator answers
+`ShapeMismatch` until `seq_index` has run. The bound of `2^31 - 1` nodes
+is not exercised: it needs sources of `2^30` nodes, 40 GiB each. `PropertyCrdtSeq`
 (`examples/crdt`) checks the merge laws, the two delivery routes and the
 index on tape-built states.
 
@@ -774,8 +788,7 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    compute `lo` and `hi` and call `dots_assign` or `dots_clear` are not
    covered. **`dots_apply_delta` refines the model's delta join**, in the
    same file. `dots_apply_delta_spec` states every outcome for a state
-   that satisfies `DotsChecked`, span lengths below `2^32`, fewer than
-   `2^32 - 1` dead entries, and fuel above the entry, cloud and dead
+   that satisfies `DotsChecked`, span lengths below `2^32`, and fuel above the entry, cloud and dead
    lengths plus three: `Err(.ActorOutOfRange)` exactly when the live dot
    or a dead dot names an actor outside the vector; otherwise
    `Err(.Full)` exactly when `DeltaFull` holds — more delta dots take a
@@ -815,9 +828,9 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    particular — is not inserted and the dead dots are still applied, for
    every input and fuel (`dots_apply_delta_seq_zero`,
    `dots_apply_delta_covered`). The storage past the returned counts is
-   not described, and the case of `2^32 - 1` dead entries, where the
-   32-bit count of needed cloud words could wrap, is outside the
-   theorem. **The delta-mutator law holds over the extraction** for
+   not described. The count of needed cloud words is 64 bits wide, so it
+   cannot wrap for any `dead` span, and the theorem has no bound on the
+   number of dead entries beyond the span length. **The delta-mutator law holds over the extraction** for
    `dots_assign` and `dots_clear` (`dots_assign_eq_apply_delta`,
    `dots_clear_eq_apply_delta`): under the hypotheses of
    `dots_assign_refines` or `dots_clear_refines` with `record` set, a
@@ -1027,8 +1040,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `insert_closed`, `delete_closed`); and two node arrays strictly
    increasing by id that represent one state are equal
    (`layout_canonical`, by `Sorted.ext`). Over the extraction: a failed
-   `seq_merge` leaves the destination nodes and vector unchanged
-   (`seq_merge_failure_frame`).
+   `seq_merge` leaves the destination nodes, the vector and the index
+   unchanged (`seq_merge_failure_frame`).
 4. **The sequence's validity check, reads, deletes and inserts, over
    the extraction**
    (`CrdtSeqRefinement.lean`), for every input with span lengths below
@@ -1055,8 +1068,8 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    before a deletion arrived `seq_len` answers 1 and `seq_read` writes
    the deleted value where the document is empty
    (`seq_read_stale_index`): `IndexReads` is a precondition the code
-   checks only in part, which is why the index must be rebuilt after
-   every `seq_merge`, also one that changes no count.
+   checks only in part, which is why `seq_merge` marks the index it is
+   given, also when it changes no count (`seq_merge_marks`, below).
    Remote deletes: the order is a function of ids, parents and sides
    only (`order_map`), so marking a node deleted removes its element
    from `doc` and moves nothing (`doc_markId`) and keeps `SeqValid`
@@ -1190,8 +1203,10 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    destination vector's length, `seq_merge` answers `Ok` with the length
    of the two-pointer union of the nodes (`seqUnion`), stores the union at
    the front of the destination and the pointwise maximum in the vector,
-   exactly when the union fits, and otherwise answers `Full` with both
-   destinations untouched (`seq_merge_spec`). On sorted nodes the union
+   exactly when the union fits the destination and has at most
+   `SEQ_SLOT` nodes, and otherwise answers `Full` with the destinations
+   and the index untouched (`seq_merge_spec`); on `Ok` the index is the
+   one given with `SEQ_NONE` in its first word (`marked`). On sorted nodes the union
    holds, under each id, the node of the side that holds it, or
    `seq_join` of the two (`seqUnion_refines`); it is commutative,
    associative and idempotent with no hypothesis on the records
@@ -1207,17 +1222,21 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    nodes and the same vector, hence the same document, so replicas that
    have exchanged their states read the same sequence (`seq_merge_comm`);
    a state merged with itself is unchanged (`seq_merge_idem`). The
-   stale index of `seq_read_stale_index` arises from a real merge:
-   `seq_merge` of a replica that holds a node visible with one that holds
-   it deleted answers the same count, and the index built before it still
-   passes the header test of the reads (`seq_merge_stale_index`,
-   kernel-checked). Two
-   preconditions the code does not check: agreement
-   (`seq_merge_disagree`), and that the union has at most `SEQ_SLOT`
-   nodes, which `seq_valid` requires of every state and `seq_merge` does
-   not test: a larger union that fits the destination is stored with `Ok`
-   and is not a valid state (`seq_merge_oversize`; it takes sources of
-   `2^30` nodes, 40 GiB each, and no instance is constructed).
+   index: no node count and no capacity pass the header test of the
+   reads or of the mutators on a marked index, for any index and any
+   nodes (`marked_reads`, `marked_fits`), so `seq_len`, `seq_read`,
+   `seq_insert`, `seq_delete`, `seq_apply_delete` and `seq_apply_insert`
+   answer `ShapeMismatch` and write nothing (`seq_len_marked` and its
+   five siblings), and the index a successful merge returns is refused
+   by the reads for every node array (`seq_merge_marks`). The merge of a
+   replica that holds a node visible with one that holds it deleted,
+   which answers the same count and used to leave an index that showed
+   the deleted element, is the kernel-checked `seq_merge_marks_instance`:
+   the reads refuse the index, and after `seq_index` they read the empty
+   document. The node count: a union of more than `SEQ_SLOT` nodes is
+   `Full` with nothing written (`seq_merge_oversize`), and an `Ok` counts
+   at most `SEQ_SLOT` nodes (`seq_merge_ok_slots`). One precondition the
+   code does not check: agreement (`seq_merge_disagree`).
 
 Not proved: the error outcomes
 of `ormap_counter_event`, the entry it records in `dead` and the
@@ -1225,8 +1244,7 @@ delta-mutator law for `ormap_counter_inc_delta`; that an actor's own
 replica holds at most one entry of the actor per key (`OwnOnce`; tested,
 with the state loss that breaks it);
 that the states a replica
-reaches attach each dot to one key; `dots_apply_delta` on a
-`dead` span of `2^32 - 1` entries; the
+reaches attach each dot to one key; the
 remove-wins set's `rwset_contains` against its model (tested, not proved); the map's `ormap_range`, `ormap_contains` and `ormap_counter_value` against its model, an increment's effect on
 the counter value at one replica, and that the model's value relation
 `CounterValue` is functional (tested, not proved); `pncounter_value` as the composition of its two

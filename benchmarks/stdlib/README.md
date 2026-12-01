@@ -8,6 +8,11 @@ for Oak through Apple Clang 21 at `-O2`, 27.67 for a C lower-bound loop,
 and 66.06 for Go 1.27.3 `sort.Search`. To reproduce the comparison, run
 `python3 benchmarks/stdlib/run.py --only sort/lower_bound_by --samples 31 --output /tmp/search.json`.
 
+`sort/first_true` uses the same queries and checksum. Its Oak predicate
+captures the borrowed ID view and the lookup key. The C and Go references
+search for the same insertion point. Run
+`python3 benchmarks/stdlib/run.py --only sort/first_true --samples 31 --output /tmp/first-true.json`.
+
 `sort/equal_range_by` checks both endpoints of 100,000 lookups. The stored
 IDs project to 32,768 possible groups. Half the queries select a stored
 group and half fall in gaps. Oak, C, and Go each scan up to eight adjacent
@@ -135,6 +140,12 @@ descriptors as `io.Reader` and `io.Writer` to select the userspace path in
 
 A zero median means the sample was below the clock resolution. The report retains the raw times and leaves derived rates and speed ratios unavailable.
 
+The grapheme counter has paired ARM64 and WASI measurements for ASCII
+records, mixed text, Han characters and emoji ZWJ sequences. See
+[the inputs and timings](grapheme-count-arm64-wasi-2026-12-01.json).
+Run `python3 benchmarks/stdlib/run.py --only grapheme/ --samples 11 --output /tmp/grapheme.json`
+to compare the ASCII count against the Go reference on a local corpus.
+
 ## What is measured
 
 Each workload is one operation over one deterministic corpus, generated
@@ -188,6 +199,7 @@ of Oak's median time to Go's.
 | `strings/order_short`, `strings/order_long` | Lexicographic string order | `strings.Compare` | Scalar Oak, C `memcmp` plus length comparison | 16,384 validated UTF-8 keys compared with a 15- or 257-byte key. Cases cycle through equality, a proper prefix, an early difference, and a late difference. |
 | `strings/utf16_ascii`, `strings/utf16_mixed`, `strings/utf16_short_ascii_runs` | `strings.utf8_to_utf16` | `utf8.ValidString` and `utf16.AppendRune` | — | 128 KiB of repeated ASCII, `hello λ世🙂!`, or `aaλ`, rounded to whole patterns. Both use a reusable, exact-size destination. Setup verifies every output unit before timing. |
 | `strings/utf16_supplementary`, `strings/utf32_supplementary` | `strings.utf8_to_utf16`, `strings.utf8_to_utf32` | `utf8.ValidString` and Go rune iteration, with `utf16.AppendRune` for UTF-16 | — | 128 KiB of repeated 🙂🚀🧭🌍. Setup checks every output unit. Each timed call validates the input and converts into an exact-size reusable destination. |
+| `grapheme/count_ascii_crlf` | `grapheme.grapheme_count` | byte length minus CRLF pairs (ASCII corpus) | — | 64 KiB of ASCII records ending in CRLF |
 | `strings/utf8_validate`, `strings/utf8_scan` | `utf8_validate`, `utf8_decode` loop | `utf8.Valid`, `utf8.DecodeRune` loop | — | 32 MiB, 60/25/10/5% of 1..4-byte scalars |
 | `strings/parse_u64`, `strings/append_u64` | `text_parse_u64`, `append_u64` | `strconv.ParseUint`, `strconv.AppendUint` | — | 1,000,000 numbers, 1..20 digits uniform |
 | `strconv/parse_u64`, `strconv/parse_i64`, `strconv/format_u64`, `strconv/format_i64` | `strconv.parse_u64`, `parse_i64`, `format_u64`, `format_i64` at an offset | `strconv.ParseUint`, `ParseInt`, `AppendUint`, `AppendInt` | — | the same 1,000,000 numbers; the signed workloads read the text as `i64` (above the maximum is out of range) and format the bit patterns as `i64` |
@@ -241,7 +253,7 @@ definitions, and the package name to `PACKAGES` in `run.py`. Corpus
 generators must be added to both `runner.h` and `goref/corpus.go`.
 Planned once the packages land on `specification`: `float` (shortest
 formatting and correctly rounded parsing against `strconv`), `path`
-(clean and match against Go's `path`), URL reference resolution against `net/url`, `grapheme` (segmentation against `x/text`).
+(clean and match against Go's `path`), URL reference resolution against `net/url`, general Unicode grapheme segmentation.
 
 `uuid_shared/` is a separate thread-scaling harness for the shared
 version 7 generator (its own README).

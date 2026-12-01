@@ -98,6 +98,16 @@ the checks beside it are what keep it honest.
 | `wg_wait_step` | `WaitZero`, `Prepare`, `Mark` | (the wait is not in the Lean model) |
 | `event_set`, `event_wait_step` | `SyncEvent!Set`, `SeeSet`, `Prepare`, `Mark` | (no Lean model) |
 
+The modules and `Oak/Sync.lean` count permits, readers and tasks in
+unbounded integers; none of them has a word width. That the code's words
+hold those counts is `Oak/Stdlib/SyncWordLaws.lean`: `Sem.no_overflow`,
+`Rw.no_overflow` and `Wg.no_overflow` pair each word with unbounded ghost
+counters and show that no transition the code makes, a misuse included,
+carries out of a field. Each action below that changes a count is one
+atomic step in the code as it is here: a fetch-add, or a compare-exchange
+whose check was made on the value it replaces (`sem_release`, `wg_add`,
+`once_complete`).
+
 What checks the correspondence, and what does not:
 
 - The Oak step machines are executed against the same properties by the

@@ -207,6 +207,20 @@ func TestE2EStdlibGraphemeLaws(t *testing.T) {
 		}
 		return 0
 	}
+	for b := uint32(0); b < 128; b++ {
+		want := int64(gcbOther)
+		switch {
+		case b == '\r':
+			want = gcbCR
+		case b == '\n':
+			want = gcbLF
+		case b < 32 || b == 127:
+			want = gcbControl
+		}
+		if got := classOf(b); got != want {
+			t.Fatalf("ASCII byte %d has packed properties %d, want %d", b, got, want)
+		}
+	}
 	for i, r := range extract.Ranges {
 		gcb, incb, pict := r[2]&255, (r[2]>>8)&3, r[2]>>10
 		if pict == 1 && gcb != gcbOther {
@@ -280,10 +294,14 @@ checksum_for: (kinds: []u32, first: u32): u64 {
             whole: []u8 = view(&buffer)
             text: []u8 = whole[u32(0):total]
             pos: u32 = 0
+            clusters: u32 = 0
             while pos < total {
               pos = grapheme_next(text, pos)
               mask = mask | (u32(1) << pos)
+              clusters = clusters + u32(1)
             }
+            // A valid rule checksum is strictly below this modulus.
+            grapheme_count(text) != clusters ? { return u64(1000000007) }
           }
           hash = (hash * u64(3) + u64(((mask >> off1) & u32(1)) + u32(1))) %% u64(1000000007)
           hash = (hash * u64(3) + u64(((mask >> off2) & u32(1)) + u32(1))) %% u64(1000000007)

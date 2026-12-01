@@ -41,18 +41,18 @@ def expected_rows():
                  for left in truth for right in truth)
 
 
-def build(oak, source, directory, name, native):
+def build(oak, source, directory, name, native, *, driver=DRIVER, stdout=None):
     package = directory / name
     package.mkdir()
     body = source.read_text()
     entry = "main: (): i32 = 0"
     if body.count(entry) != 1:
         raise ValueError(f"expected the lattice law file's main in {source}")
-    (package / "main.oak").write_text(body.replace(entry, DRIVER))
+    (package / "main.oak").write_text(body.replace(entry, driver))
     (package / "oak.mod").write_text("module oak.latticetest\noak 0.1.0\n")
     binary = directory / (name + "-program")
     command = [oak, "build", *(["--native"] if native else []), "-o", binary, package]
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, stdout=stdout)
     return binary
 
 

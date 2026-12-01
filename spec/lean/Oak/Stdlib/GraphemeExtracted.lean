@@ -2,6 +2,8 @@
 -- Extracted from the type-checked program; docs/spec/95-extraction.md
 -- states the translation and its modeling choices.
 
+import Oak.Simd
+
 set_option autoImplicit false
 set_option linter.unusedVariables false
 set_option maxRecDepth 65536
@@ -40,6 +42,8 @@ inductive Result_TextScalar_TextError where
 def UTF8_LEAD : Array UInt8 := ((#[(1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8), (1 : UInt8)] ++ #[(0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (10 : UInt8), (19 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (11 : UInt8), (35 : UInt8), (11 : UInt8), (11 : UInt8), (68 : UInt8), (12 : UInt8), (12 : UInt8), (12 : UInt8), (132 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)]) : Array UInt8)
 
 def UTF8_SECOND : Array UInt8 := ((#[(0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)] ++ #[(168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (168 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (104 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (88 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8), (0 : UInt8)]) : Array UInt8)
+
+def GB_OTHER : UInt32 := (0 : UInt32)
 
 def GB_CR : UInt32 := (1 : UInt32)
 
@@ -270,24 +274,24 @@ def grapheme_next.loop1 (src : Array UInt8) (state : GraphemeState) (pos : UInt3
   | 0 => none
   | fuel + 1 => do
     if ((!done) && (decide (pos < (src.size.toUInt32)))) then do
-      let r9 ← utf8_decode src pos fuel
-      let item : Result_TextScalar_TextError := r9
-      let r10 ← text_decode_ok item fuel
-      let (state, pos, done) ← (if (!r10) then (do
+      let r10 ← utf8_decode src pos fuel
+      let item : Result_TextScalar_TextError := r10
+      let r11 ← text_decode_ok item fuel
+      let (state, pos, done) ← (if (!r11) then (do
           let done := true
           pure (state, pos, done))
         else (do
-          let r11 ← text_decoded item fuel
-          let scalar : TextScalar := r11
-          let r12 ← grapheme_class scalar.value fuel
-          let props : UInt32 := r12
-          let r13 ← grapheme_breaks state props fuel
-          let (state, pos, done) ← (if r13 then (do
+          let r12 ← text_decoded item fuel
+          let scalar : TextScalar := r12
+          let r13 ← grapheme_class scalar.value fuel
+          let props : UInt32 := r13
+          let r14 ← grapheme_breaks state props fuel
+          let (state, pos, done) ← (if r14 then (do
               let done := true
               pure (state, pos, done))
             else (do
-              let r14 ← grapheme_advance state props fuel
-              let state := r14
+              let r15 ← grapheme_advance state props fuel
+              let state := r15
               let pos := scalar.next
               pure (state, pos, done)))
           pure (state, pos, done)))
@@ -296,43 +300,112 @@ def grapheme_next.loop1 (src : Array UInt8) (state : GraphemeState) (pos : UInt3
 
 def grapheme_next (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
   let r1 ← (
-    if (decide (at_ >= (src.size.toUInt32))) then (do
+    if ((decide (at_ >= (src.size.toUInt32))) || (((src.size.toUInt32) - at_) == (1 : UInt32))) then (do
       pure (src.size.toUInt32))
     else (do
-      let r2 ← utf8_decode src at_ fuel
-      let first : Result_TextScalar_TextError := r2
-      let r3 ← text_decode_ok first fuel
-      let r4 ← (
-        if (!r3) then (do
-          pure (at_ + (1 : UInt32)))
+      let r2 ← (
+        if ((decide ((src.getD at_.toNat (0 : UInt8)) < (128 : UInt8))) && (decide ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)) < (128 : UInt8)))) then (do
+          pure (if (((src.getD at_.toNat (0 : UInt8)) == (13 : UInt8)) && ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)) == (10 : UInt8))) then (at_ + (2 : UInt32)) else (at_ + (1 : UInt32))))
         else (do
-          let r5 ← text_decoded first fuel
-          let head : TextScalar := r5
-          let r6 ← grapheme_initial  fuel
-          let r7 ← grapheme_class head.value fuel
-          let r8 ← grapheme_advance r6 r7 fuel
-          let state : GraphemeState := r8
-          let pos : UInt32 := head.next
-          let done : Bool := false
-          let (state, pos, done) ← grapheme_next.loop1 src state pos done fuel
-          pure pos))
-      pure r4))
+          let r3 ← utf8_decode src at_ fuel
+          let first : Result_TextScalar_TextError := r3
+          let r4 ← text_decode_ok first fuel
+          let r5 ← (
+            if (!r4) then (do
+              pure (at_ + (1 : UInt32)))
+            else (do
+              let r6 ← text_decoded first fuel
+              let head : TextScalar := r6
+              let r7 ← grapheme_initial  fuel
+              let r8 ← grapheme_class head.value fuel
+              let r9 ← grapheme_advance r7 r8 fuel
+              let state : GraphemeState := r9
+              let pos : UInt32 := head.next
+              let done : Bool := false
+              let (state, pos, done) ← grapheme_next.loop1 src state pos done fuel
+              pure pos))
+          pure r5))
+      pure r2))
   pure r1
 
-def grapheme_count.loop1 (src : Array UInt8) (count : UInt32) (pos : UInt32) : Nat → Option (UInt32 × UInt32)
+def grapheme_ascii_class (b : UInt8) (fuel : Nat) : Option (UInt32) := do
+  pure (if ((decide (b >= (32 : UInt8))) && (decide (b < (127 : UInt8)))) then GB_OTHER else (if (b == (13 : UInt8)) then GB_CR else (if (b == (10 : UInt8)) then GB_LF else GB_CONTROL)))
+
+def grapheme_count.loop1 (src : Array UInt8) (count : UInt32) (pos : UInt32) (state : GraphemeState) : Nat → Option (UInt32 × UInt32 × GraphemeState)
   | 0 => none
   | fuel + 1 => do
     if (decide (pos < (src.size.toUInt32))) then do
-      let r1 ← grapheme_next src pos fuel
-      let pos := r1
-      let count := (count + (1 : UInt32))
-      grapheme_count.loop1 src count pos fuel
-    else pure (count, pos)
+      let first : UInt8 := (src.getD pos.toNat (0 : UInt8))
+      let ascii : Bool := false
+      let (count, pos, state, ascii) ← (if ((decide (((src.size.toUInt32) - pos) >= (16 : UInt32))) && (decide (first < (128 : UInt8)))) then (do
+          let block : (Vector UInt8 16) := (Oak.Simd.Bytes16.load src pos)
+          let ascii := ((Oak.Simd.Bytes16.mask block) == (0 : UInt32))
+          let (count, pos, state) ← (if ascii then (do
+              let cr : UInt32 := (Oak.Simd.Bytes16.mask (Oak.Simd.Bytes16.eqMask block (Oak.Simd.Bytes16.splat (13 : UInt8))))
+              let lf : UInt32 := (Oak.Simd.Bytes16.mask (Oak.Simd.Bytes16.eqMask block (Oak.Simd.Bytes16.splat (10 : UInt8))))
+              let pairs : UInt32 := (cr &&& (lf >>> (1 : UInt32)))
+              let count := (count + ((15 : UInt32) - (Oak.Simd.popcount32 pairs)))
+              let r3 ← grapheme_ascii_class first fuel
+              let r4 ← grapheme_breaks state r3 fuel
+              let count ← (if r4 then (do
+                  let count := (count + (1 : UInt32))
+                  pure count)
+                else (do
+                  pure count))
+              let r5 ← grapheme_initial  fuel
+              let r6 ← grapheme_ascii_class (src.getD (pos + (15 : UInt32)).toNat (0 : UInt8)) fuel
+              let r7 ← grapheme_advance r5 r6 fuel
+              let state := r7
+              let pos := (pos + (16 : UInt32))
+              pure (count, pos, state))
+            else (do
+              pure (count, pos, state)))
+          pure (count, pos, state, ascii))
+        else (do
+          pure (count, pos, state, ascii)))
+      let (count, pos, state) ← (if (!ascii) then (do
+          let props : UInt32 := GB_CONTROL
+          let next : UInt32 := (pos + (1 : UInt32))
+          let (props, next) ← (if (decide (first < (128 : UInt8))) then (do
+              let r8 ← grapheme_ascii_class first fuel
+              let props := r8
+              pure (props, next))
+            else (do
+              let r9 ← utf8_decode src pos fuel
+              let item : Result_TextScalar_TextError := r9
+              let r10 ← text_decode_ok item fuel
+              let (props, next) ← (if r10 then (do
+                  let r11 ← text_decoded item fuel
+                  let scalar : TextScalar := r11
+                  let r12 ← grapheme_class scalar.value fuel
+                  let props := r12
+                  let next := scalar.next
+                  pure (props, next))
+                else (do
+                  pure (props, next)))
+              pure (props, next)))
+          let r13 ← grapheme_breaks state props fuel
+          let count ← (if r13 then (do
+              let count := (count + (1 : UInt32))
+              pure count)
+            else (do
+              pure count))
+          let r14 ← grapheme_advance state props fuel
+          let state := r14
+          let pos := next
+          pure (count, pos, state))
+        else (do
+          pure (count, pos, state)))
+      grapheme_count.loop1 src count pos state fuel
+    else pure (count, pos, state)
 
 def grapheme_count (src : Array UInt8) (fuel : Nat) : Option (UInt32) := do
   let count : UInt32 := (0 : UInt32)
   let pos : UInt32 := (0 : UInt32)
-  let (count, pos) ← grapheme_count.loop1 src count pos fuel
+  let r1 ← grapheme_initial  fuel
+  let r2 ← grapheme_advance r1 GB_CONTROL fuel
+  let state : GraphemeState := r2
+  let (count, pos, state) ← grapheme_count.loop1 src count pos state fuel
   pure count
 
 def grapheme_is_boundary.loop1 (src : Array UInt8) (at_ : UInt32) (pos : UInt32) : Nat → Option (UInt32)

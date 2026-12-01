@@ -192,7 +192,9 @@ pub bench_seq_edit: (nodes: [*]crdt.SeqNode, count: u32, vv: [*]u64, index: [*]u
 // the destination and passes it as a span to merge into and as a view to
 // index and read.
 pub bench_seq_merge: (dst: [*]crdt.SeqNode, dst_vv: [*]u64, a: []crdt.SeqNode, a_vv: []u64, b: []crdt.SeqNode, b_vv: []u64): u32 {
-  count_of(crdt.seq_merge(dst, dst_vv, a, a_vv, b, b_vv), u32(4294967295))
+  // The bridge rebuilds the index after every merge, so none is passed.
+  noidx: [1]u32
+  count_of(crdt.seq_merge(dst, dst_vv, span(&noidx)[u32(0):u32(0)], a, a_vv, b, b_vv), u32(4294967295))
 }
 
 pub bench_seq_index: (nodes: []crdt.SeqNode, index: [*]u32, scratch: [*]u32): u32 {
