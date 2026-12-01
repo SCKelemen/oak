@@ -1,0 +1,20 @@
+// A function declared inside a body is called there, and the program exits
+// 42 on the C lane. Found by the inventory of 2026-12-01 (dogfood A13 N2,
+// freeze N6): the declaration passed `oak vet` and ran in a session, and
+// the C backend wrote a comment where it stood, so the call was `call to
+// undeclared function 'add5'` in the C compiler. Where a function of the
+// package had the same name the call was a call of that function: this
+// program built and exited 87, with the `add5` above `main`.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// probe: fixes/probes/batch8/function-values/nested_called.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+add5: (i: u32): u32 = i + u32(50)
+
+main: (): i32 {
+  before: u32 = add5(u32(0))
+  add5: (i: u32): u32 = i + u32(5)
+  i32_bits_u32(add5(u32(37)) + before - u32(50))
+}

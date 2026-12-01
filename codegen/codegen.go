@@ -216,6 +216,9 @@ type CodeGenerator struct {
 	liftedLiterals strings.Builder
 	liftedCount    int
 	liftedOffset   int
+	// local is what the emitter keeps about the functions declared inside
+	// bodies (codegen/local_functions.go).
+	local localFunctionState
 	// protocolTables records which protocols' transition tables (or
 	// shift rows) have been emitted, so the three step functions share one.
 	protocolTables map[string]bool
@@ -332,6 +335,9 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.fieldAccessors = make(map[string]*ast.FieldAccessorExpression)
 	cg.globalErrors = nil
 	cg.bitsGatesEmitted = false
+	// A function declared inside a body is a function of the unit from
+	// here on (codegen/local_functions.go).
+	program = cg.withLocalFunctions(program)
 
 	// Extract package name from program
 	for _, stmt := range program.Statements {
@@ -1429,6 +1435,9 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	if cg.beginNativeFallback(fn) {
 		defer cg.write("#endif\n")
 	}
+	// A function declared inside a body sees the names that were in scope
+	// there, and its own (codegen/local_functions.go).
+	defer cg.enterLocalFunction(fn)()
 
 	funcName := fn.Name.Value
 	cFuncName := cg.cFunctionName(funcName)
@@ -1504,7 +1513,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// Determine return type
 	returnType := "void"
 	if fn.ReturnType != nil {
-		returnType = cg.parseTypeExpression(fn.ReturnType)
+		returnType = cg.resultCType(fn.ReturnType)
 	}
 
 	// Emit function signature (C style: space inside parentheses)
@@ -1574,9 +1583,12 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// Self tail recursion compiles to a loop (docs/spec/85-discipline.md):
 	// the tail self-call becomes parameter rebinding plus continue, so the
 	// frame is reused and stack depth stays constant.
-	lowered := discipline.SelfTailLoop(fn)
+	// A function declared inside a body calls itself by the name the
+	// program gave it (writtenFunction).
+	written := cg.writtenFunction(fn)
+	lowered := discipline.SelfTailLoop(written)
 	if lowered {
-		cg.tailLoopFunction = fn
+		cg.tailLoopFunction = written
 		cg.tailParamPtrs = cg.emitTailParamAliases(fn.Parameters, fn.Body)
 		cg.write("  while (1) {\n")
 	}
@@ -2193,6 +2205,10 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 				cg.emitSpanType(cg.scalarCastElement(cast))
 			}
 		}
+	}, func(result ast.Expression) {
+		// A function type that is a result is named here, at file scope,
+		// before any prototype writes it (resultCType).
+		cg.resultCType(result)
 	})
 	for _, stmt := range program.Statements {
 		fn, isFunction := stmt.(*ast.FunctionStatement)
@@ -2726,7 +2742,7 @@ func (cg *CodeGenerator) emitLayoutBuiltin(ident *ast.Identifier, e *ast.Invocat
 		if !ok {
 			return false
 		}
-		cg.output.WriteString(fmt.Sprintf("((u64)(uintptr_t)&%s)", cg.cFunctionName(target.Value)))
+		cg.output.WriteString(fmt.Sprintf("((u64)(uintptr_t)&%s)", cg.functionSymbol(target.Value)))
 		return true
 	case "static_assert":
 		if len(e.Arguments) != 1 {
@@ -3097,7 +3113,7 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 			cg.emitExternPrototype(fn)
 			continue
 		}
-		returnType := cg.parseTypeExpression(fn.ReturnType)
+		returnType := cg.resultCType(fn.ReturnType)
 		attribute := ""
 		if feature, isRealization := cg.realizationFeature[fn.Name.Value]; isRealization && fn.Receiver == nil {
 			cg.write(fmt.Sprintf("#if (%s) && (defined(%s) || %s)\n", dispatchArchCondition(feature.Arch), feature.BaselineMacro, dispatchMacro(feature)))
@@ -3184,7 +3200,7 @@ func (cg *CodeGenerator) emitExportWrappers(program *ast.Program) {
 		}
 		returnType := "void"
 		if fn.ReturnType != nil {
-			returnType = cg.parseTypeExpression(fn.ReturnType)
+			returnType = cg.resultCType(fn.ReturnType)
 		}
 		args := make([]string, 0, len(fn.Parameters))
 		for _, param := range fn.Parameters {
@@ -3893,7 +3909,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	engine := "oak_tramp_" + strings.Join(parts, "_")
 	stateType := engine + "_state"
 	first := cg.programFunctions[members[0]]
-	returnType := cg.parseTypeExpression(first.ReturnType)
+	returnType := cg.resultCType(first.ReturnType)
 	slots := !cg.sharedParameterNames(members)
 
 	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(members, ", ")))
@@ -4810,7 +4826,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			if target.ExternSymbol != "" && typechecker.ValidCSymbol(target.ExternSymbol) {
 				cg.output.WriteString(cg.externCallee(target))
 			} else {
-				cg.output.WriteString(cg.cFunctionName(e.Value))
+				cg.output.WriteString(cg.functionSymbol(e.Value))
 			}
 			return
 		}
@@ -5210,7 +5226,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 					cg.output.WriteString("OAK_INVALID_EXTERN_SYMBOL")
 				}
 			} else {
-				cg.output.WriteString(cg.cFunctionName(ident.Value))
+				cg.output.WriteString(cg.functionSymbol(ident.Value))
 			}
 		} else {
 			cg.emitExpressionFragment(e.Function, tc)
@@ -6112,6 +6128,7 @@ func (cg *CodeGenerator) emitBlockStatement(block *ast.BlockStatement, tc *typec
 		cg.localTypes[name] = info
 	}
 	defer func() { cg.localTypes = outer }()
+	defer cg.localFunctionScope()()
 	for i, stmt := range block.Statements {
 		cg.emitStatement(stmt, tc, isFunctionBody && i == len(block.Statements)-1)
 	}
@@ -6123,6 +6140,7 @@ func (cg *CodeGenerator) emitBlockExpression(block *ast.BlockStatement, tc *type
 	outerNoSequence := cg.noSequence
 	cg.noSequence = true
 	defer func() { cg.noSequence = outerNoSequence }()
+	defer cg.localFunctionScope()()
 	// For block expressions, we need to handle statements and return the last expression
 	// This is simplified - in full implementation, we'd need proper scoping
 	cg.output.WriteString("( ")
@@ -6195,6 +6213,11 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 		cg.emitBlockStatement(s, tc, isLastInFunction)
 		cg.indentLevel--
 		cg.write("  }\n")
+	case *ast.FunctionStatement:
+		// A function declared inside the body is defined with the unit's
+		// functions; here its name comes into scope
+		// (codegen/local_functions.go).
+		cg.declareLocalFunction(s)
 	case *ast.UnsafeBlock:
 		// An unsafe block is a scope like any other in C; what it admits is
 		// decided by the checkers (Oak.Unsafe), and the comment keeps the

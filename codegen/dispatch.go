@@ -238,7 +238,7 @@ func dispatchCheckable(returnType string, spans bool) bool {
 func (cg *CodeGenerator) emitDispatchWrapper(fn *ast.FunctionStatement, slots []*ast.DispatchSlot, publicName, meaningName string) {
 	returnType := "void"
 	if fn.ReturnType != nil {
-		returnType = cg.parseTypeExpression(fn.ReturnType)
+		returnType = cg.resultCType(fn.ReturnType)
 	}
 	params, args, spans := cg.dispatchParameterList(fn)
 	checkable := dispatchCheckable(returnType, spans)
