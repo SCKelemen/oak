@@ -1,0 +1,8 @@
+// An f32 beside an f64 widens, exactly (docs/spec/20-types.md section
+// 11.3.4): with the f32 on the left, 1.0 == 1.0 is true. Without widening,
+// the operation is made at the left operand's width: the f64's low 32
+// bits, 0x00000000, are read as an f32, 0.0, and the comparison is false,
+// which is what the theorem claims.
+// theorem: wrong_eq
+// go: refuted
+wrong_eq: theorem () { !(f32_bits_u32(u32(0x3f800000)) == f64_bits_u64(u64(0x3ff0000000000000))) }
