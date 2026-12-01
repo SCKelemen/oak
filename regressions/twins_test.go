@@ -937,3 +937,51 @@ pick_tw1[T]: (x_tw1: T, y_tw1: T): T = x_tw1
 		t.Errorf("%d of 64 seeds draw the program: about one in %d is meant", drawn, twinSampleOne)
 	}
 }
+
+// TestTwinShapes holds the shape of a tree to what it is for: two ways to
+// write one tree have one shape, and two trees have two.
+func TestTwinShapes(t *testing.T) {
+	shapes := func(source string) []uint64 {
+		t.Helper()
+		s, err := readTwinSource(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shapes := make([]uint64, len(s.statements))
+		for i, statement := range s.statements {
+			shapes[i] = statement.shape
+		}
+		return shapes
+	}
+	const written = `pick: (c: Bool, n: u32): u32 {
+  i: u32 = 0
+  while i < n {
+    i = i + u32(1) * u32(2)
+  }
+  c ? i | u32(9)
+}
+`
+	for name, other := range map[string]string{
+		"a match on true and false":  strings.Replace(written, "c ? i | u32(9)", "c ?\n    | true => i\n    | false => u32(9)", 1),
+		"a loop body by indentation": strings.Replace(strings.Replace(written, "while i < n {", "while i < n", 1), "  }\n  c ?", "  c ?", 1),
+		"operands in parentheses":    strings.Replace(written, "i + u32(1) * u32(2)", "(i) + ((u32((1))) * (u32(2)))", 1),
+		"other white space":          strings.Replace(written, "i: u32 = 0", "i:   u32   =   0  // a comment", 1),
+	} {
+		if other == written {
+			t.Fatalf("%s: the test rewrites nothing", name)
+		}
+		if !slices.Equal(shapes(other), shapes(written)) {
+			t.Errorf("%s has another shape than the program it writes another way:\n%s", name, other)
+		}
+	}
+	for name, other := range map[string]string{
+		"another grouping":     strings.Replace(written, "i + u32(1) * u32(2)", "(i + u32(1)) * u32(2)", 1),
+		"another name":         strings.Replace(written, "c ? i", "c ? n", 1),
+		"another literal":      strings.Replace(written, "u32(9)", "u32(8)", 1),
+		"the branches swapped": strings.Replace(written, "c ? i | u32(9)", "c ? u32(9) | i", 1),
+	} {
+		if slices.Equal(shapes(other), shapes(written)) {
+			t.Errorf("%s has the shape of the program it is not:\n%s", name, other)
+		}
+	}
+}

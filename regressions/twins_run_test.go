@@ -679,3 +679,88 @@ func TestTwinAnswer(t *testing.T) {
 		}
 	}
 }
+
+// TestTwinLay holds the writing of a twin to what `oak build` is then
+// given: a file, the directory of two files, and for a program in a module
+// the file or the directory in a copy of the module and of what stands
+// beside it.
+func TestTwinLay(t *testing.T) {
+	tree := t.TempDir()
+	for file, content := range map[string]string{
+		"p/app/oak.mod":       "module example.com/app\nreplace example.com/lib => ../lib\n",
+		"p/app/main.oak":      "the original\n",
+		"p/app/geom/geom.oak": "package geom\n",
+		"p/lib/oak.mod":       "module example.com/lib\n",
+		"p/lib/lib.oak":       "package lib\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(tree, file)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tree, file), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(tree)
+	r := &twinRun{}
+	holds := func(dir string, want map[string]string) {
+		t.Helper()
+		got := map[string]string{}
+		err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			content, err := os.ReadFile(file)
+			inside, _ := filepath.Rel(dir, file)
+			got[filepath.ToSlash(inside)] = string(content)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(want) {
+			t.Errorf("%s holds %v, want %v", dir, got, want)
+			return
+		}
+		for file, content := range want {
+			if got[file] != content {
+				t.Errorf("%s holds %q in %s, want %q", dir, got[file], file, content)
+			}
+		}
+	}
+	plain := twinWork{program: "cases/a/one.oak"}
+	inModule := twinWork{program: "p/app/main.oak", module: &twinModule{Root: "p/app", Beside: []string{"p/lib"}}}
+	rest := map[string]string{"app/oak.mod": "module example.com/app\nreplace example.com/lib => ../lib\n", "app/geom/geom.oak": "package geom\n", "lib/oak.mod": "module example.com/lib\n", "lib/lib.oak": "package lib\n"}
+	with := func(files map[string]string) map[string]string {
+		all := map[string]string{}
+		for file, content := range rest {
+			all[file] = content
+		}
+		for file, content := range files {
+			all[file] = content
+		}
+		return all
+	}
+	for _, c := range []struct {
+		name   string
+		item   twinWork
+		made   twin
+		target string
+		want   map[string]string
+	}{
+		{"one file", plain, twin{Source: "a twin\n"}, "one.oak", map[string]string{"one.oak": "a twin\n"}},
+		{"two files", plain, twin{Source: "first\n", Second: "second\n"}, "one", map[string]string{"one/one_1.oak": "first\n", "one/one_2.oak": "second\n"}},
+		{"one file in a module", inModule, twin{Source: "a twin\n"}, "app/main.oak", with(map[string]string{"app/main.oak": "a twin\n"})},
+		{"two files in a module", inModule, twin{Source: "first\n", Second: "second\n"}, "app", with(map[string]string{"app/main_1.oak": "first\n", "app/main_2.oak": "second\n"})},
+	} {
+		dir := filepath.Join(t.TempDir(), "source")
+		target, err := r.lay(dir, c.item, c.made)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		if inside, _ := filepath.Rel(dir, target); filepath.ToSlash(inside) != c.target {
+			t.Errorf("%s: `oak build` is given %s, want %s", c.name, inside, c.target)
+		}
+		holds(dir, c.want)
+	}
+}
