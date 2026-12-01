@@ -1,0 +1,56 @@
+// The pointer of `c.own[T](p, n)` and of `c.borrow[T](p, n)` is an operand
+// like the argument of a call: a call written there runs once and the
+// buffer is over the memory it returned. The program owns 16 bytes that
+// the call in the form allocates, fills and sums them, borrows them again
+// through a call that returns the pointer, and exits 0. The review found
+// the C compiler stopping on both: `__typeof__( c.own[ u8 ] ) oak__seq_0 =
+// c.own[ u8 ];`, use of undeclared identifier 'c', for a program `oak vet`
+// accepts. The pass that orders operands for C took the name of the form
+// for a value to evaluate.
+// finding: library-language-requests-2026-11 D29; effects-discipline-memory F20; concurrency-systems-surfaces F13
+// roadmap: A1, A13
+// probe: effects-discipline-memory/unsafe/u05b_own_call_arg_minimal.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+malloc: (n: c.Size): c.Ptr = c.extern("malloc")
+free: (p: c.Ptr): () = c.extern("free")
+
+same: (p: c.Ptr): c.Ptr {
+  p
+}
+
+fill: (all: [*]u8): () {
+  i: u32 = 0
+  while i < len(all) {
+    all[i] = u8_trunc_u32(i + u32(1))
+    i = i + u32(1)
+  }
+}
+
+total: (all: []u8): u32 {
+  sum: u32 = 0
+  i: u32 = 0
+  while i < len(all) {
+    sum = sum + u32(all[i])
+    i = i + u32(1)
+  }
+  sum
+}
+
+main: (): i32 {
+  kept: c.Ptr = c.null()
+  status: i32 = 1
+  unsafe {
+    doc: Buffer[u8] = c.own[u8](malloc(c.Size(u32(16))), u32(16))
+    fill(span(&doc))
+    status = (len(doc) == u32(16) && total(view(&doc)) == u32(136)) ? 0 | 2
+    kept = c.disown(doc)
+  }
+  unsafe {
+    seen: []u8 = c.borrow[u8](same(kept), u32(16))
+    status = (status == 0 && len(seen) == u32(16) && total(seen) == u32(136)) ? 0 | 3
+  }
+  free(kept)
+  status
+}
