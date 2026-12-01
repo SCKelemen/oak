@@ -98,7 +98,7 @@ in the list.
 | `remove-unused` | A declaration of a body whose name the program spells nowhere else is taken away: a function, or a binding whose initializer is a literal, a conversion of one, or absent. | `docs/spec/10-syntax.md` sections 2, 3 and 3d |
 | `parenthesize-operands` | Every operand of an operator, every argument of a call and every index is put in parentheses, but one that begins its line. One tree: built for one program in four. | `docs/spec/20-types.md` section 11.3, "Grouping and evaluation order are semantics"; `docs/spec/10-syntax.md` sections 3b, 4a and 15 |
 | `rename-then-reorder` | Two together, for one program in four drawn from the seed: the names of the package and of the bodies are spelled another way, and then the declarations stand in the reverse order. | The sections of `rename-package`, `rename-locals` and `reverse-declarations` |
-| `split-file` | The file is cut in two files of one package, built as a directory: the second holds the declarations after the middle, which are functions, types and interfaces, in the order they had. | `docs/spec/83-modules.md` section 2 |
+| `split-file` | The file is cut in two files of one package, built as a directory: the second holds the declarations after the middle, which are functions, types and interfaces, in the order they had. Both begin with the package clause. | `docs/spec/83-modules.md` section 2 |
 | `add-then-reorder` | Two together, for one program in four drawn from the seed: the unused functions of `unused-local-function` and `unused-local-generic` are added, and then the declarations stand in the reverse order. | The sections of `unused-local-function`, `unused-local-generic` and `reverse-declarations` |
 
 What the sections say:

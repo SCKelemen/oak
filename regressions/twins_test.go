@@ -864,7 +864,7 @@ main: (): i32 {
 func TestTwinSplit(t *testing.T) {
 	made := twinOf(t, twinProgram, TwinSplit)
 	first, second, _ := strings.Cut(twinProgram, "main: ")
-	if made.Source != first || made.Second != "main: "+second {
+	if made.Source != "package main\n\n"+first || made.Second != "package main\n\nmain: "+second {
 		t.Errorf("the split made\n%s\nand\n%s", made.Source, made.Second)
 	}
 	const clause = `package main
@@ -888,7 +888,7 @@ LIMIT: u32 = 40
 main: (): i32 = i32_bits_u32(one() + two())
 `
 	made = twinOf(t, late, TwinSplit)
-	if !strings.HasSuffix(made.Source, "LIMIT: u32 = 40\n\n") || made.Second != "main: (): i32 = i32_bits_u32(one() + two())\n" {
+	if !strings.HasSuffix(made.Source, "LIMIT: u32 = 40\n\n") || made.Second != "package main\n\nmain: (): i32 = i32_bits_u32(one() + two())\n" {
 		t.Errorf("the split of a program with a binding after the middle made\n%s\nand\n%s", made.Source, made.Second)
 	}
 	if _, none := makeTwins("cases/twins/program.oak", "one: (): u32 = u32(1)\n\nLIMIT: u32 = 40\n", DefaultTwinSeed); none[TwinSplit] == "" {

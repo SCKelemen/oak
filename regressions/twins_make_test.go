@@ -1314,15 +1314,18 @@ func (s *twinSource) append(added string, declarations int) (text, none string) 
 // the program as it was written. They are functions, types and interfaces:
 // the cut moves down past the last declaration that keeps its place among
 // the others, since what the specification says of a binding's order it
-// says of one file (docs/spec/60-effects-allocation.md section 10a). A
-// package clause stands in both files.
+// says of one file (docs/spec/60-effects-allocation.md section 10a). Both
+// files begin with the package clause: the program's own, or `package
+// main`, which a file of the root package without a clause is.
 func (s *twinSource) split() (first, second, note, none string) {
 	before, segments, none := s.segments()
 	if none != "" {
 		return "", "", "", none
 	}
 	cut := (len(s.statements) + 1) / 2
-	clause := ""
+	// A file of the root package that has no clause is `package main`
+	// (section 2): the two files say so, each at its top.
+	clause, written := "package main\n\n", false
 	for i, statement := range s.statements {
 		if (statement.pinned || statement.ordered) && i >= cut {
 			cut = i + 1
@@ -1331,13 +1334,16 @@ func (s *twinSource) split() (first, second, note, none string) {
 			if strings.ContainsAny(statement.label, "[ ") || i != 0 {
 				return "", "", "", "a package clause the suite does not copy"
 			}
-			clause = "package " + statement.label + "\n\n"
+			clause, written = "package "+statement.label+"\n\n", true
 		}
 	}
 	if cut < 1 || cut >= len(s.statements) {
 		return "", "", "", "no cut leaves functions, types and interfaces alone for a second file"
 	}
 	first = before + strings.Join(segments[:cut], "")
+	if !written {
+		first = clause + first
+	}
 	second = clause + strings.Join(segments[cut:], "")
 
 	// The two files read back as the declarations of the program, in order.
@@ -1350,7 +1356,10 @@ func (s *twinSource) split() (first, second, note, none string) {
 	if err != nil {
 		return "", "", "", "the second file does not read back: " + err.Error()
 	}
-	if clause != "" && len(two) > 0 {
+	if !written && len(one) > 0 {
+		one = one[1:]
+	}
+	if len(two) > 0 {
 		two = two[1:]
 	}
 	if !slices.Equal(slices.Concat(one, two), was) {

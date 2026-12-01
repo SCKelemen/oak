@@ -204,7 +204,7 @@ var twinTransformations = []twinTransformation{
 	},
 	{
 		Name:  TwinSplit,
-		Does:  "The file is cut in two files of one package, built as a directory: the second holds the declarations after the middle, which are functions, types and interfaces, in the order they had.",
+		Does:  "The file is cut in two files of one package, built as a directory: the second holds the declarations after the middle, which are functions, types and interfaces, in the order they had. Both begin with the package clause.",
 		Keeps: "`docs/spec/83-modules.md` section 2",
 	},
 	{
