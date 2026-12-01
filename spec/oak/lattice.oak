@@ -35,8 +35,6 @@ clause_merge: (l: u8, r: u8): u8 = l | r
 
 dnf_has: (d: u8, c: u32): Bool = ((u32(d) >> c) & u32(1)) == u32(1)
 
-bit_if: (b: Bool): u32 = b ? { u32(1) } | { u32(0) }
-
 // DNFDenote: a DNF holds at a point when some clause of it holds.
 dnf_holds: (d: u8, v: u8): Bool {
   found: Bool = false
@@ -104,21 +102,28 @@ dnf_equiv: (d1: u8, d2: u8): Bool = dnf_decide(d1, d2) && dnf_decide(d2, d1)
 // The union case of latticeDNFOf: the clauses of both sides.
 dnf_union: (d1: u8, d2: u8): u8 = d1 | d2
 
-// productDNF, the intersection case of latticeDNFOf: the cartesian product
-// of the clause sets, each pair merged.
+// Add one atom to every clause in d. A bit at the target clause comes from
+// either that clause itself or the clause missing just the selected atom.
+dnf_force_atom1: (d: u8): u8 = (d | (d << u8(1))) & u8(0xaa)
+dnf_force_atom2: (d: u8): u8 = (d | (d << u8(2))) & u8(0xcc)
+dnf_force_atom4: (d: u8): u8 = (d | (d << u8(4))) & u8(0xf0)
+
+// productDNF, the intersection case of latticeDNFOf. For each present left
+// clause, force its atoms into every right clause and union the resulting set.
 dnf_product: (d1: u8, d2: u8): u8 {
-  out: u32 = 0
+  out: u8 = 0
   a: u32 = 0
-  b: u32 = 0
   while a < u32(8) {
-    b = u32(0)
-    while b < u32(8) {
-      out = out | (bit_if(dnf_has(d1, a) && dnf_has(d2, b)) << (a | b))
-      b = b + u32(1)
-    }
+    dnf_has(d1, a) ? {
+      row: u8 = d2
+      (a & u32(1)) != u32(0) ? { row = dnf_force_atom1(row) } | { }
+      (a & u32(2)) != u32(0) ? { row = dnf_force_atom2(row) } | { }
+      (a & u32(4)) != u32(0) ? { row = dnf_force_atom4(row) } | { }
+      out = out | row
+    } | { }
     a = a + u32(1)
   }
-  u8_trunc_u32(out)
+  out
 }
 
 dnf_never: (): u8 = u8(0)

@@ -203,7 +203,7 @@ jobs:
         run: |
           command -v cc
           go test ./compiler -run '^TestBDDUniqueARM64KeyWords$' -count=1 -timeout=10m
-          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSyntaxParameter.*|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
+          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSyntaxParameter.*|TestBoundedProduct.*|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
 
   native-bitwise-images:
     # Keep full-file fixed proofs and fresh compiler/writer correspondence
@@ -273,6 +273,10 @@ jobs:
       - name: Build formal specification
         working-directory: spec/lean
         run: lake build
+
+      - name: Check the exact bounded DNF product
+        working-directory: spec/lean
+        run: lake env lean CheckBoundedProduct.lean
 
       - name: Audit session obligations and aggregate admissions
         working-directory: spec/lean

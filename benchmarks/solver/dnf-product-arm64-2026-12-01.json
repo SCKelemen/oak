@@ -1,0 +1,1283 @@
+{
+  "revision": "7a76a1f8049e2531e555aeefe4ed7db2f3e32bd4",
+  "platform": "Apple M5 Max, Darwin 25.6.0 arm64",
+  "source_sha256": {
+    "base": "2f0320fe87f3df14960cdab72facca71a056bf769418235526045af32fa1b37e",
+    "scan": "766a45e9f822c3cc60e923aaa392241bf36402e3ae40badbeeb9fb95a9f749e7"
+  },
+  "worker_sha256": {
+    "compiler": "c3fad487da94f40f33e68329c23d36b6b61327724241f9f2e86bd6095a4f3587",
+    "hosted_solver": "721293ab86ee0ccce078a31d350faf64a36104de0a68781d7a9e3a9128729365",
+    "mixed_native_solver": "1f11fd25a439e12a51eef78053a7aac10714685e60059ab8996826607d214690",
+    "C_oracle_and_native_benchmark": "cb226b63dc43b79b65a7535f64f07665668c19531b2d722a73a0b83bee1bffb9",
+    "base_kernel_executable": "779539ba5060b6a242b57290daf6930775b3d017860a7a1246552db05b403b63",
+    "base_kernel_object": "e0a784ec52a6fbf10942900c8b13d30a28fee1bdf8383376da2a11c155fa8454",
+    "scan_kernel_executable": "a21d1020ebac0f4e1ec3a0e809a7d9fb7f7d3b8b8cd14bead800c1def2c8bca8",
+    "scan_kernel_object": "ff5140c0362ae45e0cf2a57cfd82216fd10d73ac945c0bfefe2356d6b01c0e00"
+  },
+  "scope": "Three-atom executable specification. One bit of either UInt8 is one clause; its index names the subset of atoms in that clause. The compiler’s general nominal lattice and independent denotation stay unchanged.",
+  "method": {
+    "source": "Compare exact spec/oak/lattice.oak before and after the product change. For each one-law test keep full definitions and the single matching theorem declaration from that file. Go tests compare every word with an independent pair-of-clauses implementation in C; Lean proves the same packing of the exact result for all UInt8 operands and all fuel >=9. Both standalone native dnf_product bodies had a proven compiler verdict.",
+    "native_kernel": "Use go build ./benchmarks/native/emit from this revision; OAK_NATIVE_ONLY=dnf_product emit <lattice.oak> kernel. cc -O2 -Dmain=oak_product_unused_main -c kernel.c -o companion.o; cc -O2 benchmarks/solver/dnf_product.c kernel.o companion.o -o product. Check each of 65536 operand pairs first (sum 14311424). Time product --bench, 32 sweeps, sum 457965568. Fixed input order; C harness and native ABI call overhead included. Each timed process compares its checksum outside the timer.",
+    "proofs": "Build the solver once per placement from the same revision, stage prove/solver/*.oak and *.oakasm with hosted/main.oak as main.oak. Run an entire process with OAK_SOLVER_MODE=prove OAK_PROVE_CASES=65536 OAK_PROVE_FILE=<source>. Compare every public line and exit status to oak prove --solver self --cross go for each version, outside the timer. The Go ladder agreed on 33/33. Compiler work is excluded.",
+    "selection": "Hosted via Oak to C and cc. For direct use oak build --native with OAK_NATIVE_ONLY=sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from,sat_heap_up,sat_heap_down,sat_record_word,sat_record_learnt,sat_record_words,sat_subsume,bdd_apply,mk.",
+    "samples": "One warm-up per condition. In successive pairs alternate AB/BA; randomly order proof workloads with seed 82267061. Native 24 pairs; proofs 16 pairs per placement/request. CPU from Darwin wait4 child user+sys microseconds; elapsed monotonic; instructions/cycles from proc_pid_rusage before wait4. Background jobs active, no CPU affinity. Percentage triples: median paired 100*(after/before-1) and conservative >=95% sign-interval endpoints (assuming independent pairs). Lower is faster.",
+    "pair_columns": [
+      "baseline_cpu_us",
+      "baseline_wall_us",
+      "baseline_instructions",
+      "baseline_cycles",
+      "candidate_cpu_us",
+      "candidate_wall_us",
+      "candidate_instructions",
+      "candidate_cycles"
+    ],
+    "certificates": "Capture actual packed bit problem, derived clause formula, LRAT record and configuration at the shell checker for each certifying law. The isolated law must have the complete 33-row shell’s exact verdict text. Go binds the LRAT input to the exact formula, checks every step, rejects truncated records. Each untouched hosted and native solver re-solves the packed CNF request, reproduces the record byte-for-byte, and accepts it through the standalone LRAT entry. Compare results independently per source: changing an equivalent encoding changes its formula and evidence."
+  },
+  "cases": {
+    "kernel-all": {
+      "count": 24,
+      "baseline_cpu_median_us": 150278.0,
+      "candidate_cpu_median_us": 15696.5,
+      "cpu_percent": [-89.566, -90.485, -89.387],
+      "instructions_percent": [-88.587, -88.589, -88.585],
+      "pairs": [
+        [147671, 153446, 3309923669, 631525408, 15739, 19619, 377723131, 67967788],
+        [153074, 157982, 3312188751, 654225544, 12945, 18054, 377742257, 55157309],
+        [150236, 154679, 3310478288, 642923319, 15687, 19738, 377696291, 67838447],
+        [150629, 154308, 3310037879, 644200931, 15753, 19134, 377772708, 67392254],
+        [150830, 154255, 3310168798, 647219364, 15725, 19912, 377867042, 67648858],
+        [149539, 153111, 3309997060, 640706184, 18061, 21151, 377785726, 78577291],
+        [148354, 157335, 3310242091, 631481426, 12697, 21360, 377920520, 53532262],
+        [151636, 155805, 3310160783, 650901545, 11848, 15457, 377695817, 50274903],
+        [150506, 154688, 3310790800, 644249675, 15689, 18808, 377746321, 67894615],
+        [151666, 155634, 3310126468, 651366656, 16511, 19693, 377954335, 71366294],
+        [150125, 153518, 3310518109, 643738217, 16918, 20571, 377749259, 72812406],
+        [150854, 154239, 3310537068, 647233446, 16010, 19408, 378040946, 69057691],
+        [148784, 155072, 3310410739, 634994006, 16042, 19312, 378119443, 69044654],
+        [150950, 154981, 3310510129, 646005121, 14561, 17652, 378062454, 61278609],
+        [149254, 154448, 3310252522, 638366853, 15729, 18841, 377719546, 67739704],
+        [150025, 154975, 3310329973, 642164390, 12804, 16745, 377773463, 54525089],
+        [151410, 156505, 3310600464, 650656880, 13287, 16601, 377854025, 56689862],
+        [151761, 155884, 3310241830, 651609638, 15958, 19581, 378093482, 67742672],
+        [149681, 153765, 3310180610, 642727458, 14675, 18756, 377801332, 61589740],
+        [150860, 155276, 3310203812, 647697810, 14354, 17629, 377790227, 61454573],
+        [150320, 154065, 3310340820, 645110173, 15704, 18907, 377738962, 67857440],
+        [148641, 152400, 3309979374, 637472638, 16399, 19806, 377795248, 70863543],
+        [149253, 153539, 3310303242, 637841590, 14330, 17923, 377783543, 61177535],
+        [149714, 153440, 3310208384, 640945972, 13525, 17063, 377827855, 57768226]
+      ]
+    },
+    "direct-all33": {
+      "count": 16,
+      "baseline_cpu_median_us": 1668381.0,
+      "candidate_cpu_median_us": 1554841.5,
+      "cpu_percent": [-8.432, -9.869, -5.952],
+      "instructions_percent": [-19.556, -19.623, -19.458],
+      "pairs": [
+        [1714843, 1836919, 10689963751, 5705054786, 1575663, 1667637, 8608938723, 5484988078],
+        [1713233, 1866912, 10730406126, 5887392958, 1600276, 1660631, 8614523751, 5350154654],
+        [1681037, 1751424, 10698606804, 5844310019, 1581245, 1655717, 8618727301, 5531614990],
+        [1470214, 1515475, 10693406969, 5912790308, 1284161, 1298288, 8585675944, 5235203327],
+        [1372176, 1387536, 10679208011, 5559510931, 1216766, 1231929, 8585456302, 5121096773],
+        [1864384, 5387765, 10700463304, 6338293330, 1684260, 2641881, 8625621665, 5719763824],
+        [1741617, 2280160, 10700620230, 5693210172, 1569729, 1859823, 8600845967, 5316816912],
+        [1583021, 1639333, 10681536918, 5451862619, 1539954, 1710072, 8599012373, 5122965230],
+        [1756524, 2342761, 10734300348, 5645842190, 1716398, 3444497, 8646408590, 5720517907],
+        [1828962, 3948114, 10708255330, 5948247754, 1703908, 2913836, 8624694382, 5699427366],
+        [1756824, 2396586, 10704105125, 5920712848, 1652264, 2139356, 8620363584, 5692698481],
+        [1655725, 1765104, 10692982884, 6006303229, 1510806, 1599766, 8604280867, 5352021413],
+        [1598444, 1628265, 10681726305, 5900568125, 1458624, 1485789, 8588265656, 5540542964],
+        [1509288, 1534642, 10680527309, 5848609025, 1353915, 1377143, 8588900056, 5306062581],
+        [1274603, 1290706, 10680705742, 5416693293, 1159816, 1168608, 8583462837, 4937259464],
+        [1254754, 1277539, 10678499378, 5377304975, 1164737, 1173882, 8587833138, 4959598896]
+      ]
+    },
+    "host-all33": {
+      "count": 16,
+      "baseline_cpu_median_us": 1438002.5,
+      "candidate_cpu_median_us": 1309381.0,
+      "cpu_percent": [-9.347, -11.237, -6.889],
+      "instructions_percent": [-22.19, -22.23, -22.134],
+      "pairs": [
+        [1525056, 1804121, 9119021923, 5151587698, 1347862, 1414808, 7088767524, 4586907584],
+        [1428802, 1505862, 9132693979, 4892737065, 1336386, 1536992, 7104217238, 4610392303],
+        [1447203, 1564089, 9096889510, 4923530755, 1334282, 1392055, 7093129350, 4509754186],
+        [1214355, 1225370, 9076567756, 4688934696, 1203559, 1227328, 7066886145, 4375781838],
+        [1110172, 1120995, 9074946866, 4702973386, 1033687, 1045678, 7062683527, 4347872809],
+        [1472876, 2009083, 9100601471, 5020266734, 1126172, 1274578, 7074426603, 4727594665],
+        [1548748, 2420532, 9104759711, 5267262248, 1383151, 1898355, 7101672757, 4539298046],
+        [1495434, 2064309, 9097487323, 5128522658, 1327457, 1744171, 7083812919, 4814393776],
+        [1574357, 3491203, 9111656705, 5291954382, 1433448, 2811643, 7110340945, 4664818500],
+        [1576628, 2829581, 9160887498, 5102132658, 1399461, 2181216, 7122632152, 4481980389],
+        [1527427, 2980746, 9105941189, 4950858119, 1359671, 1972788, 7081720306, 4492484937],
+        [1419462, 1547569, 9090405543, 4937481647, 1291305, 1416239, 7071105498, 4474811931],
+        [1286987, 1314665, 9077419279, 4944999964, 1125153, 1152393, 7063352469, 4523725700],
+        [1308798, 1326401, 9076764972, 4910530018, 1247825, 1272197, 7065408956, 4485307706],
+        [1077551, 1090022, 9074166440, 4607748220, 973398, 985522, 7060412980, 4159042974],
+        [1074462, 1088318, 9075929195, 4577024205, 979523, 986641, 7059835582, 4164370631]
+      ]
+    },
+    "direct-is_subtype_complete": {
+      "count": 16,
+      "baseline_cpu_median_us": 1019011.5,
+      "candidate_cpu_median_us": 967279.0,
+      "cpu_percent": [-4.374, -7.487, -1.442],
+      "instructions_percent": [-15.308, -15.375, -15.229],
+      "pairs": [
+        [1029206, 1058560, 5484954782, 3466700826, 1014361, 1160618, 4655524867, 3451203595],
+        [1043822, 1141932, 5495413356, 3334616435, 1002031, 1127503, 4641827727, 3409677909],
+        [1010291, 1063986, 5495319989, 3391349271, 985740, 1077823, 4650401342, 3317658482],
+        [931736, 947827, 5471790267, 3306068287, 940373, 995428, 4638469671, 3218477954],
+        [953192, 980094, 5471565929, 3418696599, 918669, 947309, 4636399878, 3231405072],
+        [1105607, 2016989, 5494846714, 3575307828, 1075889, 2512728, 4651515720, 3464307952],
+        [1051803, 1548322, 5479071831, 3486190219, 977409, 1241005, 4641884931, 3217617322],
+        [985421, 1034411, 5480804156, 3401327143, 999499, 1187841, 4653003589, 3590162490],
+        [1117303, 1903798, 5512023804, 3672444632, 1000835, 1434734, 4652192322, 3182245707],
+        [1027732, 1481632, 5477752107, 3324723380, 978976, 1355741, 4640523414, 3079176166],
+        [1045238, 1295768, 5475530539, 3417759853, 957149, 1122654, 4638902375, 3129817682],
+        [1054941, 1173851, 5473644798, 3562287319, 954498, 1071485, 4640451309, 3387756476],
+        [872896, 882512, 5468227461, 3493624498, 831469, 850578, 4629846677, 3330147239],
+        [841255, 859617, 5467967596, 3457877651, 831977, 842164, 4628612734, 3278502503],
+        [829662, 836974, 5468013331, 3492305592, 787744, 799359, 4628873268, 3321811396],
+        [756160, 769676, 5470310855, 3245013228, 699545, 715734, 4627455035, 2996562391]
+      ]
+    },
+    "direct-is_subtype_sound": {
+      "count": 16,
+      "baseline_cpu_median_us": 522738.5,
+      "candidate_cpu_median_us": 487480.0,
+      "cpu_percent": [-5.595, -12.313, -3.051],
+      "instructions_percent": [-14.417, -14.65, -14.38],
+      "pairs": [
+        [532691, 568179, 3119236997, 1870070741, 490858, 524647, 2656445881, 1679036403],
+        [534761, 584834, 3107657251, 1802313668, 509636, 545528, 2660404040, 1735630519],
+        [528397, 562698, 3107456588, 1858927207, 512273, 542050, 2660612444, 1801427303],
+        [523016, 550017, 3119228960, 1804024474, 523926, 570649, 2662267945, 1792522557],
+        [484802, 504291, 3104085768, 1736079328, 431462, 443621, 2655603930, 1642824532],
+        [409001, 420800, 3103372988, 1715351371, 406538, 412106, 2655536560, 1704479446],
+        [564825, 805893, 3121284284, 1851007597, 484811, 545725, 2657996586, 1503830147],
+        [592999, 1169996, 3108583420, 2078482863, 490149, 726265, 2664543969, 1544630679],
+        [592758, 1361320, 3104474369, 1963179410, 519769, 961479, 2668530089, 1569440648],
+        [578111, 1024152, 3114774992, 1895477869, 492409, 612685, 2657032096, 1498812280],
+        [522461, 625386, 3109656619, 1745399649, 496382, 814263, 2663999655, 1678568472],
+        [474839, 492694, 3102433632, 1521499686, 458776, 479777, 2655594702, 1462398354],
+        [454429, 466335, 3105027511, 1830777927, 434746, 441671, 2656397934, 1771172488],
+        [496761, 537885, 3105854521, 1819174933, 465664, 477069, 2656980380, 1767471002],
+        [390703, 401037, 3102586482, 1650170872, 409642, 424433, 2655957676, 1709872829],
+        [394811, 407106, 3102988250, 1676529842, 370342, 374941, 2656023645, 1564641266]
+      ]
+    },
+    "direct-dnf_product_denotes": {
+      "count": 16,
+      "baseline_cpu_median_us": 6759.5,
+      "candidate_cpu_median_us": 5301.5,
+      "cpu_percent": [-20.418, -26.338, -17.347],
+      "instructions_percent": [-26.493, -26.629, -26.417],
+      "pairs": [
+        [6725, 16676, 87569686, 24138589, 5429, 15650, 64174712, 21015692],
+        [6794, 12654, 87320452, 25194497, 5002, 9507, 64095754, 19350126],
+        [6528, 14843, 87435421, 25291717, 5174, 9051, 64150180, 15282403],
+        [7204, 22913, 87444335, 20627561, 5702, 10453, 64361729, 17707338],
+        [5388, 8705, 87292469, 23532613, 4311, 7363, 64257954, 18782124],
+        [7327, 15926, 87386438, 20068573, 5735, 10833, 64238110, 20032870],
+        [8047, 19522, 87826101, 24753563, 5561, 11849, 64218997, 16700878],
+        [7255, 12525, 87435286, 23302836, 6023, 11657, 64461573, 19558874],
+        [7419, 13557, 87820502, 21790828, 6148, 11095, 64551291, 18988167],
+        [7422, 14979, 87552781, 23290411, 5696, 13042, 64260007, 20109241],
+        [7435, 13107, 87397767, 23951787, 6143, 11011, 64254252, 14947990],
+        [5912, 9242, 87187190, 23894900, 4724, 8295, 64090918, 19089646],
+        [5609, 9307, 87360006, 24343301, 4636, 8458, 64282530, 16637630],
+        [5828, 11966, 87230890, 20360850, 4293, 10057, 64152489, 18508182],
+        [5380, 9609, 87301392, 23529064, 4633, 9065, 64114581, 19756914],
+        [5963, 10283, 87378024, 24399157, 4352, 9706, 64110525, 19055989]
+      ]
+    },
+    "direct-meet_assoc": {
+      "count": 16,
+      "baseline_cpu_median_us": 43283.0,
+      "candidate_cpu_median_us": 12418.0,
+      "cpu_percent": [-70.696, -71.835, -68.432],
+      "instructions_percent": [-72.614, -72.634, -72.598],
+      "pairs": [
+        [43783, 49499, 519538491, 156865547, 12451, 17830, 142269113, 48238011],
+        [44568, 52917, 519611878, 159782175, 14386, 18538, 142467969, 42777838],
+        [43975, 49303, 519344561, 157451665, 13882, 20231, 142125074, 44151847],
+        [37155, 41083, 519720454, 152009895, 10805, 15210, 142294407, 42036011],
+        [33324, 39650, 519504163, 140209735, 11158, 14751, 142299215, 48008997],
+        [48487, 62434, 520749917, 149477194, 14827, 21038, 142630404, 41350382],
+        [49489, 57717, 520828046, 144731000, 13011, 19103, 142341753, 47160000],
+        [48779, 58286, 520634422, 163452851, 13953, 21157, 142626895, 44440985],
+        [52010, 69494, 522698330, 163842712, 13973, 20084, 142243228, 48155676],
+        [51071, 58605, 519612650, 136778879, 14234, 20145, 142672755, 47325359],
+        [42783, 51560, 520031277, 158403718, 12385, 17116, 142509410, 43453384],
+        [42272, 46477, 519571320, 159201710, 11906, 15567, 142270945, 47954338],
+        [37359, 41469, 519924657, 150109616, 11031, 14499, 142223731, 47691907],
+        [33231, 36775, 519547669, 139944482, 11314, 14760, 142296999, 48586666],
+        [35747, 39937, 519662634, 153860953, 11115, 15231, 142397360, 48051440],
+        [32928, 37023, 519583684, 140878824, 10067, 12923, 142244032, 41481035]
+      ]
+    },
+    "direct-meet_comm": {
+      "count": 16,
+      "baseline_cpu_median_us": 5562.5,
+      "candidate_cpu_median_us": 5026.5,
+      "cpu_percent": [-10.091, -12.561, -5.759],
+      "instructions_percent": [-30.753, -30.847, -30.683],
+      "pairs": [
+        [5703, 12117, 76090572, 17101844, 4878, 9850, 52695489, 18908807],
+        [5979, 11448, 76384048, 23168032, 5773, 10568, 52814156, 19426711],
+        [5381, 10771, 76067968, 15692982, 4984, 13662, 52727820, 14856473],
+        [5614, 27708, 76393231, 22327242, 5155, 18090, 52785158, 16961044],
+        [5741, 12951, 76159421, 15938112, 5177, 16084, 52745758, 18927874],
+        [5673, 10050, 76195810, 19240224, 4879, 8649, 52719653, 15233018],
+        [5501, 9935, 76120371, 16174861, 4810, 9846, 52760313, 18648533],
+        [5615, 10713, 76224348, 21769808, 4953, 10859, 52650208, 14364136],
+        [5452, 10152, 76186140, 21134470, 5138, 9533, 52685033, 15978955],
+        [5381, 11704, 76075294, 20858305, 4970, 9587, 52680375, 14565079],
+        [5764, 19703, 76131983, 22343848, 5167, 14619, 52682370, 16231413],
+        [5978, 10503, 76174821, 22121071, 5339, 15028, 52837439, 17890626],
+        [5354, 9984, 76092305, 21654416, 5069, 9154, 52813432, 18515010],
+        [5469, 11079, 76075557, 15914597, 4662, 9589, 52678925, 18856480],
+        [5511, 9983, 76134282, 22291746, 4939, 11217, 52719862, 19244055],
+        [5441, 14223, 76116349, 17563115, 5542, 19023, 52770761, 17855003]
+      ]
+    }
+  },
+  "certificates": {
+    "base": {
+      "decided": 33,
+      "certificate_count": 20,
+      "total_formula_bytes": 324448,
+      "total_record_bytes": 3279780,
+      "rows": {
+        "clause_merge_denotes": {
+          "input_sha256": "37eff55dcc154801356b9be33c94409bef56d502042e46090b6c2c5e0804636f",
+          "public": "decided   clause_merge_denotes: at the bit level (106 BDD nodes); an LRAT certificate of 216 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2264,
+            "clauses": 167,
+            "sha256": "4aa5ea85a31da88514d8e5aa04084fad1814f972c7fc3afee49e9eaf0eaed8f6",
+            "vars": 79
+          },
+          "record": {
+            "bytes": 6684,
+            "sha256": "10ea6d2ce04b2bc25b323efbb4d23f9af8762c3b44a0d650fd89e24371585e7d"
+          },
+          "additions": 94,
+          "deletions": 122,
+          "problem": {
+            "bytes": 5584,
+            "sha256": "c3f63a81d03ae1e53d9c012bcc0974f6878227f4936acc9d356dcbad8ed0edee"
+          },
+          "cnf_stdout_sha256": "24277e6dde1f98f2c80b04a029bb017db6e783d2e2075a39c5bb9a321e422b7d",
+          "frame_sha256": "f838dbf9867b14fa9cdfe9707be217cb27cf19fafcb3ed98d8bc0cd6722e0042"
+        },
+        "dnf_union_denotes": {
+          "input_sha256": "b333ae2baa440fe5b590ee5224f6d97b6f80e0a89b4913674c770d0aa5d7124b",
+          "public": "decided   dnf_union_denotes: at the bit level (254 BDD nodes); an LRAT certificate of 220 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2304,
+            "clauses": 170,
+            "sha256": "058e5b45114d79d42abee97b5748477cf81974837c419d3899edb4bbe7385105",
+            "vars": 80
+          },
+          "record": {
+            "bytes": 6808,
+            "sha256": "2880049db875d9c5c2a2ae27578c901da2feb8dd8dd1fa7aebf8dda545e60750"
+          },
+          "additions": 96,
+          "deletions": 124,
+          "problem": {
+            "bytes": 18512,
+            "sha256": "1e8c5dda48ad210f387fe538a101bdb7869d559b8c66f0218e99636693b4c8e5"
+          },
+          "cnf_stdout_sha256": "6e7ced0e1674e76378b715de0a81214e0ffa5b595c2563280e1c3f6b359e57ce",
+          "frame_sha256": "45e8e56d456accbcc3d52ad9df235401e07cd1fd2d2adb2c102622996ffb33ca"
+        },
+        "dnf_product_denotes": {
+          "input_sha256": "f636ccbb40dce251ea2347fb1e3ceb1ce129ea9c2e9e62a3df762e80249b6034",
+          "public": "decided   dnf_product_denotes: at the bit level (1216 BDD nodes); an LRAT certificate of 694 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 6784,
+            "clauses": 506,
+            "sha256": "654b68fc727285d8267fcb5c1b365c8f9d233a3c529611717165b4d7c8fe2d59",
+            "vars": 192
+          },
+          "record": {
+            "bytes": 26416,
+            "sha256": "7c4a4312c5d51cdbeafa6fa61241050abbbdc0991f6e65e20e7ffd93de326f23"
+          },
+          "additions": 302,
+          "deletions": 392,
+          "problem": {
+            "bytes": 67920,
+            "sha256": "98b2747aa116011f4b1bf3d003db52adcf559db90afd042f86ae896d5102e8aa"
+          },
+          "cnf_stdout_sha256": "10c4e1118113832a2823980e833f04b1883df3cf3f4ab8f8139bee61ba3e2a8d",
+          "frame_sha256": "d7cabe991fa1c961b7389d08d3f05f944ad780a261cfa3c5ad618a4dd70c00ab"
+        },
+        "decide_sound": {
+          "input_sha256": "22b231d7f7d96f946abc11ee6028af07b210e3235732a1b916aa47b4fd6100f7",
+          "public": "decided   decide_sound: at the bit level (332 BDD nodes); an LRAT certificate of 210 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2480,
+            "clauses": 184,
+            "sha256": "c832394105bf51ba6a57853bc97b082b9e1905691705d567120eb58e0aebdd15",
+            "vars": 85
+          },
+          "record": {
+            "bytes": 6788,
+            "sha256": "6e47b79cdfab4e9710c5f2fcac93278a0fc12f82de0faff006035292106629ba"
+          },
+          "additions": 87,
+          "deletions": 123,
+          "problem": {
+            "bytes": 14608,
+            "sha256": "91e84b12012f070642fda5d6e47f8f074c47fe7641aba48d2bb2eda461e64a1a"
+          },
+          "cnf_stdout_sha256": "7eaed4bb05c908d6710428e843b496c54cdad87127d79e2e7ddff2f009626b8d",
+          "frame_sha256": "9d31069349d87b792585fadc6ccd82be6834b6f40c50944f30b9a5ab535d645c"
+        },
+        "decide_complete": {
+          "input_sha256": "4d0ed17093526cd8c882272e0501d31372fab4c2f4b5d80ce8c9d81fc2894ac6",
+          "public": "decided   decide_complete: at the bit level (298 BDD nodes); an LRAT certificate of 268 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 3560,
+            "clauses": 265,
+            "sha256": "d0c151a1b4759d6a7bf8390c5742fa1dd378e69a48f127ec2eaf1d697a9e1555",
+            "vars": 104
+          },
+          "record": {
+            "bytes": 9504,
+            "sha256": "123530342abe84c44c39f610dd379ec7a18d6a019d7bd1d4d9d8720167117ec5"
+          },
+          "additions": 110,
+          "deletions": 158,
+          "problem": {
+            "bytes": 23596,
+            "sha256": "5456f268a1195583473c969a84e1750f4fa6836bc3481d779e53adc039af019c"
+          },
+          "cnf_stdout_sha256": "eb9902e5257322c3bcb51ed1a2a62c2b7c4e1917a12d25b91a27bc81e2de47a1",
+          "frame_sha256": "945ba352d008f57b45011355b159a7ba6aef35bbb00a57c7629bbdaf5da09678"
+        },
+        "dnf_covered_exact": {
+          "input_sha256": "42d396acb9cedb196b97675cabec5c10d74f7b4c3db3b3c75782cf875122df66",
+          "public": "decided   dnf_covered_exact: at the bit level (151 BDD nodes); an LRAT certificate of 147 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 3216,
+            "clauses": 218,
+            "sha256": "6a140894c3e7a2826f6f2c19cf9a1c42a108b64d6629fb95099df1fb55aab060",
+            "vars": 71
+          },
+          "record": {
+            "bytes": 6272,
+            "sha256": "9fbf36a7de07196f27aad2676480cb1bf63a49cc06be4b1a439766440ac381c6"
+          },
+          "additions": 56,
+          "deletions": 91,
+          "problem": {
+            "bytes": 10160,
+            "sha256": "9ce906a402e1fa6bf6d9fde1fd09950c35af168c7125fe363e9c8957f3bf32da"
+          },
+          "cnf_stdout_sha256": "1443bdb9c7ce14a2b434e6ec3105a8884564a8c9ed64036d6f90a2ee0ad48825",
+          "frame_sha256": "7fdd04e710ddc729cdc70bbcfc68a3ce41ffaad7c0eaf235d2beb7ed916d7b84"
+        },
+        "dnf_countermodel_first": {
+          "input_sha256": "6944e3d19f6cd040c8d95214d7e7618339510195c30a6791ac54405a88622523",
+          "public": "decided   dnf_countermodel_first: at the bit level (1197 BDD nodes, parameters in blocks); an LRAT certificate of 428 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 6440,
+            "clauses": 451,
+            "sha256": "4cab6ce88bdcb5d19c80c853824fcbeea49cd5298acb84b9703e144c06d15131",
+            "vars": 153
+          },
+          "record": {
+            "bytes": 15472,
+            "sha256": "b540589b2b9a8c86322835f23b2bd7a8319d187d3810c3b0db58c935060358ba"
+          },
+          "additions": 169,
+          "deletions": 259,
+          "problem": {
+            "bytes": 14868,
+            "sha256": "d8b4d68890551f0be7767c4d71112bfbace65b1ae2e69c4b34e5b122d524b471"
+          },
+          "cnf_stdout_sha256": "204b57975cb7e30a047fed93d7b618f4c524fc78834138d72a5131d59b0af7e5",
+          "frame_sha256": "d35fac07042109d531716bebe21dd0a08937aee66de3455321bf94bcf5fc5820"
+        },
+        "decide_is_containment": {
+          "input_sha256": "47f8d6122548d042f08cbf93f2cc4b8022b5fe430053b3ac79be825e9e0d1ded",
+          "public": "decided   decide_is_containment: at the bit level (228 BDD nodes); an LRAT certificate of 240 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2704,
+            "clauses": 200,
+            "sha256": "e3ebd602e49e600a16722d3616dfb8c36d52cb83e155c520f9b1bfbcbdcb40dd",
+            "vars": 82
+          },
+          "record": {
+            "bytes": 8156,
+            "sha256": "3b95802ee6ba6daa31a9866a1579997b7127e92273e3bb8aba53a4ff836fb1a5"
+          },
+          "additions": 110,
+          "deletions": 130,
+          "problem": {
+            "bytes": 56108,
+            "sha256": "73ec1e33b17839cc1e3161e2a544012d93844856b66d3af840b5103f28a7244a"
+          },
+          "cnf_stdout_sha256": "426c8878f8c025b9f2fdf76eff9932d460025fd68f9b81edf7d98aeba0fa212c",
+          "frame_sha256": "29f80859830a47caade8ae70b2c7ed5e98f08ffbbdebe97f1d56953ac69ce28f"
+        },
+        "subtype_refl": {
+          "input_sha256": "4606bc1c51b215f1fe1f99177279142e1a4e1af486e03bdeb3cee9c47beb0c66",
+          "public": "decided   subtype_refl: all 256 cases"
+        },
+        "subtype_trans": {
+          "input_sha256": "47395824aa2c42175a5faa432f6bb8fa610811224371c481c97b0b812e8d06c8",
+          "public": "decided   subtype_trans: at the bit level (369 BDD nodes); an LRAT certificate of 239 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2880,
+            "clauses": 214,
+            "sha256": "83fee13fc53fe5decc1320cb4d5e9cf6390915e0289e2de14204df9bc7395e2a",
+            "vars": 95
+          },
+          "record": {
+            "bytes": 7628,
+            "sha256": "73a14acf6e626ac6f7bed390f8c5ce33ec50d9c1ac1e77a1d9e3c6fcd21526bf"
+          },
+          "additions": 96,
+          "deletions": 143,
+          "problem": {
+            "bytes": 7056,
+            "sha256": "436d5e83834af899eb283567cf90e6d9c5e9eb233f31998c62da52c73c2a7b2d"
+          },
+          "cnf_stdout_sha256": "558b09371c4bcc86ae516d5068d9fc564674279400e151c1774e8a8b4740be06",
+          "frame_sha256": "fd0df7e3151d767449a971c1b5e694fc5af88aad622727ce02042ed2b126769e"
+        },
+        "bottom_le": {
+          "input_sha256": "3722aa29fe50fc128897ba08b19c27b754874900d6325e3ab11ed8ac562875b4",
+          "public": "decided   bottom_le: all 256 cases"
+        },
+        "le_top": {
+          "input_sha256": "49c9534ed1c17ff1403010a05af03bf9418c97b4cf1805d07379717345f3b92b",
+          "public": "decided   le_top: all 256 cases"
+        },
+        "le_join_left": {
+          "input_sha256": "caf378aeec3f7f3100c839be630b732645c11942183a117d48a3f3b1659b0674",
+          "public": "decided   le_join_left: all 65536 cases"
+        },
+        "le_join_right": {
+          "input_sha256": "0dedb254c832fd16583eecf04c32d5a6018fbee4f890939e6cc3ad9c7f6d7915",
+          "public": "decided   le_join_right: all 65536 cases"
+        },
+        "join_least": {
+          "input_sha256": "62a43cfc56a89dc3bd3b29f3fba8c8ef9664e957adbfbd52ba5c5183e4975538",
+          "public": "decided   join_least: at the bit level (265 BDD nodes); an LRAT certificate of 242 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2720,
+            "clauses": 202,
+            "sha256": "0f5b39f01753e66fe43a2c2fb4d2bb51cef76630fc207315c46824416ef2ebc2",
+            "vars": 91
+          },
+          "record": {
+            "bytes": 7196,
+            "sha256": "a99a1a539d5bfc9a9d98240d00351f58feed38e61d1eaa3e0aa6277c71e442a9"
+          },
+          "additions": 95,
+          "deletions": 147,
+          "problem": {
+            "bytes": 7088,
+            "sha256": "5e1a14329a3bcb7e682a88ab504edf94ad5fc42b9793cba2e4f3f14624b2ffa3"
+          },
+          "cnf_stdout_sha256": "784370a829ab683ecdcb590850299c6268d11f8c030345ce084edc23d5840ef7",
+          "frame_sha256": "3d1b239c023b457cc288af3bb7ef6e9d53e5443ef4ad5347a6e07e8174151a21"
+        },
+        "meet_le_left": {
+          "input_sha256": "38c9c43d78f68c0ac4899b14090d475008e60befafd1e7035545826c91bc9c9e",
+          "public": "decided   meet_le_left: at the bit level (930 BDD nodes, parameters in blocks); an LRAT certificate of 563 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 5920,
+            "clauses": 442,
+            "sha256": "3aab6e561ec105160811034af423ba2d888820fb17a78217a9b9cb03dd363fcc",
+            "vars": 163
+          },
+          "record": {
+            "bytes": 15828,
+            "sha256": "282f4774743e12705c2a09a3738b08acd2d2b095aea258b81a15b53f3fd8c8cc"
+          },
+          "additions": 218,
+          "deletions": 345,
+          "problem": {
+            "bytes": 54828,
+            "sha256": "8bc5b1a3612be100c5dbdc293b215168591d93616adc7a932eeb658472ab4d2b"
+          },
+          "cnf_stdout_sha256": "4918aa17f3dad39c17fb1b7971bc805c8ca0d57ed9ff62a92ea7970ad8c708df",
+          "frame_sha256": "bf5ae07a21788038f94d17a83f350492da33673474210268d5ae9e8ab50287c0"
+        },
+        "meet_le_right": {
+          "input_sha256": "f81d4aab3e96754a3642520aa0c7d386f35dd25a7c1ef4afbaf6112ae4d5138e",
+          "public": "decided   meet_le_right: at the bit level (911 BDD nodes, parameters in blocks); an LRAT certificate of 563 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 5920,
+            "clauses": 442,
+            "sha256": "97d5411f3759b6a5076a8a5e6972a5da6dd1fa08bf475be1d94f0455a7cb1481",
+            "vars": 163
+          },
+          "record": {
+            "bytes": 15708,
+            "sha256": "9ef09f6e781729ff639e64dc3ecaa5cbcc1eea97dfcbff8dbac881eb20bafcef"
+          },
+          "additions": 218,
+          "deletions": 345,
+          "problem": {
+            "bytes": 54828,
+            "sha256": "93b33f146bf3383d70941b79d568919a18d1acaffa36df1a7c9dbca02312ee10"
+          },
+          "cnf_stdout_sha256": "d488b7d5c0de1b36c94f68d6025b8d74efc03af66ce28603e5906f266b7f3d30",
+          "frame_sha256": "127c0576c9d086665531395ea8a160094e103b75cadeb0fcefef8e82b3d5da7b"
+        },
+        "meet_greatest": {
+          "input_sha256": "6c020c655a943b3bad5a271f199a970c404e6ebc78ac1d4ca2f05fc39e1d7fe2",
+          "public": "decided   meet_greatest: at the bit level (1390 BDD nodes); an LRAT certificate of 794 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 8160,
+            "clauses": 610,
+            "sha256": "2d9b78aa3670618eafd9f03ed4946ba397dc9c1179fb90c4c079c2dea3932860",
+            "vars": 227
+          },
+          "record": {
+            "bytes": 30660,
+            "sha256": "895c65a7a7c011eecafab80234ed32f77e84597d79d272ea4a90d8b1a373cab2"
+          },
+          "additions": 366,
+          "deletions": 428,
+          "problem": {
+            "bytes": 56560,
+            "sha256": "e39946feb1f22e1e1624b4bb7528376b2d87ac2c02c96cc4e94191b0a2290ec5"
+          },
+          "cnf_stdout_sha256": "9b2c951efd21575df1217d909b2907892bdb0fe21c0722e2eee00361eb17ec64",
+          "frame_sha256": "f81060694586122289113396e9d33b21fbc5a5f59020cd56d2f1473dc2d8bc73"
+        },
+        "join_comm": {
+          "input_sha256": "319f3e3f4fcd791fdc7f7b975250b1bc0b8c805885a69628c8273287c0dbb0b8",
+          "public": "decided   join_comm: all 65536 cases"
+        },
+        "meet_comm": {
+          "input_sha256": "8e4529ebbe16b13b8be7434cd0956bb1598a68e27c8a408d687d61f9b0997d3b",
+          "public": "decided   meet_comm: by word-level normalization (both sides reduce to one polynomial modulo 2^w)"
+        },
+        "join_assoc": {
+          "input_sha256": "9fc99bd03a68d09d6d2896d94582d1ca24c40ebdc961c1ac74cdf99348f170a6",
+          "public": "decided   join_assoc: by word-level normalization (both sides reduce to one polynomial modulo 2^w)"
+        },
+        "meet_assoc": {
+          "input_sha256": "fc773c30d7c103b41f06f36bb276db8baccdc56b40d518e0cc65ea6f9cddb131",
+          "public": "decided   meet_assoc: at the bit level (10505 BDD nodes, parameters in blocks); an LRAT certificate of 9303 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 20032,
+            "clauses": 1494,
+            "sha256": "4ce896abaca32c21b9510726667b2f5b9fcc0ba51ab1c41a443cab432c531b20",
+            "vars": 519
+          },
+          "record": {
+            "bytes": 982592,
+            "sha256": "f8d5ce80a3e99028df84fd122c9133e5b0c63c67a44fd40da0c49703a2d07837"
+          },
+          "additions": 5035,
+          "deletions": 4268,
+          "problem": {
+            "bytes": 207056,
+            "sha256": "8450ed71f6ea71a415d9d5fafb766d0190177379eecec171f7be5471984daa2d"
+          },
+          "cnf_stdout_sha256": "e72d8caf87147700a4a4d09c9d0defcb8dd22b7c2138a5996244eb42a6ebad64",
+          "frame_sha256": "eecc5870e273f35c57adc06e147edaa009210ced3ebc7bad632fd69cd39b5dbe"
+        },
+        "join_idem": {
+          "input_sha256": "aa4f4c88d4f98d99378cc1d2ddbddfafab20688bd05031584488ff1b4062c424",
+          "public": "decided   join_idem: all 256 cases"
+        },
+        "meet_idem": {
+          "input_sha256": "65ca59592f29d3c4a9eb041053b528ede6523387728ca712db90cf77890a6f5a",
+          "public": "decided   meet_idem: at the bit level (149 BDD nodes); an LRAT certificate of 465 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 5320,
+            "clauses": 397,
+            "sha256": "f3f37ea99786fedf182229eae2c09344025c7aae123b1a3323e5dcccf5780d0d",
+            "vars": 140
+          },
+          "record": {
+            "bytes": 15972,
+            "sha256": "3c638a7d7eddfccfd8d42b1181c361fe19408a0ac9077c32600ba920a71ebcc3"
+          },
+          "additions": 190,
+          "deletions": 275,
+          "problem": {
+            "bytes": 55240,
+            "sha256": "9d0fe407ce9c230a0235debfe537ca1e9357f14d1b570fdff5ef2a953c13dddd"
+          },
+          "cnf_stdout_sha256": "2849e4f775232d1862f14f6758563ebece3464a7919a87d91a1a11e819bccbfa",
+          "frame_sha256": "c94bacd66a700f19310d945ba51cd5dbbac1ab89715f285e4d5ff2a7ae521eb1"
+        },
+        "join_bottom": {
+          "input_sha256": "ba1c19262cb86bf5393a4f98ebc15e496159b0dd4b04cda89ab2347342104aa2",
+          "public": "decided   join_bottom: all 256 cases"
+        },
+        "meet_top": {
+          "input_sha256": "e3c212028794ea90da1b77aa9f6aface0a30d94afae6463a0eab5348d88564dc",
+          "public": "decided   meet_top: at the bit level (9 BDD nodes), the obligation folds to a constant in the clause engine"
+        },
+        "join_top": {
+          "input_sha256": "92e8cec946a9793538123d3e6550a4f0d78d61e586e1fab3f9a553756c6962d5",
+          "public": "decided   join_top: all 256 cases"
+        },
+        "meet_bottom": {
+          "input_sha256": "57273b7754c95eda9bfb46f4abbc4fbb3aef8456912bc9da1670e697da9e1382",
+          "public": "decided   meet_bottom: by word-level normalization (both sides reduce to one polynomial modulo 2^w)"
+        },
+        "join_absorption": {
+          "input_sha256": "3011f8f66ad07ae62511e892b2ee3ddb3d25d199cf0702e39786708a3918fcc6",
+          "public": "decided   join_absorption: at the bit level (1057 BDD nodes, parameters in blocks); an LRAT certificate of 693 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 7360,
+            "clauses": 550,
+            "sha256": "75b5bac58079cb58bc56ac5b5a396ad0e99f6a51075fa1e87485505b20dfa4ba",
+            "vars": 199
+          },
+          "record": {
+            "bytes": 19348,
+            "sha256": "9ddf356e51992164392b80bb8bf1148bb33523e2a6b1968968e271acd7ff2508"
+          },
+          "additions": 271,
+          "deletions": 422,
+          "problem": {
+            "bytes": 55532,
+            "sha256": "3e8015c69426a8c58f6a2cf6ea54ba4289d493aa2186f5789d2399a06caa6e76"
+          },
+          "cnf_stdout_sha256": "4b864a455584d90dc5060d6854552e648b0efd27a037f7ef70cad77c0429f9cd",
+          "frame_sha256": "85b86163de2128b72c5b963f619fa07224fdd6887fe54c05032f37940e89d742"
+        },
+        "meet_absorption": {
+          "input_sha256": "8daee4bb22742b899ecc40c607f8b4010054ddfdb5cf901bd69765c9f585592e",
+          "public": "decided   meet_absorption: at the bit level (564 BDD nodes, parameters in blocks); an LRAT certificate of 713 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 7360,
+            "clauses": 550,
+            "sha256": "6756375ddf96bd6068fa02b1eb997a0d6a37f558db14958498f91d32be76f3fc",
+            "vars": 199
+          },
+          "record": {
+            "bytes": 19532,
+            "sha256": "2a1ad26f7c46a655a59aed6d79072983b36dc72dc8ea581d9de2bd826ee9e73a"
+          },
+          "additions": 276,
+          "deletions": 437,
+          "problem": {
+            "bytes": 57612,
+            "sha256": "dbf470e0e71e13dd96fda21bd67ee458c066911d96fdf7153d04de571c1fc09f"
+          },
+          "cnf_stdout_sha256": "ec90a786636ffbddd275368c7235dad98274e373ea27068ea75f95a8a17cfa8d",
+          "frame_sha256": "f4c0938b9d3984517d4ff614a6c031dfd0e26d328d600e0ad575c554273c21ad"
+        },
+        "dnf_of_denotes": {
+          "input_sha256": "d3687a1fa517f26ff9b6ae808f99141f068105ee81ccc13a9ac410c4fa86891b",
+          "public": "decided   dnf_of_denotes: at the bit level (48079 BDD nodes); an LRAT certificate of 9395 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 45248,
+            "clauses": 3258,
+            "sha256": "b6bce885b3a0e01bda42244c34ae691c5ca26ca7d592da13b6ca2e803a4e86bd",
+            "vars": 1048
+          },
+          "record": {
+            "bytes": 700448,
+            "sha256": "a3cb6355d78c488ef2d452bff962888231d04d3eded16b1208e0602c95c4cc62"
+          },
+          "additions": 4712,
+          "deletions": 4683,
+          "problem": {
+            "bytes": 190872,
+            "sha256": "ef669316d5a9dff476d4573a8bee3737420aeb4ebb7fb87a5d742dc7541c0ccd"
+          },
+          "cnf_stdout_sha256": "b979f6a5a6219d9f1dc71e838ba66eff6f9509e6bbc562c652fcf5e63c837ff8",
+          "frame_sha256": "d0358b7c4e8c5171b6a6422a3f994321ae4cfd1b01ea70fb074d2146662de08e"
+        },
+        "is_subtype_sound": {
+          "input_sha256": "8afab115d76551ac8aef3849a4758eeb4a01d906f2cdf5618df7f68d35a628d8",
+          "public": "decided   is_subtype_sound: at the bit level (481062 BDD nodes, parameters in blocks); an LRAT certificate of 13713 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 91008,
+            "clauses": 6558,
+            "sha256": "b291100b1ba8f14cc05b9c06db115211eab3f57801c4f2a3943f767f49801007",
+            "vars": 2103
+          },
+          "record": {
+            "bytes": 764396,
+            "sha256": "9d4a043faf0f6ed0779d813e29cdcc19ecc8ef21d48f14fb6bcd76a649a06742"
+          },
+          "additions": 7004,
+          "deletions": 6709,
+          "problem": {
+            "bytes": 369192,
+            "sha256": "9c7b90ac51e359070def7079a5ee221f51b1525436d4aa41a936df4e64b8c412"
+          },
+          "cnf_stdout_sha256": "eb5577ba408e4905b3e1fc2f77f4ba0801d02139f4f1f9c1a872f488c4f44e0f",
+          "frame_sha256": "e6599d64a12a2e57836134b81c7ff23e067e3782b019bcd3b5c09e9a7fabfb4e"
+        },
+        "is_subtype_complete": {
+          "input_sha256": "36faa366ec9db1f85e5d6766daff79472d08906dfa5e755ac37809add68771d8",
+          "public": "decided   is_subtype_complete: at the bit level (1100045 BDD nodes, parameters in blocks); an LRAT certificate of 12773 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 92768,
+            "clauses": 6690,
+            "sha256": "5cd1eabc92892bd4e8a1dcb81c32608076f9f6161e91ab06352def8f78489285",
+            "vars": 2139
+          },
+          "record": {
+            "bytes": 614372,
+            "sha256": "eecd0ef60d5961245e045be893a8c1474550235e4af98ea4cda7442197cca45d"
+          },
+          "additions": 6037,
+          "deletions": 6736,
+          "problem": {
+            "bytes": 1060516,
+            "sha256": "c57c73e719411b4a994f359de4dfb5d0027a5919b9c7c45a5bf3d88856aa6188"
+          },
+          "cnf_stdout_sha256": "37a85b03023601c560e555ea8145a907e90719701d8cb1d48ec8b5e1fa87946d",
+          "frame_sha256": "ce726d9e624504057a16eb20532fe7c0b6343fd1e0b3d33dfe4b210273633d17"
+        }
+      }
+    },
+    "scan": {
+      "decided": 33,
+      "certificate_count": 21,
+      "total_formula_bytes": 308728,
+      "total_record_bytes": 2549292,
+      "rows": {
+        "clause_merge_denotes": {
+          "input_sha256": "1000dca6585a23297828ab0ebdda35fb117ee69f463bd860ab2e69ab40620574",
+          "public": "decided   clause_merge_denotes: at the bit level (106 BDD nodes); an LRAT certificate of 216 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2264,
+            "clauses": 167,
+            "sha256": "4aa5ea85a31da88514d8e5aa04084fad1814f972c7fc3afee49e9eaf0eaed8f6",
+            "vars": 79
+          },
+          "record": {
+            "bytes": 6684,
+            "sha256": "10ea6d2ce04b2bc25b323efbb4d23f9af8762c3b44a0d650fd89e24371585e7d"
+          },
+          "additions": 94,
+          "deletions": 122,
+          "problem": {
+            "bytes": 5584,
+            "sha256": "c3f63a81d03ae1e53d9c012bcc0974f6878227f4936acc9d356dcbad8ed0edee"
+          },
+          "cnf_stdout_sha256": "24277e6dde1f98f2c80b04a029bb017db6e783d2e2075a39c5bb9a321e422b7d",
+          "frame_sha256": "f838dbf9867b14fa9cdfe9707be217cb27cf19fafcb3ed98d8bc0cd6722e0042"
+        },
+        "dnf_union_denotes": {
+          "input_sha256": "502b577ae17ad2ee4ed1a28d3e039af00352c3c9ed2473aa339c1d5ade544153",
+          "public": "decided   dnf_union_denotes: at the bit level (254 BDD nodes); an LRAT certificate of 220 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2304,
+            "clauses": 170,
+            "sha256": "058e5b45114d79d42abee97b5748477cf81974837c419d3899edb4bbe7385105",
+            "vars": 80
+          },
+          "record": {
+            "bytes": 6808,
+            "sha256": "2880049db875d9c5c2a2ae27578c901da2feb8dd8dd1fa7aebf8dda545e60750"
+          },
+          "additions": 96,
+          "deletions": 124,
+          "problem": {
+            "bytes": 18512,
+            "sha256": "1e8c5dda48ad210f387fe538a101bdb7869d559b8c66f0218e99636693b4c8e5"
+          },
+          "cnf_stdout_sha256": "6e7ced0e1674e76378b715de0a81214e0ffa5b595c2563280e1c3f6b359e57ce",
+          "frame_sha256": "45e8e56d456accbcc3d52ad9df235401e07cd1fd2d2adb2c102622996ffb33ca"
+        },
+        "dnf_product_denotes": {
+          "input_sha256": "9d32bd1994803904feecd88335c31758dd318d96e2ace1ea311afd356942e19b",
+          "public": "decided   dnf_product_denotes: at the bit level (945 BDD nodes); an LRAT certificate of 627 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 5888,
+            "clauses": 416,
+            "sha256": "1b7bda85b7dae3ce3fc692626a55d50bcd16fb2dd85a8b04c01e59664d1c8441",
+            "vars": 143
+          },
+          "record": {
+            "bytes": 26336,
+            "sha256": "f162190b0370883a06db8275f61ed1f46ceefc63df3ddafbedc299a6d1017e6b"
+          },
+          "additions": 308,
+          "deletions": 319,
+          "problem": {
+            "bytes": 23216,
+            "sha256": "0f8a0e686f0e6e0ada84dce804ae578c78a22efc0c852b5aeb0b8ed7eae1a061"
+          },
+          "cnf_stdout_sha256": "1cd825a483b611e3a46b49972984fe2ce9d2fbf94edef22e3491626e3173b220",
+          "frame_sha256": "b87a03986053e848936e0f675f925d95ec6b22a8e78c6bd472310c539f8f15d8"
+        },
+        "decide_sound": {
+          "input_sha256": "72ed3db9fa143fe2cf6a3f62beebf39c9e69b028de62ece6a2b690947324aaf0",
+          "public": "decided   decide_sound: at the bit level (332 BDD nodes); an LRAT certificate of 210 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2480,
+            "clauses": 184,
+            "sha256": "c832394105bf51ba6a57853bc97b082b9e1905691705d567120eb58e0aebdd15",
+            "vars": 85
+          },
+          "record": {
+            "bytes": 6788,
+            "sha256": "6e47b79cdfab4e9710c5f2fcac93278a0fc12f82de0faff006035292106629ba"
+          },
+          "additions": 87,
+          "deletions": 123,
+          "problem": {
+            "bytes": 14608,
+            "sha256": "91e84b12012f070642fda5d6e47f8f074c47fe7641aba48d2bb2eda461e64a1a"
+          },
+          "cnf_stdout_sha256": "7eaed4bb05c908d6710428e843b496c54cdad87127d79e2e7ddff2f009626b8d",
+          "frame_sha256": "9d31069349d87b792585fadc6ccd82be6834b6f40c50944f30b9a5ab535d645c"
+        },
+        "decide_complete": {
+          "input_sha256": "b78b0a49b9d4928496ac6107b74465fa71327b9d5a5f6064d887715f591a9936",
+          "public": "decided   decide_complete: at the bit level (298 BDD nodes); an LRAT certificate of 268 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 3560,
+            "clauses": 265,
+            "sha256": "d0c151a1b4759d6a7bf8390c5742fa1dd378e69a48f127ec2eaf1d697a9e1555",
+            "vars": 104
+          },
+          "record": {
+            "bytes": 9504,
+            "sha256": "123530342abe84c44c39f610dd379ec7a18d6a019d7bd1d4d9d8720167117ec5"
+          },
+          "additions": 110,
+          "deletions": 158,
+          "problem": {
+            "bytes": 23596,
+            "sha256": "5456f268a1195583473c969a84e1750f4fa6836bc3481d779e53adc039af019c"
+          },
+          "cnf_stdout_sha256": "eb9902e5257322c3bcb51ed1a2a62c2b7c4e1917a12d25b91a27bc81e2de47a1",
+          "frame_sha256": "945ba352d008f57b45011355b159a7ba6aef35bbb00a57c7629bbdaf5da09678"
+        },
+        "dnf_covered_exact": {
+          "input_sha256": "86999adf4304aba33ff4950f54508b6d82cc922c847508dbd2b4707300c5419a",
+          "public": "decided   dnf_covered_exact: at the bit level (151 BDD nodes); an LRAT certificate of 147 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 3216,
+            "clauses": 218,
+            "sha256": "6a140894c3e7a2826f6f2c19cf9a1c42a108b64d6629fb95099df1fb55aab060",
+            "vars": 71
+          },
+          "record": {
+            "bytes": 6272,
+            "sha256": "9fbf36a7de07196f27aad2676480cb1bf63a49cc06be4b1a439766440ac381c6"
+          },
+          "additions": 56,
+          "deletions": 91,
+          "problem": {
+            "bytes": 10160,
+            "sha256": "9ce906a402e1fa6bf6d9fde1fd09950c35af168c7125fe363e9c8957f3bf32da"
+          },
+          "cnf_stdout_sha256": "1443bdb9c7ce14a2b434e6ec3105a8884564a8c9ed64036d6f90a2ee0ad48825",
+          "frame_sha256": "7fdd04e710ddc729cdc70bbcfc68a3ce41ffaad7c0eaf235d2beb7ed916d7b84"
+        },
+        "dnf_countermodel_first": {
+          "input_sha256": "ad48778e92bf161305d8834b53f017009a706df0db54717db65fded46ed168d9",
+          "public": "decided   dnf_countermodel_first: at the bit level (1197 BDD nodes, parameters in blocks); an LRAT certificate of 428 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 6440,
+            "clauses": 451,
+            "sha256": "4cab6ce88bdcb5d19c80c853824fcbeea49cd5298acb84b9703e144c06d15131",
+            "vars": 153
+          },
+          "record": {
+            "bytes": 15472,
+            "sha256": "b540589b2b9a8c86322835f23b2bd7a8319d187d3810c3b0db58c935060358ba"
+          },
+          "additions": 169,
+          "deletions": 259,
+          "problem": {
+            "bytes": 14868,
+            "sha256": "d8b4d68890551f0be7767c4d71112bfbace65b1ae2e69c4b34e5b122d524b471"
+          },
+          "cnf_stdout_sha256": "204b57975cb7e30a047fed93d7b618f4c524fc78834138d72a5131d59b0af7e5",
+          "frame_sha256": "d35fac07042109d531716bebe21dd0a08937aee66de3455321bf94bcf5fc5820"
+        },
+        "decide_is_containment": {
+          "input_sha256": "8c1ecf52a88a22c21e3a5bb1baf26e9d48f4261726d6520c9ec1dea3ea294767",
+          "public": "decided   decide_is_containment: at the bit level (228 BDD nodes); an LRAT certificate of 240 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2704,
+            "clauses": 200,
+            "sha256": "e3ebd602e49e600a16722d3616dfb8c36d52cb83e155c520f9b1bfbcbdcb40dd",
+            "vars": 82
+          },
+          "record": {
+            "bytes": 8156,
+            "sha256": "3b95802ee6ba6daa31a9866a1579997b7127e92273e3bb8aba53a4ff836fb1a5"
+          },
+          "additions": 110,
+          "deletions": 130,
+          "problem": {
+            "bytes": 56108,
+            "sha256": "73ec1e33b17839cc1e3161e2a544012d93844856b66d3af840b5103f28a7244a"
+          },
+          "cnf_stdout_sha256": "426c8878f8c025b9f2fdf76eff9932d460025fd68f9b81edf7d98aeba0fa212c",
+          "frame_sha256": "29f80859830a47caade8ae70b2c7ed5e98f08ffbbdebe97f1d56953ac69ce28f"
+        },
+        "subtype_refl": {
+          "input_sha256": "9a80f7b10b102c0e919c2cb807a11ea4d69b10b0fdb9cabbf766f254918d46fd",
+          "public": "decided   subtype_refl: all 256 cases"
+        },
+        "subtype_trans": {
+          "input_sha256": "bab52a1e6fcb108b0ff45aef4a0f11d2a128f65e108c3486d32d016c845d5142",
+          "public": "decided   subtype_trans: at the bit level (369 BDD nodes); an LRAT certificate of 239 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2880,
+            "clauses": 214,
+            "sha256": "83fee13fc53fe5decc1320cb4d5e9cf6390915e0289e2de14204df9bc7395e2a",
+            "vars": 95
+          },
+          "record": {
+            "bytes": 7628,
+            "sha256": "73a14acf6e626ac6f7bed390f8c5ce33ec50d9c1ac1e77a1d9e3c6fcd21526bf"
+          },
+          "additions": 96,
+          "deletions": 143,
+          "problem": {
+            "bytes": 7056,
+            "sha256": "436d5e83834af899eb283567cf90e6d9c5e9eb233f31998c62da52c73c2a7b2d"
+          },
+          "cnf_stdout_sha256": "558b09371c4bcc86ae516d5068d9fc564674279400e151c1774e8a8b4740be06",
+          "frame_sha256": "fd0df7e3151d767449a971c1b5e694fc5af88aad622727ce02042ed2b126769e"
+        },
+        "bottom_le": {
+          "input_sha256": "87e527107e65564909d59d3e5be5378f1b26947ce15f8b505358652d36fd0dcc",
+          "public": "decided   bottom_le: all 256 cases"
+        },
+        "le_top": {
+          "input_sha256": "76ee98bfd95535f9a281491df28b9262ee307ef330f41a95afeabcad5b332853",
+          "public": "decided   le_top: all 256 cases"
+        },
+        "le_join_left": {
+          "input_sha256": "a5322a3a0c0729f696537dca07158e6c3993d772af64358697a174e84cdebf1e",
+          "public": "decided   le_join_left: all 65536 cases"
+        },
+        "le_join_right": {
+          "input_sha256": "a9e42d9e4d956e75dd7fa608bee76e35399b79850d13db39671b5fbdbb131d86",
+          "public": "decided   le_join_right: all 65536 cases"
+        },
+        "join_least": {
+          "input_sha256": "3a46a2007def048fe8e1c676fa7a7d91ac01a68cf0156018d98dede3c64dcab5",
+          "public": "decided   join_least: at the bit level (265 BDD nodes); an LRAT certificate of 242 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 2720,
+            "clauses": 202,
+            "sha256": "0f5b39f01753e66fe43a2c2fb4d2bb51cef76630fc207315c46824416ef2ebc2",
+            "vars": 91
+          },
+          "record": {
+            "bytes": 7196,
+            "sha256": "a99a1a539d5bfc9a9d98240d00351f58feed38e61d1eaa3e0aa6277c71e442a9"
+          },
+          "additions": 95,
+          "deletions": 147,
+          "problem": {
+            "bytes": 7088,
+            "sha256": "5e1a14329a3bcb7e682a88ab504edf94ad5fc42b9793cba2e4f3f14624b2ffa3"
+          },
+          "cnf_stdout_sha256": "784370a829ab683ecdcb590850299c6268d11f8c030345ce084edc23d5840ef7",
+          "frame_sha256": "3d1b239c023b457cc288af3bb7ef6e9d53e5443ef4ad5347a6e07e8174151a21"
+        },
+        "meet_le_left": {
+          "input_sha256": "c4b1e9811b9c1b775c28fb7648abbd3249434b08f8502eda89fc085cb04fb439",
+          "public": "decided   meet_le_left: at the bit level (341 BDD nodes, parameters in blocks); an LRAT certificate of 480 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 5024,
+            "clauses": 352,
+            "sha256": "6797cfaf88b21d31250494c8ef1ebb10e66ec98b8fdd093a4a48baffb5aaa6bf",
+            "vars": 114
+          },
+          "record": {
+            "bytes": 13560,
+            "sha256": "c5ab738e8276396ac1a07a46dac2682a45a84affd25363932b7bee0265da1ef9"
+          },
+          "additions": 198,
+          "deletions": 282,
+          "problem": {
+            "bytes": 10124,
+            "sha256": "5a9bb49dbf2e04c354eb0c03fea72103477c8a9cc3833b1350f0176732bab6ae"
+          },
+          "cnf_stdout_sha256": "da97d81cfcc4dce5615cedff5be0f925a51cb945cb71f3edf4e33355af6aad97",
+          "frame_sha256": "8f4ccba9cd11fdf78d61f71a435414bc518d0d9f0dbe0d8e35b188fc836c856e"
+        },
+        "meet_le_right": {
+          "input_sha256": "623472c6c29901f00331cbb3521434b8733621e67cb778dd46cd1318b36c2211",
+          "public": "decided   meet_le_right: at the bit level (549 BDD nodes); an LRAT certificate of 413 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 4544,
+            "clauses": 316,
+            "sha256": "f5d5b9607ef924c0aed32125171fc497da2a289a641f6a465333b9346bf5b4d3",
+            "vars": 102
+          },
+          "record": {
+            "bytes": 11900,
+            "sha256": "4b5b9260cc6f053647e08ba772dfa875db697afab88bc3ff25754229ae09810a"
+          },
+          "additions": 169,
+          "deletions": 244,
+          "problem": {
+            "bytes": 10092,
+            "sha256": "0f0e7c2ba6e27c3f4f1723061d38b7acb2fd1dc03769b37dfddefebcc4eea227"
+          },
+          "cnf_stdout_sha256": "a6f48097c12b2f8d061975470de9551836a1f33458667a0f32b7684a36f87069",
+          "frame_sha256": "030f95cfb4122c4a95e3fd9d5bee1c2b509a92acdc3e48508b606bf657c33d5e"
+        },
+        "meet_greatest": {
+          "input_sha256": "25344e1b7605fe7de5609c3a5f345a4a0168193310c4b968dd475a57d6cb57fc",
+          "public": "decided   meet_greatest: at the bit level (1108 BDD nodes); an LRAT certificate of 620 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 6784,
+            "clauses": 484,
+            "sha256": "81448f481a25e317611ebcf08a94625686b682c26be39f9d130065dd886d6ba9",
+            "vars": 166
+          },
+          "record": {
+            "bytes": 21844,
+            "sha256": "1facde494547587e7b8a0485e5dfca63629db44c8af2b77dc7334df1b326e8f3"
+          },
+          "additions": 281,
+          "deletions": 339,
+          "problem": {
+            "bytes": 11824,
+            "sha256": "a17a3f85ff4dacc846b4857cd8417c34a946e26f28590cb652695e84d1f092b2"
+          },
+          "cnf_stdout_sha256": "eec5f9ec576011e5a7f624644def458f7727c15db45f497c4ea6f94414a208f5",
+          "frame_sha256": "42aa6f97e9ceec421d0bd1e5d8c2f652954acee086abfa2a0566a563b3498a98"
+        },
+        "join_comm": {
+          "input_sha256": "c46101e10182fbf2da4a931eb2c065302ff375f42a331e3bda1fa88aa50e2a1d",
+          "public": "decided   join_comm: all 65536 cases"
+        },
+        "meet_comm": {
+          "input_sha256": "e65a9e327ea7f2bd5d27545da96a8a8692c4083bb85ece796e53f9967744b3ff",
+          "public": "decided   meet_comm: at the bit level (598 BDD nodes, parameters in blocks); an LRAT certificate of 967 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 8496,
+            "clauses": 584,
+            "sha256": "bb35909b8a3c72caf6dbf0c2e52465c74f401a927b5f5f5e9b5528ecedbc971e",
+            "vars": 170
+          },
+          "record": {
+            "bytes": 48108,
+            "sha256": "1837696375bf9bb61bbb4f5118114f1079bd8d2fadce30afbeaf26ee5e27ad0b"
+          },
+          "additions": 544,
+          "deletions": 423,
+          "problem": {
+            "bytes": 14284,
+            "sha256": "628d628120374bf2f3474e48f5cf83d883f1ecb0b3309637c2d26dbaae2763db"
+          },
+          "cnf_stdout_sha256": "3cd3df4697085e6f9a67feff5f632e5aa69c5e0bab096304a5f1e8debaba90b3",
+          "frame_sha256": "95a710c2cc5fcd6f9b6ee976bb5a8192588687ea9f100f684c063df1629e952b"
+        },
+        "join_assoc": {
+          "input_sha256": "4502b0e3713fe6c11800cb92f7c4f6fb09bc24f1fa8c96f6c6014c20455cd1af",
+          "public": "decided   join_assoc: by word-level normalization (both sides reduce to one polynomial modulo 2^w)"
+        },
+        "meet_assoc": {
+          "input_sha256": "f4ff1bf40f889f0bd0ab150ed7bab9cead28e3b6d00c0d2e4161d777490484ab",
+          "public": "decided   meet_assoc: at the bit level (1903 BDD nodes, parameters in blocks); an LRAT certificate of 4049 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 15448,
+            "clauses": 1059,
+            "sha256": "6ca60cb6a5b12afbb3696b75ae95fe10bad229552d7ed7dfbf1e56f615dd4d28",
+            "vars": 298
+          },
+          "record": {
+            "bytes": 271696,
+            "sha256": "6be4245620b79d367e6887b8b926e1cf5087a1731f49fd58733e6e370dddbe9a"
+          },
+          "additions": 2188,
+          "deletions": 1861,
+          "problem": {
+            "bytes": 24336,
+            "sha256": "8fb20aae2769b14ab5005b20fc1fbedd66b39af4326cf856481245d703bab14f"
+          },
+          "cnf_stdout_sha256": "fca5d9207c85572493edbad92c4226eed033800f9d1f236827e1fd65e8bd8a78",
+          "frame_sha256": "0fab3b202c53c6fb1ccc1ae2dc84681db8b1ae1b3690b7fee26ec7a43d6e73f3"
+        },
+        "join_idem": {
+          "input_sha256": "ce628dba1812ae3a9e82b7c818a573a7f9edb428c3710013a0f3bb5a56f83009",
+          "public": "decided   join_idem: all 256 cases"
+        },
+        "meet_idem": {
+          "input_sha256": "9cfc061cb231bfc78b1ad820025d76fd42b23da4d3aa7599d859d440bbda405c",
+          "public": "decided   meet_idem: at the bit level (117 BDD nodes); an LRAT certificate of 529 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 5464,
+            "clauses": 385,
+            "sha256": "7f55810d8d44778092830e9bef684a2e2e2033352000aaa7c553d4ccd69e15f6",
+            "vars": 117
+          },
+          "record": {
+            "bytes": 14952,
+            "sha256": "e53bb5b1ebe60c79f69c6063cc6d80021ac86f394540b1881c04d8bca4065c9c"
+          },
+          "additions": 219,
+          "deletions": 310,
+          "problem": {
+            "bytes": 10504,
+            "sha256": "0aaf8e936701a53d42c638d19a928cd07049c3f969e75fb47a628deacbd6c379"
+          },
+          "cnf_stdout_sha256": "51254a758fad5bbfd85545d25e149c468054082c22251e0dd29d3c440d0c873a",
+          "frame_sha256": "3fb2f66cb4da033075998c7c2bfe14fef1e44d89008d7e46ceeb43f8142a63ff"
+        },
+        "join_bottom": {
+          "input_sha256": "82c2cab57759ef7f41a6e54c90fd297f0f2ae13ff3238d7735c1d040f5e6a89c",
+          "public": "decided   join_bottom: all 256 cases"
+        },
+        "meet_top": {
+          "input_sha256": "1de752daba5f47ef4d63065589e3ce65fb8f36466c6f5c894d7b29f4e41b369d",
+          "public": "decided   meet_top: at the bit level (9 BDD nodes), the obligation folds to a constant in the clause engine"
+        },
+        "join_top": {
+          "input_sha256": "6e489781e815f86db5196d3fcdc372d9dcc72266736fc7c2722a0f0038b57fd6",
+          "public": "decided   join_top: all 256 cases"
+        },
+        "meet_bottom": {
+          "input_sha256": "682563e07733d1fc9e8d94c2eccc89e1aca9e76e972de54b873e2740fc68758e",
+          "public": "decided   meet_bottom: by word-level normalization (both sides reduce to one polynomial modulo 2^w)"
+        },
+        "join_absorption": {
+          "input_sha256": "7c878f4f168efe6bf8e5ba607f61e4495ea93f3d38ea1b11ad8408493b715b40",
+          "public": "decided   join_absorption: at the bit level (590 BDD nodes); an LRAT certificate of 627 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 6464,
+            "clauses": 460,
+            "sha256": "11624500c1bd08bcf9af80151285b2ee035eeb1532ea808a59ea9fe514e37b2d",
+            "vars": 150
+          },
+          "record": {
+            "bytes": 17316,
+            "sha256": "7179a9a0254e732e4ee8b67ba0b7f12bda3941b52abc33a72561bc858b8e6c84"
+          },
+          "additions": 253,
+          "deletions": 374,
+          "problem": {
+            "bytes": 10828,
+            "sha256": "c12909952d1789abffb8338910b8964faff4638526839496519691a2be924397"
+          },
+          "cnf_stdout_sha256": "2359fbdc30a522fa6364cf502231411264e6605f5be1c4016831fa87c5561921",
+          "frame_sha256": "861ba7983f42b9750db8ae06b5bc67ac3c2cdcb0a8cae521e8c79e20afb9bfec"
+        },
+        "meet_absorption": {
+          "input_sha256": "8761b3d196a9439b678b5e25616595adc5443292e4f72ac36b8d4d2ca90fba16",
+          "public": "decided   meet_absorption: at the bit level (340 BDD nodes); an LRAT certificate of 560 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 6464,
+            "clauses": 460,
+            "sha256": "528f96ee08528889e78898b55b1784b9e5775bc1912db5d392a59addd934ea3f",
+            "vars": 150
+          },
+          "record": {
+            "bytes": 16032,
+            "sha256": "d0320bf482cd5169ea1569d1d630179c094ca522b6b1c034c4a0246b18c0d48b"
+          },
+          "additions": 222,
+          "deletions": 338,
+          "problem": {
+            "bytes": 10828,
+            "sha256": "50732afccd0299cc3116cea05478c79db8898c6e220a28a60b6d09b65963d099"
+          },
+          "cnf_stdout_sha256": "7eb1ff42c097aa2d7e3835da62fac1fda7b9b4e73152f9fa01c202cdd492910c",
+          "frame_sha256": "75de6692fb10633e33207105c80e1154a5ddd87b8b7f2716af575990ff6562d2"
+        },
+        "dnf_of_denotes": {
+          "input_sha256": "b83489215415b246530dafa471186693b5af8b7ed5ea5c132d00928e6c83d571",
+          "public": "decided   dnf_of_denotes: at the bit level (47440 BDD nodes); an LRAT certificate of 8828 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 42560,
+            "clauses": 2988,
+            "sha256": "968c0346fdce986971899c710c5ddd14c72d9230380518ea80dc0e78a8cba491",
+            "vars": 901
+          },
+          "record": {
+            "bytes": 661476,
+            "sha256": "830e86f10e99bb383789d899852ce357d9930b70a903adb3a33911de6f48ecf6"
+          },
+          "additions": 4429,
+          "deletions": 4399,
+          "problem": {
+            "bytes": 45144,
+            "sha256": "39d8846b7673534ff34b835ad64bdf8d76474e38bdad78d1780faef13190f1bf"
+          },
+          "cnf_stdout_sha256": "20cf7aeb48290f577d5aa403597c71965ecad22bb4288cafc7a8b6fc67591e21",
+          "frame_sha256": "0c5006c835969bf6bf7d6fc6b091b93aa6d6e120949bf8d60115df29b8821113"
+        },
+        "is_subtype_sound": {
+          "input_sha256": "8ea6de10b9905479588ef785a788176d11069c2c8f0c8c7a088f64b7f6f6b9f8",
+          "public": "decided   is_subtype_sound: at the bit level (479862 BDD nodes, parameters in blocks); an LRAT certificate of 12774 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 85632,
+            "clauses": 6018,
+            "sha256": "4c32cbc2fe034fa7125e70a4d5d36becbc42955cc3a11d34110f00ddf4e0e215",
+            "vars": 1809
+          },
+          "record": {
+            "bytes": 744492,
+            "sha256": "4e552f993e3a5269a6e99f5c3a804cf242a9b5bed7828b35b88a231f22288892"
+          },
+          "additions": 6619,
+          "deletions": 6155,
+          "problem": {
+            "bytes": 77736,
+            "sha256": "6a17b9617f35d850289fe7bbd6f5eae7d29d243bca243a914fa96b822ad216ae"
+          },
+          "cnf_stdout_sha256": "02a2b949df4e2682d05164f49179b1084e33388191f513107059c32233eff158",
+          "frame_sha256": "24df82869264f029a3c5b9e6d21a36de68d32c119ff5f5fc039d073a1c0afa09"
+        },
+        "is_subtype_complete": {
+          "input_sha256": "951afcb32fd8d028a5ae191134f5ed5ed4f43f64d9a4375b68ab800c76180cbb",
+          "public": "decided   is_subtype_complete: at the bit level (1098771 BDD nodes, parameters in blocks); an LRAT certificate of 12454 steps, lowered to clauses in Oak and checked in Oak",
+          "formula": {
+            "bytes": 87392,
+            "clauses": 6150,
+            "sha256": "7ee6500585ece05277baf09694aef728b52e3b09646649ebf899299907023a0e",
+            "vars": 1845
+          },
+          "record": {
+            "bytes": 627072,
+            "sha256": "8fc6f7cb7bacf9dc213bd248d4068941b9b2539f70ca48bda705b4a6e818f6bc"
+          },
+          "additions": 6239,
+          "deletions": 6215,
+          "problem": {
+            "bytes": 186148,
+            "sha256": "70237578900ad48f1d3944d5f5011b1c3bc1f106b35819a78d1a84f250d44015"
+          },
+          "cnf_stdout_sha256": "ab44e0d97de406323186ea35d9d16f33ff27ca0f0cf5fb0ed6466a6b35c6ed81",
+          "frame_sha256": "fa86490507f5850bf90fcf073b554828bf9c1962df306d014c7b6bfb64168ba4"
+        }
+      }
+    }
+  },
+  "trades": {
+    "meet_comm_conflicts_1": {
+      "base": [
+        "decided   meet_comm: by word-level normalization (both sides reduce to one polynomial modulo 2^w)",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ],
+      "scan": [
+        "decided   meet_comm: at the bit level (598 BDD nodes, parameters in blocks); the certificate rung gave no verdict",
+        "oak prove: 1 decided",
+        "oak prove: the Go ladder agrees on 1 of 1 rows"
+      ]
+    },
+    "whole_native_product_text_bytes": [224, 1140],
+    "other_candidates": "Straight-line selection of eight precomputed rows passed every product and all laws, but exposed exhaustive enumeration on previously symbolic 16-input-bit laws. A two-iteration nibble grouping passed the native product oracle but the self-hosted frontend declined three composite laws; neither alternative was retained."
+  }
+}

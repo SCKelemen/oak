@@ -800,6 +800,29 @@ python3 benchmarks/solver/lattice_pairs.py /path/to/baseline-lattice.oak \
   spec/oak/lattice.oak --oak /path/to/oak --native --pairs 64
 ```
 
+### Exact three-atom DNF product
+
+For each present left clause, the product worker adds its atoms to every right
+clause using three conditional shifts and masks. It then unions the resulting
+word into the output. The Lean theorem for the extracted loop proves equality
+to the exact word obtained by merging every pair of present clauses, including
+redundant clauses. A separate nested-loop oracle checked all 65,536 inputs in
+both compiled implementations.
+
+On an M5 Max, 24 alternating pairs of 32 complete native sweeps used 89.57%
+less process CPU and 88.59% fewer instructions. The compiler expanded the
+eight-row loop and the proven ARM64 body grew from 224 to 1,140 bytes.
+
+In 16 paired full source-to-verdict runs, the 33-law lattice suite used 8.43%
+less CPU with twelve native solver workers (95% sign interval 5.95–9.87%
+less) and 9.35% less CPU through the hosted solver. Go agreed on all 33 rows.
+Total clause formula bytes fell from 324,448 to 308,728, and checked binary
+LRAT bytes fell from 3,279,780 to 2,549,292. The completeness record grew by
+12,700 bytes. Commutativity changed from word normalization to a BDD decision
+with a 967-step certificate. With one permitted conflict, the BDD still
+decided that law and the optional certificate search gave no verdict.
+[Paired measurements and per-law certificate checks](dnf-product-arm64-2026-12-01.json).
+
 ## BDD scheduling inside subtype proofs
 
 Each transition of the BDD apply, ITE and restriction loops polls the
