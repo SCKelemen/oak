@@ -2,13 +2,82 @@ package layout
 
 import "github.com/SCKelemen/oak/token"
 
+// brackets is the bracket structure of a token stream: for each opening
+// parenthesis, bracket and brace, the token that closes it.
+//
+// The header scans below ask where a group ends at every callable and every
+// annotation, and a group may hold any number of them: each `fn` of
+// `fn(fn(fn(...)))` asked again for the end of everything inside it, by
+// walking it, so the time to normalize a file was the square of its
+// nesting (80 KB of `fn(` took six seconds). The answer for every group is
+// found once, in one pass over the tokens with a stack that lives on the
+// heap, and no scan descends.
+type brackets struct {
+	tokens []token.Token
+	// close holds, at the index of an opening token, the index of the token
+	// that closes its group, and unclosed where the group is not one: it is
+	// still open at the end of the input, or a closing token of another
+	// kind stands inside it. It is built by the first scan that needs it.
+	close []int32
+	// valueOnly is the place of the first value-only token at or after the
+	// last place declaredTypeEnd asked about (firstValueOnly).
+	valueOnly int
+	// steps counts the tokens the scans stepped over, the pass's own
+	// measure of its work: scaling_test.go holds it linear in the input.
+	steps int
+}
+
+const unclosed = -1
+
+// closeOf returns the index of the token that closes the group opened at
+// index, or unclosed.
+func (b *brackets) closeOf(index int) int {
+	if b.close == nil {
+		b.match()
+	}
+	return int(b.close[index])
+}
+
+// match fills close. A group is closed by the next closing token of its own
+// kind at its own depth. A closing token of another kind ends no group and
+// leaves every group that is open around it without a close: a scan that
+// meets `( [ )` has found no group at either opening.
+func (b *brackets) match() {
+	b.close = make([]int32, len(b.tokens))
+	b.steps += len(b.tokens)
+	var open []int32
+	for i, tok := range b.tokens {
+		var opener token.TokenKind
+		switch tok.TokenKind {
+		case token.LPAREN, token.LBRACK, token.LBRACE:
+			b.close[i] = unclosed
+			open = append(open, int32(i))
+			continue
+		case token.RPAREN:
+			opener = token.LPAREN
+		case token.RBRACK:
+			opener = token.LBRACK
+		case token.RBRACE:
+			opener = token.LBRACE
+		default:
+			continue
+		}
+		if last := len(open) - 1; last >= 0 && b.tokens[open[last]].TokenKind == opener {
+			b.close[open[last]] = int32(i)
+			open = open[:last]
+		} else {
+			open = open[:0]
+		}
+	}
+}
+
 // headerCursor recognizes balanced surface spans, not their validity or meaning.
 // The parser remains responsible for parameter/type/clause validation. This cursor
 // only finds where a callable may start an indentation-delimited body.
 type headerCursor struct {
-	tokens []token.Token
-	index  int
-	last   int
+	*brackets
+	index int
+	last  int
 }
 
 func (c *headerCursor) kind() token.TokenKind {
@@ -19,6 +88,7 @@ func (c *headerCursor) kind() token.TokenKind {
 }
 
 func (c *headerCursor) advance() {
+	c.steps++
 	c.last = c.index
 	c.index++
 	for c.index < len(c.tokens) && (c.kind() == token.TRIVIA || c.kind() == token.COMMENT) {
@@ -26,37 +96,27 @@ func (c *headerCursor) advance() {
 	}
 }
 
+// group steps over a bracketed group, from its opening token to the token
+// after its closing one. It reports false, and leaves the cursor where it
+// was, when the token is not an opening one or the group is not closed.
 func (c *headerCursor) group() bool {
-	var close token.TokenKind
 	switch c.kind() {
-	case token.LPAREN:
-		close = token.RPAREN
-	case token.LBRACK:
-		close = token.RBRACK
-	case token.LBRACE:
-		close = token.RBRACE
+	case token.LPAREN, token.LBRACK, token.LBRACE:
 	default:
 		return false
 	}
-	c.advance()
-	for c.kind() != close {
-		switch c.kind() {
-		case token.EOF, token.RPAREN, token.RBRACK, token.RBRACE:
-			return false
-		case token.LPAREN, token.LBRACK, token.LBRACE:
-			if !c.group() {
-				return false
-			}
-		default:
-			c.advance()
-		}
+	end := c.closeOf(c.index)
+	if end == unclosed {
+		return false
 	}
+	c.index = end
 	c.advance()
 	return true
 }
 
-func callableHeaderEnd(tokens []token.Token, start, indent int) (int, bool) {
-	c := headerCursor{tokens: tokens, index: start}
+func callableHeaderEnd(b *brackets, start, indent int) (int, bool) {
+	tokens := b.tokens
+	c := headerCursor{brackets: b, index: start}
 	keyword := c.kind() == token.FN
 	theorem := false
 	if keyword {
@@ -181,54 +241,59 @@ func callableHeaderEnd(tokens []token.Token, start, indent int) (int, bool) {
 // typeSpan skips the structural extent of a type, including a result that is
 // itself a function type. It never constructs types or accepts source: a span
 // recognized here is still parsed and checked through the ordinary front end.
+//
+// A type that ends in another one, the element of an array, the result of a
+// function and the right side of an intersection, is read by going round
+// the loop again and not by a call: a file may write any number of them in
+// a row.
 func (c *headerCursor) typeSpan() bool {
-	switch c.kind() {
-	case token.IDENT, token.TYPE:
-		c.advance()
-		for c.kind() == token.DOT {
+	for {
+		switch c.kind() {
+		case token.IDENT, token.TYPE:
 			c.advance()
-			if c.kind() != token.IDENT {
+			for c.kind() == token.DOT {
+				c.advance()
+				if c.kind() != token.IDENT {
+					return false
+				}
+				c.advance()
+			}
+			if c.kind() == token.LBRACK && !c.group() {
 				return false
 			}
-			c.advance()
-		}
-		if c.kind() == token.LBRACK && !c.group() {
-			return false
-		}
-	case token.LBRACK:
-		if !c.group() || !c.typeSpan() {
-			return false
-		}
-	case token.LPAREN:
-		if !c.group() {
-			return false
-		}
-		if c.kind() == token.ARROW {
-			c.advance()
-			if !c.typeSpan() {
+		case token.LBRACK:
+			if !c.group() {
 				return false
 			}
-		}
-	case token.STRUCT:
-		c.advance()
-		if c.kind() == token.LPAREN && !c.group() {
+			continue // the element type
+		case token.LPAREN:
+			if !c.group() {
+				return false
+			}
+			if c.kind() == token.ARROW {
+				c.advance()
+				continue // the result type
+			}
+		case token.STRUCT:
+			c.advance()
+			if c.kind() == token.LPAREN && !c.group() {
+				return false
+			}
+			if c.kind() != token.LBRACE || !c.group() {
+				return false
+			}
+		case token.LBRACE:
+			if !c.group() {
+				return false
+			}
+		default:
 			return false
 		}
-		if c.kind() != token.LBRACE || !c.group() {
-			return false
+		if c.kind() != token.AMP {
+			return true
 		}
-	case token.LBRACE:
-		if !c.group() {
-			return false
-		}
-	default:
-		return false
+		c.advance() // the type the intersection continues with
 	}
-	if c.kind() == token.AMP {
-		c.advance()
-		return c.typeSpan()
-	}
-	return true
 }
 
 // Interface methods declare a signature, never a body. The `fn` belongs to
@@ -255,8 +320,8 @@ func interfaceMethodHeader(tokens []token.Token, start int) bool {
 // forms. It suppresses declaration lookahead only, never braces or expression
 // parsing. Value-only tokens distinguish parenthesized/record expressions from
 // type spans when a colon is also usable as a record-value field separator.
-func declaredTypeEnd(tokens []token.Token, start int) (int, bool) {
-	c := headerCursor{tokens: tokens, index: start}
+func declaredTypeEnd(b *brackets, start int) (int, bool) {
+	c := headerCursor{brackets: b, index: start}
 	switch c.kind() {
 	case token.STRUCT:
 	case token.TYPE:
@@ -273,11 +338,27 @@ func declaredTypeEnd(tokens []token.Token, start int) (int, bool) {
 	if !c.typeSpan() {
 		return 0, false
 	}
-	for i := start; i <= c.last; i++ {
-		switch tokens[i].TokenKind {
-		case token.FN, token.QMARK, token.COLON_ASSIGN, token.WHILE, token.RETURN, token.DEFER, token.UNSAFE:
-			return 0, false
-		}
+	if b.firstValueOnly(start) <= c.last {
+		return 0, false
 	}
 	return c.last, true
+}
+
+// firstValueOnly returns the index of the first token at or after start
+// that only a value holds, which is what tells a parenthesized or record
+// expression from a type span. normalize asks about places in the order of
+// the tokens, so the answer is found by moving one mark forward: looking
+// through each span again made a file of nested annotations quadratic.
+func (b *brackets) firstValueOnly(start int) int {
+	if b.valueOnly < start {
+		b.valueOnly = start
+	}
+	for ; b.valueOnly < len(b.tokens); b.valueOnly++ {
+		b.steps++
+		switch b.tokens[b.valueOnly].TokenKind {
+		case token.FN, token.QMARK, token.COLON_ASSIGN, token.WHILE, token.RETURN, token.DEFER, token.UNSAFE:
+			return b.valueOnly
+		}
+	}
+	return b.valueOnly
 }

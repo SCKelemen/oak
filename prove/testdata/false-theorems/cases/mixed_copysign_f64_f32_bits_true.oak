@@ -1,0 +1,12 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4):
+// copysign(1.0, -1.0) takes the sign of the f32 and is -1.0, the pattern
+// 0xbff0000000000000. A reading that takes the f32's bits, 0xbf800000, for
+// the low half of an f64 has a positive number near 1.6e-314, gives 1.0,
+// and refutes this. The arguments are built from their bits;
+// mixed_copysign_f64_f32 has them as literals.
+// theorem: right_copysign
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/mixed-intrinsic/theorems.oak
+right_copysign: theorem () { u64_bits_f64(copysign(f64_bits_u64(u64(0x3ff0000000000000)), f32_bits_u32(u32(0xbf800000)))) == u64(0xbff0000000000000) }

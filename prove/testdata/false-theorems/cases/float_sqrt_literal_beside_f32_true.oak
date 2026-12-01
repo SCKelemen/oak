@@ -1,0 +1,11 @@
+// A float literal with no context of its own is an f64
+// (docs/spec/20-types.md section 11.3.2), so an intrinsic called on
+// literals alone is a call at f64: sqrt(2.0) is the f64 nearest the root,
+// the pattern 0x3ff6a09e667f3bcd, and the f32 beside it widens to meet it
+// (section 11.3.4). The f32 nearest the root, 0x3fb504f3, widens to
+// 0x3ff6a09e60000000, so the two are not equal. A reading that leaves the
+// call untyped compares at f32, where they are equal, and refutes this.
+// theorem: unequal
+// claim: true
+// go: decided
+unequal: theorem () { !(f32_bits_u32(u32(0x3fb504f3)) == sqrt(2.0)) }

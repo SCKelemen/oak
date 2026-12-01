@@ -1255,3 +1255,104 @@ provides. The
 body is the meaning; the slots are realizations the program selects once
 at startup when the processor has the feature (`93-simd.md` §6).
 
+## 15. The parser's limits
+
+The parser reads a file by recursion, one call for each construct that
+stands inside another, and every pass behind it walks the tree the same
+way. A file could therefore ask for more stack than a process has, and
+running out of stack is not an error a program recovers from: two megabytes
+of `[` ended `oak vet` and the language server. A file of nothing but
+mistakes was told about every one of them, 100,000 diagnostics for 400 KB
+of `try`. Four numbers bound what one file asks of the front end.
+
+**None is a rule of the language.** The language does not say how deep a
+program nests, how much may stand in a row or how many mistakes a file may
+hold, and whether it should is not settled. They are limits of this
+implementation, chosen far above what a program needs: the deepest source
+of the repository nests 66 levels, and the longest row in one adds 40
+nodes to the depth of its tree.
+
+| Code | Rule |
+| --- | --- |
+| `OAK-P1008` | No construct of a file is nested more than 1024 levels deep (`parser.MaxNestingDepth`). The error is at the token that passes the limit, and nothing is reported after it: `nesting is deeper than 1024 levels here, the limit of the parser, which reads no further`. |
+| `OAK-P1008` | No more than 100,000 operators follow one another (`parser.MaxOperatorChain`), and no function chains its early returns deeper than 32768 guard clauses in a row do (`parser.MaxReturnChain`). The error is at the operator or the statement that passes the limit, and nothing is reported after it: `more than 100000 operators, calls and accesses follow one another here, the limit of the parser, which reads no further`, or `the early returns of this function nest what follows them deeper here than 32768 in a row would, the limit of the parser, which reads no further`. |
+
+**What a level is.** The first limit is on what the source nests: the
+constructs that stand inside one another, which the parser reads by
+recursion.
+
+- A statement, an expression, a type and a pattern each count one level
+  where they stand inside another construct: a statement of a block; an
+  operand, an element, an argument, a parenthesized expression, a branch of
+  a conditional and the value of a declaration; the element of an array
+  type, an argument of a generic type, a parameter and the result of a
+  function type and the field of a record type; the payload of a variant
+  pattern. `pub`, an operator marker and `defer` hold the declaration or
+  the statement they stand before.
+- What stands in a row is not nested, and no length of it is a level: the
+  terms of a line of operators, the statements of a block, the arguments
+  of a call and the elements of a list. `a + b + c` is `(a + b) + c`, a
+  tree as deep as the line is long, and a `return` puts the statements
+  after it into the branch that did not return (§2e); neither is nesting
+  the source wrote. A row has the limits below. String literals joined by
+  `+` are one literal (§2a) and add nothing to the tree, so a literal may
+  be split over any number of lines.
+
+**What stands in a row.** Every pass behind the parser descends the tree
+by recursion, so a row costs those passes stack for each of its terms,
+flat as it is written. The other limits are on the depth a row adds to the
+tree, in nodes:
+
+- An operator holds what stands on its left one node down, and so does
+  each `.field`, call, index and `?` after an expression, each `&` of an
+  intersection of types, and each argument after the first of a generic
+  application. 100,000 of them may follow one another.
+- An early return puts the statements after it five nodes down when the
+  returns of its function are lowered: the statement, the conditional, the
+  arm that did not return, the block expression of that arm and its block.
+  The statements after a return may stand 163,840 nodes below the body of
+  their function, which is where 32768 guard clauses, `c ? { return e }`
+  one after another, put the last of them. A return that stands deeper
+  inside its statement puts what follows it deeper and reaches the limit
+  sooner, and so do returns in the operands of one call or the elements of
+  one array literal, which the lowering chains in the same way. A function
+  over the limit is reported once, at the statement that stands too deep,
+  and its body is left empty.
+- The tree of a function that returns early is measured when the lowering
+  has built it, with the lines of operators and the function literals in
+  it, and may be as deep as that chain and the 4096 nodes the first limit
+  allows the statements at its end. A file in which a line of operators
+  stands over such a function is measured as a whole and held to the same
+  depth.
+
+**What the passes behind the parser may rely on.** The tree of a file is at
+most 4096 nodes deep where nothing stands in a long row, four for each
+level: a conditional whose branch is a block holds the block's statements
+four nodes down. A line of operators makes it at most 100,000 nodes deeper
+and the returns of a function at most 163,840, and no tree is deeper than
+172,032 nodes in all. A pass that walks the tree by recursion is bounded
+by that. `parser/limits_test.go` holds the parser to it for every
+construct that nests and everything that stands in a row, for every Oak
+file of the repository and under `FuzzParse`, on a stack of 16 MiB for
+nesting and of 128 MiB for a row as long as its limit, and
+`parser/recursion_test.go` requires every function of the parser that can
+reach itself to count a level or to follow a tree that is already
+bounded. The pass before the parser, which turns indentation into braces,
+does not recurse.
+
+**The number of errors.** The parser reports at most 20 syntax errors for
+one file (`parser.MaxSyntaxErrors`). The twentieth carries the note `20
+syntax errors is the limit for one file: the parser stops here and reports
+nothing after it`, and the parser stops. The note has no code of its own,
+as the count of the statements a file is told about has none
+(`15-diagnostics.md` §2); that count, ten statements at the top level of a
+file (`OAK-P1007`), is taken when the parse is done and is separate.
+
+When the parser stops, at any of these limits, the rest of the file reads
+as its end. The tree holds what was complete before that. The file has an
+error, so nothing compiles it, and a tool that reads the tree of a file
+with errors, as the language server does, reads one that is bounded.
+
+The limits hold for every command that reads source, a file of a package
+as for a single file: `oak build`, `vet`, `run`, `test`, `prove`, `fmt`,
+`doc`, the REPL for each input, and the language server for each document.

@@ -53,6 +53,31 @@ type Parser struct {
 	// reached it: where anchor reports a diagnostic about a token that
 	// carries no position.
 	endOfInput token.Token
+
+	// The parser's limits (limits.go; docs/spec/10-syntax.md section 15).
+	// depth is the number of levels of nesting open around the current
+	// token and run the longest run of the tree under the open one;
+	// errorCount is the number of errors recorded. stopped is set when
+	// one of them passes its limit: the rest of the input then reads as
+	// its end and nothing more is recorded. maxDepth, maxRun and
+	// maxErrors are MaxNestingDepth, MaxOperatorChain and MaxSyntaxErrors.
+	depth, run          int
+	longestRun          int
+	errorCount          int
+	maxDepth, maxErrors int
+	maxRun              int
+	stopped             bool
+	// maxReturnChain is MaxReturnChain, the limit on what the lowering of
+	// early returns nests, and loweredHeights the height of the tree of
+	// each function body whose returns were lowered (return_depth.go).
+	maxReturnChain int
+	loweredHeights map[*ast.BlockStatement]int
+
+	// joined is the string literal the last fold of two literals made, and
+	// joinedLiteral and joinedValue its text (parseInfixExpression).
+	joined                     *ast.StringLiteral
+	joinedLiteral, joinedValue *strings.Builder
+
 	// tokens and nodes count what this parser has read and built since it
 	// last reported them (counted): the tokens it advanced over, and the
 	// nodes it made, which are the statements a program or a block takes
@@ -79,6 +104,11 @@ func New(source token.Source) *Parser {
 	p := &Parser{
 		source:      buffered,
 		diagnostics: diagnostic.NewDiagnosticCollector(),
+		maxDepth:    MaxNestingDepth,
+		maxErrors:   MaxSyntaxErrors,
+		maxRun:      MaxOperatorChain,
+
+		maxReturnChain: MaxReturnChain,
 	}
 
 	// register functions
@@ -164,13 +194,13 @@ func (p *Parser) Diagnostics() []*diagnostic.Diagnostic {
 
 // AddDiagnostic adds a diagnostic to the parser
 func (p *Parser) AddDiagnostic(d *diagnostic.Diagnostic) {
-	p.diagnostics.AddDiagnostic(d)
+	p.report(d)
 }
 
 // addErrorAtToken creates and adds a diagnostic from a token
 func (p *Parser) addErrorAtToken(tok *token.Token, message string) {
 	d := diagnostic.NewDiagnosticFromToken(p.anchor(tok), "parser", message)
-	p.diagnostics.AddDiagnostic(d)
+	p.report(d)
 }
 
 // addErrorAtCurrentToken creates and adds a diagnostic from the current token
@@ -305,7 +335,21 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 	return blocc
 }
 
+// parseStatement parses a statement at one more level of nesting
+// (limits.go): a statement inside a block, and a declaration behind `pub`,
+// an operator marker or `defer`, all come through here.
 func (p *Parser) parseStatement() ast.Statement {
+	outer, ok := p.descend()
+	if !ok {
+		return nil
+	}
+	stmt := p.statement()
+	p.ascend(outer)
+	return stmt
+}
+
+// statement parses the statement of the level parseStatement opened.
+func (p *Parser) statement() ast.Statement {
 	// Skip statement terminators (semicolons, etc.)
 	if p.currentTokenIs(token.SEMI) {
 		return nil
@@ -486,14 +530,14 @@ func (p *Parser) parseExpressionStatementOrIndexAssignment() ast.Statement {
 func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 	stmt := &ast.ExpressionStatement{Token: p.currentToken}
 
-	errorsBefore := len(p.diagnostics.Errors())
+	errorsBefore := p.errorCount
 	stmt.Expression = p.parseExpression(LOWEST)
 	if stmt.Expression == nil {
 		// A token that cannot begin an expression in statement position
 		// is a syntax error here and now — an extra `}` after a function
 		// body, a stray `)` — never a statement with no expression that a
 		// later phase reports without a position.
-		if len(p.diagnostics.Errors()) == errorsBefore {
+		if p.errorCount == errorsBefore {
 			switch p.currentToken.TokenKind {
 			case token.RBRACE:
 				p.addCodedErrorAtToken(&p.currentToken, CodeStrayToken, "unexpected '}': no block is open here (one closing brace too many?)")
@@ -511,7 +555,22 @@ func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 	}
 	return stmt
 }
-func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
+
+// parseExpression parses an expression at one more level of nesting
+// (limits.go): every operand, element, argument and group comes through
+// here.
+func (p *Parser) parseExpression(precedence Precedence) ast.Expression {
+	outer, ok := p.descend()
+	if !ok {
+		return nil
+	}
+	expr := p.expression(precedence)
+	p.ascend(outer)
+	return expr
+}
+
+// expression parses the expression of the level parseExpression opened.
+func (p *Parser) expression(precendece Precedence) ast.Expression {
 	// Delimiters can end an optional expression. Operators cannot: an
 	// infix-only operator here is a missing operand, not an empty expression.
 	if p.currentTokenIs(token.COMMA) || p.currentTokenIs(token.SEMI) ||
@@ -551,6 +610,9 @@ func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
 		// operator precedence.
 		if p.peekTokenIs(token.LBRACE) && !p.braceLiteralDisabled {
 			if _, isIdent := leftExp.(*ast.Identifier); isIdent || p.qualifiedTypeReceiver(leftExp) {
+				if !p.deepen(&p.peekToken) {
+					return nil
+				}
 				p.nextToken() // move to '{'
 				leftExp = p.parseTypeQualifiedLiteral(leftExp)
 				if leftExp == nil {
@@ -576,6 +638,9 @@ func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
 
 		// Check for match expression (postfix ?)
 		if p.peekTokenIs(token.QMARK) {
+			if !p.deepen(&p.peekToken) {
+				return nil
+			}
 			p.nextToken() // consume ?
 			leftExp = p.parseMatchExpression(leftExp)
 			if leftExp == nil {
@@ -590,6 +655,11 @@ func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
 			return leftExp
 		}
 
+		// The operator's node holds everything parsed so far as its left
+		// operand: a chain is one level deeper with each operator.
+		if !p.deepen(&p.peekToken) {
+			return nil
+		}
 		p.nextToken()
 		leftExp = infix(leftExp)
 		if leftExp == nil {
@@ -1150,6 +1220,10 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 	if p.peekTokenIs(token.COMMA) {
 		var application ast.Expression = &ast.IndexExpression{Token: tok, TypeForm: ast.IndexGenericType, Left: left, Index: first}
 		for p.peekTokenIs(token.COMMA) {
+			// Each further argument applies the application before it.
+			if !p.deepen(&p.peekToken) {
+				return nil
+			}
 			p.nextToken()
 			p.nextToken()
 			if p.currentTokenIs(token.RBRACK) || p.currentTokenIs(token.EOF) || p.currentTokenIs(token.COMMA) {
@@ -1394,6 +1468,7 @@ func (p *Parser) ParseProgramBeforeReturnLowering(inspect func(*ast.Program)) *a
 		for _, pending := range p.pendingReturns {
 			p.lowerReturnBody(pending)
 		}
+		p.holdRunsTogether(program)
 		p.pendingReturns = nil
 		p.globalReturnValues = nil
 		p.staticReturnFunctions = nil
@@ -1496,7 +1571,7 @@ func (p *Parser) noPrefixParseFn(t token.TokenKind) {
 // optional-expression parser returns nil silently. Existing expression errors
 // remain authoritative; callers choose the missing-value diagnostic's location.
 func (p *Parser) parseRequiredExpression(precedence Precedence, at token.Token, message string) ast.Expression {
-	errorsBefore := len(p.diagnostics.Errors())
+	errorsBefore := p.errorCount
 	value := p.parseExpression(precedence)
 	return p.requireExpression(value, at, message, errorsBefore)
 }
@@ -1504,7 +1579,7 @@ func (p *Parser) parseRequiredExpression(precedence Precedence, at token.Token, 
 // requireExpression preserves diagnostics emitted while entering or parsing a
 // required expression, including lexical errors encountered by nextToken.
 func (p *Parser) requireExpression(value ast.Expression, at token.Token, message string, errorsBefore int) ast.Expression {
-	if value == nil && len(p.diagnostics.Errors()) == errorsBefore {
+	if value == nil && p.errorCount == errorsBefore {
 		p.addCodedErrorAtToken(&at, CodeExpectedExpression, message)
 	}
 	return value
@@ -1515,7 +1590,7 @@ func (p *Parser) requireExpression(value ast.Expression, at token.Token, message
 // bounds), but an operator must never turn that absence into a successful
 // expression or an absent declaration initializer.
 func (p *Parser) parseOperatorOperand(operator token.Token, precedence Precedence) ast.Expression {
-	errorsBefore := len(p.diagnostics.Errors())
+	errorsBefore := p.errorCount
 	p.nextToken()
 	operand := p.parseExpression(precedence)
 	if operand != nil {
@@ -1591,9 +1666,26 @@ func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 	if exp.Operator == "+" {
 		if left, isLiteral := exp.Left.(*ast.StringLiteral); isLiteral {
 			if right, isLiteral := exp.Right.(*ast.StringLiteral); isLiteral {
+				// The left literal of every fold of a chain after the
+				// first is the one the fold before it made. Its text is
+				// kept in two builders, and the next piece is appended to
+				// them: joining the two strings copied the whole literal
+				// for each of its pieces.
+				if left != p.joined {
+					p.joinedLiteral, p.joinedValue = new(strings.Builder), new(strings.Builder)
+					p.joinedLiteral.WriteString(left.Token.Literal)
+					p.joinedValue.WriteString(left.Value)
+				}
+				p.joinedLiteral.WriteString(right.Token.Literal)
+				p.joinedValue.WriteString(right.Value)
 				joined := left.Token
-				joined.Literal = left.Token.Literal + right.Token.Literal
-				return &ast.StringLiteral{BaseNode: left.BaseNode, Token: joined, Value: left.Value + right.Value}
+				joined.Literal = p.joinedLiteral.String()
+				// One literal stands where the operator and its operands
+				// stood: a literal split over any number of lines is no
+				// run (limits.go).
+				p.run = 0
+				p.joined = &ast.StringLiteral{BaseNode: left.BaseNode, Token: joined, Value: p.joinedValue.String()}
+				return p.joined
 			}
 		}
 	}
@@ -2254,6 +2346,9 @@ func (p *Parser) parseRecordComposition() ast.Expression {
 
 	// Parse composition chain: TypeName & TypeName & { ... }
 	for p.peekTokenIs(token.AMP) {
+		if !p.deepen(&p.peekToken) {
+			return nil
+		}
 		p.nextToken() // consume &
 		p.nextToken() // consume next component
 
@@ -2474,7 +2569,23 @@ func (p *Parser) parseADTVariant() *ast.ADTVariant {
 //
 // Contract: It assumes currentToken is at the first token of the type
 // and leaves currentToken at the last token of the type (does NOT advance beyond it).
+//
+// It parses the type at one more level of nesting (limits.go): the element
+// of an array type, the argument of a generic type, the parameter and the
+// result of a function type and the field of a record type come through
+// here.
 func (p *Parser) parseTypeExpression() ast.Expression {
+	outer, ok := p.descend()
+	if !ok {
+		return nil
+	}
+	typ := p.typeExpression()
+	p.ascend(outer)
+	return typ
+}
+
+// typeExpression parses the type of the level parseTypeExpression opened.
+func (p *Parser) typeExpression() ast.Expression {
 	// `type` in type position is the abstract type member of an import
 	// signature shape (docs/spec/83-modules.md section 6.3); parseTypePrimary
 	// admits it as an identifier the type checker interprets.
@@ -2485,6 +2596,9 @@ func (p *Parser) parseTypeExpression() ast.Expression {
 
 	// Handle left-associative intersections: T1 & T2 & T3
 	for p.peekTokenIs(token.AMP) {
+		if !p.deepen(&p.peekToken) {
+			return nil
+		}
 		p.nextToken() // move to '&'
 		ampToken := p.currentToken
 
@@ -2666,12 +2780,19 @@ func (p *Parser) parseTypePrimary() ast.Expression {
 		// Check if this is a generic type: Name[TypeArg1, TypeArg2, ...]
 		if p.peekTokenIs(token.LBRACK) {
 			p.nextToken() // move to '['
+			arguments := 0
 			typeArgs, ok := p.parseDelimited[ast.Expression](
 				token.LBRACK,
 				token.RBRACK,
 				token.COMMA,
 				false,
 				func() (ast.Expression, bool) {
+					// The application of an argument holds the application
+					// of the one before it (the loop below): each further
+					// argument is one more level.
+					if arguments++; arguments > 1 && !p.deepen(&p.currentToken) {
+						return nil, false
+					}
 					// Const parameters: integer literals are type arguments
 					// (Ring[u8, 16] — docs/spec/20-types.md). A literal
 					// that does not parse is a failed item.
@@ -4283,6 +4404,9 @@ func (p *Parser) parseConstraintExpression() ast.Expression {
 	// For now, parse as a left-associative chain
 	left := first
 	for p.peekTokenIs(token.AMP) {
+		if !p.deepen(&p.peekToken) {
+			return nil
+		}
 		p.nextToken() // consume &
 		p.nextToken() // consume next interface name
 		right := p.parseTypeExpression()
@@ -4424,12 +4548,12 @@ func (p *Parser) parseREPLCommand() *ast.REPLCommand {
 			// Save initial state for potential reset
 			initialToken := p.currentToken
 			initialPeek := p.peekToken
-			initialErrorCount := len(p.diagnostics.Errors())
+			initialErrorCount := p.errorCount
 
 			// Try parsing as type expression if it looks like one
 			if p.currentTokenIs(token.LBRACK) || p.currentTokenIs(token.LBRACE) || p.currentTokenIs(token.IDENT) || p.currentTokenIs(token.LPAREN) {
 				expr = p.parseTypeExpression()
-				newErrorCount := len(p.diagnostics.Errors())
+				newErrorCount := p.errorCount
 
 				// Check if we successfully parsed and are positioned at the closing paren
 				if expr != nil && (p.currentTokenIs(token.RPAREN) || p.peekTokenIs(token.RPAREN)) {
@@ -4705,7 +4829,21 @@ func (p *Parser) parseMatchArmBody() ast.Expression {
 }
 
 // Parse pattern: _ | x | 200 | "string" | .Ok | .Some(x)
+//
+// It parses the pattern at one more level of nesting (limits.go): the
+// payload of a variant pattern comes through here.
 func (p *Parser) parsePattern() ast.Pattern {
+	outer, ok := p.descend()
+	if !ok {
+		return nil
+	}
+	pattern := p.pattern()
+	p.ascend(outer)
+	return pattern
+}
+
+// pattern parses the pattern of the level parsePattern opened.
+func (p *Parser) pattern() ast.Pattern {
 	// Check for .Variant shorthand (DOT followed by IDENT)
 	if p.currentTokenIs(token.DOT) && p.peekTokenIs(token.IDENT) {
 		// This is .Variant form - parse as variant pattern
@@ -5750,7 +5888,7 @@ func (p *Parser) parseVariableDeclaration() *ast.VariableDeclaration {
 // assignment token, which anchors a missing-value diagnostic.
 func (p *Parser) parseAssignedExpression() ast.Expression {
 	assignToken := p.currentToken
-	errorsBefore := len(p.diagnostics.Errors())
+	errorsBefore := p.errorCount
 	p.nextToken()
 	value := p.parseExpression(LOWEST)
 	message := "expected value expression after ="

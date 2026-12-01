@@ -70,6 +70,8 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 }
 
 type returnLowering struct {
+	// depth counts the continuations being built (return_depth.go).
+	depth                 *loweringDepth
 	stableGuardParameters map[string]bool
 	joinExit              func(*ast.ReturnStatement) []ast.Statement
 	dynamicNames          map[string]bool
@@ -108,9 +110,18 @@ func (p *Parser) lowerReturns(body *ast.BlockStatement, typ ast.Expression, anno
 	p.lowerReturnBody(pending)
 }
 
+// lowerReturnBody lowers the returns of one function body and holds the
+// tree that comes of it to the limit on what early returns nest
+// (return_depth.go).
 func (p *Parser) lowerReturnBody(pending pendingReturnBody) {
+	depth := &loweringDepth{limit: p.returnChainLimit()}
+	p.rewriteReturns(pending, depth)
+	p.holdLoweredDepth(pending.body, depth)
+}
+
+func (p *Parser) rewriteReturns(pending pendingReturnBody, depth *loweringDepth) {
 	body, typ := pending.body, pending.typ
-	lr := &returnLowering{p: p, returnType: typ, unit: isUnitTypeExpression(typ) || (typ == nil && pending.annotated), dynamicNames: make(map[string]bool)}
+	lr := &returnLowering{p: p, depth: depth, returnType: typ, unit: isUnitTypeExpression(typ) || (typ == nil && pending.annotated), dynamicNames: make(map[string]bool)}
 	if !pending.annotated {
 		lr.returnType = nil
 	}
@@ -382,17 +393,43 @@ func (lr *returnLowering) propagatedReturn(tok token.Token) ast.Statement {
 // ---- pass 2: returns in conditionals, outside loops --------------------
 
 // nest rewrites returns outside loops, retaining each block's deferred exits.
+// block is the body the continuations are built in: the nodes counted on
+// the way to each are the ones below it (return_depth.go).
 func (lr *returnLowering) nest(block *ast.BlockStatement) {
-	lr.nestBlock(block, nil, false)
+	if block != nil {
+		lr.nestBlockLevel(block, nil, false)
+	}
 }
 
 // k belongs to this path. When owned is true the block also came from a
 // deep copy, so its suffix can move to one normal successor. Additional
 // normal successors get independent nodes for later per-node type checking.
+//
+// Every continuation is built through here, one inside another for each
+// statement that returns, so this is where their nesting is counted
+// (return_depth.go).
 func (lr *returnLowering) nestBlock(block *ast.BlockStatement, k []ast.Statement, owned bool) {
 	if block == nil {
 		return
 	}
+	if !lr.descend(1) {
+		lr.blockTooDeep(block)
+		return
+	}
+	lr.nestBlockLevel(block, k, owned)
+	lr.ascend(1)
+}
+
+// nestContinuation lowers the statements that follow a block, which join
+// the block's own when it is done: they stand at the block's level, not
+// one below it.
+func (lr *returnLowering) nestContinuation(tail *ast.BlockStatement) {
+	lr.ascend(1)
+	lr.nestBlock(tail, nil, true)
+	lr.depth.open++
+}
+
+func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Statement, owned bool) {
 	end := len(block.Statements)
 	if block.DeferredFrom > 0 && block.DeferredFrom <= end {
 		end = block.DeferredFrom
@@ -446,7 +483,7 @@ func (lr *returnLowering) nestBlock(block *ast.BlockStatement, k []ast.Statement
 			pending = append(actions, k...)
 		}
 		tail := &ast.BlockStatement{Statements: pending}
-		lr.nestBlock(tail, nil, true)
+		lr.nestContinuation(tail)
 		block.Statements = append(block.Statements[:end:end], tail.Statements...)
 		block.DeferredFrom = 0
 		block.DeferredAt = nil
@@ -454,6 +491,13 @@ func (lr *returnLowering) nestBlock(block *ast.BlockStatement, k []ast.Statement
 }
 
 func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement, owned bool) {
+	if stmt == nil {
+		return
+	}
+	if !lr.descend(1) {
+		lr.statementTooDeep(stmt)
+		return
+	}
 	switch s := stmt.(type) {
 	case *ast.BlockStatement:
 		lr.nestBlock(s, k, owned)
@@ -475,12 +519,17 @@ func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement,
 	case *ast.ExpressionStatement:
 		lr.nestInExpression(s.Expression, k, &s.Expression, owned)
 	}
+	lr.ascend(1)
 }
 
 // nestInExpression threads k into every arm of a conditional: an arm block
 // gets nest (its own returns, or k appended), a chained conditional its
 // arms, a bare expression arm becomes a block running it and then k.
 func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statement, slot *ast.Expression, owned bool) {
+	if !lr.descend(1) {
+		lr.expressionTooDeep(expr)
+		return
+	}
 	switch e := expr.(type) {
 	case *ast.BlockExpression:
 		if e.Block == nil {
@@ -500,7 +549,13 @@ func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statemen
 					next = cloneStatements(k)
 				}
 			}
+			// The arm is a node between the conditional and its body.
+			if !lr.descend(1) {
+				lr.tooDeep(&arm.Token)
+				break
+			}
 			lr.nestInExpression(arm.Body, next, &arm.Body, owned)
+			lr.ascend(1)
 		}
 	default:
 		if len(k) > 0 && slot != nil {
@@ -510,6 +565,7 @@ func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statemen
 			*slot = &ast.BlockExpression{Block: tail}
 		}
 	}
+	lr.ascend(1)
 }
 
 // ---- shared -------------------------------------------------------------
