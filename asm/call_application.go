@@ -114,6 +114,7 @@ func (lo *oakLowering) calleeNeverTraps(callee *ast.FunctionStatement) bool {
 	sub := newLowering(callee)
 	sub.arch = lo.arch
 	sub.records, sub.adts, sub.constants = lo.records, lo.adts, lo.constants
+	sub.checkedTypes = lo.checkedTypes
 	sub.functions = lo.functions
 	sub.pureMemo = lo.pureMemo
 	sub.inlining = map[string]bool{callee.Name.Value: true}

@@ -32,6 +32,7 @@ func verifyScalarTailStep(fn *Function, sig *ast.FunctionStatement, body ast.Exp
 	}
 	lo := newLowering(sig)
 	lo.functions = helpers
+	lo.checkedTypes = fn.CheckedTypes
 	// The machine side of a tail step has no trapping end (one is refused
 	// below), so the two-way trap-domain obligation is that the Oak step
 	// holds no trapping construct either: the lowering collects every trap
