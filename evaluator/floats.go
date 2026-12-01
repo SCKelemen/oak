@@ -192,6 +192,16 @@ func floatConversion(name, target, op, source string, operand object.Object, env
 		bits := typechecker.FloatBits(target)
 		switch v := operand.(type) {
 		case *object.Integer:
+			// An integer rounds once, to nearest even at the target
+			// (docs/spec/20-types.md section 11, `fN_round_iM`). Through
+			// float64 first, a 64-bit integer would round twice on the way to
+			// f32: 0x8000008000000001 would give 0x5f000000, not 0x5f000001.
+			if bits == 32 {
+				if source[0] == 'u' {
+					return floatOf(float64(float32(uint64(v.Value))), bits)
+				}
+				return floatOf(float64(float32(v.Value)), bits)
+			}
 			if source[0] == 'u' {
 				return floatOf(float64(uint64(v.Value)), bits)
 			}

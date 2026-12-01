@@ -1,0 +1,7 @@
+// -(2^62 + 2^38 + 1) is just past the tie between two f32 values, so it
+// rounds away from zero, to the pattern 0xde800001. A conversion that
+// rounds to f64 first gives 0xde800000 and refutes this.
+// theorem: signed_once
+// claim: true
+// go: decided
+signed_once: theorem () { u32_bits_f32(f32_round_i64(i64(-4611686293305294849))) == u32(0xde800001) }
