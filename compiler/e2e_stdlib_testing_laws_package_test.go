@@ -85,6 +85,16 @@ main: (): i32 {
   laws.law_comparator(a, Pair { hi: a.hi, lo: b.lo }, c, pair_order, u32(16))
   rows: [3]Pair = [a, b, b]
   window: []Pair = view(&rows)[1:3]
+  claimed: u32 = laws.checked_first_true(len(window), fn(j: u32): Bool = window[j].hi >= b.hi, u32(17))
+  assert(claimed == u32(0))
+  visits: [1]u32
+  next: [*]u32 = span(&visits)
+  laws.law_first_true(len(window), claimed, fn(j: u32): Bool {
+    assert(next[0] == j)
+    next[0] = j + u32(1)
+    window[j].hi >= b.hi
+  }, u32(18))
+  assert(next[0] == len(window))
   bounds: sort.SortRange = sort.sort_equal_range_by(window, u32(4), pair_key_order)
   laws.law_equal_range_by(window, u32(4), bounds, pair_key_order, u32(14))
   commands: [3]TestCommand = [command, TestCommand { kind: u32(0), target: u32(2), value: u32(8) }, TestCommand { kind: u32(0), target: u32(9), value: u32(0) }]

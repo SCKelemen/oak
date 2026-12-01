@@ -24,7 +24,29 @@ func TestE2EStdlibTextMatchTyped(t *testing.T) {
 				strings.HasPrefix(src, pat), strings.HasSuffix(src, pat), matches, strings.Compare(src, pat))
 		}
 	}
+	runeCorpus := append(corpus, "héllo", "🦫🦬🦫", "東東\x00京",
+		"\u007f\u0080\u07ff\u0800\ud7ff\ue000\ufffd\uffff\U00010000\U0010ffff")
+	for _, offset := range []int{14, 15, 16, 17, 31, 32, 33} {
+		runeCorpus = append(runeCorpus, strings.Repeat("x", offset)+"éêΩ©"+strings.Repeat("x", 17))
+	}
+	for _, src := range runeCorpus {
+		targets := []rune{-1, 0, 'l', 'é', '京', '🦫', 0xd800, 0xdfff, 0xfffd, 0x110000}
+		seen := map[rune]bool{}
+		for _, r := range append(targets, []rune(src)...) {
+			if seen[r] {
+				continue
+			}
+			seen[r] = true
+			fmt.Fprintf(&calls, "  check_rune(\"%s\", u32(%d), %d)\n",
+				literalHolding(src).spelling, uint32(r), strings.IndexRune(src, r))
+		}
+	}
 	const driver = `
+check_rune: (src: string, value: u32, want: i32): () {
+  strings.index_rune(src, value) ?
+    | .Some(at) => assert(want >= 0 && at == u32_bits_i32(want))
+    | .None => assert(want == -1)
+}
 check: (src: Str[Utf8], pat: string, prefix: Bool, suffix: Bool, hits: u64, sign: i32): () {
   assert(strings.has_prefix(src, pat) == prefix && strings.has_suffix(src, pat) == suffix)
   got: i32 = strings.order(src, pat) ? | .Less => -1 | .Equal => 0 | .Greater => 1
@@ -51,6 +73,10 @@ main: (): i32 {
 				t.Fatalf("compiled string predicates returned %d, abnormal %t", code, abnormal)
 			}
 			if !flat {
+				portable := buildE2EBinary(t, "string_match_portable", comp, "-DOAK_PORTABLE_INTRINSICS")
+				if _, code, abnormal := runE2EBinary(t, portable); code != 42 || abnormal {
+					t.Fatalf("portable string search returned %d, abnormal %t", code, abnormal)
+				}
 				if code := interpretModule(t, root); code != 42 {
 					t.Fatalf("interpreted string predicates returned %d", code)
 				}
@@ -73,6 +99,9 @@ main: (): i32 {
 		{"suffix_at_start", "bytes.has_suffix(str_bytes(src),", "bytes.has_prefix(str_bytes(src),"},
 		{"offset_ignored", "str_bytes(needle), offset)", "str_bytes(needle), u32(0))"},
 		{"order_swapped", "bytes.order(str_bytes(left), str_bytes(right))", "bytes.order(str_bytes(right), str_bytes(left))"},
+		{"rune_ascii_last", "text_find_short_rune(raw, b, b, u32(0))", "bytes.find_last(raw, b)"},
+		{"rune_shifted_lane", "simd.load_u8x16(src, i + gap), tails", "simd.load_u8x16(src, i), tails"},
+		{"rune_offset_past_match", "!found ? { at = item.next }", "at = item.next"},
 	} {
 		t.Run(mutation.name, func(t *testing.T) {
 			subject := stdlib.Packages["strings"]
@@ -93,7 +122,12 @@ main: (): i32 {
 }
 
 func TestE2EStdlibTextMatchArgumentTypes(t *testing.T) {
-	for _, call := range []string{`strings.has_prefix(%s, "a")`, `strings.order(%s, "a") == Ordering.Equal`, `strings.order("a", %s) == Ordering.Equal`} {
+	for _, call := range []string{
+		`strings.has_prefix(%s, "a")`,
+		`strings.order(%s, "a") == Ordering.Equal`,
+		`strings.order("a", %s) == Ordering.Equal`,
+		`strings.index_rune(%s, u32(97)) ? | .Some(_) => true | .None => false`,
+	} {
 		for _, arg := range []string{"view(&data)", "span(&data)", "wrong"} {
 			expr := fmt.Sprintf(call, arg)
 			t.Run(expr, func(t *testing.T) {

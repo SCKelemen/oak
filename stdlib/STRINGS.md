@@ -89,18 +89,29 @@ and single-scalar decoding are bounded constant work.
 | `strings.has_prefix(text, prefix)`, `strings.has_suffix(text, suffix)` | Accept two `string` values. Compare the UTF-8 bytes at the requested end. |
 | `strings.match_at(text, pattern, offset)` | Accept two `string` values and a `u32` byte offset. Match the entire pattern at that offset. |
 | `strings.order(a, b)` | Compare two validated strings by their unsigned UTF-8 bytes. Returns `.Less`, `.Equal`, or `.Greater`. |
+| `strings.index_rune(text, value)` | First UTF-8 byte offset of the Unicode scalar in a validated `string`, or `.None` if absent or outside the Unicode scalar range. |
 | `text_equal(a, b)`, `text_compare(a, b)` | UTF-8 byte equality / lexicographic -1, 0, 1 |
 | `text_equal_ascii_fold(a, b)` | ASCII A–Z folding only; other UTF-8 bytes unchanged |
 | `text_equal_fold(a, b)` | Streaming Unicode default full case-fold equality |
 | `text_has_prefix`, `text_has_suffix`, `text_contains` | Valid UTF-8 substring matching |
 | `text_index`, `text_last_index` | First/last byte offset as `Option[u32]` |
 | `text_index_byte(src, value)`, `text_last_index_byte(src, value)` | First or last matching byte offset in valid UTF-8. Either can point inside a multibyte scalar |
-| `text_index_rune(src, value)` | **Scalar index**, not byte offset; invalid scalar traps |
+| `text_index_rune(src, value)` | Legacy byte-view API. Returns the zero-based scalar index and traps on malformed UTF-8 or an invalid scalar. |
 | `text_contains_rune(src, value)` | Scalar membership |
 | `text_slice_range(src, start, end)` | Checks UTF-8 validity, bounds and scalar boundaries |
 | `text_trim_prefix`, `text_trim_suffix` | Remove one matching prefix/suffix, return `TextRange` |
 | `text_trim_space(src)` | Trim Unicode White_Space |
 | `text_trim(src, cutset)` | Trim any scalar appearing in the cutset |
+
+For example, `strings.index_rune("héllo", u32(108))` returns `.Some(3)`.
+The first `l` follows one byte for `h` and two for `é`. The legacy
+`text_index_rune(str_bytes("héllo"), u32(108))` returns `.Some(2)`.
+
+To check searches on your own strings, generate valid UTF-8 with
+`property.utf8` and compare the reported offset with a search for the scalar's
+encoded bytes. Run the example with
+`oak test --run '^PropertyStringIndexRune$' --seed 42 --runs 500 examples/text`.
+[Runnable property and fuzz tests](../examples/text/string_index_rune_test.oak).
 
 An empty substring matches at zero for first search and at length for last
 search, and is a prefix/suffix of every valid string. A trim removing everything

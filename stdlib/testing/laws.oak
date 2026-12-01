@@ -66,6 +66,7 @@ pub LATTICE: u64 = 31
 pub DISTRIBUTIVE_LATTICE: u64 = 32
 pub STABLE_SORT: u64 = 33
 pub COMPARATOR: u64 = 34
+pub FIRST_TRUE: u64 = 35
 pub EXHAUSTIVE: u64 = 40
 pub EXCLUSIVE: u64 = 41
 pub CLASSIFIES: u64 = 42
@@ -265,6 +266,33 @@ pub law_comparator_views[T]: (a: []T, b: []T, c: []T, compare: ([]T, []T) -> Ord
 }
 
 RangeCheck: type = Valid | InvalidBounds | Mismatch: u32
+
+// Diagnose a claimed false-prefix length, stopping at its first contradiction.
+check_first_true: (n: u32, at: u32, predicate: (u32) -> Bool effects { }): RangeCheck {
+  at > n ? { .InvalidBounds } | {
+    i: u32 = 0
+    while i < n && predicate(i) == (i >= at) { i = i + u32(1) }
+    i == n ? .Valid | .Mismatch(i)
+  }
+}
+
+pub law_first_true: (n: u32, at: u32, predicate: (u32) -> Bool effects { }, id: u32): () {
+  check_first_true(n, at, predicate) ?
+    | .Valid => {}
+    | .InvalidBounds => { hold(false, FIRST_TRUE, CLAUSE_RANGE, id) }
+    | .Mismatch(i) => {
+      note_input(i)
+      hold(false, FIRST_TRUE, i < at ? CLAUSE_BEFORE | CLAUSE_AFTER, id)
+    }
+}
+
+// For tests on small domains, share one predicate between the binary
+// search and an independent linear check of its precondition and result.
+pub checked_first_true: (n: u32, predicate: (u32) -> Bool effects { }, id: u32): u32 {
+  at: u32 = sort.sort_first_true(n, predicate)
+  law_first_true(n, at, predicate, id)
+  at
+}
 
 range_order: (i: u32, bounds: sort.SortRange): Ordering =
   i < bounds.start ? .Less | (i < bounds.end ? .Equal | .Greater)

@@ -63,6 +63,7 @@ import Oak.AArch64ConditionalBranch
 import Oak.AArch64BranchExecution
 import Oak.AArch64ControlFlow
 import Oak.AArch64ConditionProvenance
+import Oak.AArch64RegisterSelect
 import Oak.AArch64EdgeCopies
 import Oak.AArch64SpillMemory
 import Oak.AArch64BreakpointEncoding
@@ -298,6 +299,7 @@ import Oak.Stdlib.Utf8Laws
 import Oak.Stdlib.Utf8SequenceLaws
 import Oak.Stdlib.Utf8ScanLaws
 import Oak.Stdlib.StringsExtracted
+import Oak.Stdlib.StringsIndexRuneLaws
 import Oak.Stdlib.StringsUtf16WriteLaws
 import Oak.Stdlib.StringsUtf32WriteLaws
 import Oak.Stdlib.UrlExtracted
@@ -380,6 +382,7 @@ import Oak.Stdlib.ProbabilisticFiltersSizingLaws
 import Oak.Stdlib.TestingPropertyLaws
 import Oak.Stdlib.ComparatorCheckLaws
 import Oak.Stdlib.EqualRangeCheckLaws
+import Oak.Stdlib.FirstTrueCheckLaws
 import Oak.Stdlib.TestingDifferentialLaws
 import Oak.Stdlib.HashLaws
 import Oak.Stdlib.Blake3AbsorbLaws
