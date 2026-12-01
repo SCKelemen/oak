@@ -703,15 +703,7 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 	}()
 	verdicts := make([]prove.SolverVerdict, len(theorems))
 	settled := make([]bool, len(theorems))
-	seen := make([][]bool, len(theorems))
-	for i := range seen {
-		seen[i] = make([]bool, slots)
-	}
-	answered := make([]int, len(theorems)) // applicable slots heard from
-	failing := make([]int, len(theorems))  // 2 exceeded, 3 unsupported among them
-	oakLoweringDone := make([]bool, len(theorems))
-	oakPending := make([]int, len(theorems)) // Oak orders yet to answer
-	held := make([]*prove.SolverVerdict, len(theorems))
+	races := make([]*raceWinner, len(theorems))
 	remaining := len(theorems)
 	var firstErr error
 	for l := range lines {
@@ -740,23 +732,14 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 		if index < 0 || index >= len(theorems) || settled[index] || l.slot >= theorems[index].slots(withSources) {
 			continue
 		}
-		if seen[index][l.slot] {
-			continue
-		}
-		seen[index][l.slot] = true
-		answered[index]++
 		hasSyntax := withSources
-		isOak := hasSyntax && l.slot < oakOrders
 		v.Winner = l.slot
 		if hasSyntax {
 			// Slots 0 to 2 are the Oak lowering's orders; the Go-lowered
 			// variants follow.
 			v.Winner = l.slot - oakOrders
-		}
-		if isOak {
-			v.Winner = l.slot // the order
-			if oakPending[index] == 0 {
-				oakPending[index] = oakOrders
+			if l.slot < oakOrders {
+				v.Winner = l.slot // the order
 			}
 		}
 		// 4: a witness input, or an input of the exhaustive rung, fired a
@@ -765,39 +748,13 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 		// (the Go interpreter's to explain, a decided verdict for the race);
 		// prove.OakSkeletonProven: the problem's control skeleton proved it.
 		decided := v.Status == 0 || v.Status == 1 || v.Status == 4 || v.Status == 5 || v.Status == 6 || v.Status == 7 || v.Status == prove.OakSkeletonProven
-		switch {
-		case decided && (!hasSyntax || isOak || oakLoweringDone[index]):
-			// The Oak lowering's verdict is preferred when it applies: a
-			// Go-lowered verdict stands only once every Oak order has
-			// answered without deciding.
-			verdicts[index] = v
+		if races[index] == nil {
+			races[index] = newRaceWinner(theorems[index].slots(withSources))
+		}
+		if verdict, done := races[index].answer(l.slot, v, decided); done {
+			verdicts[index] = verdict
 			settled[index] = true
 			remaining--
-		case decided:
-			// A Go-lowered verdict ahead of the Oak lowering: held until the
-			// Oak lowering's orders have answered.
-			held[index] = &v
-		default:
-			// Unsupported outranks exceeded: the Go decider is then asked.
-			if v.Status == 3 || failing[index] == 0 {
-				failing[index] = v.Status
-			}
-			if isOak {
-				oakPending[index]--
-				if oakPending[index] == 0 {
-					oakLoweringDone[index] = true
-					if h := held[index]; h != nil {
-						verdicts[index] = *h
-						settled[index] = true
-						remaining--
-					}
-				}
-			}
-			if !settled[index] && answered[index] == theorems[index].slots(withSources) {
-				verdicts[index] = prove.SolverVerdict{Status: failing[index], Winner: -1}
-				settled[index] = true
-				remaining--
-			}
 		}
 		if settled[index] {
 			// This selects a race result, not proof admission. All existing Go
@@ -813,6 +770,18 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// Every process has exited: a theorem one of whose slots never
+	// answered takes the lowest slot that decided it.
+	for index, race := range races {
+		if settled[index] || race == nil {
+			continue
+		}
+		if verdict, ok := race.ended(); ok {
+			verdicts[index] = verdict
+			settled[index] = true
+			remaining--
+		}
+	}
 	if remaining != 0 {
 		if firstErr != nil {
 			return nil, firstErr
@@ -820,6 +789,60 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 		return nil, fmt.Errorf("oak solver: %d theorems without a verdict", remaining)
 	}
 	return verdicts, nil
+}
+
+// raceWinner picks one theorem's verdict among the slots that answer for
+// it: the lowest slot that decides, so the Oak lowering's orders before
+// the Go-lowered variants and each in its order, which makes the verdict
+// and its node count independent of which process finishes first. A
+// decided slot stands once every slot below it has answered without
+// deciding. With none decided, the theorem settles when every slot has
+// answered, unsupported outranking exceeded (the Go decider is then
+// asked).
+type raceWinner struct {
+	seen     []bool
+	answered int
+	best     int // the lowest slot that decided, or -1
+	verdict  prove.SolverVerdict
+	failing  int // 2 exceeded or 3 unsupported, among the slots that did not decide
+}
+
+func newRaceWinner(slots int) *raceWinner {
+	return &raceWinner{seen: make([]bool, slots), best: -1}
+}
+
+// answer records a slot's verdict, the first it gives for the theorem, and
+// returns the theorem's verdict once no slot yet to answer can change it.
+func (r *raceWinner) answer(slot int, v prove.SolverVerdict, decided bool) (prove.SolverVerdict, bool) {
+	if slot < 0 || slot >= len(r.seen) || r.seen[slot] {
+		return prove.SolverVerdict{}, false
+	}
+	r.seen[slot] = true
+	r.answered++
+	switch {
+	case decided && (r.best < 0 || slot < r.best):
+		r.best, r.verdict = slot, v
+	case !decided && (v.Status == 3 || r.failing == 0):
+		r.failing = v.Status
+	}
+	if r.best >= 0 {
+		for below := 0; below < r.best; below++ {
+			if !r.seen[below] {
+				return prove.SolverVerdict{}, false
+			}
+		}
+		return r.verdict, true
+	}
+	if r.answered == len(r.seen) {
+		return prove.SolverVerdict{Status: r.failing, Winner: -1}, true
+	}
+	return prove.SolverVerdict{}, false
+}
+
+// ended is the verdict once no slot will answer again: the lowest slot
+// that decided, past any slot below it that never answered.
+func (r *raceWinner) ended() (prove.SolverVerdict, bool) {
+	return r.verdict, r.best >= 0
 }
 
 // parseOakVerdict reads one `index status nodes lowered count vars...` line.
