@@ -1,0 +1,13 @@
+// The claim reads a table that a function writes: element 0 is 1 at the
+// start and 9 after a call of poke. A neighbor theorem of the third re-run
+// of the review (2026-11-30).
+// theorem: fresh
+// go: open
+T: [2]u32 = [2]u32{ 1, 2 }
+
+poke: (): u32 {
+  T[0] = u32(9)
+  T[0]
+}
+
+fresh: theorem (x: u8) { T[0] == u32(9) || x == x + u8(1) }

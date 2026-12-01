@@ -1,0 +1,8 @@
+// An inferred integer is 32 bits wide: 2147483647 + 1 wraps.
+// theorem: no_wrap
+// go: refuted
+// probe: type-system/prove1/intw2.oak
+no_wrap: theorem () {
+  x := 2147483647
+  x + 1 > x
+}

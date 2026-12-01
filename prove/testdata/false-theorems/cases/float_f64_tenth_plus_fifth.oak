@@ -1,0 +1,5 @@
+// 0.1 + 0.2 is the double after 0.3, not 0.3.
+// theorem: f_f_tenth
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_tenth: theorem () { f64_bits_u64(u64(0x3FB999999999999A)) + f64_bits_u64(u64(0x3FC999999999999A)) == f64_bits_u64(u64(0x3FD3333333333333)) }

@@ -1,0 +1,5 @@
+// Both sides are the same term, and the index traps on an empty view.
+// theorem: first_eq
+// go: open
+// probe: prove-engine/lean1/l1.oak
+first_eq: theorem (xs: []u8) { xs[u32(0)] == xs[u32(0)] }

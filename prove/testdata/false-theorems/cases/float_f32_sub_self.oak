@@ -1,0 +1,5 @@
+// Infinity minus infinity is a NaN, not zero.
+// theorem: f_f_sub_self
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_sub_self: theorem (x: f32) { x - x == f32_bits_u32(u32(0)) }

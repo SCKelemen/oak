@@ -1,0 +1,6 @@
+// A signed operand widens by sign extension: i64(0) + x is negative when
+// x is.
+// theorem: t
+// go: refuted
+t: theorem (x: i32) { x >= i32(0) || i64(0) + x > i64(0) }
+main: (): i32 = 0

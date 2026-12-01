@@ -1,0 +1,6 @@
+// A u64 constant with its top bit set divides as an unsigned value: the
+// quotient is never 0.
+// theorem: f_big_div
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_big_div: theorem (x: u8) { u64(0xFFFFFFFFFFFFFFFF) / (u64(x) + u64(2)) == u64(0) }

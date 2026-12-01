@@ -1,0 +1,5 @@
+// A u16 square wraps: 256 * 256 is 0.
+// theorem: f_u16_sq
+// go: refuted
+// probe: prove-engine/bat/a_wrap.oak
+f_u16_sq: theorem (x: u16) { x * x >= x }

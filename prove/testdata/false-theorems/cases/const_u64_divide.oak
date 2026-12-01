@@ -1,0 +1,5 @@
+// A claim without parameters that is false: half of 2^64 - 1 is not 0.
+// theorem: f_const_div
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_const_div: theorem () { u64(0xFFFFFFFFFFFFFFFF) / u64(2) == u64(0) }

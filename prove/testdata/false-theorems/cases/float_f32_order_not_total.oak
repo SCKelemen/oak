@@ -1,0 +1,5 @@
+// A NaN is neither below nor at or above anything.
+// theorem: f_f_total
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_total: theorem (x: f32, y: f32) { x < y || x >= y }

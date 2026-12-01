@@ -1,0 +1,5 @@
+// Some byte is above y unless y is 255.
+// theorem: f_q_neg
+// go: refuted
+// probe: prove-engine/bat/h_quant.oak
+f_q_neg: theorem (y: u8) { !(exists (x: u8) { x > y }) }

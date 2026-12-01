@@ -1,0 +1,6 @@
+// A u128 shifted by 128 traps for every x.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (x: u128) { (x << u128(128)) == u128(0) }
+main: (): i32 = 0

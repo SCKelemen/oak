@@ -1,0 +1,5 @@
+// For x of 2^63 or more the top bit is set and x is not below 2^63.
+// theorem: f_w_top
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_top: theorem (x: u64) { (x >> u64(63)) == u64(0) || x < u64(0x8000000000000000) }

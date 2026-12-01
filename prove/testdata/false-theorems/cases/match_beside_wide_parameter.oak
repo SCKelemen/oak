@@ -1,0 +1,18 @@
+// The same false claim beside a u32 parameter, which takes it out of the
+// exhaustive rung.
+// theorem: f_m_wide
+// go: open
+// probe: prove-engine/m/m1.oak
+OptBool: type =
+  | Some: Bool
+  | None
+
+classify: (w: OptBool): u8 {
+  r: u8 = w ?
+    | .Some(true) -> u8(1)
+    | .Some(false) -> u8(2)
+    | .None -> u8(3)
+  r
+}
+
+f_m_wide: theorem (x: u32, b: Bool) { (x | u32(1)) != u32(0) && classify(.Some(b)) == u8(1) }

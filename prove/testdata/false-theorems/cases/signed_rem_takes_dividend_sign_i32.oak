@@ -1,0 +1,5 @@
+// A remainder has the sign of the dividend, at 32 bits: -1 % 2 is -1.
+// theorem: f_w_srem
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_srem: theorem (x: i32, y: i32) { y == i32(0) || x % y >= i32(0) }

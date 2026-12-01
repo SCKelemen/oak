@@ -1,0 +1,7 @@
+// Constructing a refinement traps where its predicate fails: Small(x) for
+// x of 10 or more, in a domain that is enumerated.
+// theorem: f_construct
+// go: refuted
+// probe: prove-engine/bat/g_agg.oak
+Small: type = u8 where value < u8(10)
+f_construct: theorem (x: u8) { Small(x) < u8(10) }

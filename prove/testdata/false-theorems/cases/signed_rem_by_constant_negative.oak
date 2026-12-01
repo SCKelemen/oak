@@ -1,0 +1,5 @@
+// A remainder by 7 is negative for a negative dividend: -1 % 7 is -1.
+// theorem: f_w_sremrange
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_sremrange: theorem (x: i32) { x % i32(7) >= i32(0) }

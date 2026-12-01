@@ -1,0 +1,7 @@
+// The view is not read, and the byte beside it wraps: 128 + 128 is 0.
+// theorem: doubling_grows
+// go: open
+// probe: prove-engine/lean1/l2.oak
+grows: (xs: []u8, fuel: u8): Bool = fuel + fuel >= fuel
+
+doubling_grows: theorem (xs: []u8, x: u8) { grows(xs, x) }
