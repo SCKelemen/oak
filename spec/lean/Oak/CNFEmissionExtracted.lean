@@ -86,6 +86,8 @@ def OP_AND : UInt32 := (0 : UInt32)
 
 def OP_OR : UInt32 := (1 : UInt32)
 
+def OP_RESTRICT : UInt32 := (3 : UInt32)
+
 def HEADER_WORDS : UInt32 := (8 : UInt32)
 
 def LEAF_WORDS : UInt32 := (65 : UInt32)
@@ -300,18 +302,14 @@ def mk (l : Layout) (mem : Array UInt32) (v : UInt32) (low0 : UInt32) (high0 : U
 def terminal_case (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (if (op == OP_AND) then (if ((x == BDD_FALSE) || (y == BDD_FALSE)) then BDD_FALSE else (if (x == BDD_TRUE) then y else (if (y == BDD_TRUE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_FALSE else NONE))))) else (if (op == OP_OR) then (if ((x == BDD_TRUE) || (y == BDD_TRUE)) then BDD_TRUE else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == y) then x else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))) else (if (x == BDD_FALSE) then y else (if (y == BDD_FALSE) then x else (if (x == BDD_TRUE) then (y ^^^ (1 : UInt32)) else (if (y == BDD_TRUE) then (x ^^^ (1 : UInt32)) else (if (x == y) then BDD_FALSE else (if (x == (y ^^^ (1 : UInt32))) then BDD_TRUE else NONE))))))))
 
-def cache_get (l : Layout) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+def cache_slot (l : Layout) (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32) := do
   let r1 ← hash3 op x y fuel
-  let e : UInt32 := (l.cache_at + ((r1 &&& l.cmask) * (4 : UInt32)))
-  pure ((if (((mem.getD e.toNat (0 : UInt32)) == ((op <<< (28 : UInt32)) ||| x)) && ((mem.getD (e + (1 : UInt32)).toNat (0 : UInt32)) == y)) then (mem.getD (e + (2 : UInt32)).toNat (0 : UInt32)) else NONE), mem)
+  pure (l.cache_at + ((r1 &&& l.cmask) * (4 : UInt32)))
 
-def cache_put (l : Layout) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : UInt32) (r : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
-  let r1 ← hash3 op x y fuel
-  let e : UInt32 := (l.cache_at + ((r1 &&& l.cmask) * (4 : UInt32)))
-  let mem := mem.setIfInBounds e.toNat ((op <<< (28 : UInt32)) ||| x)
-  let mem := mem.setIfInBounds (e + (1 : UInt32)).toNat y
-  let mem := mem.setIfInBounds (e + (2 : UInt32)).toNat r
-  pure ((), mem)
+def cache_get (l : Layout) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let r1 ← cache_slot l op x y fuel
+  let e : UInt32 := r1
+  pure ((if (((mem.getD e.toNat (0 : UInt32)) == ((op <<< (28 : UInt32)) ||| x)) && ((mem.getD (e + (1 : UInt32)).toNat (0 : UInt32)) == y)) then (mem.getD (e + (2 : UInt32)).toNat (0 : UInt32)) else NONE), mem)
 
 def load_bits.loop1 (l : Layout) (mem : Array UInt32) (t : UInt32) (source_width : UInt32) (w : UInt32) (out : Bits) (i : UInt32) : Nat → Option (Bits × UInt32)
   | 0 => none
@@ -864,6 +862,17 @@ def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (recor
   let state_at : UInt32 := (record_at + record_cap)
   pure ({ vars := vars, clause_cap := clause_cap, store_cap := store_cap, assign_at := assign_at, level_at := level_at, reason_at := reason_at, seen_at := seen_at, phase_at := phase_at, activity_at := activity_at, heap_at := heap_at, heap_pos_at := heap_pos_at, trail_at := trail_at, lim_at := lim_at, starts_at := starts_at, lengths_at := lengths_at, ids_at := ids_at, store_at := store_at, watch_head_at := watch_head_at, watch_next_at := watch_next_at, watch_block_at := watch_block_at, learnt_at := learnt_at, literal_state_at := literal_state_at, hints_at := hints_at, hints_cap := hints_cap, remap_at := remap_at, lock_at := lock_at, cact_at := cact_at, touched_at := touched_at, occ_count_at := occ_count_at, occ_start_at := occ_start_at, occ_list_at := occ_list_at, elim_at := elim_at, record_at := record_at, record_cap := record_cap, state_at := state_at, total := (state_at + ST_WORDS) } : SatLayout)
 
+def cache_put (slot : UInt32) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : UInt32) (r : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let mem := mem.setIfInBounds slot.toNat ((op <<< (28 : UInt32)) ||| x)
+  let mem := mem.setIfInBounds (slot + (1 : UInt32)).toNat y
+  let mem := mem.setIfInBounds (slot + (2 : UInt32)).toNat r
+  pure ((), mem)
+
+def apply_cache_put (l : Layout) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : UInt32) (r : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let r1 ← cache_slot l op x y fuel
+  let (r2, mem) ← cache_put r1 mem op x y r fuel
+  pure (r2, mem)
+
 def ite_cache_get (l : Layout) (mem : Array UInt32) (c : UInt32) (t : UInt32) (e : UInt32) (flip : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
   let r1 ← hash3 c t e fuel
   let slot : UInt32 := (l.cache_at + ((r1 &&& l.cmask) * (4 : UInt32)))
@@ -878,6 +887,11 @@ def ite_cache_put (l : Layout) (mem : Array UInt32) (c : UInt32) (t : UInt32) (e
   let mem := mem.setIfInBounds (slot + (2 : UInt32)).toNat e
   let mem := mem.setIfInBounds (slot + (3 : UInt32)).toNat r
   pure ((), mem)
+
+def restrict_cache_put (l : Layout) (mem : Array UInt32) (e : UInt32) (key : UInt32) (r : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let r1 ← cache_slot l OP_RESTRICT e key fuel
+  let (r2, mem) ← cache_put r1 mem OP_RESTRICT e key r fuel
+  pure (r2, mem)
 
 def restrict_cache_key (v : UInt32) (value : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure ((v <<< (1 : UInt32)) ||| value)

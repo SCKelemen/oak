@@ -170,8 +170,11 @@ theorem read_eq (l : Layout) (m : Array UInt32) (k : Key) (flip : UInt32) (f : N
     read l m flip f k = some (k.probe (row m (k.slot l)) flip,m) := by cases k <;> rfl
 
 def publish (l : Layout) (m : Array UInt32) (r : UInt32) (f : Nat) : Key → Option (Unit × Array UInt32)
-  | .binary op x y => cache_put l m op x y r f
+  | .binary op x y => apply_cache_put l m op x y r f
   | .ite c t e => ite_cache_put l m c t e r f
+
+theorem restrict_publish (l : Layout) (m : Array UInt32) (e key r : UInt32) (f : Nat) :
+    restrict_cache_put l m e key r f = publish l m r f (.binary OP_RESTRICT e key) := rfl
 
 theorem publish_row {l : Layout} (g : Geometry l) (m : Array UInt32) (space : l.total.toNat ≤ m.size)
     (k : Key) (r : UInt32) (f : Nat) :

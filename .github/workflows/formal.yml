@@ -171,11 +171,12 @@ jobs:
       - name: Check BDD node interning and its unique table
         working-directory: spec/lean
         run: |
-          lake build Oak.BDDUniqueInit Oak.BDDUniqueARM64Probe
+          lake build Oak.BDDUniqueInit Oak.BDDUniqueARM64Hit
           lake env lean CheckBDDUniqueState.lean
           lake env lean CheckBDDUniqueInit.lean
           lake env lean CheckBDDUniqueARM64Key.lean
           lake env lean CheckBDDUniqueARM64Probe.lean
+          lake env lean CheckBDDUniqueARM64Hit.lean
 
       - name: Set up Go
         uses: actions/setup-go@v5

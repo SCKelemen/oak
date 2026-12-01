@@ -280,7 +280,7 @@ slices_suffix: (s: []u32, p: []u32): Bool = has_suffix(s, p)
 slices_at: (s: []u32, p: []u32, off: u32): Bool = match_at(s, p, off)
 slices_span_at: (s: [*]u32, p: []u32, off: u32): Bool = match_at(view(s), p, off)
 `},
-	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: `
+	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: dequalifyDeps(stableQueueDriver, []string{"sort"}) + `
 sort_u32_is_sorted: (items: []u32): Bool = sort_is_sorted[u32](items)
 sort_u32_insertion: (items: [*]u32): () { sort_insertion[u32](items) }
 sort_u32_heap: (items: [*]u32): () { sort_heap[u32](items) }
