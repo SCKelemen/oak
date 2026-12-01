@@ -823,6 +823,28 @@ with a 967-step certificate. With one permitted conflict, the BDD still
 decided that law and the optional certificate search gave no verdict.
 [Paired measurements and per-law certificate checks](dnf-product-arm64-2026-12-01.json).
 
+### First countermodel selection
+
+The selector returns zero for an empty uncovered mask or a set bit at index
+zero. For the other inputs it tests the lower group of indices first. Its
+verified ARM64 body shrank from 424 to 208 bytes. On an Apple M5 Max, the
+repository benchmark returned the same 65,536 oracle bytes and used 15.08%
+less CPU across 64 balanced pairs.
+
+| Workload, 24 independent pairs | Median paired CPU change (95% sign interval) | Median paired instruction change |
+| --- | ---: | ---: |
+| All DNF pairs | −15.28% (−19.99% to −11.48%) | −18.80% |
+| All pairs with the row loop also emitted by Oak | −17.91% (−20.93% to −13.64%) | −17.38% |
+| Subtype completeness, source to verdict | +1.98% (−0.11% to +3.18%) | +0.33% |
+| All 33 lattice laws, source to verdict | +0.86% (−0.44% to +3.99%) | +0.04% |
+
+All 33 public verdicts agreed with the independent Go solver. Three proof
+rows changed their work counts. Each of their serialized formulas and LRAT
+records shrank. The subtype completeness record fell from 614,372 to 592,080
+bytes while its LRAT step count rose from 12,773 to 12,785. Oak and Go
+replayed the records against their respective source formulas.
+[Builds, certificates and paired samples](countermodel-selection-arm64-2026-12-01.json).
+
 ## BDD scheduling inside subtype proofs
 
 Each transition of the BDD apply, ITE and restriction loops polls the
