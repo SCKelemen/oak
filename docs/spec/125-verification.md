@@ -1084,7 +1084,10 @@ top-level declaration outside that subset, a generic one for instance, is
 skipped with its reason and the parse goes on at the next declaration, so
 a theorem skipped itself is `open` with `outside the Oak parser's subset
 (reason N)`, one that names a skipped declaration is declined by the
-serializer, and the others are lowered as usual, `px_recover`), the
+serializer, and the others are lowered as usual, `px_recover`; its
+tables grow with the file: the default capacities, 65,536 tokens among
+them, times one more for each further 128 KiB of source,
+`par_layout_for`), the
 serializer written in Oak (`prove/solver/syntax.oak`) resolves, types,
 and lays out that tree into the syntax table of the lowering written in
 Oak when the theorem is in that lowering's subset (integers, Bool, floats
