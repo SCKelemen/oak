@@ -1610,7 +1610,9 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
                   w[at + u32(14)] = cv.int_checked
                   w[at + u32(11)] = named_int_source(rx, raw, name)
                   w[at + u32(2)] = CP_CONV
-                  sr_push_typed(s, w, rl_item(rx, raw, args, u32(0)), f, named_source_type(s, w, rx, raw, name))
+                  source_t: u32 = named_source_type(s, w, rx, raw, name)
+                  w[at + u32(15)] = source_t
+                  sr_push_typed(s, w, rl_item(rx, raw, args, u32(0)), f, source_t)
                 }
               }
             } }
@@ -1750,7 +1752,19 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
     lit: Bool = sn_kind(s, w, op) == SYN_INTLIT || (sn_kind(s, w, op) == SYN_PREFIX && sn_word(s, w, op, u32(1)) == u32(2) && sn_kind(s, w, sn_word(s, w, op, u32(2))) == SYN_INTLIT)
     sw: u32 = (src_code - u32(1)) % u32(256)
     ss: u32 = (src_code - u32(1)) / u32(256)
-    op2: u32 = (through_float && src_code != u32(0) && lit) ? { sr_emit(s, w, SYN_CONV, sw, ss, op, u32(0), u32(0), u32(0), sr_scalar_type(s, w, sw, ss, u32(0))) } | { op }
+    op1: u32 = (through_float && src_code != u32(0) && lit) ? { sr_emit(s, w, SYN_CONV, sw, ss, op, u32(0), u32(0), u32(0), sr_scalar_type(s, w, sw, ss, u32(0))) } | { op }
+    // So is a float literal a named row converts from a float, at the
+    // row's source format: `f32_round_f64(1.0000000596046448)` rounds the
+    // literal's f64 pattern, a tie, to 1.0, where the literal rounded once
+    // to f32 is the next f32 up; and `i16_saturating_f64(4294967296.0)`
+    // converts an f64 (lower.oak step_float_conv took a bare literal at the
+    // target's format, or refused it toward an integer, reason 46). It is
+    // the source format's conversion of the literal, as asm/syntax.go
+    // writes it; the source type was allocated before the operand.
+    source_t: u32 = w[at + u32(15)]
+    flit: Bool = sn_kind(s, w, op) == SYN_FLOATLIT || (sn_kind(s, w, op) == SYN_PREFIX && sn_word(s, w, op, u32(1)) == u32(2) && sn_kind(s, w, sn_word(s, w, op, u32(2))) == SYN_FLOATLIT)
+    float_source: Bool = source_t != NONE && ty_float(s, w, source_t)
+    op2: u32 = (through_float && float_source && flit) ? { sr_emit(s, w, SYN_FLOATCONV, ty_word(s, w, source_t, u32(7)), u32(0), op, u32(1), u32(0), u32(0), source_t) } | { op1 }
     through_float ? { sr_deliver(s, w, sr_emit(s, w, SYN_FLOATCONV, width, signed, op2, d, u32(0), u32(0), checked_float ? { sr_checked_result(s, w, rx, raw, typ) } | { typ })) } | {
       // The checked row between integers is a Result (lower.oak
       // step_arithmetic, ARITH_CONV).

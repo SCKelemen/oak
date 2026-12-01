@@ -1090,7 +1090,11 @@ does not reach is lowered to the decider's terms and serialized under
 every variable order that applies as a word table — and the law file's
 source bytes go along, once per run. The lexer and parser written in Oak
 (`prove/solver/tree.oak`) read them into the raw parse tree (identifiers,
-operators, and type names as strings, nothing resolved; the same grammar
+operators, and type names as strings, nothing resolved; a float literal as
+both patterns, each its exact value rounded once, ties to even, as the
+checker reads it, `decimal_float_big`, declining only a decimal literal of
+more than 250 significant digits or a hexadecimal one of more than 53
+significant bits; the same grammar
 as the Go front end over the law-file subset, run as a frame stack; a
 top-level declaration outside that subset, a generic one for instance, is
 skipped with its reason and the parse goes on at the next declaration, so
