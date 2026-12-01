@@ -31,9 +31,11 @@ package codegen
 // Names the compiler makes up are not Oak identifiers and pass through
 // both mappings unchanged: they contain `__`, which no Oak identifier may
 // (docs/spec/83-modules.md section 7), or begin with a digit, which no
-// identifier can. Names the FFI binds (docs/spec/92-ffi.md sections 2.3
-// and 2.9) are C's own spellings and are never mapped; FFISymbolClaim
-// lets the C stage refuse one the generated C already uses.
+// identifier can: a lifted literal, a method, the pointer type of a
+// function-typed element (codegen/function_types.go). Names the FFI binds
+// (docs/spec/92-ffi.md sections 2.3 and 2.9) are C's own spellings and are
+// never mapped; FFISymbolClaim lets the C stage refuse one the generated C
+// already uses.
 
 import (
 	"strings"
@@ -210,8 +212,8 @@ var mathFunctions = strings.Fields(`
 // measured-constant preludes, and the two temporaries of a dispatch
 // wrapper.
 var emitterSymbols = names(`
-	active argv_u8 assert bounds_trap claimed dispatch_divergence eq_string
-	fn_at is_valid_utf8 lv_idx meant never overflow_trap report
+	active argv_u8 assert borrow_string bounds_trap claimed dispatch_divergence
+	eq_string fn_at is_valid_utf8 lv_idx meant never overflow_trap report
 	riscv_hwprobe store str_bytes str_from_utf8 string
 	Bool Bool_False Bool_True
 	Comparison Comparison_Less Comparison_Equal Comparison_Greater
@@ -356,10 +358,11 @@ func cIdent(name string) string {
 
 // valueEscape and symbolEscape are the two escape prefixes. The symbol
 // escape puts a digit where an Oak name would start, like the lifted
-// literals (oak_0lit_<n>), the labels of addressed globals (oak_0g_<name>)
+// literals (oak_0lit_<n>), the labels of addressed globals (oak_0g_<name>),
+// the pointer types of function-typed elements (oak_0fnptr_<signature>)
 // and the method length prefix (oak_6Handle_merge): no Oak name, escaped
 // or not, can produce it, so nothing else has to be reserved for it, and
-// the underscore after the zeros keeps it apart from those three.
+// the underscore after the zeros keeps it apart from those four.
 const (
 	valueEscape  = "oak_id_"
 	symbolEscape = "oak_0_"

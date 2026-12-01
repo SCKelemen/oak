@@ -12,29 +12,30 @@ open Oak.AArch64SpillMemory (Memory)
 open Oak.CNFEmission (Layout NONE)
 open ARM64Key (Reg read put read_put raw_put loadWord load_at Physical loopWords)
 
-private inductive Condition where | ne | hs | hi deriving DecidableEq
-private inductive Operand where | word (r : Reg) | literal (v : UInt32) deriving DecidableEq
-private inductive Op where
+inductive Condition where | ne | hs | hi deriving DecidableEq
+inductive Operand where | word (r : Reg) | literal (v : UInt32) deriving DecidableEq
+inductive Op where
   | field (d base : Reg) (off : Nat)
   | indexed (d base i : Reg)
   | mask (d a b : Reg)
   | xor (d a b : Reg)
+  | shiftOne (d a : Reg)
   | allOnes (d : Reg)
   | add (d a : Reg) (b : Operand)
   | branch (a : Reg) (b : Operand) (cond : Condition) (target : Nat)
   | jump (target : Nat)
   deriving DecidableEq
 
-private def operand (b : Operand) (r : Registers) := match b with
+def operand (b : Operand) (r : Registers) := match b with
   | .word n => read r n | .literal v => v
 
-private def holds (cc : Condition) (a b : UInt32) : Bool := match cc with
+def holds (cc : Condition) (a b : UInt32) : Bool := match cc with
   | .ne => a != b | .hs => decide (b ≤ a) | .hi => decide (b < a)
 
 private def destination (pc : Nat) (displacement : Int) : Option Nat :=
   (Int.ofNat pc + displacement).toNat?
 
-private def decodeAt (image : Array (BitVec 32)) (pc : Nat) : Option Op := do
+def decodeAt (image : Array (BitVec 32)) (pc : Nat) : Option Op := do
   let w ← image[pc]?
   let d := w.extractLsb' 0 5
   let a := w.extractLsb' 5 5
@@ -54,32 +55,40 @@ private def decodeAt (image : Array (BitVec 32)) (pc : Nat) : Option Op := do
   else if w &&& 0xffe0fc00 = 0xb8605800 ∧ a ≠ 31 then return .indexed d a b
   else if w &&& 0xffe0fc00 = 0x0a000000 then return .mask d a b
   else if w &&& 0xffe0fc00 = 0x4a000000 then return .xor d a b
+  -- UBFM Wd,Wn,#31,#30 is LSL Wd,Wn,#1.
+  else if w &&& 0xfffffc00 = 0x531f7800 then return .shiftOne d a
   else if w &&& 0xffffffe0 = 0x12800000 then return .allOnes d
   else if w &&& 0xffe0fc00 = 0x0b000000 then return .add d a (.word b)
   -- In ADD-immediate register 31 denotes SP. This path uses ordinary registers.
   else if w &&& 0xffc00000 = 0x11000000 ∧ a ≠ 31 ∧ d ≠ 31 then return .add d a (.literal imm)
   else none
 
-private def step (mem : Memory) (pc : Nat) (r : Registers) : Op → Nat × Registers
+def step (mem : Memory) (pc : Nat) (r : Registers) : Op → Nat × Registers
   | .field d b off => (pc+1, put r d (loadWord mem r b off))
   | .indexed d b i => (pc+1, put r d (loadWord mem r b ((read r i).toNat*4)))
   | .mask d a b => (pc+1, put r d (read r a &&& read r b))
   | .xor d a b => (pc+1, put r d (read r a ^^^ read r b))
+  | .shiftOne d a => (pc+1, put r d (read r a <<< (1 : UInt32)))
   | .allOnes d => (pc+1, put r d 0xffffffff)
   | .add d a b => (pc+1, put r d (read r a + operand b r))
   | .branch a b cc target => (if holds cc (read r a) (operand b r) then target else pc+2, r)
   | .jump target => (target,r)
 
-private def decoded (image : Array (BitVec 32)) (addresses : List Nat) :=
+def decoded (image : Array (BitVec 32)) (addresses : List Nat) :=
   addresses.mapM fun pc => (decodeAt image pc).map (fun op => (pc,op))
 
--- The two public projections check the endpoint as well as all interior edges.
-private def block (image : Array (BitVec 32)) (mem : Memory) (pcs : List Nat)
-    (start stop : Nat) (r : Registers) : Option Registers := do
+/-- Execute the listed word PCs in order, checking each next fetch against the
+previous instruction's actual destination. Return the final PC and registers. -/
+def walk (image : Array (BitVec 32)) (mem : Memory) (pcs : List Nat)
+    (start : Nat) (r : Registers) : Option (Nat × Registers) := do
   let ops ← decoded image pcs
-  let (pc, out) ← ops.foldlM (fun (pc,r) (place,op) => do
+  ops.foldlM (fun (pc,r) (place,op) => do
     guard (pc = place)
     pure (step mem pc r op)) (start,r)
+
+def block (image : Array (BitVec 32)) (mem : Memory) (pcs : List Nat)
+    (start stop : Nat) (r : Registers) : Option Registers := do
+  let (pc,out) ← walk image mem pcs start r
   guard (pc = stop)
   return out
 
@@ -105,7 +114,7 @@ private theorem headerDecode : decoded image headerPCs = some headerOps := by de
 private theorem rejectDecode : decoded image rejectPCs = some rejectOps := by decide +kernel
 
 
-private theorem load_put_other (mem : Memory) (r : Registers) (base d : Reg) (off : Nat) (v : UInt32)
+theorem load_put_other (mem : Memory) (r : Registers) (base d : Reg) (off : Nat) (v : UInt32)
     (apart : base ≠ d) : loadWord mem (put r d v) base off = loadWord mem r base off := by
   simp only [loadWord,raw_put]
   rw [if_neg (fun h => apart h.2)]
@@ -131,7 +140,7 @@ theorem View.physical {l : Layout} {arena : Array UInt32} {s : ARM64Key.State} {
   exact load_at mem s.regs 20 ((l.unique_at+h).toNat*4) (arena.getD (l.unique_at+h).toNat 0)
     (Nat.lt_of_lt_of_le (Nat.add_lt_add_left scaled _) p.spanFits) (p.represented _ (valid h idx))
 
-private theorem View.frame {l arena mem r out} (v : View l arena mem r)
+theorem View.frame {l arena mem r out} (v : View l arena mem r)
     (d : out 19#5 = r 19#5) (a : out 20#5 = r 20#5) (n : read out 21#5 = read r 21#5) :
     View l arena mem out := by
   exact ⟨by simpa only [loadWord,d] using v.mask, by simpa only [loadWord,d] using v.start,
@@ -146,7 +155,7 @@ structure Live (l : Layout) (arena : Array UInt32) (mem : Memory) (r : Registers
   key : read r 24#5 = hash
   pending : read r 25#5 = NONE
 
-private def loaded (r : Registers) (base i e : UInt32) :=
+def loaded (r : Registers) (base i e : UInt32) :=
   put (put (put (put r 11 0xffffffff) 11 base) 11 i) 26 e
 
 private def advanced (r : Registers) (mask e hash h : UInt32) :=
@@ -159,10 +168,10 @@ private def advanced (r : Registers) (mask e hash h : UInt32) :=
 
 def successor (l : Layout) (h : UInt32) := (h+1) &&& l.umask
 
-private theorem load_header {l arena mem r h hash} (s : Live l arena mem r h hash) :
+theorem load_header {l arena mem r h hash} (s : Live l arena mem r h hash) :
     header image mem r = some (loaded r l.unique_at (l.unique_at+h) (entry l arena h)) := by
   have bound := UInt32.not_le.mpr (s.view.bound h s.index)
-  unfold header block
+  unfold header block walk
   rw [headerDecode]
   simp (disch := decide) [guard,headerOps,List.foldlM,step,operand,holds,read_put,load_put_other,
     s.view.start,s.slot,s.pending,NONE,bound,loaded]
@@ -173,7 +182,7 @@ private theorem reject_bucket {l arena mem r h hash} (s : Live l arena mem r h h
     (bucket : read r 26#5 = entry l arena h) (occupied : entry l arena h ≠ 0)
     (mismatch : l.umask < entry l arena h ^^^ hash) :
     reject image mem r = some (advanced r l.umask (entry l arena h) hash h) := by
-  unfold reject block
+  unfold reject block walk
   rw [rejectDecode]
   simp (disch := decide) [guard,rejectOps,List.foldlM,step,operand,holds,read_put,load_put_other,
     s.view.mask,s.slot,s.key,bucket,occupied,mismatch,advanced]
@@ -192,22 +201,45 @@ def round (code : Array (BitVec 32)) (mem : Memory) (r : Registers) := do
   let first ← header code mem r
   reject code mem first
 
+-- A frame for the immutable inputs, descriptor and span pointers, and link.
+def Frame (r out : Registers) :=
+  ∀ (q : Reg), q ∈ ([3,6,7,19,20,21,22,30] : List Reg) → out q = r q
+theorem Frame.put {r out : Registers} (f : Frame r out) (d : Reg) (v : UInt32)
+    (tmp : d ∉ ([3,6,7,19,20,21,22,30] : List Reg)) : Frame r (put out d v) := by
+  intro q h
+  have ne : q ≠ d := by rintro rfl; exact tmp h
+  simpa only [raw_put,ne,and_false,if_false] using f q h
+theorem Frame.readAt {r out : Registers} (f : Frame r out) (q : Reg)
+    (keep : q ∈ ([3,6,7,19,20,21,22,30] : List Reg)) : read out q = read r q := by
+  simp only [ARM64Key.read,Oak.AArch64BitwiseFunction.readW,f q keep]
+
 /-- A nonzero bucket whose fingerprint differs reaches the same loop header.
 The next candidate and the extracted masked node index are the native values.
 The live register/arena interface is preserved for further iterations. -/
-theorem round_preserves {l arena mem r h hash} (s : Live l arena mem r h hash)
+theorem round_framed {l arena mem r h hash} (s : Live l arena mem r h hash)
     (occupied : entry l arena h ≠ 0) (mismatch : l.umask < (entry l arena h ^^^ hash)) :
     ∃ out, round image mem r = some out ∧ Live l arena mem out (successor l h) hash ∧
-      read out 27 = entry l arena h &&& l.umask := by
+      read out 27 = entry l arena h &&& l.umask ∧ Frame r out := by
   let e := entry l arena h
   let first := loaded r l.unique_at (l.unique_at+h) e
   have reached : Live l arena mem first h hash := loaded_live s _ _ _
   have bucket : read first 26#5 = e := by simp [first,loaded,read_put]
-  refine ⟨advanced first l.umask e hash h, ?_,advanced_live reached e,?_⟩
+  refine ⟨advanced first l.umask e hash h, ?_,advanced_live reached e,?_,?_⟩
   · unfold round
     rw [load_header s]
     exact reject_bucket reached bucket occupied mismatch
   · simp [advanced,read_put,e]
+  · have id : Frame r r := fun _ _ => rfl
+    have f : Frame r first := (((id.put 11 _ (by decide)).put 11 _ (by decide)).put 11 _ (by decide)).put 26 _ (by decide)
+    exact (((((f.put 11 _ (by decide)).put 27 _ (by decide)).put 12 _ (by decide)).put 12 _ (by decide)).put 11 _
+      (by decide)).put 23 _ (by decide)
+
+theorem round_preserves {l arena mem r h hash} (s : Live l arena mem r h hash)
+    (occupied : entry l arena h ≠ 0) (mismatch : l.umask < (entry l arena h ^^^ hash)) :
+    ∃ out, round image mem r = some out ∧ Live l arena mem out (successor l h) hash ∧
+      read out 27 = entry l arena h &&& l.umask := by
+  obtain ⟨out,run,reached,node,_⟩ := round_framed s occupied mismatch
+  exact ⟨out,run,reached,node⟩
 
 /-- One step of the actual checked Oak loop, with exactly one unit of fuel.
 The same nonzero test and unsigned fingerprint comparison pick the successor
@@ -259,45 +291,69 @@ theorem shared_header : ARM64Key.probeWords.drop 3 = loopWords.take 8 := by deci
 private def prepared (r : Registers) (mask hash : UInt32) :=
   put (put (put r 10 mask) 23 (hash &&& mask)) 25 NONE
 
-private theorem enter_live {l arena mem r} (v : View l arena mem r) :
-    ∃ out, enter mem r = some out ∧ Live l arena mem out ((read r 24#5) &&& l.umask) (read r 24#5) := by
+private theorem enter_prepared {l arena mem r} (v : View l arena mem r) :
+    enter mem r = some (prepared r l.umask (read r 24#5)) := by
   let ops : List (Nat × Op) := [(0,.field 10 19 20),(1,.mask 23 24 10),(2,.allOnes 25)]
   have check : decoded ARM64Key.probeWords.toArray [0,1,2] = some ops := by decide +kernel
-  refine ⟨prepared r l.umask (read r 24#5),?_,v.frame ?_ ?_ ?_,UInt32.and_le_right,?_,?_,?_⟩
-  · unfold enter block
-    rw [check]
-    simp [guard,ops,List.foldlM,step,operand,read_put,v.mask,prepared,NONE]
-  all_goals simp [prepared,read_put,raw_put,NONE]
+  unfold enter block walk
+  rw [check]
+  simp [guard,ops,List.foldlM,step,operand,read_put,v.mask,prepared,NONE]
 
 def keyHeader (mem : Memory) (s : ARM64Key.State) := do
   let out ← ARM64Key.execute ARM64Key.bytes s
   enter mem out.regs
 
-private theorem home_live {l arena mem s} (v : View l arena mem s.regs) :
-    ∃ out, keyHeader mem s = some out ∧
-      Live l arena mem out (ARM64Key.key s &&& l.umask) (ARM64Key.key s) := by
-  have eq := ARM64Key.normalized_key s
+structure Homes (s : ARM64Key.State) (r : Registers) : Prop where
+  var : read r 3#5 = read s.regs 3#5
+  sign : read r 6#5 = ARM64Key.flip s
+  low : read r 7#5 = ARM64Key.low s
+  high : read r 22#5 = ARM64Key.high s
+  descriptor : r 19#5 = s.regs 19#5
+  arena : r 20#5 = s.regs 20#5
+  length : read r 21#5 = read s.regs 21#5
+  link : r 30#5 = s.regs 30#5
+
+theorem home_homes {l a mem} (s : ARM64Key.State) (view : ARM64Probe.View l a mem s.regs) :
+    ∃ r, ARM64Probe.keyHeader mem s = some r ∧ Homes s r ∧
+      ARM64Probe.Live l a mem r (ARM64Key.key s &&& l.umask) (ARM64Key.key s) := by
+  have norms := ARM64Key.normalized_key s
   cases run : ARM64Key.execute ARM64Key.bytes s with
-  | none => rw [run] at eq; contradiction
+  | none => rw [run] at norms; contradiction
   | some mid =>
-    rw [run] at eq
-    have raw := congrArg (fun t => t.2.2.2) (Option.some.inj eq)
-    change mid.regs 24 = (ARM64Key.key s).toBitVec.zeroExtend 64 at raw
+    rw [run] at norms
+    have quad : (read mid.regs 6#5,read mid.regs 7#5,read mid.regs 22#5,mid.regs 24#5) =
+        (ARM64Key.flip s,ARM64Key.low s,ARM64Key.high s,(ARM64Key.key s).toBitVec.zeroExtend 64) :=
+      Option.some.inj norms
+    simp only [Prod.mk.injEq] at quad
+    obtain ⟨sg,lo,hi,raw⟩ := quad
     have key : read mid.regs 24#5 = ARM64Key.key s := by
       change UInt32.ofBitVec ((mid.regs 24).extractLsb' 0 32) = ARM64Key.key s
-      rw [raw,BitVec.extractLsb'_setWidth_of_le (by decide : 0+32≤64)]
-      simp
-    have unchanged (q : Reg) (h6 : q≠6#5) (h7 : q≠7#5) (h10 : q≠10#5) (h11 : q≠11#5)
+      change mid.regs 24 = (ARM64Key.key s).toBitVec.zeroExtend 64 at raw
+      rw [raw,BitVec.extractLsb'_setWidth_of_le (by decide : 0+32≤64)]; simp
+    have closed (q : Reg) (h6 : q≠6#5) (h7 : q≠7#5) (h10 : q≠10#5) (h11 : q≠11#5)
         (h22 : q≠22#5) (h23 : q≠23#5) (h24 : q≠24#5) : mid.regs q = s.regs q := by
-      have f := ARM64Key.frame s q h6 h7 h10 h11 h22 h23 h24
-      rw [run] at f
-      exact congrArg Prod.fst (Option.some.inj f)
-    have keep19 : mid.regs 19#5 = s.regs 19#5 := by apply unchanged <;> decide
-    have keep20 : mid.regs 20#5 = s.regs 20#5 := by apply unchanged <;> decide
-    have keep21 : mid.regs 21#5 = s.regs 21#5 := by apply unchanged <;> decide
-    have vv := v.frame keep19 keep20 (congrArg (fun x : BitVec 64 => UInt32.ofBitVec (x.extractLsb' 0 32)) keep21)
-    obtain ⟨out,entered,live⟩ := enter_live vv
-    exact ⟨out,by simpa only [keyHeader,run,Option.bind_eq_bind,Option.bind_some] using entered,key ▸ live⟩
+      have fr := ARM64Key.frame s q h6 h7 h10 h11 h22 h23 h24
+      rw [run] at fr
+      exact congrArg Prod.fst (Option.some.inj fr)
+    have x3 : mid.regs 3#5 = s.regs 3#5 := by apply closed <;> decide
+    have x19 : mid.regs 19#5 = s.regs 19#5 := by apply closed <;> decide
+    have x20 : mid.regs 20#5 = s.regs 20#5 := by apply closed <;> decide
+    have x21 : mid.regs 21#5 = s.regs 21#5 := by apply closed <;> decide
+    have x30 : mid.regs 30#5 = s.regs 30#5 := by apply closed <;> decide
+    have readSame (q : Reg) (raw : mid.regs q = s.regs q) : read mid.regs q = read s.regs q := by
+      simp [ARM64Key.read,Oak.AArch64BitwiseFunction.readW,raw]
+    have vv := view.frame x19 x20 (readSame _ x21)
+    let r := ARM64Probe.prepared mid.regs l.umask (read mid.regs 24#5)
+    have ready : ARM64Probe.enter mem mid.regs = some r := ARM64Probe.enter_prepared vv
+    have f : Frame mid.regs r := by
+      have id : Frame mid.regs mid.regs := fun _ _ => rfl
+      exact ((id.put 10 _ (by decide)).put 23 _ (by decide)).put 25 _ (by decide)
+    refine ⟨r,by simp only [ARM64Probe.keyHeader,run,Option.bind_eq_bind,Option.bind_some,ready],
+      ⟨(f.readAt _ (by decide)).trans (readSame _ x3),(f.readAt _ (by decide)).trans sg,
+        (f.readAt _ (by decide)).trans lo,(f.readAt _ (by decide)).trans hi,
+        (f _ (by decide)).trans x19,(f _ (by decide)).trans x20,(f.readAt _ (by decide)).trans (readSame _ x21),
+        (f _ (by decide)).trans x30⟩,vv.frame (f _ (by decide)) (f _ (by decide)) (f.readAt _ (by decide)),
+        UInt32.and_le_right,?_,?_,?_⟩ <;> simp [r,ARM64Probe.prepared,read_put,key,NONE]
 
 /-- Entire path starting at the taken unequal-edge arm, across the first
 collision and through the second load, together with the continuation of the
@@ -316,7 +372,7 @@ theorem home_collision (l : Layout) (arena : Array UInt32) (s : ARM64Key.State) 
         (ARM64Key.high s) (ARM64Key.key s) home NONE (fuel+1) =
       Oak.CNFEmission.mk.loop1 l arena (read s.regs 3) (ARM64Key.flip s) (ARM64Key.low s)
         (ARM64Key.high s) (ARM64Key.key s) next NONE fuel := by
-  obtain ⟨out,run,live⟩ := home_live (View.physical p g space)
+  obtain ⟨out,run,_,live⟩ := home_homes s (View.physical p g space)
   rw [run]
   exact next_bucket live occupied mismatch (read s.regs 3)
     (ARM64Key.flip s) (ARM64Key.low s) (ARM64Key.high s) fuel

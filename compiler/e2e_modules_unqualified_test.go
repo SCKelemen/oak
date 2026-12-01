@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
@@ -256,17 +255,17 @@ main: (): i32 { area(u32(6), u32(7)) == geo.area(u32(6), u32(7)) ? 42 | 1 }
 }
 
 // withStdlibFixture registers a standard-library-shaped package for one test.
-// The export index is rebuilt on entry and exit so no other test sees it.
+// The export table is begun again on entry and exit so no other test sees it.
 func withStdlibFixture(t *testing.T, path, source string) {
 	t.Helper()
 	if _, exists := stdlib.Packages[path]; exists {
 		t.Fatalf("standard library already has a package %q", path)
 	}
 	stdlib.Packages[path] = source
-	stdlibExportsOnce = sync.Once{}
+	stdlibExports = &stdlibExportTable{}
 	t.Cleanup(func() {
 		delete(stdlib.Packages, path)
-		stdlibExportsOnce = sync.Once{}
+		stdlibExports = &stdlibExportTable{}
 	})
 }
 

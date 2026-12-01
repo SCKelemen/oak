@@ -268,7 +268,10 @@ empty_last: theorem (x: u32, e: Empty) = false
 			if strings.Contains(output, "refuted   ") || strings.Contains(output, "counterexample") {
 				t.Fatal(output)
 			}
-			if solver == "self" && code != 0 && strings.Contains(output, "outside the Oak parser's subset") && !strings.Contains(output, "decided   ") {
+			// The source parser skips the refined type's declaration
+			// (reason 378; tree.oak px_recover), so the theorems over it
+			// are declined one by one: open, never decided or refuted.
+			if solver == "self" && code != 0 && strings.Contains(output, "open      empty_first:") && strings.Contains(output, "open      empty_last:") && !strings.Contains(output, "decided   ") {
 				return
 			}
 			if code != 0 || !strings.Contains(output, "decided   empty_first:") || !strings.Contains(output, "decided   empty_last:") {

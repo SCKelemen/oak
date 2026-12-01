@@ -1,0 +1,118 @@
+// A lane-at-a-time reference keeps every operation and scheduler call observable.
+scalar_pointwise: (l: Layout, mem: [*]u32, op: u32, a: Bits, b: Bits, w: u32): Bits {
+  out: Bits
+  i: u32 = 0
+  while i < w {
+    out.at[i] = apply(l, mem, op, a.at[i], b.at[i])
+    i = i + u32(1)
+  }
+  out
+}
+
+point_setup: (mode: u32, w: u32): () {
+  stream_cancel_enabled = mode != u32(0) && mode != u32(2)
+  stream_cancelled = mode == u32(5) || mode == u32(6)
+  stream_cancel_index = mode == u32(9) ? {u32(0)} | {u32(1)}
+  stream_cancel_ticks = mode == u32(7) ? {u32(4095)-w} | {
+    mode == u32(8) ? {u32(4096)-w} | {
+      (mode == u32(9) || mode == u32(10)) ? {u32(4095)} | {mode == u32(11) ? {NONE} | {u32(364)}}
+    }
+  }
+  polls = u32(0)
+}
+point_seed: (l: Layout, mem: [*]u32, mode: u32, w: u32, x: u32, y: u32): () {
+  mem[l.state_at + STATE_SCHEDULED] = mode == u32(2) ? {u32(0)} | {u32(1)}
+  mem[l.state_at + STATE_FUEL] = mode == u32(3) ? {u32(0)} | {
+    mode == u32(4) && w > u32(0) ? {w-u32(1)} | {mode == u32(1) ? {w} | {u32(256)}}
+  }
+  mem[l.state_at + STATE_RESULT] = u32(17)
+  mode == u32(12) ? {mem[l.state_at + STATE_PAUSED] = u32(1)}
+  mode == u32(13) ? {mem[l.state_at + STATE_EXCEEDED] = u32(1)}
+  mode == u32(14) ? {
+    push_frame(l, mem, u32(0), OP_XOR, x, y)
+    mem[l.state_at + STATE_SP] = u32(1)
+  }
+  cursor: u32 = mode == u32(15) ? { REPLAY_WORDS } | {
+    mode == u32(16) ? {REPLAY_WORDS - w} | {mode == u32(17) ? {REPLAY_WORDS - u32(1)} | {u32(3)}}
+  }
+  mem[l.state_at + STATE_CURSOR] = cursor
+  mem[l.state_at + STATE_RECORDED] = mode == u32(18) ? {cursor + u32(1)} | {
+    mode == u32(19) ? {cursor - u32(1)} | {cursor}
+  }
+}
+point_run: (op: u32, mode: u32, w: u32, pattern: u32): Bool {
+  l: Layout = layout_for_clauses(u32(16), u32(0), u32(256))
+  old: [36864]u32
+  new: [36864]u32
+  i: u32 = 0
+  while i < len(old) {
+    old[i] = u32(37) * i + u32(1)
+    new[i] = old[i]
+    i = i + u32(1)
+  }
+  clauses: Bool = mode == u32(20)
+  solver_init_mode(l, span(&old), clauses)
+  solver_init_mode(l, span(&new), clauses)
+  x: u32 = variable_node(l, span(&old), u32(0))
+  y: u32 = variable_node(l, span(&old), u32(1))
+  xx: u32 = variable_node(l, span(&new), u32(0))
+  yy: u32 = variable_node(l, span(&new), u32(1))
+  x != xx || y != yy ? {return false}
+  point_seed(l, span(&old), mode, w, x, y)
+  point_seed(l, span(&new), mode, w, x, y)
+  a: Bits
+  b: Bits
+  i = u32(0)
+  while i < w {
+    a.at[i] = x ^ (i & u32(1))
+    b.at[i] = pattern == u32(0) ? {i & u32(1)} | {
+      pattern == u32(1) ? {a.at[i] ^ (i & u32(1))} | {
+        ((pattern == u32(2) && i == u32(0)) || (pattern == u32(3) && i + u32(1) == w) ||
+         (pattern == u32(4) && i % u32(3) == u32(1))) ? {y} | {u32(1)}
+      }
+    }
+    i = i + u32(1)
+  }
+  point_setup(mode, w)
+  expected: Bits = scalar_pointwise(l, span(&old), op, a, b, w)
+  reads: u32 = polls
+  ticks: u32 = stream_cancel_ticks
+  stopped: Bool = stream_cancelled
+  point_setup(mode, w)
+  actual: Bits = pointwise(l, span(&new), op, a, b, w)
+  (reads != polls || ticks != stream_cancel_ticks || stopped != stream_cancelled) ? {return false}
+  i = u32(0)
+  while i < u32(64) {
+    expected.at[i] != actual.at[i] ? {return false}
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(old) {
+    old[i] != new[i] ? {return false}
+    i = i + u32(1)
+  }
+  true
+}
+check_pointwise: (): i32 {
+  widths: [7]u32 = [7]u32{0,1,2,31,32,63,64}
+  i: u32 = 0
+  while i < len(widths) {
+    mode: u32 = 0
+    while mode <= u32(20) {
+      op: u32 = 0
+      while op <= OP_XOR {
+        pattern: u32 = 0
+        while pattern < u32(5) {
+          !point_run(op, mode, widths[i], pattern) ? {return 1}
+          pattern = pattern + u32(1)
+        }
+        op = op + u32(1)
+      }
+      mode = mode + u32(1)
+    }
+    i = i + u32(1)
+  }
+  // Reserved scheduler opcodes select ITE and restrict, even for terminal lanes.
+  (point_run(u32(3), u32(0), u32(2), u32(0)) &&
+   point_run(u32(4), u32(0), u32(2), u32(0))) ? {0} | {1}
+}

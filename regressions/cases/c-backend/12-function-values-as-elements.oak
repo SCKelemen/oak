@@ -1,0 +1,53 @@
+// A function value is an element wherever an element stands: of a view
+// and of a span, of what a variadic parameter collects, of an owned array
+// in a record's field and in the payload of a generic sum. `run` applies
+// the three steps of its view in order, (9 + 1) * 2 * 2 = 40; the span
+// stores `inc` over `dbl`; `last` calls the second of its variadic
+// arguments, and the table's second step is read out of an instance. Found
+// after the review, with the array of function values: each of these
+// passed `oak vet`, and the C backend spelled the element `void` (`'void'
+// must be the first and only parameter if specified`, `incomplete type
+// 'void' is not assignable`).
+// finding: c-backend F12
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Opt[T]: type =
+  | Some: T
+  | None
+
+Table: type = struct { steps: [2](u8) -> u8, n: u8 }
+
+inc: (x: u8): u8 = x + 1
+dbl: (x: u8): u8 = x * 2
+
+run: (steps: [](u8) -> u8, x: u8): u8 {
+  first: (u8) -> u8 = steps[0]
+  second: (u8) -> u8 = steps[1]
+  third: (u8) -> u8 = steps[2]
+  third(second(first(x)))
+}
+
+set: (s: [*](u8) -> u8, i: u32, f: (u8) -> u8): () {
+  s[i] = f
+}
+
+last: (x: u8, fs: ...(u8) -> u8): u8 {
+  f: (u8) -> u8 = fs[1]
+  f(x)
+}
+
+second_of: (o: Opt[[2](u8) -> u8], x: u8): u8 = o ?
+  | .Some(fs) => fs[1](x)
+  | .None => x
+
+main: (): i32 {
+  steps: [3](u8) -> u8 = [inc, dbl, dbl]
+  a: u8 = run(view(&steps), u8(9))
+  set(span(&steps), u32(1), inc)
+  b: u8 = run(view(&steps), u8(0))
+  t: Table = Table { steps: [dbl, inc], n: u8(2) }
+  o: Opt[[2](u8) -> u8] = .Some(t.steps)
+  i32(a) + i32(b) + i32(last(u8(0), dbl, inc)) + i32(second_of(o, u8(0))) - 4
+}

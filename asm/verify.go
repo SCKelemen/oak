@@ -5785,6 +5785,13 @@ type oakLowering struct {
 	quantifierTraps    *[]*term
 	reach              []*term
 	conditionalOperand bool // a nonconstant short-circuit guard controls this operand
+	// scope numbers the call scope the lowering is in (0 for the body
+	// itself, then one more for each inlined callee entered, never
+	// reused); scopes counts them; scopeParams names the current callee's
+	// parameters; guardScope is the scope of the innermost nonconstant
+	// short-circuit guard (calleeLocalPlace).
+	scope, scopes, guardScope int
+	scopeParams               map[string]bool
 	// unwinding is, in the theorem decider, how many iterations a
 	// data-dependent loop is unrolled to (unwindLoop; 0 elsewhere, where
 	// such a loop is an induction event), and unwound the conditions,
@@ -6391,12 +6398,19 @@ func (lo *oakLowering) aggregateValue(expr ast.Expression, typ *oakType) (*oakVa
 	case *ast.Identifier, *ast.IndexExpression:
 		if ident, isIdent := expr.(*ast.Identifier); isIdent && lo.localSpans[ident.Value] {
 			// A large owned array declared as a span, read whole: each
-			// element through the log (localSpanValue).
+			// element through the log (localSpanValue), within the bound
+			// a value is built to (zeroValueLeaves).
+			if typ := lo.localSpanType(ident.Value); uint64(typ.length) > zeroValueLeaves {
+				return nil, fmt.Sprintf("reading %s whole: %s", ident.Value, zeroValueTooLarge(typ)), false
+			}
 			return lo.localSpanValue(ident.Value), "", true
 		}
 		place, reason, ok := lo.readPlace(expr)
 		if !ok {
 			return nil, reason, false
+		}
+		if spanReadLeaves(place) > zeroValueLeaves {
+			return nil, fmt.Sprintf("reading %s whole: %s", expr.String(), zeroValueTooLarge(place.typ)), false
 		}
 		place = lo.materialized(place)
 		if !sameType(place.typ, typ) {
@@ -7350,6 +7364,12 @@ func (lo *oakLowering) assignUnderIndexTerm(base *oakValue, index *term, view *a
 // scalar leaf the parameter term named by its access path (the executor's
 // compositeLeaves spelling), a concrete value in a witness run.
 func (lo *oakLowering) paramAggregate(typ *oakType, prefix string) (*oakValue, bool) {
+	// Within the bound a value is built to (zeroValueLeaves): the leaves
+	// and the tag domains are noted one by one. lowerTheorem declines such
+	// a parameter with the reason before it binds one.
+	if zeroLeaves(typ) > zeroValueLeaves {
+		return nil, false
+	}
 	lo.recordTagDomains(typ, prefix)
 	return aggregateFrom(typ, prefix, func(name string, leaf *oakType) *term {
 		lo.params[name] = leaf.width
@@ -8396,6 +8416,9 @@ func (lo *oakLowering) declareSpanFields(s *ast.VariableDeclaration, typ *oakTyp
 // a span-backed field takes the value's elements in order through its
 // log, every other leaf its value under the path condition.
 func (lo *oakLowering) assignAggregate(target, value *oakValue) (string, bool) {
+	if spanReadLeaves(value) > zeroValueLeaves {
+		return "reading a value whole: " + zeroValueTooLarge(value.typ), false
+	}
 	value = lo.materialized(value)
 	if target.span != "" {
 		return lo.writeLocalSpanWhole(target.span, target.typ, value)
@@ -8803,15 +8826,78 @@ func (lo *oakLowering) writeLocalSpanWhole(name string, typ *oakType, value *oak
 // localSpanValue reads a large owned array declared as a span as an
 // aggregate value: each element through the log at its constant index.
 func (lo *oakLowering) localSpanValue(name string) *oakValue {
-	contract := lo.spans[name]
-	elemType := &oakType{kind: oakScalar, width: contract.elemWidth, signed: contract.signed}
-	length := lo.tableLens[name]
-	out := &oakValue{typ: &oakType{kind: oakArray, elem: elemType, length: length}, elems: make([]*oakValue, length)}
-	for k := int64(0); k < length; k++ {
+	typ := lo.localSpanType(name)
+	out := &oakValue{typ: typ, elems: make([]*oakValue, typ.length)}
+	for k := int64(0); k < typ.length; k++ {
 		index := constTerm(uint64(k), 32)
-		out.elems[k] = &oakValue{typ: elemType, scalar: lo.spanReader.memoryAt(lo.writes[name], index, constTerm(0, contract.elemWidth))}
+		out.elems[k] = &oakValue{typ: typ.elem, scalar: lo.spanReader.memoryAt(lo.writes[name], index, constTerm(0, typ.elem.width))}
 	}
 	return out
+}
+
+// localSpanType is the array type of a large owned array declared as a
+// span: its elements' contract and its length.
+func (lo *oakLowering) localSpanType(name string) *oakType {
+	contract := lo.spans[name]
+	elem := &oakType{kind: oakScalar, width: contract.elemWidth, signed: contract.signed}
+	return &oakType{kind: oakArray, elem: elem, length: lo.tableLens[name]}
+}
+
+// spanReadLeaves counts the elements that reading v whole builds
+// (materialized): one for each element of every span-backed array inside
+// v, each read through its log. A span is how the lowering holds an array
+// too large to be leaves, so reading one whole is held to the bound that
+// building it would be (zeroValueLeaves). The count stops one past the
+// bound, as zeroLeaves does.
+func spanReadLeaves(v *oakValue) uint64 {
+	if v == nil || !v.hasSpan() {
+		return 0
+	}
+	if v.span != "" {
+		return min(uint64(v.typ.length), zeroValueLeaves+1)
+	}
+	total := uint64(0)
+	for _, field := range v.fields {
+		total = min(total+spanReadLeaves(field), zeroValueLeaves+1)
+	}
+	for _, elem := range v.elems {
+		total = min(total+spanReadLeaves(elem), zeroValueLeaves+1)
+	}
+	return total
+}
+
+// calleeLocalPlace recognizes a place, at any index, in a local that a
+// callee declared after the innermost short-circuit guard. The callee was
+// entered inside the guarded operand, and the local is neither one of its
+// parameters (a borrow copies a parameter's final value back to the
+// caller) nor a package cell nor span memory, so a store into it reaches
+// past the operand only through the call's value, which the guard
+// conditions as it does the rest of the operand. Its index's trap is an
+// obligation under the guard's path like any other.
+func (lo *oakLowering) calleeLocalPlace(target *ast.IndexExpression) bool {
+	if target == nil || lo.scope <= lo.guardScope {
+		return false
+	}
+	var root ast.Expression = target
+	for {
+		index, ok := root.(*ast.IndexExpression)
+		if !ok {
+			break
+		}
+		root = index.Left
+	}
+	id, ok := root.(*ast.Identifier)
+	if !ok || lo.scopeParams[id.Value] || lo.localSpans[id.Value] {
+		return false
+	}
+	local, ok := lo.locals[id.Value]
+	if !ok || local.agg == nil || local.agg.hasSpan() {
+		return false
+	}
+	if cell, isCell := lo.cells[id.Value]; isCell && cell == local {
+		return false
+	}
+	return true
 }
 
 // joinedLocalPlace recognizes fields and constant-index elements stored entirely
@@ -8842,7 +8928,7 @@ func (lo *oakLowering) joinedLocalPlace(target *ast.IndexExpression) bool {
 }
 
 func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, bool) {
-	if lo.quantifierTraps != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target)) {
+	if lo.quantifierTraps != nil || (lo.conditionalOperand && !lo.joinedLocalPlace(s.Target) && !lo.calleeLocalPlace(s.Target)) {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if name, contract, isSpan := lo.spanAssignment(s); isSpan {
@@ -9987,6 +10073,13 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 		}
 	}
 	saved := lo.locals
+	savedScope, savedScopeParams := lo.scope, lo.scopeParams
+	lo.scopes++
+	lo.scope = lo.scopes
+	lo.scopeParams = make(map[string]bool, len(callee.Parameters))
+	for _, param := range callee.Parameters {
+		lo.scopeParams[param.Name.Value] = true
+	}
 	savedPrimitiveScope := lo.primitiveScope
 	lo.primitiveScope = sourcePrimitiveScope(callee)
 	savedFloats := lo.floats
@@ -10023,6 +10116,7 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 			lo.fenceCall, lo.fenceCallee = 0, ""
 		}
 		lo.locals = saved
+		lo.scope, lo.scopeParams = savedScope, savedScopeParams
 	}, "", true
 }
 
@@ -11233,12 +11327,15 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 		if conditional && len(lo.locals) != 0 && ast.ExpressionMayWrite(infix.Right, func(*ast.InvocationExpression) bool { return false }, nil) {
 			skipped = lo.snapshotLocals()
 		}
-		prior := lo.conditionalOperand
+		prior, priorScope := lo.conditionalOperand, lo.guardScope
 		lo.conditionalOperand = prior || conditional
+		if conditional {
+			lo.guardScope = lo.scope
+		}
 		restore := lo.underPath(guard)
 		right, reason, okR := lo.lowerCondition(infix.Right)
 		restore()
-		lo.conditionalOperand = prior
+		lo.conditionalOperand, lo.guardScope = prior, priorScope
 		if !okR {
 			return nil, reason, false
 		}

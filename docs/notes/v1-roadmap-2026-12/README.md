@@ -1,0 +1,106 @@
+# The inventory of 2026-12-01
+
+On 2026-11-30 the owner asked for a full road map of everything that has to
+be done to finish Oak. These files are the evidence under the answer, which
+is [the road map](../v1-roadmap-2026-11.md): one inventory per part of a
+workstream, of the state of every item at `specification` @ `98c4b0fb3`.
+
+Each inventory took the rows of its workstream in the road map's §4, every
+work item of its review reports whatever its priority (the reports are in
+[v1-review-2026-11/](../v1-review-2026-11/README.md)), and their open
+questions. For each it says: done, done in part, open, waiting on a
+decision, or obsolete, with the evidence beside it: a change, a test in the
+tree, a row of a re-run, or a run of the reviewer's own program with a
+compiler built from that commit. Then it orders what is left.
+
+| Workstream | Gates | File | Entries |
+| --- | --- | --- | ---: |
+| A. Types, patterns, syntax, arithmetic | G10, G12 | [language-types.md](language-types.md) | 85 |
+| A. Borrows, effects, memory safety, concurrency | G11 | [language-memory.md](language-memory.md) | 89 |
+| A. C backend, optimizer, pipeline | G10, G11, G12 | [backends-c.md](backends-c.md) | 93 |
+| A, R. Native lanes, Wasm, cross targets | G10, G11, G6 | [backends-native.md](backends-native.md) | 69 |
+| B. The prover | G13, G14, G18 | [prover.md](prover.md) | 66 |
+| C. Replacing Lean | G15, G14 | [replace-lean.md](replace-lean.md) | 96 |
+| D. Model checking | G16 | [model-checking.md](model-checking.md) | 38 |
+| E. Instruction models | G17 | [instruction-models.md](instruction-models.md) | 37 |
+| F. Performance | G9, G18 | [performance.md](performance.md), with the measurement in [performance-measurement.md](performance-measurement.md) | 27 |
+| L. The freeze, and the decision register | G19, G5 | [freeze.md](freeze.md) | 40 |
+| S. Core and text library | G7 | [stdlib-core.md](stdlib-core.md) | 71 |
+| S. Crypto, hosted runtime, networking | G7, G6 | [stdlib-hosted.md](stdlib-hosted.md) | 59 |
+| A, S, T. The reviewers' programs, the examples, the requests note | | [dogfood.md](dogfood.md) | 65 |
+| T. Command line, diagnostics, testing | G8, G5 | [tools-cli.md](tools-cli.md) | 73 |
+| T. Modules, editors, documentation | G8, G5 | [tools-modules.md](tools-modules.md) | 76 |
+| R. CI, releases, governance | G1 to G4 | [release.md](release.md) | 58 |
+
+Every file has the same eight sections: the finish line, where the stream
+stands, the remaining work as a table, the order, the decisions it needs,
+risks, what was done since the review, and what could not be determined.
+
+## How to read them
+
+- **They are a snapshot.** The tip moved by about thirty commits while they
+  were written. Changes that landed after `98c4b0fb3` are "in flight" in
+  these files; the road map's first section and its landed log say which
+  have landed since (#1145, #1137, #1170, #1180, #1185, #1187 among them).
+- **Paths that begin `S/` or `R/` are outside the repository.** `S` is the
+  working directory of the inventory and `R` the review's directory of
+  reports, probe programs and re-run tables. Neither is committed; the road
+  map's row A18 is to commit the probe sets.
+- **"My run" means a run by the inventory's author** with a compiler built
+  from `98c4b0fb3`, on darwin/arm64, usually on the default C build. The
+  machine was heavily loaded, so nothing in these files is a wall-clock
+  time: the performance files count instructions retired and peak memory.
+- **Other sessions are named by what they do**: the prover session, the
+  native-validation session, the library session, and the fix effort that
+  merges fixes through a gate run by hand. Each of the first three sent its
+  own list of what is open, and the inventories cite those lists as
+  witnesses beside what the tree shows.
+- **Sizes** are the road map's: S up to two days, M up to two weeks, L up
+  to two months, XL more.
+
+## What they did not do
+
+- Nothing was run under AddressSanitizer or UndefinedBehaviorSanitizer, and
+  no Go test suite was run: the states come from reading and from single
+  programs.
+- Nothing ran on Linux or under a WASI runtime as part of the method. One
+  inventory ran four linux/arm64 programs in a container and some WASI
+  modules under a WASI runtime, and says so.
+- The cost of native validation was measured for call chains and for one
+  small program that calls the library, not for the library itself.
+- The adversarial security review of the toolchain was stopped during the
+  review and is not part of any inventory.
+
+## Since the inventory
+
+The files are not edited after the fact. What is known to have changed
+or to be wrong in them, as of 2026-12-01:
+
+- **`backends-native.md`, rows NV-1 and NV-2.** The native-validation
+  session read rows NV-1 to NV-8 and found them correct, with two
+  updates. The two-way trap obligation (NV-1) is implemented on a branch
+  of its own and not landed: it turns four `compiler` tests red, because
+  the converse is undecided for equal bodies. With it, three rotation
+  functions of the library that are realized as one rotate instruction
+  are a `mismatch`: the Oak source traps at a count of zero and at a count
+  of the width or more, and the instruction does not. For NV-2, the
+  callee is recorded in the verdict and `--verified` refuses it; what is
+  open is only the label of the caller. Reported by that session; not
+  re-run.
+- **`prover.md`, line 18 and rows PE-15 and X1.** The default mode no
+  longer races on the clock (#1190), and the prover written in Oak
+  refuses 3 of 267 files of theorems whole, not 78 (#1201). The prover
+  session's order from here is in the road map's §4 B.
+- **`tools-modules.md`.** Found after the file was written: two megabytes
+  of `[` end `oak vet` and the language server with a stack overflow in
+  the parser, which has no nesting limit (item SF-11 of
+  `language-types.md`; in work); and the tour names a flag that does not
+  exist, `oak mod api -o` (in work).
+- **`language-memory.md`, row A7, and `dogfood.md`, row N1.** Both closed
+  on 2026-12-01 (#1200, #1206).
+- **`performance.md`, rows PERF-19 and PERF-20.** Both closed on
+  2026-12-01 (#1203, #1204).
+- **The road map's row A19** named two things in the first version of
+  this inventory's summary: the defects found after the review (D1 to
+  D18), which is what these files mean by it, and the reviewers' nine
+  programs as a suite, which is row A21 now.

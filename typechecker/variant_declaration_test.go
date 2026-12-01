@@ -49,11 +49,15 @@ func variantExpressionIn(node any) *ast.VariantExpression {
 // VariantNames reports the declaration of every constructor the checker
 // accepted (docs/spec/30-adts-patterns.md sections 1a and 2), with or
 // without a symbol. Two constructors have no symbol: one of an
-// instantiation whose argument has no name (`Opt[[2]u8]`), and a shorthand
-// the checker resolved with no expected type, as the only sum type that has
-// the variant. Both used to report nothing, and the interpreter then looked
-// the variant's name up among the sum types, where `Gate.Some` beside
-// `Opt.Some` left it without an answer.
+// instantiation whose argument nothing names, an anonymous shape
+// (`Opt[{ a: u8 }]`), and a shorthand the checker resolved with no expected
+// type, as the only sum type that has the variant. Both used to report
+// nothing, and the interpreter then looked the variant's name up among the
+// sum types, where `Gate.Some` beside `Opt.Some` left it without an answer.
+//
+// An array, a view, a span and a function type have no name either, and an
+// instantiation at one had no symbol until its argument was spelled
+// (structural_atoms.go): `Opt[[2]u8]` is `Opt_arr_u8_2`.
 func TestVariantNamesReportTheDeclarationWithoutASymbol(t *testing.T) {
 	source := `
 Opt[T]: type = Some: T | None
@@ -63,7 +67,8 @@ Two: type = Shared | Other
 Color: type = Red | Green
 
 named: (x: u8): Opt[u8] = .Some(x)
-unnamed: (x: u8): Opt[[2]u8] = .Some([2]u8{ x, x })
+spelled: (x: u8): Opt[[2]u8] = .Some([2]u8{ x, x })
+unnamed: (x: u8): Opt[{ a: u8 }] = .Some({ a: x })
 gate: (): Gate = .Some
 first: (): One = .Shared
 second: (): Two = .Shared
@@ -74,6 +79,10 @@ inferred: (): Color {
 `
 	program := parseProgram(source)
 	tc := setupTypeChecker(source)
+	// The compiled lanes lay out no anonymous shape (docs/spec/90-backend.md
+	// section 5b); the interpreter builds the value, and it is the
+	// interpreter that reads a constructor's declaration.
+	tc.SetCompiledLaneChecks(false)
 	tc.CheckProgram(program)
 	if errs := tc.Errors(); len(errs) != 0 {
 		t.Fatalf("check: %v", errs)
@@ -85,6 +94,7 @@ inferred: (): Color {
 	// and of the symbol otherwise (object.Environment.VariantResolution).
 	want := map[string]names{
 		"named":    {"Opt_u8", "Opt"},
+		"spelled":  {"Opt_arr_u8_2", "Opt"},
 		"unnamed":  {"", "Opt"},
 		"gate":     {"Gate", ""},
 		"first":    {"One", ""},

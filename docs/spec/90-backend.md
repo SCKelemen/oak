@@ -1189,6 +1189,39 @@ Skip`) is the same pointer as a member of the payload union. The
 constructor takes it, a match arm binds it, and the arm calls it through
 the binder.
 
+A function type that is an **element** has no name to write a declarator
+around. An owned array stores its elements, a view and a span point at
+them, their helpers return and take one, and a variadic parameter collects
+its arguments in a view: `fs: [2](i32) -> i32 = [inc, dec]`,
+`steps: [](u8) -> u8`, `rest: ...(u8) -> u8`. There the element is spelled
+by a typedef of the same pointer, written once at file scope the first time
+it is needed (`codegen/function_types.go`):
+
+```c
+typedef u8 (*oak_0fnptr_u8_to_u8)(u8);
+typedef struct oak_arr_oak_0fnptr_u8_to_u8_2 { oak_0fnptr_u8_to_u8 v[ 2 ]; } oak_arr_oak_0fnptr_u8_to_u8_2;
+```
+
+The name is `fnptr`, the C spellings of the parameters, `to` and the C
+spelling of the result, made a fragment as an element's is ("Container
+names", below), behind `oak_0`: a digit where an Oak name would start, so
+no function or type of a program is spelled like it. Two function types
+share the name exactly when their operands have the same C types. An
+operand that is itself a function type is named the same way, and a record
+or a sum among the operands that is defined further down is named ahead of
+its definition (§6c). The containers are named after the typedef as after
+any element. A function type that has a declarator keeps it, as a
+parameter, a local, a field and a payload, so the C of a program with no
+function-typed element is what it was; the two spellings are one C type,
+and a value passes between them unconverted. Before this an element of
+function type was spelled `void`, and a program that had one stopped in the
+C compiler.
+
+A function type as the **result** of a function is still emitted as
+`void`: `pick: (x: u8): (u8) -> u8`. A call the inliner replaces never
+reaches the C function. Any other call stops in the C compiler, and so
+does an owned array of such functions.
+
 A capturing closure requires an explicit environment representation whose storage lifetime has been established by ownership/effect analysis.
 
 The backend may not silently heap-promote escaping captures.
@@ -1325,8 +1358,9 @@ unless the emitter may define that spelling itself, and then
 `oak_0_<name>`. The digit sits where an Oak identifier would begin, so no
 Oak name produces an escaped spelling and nothing is reserved for it;
 lifted literals (`oak_0lit_<n>`), the labels of addressed globals
-(`oak_0g_<name>`) and methods (`oak_6Handle_merge`, §13) use the same
-device, and the underscore after the zero keeps the escape apart from
+(`oak_0g_<name>`), the pointer types of function-typed elements
+(`oak_0fnptr_u8_to_u8`, §9) and methods (`oak_6Handle_merge`, §13) use the
+same device, and the underscore after the zero keeps the escape apart from
 them. The spellings the emitter may define are
 
 - the helpers and built-in types with a fixed name: `assert`, `store`,
@@ -1427,8 +1461,9 @@ agree.
 unchanged. The elaborator's package-qualified names, the encoded names of
 specializations and the compiler's temporaries contain `__`
 (`oak_std__option_uor`, `oak__scrutinee_0`, `__oak_tail_0`), which no user
-identifier may (`83-modules.md` §7); a lifted literal and a method begin
-with a digit. Oak keywords (`struct`, `type`) cannot be identifiers at all.
+identifier may (`83-modules.md` §7); a lifted literal, the pointer type of
+a function-typed element and a method begin with a digit. Oak keywords
+(`struct`, `type`) cannot be identifiers at all.
 
 **Names the FFI binds** (`92-ffi.md` §2.3, §2.9) are C's own spellings and
 are never mapped. An export's wrapper is defined under its symbol. An
@@ -1840,7 +1875,8 @@ evaluated once, the helper traps unless `lo <= hi <= len`, and the result
 is the same struct, so the slice keeps its access mode
 (`50-borrowing.md` §7) whatever the element is: a scalar, a record or a
 tagged union of another package (`oak_slab__SlabSlot`), an atomic cell
-(`_Atomic u32`), a foreign pointer (`void *`).
+(`_Atomic u32`), a foreign pointer (`void *`), a function value
+(`oak_0fnptr_u8_to_u8`, §9).
 
 ## 13. Methods on ADT receivers
 
@@ -1969,15 +2005,22 @@ compiler prefers. The backend closes the gap at every statement position
 - **Groups.** The operands of an operator, the receiver and arguments of a
   call, the elements of an array literal, the fields of a record literal,
   the operands of an index and the bounds of a slice form one
-  *unsequenced group*: siblings C may reorder.
+  *unsequenced group*: siblings C may reorder. The callee of a call is a
+  member only when the call evaluates it: a receiver, an element of a
+  table of functions. A name is not one, whether it names a function or a
+  form the backend lowers by its spelling: a member of a compiler-known
+  library, with its bracket or without (`c.own[u8]`, `c.msg_send[(c.Int)
+  -> c.Ptr]`, `c.disown`, `arm64.clz32`). Such a name has no C expression;
+  the arguments of the form are its group, as a call's are.
 - **Sensitivity.** A member is *effectful* when it contains a call the C
   compiler may move — a program function, a method, an extern, an atomic
   or runtime builtin, or any callee the backend does not know — and
   *sensitive* when it is effectful, or reads a global, or reads a
   variable an effectful sibling may write through a span, an address
-  argument or a method receiver. Casts, conversions, checked arithmetic,
-  float intrinsics, `len`, borrow constructions, layout queries and plain
-  reads no sibling can write are pure and stay inline.
+  argument or a method receiver. Casts, conversions (the `c.T(x)` of
+  `92-ffi.md` §2.2 among them), checked arithmetic, float intrinsics,
+  `len`, borrow constructions, layout queries and plain reads no sibling
+  can write are pure and stay inline.
 - **Sequencing.** When a group has two or more sensitive members, each is
   evaluated into a temporary `T oak__seq_N = member;` before the
   statement, in source order — a member's own inner temporaries first —
@@ -1985,6 +2028,20 @@ compiler prefers. The backend closes the gap at every statement position
   recorded for the member (`TypeChecker.ExpressionTypeAt`, keyed by
   position so lowering's rewrites keep it); a member with no C spelling
   falls back to `__typeof__`, which the golden corpus keeps at zero.
+- **Forms lowered in place.** A library call that is not a conversion (an
+  instruction function of `arm64` or `simd`, `c.disown(b)`) is lowered
+  where it stands and is never a temporary. When the members beside it
+  are evaluated ahead of the statement, each operand of it that has an
+  effect, can trap, or reads what a sibling may write is evaluated in the
+  form's place among them, and the form reads the temporaries: in
+  `three(a(), arm64.clz32(b()), d())` the calls run a, b, d. A form whose
+  lowering names an operand twice takes it as the parameter of a helper
+  (`c.borrow_string(p)`, `92-ffi.md` §2.7.4), so the operand is evaluated
+  once however it is written. The name of a form that reaches a temporary
+  all the same stops the build with an internal error at the form's
+  place. Not yet ordered: what such a call does itself (a barrier of
+  `arm64`, the bounds check of a `simd` load) against its siblings, and an
+  operand of it in a group where no other two members are sequenced.
 - **Conditional contexts.** Nothing is hoisted out of a match arm or the
   right operand of `&&`/`||`. When one of them needs sequencing, the
   construct is emitted in statement form — `T t;` then `if ( c ) { ...
@@ -2021,7 +2078,12 @@ compiled C to the specified value for every construct above and for the
 expression that exposed the gap; `compiler/e2e_match_value_position_test.go`
 crosses every expression context with every statement-only shape and
 requires each program to agree with the interpreter or be refused with a
-located error.
+located error; `compiler/e2e_foreign_arguments_test.go` crosses the forms
+lowered by name (the foreign forms of `92-ffi.md`, the atomic operations,
+the layout queries, an instruction function of each library) with every
+shape of argument, a call, a conditional, a match, a block and a field of
+a call's result among them, and requires each program to build and to
+agree with the same program with its operands bound to locals first.
 
 ## 16. The optimization system
 

@@ -130,15 +130,24 @@ Lamp: protocol = {
 lamp_never_open: theorem (s: LampState) { s != .Open }
 `
 
-	// A sum type instantiated at an argument that has no name, so that the
-	// checker gives the instantiation no symbol (typechecker.typeAtom),
-	// alone and nested in another, beside a second sum type whose variants
-	// are named alike. unnamed_is_never_some is false: a = 1 is a Some.
+	// A sum type instantiated at an argument that has no name, alone and
+	// nested in another, beside a second sum type whose variants are named
+	// alike. An array is identified by its spelling and the instantiation
+	// has a symbol (typechecker/structural_atoms.go); nothing names an
+	// anonymous shape, so the checker gives Opt[{ v: u8 }] no symbol
+	// (typechecker.typeAtom). unnamed_is_never_some is false: a = 1 is a
+	// Some.
 	unnamedInstance = `
 Opt[T]: type = Some: T | None
 Gate: type = Some | Shut | None
 
 pair: (a: u8): Opt[[2]u8] = a < u8(128) ? .Some([2]u8{ a, a }) | .None
+
+shaped: (a: u8): Opt[{ v: u8 }] = a < u8(128) ? .Some({ v: a }) | .None
+
+held: (o: Opt[{ v: u8 }]): u8 = o ?
+  | .Some(shape) => shape.v
+  | .None => u8(0)
 
 first: (o: Opt[[2]u8]): u8 = o ?
   | .Some(items) => items[0]
@@ -153,6 +162,7 @@ depth: (o: Opt[Opt[[2]u8]]): u8 = o ?
 gate: (n: u8): Gate = n == u8(0) ? .None | (n == u8(1) ? .Shut | .Some)
 
 unnamed_roundtrip: theorem (a: u8) { first(pair(a)) == (a < u8(128) ? a | u8(0)) }
+shaped_roundtrip: theorem (a: u8) { held(shaped(a)) == (a < u8(128) ? a | u8(0)) }
 unnamed_is_never_some: theorem (a: u8) { first(pair(a)) == u8(0) }
 nested_depth: theorem (a: u8) { depth(deep(a)) == (a < u8(100) ? u8(2) | (a < u8(200) ? u8(1) | u8(0))) }
 gate_follows: theorem (n: u8) { (gate(n) == Gate.None) == (n == u8(0)) && (gate(n) == Gate.Some) == (n > u8(1)) }
@@ -350,12 +360,15 @@ func TestSharedVariantNamesKeepTheirCheckedTypes(t *testing.T) {
 			"never_runs":   {"refuted", "invariant fails at the reachable state Running with "},
 			"token_exists": {"decided", "step at the bit level"},
 		}},
-		// The checker gives these instantiations no symbol, so it recorded
+		// The checker gave these instantiations no symbol, so it recorded
 		// no resolution for their constructors, and the interpreter fell
 		// back on the variant's name: every theorem that builds one was
 		// left open with "cannot infer unique type for variant: .Some".
+		// An instantiation at an array has a symbol now, and one at an
+		// anonymous shape still has none.
 		{"an instantiation without a symbol", unnamedInstance, map[string][]string{
 			"unnamed_roundtrip":     {"decided", "all 256 cases"},
+			"shaped_roundtrip":      {"decided", "all 256 cases"},
 			"unnamed_is_never_some": {"refuted", "counterexample a = 1"},
 			"nested_depth":          {"decided", "all 256 cases"},
 			"gate_follows":          {"decided", "all 256 cases"},

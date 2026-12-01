@@ -84,6 +84,12 @@ and cross as `u16` bit patterns.
 `c.Size(x: u32)` is injective but its inverse is a checked narrowing, which is
 not provided in v1 — keep lengths in `u32` on the Oak side.
 
+The operand of a conversion is any expression of the Oak type: a call, a
+conditional, a match. It is evaluated once, and the conversion is a cast
+and nothing else, so it stands where its operand stands in the order of
+evaluation (`10-syntax.md` §3d): in `write(fd(), c.Int(flags()), n())` the
+calls run in the order written (`90-backend.md` §15).
+
 ### 2.3 Extern bindings
 
 An extern binding is an ordinary declaration-form function whose definition is
@@ -589,7 +595,8 @@ What the proven shape buys:
   is C-callable as is. `oak build --header out.h` (`Compilation.EmitHeader()`)
   emits the C header of the exported surface: the generated C's typedefs,
   every declared type in dependency order with its layout assertions —
-  records, tagged unions, array wrappers, views and spans — emitted by the
+  records, tagged unions, array wrappers, views and spans, and the pointer
+  type of a function-typed element (`90-backend.md` §9) — emitted by the
   same emitters as the C file so the two cannot disagree, and one prototype
   per `pub` function (private functions, helpers, globals, and bodies are not
   part of the surface). A consumer includes the header and links the
@@ -773,6 +780,15 @@ representation every view and span already has, so every existing helper
 allocation. The interpreter has no foreign memory and rejects the forms
 with the diagnostic it gives an extern call (§4).
 
+`p` and `n` are operands like a call's arguments: any expression of the
+type, evaluated once each, `p` before `n` (`10-syntax.md` §3d). The name
+`c.borrow[T]` is not an operand; it is the spelling the backend lowers
+(`90-backend.md` §15). `c.borrow_string(p)` lowers to a helper call,
+`oak_borrow_string( p )`, which builds the view from its parameter and the
+scanned length: the lowering names the pointer twice and the program's
+operand is evaluated once, so a view's base and its length are always of
+the same string.
+
 #### 2.7.5 Beyond one block
 
 A borrow ends with its block. An owner that holds a foreign allocation
@@ -864,7 +880,8 @@ later require the pair.
 
 `Buffer[T]` lowers to the span struct `{ T *base; u32 len }`; `c.own` fills
 it, `view(&b)`/`span(&b)` copy the pair into the view or span struct,
-`len(b)` reads `len`, and `c.disown(b)` reads `base`. No copy of the
+`len(b)` reads `len`, and `c.disown(b)` reads `base`. The operands of
+`c.own` are evaluated as those of `c.borrow` are (§2.7.4). No copy of the
 memory, no allocation, no destructor. Every element access goes through
 the bounds-checked view and span helpers against `n`. The interpreter has
 no foreign memory and rejects `c.own` and `c.disown`.
@@ -1405,7 +1422,11 @@ lowers every send to a cast and a call:
 
 Each C spelling comes from the same table extern prototypes use, so the cast
 is precisely the prototype an extern binding of `(c.Ptr, c.Ptr, params) ->
-ret` would have declared. The runtime library itself is not a link input
+ret` would have declared. The receiver, the selector and the arguments are
+evaluated once each, in the order written, and each may be any expression
+of its type, another send among them: `[[NSString alloc]
+initWithUTF8String:]` is one send whose receiver is a send
+(`90-backend.md` §15). The runtime library itself is not a link input
 Oak names: the framework the module declares (`framework Foundation`,
 `framework Metal`; `83-modules.md` §4.6) brings `libobjc` with it. A program
 without message sends emits no mention of `objc_msgSend`.

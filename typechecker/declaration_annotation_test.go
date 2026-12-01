@@ -38,6 +38,12 @@ func TestDeclarationAnnotationSpellsBindingTypes(t *testing.T) {
 		"view":               {&ArrayType{ElementType: &StringType{}, IsSlice: true, Length: -1}, "[]string"},
 		"span":               {&ArrayType{ElementType: &SimdType{Name: "U8x16"}, IsSpan: true, Length: -1, Align: 16}, "[* align 16]simd.U8x16"},
 		"array of arrays":    {&ArrayType{ElementType: &ArrayType{ElementType: option, Length: 2}, Length: 3}, "[3][2]Option[u8]"},
+		// An instance at an argument that has no name is its application
+		// over the argument's own syntax (structural_atoms.go).
+		"instance over a view":      {&GenericType{Name: "Option", TypeArgs: []Type{&ArrayType{ElementType: u8, IsSlice: true, Length: -1}}}, "Option[[]u8]"},
+		"instance over an array":    {&GenericType{Name: "Option", TypeArgs: []Type{&ArrayType{ElementType: option, Length: 2}}}, "Option[[2]Option[u8]]"},
+		"instance over a function":  {&GenericType{Name: "Option", TypeArgs: []Type{&FunctionType{Parameters: []Type{u8}, ReturnType: &UnitType{}}}}, "Option[(u8) -> ()]"},
+		"instance over an instance": {&GenericType{Name: "Result", TypeArgs: []Type{&ArrayType{ElementType: u8, IsSpan: true, Length: -1}, option}}, "Result[[*]u8, Option[u8]]"},
 		// The names typeExpressionFor already spelled.
 		"scalar":       {u8, "u8"},
 		"Bool":         {&BoolType{}, "Bool"},
@@ -59,10 +65,11 @@ func TestDeclarationAnnotationSpellsBindingTypes(t *testing.T) {
 // A type without type syntax leaves the binding unannotated.
 func TestDeclarationAnnotationOfUnspelledTypes(t *testing.T) {
 	u8 := &PrimitiveType{Name: "u8"}
-	view := &ArrayType{ElementType: u8, IsSlice: true, Length: -1}
+	shape := &RecordType{Fields: map[string]Type{"a": u8}, Order: []string{"a"}}
 	for name, typ := range map[string]Type{
 		"open record":                   &RecordType{Fields: map[string]Type{"a": u8}, Open: true, Row: "r"},
-		"instance over a view":          &GenericType{Name: "Option", TypeArgs: []Type{view}},
+		"instance over a shape":         &GenericType{Name: "Option", TypeArgs: []Type{shape}},
+		"instance over a type variable": &GenericType{Name: "Option", TypeArgs: []Type{&ArrayType{ElementType: &TypeVar{}, Length: 2}}},
 		"function over a type variable": &FunctionType{Parameters: []Type{&TypeVar{}}, ReturnType: u8},
 	} {
 		t.Run(name, func(t *testing.T) {
