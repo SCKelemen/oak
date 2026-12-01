@@ -9,6 +9,9 @@ on:
   pull_request:
     branches: [ main, master, specification ]
 
+permissions:
+  contents: read
+
 # Admit one complete push matrix per branch, including its compatibility checks.
 # For PRs the job-level groups below cancel superseded validation shards.
 concurrency:
@@ -16,6 +19,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Fast correctness, docs, LSP, prover B9 soundness, and workflow security gate
+  # (~2 minutes) so every push and pull request gets an immediate verdict while
+  # the full race shards run.
+  fast-gate:
+    name: Fast Gate (vet, docs, LSP, B9 soundness, workflows)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+    - name: Set up Go
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      with:
+        go-version: '1.27.1'
+
+    - name: Verify dependencies and vet core packages
+      run: |
+        go mod verify
+        go vet . ./lsp/... ./prove/... ./modules/... ./diagnostic/... ./tools/lanes/...
+
+    - name: Docs, spec integrity, CLI drift, editors, and workflow security gates
+      run: |
+        go test -count=1 . -run '^(TestWorkflowsSecurity|TestDocsCLI|TestDocsREADME|TestDocsTour|TestDocsProving|TestSpecTablesAreRectangular|TestSpecIndexCoversAllSpecFiles|TestSpecSectionHeadingsAreUnique|TestGoSpecCitationsResolve|TestDocsSpecRelativeLinksResolve|TestFixedSpecExamplesCompile|TestReadmeHelloWorld|TestVSCodeExtensionManifestAndGrammars|TestAppValidates)'
+        go test -count=1 ./compiler -run '^TestStatusFeatureInventoryIsClosed$'
+        go test -count=1 ./diagnostic -run '^TestCodeRegistry'
+        go test -count=1 ./typechecker -run '^TestAuthoritativeSyntax'
+
+    - name: LSP server race suite
+      run: go test -race -count=1 ./lsp/...
+
+    - name: Prover B9 false-theorem soundness battery, 50-run determinism, and u128
+      run: go test -count=1 ./prove -run '^(TestSoundnessFalseTheoremBattery|TestProverFiftyRunDeterminism|TestU128|TestInvariantRows|TestShiftCount|TestProjectionRequiresTotality)'
+
+    - name: Module archive-pin cache security
+      run: go test -count=1 ./modules
+
   test:
     concurrency:
       group: ${{ github.workflow }}-test-${{ matrix.go-version }}-${{ matrix.shard }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
@@ -40,10 +80,9 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
-
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: ${{ matrix.go-version }}
 
@@ -51,15 +90,22 @@ jobs:
       run: go mod verify
 
     # The protocol tests model-check their generated TLA+ modules when a TLC
-    # jar is present (compiler/e2e_protocol_array_test.go); give them one.
+    # jar is present (e2e_protocol_*, protocol_refine_test.go, quint_golden_test.go).
+    # Use the vendored TLC 1.8.0 jar verified against its recorded SHA-256 rather
+    # than an unpinned latest download, and install Java only on shards that run TLC.
     - name: Set up Java for TLC
-      uses: actions/setup-java@v4
+      if: matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest'
+      uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
       with:
         distribution: temurin
         java-version: '21'
 
-    - name: Install TLC
-      run: curl -fsSL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
+    - name: Verify vendored TLC jar
+      if: matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest'
+      run: |
+        set -euo pipefail
+        echo "1a2d48d60fe1417e0d50f045da927221d83eb7be935fbd36eee11ac80f053621  experiments/verification-poc/tools/tla2tools.jar" | sha256sum --check --strict
+        cp experiments/verification-poc/tools/tla2tools.jar /tmp/tla2tools.jar
 
     # Translation validation of the trusted core on rv64
     # (codegen/translation_validation_test.go) compiles the prelude helpers
@@ -84,15 +130,18 @@ jobs:
 
     - name: Run tests
       env:
-        OAK_TLA2TOOLS_JAR: /tmp/tla2tools.jar
+        OAK_TLA2TOOLS_JAR: ${{ (matrix.shard == 'e2e-k-r' || matrix.shard == 'compiler-rest-n-z' || matrix.shard == 'packages-rest') && '/tmp/tla2tools.jar' || '' }}
         # The packages-rest shard installed the RISC-V GNU toolchain above; the
         # rv64 translation validation must run there, not skip.
         OAK_REQUIRE_RV64_GCC: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
         # The packages-rest shard runs the review's regression corpus
         # (regressions/README.md). Its build, sanitizer and prove lanes need
         # cc and a clang with both sanitizer runtimes, which the runner image
-        # has; a lane that cannot run must fail there, not skip.
+        # has; a lane that cannot run must fail there, not skip. Enforce strict
+        # empty-ledger checking so known failures never silently accumulate (G3).
         OAK_REQUIRE_REGRESSION_LANES: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
+        OAK_REGRESSIONS_STRICT: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
+        OAK_REGRESSIONS_EMPTY_LEDGER: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
       run: |
         case "${{ matrix.shard }}" in
           root-*|packages-rest) python3 .github/scripts/package_shards.py "${{ matrix.shard }}" ;;
@@ -159,15 +208,14 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
-
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: '1.27.1'
 
     - name: Set up Zig
-      uses: mlugg/setup-zig@v2
+      uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
       with:
         version: 0.15.1
 
@@ -205,10 +253,9 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
-
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: '1.27.1'
 
@@ -238,10 +285,9 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
-
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: '1.27.1'
 
@@ -265,7 +311,7 @@ jobs:
 
     - name: Restore pinned Herd build
       id: herd-cache
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.opam
         key: herdtools7-${{ env.HERDTOOLS7_COMMIT }}-ocaml-${{ env.HERDTOOLS7_OCAML }}-${{ runner.os }}-${{ runner.arch }}
