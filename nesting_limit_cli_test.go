@@ -11,20 +11,26 @@ import (
 	"github.com/SCKelemen/oak/parser"
 )
 
-// The parser's two limits on every command that compiles source
+// The parser's limits on every command that compiles source
 // (docs/spec/10-syntax.md section 15). The review's inputs ended each of
 // these commands with a Go stack overflow, which cannot be recovered: two
 // megabytes of `[`, three million parentheses, two million unary operators
 // and a chain of half a million field accesses. A hundred thousand of each
 // is enough here, because the commands run on a stack of 64 MiB, one
-// sixteenth of what a goroutine may have.
+// eighth of what a goroutine's stack can grow to.
 
-// commandStack is the stack every command of these tests runs on.
+// commandStack is the stack every command of these tests runs on, but the
+// one that reads a chain of early returns as long as its limit allows.
 const commandStack = 64 << 20
 
 // onCommandStack runs f with the goroutine stack limited to commandStack.
 func onCommandStack(f func()) {
-	previous := debug.SetMaxStack(commandStack)
+	onStack(commandStack, f)
+}
+
+// onStack runs f with the goroutine stack limited to size bytes.
+func onStack(size int, f func()) {
+	previous := debug.SetMaxStack(size)
 	defer debug.SetMaxStack(previous)
 	f()
 }
@@ -120,9 +126,7 @@ func clipOutput(output string) string {
 // parser, on the same stack, and the program it builds runs. The limit
 // leaves the value of a top-level function two levels fewer than it has
 // (the function is level 1 and its value level 2), for parentheses and for
-// the operators of a chain alike, and about four fifths as many guard
-// clauses in a row, whose lowering nests each under the one before it
-// (section 2e).
+// the operators of a chain alike.
 func TestNestingAtTheLimitCompiles(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler")
@@ -141,11 +145,6 @@ func TestNestingAtTheLimitCompiles(t *testing.T) {
 		}},
 		{"a chain of conditionals", limit - 2, func(n int) string {
 			return "pick: (c: Bool): i32 = " + strings.Repeat("c ? 1 | ", n) + "42\nmain: (): i32 = pick(false)\n"
-		}},
-		// A guard clause is five nodes of the lowered tree, and the body
-		// of a top-level function may be four for each level left to it.
-		{"guard clauses", (4*(limit-1) - 6) / 5, func(n int) string {
-			return "pick: (c: Bool): i32 {\n" + strings.Repeat("  c ? { return 1 } | {}\n", n) + "  42\n}\nmain: (): i32 = pick(false)\n"
 		}},
 	}
 	for _, program := range programs {
@@ -178,6 +177,100 @@ func TestNestingAtTheLimitCompiles(t *testing.T) {
 				t.Errorf("one unit past the limit: exit status %d, want 1 and %s alone:\n%s", status, parser.CodeNestingLimit, clipOutput(output))
 			}
 		})
+	}
+}
+
+// guardClauses is a function of n guard clauses one after another, which
+// answers i+1 for the argument i that clause i tests and 0 for any other.
+func guardClauses(n int) string {
+	var source strings.Builder
+	source.WriteString("pick: (x: u32): u32 {\n")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&source, "  x == u32(%d) ? { return u32(%d) }\n", i, i+1)
+	}
+	source.WriteString("  u32(0)\n}\n")
+	return source.String()
+}
+
+// TestGuardClausesInARowCompile: a run of guard clauses is flat in the
+// source. The statements follow one another, and the nesting is what the
+// lowering of early returns makes of them (section 2e), so the nesting
+// limit does not count it. Two thousand guard clauses in a row, about twice
+// as many as the limit has levels, go through every pass behind the parser
+// on the same stack, and the program they build answers for the first
+// clause, for the last, and for an argument no clause tests.
+func TestGuardClausesInARowCompile(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler")
+	}
+	const clauses = 2000
+	if clauses < parser.MaxNestingDepth {
+		t.Fatalf("%d guard clauses are fewer than the nesting limit has levels", clauses)
+	}
+	program := guardClauses(clauses) + fmt.Sprintf(`
+main: (): i32 {
+  (pick(u32(0)) == u32(1) && pick(u32(%d)) == u32(%d) && pick(u32(%d)) == u32(0)) ? 42 | 1
+}
+
+holds: theorem (x: u8) { main() == 42 }
+`, clauses-1, clauses, clauses)
+	root := writeTree(t, map[string]string{"guards.oak": program})
+	t.Chdir(root)
+	out := filepath.Join(root, "guards")
+	for _, args := range [][]string{
+		{"vet", "guards.oak"},
+		{"prove", "--solver", "go", "guards.oak"},
+		{"build", "-o", out, "guards.oak"},
+	} {
+		var (
+			status int
+			output string
+		)
+		onCommandStack(func() { status, output = oak(t, args...) })
+		if status != 0 || len(errorLines(output)) != 0 {
+			t.Fatalf("oak %s: exit status %d\n%s", strings.Join(args, " "), status, clipOutput(output))
+		}
+	}
+	if status := exitCode(t, exec.Command(out).Run()); status != 42 {
+		t.Errorf("the program of %d guard clauses exits %d, want 42", clauses, status)
+	}
+}
+
+// TestEarlyReturnsPastTheirLimitAreOneError: what the lowering makes of a
+// run of early returns has a limit of its own, parser.MaxReturnChain guard
+// clauses in a row, because every pass behind the parser descends that
+// tree by recursion. One clause more is one error, at the clause, with the
+// code of the nesting limit, and the command exits as it does for any
+// syntax error. The lowering descends once for each clause it accepts, so
+// the commands run on a stack of 256 MiB here, half of what a goroutine's
+// stack can grow to.
+func TestEarlyReturnsPastTheirLimitAreOneError(t *testing.T) {
+	const limit = parser.MaxReturnChain
+	root := writeTree(t, map[string]string{
+		"long.oak": guardClauses(limit+1) + "\nmain: (): i32 = 0\n",
+	})
+	t.Chdir(root)
+	// Clause k is on line k+1, two columns in.
+	want := fmt.Sprintf("error[%s]: long.oak:%d:3: the early returns of this function nest what follows them deeper here than %d in a row would", parser.CodeNestingLimit, limit+2, limit)
+	for _, run := range []struct {
+		args   []string
+		status int
+	}{
+		{[]string{"vet", "long.oak"}, 1},
+		{[]string{"prove", "long.oak"}, 2},
+	} {
+		command := "oak " + strings.Join(run.args, " ")
+		var (
+			status int
+			output string
+		)
+		onStack(256<<20, func() { status, output = oak(t, run.args...) })
+		if status != run.status {
+			t.Errorf("%s: exit status %d, want %d\n%s", command, status, run.status, clipOutput(output))
+		}
+		if errors := errorLines(output); len(errors) != 1 || !strings.HasPrefix(errors[0], want) {
+			t.Errorf("%s: want one error, a line that begins %q, got %d:\n%s", command, want, len(errors), clipOutput(output))
+		}
 	}
 }
 

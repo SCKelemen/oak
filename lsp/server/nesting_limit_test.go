@@ -20,17 +20,27 @@ import (
 //
 // The test opens a document nested as deep as the parser accepts, changes
 // it to one nested a hundred times deeper, to one of a hundred thousand
-// mistakes, and back, and closes it. The server answers each change with
-// the diagnostics of that text, and a request after them, on a stack of
-// 64 MiB, one sixteenth of what a goroutine may have.
+// mistakes, to one of two thousand guard clauses in a row, which is flat
+// and draws nothing, and back, and closes it. The server answers each
+// change with the diagnostics of that text, and a request after them, on a
+// stack of 64 MiB, one eighth of what a goroutine's stack can grow to.
 func TestServerHoldsTheParsersLimits(t *testing.T) {
-	const limit = parser.MaxNestingDepth
+	const (
+		limit   = parser.MaxNestingDepth
+		clauses = 2000
+	)
 	nested := func(parentheses int) string {
 		return "package main\n\nmain: (): i32 = " + strings.Repeat("(", parentheses) + "0" + strings.Repeat(")", parentheses) + "\n"
 	}
 	atTheLimit := nested(limit - 2) // the function is level 1, its value level 2
 	pastTheLimit := nested(100 * limit)
 	mistakes := "package main\n\n" + strings.Repeat("}\n", 100000)
+	var guards strings.Builder
+	guards.WriteString("package main\n\npick: (x: u32): u32 {\n")
+	for i := 0; i < clauses; i++ {
+		fmt.Fprintf(&guards, "  x == u32(%d) ? { return u32(%d) }\n", i, i+1)
+	}
+	guards.WriteString("  u32(0)\n}\n\nmain: (): i32 = 0\n")
 
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "oak.mod"), "module example.com/app\n")
@@ -83,6 +93,11 @@ func TestServerHoldsTheParsersLimits(t *testing.T) {
 		if last := i == len(diags)-1; strings.Contains(fmt.Sprint(d["message"]), note) != last {
 			t.Errorf("diagnostic %d of %d: the note that the parser stopped belongs to the last one alone: %v", i+1, len(diags), d["message"])
 		}
+	}
+
+	// Statements that follow one another are not nested, however many.
+	if diags := change(guards.String()); len(diags) != 0 {
+		t.Fatalf("a document of %d guard clauses in a row draws %d diagnostic(s): %v", clauses, len(diags), diags[0])
 	}
 
 	if diags := change(atTheLimit); len(diags) != 0 {

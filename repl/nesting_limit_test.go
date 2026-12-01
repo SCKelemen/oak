@@ -13,14 +13,26 @@ import (
 // (docs/spec/10-syntax.md section 15). An input nested past the limit is
 // one error, as any input that does not parse is, and the session reads the
 // next line; an input of a hundred thousand mistakes is told about
-// parser.MaxSyntaxErrors of them. An input at the limit is evaluated. The
-// session runs on a stack of 64 MiB, one sixteenth of what a goroutine may
-// have: the review's three million parentheses ended the process.
+// parser.MaxSyntaxErrors of them. An input at the limit is evaluated, and
+// so is a function of guard clauses in a row, twice as many as the limit
+// has levels: statements that follow one another are not nested. The
+// session runs on a stack of 64 MiB, one eighth of what a goroutine's
+// stack can grow to: the review's three million parentheses ended the
+// process.
 func TestSessionHoldsTheParsersLimits(t *testing.T) {
-	const limit = parser.MaxNestingDepth
+	const (
+		limit   = parser.MaxNestingDepth
+		clauses = 2000
+	)
 	nested := func(parentheses int, value string) string {
 		return strings.Repeat("(", parentheses) + value + strings.Repeat(")", parentheses)
 	}
+	var guards strings.Builder
+	guards.WriteString("pick: (x: u32): u32 { ")
+	for i := 0; i < clauses; i++ {
+		fmt.Fprintf(&guards, "x == u32(%d) ? { return u32(%d) }; ", i, i+1)
+	}
+	guards.WriteString("u32(0) }")
 	previous := debug.SetMaxStack(64 << 20)
 	defer debug.SetMaxStack(previous)
 
@@ -33,8 +45,11 @@ func TestSessionHoldsTheParsersLimits(t *testing.T) {
 		nested(limit-3, "40 + 2"),
 		strings.Repeat(") ", 100000),
 		"7",
+		guards.String(),
+		fmt.Sprintf("pick(u32(%d))", clauses-1),
+		fmt.Sprintf("pick(u32(%d))", clauses),
 	}, "\n")+"\n")
-	if got, want := answers(stdout), []string{"", "42", "", "7", "\nGoodbye!"}; strings.Join(got, "|") != strings.Join(want, "|") {
+	if got, want := answers(stdout), []string{"", "42", "", "7", ": fn(u32) -> u32", fmt.Sprint(clauses), "0", "\nGoodbye!"}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("answers %q, want %q", got, want)
 	}
 	if strings.Contains(stdout, CONTINUATION_PROMPT) {
