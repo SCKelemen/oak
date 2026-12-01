@@ -9,9 +9,12 @@ on:
     branches: [specification]
     paths: ['benchmarks/stdlib/**', '.github/workflows/stdlib-benchmark.yml', 'compiler/**', 'codegen/**', 'stdlib/**']
   workflow_dispatch:
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
 
 jobs:
   smoke:
@@ -22,8 +25,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.27.1'
       # Correctness first: every Oak workload under ASan/UBSan with its
@@ -34,7 +37,7 @@ jobs:
       # never gate a merge; the artifact keeps raw samples and metadata.
       - name: Release timing smoke
         run: python3 benchmarks/stdlib/run.py --scale 0.25 --samples 5 --output benchmark-results/release.json --inspect benchmark-results/generated-c
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: stdlib-benchmark-${{ matrix.os }}
           path: benchmark-results/
