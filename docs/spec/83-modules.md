@@ -257,6 +257,14 @@ spelling of the callee. So the elaborator gives a function of the root
 package that is spelled like a builtin, and a binding of function type in
 any package, the internal name `0fn_<name>` (section 7) in its declaration
 and at every use, the way it gives every other package's members theirs.
+A function declared inside a body is called by its name as well, so it
+takes the name the same way, in any package, from its declaration to the
+end of its block, which is where it is in scope (`10-syntax.md` §3): `len`
+declared in a body is what `len(a)` calls there, where it used to be
+declared and never called, and before the declaration and after the block
+`len` is the builtin. A layout query's name is taken for
+it whether or not the function has a body. A function declared in a body
+under the name of a primitive type is `OAK-T1003`, as one of a package is.
 A diagnostic, the C symbol (`90-backend.md`, "C identifier mangling"), an
 API snapshot and the Lean extraction name the function as the program
 does.
@@ -773,7 +781,9 @@ the backend-owned `_neon_abi` or `_rvv_abi` suffix (`OAK-M0108`). Every
 internal package name contains `__` (`mangle_reserved`), so user code can
 never spell — or capture — an internal name. `0fn_<name>` begins with a
 digit, which no identifier does, and has no `__`, so it is neither a user's
-name nor a package member's. The suffix reservation likewise
+name nor a package member's; so does `0in<n>_<name>`, the name the checker
+keeps a generic function declared inside a body under (`20-types.md`
+§11.2). The suffix reservation likewise
 keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
 internal spelling.

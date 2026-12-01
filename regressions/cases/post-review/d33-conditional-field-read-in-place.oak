@@ -1,0 +1,21 @@
+// A conditional may stand where the record whose field is read stands. Each
+// arm is a block that yields a cursor over an array declared before the
+// conditional, and the element read through the cursor's view is 42. Found
+// after the review: the program passed `oak vet` and stopped in the C
+// compiler on OAK_UNSUPPORTED_INDEX_TARGET.
+// finding: library-language-requests-2026-11 D33
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Cursor[R]: type = struct { data: View[u8, R], pos: u32 }
+
+open[R]: (buf: View[u8, R]): Cursor[R] = Cursor { data: buf, pos: 0 }
+
+main: (): i32 {
+  flag: Bool = true
+  a: [4]u8 = [4]u8{ 1, 42, 3, 4 }
+  b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+  x: u8 = (flag ? { open(view(&a)) } | { open(view(&b)) }).data[1]
+  i32(x)
+}

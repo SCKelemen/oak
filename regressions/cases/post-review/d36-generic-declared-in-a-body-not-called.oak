@@ -1,0 +1,29 @@
+// A generic function declared inside a body changes nothing outside its
+// block: `main` calls the package's `pick` and returns 1. The inventory of
+// 2026-12-01 found every lane returning 2: the generic functions of a unit
+// were kept by the name the program wrote, so the declaration in `unused`,
+// which nothing calls, replaced the package's for every call checked after
+// it. `oak vet` accepted, `oak prove` decided a theorem that said 2, and
+// the build agreed with it.
+// finding: library-language-requests-2026-11 D36
+// roadmap: A13
+// probe: fixes/probes/batch8/local-generics/not_called.oak
+// frontend: accept
+// build: exit 1
+// sanitize: clean
+// prove: decided calls_the_packages
+// prove: refuted calls_the_bodys
+pick[T]: (x: T, y: T): T = x
+
+unused: (): u32 {
+  pick[T]: (x: T, y: T): T = y
+  u32(0)
+}
+
+calls_the_packages: theorem () { pick(u32(1), u32(2)) == u32(1) }
+
+calls_the_bodys: theorem () { pick(u32(1), u32(2)) == u32(2) }
+
+main: (): i32 {
+  i32_bits_u32(pick(u32(1), u32(2)))
+}

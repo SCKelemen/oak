@@ -102,6 +102,16 @@ func (lo *oakLowering) callApplicationArguments(callee *ast.FunctionStatement) (
 // lowering declines, a loop, or a trap that is not the constant false
 // leaves the bit in place. The answer is the callee's alone and is shared
 // through the purity memo; without one the bit is kept.
+//
+// The isolated lowering is compositional: a nested call to a pure finite
+// callee is an application whose trap bit is dropped only where that
+// callee never traps by this same judgment (callApplicationArguments), so
+// each callee's body is lowered once. Expanding nested calls instead costs
+// the number of call paths, which a diamond call graph of depth n makes
+// 2^n. An application's result is unconstrained, which admits every value
+// the callee returns, so a body that collects no trap over unconstrained
+// results collects none over the real ones; a trap that only the callee's
+// actual result would rule out keeps the bit.
 func (lo *oakLowering) calleeNeverTraps(callee *ast.FunctionStatement) bool {
 	if lo.pureMemo == nil || callee == nil || callee.Name == nil || callee.Body == nil {
 		return false
@@ -119,7 +129,7 @@ func (lo *oakLowering) calleeNeverTraps(callee *ast.FunctionStatement) bool {
 	sub.pureMemo = lo.pureMemo
 	sub.inlining = map[string]bool{callee.Name.Value: true}
 	sub.trapDomainTracked = true
-	sub.expandCallApplications = true
+	sub.abstractAllPureCalls = true
 	sub.bindAggregateParams(callee)
 	ok := false
 	if width, _, scalar := contractBits(callee.ReturnType); scalar {

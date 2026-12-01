@@ -20,7 +20,7 @@ by_id: (entry: Entry, key: Id[Account]): Ordering = cmp.compare(entry.id.raw, ke
 newest_first: (entry: Entry, key: u32): Ordering = cmp.compare(key, entry.revision)
 
 first_id_at_least: (rows: []Entry, raw: u32): u32 =
-  sort.sort_first_true(len(rows), fn(i: u32): Bool = rows[i].id.raw >= raw)
+  laws.checked_first_true(len(rows), fn(i: u32): Bool = rows[i].id.raw >= raw, u32(18))
 
 // Two linear scans over the payload give the expected insertion points.
 check_id: (entries: []Entry, raw: u32): () {

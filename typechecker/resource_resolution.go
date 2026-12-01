@@ -574,7 +574,7 @@ func (tc *TypeChecker) ResolveResourceDeclarations(declarations []ResourceProtoc
 // type parameters become variables (never resource types, so a contract
 // cannot mark a parameter whose type is the template's own parameter).
 func (tc *TypeChecker) templateSignature(name string) (*FunctionType, bool) {
-	template, isTemplate := tc.functionTemplates[name]
+	template, isTemplate := tc.templateInScope(name)
 	if !isTemplate || template == nil {
 		return nil, false
 	}

@@ -78,6 +78,23 @@ TestViewOrder: (): () {
   laws.law_comparator_views(keys[0:1], keys[1:2], keys, word_length_order, u32(7018))
 }
 
+// A lower bound in a borrowed schedule. Equal deadlines may be repeated.
+PropertyFirstTrueLaw: (data: []u8): () {
+  tape: [1]TestChoices
+  deadline: u32 = test_range(span(&tape), data, u32(1), u32(65535))
+  cut: u32 = test_range(span(&tape), data, u32(0), u32(5))
+  times: [8]u32
+  i: u32 = 0
+  while i < u32(6) {
+    times[i+u32(1)] = i < cut ? deadline-u32(1) | deadline
+    i = i+u32(1)
+  }
+  times[7] = deadline+u32(1)
+  window: []u32 = view(&times)[1:8]
+  at: u32 = laws.checked_first_true(len(window), fn(i: u32): Bool = window[i] >= deadline, u32(7019))
+  test_check_eq_u32(at, cut, u32(7020))
+}
+
 word_key_order: (word: u32, key: u16): Ordering =
   word < u32(key) ? .Less | (word == u32(key) ? .Equal | .Greater)
 

@@ -518,6 +518,21 @@ apply_charge_extra: (state_at: u32, mem: [*]u32, used: u32): () {
   } | { }
 }
 
+// The window starts at the parent's phase and ends after the child header.
+// Save the low result and read the high operands before installing the child.
+start_high_child: (mem: [*]u32, f: u32, op: u32, result: u32): () {
+  child: u32 = FRAME_WORDS - u32(3)
+  row: [*]u32 = subslice(mem, f + u32(3), child + u32(4))
+  row[4] = result
+  row[0] = u32(2)
+  xh: u32 = row[2]
+  yh: u32 = row[3]
+  row[child] = op
+  row[child + u32(1)] = xh
+  row[child + u32(2)] = yh
+  row[child + u32(3)] = u32(0)
+}
+
 bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
   result: u32 = BDD_FALSE
   sp: u32 = 1
@@ -593,12 +608,12 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
           }
         } | {
           phase == u32(1) ? {
-            mem[f + u32(7)] = result
-            mem[f + u32(3)] = u32(2)
             sp >= l.stack_cap ? {
+              mem[f + u32(7)] = result
+              mem[f + u32(3)] = u32(2)
               mem[l.state_at + STATE_EXCEEDED] = u32(1)
             } | {
-              push_frame(l, mem, sp, op, mem[f + u32(5)], mem[f + u32(6)])
+              start_high_child(mem, f, op, result)
               sp = sp + u32(1)
             }
           } | {

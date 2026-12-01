@@ -138,6 +138,58 @@ func (l *optIRLowerer) linearShape(t typechecker.Type, tok token.Token) (*optIRS
 	return &optIRShape{name: t.String(), object: obj, fields: []optIRShapeField{{"address", word}}}, nil
 }
 
+// A sum can outlive the storage that produced its active record. Carry
+// its integer fields as values in declaration order, including across calls.
+func linearRecordPayloadShape(owned *optIRShape, tok token.Token) (*optIRShape, error) {
+	if owned.object == nil || len(owned.object.fields) == 0 {
+		return nil, refuseOptIR(tok, "storage-backed sum payload %s is outside the Wasm profile", owned.name)
+	}
+	payload := &optIRShape{name: owned.name, payloadObject: owned}
+	for _, field := range owned.object.fields {
+		if field.layout.scalar == "" {
+			return nil, refuseOptIR(tok, "sum payload record %s has a non-integer field %s", owned.name, field.name)
+		}
+		payload.fields = append(payload.fields, optIRShapeField{name: field.name, shape: &optIRShape{leaf: field.layout.scalar}})
+	}
+	return payload, nil
+}
+
+func (l *optIRLowerer) packRecordPayload(e ast.Expression, shape *optIRShape, r *optir.Region, tok token.Token) (optIRValue, error) {
+	if literal, ok := e.(*ast.RecordLiteral); ok && literal.Extension == nil && len(literal.FieldOrder) == len(shape.fields) {
+		return l.lowerRecordLiteral(literal, shape, r)
+	}
+	value, err := l.lowerValueAs(e, shape.payloadObject, r)
+	if err != nil {
+		return optIRValue{}, err
+	}
+	out := optIRValue{shape: shape}
+	for _, field := range shape.payloadObject.object.fields {
+		addr := l.offset(r, tok, value.leaves[0], field.offset)
+		leaf := l.linearOp(r, optir.OpLinearLoad, field.layout.scalar, tok, []optir.ValueID{addr.ID}, field.layout.size)
+		out.leaves = append(out.leaves, leaf)
+	}
+	return out, nil
+}
+
+func (l *optIRLowerer) unpackRecordPayload(v optIRValue, r *optir.Region, tok token.Token) optIRValue {
+	owned := v.shape.payloadObject
+	addr := l.slot(r, tok, owned.object.size)
+	// An owned result exposes its padding to the host. A densely packed
+	// record, such as TextScalar, is fully initialized by the stores below.
+	fieldBytes := 0
+	for _, field := range owned.object.fields {
+		fieldBytes += field.layout.size
+	}
+	if fieldBytes != owned.object.size {
+		l.linearOp(r, optir.OpLinearZero, "()", tok, []optir.ValueID{addr.ID}, owned.object.size)
+	}
+	for i, field := range owned.object.fields {
+		dst := l.offset(r, tok, addr, field.offset)
+		l.linearOp(r, optir.OpLinearStore, "()", tok, []optir.ValueID{dst.ID, v.leaves[i].ID}, field.layout.size)
+	}
+	return optIRValue{shape: owned, leaves: []optir.Value{addr}}
+}
+
 func linearVectorShape() *optIRShape {
 	return &optIRShape{name: "simd.U8x16", vector: true, fields: []optIRShapeField{{"vector", &optIRShape{leaf: "v128"}}}}
 }

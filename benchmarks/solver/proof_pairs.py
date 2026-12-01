@@ -1,4 +1,4 @@
-"""Measure full Oak source-to-verdict requests for single-line specification laws."""
+"""Time source-to-verdict requests for selected laws and optionally their complete module."""
 
 import argparse
 import hashlib
@@ -31,18 +31,19 @@ def select_law(source, law):
     return "".join(lines).encode()
 
 
-def reference(oak, source, law, env):
+def reference(oak, source, names, env):
     command = [oak, "prove", "--solver", "self", "--cross", "go", source]
     output = subprocess.check_output(command, env=env)
     rows = output.splitlines(keepends=True)
     verdict = [row for row in rows if row.startswith(b"decided ")]
-    summary = b"oak prove: 1 decided\n"
-    agrees = b"oak prove: the Go ladder agrees on 1 of 1 rows\n" in rows
-    expected_name = [b"decided", law.encode()]
-    if (len(verdict) != 1 or verdict[0].split(b":", 1)[0].split() != expected_name
-            or summary not in rows or not agrees):
-        raise ValueError(f"no corroborated single verdict for {law}: {output!r}")
-    return verdict[0] + summary
+    count = len(names)
+    summary = f"oak prove: {count} decided\n".encode()
+    agreement = f"oak prove: the Go ladder agrees on {count} of {count} rows\n".encode()
+    expected = [[b"decided", name.encode()] for name in names]
+    actual = [row.split(b":", 1)[0].split() for row in verdict]
+    if not count or actual != expected or summary not in rows or agreement not in rows:
+        raise ValueError(f"unconfirmed verdicts for {source.name}: {output!r}")
+    return b"".join(verdict) + summary
 
 
 def run(binary, request, env):
@@ -68,6 +69,8 @@ def main():
                         default=Path(__file__).resolve().parents[2] / "spec/oak/lattice.oak")
     parser.add_argument("--law", action="append", dest="laws",
                         help="single-line theorem to time, repeat for more than one")
+    parser.add_argument("--full-source", action="store_true",
+                        help="also time one request containing all laws from the source file")
     parser.add_argument("--pairs", type=int, default=24)
     parser.add_argument("--seed", type=int, default=381743)
     args = parser.parse_args()
@@ -82,13 +85,18 @@ def main():
     orders = {}
     requests = {}
     result = {}
-    module = args.source.read_text()
+    source_bytes = args.source.read_bytes()
+    module = source_bytes.decode()
+    workloads = {law: (select_law(module, law), [law]) for law in laws}
+    if args.full_source:
+        names = re.findall(r"^(\w+)\s*:\s*theorem\b", module, re.MULTILINE)
+        workloads["full-source"] = (source_bytes, names)
+        laws.append("full-source")
     with tempfile.TemporaryDirectory() as tmp:
-        for law in laws:
-            selected = select_law(module, law)
+        for law, (selected, names) in workloads.items():
             path = Path(tmp) / (law + ".oak")
             path.write_bytes(selected)
-            requests[law] = (path, reference(args.oak, path, law, env))
+            requests[law] = (path, reference(args.oak, path, names, env))
             orders[law] = [0, 1] * (args.pairs // 2)
             rng.shuffle(orders[law])
             result[law] = {"source_sha256": hashlib.sha256(selected).hexdigest(),
