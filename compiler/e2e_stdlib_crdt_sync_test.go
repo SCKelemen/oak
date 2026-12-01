@@ -32,6 +32,12 @@ import (
 // that contain no forged message: the context is a vector, and a store
 // holds at most one entry per actor per element or key, so a store sized
 // to that bound never reports Full.
+//
+// The remove-wins traces add section 15.11: stability reports, the matrix
+// and rwset_forget_delta. There the model also compares, after every
+// operation and at every replica, what the set reads with the history of
+// adds and removes (checkReads), which is how a forgetting that changed a
+// read would show; TestE2EStdlibCrdtSyncForgetGuards shows that it does.
 
 const (
 	crdtSyncSeqMax = 1<<63 - 1
@@ -40,7 +46,8 @@ const (
 
 type crdtSyncConfig struct {
 	replicas, capacity, logCap, wire, scratch int
-	// kind: 0 add-wins set, 1 map of registers, 2 map of counters.
+	// kind: 0 add-wins set, 1 map of registers, 2 map of counters, 3
+	// remove-wins set with stability reports and forgetting (15.11).
 	kind int
 	// calm: no crashes, no sends from another counter than the acknowledged
 	// one, no short buffers and no message delivered to another replica
@@ -68,20 +75,59 @@ type crdtSyncReplica struct {
 	next, base  uint64
 	recs        []crdtSyncRec
 	acked, seen []uint64
+	// matrix: row k is the latest vector reported by replica k (15.11).
+	matrix []uint64
+}
+
+// crdtSyncEvent is one add or remove of a remove-wins set as the history
+// knows it: its dot, and the vector of its author just before it (what the
+// event observed).
+type crdtSyncEvent struct {
+	elem uint64
+	add  bool
+	dot  uint64
+	past []uint64
 }
 
 type crdtSyncModel struct {
-	cfg    crdtSyncConfig
-	reps   []*crdtSyncReplica
-	msgs   [][]byte
-	acks   [][]byte
-	inj    []byte
-	ops    []crdtOp
-	expect []uint64
-	lines  []string
-	forged bool
+	cfg  crdtSyncConfig
+	reps []*crdtSyncReplica
+	msgs [][]byte
+	acks [][]byte
+	// reports are the stability reports written so far; hist is every add
+	// and remove of a remove-wins trace.
+	reports [][]byte
+	hist    []crdtSyncEvent
+	inj     []byte
+	ops     []crdtOp
+	expect  []uint64
+	lines   []string
+	forged  bool
 	// Counters that show a trace exercised what it claims.
 	fulls, intervals, refusals, cuts, drops, stale, partial int
+	// forgets: calls that removed entries; blocked: calls on an absent
+	// element that holds entries, refused because one is not stable.
+	// during: the forgets made before the trace went quiet. blockedRows:
+	// refused because a member's row does not cover an entry; blockedOwn:
+	// refused only because a member reported events this replica lacks.
+	forgets, forgotten, blocked, during, blockedRows, blockedOwn int
+	// unsound, for TestE2EStdlibCrdtSyncForgetGuards only: the model with
+	// one guard of 15.11 removed (1: a member's own word may be ahead of
+	// this replica's vector; 2: one row may fail to cover the dot; 3: the
+	// forgetting is not logged). The history check must then fail.
+	unsound int
+}
+
+// crdtSyncUnsound is what a failed check panics with when a guard has
+// been removed on purpose.
+type crdtSyncUnsound string
+
+func (m *crdtSyncModel) fail(t *testing.T, format string, args ...any) {
+	t.Helper()
+	if m.unsound != 0 {
+		panic(crdtSyncUnsound(fmt.Sprintf(format, args...)))
+	}
+	t.Fatalf(format, args...)
 }
 
 func newCrdtSyncModel(cfg crdtSyncConfig) *crdtSyncModel {
@@ -92,6 +138,7 @@ func newCrdtSyncModel(cfg crdtSyncConfig) *crdtSyncModel {
 			vv:      make([]uint64, cfg.replicas),
 			acked:   make([]uint64, cfg.replicas),
 			seen:    make([]uint64, cfg.replicas),
+			matrix:  make([]uint64, cfg.replicas*cfg.replicas),
 		})
 	}
 	return m
@@ -187,6 +234,11 @@ func (m *crdtSyncModel) mutate(r int, op, x, y uint64) (code, q1, q2 uint64) {
 			return crdtOverflow, 0, 0
 		}
 		key = k<<32 | total
+	case 11, 12:
+		// A remove-wins event replaces the element's entries of both
+		// polarities; the add key is 2x + 1, the remove key 2x.
+		removed = withKey(func(e crdtEntry) bool { return e.key>>1 == x })
+		key = x<<1 | (12 - op)
 	}
 	if event {
 		if p.vv[r] >= crdtDotSeqMax {
@@ -207,6 +259,170 @@ func (m *crdtSyncModel) mutate(r int, op, x, y uint64) (code, q1, q2 uint64) {
 	}
 	m.record(p, live, removed)
 	return crdtOk, q1, uint64(len(removed))
+}
+
+// stable is section 15.11: every row of the matrix covers the dot, and no
+// row's own word is ahead of this replica's vector.
+func (m *crdtSyncModel) stable(p *crdtSyncReplica, dot uint64) bool {
+	rows, own := m.unstable(p, dot)
+	switch m.unsound {
+	case 1:
+		return rows == 0
+	case 2:
+		return rows <= 1 && own == 0
+	}
+	return rows == 0 && own == 0
+}
+
+// unstable counts the rows that do not cover the dot and the rows whose
+// own word is ahead of this replica's vector. A dot that is none, or of an
+// actor outside the vector, is covered by no row.
+func (m *crdtSyncModel) unstable(p *crdtSyncReplica, dot uint64) (rows, own int) {
+	n := uint64(len(p.vv))
+	actor, seq := dot>>48, dot&crdtDotSeqMax
+	if actor >= n || seq == 0 {
+		return int(n), 0
+	}
+	for k := uint64(0); k < n; k++ {
+		if p.matrix[k*n+actor] < seq {
+			rows++
+		}
+		if p.matrix[k*n+k] > p.vv[k] {
+			own++
+		}
+	}
+	return rows, own
+}
+
+// forget removes the entries of an absent element when a remove entry is
+// among them and all are stable, and logs the delta.
+func (m *crdtSyncModel) forget(r int, elem uint64) (code, q1, q2 uint64) {
+	p := m.reps[r]
+	var held []crdtEntry
+	ok := false
+	for _, e := range p.sorted() {
+		if e.key>>1 == elem {
+			held = append(held, e)
+			if e.key&1 == 0 {
+				ok = true
+			}
+		}
+	}
+	rows, own := 0, 0
+	for _, e := range held {
+		r, o := m.unstable(p, e.dot)
+		rows, own = rows+r, own+o
+	}
+	for _, e := range held {
+		if !m.stable(p, e.dot) {
+			if ok {
+				m.blocked++
+				if rows != 0 {
+					m.blockedRows++
+				} else if own != 0 {
+					m.blockedOwn++
+				}
+			}
+			return crdtOk, 0, 0
+		}
+	}
+	if !ok {
+		return crdtOk, 0, 0
+	}
+	for _, e := range held {
+		delete(p.entries, e)
+	}
+	if m.unsound != 3 {
+		m.record(p, nil, held)
+	}
+	m.forgets++
+	m.forgotten += len(held)
+	return crdtOk, 0, uint64(len(held))
+}
+
+// report is the message of 15.11: 01 0F actor n word[0] .. word[n-1].
+func (m *crdtSyncModel) report(r int) []byte {
+	p := m.reps[r]
+	b := []byte{1, 15}
+	b = binary.AppendUvarint(b, uint64(r))
+	b = binary.AppendUvarint(b, uint64(len(p.vv)))
+	for _, w := range p.vv {
+		b = binary.AppendUvarint(b, w)
+	}
+	return b
+}
+
+// note reads a report the model wrote and raises its actor's row.
+func (m *crdtSyncModel) note(r int, b []byte) (code, q1 uint64) {
+	p := m.reps[r]
+	rd := &crdtWireReader{b: b, at: 2}
+	actor := rd.uv()
+	n := rd.uv()
+	words := make([]uint64, 0, len(p.vv))
+	for i := uint64(0); !rd.bad && i < n; i++ {
+		words = append(words, rd.uv())
+	}
+	if len(b) < 2 || b[0] != 1 || b[1] != 15 || rd.bad || rd.at != len(b) || n != uint64(len(p.vv)) || actor >= n {
+		return crdtInvalid, 0
+	}
+	for i, w := range words {
+		if at := int(actor)*len(p.vv) + i; w > p.matrix[at] {
+			p.matrix[at] = w
+		}
+	}
+	return crdtOk, actor
+}
+
+// contains is rwset_contains: an add entry and no remove entry.
+func (p *crdtSyncReplica) contains(elem uint64) bool {
+	return p.entries != nil && p.polarities(elem) == 2
+}
+
+// polarities: bit 0 when the element holds a remove entry, bit 1 an add.
+func (p *crdtSyncReplica) polarities(elem uint64) int {
+	bits := 0
+	for e := range p.entries {
+		if e.key>>1 == elem {
+			bits |= 1 << (e.key & 1)
+		}
+	}
+	return bits
+}
+
+// checkReads compares what every replica reads with the history of adds
+// and removes, which knows nothing of entries, messages or forgetting. A
+// replica has seen the events its vector covers; of those on one element,
+// the ones no later one observed survive; the element is present when an
+// add survives and no remove does (ASB18 section 7, figure 16).
+func (m *crdtSyncModel) checkReads(t *testing.T, name string, keys int) {
+	t.Helper()
+	for r, p := range m.reps {
+		survive := map[uint64]int{}
+		for i, ev := range m.hist {
+			if !p.covers(ev.dot) {
+				continue
+			}
+			observed := false
+			for j, later := range m.hist {
+				if i != j && later.elem == ev.elem && p.covers(later.dot) && ev.dot&crdtDotSeqMax <= later.past[ev.dot>>48] {
+					observed = true
+					break
+				}
+			}
+			if !observed {
+				if ev.add {
+					survive[ev.elem] |= 2
+				} else {
+					survive[ev.elem] |= 1
+				}
+			}
+		}
+		for elem := uint64(1); elem <= uint64(keys); elem++ {
+			if got, want := p.contains(elem), survive[elem] == 2; got != want {
+				m.fail(t, "%s: operation %d (%s): replica %d reads element %d as present=%v, the history says %v", name, len(m.ops)-1, crdtSyncDescribe(m.ops[len(m.ops)-1]), r, elem, got, want)
+			}
+		}
+	}
 }
 
 func crdtSyncPutEntry(b []byte, e crdtEntry) []byte {
@@ -541,7 +757,8 @@ func (m *crdtSyncModel) words(r int, code, q1, q2 uint64) []uint64 {
 		}
 	}
 	words = append(words, p.acked...)
-	return append(words, p.seen...)
+	words = append(words, p.seen...)
+	return append(words, p.matrix...)
 }
 
 // The operations of a trace, as the driver decodes them:
@@ -557,6 +774,10 @@ func (m *crdtSyncModel) words(r int, code, q1, q2 uint64) []uint64 {
 //	9     crash of r; x = 1 loses `seen` too
 //	10    r receives the forged bytes inj[x >> 16 : (x >> 16) + (x & 65535)]
 //	      as coming from replica y
+//	11,12 a remove-wins add or remove of element x at r
+//	13    r forgets element x (rwset_forget_delta, then sync_record)
+//	14    r writes its stability report; the report gets the next id
+//	15    r reads report x
 const crdtSyncAcked = ^uint64(0)
 
 func (m *crdtSyncModel) push(o crdtOp) {
@@ -567,6 +788,23 @@ func (m *crdtSyncModel) push(o crdtOp) {
 	switch o.op {
 	case 0, 1, 2, 3, 4:
 		code, q1, q2 = m.mutate(r, o.op, o.x, o.y)
+	case 11, 12:
+		past := append([]uint64(nil), p.vv...)
+		code, q1, q2 = m.mutate(r, o.op, o.x, o.y)
+		if code == crdtOk {
+			m.hist = append(m.hist, crdtSyncEvent{o.x, o.op == 11, crdtDot(r, p.vv[r]), past})
+		}
+	case 13:
+		code, q1, q2 = m.forget(r, o.x)
+	case 14:
+		wire := m.report(r)
+		for _, b := range wire {
+			h = crdtSyncFold(h, uint64(b))
+		}
+		h = crdtSyncFold(h, uint64(len(wire)))
+		m.reports = append(m.reports, wire)
+	case 15:
+		code, q1 = m.note(r, m.reports[o.x])
 	case 5:
 		from := o.y
 		if from == crdtSyncAcked {
@@ -616,6 +854,12 @@ func (m *crdtSyncModel) push(o crdtOp) {
 				p.seen[j] = 0
 			}
 		}
+		if o.x == 1 {
+			// The matrix is volatile: lost with the rest.
+			for j := range p.matrix {
+				p.matrix[j] = 0
+			}
+		}
 	}
 	words := m.words(r, code, q1, q2)
 	for _, w := range words {
@@ -629,8 +873,11 @@ func (m *crdtSyncModel) push(o crdtOp) {
 // group is the element or key an entry belongs to: the bound is one entry
 // per actor per group.
 func (m *crdtSyncModel) group(key uint64) uint64 {
-	if m.cfg.kind == 0 {
+	switch m.cfg.kind {
+	case 0:
 		return key
+	case 3:
+		return key >> 1
 	}
 	return key >> 32
 }
@@ -654,7 +901,7 @@ func (m *crdtSyncModel) checkBound(t *testing.T, name string) {
 }
 
 func crdtSyncDescribe(o crdtOp) string {
-	names := []string{"add", "remove", "put", "remove key", "counter inc", "send", "receive", "ack", "collect", "crash", "receive forged"}
+	names := []string{"add", "remove", "put", "remove key", "counter inc", "send", "receive", "ack", "collect", "crash", "receive forged", "remove-wins add", "remove-wins remove", "forget", "report", "read report"}
 	return fmt.Sprintf("%s r=%d x=%d y=%d", names[o.op], o.r, o.x, o.y)
 }
 
@@ -663,7 +910,12 @@ func crdtSyncDescribe(o crdtOp) string {
 // without them.
 func crdtSyncTrace(t *testing.T, name string, random *rand.Rand, cfg crdtSyncConfig, length, keys int, forge bool) *crdtSyncModel {
 	t.Helper()
-	m := newCrdtSyncModel(cfg)
+	return crdtSyncTraceOf(t, name, random, newCrdtSyncModel(cfg), length, keys, forge)
+}
+
+func crdtSyncTraceOf(t *testing.T, name string, random *rand.Rand, m *crdtSyncModel, length, keys int, forge bool) *crdtSyncModel {
+	t.Helper()
+	cfg := m.cfg
 	m.forged = forge
 	n := cfg.replicas
 	replica := func() int { return random.Intn(n) }
@@ -685,11 +937,16 @@ func crdtSyncTrace(t *testing.T, name string, random *rand.Rand, cfg crdtSyncCon
 		}
 		if !forge {
 			m.checkBound(t, name)
+			if cfg.kind == 3 {
+				m.checkReads(t, name, keys)
+			}
 		}
 	}
 	mutation := func(r int) crdtOp {
 		key := uint64(random.Intn(keys)) + 1
 		switch cfg.kind {
+		case 3:
+			return crdtOp{11 + uint64(random.Intn(2)), uint64(r), key, 0}
 		case 0:
 			return crdtOp{uint64(random.Intn(5) / 3), uint64(r), key, 0}
 		case 1:
@@ -703,14 +960,142 @@ func crdtSyncTrace(t *testing.T, name string, random *rand.Rand, cfg crdtSyncCon
 		}
 		return crdtOp{4, uint64(r), key<<32 | uint64(random.Intn(3)), 0}
 	}
+	// latest: the id of each replica's last report, or -1.
+	latest := make([]int, n)
+	for i := range latest {
+		latest[i] = -1
+	}
 	recent := func(count int) int {
 		if count > 6 && random.Intn(4) != 0 {
 			return count - 1 - random.Intn(6)
 		}
 		return random.Intn(count)
 	}
+	// quiesce: every pair exchanges until every replica has acknowledged
+	// everything.
+	quiesce := func() {
+		for round := 0; round < 64; round++ {
+			quiet := true
+			for i := 0; i < n; i++ {
+				for j := 0; j < n; j++ {
+					if i == j || m.reps[i].acked[j] >= m.reps[i].next {
+						continue
+					}
+					quiet = false
+					push(crdtOp{5, uint64(i), uint64(cfg.wire)<<8 | uint64(j), crdtSyncAcked})
+					before := len(m.acks)
+					push(crdtOp{6, uint64(j), uint64(len(m.msgs) - 1), uint64(i)})
+					if len(m.acks) != before {
+						push(crdtOp{7, uint64(i), uint64(len(m.acks) - 1), uint64(j)})
+					}
+				}
+			}
+			if quiet {
+				break
+			}
+		}
+	}
+	// exchange: one message from i to j from the acknowledged counter, and
+	// its acknowledgement.
+	exchange := func(i, j int) {
+		push(crdtOp{5, uint64(i), uint64(cfg.wire)<<8 | uint64(j), crdtSyncAcked})
+		before := len(m.acks)
+		push(crdtOp{6, uint64(j), uint64(len(m.msgs) - 1), uint64(i)})
+		if len(m.acks) != before {
+			push(crdtOp{7, uint64(i), uint64(len(m.acks) - 1), uint64(j)})
+		}
+	}
+	// ambush: with the replicas level, r removes elem. Either (own) member
+	// k adds elem without having seen the remove, then every member sees
+	// the remove and reports: every row covers it, but k's report counts
+	// an add r lacks. Or member k is the one replica the remove does not
+	// reach, and its row is an old one. Either way r reads the reports and
+	// may not forget; then k's add reaches r, where the remove still wins.
+	ambush := func(r, k int, elem uint64, own bool) {
+		quiesce()
+		if own {
+			push(crdtOp{11, uint64(k), elem, 0})
+		}
+		push(crdtOp{12, uint64(r), elem, 0})
+		if m.reps[r].polarities(elem)&1 == 0 {
+			return // the store was full
+		}
+		for j := 0; j < n; j++ {
+			if j != r && (own || j != k) {
+				exchange(r, j)
+			}
+		}
+		for j := 0; j < n; j++ {
+			if own || j != k {
+				latest[j] = len(m.reports)
+				push(crdtOp{14, uint64(j), 0, 0})
+			}
+		}
+		for _, id := range latest {
+			if id >= 0 {
+				push(crdtOp{15, uint64(r), uint64(id), 0})
+			}
+		}
+		before := m.forgets
+		push(crdtOp{13, uint64(r), elem, 0})
+		if !own {
+			push(crdtOp{11, uint64(k), elem, 0})
+		}
+		exchange(k, r)
+		if m.forgets != before {
+			m.fail(t, "%s: operation %d: replica %d forgot element %d while member %d could still add it unseen", name, len(m.ops)-1, r, elem, k)
+		}
+	}
 	for len(m.ops) < length {
 		r := replica()
+		if cfg.kind == 3 {
+			// Reports are written, read late, twice and out of order, by
+			// any replica; elements are forgotten at any time.
+			if q := random.Intn(100); q < 32 {
+				switch {
+				case q < 8:
+					latest[r] = len(m.reports)
+					push(crdtOp{14, uint64(r), 0, 0})
+				case q < 14:
+					if len(m.reports) != 0 {
+						push(crdtOp{15, uint64(r), uint64(recent(len(m.reports))), 0})
+					}
+				case q < 19:
+					// The latest report of every member that has one.
+					for _, id := range latest {
+						if id >= 0 {
+							push(crdtOp{15, uint64(r), uint64(id), 0})
+						}
+					}
+				case q < 21:
+					// Every replica catches up with every other, every
+					// member reports, and r reads the reports: what the
+					// replicas hold now is stable at r, and stays so while
+					// they go on changing.
+					quiesce()
+					for k := 0; k < n; k++ {
+						latest[k] = len(m.reports)
+						push(crdtOp{14, uint64(k), 0, 0})
+					}
+					for _, id := range latest {
+						push(crdtOp{15, uint64(r), uint64(id), 0})
+					}
+				case q < 23:
+					// A remove at r that one member cannot be shown to
+					// have seen, or that one member has answered with an
+					// add r does not hold yet: r must not forget it.
+					ambush(r, other(r), uint64(random.Intn(keys))+1, q == 21)
+				default:
+					// Mostly an element r holds a remove entry of.
+					elem := uint64(random.Intn(keys)) + 1
+					for try := 0; try < keys && random.Intn(4) != 0 && m.reps[r].polarities(elem)&1 == 0; try++ {
+						elem = elem%uint64(keys) + 1
+					}
+					push(crdtOp{13, uint64(r), elem, 0})
+				}
+				continue
+			}
+		}
 		switch p := random.Intn(100); {
 		case p < 26:
 			push(mutation(r))
@@ -768,33 +1153,57 @@ func crdtSyncTrace(t *testing.T, name string, random *rand.Rand, cfg crdtSyncCon
 			}
 		}
 	}
-	// Quiescence: no more mutations, every pair exchanges until every
-	// replica has acknowledged everything.
-	for round := 0; round < 64; round++ {
-		quiet := true
-		for i := 0; i < n; i++ {
-			for j := 0; j < n; j++ {
-				if i == j || m.reps[i].acked[j] >= m.reps[i].next {
-					continue
-				}
-				quiet = false
-				push(crdtOp{5, uint64(i), uint64(cfg.wire)<<8 | uint64(j), crdtSyncAcked})
-				before := len(m.acks)
-				push(crdtOp{6, uint64(j), uint64(len(m.msgs) - 1), uint64(i)})
-				if len(m.acks) != before {
-					push(crdtOp{7, uint64(i), uint64(len(m.acks) - 1), uint64(j)})
-				}
-			}
-		}
-		if quiet {
-			break
-		}
-	}
-	if !forge {
+	equal := func() {
 		for r := 1; r < n; r++ {
 			a, b := m.reps[0], m.reps[r]
 			if fmt.Sprint(a.sorted(), a.vv) != fmt.Sprint(b.sorted(), b.vv) {
-				t.Fatalf("%s: replicas 0 and %d differ at quiescence:\n%v %v\n%v %v", name, r, a.sorted(), a.vv, b.sorted(), b.vv)
+				m.fail(t, "%s: replicas 0 and %d differ at quiescence:\n%v %v\n%v %v", name, r, a.sorted(), a.vv, b.sorted(), b.vv)
+			}
+		}
+	}
+	m.during = m.forgets
+	quiesce()
+	if !forge {
+		equal()
+	}
+	if cfg.kind == 3 && !forge {
+		// With every replica caught up, one round of reports makes every
+		// entry stable everywhere. A replica that has read all the reports
+		// but one forgets nothing; with the last one it forgets every
+		// absent element, and the forgetting reaches the others as changes.
+		first := len(m.reports)
+		for k := 0; k < n; k++ {
+			push(crdtOp{14, uint64(k), 0, 0})
+		}
+		who := random.Intn(n)
+		for k := 0; k < n-1; k++ {
+			push(crdtOp{15, uint64(who), uint64(first + k), 0})
+		}
+		held := 0
+		for elem := uint64(1); elem <= uint64(keys); elem++ {
+			if bits := m.reps[who].polarities(elem); bits&1 != 0 {
+				held++
+			}
+		}
+		before := m.forgets
+		for elem := uint64(1); elem <= uint64(keys); elem++ {
+			push(crdtOp{13, uint64(who), elem, 0})
+		}
+		early := m.forgets - before
+		push(crdtOp{15, uint64(who), uint64(first + n - 1), 0})
+		for elem := uint64(1); elem <= uint64(keys); elem++ {
+			push(crdtOp{13, uint64(who), elem, 0})
+		}
+		if m.forgets-before != held {
+			m.fail(t, "%s: replica %d holds %d removed elements and forgot %d with every report read (%d before the last)", name, who, held, m.forgets-before, early)
+		}
+		quiesce()
+		equal()
+		for r, p := range m.reps {
+			for elem := uint64(1); elem <= uint64(keys); elem++ {
+				if bits := p.polarities(elem); bits&1 != 0 {
+					m.fail(t, "%s: replica %d still holds a remove entry of element %d after the forgetting reached it", name, r, elem)
+				}
 			}
 		}
 	}
@@ -886,7 +1295,7 @@ map_k: (x: u64): u32 = u32_trunc_u64(x >> u64(32))
 map_low: (x: u64): u32 = u32_trunc_u64(x & u64(4294967295))
 
 mutate: (op: u64, e: [*]crdt.Dotted, c: u32, vv: [*]u64, actor: u32, x: u64, dead: [*]crdt.Dotted): Result[crdt.Delta, crdt.Error] {
-  op == u64(0) ? crdt.awset_add_delta(e, c, vv, actor, x, dead) | (op == u64(1) ? crdt.awset_remove_delta(e, c, x, dead) | (op == u64(2) ? crdt.ormap_put_delta(e, c, vv, actor, map_k(x), map_low(x), dead) | (op == u64(3) ? crdt.ormap_remove_delta(e, c, map_k(x), dead) | crdt.ormap_counter_inc_delta(e, c, vv, actor, map_k(x), map_low(x), dead))))
+  op == u64(11) ? crdt.rwset_add_delta(e, c, vv, actor, x, dead) | (op == u64(12) ? crdt.rwset_remove_delta(e, c, vv, actor, x, dead) | (op == u64(0) ? crdt.awset_add_delta(e, c, vv, actor, x, dead) | (op == u64(1) ? crdt.awset_remove_delta(e, c, x, dead) | (op == u64(2) ? crdt.ormap_put_delta(e, c, vv, actor, map_k(x), map_low(x), dead) | (op == u64(3) ? crdt.ormap_remove_delta(e, c, map_k(x), dead) | crdt.ormap_counter_inc_delta(e, c, vv, actor, map_k(x), map_low(x), dead))))))
 }
 
 // word folds one word of the state and, when 'show' is set, prints it.
@@ -897,7 +1306,7 @@ word: (show: Bool, h: u64, w: u64): u64 {
 
 // digest folds the operation's result and the replica's whole protocol
 // state, in the order of the model's 'words'.
-digest: (show: Bool, start: u64, code: u64, q1: u64, q2: u64, e: []crdt.Dotted, vv: []u64, log: crdt.SyncLog, s: []crdt.SyncSlot, ak: []u64, sn: []u64): u64 {
+digest: (show: Bool, start: u64, code: u64, q1: u64, q2: u64, e: []crdt.Dotted, vv: []u64, log: crdt.SyncLog, s: []crdt.SyncSlot, ak: []u64, sn: []u64, mx: []u64): u64 {
   h: u64 = word(show, word(show, word(show, word(show, start, code), q1), q2), u64(len(e)))
   i: u32 = 0
   while i < len(e) {
@@ -923,6 +1332,11 @@ digest: (show: Bool, start: u64, code: u64, q1: u64, q2: u64, e: []crdt.Dotted, 
   i = u32(0)
   while i < len(sn) {
     h = word(show, h, sn[i])
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(mx) {
+    h = word(show, h, mx[i])
     i = i + u32(1)
   }
   h
@@ -952,8 +1366,12 @@ run: (): u32 {
   mlen: [$M]u32
   acks: [$AW]u8
   alen: [$A]u32
+  mats: [$RRR]u64
+  reps: [$PW]u8
+  plen: [$P]u32
   nm: u32 = 0
   na: u32 = 0
+  np: u32 = 0
   wdead: [$CAP]crdt.Dotted
   ge: [$G]crdt.Dotted
   gv: [$R]u64
@@ -971,14 +1389,15 @@ run: (): u32 {
     eb: u32 = r * u32($CAP)
     vb: u32 = r * u32($R)
     lb: u32 = r * u32($L)
+    xb: u32 = r * u32($RR)
     c: u32 = cnt[r]
     log: crdt.SyncLog = crdt.SyncLog { next: lnext[r], base: lbase[r], slots: lslots[r] }
     code: u64 = 0
     q1: u64 = 0
     q2: u64 = 0
     h: u64 = u64(14695981039346656037)
-    op <= u64(4) ? {
-      res: Result[crdt.Delta, crdt.Error] = mutate(op, span(&ents)[eb:eb + u32($CAP)], c, span(&vvs)[vb:vb + u32($R)], r, x, span(&wdead))
+    op <= u64(4) || (op >= u64(11) && op <= u64(13)) ? {
+      res: Result[crdt.Delta, crdt.Error] = op == u64(13) ? crdt.rwset_forget_delta(span(&ents)[eb:eb + u32($CAP)], c, view(&vvs)[vb:vb + u32($R)], view(&mats)[xb:xb + u32($RR)], x, span(&wdead)) | mutate(op, span(&ents)[eb:eb + u32($CAP)], c, span(&vvs)[vb:vb + u32($R)], r, x, span(&wdead))
       res ?
         | .Err(e) => { code = err_code(e) }
         | .Ok(d) => {
@@ -1072,14 +1491,38 @@ run: (): u32 {
         x == u64(1) ? { seen[vb + j] = u64(0) }
         j = j + u32(1)
       }
+      j = u32(0)
+      while x == u64(1) && j < u32($RR) {
+        mats[xb + j] = u64(0)
+        j = j + u32(1)
+      }
+    }
+    op == u64(14) ? {
+      pb: u32 = np * u32($PB)
+      crdt.stable_encode(span(&reps)[pb:pb + u32($PB)], r, view(&vvs)[vb:vb + u32($R)]) ?
+        | .Err(e) => { code = err_code(e) }
+        | .Ok(len_) => { plen[np] = len_ }
+      i: u32 = 0
+      while i < plen[np] {
+        h = fold(h, u64(u32(reps[pb + i])))
+        i = i + u32(1)
+      }
+      h = fold(h, u64(plen[np]))
+      np = np + u32(1)
+    }
+    op == u64(15) ? {
+      pb: u32 = u32_trunc_u64(x) * u32($PB)
+      crdt.stable_receive(span(&mats)[xb:xb + u32($RR)], view(&vvs)[vb:vb + u32($R)], view(&reps)[pb:pb + plen[u32_trunc_u64(x)]]) ?
+        | .Err(e) => { code = err_code(e) }
+        | .Ok(who) => { q1 = u64(who) }
     }
     cnt[r] = c
     lnext[r] = log.next
     lbase[r] = log.base
     lslots[r] = log.slots
-    sum: u64 = digest(false, h, code, q1, q2, view(&ents)[eb:eb + c], view(&vvs)[vb:vb + u32($R)], log, view(&logs)[lb:lb + log.slots], view(&acked)[vb:vb + u32($R)], view(&seen)[vb:vb + u32($R)])
+    sum: u64 = digest(false, h, code, q1, q2, view(&ents)[eb:eb + c], view(&vvs)[vb:vb + u32($R)], log, view(&logs)[lb:lb + log.slots], view(&acked)[vb:vb + u32($R)], view(&seen)[vb:vb + u32($R)], view(&mats)[xb:xb + u32($RR)])
     sum != expect[t] ? {
-      shown: u64 = digest(true, h, code, q1, q2, view(&ents)[eb:eb + c], view(&vvs)[vb:vb + u32($R)], log, view(&logs)[lb:lb + log.slots], view(&acked)[vb:vb + u32($R)], view(&seen)[vb:vb + u32($R)])
+      shown: u64 = digest(true, h, code, q1, q2, view(&ents)[eb:eb + c], view(&vvs)[vb:vb + u32($R)], log, view(&logs)[lb:lb + log.slots], view(&acked)[vb:vb + u32($R)], view(&seen)[vb:vb + u32($R)], view(&mats)[xb:xb + u32($RR)])
       newline()
       failed = t + u32(1)
     }
@@ -1101,9 +1544,16 @@ func crdtSyncProgram(prelude string, m *crdtSyncModel) string {
 	}
 	// One spare element or slot each, so that no array is empty.
 	inj = append(inj, "0")
-	messages, acks := len(m.msgs)+1, len(m.acks)+1
+	messages, acks, reports := len(m.msgs)+1, len(m.acks)+1, len(m.reports)+1
+	// A report is its header, the actor, the count and one integer of at
+	// most ten bytes per replica.
+	reportBytes := 4 + 10*cfg.replicas
 	r := strings.NewReplacer(
 		"$RCAP", fmt.Sprint(cfg.replicas*cfg.capacity),
+		"$RRR", fmt.Sprint(cfg.replicas*cfg.replicas*cfg.replicas),
+		"$PW", fmt.Sprint(reports*reportBytes),
+		"$PB", fmt.Sprint(reportBytes),
+		"$P", fmt.Sprint(reports),
 		"$RR", fmt.Sprint(cfg.replicas*cfg.replicas),
 		"$RL", fmt.Sprint(cfg.replicas*cfg.logCap),
 		"$MW", fmt.Sprint(messages*cfg.wire),
@@ -1203,6 +1653,10 @@ func TestE2EStdlibCrdtSync(t *testing.T) {
 		{"counter3", crdtSyncConfig{replicas: 3, capacity: 9, logCap: 12, wire: 256, scratch: 9, kind: 2}, 500, 3, false},
 		{"awset3_forged", crdtSyncConfig{replicas: 3, capacity: 12, logCap: 16, wire: 256, scratch: 10, kind: 0}, 700, 3, true},
 		{"register3_forged", crdtSyncConfig{replicas: 3, capacity: 12, logCap: 16, wire: 256, scratch: 12, kind: 1}, 700, 3, true},
+		// Remove-wins sets with stability reports and forgetting (15.11).
+		{"rwset3", crdtSyncConfig{replicas: 3, capacity: 9, logCap: 16, wire: 256, scratch: 9, kind: 3}, 900, 3, false},
+		{"rwset3_calm", crdtSyncConfig{replicas: 3, capacity: 12, logCap: 512, wire: 256, scratch: 12, kind: 3, calm: true}, 800, 4, false},
+		{"rwset4", crdtSyncConfig{replicas: 4, capacity: 8, logCap: 24, wire: 320, scratch: 8, kind: 3}, 1000, 2, false},
 	}
 	for i, tr := range traces {
 		t.Run("compiled_"+tr.name, func(t *testing.T) {
@@ -1225,10 +1679,51 @@ func crdtSyncLog(t *testing.T, m *crdtSyncModel) {
 	t.Helper()
 	t.Logf("%d operations, %d messages (%d intervals, %d of them prefixes, %d full states), %d refused, %d duplicates, %d log cuts, %d records dropped by a full log",
 		len(m.ops), len(m.msgs), m.intervals, m.partial, m.fulls, m.refusals, m.stale, m.cuts, m.drops)
-	if m.intervals == 0 || m.stale == 0 || (!m.cfg.calm && (m.fulls == 0 || m.refusals == 0)) {
+	// The remove-wins traces bring the replicas level before a round of
+	// reports, which leaves few gaps to refuse; the other traces cover
+	// refusals.
+	if m.intervals == 0 || m.stale == 0 || (!m.cfg.calm && (m.fulls == 0 || (m.refusals == 0 && m.cfg.kind != 3))) {
 		t.Fatalf("the trace does not exercise intervals, full states, refusals and duplicates")
+	}
+	if m.cfg.kind == 3 {
+		t.Logf("%d reports, %d calls forgot %d entries (%d of the calls while the replicas were still changing), %d calls were blocked by an entry that is not stable", len(m.reports), m.forgets, m.forgotten, m.during, m.blocked)
+		t.Logf("%d of the blocked calls lacked a member's row, %d only held less than a member had reported", m.blockedRows, m.blockedOwn)
+		if m.during == 0 || m.forgets == m.during || m.blockedRows == 0 || m.blockedOwn == 0 {
+			t.Fatalf("the trace does not exercise forgetting and its refusal")
+		}
 	}
 	if m.cfg.calm && m.intervals < 4*m.fulls {
 		t.Fatalf("a calm trace is carried by full states: %d intervals, %d full states", m.intervals, m.fulls)
+	}
+}
+
+// The guards of rwset_forget_delta are each needed: with one removed from
+// the model, the history check of the same traces fails. This runs the
+// model alone; it shows that the comparison in TestE2EStdlibCrdtSync would
+// catch a forgetting that changes what a replica reads.
+func TestE2EStdlibCrdtSyncForgetGuards(t *testing.T) {
+	names := []string{"", "a member's own word ahead of this replica's vector", "a row that does not cover the dot", "forgetting without logging the delta"}
+	for unsound := 1; unsound <= 3; unsound++ {
+		t.Run(fmt.Sprint(unsound), func(t *testing.T) {
+			caught := ""
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						msg, ok := r.(crdtSyncUnsound)
+						if !ok {
+							panic(r)
+						}
+						caught = string(msg)
+					}
+				}()
+				m := newCrdtSyncModel(crdtSyncConfig{replicas: 3, capacity: 12, logCap: 512, wire: 256, scratch: 12, kind: 3, calm: true})
+				m.unsound = unsound
+				crdtSyncTraceOf(t, "unsound", rand.New(rand.NewSource(int64(9700+unsound))), m, 800, 4, false)
+			}()
+			if caught == "" {
+				t.Fatalf("allowing %s went unnoticed", names[unsound])
+			}
+			t.Logf("allowing %s: %s", names[unsound], caught)
+		})
 	}
 }

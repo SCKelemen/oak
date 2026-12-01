@@ -382,6 +382,8 @@ def ENC_SYNC_SEQ_DELTAS : UInt32 := (13 : UInt32)
 
 def ENC_SYNC_SEQ_STATE : UInt32 := (14 : UInt32)
 
+def ENC_SYNC_STABLE : UInt32 := (15 : UInt32)
+
 def vv_merge.loop1 (dst : Array UInt64) (src : Array UInt64) (i : UInt32) : Nat → Option (Array UInt64 × UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -6321,5 +6323,156 @@ def seq_sync_receive (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64
           pure (r6, nodes, vv, index, slots, scratch, scratch_vv, words)))
       pure (r5, nodes, vv, index, slots, scratch, scratch_vv, words)))
   pure (r2, nodes, vv, index, slots, scratch, scratch_vv, words)
+
+def stable_encode.loop1 (vv : Array UInt64) (size : UInt64) (i : UInt32) : Nat → Option (UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (vv.size.toUInt32))) then do
+      let r4 ← enc_size (vv.getD i.toNat (0 : UInt64)) fuel
+      let size := (size + r4)
+      let i := (i + (1 : UInt32))
+      stable_encode.loop1 vv size i fuel
+    else pure (size, i)
+
+def stable_encode.loop2 (dst : Array UInt8) (vv : Array UInt64) (i : UInt32) (at_ : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (vv.size.toUInt32))) then do
+      let (r9, dst) ← enc_put dst at_ (vv.getD i.toNat (0 : UInt64)) fuel
+      let at_ := r9
+      let i := (i + (1 : UInt32))
+      stable_encode.loop2 dst vv i at_ fuel
+    else pure (dst, i, at_)
+
+def stable_encode (dst : Array UInt8) (actor : UInt32) (vv : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let (r1, dst) ← (
+    if (decide (actor >= (vv.size.toUInt32))) then (do
+      pure ((Result_u32_Error.Err Error.ActorOutOfRange), dst))
+    else (do
+      let r2 ← enc_size (actor.toUInt64) fuel
+      let r3 ← enc_size ((vv.size.toUInt32).toUInt64) fuel
+      let size : UInt64 := (((ENC_HEAD.toUInt64) + r2) + r3)
+      let i : UInt32 := (0 : UInt32)
+      let (size, i) ← stable_encode.loop1 vv size i fuel
+      let (r5, dst, i) ← (
+        if (decide (size > ((dst.size.toUInt32).toUInt64))) then (do
+          pure ((Result_u32_Error.Err Error.Full), dst, i))
+        else (do
+          let (r6, dst) ← enc_open_put dst ENC_SYNC_STABLE fuel
+          let (r7, dst) ← enc_put dst r6 (actor.toUInt64) fuel
+          let (r8, dst) ← enc_put dst r7 ((vv.size.toUInt32).toUInt64) fuel
+          let at_ : UInt32 := r8
+          let i := (0 : UInt32)
+          let (dst, i, at_) ← stable_encode.loop2 dst vv i at_ fuel
+          pure ((Result_u32_Error.Ok at_), dst, i)))
+      pure (r5, dst)))
+  pure (r1, dst)
+
+def stable_receive.loop1 (src : Array UInt8) (n : VarintValue) (at_ : UInt32) (i : UInt64) : Nat → Option (UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((at_ != (0 : UInt32)) && (decide (i < n.value))) then do
+      let r5 ← enc_get src at_ fuel
+      let at_ := r5.next
+      let i := (i + (1 : UInt64))
+      stable_receive.loop1 src n at_ i fuel
+    else pure (at_, i)
+
+def stable_receive.loop2 (matrix : Array UInt64) (vv : Array UInt64) (src : Array UInt8) (at_ : UInt32) (row : UInt32) (k : UInt32) : Nat → Option (Array UInt64 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (k < (vv.size.toUInt32))) then do
+      let r7 ← enc_get src at_ fuel
+      let item : VarintValue := r7
+      let r8 ← max_merge (matrix.getD (row + k).toNat (0 : UInt64)) item.value fuel
+      let matrix := matrix.setIfInBounds (row + k).toNat r8
+      let at_ := item.next
+      let k := (k + (1 : UInt32))
+      stable_receive.loop2 matrix vv src at_ row k fuel
+    else pure (matrix, at_, k)
+
+def stable_receive (matrix : Array UInt64) (vv : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error × Array UInt64) := do
+  let (r1, matrix) ← (
+    if ((((vv.size.toUInt32).toUInt64) * ((vv.size.toUInt32).toUInt64)) != ((matrix.size.toUInt32).toUInt64)) then (do
+      pure ((Result_u32_Error.Err Error.ShapeMismatch), matrix))
+    else (do
+      let r2 ← enc_open src ENC_SYNC_STABLE fuel
+      let r3 ← enc_get src r2 fuel
+      let who : VarintValue := r3
+      let r4 ← enc_get src who.next fuel
+      let n : VarintValue := r4
+      let at_ : UInt32 := n.next
+      let i : UInt64 := (0 : UInt64)
+      let (at_, i) ← stable_receive.loop1 src n at_ i fuel
+      let (r6, matrix, at_) ← (
+        if ((((at_ == (0 : UInt32)) || (at_ != (src.size.toUInt32))) || (n.value != ((vv.size.toUInt32).toUInt64))) || (decide (who.value >= ((vv.size.toUInt32).toUInt64)))) then (do
+          pure ((Result_u32_Error.Err Error.Invalid), matrix, at_))
+        else (do
+          let row : UInt32 := ((who.value.toUInt32) * (vv.size.toUInt32))
+          let at_ := n.next
+          let k : UInt32 := (0 : UInt32)
+          let (matrix, at_, k) ← stable_receive.loop2 matrix vv src at_ row k fuel
+          pure ((Result_u32_Error.Ok (who.value.toUInt32)), matrix, at_)))
+      pure (r6, matrix)))
+  pure (r1, matrix)
+
+def stable_dot.loop1 (matrix : Array UInt64) (vv : Array UInt64) (dot : UInt64) (n : UInt32) (actor : UInt32) (ok : Bool) (k : UInt32) : Nat → Option (Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (ok && (decide (k < n))) then do
+      let r3 ← dot_seq dot fuel
+      let ok := ((decide ((matrix.getD ((k * n) + actor).toNat (0 : UInt64)) >= r3)) && (decide ((matrix.getD ((k * n) + k).toNat (0 : UInt64)) <= (vv.getD k.toNat (0 : UInt64)))))
+      let k := (k + (1 : UInt32))
+      stable_dot.loop1 matrix vv dot n actor ok k fuel
+    else pure (ok, k)
+
+def stable_dot (matrix : Array UInt64) (vv : Array UInt64) (dot : UInt64) (fuel : Nat) : Option (Bool) := do
+  let n : UInt32 := (vv.size.toUInt32)
+  let r1 ← dot_actor dot fuel
+  let actor : UInt32 := r1
+  let r2 ← dot_seq dot fuel
+  let ok : Bool := (((((n.toUInt64) * (n.toUInt64)) == ((matrix.size.toUInt32).toUInt64)) && (decide (actor < n))) && (r2 != (0 : UInt64)))
+  let k : UInt32 := (0 : UInt32)
+  let (ok, k) ← stable_dot.loop1 matrix vv dot n actor ok k fuel
+  pure ok
+
+def rwset_forget_delta.loop1 (entries : Array Dotted) (vv : Array UInt64) (matrix : Array UInt64) (hi : UInt32) (ok : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (ok && (decide (i < hi))) then do
+      let r6 ← stable_dot matrix vv (entries.getD i.toNat (default : Dotted)).dot fuel
+      let ok := r6
+      let i := (i + (1 : UInt32))
+      rwset_forget_delta.loop1 entries vv matrix hi ok i fuel
+    else pure (ok, i)
+
+def rwset_forget_delta (entries : Array Dotted) (count : UInt32) (vv : Array UInt64) (matrix : Array UInt64) (elem : UInt64) (dead : Array Dotted) (fuel : Nat) : Option (Result_Delta_Error × Array Dotted × Array Dotted) := do
+  let (r1, entries, dead) ← (
+    if ((decide (count > (entries.size.toUInt32))) || ((((vv.size.toUInt32).toUInt64) * ((vv.size.toUInt32).toUInt64)) != ((matrix.size.toUInt32).toUInt64))) then (do
+      pure ((Result_Delta_Error.Err Error.ShapeMismatch), entries, dead))
+    else (do
+      let (r2, entries, dead) ← (
+        if (decide (elem > I64_MAX_U64)) then (do
+          pure ((Result_Delta_Error.Err Error.Invalid), entries, dead))
+        else (do
+          let key : UInt64 := (elem <<< (1 : UInt64))
+          let (r3, entries) ← dots_lower entries count key fuel
+          let lo : UInt32 := r3
+          let (r4, entries) ← dots_upper entries count lo key fuel
+          let mid : UInt32 := r4
+          let (r5, entries) ← dots_upper entries count mid (key ||| (1 : UInt64)) fuel
+          let hi : UInt32 := r5
+          let ok : Bool := (decide (lo < mid))
+          let i : UInt32 := lo
+          let (ok, i) ← rwset_forget_delta.loop1 entries vv matrix hi ok i fuel
+          let (r7, entries, dead) ← (
+            if (!ok) then (do
+              pure ((Result_Delta_Error.Ok ({ count := count, live := ({ key := (0 : UInt64), dot := (0 : UInt64) } : Dotted), has_live := false, dead := (0 : UInt32) } : Delta)), entries, dead))
+            else (do
+              let (r8, entries, dead) ← dots_clear entries count lo hi dead true fuel
+              pure (r8, entries, dead)))
+          pure (r7, entries, dead)))
+      pure (r2, entries, dead)))
+  pure (r1, entries, dead)
 
 end Oak.Stdlib.Crdt
