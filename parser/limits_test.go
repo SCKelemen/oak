@@ -332,10 +332,10 @@ var returnChains = []returnChain{
 }
 
 // chainStack is the stack the parser is held to where it lowers a chain of
-// early returns as long as the limit allows: 256 MiB, half of what a
+// early returns as long as the limit allows: 128 MiB, a quarter of what a
 // goroutine's stack can grow to. The lowering descends once for each
-// return of a chain and takes about three kilobytes for it.
-const chainStack = 256 << 20
+// return of a chain and takes about two kilobytes for it.
+const chainStack = 128 << 20
 
 func withChainStack(f func()) {
 	previous := debug.SetMaxStack(chainStack)
@@ -394,8 +394,17 @@ func TestStatementsInARowAreNotNesting(t *testing.T) {
 					t.Errorf("layout=%v: a run of %d parses to a tree %d nodes deep, want %d for each", normalize, units, height, returnLevels)
 				}
 			}
-			if short, long := nestingLevels(t, chain.build(10)), nestingLevels(t, input); short != long || long > 8 {
-				t.Errorf("a run of 10 nests %d levels and a run of %d nests %d: the length of a run is not nesting", short, units, long)
+			// A run of ten nests a handful of levels, and the long run
+			// parses under a nesting limit of exactly as many.
+			levels := nestingLevels(t, chain.build(10))
+			if levels > 8 {
+				t.Errorf("a run of 10 nests %d levels", levels)
+			}
+			if _, p := parseLimited(input, true, levels, MaxSyntaxErrors); len(p.Diagnostics()) != 0 {
+				t.Errorf("a run of 10 nests %d levels and a run of %d nests more: the length of a run is not nesting:%s", levels, units, firstDiagnostics(p.Diagnostics()))
+			}
+			if _, p := parseLimited(input, true, levels-1, MaxSyntaxErrors); len(nestingLimits(p.Diagnostics())) != 1 {
+				t.Errorf("a run of %d parses under a nesting limit of %d, one level fewer than a run of 10 nests", units, levels-1)
 			}
 		})
 	}

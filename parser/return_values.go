@@ -393,7 +393,8 @@ func (lr *returnLowering) sequenceReturnGroup(values []ast.Expression, tok token
 		// the next, three nodes down at the least (the block expression,
 		// its block and the statement): their nesting is counted
 		// (return_depth.go).
-		if !lr.descend(tok, 3) {
+		if !lr.descend(3) {
+			lr.tooDeep(&tok)
 			return returnValueBlock(tok)
 		}
 		defer lr.ascend(3)

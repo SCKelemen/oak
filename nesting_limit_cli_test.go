@@ -242,8 +242,8 @@ holds: theorem (x: u8) { main() == 42 }
 // tree by recursion. One clause more is one error, at the clause, with the
 // code of the nesting limit, and the command exits as it does for any
 // syntax error. The lowering descends once for each clause it accepts, so
-// the commands run on a stack of 256 MiB here, half of what a goroutine's
-// stack can grow to.
+// the commands run on a stack of 128 MiB here, a quarter of what a
+// goroutine's stack can grow to.
 func TestEarlyReturnsPastTheirLimitAreOneError(t *testing.T) {
 	const limit = parser.MaxReturnChain
 	root := writeTree(t, map[string]string{
@@ -264,7 +264,7 @@ func TestEarlyReturnsPastTheirLimitAreOneError(t *testing.T) {
 			status int
 			output string
 		)
-		onStack(256<<20, func() { status, output = oak(t, run.args...) })
+		onStack(128<<20, func() { status, output = oak(t, run.args...) })
 		if status != run.status {
 			t.Errorf("%s: exit status %d, want %d\n%s", command, status, run.status, clipOutput(output))
 		}

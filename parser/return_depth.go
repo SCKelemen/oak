@@ -43,15 +43,12 @@ type loweringDepth struct {
 // block, a statement, a conditional, one of its arms. It reports false
 // when that is deeper than a continuation may stand, or once was: the
 // lowering then builds nothing further, and the body is emptied when it
-// returns. at is the place of the node.
-func (lr *returnLowering) descend(at token.Token, levels int) bool {
+// returns. The caller names the node that stands too deep with one of the
+// functions below. They are kept out of line, so that the place of a node,
+// a token, takes no room in the frames of the lowering's recursion.
+func (lr *returnLowering) descend(levels int) bool {
 	depth := lr.depth
-	if depth.passed {
-		return false
-	}
-	if depth.open+levels > depth.limit {
-		depth.passed = true
-		lr.p.returnsNestTooDeep(at)
+	if depth.passed || depth.open+levels > depth.limit {
 		return false
 	}
 	depth.open += levels
@@ -60,6 +57,38 @@ func (lr *returnLowering) descend(at token.Token, levels int) bool {
 
 // ascend steps back up the levels descend went down.
 func (lr *returnLowering) ascend(levels int) { lr.depth.open -= levels }
+
+// tooDeep reports the limit at the place of the node descend refused, the
+// first time it refuses one.
+//
+//go:noinline
+func (lr *returnLowering) tooDeep(at *token.Token) {
+	if depth := lr.depth; !depth.passed {
+		depth.passed = true
+		lr.p.returnsNestTooDeep(*at)
+	}
+}
+
+//go:noinline
+func (lr *returnLowering) blockTooDeep(block *ast.BlockStatement) {
+	at := block.Token
+	if at.Line == 0 && len(block.Statements) > 0 {
+		at = statementStart(block.Statements[0])
+	}
+	lr.tooDeep(&at)
+}
+
+//go:noinline
+func (lr *returnLowering) statementTooDeep(stmt ast.Statement) {
+	at := statementStart(stmt)
+	lr.tooDeep(&at)
+}
+
+//go:noinline
+func (lr *returnLowering) expressionTooDeep(expr ast.Expression) {
+	at, _ := ast.ExpressionToken(expr)
+	lr.tooDeep(&at)
+}
 
 // returnChainLimit is how far below the body of its function the lowering
 // may put the statements that follow a return, in nodes: where a run of
@@ -157,7 +186,9 @@ func (m *treeMeasure) height(root reflect.Value, depth int) int {
 			if top.node {
 				height++
 			}
-			if top.pointer != 0 {
+			// A node that holds next to nothing is measured again where
+			// it is reached again: that is cheaper than remembering it.
+			if top.pointer != 0 && height > 2 {
 				m.seen[top.pointer] = height
 			}
 			open = open[:len(open)-1]

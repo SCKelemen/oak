@@ -412,11 +412,8 @@ func (lr *returnLowering) nestBlock(block *ast.BlockStatement, k []ast.Statement
 	if block == nil {
 		return
 	}
-	at := block.Token
-	if at.Line == 0 && len(block.Statements) > 0 {
-		at = statementStart(block.Statements[0])
-	}
-	if !lr.descend(at, 1) {
+	if !lr.descend(1) {
+		lr.blockTooDeep(block)
 		return
 	}
 	lr.nestBlockLevel(block, k, owned)
@@ -494,10 +491,13 @@ func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Stat
 }
 
 func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement, owned bool) {
-	if stmt == nil || !lr.descend(statementStart(stmt), 1) {
+	if stmt == nil {
 		return
 	}
-	defer lr.ascend(1)
+	if !lr.descend(1) {
+		lr.statementTooDeep(stmt)
+		return
+	}
 	switch s := stmt.(type) {
 	case *ast.BlockStatement:
 		lr.nestBlock(s, k, owned)
@@ -519,17 +519,17 @@ func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement,
 	case *ast.ExpressionStatement:
 		lr.nestInExpression(s.Expression, k, &s.Expression, owned)
 	}
+	lr.ascend(1)
 }
 
 // nestInExpression threads k into every arm of a conditional: an arm block
 // gets nest (its own returns, or k appended), a chained conditional its
 // arms, a bare expression arm becomes a block running it and then k.
 func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statement, slot *ast.Expression, owned bool) {
-	at, _ := ast.ExpressionToken(expr)
-	if !lr.descend(at, 1) {
+	if !lr.descend(1) {
+		lr.expressionTooDeep(expr)
 		return
 	}
-	defer lr.ascend(1)
 	switch e := expr.(type) {
 	case *ast.BlockExpression:
 		if e.Block == nil {
@@ -550,8 +550,9 @@ func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statemen
 				}
 			}
 			// The arm is a node between the conditional and its body.
-			if !lr.descend(arm.Token, 1) {
-				return
+			if !lr.descend(1) {
+				lr.tooDeep(&arm.Token)
+				break
 			}
 			lr.nestInExpression(arm.Body, next, &arm.Body, owned)
 			lr.ascend(1)
@@ -564,6 +565,7 @@ func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statemen
 			*slot = &ast.BlockExpression{Block: tail}
 		}
 	}
+	lr.ascend(1)
 }
 
 // ---- shared -------------------------------------------------------------

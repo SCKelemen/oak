@@ -46,6 +46,12 @@ const MaxNestingDepth = 1024
 // which a run of MaxReturnChain guard clauses reaches, and a return that
 // stands deeper inside its statement reaches sooner. Past it the parser
 // reports OAK-P1008 once, at the statement that stands too deep, and stops.
+//
+// The number is set by the stack. The deepest walk behind the parser, the
+// reflective one of the compiler's checks, takes about five kilobytes of
+// stack for a guard clause, so a run as long as the limit takes about
+// 160 MiB of the 512 MiB a goroutine's stack can grow to; the lowering
+// itself takes about two kilobytes for a clause.
 const MaxReturnChain = 32768
 
 // MaxSyntaxErrors is the number of syntax errors the parser reports for
