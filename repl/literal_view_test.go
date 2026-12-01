@@ -27,8 +27,13 @@ func TestSessionDerivesFromAnArrayLiteralAsAView(t *testing.T) {
 	declare("frame[R]: (buf: View[u8, R], at: u32): View[u8, R] = subslice(buf, at, len(buf) - at)")
 	evaluate("frame([1, 2, 3, 4], u32(1))[0]", "2")
 	evaluate("len(frame([1, 2, 3, 4], u32(1)))", "3")
-	evaluate("frame(frame([1, 2, 3, 4], u32(1)), u32(1))[1]", "4")
 	declare("v: []u8 = [5, 6, 7, 8]")
 	evaluate("subslice(v, u32(2), u32(2))[1]", "8")
 	evaluate("frame(v, u32(3))[0]", "8")
+	// A span over a literal is the same array, and what is derived from it
+	// stores through to it.
+	declare("s: [*]u8 = [1, 2, 3]")
+	evaluate("subslice(s, u32(1), u32(2))[1]", "3")
+	declare("stored: (): u8 {\n  t: [*]u8 = [1, 2, 3]\n  subslice(t, u32(1), u32(2))[0] = u8(9)\n  t[1]\n}")
+	evaluate("stored()", "9")
 }

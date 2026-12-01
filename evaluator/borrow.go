@@ -239,20 +239,23 @@ func evalSliceExpression(expr *ast.SliceExpression, env *object.Environment) obj
 	return &object.View{Array: array, Start: base + int(lo), Len: int(hi - lo), Writable: writable}
 }
 
-// literalView is the view an operand of a derivation denotes. A view or a
-// span is itself. An array is one where the checker typed an array literal
-// as a view: an argument (`frame([1, 2, 3, 4], 1)`) or a binding
-// (`v: []u8 = [1, 2, 3, 4]`). The literal is the view's own storage, all of
-// it and read-only, which is the view the compiled lanes build of it
-// (docs/spec/90-backend.md section 6a). The interpreter keeps the array as
-// the value, since an index and `len` read either; a derivation asked for a
-// view and refused it, so a session stopped on a program a build runs.
+// literalView is the view or span an operand of a derivation denotes. A
+// view or a span is itself. An array is one where the checker typed an
+// array literal as a view or a span: an argument
+// (`frame([1, 2, 3, 4], 1)`) or a binding (`v: []u8 = [1, 2, 3, 4]`). The
+// literal is its own storage, all of it, which is the view the compiled
+// lanes build of it (docs/spec/90-backend.md section 6a). The interpreter
+// keeps the array as the value, since an index and `len` read either; a
+// derivation asked for a view and refused it, so a session stopped on a
+// program a build runs. The window is writable as a slice of an array is
+// (evalSliceExpression): the checker has already refused a store through
+// what it typed as a view.
 func literalView(source object.Object) (*object.View, bool) {
 	switch value := source.(type) {
 	case *object.View:
 		return value, true
 	case *object.Array:
-		return &object.View{Array: value, Start: 0, Len: len(value.Elements)}, true
+		return &object.View{Array: value, Start: 0, Len: len(value.Elements), Writable: true}, true
 	}
 	return nil, false
 }
