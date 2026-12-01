@@ -57,10 +57,12 @@ func TestNameInAFunctionDeclaredInABody(t *testing.T) {
 				// it is refused where code is generated and run where
 				// none is, generic or not
 				// (docs/spec/60-effects-allocation.md section 11).
-				if got := interpretCheckedCompilation(t, oracle()); got != want {
-					t.Fatalf("the oracle interpreted %d, want %d\n%s", got, want, program.Oracle)
-				}
-				functionValueRefusedWhereCodeIsGenerated(t, oracle, "OAK-T0401", "function use captures ["+program.OracleCaptures+"]")
+				t.Run("oracle", func(t *testing.T) {
+					if got := interpretCheckedCompilation(t, oracle()); got != want {
+						t.Errorf("the oracle interpreted %d, want %d\n%s", got, want, program.Oracle)
+					}
+					functionValueRefusedWhereCodeIsGenerated(t, oracle, "OAK-T0401", "function use captures ["+program.OracleCaptures+"]")
+				})
 				t.Run("interpreter", func(t *testing.T) {
 					if got := interpretCheckedCompilation(t, comp()); got != want {
 						t.Errorf("interpreted %d, and its oracle %d\n%s", got, want, program.Source)
@@ -73,15 +75,19 @@ func TestNameInAFunctionDeclaredInABody(t *testing.T) {
 			}
 
 			// The oracle says what the source says, on the interpreter
-			// and in a build.
-			if !program.CompiledOnly {
-				if got := interpretCheckedCompilation(t, oracle()); got != want {
-					t.Fatalf("the oracle interpreted %d, want %d\n%s", got, want, program.Oracle)
+			// and in a build. Each lane is a subtest: one that refuses a
+			// program stops there, and the others still say what they
+			// give.
+			t.Run("oracle", func(t *testing.T) {
+				if !program.CompiledOnly {
+					if got := interpretCheckedCompilation(t, oracle()); got != want {
+						t.Errorf("the oracle interpreted %d, want %d\n%s", got, want, program.Oracle)
+					}
 				}
-			}
-			if _, code, abnormal := buildAndRunFrom(t, name+"_oracle", oracle()); abnormal || int64(code) != want {
-				t.Fatalf("the oracle built to exit=(%d, abnormal=%v), want %d\n%s", code, abnormal, want, program.Oracle)
-			}
+				if _, code, abnormal := buildAndRunFrom(t, name+"_oracle", oracle()); abnormal || int64(code) != want {
+					t.Errorf("the oracle built to exit=(%d, abnormal=%v), want %d\n%s", code, abnormal, want, program.Oracle)
+				}
+			})
 
 			if !program.CompiledOnly {
 				t.Run("interpreter", func(t *testing.T) {

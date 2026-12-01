@@ -61,16 +61,17 @@ func TestGenericFunctionIsCalledWhereverItIsInScope(t *testing.T) {
 			want := int64(program.Value)
 
 			// The oracle says what the source says, on the interpreter
-			// and in a build.
-			if got := interpretCheckedCompilation(t, oracle()); got != want {
-				t.Fatalf("the oracle interpreted %d, want %d\n%s", got, want, declarationOrderSource(program.OracleFiles))
-			}
-			if _, code, abnormal := buildAndRunFrom(t, name+"_oracle", oracle()); abnormal || int64(code) != want {
-				t.Fatalf("the oracle built to exit=(%d, abnormal=%v), want %d", code, abnormal, want)
-			}
-
-			// Each lane is a subtest: a lane that refuses the program
-			// stops there, and the others still say what they give.
+			// and in a build. Each lane is a subtest: one that refuses a
+			// program stops there, and the others still say what they
+			// give.
+			t.Run("oracle", func(t *testing.T) {
+				if got := interpretCheckedCompilation(t, oracle()); got != want {
+					t.Errorf("the oracle interpreted %d, want %d\n%s", got, want, declarationOrderSource(program.OracleFiles))
+				}
+				if _, code, abnormal := buildAndRunFrom(t, name+"_oracle", oracle()); abnormal || int64(code) != want {
+					t.Errorf("the oracle built to exit=(%d, abnormal=%v), want %d", code, abnormal, want)
+				}
+			})
 			t.Run("interpreter", func(t *testing.T) {
 				if got := interpretCheckedCompilation(t, comp()); got != want {
 					t.Errorf("interpreted %d, and its oracle %d\n%s", got, want, source)
