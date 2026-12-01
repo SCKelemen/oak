@@ -275,9 +275,13 @@ func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
 				twinLaneSession, err, envTwins, item.twin.Transformation, strings.ReplaceAll(differentialName(item.program), "/", "$/^"))
 		case answer == "":
 			original.slow = true
+			t.Logf("%s is not put to the %s lane: the session takes more than %s of processor time for it", item.program, twinLaneSession, twinSessionCPU)
 		default:
 			original.answer = answer
 			original.speaks = !strings.HasPrefix(answer, twinSessionRefused) && !strings.Contains(answer, "error[")
+			if !original.speaks {
+				t.Logf("%s is not put to the %s lane: the session does not run it (%s)", item.program, twinLaneSession, answer)
+			}
 		}
 	})
 	if original.silent {
