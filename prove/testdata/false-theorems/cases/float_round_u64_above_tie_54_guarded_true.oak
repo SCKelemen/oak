@@ -1,0 +1,7 @@
+// At the one value the guard admits, 2^54 + 2^30 + 1, the conversion gives
+// 0x5a800001. A fold that rounds to f64 first gives 0x5a800000 and refutes
+// this.
+// theorem: once_vector
+// claim: true
+// go: decided
+once_vector: theorem (x: u64) { x != u64(0x0040000040000001) || u32_bits_f32(f32_round_u64(x)) == u32(0x5a800001) }

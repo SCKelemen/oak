@@ -3,10 +3,12 @@
 #     oak prove
 #
 # For each case, in each file form the mode takes, what the command gives
-# the case's theorem: a row that is `refuted` or `open`; `refused`, the
-# whole file refused by the parser written in Oak; `no-theorems`, no
-# theorem made of the file (`oak prove: no theorems`), which is a gap of
-# the mode; or `rejected`, the program rejected by the front end.
+# the case's theorem: a row that is `refuted` or `open`, and for a true
+# twin (a case named `_true`) a row that is `decided`, `proved` or `open`;
+# `refused`, the whole file refused by the parser written in Oak;
+# `no-theorems`, no theorem made of the file (`oak prove: no theorems`),
+# which is a gap of the mode; or `rejected`, the program rejected by the
+# front end.
 # TestFalseTheoremBatteryInEverySolverMode holds the mode to this file.
 # OAK_BATTERY_UPDATE=1 rewrites it and never adds a `no-theorems` or a
 # `rejected` line: a case passes in such a state only where this file
@@ -74,6 +76,54 @@ float_f64_tenth_plus_fifth                   file     refuted
 float_f64_tenth_plus_fifth                   package  refuted
 float_hex_literal                            file     refuted
 float_hex_literal                            package  refuted
+float_round_i64_above_tie_54                 file     refuted
+float_round_i64_above_tie_54                 package  refuted
+float_round_i64_above_tie_54_guarded         file     refuted
+float_round_i64_above_tie_54_guarded         package  refuted
+float_round_i64_above_tie_54_guarded_true    file     decided
+float_round_i64_above_tie_54_guarded_true    package  decided
+float_round_i64_above_tie_54_true            file     decided
+float_round_i64_above_tie_54_true            package  decided
+float_round_i64_above_tie_58                 file     refuted
+float_round_i64_above_tie_58                 package  refuted
+float_round_i64_above_tie_58_guarded         file     refuted
+float_round_i64_above_tie_58_guarded         package  refuted
+float_round_i64_above_tie_58_guarded_true    file     decided
+float_round_i64_above_tie_58_guarded_true    package  decided
+float_round_i64_above_tie_58_true            file     decided
+float_round_i64_above_tie_58_true            package  decided
+float_round_i64_above_tie_62                 file     refuted
+float_round_i64_above_tie_62                 package  refuted
+float_round_i64_above_tie_62_guarded         file     refuted
+float_round_i64_above_tie_62_guarded         package  refuted
+float_round_i64_above_tie_62_guarded_true    file     decided
+float_round_i64_above_tie_62_guarded_true    package  decided
+float_round_i64_above_tie_62_true            file     decided
+float_round_i64_above_tie_62_true            package  decided
+float_round_u64_above_tie_54                 file     refuted
+float_round_u64_above_tie_54                 package  refuted
+float_round_u64_above_tie_54_guarded         file     refuted
+float_round_u64_above_tie_54_guarded         package  refuted
+float_round_u64_above_tie_54_guarded_true    file     decided
+float_round_u64_above_tie_54_guarded_true    package  decided
+float_round_u64_above_tie_54_true            file     decided
+float_round_u64_above_tie_54_true            package  decided
+float_round_u64_above_tie_58                 file     refuted
+float_round_u64_above_tie_58                 package  refuted
+float_round_u64_above_tie_58_guarded         file     refuted
+float_round_u64_above_tie_58_guarded         package  refuted
+float_round_u64_above_tie_58_guarded_true    file     decided
+float_round_u64_above_tie_58_guarded_true    package  decided
+float_round_u64_above_tie_58_true            file     decided
+float_round_u64_above_tie_58_true            package  decided
+float_round_u64_above_tie_63                 file     refuted
+float_round_u64_above_tie_63                 package  refuted
+float_round_u64_above_tie_63_guarded         file     refuted
+float_round_u64_above_tie_63_guarded         package  refuted
+float_round_u64_above_tie_63_guarded_true    file     decided
+float_round_u64_above_tie_63_guarded_true    package  decided
+float_round_u64_above_tie_63_true            file     decided
+float_round_u64_above_tie_63_true            package  decided
 guard_not_vacuous                            file     refuted
 guard_not_vacuous                            package  refuted
 int_is_32_bits                               file     refuted

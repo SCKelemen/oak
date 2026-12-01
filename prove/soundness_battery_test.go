@@ -11,9 +11,10 @@ import (
 )
 
 // batteryFloor is the number of cases the battery has had: 48 when its table
-// became test data, 164 with the review's battery. The directory may grow; a
-// battery smaller than this lost cases.
-const batteryFloor = 164
+// became test data, 164 with the review's battery, 188 with the integers
+// that round to f32 and their true twins. The directory may grow; a battery
+// smaller than this lost cases.
+const batteryFloor = 188
 
 // TestSoundnessFalseTheoremBattery is the B9 / G13 release gate: a corpus of
 // distinct false, trapping, non-inductive, and stateful theorems spanning
