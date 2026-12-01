@@ -27,7 +27,9 @@ pub random_seed: (seed: u64): Xoshiro {
   Xoshiro { s0: s0, s1: s1, s2: s2, s3: s3 }
 }
 
-rotl64: (x: u64, k: u32): u64 = (x << u64(k)) | (x >> u64(u32(64) - k))
+// Rotate left by `k mod 64` bits; both counts are masked below the width,
+// so no count traps (as bits.rotate_left_u64).
+rotl64: (x: u64, k: u32): u64 = (x << u64(k & u32(63))) | (x >> u64((u32(64) - k) & u32(63)))
 
 // random_next advances the state in place and returns 64 random bits
 // (xoshiro256**: output = rotl(s1 * 5, 7) * 9).
