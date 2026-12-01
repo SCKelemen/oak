@@ -20,14 +20,16 @@ import (
 //
 // The test opens a document nested as deep as the parser accepts, changes
 // it to one nested a hundred times deeper, to one of a hundred thousand
-// mistakes, to one of two thousand guard clauses in a row, which is flat
-// and draws nothing, and back, and closes it. The server answers each
-// change with the diagnostics of that text, and a request after them, on a
-// stack of 64 MiB, one eighth of what a goroutine's stack can grow to.
+// mistakes, to one of two thousand guard clauses in a row and to one of a
+// line of four thousand additions, which are flat and draw nothing, and
+// back, and closes it. The server answers each change with the diagnostics
+// of that text, and a request after them, on a stack of 64 MiB, one eighth
+// of what a goroutine's stack can grow to.
 func TestServerHoldsTheParsersLimits(t *testing.T) {
 	const (
-		limit   = parser.MaxNestingDepth
-		clauses = 2000
+		limit     = parser.MaxNestingDepth
+		clauses   = 2000
+		additions = 4000
 	)
 	nested := func(parentheses int) string {
 		return "package main\n\nmain: (): i32 = " + strings.Repeat("(", parentheses) + "0" + strings.Repeat(")", parentheses) + "\n"
@@ -95,9 +97,13 @@ func TestServerHoldsTheParsersLimits(t *testing.T) {
 		}
 	}
 
-	// Statements that follow one another are not nested, however many.
+	// What stands in a row is not nested, however much of it: statements
+	// that follow one another, and the operators of a line.
 	if diags := change(guards.String()); len(diags) != 0 {
 		t.Fatalf("a document of %d guard clauses in a row draws %d diagnostic(s): %v", clauses, len(diags), diags[0])
+	}
+	if diags := change("package main\n\nmain: (): i32 = " + strings.Repeat("0 + ", additions) + "0\n"); len(diags) != 0 {
+		t.Fatalf("a document of a line of %d additions draws %d diagnostic(s): %v", additions, len(diags), diags[0])
 	}
 
 	if diags := change(atTheLimit); len(diags) != 0 {

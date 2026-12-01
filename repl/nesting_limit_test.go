@@ -14,15 +14,16 @@ import (
 // one error, as any input that does not parse is, and the session reads the
 // next line; an input of a hundred thousand mistakes is told about
 // parser.MaxSyntaxErrors of them. An input at the limit is evaluated, and
-// so is a function of guard clauses in a row, twice as many as the limit
-// has levels: statements that follow one another are not nested. The
-// session runs on a stack of 64 MiB, one eighth of what a goroutine's
-// stack can grow to: the review's three million parentheses ended the
-// process.
+// so are a line of 20,000 additions and a function of 2,000 guard clauses
+// in a row, each longer than the limit has levels: what stands in a row
+// is not nested. The session runs on a stack of 64 MiB, one eighth of what
+// a goroutine's stack can grow to: the review's three million parentheses
+// ended the process.
 func TestSessionHoldsTheParsersLimits(t *testing.T) {
 	const (
-		limit   = parser.MaxNestingDepth
-		clauses = 2000
+		limit     = parser.MaxNestingDepth
+		clauses   = 2000
+		additions = 20000
 	)
 	nested := func(parentheses int, value string) string {
 		return strings.Repeat("(", parentheses) + value + strings.Repeat(")", parentheses)
@@ -48,8 +49,9 @@ func TestSessionHoldsTheParsersLimits(t *testing.T) {
 		guards.String(),
 		fmt.Sprintf("pick(u32(%d))", clauses-1),
 		fmt.Sprintf("pick(u32(%d))", clauses),
+		"1" + strings.Repeat("+1", additions),
 	}, "\n")+"\n")
-	if got, want := answers(stdout), []string{"", "42", "", "7", ": fn(u32) -> u32", fmt.Sprint(clauses), "0", "\nGoodbye!"}; strings.Join(got, "|") != strings.Join(want, "|") {
+	if got, want := answers(stdout), []string{"", "42", "", "7", ": fn(u32) -> u32", fmt.Sprint(clauses), "0", fmt.Sprint(additions + 1), "\nGoodbye!"}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("answers %q, want %q", got, want)
 	}
 	if strings.Contains(stdout, CONTINUATION_PROMPT) {

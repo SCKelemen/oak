@@ -61,13 +61,10 @@ func TestNestingPastTheLimitIsOneError(t *testing.T) {
 	}{
 		// The statement is level 1 and its value level 2. A parenthesis, a
 		// bracket and a minus each open one more level, so the one that
-		// stands past the limit is as many as the limit has levels. An
-		// operator of a chain is one level for what stands on its left:
-		// the field access one before that is the one too many.
+		// stands past the limit is as many as the limit has levels.
 		{"parentheses", "main: (): i32 = " + strings.Repeat("(", units) + "0" + strings.Repeat(")", units) + "\n", 16 + limit},
 		{"brackets", strings.Repeat("[", units), limit},
 		{"negations", "main: (): i32 = " + strings.Repeat("-", units) + "1\n", 16 + limit},
-		{"field accesses", "main: (): i32 = a" + strings.Repeat(".a", units) + "\n", 16 + 2*(limit-1)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,7 +123,7 @@ func clipOutput(output string) string {
 // parser, on the same stack, and the program it builds runs. The limit
 // leaves the value of a top-level function two levels fewer than it has
 // (the function is level 1 and its value level 2), for parentheses and for
-// the operators of a chain alike.
+// the branches of a chain of conditionals alike.
 func TestNestingAtTheLimitCompiles(t *testing.T) {
 	if _, err := exec.LookPath("cc"); err != nil {
 		t.Skip("no C compiler")
@@ -139,9 +136,6 @@ func TestNestingAtTheLimitCompiles(t *testing.T) {
 	}{
 		{"parentheses", limit - 2, func(n int) string {
 			return "main: (): i32 = " + strings.Repeat("(", n) + "42" + strings.Repeat(")", n) + "\n"
-		}},
-		{"a sum", limit - 2, func(n int) string {
-			return "main: (): i32 = " + strings.Repeat("0 + ", n) + "42\n"
 		}},
 		{"a chain of conditionals", limit - 2, func(n int) string {
 			return "pick: (c: Bool): i32 = " + strings.Repeat("c ? 1 | ", n) + "42\nmain: (): i32 = pick(false)\n"
@@ -236,40 +230,97 @@ holds: theorem (x: u8) { main() == 42 }
 	}
 }
 
-// TestEarlyReturnsPastTheirLimitAreOneError: what the lowering makes of a
-// run of early returns has a limit of its own, parser.MaxReturnChain guard
-// clauses in a row, because every pass behind the parser descends that
-// tree by recursion. One clause more is one error, at the clause, with the
-// code of the nesting limit, and the command exits as it does for any
-// syntax error. The lowering descends once for each clause it accepts, so
-// the commands run on a stack of 128 MiB here, a quarter of what a
-// goroutine's stack can grow to.
-func TestEarlyReturnsPastTheirLimitAreOneError(t *testing.T) {
-	const limit = parser.MaxReturnChain
-	root := writeTree(t, map[string]string{
-		"long.oak": guardClauses(limit+1) + "\nmain: (): i32 = 0\n",
-	})
+// TestALineOfOperatorsCompiles: a line of operators is flat in the source
+// too. `a + b + c` is a tree as deep as the line is long only because each
+// operator holds what stands on its left, so the nesting limit does not
+// count it. A line of 1,200 additions, more than the limit has levels,
+// goes through every pass behind the parser and the program it builds
+// runs; a line of 4,000 is checked and proved. The C compiler itself stops
+// at a line of about two thousand terms (road map CP-12), so the longer
+// line is not built.
+func TestALineOfOperatorsCompiles(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler")
+	}
+	const built, checked = 1200, 4000
+	if built < parser.MaxNestingDepth {
+		t.Fatalf("a line of %d operators is shorter than the nesting limit has levels", built)
+	}
+	line := func(operators int) string {
+		return "main: (): i32 = " + strings.Repeat("0 + ", operators) + "42\n\nholds: theorem (x: u8) { main() == 42 }\n"
+	}
+	root := writeTree(t, map[string]string{"line.oak": line(built), "longer.oak": line(checked)})
 	t.Chdir(root)
-	// Clause k is on line k+1, two columns in.
-	want := fmt.Sprintf("error[%s]: long.oak:%d:3: the early returns of this function nest what follows them deeper here than %d in a row would", parser.CodeNestingLimit, limit+2, limit)
-	for _, run := range []struct {
-		args   []string
-		status int
-	}{
-		{[]string{"vet", "long.oak"}, 1},
-		{[]string{"prove", "long.oak"}, 2},
+	out := filepath.Join(root, "line")
+	for _, args := range [][]string{
+		{"vet", "line.oak"},
+		{"prove", "--solver", "go", "line.oak"},
+		{"build", "-o", out, "line.oak"},
+		{"vet", "longer.oak"},
+		{"prove", "--solver", "go", "longer.oak"},
 	} {
-		command := "oak " + strings.Join(run.args, " ")
 		var (
 			status int
 			output string
 		)
-		onStack(128<<20, func() { status, output = oak(t, run.args...) })
-		if status != run.status {
-			t.Errorf("%s: exit status %d, want %d\n%s", command, status, run.status, clipOutput(output))
+		onCommandStack(func() { status, output = oak(t, args...) })
+		if status != 0 || len(errorLines(output)) != 0 {
+			t.Fatalf("oak %s: exit status %d\n%s", strings.Join(args, " "), status, clipOutput(output))
 		}
-		if errors := errorLines(output); len(errors) != 1 || !strings.HasPrefix(errors[0], want) {
-			t.Errorf("%s: want one error, a line that begins %q, got %d:\n%s", command, want, len(errors), clipOutput(output))
+	}
+	if status := exitCode(t, exec.Command(out).Run()); status != 42 {
+		t.Errorf("the program of a line of %d operators exits %d, want 42", built, status)
+	}
+}
+
+// TestRunsPastTheirLimitAreOneError: what stands in a row has a limit of
+// its own, parser.MaxRunDepth nodes of the tree, because every pass behind
+// the parser descends that tree by recursion: a line of that many
+// operators, or parser.MaxReturnChain guard clauses one after another. One
+// more is one error, at the operator or the clause, with the code of the
+// nesting limit, and the command exits as it does for any syntax error.
+// The lowering of early returns descends once for each clause it accepts,
+// so the commands run on a stack of 128 MiB here, a quarter of what a
+// goroutine's stack can grow to.
+func TestRunsPastTheirLimitAreOneError(t *testing.T) {
+	const (
+		operators = parser.MaxRunDepth
+		clauses   = parser.MaxReturnChain
+	)
+	root := writeTree(t, map[string]string{
+		"line.oak": "main: (): i32 = a" + strings.Repeat(".a", 2*operators) + "\n",
+		"long.oak": guardClauses(clauses+1) + "\nmain: (): i32 = 0\n",
+	})
+	t.Chdir(root)
+	for _, tc := range []struct {
+		file, want string
+	}{
+		// The first access is at column 18 and each is two characters:
+		// the one after as many as the limit allows is the one too many.
+		{"line.oak", fmt.Sprintf("error[%s]: line.oak:1:%d: more than %d operators, calls and accesses follow one another here", parser.CodeNestingLimit, 18+2*operators, operators)},
+		// Clause k is on line k+1, two columns in.
+		{"long.oak", fmt.Sprintf("error[%s]: long.oak:%d:3: the early returns of this function nest what follows them deeper here than %d in a row would", parser.CodeNestingLimit, clauses+2, clauses)},
+	} {
+		for _, run := range []struct {
+			args   []string
+			status int
+		}{
+			{[]string{"vet", tc.file}, 1},
+			{[]string{"build", "-o", filepath.Join(root, "out"), tc.file}, 1},
+			{[]string{"prove", tc.file}, 2},
+		} {
+			command := "oak " + strings.Join(run.args, " ")
+			var (
+				status int
+				output string
+			)
+			onStack(128<<20, func() { status, output = oak(t, run.args...) })
+			if status != run.status {
+				t.Errorf("%s: exit status %d, want %d\n%s", command, status, run.status, clipOutput(output))
+			}
+			if errors := errorLines(output); len(errors) != 1 || !strings.HasPrefix(errors[0], tc.want) {
+				t.Errorf("%s: want one error, a line that begins %q, got %d:\n%s", command, tc.want, len(errors), clipOutput(output))
+			}
 		}
 	}
 }
