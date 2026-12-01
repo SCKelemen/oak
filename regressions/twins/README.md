@@ -203,14 +203,13 @@ whose signature names types of the package or of the language alone.
 ## The programs
 
 The suite twins a program of the result differential when its line says
-`built` and the program ends. NUMBER programs are, of the BUILT that are
-built:
+`built` and the program ends. 592 programs are, of the 620 that are built:
 
-- a program recorded as `timeout` (NINETEEN) has no result to hold a twin
+- a program recorded as `timeout` (19 are) has no result to hold a twin
   to;
-- a program that stands in a module (TWENTY: an `oak.mod` beside it or
-  above it) is built in its module with the packages beside it, and a twin
-  of it would be a twin of the module.
+- a program that stands in a module (9 do: an `oak.mod` beside it or above
+  it) is built in its module with the packages beside it, and a twin of it
+  would be a twin of the module.
 
 A twin is written to a file of its program's name in a directory of its
 own and built there, by itself, as `oak build` builds a single file. What
@@ -228,7 +227,7 @@ built.
 original is recorded to give, seven fields separated by tabs:
 
 ```
-cases/type-system/f13-user-function-named-like-instance.oak	unused-local-generic	built 5 e3b0c44298	built 3 e3b0c44298	docs/spec/10-syntax.md section 3	the type checker	local-generic
+differential/verify-backends/cp/addcol.oak	unused-local-generic	built 0 e3b0c44298	built 255 e3b0c44298	docs/spec/10-syntax.md section 3; docs/spec/20-types.md section 11.2	the type checker (functions declared in a body, #1228)	local-generic-replaces-package
 ```
 
 | Field | Value |
@@ -259,7 +258,8 @@ and what the compiler or the program said.
 - **The transformation does not keep the meaning of this program.** The
   suite is repaired: the transformation leaves that kind of program, or
   that kind of name, alone, with the sentence of the specification that
-  makes it different. The table of names above grew this way.
+  makes it different. The names of "The names that are not rewritten" and
+  the order the bindings keep are of that kind.
 - **It does.** Then the difference is a finding. It is not repaired in the
   change that finds it. Say in `findings.txt` what the specification
   gives, record the line, and report it:
@@ -288,8 +288,8 @@ against them, without committing either.
 A program whose result is undefined behavior in the emitted C can differ
 from its twin with no defect of the front end: a reordering moves its
 functions in the executable, and an added function moves everything after
-it. Such a program is among the findings of the review already, and its
-line here says so.
+it. Such a program is among the findings of the review already, and a
+line of it here would say so. No line of the ledger is of that kind today.
 
 ## What it does not do
 

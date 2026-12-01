@@ -235,6 +235,7 @@ func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
 	switch {
 	case r.update:
 		// The line is written when every twin has finished.
+		t.Logf("differs, and is recorded\n%s", account)
 	case !known || !held:
 		t.Errorf("a twin does not give what its original is recorded to give\n%s\nEither the transformation does not keep the meaning of this program, and it is the suite that is repaired; or it does, and this is a finding: record it (%s=update %s) and say in %s what the specification gives. %s",
 			account, envTwins, rerun, TwinFindingsFile, keep)

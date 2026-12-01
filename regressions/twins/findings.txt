@@ -3,4 +3,67 @@
 # finding, with the transformations it is about, the programs and what
 # their twins gave where the finding is about some only, the section that
 # says the twin means what the original means, who it goes to, and an
-# account.
+# account. A block has no blank line in it.
+
+finding: local-generic-replaces-package
+transformation: unused-local-generic
+where: docs/spec/10-syntax.md section 3; docs/spec/20-types.md section 11.2
+owner: the type checker (functions declared in a body, #1228)
+A generic function declared in a body is found by its name alone. One
+that stands after the generic function of the package with the same name
+replaces it for every call further down the file, whether anything calls
+the function that holds it or not. This program gives 2, and the source
+says 1:
+    pick[T]: (x: T, y: T): T = x
+    unused: (): u32 {
+      pick[T]: (x: T, y: T): T = y
+      u32(0)
+    }
+    main: (): i32 = i32_bits_u32(pick(u32(1), u32(2)))
+Section 3 puts the name of a function declared in a body in scope from its
+declaration to the end of the block that holds it, and no call of `main`
+stands there. The interpreter and both provers give 2 as well, so no
+comparison of lanes shows it; it was found by hand on 2026-12-01, and
+this suite is the check that would have. The copy shows only where it
+stands between the original and the calls: before the original, or after
+the last call, the program gives 1. A function that is not generic is not
+replaced (`unused-local-function` has no line). One line is a refusal:
+the copy of `differential/verify-redteam/p/f08.oak` has a region
+parameter, which is not inferred for a function declared in a body, so
+the call of the package's function, taken for the copy, is refused
+(`cannot infer type parameter R of pick`).
+
+finding: call-before-shape-generic
+transformation: reverse-declarations
+transformation: shuffle-declarations
+gave: refused-c
+where: docs/spec/83-modules.md section 2
+owner: the type checker (instances of a generic function with a shape constraint)
+A call of a generic function whose type parameter has a shape constraint
+(`length2[T: XY]`) is made into a call of an instance only when the
+function is declared above the caller. Below it, `oak vet` accepts the
+program and the C compiler refuses what is emitted: `call to undeclared
+function 'length2'`. Section 2 gives every declaration of a package one
+scope, wherever it stands in the file, so the two orders are one program.
+A leak of gate G12 (docs/notes/v1-roadmap-2026-11.md): no program of the
+result differential is refused by the C compiler, and each of these is
+one with its declarations in another order. A generic function without a
+constraint is called from above its declaration and builds.
+
+finding: inferred-binding-declared-later
+transformation: reverse-declarations
+transformation: shuffle-declarations
+gave: refused-oak OAK-T1001
+where: docs/spec/83-modules.md section 2
+owner: the type checker (the scope of the package)
+A binding of the package whose type is inferred (`ZEROS := [u8(0), u8(7)]`)
+is known only to the functions declared below it. A function above it
+that reads it is refused, by `oak vet` and by `oak build`: `undefined
+variable: ZEROS`. With its type written (`ZEROS: [2]u8 = ...`) the same
+binding is read from above and the program builds. Section 2 gives the
+two declarations one scope; the order that
+docs/spec/60-effects-allocation.md section 10a makes part of a program is
+that of an initializer and the constant it reads, not that of a function
+and a binding. Either the checker is wrong to refuse, or the
+specification is to say that an inferred binding is in scope from its
+declaration on; until one of the two, the twin differs.

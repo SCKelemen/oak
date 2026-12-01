@@ -5,3 +5,33 @@
 # host: darwin/arm64
 # seed: 20261201
 # program	transformation	recorded	gave	where	owner	finding
+cases/adt-patterns-records/f08-composed-record-constrains.oak	reverse-declarations	built 37 e3b0c44298	refused-c	?	?	?
+cases/adt-patterns-records/f08-composed-record-constrains.oak	unused-local-generic	built 37 e3b0c44298	built 93 e3b0c44298	?	?	?
+cases/c-backend/07-inferred-list-literal.oak	reverse-declarations	built 42 e3b0c44298	refused-oak OAK-T1001	?	?	?
+cases/compiler-pipeline/f03-generic-function-at-generic-type.oak	unused-local-generic	built 0 e3b0c44298	built 1 e3b0c44298	?	?	?
+cases/compiler-pipeline/f03-layout-of-generic-sum-instance.oak	unused-local-generic	built 56 e3b0c44298	built 218 e3b0c44298	?	?	?
+cases/post-review/d20-generic-deferred-tail.oak	unused-local-generic	built 23 e3b0c44298	built 186 e3b0c44298	?	?	?
+cases/post-review/d20-generic-order-block.oak	unused-local-generic	built 42 e3b0c44298	built 1 e3b0c44298	?	?	?
+cases/post-review/d20-generic-return-in-record-field.oak	unused-local-generic	built 42 e3b0c44298	built trap e3b0c44298	?	?	?
+cases/post-review/d20-generic-store-with-return.oak	unused-local-generic	built 7 e3b0c44298	built 93 e3b0c44298	?	?	?
+cases/post-review/d23-generic-function-literal.oak	unused-local-generic	built 42 e3b0c44298	built 190 e3b0c44298	?	?	?
+cases/post-review/d23-generic-quantifier.oak	unused-local-generic	built 42 e3b0c44298	built 1 e3b0c44298	?	?	?
+cases/redteam-memory-safety/ms13-generic-instances-distinct.oak	unused-local-generic	built 149 e3b0c44298	built 177 e3b0c44298	?	?	?
+cases/type-system/f08-struct-satisfies-shape-constraint.oak	reverse-declarations	built 10 e3b0c44298	refused-c	?	?	?
+cases/type-system/f08-struct-satisfies-shape-constraint.oak	unused-local-generic	built 10 e3b0c44298	built 186 e3b0c44298	?	?	?
+differential/verify-backends/cp/addcol.oak	unused-local-generic	built 0 e3b0c44298	built 255 e3b0c44298	?	?	?
+differential/verify-backends/cp/c2.oak	unused-local-generic	built 0 e3b0c44298	built 1 e3b0c44298	?	?	?
+differential/verify-backends/cp/c2c.oak	unused-local-generic	built 0 e3b0c44298	built 1 e3b0c44298	?	?	?
+differential/verify-backends/cp/m1v.oak	unused-local-generic	built 98 e3b0c44298	built 177 e3b0c44298	?	?	?
+differential/verify-backends/cp/m2v.oak	unused-local-generic	built 161 e3b0c44298	built 255 e3b0c44298	?	?	?
+differential/verify-language/adt/p/r2.oak	reverse-declarations	built 30 e3b0c44298	refused-c	?	?	?
+differential/verify-language/adt/p/r2.oak	unused-local-generic	built 30 e3b0c44298	built 186 e3b0c44298	?	?	?
+differential/verify-language/ts/probes/a/k09_shape_constraint.oak	reverse-declarations	built 0 e3b0c44298	refused-c	?	?	?
+differential/verify-language/ts/probes/a/k09_shape_constraint.oak	shuffle-declarations	built 0 e3b0c44298	refused-c	?	?	?
+differential/verify-language/ts/probes/a/k09_shape_constraint.oak	unused-local-generic	built 0 e3b0c44298	built 1 e3b0c44298	?	?	?
+differential/verify-language/ts/probes/a/k11_const_generic.oak	unused-local-generic	built 0 e3b0c44298	built 1 e3b0c44298	?	?	?
+differential/verify-language/ts/probes/q/q01_unconstrained_ops.oak	unused-local-generic	built 0 e3b0c44298	built 1 e3b0c44298	?	?	?
+differential/verify-language/ts/probes/q/q09_derive_generic.oak	unused-local-generic	built 0 e3b0c44298	built 1 e3b0c44298	?	?	?
+differential/verify-language/ts/probes/q/q10_struct_eq_in_generic.oak	unused-local-generic	built 0 e3b0c44298	built 1 e3b0c44298	?	?	?
+differential/verify-redteam/p/f08.oak	unused-local-generic	built trap e3b0c44298	refused-oak OAK-T0000	?	?	?
+differential/verify-redteam/p/x08.oak	unused-local-generic	built 149 e3b0c44298	built 177 e3b0c44298	?	?	?
