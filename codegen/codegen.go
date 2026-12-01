@@ -2316,6 +2316,17 @@ func (cg *CodeGenerator) buildLocalTypes(fn *ast.FunctionStatement) map[string]l
 // localContainerOf resolves the container represented by an expression.
 // Unknown receivers stay unsupported.
 func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
+	// A conditional, a match or a block is the container its value is. The
+	// arms are not read for it: the checker gave the whole expression one
+	// type, the type a temporary that held it would be declared with
+	// (temporaryType). Indexed, sliced, measured, stored through or read
+	// for a field where it stands, it was an unknown container, and the
+	// access was written as a name the C compiler stops on
+	// (OAK_UNSUPPORTED_INDEX_TARGET) for a program `oak vet` accepts.
+	switch expr.(type) {
+	case *ast.MatchExpression, *ast.BlockExpression:
+		return cg.checkedContainerOf(expr)
+	}
 	// A typed list literal is the container its shape states: `[]T{ ... }`
 	// a view of its own storage, `[N]T{ ... }` an owned array. A bare
 	// literal that no context typed arrives here as the first: the
@@ -2445,6 +2456,27 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 		return info
 	}
 	return localContainer{kind: containerUnknown}
+}
+
+// checkedContainerOf classifies an expression by the type the checker
+// recorded for it, for the forms localContainerOf does not read the
+// container off: the value of a conditional, of a match, of a block.
+func (cg *CodeGenerator) checkedContainerOf(expr ast.Expression) localContainer {
+	tc := cg.typeChecker
+	if tc == nil || tc.Env() == nil {
+		return localContainer{kind: containerUnknown}
+	}
+	checked := tc.Env().CheckedExpressionType(expr)
+	if checked == nil {
+		if tok, positioned := ast.ExpressionToken(expr); positioned {
+			checked, _ = tc.ExpressionTypeAt(tok)
+		}
+	}
+	typeExpr, ok := checkedTypeExpression(checked)
+	if !ok {
+		return localContainer{kind: containerUnknown}
+	}
+	return cg.classifyContainer(typeExpr)
 }
 
 // declaredTypeNamed finds the declared type whose C name is cName: the
