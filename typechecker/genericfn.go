@@ -86,9 +86,15 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 	if tc.functionTemplates == nil {
 		tc.functionTemplates = make(map[string]*ast.FunctionStatement)
 	}
-	tc.functionTemplates[stmt.Name.Value] = stmt
-	tc.noteTemplateLiterals(stmt)
+	template := tc.templateDeclared(stmt)
+	tc.functionTemplates[template.Name.Value] = template
+	tc.noteTemplateLiterals(template)
 	tc.predeclareFunctionSignature(stmt)
+	if template != stmt {
+		// What the checker keeps about a template by its name (its region
+		// signature) is kept under the name the template is known by.
+		tc.predeclareFunctionSignature(template)
+	}
 	if scheme, ok := tc.env.Get(stmt.Name.Value); ok && scheme != nil {
 		factsEnv := NewEnclosedTypeEnvironment(tc.env)
 		if signature, ok := scheme.Type.(*FunctionType); ok && len(signature.Parameters) == len(stmt.Parameters) {
@@ -112,45 +118,98 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 		scheme.GeneralizationBarriers = facts.Barriers
 		tc.env.Set(stmt.Name.Value, scheme)
 	}
-	if tc.insideBody() {
-		if tc.localTemplates == nil {
-			tc.localTemplates = make(map[*TypeEnvironment]map[string]*ast.FunctionStatement)
-		}
-		if tc.localTemplates[tc.env] == nil {
-			tc.localTemplates[tc.env] = make(map[string]*ast.FunctionStatement)
-		}
-		tc.localTemplates[tc.env][stmt.Name.Value] = stmt
+}
+
+// templateDeclared is the template the checker keeps for a generic
+// function it meets: the declaration itself for a function of the package,
+// and for one declared inside a body the declaration under a name of its
+// own (ast.LocalTemplateName), bound to the name the program wrote in the
+// scope that declares it.
+//
+// The templates of a unit were kept by the name the program wrote, and an
+// instance was named and found by that name and its type arguments. So a
+// generic function declared inside a body replaced the package's function
+// of the same name for every call checked after it, in any function, and
+// two bodies that each declared their own shared the instance of the first
+// at each type: `oak vet` accepted, and every lane returned the other
+// function's value. A function declared in a body is its own function
+// (docs/spec/10-syntax.md section 3): it is in scope from its declaration
+// to the end of its block, its instances are its own, and it changes
+// nothing outside that scope.
+func (tc *TypeChecker) templateDeclared(stmt *ast.FunctionStatement) *ast.FunctionStatement {
+	if tc.templateNames == nil {
+		tc.templateNames = make(map[string]bool)
 	}
+	tc.templateNames[stmt.Name.Value] = true
+	if !tc.insideBody() {
+		return stmt
+	}
+	template, known := tc.localTemplateDecls[stmt]
+	if !known {
+		renamed := *stmt
+		renamed.Name = &ast.Identifier{Token: stmt.Name.Token, Value: ast.LocalTemplateName(len(tc.localTemplateDecls), stmt.Name.Value)}
+		template = &renamed
+		if tc.localTemplateDecls == nil {
+			tc.localTemplateDecls = make(map[*ast.FunctionStatement]*ast.FunctionStatement)
+			tc.localTemplateScopes = make(map[*ast.FunctionStatement]*TypeEnvironment)
+		}
+		tc.localTemplateDecls[stmt] = template
+	}
+	tc.bindLocalTemplate(stmt.Name.Value, template)
+	return template
+}
+
+// bindLocalTemplate puts a template declared inside a body in scope, under
+// the name the program wrote, where the checker is.
+func (tc *TypeChecker) bindLocalTemplate(name string, template *ast.FunctionStatement) {
+	if tc.localTemplates == nil {
+		tc.localTemplates = make(map[*TypeEnvironment]map[string]*ast.FunctionStatement)
+	}
+	if tc.localTemplates[tc.env] == nil {
+		tc.localTemplates[tc.env] = make(map[string]*ast.FunctionStatement)
+	}
+	tc.localTemplates[tc.env][name] = template
+	tc.localTemplateScopes[template] = tc.env
 }
 
 // templateInScope is the generic function a name stands for where the
-// checker is. The templates are kept by name, and a name inside a body can
-// stand for something else: a function declared inside the body hides a
-// generic function of the package, as it hides any other, and a generic
-// function declared inside the body is the one its scope declared. Where
-// no binding of a body has the name, as in the body of a specialization,
-// which is checked at package level, it is the template of that name.
+// checker is: the one a scope of the body declares, innermost first, and
+// else the package's. A binding of a body that is no template hides the
+// name: a function declared inside the body hides a generic function of
+// the package, as it hides any other.
+//
+// The body of a specialization is checked at package level, where no scope
+// of a body is open. The template names in it are read in the scope the
+// template was declared in (specializationScope), so a generic function
+// declared inside a body calls itself, and the generic functions declared
+// before it around it, and not the package's function of that name.
 //
 // The call `same(x)` beside a declared `same: (v: u32): u32` went to the
 // package's `same[T]`, on every lane: the checker rewrote it to the
 // instance before any lane ran.
 func (tc *TypeChecker) templateInScope(name string) (*ast.FunctionStatement, bool) {
-	// Every template is in the table under its name, one declared inside
-	// a body too: a name that is not there is no template in any scope,
+	// A name no template was declared with is no template in any scope,
 	// which is the answer for almost every name the checker asks about.
-	template, isTemplate := tc.functionTemplates[name]
-	if !isTemplate {
+	if !tc.templateNames[name] {
 		return nil, false
 	}
 	if tc.globalEnv != nil {
 		for env := tc.env; env != nil && env != tc.globalEnv; env = env.outer {
+			if local, declared := tc.localTemplates[env][name]; declared {
+				return local, true
+			}
 			if _, bound := env.store[name]; bound {
-				local, declared := tc.localTemplates[env][name]
-				return local, declared
+				return nil, false
+			}
+		}
+		for scope := tc.specializationScope; scope != nil && scope != tc.globalEnv; scope = scope.outer {
+			if local, declared := tc.localTemplates[scope][name]; declared {
+				return local, true
 			}
 		}
 	}
-	return template, true
+	template, isTemplate := tc.functionTemplates[name]
+	return template, isTemplate
 }
 
 // IsFunctionTemplate reports whether name is a registered generic function.
@@ -169,7 +228,7 @@ func (tc *TypeChecker) resolveGenericInvocation(expr *ast.InvocationExpression) 
 		if !ok || len(argExprs) == 0 {
 			return nil, false
 		}
-		template, isTemplate := tc.functionTemplates[name]
+		template, isTemplate := tc.templateInScope(name)
 		if !isTemplate || typeParamsConstrained(template.TypeParams) {
 			return nil, false
 		}
@@ -847,6 +906,11 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	if tc.globalEnv != nil {
 		tc.env = tc.globalEnv
 	}
+	// The names of templates in the body are read where the template was
+	// declared: in the package, or in the scope of a body
+	// (templateInScope).
+	callerScope := tc.specializationScope
+	tc.specializationScope = tc.localTemplateScopes[template]
 	wasSpecializing := tc.checkingSpecialization
 	tc.checkingSpecialization = true
 	tc.instantiationDepth++
@@ -854,6 +918,7 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	tc.checkFunctionStatement(specialized)
 	tc.instantiationDepth--
 	tc.checkingSpecialization = wasSpecializing
+	tc.specializationScope = callerScope
 	tc.env = callerEnv
 	return mangled, true
 }

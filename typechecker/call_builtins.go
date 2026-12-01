@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/semir"
@@ -28,6 +29,17 @@ var namedCallBuiltins = map[string]bool{
 	"assert": true, "assert_eq": true, "assert_ne": true, "static_assert": true,
 	"volatile_zero": true, "address_of": true, "test_launch": true,
 	"lane": true, "barrier": true, "simd_shuffle_xor": true,
+}
+
+// NamedCallBuiltinNames lists the builtins recognized by a fixed name, in
+// order.
+func NamedCallBuiltinNames() []string {
+	names := make([]string, 0, len(namedCallBuiltins))
+	for name := range namedCallBuiltins {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // CallBuiltinName reports whether a call `name(...)` is typed as a builtin
