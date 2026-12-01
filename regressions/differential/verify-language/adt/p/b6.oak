@@ -1,0 +1,22 @@
+Kind: type =
+  | A
+  | B
+
+P: type = struct {
+  kind: Kind
+  n: i32
+}
+
+f: (p: P): i32 = p.kind ?
+  | .A -> p.n
+  | .B -> 0 - p.n
+
+g: (ks: [2]Kind, i: u32): i32 = ks[i] ?
+  | .A -> 1
+  | .B -> 2
+
+main: (): i32 {
+  p: P = P { kind: .B, n: 5 }
+  ks: [2]Kind = [.A, .B]
+  f(p) + 10 + g(ks, u32(1)) * 10
+}

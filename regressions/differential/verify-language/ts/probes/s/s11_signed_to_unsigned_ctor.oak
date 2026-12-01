@@ -1,0 +1,2 @@
+// EXPECT: reject -- i8 -> u64 by constructor (sign changes)
+main: (): i32 = { a: i8 = -1; b := u64(a); 0 }

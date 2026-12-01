@@ -1,0 +1,4 @@
+main: (): i32 {
+  x: rune = rune(5)
+  x == rune(5) ? 0 | 1
+}

@@ -1,0 +1,93 @@
+// P09: spans and views: guarded reads and writes, lengths, calls in loops.
+sum32: (v: []u32) -> u64 {
+  acc: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(v) {
+    acc = acc * u64(31) + u64(v[i])
+    i = i + u32(1)
+  }
+  acc
+}
+
+fill16: (s: [*]u16, seed: u16) -> () {
+  i: u32 = u32(0)
+  x: u16 = seed
+  while i < len(s) {
+    s[i] = x
+    x = x * u16(25173) + u16(13849)
+    i = i + u32(1)
+  }
+}
+
+rev8: (s: [*]u8) -> () {
+  n: u32 = len(s)
+  i: u32 = u32(0)
+  while i < n / u32(2) {
+    t: u8 = s[i]
+    s[i] = s[n - u32(1) - i]
+    s[n - u32(1) - i] = t
+    i = i + u32(1)
+  }
+}
+
+sum16s: (v: []i16) -> i64 {
+  acc: i64 = i64(0)
+  i: u32 = u32(0)
+  while i < len(v) {
+    acc = acc + i64(v[i]) * i64(i64(i) + i64(1))
+    i = i + u32(1)
+  }
+  acc
+}
+
+dot: (a: []u32, b: []u32) -> u64 {
+  acc: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(a) && i < len(b) {
+    acc = acc + u64(a[i]) * u64(b[i])
+    i = i + u32(1)
+  }
+  acc
+}
+
+scan: (b: []u8, needle: u8) -> u32 {
+  i: u32 = u32(0)
+  found: u32 = len(b)
+  while i < len(b) {
+    b[i] == needle ? { found = i; break } | { }
+    i = i + u32(1)
+  }
+  found
+}
+
+run: (n: u32) -> u64 {
+  h: u64 = u64(0xcbf29ce484222325)
+  xs: [16]u32 = [u32(3), u32(5), u32(7), u32(9), u32(11), u32(0xffffffff), u32(0x80000000), u32(1), u32(2), u32(4), u32(8), u32(16), u32(32), u32(64), u32(128), u32(256)]
+  ys: [9]u16 = [u16(0), u16(0), u16(0), u16(0), u16(0), u16(0), u16(0), u16(0), u16(0)]
+  bs: [11]u8 = [u8(1), u8(2), u8(3), u8(4), u8(5), u8(6), u8(7), u8(8), u8(9), u8(10), u8(11)]
+  zs: [5]i16 = [i16(-32768), i16(32767), i16(-1), i16(0), i16(12345)]
+  i: u32 = u32(0)
+  while i < n {
+    h = (h ^ sum32(view(&xs))) * u64(0x100000001b3)
+    fill16(span(&ys), u16_trunc_u32(i * u32(40503) + u32(1)))
+    h = (h ^ u64(ys[i % u32(9)])) * u64(0x100000001b3)
+    rev8(span(&bs))
+    h = (h ^ u64(bs[i % u32(11)])) * u64(0x100000001b3)
+    h = (h ^ u64_bits_i64(sum16s(view(&zs)))) * u64(0x100000001b3)
+    h = (h ^ dot(view(&xs), view(&xs))) * u64(0x100000001b3)
+    h = (h ^ u64(scan(view(&bs), u8_trunc_u32(i % u32(13))))) * u64(0x100000001b3)
+    xs[i % u32(16)] = u32_trunc_u64(h)
+    zs[i % u32(5)] = i16_bits_u16(u16_trunc_u64(h >> u64(9)))
+    i = i + u32(1)
+  }
+  h
+}
+
+check: () -> u64 = run(u32(120))
+
+fold8: (c: u64) -> u64 = (c ^ (c >> u64(8)) ^ (c >> u64(16)) ^ (c >> u64(24)) ^ (c >> u64(32)) ^ (c >> u64(40)) ^ (c >> u64(48)) ^ (c >> u64(56))) & u64(127)
+
+main: () -> i32 = {
+  c: u64 = check()
+  i32_bits_u32(u32_trunc_u64(fold8(c)))
+}

@@ -1,0 +1,13 @@
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+f: (e: Expr[i64]): i64 = e ?
+  | .Int(n) -> n
+  | .Id(v) -> v
+
+main: (): i32 {
+  e: Expr[i64] = .Int(5)
+  f(e) == 5 ? 5 | 1
+}

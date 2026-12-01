@@ -1,0 +1,6 @@
+import(std)
+Option_u8: type = struct { hijack: u64 }
+main: (): i32 {
+  o: Option[u8] = .Some(u8(1))
+  i32(option_or[u8](o, u8(0))) - i32(1)
+}

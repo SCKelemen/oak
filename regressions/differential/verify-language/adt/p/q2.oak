@@ -1,0 +1,6 @@
+XY: type = { x: i32, y: i32 }
+
+fn length2[T: XY](value: T): i32
+  value.x * value.x + value.y * value.y
+
+main: (): i32 = 1

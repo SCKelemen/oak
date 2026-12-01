@@ -1,0 +1,4 @@
+// EXPECT: reject -- a constructor of another ADT
+Color: type = Red | Green
+Shape: type = Circle | Square
+main: (): i32 = { c: Color = Shape.Circle; 0 }

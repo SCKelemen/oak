@@ -1,0 +1,13 @@
+Option[T]: type = Some: T | None
+first[R]: (src: View[u8, R]): Option[View[u8, R]] = len(src) == u32(0) ? { .None } | { .Some(subslice(src, u32(0), u32(1))) }
+use: (): Option[u32] {
+  data: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  v: []u8 = try first(view(&data))
+  data[0] = 9
+  s: [*]u8 = span(&data)
+  s[0] = 7
+  .Some(u32(v[0]))
+}
+main: (): i32 {
+  use() ? | .Some(n) => i32_bits_u32(n) | .None => 0
+}

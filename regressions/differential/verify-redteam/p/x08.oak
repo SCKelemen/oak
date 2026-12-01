@@ -1,0 +1,10 @@
+A: type = struct { x: u8 }
+B_C: type = struct { y: u64 }
+A_B: type = struct { p: u64, q: u64 }
+C: type = struct { z: u8 }
+both[T, U]: (n: u32): u32 = (size_of[T]() + size_of[U]()) * n
+main: (): i32 {
+  s1: u32 = both[A, B_C](u32(1))
+  s2: u32 = both[A_B, C](u32(1))
+  i32_bits_u32(s1 * u32(100) + s2)
+}

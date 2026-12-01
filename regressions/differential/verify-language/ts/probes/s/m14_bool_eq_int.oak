@@ -1,0 +1,2 @@
+// EXPECT: reject -- Bool == integer
+main: (): i32 = { x: u32 = 1; (true == x) ? 1 | 0 }

@@ -1,0 +1,6 @@
+// EXPECT: accept -- phantom-indexed struct instantiations
+Thread: type = struct { id: u8 }
+Timer: type = struct { id: u8 }
+Idx[P]: type = struct { raw: u32 }
+thread_raw: (i: Idx[Thread]): u32 = i.raw
+main: (): i32 = { t: Idx[Thread]; t.raw = 4; u: Idx[Timer]; u.raw = 9; (thread_raw(t) == 4 && u.raw == 9) ? 0 | 1 }

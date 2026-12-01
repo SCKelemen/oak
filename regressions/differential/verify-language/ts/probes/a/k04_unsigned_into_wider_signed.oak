@@ -1,0 +1,2 @@
+// EXPECT: accept -- 20-types 11.1: unsigned widens into a strictly wider signed type by constructor
+main: (): i32 = { a: u32 = 4000000000; b: i64 = i64(a); c: u8 = 200; d: i32 = i32(c); (b == 4000000000 && d == 200) ? 0 | 1 }

@@ -1,0 +1,3 @@
+// EXPECT: reject -- string returned from an i32 function
+f: (): i32 = "no"
+main: (): i32 = f()

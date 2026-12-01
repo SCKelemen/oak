@@ -1,0 +1,15 @@
+// EXPECT: accept -- Result with try propagation (10-syntax 2d)
+Result[T, E]: type =
+  | Ok: T
+  | Err: E
+Fault: type = Negative | TooBig
+check: (n: i32): Result[i32, Fault] = n < 0 ? .Err(.Negative) | .Ok(n)
+twice: (n: i32): Result[i32, Fault] {
+  v: i32 = try check(n)
+  .Ok(v * 2)
+}
+main: (): i32 = {
+  a: i32 = twice(4) ? | .Ok(v) => v | .Err(e) => -1
+  b: i32 = twice(-4) ? | .Ok(v) => v | .Err(e) => -1
+  (a == 8 && b == -1) ? 0 | 1
+}

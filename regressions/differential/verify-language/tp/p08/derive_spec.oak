@@ -1,0 +1,7 @@
+package main
+
+Point: type = struct { x: i32, y: i32 }
+point_eq: (a: Point, b: Point): Bool = derive.equal
+point_hash: (v: Point): u64 = derive.hash
+
+main: (): i32 = 0

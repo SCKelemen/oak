@@ -1,0 +1,12 @@
+A: type = struct { x: u8 }
+A_B: type = struct { x: u64, y: u64 }
+B_C: type = struct { x: u8 }
+C: type = struct { x: u8 }
+
+first_size[T, U]: (): u32 = size_of[T]()
+
+main: (): i32 {
+  r1: u32 = first_size[A_B, C]()
+  r2: u32 = first_size[A, B_C]()
+  i32_bits_u32(r1 * u32(10) + r2)
+}

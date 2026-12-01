@@ -1,0 +1,3 @@
+// EXPECT: reject -- a function returning any
+f: (): any = u32(1)
+main: (): i32 = { _ = f(); 0 }

@@ -1,0 +1,3 @@
+pub shr: (v: u32): u32 = v >> (16 + 16)
+unchanged: theorem (v: u32) { shr(v) == v }
+main: (): i32 = unchanged(u32(5)) ? 0 | 1

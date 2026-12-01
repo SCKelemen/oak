@@ -1,0 +1,9 @@
+sh: (x: u8, n: u8): u8 = x << (n & u8(63))
+
+// For (n & 63) in 8..63 the compiled program traps (docs/spec/10-syntax.md section 3b).
+shift_never_traps: theorem (x: u8, n: u8) { sh(x, n) == sh(x, n) }
+shift_big_is_zero: theorem (x: u8, n: u8) { (n & u8(63)) < u8(8) || sh(x, n) == u8(0) }
+
+main: (): i32 {
+  i32(sh(u8(1), u8(9)))
+}

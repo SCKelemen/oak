@@ -1,0 +1,15 @@
+Comparison: type =
+  | Less:    i8 = 9
+  | Equal:   i8 = 0
+  | Greater: i8 = 1
+
+val: (c: Comparison): i8 = c ?
+  | .Less(v) -> v
+  | .Equal(v) -> v
+  | .Greater(v) -> v
+
+main: (): i32 {
+  c: Comparison = .Greater
+  d: Comparison = .Less(5)
+  (val(c) == i8(1) && val(d) == i8(5)) ? 42 | 1
+}

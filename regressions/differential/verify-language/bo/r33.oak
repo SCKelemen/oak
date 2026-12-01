@@ -1,0 +1,22 @@
+Handle: type = struct { fd: u32 }
+CLOSED: u32 = 0
+Lifecycle: protocol = {
+  resource Handle
+  initial Open
+  mk: Open -> Open via open(): fresh
+  look: Open -> Open via inspect(borrowed h)
+  keep: Open -> Open via stash(borrowed h)
+  shut: Open -> Closed via close(consumed h)
+}
+open: (): Handle = Handle { fd: 3 }
+close: (h: Handle): () { CLOSED = CLOSED + u32(1) }
+inspect: (h: Handle): u32 = h.fd + CLOSED
+
+STASH: Handle = Handle { fd: 0 }
+stash: (h: Handle): () { STASH = h }
+main: (): i32 {
+  h: Handle = open()
+  stash(h)
+  close(h)
+  i32_bits_u32(inspect(STASH))
+}

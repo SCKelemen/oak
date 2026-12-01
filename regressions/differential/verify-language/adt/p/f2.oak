@@ -1,0 +1,10 @@
+Holder: type = struct { k: Kind, inner: Inner }
+Kind: type = A | B: u8
+Inner: type = struct { n: i32 }
+
+main: (): i32 {
+  h: Holder = Holder { k: .B(3), inner: Inner { n: 4 } }
+  h.k ?
+    | .A -> 0
+    | .B(v) -> h.inner.n + 3
+}

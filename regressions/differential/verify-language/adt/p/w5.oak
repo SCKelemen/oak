@@ -1,0 +1,17 @@
+Shape: type =
+  | Circle: i32
+  | Empty
+
+add: (out: [*]i32, n: i32): () { out[0] = out[0] + n }
+
+// arms are plain call expressions, no blocks
+note: (s: Shape, out: [*]i32): () = s ?
+  | .Circle(r) => add(out, r)
+  | _ => add(out, 100)
+
+main: (): i32 {
+  acc: [1]i32 = [0]
+  note(.Circle(5), span(&acc))
+  // expected 5
+  acc[0]
+}

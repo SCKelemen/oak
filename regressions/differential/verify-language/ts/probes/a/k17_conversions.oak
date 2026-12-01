@@ -1,0 +1,11 @@
+// EXPECT: accept -- trunc, saturating, bits, checked add (20-types 11.1, 11.1a)
+import(std)
+main: (): i32 = {
+  w: u32 = 300
+  t: u8 = u8_trunc_u32(w)
+  s: u8 = u8_saturating_u32(w)
+  n: i32 = i32_bits_u32(4294967295)
+  sat: u8 = u8_saturating_add(250, 10)
+  ok: Bool = u8_checked_add(250, 10) ? | .Ok(v) => false | .Err(e) => true
+  (t == 44 && s == 255 && n == -1 && sat == 255 && ok) ? 0 | 1
+}

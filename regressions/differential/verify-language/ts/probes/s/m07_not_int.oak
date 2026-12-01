@@ -1,0 +1,2 @@
+// EXPECT: reject -- ! on an integer
+main: (): i32 = { x: u32 = 5; y := !x; 0 }

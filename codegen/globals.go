@@ -501,7 +501,7 @@ func (cg *CodeGenerator) emitFoldedConstant(expr ast.Expression, tc *typechecker
 // reports false, leaving the plain operator, for anything else, or when the
 // fold traps (the checker rejects a literal division by zero first).
 func (cg *CodeGenerator) foldLiteralOnly(expr *ast.InfixExpression, tc *typechecker.TypeChecker) (string, bool) {
-	if tc == nil || !typechecker.IsLiteralOnlyExpression(expr) {
+	if tc == nil || !cg.literalOnly.Is(expr) {
 		return "", false
 	}
 	width, known := tc.ArithmeticType(expr.Token)

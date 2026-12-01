@@ -1,0 +1,12 @@
+import(std)
+Frame[R]: type = struct { kind: u32, payload: View[u8, R] }
+FrameError: type = | Short | Bad
+parse[R]: (src: View[u8, R]): Result[Frame[R], FrameError] = len(src) < u32(2) ? { .Err(.Short) } | { .Ok(Frame { kind: u32(src[0]), payload: subslice(src, u32(1), len(src) - u32(1)) }) }
+kind_of: (buf: []u8): Result[u32, FrameError] {
+  f: Frame = try parse(buf)
+  .Ok(f.kind + u32(f.payload[0]))
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  kind_of(view(&data)) ? | .Ok(n) => i32_bits_u32(n) | .Err(e) => 0
+}

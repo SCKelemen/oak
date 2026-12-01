@@ -1,0 +1,15 @@
+Option[T]: type = Some: T | None
+first[R]: (src: View[u8, R]): Option[View[u8, R]] = len(src) == u32(0) ? { .None } | { .Some(subslice(src, u32(0), u32(1))) }
+
+leak: (buf: []u8, flag: Bool): []u8 {
+  local: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+  a: Option[[]u8] = first(view(&local))
+  b: Option[[]u8] = first(buf)
+  flag ? { a ? | .Some(f) => f | .None => buf } | { b ? | .Some(f) => f | .None => buf }
+}
+
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = leak(view(&data), true)
+  i32(r[0])
+}

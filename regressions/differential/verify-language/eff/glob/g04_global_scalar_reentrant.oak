@@ -1,0 +1,10 @@
+COUNT: u32 = 0
+touch: (): u32 {
+  COUNT = COUNT + u32(1)
+  COUNT
+}
+main: (): i32 {
+  a: u32 = touch()
+  b: u32 = touch()
+  i32_bits_u32(a + b)
+}

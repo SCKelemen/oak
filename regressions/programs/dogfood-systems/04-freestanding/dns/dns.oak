@@ -1,0 +1,297 @@
+package dns
+
+// A simplified DNS message codec: the 12-byte header and one question.
+// RFC 1035 section 4.1.1 (header) and 4.1.2 (question).
+// https://datatracker.ietf.org/doc/html/rfc1035#section-4.1.1
+
+import("endian")
+
+// ---------------------------------------------------------------------
+// Wire layout. The packed record pins the on-the-wire shape; the codec
+// below reads and writes bytes and never overlays this record on a view.
+// ---------------------------------------------------------------------
+
+pub WireHeader: type = struct(packed) {
+  id: u16
+  flags: u16
+  qdcount: u16
+  ancount: u16
+  nscount: u16
+  arcount: u16
+}
+
+// NOTE: these claims sit in a function, not at top level, because a
+// top-level static_assert over a layout builtin makes `oak prove` refuse
+// the whole package ("size_of ... unavailable in the interpreter").
+pub layout_claims: (): () {
+  static_assert(size_of[WireHeader]() == u32(12))
+  static_assert(align_of[WireHeader]() == u32(1))
+  static_assert(offset_of[WireHeader](id) == u32(0))
+  static_assert(offset_of[WireHeader](flags) == u32(2))
+  static_assert(offset_of[WireHeader](qdcount) == u32(4))
+  static_assert(offset_of[WireHeader](ancount) == u32(6))
+  static_assert(offset_of[WireHeader](nscount) == u32(8))
+  static_assert(offset_of[WireHeader](arcount) == u32(10))
+}
+
+pub HEADER_SIZE: u32 = 12
+pub MAX_NAME: u32 = 255
+pub MAX_LABEL: u32 = 63
+
+// The decoded, natural-layout header.
+pub Header: type = struct {
+  id: u16
+  response: Bool
+  opcode: u8
+  authoritative: Bool
+  truncated: Bool
+  recursion_desired: Bool
+  recursion_available: Bool
+  rcode: u8
+  qdcount: u16
+  ancount: u16
+  nscount: u16
+  arcount: u16
+}
+
+pub Error: type =
+  | Truncated: u32
+  | LabelTooLong: u32
+  | NameTooLong
+  | CompressionUnsupported: u32
+  | ReservedBits
+  | BufferTooSmall: u32
+
+// ---------------------------------------------------------------------
+// Endianness helpers (pure, total, no storage).
+// ---------------------------------------------------------------------
+
+pub be16: (hi: u8, lo: u8): u16 = (u16(hi) << 8) | u16(lo)
+pub hi8: (v: u16): u8 = u8_trunc_u16(v >> 8)
+pub lo8: (v: u16): u8 = u8_trunc_u16(v & 0xFF)
+pub swap16: (v: u16): u16 = (v << 8) | (v >> 8)
+
+// ---------------------------------------------------------------------
+// Flag word packing (bit fields by hand: there is no bit-field syntax).
+//   15  QR | 14..11 OPCODE | 10 AA | 9 TC | 8 RD | 7 RA | 6..4 Z | 3..0 RCODE
+// ---------------------------------------------------------------------
+
+pub pack_flags: (h: Header): u16 {
+  word: u16 = 0
+  h.response ? { word = word | 0x8000 }
+  word = word | ((u16(h.opcode) & 0xF) << 11)
+  h.authoritative ? { word = word | 0x0400 }
+  h.truncated ? { word = word | 0x0200 }
+  h.recursion_desired ? { word = word | 0x0100 }
+  h.recursion_available ? { word = word | 0x0080 }
+  word | (u16(h.rcode) & 0xF)
+}
+
+pub flag_opcode: (word: u16): u8 = u8_trunc_u16((word >> 11) & 0xF)
+pub flag_rcode: (word: u16): u8 = u8_trunc_u16(word & 0xF)
+pub flag_reserved: (word: u16): u16 = (word >> 4) & 0x7
+
+// ---------------------------------------------------------------------
+// Header decode / encode over byte views.
+// ---------------------------------------------------------------------
+
+// Reads one big-endian u16 at offset, mapping the library's error into ours.
+read16: (src: []u8, offset: u32): Result[u16, Error] {
+  endian.read_u16_be(src, offset) ?
+    | .Ok(v) => .Ok(v)
+    | .Err(e) => .Err(.Truncated(offset + u32(2)))
+}
+
+pub decode_header: (src: []u8): Result[Header, Error] {
+  len(src) < HEADER_SIZE ? { return .Err(.Truncated(HEADER_SIZE)) }
+  b: [12]u8
+  i: u32 = 0
+  while i < HEADER_SIZE {
+    b[i] = src[i]
+    i = i + u32(1)
+  }
+  flag_reserved(be16(b[2], b[3])) != u16(0) ? { return .Err(.ReservedBits) }
+  .Ok(header_of_bytes(b))
+}
+
+pub encode_header: (dst: [*]u8, h: Header): Result[u32, Error] {
+  len(dst) < HEADER_SIZE ? { return .Err(.BufferTooSmall(HEADER_SIZE)) }
+  b: [12]u8 = header_bytes(h)
+  i: u32 = 0
+  while i < HEADER_SIZE {
+    dst[i] = b[i]
+    i = i + u32(1)
+  }
+  .Ok(HEADER_SIZE)
+}
+
+// ---------------------------------------------------------------------
+// Length arithmetic (pure; the subject of the theorems in laws.oak).
+// ---------------------------------------------------------------------
+
+// Wire length of a name whose presentation form (no trailing dot) has
+// `dotted` bytes: one length byte per label replaces each dot, plus the
+// first length byte and the root label. The empty name is the root alone.
+pub name_wire_size: (dotted: u32): u32 = dotted == u32(0) ? u32(1) | dotted + u32(2)
+
+// A question is its name, then QTYPE and QCLASS.
+pub question_wire_size: (name_wire: u32): u32 = name_wire + u32(4)
+
+// Round a length up to a multiple of four (TLV padding).
+pub pad4: (n: u32): u32 = (n + u32(3)) & 0xFFFFFFFC
+
+// True when [offset, offset + width) lies inside a buffer of `length`
+// bytes; never forms offset + width.
+pub fits: (length: u32, offset: u32, width: u32): Bool = offset <= length && width <= length - offset
+
+// ---------------------------------------------------------------------
+// Names and the question section.
+// ---------------------------------------------------------------------
+
+pub Question: type = struct {
+  name_start: u32
+  name_wire: u32
+  labels: u32
+  qtype: u16
+  qclass: u16
+  next: u32
+}
+
+pub NameSpan: type = struct {
+  wire: u32
+  labels: u32
+}
+
+// Walks the labels of the name at `offset` and returns its wire length
+// (root label included) and label count. Compression pointers (RFC 1035
+// section 4.1.4) are reported, not followed.
+pub scan_name: (src: []u8, offset: u32): Result[NameSpan, Error] {
+  // NOTE: `return` inside `while` is rejected in module packages
+  // (OAK-M0108 on the lowering's own return__value), so the loop carries
+  // its result in `out` and leaves with `break`.
+  pos: u32 = offset
+  wire: u32 = 0
+  labels: u32 = 0
+  step: u32 = 0
+  out: Result[NameSpan, Error] = .Err(.NameTooLong)
+  while step < u32(128) {
+    !fits(len(src), pos, u32(1)) ? { out = .Err(.Truncated(pos)); break }
+    n: u32 = u32(src[pos])
+    n == u32(0) ? { out = .Ok(NameSpan { wire: wire + u32(1), labels: labels }); break }
+    (n & 0xC0) == u32(0xC0) ? { out = .Err(.CompressionUnsupported(pos)); break }
+    n > MAX_LABEL ? { out = .Err(.LabelTooLong(pos)); break }
+    !fits(len(src), pos + u32(1), n) ? { out = .Err(.Truncated(pos)); break }
+    wire = wire + u32(1) + n
+    wire >= MAX_NAME ? { out = .Err(.NameTooLong); break }
+    pos = pos + u32(1) + n
+    labels = labels + u32(1)
+    step = step + u32(1)
+  }
+  out
+}
+
+pub decode_question: (src: []u8, offset: u32): Result[Question, Error] {
+  name: NameSpan = try scan_name(src, offset)
+  after: u32 = offset + name.wire
+  qtype: u16 = try read16(src, after)
+  qclass: u16 = try read16(src, after + u32(2))
+  .Ok(Question {
+    name_start: offset,
+    name_wire: name.wire,
+    labels: name.labels,
+    qtype: qtype,
+    qclass: qclass,
+    next: after + u32(4),
+  })
+}
+
+// Encodes a presentation-form name ("www.example.com", no trailing dot)
+// at dst[offset..]; returns the offset after the root label.
+pub encode_name: (dst: [*]u8, offset: u32, dotted: []u8): Result[u32, Error] {
+  need: u32 = name_wire_size(len(dotted))
+  need > MAX_NAME ? { return .Err(.NameTooLong) }
+  !fits(len(dst), offset, need) ? { return .Err(.BufferTooSmall(need)) }
+  len(dotted) == u32(0) ? {
+    dst[offset] = u8(0)
+    return .Ok(offset + u32(1))
+  }
+  label_at: u32 = offset
+  run: u32 = 0
+  bad: Bool = false
+  bad_at: u32 = 0
+  count: u32 = len(dotted)
+  i: u32 = 0
+  while i < count {
+    ch: u8 = dotted[i]
+    ch == u8(46) ? {
+      run == u32(0) || run > MAX_LABEL ? { bad = true; bad_at = i; break }
+      dst[label_at] = u8_trunc_u32(run)
+      label_at = offset + i + u32(1)
+      run = u32(0)
+    } | {
+      dst[offset + i + u32(1)] = ch
+      run = run + u32(1)
+    }
+    i = i + u32(1)
+  }
+  bad ? { return .Err(.LabelTooLong(bad_at)) }
+  run == u32(0) || run > MAX_LABEL ? { return .Err(.LabelTooLong(i)) }
+  dst[label_at] = u8_trunc_u32(run)
+  dst[offset + len(dotted) + u32(1)] = u8(0)
+  .Ok(offset + need)
+}
+
+pub encode_question: (dst: [*]u8, offset: u32, dotted: []u8, qtype: u16, qclass: u16): Result[u32, Error] {
+  after: u32 = try encode_name(dst, offset, dotted)
+  !fits(len(dst), after, u32(4)) ? { return .Err(.BufferTooSmall(u32(4))) }
+  dst[after] = hi8(qtype)
+  dst[after + u32(1)] = lo8(qtype)
+  dst[after + u32(2)] = hi8(qclass)
+  dst[after + u32(3)] = lo8(qclass)
+  .Ok(after + u32(4))
+}
+
+// Builds a one-question query; returns the message length.
+pub encode_query: (dst: [*]u8, id: u16, dotted: []u8, qtype: u16): Result[u32, Error] {
+  h: Header = Header {
+    id: id, response: false, opcode: u8(0), authoritative: false, truncated: false,
+    recursion_desired: true, recursion_available: false, rcode: u8(0),
+    qdcount: u16(1), ancount: u16(0), nscount: u16(0), arcount: u16(0),
+  }
+  start: u32 = try encode_header(dst, h)
+  encode_question(dst, start, dotted, qtype, u16(1))
+}
+
+// ---------------------------------------------------------------------
+// The pure core of the header codec, over an owned array. `oak prove`
+// cannot follow a local or a match scrutinee of type Result[T, E] at the
+// bit level, so the round-trip theorems are stated over these two
+// functions and decode_header/encode_header are thin copies around them.
+// ---------------------------------------------------------------------
+
+pub header_bytes: (h: Header): [12]u8 {
+  flags: u16 = pack_flags(h)
+  [12]u8{
+    hi8(h.id), lo8(h.id), hi8(flags), lo8(flags),
+    hi8(h.qdcount), lo8(h.qdcount), hi8(h.ancount), lo8(h.ancount),
+    hi8(h.nscount), lo8(h.nscount), hi8(h.arcount), lo8(h.arcount)
+  }
+}
+
+pub header_of_bytes: (b: [12]u8): Header {
+  flags: u16 = be16(b[2], b[3])
+  Header {
+    id: be16(b[0], b[1]),
+    response: (flags & 0x8000) != u16(0),
+    opcode: flag_opcode(flags),
+    authoritative: (flags & 0x0400) != u16(0),
+    truncated: (flags & 0x0200) != u16(0),
+    recursion_desired: (flags & 0x0100) != u16(0),
+    recursion_available: (flags & 0x0080) != u16(0),
+    rcode: flag_rcode(flags),
+    qdcount: be16(b[4], b[5]),
+    ancount: be16(b[6], b[7]),
+    nscount: be16(b[8], b[9]),
+    arcount: be16(b[10], b[11]),
+  }
+}

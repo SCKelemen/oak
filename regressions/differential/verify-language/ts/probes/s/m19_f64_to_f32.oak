@@ -1,0 +1,2 @@
+// EXPECT: reject -- f64 narrowed to f32 without f32_round_f64
+main: (): i32 = { x: f64 = 1.5; y: f32 = x; 0 }

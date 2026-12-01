@@ -1,0 +1,4 @@
+// EXPECT: reject -- two declarations of P; exit code shows which one the program got
+P: type = struct { x: u8 }
+P: type = struct { x: u8, y: u32 }
+main: (): i32 = { p: P; i32_bits_u32(size_of(P)) }

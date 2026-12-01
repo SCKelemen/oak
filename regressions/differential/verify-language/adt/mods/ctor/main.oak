@@ -1,0 +1,9 @@
+package main
+
+import("example.com/hello/geom")
+
+main: (): i32 {
+  s: geom.Shape = .Circle(3)
+  s2: geom.Shape = geom.Shape.Empty
+  4
+}

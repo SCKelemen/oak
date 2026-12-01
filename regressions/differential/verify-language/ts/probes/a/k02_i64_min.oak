@@ -1,0 +1,2 @@
+// EXPECT: accept -- i64 minimum as a literal (spec 25 3a says this one value has no literal spelling)
+main: (): i32 = { m: i64 = -9223372036854775808; m < 0 ? 0 | 1 }

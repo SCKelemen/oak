@@ -1,0 +1,3 @@
+// EXPECT: reject -- duplicate parameter names
+f: (a: i32, a: i32): i32 = a
+main: (): i32 = f(1, 2)

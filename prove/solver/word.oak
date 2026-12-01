@@ -975,10 +975,9 @@ wl_compute: (wl: Wl, m: [*]u32, p: []u32, t: u32, w: u32): u32 {
 // lowering wraps each that can yield a NaN in its own NaN test (lower.oak
 // float_op), and the others yield none; fnan, fminnm, and fmaxnm, built
 // only outside theorems and with no NaN test, stay atoms, as do the RV64
-// quotients. The integer-to-float conversions stay atoms too: float_eval
-// rounds a 64-bit integer twice on the way to f32 (through f64), where a
-// conversion rounds once.
-wl_foldable_float: (op: u32): Bool = op == FOP_FADD || op == FOP_FSUB || op == FOP_FMUL || op == FOP_FDIV || op == FOP_FSQRT || op == FOP_FMA || op == FOP_FCVT || op == FOP_FCVTZS || op == FOP_FCVTZU || op == FOP_UDIV || op == FOP_SDIV
+// quotients. An integer converts with one rounding (float_eval, as the
+// compiled program and the interpreter: 20-types.md section 11).
+wl_foldable_float: (op: u32): Bool = op == FOP_FADD || op == FOP_FSUB || op == FOP_FMUL || op == FOP_FDIV || op == FOP_FSQRT || op == FOP_FMA || op == FOP_FCVT || op == FOP_SCVTF || op == FOP_UCVTF || op == FOP_FCVTZS || op == FOP_FCVTZU || op == FOP_UDIV || op == FOP_SDIV
 
 // wl_float: an operation's form at width w: its value when every operand
 // is a constant, else its atom.

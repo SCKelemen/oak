@@ -1,0 +1,17 @@
+calls: u32 = 0
+next: (): u32 {
+  i: u32 = 0
+  while i < u32(1) {
+    calls = calls + u32(1)
+    i = i + u32(1)
+  }
+  calls
+}
+pick: (): u32 = next() ?
+  | 0 => u32(100)
+  | 1 => u32(200)
+  | _ => u32(300)
+main: (): i32 {
+  r: u32 = pick()
+  r == u32(200) && calls == u32(1) ? 0 | 1
+}

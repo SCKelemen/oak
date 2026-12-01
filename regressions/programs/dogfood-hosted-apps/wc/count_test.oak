@@ -1,0 +1,30 @@
+package main
+
+import(testing)
+
+TestEmpty: (): () {
+  c: Counts = count_chunk(counts_zero(), text_literal(""))
+  test_check(c.lines == u64(0), u32(1))
+  test_check(c.words == u64(0), u32(2))
+  test_check(c.bytes == u64(0), u32(3))
+}
+
+TestSimple: (): () {
+  c: Counts = count_chunk(counts_zero(), text_literal("hello world\nfoo  bar\tbaz\n"))
+  test_check(c.lines == u64(2), u32(11))
+  test_check(c.words == u64(5), u32(12))
+  test_check(c.bytes == u64(25), u32(13))
+}
+
+// Splitting the input anywhere must not change the totals.
+PropertySplitInvariant: (data: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  cut: u32 = test_range(choices, data, u32(0), len(data))
+  whole: Counts = count_chunk(counts_zero(), data)
+  first: Counts = count_chunk(counts_zero(), data[u32(0):cut])
+  both: Counts = count_chunk(first, data[cut:len(data)])
+  test_check(whole.lines == both.lines, u32(21))
+  test_check(whole.words == both.words, u32(22))
+  test_check(whole.bytes == both.bytes, u32(23))
+}

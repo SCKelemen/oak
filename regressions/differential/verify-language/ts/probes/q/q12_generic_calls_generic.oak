@@ -1,0 +1,5 @@
+// EXPECT: accept -- a generic calling a generic, deep chain of distinct instantiations
+Pair[A, B]: type = struct { first: A, second: B }
+dup[T]: (x: T): Pair[T, T] = Pair { first: x, second: x }
+quad[T]: (x: T): Pair[Pair[T, T], Pair[T, T]] = dup(dup(x))
+main: (): i32 = { q: Pair[Pair[u8, u8], Pair[u8, u8]] = quad(u8(5)); q.second.first == 5 ? 0 | 1 }

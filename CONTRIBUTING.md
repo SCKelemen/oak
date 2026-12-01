@@ -120,6 +120,9 @@ so `go test` replays it permanently.
 
 - [ ] Targeted package tests and `go test -short ./...` pass cleanly
 - [ ] Mechanical doc/registry/table/CLI/editor gates pass
+- [ ] The three regression suites pass, the result differential among them,
+  if the checker, lowering, the emitted C or the module loader changed
+  ([regressions/README.md](regressions/README.md))
 - [ ] Normative spec chapter(s) updated if behavior or diagnostics changed
 - [ ] `CHANGELOG.md` updated for user-visible or breaking changes
 - [ ] Minimized regression test added (including `testdata/fuzz/` for fuzzer

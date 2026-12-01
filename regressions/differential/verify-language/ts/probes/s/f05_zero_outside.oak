@@ -1,0 +1,3 @@
+// EXPECT: reject -- zero-initialized binding whose zero is outside the refinement (OAK-T0602)
+Pos: type = u8 where value > u8(0)
+main: (): i32 = { p: Pos; 0 }

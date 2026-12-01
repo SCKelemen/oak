@@ -1,0 +1,2 @@
+// EXPECT: reject -- := redeclaring an existing local with another type
+main: (): i32 = { x: i32 = 1; x := true; 0 }

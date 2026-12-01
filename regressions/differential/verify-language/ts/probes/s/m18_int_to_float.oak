@@ -1,0 +1,2 @@
+// EXPECT: reject -- i32 value assigned to f64 (f64_round_i32 is the spelling)
+main: (): i32 = { i: i32 = 3; x: f64 = i; 0 }

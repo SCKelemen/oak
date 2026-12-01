@@ -1,0 +1,9 @@
+// write(2) bound with a 64-bit result, as prove/solver/lean.oak:22 binds it.
+c_write: (fd: c.Int, data: c.Ptr, count: c.Size): c.UInt64 = c.extern("write")
+
+main: (): i32 {
+  msg: [3]u8 = [3]u8{ u8(104), u8(105), u8(10) }
+  part: []u8 = view(&msg)
+  n: u64 = u64(c_write(c.Int(1), c.span_of(part)))
+  n == u64(3) ? i32(0) | i32(1)
+}

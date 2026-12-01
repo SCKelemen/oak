@@ -1,0 +1,6 @@
+// EXPECT: reject -- a base value as the payload of Option[Pos]
+Pos: type = u8 where value > u8(0)
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = { z: u8 = 0; o: Option[Pos] = .Some(z); 0 }

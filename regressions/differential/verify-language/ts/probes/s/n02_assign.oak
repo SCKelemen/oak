@@ -1,0 +1,2 @@
+// EXPECT: reject -- u32 assigned to an existing u8 binding
+main: (): i32 = { x: u32 = 300; y: u8 = 1; y = x; 0 }

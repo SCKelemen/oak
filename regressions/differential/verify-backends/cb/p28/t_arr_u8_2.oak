@@ -1,0 +1,9 @@
+Color: type = Red | Green
+arr_u8_2: type = struct { a: u32 }
+main: (): i32 {
+  bytes: [2]u8 = [7, 0]
+  v: []u8 = view(&bytes)
+  c: Color = .Red
+  r: arr_u8_2 = arr_u8_2 { a: u32(42) }
+  i32_bits_u32(r.a)
+}

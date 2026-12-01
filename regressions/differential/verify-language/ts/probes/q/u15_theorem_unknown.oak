@@ -1,0 +1,3 @@
+// EXPECT: reject -- an unknown type in a theorem parameter
+ok: theorem (x: Strng) { true }
+main: (): i32 = 0

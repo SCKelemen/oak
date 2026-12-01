@@ -1,0 +1,2 @@
+shl_ok: theorem (v: u8, n: u8) { n > u8(63) || ((v << n) >> n) <= v }
+main: (): i32 = shl_ok(u8(1), u8(8)) ? 0 | 1

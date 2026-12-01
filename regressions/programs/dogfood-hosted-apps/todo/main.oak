@@ -1,0 +1,235 @@
+package main
+
+import("array_list")
+import("bytes")
+import("host")
+import("io")
+import("process")
+import("processnative")
+import("strings")
+import("time")
+import("timenative")
+
+// Fixed capacities: Oak has no growable collection, so the list is a bounded
+// array_list over stack storage and the file must fit one io window.
+file_capacity: (): u32 = u32(65536)
+text_capacity: (): u32 = u32(4096)
+path_window: (): u32 = u32(64)
+
+fail: (message: []u8): i32 {
+  err: i64 = host.host_stderr()
+  _ = host.host_write_all(err, text_literal("todo: "))
+  _ = host.host_write_all(err, message)
+  _ = host.host_write_all(err, text_literal("\n"))
+  1
+}
+
+usage: (): i32 {
+  _ = fail(text_literal("usage: todo add <text...> | todo list | todo done <id>"))
+  2
+}
+
+// io_one submits one request on file slot 0 and waits for its completion.
+io_one: (ring: [*]io.IoRing, reqs: [*]io.IoRequest, done: [*]io.IoCompletion, mem: [*]u8, op: u32, offset: u64, base: u32, n: u32): io.IoCompletion {
+  _ = io.io_submit(ring, reqs, io.io_request(op, u32(0), offset, base, n, u64(0), false))
+  _ = io.io_wait(ring, reqs, done, mem, u32(1))
+  done[0]
+}
+
+// append_right appends value right-aligned in width columns.
+append_right: (b: strings.TextBuilder, dst: [*]u8, value: u64, width: u32): strings.TextBuilder {
+  digits: u32 = 1
+  v: u64 = value
+  while v >= u64(10) {
+    v = v / u64(10)
+    digits = digits + u32(1)
+  }
+  out: strings.TextBuilder = b
+  pad: u32 = digits < width ? width - digits | u32(0)
+  while pad > u32(0) {
+    out = strings.append_rune(out, dst, u32(32))
+    pad = pad - u32(1)
+  }
+  strings.append_u64(out, dst, value)
+}
+
+// print_item writes "  3 [x] 2026-11-29T00:12:33Z  text\n".
+print_item: (item: Item, text: []u8): () {
+  line: [4200]u8
+  stamp: [40]u8
+  n: u32 = 0
+  {
+    scratch: [*]u8 = span(&stamp)
+    n = time.format_rfc3339(scratch, time.instant_nanos(item.created), i32(0), u32(0)) ? | .Ok(written) => written | .Err(e) => u32(0)
+  }
+  stamp_text: []u8 = view(&stamp)
+  written: u32 = 0
+  {
+    dst: [*]u8 = span(&line)
+    b: strings.TextBuilder = append_right(strings.text_builder(), dst, u64(item.id), u32(3))
+    b = strings.append_text(b, dst, item.done ? text_literal(" [x] ") | text_literal(" [ ] "))
+    b = strings.append_text(b, dst, stamp_text[u32(0):n])
+    b = strings.append_text(b, dst, text_literal("  "))
+    b = strings.append_text(b, dst, text[item.text_start:item.text_start + item.text_len])
+    b = strings.append_rune(b, dst, u32(10))
+    written = strings.finish_text(b) ? | .Ok(w) => w | .Err(e) => u32(0)
+  }
+  out: []u8 = view(&line)
+  _ = host.host_write_all(host.host_stdout(), out[u32(0):written])
+}
+
+// join_args writes arguments first..count joined by spaces into dst, control
+// bytes replaced by spaces. Returns the length, or 4294967295 when the text
+// does not fit or is not UTF-8.
+join_args: (dst: [*]u8, inputs: [*]process.Inputs, args: []u8, first: u32, count: u32): u32 {
+  n: u32 = 0
+  fits: Bool = true
+  i: u32 = first
+  while i < count && fits {
+    arg: []u8 = process.inputs_arg(inputs, args, i)
+    fits = is_valid_utf8(arg) && n + len(arg) + u32(1) <= len(dst)
+    fits ? {
+      i > first ? {
+        dst[n] = u8(32)
+        n = n + u32(1)
+      }
+      k: u32 = 0
+      while k < len(arg) {
+        dst[n + k] = arg[k] < u8(32) ? u8(32) | arg[k]
+        k = k + u32(1)
+      }
+      n = n + len(arg)
+    }
+    i = i + u32(1)
+  }
+  fits ? n | u32(4294967295)
+}
+
+// Commands.
+cmd_list: (): u32 = u32(1)
+cmd_add: (): u32 = u32(2)
+cmd_done: (): u32 = u32(3)
+
+// run loads todo.db from the current directory, applies one command, and
+// writes the file back when it changed.
+run: (command: u32, inputs: [*]process.Inputs, args: []u8, argc: u32): i32 {
+  ring_state: [1]io.IoRing
+  requests: [4]io.IoRequest
+  completions: [4]io.IoCompletion
+  region: [65600]u8
+  old: [69632]u8
+  items: [1024]Item
+  cursor: [1]array_list.Cursor
+  keys: [1024]u64
+
+  io.io_open_region(span(&ring_state), span(&region), u32(1))
+  _ = bytes.copy_into(span(&region), text_literal("todo.db\0"))
+  opened: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_open(), u64(0), u32(0), u32(8))
+  opened.error != u32(0) ? { fail(text_literal("cannot open todo.db")) } | {
+    status: i32 = 0
+    size: u32 = 0
+    stat: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_stat(), u64(0), path_window(), u32(0))
+    stat.error != u32(0) || stat.result > file_capacity() ? {
+      status = fail(text_literal("todo.db is larger than 64 KiB"))
+    } | {
+      size = stat.result
+      got: u32 = 0
+      while got < size && status == 0 {
+        chunk: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_pread(), u64(got), path_window() + got, size - got)
+        chunk.error != u32(0) || chunk.result == u32(0) ? { status = fail(text_literal("cannot read todo.db")) } | { got = got + chunk.result }
+      }
+    }
+    status == 0 ? {
+      {
+        window: []u8 = view(&region)
+        _ = bytes.copy_into(span(&old), window[path_window():path_window() + size])
+      }
+      loaded: Loaded = Loaded { ok: true, line: u32(0) }
+      {
+        data: []u8 = view(&old)
+        loaded = load(data[u32(0):size], span(&cursor), span(&items))
+      }
+      !loaded.ok ? {
+        status = fail(loaded.line == u32(0) ? text_literal("todo.db holds more than 1024 records") | text_literal("todo.db has a malformed record"))
+      } | {
+        count: u32 = cursor[0].length
+        changed: Bool = false
+        command == cmd_list() ? {
+          listing_order(span(&keys), view(&items), count)
+          i: u32 = 0
+          while i < count {
+            print_item(items[key_index(keys[i])], view(&old))
+            i = i + u32(1)
+          }
+        } | command == cmd_add() ? {
+          text_len: u32 = 0
+          {
+            all: [*]u8 = span(&old)
+            room: [*]u8 = subslice(all, size, text_capacity())
+            text_len = join_args(room, inputs, args, u32(2), argc)
+          }
+          text_len == u32(4294967295) || text_len == u32(0) ? {
+            status = fail(text_literal("text must be 1..4096 bytes of UTF-8"))
+          } | {
+            source: [1]time.TimeSource
+            timenative.timenative_source(span(&source))
+            now: time.Instant = time.time_now(span(&source))
+            created: i64 = (now.nanos / i64(1000000000)) * i64(1000000000)
+            item: Item = Item { id: next_id(view(&items), count), done: false, created: created, text_start: size, text_len: text_len }
+            array_list.push(span(&cursor), span(&items), item) ? | .Ok(index) => { changed = true } | .Err(e) => { status = fail(text_literal("the list is full (1024 records)")) }
+            changed ? { print_item(item, view(&old)) }
+          }
+        } | {
+          wanted: Result[u64, strings.TextParseError] = strings.text_parse_u64(process.inputs_arg(inputs, args, u32(2)), u32(10))
+          id: u64 = wanted ? | .Ok(n) => n | .Err(e) => u64(0)
+          index: u32 = id > u64(0) && id <= u64(4294967295) ? find_id(view(&items), count, u32_trunc_u64(id)) | count
+          index == count ? { status = fail(text_literal("no record with that id")) } | {
+            before: Item = items[index]
+            after: Item = Item { id: before.id, done: true, created: before.created, text_start: before.text_start, text_len: before.text_len }
+            _ = array_list.set(span(&cursor), span(&items), index, after)
+            changed = !before.done
+            print_item(after, view(&old))
+          }
+        }
+        changed && status == 0 ? {
+          total: u32 = 0
+          built: Bool = false
+          {
+            whole: [*]u8 = span(&region)
+            window: [*]u8 = subslice(whole, path_window(), file_capacity())
+            strings.finish_text(serialize(window, view(&items), cursor[0].length, view(&old))) ? | .Ok(n) => {
+              total = n
+              built = true
+            } | .Err(e) => {}
+          }
+          !built ? { status = fail(text_literal("the list no longer fits 64 KiB")) } | {
+            put: u32 = 0
+            while put < total && status == 0 {
+              chunk: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_pwrite(), u64(put), path_window() + put, total - put)
+              chunk.error != u32(0) || chunk.result == u32(0) ? { status = fail(text_literal("cannot write todo.db")) } | { put = put + chunk.result }
+            }
+            cut: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_truncate(), u64(total), u32(0), u32(0))
+            synced: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_fsync(), u64(0), u32(0), u32(0))
+            status == 0 && (cut.error != u32(0) || synced.error != u32(0)) ? { status = fail(text_literal("cannot finish writing todo.db")) }
+          }
+        }
+      }
+    }
+    _ = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_close(), u64(0), u32(0), u32(0))
+    status
+  }
+}
+
+main: (): i32 {
+  inputs_state: [1]process.Inputs
+  arg_store: [8192]u8
+  captured: Bool = processnative.processnative_args(span(&inputs_state), span(&arg_store))
+  argc: u32 = captured ? process.inputs_arg_count(span(&inputs_state)) | u32(0)
+  args: []u8 = view(&arg_store)
+  argc < u32(2) ? { usage() } | {
+    command: []u8 = process.inputs_arg(span(&inputs_state), args, u32(1))
+    bytes.equal(command, text_literal("list")) && argc == u32(2) ? { run(cmd_list(), span(&inputs_state), args, argc) } |
+    bytes.equal(command, text_literal("add")) && argc >= u32(3) ? { run(cmd_add(), span(&inputs_state), args, argc) } |
+    bytes.equal(command, text_literal("done")) && argc == u32(3) ? { run(cmd_done(), span(&inputs_state), args, argc) } | { usage() }
+  }
+}

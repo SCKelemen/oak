@@ -1,0 +1,3 @@
+// EXPECT: reject -- predicate that is not Bool
+Odd: type = u8 where value + u8(1)
+main: (): i32 = 0

@@ -1,0 +1,31 @@
+package pool
+
+// The intrusive link survives a write/read at any block offset and
+// leaves the byte after it alone.
+link_round_trip: theorem (v: u32, at: u32, canary: u8) {
+  buf: [12]u8
+  at <= u32(7) ? {
+    buf[at + u32(4)] = canary
+    link_write(span(&buf), at, v)
+    link_read(span(&buf), at) == v && buf[at + u32(4)] == canary
+  } | true
+}
+
+// Every block the pool can hand out lies inside the storage: a multiply
+// and a divide over 32 bits.
+block_within_storage: theorem (storage_len: u32, block: u32, index: u32) {
+  !(block >= u32(4) && index < capacity_of(storage_len, block)) ||
+    offset_of_block(index, block) <= storage_len - block
+}
+
+// The same claim at 8 bits, where every decider can reach it.
+capacity8: (storage_len: u8, block: u8): u8 = block == u8(0) ? u8(0) | storage_len / block
+block_within_storage8: theorem (storage_len: u8, block: u8) {
+  n: u8 = capacity8(storage_len, block)
+  block == u8(0) || u16(n) * u16(block) <= u16(storage_len)
+}
+
+// Deliberately false: the block offset can wrap when the index is unchecked.
+offset_monotone: theorem (index: u32, block: u32) {
+  !(block >= u32(4)) || offset_of_block(index + u32(1), block) > offset_of_block(index, block)
+}

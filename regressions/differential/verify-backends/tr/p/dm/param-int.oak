@@ -1,0 +1,5 @@
+twice: (x: int): int = x + x
+
+main: (): i32 {
+  twice(21) == 42 ? 0 | 1
+}

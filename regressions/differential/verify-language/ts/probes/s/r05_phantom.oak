@@ -1,0 +1,6 @@
+// EXPECT: reject -- Idx[Thread] is not Idx[Timer]
+Thread: type = struct { id: u8 }
+Timer: type = struct { id: u8 }
+Idx[P]: type = struct { raw: u32 }
+use_thread: (i: Idx[Thread]): u32 = i.raw
+main: (): i32 = { t: Idx[Timer]; _ = use_thread(t); 0 }

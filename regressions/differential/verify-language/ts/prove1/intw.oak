@@ -1,0 +1,15 @@
+no_wrap: theorem () {
+  x: int = 2147483647
+  x + 1 > x
+}
+
+holds_big: theorem (b: Bool) {
+  x: int = 2147483647
+  y: int = x + 1
+  y > 0
+}
+
+main: (): i32 = {
+  x: int = 2147483647
+  x + 1 > x ? 0 | 7
+}

@@ -1,0 +1,104 @@
+package ilist
+
+import(std)
+
+// An intrusive doubly linked list over a fixed pool of nodes, with a free
+// list threaded through the same `next` links. Links are pool indices plus
+// one (zero is null), never pointers; a handle is a typed index, so a
+// handle into a List[Task, 8] cannot be used with a List[Timer, 8].
+
+pub Handle[T]: type = struct { raw: u32 }
+
+pub Node[T]: type = struct {
+  value: T
+  next: u32
+  prev: u32
+  live: Bool
+}
+
+pub List[T, N: u32]: type = struct {
+  nodes: [N]Node[T]
+  free: u32
+  head: u32
+  tail: u32
+  count: u32
+}
+
+// Threads every node onto the free list. A zero-initialized List is not
+// usable until this runs (its free list is empty).
+pub init[T, N: u32]: (l: [*]List[T, N]): () {
+  i: u32 = 0
+  while i < N {
+    l[0].nodes[i].next = i + u32(1) == N ? u32(0) | i + u32(2)
+    l[0].nodes[i].prev = u32(0)
+    l[0].nodes[i].live = false
+    i = i + u32(1)
+  }
+  l[0].free = N == u32(0) ? u32(0) | u32(1)
+  l[0].head = u32(0)
+  l[0].tail = u32(0)
+  l[0].count = u32(0)
+}
+
+pub length[T, N: u32]: (l: [*]List[T, N]): u32 = l[0].count
+
+// Takes a node from the free list and links it at the tail.
+pub push_back[T, N: u32]: (l: [*]List[T, N], v: T): Option[Handle[T]] {
+  l[0].free == u32(0) ? { return .None }
+  link: u32 = l[0].free
+  at: u32 = link - u32(1)
+  l[0].free = l[0].nodes[at].next
+  l[0].nodes[at].value = v
+  l[0].nodes[at].next = u32(0)
+  l[0].nodes[at].prev = l[0].tail
+  l[0].nodes[at].live = true
+  l[0].tail == u32(0) ? { l[0].head = link } | { l[0].nodes[l[0].tail - u32(1)].next = link }
+  l[0].tail = link
+  l[0].count = l[0].count + u32(1)
+  .Some(Handle { raw: link })
+}
+
+// Unlinks a node from anywhere in the list in O(1) and returns its value.
+// A stale or foreign handle yields None and changes nothing.
+pub remove[T, N: u32]: (l: [*]List[T, N], h: Handle[T]): Option[T] {
+  h.raw == u32(0) || h.raw > N ? { return .None }
+  at: u32 = h.raw - u32(1)
+  !l[0].nodes[at].live ? { return .None }
+  before: u32 = l[0].nodes[at].prev
+  after: u32 = l[0].nodes[at].next
+  before == u32(0) ? { l[0].head = after } | { l[0].nodes[before - u32(1)].next = after }
+  after == u32(0) ? { l[0].tail = before } | { l[0].nodes[after - u32(1)].prev = before }
+  l[0].nodes[at].live = false
+  l[0].nodes[at].prev = u32(0)
+  l[0].nodes[at].next = l[0].free
+  l[0].free = h.raw
+  l[0].count = l[0].count - u32(1)
+  .Some(l[0].nodes[at].value)
+}
+
+pub pop_front[T, N: u32]: (l: [*]List[T, N]): Option[T] {
+  l[0].head == u32(0) ? { return .None }
+  h: Handle[T] = Handle { raw: l[0].head }
+  remove(l, h)
+}
+
+// Iteration: first(l), then next(l, h) until the null handle.
+pub first[T, N: u32]: (l: [*]List[T, N]): Handle[T] = Handle { raw: l[0].head }
+
+pub next[T, N: u32]: (l: [*]List[T, N], h: Handle[T]): Handle[T] {
+  h.raw == u32(0) || h.raw > N ? { return Handle { raw: u32(0) } }
+  Handle { raw: l[0].nodes[h.raw - u32(1)].next }
+}
+
+// A record literal cannot spell its type arguments (`Handle[Task] { .. }`
+// does not parse) and an argument position does not supply them, so
+// callers build handles through this constructor.
+pub handle_of[T]: (raw: u32): Handle[T] = Handle { raw: raw }
+
+pub is_null[T]: (h: Handle[T]): Bool = h.raw == u32(0)
+
+pub get[T, N: u32]: (l: [*]List[T, N], h: Handle[T]): Option[T] {
+  h.raw == u32(0) || h.raw > N ? { return .None }
+  !l[0].nodes[h.raw - u32(1)].live ? { return .None }
+  .Some(l[0].nodes[h.raw - u32(1)].value)
+}

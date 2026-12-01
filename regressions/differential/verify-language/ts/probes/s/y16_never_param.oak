@@ -1,0 +1,3 @@
+// EXPECT: reject -- calling a function that takes never with a zero-initialized never
+f: (n: never): u32 = n
+main: (): i32 = { n: never; i32_bits_u32(f(n)) }

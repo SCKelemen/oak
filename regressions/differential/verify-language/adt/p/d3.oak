@@ -1,0 +1,9 @@
+S: type = struct { x: i32, y: i64 }
+s_hash: (v: S): u64 = derive.hash
+s_eq: (a: S, b: S): Bool = derive.equal
+
+main: (): i32 {
+  a: S = S { x: -1, y: -5 }
+  b: S = S { x: -1, y: -5 }
+  (s_hash(a) == s_hash(b) && s_eq(a, b)) ? 42 | 1
+}

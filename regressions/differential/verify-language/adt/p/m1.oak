@@ -1,0 +1,14 @@
+User: type = struct { n: u8 }
+Order: type = struct { n: u8 }
+Id[T]: type = u64
+UserId: type = Id[User]
+OrderId: type = Id[Order]
+
+lookup: (id: UserId): u64 = 7
+
+main: (): i32 {
+  u: UserId = 5
+  o: OrderId = 6
+  mixed: UserId = o
+  lookup(o) == u64(7) ? 42 | 1
+}

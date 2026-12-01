@@ -1,0 +1,2 @@
+// EXPECT: reject -- an undeclared name that coincides with the C name of [4]u8 (oak_arr_u8_4)
+main: (): i32 = { real: [4]u8 = [1, 2, 3, 4]; x: arr_u8_4; _ = real; 0 }
