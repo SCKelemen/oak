@@ -14164,7 +14164,9 @@ func integerBits(name string) (bits int, signed bool, ok bool) {
 
 // checkedResultType is Result[T, Overflow], the instantiation the checker
 // records for a checked form (typechecker.checkArithmeticFunction), under
-// its name: Ok over T, Err over the Overflow union.
+// its name: Ok over T, Err over the Overflow union, whose variant
+// Overflow it builds. Each is found by name, as every lane finds them
+// (evaluator/conversions.go checkedFormVariants).
 func (lo *oakLowering) checkedResultType(result string) (*oakType, bool) {
 	n, _, known := integerBits(result)
 	if !known {
@@ -14177,7 +14179,10 @@ func (lo *oakLowering) checkedResultType(result string) (*oakType, bool) {
 	okVariant, hasOk := typ.variant("Ok")
 	errVariant, hasErr := typ.variant("Err")
 	if !hasOk || !hasErr || okVariant.payload == nil || okVariant.payload.kind != oakScalar || okVariant.payload.width != n ||
-		errVariant.payload == nil || errVariant.payload.kind != oakADT || len(errVariant.payload.variants) == 0 {
+		errVariant.payload == nil || errVariant.payload.kind != oakADT {
+		return nil, false
+	}
+	if _, hasOverflow := errVariant.payload.variant("Overflow"); !hasOverflow {
 		return nil, false
 	}
 	return typ, true
@@ -14211,8 +14216,11 @@ func (lo *oakLowering) checkedValue(e *ast.InvocationExpression, typ *oakType) (
 	out := zeroValue(want)
 	out.fields["tag"].scalar = iteTerm(overflow, constTerm(uint64(errVariant.tag), 32), constTerm(uint64(okVariant.tag), 32))
 	out.fields[okVariant.name] = &oakValue{typ: okVariant.payload, scalar: truncate(value, okVariant.payload.width)}
-	// .Overflow, the union's one variant, as the interpreter builds it.
-	out.fields[errVariant.name].fields["tag"].scalar = constTerm(uint64(errVariant.payload.variants[0].tag), 32)
+	// .Overflow, by name, as the interpreter builds it; by position, a
+	// program's own Overflow declared with another variant first read as
+	// that variant.
+	overflowVariant, _ := errVariant.payload.variant("Overflow")
+	out.fields[errVariant.name].fields["tag"].scalar = constTerm(uint64(overflowVariant.tag), 32)
 	return out, "", true
 }
 

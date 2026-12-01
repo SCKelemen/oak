@@ -100,6 +100,29 @@ func evalConversionCall(name string, args []ast.Expression, env *object.Environm
 	return newError("unknown conversion %s", name), true
 }
 
+// checkedFormVariants are the variants a checked form builds (docs/spec/
+// 20-types.md section 11): Ok and Err of the Result the program resolves,
+// and the Overflow variant of its Overflow (stdlib/std.oak), found by name
+// as the Wasm and native lanes and the Oak prover find them
+// (prove/solver/syntax.oak sr_checked_result). By position, a program's
+// own Result declared Err first was read backwards: in range was Err.
+func checkedFormVariants(name string, env *object.Environment) (ok, err, overflow string, missing *object.Error) {
+	resultADT, hasResult := env.GetADTType("Result")
+	overflowADT, hasOverflow := env.GetADTType("Overflow")
+	has := func(adt *object.ADTType, variant string) bool {
+		for _, v := range adt.Variants {
+			if v.Name == variant {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasResult || !hasOverflow || !has(resultADT, "Ok") || !has(resultADT, "Err") || !has(overflowADT, "Overflow") {
+		return "", "", "", newError("%s requires declared Result[T, E] with variants Ok and Err, and Overflow with a variant Overflow (docs/spec/20-types.md)", name)
+	}
+	return "Ok", "Err", "Overflow", nil
+}
+
 // evalCheckedConversion returns Result[target, Overflow]: Ok on in-range
 // values, Err(Overflow) otherwise — the same contract as the C helper.
 // Requires the program to declare Result (Ok/Err) and Overflow.
@@ -107,10 +130,9 @@ func evalCheckedConversion(name, target, source string, args []ast.Expression, e
 	if len(args) != 1 {
 		return newError("%s takes exactly one argument", name)
 	}
-	resultADT, hasResult := env.GetADTType("Result")
-	overflowADT, hasOverflow := env.GetADTType("Overflow")
-	if !hasResult || !hasOverflow || len(resultADT.Variants) < 2 || len(overflowADT.Variants) == 0 {
-		return newError("%s requires declared Result[T, E] and Overflow types (docs/spec/20-types.md)", name)
+	okVariant, errVariant, overflowVariant, missing := checkedFormVariants(name, env)
+	if missing != nil {
+		return missing
 	}
 	operandObject := Eval(args[0], env)
 	if isAbrupt(operandObject) {
@@ -124,10 +146,10 @@ func evalCheckedConversion(name, target, source string, args []ast.Expression, e
 		}
 		// u64_checked_u128 and narrower: Ok carries the low bits.
 		if u128InRange(wide, targetBits) {
-			return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[0].Name, Value: &object.Integer{Value: int64(wide.Lo)}}
+			return &object.ADTValue{TypeName: "Result", Variant: okVariant, Value: &object.Integer{Value: int64(wide.Lo)}}
 		}
-		overflow := &object.ADTValue{TypeName: "Overflow", Variant: overflowADT.Variants[0].Name}
-		return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[1].Name, Value: overflow}
+		overflow := &object.ADTValue{TypeName: "Overflow", Variant: overflowVariant}
+		return &object.ADTValue{TypeName: "Result", Variant: errVariant, Value: overflow}
 	}
 	operand, isInt := operandObject.(*object.Integer)
 	if !isInt {
@@ -144,10 +166,10 @@ func evalCheckedConversion(name, target, source string, args []ast.Expression, e
 	}
 
 	if inRange {
-		return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[0].Name, Value: operand}
+		return &object.ADTValue{TypeName: "Result", Variant: okVariant, Value: operand}
 	}
-	overflow := &object.ADTValue{TypeName: "Overflow", Variant: overflowADT.Variants[0].Name}
-	return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[1].Name, Value: overflow}
+	overflow := &object.ADTValue{TypeName: "Overflow", Variant: overflowVariant}
+	return &object.ADTValue{TypeName: "Result", Variant: errVariant, Value: overflow}
 }
 
 func widthMask(bits uint) uint64 {

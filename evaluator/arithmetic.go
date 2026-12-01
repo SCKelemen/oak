@@ -65,16 +65,15 @@ func evalArithmeticCall(name string, args []ast.Expression, env *object.Environm
 		return &object.Integer{Value: storedValue(exact)}, true
 	}
 
-	resultADT, hasResult := env.GetADTType("Result")
-	overflowADT, hasOverflow := env.GetADTType("Overflow")
-	if !hasResult || !hasOverflow || len(resultADT.Variants) < 2 || len(overflowADT.Variants) == 0 {
-		return newError("%s requires declared Result[T, E] and Overflow types (docs/spec/20-types.md)", name), true
+	okVariant, errVariant, overflowVariant, missing := checkedFormVariants(name, env)
+	if missing != nil {
+		return missing, true
 	}
 	if inRange {
-		return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[0].Name, Value: &object.Integer{Value: storedValue(exact)}}, true
+		return &object.ADTValue{TypeName: "Result", Variant: okVariant, Value: &object.Integer{Value: storedValue(exact)}}, true
 	}
-	overflow := &object.ADTValue{TypeName: "Overflow", Variant: overflowADT.Variants[0].Name}
-	return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[1].Name, Value: overflow}, true
+	overflow := &object.ADTValue{TypeName: "Overflow", Variant: overflowVariant}
+	return &object.ADTValue{TypeName: "Result", Variant: errVariant, Value: overflow}, true
 }
 
 // exactValue reads an Integer's stored int64 as the mathematical value of a

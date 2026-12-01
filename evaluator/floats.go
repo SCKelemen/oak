@@ -315,16 +315,15 @@ func saturateFloatToInteger(x float64, target string) int64 {
 
 // checkedResult builds Result[target, Overflow] like evalCheckedConversion.
 func checkedResult(name, target string, value int64, inRange bool, env *object.Environment) object.Object {
-	resultADT, hasResult := env.GetADTType("Result")
-	overflowADT, hasOverflow := env.GetADTType("Overflow")
-	if !hasResult || !hasOverflow || len(resultADT.Variants) < 2 || len(overflowADT.Variants) == 0 {
-		return newError("%s requires declared Result[T, E] and Overflow types (docs/spec/20-types.md)", name)
+	okVariant, errVariant, overflowVariant, missing := checkedFormVariants(name, env)
+	if missing != nil {
+		return missing
 	}
 	if inRange {
-		return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[0].Name, Value: &object.Integer{Value: value}}
+		return &object.ADTValue{TypeName: "Result", Variant: okVariant, Value: &object.Integer{Value: value}}
 	}
-	overflow := &object.ADTValue{TypeName: "Overflow", Variant: overflowADT.Variants[0].Name}
-	return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[1].Name, Value: overflow}
+	overflow := &object.ADTValue{TypeName: "Overflow", Variant: overflowVariant}
+	return &object.ADTValue{TypeName: "Result", Variant: errVariant, Value: overflow}
 }
 
 // evalFloatIntrinsic evaluates a float intrinsic (section 11.3.5) at the
