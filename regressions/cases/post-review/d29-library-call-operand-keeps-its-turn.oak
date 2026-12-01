@@ -1,0 +1,25 @@
+// An instruction function of a compiler-known library is lowered where it
+// stands, and its operand still runs in its turn: `three(a(), arm64.clz32(
+// b()), d())` runs a, b, d, each once; the log reads 1, 2, 3 and the
+// program exits 0. Found after the review: the pass that orders operands
+// for C does not hold such a call in a temporary, so with a call on each
+// side moved ahead of the statement the call inside it ran last: a, d, b,
+// with no diagnostic.
+// finding: library-language-requests-2026-11 D29
+// roadmap: A1, A13
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+tick: (log: [*]u32, mark: u32): u32 {
+  log[0] = log[0] * u32(10) + mark
+  mark
+}
+
+// `pub` keeps the call a call: the order is the C backend's to keep.
+pub three: (a: u32, b: u32, d: u32): u32 = a + b + d
+
+main: (): i32 {
+  log: [1]u32
+  got: u32 = three(tick(span(&log), u32(1)), arm64.clz32(tick(span(&log), u32(2))), tick(span(&log), u32(3)))
+  got != u32(34) ? 2 | (log[0] == u32(123) ? 0 | 3)
+}

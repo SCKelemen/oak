@@ -1202,11 +1202,12 @@ func elementFieldBase(expr ast.Expression) (string, bool) {
 // live writable reborrows of one span are checked for overlap (region
 // unknown: they conflict). Reports whether the argument had this shape.
 func (bc *BorrowChecker) checkElementFieldBorrow(call *ast.InvocationExpression, kind borrowKind, targetVar string) bool {
-	base, ok := elementFieldBase(call.Arguments[0])
+	source, ok := bc.elementFieldBorrowSource(call.Arguments[0])
 	if !ok {
 		return false
 	}
-	if _, isOwner := bc.ownerStates[base]; isOwner {
+	base := source.name
+	if source.isOwner {
 		if targetVar != "" {
 			if kind == BorrowSpan {
 				bc.createSpanBorrowWithRegion(base, targetVar, nil, call)
@@ -1216,10 +1217,6 @@ func (bc *BorrowChecker) checkElementFieldBorrow(call *ast.InvocationExpression,
 		}
 		return true
 	}
-	source, tracked := bc.activeBorrows[base]
-	if !tracked {
-		return false
-	}
 	if kind == BorrowSpan && source.kind != BorrowSpan {
 		bc.reportBorrow(call, CodeBorrowGeneric, fmt.Sprintf("span() of %s: %q is a read-only view; a writable field span needs a span", call.Arguments[0].String(), base))
 		return true
@@ -1228,6 +1225,28 @@ func (bc *BorrowChecker) checkElementFieldBorrow(call *ast.InvocationExpression,
 		bc.createSubsliceWithRegion(base, targetVar, nil, call)
 	}
 	return true
+}
+
+// elementFieldBorrowSource resolves `&s[i].field`, the operand of view() or
+// span(), to what the borrow is taken of (docs/spec/50-borrowing.md section
+// 2): the owned array of records s, whole, or the span or view binding s,
+// which the result reborrows and whose kind the source carries. It is the
+// one answer for the call that binds such a borrow (checkElementFieldBorrow)
+// and for an expression that only derives from one (sourceBorrows), so a
+// slice of the view written in place has the owner the bound view has.
+// Reports false for any other operand, and when s is neither.
+func (bc *BorrowChecker) elementFieldBorrowSource(operand ast.Expression) (borrowSource, bool) {
+	base, ok := elementFieldBase(operand)
+	if !ok {
+		return borrowSource{}, false
+	}
+	if _, isOwner := bc.ownerStates[base]; isOwner {
+		return borrowSource{name: base, isOwner: true}, true
+	}
+	if info, tracked := bc.activeBorrows[base]; tracked {
+		return borrowSource{name: base, kind: info.kind}, true
+	}
+	return borrowSource{}, false
 }
 
 // consumeBuffer moves a buffer owner out of the program's hands — a custody
@@ -1795,7 +1814,13 @@ func (bc *BorrowChecker) checkSubsliceCall(call *ast.InvocationExpression, env *
 	// binding (cursor.data — docs/spec/50-borrowing.md sections 8b, 8c).
 	sourceName, ok := fieldPath(call.Arguments[0])
 	if !ok {
-		bc.addError(call.Arguments[0], "subslice() first argument must be a view or span variable")
+		// A source written in place (`subslice(view(&owner), a, n)`) names
+		// no binding to derive from. It was walked as an operand of this
+		// call; what the result borrows is the source's owners
+		// (OwnerOf(subslice(v)) = OwnerOf(v), section 2), which the binding
+		// or argument that receives it completes as for a bracket slice of
+		// the same expression, and refuses when it cannot establish them
+		// (completeDirectBorrow).
 		return
 	}
 	if targetVar == "" {
