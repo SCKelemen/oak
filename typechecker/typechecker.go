@@ -2029,6 +2029,11 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 	case *ast.Boolean:
 		return &BoolType{}
 	case *ast.Identifier:
+		// The name of a generic function is a value where the position
+		// gives it a function type (typechecker/genericfn.go).
+		if instance, generic := tc.checkGenericFunctionValue(e, expected); generic {
+			return instance
+		}
 		return tc.checkIdentifier(e)
 	case *ast.PrefixExpression:
 		return tc.checkPrefixExpression(e, expected)
@@ -3210,13 +3215,15 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	}
 
 	// recv.member(args): a method call or uniform call syntax
-	// (docs/spec/10-syntax.md section 13).
-	if indexExpr, ok := expr.Function.(*ast.IndexExpression); ok {
+	// (docs/spec/10-syntax.md section 13). Only the dotted form is one. An
+	// index in callee position, `fs[i](x)`, is a call of the element,
+	// whatever the index is: it used to be read as a method `i` of `fs`
+	// when the index was a name, from before the tree told a dot from a
+	// bracket, and was refused as a method call on something that has
+	// none while `fs[0](x)` was a call.
+	if indexExpr, ok := expr.Function.(*ast.IndexExpression); ok && indexExpr.Dot {
 		if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
-			if indexExpr.Dot {
-				return tc.checkDotCall(expr, indexExpr, methodName)
-			}
-			return tc.checkMethodCall(indexExpr.Left, methodName.Value, expr.Arguments)
+			return tc.checkDotCall(expr, indexExpr, methodName)
 		}
 	}
 

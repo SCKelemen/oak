@@ -272,9 +272,10 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 				return newError("c.msg_send requires the native backend; the interpreter cannot call the Objective-C runtime")
 			}
 		}
-		// Check if this is a method call: recv.method(args)
-		// Method calls have an IndexExpression as the function
-		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok {
+		// Check if this is a method call: recv.method(args). The dotted
+		// form is one; an index in callee position, `fs[i](x)`, is a call
+		// of the element (docs/spec/10-syntax.md section 13).
+		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok && indexExpr.Dot {
 			if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
 				// This is a method call: recv.method(args)
 				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env, tail)
