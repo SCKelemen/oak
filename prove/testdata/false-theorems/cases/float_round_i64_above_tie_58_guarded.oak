@@ -1,0 +1,7 @@
+// The claim of float_round_i64_above_tie_58 for a parameter that a guard
+// holds to the one value: there the conversion gives 0xdc800001, not
+// 0xdc800000. A 64-bit parameter is not enumerated, so other rungs answer
+// this claim than answer the constant one.
+// theorem: signed_twice_vector
+// go: refuted
+signed_twice_vector: theorem (x: i64) { x != i64(-288230393331580929) || u32_bits_f32(f32_round_i64(x)) == u32(0xdc800000) }

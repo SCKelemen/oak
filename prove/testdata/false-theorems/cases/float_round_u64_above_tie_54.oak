@@ -1,0 +1,7 @@
+// 2^54 + 2^30 + 1 is just past the tie between two f32 values, so it
+// rounds up, to the pattern 0x5a800001. Rounded to f64 first it falls on
+// the tie, and from there to the even value below, 0x5a800000, which is
+// what the theorem claims.
+// theorem: twice
+// go: refuted
+twice: theorem () { u32_bits_f32(f32_round_u64(u64(0x0040000040000001))) == u32(0x5a800000) }
