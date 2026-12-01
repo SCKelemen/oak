@@ -1,0 +1,4 @@
+is_even: (n: u64): Bool = n == u64(0) ? true | is_odd(n - u64(1))
+is_odd: (n: u64): Bool = n == u64(0) ? false | is_even(n - u64(1))
+
+main: (): i32 = is_even(u64(4000000)) ? i32(42) | i32(1)

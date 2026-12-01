@@ -543,3 +543,85 @@ func TestDocsTourCodeBlocks(t *testing.T) {
 	t.Logf("verified tour blocks: oak=%d (executed=%d), reject=%d, test=%d, prove=%d, prove=refuted=%d, oak-mod=%d",
 		totalOak.Load(), totalExecuted.Load(), totalReject.Load(), totalTest.Load(), totalProve.Load(), totalRefuted.Load(), totalMod.Load())
 }
+
+// TestDocsTourShellCommandsValid holds the `oak` command lines in the
+// tour's shell blocks to the commands the binary registers: each names a
+// command that exists and gives it only flags that command has.
+// TestDocsTourCodeBlocks compiles and runs the tour's Oak blocks and asks
+// of a shell block only that it is not empty, and
+// TestDocsREADMECommandsValid checks the command lines of the README, the
+// install guide and the command manual, not the tour's: chapter 9 showed
+// `oak mod api -o api.json .`, and `oak mod api` has no `-o`.
+//
+// A line is checked as it is written, without being run: the command and
+// its flags, not what the command then does with its operands. A line with
+// a placeholder (`<digest>`) is not a command line and is skipped.
+func TestDocsTourShellCommandsValid(t *testing.T) {
+	app := newApp()
+	checked := 0
+	for _, file := range tourFiles(t) {
+		for _, blk := range parseTourCodeBlocks(t, file) {
+			if blk.info != "sh" {
+				continue
+			}
+			for offset, line := range strings.Split(blk.code, "\n") {
+				args := parseOakInvocation(line)
+				if len(args) == 0 || hasUsagePlaceholder(args) {
+					continue
+				}
+				checked++
+				if err := validateOakCommandArgs(app.Root, args); err != nil {
+					t.Errorf("%s:%d: `oak %s`: %v", blk.file, blk.startLine+1+offset, strings.Join(args, " "), err)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no oak command line found in the shell blocks of the tour")
+	}
+	t.Logf("checked %d oak command lines in the tour's shell blocks", checked)
+}
+
+// TestDocsShellCommandCheckAgreesWithTheBinary holds the check itself. A
+// line it refuses is one the binary refuses as a usage error before it
+// does anything (exit status 2), the tour's old line among them, and the
+// lines it accepts are spelled as the corrected tour and the manual spell
+// them.
+func TestDocsShellCommandCheckAgreesWithTheBinary(t *testing.T) {
+	root := newApp().Root
+	for _, line := range []string{
+		"oak mod api -o api.json .",
+		"oak mod api --output api.json .",
+		"oak mod get example.com/dep@1.0.0",
+		"oak frobnicate hello.oak",
+		"oak build --no-such-flag hello.oak",
+		"oak build -target core/wasm32 hello.oak",
+	} {
+		args := parseOakInvocation(line)
+		if validateOakCommandArgs(root, args) == nil {
+			t.Errorf("`%s` is accepted by the check", line)
+		}
+		if code, out := oak(t, args...); code != 2 {
+			t.Errorf("`%s`: the binary exits %d, want the usage error 2:\n%s", line, code, out)
+		}
+	}
+	for _, line := range []string{
+		"oak mod api . > api.json",
+		"oak mod api --package example.com/hello/geometry --package-version 1.0.0 geometry",
+		"oak mod pack -o hello-0.1.0.tar.gz .",
+		"oak mod tidy -w",
+		"oak mod",
+		"oak run hello.oak -- --verbose",
+		"oak test --run '^Property' --runs 500 --seed 42 ./examples/testing",
+		"./build/oak version",
+	} {
+		args := parseOakInvocation(line)
+		if len(args) == 0 {
+			t.Errorf("`%s` is not read as an oak command line", line)
+			continue
+		}
+		if err := validateOakCommandArgs(root, args); err != nil {
+			t.Errorf("`%s` is refused by the check: %v", line, err)
+		}
+	}
+}

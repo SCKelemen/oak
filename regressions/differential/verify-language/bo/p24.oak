@@ -1,0 +1,8 @@
+Opt: type = Some: [4]u8 | None
+main: (): i32 {
+  o: Opt = .Some([4]u8{ 1, 2, 3, 4 })
+  o ? | .Some(arr) => {
+    v: []u8 = view(&arr)
+    i32(v[0])
+  } | .None => 0
+}

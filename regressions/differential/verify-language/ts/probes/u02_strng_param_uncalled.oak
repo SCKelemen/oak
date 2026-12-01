@@ -1,0 +1,3 @@
+// EXPECT: reject -- unknown type name as parameter of an uncalled function
+f: (s: Strng): u32 = 5
+main: (): i32 = 0

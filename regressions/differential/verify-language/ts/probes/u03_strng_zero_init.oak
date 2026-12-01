@@ -1,0 +1,5 @@
+// EXPECT: reject -- unknown type name, zero-initialized local
+main: (): i32 = {
+  x: Strng
+  0
+}

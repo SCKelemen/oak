@@ -1,0 +1,11 @@
+seen: u64
+tick: (k: u64): u64 {
+  seen = seen * u64(10) + k
+  k
+}
+at: (k: u64): u32 = u32_trunc_u64(tick(k)) - u32(1)
+main: (): i32 {
+  arr: [3]u64
+  arr[at(1)] = tick(2)
+  seen == u64(12) ? 0 | 1
+}

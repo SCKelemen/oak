@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal -9223372036854775809 does not fit i64
+main: (): i32 = { x: i64 = -9223372036854775809; 0 }

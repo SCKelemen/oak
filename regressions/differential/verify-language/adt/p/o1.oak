@@ -1,0 +1,12 @@
+Opt[T]: type =
+  | Some: T
+  | None
+
+depth: (w: Opt[Opt[i32]]): i32 = w ?
+  | .Some(inner) -> 1
+  | .None -> 0
+
+main: (): i32 {
+  b: Opt[Opt[i32]] = .Some(.Some(41))
+  depth(b)
+}

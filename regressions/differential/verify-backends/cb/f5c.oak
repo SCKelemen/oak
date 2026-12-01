@@ -1,0 +1,6 @@
+look: (table: []u8, x: u8): u8 = table[u32(^x)]
+main: (): i32 {
+  t: [256]u8
+  t[250] = u8(42)
+  i32(look(view(&t), u8(5)))
+}

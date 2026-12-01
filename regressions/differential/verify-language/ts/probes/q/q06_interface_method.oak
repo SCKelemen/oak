@@ -1,0 +1,7 @@
+// EXPECT: accept -- an interface-constrained generic that calls the method (20-types 8)
+I: interface = fn (self) m(x: i32) -> i32
+Thing: type = | One | Two
+fn (s: Thing) m(x: i32) -> i32 { x + 7 }
+use[T: I]: (s: T): i32 = s.m(1)
+main: (): i32 { thing: Thing = .One
+ use(thing) == 8 ? 0 | 1 }

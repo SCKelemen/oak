@@ -1,0 +1,3 @@
+// EXPECT: reject -- access to an undeclared field
+P: type = struct { x: u8, y: u8 }
+main: (): i32 = { p: P; i32(p.z) }

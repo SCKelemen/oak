@@ -1,0 +1,6 @@
+package kinds
+
+pub Fault: type =
+  | Bad
+  | Worse
+  | Worst

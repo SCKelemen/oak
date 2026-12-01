@@ -1,0 +1,14 @@
+// argument is a local the callee cannot see, but the caller reassigns it inside the same statement's later operand
+set: (p: [*]u64, v: u64): u64 {
+  p[0] = v
+  v
+}
+read: (x: u64, y: u64): u64 = x * u64(1000) + y
+main: (): i32 {
+  cell: [1]u64
+  cell[0] = u64(7)
+  s: [*]u64 = span(&cell)
+  n: u64 = s[0]
+  r: u64 = read(n, set(s, u64(9)))
+  r == u64(7009) ? 0 | 1
+}

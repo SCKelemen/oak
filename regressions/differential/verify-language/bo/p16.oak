@@ -1,0 +1,11 @@
+malloc: (n: c.Size): c.Ptr = c.extern("malloc")
+free: (p: c.Ptr): () = c.extern("free")
+main: (): i32 {
+  p: c.Ptr = malloc(c.Size(u32(64)))
+  flag: Bool = true
+  unsafe {
+    b: Buffer[u8] = c.own[u8](p, u32(64))
+    flag ? { free(c.disown(b)) } | { free(c.disown(b)) }
+  }
+  0
+}

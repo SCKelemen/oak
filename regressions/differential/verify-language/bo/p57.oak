@@ -1,0 +1,11 @@
+subslice[R]: (a: []u8, b: View[u8, R], n: u32): View[u8, R] = b
+leak: (buf: []u8): []u8 {
+  local: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+  w: []u8 = view(&local)
+  subslice(buf, w, u32(0))
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = leak(view(&data))
+  i32(r[0])
+}

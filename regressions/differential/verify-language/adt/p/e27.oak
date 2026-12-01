@@ -1,0 +1,11 @@
+P: type = struct {
+  x: i32
+  y: i32
+}
+
+f: (p: P): i32 = p ?
+  | { x, y } -> x + y
+
+main: (): i32 {
+  f(P { x: 1, y: 2 })
+}

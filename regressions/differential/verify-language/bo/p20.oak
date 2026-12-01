@@ -1,0 +1,15 @@
+leak2: (buf: []u8, flag: Bool): []u8 {
+  local: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+  u: []u8 = flag ? {
+    t: []u8 = view(&local)
+    t
+  } | { buf }
+  t: []u8 = buf
+  n: u32 = len(t)
+  u
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = leak2(view(&data), true)
+  i32(r[0])
+}

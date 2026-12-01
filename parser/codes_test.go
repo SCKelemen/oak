@@ -27,6 +27,12 @@ func TestCoreSyntaxCodes(t *testing.T) {
 		{CodeMalformedToken, `s := "hello`, 1, 6, "unclosed string literal"},
 		{CodeMalformedNumber, "x := 99999999999999999999999", 1, 6, "integer literal out of range"},
 		{CodeMalformedNumber, "x := 2r102", 1, 6, "invalid radix literal"},
+		{CodeExpectedType, "x: = 1", 1, 4, "unexpected token in type expression: '='"},
+		{CodeExpectedType, "T: type = 3", 1, 11, "expected record type, type alias, or variant list after '=', got '3'"},
+		{CodeReturnRule, "x: i32 = true ? { return 3 } | 0", 1, 19, "return is only allowed inside a function body"},
+		{CodeReturnRule, "f: (): u32 {\n  return\n}", 2, 3, "return needs the function's value"},
+		{CodeConditionalThirdArm, "x := c ? a | b | d", 1, 16, "a `?` conditional has two arms and this `|` would start a third"},
+		{CodeUnexpectedToken, "p := P { x: 1 y: 2 }", 1, 15, "expected ',' or '}' after record field value"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code+"/"+tc.input, func(t *testing.T) {

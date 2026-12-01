@@ -1,0 +1,23 @@
+Segment[S]: type = struct { id: u32, generation: u32 }
+PUBLISHED: u32 = 0
+Custody: protocol = {
+  resource Segment
+  initial Fresh
+  publish: Fresh -> Published via publish(consumed s)
+  evict: Published -> Evicted via evict(consumed s)
+}
+publish: (s: Segment[Fresh]): Segment[Published] {
+  PUBLISHED = PUBLISHED + u32(1)
+  Segment { id: s.id, generation: s.generation + u32(1) }
+}
+evict: (s: Segment[Published]): Segment[Evicted] = Segment { id: s.id, generation: s.generation + u32(1) }
+sneak: (s: Segment[Fresh]): u32 {
+  p: Segment[Published] = publish(s)
+  p.generation
+}
+main: (): i32 {
+  s: Segment[Fresh] = Segment { id: 1, generation: 0 }
+  n: u32 = sneak(s)
+  p: Segment[Published] = publish(s)
+  i32_bits_u32(PUBLISHED)
+}

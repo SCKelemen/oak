@@ -1,0 +1,19 @@
+BIG: u16 = 999
+Slot: type = u16 where value < u16(4)
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+get: (i: Slot): u8 = TABLE[i]
+CURSOR: u16 = 0
+spin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))
+bump: (): u32 {
+  CURSOR = u16(999) + u16_trunc_u32(spin(u32(2)))
+  u32(0)
+}
+main: (): i32 {
+  r: i32 = 0
+  CURSOR < u16(4) ? {
+    x: u32 = bump()
+    s: Slot = Slot(CURSOR)
+    r = i32(get(s)) + i32_bits_u32(x)
+  }
+  r
+}

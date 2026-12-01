@@ -1,0 +1,3 @@
+// EXPECT: reject -- []u8 passed where []u32 is expected (element widening would reinterpret memory)
+sum: (xs: []u32): u32 = len(xs)
+main: (): i32 = { xs: [2]u8 = [1, 2]; _ = sum(view(&xs)); 0 }

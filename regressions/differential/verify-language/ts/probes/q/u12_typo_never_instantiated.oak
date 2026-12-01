@@ -1,0 +1,3 @@
+// EXPECT: reject -- an unknown type inside a generic that is never instantiated
+helper[T]: (a: T, b: Strng): Strng = b
+main: (): i32 = 0

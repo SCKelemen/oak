@@ -1,0 +1,4 @@
+// EXPECT: reject -- 20-types 12: returning the bare u16 from a Slot function is refused
+Slot: type = u16 where value < u16(8)
+low: (x: u16): Slot = x & u16(7)
+main: (): i32 = { _ = low(9); 0 }

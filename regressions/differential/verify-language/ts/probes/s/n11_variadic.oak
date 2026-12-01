@@ -1,0 +1,3 @@
+// EXPECT: reject -- u32 value as a trailing ...u8 argument
+count: (rest: ...u8) -> u32 = len(rest)
+main: (): i32 = { x: u32 = 300; _ = count(1, x); 0 }

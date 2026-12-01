@@ -1,0 +1,58 @@
+package ring
+
+// Theorems about the ring's index arithmetic and its FIFO behavior.
+
+// The slot of any element is inside the storage, for every nonzero capacity.
+slot_in_range: theorem (head: u32, i: u32, capacity: u32) {
+  capacity == u32(0) || slot(head, i, capacity) < capacity
+}
+
+// The same statement at 16 bits (small enough for every decider).
+slot16: (head: u16, i: u16, capacity: u16): u16 = (head + i) % capacity
+slot16_in_range: theorem (head: u16, i: u16, capacity: u16) {
+  capacity == u16(0) || slot16(head, i, capacity) < capacity
+}
+
+// advance keeps a valid head valid...
+advance_in_range: theorem (head: u32, capacity: u32) {
+  !(head < capacity) || advance(head, capacity) < capacity
+}
+
+// ...and is the slot one past the head, without a division.
+advance_is_slot: theorem (head: u32, capacity: u32) {
+  !(head < capacity) || advance(head, capacity) == slot(head, u32(1), capacity)
+}
+
+// Deliberately false: without `head < capacity` the head can leave the ring.
+advance_always_in_range: theorem (head: u32, capacity: u32) {
+  capacity == u32(0) || advance(head, capacity) < capacity
+}
+
+// FIFO on a concrete ring: two pushes come back in order and leave it empty.
+push_pop_fifo: theorem (v: u8, w: u8) {
+  store: [1]Ring[u8, 4]
+  r: [*]Ring[u8, 4] = span(&store)
+  a: PushResult = push(r, v)
+  b: PushResult = push(r, w)
+  x: u8 = option_or[u8](pop(r), u8(0))
+  y: u8 = option_or[u8](pop(r), u8(0))
+  a == PushResult.Pushed && b == PushResult.Pushed && x == v && y == w && is_empty(r)
+}
+
+// A push on any well-formed ring keeps it well formed and never loses an
+// element: either it reports Full and nothing changes, or the count grows
+// by one and the new element is the last. (A Ring[u8, 4] cannot be a
+// theorem parameter - "not a declared record" - so the state is rebuilt
+// from scalars.)
+push_preserves_shape: theorem (head: u32, count: u32, v: u8) {
+  store: [1]Ring[u8, 4]
+  store[0].head = head
+  store[0].count = count
+  r: [*]Ring[u8, 4] = span(&store)
+  result: PushResult = push(r, v)
+  !(head < u32(4) && count <= u32(4)) || (
+    r[0].head == head && r[0].count <= u32(4) &&
+    (result == PushResult.Full ? r[0].count == count && count == u32(4)
+                               | r[0].count == count + u32(1) &&
+                                 r[0].data[slot(head, count, u32(4))] == v))
+}

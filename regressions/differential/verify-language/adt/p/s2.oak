@@ -1,0 +1,11 @@
+A: type = { x: u8, y: u32 }
+S: type = struct { x: u8, y: u32 }
+
+get_y: (a: A): u32 = a.y
+
+main: (): i32 {
+  s: S = S { x: 1, y: 7 }
+  a: A = s
+  anon: A = { x: 2, y: 9 }
+  (get_y(s) == u32(7) && a.y == u32(7) && anon.y == u32(9)) ? 42 | 1
+}

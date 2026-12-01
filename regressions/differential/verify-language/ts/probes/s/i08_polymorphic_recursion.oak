@@ -1,0 +1,4 @@
+// EXPECT: reject -- polymorphic recursion needs unboundedly many instantiations
+Wrap[T]: type = struct { inner: T }
+grow[T]: (x: T, n: u32): u32 = n == 0 ? 0 | grow(Wrap { inner: x }, n - 1)
+main: (): i32 = { _ = grow(u8(1), 3); 0 }

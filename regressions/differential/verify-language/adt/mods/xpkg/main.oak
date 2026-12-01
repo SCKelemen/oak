@@ -1,0 +1,21 @@
+package main
+
+import("example.com/hello/kinds")
+
+Outcome: type =
+  | Failed: kinds.Fault
+  | Done
+
+// Non-exhaustive: .Failed(.Worse) and .Failed(.Worst) are not covered.
+code: (o: Outcome): i32 {
+  r: i32 = 0
+  o ?
+    | .Failed(.Bad) => { r = 1 }
+    | .Done => { r = 2 }
+  r
+}
+
+main: (): i32 {
+  o: Outcome = .Failed(.Worst)
+  code(o)
+}

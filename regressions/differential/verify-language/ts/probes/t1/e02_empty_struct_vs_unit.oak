@@ -1,0 +1,7 @@
+// EXPECT: reject -- nominal empty struct is not unit
+Marker: type = struct { }
+g: (): () = {}
+main: (): i32 = {
+  m: Marker = g()
+  0
+}

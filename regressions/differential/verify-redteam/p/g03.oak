@@ -1,0 +1,15 @@
+IDX: i64 = -3
+sum: (v: [*]u8, start: i64): u32 {
+  t: u32 = 0
+  i: i64 = start
+  while i < 4 {
+    t = t + u32(v[i])
+    v[i] = 7
+    i = i + 1
+  }
+  t
+}
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  i32_bits_u32(sum(span(&a), IDX))
+}

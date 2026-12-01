@@ -1,0 +1,3 @@
+// EXPECT: reject -- 20-types 11.2: maskLow[T] using & fails for T = i32
+maskLow[T]: (x: T, m: T): T = x & m
+main: (): i32 = maskLow(i32(7), i32(3))

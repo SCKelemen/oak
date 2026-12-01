@@ -1,0 +1,2 @@
+// EXPECT: reject -- ordering on Bool
+main: (): i32 = { (true < false) ? 1 | 0 }

@@ -1,0 +1,2 @@
+// EXPECT: reject -- complement ^ on a signed operand
+main: (): i32 = { a: i32 = 6; b := ^a; 0 }

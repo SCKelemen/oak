@@ -1,0 +1,3 @@
+// EXPECT: reject -- an interface used as a value type (interfaces are predicates, 20-types 8)
+Shape: interface { area(self): u32 }
+main: (): i32 = { s: Shape; 0 }

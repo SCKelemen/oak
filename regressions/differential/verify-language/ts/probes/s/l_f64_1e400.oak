@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal 1e400 does not fit f64
+main: (): i32 = { x: f64 = 1e400; 0 }

@@ -1,0 +1,3 @@
+import("host")
+host.host_write_all(host.host_stdout(), text_literal("top\n"))
+main: (): i32 = 0

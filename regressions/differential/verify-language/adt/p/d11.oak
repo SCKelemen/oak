@@ -1,0 +1,18 @@
+import(std)
+import("host")
+
+M: type = struct { lo: i64, b: i8 }
+m_format: (v: M, dst: [*]u8): Result[u32, TextError] = derive.format
+
+fill: (dst: [*]u8): Bool {
+  low: i64 = -9223372036854775807
+  w: Result[u32, TextError] = m_format(M { lo: low - 1, b: -128 }, dst)
+  text_result_ok(w)
+}
+
+main: (): i32 {
+  out: [64]u8
+  ok: Bool = fill(span(&out))
+  host.host_write_all(host.host_stdout(), view(&out))
+  ok ? 42 | 1
+}

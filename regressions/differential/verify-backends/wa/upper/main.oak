@@ -1,0 +1,39 @@
+import("buffer")
+import("streamnative")
+
+upcase: (input: [*]buffer.Cursor, in_store: []u8, output: [*]buffer.Cursor, out_store: [*]u8): () forbids { Host.Read, Host.Write } {
+  live: []u8 = buffer.peek(input, in_store)
+  room: u32 = buffer.tail_space(output, len(out_store))
+  n: u32 = len(live) < room ? len(live) | room
+  i: u32 = u32(0)
+  while i < n {
+    b: u8 = live[i]
+    out_store[output[0].end + i] = b >= u8(97) && b <= u8(122) ? b - u8(32) | b
+    i = i + u32(1)
+  }
+  output[0].end = output[0].end + n
+  _ = buffer.consume(input, len(in_store), n)
+}
+
+main: (): i32 {
+  ic: [1]buffer.Cursor
+  oc: [1]buffer.Cursor
+  input: [*]buffer.Cursor = span(&ic)
+  output: [*]buffer.Cursor = span(&oc)
+  buffer.reset(input)
+  buffer.reset(output)
+  in_store: [8]u8
+  out_store: [8]u8
+  ok: Bool = true
+  done: Bool = false
+  while ok && !done {
+    _ = buffer.compact(input, span(&in_store))
+    got: i64 = streamnative.streamnative_fill(input, span(&in_store), streamnative.streamnative_stdin())
+    done = got == i64(0)
+    ok = got >= i64(0)
+    upcase(input, view(&in_store), output, span(&out_store))
+    ok = ok && streamnative.streamnative_drain_all(output, view(&out_store), streamnative.streamnative_stdout())
+    buffer.reset(output)
+  }
+  ok ? i32(0) | i32(1)
+}

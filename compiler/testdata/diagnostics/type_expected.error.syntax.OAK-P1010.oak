@@ -1,0 +1,3 @@
+double: (n: 2): i32 = n + n
+
+main: (): i32 = double(1)

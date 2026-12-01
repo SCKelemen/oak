@@ -1,0 +1,4 @@
+// EXPECT: reject -- forbids reaching a call through an unrowed function value (OAK-E0103)
+hot: (f: (u32) -> u32, n: u32): u32 forbids { Memory.Allocate } = f(n)
+pure: (n: u32): u32 = n
+main: (): i32 = { _ = hot(pure, 1); 0 }

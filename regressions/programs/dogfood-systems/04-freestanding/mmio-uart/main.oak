@@ -1,0 +1,27 @@
+package main
+
+// Bare-metal "hello" with no C at all: typed MMIO to the PL011 UART of
+// QEMU's `virt` board (data register at 0x0900_0000), linked by Oak's own
+// linker with its start stub (--link oak-image).
+//
+// Changed from the reviewer's program in one place: the register access in
+// putc stands in an `unsafe` block. A register constructor outside one has
+// been refused since #1067 (OAK-B0124, docs/spec/96-aarch64-mmio.md
+// section 2), so the program as it was written no longer builds. The block
+// states the assumption the reviewer made by writing `mmio_unsafe_`.
+
+putc: (ch: u8): () {
+  unsafe {
+    arm64.mmio_write_wo_u32(arm64.mmio_unsafe_wo_u32(u64(0x09000000)), u32(ch))
+  }
+}
+
+main: (): i32 {
+  text: [8]u8 = [8]u8{ 111, 97, 107, 58, 32, 111, 107, 10 }
+  i: u32 = 0
+  while i < u32(8) {
+    putc(text[i])
+    i = i + u32(1)
+  }
+  7
+}

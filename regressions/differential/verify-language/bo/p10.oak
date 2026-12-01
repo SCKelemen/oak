@@ -1,0 +1,12 @@
+fill: (flag: Bool): i32 {
+  s: [*]u8 = flag ? {
+    a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+    span(&a)
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    span(&b)
+  }
+  s[0] = 77
+  i32(s[0])
+}
+main: (): i32 { fill(true) }

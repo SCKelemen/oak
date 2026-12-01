@@ -1,0 +1,7 @@
+FLAG: u32 = 1
+Opt: type = Some: u32 | None
+main: (): i32 {
+  i: u32 = 0
+  o: Opt = .Some(FLAG == u32(1) ? { i = u32(100); u32(1) } | u32(2))
+  i32_bits_u32(i)
+}

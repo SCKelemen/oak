@@ -1073,7 +1073,10 @@ The C header of a build (`oak build --header out.h`, §2.6) lists the root
 package's `pub` functions under their C names: `oak_<name>`, or
 `oak_0_<name>` when the generated C uses `oak_<name>` itself (`pub store`
 is `oak_0_store`, because `oak_store` is the bounds-checked store of the
-prelude; `90-backend.md`, "C identifier mangling"). That rule alone puts
+prelude; a character of the name outside ASCII is spelled `_U` and six
+hexadecimal digits, as everywhere in the generated C, so `pub café` is
+`oak_caf_U0000e9`; `90-backend.md`, "C identifier mangling"). That rule
+alone puts
 every C ABI entry point of a program into the root package: a numeric
 runtime whose kernels, checks, and benchmarks are all C-callable grows a
 root file of thousands of lines. An **export marker** lets a `pub` function

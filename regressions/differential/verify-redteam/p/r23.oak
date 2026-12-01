@@ -1,0 +1,7 @@
+Slot: type = u16 where value < u16(4)
+Opt[T]: type = Some: T | None
+unwrap: (p: Opt[Slot]): u16 = p ? | .Some(s) => u16(s) | .None => u16(0)
+main: (): i32 {
+  w: Opt[Slot] = .Some(Slot(1))
+  i32(unwrap(w))
+}

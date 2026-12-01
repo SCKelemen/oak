@@ -1,0 +1,18 @@
+package main
+import(std)
+
+t_trunc: theorem (a: u64) { u64(u32_trunc_u64(a)) == (a & u64(4294967295)) }
+t_trunc_i: theorem (a: i64) { i64(i32_trunc_i64(a)) == a || a > i64(2147483647) || a < i64(0) - i64(2147483648) }
+t_sat_conv: theorem (a: u32) { u8_saturating_u32(a) == (a > u32(255) ? u8(255) | u8_trunc_u32(a)) }
+t_bits: theorem (a: u32) { u32_bits_i32(i32_bits_u32(a)) == a }
+t_trap_add: theorem (a: u32, b: u32) { a > u32(100) || b > u32(100) || u32_trapping_add(a, b) == a + b }
+t_checked: theorem (a: u32, b: u32) {
+  u32_checked_add(a, b) ? | .Ok(s) => s == a + b && s >= a | .Err(e) => a + b < a
+}
+t_sat_sub: theorem (a: u32, b: u32) { u32_saturating_sub(a, b) == (a > b ? a - b | u32(0)) }
+t_mul: theorem (a: u32, b: u32) { a * b == b * a }
+t_mul16: theorem (a: u16, b: u16) { u32(a) * u32(b) == u32(b) * u32(a) }
+t_div: theorem (a: u32, b: u32) { b == u32(0) || (a / b) * b + a % b == a }
+t_div_bound: theorem (a: u32, b: u32) { b == u32(0) || a / b <= a }
+
+main: (): i32 = 0

@@ -1,0 +1,8 @@
+Rec: type = struct { x: [2]u8, y: [2]u8, n: u32 }
+main: (): i32 {
+  rec: Rec = Rec { x: [2]u8{ 1, 2 }, y: [2]u8{ 3, 4 }, n: 0 }
+  a: [*]u8 = span(&rec.x)
+  b: []u8 = view(&rec.y)
+  a[0] = b[0]
+  i32(a[0])
+}

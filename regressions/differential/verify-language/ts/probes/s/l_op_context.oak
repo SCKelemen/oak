@@ -1,0 +1,2 @@
+// EXPECT: reject -- 25-type-inference 3a: n + 300 with n: u8
+main: (): i32 = { n: u8 = 1; m: u8 = n + 300; 0 }

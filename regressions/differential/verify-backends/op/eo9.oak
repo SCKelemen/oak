@@ -1,0 +1,21 @@
+current: u32 = 1
+
+exchange: (next: u32, old: u32): u32 {
+  // one
+  // two
+  // three
+  // four
+  // five
+  // six
+  // seven
+  // eight
+  // nine
+  // ten
+  // eleven
+  current = next
+  old
+}
+
+main: (): u32 {
+  exchange(u32(7), current)
+}

@@ -1,0 +1,6 @@
+import("entropynative")
+hot: (): Bool forbids { Os.Syscall, Thread.Block } = {
+  buf: [8]u8
+  entropynative.entropynative_fill(span(&buf))
+}
+main: (): i32 = hot() ? i32(0) | i32(1)

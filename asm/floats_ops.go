@@ -308,8 +308,17 @@ func floatEval(op string, width int, args []uint64, widths []int) uint64 {
 	case "scvtf":
 		v := args[0]
 		shift := uint(64 - widths[0])
-		return bits(float64(int64(v<<shift) >> shift))
+		n := int64(v<<shift) >> shift
+		if width == 32 {
+			// One rounding from the integer (docs/spec/20-types.md section
+			// 11): through float64, a 64-bit integer would round twice.
+			return uint64(math.Float32bits(float32(n)))
+		}
+		return bits(float64(n))
 	case "ucvtf":
+		if width == 32 {
+			return uint64(math.Float32bits(float32(args[0])))
+		}
 		return bits(float64(args[0]))
 	case "fcvtzs", "fcvtzu":
 		return convertToInt(f(args[0], widths[0]), width, op == "fcvtzs")

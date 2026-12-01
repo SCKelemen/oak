@@ -1,0 +1,7 @@
+package main
+import("example.com/m/lib")
+hot: (): i32 forbids { Os.Syscall } = {
+  f := lib.emit
+  i32(f(c.Int(33)))
+}
+main: (): i32 = hot() == i32(33) ? i32(0) | i32(1)

@@ -1,0 +1,38 @@
+package main
+
+// Returns the index of key in the sorted view xs, or len(xs) when absent.
+search: (xs: []u32, key: u32): u32 = {
+  lo: u32 = 0
+  hi: u32 = len(xs)
+  found: u32 = len(xs)
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    v: u32 = xs[mid]
+    v == key ? {
+      found = mid
+      lo = hi
+    } | {
+      v < key ? { lo = mid + u32(1) } | { hi = mid }
+    }
+  }
+  found
+}
+
+sorted4: (a: [4]u32): Bool = a[0] <= a[1] && a[1] <= a[2] && a[2] <= a[3]
+
+// T1 (soundness of a hit): a returned index is in range and holds the key.
+hit_is_key: theorem (a: [4]u32, key: u32) {
+  at: u32 = search(view(&a), key)
+  at >= u32(4) || a[at] == key
+}
+
+// T2 (completeness): on sorted input a miss means the key is absent.
+miss_is_absent: theorem (a: [4]u32, key: u32) {
+  at: u32 = search(view(&a), key)
+  !sorted4(a) || at < u32(4) || (a[0] != key && a[1] != key && a[2] != key && a[3] != key)
+}
+
+// T3 (result range).
+in_range: theorem (a: [4]u32, key: u32) { search(view(&a), key) <= u32(4) }
+
+main: (): i32 = 0

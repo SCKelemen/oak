@@ -1,0 +1,23 @@
+package main
+
+B: type = struct { v: u8 }
+bsub: (a: B, b: B): B = B { v: a.v - b.v }
+
+manual_assoc: theorem (a: B, b: B, c: B) {
+  l: B = bsub(bsub(a, b), c)
+  r: B = bsub(a, bsub(b, c))
+  l.v == r.v
+}
+
+manual_assoc_eq: theorem (a: B, b: B, c: B) {
+  l: B = bsub(bsub(a, b), c)
+  r: B = bsub(a, bsub(b, c))
+  l == r
+}
+
+sub32: (a: u32, b: u32): u32 = a - b
+scalar_assoc: theorem (a: u32, b: u32, c: u32) = sub32(sub32(a, b), c) == sub32(a, sub32(b, c))
+add32: (a: u32, b: u32): u32 = a + b
+scalar_add_assoc: theorem (a: u32, b: u32, c: u32) = add32(add32(a, b), c) == add32(a, add32(b, c))
+
+main: (): i32 = 0

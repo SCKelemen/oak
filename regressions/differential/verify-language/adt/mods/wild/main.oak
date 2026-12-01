@@ -1,0 +1,9 @@
+package main
+
+import("example.com/hello/geom")
+
+main: (): i32 {
+  s: geom.Shape = geom.circle(5)
+  s ?
+    | _ -> 9
+}

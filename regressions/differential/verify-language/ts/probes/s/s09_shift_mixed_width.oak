@@ -1,0 +1,2 @@
+// EXPECT: reject -- shift with operands of different widths
+main: (): i32 = { a: u32 = 6; n: u8 = 1; b := a << n; 0 }

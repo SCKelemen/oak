@@ -1,0 +1,10 @@
+package geom
+
+pub(opaque) Point: type = struct { x: i32, y: i32 }
+pub(opaque) Shape: type =
+  | Circle: i32
+  | Empty
+
+pub make: (x: i32, y: i32): Point = Point { x: x, y: y }
+pub px: (p: Point): i32 = p.x
+pub circle: (r: i32): Shape = .Circle(r)

@@ -1,0 +1,6 @@
+import("host")
+
+main: (): i32 {
+  host.host_write_all(host.host_stdout(), text_literal("hi\n"))
+  i32(42)
+}

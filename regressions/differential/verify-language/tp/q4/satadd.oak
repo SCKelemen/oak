@@ -1,0 +1,46 @@
+package main
+
+MAX32: u32 = 4294967295
+
+sat_add: (a: u32, b: u32): u32 = {
+  s: u32 = a + b
+  s < a ? MAX32 | s
+}
+
+// Specification against exact arithmetic one width up.
+spec_exact: theorem (a: u32, b: u32) {
+  exact: u64 = u64(a) + u64(b)
+  exact <= u64(4294967295) ? u64(sat_add(a, b)) == exact | sat_add(a, b) == MAX32
+}
+
+// Never below either operand, never wraps.
+spec_monotone: theorem (a: u32, b: u32) { sat_add(a, b) >= a && sat_add(a, b) >= b }
+
+// Agrees with the builtin.
+spec_builtin: theorem (a: u32, b: u32) { sat_add(a, b) == u32_saturating_add(a, b) }
+
+// Algebra: commutative, identity, and associative (saturation keeps it).
+spec_comm: theorem (a: u32, b: u32) { sat_add(a, b) == sat_add(b, a) }
+spec_ident: theorem (a: u32) { sat_add(a, u32(0)) == a }
+spec_assoc: theorem (a: u32, b: u32, c: u32) { sat_add(sat_add(a, b), c) == sat_add(a, sat_add(b, c)) }
+
+// 64-bit: no wider type to state the exact sum in.
+sat_add64: (a: u64, b: u64): u64 = {
+  s: u64 = a + b
+  s < a ? u64(18446744073709551615) | s
+}
+spec64_builtin: theorem (a: u64, b: u64) { sat_add64(a, b) == u64_saturating_add(a, b) }
+spec64_assoc: theorem (a: u64, b: u64, c: u64) { sat_add64(sat_add64(a, b), c) == sat_add64(a, sat_add64(b, c)) }
+spec64_exact: theorem (a: u64, b: u64) {
+  exact: u128 = u128(a) + u128(b)
+  exact <= u128(18446744073709551615) ? u128(sat_add64(a, b)) == exact | sat_add64(a, b) == u64(18446744073709551615)
+}
+
+// Signed.
+sat_add_i32: (a: i32, b: i32): i32 = {
+  s: i64 = i64(a) + i64(b)
+  s > i64(2147483647) ? i32(2147483647) | (s < i64(0) - i64(2147483648) ? i32(0) - i32(2147483647) - i32(1) | i32_trunc_i64(s))
+}
+spec_i32_builtin: theorem (a: i32, b: i32) { sat_add_i32(a, b) == i32_saturating_add(a, b) }
+
+main: (): i32 = 0

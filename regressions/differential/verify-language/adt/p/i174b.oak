@@ -1,0 +1,22 @@
+import(std)
+
+Duration: type = struct { nanos: i64 }
+Lease: type = struct { deadline: i64, mono: i64 }
+
+sub: (a: i64, b: i64): i64 = a - b
+nanos_of: (d: Duration): i64 = d.nanos
+
+remaining: (deadline: i64, source: [*]Lease): Duration {
+  Duration { nanos: sub(deadline, source[0].mono) }
+}
+
+via_arg: (lease: [*]Lease): i64 {
+  nanos_of(Duration { nanos: lease[0].deadline })
+}
+
+main: (): i32 {
+  storage: [1]Lease = [Lease { deadline: 50, mono: 8 }]
+  s: [*]Lease = span(&storage)
+  d: Duration = remaining(i64(50), s)
+  (d.nanos == i64(42) && via_arg(s) == i64(50)) ? 42 | 1
+}

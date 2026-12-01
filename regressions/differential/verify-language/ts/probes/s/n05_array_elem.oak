@@ -1,0 +1,2 @@
+// EXPECT: reject -- u32 value for a u8 array element
+main: (): i32 = { x: u32 = 300; xs: [2]u8 = [1, x]; 0 }

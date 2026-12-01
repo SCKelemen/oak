@@ -153,7 +153,7 @@ func (tc *TypeChecker) checkFloatArithmetic(expr *ast.InfixExpression, left, rig
 		return nil
 	}
 	if expr.Operator == "%" {
-		tc.addError(expr, "operator %% is not defined on floating-point types (docs/spec/20-types.md section 11.3.5)")
+		tc.addCodedError(expr, CodeOperandTypes, "operator %% is not defined on floating-point types (docs/spec/20-types.md section 11.3.5)")
 		return nil
 	}
 	return tc.recordArithmetic(expr, promoteFloatTypes(leftPrim, rightPrim))
@@ -213,7 +213,7 @@ func (tc *TypeChecker) checkFloatConstructor(typeName string, arg ast.Expression
 		// (section 11.3.1). The source format is recorded at the call so
 		// the backend selects the widening helper.
 		if typeName != "f32" {
-			tc.addError(arg, "%s widens to f32 only; write f64(f32(x))", prim.Name)
+			tc.addCodedError(arg, CodeConversion, "%s widens to f32 only; write f64(f32(x))", prim.Name)
 			return nil
 		}
 		if call != nil {
@@ -222,7 +222,7 @@ func (tc *TypeChecker) checkFloatConstructor(typeName string, arg ast.Expression
 		return target
 	case isPrim && IsFloatName(prim.Name):
 		if floatTypeBits[prim.Name] > floatTypeBits[typeName] {
-			tc.addError(arg, "cannot narrow %s to %s implicitly; spell the rounding: %s_round_%s(x)", prim.Name, typeName, typeName, prim.Name)
+			tc.addCodedError(arg, CodeConversion, "cannot narrow %s to %s implicitly; spell the rounding: %s_round_%s(x)", prim.Name, typeName, typeName, prim.Name)
 			return nil
 		}
 		return target
@@ -231,7 +231,7 @@ func (tc *TypeChecker) checkFloatConstructor(typeName string, arg ast.Expression
 		if source == "" {
 			source = prim.Name
 		}
-		tc.addError(arg, "%s(x) does not convert integers; spell the rounding: %s_round_%s(x) (docs/spec/20-types.md section 11.3.4)", typeName, typeName, source)
+		tc.addCodedError(arg, CodeConversion, "%s(x) does not convert integers; spell the rounding: %s_round_%s(x) (docs/spec/20-types.md section 11.3.4)", typeName, typeName, source)
 		return nil
 	}
 	tc.addError(arg, "primitive constructor %s requires a floating-point argument, got %s", typeName, argType)
@@ -300,11 +300,11 @@ func (tc *TypeChecker) checkFloatConversion(funcName, target, op, source string,
 			// Wider float to narrower float: one rounding.
 			valid = floatTypeBits[source] > floatTypeBits[target]
 			if !valid {
-				tc.addError(arg, "%s widens; write %s(x) (widening between floating-point types is implicit)", funcName, target)
+				tc.addCodedError(arg, CodeConversion, "%s widens; write %s(x) (widening between floating-point types is implicit)", funcName, target)
 				return nil
 			}
 		case targetFloat && sourceStorage:
-			tc.addError(arg, "%s widens exactly; write %s(x)", funcName, target)
+			tc.addCodedError(arg, CodeConversion, "%s widens exactly; write %s(x)", funcName, target)
 			return nil
 		case targetFloat:
 			valid = true // integer to float
@@ -324,7 +324,7 @@ func (tc *TypeChecker) checkFloatConversion(funcName, target, op, source string,
 		valid = sourceFloat && !targetFloat && !targetStorage
 	}
 	if !valid {
-		tc.addError(arg, "%s is not a conversion the specification defines (docs/spec/20-types.md section 11.3.4)", funcName)
+		tc.addCodedError(arg, CodeConversion, "%s is not a conversion the specification defines (docs/spec/20-types.md section 11.3.4)", funcName)
 		return nil
 	}
 	sourcePrim := &PrimitiveType{Name: source}
@@ -400,7 +400,7 @@ func (tc *TypeChecker) checkFloatIntrinsic(name string, expr *ast.InvocationExpr
 	}
 	var width *PrimitiveType
 	for _, arg := range expr.Arguments {
-		if IsLiteralOnlyExpression(arg) {
+		if tc.literalOnly.Is(arg) {
 			continue
 		}
 		argType := tc.checkExpression(arg)
@@ -420,7 +420,7 @@ func (tc *TypeChecker) checkFloatIntrinsic(name string, expr *ast.InvocationExpr
 		width = &PrimitiveType{Name: "f64"}
 	}
 	for _, arg := range expr.Arguments {
-		if !IsLiteralOnlyExpression(arg) {
+		if !tc.literalOnly.Is(arg) {
 			continue
 		}
 		if tc.checkExpression(arg, width) == nil {

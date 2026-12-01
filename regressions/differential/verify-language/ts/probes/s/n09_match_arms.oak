@@ -1,0 +1,2 @@
+// EXPECT: reject -- u8-typed match with a u32 arm
+main: (): i32 = { a: u8 = 1; b: u32 = 300; c: u8 = true ? a | b; 0 }

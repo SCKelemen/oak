@@ -1,0 +1,11 @@
+XY: type = { x: i32, y: i32 }
+Point: type = struct { x: i32, y: i32 }
+Wide: type = struct { tag: u8, y: i32, x: i32 }
+
+fn [T: XY] length2(value: T) -> i32 { value.x * value.x + value.y * value.y }
+
+main: (): i32 {
+  p: Point = Point { x: 3, y: 4 }
+  w: Wide = Wide { tag: 1, y: 1, x: 2 }
+  length2(p) + length2(w)
+}

@@ -1,0 +1,8 @@
+package main
+
+import("example.com/hello/geom")
+
+main: (): i32 {
+  p: geom.Point = geom.make(40, 2)
+  p.x
+}

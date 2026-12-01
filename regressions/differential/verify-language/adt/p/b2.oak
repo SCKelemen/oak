@@ -1,0 +1,13 @@
+Shape: type =
+  | Circle: i32
+  | Square: i32
+  | Empty
+
+side: (s: Shape): i32 = s ?
+  | .Circle(r) -> r
+  | other -> 7
+
+main: (): i32 {
+  s: Shape = .Square(3)
+  side(s)
+}

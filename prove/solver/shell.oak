@@ -75,6 +75,16 @@ ap_bit_level_skeleton: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x74656C656B73206C), u64(0x28206E6F), u32(12))
 }
 
+// "by word-level normalization (both sides reduce to one polynomial
+// modulo 2^w)", the Go ladder's text (asm/theorem.go).
+ap_word_level: (le: Lem, ew: [*]u32): () {
+  ap_lits(le, ew, u64(0x2D64726F77207962), u64(0x6F6E206C6576656C), u32(16))
+  ap_lits(le, ew, u64(0x74617A696C616D72), u64(0x746F6228206E6F69), u32(16))
+  ap_lits(le, ew, u64(0x2073656469732068), u64(0x7420656375646572), u32(16))
+  ap_lits(le, ew, u64(0x6F7020656E6F206F), u64(0x6C61696D6F6E796C), u32(16))
+  ap_lits(le, ew, u64(0x206F6C75646F6D20), u64(0x29775E32), u32(12))
+}
+
 ap_bdd_nodes: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x646F6E2044444220), u64(0x7365), u32(10))
 }
@@ -659,6 +669,12 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
     sb_dec(le, ew, u64(NONE - n0))
     ap_close(le, ew)
   } | {
+  word_level_in_oak(lw, b0, n0) ? {
+    // The forms decide it (word.oak): no diagram, and no clauses to
+    // certify, as the Go ladder's word-level rows.
+    kind = ROW_DECIDED
+    ap_word_level(le, ew)
+  } | {
     // The bit level: the other orders when they apply, then the race.
     n1: u32 = reorder_in_oak(lw, work_raw, b0, b1, n0, sx, ORDER_BLOCKS)
     n2: u32 = reorder_in_oak(lw, work_raw, b0, b2, n0, sx, ORDER_CONTROL)
@@ -753,7 +769,7 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
         ap_cert_none(le, ew)
       } } } }
     } } }
-  } } }
+  } } } }
   kind
 }
 
@@ -921,8 +937,13 @@ prove_file_contents: (file_bytes: [*]u8, nbytes: u32, cases: u32, budget: u32, l
     n_raw = parse_source(par, span(&pbuf), view(&file_words), nbytes, span(&tables), u32(0), arena_words)
     reason = parse_reason(par, span(&pbuf))
     n_raw == u32(0) ? { } | {
+      // The theorems the functions' laws state (tree.oak parse_law_source),
+      // as the Go rewrite states them: source of the file, ahead of the
+      // generated obligations.
+      law_end0: u32 = parse_law_source(par, span(&pbuf), view(&file_words), file_bytes, nbytes, nbytes + GEN_MAX)
+      law_end: u32 = law_end0 == NONE ? { nbytes } | { law_end0 }
       guard_start: [1]u32
-      total: u32 = generate_into(view(&tables), n_raw, file_bytes, nbytes, span(&guard_start))
+      total: u32 = generate_into(view(&tables), n_raw, file_bytes, law_end, span(&guard_start))
       // OAK_PROVE_TRACE=1 prints the generated source.
       (total != NONE && total > nbytes && trace_env()) ? { write_bytes(view(file_bytes), nbytes, total) } | { }
       total == NONE ? {
@@ -934,7 +955,7 @@ prove_file_contents: (file_bytes: [*]u8, nbytes: u32, cases: u32, budget: u32, l
           words_of_prefix(view(file_bytes), span(&file_words), total)
           n_raw = parse_source(par, span(&pbuf), view(&file_words), total, span(&tables), u32(0), arena_words)
           reason = parse_reason(par, span(&pbuf))
-          (n_raw != u32(0) && !mark_generated_proofs(raw_layout(view(&tables)), span(&tables), nbytes, guard_start[u32(0)])) ? { n_raw = u32(0); reason = u32(901) } | { }
+          (n_raw != u32(0) && !mark_generated_proofs(raw_layout(view(&tables)), span(&tables), law_end, guard_start[u32(0)])) ? { n_raw = u32(0); reason = u32(901) } | { }
         } | { }
       }
     }
@@ -1052,7 +1073,9 @@ prove_tables: (arena: []u32, n_raw: u32, cases: u32, budget: u32, lean_path: []u
   b0: c.Ptr = malloc(c.Size(lw.built_total * u32(4)))
   b1: c.Ptr = malloc(c.Size(lw.built_total * u32(4)))
   b2: c.Ptr = malloc(c.Size(lw.built_total * u32(4)))
-  le: Lem = lem_layout()
+  // A row for each function the file declares or generates is room for
+  // every theorem's row and the protocols' rows beside them.
+  le: Lem = lem_layout_for(raw.nfuncs * u32(2) + u32(64))
   le_raw: c.Ptr = malloc(c.Size(le.total * u32(4)))
   ex: Exp = exp_layout()
   ex_raw: c.Ptr = malloc(c.Size(ex.total * u32(4)))

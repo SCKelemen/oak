@@ -1,0 +1,2 @@
+// EXPECT: reject -- f64 value assigned to u32
+main: (): i32 = { x: f64 = 1.5; i: u32 = x; 0 }

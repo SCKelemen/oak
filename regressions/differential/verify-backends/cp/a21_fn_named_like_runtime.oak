@@ -1,0 +1,6 @@
+store: (x: u32): u32 = x
+assert_ok: (x: u32): u32 = x
+report: (x: u32): u32 = x
+main: (): i32 {
+  store(u32(1)) + report(u32(2)) == u32(3) ? i32(0) | i32(1)
+}

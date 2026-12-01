@@ -1,0 +1,6 @@
+Big: type = struct { cells: [65536][65536][65536][65536]u8 }
+
+main: (): i32 {
+  s: u64 = u64(size_of[Big]())
+  s == u64(0) ? i32(7) | i32(0)
+}

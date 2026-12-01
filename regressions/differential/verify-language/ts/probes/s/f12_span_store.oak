@@ -1,0 +1,3 @@
+// EXPECT: reject -- storing a base value through a span of refined elements
+Slot: type = u16 where value < u16(8)
+main: (): i32 = { xs: [4]Slot; s: [*]Slot = span(&xs); x: u16 = 200; s[0] = x; 0 }
