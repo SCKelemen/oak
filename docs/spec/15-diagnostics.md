@@ -894,7 +894,7 @@ at the call, or at the argument it names:
 
 ```text
 error[OAK-T0000]: 3:13: [type error] intersection type: field x has conflicting types i32 and u8
-error[OAK-B0000]: 3:27: subslice() first argument must be a view or span variable
+error[OAK-B0000]: 6:35: view_as() argument must be a view variable
 error[OAK-K0104]: 2:4: kernel: span y is accessed at 0, which is neither the grid position nor ...
 ```
 

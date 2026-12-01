@@ -1,0 +1,7 @@
+// Multiplying by an odd constant is a bijection on u32, so some x gives
+// the excluded product.
+// theorem: f_w_bij
+// go: open
+// probe: prove-engine/bat/d_wide.oak
+// probe: prove-engine/bat/k_sat.oak
+f_w_bij: theorem (x: u32) { x * u32(0x9E3779B1) != u32(0xDEADBEEF) }

@@ -1,0 +1,41 @@
+// The value of a block cannot borrow what the block declares, whatever is
+// done with the value: each arm yields a view of an array it declares, and
+// the conditional is indexed where it stands, after both arms have ended
+// (OAK-B0109). The review found the program accepted and stopped only by C
+// that did not compile. Once the C backend compiled the form, it ran: with
+// the index a second conditional that reuses the first arm's stack, as
+// here, it exited 1 at --opt 0 and 0 at --opt 2.
+// finding: borrowing-ownership F11
+// roadmap: A7
+// probe: borrowing-ownership/p/p31.oak
+// probe: fixes/probes/batch7/view-escapes-block/p31w.oak
+// frontend: reject OAK-B0109
+SEVEN: u32 = 7
+
+fill: (s: [*]u8, v: u8): () {
+  i: u32 = 0
+  while i < len(s) {
+    s[i] = v
+    i = i + u32(1)
+  }
+}
+
+main: (): i32 {
+  flag: Bool = SEVEN == u32(7)
+  x: u8 = (flag ? {
+    a: [256]u8
+    fill(span(&a), u8(1))
+    view(&a)
+  } | {
+    b: [256]u8
+    fill(span(&b), u8(5))
+    view(&b)
+  })[flag ? {
+    c: [256]u8
+    fill(span(&c), u8(9))
+    u32(c[SEVEN]) - u32(9) + SEVEN
+  } | {
+    u32(0)
+  }]
+  i32(x)
+}

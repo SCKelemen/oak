@@ -1,0 +1,7 @@
+// A shift of a byte traps from a count of 8 on, and the guard only
+// excludes counts from 64 on.
+// theorem: f_shift_var
+// go: refuted
+// probe: prove-engine/bat/b_shift_div.oak
+// probe: prove-engine/bat/shift1.oak
+f_shift_var: theorem (x: u8, n: u8) { n >= u8(64) || (x >> n) <= x }

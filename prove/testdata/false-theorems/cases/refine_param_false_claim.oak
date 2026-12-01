@@ -1,0 +1,6 @@
+// The refinement bounds its values by 10, not by 5: s = 7.
+// theorem: t
+// go: refuted
+Small: type = u32 where value < u32(10)
+t: theorem (s: Small) { s < u32(5) }
+main: (): i32 = 0

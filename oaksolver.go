@@ -142,6 +142,12 @@ var oakCNFSource string
 //go:embed prove/solver/certify.oak
 var oakCertifySource string
 
+// The word-level rung (prove/solver/word.oak): the forms of
+// asm/wordlevel.go, ahead of the diagrams in the --solver self shell.
+//
+//go:embed prove/solver/word.oak
+var oakWordSource string
+
 // oakSolverDriverSource is the driver around the solver: it reads its
 // order slot from OAK_SOLVER_VARIANT and the problems from its standard
 // input (a header of count, largest term count, budget, and word total,
@@ -181,7 +187,7 @@ func oakSolverBinary() (string, error) {
 		return "", fmt.Errorf("oak solver C compiler identity: %w", err)
 	}
 	native := os.Getenv("OAK_SOLVER_NATIVE") != ""
-	sources := map[string]string{"oak.mod": "module oak.prove.solver\noak 0.1.0\n", "bdd.oak": oakSolverSource, "lower.oak": oakLoweringSource, "syntax.oak": oakSyntaxSource, "tree.oak": oakTreeSource, "protocol.oak": oakProtocolSource, "shell.oak": oakShellSource, "lean.oak": oakLeanSource, "explore.oak": oakExploreSource, "witness.oak": oakWitnessSource, "driver.oak": oakDriverHelpersSource, "lrat.oak": oakLRATSource, "lrat.arm64.oakasm": oakLRATArm64Source, "lrat.rv64.oakasm": oakLRATRV64Source, "sat.oak": oakSATSource, "sat_entry.oak": oakSATEntrySource, "lrat_entry.oak": oakLRATEntrySource, "model.oak": oakModelSource, "cnf.oak": oakCNFSource, "certify.oak": oakCertifySource, "main.oak": oakSolverDriverSource}
+	sources := map[string]string{"oak.mod": "module oak.prove.solver\noak 0.1.0\n", "bdd.oak": oakSolverSource, "lower.oak": oakLoweringSource, "syntax.oak": oakSyntaxSource, "tree.oak": oakTreeSource, "protocol.oak": oakProtocolSource, "shell.oak": oakShellSource, "lean.oak": oakLeanSource, "explore.oak": oakExploreSource, "witness.oak": oakWitnessSource, "driver.oak": oakDriverHelpersSource, "lrat.oak": oakLRATSource, "lrat.arm64.oakasm": oakLRATArm64Source, "lrat.rv64.oakasm": oakLRATRV64Source, "sat.oak": oakSATSource, "sat_entry.oak": oakSATEntrySource, "lrat_entry.oak": oakLRATEntrySource, "model.oak": oakModelSource, "cnf.oak": oakCNFSource, "certify.oak": oakCertifySource, "word.oak": oakWordSource, "main.oak": oakSolverDriverSource}
 	key, err := oakSolverCacheKey(compilerIdentity, ccIdentity, host, drv, native, sources)
 	if err != nil {
 		return "", err

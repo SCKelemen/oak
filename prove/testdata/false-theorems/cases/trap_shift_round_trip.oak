@@ -1,0 +1,6 @@
+// Both shifts trap from a count of 8 on, and the guard only excludes
+// counts above 63.
+// theorem: shl_ok
+// go: refuted
+// probe: redteam-arith-types/repro/r06_shift.oak
+shl_ok: theorem (v: u8, n: u8) { n > u8(63) || ((v << n) >> n) <= v }

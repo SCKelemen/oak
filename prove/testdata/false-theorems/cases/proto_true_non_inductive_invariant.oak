@@ -1,0 +1,17 @@
+// A true invariant whose step is not inductive: corrupt is never enabled,
+// because ok stays true, but from an arbitrary state it sets the flag. No
+// rung has an argument that settles the claim, and a refutation would be
+// a wrong verdict as well, so every mode leaves the row open.
+// theorem: true_non_inductive
+// go: open
+// detail: invariant is not inductive, and the step's failing state may be unreachable:
+// modes: open
+NonInd: protocol = {
+  data { n: u32, ok: Bool, flag: u8 }
+  init { n: u32(0), ok: true, flag: u8(0) }
+  initial Run
+  bump(k: u32): Run -> Run when data.ok then { data.n = data.n + k }
+  corrupt: Run -> Run when !data.ok then { data.flag = u8(1) }
+}
+true_non_inductive: theorem (s: NonIndState, d: NonIndData) { d.flag == u8(0) }
+main: (): i32 = 0

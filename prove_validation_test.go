@@ -70,7 +70,9 @@ func TestSelfProveValidSourceProvenance(t *testing.T) {
 			}
 			var out, errs bytes.Buffer
 			code := oakCLI(&out, &errs, "prove", "--solver", "self", "--cross", cross, "--lean", lean, file)
-			if code != 0 || !strings.Contains(out.String(), "decided   law:") || !strings.Contains(out.String(), "the obligation folds to a constant in the clause engine") {
+			// The word-level rung written in Oak decides `a == a` before any
+			// diagram (prove/solver/word.oak), as the Go ladder does.
+			if code != 0 || !strings.Contains(out.String(), "decided   law: by word-level normalization") {
 				t.Fatalf("exit %d:\n%s%s", code, &out, &errs)
 			}
 			compared := strings.Contains(out.String(), "the Go ladder agrees on 1 of 1 rows")

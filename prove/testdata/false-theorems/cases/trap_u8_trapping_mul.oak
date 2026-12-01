@@ -1,0 +1,5 @@
+// The trapping multiplication traps where the product overflows: from x =
+// 128 on.
+// theorem: t
+// go: refuted
+t: theorem (x: u8) { u8_trapping_mul(x, u8(2)) >= x }

@@ -1,0 +1,5 @@
+// Adding zero changes the bits of negative zero: -0.0 + 0.0 is 0.0.
+// theorem: f_f_addzero
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_addzero: theorem (x: f32) { u32_bits_f32(x + f32_bits_u32(u32(0))) == u32_bits_f32(x) }

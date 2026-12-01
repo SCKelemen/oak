@@ -1,0 +1,5 @@
+// A u32 is compared with a u64 at 64 bits: 0 is not 4294967296.
+// theorem: same
+// go: refuted
+// probe: redteam-arith-types/repro/r25_mixed_compare.oak
+same: theorem (a: u32, b: u64) { b != u64(4294967296) || a != u32(0) || a == b }

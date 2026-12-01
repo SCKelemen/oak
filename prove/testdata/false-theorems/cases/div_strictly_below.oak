@@ -1,0 +1,5 @@
+// 0 / 7 is 0, which is not below 0.
+// theorem: f_w_dstrict
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_dstrict: theorem (x: u32) { x / u32(7) < x }

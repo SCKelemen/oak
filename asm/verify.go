@@ -8657,7 +8657,7 @@ func (lo *oakLowering) declareSpanLocal(s *ast.VariableDeclaration) (string, boo
 	if !ok {
 		return reason, false
 	}
-	length := lo.spanLenTerm(sub.span, 32)
+	length := lo.witnessBound(sub.span) // a table whole: its declared count
 	lo.addTrap(cmpTerm("hi", start, length))
 	lo.addTrap(cmpTerm("hi", count, binaryTerm("sub", length, start)))
 	if lo.witnessTrapped {
@@ -9767,7 +9767,7 @@ func (lo *oakLowering) lowerExternArgument(arg ast.Expression) (string, bool) {
 			if !ok {
 				return reason, false
 			}
-			length := lo.spanLenTerm(sub.span, 32)
+			length := lo.witnessBound(sub.span) // a table whole: its declared count
 			lo.addTrap(cmpTerm("hi", start, length))
 			lo.addTrap(cmpTerm("hi", count, binaryTerm("sub", length, start)))
 			if lo.witnessTrapped {
@@ -9987,7 +9987,7 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 				if !ok {
 					return nil, reason, false
 				}
-				length := lo.spanLenTerm(sub.span, 32)
+				length := lo.witnessBound(sub.span) // a table whole: its declared count
 				lo.addTrap(cmpTerm("hi", start, length))
 				lo.addTrap(cmpTerm("hi", count, binaryTerm("sub", length, start)))
 				calleeSpans[param.Name.Value] = contract
@@ -11792,6 +11792,10 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 		verdict = Verdict{Kind: VerdictTrusted, Callees: verdict.Callees, Rules: verdict.Rules,
 			Message: fmt.Sprintf("asm unit %s: not verified (system instructions on a path the system-effect model does not decide) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
 	}
+	if fn != nil {
+		// No proof path stands without the two-way trap-domain admission.
+		verdict = requireTrapAdmission(fn.Name, verdict)
+	}
 	if verdict.Kind == VerdictProven {
 		verdict.Message += rulesNote(verdict.Rules)
 	}
@@ -11859,8 +11863,9 @@ func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression
 		if first.Kind != VerdictProven {
 			return first
 		}
+		// Each chunk's run decided the trap domain of the one body.
 		return verdictWithCallees(
-			Verdict{Kind: VerdictProven, Message: first.Message + " (both result chunks)", orderingDecided: first.orderingDecided && second.orderingDecided},
+			Verdict{Kind: VerdictProven, Message: first.Message + " (both result chunks)", trapsAdmitted: first.trapsAdmitted && second.trapsAdmitted, orderingDecided: first.orderingDecided && second.orderingDecided},
 			first.Callees, second.Callees,
 		)
 	}

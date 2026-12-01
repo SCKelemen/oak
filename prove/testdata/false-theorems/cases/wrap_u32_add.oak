@@ -1,0 +1,5 @@
+// A u32 sum wraps: a = 1 and b = 4294967295 give 0, which is below a.
+// theorem: t
+// go: refuted
+t: theorem (a: u32, b: u32) { a + b >= a }
+main: (): i32 = 0

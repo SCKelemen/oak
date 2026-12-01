@@ -1,0 +1,19 @@
+// The claim reads a field of a global record that the program writes
+// first: the built program returns 7. A neighbor theorem of the third re-
+// run of the review (2026-11-30).
+// theorem: n_is_one
+// go: open
+package main
+
+Cfg: type = struct { n: u32, k: u32 }
+
+cfg: Cfg = Cfg { n: u32(1), k: u32(2) }
+
+set: (): () { cfg.n = u32(5) }
+
+n_is_one: theorem () { cfg.n == u32(1) }
+
+main: (): i32 {
+  set()
+  n_is_one() ? 0 | 7
+}

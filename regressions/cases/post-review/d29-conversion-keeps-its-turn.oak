@@ -1,0 +1,25 @@
+// A conversion `c.T(x)` is a cast: its operand runs where the conversion
+// stands among the arguments of a call. `three(a(), c.UInt32(b()), d())`
+// runs a, b, d, each once; the log reads 1, 2, 3 and the program exits 0.
+// Found after the review: the pass that orders operands for C never held
+// a conversion in a temporary, so with a call on each side moved ahead of
+// the statement the call inside the conversion ran last: a, d, b, with no
+// diagnostic.
+// finding: library-language-requests-2026-11 D29
+// roadmap: A1, A13
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+tick: (log: [*]u32, mark: u32): u32 {
+  log[0] = log[0] * u32(10) + mark
+  mark
+}
+
+// `pub` keeps the call a call: the order is the C backend's to keep.
+pub three: (a: u32, b: c.UInt32, d: u32): u32 = a + u32(b) + d
+
+main: (): i32 {
+  log: [1]u32
+  got: u32 = three(tick(span(&log), u32(1)), c.UInt32(tick(span(&log), u32(2))), tick(span(&log), u32(3)))
+  got != u32(6) ? 2 | (log[0] == u32(123) ? 0 | 3)
+}

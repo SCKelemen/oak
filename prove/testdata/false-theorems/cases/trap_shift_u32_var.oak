@@ -1,0 +1,6 @@
+// A shift count that nothing bounds traps from s = 32 on.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (x: u32, s: u32) { (x >> s) <= x }
+main: (): i32 = 0

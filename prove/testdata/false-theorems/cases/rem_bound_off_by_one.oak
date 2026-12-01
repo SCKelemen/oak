@@ -1,0 +1,6 @@
+// A remainder is below the divisor, not below the divisor minus one: 0 % 1
+// is 0.
+// theorem: f_w_rem
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_rem: theorem (x: u32, y: u32) { y == u32(0) || x % y < y - u32(1) }

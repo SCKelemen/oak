@@ -56,9 +56,10 @@ func verifyViewArgumentCall(t *testing.T, calleeDecl string, length int, tables 
 // ABI length the machine callee traps on an index Oak accepts, and the
 // trap-domain obligation refuses the proof.
 //
-// A longer ABI length is outside this obligation. The admission rule is
-// one-way (docs/spec/94-assembler.md §8): inputs on which the source traps
-// carry no result obligation.
+// A longer ABI length was outside the obligation while the admission rule
+// was one-way. The rule is two-way since 2026-11-30
+// (docs/spec/94-assembler.md §8) and a longer length is refused too:
+// TestTwoWayTrapDomainFabricatedTableLength.
 func TestVerifyTableViewArgumentBounds(t *testing.T) {
 	tables := map[string]Table{"data_T": {Size: 16, Elem: 4}}
 	for _, tc := range []struct {
@@ -74,9 +75,9 @@ func TestVerifyTableViewArgumentBounds(t *testing.T) {
 
 // The callee's parameter name is not the table's: a parameter spelled like
 // another table takes its bound from the table it aliases (T, four
-// elements), not from the table of its own spelling (U, eight). The machine
-// that passes U's count traps later than the source and is still one-way
-// admissible, so the refusal checked here is the shorter length's.
+// elements), not from the table of its own spelling (U, eight). The refusal
+// checked here is the shorter length's; a machine that passes U's count
+// traps later than the source and is refused by the converse direction.
 func TestVerifyTableViewArgumentBoundIgnoresParameterSpelling(t *testing.T) {
 	tables := map[string]Table{"data_T": {Size: 16, Elem: 4}, "data_U": {Size: 32, Elem: 4}}
 	for _, tc := range []struct {

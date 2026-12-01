@@ -1,0 +1,5 @@
+// The mask is too wide: the index reaches 4 to 7, past an array of four.
+// theorem: f_arr_oob_w
+// go: refuted
+// probe: prove-engine/bat/i_loops.oak
+f_arr_oob_w: theorem (a: [4]u32, i: u32) { a[i & u32(7)] == a[i & u32(7)] }

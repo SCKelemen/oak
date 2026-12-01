@@ -1,0 +1,7 @@
+// The trapping subtraction traps where the difference overflows; the
+// wrapping one beside it does not.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (a: i32, b: i32) { i32_trapping_sub(a, b) == a - b }
+main: (): i32 = 0

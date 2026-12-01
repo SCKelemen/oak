@@ -1,0 +1,7 @@
+// The trapping addition traps where the sum overflows: a = 1 and
+// b = 4294967295.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (a: u32, b: u32) { u32_trapping_add(a, b) >= a }
+main: (): i32 = 0

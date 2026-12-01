@@ -1,0 +1,8 @@
+// The body ends in true and traps before it gets there: the assertion
+// fails at k = 8.
+// theorem: boundary_assert
+// go: refuted
+boundary_assert: theorem (k: u8) {
+  assert(k != u8(8))
+  true
+}

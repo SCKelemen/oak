@@ -1,0 +1,8 @@
+// Constructing a refinement traps where its predicate fails: Small(x)
+// for x of 10 or more.
+// theorem: t
+// go: refuted
+// detail: traps
+Small: type = u32 where value < u32(10)
+t: theorem (x: u32) { u32(Small(x)) < u32(10) }
+main: (): i32 = 0

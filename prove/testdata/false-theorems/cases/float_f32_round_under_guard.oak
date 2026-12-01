@@ -1,0 +1,6 @@
+// At x = 1 the masked addend is 1.0, and 16777216.0 + 1.0 rounds back to
+// 16777216.0.
+// theorem: f_f_u8round
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_u8round: theorem (x: u8) { x != u8(1) || (f32_bits_u32(u32(0x4B800000)) + f32_bits_u32(u32(0x3F800000) & (u32(0) - u32(x)))) != f32_bits_u32(u32(0x4B800000)) }
