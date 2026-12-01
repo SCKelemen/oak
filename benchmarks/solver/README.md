@@ -1368,3 +1368,34 @@ CPU. Generated theorems with 64, 128 and 255 reachable helpers used 15.23%,
 38.34% and 69.32% less. The 256-helper input retained the existing decline at
 the directory capacity. The reader runs through the C backend on both measured
 ARM64 placements. [Raw pairs, input hashes and certificate checks](syntax-parameter-directory-arm64-2026-12-01.json).
+
+## Parameter-table lookup and register reuse on ARM64
+
+The Oak solver's constant-time parameter-table lookup and the native scalar
+register allocator were measured together on an Apple M5 Max. Both builds
+used the same twelve Oak-native solver workers. Each fresh process read
+Oak source and checked its certificates. The 22 specification files produced
+the same verdicts, witnesses where requested, and Lean projections.
+
+| Full request | Paired median CPU change | Paired median retired instructions |
+| --- | ---: | ---: |
+| All 33 type-lattice laws | −2.12% | −4.69% |
+| Subtype completeness | −2.13% | −5.18% |
+| Subtype soundness | −2.59% | −3.52% |
+| All 15 pattern laws | −8.34% | −7.44% |
+| All effect laws | −2.77% | −3.39% |
+
+Each row uses 32 balanced pairs. A second set of 32 pairs for the two
+subtype requests gave CPU changes of −2.26% and −2.77%. The alignment,
+offset and subtraction controls had CPU intervals that included zero.
+A fresh build of the merged sources matched every file-backed Mach-O
+section of the timed executable. Both subtype proofs retained their exact
+formulas and independently replayed LRAT records.
+
+With the same optimized source and ten other workers fixed on Oak's native
+backend, selecting native `bdd_apply` alone cost 11.87% and 14.58% CPU on
+completeness and soundness. Selecting native `mk` alone cost 2.70% and 2.85%.
+These are within-round contrasts against the C-backed BDD workers over 16
+position-balanced rounds. General Oak program controls included sorting,
+hashing, binary search, parsing, and UTF-8 processing. Their CPU intervals
+included zero. [Raw pairs, binary identities and certificate checks](parameter-directory-and-register-reuse-arm64-2026-12-01.json).
