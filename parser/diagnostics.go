@@ -18,9 +18,11 @@ const (
 	CodeMalformedToken     = "OAK-P1005" // the scanner could not form a token: an unclosed string, an illegal character
 	CodeMalformedNumber    = "OAK-P1006" // a numeric literal does not parse or is out of range
 	CodeTopLevelStatement  = "OAK-P1007" // a statement at the top level of a source file, which holds imports and declarations
+	CodeNestingLimit       = "OAK-P1008" // nesting deeper than the parser's limit, or a row longer than its limit on that (limits.go); the parser stops there
 
-	// OAK-P1008 and OAK-P1009 are taken by a change in review
-	// (docs/spec/15-diagnostics.md section 2.1 holds their rows).
+	// OAK-P1009 is retired and was never printed: it was held for the
+	// limit on the number of syntax errors, which is a note on the last
+	// error (docs/spec/15-diagnostics.md section 2.1 holds its row).
 	CodeExpectedType        = "OAK-P1010" // a type is required and none begins here
 	CodeReturnRule          = "OAK-P1011" // a return that the rules of early return refuse (docs/spec/10-syntax.md section 2e)
 	CodeConditionalThirdArm = "OAK-P1012" // a `|` after the two arms of a Bool conditional (docs/spec/10-syntax.md section 3b)
@@ -28,7 +30,7 @@ const (
 
 // addCodedErrorAtToken records an error with a stable code at a token.
 func (p *Parser) addCodedErrorAtToken(tok *token.Token, code, message string) {
-	p.diagnostics.AddDiagnostic(diagnostic.NewDiagnosticFromTokenWithCode(p.anchor(tok), "parser", code, message))
+	p.report(diagnostic.NewDiagnosticFromTokenWithCode(p.anchor(tok), "parser", code, message))
 }
 
 // anchor returns the token a diagnostic about tok is reported at: tok, or
