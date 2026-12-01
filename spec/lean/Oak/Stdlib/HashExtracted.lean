@@ -48,7 +48,7 @@ def BLAKE3_PARENT : UInt32 := (4 : UInt32)
 def BLAKE3_ROOT : UInt32 := (8 : UInt32)
 
 def rotr32 (x : UInt32) (n : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure ((x >>> n) ||| (x <<< ((32 : UInt32) - n)))
+  pure ((x >>> (n &&& (31 : UInt32))) ||| (x <<< (((32 : UInt32) - n) &&& (31 : UInt32))))
 
 def sha256_rounds.loop1 (w : Array UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
   | 0 => none
