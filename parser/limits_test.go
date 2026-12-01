@@ -16,26 +16,38 @@ import (
 )
 
 // The parser's limits (docs/spec/10-syntax.md section 15; limits.go). The
-// tests hold four things:
+// tests hold five things:
 //
 //   - every way a source nests reaches the limit, is told so once
 //     (OAK-P1008), and stops the parser, on a stack a fraction of the one a
 //     process has (TestNestingLimit);
 //   - the limit is where the constant says, and a source at it parses
 //     (TestNestingAtTheLimit);
-//   - the tree the parser returns is no deeper than the limit allows,
+//   - statements that follow one another are not nesting, whatever the
+//     lowering of early returns makes of them, and what it makes has a
+//     limit of its own (TestStatementsInARowAreNotNesting,
+//     TestReturnChainLimit, TestReturnChainsAreHeldToTheirLimit);
+//   - the tree the parser returns is no deeper than the limits allow,
 //     whatever the source (TestTreeDepthIsBounded, and FuzzParse);
 //   - a file of nothing but errors is told about MaxSyntaxErrors of them
 //     (TestSyntaxErrorLimit).
 
-// stackBound is the stack the parser is held to in these tests: 16 MiB,
-// one sixty-fourth of what a goroutine may have. The parser's deepest
-// production takes about a kilobyte for a level of nesting.
+// stackBound is the stack the parser is held to in the tests of nesting:
+// 16 MiB, one thirty-second of what a goroutine's stack can grow to. The
+// parser's deepest production takes about a kilobyte for a level of
+// nesting.
 const stackBound = 16 << 20
 
-// treeBound is the deepest tree the parser returns: treeLevels nodes for
-// each level of nesting, under the node of the program.
+// treeBound is the deepest tree the parser returns for a source in which no
+// function returns early: treeLevels nodes for each level of nesting, under
+// the node of the program.
 const treeBound = treeLevels*MaxNestingDepth + 1
+
+// loweredTreeBound is the deepest tree the parser returns for any source:
+// the body of a function whose returns were lowered may be as deep as the
+// chain of its returns and what the statements at its end nest, and it
+// stands as deep in its file as a function may.
+const loweredTreeBound = returnLevels*MaxReturnChain + treeLevels*MaxNestingDepth + treeBound
 
 // inMain puts statements into a function body.
 func inMain(body string) string {
@@ -116,18 +128,6 @@ var nestings = []nesting{
 	{"type arguments in a type", true, func(n int) string { return "x: T[" + repeat("u8, ", n) + "u8]\n" }},
 	{"intersections", true, func(n int) string { return "x: " + repeat("A & ", n) + "A\n" }},
 	{"constraints", true, func(n int) string { return "f[T: " + repeat("A & ", n) + "A]: (x: T): T = x\n" }},
-
-	// A tree the lowering of early returns makes of a flat list
-	// (parser/return.go): each return nests what follows it.
-	{"early returns", true, func(n int) string {
-		return "f: (c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", n) + "  0\n}\n"
-	}},
-	{"returns in the operands of a call", true, func(n int) string {
-		return "f: (c: Bool): i32 {\n  g(" + repeat("c ? { return 1 } | { 2 }, ", n) + "0)\n}\n"
-	}},
-	{"returns in the elements of an array", true, func(n int) string {
-		return "f: (c: Bool): i32 {\n  x := [" + repeat("c ? { return 1 } | { g() }, ", n) + "g()]\n  0\n}\n"
-	}},
 
 	// The inputs of the review: cut short, or malformed at every level.
 	{"open parentheses", false, func(n int) string { return repeat("(", n) }},
@@ -254,8 +254,7 @@ func firstDiagnostics(diagnostics []*diagnostic.Diagnostic) string {
 // source the parser accepts: that source raises nothing, one unit more
 // raises the limit and nothing else, and the count is where the constant
 // puts it. A unit is between one level (a parenthesis, an operator, a
-// marker) and treeLevels (a guard clause, which the lowering turns into
-// four nodes and a statement).
+// marker) and four (a braced match in an arm of a braced match).
 func TestNestingAtTheLimit(t *testing.T) {
 	for _, nesting := range nestings {
 		if !nesting.whole {
@@ -302,41 +301,136 @@ func TestNestingAtTheLimit(t *testing.T) {
 	}
 }
 
-// A function of nothing but guard clauses is flat as it is written and as
-// deep as its returns are many when they are lowered (return.go). It is
-// refused at the guard clause that stands too deep, the same one however
-// many follow it, and its body is emptied: no pass is handed the tree the
-// lowering would have made of it.
-func TestEarlyReturnsAreRefusedWhereTheyStandTooDeep(t *testing.T) {
-	guards := func(n int) string {
-		return "f: (c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", n) + "  0\n}\n"
+// A chain is a list the source writes flat and the lowering of early
+// returns nests (return.go): each return puts what follows it into the
+// branch that did not return. None of it is nesting the source wrote.
+type returnChain struct {
+	name  string
+	build func(n int) string
+}
+
+// guardClauses is a function of n guard clauses one after another.
+func guardClauses(n int) string {
+	return "f: (c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", n) + "  0\n}\n"
+}
+
+var returnChains = []returnChain{
+	{"guard clauses", guardClauses},
+	{"guard clauses of one branch", func(n int) string {
+		return "f: (c: Bool): i32 {\n" + repeat("  c ? { return 1 }\n", n) + "  0\n}\n"
+	}},
+	// A return inside a loop leaves a guard clause behind the loop.
+	{"returns out of loops", func(n int) string {
+		return "f: (c: Bool): i32 {\n" + repeat("  while c { return 1 }\n", n) + "  0\n}\n"
+	}},
+	{"returns in the operands of a call", func(n int) string {
+		return "f: (c: Bool): i32 {\n  g(" + repeat("c ? { return 1 } | { 2 }, ", n) + "0)\n}\n"
+	}},
+	{"returns in the elements of an array", func(n int) string {
+		return "f: (c: Bool): i32 {\n  x := [" + repeat("c ? { return 1 } | { g() }, ", n) + "g()]\n  0\n}\n"
+	}},
+}
+
+// chainStack is the stack the parser is held to where it lowers a chain of
+// early returns as long as the limit allows: 256 MiB, half of what a
+// goroutine's stack can grow to. The lowering descends once for each
+// return of a chain and takes about three kilobytes for it.
+const chainStack = 256 << 20
+
+func withChainStack(f func()) {
+	previous := debug.SetMaxStack(chainStack)
+	defer debug.SetMaxStack(previous)
+	f()
+}
+
+// nestingLevels is the number of levels a source nests: the smallest
+// nesting limit it parses under.
+func nestingLevels(t *testing.T, source string) int {
+	t.Helper()
+	nests := func(limit int) bool {
+		_, p := parseLimited(source, true, limit, MaxSyntaxErrors)
+		return len(nestingLimits(p.Diagnostics())) == 0
 	}
-	// Five nodes for a guard clause, treeLevels for each level the limit
-	// leaves a function at the top level of a file, and the six nodes of
-	// the body around the first clause and inside the last.
-	accepted := (treeLevels*(MaxNestingDepth-1) - 6) / 5
-	if _, p := parseInput(guards(accepted), true); len(p.Diagnostics()) != 0 {
-		t.Fatalf("%d guard clauses raise:%s", accepted, firstDiagnostics(p.Diagnostics()))
+	low, high := 0, MaxNestingDepth
+	if !nests(high) {
+		t.Fatalf("the source does not parse under the nesting limit")
 	}
-	for _, n := range []int{accepted + 1, accepted + 2, 2 * accepted, 100 * accepted} {
-		var (
-			program *ast.Program
-			p       *Parser
-		)
-		withStack(func() { program, p = parseInput(guards(n), true) })
+	for low+1 < high {
+		if middle := (low + high) / 2; nests(middle) {
+			high = middle
+		} else {
+			low = middle
+		}
+	}
+	return high
+}
+
+// Statements that follow one another are not nested, and neither are the
+// operands of a call or the elements of a list: a run of them is flat in
+// the source however the lowering of early returns arranges it. A run ten
+// times as long as the nesting limit is deep raises nothing, parses to a
+// whole tree, and nests exactly as many levels as a run of ten.
+func TestStatementsInARowAreNotNesting(t *testing.T) {
+	const units = 10 * MaxNestingDepth
+	for _, chain := range returnChains {
+		t.Run(chain.name, func(t *testing.T) {
+			input := chain.build(units)
+			for _, normalize := range []bool{true, false} {
+				var (
+					program *ast.Program
+					p       *Parser
+				)
+				withChainStack(func() { program, p = parseInput(input, normalize) })
+				if diagnostics := p.Diagnostics(); len(diagnostics) != 0 {
+					t.Fatalf("layout=%v: a run of %d raises:%s", normalize, units, firstDiagnostics(diagnostics))
+				}
+				if missing := missingChildren(program); len(missing) != 0 {
+					t.Errorf("layout=%v: a run of %d parses to an incomplete tree: %s", normalize, units, strings.Join(missing, "; "))
+				}
+				// Each return of the run puts what follows it returnLevels
+				// nodes down, and no more.
+				height, _ := treeHeight(program, loweredTreeBound)
+				if height < returnLevels*units || height > returnLevels*units+treeLevels*8 {
+					t.Errorf("layout=%v: a run of %d parses to a tree %d nodes deep, want %d for each", normalize, units, height, returnLevels)
+				}
+			}
+			if short, long := nestingLevels(t, chain.build(10)), nestingLevels(t, input); short != long || long > 8 {
+				t.Errorf("a run of 10 nests %d levels and a run of %d nests %d: the length of a run is not nesting", short, units, long)
+			}
+		})
+	}
+}
+
+// TestReturnChainLimit: what the lowering makes of a run of early returns
+// has its own limit, MaxReturnChain guard clauses one after another. A run
+// that long raises nothing. One longer is refused at the first clause that
+// stands too deep, the same one however many follow it, and its body is
+// emptied: no pass is handed the tree the lowering would have made of it.
+func TestReturnChainLimit(t *testing.T) {
+	var (
+		program *ast.Program
+		p       *Parser
+	)
+	withChainStack(func() { program, p = parseInput(guardClauses(MaxReturnChain), true) })
+	if diagnostics := p.Diagnostics(); len(diagnostics) != 0 {
+		t.Fatalf("%d guard clauses raise:%s", MaxReturnChain, firstDiagnostics(diagnostics))
+	}
+	if height, over := treeHeight(program, loweredTreeBound); over || height < returnLevels*MaxReturnChain {
+		t.Errorf("%d guard clauses parse to a tree %d nodes deep (deeper than %d: %v), want %d for each", MaxReturnChain, height, loweredTreeBound, over, returnLevels)
+	}
+	for _, n := range []int{MaxReturnChain + 1, MaxReturnChain + 2, 2 * MaxReturnChain} {
+		withChainStack(func() { program, p = parseInput(guardClauses(n), true) })
 		diagnostics := p.Diagnostics()
 		if len(diagnostics) != 1 || len(nestingLimits(diagnostics)) != 1 {
-			t.Fatalf("%d guard clauses: want the nesting limit and nothing else, got:%s", n, firstDiagnostics(diagnostics))
+			t.Fatalf("%d guard clauses: want the limit and nothing else, got:%s", n, firstDiagnostics(diagnostics))
 		}
-		// Clause k is on line k+1. The first that stands too deep is the
-		// one after the last accepted, and it is reported there, or at
-		// the clause after it when the lowering stops before it measures.
-		line := diagnostics[0].Range.Start.Line + 1
-		if first := accepted + 2; line != first && line != first+1 {
-			t.Errorf("%d guard clauses: the limit is reported on line %d, want line %d or %d", n, line, first, first+1)
+		// Clause k is on line k+1, and the first that stands too deep is
+		// the one after the last the limit allows.
+		if line := diagnostics[0].Range.Start.Line + 1; line != MaxReturnChain+2 {
+			t.Errorf("%d guard clauses: the limit is reported on line %d, want line %d", n, line, MaxReturnChain+2)
 		}
-		if !strings.Contains(diagnostics[0].Message, "early returns") {
-			t.Errorf("%d guard clauses: the message does not say what nests: %s", n, diagnostics[0].Message)
+		if message := diagnostics[0].Message; !strings.Contains(message, "early returns") || !strings.Contains(message, fmt.Sprint(MaxReturnChain)) {
+			t.Errorf("%d guard clauses: the message does not say what nests, or how far it may: %s", n, message)
 		}
 		function, isFunction := program.Statements[0].(*ast.FunctionStatement)
 		if !isFunction {
@@ -344,6 +438,98 @@ func TestEarlyReturnsAreRefusedWhereTheyStandTooDeep(t *testing.T) {
 		}
 		if body, isBlock := function.Body.(*ast.BlockExpression); !isBlock || len(body.Block.Statements) != 0 {
 			t.Errorf("%d guard clauses: the body of the function is not emptied: %T", n, function.Body)
+		}
+	}
+}
+
+// parseChained parses input with the limit on early returns set to chain
+// guard clauses in a row.
+func parseChained(input string, chain int) (*ast.Program, *Parser) {
+	p := New(layout.New(scanner.New(input)))
+	p.maxReturnChain = chain
+	return p.ParseProgram(), p
+}
+
+// TestReturnChainsAreHeldToTheirLimit holds every way the lowering chains
+// returns to the limit, with the limit set low so that the counts are
+// small: each chain has a longest run that raises nothing, one unit more
+// raises the limit once and nothing else, and no tree is deeper than the
+// chain and the nesting together allow.
+func TestReturnChainsAreHeldToTheirLimit(t *testing.T) {
+	const chain = 64
+	bound := returnLevels*chain + treeLevels*MaxNestingDepth + treeBound
+	for _, shape := range returnChains {
+		t.Run(shape.name, func(t *testing.T) {
+			accepted := func(n int) bool {
+				_, p := parseChained(shape.build(n), chain)
+				return len(p.Diagnostics()) == 0
+			}
+			low, high := 0, 4*chain
+			if accepted(high) {
+				t.Fatalf("a run of %d is accepted under a limit of %d", high, chain)
+			}
+			for low+1 < high {
+				if middle := (low + high) / 2; accepted(middle) {
+					low = middle
+				} else {
+					high = middle
+				}
+			}
+			// A unit of each chain puts what follows it returnLevels nodes
+			// down, as a guard clause does. The operands of a call and the
+			// elements of an array are counted where the lowering first
+			// puts them, eight nodes down, three of which it splices away
+			// when it is done.
+			if low < chain*returnLevels/8 || low > chain {
+				t.Errorf("the longest run accepted under a limit of %d is %d", chain, low)
+			}
+			for _, n := range []int{low + 1, 10 * chain, 1000 * chain} {
+				program, p := parseChained(shape.build(n), chain)
+				diagnostics := p.Diagnostics()
+				if len(diagnostics) != 1 || len(nestingLimits(diagnostics)) != 1 || !strings.Contains(diagnostics[0].Message, "early returns") {
+					t.Fatalf("a run of %d under a limit of %d: want the limit and nothing else, got:%s", n, chain, firstDiagnostics(diagnostics))
+				}
+				if height, over := treeHeight(program, bound); over {
+					t.Errorf("a run of %d under a limit of %d parses to a tree deeper than %d nodes", n, chain, bound)
+				} else if printed := treePrints(program); printed != nil {
+					t.Errorf("a run of %d: String() on a tree %d nodes deep panics: %v", n, height, printed)
+				}
+			}
+		})
+	}
+}
+
+// The limit on early returns is on the tree of a whole function, with the
+// function literals in it: a literal at the end of a chain of returns
+// stands as deep as the chain, and its own returns chain below that. Each
+// body here is within the limit by itself; the tree of all of them is held
+// to it when the outermost is measured (return_depth.go).
+func TestReturnChainsOfNestedFunctionsAreMeasuredTogether(t *testing.T) {
+	const chain = 64
+	bound := returnLevels*chain + treeLevels*MaxNestingDepth + treeBound
+	nested := func(literals int) string {
+		var source strings.Builder
+		source.WriteString("f: (c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", chain))
+		for i := 0; i < literals; i++ {
+			source.WriteString("  g := fn(c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", chain))
+		}
+		source.WriteString(repeat("  0\n}\n", literals+1))
+		return source.String()
+	}
+	// The chain of one body is returnLevels*chain nodes, and the measure
+	// allows a body that and treeLevels nodes for each level of nesting.
+	fits := treeLevels * MaxNestingDepth / (returnLevels * chain)
+	if _, p := parseChained(nested(fits-1), chain); len(p.Diagnostics()) != 0 {
+		t.Fatalf("%d function literals, each at the end of a chain of %d returns, raise:%s", fits-1, chain, firstDiagnostics(p.Diagnostics()))
+	}
+	for _, literals := range []int{fits + 2, 4 * fits} {
+		program, p := parseChained(nested(literals), chain)
+		diagnostics := p.Diagnostics()
+		if len(diagnostics) != 1 || len(nestingLimits(diagnostics)) != 1 || !strings.Contains(diagnostics[0].Message, "early returns") {
+			t.Fatalf("%d function literals: want the limit and nothing else, got:%s", literals, firstDiagnostics(diagnostics))
+		}
+		if _, over := treeHeight(program, bound); over {
+			t.Errorf("%d function literals parse to a tree deeper than %d nodes", literals, bound)
 		}
 	}
 }
@@ -364,23 +550,36 @@ func TestJoinedStringLiteralsNestNothing(t *testing.T) {
 }
 
 // TestTreeDepthIsBounded holds the parser to the bound it gives the passes
-// behind it, on every Oak file of the repository: a file that nests n
+// behind it, on every Oak file of the repository. A file that nests n
 // levels parses to a tree of at most treeLevels times n nodes under its
-// root. n is found as the smallest limit the file parses under. The
-// files that stand at the limit or past it are the cases about the limit
-// (regressions/cases/post-review/d30-*); every other file is far below it.
+// root where no function of it returns early. Where one does, the file
+// needs a chain of c returns as well, and the body of a function may be
+// returnLevels times c nodes deeper than the nesting alone allows it. n
+// and c are found as the smallest limits the file parses under. The files
+// that stand at a limit or past it are the cases about the limits
+// (regressions/cases/post-review/d30-*); every other file is far below.
 func TestTreeDepthIsBounded(t *testing.T) {
-	deepest, deepestHeight, aboutTheLimit := 0, 0, 0
+	deepest, deepestHeight, longestChain, aboutTheLimit := 0, 0, 0, 0
 	for index, source := range fuzzseed.Sources(t, 1<<20) {
+		parse := func(limit, chain int) (*ast.Program, *Parser, bool) {
+			p := New(layout.New(scanner.New(source)))
+			p.maxDepth, p.maxReturnChain = limit, chain
+			program := p.ParseProgram()
+			return program, p, len(nestingLimits(p.Diagnostics())) == 0
+		}
 		nests := func(limit int) bool {
-			_, p := parseLimited(source, true, limit, MaxSyntaxErrors)
-			return len(nestingLimits(p.Diagnostics())) == 0
+			_, _, within := parse(limit, MaxReturnChain)
+			return within
+		}
+		chains := func(chain int) bool {
+			_, _, within := parse(MaxNestingDepth, chain)
+			return within
 		}
 		if !nests(MaxNestingDepth) {
-			// Past the limit: the tree is what the parser had read.
+			// Past a limit: the tree is what the parser had read.
 			program, _ := parseInput(source, true)
-			if _, over := treeHeight(program, treeBound); over {
-				t.Errorf("source %d is past the limit and parses to a tree deeper than %d nodes", index, treeBound)
+			if _, over := treeHeight(program, loweredTreeBound); over {
+				t.Errorf("source %d is past a limit and parses to a tree deeper than %d nodes", index, loweredTreeBound)
 			}
 			aboutTheLimit++
 			continue
@@ -401,18 +600,41 @@ func TestTreeDepthIsBounded(t *testing.T) {
 				limit--
 			}
 		}
-		program, _ := parseLimited(source, true, limit, MaxSyntaxErrors)
-		height, _ := treeHeight(program, 1<<30)
-		if height-1 > treeLevels*limit {
-			t.Errorf("source %d nests %d levels and parses to a tree %d nodes deep, more than %d for a level", index, limit, height-1, treeLevels)
+		chain := 0
+		if !chains(0) {
+			low := 0
+			for chain = 1; !chains(chain); chain *= 2 {
+				low = chain
+			}
+			for low+1 < chain {
+				if middle := (low + chain) / 2; chains(middle) {
+					chain = middle
+				} else {
+					low = middle
+				}
+			}
 		}
+		program, p, within := parse(limit, chain)
+		if !within {
+			t.Errorf("source %d nests %d levels and chains %d returns, and does not parse under the two together:%s", index, limit, chain, firstDiagnostics(p.Diagnostics()))
+			continue
+		}
+		height, _ := treeHeight(program, 1<<30)
+		allowed := treeLevels * limit
+		if p.loweredHeights != nil {
+			allowed += returnLevels*chain + treeLevels*limit
+		}
+		if height-1 > allowed {
+			t.Errorf("source %d nests %d levels, chains %d returns and parses to a tree %d nodes deep, more than %d", index, limit, chain, height-1, allowed)
+		}
+		longestChain = max(longestChain, chain)
 		if limit == MaxNestingDepth {
 			aboutTheLimit++
 		} else if limit > deepest {
 			deepest, deepestHeight = limit, height-1
 		}
 	}
-	// How far the limit stands above what the repository's own sources
-	// need: the number the limit was chosen against.
-	t.Logf("the deepest source of the repository nests %d levels, in a tree %d nodes deep; %d sources are cases at the limit or past it", deepest, deepestHeight, aboutTheLimit)
+	// How far the limits stand above what the repository's own sources
+	// need: the numbers they were chosen against.
+	t.Logf("the deepest source of the repository nests %d levels, in a tree %d nodes deep; the longest chain of early returns in one needs a limit of %d; %d sources are cases at the nesting limit or past it", deepest, deepestHeight, longestChain, aboutTheLimit)
 }

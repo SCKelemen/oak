@@ -64,8 +64,10 @@ type Parser struct {
 	errorCount          int
 	maxDepth, maxErrors int
 	stopped             bool
-	// loweredHeights is the height of the tree of each function body
-	// whose returns were lowered (return_depth.go).
+	// maxReturnChain is MaxReturnChain, the bound on what the lowering of
+	// early returns nests, and loweredHeights the height of the tree of
+	// each function body whose returns were lowered (return_depth.go).
+	maxReturnChain int
 	loweredHeights map[*ast.BlockStatement]int
 
 	// joined is the string literal the last fold of two literals made, and
@@ -84,6 +86,8 @@ func New(source token.Source) *Parser {
 		diagnostics: diagnostic.NewDiagnosticCollector(),
 		maxDepth:    MaxNestingDepth,
 		maxErrors:   MaxSyntaxErrors,
+
+		maxReturnChain: MaxReturnChain,
 	}
 
 	// register functions

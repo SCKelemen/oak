@@ -46,7 +46,6 @@ var treeWalks = map[string]string{
 	"insertBeforeBreaks":                      "places deferred statements before the breaks of one block, as deep as the block",
 	"cloneValue":                              "copies one statement or expression, as deep as it is",
 	"Parser.rejectStatements":                 "visits the bodies of nested modules, as deep as they are nested",
-	"treeMeasure.height":                      "measures a tree down to its limit and no further",
 }
 
 func TestEveryRecursionIsBounded(t *testing.T) {

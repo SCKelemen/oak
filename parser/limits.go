@@ -12,24 +12,41 @@ import (
 // descends by recursion, and so does every pass that reads its tree, so a
 // file may ask for more stack than a process has: two megabytes of `[`
 // ended the compiler and the language server with a Go stack overflow,
-// which no program recovers from. Two numbers bound what one file can ask
-// for. Neither is a rule of the language.
+// which no program recovers from. Three numbers bound what one file can
+// ask for. None is a rule of the language.
 
 // MaxNestingDepth is the deepest nesting the parser accepts: the number of
 // statements, expressions, types and patterns that hold one another at any
 // place of a file. Past it the parser reports OAK-P1008 once, at the token
 // that passes it, and stops.
 //
-// What counts is the depth of the tree, however it is built. A production
-// that can hold itself counts one level when it is entered (descend). An
-// operator applied to what stands on its left puts that operand one level
-// down without any recursion, `a + b + c` being `(a + b) + c`, so each
-// operator, call, index, field access and `?` after an expression counts
-// one level as well (deepen). An early return nests the statements after
-// it into the branch that did not return when the function is complete
-// (return.go), so the tree of a function with early returns is measured
-// when that is done (return_depth.go).
+// What counts is what the source nests, however the tree is built. A
+// production that can hold itself counts one level when it is entered
+// (descend). An operator applied to what stands on its left puts that
+// operand one level down without any recursion, `a + b + c` being
+// `(a + b) + c`, so each operator, call, index, field access and `?` after
+// an expression counts one level as well (deepen).
+//
+// Statements that follow one another are not nested, and no number of them
+// is a level. The levels are counted as the source is read, before the
+// returns of a function are lowered (return.go), so what that lowering
+// makes of the statements after an early return is not counted here. It
+// has a bound of its own, MaxReturnChain.
 const MaxNestingDepth = 1024
+
+// MaxReturnChain is the longest chain the parser makes of early returns:
+// the number of guard clauses, `c ? { return e }`, that may stand one after
+// another in a function. A return puts the statements after it into the
+// branch that did not return (docs/spec/10-syntax.md section 2e), so a run
+// of guard clauses, flat as it is written, is a tree as deep as the run is
+// long, and every pass behind the parser descends that tree by recursion.
+// The nesting limit does not count it. This limit does, in the nodes of
+// the tree (return_depth.go): the statements after a return may stand
+// returnLevels times MaxReturnChain nodes below the body of their function,
+// which a run of MaxReturnChain guard clauses reaches, and a return that
+// stands deeper inside its statement reaches sooner. Past it the parser
+// reports OAK-P1008 once, at the statement that stands too deep, and stops.
+const MaxReturnChain = 32768
 
 // MaxSyntaxErrors is the number of syntax errors the parser reports for
 // one file. The error that reaches it carries a note that says so, and the
@@ -42,9 +59,17 @@ const MaxSyntaxErrors = 20
 // path of the tree, at most: a conditional whose branch is a block holds
 // its statements four nodes down (the match, the arm, the block expression
 // and the block). So the tree of a file is at most treeLevels times
-// MaxNestingDepth nodes deep, which is the bound every later pass may
-// rely on; limits_test.go holds the parser to it.
+// MaxNestingDepth nodes deep where no function returns early, and the body
+// of a function that does is at most returnLevels times MaxReturnChain
+// nodes deeper than that (return_depth.go). That is the bound every later
+// pass may rely on; limits_test.go holds the parser to it.
 const treeLevels = 4
+
+// returnLevels is the number of nodes a guard clause puts between the
+// statements before it and the statements after it: its statement, the
+// conditional, the arm that did not return, the block expression of that
+// arm and its block.
+const returnLevels = 5
 
 // descend opens one level of nesting around the production that is about
 // to be parsed and returns what ascend needs to close it. It reports false,

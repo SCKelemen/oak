@@ -96,16 +96,13 @@ type pendingReturnBody struct {
 	annotated bool
 	args      []*ast.Identifier
 	params    []*ast.FunctionParameter
-	// depth is the level of nesting the function stands at in its file
-	// (limits.go): what is left of the limit bounds its lowered tree.
-	depth int
 }
 
 func (p *Parser) lowerReturns(body *ast.BlockStatement, typ ast.Expression, annotated bool, args []*ast.Identifier, params []*ast.FunctionParameter) {
 	if body == nil || !p.sawReturn {
 		return
 	}
-	pending := pendingReturnBody{body: body, typ: typ, annotated: annotated, args: args, params: params, depth: p.depth}
+	pending := pendingReturnBody{body: body, typ: typ, annotated: annotated, args: args, params: params}
 	if p.parsingProgram {
 		p.pendingReturns = append(p.pendingReturns, pending)
 		return
@@ -114,11 +111,12 @@ func (p *Parser) lowerReturns(body *ast.BlockStatement, typ ast.Expression, anno
 }
 
 // lowerReturnBody lowers the returns of one function body and holds the
-// tree that comes of it to the nesting limit (return_depth.go).
+// tree that comes of it to the limit on what early returns nest
+// (return_depth.go).
 func (p *Parser) lowerReturnBody(pending pendingReturnBody) {
-	depth := &loweringDepth{limit: p.loweredDepthLimit(pending.depth)}
+	depth := &loweringDepth{limit: p.returnChainLimit()}
 	p.rewriteReturns(pending, depth)
-	p.holdLoweredDepth(pending, depth)
+	p.holdLoweredDepth(pending.body, depth)
 }
 
 func (p *Parser) rewriteReturns(pending pendingReturnBody, depth *loweringDepth) {
@@ -395,8 +393,12 @@ func (lr *returnLowering) propagatedReturn(tok token.Token) ast.Statement {
 // ---- pass 2: returns in conditionals, outside loops --------------------
 
 // nest rewrites returns outside loops, retaining each block's deferred exits.
+// block is the body the continuations are built in: the nodes counted on
+// the way to each are the ones below it (return_depth.go).
 func (lr *returnLowering) nest(block *ast.BlockStatement) {
-	lr.nestBlock(block, nil, false)
+	if block != nil {
+		lr.nestBlockLevel(block, nil, false)
+	}
 }
 
 // k belongs to this path. When owned is true the block also came from a
