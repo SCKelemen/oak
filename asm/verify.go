@@ -6391,12 +6391,19 @@ func (lo *oakLowering) aggregateValue(expr ast.Expression, typ *oakType) (*oakVa
 	case *ast.Identifier, *ast.IndexExpression:
 		if ident, isIdent := expr.(*ast.Identifier); isIdent && lo.localSpans[ident.Value] {
 			// A large owned array declared as a span, read whole: each
-			// element through the log (localSpanValue).
+			// element through the log (localSpanValue), within the bound
+			// a value is built to (zeroValueLeaves).
+			if typ := lo.localSpanType(ident.Value); uint64(typ.length) > zeroValueLeaves {
+				return nil, fmt.Sprintf("reading %s whole: %s", ident.Value, zeroValueTooLarge(typ)), false
+			}
 			return lo.localSpanValue(ident.Value), "", true
 		}
 		place, reason, ok := lo.readPlace(expr)
 		if !ok {
 			return nil, reason, false
+		}
+		if spanReadLeaves(place) > zeroValueLeaves {
+			return nil, fmt.Sprintf("reading %s whole: %s", expr.String(), zeroValueTooLarge(place.typ)), false
 		}
 		place = lo.materialized(place)
 		if !sameType(place.typ, typ) {
@@ -7350,6 +7357,12 @@ func (lo *oakLowering) assignUnderIndexTerm(base *oakValue, index *term, view *a
 // scalar leaf the parameter term named by its access path (the executor's
 // compositeLeaves spelling), a concrete value in a witness run.
 func (lo *oakLowering) paramAggregate(typ *oakType, prefix string) (*oakValue, bool) {
+	// Within the bound a value is built to (zeroValueLeaves): the leaves
+	// and the tag domains are noted one by one. lowerTheorem declines such
+	// a parameter with the reason before it binds one.
+	if zeroLeaves(typ) > zeroValueLeaves {
+		return nil, false
+	}
 	lo.recordTagDomains(typ, prefix)
 	return aggregateFrom(typ, prefix, func(name string, leaf *oakType) *term {
 		lo.params[name] = leaf.width
@@ -8396,6 +8409,9 @@ func (lo *oakLowering) declareSpanFields(s *ast.VariableDeclaration, typ *oakTyp
 // a span-backed field takes the value's elements in order through its
 // log, every other leaf its value under the path condition.
 func (lo *oakLowering) assignAggregate(target, value *oakValue) (string, bool) {
+	if spanReadLeaves(value) > zeroValueLeaves {
+		return "reading a value whole: " + zeroValueTooLarge(value.typ), false
+	}
 	value = lo.materialized(value)
 	if target.span != "" {
 		return lo.writeLocalSpanWhole(target.span, target.typ, value)
@@ -8803,15 +8819,44 @@ func (lo *oakLowering) writeLocalSpanWhole(name string, typ *oakType, value *oak
 // localSpanValue reads a large owned array declared as a span as an
 // aggregate value: each element through the log at its constant index.
 func (lo *oakLowering) localSpanValue(name string) *oakValue {
-	contract := lo.spans[name]
-	elemType := &oakType{kind: oakScalar, width: contract.elemWidth, signed: contract.signed}
-	length := lo.tableLens[name]
-	out := &oakValue{typ: &oakType{kind: oakArray, elem: elemType, length: length}, elems: make([]*oakValue, length)}
-	for k := int64(0); k < length; k++ {
+	typ := lo.localSpanType(name)
+	out := &oakValue{typ: typ, elems: make([]*oakValue, typ.length)}
+	for k := int64(0); k < typ.length; k++ {
 		index := constTerm(uint64(k), 32)
-		out.elems[k] = &oakValue{typ: elemType, scalar: lo.spanReader.memoryAt(lo.writes[name], index, constTerm(0, contract.elemWidth))}
+		out.elems[k] = &oakValue{typ: typ.elem, scalar: lo.spanReader.memoryAt(lo.writes[name], index, constTerm(0, typ.elem.width))}
 	}
 	return out
+}
+
+// localSpanType is the array type of a large owned array declared as a
+// span: its elements' contract and its length.
+func (lo *oakLowering) localSpanType(name string) *oakType {
+	contract := lo.spans[name]
+	elem := &oakType{kind: oakScalar, width: contract.elemWidth, signed: contract.signed}
+	return &oakType{kind: oakArray, elem: elem, length: lo.tableLens[name]}
+}
+
+// spanReadLeaves counts the elements that reading v whole builds
+// (materialized): one for each element of every span-backed array inside
+// v, each read through its log. A span is how the lowering holds an array
+// too large to be leaves, so reading one whole is held to the bound that
+// building it would be (zeroValueLeaves). The count stops one past the
+// bound, as zeroLeaves does.
+func spanReadLeaves(v *oakValue) uint64 {
+	if v == nil || !v.hasSpan() {
+		return 0
+	}
+	if v.span != "" {
+		return min(uint64(v.typ.length), zeroValueLeaves+1)
+	}
+	total := uint64(0)
+	for _, field := range v.fields {
+		total = min(total+spanReadLeaves(field), zeroValueLeaves+1)
+	}
+	for _, elem := range v.elems {
+		total = min(total+spanReadLeaves(elem), zeroValueLeaves+1)
+	}
+	return total
 }
 
 // joinedLocalPlace recognizes fields and constant-index elements stored entirely
