@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +41,32 @@ const slowProgram = 10 * time.Second
 
 // libraryShards is how many parts the library is lowered in.
 const libraryShards = 4
+
+// longArray is the longest array a program of the corpus may name and
+// still be lowered here. The lane's lowering is linear in the length of an
+// array where it zeroes a local, one instruction for every sixteen bytes,
+// and where it lays a global out as a table, byte for byte: a program with
+// an array of 2^32 elements is not lowered in the time or the memory a
+// test has (README.md, "What the census does not see").
+const longArray = 1 << 20
+
+// bracketed matches a number between brackets: the length of an array
+// type, or an index, which is below a length.
+var bracketed = regexp.MustCompile(`\[\s*([0-9][0-9_]*)\s*\]`)
+
+// longestArray is the largest number a source writes between brackets.
+func longestArray(source []byte) uint64 {
+	longest := uint64(0)
+	for _, match := range bracketed.FindAllSubmatch(source, -1) {
+		length, err := strconv.ParseUint(strings.ReplaceAll(string(match[1]), "_", ""), 10, 64)
+		if err != nil {
+			// More than 64 bits: longer than anything lowered here.
+			return ^uint64(0)
+		}
+		longest = max(longest, length)
+	}
+	return longest
+}
 
 // librarySource is the program that imports the whole library: the
 // bootstrap module, the testing module, and every package of
@@ -227,12 +255,20 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tried, accepted, refusedCases := 0, 0, []string(nil)
+	tried, accepted, refusedCases, long := 0, 0, []string(nil), []string(nil)
 	for _, c := range cases {
 		if !c.Frontend.Accept {
 			continue
 		}
 		tried++
+		text, err := os.ReadFile(c.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if length := longestArray(text); length > longArray {
+			long = append(long, fmt.Sprintf("%s (%d)", c.Name, length))
+			continue
+		}
 		comp, err := pkgargs.Compilation(c.Path)
 		if err != nil {
 			t.Fatal(err)
@@ -264,11 +300,14 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 		k.see(start)
 		stub = k.instructions - before
 	}
-	t.Logf("%s: the library, %d packages and the two modules in one program, %d functions with a body of their own, %d of them lowered, %d bodies in %s; the corpus, %d cases, %d of the %d the front end accepts lowered and %d not, %d bodies in %s; the start stub, %d instructions; the seam checker refused %d bodies, which are not counted",
+	t.Logf("%s: the library, %d packages and the two modules in one program, %d functions with a body of their own, %d of them lowered, %d bodies in %s; the corpus, %d cases, %d of the %d the front end accepts lowered, %d not, and %d not tried for an array of more than %d elements, %d bodies in %s; the start stub, %d instructions; the seam checker refused %d bodies, which are not counted",
 		name, packages, asked, libraryFunctions, libraryBodies, library.Round(time.Second),
-		len(cases), accepted, tried, len(refusedCases), k.bodies-libraryBodies-min(stub, 1), corpus.Round(time.Second), stub, k.refused)
+		len(cases), accepted, tried, len(refusedCases), len(long), longArray, k.bodies-libraryBodies-min(stub, 1), corpus.Round(time.Second), stub, k.refused)
 	if len(slow) != 0 {
 		t.Logf("%s: the programs that took more than %s: %s", name, slowProgram, strings.Join(slow, "; "))
+	}
+	if len(long) != 0 {
+		t.Logf("%s: the cases that were not tried, each with the longest array it names: %s", name, strings.Join(long, "; "))
 	}
 	if len(refusedCases) != 0 {
 		t.Logf("%s: the cases that were not lowered (the front end accepts them, and a later gate or the lane does not):\n  %s", name, strings.Join(refusedCases, "\n  "))

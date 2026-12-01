@@ -52,13 +52,15 @@ TIME and holds MEMORY at its peak, which is why it runs on request.
 
 For each target, in one process:
 
-1. **The standard library.** The bootstrap module (`import(std)`, and
-   `import(testing)` beside it) and every package of `stdlib.Packages`,
-   each imported by a program of its own. A program that imports a package
+1. **The standard library.** One program that imports the bootstrap
+   module (`import(std)`), the testing module (`import(testing)`) and
+   every package of `stdlib.Packages`. A program that imports a package
    holds all of the package's functions and all of what it imports, and
-   the lane lowers every function of a program that has no entry point. A
-   function is lowered once, by the first program that holds it: the
-   programs after it name the functions they add (`OAK_NATIVE_ONLY`).
+   the lane lowers every function of a program that has no entry point.
+   The program is lowered in four shards (`OAK_NATIVE_ONLY=shard:i/4`), so
+   that no lowering holds every body of the library at once; the shards
+   partition the functions, so each is lowered once. A function the lane
+   leaves to the C backend has no forms here.
 2. **The regression corpus.** Every case of `regressions/cases/` whose
    header says the front end accepts it, lowered as an executable is: the
    bodies its entry point reaches.
@@ -192,12 +194,17 @@ model.
 A form is **`modeled`** when the stage that takes it names its mnemonic,
 and **`emitted-only`** when it does not.
 
-Two limits, both of them toward calling a form modeled:
+Three limits, all of them toward calling a form modeled:
 
 - **It is by mnemonic at a stage, not by shape.** A case can still refuse
   an operand it reads (the table above), and the validator then says so
   for the body that holds it ("not verified"). The census does not run
   the step functions on a form.
+- **A case is read whole.** A case that names several mnemonics and
+  refuses some of them by a test inside it is read as taking them all:
+  `stepISA` names `dc`, `ic` and `at` beside the hints it takes as having
+  no value, and refuses them on its next lines. The lane emits none of
+  the three.
 - **A model is not a proof.** `modeled` says that the executor has a case.
   Whether a body is proven is the verifier's verdict about that body.
 
