@@ -685,10 +685,13 @@ func selfProve(target string, o proveOptions, stdout, stderr io.Writer) int {
 // operation (prove/solver/shell.oak), which the cross-check reads
 // differently.
 //
-// selfNaNStoodDown (ap_case_some_nan): the exhaustive rung did not
-// enumerate a theorem with NaN leaves. The Oak side found nothing; it has
-// no evaluation with the NaN unknown and left the theorem to the decider
-// that has one. Any Go verdict agrees with it.
+// selfNaNStoodDown (ap_case_some_nan): the exhaustive rung evaluated each
+// case with the NaN leaves unknown (lower.oak tri_case) and found one that
+// it leaves to which NaN an operation yields, and none that refutes; or
+// the terms were outside that evaluation. That is not a finding that the
+// claim depends on the NaN: the Go rung's evaluation may know more (its
+// interpreter follows a NaN through a record or an array). Any Go verdict
+// agrees with it.
 //
 // selfNaNFalsifier (ap_some_nan): the diagrams or the clause model of the
 // Oak lowering's own terms produced an assignment under which the claim is

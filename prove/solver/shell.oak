@@ -157,8 +157,10 @@ ap_some_nan: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x79206E6F69746172), u64(0x73646C6569), u32(13))
 }
 
-// "a case depends on which NaN an operation yields": the exhaustive rung
-// does not enumerate a theorem with NaN leaves (driver.oak nan_leaves).
+// "a case depends on which NaN an operation yields": over NaN leaves the
+// exhaustive rung found a case whose claim, or a trap, its evaluation with
+// the NaN leaves unknown leaves to which NaN, and no case that refutes; or
+// the terms were outside that evaluation (lower.oak tri_case).
 ap_case_some_nan: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x6420657361632061), u64(0x6F2073646E657065), u32(16))
   ap_lits(le, ew, u64(0x206863696877206E), u64(0x6F206E61204E614E), u32(16))
