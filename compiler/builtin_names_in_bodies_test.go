@@ -139,3 +139,49 @@ func TestDeclaredNameOfABuiltinIsCalledOrRefused(t *testing.T) {
 		t.Errorf("%d names, want the families of the checker's builtins", total)
 	}
 }
+
+// The name is the declared function's where the function is in scope, from
+// its declaration to the end of its block (docs/spec/10-syntax.md section
+// 3), and the builtin's before the declaration and after the block.
+func TestBuiltinNameBeforeAndAfterADeclarationInABody(t *testing.T) {
+	for name, source := range map[string]string{
+		"before the declaration": `main: (): i32 {
+  a: [3]u8 = [1, 2, 3]
+  n: u32 = len(a)
+  len: (x: [3]u8): u32 = u32(39)
+  i32_bits_u32(n + len(a))
+}
+`,
+		"after the block": `main: (): i32 {
+  a: [3]u8 = [1, 2, 3]
+  r: u32 = 0
+  true ? {
+    len: (x: [3]u8): u32 = u32(36)
+    r = len(a)
+  } | {
+    r = u32(0)
+  }
+  i32_bits_u32(r + len(a) + len(a))
+}
+`,
+		"declared again in a block inside": `main: (): i32 {
+  a: [3]u8 = [1, 2, 3]
+  len: (x: [3]u8): u32 = u32(30)
+  r: u32 = 0
+  true ? {
+    len: (x: [3]u8): u32 = u32(12)
+    r = len(a)
+  } | {
+    r = u32(0)
+  }
+  i32_bits_u32(r + len(a))
+}
+`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			label := "builtin_scope_" + strings.NewReplacer(" ", "_").Replace(name)
+			checkOnEveryLane(t, label, func() Compilation { return New().WithSource(label+".oak", source) }, 42, false)
+		})
+	}
+}

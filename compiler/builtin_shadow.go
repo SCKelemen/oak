@@ -31,10 +31,10 @@ import (
 //
 // A binding of function type is called by its name as a function is: a
 // parameter `len: (u32) -> u32`, a local or a top-level binding that holds
-// a function, and a function declared inside a body. It is renamed the
-// same way, a top-level binding through the package and a parameter, a
-// local or a function declared inside a body through the function that
-// binds it.
+// a function. It is renamed the same way, a top-level binding through the
+// package and a parameter or a local through the function that binds it.
+// A function declared inside a body is renamed from its declaration to the
+// end of its block (shadowFunctionsDeclaredInBodies).
 // A binding that holds no function is never called, so it keeps its name
 // and the builtin keeps its calls: `len: u32 = len(v)` means what it did.
 //
@@ -116,18 +116,6 @@ func shadowCallableBinders(root *ast.Program) {
 					note(node.Name, node.Type, nil)
 				case *ast.VariableDeclaration:
 					note(node.Name, node.Type, node.Value)
-				case *ast.FunctionStatement:
-					// A function declared inside the body is called by
-					// its name too, and was not the one called: `len`
-					// declared in a body was typed, lowered and emitted
-					// as the builtin, on every lane, while the same
-					// declaration at package level is the function
-					// (docs/spec/83-modules.md section 3.4). The C backend
-					// took a plain call of one spelled like a layout query
-					// for the query, body or not, and wrote a marker.
-					if node != fn && node.Name != nil && node.Receiver == nil && calledLikeBuiltin(node.Name.Value, false) {
-						renames[node.Name.Value] = ast.BuiltinShadowName(node.Name.Value)
-					}
 				}
 				find(value.Elem())
 			case reflect.Struct:
@@ -146,6 +134,7 @@ func shadowCallableBinders(root *ast.Program) {
 			}
 		}
 		find(reflect.ValueOf(fn))
+		shadowFunctionsDeclaredInBodies(reflect.ValueOf(fn))
 		if len(renames) == 0 {
 			continue
 		}
@@ -160,6 +149,63 @@ func shadowCallableBinders(root *ast.Program) {
 			},
 		}
 		visitor.walk(reflect.ValueOf(fn), false)
+	}
+}
+
+// shadowFunctionsDeclaredInBodies renames each function declared inside a
+// body under the name of a builtin, and every use of the name from the
+// declaration to the end of the block that holds it, which is where the
+// function is in scope (docs/spec/10-syntax.md section 3). Before the
+// declaration, and after the block, the name is the builtin's.
+//
+// A function declared inside a body is called by its name, and was not the
+// one called: `len` declared in a body was typed, lowered and emitted as
+// the builtin, on every lane, while the same declaration at package level
+// is the function (docs/spec/83-modules.md section 3.4). The C backend
+// took a plain call of one spelled like a layout query for the query, body
+// or not, and wrote a marker, so the name is taken whatever the function's
+// body.
+func shadowFunctionsDeclaredInBodies(value reflect.Value) {
+	switch value.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if value.IsNil() {
+			return
+		}
+		if block, isBlock := value.Interface().(*ast.BlockStatement); isBlock {
+			for i, stmt := range block.Statements {
+				declared, isFunction := stmt.(*ast.FunctionStatement)
+				if !isFunction || declared.Name == nil || declared.Receiver != nil || !calledLikeBuiltin(declared.Name.Value, false) {
+					continue
+				}
+				name, internal := declared.Name.Value, ast.BuiltinShadowName(declared.Name.Value)
+				visitor := &syntaxVisitor{
+					ident: func(id *ast.Identifier, label bool) {
+						if !label && id.Value == name {
+							id.Value = internal
+						}
+					},
+				}
+				// A block inside these statements that declares the name
+				// again is renamed with them, and keeps its own scope.
+				for _, later := range block.Statements[i:] {
+					visitor.walk(reflect.ValueOf(later), false)
+				}
+			}
+		}
+		shadowFunctionsDeclaredInBodies(value.Elem())
+	case reflect.Struct:
+		if value.Type() == tokenType {
+			return
+		}
+		for i := 0; i < value.NumField(); i++ {
+			if value.Type().Field(i).IsExported() {
+				shadowFunctionsDeclaredInBodies(value.Field(i))
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < value.Len(); i++ {
+			shadowFunctionsDeclaredInBodies(value.Index(i))
+		}
 	}
 }
 

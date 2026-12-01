@@ -258,9 +258,11 @@ package that is spelled like a builtin, and a binding of function type in
 any package, the internal name `0fn_<name>` (section 7) in its declaration
 and at every use, the way it gives every other package's members theirs.
 A function declared inside a body is called by its name as well, so it
-takes the name the same way, through the function that declares it, in any
-package: `len` declared in a body is what `len(a)` calls there, where it
-used to be declared and never called. A layout query's name is taken for
+takes the name the same way, in any package, from its declaration to the
+end of its block, which is where it is in scope (`10-syntax.md` §3): `len`
+declared in a body is what `len(a)` calls there, where it used to be
+declared and never called, and before the declaration and after the block
+`len` is the builtin. A layout query's name is taken for
 it whether or not the function has a body. A function declared in a body
 under the name of a primitive type is `OAK-T1003`, as one of a package is.
 A diagnostic, the C symbol (`90-backend.md`, "C identifier mangling"), an

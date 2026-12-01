@@ -430,9 +430,9 @@ of one name, and a body may declare one under the name of a function of
 the package; each call is a call of the declaration its scope gives it,
 and an instance of a generic function is an instance of that declaration
 (`20-types.md` §11.2). A declaration under the name of a compiler builtin
-is the one its name calls in the function that declares it, as it is for
-a function of the package, and one under the name of a primitive type is
-refused (`OAK-T1003`, `83-modules.md` §3.4).
+is the one its name calls in its scope, as it is for a function of the
+package, and one under the name of a primitive type is refused
+(`OAK-T1003`, `83-modules.md` §3.4).
 
 This hiding and the sentence "Oak has no shadowing" (`83-modules.md` §3.4
 and §7, `15-diagnostics.md` at `OAK-T1003`) disagree: a local or a
