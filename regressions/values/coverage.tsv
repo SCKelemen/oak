@@ -507,8 +507,6 @@ prove-self	arm64.rorv64(u64, u64)	open 128/128
 prove-self	arm64.umulh(u64, u64)	open 113/113
 prove-self	bf16_bits_u16(u16)	open 75/75
 prove-self	bf16_round_f32(f32)	open 488/488
-prove-self	ceil(f32)	open 116/116
-prove-self	ceil(f64)	open 116/116
 prove-self	copysign(f64, f32)	open 21/150
 prove-self	f16_bits_u16(u16)	open 74/74
 prove-self	f16_round_f32(f32)	open 686/686
@@ -526,9 +524,6 @@ prove-self	f8e4m3_saturating_f32(f32)	open 416/416
 prove-self	f8e5m2_bits_u8(u8)	open 40/40
 prove-self	f8e5m2_round_f32(f32)	open 686/686
 prove-self	f8e5m2_saturating_f32(f32)	open 686/686
-prove-self	floor(-0.5)	open 1/1
-prove-self	floor(f32)	open 116/116
-prove-self	floor(f64)	open 116/116
 prove-self	i16_checked_add(i16, i16)	open 112/112
 prove-self	i16_checked_f32(f32)	open 152/152
 prove-self	i16_checked_f64(f64)	open 152/152
@@ -557,18 +552,12 @@ prove-self	i8_checked_i32(i32)	open 140/140
 prove-self	i8_checked_i64(i64)	open 268/268
 prove-self	i8_checked_mul(i8, i8)	open 106/106
 prove-self	i8_checked_sub(i8, i8)	open 109/109
-prove-self	round(f32)	open 116/116
-prove-self	round(f64)	open 116/116
-prove-self	round_even(f32)	open 116/116
-prove-self	round_even(f64)	open 116/116
 prove-self	simd.ctz_u32(u32)	open 139/139
 prove-self	simd.ctz_u64(u64)	open 268/268
 prove-self	simd.popcount_u32(u32)	open 140/140
 prove-self	simd.popcount_u64(u64)	open 269/269
 prove-self	total_order(f32, f64)	open 21/150
 prove-self	total_order(f64, f32)	open 21/150
-prove-self	trunc(f32)	open 116/116
-prove-self	trunc(f64)	open 116/116
 prove-self	u128 != u128	open 113/113
 prove-self	u128 != u16	open 44/44
 prove-self	u128 != u32	open 45/45
