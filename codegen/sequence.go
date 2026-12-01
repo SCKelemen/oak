@@ -1408,7 +1408,11 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 	// conditional was declared with the __typeof__ of its arms' statements
 	// when an arm held any, and a match on a sum type was refused as a
 	// match with no statement position. Every other value keeps __typeof__.
-	if statements {
+	//
+	// A match on a sum type never has a C expression, whoever holds it, so
+	// it is spelled the same way where the caller did not say.
+	match, isMatch := value.(*ast.MatchExpression)
+	if statements || isMatch && !cg.scalarMatch(match) {
 		var typeExpr ast.Expression
 		spelled := false
 		switch t := checked.(type) {
