@@ -28,7 +28,7 @@ holds: theorem (x: u8) { x == x }
 	want := Case{
 		Name:        "non_inductive",
 		Source:      source,
-		Title:       "A true invariant whose step is not inductive.",
+		Description: "A true invariant whose step is not inductive. A second line of description: with a colon.",
 		Theorem:     "holds",
 		Go:          Open,
 		Detail:      "invariant is not inductive",
@@ -36,7 +36,7 @@ holds: theorem (x: u8) { x == x }
 		Modes:       []string{Open},
 		Probes:      []string{"prove-engine/bat/a_wrap.oak", "prove-engine/bat/pkg_a_wrap.oak"},
 	}
-	if c.Name != want.Name || c.Source != want.Source || c.Title != want.Title || c.Theorem != want.Theorem ||
+	if c.Name != want.Name || c.Source != want.Source || c.Description != want.Description || c.Theorem != want.Theorem ||
 		c.Go != want.Go || c.Detail != want.Detail || c.Unrewritten != want.Unrewritten ||
 		!slices.Equal(c.Modes, want.Modes) || !slices.Equal(c.Probes, want.Probes) {
 		t.Fatalf("got %+v\nwant %+v", c, want)

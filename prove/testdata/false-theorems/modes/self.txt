@@ -8,7 +8,8 @@
 # rejects the program. TestFalseTheoremBatteryInEverySolverMode holds the
 # mode to this file and rewrites it under OAK_BATTERY_UPDATE=1. A case for
 # which the command prints neither a row nor one of those two ends has no
-# line here: that is a defect, and ../known-failures.txt lists it.
+# line here: that is a defect, and the test fails on it unless
+# ../known-failures.txt lists it.
 array_param_sum_wraps                        file     refuted
 array_store_changes_element                  file     open
 bound_off_by_one                             file     refuted

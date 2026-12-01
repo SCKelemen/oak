@@ -201,10 +201,15 @@ func classifyBatteryRun(c provetest.Case, run batteryRun) batteryOutcome {
 		return batteryOutcome{state: stateRefused}
 	case len(rows) == 0 && run.exit == 2 && printed == 0 && batteryDiagnostic.MatchString(run.stdout+run.stderr):
 		return batteryOutcome{state: stateRejected}
+	case len(rows) == 0 && run.exit == 0:
+		return batteryOutcome{
+			failure: fmt.Sprintf("no row for %s, and exit status 0: the command reports success and did not check the theorem", c.Theorem),
+			absent:  true,
+		}
 	case len(rows) == 0:
 		return batteryOutcome{
 			failure: fmt.Sprintf("no row for %s and no refusal of the file (exit status %d): the theorem was not checked", c.Theorem, run.exit),
-			absent:  run.exit == 0 || run.exit == 1,
+			absent:  run.exit == 1,
 		}
 	case len(rows) > 1:
 		return batteryOutcome{failure: fmt.Sprintf("%d rows for %s", len(rows), c.Theorem)}
@@ -473,7 +478,7 @@ func (b *battery) runMode(t *testing.T, mode batteryMode, cases []provetest.Case
 						mu.Lock()
 						failed = true
 						mu.Unlock()
-						t.Errorf("%s\n  %s\n  %s\n%s", fmt.Sprintf(format, a...), c.Title, run.describe(), run.output())
+						t.Errorf("%s\n  the case: %s\n  the command: %s\n%s", fmt.Sprintf(format, a...), c.Description, run.describe(), run.output())
 					}
 					switch {
 					case outcome.failure != "" && outcome.absent && known[entry] && !b.noKnown:
@@ -624,7 +629,8 @@ func writeBatteryMatrix(path string, mode batteryMode, states map[batteryEntry]s
 	text.WriteString("# rejects the program. TestFalseTheoremBatteryInEverySolverMode holds the\n")
 	text.WriteString("# mode to this file and rewrites it under OAK_BATTERY_UPDATE=1. A case for\n")
 	text.WriteString("# which the command prints neither a row nor one of those two ends has no\n")
-	text.WriteString("# line here: that is a defect, and ../known-failures.txt lists it.\n")
+	text.WriteString("# line here: that is a defect, and the test fails on it unless\n")
+	text.WriteString("# ../known-failures.txt lists it.\n")
 	for _, entry := range entries {
 		fmt.Fprintf(&text, "%-44s %-8s %s\n", entry.name, entry.form, states[entry])
 	}
@@ -699,7 +705,8 @@ func TestFalseTheoremBatteryRule(t *testing.T) {
 		{name: "settled by one engine", c: falseCase, run: batteryRun{exit: 1, stdout: "open      t: the Go decider disagrees with the Oak solver: Go refuted (counterexample x=1), Oak decided (at the bit level)\n"}, failure: "SOUNDNESS: one engine settled t"},
 		{name: "certificate against a refutation", c: falseCase, run: batteryRun{exit: 1, stdout: "open      t: the certificate rung disagrees with the ladder: the ladder refuted it (counterexample x=1), the SAT solver proved it (an LRAT certificate of 9 steps)\n"}, failure: "SOUNDNESS: one engine settled t"},
 		{name: "pending", c: falseCase, run: batteryRun{exit: 1, stdout: "pending   t: \n"}, failure: "left pending"},
-		{name: "no theorems", c: falseCase, run: batteryRun{exit: 0, stdout: "oak prove: no theorems\n"}, failure: "no row for t and no refusal of the file (exit status 0)", absent: true},
+		{name: "no theorems", c: falseCase, run: batteryRun{exit: 0, stdout: "oak prove: no theorems\n"}, failure: "no row for t, and exit status 0: the command reports success", absent: true},
+		{name: "decided beside the missing row", c: falseCase, run: batteryRun{exit: 0, stdout: "decided   fine: all 256 cases\noak prove: 1 decided\n"}, failure: "no row for t, and exit status 0: the command reports success", absent: true},
 		{name: "only another theorem's row", c: falseCase, run: batteryRun{exit: 1, stdout: "refuted   t2: counterexample x = 1\nrefuted   not_t: counterexample x = 1\n"}, failure: "no row for t", absent: true},
 		{name: "a row in the detail of another", c: falseCase, run: batteryRun{exit: 1, stdout: "open      u: refuted   t: counterexample\n"}, failure: "no row for t", absent: true},
 		{name: "two rows", c: falseCase, run: batteryRun{exit: 1, stdout: "refuted   t: counterexample x = 1\nopen      t: again\n"}, failure: "2 rows for t"},

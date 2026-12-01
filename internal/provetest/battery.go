@@ -47,8 +47,9 @@ type Case struct {
 	Path string
 	// Source is the whole file, header included: what a solver is given.
 	Source string
-	// Title is the first line of the header: why the theorem is not true.
-	Title string
+	// Description is the header's opening lines, joined: why the theorem is
+	// not true.
+	Description string
 	// Theorem names the row to look at: a theorem of the file, or the name
 	// `oak prove` gives a declared law (law_<function>_<law>) or a
 	// protocol's liveness property (<protocol>_live<n>).
@@ -152,9 +153,7 @@ func ParseCase(name string, source []byte) (Case, error) {
 		}
 		match := headerKey.FindStringSubmatch(text)
 		if !seen["theorem"] && (match == nil || match[1] != "theorem") {
-			if c.Title == "" {
-				c.Title = text
-			}
+			c.Description = strings.TrimSpace(c.Description + " " + text)
 			continue
 		}
 		if match == nil {
@@ -211,7 +210,7 @@ func ParseCase(name string, source []byte) (Case, error) {
 		c.Modes = []string{Refuted, Open}
 	}
 	switch {
-	case c.Title == "":
+	case c.Description == "":
 		return Case{}, fmt.Errorf("%s: the header must start with a // comment line that says why the theorem is not true", name)
 	case !seen["theorem"]:
 		return Case{}, fmt.Errorf("%s: the header has no `// theorem:` line", name)
