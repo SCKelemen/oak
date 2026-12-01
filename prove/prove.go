@@ -963,11 +963,84 @@ const (
 	leafFloat     = uint32(1) << 29
 )
 
-// GoDecision runs the Go decider on the named theorem: the cross-check of
+// CrossCheck runs the Go side's checks of the Oak solver's verdicts over one
+// checked program: the decider, its witness pass, and the interpreter's
+// enumeration (GoDecision, GoWitness, GoEnumeration). The program's
+// function map, declarations, interpreter environment, and finite domains
+// are built at the first check that needs them and shared by every theorem
+// after, as the ladder shares them (Theorems). Built per theorem, the
+// default path's cross-check of a file of n theorems cost n times the file:
+// 2,000 closed theorems took 41 s, where --solver go took 0.25 s.
+type CrossCheck struct {
+	model *compiler.SemanticModel
+
+	shared    sync.Once
+	functions map[string]*ast.FunctionStatement
+	decls     asm.Declarations
+	err       error
+
+	loaded sync.Once
+	space  *finiteDomains
+	envErr error
+}
+
+// NewCrossCheck prepares the checks of one checked program.
+func NewCrossCheck(model *compiler.SemanticModel) *CrossCheck {
+	return &CrossCheck{model: model}
+}
+
+func (c *CrossCheck) checked() bool {
+	return c != nil && c.model != nil && c.model.Tree != nil && c.model.Tree.Root != nil && c.model.TypeChecker != nil
+}
+
+// program is the function map and declarations, built once.
+func (c *CrossCheck) program() (map[string]*ast.FunctionStatement, asm.Declarations, error) {
+	c.shared.Do(func() {
+		c.functions, c.err = proofFunctions(c.model.Tree.Root)
+		if c.err == nil {
+			c.decls = declarationsOf(c.model.Tree.Root, c.model.TypeChecker)
+		}
+	})
+	return c.functions, c.decls, c.err
+}
+
+// domains is the finite domains over the interpreter's environment, built
+// once.
+func (c *CrossCheck) domains() (*finiteDomains, error) {
+	c.loaded.Do(func() {
+		env, err := proofEnvironment(c.model)
+		if err != nil {
+			c.envErr = err
+			return
+		}
+		c.space = newFiniteDomains(c.model.TypeChecker, env)
+	})
+	return c.space, c.envErr
+}
+
+// inputs restates the named theorem for the decider (deciderInputs) over
+// the shared program.
+func (c *CrossCheck) inputs(name string) (*ast.FunctionStatement, map[string]*ast.FunctionStatement, map[string]asm.Guard, asm.Declarations, string, error) {
+	if !c.checked() {
+		return nil, nil, nil, asm.Declarations{}, "", fmt.Errorf("prove: no checked program")
+	}
+	functions, decls, err := c.program()
+	if err != nil {
+		return nil, nil, nil, asm.Declarations{}, "", err
+	}
+	theorem := functions[name]
+	if theorem == nil || !theorem.Theorem {
+		return nil, nil, nil, asm.Declarations{}, "", fmt.Errorf("prove: no theorem %s", name)
+	}
+	stated, callees, guards, reason := forDecider(c.model.TypeChecker, theorem, functions, decls)
+	return stated, callees, guards, decls, reason, nil
+}
+
+// Decision runs the Go decider on the named theorem: the cross-check of
 // the Oak solver, under one order when given (the node counts must match)
 // or under every order.
-func GoDecision(model *compiler.SemanticModel, name, order string) (Result, bool) {
-	stated, callees, guards, decls, reason, err := deciderInputs(model, name)
+func (c *CrossCheck) Decision(name, order string) (Result, bool) {
+	stated, callees, guards, decls, reason, err := c.inputs(name)
 	if err != nil || reason != "" {
 		return Result{}, false
 	}
@@ -994,11 +1067,11 @@ func GoDecision(model *compiler.SemanticModel, name, order string) (Result, bool
 	return Result{Name: name, Status: Open, Detail: decision.Message}, true
 }
 
-// GoWitness runs the Go decider's witness pass on the named theorem: the
+// Witness runs the Go decider's witness pass on the named theorem: the
 // refutation when one of the fixed inputs falsifies the claim or fires a
 // trap obligation.
-func GoWitness(model *compiler.SemanticModel, name string) (Result, bool) {
-	stated, callees, guards, decls, reason, err := deciderInputs(model, name)
+func (c *CrossCheck) Witness(name string) (Result, bool) {
+	stated, callees, guards, decls, reason, err := c.inputs(name)
 	if err != nil || reason != "" {
 		return Result{}, false
 	}
@@ -1012,20 +1085,20 @@ func GoWitness(model *compiler.SemanticModel, name string) (Result, bool) {
 	return Result{Name: name, Status: Refuted, Detail: decision.Message}, true
 }
 
-// GoEnumeration runs the Go interpreter's exhaustive rung on the named
+// Enumeration runs the Go interpreter's exhaustive rung on the named
 // theorem: the cross-check of the enumeration in Oak.
-func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Result, bool) {
-	if model == nil || model.Tree == nil || model.Tree.Root == nil || model.TypeChecker == nil {
+func (c *CrossCheck) Enumeration(name string, cases int) (Result, bool) {
+	if !c.checked() {
 		return Result{}, false
 	}
 	if cases <= 0 {
 		cases = DefaultCases
 	}
-	env, err := proofEnvironment(model)
+	space, err := c.domains()
 	if err != nil {
 		return Result{}, false
 	}
-	functions, err := proofFunctions(model.Tree.Root)
+	functions, decls, err := c.program()
 	if err != nil {
 		return Result{}, false
 	}
@@ -1033,16 +1106,31 @@ func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Resul
 	if theorem == nil || !theorem.Theorem {
 		return Result{}, false
 	}
-	p := prepare(newFiniteDomains(model.TypeChecker, env), functions, theorem, cases, false)
+	p := prepare(space, functions, theorem, cases, false)
 	if p.settled != nil {
 		return *p.settled, p.settled.Status == Decided
 	}
 	if p.open != nil {
 		return Result{}, false
 	}
-	decls := declarationsOf(model.Tree.Root, model.TypeChecker)
-	r, _ := enumerate(p.name, p.fn, p.domains, p.total, nanRungFor(model.TypeChecker, decls, theorem, functions))
+	r, _ := enumerate(p.name, p.fn, p.domains, p.total, nanRungFor(c.model.TypeChecker, decls, theorem, functions))
 	return r, true
+}
+
+// GoDecision is NewCrossCheck(model).Decision(name, order): one check, its
+// own setup. A caller checking many theorems keeps one CrossCheck.
+func GoDecision(model *compiler.SemanticModel, name, order string) (Result, bool) {
+	return NewCrossCheck(model).Decision(name, order)
+}
+
+// GoWitness is NewCrossCheck(model).Witness(name).
+func GoWitness(model *compiler.SemanticModel, name string) (Result, bool) {
+	return NewCrossCheck(model).Witness(name)
+}
+
+// GoEnumeration is NewCrossCheck(model).Enumeration(name, cases).
+func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Result, bool) {
+	return NewCrossCheck(model).Enumeration(name, cases)
 }
 
 // GoSyntax serializes the named theorem with the Go serializer
