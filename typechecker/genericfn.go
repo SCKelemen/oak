@@ -146,14 +146,16 @@ func (tc *TypeChecker) templateDeclared(stmt *ast.FunctionStatement) *ast.Functi
 	}
 	template, known := tc.localTemplateDecls[stmt]
 	if !known {
+		order := len(tc.localTemplateDecls)
 		renamed := *stmt
-		renamed.Name = &ast.Identifier{Token: stmt.Name.Token, Value: ast.LocalTemplateName(len(tc.localTemplateDecls), stmt.Name.Value)}
+		renamed.Name = &ast.Identifier{Token: stmt.Name.Token, Value: ast.LocalTemplateName(order, stmt.Name.Value)}
 		template = &renamed
 		if tc.localTemplateDecls == nil {
 			tc.localTemplateDecls = make(map[*ast.FunctionStatement]*ast.FunctionStatement)
 			tc.localTemplateScopes = make(map[*ast.FunctionStatement]*TypeEnvironment)
 		}
 		tc.localTemplateDecls[stmt] = template
+		tc.noteLocalTemplate(stmt, template, order)
 	}
 	tc.bindLocalTemplate(stmt.Name.Value, template)
 	return template
@@ -178,11 +180,14 @@ func (tc *TypeChecker) bindLocalTemplate(name string, template *ast.FunctionStat
 // name: a function declared inside the body hides a generic function of
 // the package, as it hides any other.
 //
-// The body of a specialization is checked at package level, where no scope
-// of a body is open. The template names in it are read in the scope the
-// template was declared in (specializationScope), so a generic function
-// declared inside a body calls itself, and the generic functions declared
-// before it around it, and not the package's function of that name.
+// The body of a specialization is checked where no scope of a body is
+// open. The template names in it are read in the scope the template was
+// declared in (specializationScope), as that scope stood at the
+// declaration (specializationOrder), so a generic function declared inside
+// a body calls itself, and the generic functions declared before it around
+// it, and not the package's function of that name. One declared after it
+// in the same body is not in scope in it: the instance called it, where
+// the function written at the type calls the package's or names nothing.
 //
 // The call `same(x)` beside a declared `same: (v: u32): u32` went to the
 // package's `same[T]`, on every lane: the checker rewrote it to the
@@ -203,7 +208,11 @@ func (tc *TypeChecker) templateInScope(name string) (*ast.FunctionStatement, boo
 			}
 		}
 		for scope := tc.specializationScope; scope != nil && scope != tc.globalEnv; scope = scope.outer {
-			if local, declared := tc.localTemplates[scope][name]; declared {
+			// A template declared after the one being specialized is not
+			// in scope in it, though the scope holds it by now: the name
+			// is what it was at the declaration, a template around it or
+			// the package's.
+			if local, declared := tc.localTemplates[scope][name]; declared && tc.localTemplateOrder[local] <= tc.specializationOrder {
 				return local, true
 			}
 		}
@@ -825,6 +834,7 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		return "", false
 	}
 	if tc.functionInstantiations[mangled] != nil {
+		tc.nameInstanceHere(mangled)
 		return mangled, true
 	}
 	if tc.instantiationDepth >= maxFunctionInstantiationDepth {
@@ -895,31 +905,61 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	if !allocated {
 		tc.registerSpecialization(mangled, inst)
 	}
-	tc.functionInstantiationOrder = append(tc.functionInstantiationOrder, mangled)
+	// The specialized declaration is an ordinary function checked in the
+	// GLOBAL scope (a caller's locals must not leak into the
+	// instantiation): predeclare its signature (recursion) and check its
+	// body with concrete types. The instance of a template that reads the
+	// body it was declared in is a function of that body, checked with
+	// what the template read there (local_instances.go).
+	scope, inBody := tc.instanceScope(template, mangled)
+	if inBody {
+		declaration := tc.localTemplateStatements[template]
+		if tc.localInstances == nil {
+			tc.localInstances = make(map[*ast.FunctionStatement][]*ast.FunctionStatement)
+		}
+		tc.localInstances[declaration] = append(tc.localInstances[declaration], specialized)
+		tc.copyLocalRegionSignature(template.Name.Value, specialized)
+	} else {
+		tc.functionInstantiationOrder = append(tc.functionInstantiationOrder, mangled)
+	}
 	tc.copyRegionSignature(template.Name.Value, mangled)
 
-	// The specialized declaration is an ordinary function checked in the
-	// GLOBAL scope (templates are top-level; a caller's locals must not
-	// leak into the instantiation): predeclare its signature (recursion)
-	// and check its body with concrete types.
+	// A function of the program is declared in the package's scope, and
+	// one of a body in the scope it is checked in.
 	callerEnv := tc.env
 	if tc.globalEnv != nil {
 		tc.env = tc.globalEnv
 	}
+	if inBody {
+		tc.env = scope
+	}
 	// The names of templates in the body are read where the template was
-	// declared: in the package, or in the scope of a body
-	// (templateInScope).
-	callerScope := tc.specializationScope
+	// declared: in the package, or in the scope of a body as it stood at
+	// the declaration (templateInScope).
+	callerScope, callerOrder := tc.specializationScope, tc.specializationOrder
 	tc.specializationScope = tc.localTemplateScopes[template]
+	tc.specializationOrder = tc.localTemplateOrder[template]
 	wasSpecializing := tc.checkingSpecialization
 	tc.checkingSpecialization = true
 	tc.instantiationDepth++
 	tc.predeclareFunctionSignature(specialized)
+	if scope != nil {
+		tc.env = scope
+	}
 	tc.checkFunctionStatement(specialized)
+	if !inBody && scope != nil && scope != tc.globalEnv {
+		// The function was checked in a scope of its own and is one of
+		// the program: its signature is the package's to hold.
+		if scheme, checked := scope.store[mangled]; checked && scheme != nil {
+			tc.globalEnv.store[mangled] = scheme
+		}
+	}
 	tc.instantiationDepth--
 	tc.checkingSpecialization = wasSpecializing
-	tc.specializationScope = callerScope
+	tc.specializationScope, tc.specializationOrder = callerScope, callerOrder
 	tc.env = callerEnv
+	tc.instanceChecked(template, mangled)
+	tc.nameInstanceHere(mangled)
 	return mangled, true
 }
 
