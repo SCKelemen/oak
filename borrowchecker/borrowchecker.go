@@ -269,8 +269,9 @@ func (bc *BorrowChecker) checkBlock(block *ast.BlockStatement, env *typechecker.
 		if bc.custodyStopped {
 			break
 		}
-		// The value of a statement that is not its block's last is not used.
-		if unused, ok := stmt.(*ast.ExpressionStatement); ok && (unused.Discard || i < last) {
+		// The value of a statement is used only where it is the last of a
+		// block that stands where an expression does.
+		if unused, ok := stmt.(*ast.ExpressionStatement); ok && (unused.Discard || i < last || !yieldsValue) {
 			bc.setValueAside(unused.Expression)
 		}
 		bc.checkStatement(stmt, env)
@@ -918,6 +919,7 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 				bc.currentBlockDepth++
 				hiddenPrefix := bc.bindPayload(withPrefix(scrutinee, part), binder.Name.Value, arm.Pattern)
 				bc.checkExpression(arm.Body, env)
+				bc.recordArmValue(arm.Body, env)
 				bc.dropBorrowsInCurrentBlock()
 				if hiddenPrefix != "" {
 					bc.renameBorrows(func(name string) string { return strings.TrimPrefix(name, hiddenPrefix) })

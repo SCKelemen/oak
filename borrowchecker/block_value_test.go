@@ -24,7 +24,8 @@ parse[R]: (src: View[u8, R]): Res[Frame[R], FrameError] = len(src) < u32(2) ? { 
 Rec: type = struct { data: [4]u8, n: u32 }
 Opt: type = Some: u32 | None
 first: (v: []u8): u8 = v[0]
-twice[R]: (f: (u32) -> u32, buf: View[u8, R]): Cursor[R] = Cursor { data: buf, pos: f(u32(1)) }
+Mixed[R]: type = struct { data: View[u8, R], code: u8 }
+wrap[R]: (buf: View[u8, R], code: u8): Mixed[R] = Mixed { data: buf, code: code }
 name: (k: u8): string = k == u8(1) ? { "one" } | { "other" }
 `
 
@@ -145,10 +146,12 @@ func TestBlockValueOfOuterStorageIsAccepted(t *testing.T) {
 // its block's last.
 func TestBlockValueNothingUsesIsAccepted(t *testing.T) {
 	for name, body := range map[string]string{
-		"a conditional as a statement": "flag ? " + armA + " | " + armB + "\nu32(1)",
-		"a match as a statement":       "sel ? | .Some(k) => " + armA + " | .None => " + armB + "\nu32(1)",
-		"a nested conditional":         "flag ? {\nflag ? " + armA + " | " + armB + "\n} | " + armB + "\nu32(1)",
-		"a record as a statement":      "flag ? {\n" + localA + "open(view(&a))\n} | {\n" + localB + "open(view(&b))\n}\nu32(1)",
+		"a conditional as a statement":         "flag ? " + armA + " | " + armB + "\nu32(1)",
+		"a match as a statement":               "sel ? | .Some(k) => " + armA + " | .None => " + armB + "\nu32(1)",
+		"a nested conditional":                 "flag ? {\nflag ? " + armA + " | " + armB + "\n} | " + armB + "\nu32(1)",
+		"a record as a statement":              "flag ? {\n" + localA + "open(view(&a))\n} | {\n" + localB + "open(view(&b))\n}\nu32(1)",
+		"the last statement of a loop's body":  "n: u32 = 0\nwhile n < u32(3) {\nn = n + u32(1)\nflag ? " + armA + " | " + armB + "\n}\nn",
+		"the last statement of a nested block": "{\nflag ? " + armA + " | " + armB + "\n}\nu32(1)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if bc := blockValueCheck(t, body); len(bc.Diagnostics()) != 0 {
@@ -201,19 +204,45 @@ func TestBlockValueBoundPassedOrMatchedIsRefused(t *testing.T) {
 	}
 }
 
-// Where the checker cannot name everything a value may borrow, a block that
-// declares storage is refused, and a block that declares none is not: there
-// is nothing of its own for the value to borrow.
-func TestBlockValueThatCannotBeTracedFailsClosed(t *testing.T) {
-	// A field of a call's result is not traced, and the function literal
-	// among the arguments is a form the rule does not look into.
-	const untraced = "twice(fn(i: u32): u32 = i + u32(1), view(&a)).data\n"
-	bc := blockValueCheck(t, localA+"x: u8 = (flag ? {\njunk: [4]u8 = [4]u8{ 9, 9, 9, 9 }\njunk[0] = u8(8)\n"+untraced+"} | { view(&a) })[0]\nu32(x)")
-	if text := diagText(bc); len(bc.Diagnostics()) != 1 || !strings.Contains(text, `cannot establish that the value of this block does not borrow "junk"`) {
-		t.Fatalf("want one refusal that names the block's storage, got:\n%s", text)
-	}
-	bc = blockValueCheck(t, localA+"x: u8 = (flag ? {\nn: u32 = u32(1)\n"+untraced+"} | { view(&a) })[0]\nu32(x)")
-	if len(bc.Diagnostics()) != 0 {
-		t.Fatalf("expected clean, got:\n%s", diagText(bc))
+// A value the return rule's provenance does not follow is followed by what
+// its form says it is made of. A field of a call's result borrows what the
+// call's region arguments lend, not what its other arguments read; a record
+// literal borrows what its borrow fields borrow, not what a scalar field was
+// copied from; and what an arm's binder holds is what the match inspects,
+// which is looked at while the arm is live.
+func TestBlockValueFollowsWhatTheValueIsMadeOf(t *testing.T) {
+	const junk = "junk: [4]u8 = [4]u8{ 9, 9, 9, 9 }\njunk[0] = u8(8)\n"
+	for _, tc := range []struct {
+		name, body string
+		local      string // the local one diagnostic names; empty when the program is accepted
+	}{
+		{"a field of a call that is lent the block's array",
+			localA + "x: u8 = (flag ? {\n" + junk + "wrap(view(&junk), u8(1)).data\n} | { view(&a) })[0]\nu32(x)", `"junk"`},
+		{"a field of a call that reads the block's array",
+			localA + "x: u8 = (flag ? {\n" + junk + "wrap(view(&a), junk[0]).data\n} | { view(&a) })[0]\nu32(x)", ""},
+		{"a record whose scalar field is copied from the block's array",
+			localA + "x: u8 = (flag ? {\n" + junk + "Mixed { data: wrap(view(&a), u8(1)).data, code: junk[0] }\n} | { Mixed { data: view(&a), code: u8(0) } }).code\nu32(x)", ""},
+		{"a record whose view field is of the block's array",
+			localA + "x: u8 = (flag ? {\n" + junk + "Mixed { data: wrap(view(&junk), u8(1)).data, code: a[0] }\n} | { Mixed { data: view(&a), code: u8(0) } }).code\nu32(x)", `"junk"`},
+		{"the payload an arm binds, of the block's array",
+			localA + "x: u8 = (flag ? {\n" + junk + "parse(view(&junk)) ? | .Good(f) => f.payload | .Fail(e) => view(&a)\n} | { view(&a) })[0]\nu32(x)", `"junk"`},
+		{"the payload an arm binds, of an array declared before",
+			localA + "x: u8 = (flag ? {\n" + junk + "parse(view(&a)) ? | .Good(f) => f.payload | .Fail(e) => view(&a)\n} | { view(&a) })[0]\nu32(x)", ""},
+		{"the payload an arm binds from a binding of the block",
+			localA + "x: u8 = (flag ? {\n" + junk + "r: Res[Frame, FrameError] = parse(view(&junk))\nr ? | .Good(f) => f.payload | .Fail(e) => view(&a)\n} | { view(&a) })[0]\nu32(x)", `"junk"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bc := blockValueCheck(t, tc.body)
+			text := diagText(bc)
+			if tc.local == "" {
+				if len(bc.Diagnostics()) != 0 {
+					t.Fatalf("expected clean, got:\n%s", text)
+				}
+				return
+			}
+			if len(bc.Diagnostics()) != 1 || !strings.Contains(text, "the value of this block borrows "+tc.local) {
+				t.Fatalf("want one OAK-B0109 that names %s, got:\n%s", tc.local, text)
+			}
+		})
 	}
 }

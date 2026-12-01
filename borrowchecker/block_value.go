@@ -32,16 +32,21 @@ import (
 
 // blockValueState is what the rule keeps between blocks.
 type blockValueState struct {
-	// aside holds the expressions whose value this rule does not decide: a
-	// statement that is not its block's last has a value nothing uses, and
-	// the value of a function's body is its result, which the return rules
-	// decide (section 5 for a signature without a region, section 8c for a
-	// region-indexed one).
+	// aside holds the expressions whose value this rule does not decide. A
+	// statement has a value something uses only where it is the last of a
+	// block that stands where an expression does: not before another
+	// statement, and not at the end of a loop's body. The value of a
+	// function's body is its result, which the return rules decide (section
+	// 5 for a signature without a region, section 8c for a region-indexed
+	// one).
 	aside map[ast.Expression]bool
 	// owners holds, for a block that has ended, what its value may borrow.
 	// The bindings the block made are gone by then, so an enclosing block
 	// reads the answer here and does not trace the block again.
 	owners map[*ast.BlockStatement]map[string]bool
+	// arms holds the same for the body of a match arm that binds a part of
+	// what the match inspects: the binder's loans end with the arm.
+	arms map[ast.Expression]map[string]bool
 }
 
 // untracedOwner stands in a set of owners for "something the checker could
@@ -70,6 +75,25 @@ func (bc *BorrowChecker) setValueAside(expr ast.Expression) {
 
 func (bc *BorrowChecker) valueSetAside(expr ast.Expression) bool {
 	return bc.blockValues.aside[expr]
+}
+
+// recordArmValue notes what the value of an arm's body may borrow, while
+// the loans of the arm's binder are live. A body that is a block has
+// recorded its own answer.
+func (bc *BorrowChecker) recordArmValue(body ast.Expression, env *typechecker.TypeEnvironment) {
+	if body == nil || bc.valueSetAside(body) {
+		return
+	}
+	if _, block := body.(*ast.BlockExpression); block {
+		return
+	}
+	if typ := temporaryType(body, env); typ == nil || !env.ContainsBorrowStorage(typ) {
+		return
+	}
+	if bc.blockValues.arms == nil {
+		bc.blockValues.arms = make(map[ast.Expression]map[string]bool)
+	}
+	bc.blockValues.arms[body] = bc.valueOwners(body, env)
 }
 
 // checkBlockValue refuses a block whose value borrows a local the block
@@ -193,6 +217,12 @@ func (bc *BorrowChecker) addValueOwners(expr ast.Expression, env *typechecker.Ty
 	if typ := temporaryType(expr, env); typ != nil && !env.ContainsBorrowStorage(typ) {
 		return
 	}
+	if recorded, ended := bc.blockValues.arms[expr]; ended {
+		for owner := range recorded {
+			owners[owner] = true
+		}
+		return
+	}
 	switch e := expr.(type) {
 	case *ast.StringLiteral:
 		// Static storage.
@@ -238,9 +268,14 @@ func (bc *BorrowChecker) addValueOwners(expr ast.Expression, env *typechecker.Ty
 	bc.addNamedOwners(expr, env, owners)
 }
 
-// addNamedOwners adds every owner an expression names, and the owners of
-// every borrow it names: more than its value can borrow, and never less. It
-// is the answer for an expression provenanceOwners does not follow.
+// addNamedOwners is the answer for an expression provenanceOwners does not
+// follow: more than its value can borrow, and never less. Where the form
+// says which of its parts the value is made of (a record's fields, a
+// variant's payload, the source of a slice or of a derivation, the region
+// arguments of a declared function), those parts are followed as values, so
+// a scalar copied out of a local is not a borrow of it. Anywhere else every
+// owner the expression names counts, and the owners of every borrow it
+// names.
 func (bc *BorrowChecker) addNamedOwners(expr ast.Expression, env *typechecker.TypeEnvironment, owners map[string]bool) {
 	switch e := expr.(type) {
 	case nil:
@@ -262,51 +297,73 @@ func (bc *BorrowChecker) addNamedOwners(expr ast.Expression, env *typechecker.Ty
 		// block the literal is written in.
 		owners[literalStoragePrefix] = true
 		for _, element := range e.Elements {
-			bc.addNamedOwners(element, env, owners)
+			bc.addValueOwners(element, env, owners)
 		}
 	case *ast.RecordLiteral:
 		for _, field := range e.FieldOrder {
-			bc.addNamedOwners(field.Value, env, owners)
+			bc.addValueOwners(field.Value, env, owners)
 		}
 		if len(e.FieldOrder) == 0 {
 			for _, field := range e.Fields {
-				bc.addNamedOwners(field, env, owners)
+				bc.addValueOwners(field, env, owners)
 			}
 		}
+	case *ast.VariantExpression:
+		bc.addValueOwners(e.Payload, env, owners)
+	case *ast.TryExpression:
+		bc.addValueOwners(e.Operand, env, owners)
 	case *ast.PrefixExpression:
+		// `&place`: the place is what is borrowed.
 		bc.addNamedOwners(e.Right, env, owners)
 	case *ast.InfixExpression:
 		bc.addNamedOwners(e.Left, env, owners)
 		bc.addNamedOwners(e.Right, env, owners)
 	case *ast.IndexExpression:
+		// A field or an element of a place or of a value: what is to the
+		// left is what is borrowed. An index is read, not lent.
 		bc.addNamedOwners(e.Left, env, owners)
-		if !e.Dot {
-			bc.addNamedOwners(e.Index, env, owners)
-		}
 	case *ast.SliceExpression:
-		bc.addNamedOwners(e.Seq, env, owners)
-		bc.addNamedOwners(e.Low, env, owners)
-		bc.addNamedOwners(e.High, env, owners)
+		// A slice of a view or span is that borrow narrowed; a slice of an
+		// owned array borrows the array. The bounds are read, not lent.
+		if array, ok := temporaryType(e.Seq, env).(*typechecker.ArrayType); ok && (array.IsSlice || array.IsSpan) {
+			bc.addValueOwners(e.Seq, env, owners)
+		} else {
+			bc.addNamedOwners(e.Seq, env, owners)
+		}
 	case *ast.InvocationExpression:
-		if _, named := e.Function.(*ast.Identifier); !named {
-			bc.addNamedOwners(e.Function, env, owners)
-		}
-		for _, argument := range e.Arguments {
-			bc.addNamedOwners(argument, env, owners)
-		}
-	case *ast.VariantExpression:
-		bc.addNamedOwners(e.Payload, env, owners)
-	case *ast.TryExpression:
-		bc.addNamedOwners(e.Operand, env, owners)
-	case *ast.MatchExpression:
-		// A binder of an arm holds a part of what the match inspects.
-		bc.addNamedOwners(e.Scrutinee, env, owners)
-		for _, arm := range e.Arms {
-			bc.addValueOwners(arm.Body, env, owners)
-		}
-	case *ast.BlockExpression:
+		bc.addCallOwners(e, env, owners)
+	case *ast.MatchExpression, *ast.BlockExpression:
 		bc.addValueOwners(e, env, owners)
 	default:
 		owners[untracedOwner] = true
+	}
+}
+
+// addCallOwners follows a call's result to the arguments it can borrow.
+func (bc *BorrowChecker) addCallOwners(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, owners map[string]bool) {
+	callee, named := call.Function.(*ast.Identifier)
+	if !named {
+		bc.addNamedOwners(call.Function, env, owners)
+	}
+	if named && len(call.Arguments) > 0 {
+		switch callee.Value {
+		case "subslice", "view_as", "span_as", "str_bytes", "str_from_utf8":
+			// The result is the first argument's borrow, derived.
+			bc.addValueOwners(call.Arguments[0], env, owners)
+			return
+		}
+	}
+	// A declared function's result borrows what its region parameters
+	// lend, and nothing else (section 8c, the callee's obligation).
+	if _, _, sig, declared := bc.callRegionSignature(call, env); declared {
+		for i, argument := range call.Arguments {
+			if i < len(sig.Params) && sig.Params[i] != "" {
+				bc.addValueOwners(argument, env, owners)
+			}
+		}
+		return
+	}
+	for _, argument := range call.Arguments {
+		bc.addNamedOwners(argument, env, owners)
 	}
 }

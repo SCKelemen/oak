@@ -143,6 +143,25 @@ main: (): i32 {
   i32(X)
 }
 `, []string{`"a"`, `"b"`}},
+		// The arm is not a block: what its binder holds is what the match
+		// inspects, a view of the enclosing block's array. This one exited 2
+		// at --opt 0 and 0 at --opt 2.
+		{"the payload a match arm binds", `Frame[R]: type = struct { kind: u32, payload: View[u8, R] }
+FrameError: type = | Short | Bad
+Res[T, E]: type = Good: T | Fail: E
+parse[R]: (src: View[u8, R]): Res[Frame[R], FrameError] = len(src) < u32(2) ? { .Fail(.Short) } | { .Good(Frame { kind: u32(src[0]), payload: subslice(src, u32(1), len(src) - u32(1)) }) }
+main: (): i32 {
+  flag: Bool = true
+  keep: [4]u8 = [4]u8{ 9, 9, 9, 9 }
+  x: u8 = (flag ? {
+    a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+    parse(view(&a)) ? | .Good(f) => f.payload | .Fail(e) => view(&keep)
+  } | {
+    view(&keep)
+  })[0]
+  i32(x)
+}
+`, []string{`"a"`}},
 		{"an array literal passed to a region-indexed call", `frame[R]: (buf: View[u8, R], at: u32): View[u8, R] = subslice(buf, at, len(buf) - at)
 main: (): i32 {
   flag: Bool = true
@@ -255,6 +274,36 @@ main: (): i32 {
     "none"
   })
   i32_bits_u32(n) + 39
+}
+`, 42},
+		{"a scalar field copied from the block's array", `Mixed[R]: type = struct { data: View[u8, R], code: u8 }
+wrap[R]: (buf: View[u8, R], code: u8): Mixed[R] = Mixed { data: buf, code: code }
+main: (): i32 {
+  flag: Bool = true
+  keep: [4]u8 = [4]u8{ 9, 9, 9, 9 }
+  c: u8 = (flag ? {
+    a: [4]u8 = [4]u8{ 42, 2, 3, 4 }
+    Mixed { data: wrap(view(&keep), u8(1)).data, code: a[0] }
+  } | {
+    Mixed { data: view(&keep), code: u8(0) }
+  }).code
+  i32(c)
+}
+`, 42},
+		{"a value nothing uses, last in a loop's body", `main: (): i32 {
+  flag: Bool = true
+  n: i32 = 0
+  while n < 3 {
+    n = n + 1
+    flag ? {
+      a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+      view(&a)
+    } | {
+      b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+      view(&b)
+    }
+  }
+  n + 39
 }
 `, 42},
 		{"a copy of an element", `main: (): i32 {
