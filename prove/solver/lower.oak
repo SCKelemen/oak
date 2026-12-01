@@ -2342,11 +2342,13 @@ step_float_call: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
   args: u32 = node_b(sx, node)
   nargs: u32 = node_c(sx, node)
   phase == u32(0) ? {
+    // The widest typed argument's width (the serializer has widened the
+    // narrower ones, syntax.oak).
     fw: u32 = 0
     i: u32 = 0
-    while i < nargs && fw == u32(0) {
+    while i < nargs {
       shape: u32 = float_shape(sx, list_item(sx, args, i))
-      fw = shape >= u32(32) ? { shape } | { fw }
+      fw = (shape >= u32(32) && shape > fw) ? { shape } | { fw }
       i = i + u32(1)
     }
     // With no typed argument the call is at f64: the checker types a
