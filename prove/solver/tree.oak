@@ -129,6 +129,15 @@ PX_STATE_WORDS: u32 = 64
 // to PX_SCALE_MAX times.
 PX_SCALE_BYTES: u32 = 131072
 PX_SCALE_MAX: u32 = 32
+// The laws functions declare (func_clauses), four words each: the
+// function's name, the law (LAW_*), and the token range of the law's
+// argument (identity's element; NONE otherwise).
+PX_LAWS: u32 = 256
+LAW_WORDS: u32 = 4
+LAW_ASSOCIATIVE: u32 = 0
+LAW_COMMUTATIVE: u32 = 1
+LAW_IDEMPOTENT: u32 = 2
+LAW_IDENTITY: u32 = 3
 
 // State words.
 PS_FAILED: u32 = 0
@@ -167,6 +176,8 @@ PS_NGLOBALS: u32 = 26
 PS_NSKIPS: u32 = 27
 PS_SNAP_CUR: u32 = 28
 PS_SNAP_FIRST: u32 = 29
+// The laws recorded (after the snapshot words, PS_SNAP_FIRST + SNAP_WORDS).
+PS_NLAWS: u32 = 48
 
 // Frame kinds.
 P_EXPR: u32 = 0
@@ -201,6 +212,7 @@ Par: type = struct {
   pextra_at: u32,
   protos_at: u32,
   skips_at: u32,
+  laws_at: u32,
   state_at: u32,
   total: u32,
   out_total: u32,
@@ -261,7 +273,8 @@ par_layout_for: (n: u32): Par {
   pextra_at: u32 = acc_at + cap_acc
   protos_at: u32 = pextra_at + PX_PEXTRA
   skips_at: u32 = protos_at + PX_PROTOS * PROTO_WORDS
-  state_at: u32 = skips_at + cap_skips * u32(2)
+  laws_at: u32 = skips_at + cap_skips * u32(2)
+  state_at: u32 = laws_at + PX_LAWS * LAW_WORDS
   Par {
     tokens_at: tokens_at,
     strings_at: strings_at,
@@ -281,6 +294,7 @@ par_layout_for: (n: u32): Par {
     protos_at: protos_at,
     state_at: state_at,
     skips_at: skips_at,
+    laws_at: laws_at,
     total: state_at + PX_STATE_WORDS,
     out_total: RAW_HEADER + cap_strings * u32(2) + cap_pool + cap_types * u32(4) + cap_funcs * u32(8) + cap_params * u32(4) + cap_records * u32(4) + cap_fields * u32(4) + cap_adts * u32(4) + cap_variants * u32(4) + cap_nodes * u32(8) + cap_lists + PX_PROTOS * PROTO_WORDS,
     cap_tokens: cap_tokens,
@@ -1653,7 +1667,8 @@ func_group: (p: Par, w: [*]u32, src: []u32, at: u32): () {
 }
 
 func_body: (p: Par, w: [*]u32, src: []u32, at: u32): () {
-  (peek_is_word(p, w, src, u64(0x73746365666665), u64(0), u32(7)) || peek_is_word(p, w, src, u64(0x73646962726F66), u64(0), u32(7)) || peek_is_word(p, w, src, u64(0x7377616C), u64(0), u32(4))) ? { px_fail(p, w, u32(354)) } | {
+  func_clauses(p, w, src, w[at + u32(2)])
+  px_failed(p, w) ? { } | {
     peek_kind(p, w) == T_ASSIGN ? {
       px_advance(p, w)
       px_advance(p, w)
@@ -1726,6 +1741,273 @@ step_func_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
       px_deliver(p, w, NONE)
     }
   } } } }
+}
+
+// func_clauses reads the clauses between a signature and its body
+// (docs/spec/10-syntax.md section 14a): `effects { ... }` and `forbids
+// { ... }` say nothing a proof reads and are skipped; `laws { ... }`
+// records each law of the function named for the shell to state as a
+// theorem (parse_law_source), as the Go rewrite does (prove/laws.go).
+func_clauses: (p: Par, w: [*]u32, src: []u32, name: u32): () {
+  going: Bool = true
+  while going && !px_failed(p, w) {
+    is_laws: Bool = peek_is_word(p, w, src, u64(0x7377616C), u64(0), u32(4))
+    is_clause: Bool = is_laws || peek_is_word(p, w, src, u64(0x73746365666665), u64(0), u32(7)) || peek_is_word(p, w, src, u64(0x73646962726F66), u64(0), u32(7))
+    !is_clause ? { going = false } | {
+      px_advance(p, w)
+      expect_peek(p, w, T_LBRACE, u32(354)) ? {
+        is_laws ? { law_list(p, w, src, name) } | { skip_group(p, w, T_LBRACE, T_RBRACE) }
+      } | { }
+    }
+  }
+}
+
+// skip_group moves the cursor from an opening token to its matching closer.
+skip_group: (p: Par, w: [*]u32, open: u32, close: u32): () {
+  depth: u32 = 1
+  while depth > u32(0) && !px_failed(p, w) {
+    peek_kind(p, w) == T_EOF ? { px_fail(p, w, u32(355)) } | {
+      px_advance(p, w)
+      k: u32 = cur_kind(p, w)
+      depth = k == open ? { depth + u32(1) } | { k == close ? { depth - u32(1) } | { depth } }
+    }
+  }
+}
+
+// law_list reads `{ law, law(argument), ... }` from its opening brace to its
+// closing one. A law the rewrite does not state is passed over, as Go's.
+law_list: (p: Par, w: [*]u32, src: []u32, name: u32): () {
+  going: Bool = true
+  while going && !px_failed(p, w) {
+    px_advance(p, w)
+    k: u32 = cur_kind(p, w)
+    k == T_RBRACE ? { going = false } | {
+      k != T_IDENT ? { px_fail(p, w, u32(355)) } | {
+        law: u32 = cur_is_word(p, w, src, u64(0x746169636F737361), u64(0x657669), u32(11)) ? { LAW_ASSOCIATIVE } | {
+          cur_is_word(p, w, src, u64(0x746174756D6D6F63), u64(0x657669), u32(11)) ? { LAW_COMMUTATIVE } | {
+          cur_is_word(p, w, src, u64(0x65746F706D656469), u64(0x746E), u32(10)) ? { LAW_IDEMPOTENT } | {
+          cur_is_word(p, w, src, u64(0x797469746E656469), u64(0), u32(8)) ? { LAW_IDENTITY } | { NONE } } } }
+        first: u32 = NONE
+        last: u32 = NONE
+        peek_kind(p, w) == T_LPAREN ? {
+          px_advance(p, w)
+          first = cur(p, w) + u32(1)
+          skip_group(p, w, T_LPAREN, T_RPAREN)
+          last = cur(p, w)
+        } | { }
+        law != NONE ? { px_add_law(p, w, name, law, first, last) } | { }
+        px_failed(p, w) ? { } | {
+          peek_kind(p, w) == T_COMMA ? { px_advance(p, w) } | {
+            expect_peek(p, w, T_RBRACE, u32(355)) ? { going = false } | { }
+          }
+        }
+      }
+    }
+  }
+}
+
+px_add_law: (p: Par, w: [*]u32, name: u32, law: u32, first: u32, last: u32): () {
+  n: u32 = pst(p, w, PS_NLAWS)
+  n >= PX_LAWS ? { px_fail(p, w, u32(269)) } | {
+    at: u32 = p.laws_at + n * LAW_WORDS
+    w[at] = name
+    w[at + u32(1)] = law
+    w[at + u32(2)] = first
+    w[at + u32(3)] = last
+    set_pst(p, w, PS_NLAWS, n + u32(1))
+  }
+}
+
+parse_laws: (p: Par, w: [*]u32): u32 = pst(p, w, PS_NLAWS)
+
+// --- the laws' theorems (prove/laws.go lawSource) ------------------------------------------------
+
+// str_is: whether interned string id has the bytes of a name (Name16).
+law_str_is: (p: Par, w: [*]u32, id: u32, lo: u64, hi: u64, n: u32): Bool {
+  at: u32 = p.strings_at + id * u32(2)
+  len_ok: Bool = w[at + u32(1)] == n
+  same: Bool = len_ok
+  k: u32 = 0
+  while same && k < n {
+    want: u64 = k < u32(8) ? { (lo >> u64(k * u32(8))) & u64(255) } | { (hi >> u64((k - u32(8)) * u32(8))) & u64(255) }
+    same = u64(ppool_byte(p, w, w[at] + k)) == want
+    k = k + u32(1)
+  }
+  same
+}
+
+// decidable_scalar_name: a fixed-width integer or Bool, where `==` is the
+// equality a law means (prove/laws.go decidableFieldTypes).
+decidable_scalar_name: (p: Par, w: [*]u32, id: u32): Bool {
+  law_str_is(p, w, id, u64(0x3875), u64(0), u32(2)) || law_str_is(p, w, id, u64(0x363175), u64(0), u32(3)) || law_str_is(p, w, id, u64(0x323375), u64(0), u32(3)) || law_str_is(p, w, id, u64(0x343675), u64(0), u32(3)) || law_str_is(p, w, id, u64(0x38323175), u64(0), u32(4)) || law_str_is(p, w, id, u64(0x3869), u64(0), u32(2)) || law_str_is(p, w, id, u64(0x363169), u64(0), u32(3)) || law_str_is(p, w, id, u64(0x323369), u64(0), u32(3)) || law_str_is(p, w, id, u64(0x343669), u64(0), u32(3)) || law_str_is(p, w, id, u64(0x6C6F6F42), u64(0), u32(4))
+}
+
+// law_operand_decidable: the operand type is a decidable scalar, or a
+// declared record whose fields all are (prove/laws.go lawOperandDecidable).
+law_operand_decidable: (p: Par, w: [*]u32, texpr: u32): Bool {
+  tat: u32 = p.types_at + texpr * u32(4)
+  (texpr == NONE || w[tat] != RAW_TYPE_NAME) ? { false } | {
+    id: u32 = w[tat + u32(1)]
+    decidable_scalar_name(p, w, id) ? { true } | {
+      found: Bool = false
+      ok: Bool = false
+      r: u32 = 0
+      while r < pst(p, w, PS_NRECORDS) && !found {
+        rat: u32 = p.records_at + r * u32(4)
+        w[rat] == id ? {
+          found = true
+          count: u32 = w[rat + u32(2)]
+          ok = count > u32(0)
+          f: u32 = 0
+          while ok && f < count {
+            fat: u32 = p.fields_at + (w[rat + u32(1)] + f) * u32(4)
+            ft: u32 = w[fat + u32(1)]
+            ok = ft != NONE && w[p.types_at + ft * u32(4)] == RAW_TYPE_NAME && decidable_scalar_name(p, w, w[p.types_at + ft * u32(4) + u32(1)])
+            f = f + u32(1)
+          }
+        } | { }
+        r = r + u32(1)
+      }
+      found && ok
+    }
+  }
+}
+
+// The law text written into out from at, within cap bytes: the next byte
+// index, or NONE past the room.
+law_put: (out: [*]u8, at: u32, cap: u32, b: u32): u32 {
+  (at == NONE || at >= cap) ? { NONE } | {
+    out[at] = u8_trunc_u32(b)
+    at + u32(1)
+  }
+}
+
+law_put_str: (p: Par, w: [*]u32, out: [*]u8, at0: u32, cap: u32, id: u32): u32 {
+  sat: u32 = p.strings_at + id * u32(2)
+  at: u32 = at0
+  k: u32 = 0
+  while k < w[sat + u32(1)] && at != NONE {
+    at = law_put(out, at, cap, ppool_byte(p, w, w[sat] + k))
+    k = k + u32(1)
+  }
+  at
+}
+
+// law_put_text writes the bytes of a text.
+law_put_text: (out: [*]u8, at0: u32, cap: u32, text: []u8): u32 {
+  at: u32 = at0
+  k: u32 = 0
+  while k < len(text) && at != NONE {
+    at = law_put(out, at, cap, u32(text[k]))
+    k = k + u32(1)
+  }
+  at
+}
+
+// law_put_tokens writes the source bytes of tokens first..last, exclusive.
+law_put_tokens: (p: Par, w: [*]u32, src: []u32, out: [*]u8, at0: u32, cap: u32, first: u32, last: u32): u32 {
+  at: u32 = at0
+  (first == NONE || last == NONE || first >= last) ? { NONE } | {
+    from: u32 = tok_start(p, w, first)
+    to: u32 = tok_start(p, w, last - u32(1)) + tok_len(p, w, last - u32(1))
+    b: u32 = from
+    while b < to && at != NONE {
+      at = law_put(out, at, cap, src_byte(src, b))
+      b = b + u32(1)
+    }
+    at
+  }
+}
+
+// law_head writes `law_<name>_<suffix>: theorem (a: T` and as many more
+// parameters as count, then `) = `.
+law_head: (p: Par, w: [*]u32, out: [*]u8, at0: u32, cap: u32, name: u32, suffix: []u8, typ: u32, count: u32): u32 {
+  at: u32 = law_put_text(out, at0, cap, str_bytes("law_"))
+  at = law_put_str(p, w, out, at, cap, name)
+  at = law_put(out, at, cap, u32(95))
+  at = law_put_text(out, at, cap, suffix)
+  at = law_put_text(out, at, cap, str_bytes(": theorem ("))
+  k: u32 = 0
+  while k < count {
+    k > u32(0) ? { at = law_put_text(out, at, cap, str_bytes(", ")) } | { }
+    at = law_put(out, at, cap, u32(97) + k)
+    at = law_put_text(out, at, cap, str_bytes(": "))
+    at = law_put_str(p, w, out, at, cap, typ)
+    k = k + u32(1)
+  }
+  law_put_text(out, at, cap, str_bytes(") = "))
+}
+
+// law_call writes `name(` — the caller writes the operands and `)`.
+law_call: (p: Par, w: [*]u32, out: [*]u8, at: u32, cap: u32, name: u32): u32 = law_put(out, law_put_str(p, w, out, at, cap, name), cap, u32(40))
+
+// parse_law_source writes the theorem each recorded law states, as the Go
+// rewrite does (prove/laws.go lawSource): for a function of two
+// parameters over a decidable operand type, `law_F_associative`,
+// `law_F_commutative`, `law_F_idempotent`, and `law_F_identity_left` and
+// `_right` over identity's element. The next byte index, or NONE past
+// the room.
+parse_law_source: (p: Par, w: [*]u32, src: []u32, out: [*]u8, at0: u32, cap: u32): u32 {
+  at: u32 = at0
+  i: u32 = 0
+  while i < pst(p, w, PS_NLAWS) && at != NONE {
+    lat: u32 = p.laws_at + i * LAW_WORDS
+    name: u32 = w[lat]
+    law: u32 = w[lat + u32(1)]
+    fi: u32 = NONE
+    f: u32 = 0
+    while f < pst(p, w, PS_NFUNCS) && fi == NONE {
+      w[p.funcs_at + f * u32(8)] == name ? { fi = f } | { }
+      f = f + u32(1)
+    }
+    fat: u32 = fi == NONE ? { u32(0) } | { p.funcs_at + fi * u32(8) }
+    two: Bool = fi != NONE && w[fat + u32(2)] == u32(2)
+    texpr: u32 = two ? { w[p.params_at + w[fat + u32(1)] * u32(4) + u32(1)] } | { NONE }
+    states: Bool = two && law_operand_decidable(p, w, texpr) && (law != LAW_IDENTITY || w[lat + u32(2)] != NONE)
+    states ? {
+      typ: u32 = w[p.types_at + texpr * u32(4) + u32(1)]
+      law == LAW_ASSOCIATIVE ? {
+        // F(F(a, b), c) == F(a, F(b, c))
+        at = law_head(p, w, out, at, cap, name, str_bytes("associative"), typ, u32(3))
+        at = law_call(p, w, out, at, cap, name)
+        at = law_call(p, w, out, at, cap, name)
+        at = law_put_text(out, at, cap, str_bytes("a, b), c) == "))
+        at = law_call(p, w, out, at, cap, name)
+        at = law_put_text(out, at, cap, str_bytes("a, "))
+        at = law_call(p, w, out, at, cap, name)
+        at = law_put_text(out, at, cap, str_bytes("b, c))"))
+      } | {
+      law == LAW_COMMUTATIVE ? {
+        // F(a, b) == F(b, a)
+        at = law_head(p, w, out, at, cap, name, str_bytes("commutative"), typ, u32(2))
+        at = law_call(p, w, out, at, cap, name)
+        at = law_put_text(out, at, cap, str_bytes("a, b) == "))
+        at = law_call(p, w, out, at, cap, name)
+        at = law_put_text(out, at, cap, str_bytes("b, a)"))
+      } | {
+      law == LAW_IDEMPOTENT ? {
+        // F(a, a) == a
+        at = law_head(p, w, out, at, cap, name, str_bytes("idempotent"), typ, u32(1))
+        at = law_call(p, w, out, at, cap, name)
+        at = law_put_text(out, at, cap, str_bytes("a, a) == a"))
+      } | {
+        // F(E, a) == a, and F(a, E) == a.
+        at = law_head(p, w, out, at, cap, name, str_bytes("identity_left"), typ, u32(1))
+        at = law_call(p, w, out, at, cap, name)
+        at = law_put_tokens(p, w, src, out, at, cap, w[lat + u32(2)], w[lat + u32(3)])
+        at = law_put_text(out, at, cap, str_bytes(", a) == a"))
+        at = law_put(out, at, cap, u32(10))
+        at = law_head(p, w, out, at, cap, name, str_bytes("identity_right"), typ, u32(1))
+        at = law_call(p, w, out, at, cap, name)
+        at = law_put_text(out, at, cap, str_bytes("a, "))
+        at = law_put_tokens(p, w, src, out, at, cap, w[lat + u32(2)], w[lat + u32(3)])
+        at = law_put_text(out, at, cap, str_bytes(") == a"))
+      } } }
+      at = law_put(out, at, cap, u32(10))
+    } | { }
+    i = i + u32(1)
+  }
+  at
 }
 
 // --- type declarations ---------------------------------------------------------------------------------------
@@ -2165,12 +2447,12 @@ step_quant_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
 // The state words a top-level statement may advance, which px_recover
 // restores: the accumulator, the tables of what a declaration adds, and
 // the nesting it is parsed at. Interned strings and types are kept.
-SNAP_WORDS: u32 = 15
+SNAP_WORDS: u32 = 16
 
 snap_word: (k: u32): u32 = k == u32(0) ? { PS_ACC_SP } | { k == u32(1) ? { PS_NFUNCS } | { k == u32(2) ? { PS_NPARAMS } | { k == u32(3) ? { PS_NRECORDS } | {
   k == u32(4) ? { PS_NFIELDS } | { k == u32(5) ? { PS_NADTS } | { k == u32(6) ? { PS_NVARIANTS } | { k == u32(7) ? { PS_NNODES } | {
   k == u32(8) ? { PS_NLISTS } | { k == u32(9) ? { PS_ARM_DEPTH } | { k == u32(10) ? { PS_BRACE_OFF } | { k == u32(11) ? { PS_BLOCK_DEPTH } | {
-  k == u32(12) ? { PS_NDECLS } | { k == u32(13) ? { PS_NPEXTRA } | { PS_NPROTOS } } } } } } } } } } } } } }
+  k == u32(12) ? { PS_NDECLS } | { k == u32(13) ? { PS_NPEXTRA } | { k == u32(14) ? { PS_NPROTOS } | { PS_NLAWS } } } } } } } } } } } } } } }
 
 px_snapshot: (p: Par, w: [*]u32): () {
   set_pst(p, w, PS_SNAP_CUR, cur(p, w))
