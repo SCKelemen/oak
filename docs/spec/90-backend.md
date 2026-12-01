@@ -726,6 +726,15 @@ copied or matched. Every position that has a type of its own is unaffected:
 an annotated binding, a parameter, a result, a field, an element and an
 assignment hand that type to the constructor.
 
+Three forms are held in the same way. A command that generates no code
+runs each, as it did, and what the language says of each is not settled:
+
+| What is written | Code | What the compiled lanes lack |
+| --- | --- | --- |
+| A function declared inside a body that reads a binding of the function around it, a parameter, a local or the binder of a pattern: `k: u32 = 5`, then `add: (i: u32): u32 = i + k` | `OAK-T0401` | A place for the environment: the function is a function of the unit (§9). A session and `oak prove` run it in the environment it was declared in. Whether a declared function may capture is not settled (`60-effects-allocation.md` §11). |
+| A function literal that reads a binding of the function around it which holds a function value: `g := fn(): (u32) -> u32 = f`, with `f` a parameter | `OAK-T0401` | The same: the function lifted from the literal named a local of another function. A literal that reads a binding which holds no function is refused for every command (`60-effects-allocation.md` §11). |
+| A method named in brackets after a value of a sum type that declares it: `s[weight](x)` | `OAK-T1104` | The call. A name in brackets is an index, and a sum type has no elements; the reading of the name as a method, which a session and `oak prove` keep, was never lowered. Whether it is a form is not settled (`10-syntax.md` §13). |
+
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
 that generates no code and does not ask for the restriction keeps them:

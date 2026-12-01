@@ -323,7 +323,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0203` | `typechecker.CodeMatchImpossibleArm` | A match arm that a refinement makes impossible or unreachable. | `35-pattern-analysis.md` §10 |
 | `OAK-T0301` | `typechecker.CodeGADTResultInvalid` | A constructor result does not name the enclosing ADT with the declared number of indices. | §5, `30-adts-patterns.md` §9 |
 | `OAK-T0302` | `typechecker.CodeGADTResultMismatch` | The result equations of a constructor cannot inhabit the expected indexed ADT application. | §5 |
-| `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage, or a function declared inside a body reads a binding of the function around it. | `60-effects-allocation.md` §11 |
+| `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage. For the compiled lanes: a function declared inside a body reads a binding of the function around it, or a literal reads such a binding that holds a function value. | `60-effects-allocation.md` §11, `90-backend.md` §5b |
 | `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant. | `60-effects-allocation.md` §10a |
 | `OAK-T0502` | `typechecker.CodeMeasuredConstant` | A measured constant is malformed: a range that is not an integer type's, a pinned value outside it, or an assignment to it. | `60-effects-allocation.md` §10b |
 | `OAK-T0601` | `typechecker.CodeEqualityUndefined` | `==` or `!=` on a type without an equality. | `30-adts-patterns.md` §14.1 |
@@ -345,7 +345,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
-| `OAK-T1104` | `typechecker.CodeNotIndexable` | A value is indexed or sliced, or a field of it is named, and its type has neither elements nor fields. | §2 |
+| `OAK-T1104` | `typechecker.CodeNotIndexable` | A value is indexed or sliced, or a field of it is named, and its type has neither elements nor fields. For the compiled lanes: a method named in brackets after a value of a sum type (`90-backend.md` §5b). | §2 |
 | `OAK-T1105` | `typechecker.CodeConversion` | A conversion between numeric types is not one that its form performs. | §2, `20-types.md` §11.1, §11.3.4 |
 | `OAK-T1201` | `typechecker.CodeArgumentCount` | A call passes the wrong number of arguments. | §2 |
 | `OAK-T1202` | `typechecker.CodeNotCallable` | The callee of a call is not a function. | §2 |
@@ -1156,16 +1156,20 @@ among these.
 
 ### 2026-12-01: function values that passed `oak vet` and did not build
 
-Three things were accepted by the checker and had no meaning after it, and
-each now has a code where it is written. The other programs of the same
-kind build (`90-backend.md` §9).
+Some programs were accepted by `oak vet` and had no meaning for a build,
+and each now has a code where it is written. The other programs of the same
+kind build (`90-backend.md` §9). Three of the conditions are restrictions
+of the compiled lanes (`90-backend.md` §5b): `oak vet` and a build report
+them, and a session and `oak prove` run the program as they did.
 
 | Was | Is | Condition |
 | --- | --- | --- |
-| accepted | `OAK-T0401` | A function declared inside a body reads a binding of the function around it (`60-effects-allocation.md` §11). The interpreter ran it; the C compiler stopped on an undeclared function. A function literal that captures a binding which holds a function value was accepted the same way and is the same code. |
+| accepted | `OAK-T0401`, for the compiled lanes | A function declared inside a body reads a binding of the function around it (`60-effects-allocation.md` §11). The C compiler stopped on an undeclared function. A session and `oak prove` run it, as they did. |
+| accepted | `OAK-T0401`, for the compiled lanes | A function literal reads a binding of the function around it that holds a function value. The C compiler stopped on an undeclared name in the lifted function. A session and `oak prove` run it, as they did. |
 | accepted | `OAK-T1005` | A generic function is named as a value where no position gives it a function type, `f := identity` (`20-types.md` §11.2). The build stopped on `codegen: inferred callable f has no supported C signature`, with no code. In a position that gives a type the name is the instance, and where that printed a mismatch (`OAK-T1101`, or the fallback for a field and an arm) the program is accepted. A constrained generic function follows the same rule, and so does a function with an extensible-record parameter, whose name as a value was `OAK-T1001`, an undefined variable. |
 | accepted | `OAK-T0104` | A constrained generic function is named as a value in a position whose type does not meet its contract, `f: (Line) -> i32 = sum_xy`. The C compiler stopped on an undeclared name. |
-| `OAK-T0000` | accepted | `fs[i](x)` with a name for the index, which was read as a method call on the array: an index in callee position is a call of the element (`10-syntax.md` §13). A name in brackets after a sum type that has such a method, `h[merge](g)`, was accepted by that reading and is `OAK-T1104`, an index of a value that has none. |
+| `OAK-T0000` | accepted | `fs[i](x)` with a name for the index, which was read as a method call on the array: an index in callee position is a call of the element (`10-syntax.md` §13). |
+| accepted | `OAK-T1104`, for the compiled lanes | A method named in brackets after a value of a sum type that declares it, `h[merge](g)`. The C compiler stopped on a marker. A session and `oak prove` call the method, as they did. |
 
 ### 2026-11-30: a generic function that is not specialized says why
 
