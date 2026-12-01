@@ -11,13 +11,13 @@ both provers.
 What shows such a defect is a **twin**: the same program, rewritten in a
 way the specification says keeps its meaning. This suite takes each program
 the result differential records as built (`../differential/expected.tsv`),
-makes its twins, and puts each to two lanes:
+makes its twins, and has two lanes to put them to:
 
 - **the build**: the twin is built with `oak build` at its defaults and
   run, and held to the line recorded for the original;
-- **the session**: the twin is read by `oak repl`, the interpreter, which
-  then evaluates `main()`, and is held to what the session says of the
-  original in the same run.
+- **the session**, when it is asked for: the twin is read by `oak repl`,
+  the interpreter, which then evaluates `main()`, and is held to what the
+  session says of the original in the same run.
 
 A twin that gives another result, or that the compiler refuses, is a
 difference, and every difference is a finding: either of the compiler, or
@@ -35,19 +35,22 @@ ledger does not hold, and for a line of the ledger that no longer differs.
 OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
 ```
 
-A pass makes 3,823 twins of 610 programs, builds and runs each, and gives
-1,767 of them to the session: about eighteen minutes at four jobs, and as
-much processor time, on a host that was busy with other work (2026-12-01).
-So it does not run with `go test ./regressions`; the variable turns it on. Without it the test is
-skipped, and `TestTwinsFiles` (`../twins_test.go`) alone runs: it makes
-every twin, with no compiler, in about ten seconds, and holds the ledger,
-the findings and this page to each other.
+A pass makes 3,823 twins of 610 programs and builds and runs each: 13
+minutes of processor time. With the session lane it also gives 1,762 of
+them to the session, and takes nearly half as much again: 18 minutes 45
+seconds of processor time, which was 18 minutes at four jobs on a host
+with other work on it, and 39 minutes on the same host an hour later
+(2026-12-01). So neither runs with `go test ./regressions`; the variable
+turns the suite on. Without it the test is skipped, and `TestTwinsFiles`
+(`../twins_test.go`) alone runs: it makes every twin, with no compiler, in
+about ten seconds, and holds the ledger, the findings and this page to
+each other.
 
 | Variable | Effect |
 | --- | --- |
-| `OAK_REGRESSIONS_TWINS=1` | Put every twin to both lanes and compare with `../differential/expected.tsv` and `ledger.tsv`. |
+| `OAK_REGRESSIONS_TWINS=1` | Build and run every twin and compare with `../differential/expected.tsv` and `ledger.tsv`. |
 | `OAK_REGRESSIONS_TWINS=update` | The same, and write `ledger.tsv` again instead of failing on a difference. |
-| `OAK_REGRESSIONS_TWINS_SESSION=0` | Leave the session lane out ("The session" below). The lines of that lane are then neither compared nor written again. |
+| `OAK_REGRESSIONS_TWINS_SESSION=1` | Put the twins to the session lane too ("The session" below). Without it the lines of that lane are neither compared nor written again. |
 | `OAK_REGRESSIONS_TWINS_SEED=N` | Draw the shuffles and the samples from another seed. Such a run compares and does not record. |
 | `OAK_REGRESSIONS_JOBS=N` | Twins built and run at a time (default 4; `-parallel` bounds it too). |
 | `OAK_REGRESSIONS_OAK=path` | Test this `oak` executable instead of building one, as for the corpus. |
@@ -385,9 +388,11 @@ that.
   in another order, or in two files, is not put to it; nor is a program in
   a module.
 
-In the pass that recorded the ledger the session lane compared 1,767
-twins and left out 370: those of 89 programs the session does not run and
-of 9 it takes more than five seconds of processor time for.
+The lane is asked for because of what it costs. In the pass of 2026-12-01
+it compared 1,762 twins in 5 minutes 49 seconds of processor time, where
+the builds and the runs of all 3,823 took 12 minutes 56 seconds. It left
+out 375 twins: those of 89 programs the session does not run and of 10 it
+takes more than five seconds of processor time for.
 
 A session reads lines, and a file is not always the lines a session takes
 (`docs/spec/115-tooling.md` section 1: an input is one line, or several
@@ -486,9 +491,9 @@ line of it here would say so. No line of the ledger is of that kind today.
 
 ## What it does not do
 
-- It puts a twin to the build and to the session. `oak prove` decides
-  theorems, and a twin is not put to it: that needs a theorem about each
-  program's result.
+- It puts a twin to the build and, when asked, to the session. `oak prove`
+  decides theorems, and a twin is not put to it: that needs a theorem
+  about each program's result.
 - The session lane leaves out the twins it cannot read in order and the
   programs the session does not run, or not in five seconds of processor
   time.
