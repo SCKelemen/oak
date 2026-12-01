@@ -30,6 +30,7 @@ package typechecker
 // (docs/spec/20-types.md section 11.2).
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/SCKelemen/oak/ast"
@@ -267,10 +268,10 @@ func (tc *TypeChecker) placeLocalInstances(program *ast.Program) {
 	})
 	// A declaration is a statement of a block, so every instance has a
 	// place. One that had none would be named by the calls of its template
-	// and declared nowhere: that is refused here and not left to a later
-	// stage.
+	// and declared nowhere: that is the compiler's failure and no error
+	// of the program (docs/spec/15-diagnostics.md section 13), and it
+	// stops here instead of in a later stage.
 	for declaration := range tc.localInstances {
-		tc.addError(declaration.Name, "the instances of %s have no place in the body that declares it", ast.SourceSpelling(declaration.Name.Value))
-		delete(tc.localInstances, declaration)
+		panic(fmt.Sprintf("typechecker: the instances of %s have no place in the body that declares it", ast.SourceSpelling(declaration.Name.Value)))
 	}
 }
