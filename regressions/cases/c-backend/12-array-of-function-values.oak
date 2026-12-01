@@ -1,0 +1,20 @@
+// An owned array holds function values: `fs[0]` is `inc`, and the call
+// through the element gives 41 + 1. Found after the review, reported as
+// left open by three fixes (an array of function values has element type
+// `void`): the C backend had no spelling for a function type that has no
+// declarator, wrote `typedef struct oak_arr_void_2 { void v[ 2 ]; }`, and
+// the C compiler stopped on `array has incomplete element type 'void'`.
+// finding: c-backend F12
+// roadmap: A13
+// probe: fixes/probes/batch6/g2-array-of-functions.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+inc: (x: i32): i32 = x + 1
+dec: (x: i32): i32 = x - 1
+
+main: (): i32 {
+  fs: [2](i32) -> i32 = [inc, dec]
+  fs[0](41)
+}

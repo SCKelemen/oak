@@ -1,0 +1,30 @@
+// A view is the argument of a generic sum where the borrow rules let a sum
+// hold one, as the result of a function over a region: `first` returns
+// `Opt[View[u8, R]]`, the caller binds it as `Opt[[]u8]`, and the match arm
+// reads the byte through the view. Found after the review, left open by
+// the fixes for `adt-patterns-records` F5: a view has no name, so the
+// instance had no symbol, the constructor had no resolution, and the C
+// compiler stopped on `use of undeclared identifier
+// 'OAK_UNRESOLVED_VARIANT'`.
+// finding: adt-patterns-records F5
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Opt[T]: type =
+  | Some: T
+  | None
+
+first[R]: (src: View[u8, R]): Opt[View[u8, R]] = len(src) == u32(0) ? { .None } | { .Some(subslice(src, u32(0), u32(1))) }
+
+pick: (data: []u8): u8 {
+  o: Opt[[]u8] = first(data)
+  o ?
+  | .Some(v) => v[0]
+  | .None => u8(0)
+}
+
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 42, 2, 3, 4 }
+  i32(pick(view(&data)))
+}

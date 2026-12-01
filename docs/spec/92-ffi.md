@@ -595,7 +595,8 @@ What the proven shape buys:
   is C-callable as is. `oak build --header out.h` (`Compilation.EmitHeader()`)
   emits the C header of the exported surface: the generated C's typedefs,
   every declared type in dependency order with its layout assertions —
-  records, tagged unions, array wrappers, views and spans — emitted by the
+  records, tagged unions, array wrappers, views and spans, and the pointer
+  type of a function-typed element (`90-backend.md` §9) — emitted by the
   same emitters as the C file so the two cannot disagree, and one prototype
   per `pub` function (private functions, helpers, globals, and bodies are not
   part of the surface). A consumer includes the header and links the

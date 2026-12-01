@@ -1526,7 +1526,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		if param.Variadic {
 			// The body sees a read-only view of the caller-owned argument
 			// array (docs/spec/10-syntax.md, variadic parameters).
-			viewType := cg.emitViewType(cg.parseTypeExpression(param.Type))
+			viewType := cg.emitViewType(cg.elementCType(param.Type))
 			cg.write(fmt.Sprintf("%s %s", viewType, cg.cVariable(param.Name.Value)))
 		} else {
 			cg.write(cg.cParameter(param.Type, param.Name.Value))
@@ -2171,7 +2171,7 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 					element, known = typechecker.ArgumentSpelling(view.ElementType)
 				}
 				if known {
-					cg.emitViewType(cg.parseTypeExpression(element))
+					cg.emitViewType(cg.elementCType(element))
 				}
 			}
 			return
@@ -2195,7 +2195,7 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 		}
 		for _, param := range fn.Parameters {
 			if param.Variadic {
-				cg.emitViewType(cg.parseTypeExpression(param.Type))
+				cg.emitViewType(cg.elementCType(param.Type))
 			}
 		}
 	}
@@ -2226,15 +2226,15 @@ func (cg *CodeGenerator) classifyContainer(typeExpr ast.Expression) localContain
 			return localContainer{
 				kind:        containerOwnedArray,
 				length:      index.Value,
-				element:     cg.parseTypeExpression(t.Left),
+				element:     cg.elementCType(t.Left),
 				elementType: t.Left,
 			}
 		case *ast.Identifier:
 			if index.Value == "" {
-				return localContainer{kind: containerView, element: cg.parseTypeExpression(t.Left), elementType: t.Left}
+				return localContainer{kind: containerView, element: cg.elementCType(t.Left), elementType: t.Left}
 			}
 			if index.Value == "*" {
-				return localContainer{kind: containerSpan, element: cg.parseTypeExpression(t.Left), elementType: t.Left}
+				return localContainer{kind: containerSpan, element: cg.elementCType(t.Left), elementType: t.Left}
 			}
 		}
 	}
@@ -2252,7 +2252,7 @@ func (cg *CodeGenerator) buildLocalTypes(fn *ast.FunctionStatement) map[string]l
 		if param.Variadic {
 			table[param.Name.Value] = localContainer{
 				kind:    containerView,
-				element: cg.parseTypeExpression(param.Type),
+				element: cg.elementCType(param.Type),
 			}
 			continue
 		}
@@ -3058,7 +3058,7 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 		}
 		for i, param := range fn.Parameters {
 			if param.Variadic {
-				viewType := cg.emitViewType(cg.parseTypeExpression(param.Type))
+				viewType := cg.emitViewType(cg.elementCType(param.Type))
 				cg.write(fmt.Sprintf("%s %s", viewType, cg.cVariable(param.Name.Value)))
 			} else {
 				cg.write(cg.cParameter(param.Type, param.Name.Value))
@@ -3095,7 +3095,7 @@ func (cg *CodeGenerator) cParameterList(fn *ast.FunctionStatement) string {
 	parts := make([]string, 0, len(fn.Parameters))
 	for _, param := range fn.Parameters {
 		if param.Variadic {
-			viewType := cg.emitViewType(cg.parseTypeExpression(param.Type))
+			viewType := cg.emitViewType(cg.elementCType(param.Type))
 			parts = append(parts, fmt.Sprintf("%s %s", viewType, cg.cVariable(param.Name.Value)))
 		} else {
 			parts = append(parts, cg.cParameter(param.Type, param.Name.Value))
@@ -3166,7 +3166,7 @@ func (cg *CodeGenerator) variadicCallee(name string) (*ast.FunctionStatement, bo
 func (cg *CodeGenerator) emitVariadicCall(fn *ast.FunctionStatement, call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
 	fixed := len(fn.Parameters) - 1
 	lastParam := fn.Parameters[fixed]
-	elementType := cg.parseTypeExpression(lastParam.Type)
+	elementType := cg.elementCType(lastParam.Type)
 	cg.output.WriteString(cg.cFunctionName(fn.Name.Value))
 	cg.emitVariadicArguments(fixed, elementType, call, tc)
 }
@@ -3231,7 +3231,7 @@ func ownedArrayParameter(typeExpr ast.Expression, cg *CodeGenerator) (element st
 	if !isLit {
 		return "", 0, false
 	}
-	return cg.parseTypeExpression(indexExpr.Left), intLit.Value, true
+	return cg.elementCType(indexExpr.Left), intLit.Value, true
 }
 
 // cFunctionPointer renders a named C declarator for an Oak function type.
@@ -5632,12 +5632,12 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 		if intLit, ok := indexExpr.Index.(*ast.IntegerLiteral); ok {
 			// Fixed-size array: [N]T is a wrapper-struct value
 			// (codegen/arrays.go), never a raw C array.
-			elementType := cg.parseTypeExpression(indexExpr.Left)
+			elementType := cg.elementCType(indexExpr.Left)
 			return cg.arrayTypeName(elementType, intLit.Value)
 		} else if marker, ok := indexExpr.Index.(*ast.Identifier); ok {
 			// The parser represents []T as IndexExpression{Left: T, Index: ""}
 			// and [*]T as IndexExpression{Left: T, Index: "*"}.
-			elementType := cg.parseTypeExpression(indexExpr.Left)
+			elementType := cg.elementCType(indexExpr.Left)
 			if marker.Value == "" {
 				return cg.emitViewType(elementType)
 			}

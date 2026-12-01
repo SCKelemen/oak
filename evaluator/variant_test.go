@@ -79,7 +79,7 @@ func (n namedVariants) VariantNames(expr *ast.VariantExpression) (symbol, declar
 // constructor of a generic sum type is a value of the declaration the
 // checker names (docs/spec/30-adts-patterns.md sections 1a and 2): the one
 // behind the instantiation's symbol, and the one it reports with no symbol
-// at all, as for `Opt[[2]u8]`, whose argument has no name. A second sum
+// at all, as for `Opt[{ a: u8 }]`, whose argument nothing names. A second sum
 // type owns the variant's name here, so a lookup by that name has no
 // answer; a symbol that is itself a declared type is that type.
 func TestContextualVariantTakesTheCheckedDeclaration(t *testing.T) {

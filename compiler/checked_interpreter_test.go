@@ -15,10 +15,10 @@ import "testing"
 // `CollectionError.Empty`.
 //
 // Here Tray and Slot share `Empty`, and Slot shares `Some` with Opt at
-// three instantiations: `Opt[u8]`, whose symbol the checker records, and
-// `Opt[[2]u8]` and `Opt[Opt[[2]u8]]`, which have no symbol because `[2]u8`
-// has no name. Each constructor must be built as the checker typed it for
-// main to return 42, through every helper.
+// three instantiations: `Opt[u8]`, and `Opt[[2]u8]` and `Opt[Opt[[2]u8]]`,
+// whose argument has no name and is identified by its spelling
+// (typechecker/structural_atoms.go). Each constructor must be built as the
+// checker typed it for main to return 42, through every helper.
 func TestHelpersInterpretWithTheCheckedTypes(t *testing.T) {
 	const program = `
 Opt[T]: type = Some: T | None

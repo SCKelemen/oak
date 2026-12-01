@@ -1189,6 +1189,39 @@ Skip`) is the same pointer as a member of the payload union. The
 constructor takes it, a match arm binds it, and the arm calls it through
 the binder.
 
+A function type that is an **element** has no name to write a declarator
+around. An owned array stores its elements, a view and a span point at
+them, their helpers return and take one, and a variadic parameter collects
+its arguments in a view: `fs: [2](i32) -> i32 = [inc, dec]`,
+`steps: [](u8) -> u8`, `rest: ...(u8) -> u8`. There the element is spelled
+by a typedef of the same pointer, written once at file scope the first time
+it is needed (`codegen/function_types.go`):
+
+```c
+typedef u8 (*oak_0fnptr_u8_to_u8)(u8);
+typedef struct oak_arr_oak_0fnptr_u8_to_u8_2 { oak_0fnptr_u8_to_u8 v[ 2 ]; } oak_arr_oak_0fnptr_u8_to_u8_2;
+```
+
+The name is `fnptr`, the C spellings of the parameters, `to` and the C
+spelling of the result, made a fragment as an element's is ("Container
+names", below), behind `oak_0`: a digit where an Oak name would start, so
+no function or type of a program is spelled like it. Two function types
+share the name exactly when their operands have the same C types. An
+operand that is itself a function type is named the same way, and a record
+or a sum among the operands that is defined further down is named ahead of
+its definition (§6c). The containers are named after the typedef as after
+any element. A function type that has a declarator keeps it, as a
+parameter, a local, a field and a payload, so the C of a program with no
+function-typed element is what it was; the two spellings are one C type,
+and a value passes between them unconverted. Before this an element of
+function type was spelled `void`, and a program that had one stopped in the
+C compiler.
+
+A function type as the **result** of a function is still emitted as
+`void`: `pick: (x: u8): (u8) -> u8`. A call the inliner replaces never
+reaches the C function. Any other call stops in the C compiler, and so
+does an owned array of such functions.
+
 A capturing closure requires an explicit environment representation whose storage lifetime has been established by ownership/effect analysis.
 
 The backend may not silently heap-promote escaping captures.
@@ -1325,8 +1358,9 @@ unless the emitter may define that spelling itself, and then
 `oak_0_<name>`. The digit sits where an Oak identifier would begin, so no
 Oak name produces an escaped spelling and nothing is reserved for it;
 lifted literals (`oak_0lit_<n>`), the labels of addressed globals
-(`oak_0g_<name>`) and methods (`oak_6Handle_merge`, §13) use the same
-device, and the underscore after the zero keeps the escape apart from
+(`oak_0g_<name>`), the pointer types of function-typed elements
+(`oak_0fnptr_u8_to_u8`, §9) and methods (`oak_6Handle_merge`, §13) use the
+same device, and the underscore after the zero keeps the escape apart from
 them. The spellings the emitter may define are
 
 - the helpers and built-in types with a fixed name: `assert`, `store`,
@@ -1427,8 +1461,9 @@ agree.
 unchanged. The elaborator's package-qualified names, the encoded names of
 specializations and the compiler's temporaries contain `__`
 (`oak_std__option_uor`, `oak__scrutinee_0`, `__oak_tail_0`), which no user
-identifier may (`83-modules.md` §7); a lifted literal and a method begin
-with a digit. Oak keywords (`struct`, `type`) cannot be identifiers at all.
+identifier may (`83-modules.md` §7); a lifted literal, the pointer type of
+a function-typed element and a method begin with a digit. Oak keywords
+(`struct`, `type`) cannot be identifiers at all.
 
 **Names the FFI binds** (`92-ffi.md` §2.3, §2.9) are C's own spellings and
 are never mapped. An export's wrapper is defined under its symbol. An
@@ -1840,7 +1875,8 @@ evaluated once, the helper traps unless `lo <= hi <= len`, and the result
 is the same struct, so the slice keeps its access mode
 (`50-borrowing.md` §7) whatever the element is: a scalar, a record or a
 tagged union of another package (`oak_slab__SlabSlot`), an atomic cell
-(`_Atomic u32`), a foreign pointer (`void *`).
+(`_Atomic u32`), a foreign pointer (`void *`), a function value
+(`oak_0fnptr_u8_to_u8`, §9).
 
 ## 13. Methods on ADT receivers
 

@@ -32,10 +32,13 @@ declared payload types. `Oak.Monomorphization` (Lean) proves substitution
 preserves the variant count and every tag in order — so the tag-guarded
 dispatch laws of `Oak.ADTSemantics` transfer to every instantiation — and
 that payloads are substituted exactly; both models are restated in Oak and decided by `oak prove` (`spec/oak/adts.oak`, `spec/oak/mono.oak`; `125-verification.md` §6.3). Templates themselves are never
-emitted; instantiations whose arguments cannot be named (views, functions)
-fail closed. An anonymous shape as an argument that a payload stores has
-no compiled representation either, and a compilation that lowers for the
-code generator refuses it (`90-backend.md` §5b).
+emitted. An argument that has no name of its own, an owned array, a view,
+a span or a function type, is identified by its spelling, and the
+instantiation is emitted like any other: `Opt[[4]u8]` is
+`oak_Opt_arr_u8_4` (`20-types.md` §11.2). An anonymous shape as an
+argument that a payload stores has no compiled representation, and a
+compilation that lowers for the code generator refuses it
+(`90-backend.md` §5b).
 The C shape of every emitted union — a
 fixed-width `u32` tag holding the declaration index, then the payload union,
 with its layout asserted at C compile time — is specified in `92-ffi.md`
@@ -67,9 +70,9 @@ the template (`20-types.md` §11.2). The symbol is never read back as text.
 `Label[A, B]` and `Label_A[B]` share the spelling `Label_A_B`, and a program
 may declare a `Wrap_u8` of its own beside `Wrap[u8]`
 (`prove/generic_instances_test.go`). An instantiation that has no symbol,
-because an argument cannot be named, has no such resolution: the
-interpreter takes its declaration from the checker's record of the
-constructor itself (§2).
+because nothing names its argument (an anonymous shape,
+`Opt[{ a: u8 }]`), has no such resolution: the interpreter takes its
+declaration from the checker's record of the constructor itself (§2).
 
 ## 2. Construction
 
@@ -95,7 +98,7 @@ behind `oak prove` and the REPL builds the shorthand as a value of the
 declaration the checker resolved; for a checked program it does not look the
 variant's name up among the sum types, where a second type with a variant of
 that name would leave it without an answer. This includes a constructor of
-an instantiation that no backend can name (`Opt[[2]u8]`, §1a): the
+an instantiation that no backend can name (`Opt[{ a: u8 }]`, §1a): the
 interpreter holds declarations, not instantiations, and evaluates it
 (`prove/variant_types_test.go`). Source that was never checked has no such
 record. There the interpreter accepts a variant name that exactly one sum

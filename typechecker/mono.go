@@ -32,7 +32,9 @@ type Instantiation struct {
 
 // MangledName is the instantiation's flat Oak-level name (the backend adds
 // its usual oak_ prefix). Built only from parser-validated identifiers and
-// the primitive table.
+// the primitive table. An argument that has no name, an array or a view or
+// a function type, stands in it as an identifier fragment
+// (structural_atoms.go): Opt[[4]u8] is Opt_arr_u8_4.
 func (inst Instantiation) MangledName() string {
 	if inst.symbol != "" {
 		return inst.symbol
@@ -40,7 +42,14 @@ func (inst Instantiation) MangledName() string {
 	if len(inst.Args) == 0 {
 		return inst.ADT
 	}
-	return inst.ADT + "_" + strings.Join(inst.Args, "_")
+	name := inst.ADT
+	for _, arg := range inst.Args {
+		if fragment, structural := structuralAtomFragment(arg); structural {
+			arg = fragment
+		}
+		name += "_" + arg
+	}
+	return name
 }
 
 // ChooseName keeps the customary spelling whenever it identifies this tuple.
@@ -251,6 +260,13 @@ func spellArgument(arg Type, instances map[string]RecordInstantiation) (ast.Expr
 		digits := strconv.FormatInt(constInt.Value, 10)
 		return &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: digits}, Value: constInt.Value}, true
 	}
+	// An array, a view, a span and a function type are spelled as the
+	// parser writes them, over the spellings of their components
+	// (structural_atoms.go).
+	component := func(inner Type) (ast.Expression, bool) { return spellArgument(inner, instances) }
+	if spelled, structural, ok := spellStructuralArgument(arg, component); structural {
+		return spelled, ok
+	}
 	atom, ok := typeAtom(arg)
 	if !ok {
 		return nil, false
@@ -258,10 +274,12 @@ func spellArgument(arg Type, instances map[string]RecordInstantiation) (ast.Expr
 	return &ast.Identifier{Value: atom}, true
 }
 
-// typeAtom flattens a concrete type argument into a name atom. Types the
-// v1 backend cannot mangle (arrays, views, spans, functions, anonymous
-// shapes, unresolved variables) report false, and the instantiation is not
-// recorded — the backend then fails closed rather than guessing.
+// typeAtom flattens a concrete type argument into a name atom. A type that
+// has no name reports false: an array, a view, a span and a function type,
+// which the argument of a generic type spells instead (typeArgumentAtom,
+// structural_atoms.go), and an anonymous shape and an unresolved variable,
+// which nothing names. An instantiation with such an argument is not
+// recorded, and the backend then fails closed rather than guessing.
 func typeAtom(argType Type) (string, bool) {
 	switch t := argType.(type) {
 	case *PrimitiveType:
@@ -321,7 +339,7 @@ func (tc *TypeChecker) adtInstantiationName(name string, args []Type, register b
 	}
 	atoms := make([]string, 0, len(args))
 	for _, arg := range args {
-		atom, ok := tc.argumentAtom(arg, register)
+		atom, ok := tc.typeArgumentAtom(arg, register)
 		if !ok {
 			return "", false
 		}
@@ -365,20 +383,9 @@ func (tc *TypeChecker) ADTApplicationName(expr ast.Expression) (string, bool) {
 	atoms := make([]string, 0, len(args))
 	for _, arg := range args {
 		var atom string
-		switch node := arg.(type) {
-		case *ast.Identifier:
-			atom = normalizePrimitiveName(node.Value)
-		case *ast.IntegerLiteral:
-			atom = strconv.FormatInt(node.Value, 10)
-		case *ast.IndexExpression:
-			atom, ok = tc.RefinementApplicationName(node)
-			if !ok {
-				atom, ok = tc.ADTApplicationName(node)
-			}
-			if !ok {
-				return "", false
-			}
-		default:
+		if literal, isConst := arg.(*ast.IntegerLiteral); isConst {
+			atom = strconv.FormatInt(literal.Value, 10)
+		} else if atom, ok = tc.applicationArgumentAtom(arg); !ok {
 			return "", false
 		}
 		atoms = append(atoms, atom)
