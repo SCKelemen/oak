@@ -16,6 +16,8 @@ func TestScaledAddend(t *testing.T) {
 		{"word subtraction", "i32", "base - i32(4) * x", "sub", 2},
 		{"wide subtraction", "u64", "base - x * u64(0x8000000000000000)", "sub", 63},
 		{"wide signed", "i64", "base + i64(0x100000000) * x", "add", 32},
+		{"compound", "u32", "base + x * (u32(2) + u32(2))", "", 0},
+		{"widened wrapped scale", "u32", "base + x * u32(u8(255) + u8(5))", "", 0},
 		{"nonpower", "u32", "base + x * u32(6)", "", 0},
 		{"narrow", "u16", "base + x * u16(4)", "", 0},
 		{"nonconstant scale", "u32", "base + x * base", "", 0},

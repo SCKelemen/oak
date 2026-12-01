@@ -8013,15 +8013,35 @@ func (g *generator) scaledAddend(expr ast.Expression, typ scalar) (ast.Expressio
 		return nil, 0, false
 	}
 	index := product.Left
-	scale, constant := g.constantOperand(product.Right, typ)
+	scale, constant := g.literalScale(product.Right, typ)
 	if !constant {
 		index = product.Right
-		scale, constant = g.constantOperand(product.Left, typ)
+		scale, constant = g.literalScale(product.Left, typ)
 	}
 	if !constant || scale < 2 || scale > mask64(typ.bits) || scale&(scale-1) != 0 {
 		return nil, 0, false
 	}
 	return index, int64(bits.TrailingZeros64(scale)), true
+}
+
+// Only skip an operand whose bits come directly from a checked literal or
+// a named constant. A compound scale must retain its own Oak arithmetic.
+func (g *generator) literalScale(expr ast.Expression, typ scalar) (uint64, bool) {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		if c, ok := g.constantOf(e.Value); ok && scalars[c.Type] == typ {
+			return c.Value & mask64(typ.bits), true
+		}
+	case *ast.IntegerLiteral:
+		return g.constantOperand(expr, typ)
+	case *ast.InvocationExpression:
+		if id, ok := e.Function.(*ast.Identifier); ok && scalars[id.Value] == typ && len(e.Arguments) == 1 {
+			if _, literal := e.Arguments[0].(*ast.IntegerLiteral); literal {
+				return g.constantOperand(expr, typ)
+			}
+		}
+	}
+	return 0, false
 }
 
 // addSubImmediate spells the constant field shared by AArch64 add, sub, and

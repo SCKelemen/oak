@@ -6802,7 +6802,7 @@ For a full-width 32- or 64-bit integer expression `base + index * 2^k` or
 of `add` or `sub`. The operand before the product is evaluated first. The
 scale can occur on either side of the multiplication. The selector checks
 that the multiplication has the enclosing operation's width and that the
-constant is a representable power of two greater than one. The underlying
+literal or named constant is a representable power of two greater than one. The underlying
 modular identity is `Oak.StrengthReduction.scaled_add_sub`.
 
 **Vector block loads (2026-09-16, AArch64 lane;
