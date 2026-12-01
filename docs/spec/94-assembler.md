@@ -6109,6 +6109,13 @@ without asking the assembler checker to rediscover source arithmetic, while
 stale, forged, retargeted, or ambiguous references fail closed
 (`compiler/e2e_native_fact_transport_test.go`).
 
+An unsigned integer guard `x > 0` or `x <= 0` branches directly on
+the width-matched W or X register using `cbz` or `cbnz`. The branch
+preserves NZCV. Both successors require a fresh flag producer before
+reusing facts from this comparison. The decoded-word theorem
+`Oak.AArch64ZeroBranch.checked_step` relates the target and fall-through
+PCs to the source condition for every input word and flag state.
+
 **Condition selection (2026-09-15, AArch64 lane).** Four selections in
 the lowering of conditions and compares, each the mechanical layer's
 (`90-backend.md` §16 rule 2) and each gated by the verifier as every body

@@ -1,0 +1,12 @@
+// A store into a value that has no name reaches no binding where code is
+// generated: the value of the conditional is held in a temporary
+// (docs/spec/90-backend.md section 5b). The interpreter stores into the
+// array the conditional selects, and what the store means is not settled;
+// a compilation that generates code refuses it before C emission.
+main: (): i32 {
+  flag: Bool = true
+  a: [2]u8 = [1, 2]
+  b: [2]u8 = [3, 4]
+  (flag ? a | b)[0] = u8(9)
+  i32(a[0])
+}
