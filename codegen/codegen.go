@@ -1498,7 +1498,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// Determine return type
 	returnType := "void"
 	if fn.ReturnType != nil {
-		returnType = cg.parseTypeExpression(fn.ReturnType)
+		returnType = cg.resultCType(fn.ReturnType)
 	}
 
 	// Emit function signature (C style: space inside parentheses)
@@ -2187,6 +2187,10 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 				cg.emitSpanType(cg.scalarCastElement(cast))
 			}
 		}
+	}, func(result ast.Expression) {
+		// A function type that is a result is named here, at file scope,
+		// before any prototype writes it (resultCType).
+		cg.resultCType(result)
 	})
 	for _, stmt := range program.Statements {
 		fn, isFunction := stmt.(*ast.FunctionStatement)
@@ -3041,7 +3045,7 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 			cg.emitExternPrototype(fn)
 			continue
 		}
-		returnType := cg.parseTypeExpression(fn.ReturnType)
+		returnType := cg.resultCType(fn.ReturnType)
 		attribute := ""
 		if feature, isRealization := cg.realizationFeature[fn.Name.Value]; isRealization && fn.Receiver == nil {
 			cg.write(fmt.Sprintf("#if (%s) && (defined(%s) || %s)\n", dispatchArchCondition(feature.Arch), feature.BaselineMacro, dispatchMacro(feature)))
@@ -3128,7 +3132,7 @@ func (cg *CodeGenerator) emitExportWrappers(program *ast.Program) {
 		}
 		returnType := "void"
 		if fn.ReturnType != nil {
-			returnType = cg.parseTypeExpression(fn.ReturnType)
+			returnType = cg.resultCType(fn.ReturnType)
 		}
 		args := make([]string, 0, len(fn.Parameters))
 		for _, param := range fn.Parameters {
@@ -3829,7 +3833,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	engine := "oak_tramp_" + strings.Join(members, "_")
 	stateType := engine + "_state"
 	first := cg.programFunctions[members[0]]
-	returnType := cg.parseTypeExpression(first.ReturnType)
+	returnType := cg.resultCType(first.ReturnType)
 	slots := !cg.sharedParameterNames(members)
 
 	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(members, ", ")))
