@@ -361,8 +361,12 @@ and Oak has no target constant for it.
 (the language refuses), and unlocking is not checked against the locking
 thread. The cheap misuses trap: unlocking an unlocked `Mutex`, `SpinLock`
 or `RwMutex`, releasing a semaphore past 2^32 − 1 permits, a wait group
-count below zero, completing a once that is not running, an unbalanced
-sequence write. There is no poisoning.
+count past 2^31 − 1 or below zero, counting a reader when 2^28 are counted,
+completing a once that is not running, an unbalanced sequence write. A
+trap does not first publish a state that lets another thread in: the check
+is made on the value a compare-exchange then replaces, or (the two reader
+fetch-adds) the word left behind is shown to admit nobody. There is no
+poisoning.
 
 **Under contention.** No primitive is fair: a running thread may take a
 lock ahead of the waiter that was just woken, so progress is guaranteed
