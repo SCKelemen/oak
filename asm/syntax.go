@@ -100,14 +100,17 @@ const (
 )
 
 // The float intrinsics the lowering knows: the bit operations, and the
-// operation terms sqrt, fma, min_num, and max_num (asm/floats_lowering.go);
+// operation terms sqrt, fma, min_num, and max_num (asm/floats_lowering.go),
+// and the rounding intrinsics, which only the lowering written in Oak
+// applies (prove/solver/lower.oak FI_FLOOR through FI_ROUND_EVEN);
 // synFloatArity is each code's argument count.
 var synFloatIntrinsics = map[string]uint32{
 	"abs": 0, "copysign": 1, "is_nan": 2, "is_finite": 3, "is_infinite": 4, "is_normal": 5, "total_order": 6, "min": 7, "max": 8,
 	"sqrt": 9, "fma": 10, "min_num": 11, "max_num": 12,
+	"floor": 13, "ceil": 14, "trunc": 15, "round": 16, "round_even": 17,
 }
 
-var synFloatArity = map[uint32]int{0: 1, 1: 2, 2: 1, 3: 1, 4: 1, 5: 1, 6: 2, 7: 2, 8: 2, 9: 1, 10: 3, 11: 2, 12: 2}
+var synFloatArity = map[uint32]int{0: 1, 1: 2, 2: 1, 3: 1, 4: 1, 5: 1, 6: 2, 7: 2, 8: 2, 9: 1, 10: 3, 11: 2, 12: 2, 13: 1, 14: 1, 15: 1, 16: 1, 17: 1}
 
 const (
 	synKindScalar = 0

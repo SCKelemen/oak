@@ -88,9 +88,17 @@ FOP_SDIV: u32 = 15
 // lowering never builds them.
 FOP_RV_UDIV: u32 = 16
 FOP_RV_SDIV: u32 = 17
+// The rounding intrinsics (docs/spec/20-types.md section 11.3.3: floor,
+// ceil, trunc, round with ties away from zero, round_even), as Arm names
+// them; only the Oak lowering builds them.
+FOP_FRINTM: u32 = 18
+FOP_FRINTP: u32 = 19
+FOP_FRINTZ: u32 = 20
+FOP_FRINTA: u32 = 21
+FOP_FRINTN: u32 = 22
 
 // fop_arity is an operation's operand count.
-fop_arity: (op: u32): u32 = op == FOP_FMA ? { u32(3) } | { (op == FOP_FSQRT || (op >= FOP_FCVT && op <= FOP_FCVTZU)) ? { u32(1) } | { u32(2) } }
+fop_arity: (op: u32): u32 = op == FOP_FMA ? { u32(3) } | { (op == FOP_FSQRT || (op >= FOP_FCVT && op <= FOP_FCVTZU) || (op >= FOP_FRINTM && op <= FOP_FRINTN)) ? { u32(1) } | { u32(2) } }
 
 // The select slot key of an operation at a width: apart from every span's
 // (the spans are numbered from 0).
@@ -1423,7 +1431,7 @@ problem_shape_valid: (l: Layout, p: []u32): Bool {
       } | {
       kind == KIND_ITE ? { ok = ok && a < t && b < t && c < t } | {
       kind == KIND_SELECT ? { ok = ok && a < t } | {
-      kind == KIND_FLOAT ? { ok = ok && a < t && op <= FOP_RV_SDIV && (fop_arity(op) < u32(2) || b < t) && (fop_arity(op) < u32(3) || c < t) } | {
+      kind == KIND_FLOAT ? { ok = ok && a < t && op <= FOP_FRINTN && (fop_arity(op) < u32(2) || b < t) && (fop_arity(op) < u32(3) || c < t) } | {
       kind == KIND_QUANT ? { ok = ok && a < t && term_vlo(p, t) < leaves && op <= u32(1) } | { }
       } } } } } } }
       t = t + u32(1)
