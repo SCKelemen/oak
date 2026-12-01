@@ -125,11 +125,12 @@ operation.
 **Every combination of argument types.** A callee of two or three
 operands is not only asked for with one type for all its arguments. Every
 callee the checker accepted with two or three operands, and every name it
-calls a builtin, is asked again with every combination of the scalar
-types: 216 callees, 55,769 combinations. The checker accepts 107 with a
-scalar result: 89 give every argument one type, and 18 are an intrinsic
-with an `f32` beside an `f64`, where the narrower argument widens
-(`copysign(f64, f32)`, `fma(f32, f64, f64)`). Those are the family
+calls a builtin, is asked with every combination of the scalar types: 216
+callees, 59,136 combinations, 58,216 of them beyond the calls of one type
+above. The checker accepts 107 with a scalar result: the 89 that give
+every argument one type, which those calls had found, and 18 that are an
+intrinsic with an `f32` beside an `f64`, where the narrower argument
+widens (`copysign(f64, f32)`, `fma(f32, f64, f64)`). Those are the family
 `float-intrinsics-mixed`. Nothing else is off that diagonal: the
 instruction functions and the checked arithmetic take exactly the types
 they declare. The operators are asked for between every two types above,

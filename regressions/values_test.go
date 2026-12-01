@@ -72,8 +72,8 @@ func TestValueOperations(t *testing.T) {
 			parts = append(parts, fmt.Sprintf("%s %d", family, counts[family]))
 		}
 		t.Logf("%d operations: %s; %d more are accepted and left out by their result type", len(ops), strings.Join(parts, ", "), len(outside))
-		t.Logf("argument types: of %d callees of two or three operands, %d combinations tried, %d accepted, %d of them with every argument at one type and %d with two types",
-			argumentTypes.templates, argumentTypes.tried, argumentTypes.accepted, argumentTypes.diagonal, argumentTypes.accepted-argumentTypes.diagonal)
+		t.Logf("argument types: %d callees of two or three operands at every combination of the scalar types are %d combinations, %d of them not asked by the calls of one type; the checker accepts %d with a scalar result, %d of which those calls had found and %d of which give every argument one type",
+			argumentTypes.templates, argumentTypes.tried, argumentTypes.asked, argumentTypes.accepted, argumentTypes.already, argumentTypes.oneType)
 		return
 	}
 	recorded := map[string]bool{}
