@@ -1,0 +1,2 @@
+# The value differential: what the specification says about the lines of
+# ledger.tsv (README.md, "When the lanes disagree"). Written by hand.

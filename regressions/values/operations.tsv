@@ -1,0 +1,850 @@
+# The value differential: the builtin operations on scalars that the type
+# checker accepts, as the suite asked it (README.md). Written by
+# OAK_REGRESSIONS_VALUES=update go test ./regressions -run TestValueOperations
+# and held to the checker by that test.
+# family	operation	result
+bool	!Bool	Bool
+bool	Bool != Bool	Bool
+bool	Bool && Bool	Bool
+bool	Bool == Bool	Bool
+bool	Bool || Bool	Bool
+integer-operators	-i16	i16
+integer-operators	-i32	i32
+integer-operators	-i64	i64
+integer-operators	-i8	i8
+integer-operators	-u128	u128
+integer-operators	-u16	u16
+integer-operators	-u32	u32
+integer-operators	-u64	u64
+integer-operators	-u8	u8
+integer-operators	^u128	u128
+integer-operators	^u16	u16
+integer-operators	^u32	u32
+integer-operators	^u64	u64
+integer-operators	^u8	u8
+integer-operators	i16 != i16	Bool
+integer-operators	i16 % i16	i16
+integer-operators	i16 * i16	i16
+integer-operators	i16 + i16	i16
+integer-operators	i16 - i16	i16
+integer-operators	i16 / i16	i16
+integer-operators	i16 < i16	Bool
+integer-operators	i16 <= i16	Bool
+integer-operators	i16 == i16	Bool
+integer-operators	i16 > i16	Bool
+integer-operators	i16 >= i16	Bool
+integer-operators	i32 != i32	Bool
+integer-operators	i32 % i32	i32
+integer-operators	i32 * i32	i32
+integer-operators	i32 + i32	i32
+integer-operators	i32 - i32	i32
+integer-operators	i32 / i32	i32
+integer-operators	i32 < i32	Bool
+integer-operators	i32 <= i32	Bool
+integer-operators	i32 == i32	Bool
+integer-operators	i32 > i32	Bool
+integer-operators	i32 >= i32	Bool
+integer-operators	i64 != i64	Bool
+integer-operators	i64 % i64	i64
+integer-operators	i64 * i64	i64
+integer-operators	i64 + i64	i64
+integer-operators	i64 - i64	i64
+integer-operators	i64 / i64	i64
+integer-operators	i64 < i64	Bool
+integer-operators	i64 <= i64	Bool
+integer-operators	i64 == i64	Bool
+integer-operators	i64 > i64	Bool
+integer-operators	i64 >= i64	Bool
+integer-operators	i8 != i8	Bool
+integer-operators	i8 % i8	i8
+integer-operators	i8 * i8	i8
+integer-operators	i8 + i8	i8
+integer-operators	i8 - i8	i8
+integer-operators	i8 / i8	i8
+integer-operators	i8 < i8	Bool
+integer-operators	i8 <= i8	Bool
+integer-operators	i8 == i8	Bool
+integer-operators	i8 > i8	Bool
+integer-operators	i8 >= i8	Bool
+integer-operators	u128 != u128	Bool
+integer-operators	u128 % u128	u128
+integer-operators	u128 & u128	u128
+integer-operators	u128 * u128	u128
+integer-operators	u128 + u128	u128
+integer-operators	u128 - u128	u128
+integer-operators	u128 / u128	u128
+integer-operators	u128 < u128	Bool
+integer-operators	u128 << u128	u128
+integer-operators	u128 <= u128	Bool
+integer-operators	u128 == u128	Bool
+integer-operators	u128 > u128	Bool
+integer-operators	u128 >= u128	Bool
+integer-operators	u128 >> u128	u128
+integer-operators	u128 ^ u128	u128
+integer-operators	u128 | u128	u128
+integer-operators	u16 != u16	Bool
+integer-operators	u16 % u16	u16
+integer-operators	u16 & u16	u16
+integer-operators	u16 * u16	u16
+integer-operators	u16 + u16	u16
+integer-operators	u16 - u16	u16
+integer-operators	u16 / u16	u16
+integer-operators	u16 < u16	Bool
+integer-operators	u16 << u16	u16
+integer-operators	u16 <= u16	Bool
+integer-operators	u16 == u16	Bool
+integer-operators	u16 > u16	Bool
+integer-operators	u16 >= u16	Bool
+integer-operators	u16 >> u16	u16
+integer-operators	u16 ^ u16	u16
+integer-operators	u16 | u16	u16
+integer-operators	u32 != u32	Bool
+integer-operators	u32 % u32	u32
+integer-operators	u32 & u32	u32
+integer-operators	u32 * u32	u32
+integer-operators	u32 + u32	u32
+integer-operators	u32 - u32	u32
+integer-operators	u32 / u32	u32
+integer-operators	u32 < u32	Bool
+integer-operators	u32 << u32	u32
+integer-operators	u32 <= u32	Bool
+integer-operators	u32 == u32	Bool
+integer-operators	u32 > u32	Bool
+integer-operators	u32 >= u32	Bool
+integer-operators	u32 >> u32	u32
+integer-operators	u32 ^ u32	u32
+integer-operators	u32 | u32	u32
+integer-operators	u64 != u64	Bool
+integer-operators	u64 % u64	u64
+integer-operators	u64 & u64	u64
+integer-operators	u64 * u64	u64
+integer-operators	u64 + u64	u64
+integer-operators	u64 - u64	u64
+integer-operators	u64 / u64	u64
+integer-operators	u64 < u64	Bool
+integer-operators	u64 << u64	u64
+integer-operators	u64 <= u64	Bool
+integer-operators	u64 == u64	Bool
+integer-operators	u64 > u64	Bool
+integer-operators	u64 >= u64	Bool
+integer-operators	u64 >> u64	u64
+integer-operators	u64 ^ u64	u64
+integer-operators	u64 | u64	u64
+integer-operators	u8 != u8	Bool
+integer-operators	u8 % u8	u8
+integer-operators	u8 & u8	u8
+integer-operators	u8 * u8	u8
+integer-operators	u8 + u8	u8
+integer-operators	u8 - u8	u8
+integer-operators	u8 / u8	u8
+integer-operators	u8 < u8	Bool
+integer-operators	u8 << u8	u8
+integer-operators	u8 <= u8	Bool
+integer-operators	u8 == u8	Bool
+integer-operators	u8 > u8	Bool
+integer-operators	u8 >= u8	Bool
+integer-operators	u8 >> u8	u8
+integer-operators	u8 ^ u8	u8
+integer-operators	u8 | u8	u8
+integer-operators-mixed	i16 != i32	Bool
+integer-operators-mixed	i16 != i64	Bool
+integer-operators-mixed	i16 != i8	Bool
+integer-operators-mixed	i16 % i32	i32
+integer-operators-mixed	i16 % i64	i64
+integer-operators-mixed	i16 % i8	i16
+integer-operators-mixed	i16 * i32	i32
+integer-operators-mixed	i16 * i64	i64
+integer-operators-mixed	i16 * i8	i16
+integer-operators-mixed	i16 + i32	i32
+integer-operators-mixed	i16 + i64	i64
+integer-operators-mixed	i16 + i8	i16
+integer-operators-mixed	i16 - i32	i32
+integer-operators-mixed	i16 - i64	i64
+integer-operators-mixed	i16 - i8	i16
+integer-operators-mixed	i16 / i32	i32
+integer-operators-mixed	i16 / i64	i64
+integer-operators-mixed	i16 / i8	i16
+integer-operators-mixed	i16 < i32	Bool
+integer-operators-mixed	i16 < i64	Bool
+integer-operators-mixed	i16 < i8	Bool
+integer-operators-mixed	i16 <= i32	Bool
+integer-operators-mixed	i16 <= i64	Bool
+integer-operators-mixed	i16 <= i8	Bool
+integer-operators-mixed	i16 == i32	Bool
+integer-operators-mixed	i16 == i64	Bool
+integer-operators-mixed	i16 == i8	Bool
+integer-operators-mixed	i16 > i32	Bool
+integer-operators-mixed	i16 > i64	Bool
+integer-operators-mixed	i16 > i8	Bool
+integer-operators-mixed	i16 >= i32	Bool
+integer-operators-mixed	i16 >= i64	Bool
+integer-operators-mixed	i16 >= i8	Bool
+integer-operators-mixed	i32 != i16	Bool
+integer-operators-mixed	i32 != i64	Bool
+integer-operators-mixed	i32 != i8	Bool
+integer-operators-mixed	i32 % i16	i32
+integer-operators-mixed	i32 % i64	i64
+integer-operators-mixed	i32 % i8	i32
+integer-operators-mixed	i32 * i16	i32
+integer-operators-mixed	i32 * i64	i64
+integer-operators-mixed	i32 * i8	i32
+integer-operators-mixed	i32 + i16	i32
+integer-operators-mixed	i32 + i64	i64
+integer-operators-mixed	i32 + i8	i32
+integer-operators-mixed	i32 - i16	i32
+integer-operators-mixed	i32 - i64	i64
+integer-operators-mixed	i32 - i8	i32
+integer-operators-mixed	i32 / i16	i32
+integer-operators-mixed	i32 / i64	i64
+integer-operators-mixed	i32 / i8	i32
+integer-operators-mixed	i32 < i16	Bool
+integer-operators-mixed	i32 < i64	Bool
+integer-operators-mixed	i32 < i8	Bool
+integer-operators-mixed	i32 <= i16	Bool
+integer-operators-mixed	i32 <= i64	Bool
+integer-operators-mixed	i32 <= i8	Bool
+integer-operators-mixed	i32 == i16	Bool
+integer-operators-mixed	i32 == i64	Bool
+integer-operators-mixed	i32 == i8	Bool
+integer-operators-mixed	i32 > i16	Bool
+integer-operators-mixed	i32 > i64	Bool
+integer-operators-mixed	i32 > i8	Bool
+integer-operators-mixed	i32 >= i16	Bool
+integer-operators-mixed	i32 >= i64	Bool
+integer-operators-mixed	i32 >= i8	Bool
+integer-operators-mixed	i64 != i16	Bool
+integer-operators-mixed	i64 != i32	Bool
+integer-operators-mixed	i64 != i8	Bool
+integer-operators-mixed	i64 % i16	i64
+integer-operators-mixed	i64 % i32	i64
+integer-operators-mixed	i64 % i8	i64
+integer-operators-mixed	i64 * i16	i64
+integer-operators-mixed	i64 * i32	i64
+integer-operators-mixed	i64 * i8	i64
+integer-operators-mixed	i64 + i16	i64
+integer-operators-mixed	i64 + i32	i64
+integer-operators-mixed	i64 + i8	i64
+integer-operators-mixed	i64 - i16	i64
+integer-operators-mixed	i64 - i32	i64
+integer-operators-mixed	i64 - i8	i64
+integer-operators-mixed	i64 / i16	i64
+integer-operators-mixed	i64 / i32	i64
+integer-operators-mixed	i64 / i8	i64
+integer-operators-mixed	i64 < i16	Bool
+integer-operators-mixed	i64 < i32	Bool
+integer-operators-mixed	i64 < i8	Bool
+integer-operators-mixed	i64 <= i16	Bool
+integer-operators-mixed	i64 <= i32	Bool
+integer-operators-mixed	i64 <= i8	Bool
+integer-operators-mixed	i64 == i16	Bool
+integer-operators-mixed	i64 == i32	Bool
+integer-operators-mixed	i64 == i8	Bool
+integer-operators-mixed	i64 > i16	Bool
+integer-operators-mixed	i64 > i32	Bool
+integer-operators-mixed	i64 > i8	Bool
+integer-operators-mixed	i64 >= i16	Bool
+integer-operators-mixed	i64 >= i32	Bool
+integer-operators-mixed	i64 >= i8	Bool
+integer-operators-mixed	i8 != i16	Bool
+integer-operators-mixed	i8 != i32	Bool
+integer-operators-mixed	i8 != i64	Bool
+integer-operators-mixed	i8 % i16	i16
+integer-operators-mixed	i8 % i32	i32
+integer-operators-mixed	i8 % i64	i64
+integer-operators-mixed	i8 * i16	i16
+integer-operators-mixed	i8 * i32	i32
+integer-operators-mixed	i8 * i64	i64
+integer-operators-mixed	i8 + i16	i16
+integer-operators-mixed	i8 + i32	i32
+integer-operators-mixed	i8 + i64	i64
+integer-operators-mixed	i8 - i16	i16
+integer-operators-mixed	i8 - i32	i32
+integer-operators-mixed	i8 - i64	i64
+integer-operators-mixed	i8 / i16	i16
+integer-operators-mixed	i8 / i32	i32
+integer-operators-mixed	i8 / i64	i64
+integer-operators-mixed	i8 < i16	Bool
+integer-operators-mixed	i8 < i32	Bool
+integer-operators-mixed	i8 < i64	Bool
+integer-operators-mixed	i8 <= i16	Bool
+integer-operators-mixed	i8 <= i32	Bool
+integer-operators-mixed	i8 <= i64	Bool
+integer-operators-mixed	i8 == i16	Bool
+integer-operators-mixed	i8 == i32	Bool
+integer-operators-mixed	i8 == i64	Bool
+integer-operators-mixed	i8 > i16	Bool
+integer-operators-mixed	i8 > i32	Bool
+integer-operators-mixed	i8 > i64	Bool
+integer-operators-mixed	i8 >= i16	Bool
+integer-operators-mixed	i8 >= i32	Bool
+integer-operators-mixed	i8 >= i64	Bool
+integer-operators-mixed	u128 != u16	Bool
+integer-operators-mixed	u128 != u32	Bool
+integer-operators-mixed	u128 != u64	Bool
+integer-operators-mixed	u128 != u8	Bool
+integer-operators-mixed	u128 % u16	u128
+integer-operators-mixed	u128 % u32	u128
+integer-operators-mixed	u128 % u64	u128
+integer-operators-mixed	u128 % u8	u128
+integer-operators-mixed	u128 * u16	u128
+integer-operators-mixed	u128 * u32	u128
+integer-operators-mixed	u128 * u64	u128
+integer-operators-mixed	u128 * u8	u128
+integer-operators-mixed	u128 + u16	u128
+integer-operators-mixed	u128 + u32	u128
+integer-operators-mixed	u128 + u64	u128
+integer-operators-mixed	u128 + u8	u128
+integer-operators-mixed	u128 - u16	u128
+integer-operators-mixed	u128 - u32	u128
+integer-operators-mixed	u128 - u64	u128
+integer-operators-mixed	u128 - u8	u128
+integer-operators-mixed	u128 / u16	u128
+integer-operators-mixed	u128 / u32	u128
+integer-operators-mixed	u128 / u64	u128
+integer-operators-mixed	u128 / u8	u128
+integer-operators-mixed	u128 < u16	Bool
+integer-operators-mixed	u128 < u32	Bool
+integer-operators-mixed	u128 < u64	Bool
+integer-operators-mixed	u128 < u8	Bool
+integer-operators-mixed	u128 <= u16	Bool
+integer-operators-mixed	u128 <= u32	Bool
+integer-operators-mixed	u128 <= u64	Bool
+integer-operators-mixed	u128 <= u8	Bool
+integer-operators-mixed	u128 == u16	Bool
+integer-operators-mixed	u128 == u32	Bool
+integer-operators-mixed	u128 == u64	Bool
+integer-operators-mixed	u128 == u8	Bool
+integer-operators-mixed	u128 > u16	Bool
+integer-operators-mixed	u128 > u32	Bool
+integer-operators-mixed	u128 > u64	Bool
+integer-operators-mixed	u128 > u8	Bool
+integer-operators-mixed	u128 >= u16	Bool
+integer-operators-mixed	u128 >= u32	Bool
+integer-operators-mixed	u128 >= u64	Bool
+integer-operators-mixed	u128 >= u8	Bool
+integer-operators-mixed	u16 != u128	Bool
+integer-operators-mixed	u16 != u32	Bool
+integer-operators-mixed	u16 != u64	Bool
+integer-operators-mixed	u16 != u8	Bool
+integer-operators-mixed	u16 % u128	u128
+integer-operators-mixed	u16 % u32	u32
+integer-operators-mixed	u16 % u64	u64
+integer-operators-mixed	u16 % u8	u16
+integer-operators-mixed	u16 * u128	u128
+integer-operators-mixed	u16 * u32	u32
+integer-operators-mixed	u16 * u64	u64
+integer-operators-mixed	u16 * u8	u16
+integer-operators-mixed	u16 + u128	u128
+integer-operators-mixed	u16 + u32	u32
+integer-operators-mixed	u16 + u64	u64
+integer-operators-mixed	u16 + u8	u16
+integer-operators-mixed	u16 - u128	u128
+integer-operators-mixed	u16 - u32	u32
+integer-operators-mixed	u16 - u64	u64
+integer-operators-mixed	u16 - u8	u16
+integer-operators-mixed	u16 / u128	u128
+integer-operators-mixed	u16 / u32	u32
+integer-operators-mixed	u16 / u64	u64
+integer-operators-mixed	u16 / u8	u16
+integer-operators-mixed	u16 < u128	Bool
+integer-operators-mixed	u16 < u32	Bool
+integer-operators-mixed	u16 < u64	Bool
+integer-operators-mixed	u16 < u8	Bool
+integer-operators-mixed	u16 <= u128	Bool
+integer-operators-mixed	u16 <= u32	Bool
+integer-operators-mixed	u16 <= u64	Bool
+integer-operators-mixed	u16 <= u8	Bool
+integer-operators-mixed	u16 == u128	Bool
+integer-operators-mixed	u16 == u32	Bool
+integer-operators-mixed	u16 == u64	Bool
+integer-operators-mixed	u16 == u8	Bool
+integer-operators-mixed	u16 > u128	Bool
+integer-operators-mixed	u16 > u32	Bool
+integer-operators-mixed	u16 > u64	Bool
+integer-operators-mixed	u16 > u8	Bool
+integer-operators-mixed	u16 >= u128	Bool
+integer-operators-mixed	u16 >= u32	Bool
+integer-operators-mixed	u16 >= u64	Bool
+integer-operators-mixed	u16 >= u8	Bool
+integer-operators-mixed	u32 != u128	Bool
+integer-operators-mixed	u32 != u16	Bool
+integer-operators-mixed	u32 != u64	Bool
+integer-operators-mixed	u32 != u8	Bool
+integer-operators-mixed	u32 % u128	u128
+integer-operators-mixed	u32 % u16	u32
+integer-operators-mixed	u32 % u64	u64
+integer-operators-mixed	u32 % u8	u32
+integer-operators-mixed	u32 * u128	u128
+integer-operators-mixed	u32 * u16	u32
+integer-operators-mixed	u32 * u64	u64
+integer-operators-mixed	u32 * u8	u32
+integer-operators-mixed	u32 + u128	u128
+integer-operators-mixed	u32 + u16	u32
+integer-operators-mixed	u32 + u64	u64
+integer-operators-mixed	u32 + u8	u32
+integer-operators-mixed	u32 - u128	u128
+integer-operators-mixed	u32 - u16	u32
+integer-operators-mixed	u32 - u64	u64
+integer-operators-mixed	u32 - u8	u32
+integer-operators-mixed	u32 / u128	u128
+integer-operators-mixed	u32 / u16	u32
+integer-operators-mixed	u32 / u64	u64
+integer-operators-mixed	u32 / u8	u32
+integer-operators-mixed	u32 < u128	Bool
+integer-operators-mixed	u32 < u16	Bool
+integer-operators-mixed	u32 < u64	Bool
+integer-operators-mixed	u32 < u8	Bool
+integer-operators-mixed	u32 <= u128	Bool
+integer-operators-mixed	u32 <= u16	Bool
+integer-operators-mixed	u32 <= u64	Bool
+integer-operators-mixed	u32 <= u8	Bool
+integer-operators-mixed	u32 == u128	Bool
+integer-operators-mixed	u32 == u16	Bool
+integer-operators-mixed	u32 == u64	Bool
+integer-operators-mixed	u32 == u8	Bool
+integer-operators-mixed	u32 > u128	Bool
+integer-operators-mixed	u32 > u16	Bool
+integer-operators-mixed	u32 > u64	Bool
+integer-operators-mixed	u32 > u8	Bool
+integer-operators-mixed	u32 >= u128	Bool
+integer-operators-mixed	u32 >= u16	Bool
+integer-operators-mixed	u32 >= u64	Bool
+integer-operators-mixed	u32 >= u8	Bool
+integer-operators-mixed	u64 != u128	Bool
+integer-operators-mixed	u64 != u16	Bool
+integer-operators-mixed	u64 != u32	Bool
+integer-operators-mixed	u64 != u8	Bool
+integer-operators-mixed	u64 % u128	u128
+integer-operators-mixed	u64 % u16	u64
+integer-operators-mixed	u64 % u32	u64
+integer-operators-mixed	u64 % u8	u64
+integer-operators-mixed	u64 * u128	u128
+integer-operators-mixed	u64 * u16	u64
+integer-operators-mixed	u64 * u32	u64
+integer-operators-mixed	u64 * u8	u64
+integer-operators-mixed	u64 + u128	u128
+integer-operators-mixed	u64 + u16	u64
+integer-operators-mixed	u64 + u32	u64
+integer-operators-mixed	u64 + u8	u64
+integer-operators-mixed	u64 - u128	u128
+integer-operators-mixed	u64 - u16	u64
+integer-operators-mixed	u64 - u32	u64
+integer-operators-mixed	u64 - u8	u64
+integer-operators-mixed	u64 / u128	u128
+integer-operators-mixed	u64 / u16	u64
+integer-operators-mixed	u64 / u32	u64
+integer-operators-mixed	u64 / u8	u64
+integer-operators-mixed	u64 < u128	Bool
+integer-operators-mixed	u64 < u16	Bool
+integer-operators-mixed	u64 < u32	Bool
+integer-operators-mixed	u64 < u8	Bool
+integer-operators-mixed	u64 <= u128	Bool
+integer-operators-mixed	u64 <= u16	Bool
+integer-operators-mixed	u64 <= u32	Bool
+integer-operators-mixed	u64 <= u8	Bool
+integer-operators-mixed	u64 == u128	Bool
+integer-operators-mixed	u64 == u16	Bool
+integer-operators-mixed	u64 == u32	Bool
+integer-operators-mixed	u64 == u8	Bool
+integer-operators-mixed	u64 > u128	Bool
+integer-operators-mixed	u64 > u16	Bool
+integer-operators-mixed	u64 > u32	Bool
+integer-operators-mixed	u64 > u8	Bool
+integer-operators-mixed	u64 >= u128	Bool
+integer-operators-mixed	u64 >= u16	Bool
+integer-operators-mixed	u64 >= u32	Bool
+integer-operators-mixed	u64 >= u8	Bool
+integer-operators-mixed	u8 != u128	Bool
+integer-operators-mixed	u8 != u16	Bool
+integer-operators-mixed	u8 != u32	Bool
+integer-operators-mixed	u8 != u64	Bool
+integer-operators-mixed	u8 % u128	u128
+integer-operators-mixed	u8 % u16	u16
+integer-operators-mixed	u8 % u32	u32
+integer-operators-mixed	u8 % u64	u64
+integer-operators-mixed	u8 * u128	u128
+integer-operators-mixed	u8 * u16	u16
+integer-operators-mixed	u8 * u32	u32
+integer-operators-mixed	u8 * u64	u64
+integer-operators-mixed	u8 + u128	u128
+integer-operators-mixed	u8 + u16	u16
+integer-operators-mixed	u8 + u32	u32
+integer-operators-mixed	u8 + u64	u64
+integer-operators-mixed	u8 - u128	u128
+integer-operators-mixed	u8 - u16	u16
+integer-operators-mixed	u8 - u32	u32
+integer-operators-mixed	u8 - u64	u64
+integer-operators-mixed	u8 / u128	u128
+integer-operators-mixed	u8 / u16	u16
+integer-operators-mixed	u8 / u32	u32
+integer-operators-mixed	u8 / u64	u64
+integer-operators-mixed	u8 < u128	Bool
+integer-operators-mixed	u8 < u16	Bool
+integer-operators-mixed	u8 < u32	Bool
+integer-operators-mixed	u8 < u64	Bool
+integer-operators-mixed	u8 <= u128	Bool
+integer-operators-mixed	u8 <= u16	Bool
+integer-operators-mixed	u8 <= u32	Bool
+integer-operators-mixed	u8 <= u64	Bool
+integer-operators-mixed	u8 == u128	Bool
+integer-operators-mixed	u8 == u16	Bool
+integer-operators-mixed	u8 == u32	Bool
+integer-operators-mixed	u8 == u64	Bool
+integer-operators-mixed	u8 > u128	Bool
+integer-operators-mixed	u8 > u16	Bool
+integer-operators-mixed	u8 > u32	Bool
+integer-operators-mixed	u8 > u64	Bool
+integer-operators-mixed	u8 >= u128	Bool
+integer-operators-mixed	u8 >= u16	Bool
+integer-operators-mixed	u8 >= u32	Bool
+integer-operators-mixed	u8 >= u64	Bool
+float-operators	-f32	f32
+float-operators	-f64	f64
+float-operators	f32 != f32	Bool
+float-operators	f32 != f64	Bool
+float-operators	f32 * f32	f32
+float-operators	f32 * f64	f64
+float-operators	f32 + f32	f32
+float-operators	f32 + f64	f64
+float-operators	f32 - f32	f32
+float-operators	f32 - f64	f64
+float-operators	f32 / f32	f32
+float-operators	f32 / f64	f64
+float-operators	f32 < f32	Bool
+float-operators	f32 < f64	Bool
+float-operators	f32 <= f32	Bool
+float-operators	f32 <= f64	Bool
+float-operators	f32 == f32	Bool
+float-operators	f32 == f64	Bool
+float-operators	f32 > f32	Bool
+float-operators	f32 > f64	Bool
+float-operators	f32 >= f32	Bool
+float-operators	f32 >= f64	Bool
+float-operators	f64 != f32	Bool
+float-operators	f64 != f64	Bool
+float-operators	f64 * f32	f64
+float-operators	f64 * f64	f64
+float-operators	f64 + f32	f64
+float-operators	f64 + f64	f64
+float-operators	f64 - f32	f64
+float-operators	f64 - f64	f64
+float-operators	f64 / f32	f64
+float-operators	f64 / f64	f64
+float-operators	f64 < f32	Bool
+float-operators	f64 < f64	Bool
+float-operators	f64 <= f32	Bool
+float-operators	f64 <= f64	Bool
+float-operators	f64 == f32	Bool
+float-operators	f64 == f64	Bool
+float-operators	f64 > f32	Bool
+float-operators	f64 > f64	Bool
+float-operators	f64 >= f32	Bool
+float-operators	f64 >= f64	Bool
+constructors	f32(bf16)	f32
+constructors	f32(f16)	f32
+constructors	f32(f32)	f32
+constructors	f32(f8e4m3)	f32
+constructors	f32(f8e5m2)	f32
+constructors	f64(f32)	f64
+constructors	f64(f64)	f64
+constructors	i16(i16)	i16
+constructors	i16(i8)	i16
+constructors	i16(u8)	i16
+constructors	i32(i16)	i32
+constructors	i32(i32)	i32
+constructors	i32(i8)	i32
+constructors	i32(u16)	i32
+constructors	i32(u8)	i32
+constructors	i64(i16)	i64
+constructors	i64(i32)	i64
+constructors	i64(i64)	i64
+constructors	i64(i8)	i64
+constructors	i64(u16)	i64
+constructors	i64(u32)	i64
+constructors	i64(u8)	i64
+constructors	i8(i8)	i8
+constructors	u128(u128)	u128
+constructors	u128(u16)	u128
+constructors	u128(u32)	u128
+constructors	u128(u64)	u128
+constructors	u128(u8)	u128
+constructors	u16(u16)	u16
+constructors	u16(u8)	u16
+constructors	u32(u16)	u32
+constructors	u32(u32)	u32
+constructors	u32(u8)	u32
+constructors	u64(u16)	u64
+constructors	u64(u32)	u64
+constructors	u64(u64)	u64
+constructors	u64(u8)	u64
+constructors	u8(u8)	u8
+integer-conversions	i16_bits_u16(u16)	i16
+integer-conversions	i16_checked_i32(i32)	Result[i16, Overflow]
+integer-conversions	i16_checked_i64(i64)	Result[i16, Overflow]
+integer-conversions	i16_saturating_i32(i32)	i16
+integer-conversions	i16_saturating_i64(i64)	i16
+integer-conversions	i16_trunc_i32(i32)	i16
+integer-conversions	i16_trunc_i64(i64)	i16
+integer-conversions	i32_bits_u32(u32)	i32
+integer-conversions	i32_checked_i64(i64)	Result[i32, Overflow]
+integer-conversions	i32_saturating_i64(i64)	i32
+integer-conversions	i32_trunc_i64(i64)	i32
+integer-conversions	i64_bits_u64(u64)	i64
+integer-conversions	i8_bits_u8(u8)	i8
+integer-conversions	i8_checked_i16(i16)	Result[i8, Overflow]
+integer-conversions	i8_checked_i32(i32)	Result[i8, Overflow]
+integer-conversions	i8_checked_i64(i64)	Result[i8, Overflow]
+integer-conversions	i8_saturating_i16(i16)	i8
+integer-conversions	i8_saturating_i32(i32)	i8
+integer-conversions	i8_saturating_i64(i64)	i8
+integer-conversions	i8_trunc_i16(i16)	i8
+integer-conversions	i8_trunc_i32(i32)	i8
+integer-conversions	i8_trunc_i64(i64)	i8
+integer-conversions	u16_bits_i16(i16)	u16
+integer-conversions	u16_checked_u128(u128)	Result[u16, Overflow]
+integer-conversions	u16_checked_u32(u32)	Result[u16, Overflow]
+integer-conversions	u16_checked_u64(u64)	Result[u16, Overflow]
+integer-conversions	u16_saturating_u128(u128)	u16
+integer-conversions	u16_saturating_u32(u32)	u16
+integer-conversions	u16_saturating_u64(u64)	u16
+integer-conversions	u16_trunc_u128(u128)	u16
+integer-conversions	u16_trunc_u32(u32)	u16
+integer-conversions	u16_trunc_u64(u64)	u16
+integer-conversions	u32_bits_i32(i32)	u32
+integer-conversions	u32_checked_u128(u128)	Result[u32, Overflow]
+integer-conversions	u32_checked_u64(u64)	Result[u32, Overflow]
+integer-conversions	u32_saturating_u128(u128)	u32
+integer-conversions	u32_saturating_u64(u64)	u32
+integer-conversions	u32_trunc_u128(u128)	u32
+integer-conversions	u32_trunc_u64(u64)	u32
+integer-conversions	u64_bits_i64(i64)	u64
+integer-conversions	u64_checked_u128(u128)	Result[u64, Overflow]
+integer-conversions	u64_saturating_u128(u128)	u64
+integer-conversions	u64_trunc_u128(u128)	u64
+integer-conversions	u8_bits_i8(i8)	u8
+integer-conversions	u8_checked_u128(u128)	Result[u8, Overflow]
+integer-conversions	u8_checked_u16(u16)	Result[u8, Overflow]
+integer-conversions	u8_checked_u32(u32)	Result[u8, Overflow]
+integer-conversions	u8_checked_u64(u64)	Result[u8, Overflow]
+integer-conversions	u8_saturating_u128(u128)	u8
+integer-conversions	u8_saturating_u16(u16)	u8
+integer-conversions	u8_saturating_u32(u32)	u8
+integer-conversions	u8_saturating_u64(u64)	u8
+integer-conversions	u8_trunc_u128(u128)	u8
+integer-conversions	u8_trunc_u16(u16)	u8
+integer-conversions	u8_trunc_u32(u32)	u8
+integer-conversions	u8_trunc_u64(u64)	u8
+float-conversions	bf16_bits_u16(u16)	bf16
+float-conversions	bf16_round_f32(f32)	bf16
+float-conversions	f16_bits_u16(u16)	f16
+float-conversions	f16_round_f32(f32)	f16
+float-conversions	f32_bits_u32(u32)	f32
+float-conversions	f32_round_f64(f64)	f32
+float-conversions	f32_round_i16(i16)	f32
+float-conversions	f32_round_i32(i32)	f32
+float-conversions	f32_round_i64(i64)	f32
+float-conversions	f32_round_i8(i8)	f32
+float-conversions	f32_round_u128(u128)	f32
+float-conversions	f32_round_u16(u16)	f32
+float-conversions	f32_round_u32(u32)	f32
+float-conversions	f32_round_u64(u64)	f32
+float-conversions	f32_round_u8(u8)	f32
+float-conversions	f64_bits_u64(u64)	f64
+float-conversions	f64_round_i16(i16)	f64
+float-conversions	f64_round_i32(i32)	f64
+float-conversions	f64_round_i64(i64)	f64
+float-conversions	f64_round_i8(i8)	f64
+float-conversions	f64_round_u128(u128)	f64
+float-conversions	f64_round_u16(u16)	f64
+float-conversions	f64_round_u32(u32)	f64
+float-conversions	f64_round_u64(u64)	f64
+float-conversions	f64_round_u8(u8)	f64
+float-conversions	f8e4m3_bits_u8(u8)	f8e4m3
+float-conversions	f8e4m3_round_f32(f32)	f8e4m3
+float-conversions	f8e4m3_saturating_f32(f32)	f8e4m3
+float-conversions	f8e5m2_bits_u8(u8)	f8e5m2
+float-conversions	f8e5m2_round_f32(f32)	f8e5m2
+float-conversions	f8e5m2_saturating_f32(f32)	f8e5m2
+float-conversions	i16_checked_f32(f32)	Result[i16, Overflow]
+float-conversions	i16_checked_f64(f64)	Result[i16, Overflow]
+float-conversions	i16_saturating_f32(f32)	i16
+float-conversions	i16_saturating_f64(f64)	i16
+float-conversions	i16_trunc_f32(f32)	i16
+float-conversions	i16_trunc_f64(f64)	i16
+float-conversions	i32_checked_f32(f32)	Result[i32, Overflow]
+float-conversions	i32_checked_f64(f64)	Result[i32, Overflow]
+float-conversions	i32_saturating_f32(f32)	i32
+float-conversions	i32_saturating_f64(f64)	i32
+float-conversions	i32_trunc_f32(f32)	i32
+float-conversions	i32_trunc_f64(f64)	i32
+float-conversions	i64_checked_f32(f32)	Result[i64, Overflow]
+float-conversions	i64_checked_f64(f64)	Result[i64, Overflow]
+float-conversions	i64_saturating_f32(f32)	i64
+float-conversions	i64_saturating_f64(f64)	i64
+float-conversions	i64_trunc_f32(f32)	i64
+float-conversions	i64_trunc_f64(f64)	i64
+float-conversions	i8_checked_f32(f32)	Result[i8, Overflow]
+float-conversions	i8_checked_f64(f64)	Result[i8, Overflow]
+float-conversions	i8_saturating_f32(f32)	i8
+float-conversions	i8_saturating_f64(f64)	i8
+float-conversions	i8_trunc_f32(f32)	i8
+float-conversions	i8_trunc_f64(f64)	i8
+float-conversions	u128_checked_f32(f32)	Result[u128, Overflow]
+float-conversions	u128_checked_f64(f64)	Result[u128, Overflow]
+float-conversions	u128_saturating_f32(f32)	u128
+float-conversions	u128_saturating_f64(f64)	u128
+float-conversions	u128_trunc_f32(f32)	u128
+float-conversions	u128_trunc_f64(f64)	u128
+float-conversions	u16_bits_bf16(bf16)	u16
+float-conversions	u16_bits_f16(f16)	u16
+float-conversions	u16_checked_f32(f32)	Result[u16, Overflow]
+float-conversions	u16_checked_f64(f64)	Result[u16, Overflow]
+float-conversions	u16_saturating_f32(f32)	u16
+float-conversions	u16_saturating_f64(f64)	u16
+float-conversions	u16_trunc_f32(f32)	u16
+float-conversions	u16_trunc_f64(f64)	u16
+float-conversions	u32_bits_f32(f32)	u32
+float-conversions	u32_checked_f32(f32)	Result[u32, Overflow]
+float-conversions	u32_checked_f64(f64)	Result[u32, Overflow]
+float-conversions	u32_saturating_f32(f32)	u32
+float-conversions	u32_saturating_f64(f64)	u32
+float-conversions	u32_trunc_f32(f32)	u32
+float-conversions	u32_trunc_f64(f64)	u32
+float-conversions	u64_bits_f64(f64)	u64
+float-conversions	u64_checked_f32(f32)	Result[u64, Overflow]
+float-conversions	u64_checked_f64(f64)	Result[u64, Overflow]
+float-conversions	u64_saturating_f32(f32)	u64
+float-conversions	u64_saturating_f64(f64)	u64
+float-conversions	u64_trunc_f32(f32)	u64
+float-conversions	u64_trunc_f64(f64)	u64
+float-conversions	u8_bits_f8e4m3(f8e4m3)	u8
+float-conversions	u8_bits_f8e5m2(f8e5m2)	u8
+float-conversions	u8_checked_f32(f32)	Result[u8, Overflow]
+float-conversions	u8_checked_f64(f64)	Result[u8, Overflow]
+float-conversions	u8_saturating_f32(f32)	u8
+float-conversions	u8_saturating_f64(f64)	u8
+float-conversions	u8_trunc_f32(f32)	u8
+float-conversions	u8_trunc_f64(f64)	u8
+checked-arithmetic	i16_checked_add(i16, i16)	Result[i16, Overflow]
+checked-arithmetic	i16_checked_mul(i16, i16)	Result[i16, Overflow]
+checked-arithmetic	i16_checked_sub(i16, i16)	Result[i16, Overflow]
+checked-arithmetic	i16_saturating_add(i16, i16)	i16
+checked-arithmetic	i16_saturating_mul(i16, i16)	i16
+checked-arithmetic	i16_saturating_sub(i16, i16)	i16
+checked-arithmetic	i16_trapping_add(i16, i16)	i16
+checked-arithmetic	i16_trapping_mul(i16, i16)	i16
+checked-arithmetic	i16_trapping_sub(i16, i16)	i16
+checked-arithmetic	i32_checked_add(i32, i32)	Result[i32, Overflow]
+checked-arithmetic	i32_checked_mul(i32, i32)	Result[i32, Overflow]
+checked-arithmetic	i32_checked_sub(i32, i32)	Result[i32, Overflow]
+checked-arithmetic	i32_saturating_add(i32, i32)	i32
+checked-arithmetic	i32_saturating_mul(i32, i32)	i32
+checked-arithmetic	i32_saturating_sub(i32, i32)	i32
+checked-arithmetic	i32_trapping_add(i32, i32)	i32
+checked-arithmetic	i32_trapping_mul(i32, i32)	i32
+checked-arithmetic	i32_trapping_sub(i32, i32)	i32
+checked-arithmetic	i64_checked_add(i64, i64)	Result[i64, Overflow]
+checked-arithmetic	i64_checked_mul(i64, i64)	Result[i64, Overflow]
+checked-arithmetic	i64_checked_sub(i64, i64)	Result[i64, Overflow]
+checked-arithmetic	i64_saturating_add(i64, i64)	i64
+checked-arithmetic	i64_saturating_mul(i64, i64)	i64
+checked-arithmetic	i64_saturating_sub(i64, i64)	i64
+checked-arithmetic	i64_trapping_add(i64, i64)	i64
+checked-arithmetic	i64_trapping_mul(i64, i64)	i64
+checked-arithmetic	i64_trapping_sub(i64, i64)	i64
+checked-arithmetic	i8_checked_add(i8, i8)	Result[i8, Overflow]
+checked-arithmetic	i8_checked_mul(i8, i8)	Result[i8, Overflow]
+checked-arithmetic	i8_checked_sub(i8, i8)	Result[i8, Overflow]
+checked-arithmetic	i8_saturating_add(i8, i8)	i8
+checked-arithmetic	i8_saturating_mul(i8, i8)	i8
+checked-arithmetic	i8_saturating_sub(i8, i8)	i8
+checked-arithmetic	i8_trapping_add(i8, i8)	i8
+checked-arithmetic	i8_trapping_mul(i8, i8)	i8
+checked-arithmetic	i8_trapping_sub(i8, i8)	i8
+checked-arithmetic	u16_checked_add(u16, u16)	Result[u16, Overflow]
+checked-arithmetic	u16_checked_mul(u16, u16)	Result[u16, Overflow]
+checked-arithmetic	u16_checked_sub(u16, u16)	Result[u16, Overflow]
+checked-arithmetic	u16_saturating_add(u16, u16)	u16
+checked-arithmetic	u16_saturating_mul(u16, u16)	u16
+checked-arithmetic	u16_saturating_sub(u16, u16)	u16
+checked-arithmetic	u16_trapping_add(u16, u16)	u16
+checked-arithmetic	u16_trapping_mul(u16, u16)	u16
+checked-arithmetic	u16_trapping_sub(u16, u16)	u16
+checked-arithmetic	u32_checked_add(u32, u32)	Result[u32, Overflow]
+checked-arithmetic	u32_checked_mul(u32, u32)	Result[u32, Overflow]
+checked-arithmetic	u32_checked_sub(u32, u32)	Result[u32, Overflow]
+checked-arithmetic	u32_saturating_add(u32, u32)	u32
+checked-arithmetic	u32_saturating_mul(u32, u32)	u32
+checked-arithmetic	u32_saturating_sub(u32, u32)	u32
+checked-arithmetic	u32_trapping_add(u32, u32)	u32
+checked-arithmetic	u32_trapping_mul(u32, u32)	u32
+checked-arithmetic	u32_trapping_sub(u32, u32)	u32
+checked-arithmetic	u64_checked_add(u64, u64)	Result[u64, Overflow]
+checked-arithmetic	u64_checked_mul(u64, u64)	Result[u64, Overflow]
+checked-arithmetic	u64_checked_sub(u64, u64)	Result[u64, Overflow]
+checked-arithmetic	u64_saturating_add(u64, u64)	u64
+checked-arithmetic	u64_saturating_mul(u64, u64)	u64
+checked-arithmetic	u64_saturating_sub(u64, u64)	u64
+checked-arithmetic	u64_trapping_add(u64, u64)	u64
+checked-arithmetic	u64_trapping_mul(u64, u64)	u64
+checked-arithmetic	u64_trapping_sub(u64, u64)	u64
+checked-arithmetic	u8_checked_add(u8, u8)	Result[u8, Overflow]
+checked-arithmetic	u8_checked_mul(u8, u8)	Result[u8, Overflow]
+checked-arithmetic	u8_checked_sub(u8, u8)	Result[u8, Overflow]
+checked-arithmetic	u8_saturating_add(u8, u8)	u8
+checked-arithmetic	u8_saturating_mul(u8, u8)	u8
+checked-arithmetic	u8_saturating_sub(u8, u8)	u8
+checked-arithmetic	u8_trapping_add(u8, u8)	u8
+checked-arithmetic	u8_trapping_mul(u8, u8)	u8
+checked-arithmetic	u8_trapping_sub(u8, u8)	u8
+float-intrinsics	abs(f32)	f32
+float-intrinsics	abs(f64)	f64
+float-intrinsics	ceil(f32)	f32
+float-intrinsics	ceil(f64)	f64
+float-intrinsics	copysign(f32, f32)	f32
+float-intrinsics	copysign(f64, f64)	f64
+float-intrinsics	floor(f32)	f32
+float-intrinsics	floor(f64)	f64
+float-intrinsics	fma(f32, f32, f32)	f32
+float-intrinsics	fma(f64, f64, f64)	f64
+float-intrinsics	is_finite(f32)	Bool
+float-intrinsics	is_finite(f64)	Bool
+float-intrinsics	is_infinite(f32)	Bool
+float-intrinsics	is_infinite(f64)	Bool
+float-intrinsics	is_nan(f32)	Bool
+float-intrinsics	is_nan(f64)	Bool
+float-intrinsics	is_normal(f32)	Bool
+float-intrinsics	is_normal(f64)	Bool
+float-intrinsics	max(f32, f32)	f32
+float-intrinsics	max(f64, f64)	f64
+float-intrinsics	max_num(f32, f32)	f32
+float-intrinsics	max_num(f64, f64)	f64
+float-intrinsics	min(f32, f32)	f32
+float-intrinsics	min(f64, f64)	f64
+float-intrinsics	min_num(f32, f32)	f32
+float-intrinsics	min_num(f64, f64)	f64
+float-intrinsics	round(f32)	f32
+float-intrinsics	round(f64)	f64
+float-intrinsics	round_even(f32)	f32
+float-intrinsics	round_even(f64)	f64
+float-intrinsics	sqrt(f32)	f32
+float-intrinsics	sqrt(f64)	f64
+float-intrinsics	total_order(f32, f32)	Bool
+float-intrinsics	total_order(f64, f64)	Bool
+float-intrinsics	trunc(f32)	f32
+float-intrinsics	trunc(f64)	f64
+machine-intrinsics	arm64.clz32(u32)	u32
+machine-intrinsics	arm64.clz64(u64)	u64
+machine-intrinsics	arm64.cnt32(u32)	u32
+machine-intrinsics	arm64.cnt64(u64)	u64
+machine-intrinsics	arm64.rbit32(u32)	u32
+machine-intrinsics	arm64.rbit64(u64)	u64
+machine-intrinsics	arm64.rev32(u32)	u32
+machine-intrinsics	arm64.rev64(u64)	u64
+machine-intrinsics	arm64.rorv32(u32, u32)	u32
+machine-intrinsics	arm64.rorv64(u64, u64)	u64
+machine-intrinsics	arm64.umulh(u64, u64)	u64
+machine-intrinsics	simd.ctz_u32(u32)	u32
+machine-intrinsics	simd.ctz_u64(u64)	u64
+machine-intrinsics	simd.popcount_u32(u32)	u32
+machine-intrinsics	simd.popcount_u64(u64)	u64

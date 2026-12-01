@@ -1,0 +1,590 @@
+package regressions
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/target"
+	"github.com/SCKelemen/oak/typechecker"
+)
+
+// The tests of the value differential that need no compiler executable:
+// the recorded table of operations against the type checker, the classes
+// and the rows they make, the texts the lanes are given, and the recorded
+// files. TestValues (values_run_test.go) runs the lanes.
+
+// TestValueOperations holds the recorded table of operations to the type
+// checker, both ways. An operation the checker accepts and the table lacks
+// is a builtin that was added, or a type it now takes: the suite makes its
+// rows by its operand types, and has not been run on it. An operation the
+// table has and the checker no longer accepts was removed. With
+// OAK_REGRESSIONS_VALUES=update the table is written again.
+func TestValueOperations(t *testing.T) {
+	ops, outside := valueOperationsOfTheChecker(t)
+	seen := map[string]bool{}
+	for _, op := range ops {
+		if seen[op.Name()] {
+			t.Errorf("the checker's table has %s twice", op.Name())
+		}
+		seen[op.Name()] = true
+		if !slices.Contains(valueFamilies, op.Family) {
+			t.Errorf("%s is in no family", op.Name())
+		}
+	}
+	// What the checker accepts on scalars and the suite does not run: a
+	// result that is not a scalar of the suite, each kind with its reason.
+	for _, op := range outside {
+		if valueResultLeft(op.Result) == "" {
+			t.Errorf("the checker accepts %s, which yields a %s, and the suite neither reads such a result nor says why not: add the type to valueTypes, or the reason to valueTypesLeft or valueResultLeft", op.Name(), op.Result)
+		}
+	}
+
+	want := formatValueOperations(ops)
+	if os.Getenv(envValues) == "update" {
+		if old, err := os.ReadFile(ValueOperationsFile); err == nil && bytes.Equal(old, want) {
+			t.Logf("%s is up to date: %d operations", ValueOperationsFile, len(ops))
+			return
+		}
+		if err := os.WriteFile(ValueOperationsFile, want, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("wrote %s: %d operations", ValueOperationsFile, len(ops))
+		return
+	}
+	got, err := os.ReadFile(ValueOperationsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(got, want) {
+		counts := map[string]int{}
+		for _, op := range ops {
+			counts[op.Family]++
+		}
+		var parts []string
+		for _, family := range valueFamilies {
+			parts = append(parts, fmt.Sprintf("%s %d", family, counts[family]))
+		}
+		t.Logf("%d operations: %s; %d more are accepted and left out by their result type", len(ops), strings.Join(parts, ", "), len(outside))
+		return
+	}
+	recorded := map[string]bool{}
+	for _, line := range strings.Split(string(got), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") {
+			recorded[line] = true
+		}
+	}
+	var added, removed []string
+	for _, line := range strings.Split(string(want), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if !recorded[line] {
+			added = append(added, line)
+		}
+		delete(recorded, line)
+	}
+	for line := range recorded {
+		removed = append(removed, line)
+	}
+	slices.Sort(removed)
+	t.Errorf("the type checker's builtin operations on scalars are not those of %s.\nAccepted by the checker and not recorded (%d):\n  %s\nRecorded and no longer accepted (%d):\n  %s\nThe value differential makes the rows of an operation from its operand types, so a new operation is covered once it is run: run the suite on it, record what the lanes do, and say in the pull request what was added:\n  %s=update go test ./regressions -run 'TestValueOperations|TestValues' -count=1 -timeout 90m",
+		ValueOperationsFile, len(added), strings.Join(added, "\n  "), len(removed), strings.Join(removed, "\n  "), envValues)
+}
+
+// valueResultLeft says why the suite does not read a result of the type,
+// or "" when it has no reason.
+func valueResultLeft(result string) string {
+	if reason, left := valueTypesLeft[result]; left {
+		return reason
+	}
+	switch {
+	case strings.HasPrefix(result, "c."):
+		return "a type of the C boundary (docs/spec/92-ffi.md section 2.2): a family that is left"
+	case strings.HasPrefix(result, "simd."):
+		return "a vector or an extent, not a scalar (docs/spec/93-simd.md)"
+	}
+	return ""
+}
+
+// TestValueTypesAreTheCheckers holds the suite's scalar types to the type
+// checker: every type name the checker's sources spell is one of the
+// suite's or is left out with a reason, and the widths, the floating-point
+// formats and the carriers are the checker's.
+func TestValueTypesAreTheCheckers(t *testing.T) {
+	names, _ := checkerSpellings(t)
+	known := 0
+	for _, name := range names {
+		if !typechecker.ConstructorTypeName(name) && typechecker.PrimitiveBits(name) == 0 {
+			continue
+		}
+		known++
+		vt, covered := valueTypeNamed(name)
+		_, left := valueTypesLeft[name]
+		switch {
+		case covered && left:
+			t.Errorf("%s is both a type of the suite and left out", name)
+		case !covered && !left:
+			t.Errorf("the checker knows the scalar type %s, and the suite neither covers it nor says why not: add it to valueTypes, with its classes, or to valueTypesLeft", name)
+		case covered:
+			if bits := typechecker.PrimitiveBits(name); bits != vt.Bits {
+				t.Errorf("%s has %d bits for the checker and %d here", name, bits, vt.Bits)
+			}
+			if typechecker.IsFloatName(name) != (vt.Kind == kindFloat) || typechecker.IsStorageFloatName(name) != (vt.Kind == kindStorage) {
+				t.Errorf("%s is not the kind of type here that it is for the checker", name)
+			}
+			if carrier := typechecker.StorageCarrier(name); vt.Kind == kindStorage && carrier != vt.carrier() {
+				t.Errorf("the storage format %s is carried by %s for the checker and by %s here", name, carrier, vt.carrier())
+			}
+		}
+	}
+	for _, vt := range valueTypes {
+		if vt.Kind != kindBool && !slices.Contains(names, vt.Name) {
+			t.Errorf("the suite has the type %s, which the checker's sources do not spell", vt.Name)
+		}
+		if vt.floating() && 1+vt.Exponent+vt.Fraction != vt.Bits {
+			t.Errorf("%s: a sign, %d exponent bits and %d fraction bits are not %d bits", vt.Name, vt.Exponent, vt.Fraction, vt.Bits)
+		}
+	}
+	if known < len(valueTypes)-1 {
+		t.Errorf("the checker's sources spell %d scalar types; the suite has more, so the search has stopped finding them", known)
+	}
+}
+
+// TestValueClasses holds the classes to what they are for: each has its
+// sentence, each operand of each operation is given values, every pattern
+// fits its type, and the rows of an operation are the same every time they
+// are made.
+func TestValueClasses(t *testing.T) {
+	names := map[string]bool{}
+	for _, class := range valueClasses {
+		if names[class.Name] {
+			t.Errorf("two classes are named %s", class.Name)
+		}
+		names[class.Name] = true
+		if !strings.HasSuffix(class.Sentence, ".") || len(class.Sentence) < 12 {
+			t.Errorf("the class %s has no sentence that says what it holds", class.Name)
+		}
+	}
+	ops, _ := valueOperationsOfTheChecker(t)
+	used := map[string]bool{}
+	total := 0
+	for _, op := range ops {
+		for at, vt := range op.operandTypes() {
+			found := false
+			for _, class := range valueClasses {
+				values := class.values(op, at)
+				if len(values) != 0 {
+					found = true
+					used[class.Name] = true
+				}
+				for _, value := range values {
+					if value != value.mask(vt.Bits) {
+						t.Errorf("%s: the class %s gives operand %d the pattern %s, which is wider than %s", op.Name(), class.Name, at, value.hex(128), vt.Name)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("%s: no class has a value for operand %d, a %s", op.Name(), at, vt.Name)
+			}
+		}
+		rows := valueRows(op, DefaultValueSeed)
+		again := valueRows(op, DefaultValueSeed)
+		if len(rows) == 0 || len(rows) != len(again) {
+			t.Errorf("%s has %d rows, and %d when they are made again", op.Name(), len(rows), len(again))
+			continue
+		}
+		seen := map[string]bool{}
+		for i, row := range rows {
+			key := row.key(op)
+			if key != again[i].key(op) {
+				t.Errorf("%s: row %d is %s, and %s when the rows are made again", op.Name(), i, key, again[i].key(op))
+				break
+			}
+			if seen[key] {
+				t.Errorf("%s has the row %s twice", op.Name(), key)
+			}
+			seen[key] = true
+			for at, vt := range op.operandTypes() {
+				if row.Operands[at] != row.Operands[at].mask(vt.Bits) {
+					t.Errorf("%s: the row %s has an operand wider than %s", op.Name(), key, vt.Name)
+				}
+			}
+			if parsed, err := parseValueInput(op, key); err != nil || parsed.key(op) != key {
+				t.Errorf("%s: the input %s does not read back: %v", op.Name(), key, err)
+			}
+		}
+		total += len(rows)
+	}
+	for _, class := range valueClasses {
+		if !used[class.Name] {
+			t.Errorf("the class %s gives no operand of any operation a value", class.Name)
+		}
+	}
+	other := 0
+	for _, op := range ops {
+		rows := valueRows(op, DefaultValueSeed)
+		for i, row := range valueRows(op, DefaultValueSeed+1) {
+			if i >= len(rows) || row.key(op) != rows[i].key(op) {
+				other++
+				break
+			}
+		}
+	}
+	if other < len(ops)/2 {
+		t.Errorf("another seed changes the rows of %d of %d operations: the random rows do not follow the seed", other, len(ops))
+	}
+	t.Logf("%d operations, %d rows with the seed %d", len(ops), total, DefaultValueSeed)
+
+	// The suite's page lists the classes with their sentences.
+	page, err := os.ReadFile(ValuesDir + "/README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]string{}
+	for _, match := range regexp.MustCompile("(?m)^\\| `([a-z-]+)` \\| ([^|\n]+) \\|$").FindAllStringSubmatch(string(page), -1) {
+		listed[match[1]] = strings.TrimSpace(match[2])
+	}
+	for _, class := range valueClasses {
+		if listed[class.Name] != class.Sentence {
+			t.Errorf("%s/README.md lists the class %s as %q, and its sentence is %q", ValuesDir, class.Name, listed[class.Name], class.Sentence)
+		}
+	}
+}
+
+// TestValueTies holds the class the suite exists for to an independent
+// count. An integer that lies just beside a tie of binary32, and is too
+// long for binary64 to hold, is where a conversion that rounds through f64
+// goes wrong: of the u64 inputs just above the first tie of a binade there
+// are ten such (the binades from 2^54), and of the i64 inputs nine, and
+// the class holds all nineteen.
+func TestValueTies(t *testing.T) {
+	ops, _ := valueOperationsOfTheChecker(t)
+	for _, c := range []struct {
+		operation string
+		binades   []int
+	}{
+		{"f32_round_u64(u64)", []int{54, 55, 56, 57, 58, 59, 60, 61, 62, 63}},
+		{"f32_round_i64(i64)", []int{54, 55, 56, 57, 58, 59, 60, 61, 62}},
+	} {
+		index := slices.IndexFunc(ops, func(op valueOperation) bool { return op.Name() == c.operation })
+		if index < 0 {
+			t.Errorf("the checker has no %s", c.operation)
+			continue
+		}
+		rows := map[string]bool{}
+		for _, row := range valueRows(ops[index], DefaultValueSeed) {
+			rows[row.key(ops[index])] = true
+		}
+		for _, k := range c.binades {
+			// 2^k + 2^(k-24) is the tie between 2^k and the next value of
+			// binary32; one more is nearer the next value.
+			input := word{Lo: 1<<k + 1<<(k-24) + 1}.hex(64)
+			if !rows[input] {
+				t.Errorf("%s has no row at %s, the integer just above the first tie of the binade from 2^%d", c.operation, input, k)
+			}
+		}
+	}
+}
+
+// TestValueProgramsCheck gives the type checker the texts the lanes are
+// given, for one operation of each shape: each operand type and each
+// result type the table has. The texts are generated, and a text the
+// checker refuses would cost a run of the lanes to find.
+func TestValueProgramsCheck(t *testing.T) {
+	ops, _ := valueOperationsOfTheChecker(t)
+	shapes := map[string]bool{}
+	part := valuePart{Family: "shapes"}
+	for _, op := range ops {
+		shape := strings.Join(op.Operands, ",") + "->" + op.Result
+		if shapes[shape] {
+			continue
+		}
+		shapes[shape] = true
+		rows := valueRows(op, DefaultValueSeed)
+		part.Ops = append(part.Ops, op)
+		part.Rows = append(part.Rows, rows[:min(len(rows), 3)])
+	}
+	every := make([]int, part.count())
+	for i := range every {
+		every[i] = i
+	}
+	constants, _ := part.constantProgram(every)
+	theorems, stated := part.theoremFile(every, func(row int) []valueOutcome {
+		k, _ := part.at(row)
+		if vt, checked, _ := part.Ops[k].resultType(); !checked && vt.floating() && vt.Bits > 8 && row%2 == 0 {
+			return []valueOutcome{{Kind: outcomeNaN}}
+		}
+		return []valueOutcome{{Kind: outcomeValue}}
+	})
+	if len(stated) != 2*len(every) {
+		t.Errorf("%d rows are stated by %d theorems", len(every), len(stated))
+	}
+	session, declarations, expressions := part.sessionInput(every)
+	if lines := strings.Count(session, "\n"); lines != declarations+len(expressions) {
+		t.Errorf("the session has %d lines for %d declarations and %d expressions", lines, declarations, len(expressions))
+	}
+	// The session's expressions are checked as the bodies of functions.
+	var bodies strings.Builder
+	for i, line := range strings.Split(strings.TrimRight(session, "\n"), "\n") {
+		if i < declarations {
+			bodies.WriteString(line + "\n")
+		} else {
+			fmt.Fprintf(&bodies, "s%d: (): u64 = %s\n", i, line)
+		}
+	}
+	for name, source := range map[string]string{
+		"the program of run-time operands":      part.runtimeProgram(nil),
+		"the program of constant initializers":  constants,
+		"the theorems":                          theorems,
+		"the expressions the REPL is given":     bodies.String(),
+		"the program without its first operand": part.runtimeProgram(map[int]bool{0: true}),
+	} {
+		// Through the module loader, as the command does it: a program
+		// that imports a package of the standard library needs it.
+		_, err := compiler.New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source}).WithTarget(target.Host()).Check().Get()
+		var refusal *compiler.DiagnosticError
+		switch {
+		case errors.As(err, &refusal):
+			shown := refusal.Diagnostics[:min(len(refusal.Diagnostics), 8)]
+			var lines []string
+			for _, d := range shown {
+				lines = append(lines, d.PlainText())
+			}
+			t.Errorf("the checker refuses %s (%s, %d diagnostics):\n  %s", name, refusal.Phase, len(refusal.Diagnostics), strings.Join(lines, "\n  "))
+		case err != nil:
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	t.Logf("%d shapes of operation, %d rows", len(part.Ops), part.count())
+}
+
+// TestValueOutcomeText holds the spelling of an outcome and the rule for
+// a NaN.
+func TestValueOutcomeText(t *testing.T) {
+	add := valueOperation{Template: "{0} + {1}", Operands: []string{"f32", "f32"}, Result: "f32"}
+	negate := valueOperation{Template: "-{0}", Operands: []string{"f32"}, Result: "f32"}
+	bits := valueOperation{Template: "f32_bits_u32({0})", Operands: []string{"u32"}, Result: "f32"}
+	narrow := valueOperation{Template: "f8e4m3_round_f32({0})", Operands: []string{"f32"}, Result: "f8e4m3"}
+	checked := valueOperation{Template: "u8_checked_add({0}, {1})", Operands: []string{"u8", "u8"}, Result: "Result[u8, Overflow]"}
+	wide := valueOperation{Template: "{0} * {1}", Operands: []string{"u128", "u128"}, Result: "u128"}
+	less := valueOperation{Template: "{0} < {1}", Operands: []string{"i8", "i8"}, Result: "Bool"}
+	for _, c := range []struct {
+		op    valueOperation
+		words [2]uint64
+		want  string
+	}{
+		{add, [2]uint64{0x7fc00000, 0}, "NaN"},
+		{add, [2]uint64{0xffa00001, 0}, "NaN"},
+		{add, [2]uint64{0x7f800000, 0}, "0x7f800000"},
+		{negate, [2]uint64{0xffa00001, 0}, "0xffa00001"},
+		{bits, [2]uint64{0x7fa00001, 0}, "0x7fa00001"},
+		{narrow, [2]uint64{0x7f, 0}, "0x7f"},
+		{checked, [2]uint64{0x2c, 0}, "Ok(0x2c)"},
+		{checked, [2]uint64{0, 1}, "Err"},
+		{wide, [2]uint64{5, 1}, "0x00000000000000010000000000000005"},
+		{less, [2]uint64{1, 0}, "true"},
+		{less, [2]uint64{0, 0}, "false"},
+	} {
+		if got := c.op.text(c.op.canonical(c.words)); got != c.want {
+			t.Errorf("%s yielding %#x, %#x is spelled %s, want %s", c.op.Name(), c.words[0], c.words[1], got, c.want)
+		}
+	}
+	if !negate.copies() || !bits.copies() || add.copies() || narrow.copies() {
+		t.Error("the copies are -x, abs, copysign, the bits conversions and the constructor at a value's own width (docs/spec/20-types.md section 11.3.3)")
+	}
+	outcomes := map[string]valueOutcome{
+		laneBuild:   add.canonical([2]uint64{0x3f800000, 0}),
+		laneNative:  add.canonical([2]uint64{0x3f800000, 0}),
+		laneRepl:    add.canonical([2]uint64{0x3f800001, 0}),
+		laneProve:   {Kind: outcomeTrap},
+		laneProveGo: {},
+	}
+	text, distinct := lanesText(add, outcomes)
+	if want := "build,native=0x3f800000 repl=0x3f800001 prove=trap"; text != want || distinct != 3 {
+		t.Errorf("the lanes are spelled %q with %d outcomes, want %q with 3", text, distinct, want)
+	}
+	read, err := laneOutcomes(text)
+	if err != nil || read[laneNative] != "0x3f800000" || read[laneProve] != "trap" || len(read) != 4 {
+		t.Errorf("%q reads back as %v: %v", text, read, err)
+	}
+}
+
+// TestValueRecordFormats holds the formats of the recorded files: a file
+// reads back as it was written, and a line that is not one is refused with
+// its number.
+func TestValueRecordFormats(t *testing.T) {
+	findings, err := parseValueFindings([]byte(`# a comment
+finding: rounds-twice
+operation: f32_round_u64(u64)
+operation: f32_round_i64(i64)
+wrong: constant repl prove prove-go
+right: build
+where: docs/spec/20-types.md section 11.3.4
+owner: the prover
+An integer is rounded to f64 first.
+It is then rounded again.
+
+finding: unsettled-shift
+operation: u8 << u8
+right: unsettled
+where: docs/spec/20-types.md section 11
+owner: the maintainer
+Nothing says.
+`))
+	if err != nil || len(findings) != 2 || len(findings[0].Operations) != 2 || findings[0].Text != "An integer is rounded to f64 first.\nIt is then rounded again." {
+		t.Fatalf("the findings read as %+v: %v", findings, err)
+	}
+	judged := judgeValueLine(valueLine{Operation: "f32_round_u64(u64)", Input: "0x8000008000000001", Lanes: "build,native=0x5f000001 constant,repl=0x5f000000"}, findings)
+	if judged.Right != "0x5f000001" || judged.Finding != "rounds-twice" || judged.Where != "docs/spec/20-types.md section 11.3.4" {
+		t.Errorf("the line is judged %+v", judged)
+	}
+	// A lane the finding does not call wrong differs: the finding does not
+	// claim the line.
+	if other := judgeValueLine(valueLine{Operation: "f32_round_u64(u64)", Input: "0x1", Lanes: "build=0x5f000001 native=0x5f000000"}, findings); other.Finding != unjudged {
+		t.Errorf("a line with another lane wrong is judged %+v", other)
+	}
+	if open := judgeValueLine(valueLine{Operation: "u8 << u8", Input: "0x01,0x08", Lanes: "build=trap constant=0x00"}, findings); open.Right != rightUnsettled || open.Finding != "unsettled-shift" {
+		t.Errorf("a line of an unsettled finding is judged %+v", open)
+	}
+	for _, bad := range []string{
+		"finding: a\nright: build\nwhere: x\nowner: y\ntext\n",
+		"finding: a\noperation: u8 + u8\nright: nowhere\nwhere: x\nowner: y\ntext\n",
+		"finding: a\noperation: u8 + u8\nright: build\nwhere: x\nowner: y\n",
+		"operation: u8 + u8\n",
+		"finding: a\noperation: u8 + u8\nwrong: lane\nright: build\nwhere: x\nowner: y\ntext\n",
+	} {
+		if _, err := parseValueFindings([]byte(bad)); err == nil {
+			t.Errorf("these findings are accepted:\n%s", bad)
+		}
+	}
+
+	ledger := valueLedger{Host: "darwin/arm64", Seed: DefaultValueSeed, Lines: []valueLine{judged, {Operation: "u8 << u8", Input: "0x01,0x08", Lanes: "build=trap constant=0x00", Right: unjudged, Where: unjudged, Finding: unjudged}}}
+	text := formatValueLedger(ledger)
+	read, err := parseValueLedger(text)
+	if err != nil || read.Host != ledger.Host || read.Seed != ledger.Seed || len(read.Lines) != 2 || !bytes.Equal(formatValueLedger(read), text) {
+		t.Errorf("the ledger does not read back: %v\n%s", err, text)
+	}
+	if line, found := read.line("u8 << u8", "0x01,0x08"); !found || line.Lanes != "build=trap constant=0x00" {
+		t.Errorf("the ledger does not find its line: %+v", line)
+	}
+	for _, bad := range []string{
+		"u8 << u8\t0x01\tbuild=trap\n",
+		"u8 << u8\t0x01\tbuild\t?\t?\t?\n",
+		"u8 << u8\t0x01\tnolane=trap\t?\t?\t?\n",
+		"u8 << u8\t0x01\tbuild=trap repl=0x00\t?\t?\t?\nu8 << u8\t0x01\tbuild=trap repl=0x01\t?\t?\t?\n",
+	} {
+		if _, err := parseValueLedger([]byte(bad)); err == nil {
+			t.Errorf("this ledger is accepted:\n%s", bad)
+		}
+	}
+
+	coverage := valueCoverage{laneNative: {"u8 / u8": "left-to-c 113/113"}, laneProveSelf: {"fma(f32, f32, f32)": "open 344/344", "abs(f32)": "open 2/88"}}
+	coverageText := formatValueCoverage(coverage)
+	readCoverage, err := parseValueCoverage(coverageText)
+	if err != nil || !bytes.Equal(formatValueCoverage(readCoverage), coverageText) || readCoverage[laneProveSelf]["abs(f32)"] != "open 2/88" {
+		t.Errorf("the coverage does not read back: %v\n%s", err, coverageText)
+	}
+	if _, err := parseValueCoverage([]byte("nolane\tu8 / u8\topen 1/2\n")); err == nil {
+		t.Error("a coverage line of a lane that is not one is accepted")
+	}
+}
+
+// TestValuesFiles holds the recorded files to each other and to the type
+// checker, with no compiler executable: every line of the ledger names an
+// operation the checker accepts and an input of it, says what is right as
+// the findings file says it, and is claimed by a finding; every finding
+// claims a line; the coverage file names lanes and operations that exist.
+// With OAK_REGRESSIONS_VALUES=update the ledger's judgments are written
+// again from the findings file.
+func TestValuesFiles(t *testing.T) {
+	read := func(name string) []byte {
+		text, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	ledger, err := parseValueLedger(read(ValueLedgerFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	coverage, err := parseValueCoverage(read(ValueCoverageFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	findings, err := parseValueFindings(read(ValueFindingsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, _ := valueOperationsOfTheChecker(t)
+	byName := map[string]valueOperation{}
+	for _, op := range ops {
+		byName[op.Name()] = op
+	}
+	if os.Getenv(envValues) == "update" {
+		for i, line := range ledger.Lines {
+			ledger.Lines[i] = judgeValueLine(line, findings)
+		}
+		if text := formatValueLedger(ledger); !bytes.Equal(text, read(ValueLedgerFile)) {
+			if err := os.WriteFile(ValueLedgerFile, text, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("wrote %s: what is right, from %s", ValueLedgerFile, ValueFindingsFile)
+		}
+	}
+	claimed := map[string]int{}
+	for _, line := range ledger.Lines {
+		op, known := byName[line.Operation]
+		if !known {
+			t.Errorf("%s has a line for %s, which is not an operation the checker accepts", ValueLedgerFile, line.Operation)
+			continue
+		}
+		if _, err := parseValueInput(op, line.Input); err != nil {
+			t.Errorf("%s: %v", ValueLedgerFile, err)
+		}
+		if outcomes, _ := laneOutcomes(line.Lanes); len(outcomes) < 2 {
+			t.Errorf("%s: the line of %s at %s names fewer than two lanes: it records no disagreement", ValueLedgerFile, line.Operation, line.Input)
+		}
+		judged := judgeValueLine(line, findings)
+		switch {
+		case judged.Finding == unjudged:
+			t.Errorf("%s: no finding claims the line of %s at %s (%s): say in %s what the specification gives for it", ValueLedgerFile, line.Operation, line.Input, line.Lanes, ValueFindingsFile)
+		case judged != line:
+			t.Errorf("%s: the line of %s at %s says right %s (%s, %s), and %s gives %s (%s, %s): write it again with %s=update go test ./regressions -run TestValuesFiles",
+				ValueLedgerFile, line.Operation, line.Input, line.Right, line.Where, line.Finding, ValueFindingsFile, judged.Right, judged.Where, judged.Finding, envValues)
+		}
+		claimed[judged.Finding]++
+	}
+	for _, finding := range findings {
+		if claimed[finding.Name] == 0 {
+			t.Errorf("%s: the finding %s claims no line of %s: a finding that is repaired leaves with its lines", ValueFindingsFile, finding.Name, ValueLedgerFile)
+		}
+		for _, operation := range finding.Operations {
+			if _, known := byName[operation]; !known {
+				t.Errorf("%s: the finding %s names %s, which is not an operation the checker accepts", ValueFindingsFile, finding.Name, operation)
+			}
+		}
+	}
+	entries := 0
+	for lane, operations := range coverage {
+		for operation, entry := range operations {
+			entries++
+			if _, known := byName[operation]; !known {
+				t.Errorf("%s: the lane %s has an entry for %s, which is not an operation the checker accepts", ValueCoverageFile, lane, operation)
+			}
+			if !valueCoverageEntry.MatchString(entry) {
+				t.Errorf("%s: %s, %s: %q is not a reason and rows/of", ValueCoverageFile, lane, operation, entry)
+			}
+		}
+	}
+	t.Logf("%d lines of the ledger under %d findings; %d entries of coverage", len(ledger.Lines), len(findings), entries)
+}
+
+var valueCoverageEntry = regexp.MustCompile(`^(left-to-c|not-constant|open|refused) [0-9]+/[0-9]+$`)
