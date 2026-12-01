@@ -1040,20 +1040,38 @@ func indexedPlace(expr ast.Expression) bool {
 
 // Each earlier indexed projection is resolved before the next index runs.
 // A captured pointer can be used for both the base and length of a span.
+//
+// This is the place a store assigns, and its root need not be a name: a
+// conditional, a call's result, a literal. Such a root is a value, and the
+// store is made in a temporary that holds it: through to the storage a
+// span selects, and into a copy of an owned array or a record, as when the
+// value is bound to a local first. Written where it stood, the root had no
+// lvalue and the store was a name the C compiler stops on
+// (OAK_UNSUPPORTED_LVALUE).
 func (cg *CodeGenerator) sequencePlace(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
 	s := sequencer{cg: cg, tc: tc}
 	defer s.finish()
-	return s.sequencePlace(expr)
+	return s.place(expr, true)
 }
 
+// sequencePlace is the place of an atomic cell (sequenceAtomic). A cell is
+// storage and is never held by value: a root that is not a name stays
+// where it is written, for the emitter to lower or to refuse.
 func (s *sequencer) sequencePlace(expr ast.Expression) ast.Expression {
+	return s.place(expr, false)
+}
+
+// place sequences the projections of a place. holdRoot says a root that is
+// not a name is evaluated into a temporary, which is right for the target
+// of a store and wrong for a cell.
+func (s *sequencer) place(expr ast.Expression, holdRoot bool) ast.Expression {
 	switch e := expr.(type) {
 	case *ast.InvocationExpression:
 		if isCoreIndex(e) {
-			return s.sequencePlace(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]})
+			return s.place(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]}, holdRoot)
 		}
 	case *ast.IndexExpression:
-		base := s.sequencePlace(e.Left)
+		base := s.place(e.Left, holdRoot)
 		index := e.Index
 		if !e.Dot {
 			if indexedPlace(e.Left) {
@@ -1070,12 +1088,9 @@ func (s *sequencer) sequencePlace(expr ast.Expression) ast.Expression {
 	case *ast.Identifier, nil:
 		return expr
 	}
-	// The root of the place is not a name: a conditional, a call's result,
-	// a literal. It is a value, and the store is made in a temporary that
-	// holds it: through to the storage a span selects, and into a copy of
-	// an owned array or a record, as when the value is bound to a local
-	// first. Written where it stood, the root had no lvalue and the store
-	// was a name the C compiler stops on (OAK_UNSUPPORTED_LVALUE).
+	if !holdRoot {
+		return expr
+	}
 	root := s.sequence(expr)
 	if _, held := root.(*ast.Identifier); held {
 		return root
