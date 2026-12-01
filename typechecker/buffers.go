@@ -29,6 +29,21 @@ type BufferType struct {
 // HostCustody is the initial custody state: the program's own memory.
 const HostCustody = "Host"
 
+// BufferCustodyState returns the custody state written in an owned-buffer
+// type `Buffer[T, S]`, or nil when expr is not that form. The state is a
+// bare marker name and never a type (docs/spec/92-ffi.md section 2.8.5):
+// a pass that looks for the types an expression names leaves it alone
+// (compiler/unqualified.go). It reads the form as the resolver does
+// (parseGenericTypeApplication).
+func BufferCustodyState(expr ast.Expression) *ast.Identifier {
+	name, arguments, isApplication := flattenTypeApplicationSyntax(expr)
+	if !isApplication || name != "Buffer" || len(arguments) != 2 {
+		return nil
+	}
+	state, _ := arguments[1].(*ast.Identifier)
+	return state
+}
+
 // custody names the state, defaulting the zero value to Host.
 func (t *BufferType) custody() string {
 	if t == nil || t.Custody == "" {
