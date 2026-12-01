@@ -18,7 +18,7 @@ const (
 	CodeMalformedToken     = "OAK-P1005" // the scanner could not form a token: an unclosed string, an illegal character
 	CodeMalformedNumber    = "OAK-P1006" // a numeric literal does not parse or is out of range
 	CodeTopLevelStatement  = "OAK-P1007" // a statement at the top level of a source file, which holds imports and declarations
-	CodeNestingLimit       = "OAK-P1008" // nesting deeper than the parser's limit, or early returns chained deeper than theirs (limits.go); the parser stops there
+	CodeNestingLimit       = "OAK-P1008" // nesting deeper than the parser's limit, or a row longer than its limit on that (limits.go); the parser stops there
 
 	// OAK-P1009 is retired and was never printed: it was held for the
 	// limit on the number of syntax errors, which is a note on the last

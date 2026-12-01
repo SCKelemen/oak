@@ -1214,19 +1214,20 @@ mistakes was told about every one of them, 100,000 diagnostics for 400 KB
 of `try`. Three numbers bound what one file asks of the front end.
 
 **None is a rule of the language.** The language does not say how deep a
-program nests, how many early returns a function chains or how many
-mistakes a file may hold, and whether it should is not settled. They are
-limits of this implementation, chosen far above what a program needs: the
-deepest source of the repository nests 67 levels, and the longest chain of
-early returns in one is as deep as 8 guard clauses in a row.
+program nests, how much may stand in a row or how many mistakes a file may
+hold, and whether it should is not settled. They are limits of this
+implementation, chosen far above what a program needs: the deepest source
+of the repository nests 66 levels, and the longest row in one adds 40
+nodes to the depth of its tree.
 
 | Code | Rule |
 | --- | --- |
 | `OAK-P1008` | No construct of a file is nested more than 1024 levels deep (`parser.MaxNestingDepth`). The error is at the token that passes the limit, and nothing is reported after it: `nesting is deeper than 1024 levels here, the limit of the parser, which reads no further`. |
-| `OAK-P1008` | No function chains its early returns deeper than 32768 guard clauses in a row do (`parser.MaxReturnChain`). The error is at the statement that stands too deep, and nothing is reported after it: `the early returns of this function nest what follows them deeper here than 32768 in a row would, the limit of the parser, which reads no further`. |
+| `OAK-P1008` | Nothing that stands in a row makes the tree more than 100,000 nodes deeper (`parser.MaxRunDepth`): a line of 100,000 operators, or 20,000 guard clauses one after another (`parser.MaxReturnChain`). The error is at the operator or the statement that passes the limit, and nothing is reported after it: `more than 100000 operators, calls and accesses follow one another here, the limit of the parser, which reads no further`, or `the early returns of this function nest what follows them deeper here than 20000 in a row would, the limit of the parser, which reads no further`. |
 
-**What a level is.** The first limit is on what the source nests, however
-it builds the tree:
+**What a level is.** The first limit is on what the source nests: the
+constructs that stand inside one another, which the parser reads by
+recursion.
 
 - A statement, an expression, a type and a pattern each count one level
   where they stand inside another construct: a statement of a block; an
@@ -1236,47 +1237,49 @@ it builds the tree:
   function type and the field of a record type; the payload of a variant
   pattern. `pub`, an operator marker and `defer` hold the declaration or
   the statement they stand before.
-- An operator holds what stands on its left: `a + b + c` is `(a + b) + c`,
-  and a chain of a thousand operators is a tree a thousand nodes deep that
-  no parenthesis shows. Each operator of a chain counts one level, and so
-  does each `.field`, call, index and `?` after an expression, each `&`
-  of an intersection of types, and each argument after the first of a
-  generic application. String literals joined by `+` are one literal (§2a)
-  and count nothing, so a literal may be split over any number of lines.
-- Statements that follow one another are not nested, and neither are the
-  arguments of a call or the elements of a list: no number of them is a
-  level. The levels are counted as the source is read, before any `return`
-  is lowered, so what the lowering makes of the statements after an early
-  return (§2e) is not counted either. It has the limit below.
+- What stands in a row is not nested, and no length of it is a level: the
+  terms of a line of operators, the statements of a block, the arguments
+  of a call and the elements of a list. `a + b + c` is `(a + b) + c`, a
+  tree as deep as the line is long, and a `return` puts the statements
+  after it into the branch that did not return (§2e); neither is nesting
+  the source wrote. A row has the limit below. String literals joined by
+  `+` are one literal (§2a) and add nothing to the tree, so a literal may
+  be split over any number of lines.
 
-**The chain of early returns.** A `return` that is not the last thing its
-function does puts the statements after it into the branch that did not
-return (§2e). A function of guard clauses, `c ? { return e }` one after
-another, is flat as it is written, and when its returns are lowered it is
-a tree as deep as the clauses are many, which every pass behind the parser
-descends by recursion. That tree has the second limit, counted in its
-nodes: the statements after a return may stand 163,840 nodes below the
-body of their function. That is where 32768 guard clauses in a row put the
-last of them, five nodes for each: the statement, the conditional, the arm
-that did not return, the block expression of that arm and its block. A
-return that stands deeper inside its statement puts what follows it
-deeper and reaches the limit sooner, and so do returns in the operands of
-one call or the elements of one array literal, which the lowering chains
-in the same way. The tree of the function, with the function literals in
-it, is measured when the lowering has built it, and may be as deep as
-that chain and the 4096 nodes the first limit allows the statements at
-its end. A function over the limit is reported once, at the statement that
-stands too deep, and its body is left empty.
+**What stands in a row.** Every pass behind the parser descends the tree
+by recursion, so a row costs those passes stack for each of its terms,
+flat as it is written. The second limit is on the depth a row adds to the
+tree, in nodes:
+
+- An operator holds what stands on its left one node down, and so does
+  each `.field`, call, index and `?` after an expression, each `&` of an
+  intersection of types, and each argument after the first of a generic
+  application. A line of 100,000 of them is at the limit.
+- An early return puts the statements after it five nodes down when the
+  returns of its function are lowered: the statement, the conditional, the
+  arm that did not return, the block expression of that arm and its block.
+  20,000 guard clauses, `c ? { return e }` one after another, are at the
+  limit. A return that stands deeper inside its statement puts what
+  follows it deeper and reaches the limit sooner, and so do returns in the
+  operands of one call or the elements of one array literal, which the
+  lowering chains in the same way. The tree of the function, with the
+  function literals in it, is measured when the lowering has built it. A
+  function over the limit is reported once, at the statement that stands
+  too deep, and its body is left empty.
+- The two are one limit. A line of operators inside a function that
+  returns early counts toward the tree of that function, and a file in
+  which a line stands over such a function is measured as a whole.
 
 **What the passes behind the parser may rely on.** The tree of a file is at
-most 4096 nodes deep where no function returns early, four for each level:
-a conditional whose branch is a block holds the block's statements four
-nodes down. The body of a function that returns early may be 163,840 nodes
-deeper than that. A pass that walks the tree by recursion is bounded by
-the two together. `parser/limits_test.go` holds the parser to them for
-every construct that nests and every list the lowering chains, for every
-Oak file of the repository and under `FuzzParse`, on a stack of 16 MiB for
-nesting and of 128 MiB for a chain of returns as long as its limit, and
+most 4096 nodes deep where nothing stands in a long row, four for each
+level: a conditional whose branch is a block holds the block's statements
+four nodes down. A row makes it at most 100,000 nodes deeper, and what
+stands at the end of a run of early returns may nest as deep as anything
+else: 108,192 nodes in all. A pass that walks the tree by recursion is
+bounded by that. `parser/limits_test.go` holds the parser to it for every
+construct that nests and everything that stands in a row, for every Oak
+file of the repository and under `FuzzParse`, on a stack of 16 MiB for
+nesting and of 128 MiB for a row as long as its limit, and
 `parser/recursion_test.go` requires every function of the parser that can
 reach itself to count a level or to follow a tree that is already
 bounded. The pass before the parser, which turns indentation into braces,
