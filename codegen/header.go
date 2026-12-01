@@ -63,7 +63,7 @@ func (cg *CodeGenerator) GenerateHeader(program *ast.Program, tc *typechecker.Ty
 		if !rootExport(fn) {
 			continue
 		}
-		cg.write(fmt.Sprintf("%s %s( %s );\n", cg.parseTypeExpression(fn.ReturnType), cg.cFunctionName(fn.Name.Value), cg.cParameterList(fn)))
+		cg.write(fmt.Sprintf("%s %s( %s );\n", cg.resultCType(fn.ReturnType), cg.cFunctionName(fn.Name.Value), cg.cParameterList(fn)))
 	}
 	sort.SliceStable(explicit, func(i, j int) bool { return explicit[i].ExportSymbol < explicit[j].ExportSymbol })
 	if len(explicit) > 0 {
@@ -75,7 +75,7 @@ func (cg *CodeGenerator) GenerateHeader(program *ast.Program, tc *typechecker.Ty
 			path, name = "the root package", ast.SourceSpelling(fn.Name.Value)
 		}
 		cg.write(fmt.Sprintf("/* %s: %s */\n", path, name))
-		cg.write(fmt.Sprintf("%s %s( %s );\n", cg.parseTypeExpression(fn.ReturnType), fn.ExportSymbol, cg.cParameterList(fn)))
+		cg.write(fmt.Sprintf("%s %s( %s );\n", cg.resultCType(fn.ReturnType), fn.ExportSymbol, cg.cParameterList(fn)))
 	}
 	declarations := cg.output.String()
 	cg.output.Reset()
