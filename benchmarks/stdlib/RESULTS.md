@@ -1,5 +1,16 @@
 # Standard library benchmark results
 
+## UTF-8 rune search on ARM64, 2026-12-01
+
+On an Apple M5 Max, `strings.index_rune` took a median **27.89 ns per search**
+and Go's `strings.IndexRune` took **15.17 ns**. Each of the 31 samples searched
+16,384 prevalidated 1 KiB strings for one of `/`, `x`, `é`, or `ê`. Both
+implementations produced the same checksum across early hits, late hits and
+misses. These targets exercise the one- and two-byte paths.
+[Corpus, compiler versions and raw samples](strings-index-rune-2026-12-01-m5max.json).
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only strings/index_rune --samples 31 --output /tmp/rune-search.json`.
+
 ## Percent encoding on ARM64, 2026-11-30
 
 A buffer with room for three bytes per input byte lets the encoder write in
