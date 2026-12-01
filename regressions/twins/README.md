@@ -82,6 +82,14 @@ in the list.
 | `unused-local-function` | A function that nothing calls is added for each function of the package that is not generic. Its body declares a function under that name, with the same signature and another body. | `docs/spec/10-syntax.md` section 3; `docs/spec/83-modules.md` section 2 |
 | `unused-local-generic` | The same for each generic function of the package. | `docs/spec/10-syntax.md` section 3; `docs/spec/20-types.md` section 11.2; `docs/spec/83-modules.md` section 2 |
 | `unused-package-function` | A function of the package that nothing calls is added under each name that only bodies declare functions under, with the signature of the first of them and another body. | `docs/spec/10-syntax.md` section 3; `docs/spec/83-modules.md` section 2 |
+| `hoist-operand` | In each statement of a body, the call that is evaluated first below the statement's own expression is bound to a local on the line before, and the local stands in its place: a call whose result is a number or a `Bool`. | `docs/spec/10-syntax.md` section 3d |
+| `inline-local` | The other way: a local that holds the result of such a call and is read once, as the first thing the next statement evaluates, is taken away, and the call stands where it was read. | `docs/spec/10-syntax.md` section 3d |
+| `conditional-as-match` | Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for. | `docs/spec/10-syntax.md` section 3a |
+| `match-as-conditional` | The other way: every match whose two arms are `true` and then `false` is written with positional branches. | `docs/spec/10-syntax.md` section 3a |
+| `block-around-tail` | In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer`. | `docs/spec/10-syntax.md` section 4c |
+| `while-by-indentation` | Every `while` body in braces is written by indentation. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
+| `while-in-braces` | The other way: every `while` body written by indentation is put in braces. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
+| `remove-unused` | A declaration of a body whose name the program spells nowhere else is taken away: a function, or a binding whose initializer is a literal, a conversion of one, or absent. | `docs/spec/10-syntax.md` sections 2, 3 and 3d |
 
 What the sections say:
 

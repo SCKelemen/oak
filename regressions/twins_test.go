@@ -580,3 +580,210 @@ func TestTwinsFiles(t *testing.T) {
 		}
 	}
 }
+
+// TestTwinBodyRewrites holds each transformation that rewrites a body to
+// the text it makes of a small program.
+func TestTwinBodyRewrites(t *testing.T) {
+	const calls = `sum: (a: u32, b: u32): u32 = a + b
+
+main: (): i32 {
+  x: u32 = sum(sum(u32(1), u32(2)), u32(3))
+  i32_bits_u32(sum(x, u32(4)))
+}
+`
+	const conditionals = `pick: (c: Bool): u32 = c ? u32(7) | u32(9)
+
+main: (): i32 {
+  best: u32 = 0
+  pick(true) > best ? { best = pick(true) }
+  shown: u32 = pick(false) > best ?
+    | true => pick(false)
+    | false => best
+  i32_bits_u32(shown)
+}
+`
+	const loops = `count: (out: [*]u32): u32 {
+  total: u32 = 0
+  i: u32 = 0
+  while i < u32(3) {
+    total = total + i
+    i = i + u32(1)
+  }
+  out[0] = total
+  total
+}
+
+twice: (n: u32): u32 {
+  i: u32 = 0
+  while i < n
+    i = i + u32(2)
+  i
+}
+`
+	const unused = `main: (): i32 {
+  spare: (a: u32): u32 = a + u32(1)
+  unused: u32 = u32(5)
+  kept: u32 = u32(2)
+  i32_bits_u32(kept)
+}
+`
+	for _, c := range []struct {
+		transformation, source, want string
+	}{
+		{TwinHoist, calls, `sum: (a: u32, b: u32): u32 = a + b
+
+main: (): i32 {
+  twin_hoisted_1: u32 = sum(u32(1), u32(2))
+  x: u32 = sum(twin_hoisted_1, u32(3))
+  twin_hoisted_2: u32 = sum(x, u32(4))
+  i32_bits_u32(twin_hoisted_2)
+}
+`},
+		{TwinInline, calls, `sum: (a: u32, b: u32): u32 = a + b
+
+main: (): i32 {
+  i32_bits_u32(sum(sum(sum(u32(1), u32(2)), u32(3)), u32(4)))
+}
+`},
+		{TwinAsMatch, conditionals, `pick: (c: Bool): u32 = c ? | true => u32(7) | false => u32(9)
+
+main: (): i32 {
+  best: u32 = 0
+  pick(true) > best ? | true => { best = pick(true) } | false => {}
+  shown: u32 = pick(false) > best ?
+    | true => pick(false)
+    | false => best
+  i32_bits_u32(shown)
+}
+`},
+		{TwinAsConditional, conditionals, `pick: (c: Bool): u32 = c ? u32(7) | u32(9)
+
+main: (): i32 {
+  best: u32 = 0
+  pick(true) > best ? { best = pick(true) }
+  shown: u32 = pick(false) > best ?
+    | pick(false)
+    | best
+  i32_bits_u32(shown)
+}
+`},
+		{TwinBlockTail, loops, `count: (out: [*]u32): u32 {
+  total: u32 = 0
+  {
+  i: u32 = 0
+  while i < u32(3) {
+    total = total + i
+    i = i + u32(1)
+  }
+  out[0] = total
+  }
+  total
+}
+
+twice: (n: u32): u32 {
+  i: u32 = 0
+  {
+  while i < n
+    i = i + u32(2)
+  }
+  i
+}
+`},
+		{TwinWhileLayout, loops, `count: (out: [*]u32): u32 {
+  total: u32 = 0
+  i: u32 = 0
+  while i < u32(3)
+    total = total + i
+    i = i + u32(1)
+  out[0] = total
+  total
+}
+
+twice: (n: u32): u32 {
+  i: u32 = 0
+  while i < n
+    i = i + u32(2)
+  i
+}
+`},
+		{TwinWhileBraces, loops, `count: (out: [*]u32): u32 {
+  total: u32 = 0
+  i: u32 = 0
+  while i < u32(3) {
+    total = total + i
+    i = i + u32(1)
+  }
+  out[0] = total
+  total
+}
+
+twice: (n: u32): u32 {
+  i: u32 = 0
+  while i < n {
+    i = i + u32(2)
+  }
+  i
+}
+`},
+		{TwinRemoveUnused, unused, `main: (): i32 {
+  kept: u32 = u32(2)
+  i32_bits_u32(kept)
+}
+`},
+	} {
+		if got := twinOf(t, c.source, c.transformation).Source; got != c.want {
+			t.Errorf("%s made\n%s\nwant\n%s", c.transformation, got, c.want)
+		}
+	}
+}
+
+// TestTwinOperandsLeftWhereTheyAre holds the hoisting to the operands it
+// may not move: one that is not evaluated first, the argument of a builtin
+// that may evaluate nothing, a call whose result is no number.
+func TestTwinOperandsLeftWhereTheyAre(t *testing.T) {
+	for _, c := range []struct {
+		name, source string
+	}{
+		{"the second operand is evaluated after the first", `one: (): u32 = u32(1)
+
+main: (): i32 {
+  x: u32 = 2
+  i32_bits_u32(x + one())
+}
+`},
+		{"len of an array evaluates nothing", `one: (): u32 = u32(1)
+
+main: (): i32 {
+  a: [3]u8 = [1, 2, 3]
+  i32_bits_u32(len(a) + one())
+}
+`},
+		{"a generic function's result is its argument's type", `pick[T]: (x: T, y: T): T = x
+
+main: (): i32 {
+  x: u32 = 1
+  i32_bits_u32(pick(x, x))
+}
+`},
+		{"a loop's condition is evaluated each time round", `below: (i: u32): Bool = i < u32(3)
+
+main: (): i32 {
+  i: u32 = 0
+  while below(i) && true {
+    i = i + u32(1)
+  }
+  i32_bits_u32(i)
+}
+`},
+	} {
+		twins, none := makeTwins("cases/twins/program.oak", c.source, DefaultTwinSeed)
+		for _, twin := range twins {
+			if twin.Transformation == TwinHoist {
+				t.Errorf("%s, and the hoisting made\n%s", c.name, twin.Source)
+			}
+		}
+		if none[TwinHoist] == "" {
+			t.Errorf("%s: the hoisting gives no reason", c.name)
+		}
+	}
+}

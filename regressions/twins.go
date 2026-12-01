@@ -57,6 +57,14 @@ const (
 	TwinLocalFunction = "unused-local-function"
 	TwinLocalGeneric  = "unused-local-generic"
 	TwinPackageUnused = "unused-package-function"
+	TwinHoist         = "hoist-operand"
+	TwinInline        = "inline-local"
+	TwinAsMatch       = "conditional-as-match"
+	TwinAsConditional = "match-as-conditional"
+	TwinBlockTail     = "block-around-tail"
+	TwinWhileLayout   = "while-by-indentation"
+	TwinWhileBraces   = "while-in-braces"
+	TwinRemoveUnused  = "remove-unused"
 )
 
 // twinTransformation is one rewrite of a program that keeps its meaning.
@@ -108,6 +116,46 @@ var twinTransformations = []twinTransformation{
 		Name:  TwinPackageUnused,
 		Does:  "A function of the package that nothing calls is added under each name that only bodies declare functions under, with the signature of the first of them and another body.",
 		Keeps: "`docs/spec/10-syntax.md` section 3; `docs/spec/83-modules.md` section 2",
+	},
+	{
+		Name:  TwinHoist,
+		Does:  "In each statement of a body, the call that is evaluated first below the statement's own expression is bound to a local on the line before, and the local stands in its place: a call whose result is a number or a `Bool`.",
+		Keeps: "`docs/spec/10-syntax.md` section 3d",
+	},
+	{
+		Name:  TwinInline,
+		Does:  "The other way: a local that holds the result of such a call and is read once, as the first thing the next statement evaluates, is taken away, and the call stands where it was read.",
+		Keeps: "`docs/spec/10-syntax.md` section 3d",
+	},
+	{
+		Name:  TwinAsMatch,
+		Does:  "Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for.",
+		Keeps: "`docs/spec/10-syntax.md` section 3a",
+	},
+	{
+		Name:  TwinAsConditional,
+		Does:  "The other way: every match whose two arms are `true` and then `false` is written with positional branches.",
+		Keeps: "`docs/spec/10-syntax.md` section 3a",
+	},
+	{
+		Name:  TwinBlockTail,
+		Does:  "In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer`.",
+		Keeps: "`docs/spec/10-syntax.md` section 4c",
+	},
+	{
+		Name:  TwinWhileLayout,
+		Does:  "Every `while` body in braces is written by indentation.",
+		Keeps: "`docs/spec/00-constitution.md`, \"Syntax equivalence\"; `docs/spec/10-syntax.md` section 4",
+	},
+	{
+		Name:  TwinWhileBraces,
+		Does:  "The other way: every `while` body written by indentation is put in braces.",
+		Keeps: "`docs/spec/00-constitution.md`, \"Syntax equivalence\"; `docs/spec/10-syntax.md` section 4",
+	},
+	{
+		Name:  TwinRemoveUnused,
+		Does:  "A declaration of a body whose name the program spells nowhere else is taken away: a function, or a binding whose initializer is a literal, a conversion of one, or absent.",
+		Keeps: "`docs/spec/10-syntax.md` sections 2, 3 and 3d",
 	},
 }
 
