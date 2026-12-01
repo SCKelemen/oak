@@ -212,7 +212,7 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 	if decl.Value == nil {
 		// Zero initialization: explicit for aggregates, zero for scalars.
 		if info := cg.classifyContainer(decl.Type); info.kind == containerOwnedArray {
-			cg.write(declarator + zeroArrayInitializer(info.length) + ";\n")
+			cg.write(declarator + zeroArrayInitializer(cg.arrayDimensions(info)...) + ";\n")
 		} else if _, isIndex := decl.Type.(*ast.IndexExpression); isIndex {
 			cg.write(declarator + " = {0};\n")
 		} else if cg.isAggregateType(decl.Type) {

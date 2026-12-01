@@ -756,6 +756,20 @@ the compiler compiles, up to the extractor and the compiler being correct:
   permutation for every batch of length `n ≤ 32` with sufficient scratch and
   fuel `2n + 4`. It covers both the merge and the boundary check that skips
   it when the two runs are already in order. [First-pass proof](../../spec/lean/Oak/Stdlib/SortStablePair.lean)
+  `sort_stable_records_spec` covers the public call for every input length
+  `n < 2^32`. Insertion builds sorted runs of width 16. Each pass combines
+  adjacent runs and carries any unpaired tail forward. At the advertised
+  capacity the call returns a sorted permutation with the original sequence
+  of full records for each key. The workspace keeps its size and every slot
+  beyond the advertised capacity. A short workspace returns both arrays
+  untouched. Fuel `2n + 34` suffices for the extracted loops.
+  [Full scheduler proof](../../spec/lean/Oak/Stdlib/SortStablePasses.lean)
+  `sort_queue_entries_spec` proves the same public guarantees for a second
+  instantiation with a phantom-tagged 16-bit queue ID and a 64-bit ticket.
+  Marking the occurrences of each nonzero ticket preserves every comparison
+  and array move in the packed sort. Together these projections recover the
+  full sequence, including zero and repeated tickets.
+  [Tagged queue proof](../../spec/lean/Oak/Stdlib/SortStableQueue.lean)
 - [SortDedupLaws.lean](../../spec/lean/Oak/Stdlib/SortDedupLaws.lean)
   proves `sort_u32_dedup_by_group_spec` for the extracted record specialization.
   The upper 24 bits identify a key and the low byte carries its payload.

@@ -128,6 +128,65 @@ TestStableMergeRuns: (): () {
   }
 }
 
+// Whole 16-record runs share a key. At successive widths some boundaries
+// are already ordered and others interleave ties from distant runs.
+pass_key: (i: u32): u32 =
+  ((i / u32(16)) ^ (i / u32(64)) ^ (i / u32(256)) ^ (i / u32(1024))) & u32(1)
+
+check_stable_passes: (n: u32): () {
+  rows: [4099]Entry
+  scratch: [2050]Entry
+  marker: Entry = Entry { id: account_id(u32(9)), revision: u32(9999) }
+  rows[0] = marker
+  rows[n + u32(1)] = marker
+  i: u32 = 0
+  while i < n {
+    rows[i + u32(1)] = Entry { id: account_id(pass_key(i)), revision: i }
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(view(&scratch)) { scratch[i] = marker; i = i + u32(1) }
+  need: u32 = sort.sort_stable_scratch_len(n)
+  // Exercise both an exact workspace and a larger, dirty workspace.
+  capacity: u32 = n % u32(2) == u32(0) ? need | u32(2048)
+  result: Result[u32, sort.SortError] = sort.sort_stable_by(span(&rows)[1:n+u32(1)], span(&scratch)[1:capacity+u32(1)], account_order)
+  test_check(result ? | .Ok(k) => k == n | _ => false, u32(129))
+  test_check(same_entry(rows[0], marker) && same_entry(rows[n+u32(1)], marker), u32(130))
+  test_check(same_entry(scratch[0], marker), u32(131))
+  i = need + u32(1)
+  while i < len(view(&scratch)) {
+    test_check(same_entry(scratch[i], marker), u32(132))
+    i = i + u32(1)
+  }
+
+  // Read the original sequence once per key. This gives the exact expected
+  // record at each position independently of the merge widths and directions.
+  out: u32 = 1
+  key: u32 = 0
+  while key < u32(2) {
+    i = u32(0)
+    while i < n {
+      pass_key(i) == key ? {
+        test_check(rows[out].id.raw == key && rows[out].revision == i, u32(133))
+        out = out + u32(1)
+      }
+      i = i + u32(1)
+    }
+    key = key + u32(1)
+  }
+  test_check(out == n + u32(1), u32(134))
+}
+
+TestStableMergePasses: (): () {
+  power: u32 = 32
+  while power <= u32(4096) {
+    check_stable_passes(power - u32(1))
+    check_stable_passes(power)
+    check_stable_passes(power + u32(1))
+    power = power * u32(2)
+  }
+}
+
 TestStableRecords: (): () {
   test_check(sort.sort_stable_scratch_len(u32(16)) == u32(0) && sort.sort_stable_scratch_len(u32(17)) == u32(1), u32(114))
   test_check(sort.sort_stable_scratch_len(u32(0xffffffff)) == u32(0x7fffffff), u32(115))

@@ -6206,7 +6206,94 @@ func (t *oakType) field(name string) (*oakType, bool) {
 	return nil, false
 }
 
-// zeroValue is the all-zero value of a type (a value-less array local).
+// zeroLeaves counts the leaves zeroValue builds for a type: one for a
+// scalar, the fields' for a record, the tag's and every payload's for a
+// sum, and the length times the element's for an array, whose every
+// element counts for one at least: an element with no leaf is still a
+// value zeroValue makes. The count stops growing one past zeroValueLeaves,
+// which is all its callers ask of it, so no product overflows.
+func zeroLeaves(typ *oakType) uint64 {
+	if typ == nil {
+		return 0
+	}
+	add := func(total, leaves uint64) uint64 {
+		if total += leaves; total > zeroValueLeaves {
+			return zeroValueLeaves + 1
+		}
+		return total
+	}
+	switch typ.kind {
+	case oakScalar:
+		return 1
+	case oakRecord:
+		total := uint64(0)
+		for _, f := range typ.fields {
+			total = add(total, zeroLeaves(f.typ))
+		}
+		return total
+	case oakADT:
+		total := uint64(1)
+		for _, v := range typ.variants {
+			total = add(total, zeroLeaves(v.payload))
+		}
+		return total
+	default:
+		if typ.length <= 0 {
+			return 0
+		}
+		element := max(1, zeroLeaves(typ.elem))
+		if uint64(typ.length) > zeroValueLeaves/element {
+			return zeroValueLeaves + 1
+		}
+		return uint64(typ.length) * element
+	}
+}
+
+// zeroValueWithin is zeroValue under the bound: it declines, with the
+// reason, a type whose zero value has more than zeroValueLeaves leaves, and
+// builds nothing of it.
+func zeroValueWithin(typ *oakType) (*oakValue, string, bool) {
+	if zeroLeaves(typ) > zeroValueLeaves {
+		return nil, zeroValueTooLarge(typ), false
+	}
+	return zeroValue(typ), "", true
+}
+
+// zeroValueTooLarge is the reason the lowering declines a zero value: the
+// type and the bound.
+func zeroValueTooLarge(typ *oakType) string {
+	return fmt.Sprintf("a value of %s with more than %d leaves", zeroTypeText(typ), uint64(zeroValueLeaves))
+}
+
+// zeroTypeText spells a type for zeroValueTooLarge as the source writes
+// it, an array with its element (`[65536][256]u8`), where describe says
+// what a scalar is.
+func zeroTypeText(typ *oakType) string {
+	switch {
+	case typ == nil:
+		return "nothing"
+	case typ.name != "":
+		return typ.name
+	case typ.refinement != "":
+		return typ.refinement
+	case typ.kind == oakArray:
+		return fmt.Sprintf("[%d]%s", typ.length, zeroTypeText(typ.elem))
+	case typ.kind != oakScalar:
+		return typ.describe()
+	case typ.float:
+		return fmt.Sprintf("f%d", typ.width)
+	case typ.width == 1:
+		return "Bool"
+	case typ.signed:
+		return fmt.Sprintf("i%d", typ.width)
+	}
+	return fmt.Sprintf("u%d", typ.width)
+}
+
+// zeroValue is the all-zero value of a type (a value-less array local). It
+// builds every leaf, so a caller that takes a type the program wrote asks
+// zeroValueWithin; checkedValue builds a Result it has checked to be a
+// scalar beside two tags.
 func zeroValue(typ *oakType) *oakValue {
 	switch typ.kind {
 	case oakScalar:
@@ -6269,7 +6356,13 @@ func (lo *oakLowering) aggregateValue(expr ast.Expression, typ *oakType) (*oakVa
 		if !known {
 			return nil, fmt.Sprintf("the variant %s of %s", e.Variant.Value, typ.name), false
 		}
-		out := zeroValue(typ)
+		// The value carries the zero of every variant's payload beside the
+		// tag, so a sum with one huge payload is too large whichever
+		// variant this is.
+		out, reason, ok := zeroValueWithin(typ)
+		if !ok {
+			return nil, reason, false
+		}
 		out.fields["tag"].scalar = constTerm(uint64(variant.tag), 32)
 		if (e.Payload == nil) != (variant.payload == nil) {
 			return nil, fmt.Sprintf("the variant %s.%s with the wrong payload shape", typ.name, e.Variant.Value), false
@@ -6298,12 +6391,19 @@ func (lo *oakLowering) aggregateValue(expr ast.Expression, typ *oakType) (*oakVa
 	case *ast.Identifier, *ast.IndexExpression:
 		if ident, isIdent := expr.(*ast.Identifier); isIdent && lo.localSpans[ident.Value] {
 			// A large owned array declared as a span, read whole: each
-			// element through the log (localSpanValue).
+			// element through the log (localSpanValue), within the bound
+			// a value is built to (zeroValueLeaves).
+			if typ := lo.localSpanType(ident.Value); uint64(typ.length) > zeroValueLeaves {
+				return nil, fmt.Sprintf("reading %s whole: %s", ident.Value, zeroValueTooLarge(typ)), false
+			}
 			return lo.localSpanValue(ident.Value), "", true
 		}
 		place, reason, ok := lo.readPlace(expr)
 		if !ok {
 			return nil, reason, false
+		}
+		if spanReadLeaves(place) > zeroValueLeaves {
+			return nil, fmt.Sprintf("reading %s whole: %s", expr.String(), zeroValueTooLarge(place.typ)), false
 		}
 		place = lo.materialized(place)
 		if !sameType(place.typ, typ) {
@@ -7154,6 +7254,20 @@ func (lo *oakLowering) rootIsParam(e ast.Expression) bool {
 // than as a fold over the leaves.
 const spanArrayFieldElements = 64
 
+// zeroValueLeaves is the largest zero value the lowering builds, in leaves
+// (zeroLeaves): 2^24, the interpreter's bound (evaluator.ZeroValueLeaves;
+// docs/spec/125-verification.md section 4.3 states the number once, for
+// both). The lowering builds a value leaf by leaf, a sum with the payload
+// of every variant, so a type decides how much it allocates: a theorem
+// that made a value of a sum with a payload of 2^64 bytes held 22 GB after
+// twelve seconds and did not finish. Past the bound the lowering declines
+// the theorem with the type and the bound as its reason, and the other
+// deciders are still tried.
+//
+// A field the lowering models as a span memory (declareSpanFields) is not
+// built and is not counted: its size is no cost here.
+const zeroValueLeaves = 1 << 24
+
 // leafMemoryOf reports the memory whose elements the scalars are, in
 // order: `m[0]`, `m[1]`, … (spanElemName) for one m, at least
 // spanArrayFieldElements of them, every one a parameter of one width.
@@ -7243,6 +7357,12 @@ func (lo *oakLowering) assignUnderIndexTerm(base *oakValue, index *term, view *a
 // scalar leaf the parameter term named by its access path (the executor's
 // compositeLeaves spelling), a concrete value in a witness run.
 func (lo *oakLowering) paramAggregate(typ *oakType, prefix string) (*oakValue, bool) {
+	// Within the bound a value is built to (zeroValueLeaves): the leaves
+	// and the tag domains are noted one by one. lowerTheorem declines such
+	// a parameter with the reason before it binds one.
+	if zeroLeaves(typ) > zeroValueLeaves {
+		return nil, false
+	}
 	lo.recordTagDomains(typ, prefix)
 	return aggregateFrom(typ, prefix, func(name string, leaf *oakType) *term {
 		lo.params[name] = leaf.width
@@ -8200,7 +8320,11 @@ func (lo *oakLowering) declareTypedLocal(s *ast.VariableDeclaration) (string, bo
 		// Value-less storage is zero (docs/spec/90-backend.md §6): an
 		// array's elements, a record's fields, a sum's tag and payloads,
 		// as both backends fill them.
-		lo.locals[s.Name.Value] = &oakLocal{agg: zeroValue(typ)}
+		zero, reason, ok := zeroValueWithin(typ)
+		if !ok {
+			return reason, false
+		}
+		lo.locals[s.Name.Value] = &oakLocal{agg: zero}
 		return "", true
 	}
 	value, reason, ok := lo.aggregateValue(s.Value, typ)
@@ -8233,7 +8357,28 @@ func (lo *oakLowering) declareSpanFields(s *ast.VariableDeclaration, typ *oakTyp
 		// model (returnSlotValueless, the machine side's rule).
 		return false, "", true
 	}
-	agg := zeroValue(typ)
+	// The span fields are memories, not leaves: only the other fields are
+	// built, and only they count toward zeroValueLeaves. A record that
+	// holds a large byte array is what the span model is for.
+	span := map[string]bool{}
+	for _, f := range spanFields {
+		span[f.name] = true
+	}
+	leaves := uint64(0)
+	for _, f := range typ.fields {
+		if span[f.name] {
+			continue
+		}
+		if leaves += zeroLeaves(f.typ); leaves > zeroValueLeaves {
+			return true, zeroValueTooLarge(typ), false
+		}
+	}
+	agg := &oakValue{typ: typ, fields: map[string]*oakValue{}}
+	for _, f := range typ.fields {
+		if !span[f.name] {
+			agg.fields[f.name] = zeroValue(f.typ)
+		}
+	}
 	if lo.zeroSpans == nil {
 		lo.zeroSpans, lo.localSpans, lo.localSpanWidths = map[string]bool{}, map[string]bool{}, map[string]int{}
 	}
@@ -8264,6 +8409,9 @@ func (lo *oakLowering) declareSpanFields(s *ast.VariableDeclaration, typ *oakTyp
 // a span-backed field takes the value's elements in order through its
 // log, every other leaf its value under the path condition.
 func (lo *oakLowering) assignAggregate(target, value *oakValue) (string, bool) {
+	if spanReadLeaves(value) > zeroValueLeaves {
+		return "reading a value whole: " + zeroValueTooLarge(value.typ), false
+	}
 	value = lo.materialized(value)
 	if target.span != "" {
 		return lo.writeLocalSpanWhole(target.span, target.typ, value)
@@ -8671,15 +8819,44 @@ func (lo *oakLowering) writeLocalSpanWhole(name string, typ *oakType, value *oak
 // localSpanValue reads a large owned array declared as a span as an
 // aggregate value: each element through the log at its constant index.
 func (lo *oakLowering) localSpanValue(name string) *oakValue {
-	contract := lo.spans[name]
-	elemType := &oakType{kind: oakScalar, width: contract.elemWidth, signed: contract.signed}
-	length := lo.tableLens[name]
-	out := &oakValue{typ: &oakType{kind: oakArray, elem: elemType, length: length}, elems: make([]*oakValue, length)}
-	for k := int64(0); k < length; k++ {
+	typ := lo.localSpanType(name)
+	out := &oakValue{typ: typ, elems: make([]*oakValue, typ.length)}
+	for k := int64(0); k < typ.length; k++ {
 		index := constTerm(uint64(k), 32)
-		out.elems[k] = &oakValue{typ: elemType, scalar: lo.spanReader.memoryAt(lo.writes[name], index, constTerm(0, contract.elemWidth))}
+		out.elems[k] = &oakValue{typ: typ.elem, scalar: lo.spanReader.memoryAt(lo.writes[name], index, constTerm(0, typ.elem.width))}
 	}
 	return out
+}
+
+// localSpanType is the array type of a large owned array declared as a
+// span: its elements' contract and its length.
+func (lo *oakLowering) localSpanType(name string) *oakType {
+	contract := lo.spans[name]
+	elem := &oakType{kind: oakScalar, width: contract.elemWidth, signed: contract.signed}
+	return &oakType{kind: oakArray, elem: elem, length: lo.tableLens[name]}
+}
+
+// spanReadLeaves counts the elements that reading v whole builds
+// (materialized): one for each element of every span-backed array inside
+// v, each read through its log. A span is how the lowering holds an array
+// too large to be leaves, so reading one whole is held to the bound that
+// building it would be (zeroValueLeaves). The count stops one past the
+// bound, as zeroLeaves does.
+func spanReadLeaves(v *oakValue) uint64 {
+	if v == nil || !v.hasSpan() {
+		return 0
+	}
+	if v.span != "" {
+		return min(uint64(v.typ.length), zeroValueLeaves+1)
+	}
+	total := uint64(0)
+	for _, field := range v.fields {
+		total = min(total+spanReadLeaves(field), zeroValueLeaves+1)
+	}
+	for _, elem := range v.elems {
+		total = min(total+spanReadLeaves(elem), zeroValueLeaves+1)
+	}
+	return total
 }
 
 // joinedLocalPlace recognizes fields and constant-index elements stored entirely

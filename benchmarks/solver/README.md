@@ -372,6 +372,17 @@ for dense ranges and a hash table for wider ranges. The validator alone took
 microseconds. Standalone calls on small sparse maps took up to 14 nanoseconds
 longer in the recorded run. [Variable-map measurements](variable-map-admission-arm64-2026-11-29.json).
 
+During the first bitmap scan, the validator also tracks whether IDs above
+32,767 arrive in strictly increasing or decreasing order. Either condition
+establishes uniqueness for those IDs. A change of direction or equality
+preserves the full range check. On 65,536 ascending sparse IDs, median
+validation time over eleven pairs went from 12.49 to 0.18 ms on macOS ARM64,
+15.14 to 0.15 ms on Linux ARM64 and 33.59 to 0.16 ms in Node's Wasm engine.
+The low-window bitmap still detects low-ID duplicates across leaves and select
+slots. For 8,192 shuffled IDs the fallback used 0.63% more Wasmtime fuel.
+The end-to-end benchmark is `BenchmarkOakOrderedVariableMap`.
+[Paired samples, frame hashes and Wasmtime fuel](ordered-variable-map-arm64-wasm-2026-12-01.json).
+
 The table compares revision `6d2c86d5` with the growing gate table, variable-map
 validator, streaming proof reader and ARM64 inliner changes together. The
 native backend compiled the four SAT workers listed above. The times are CPU
@@ -1174,6 +1185,46 @@ against the exact original ordered formulas. The measurement record contains
 the 12 hosted and 16 mixed ARM64 proof pairs, all 48 stress pairs per case,
 build commands, source and binary hashes, phase samples and oracle details.
 [ARM64 witness graph measurements](scalar-witness-graph-arm64-2026-11-30.json).
+
+## ARM64 binary BDD cache publication
+
+The binary cache writer takes a word offset into the arena. Oak can then inline
+the three stores into `bdd_apply`, removing a call and a 68-byte solver layout
+copy from every completed cache miss. The native worker's stack frame shrank
+from 384 to 304 bytes. Lean checks the slot and key from the production apply
+and restrict calls against the cache read-after-write theorem.
+
+| Full Oak proof | Median paired CPU change | 95% sign interval | Retired instructions |
+| --- | ---: | ---: | ---: |
+| Subtype completeness | −3.79% | −5.40% to −2.47% | −2.63% |
+| Subtype soundness | −5.53% | −6.80% to −3.13% | −2.86% |
+
+Each row covers 24 pairs on an Apple M5 Max with twelve native workers.
+Both proofs reproduced their clause and LRAT bytes. On the hosted C build,
+the CPU intervals included zero and instruction counts moved by less than
+0.02% in 20 pairs.
+
+Sixteen separate four-way rounds measured worker placement before the change.
+Holding the ten native SAT and certificate workers fixed, moving only
+`bdd_apply` to native code cost 21.80% CPU for completeness and 23.45% for
+soundness. Moving only `mk` cost 5.43% and 2.12%. Moving both cost 26.00%
+and 29.97%. Each contrast uses the same ten-worker baseline.
+[Raw samples, build identities, and certificate checks](bdd-cache-slot-arm64-2026-12-01.json).
+
+## Reusing ARM64 argument registers in BDD apply
+
+Oak's native AArch64 emitter can assign scalar locals to x2–x7 after the
+prologue has read its incoming arguments. On the `ed2f4ecb` solver, BDD
+apply falls from 575 to 541 instructions and from 108 to 71 stack accesses
+in its machine body. Its frame shrinks from 384 to 352 bytes.
+
+Across 56 paired complete proof requests per law on an Apple M5 Max, the
+twelve-worker build used 4.67% less CPU for subtype completeness and
+6.18% less for soundness. Retired instructions fell 3.12% and
+3.45%, respectively. Every request reproduced the Go-cross-checked
+public row, including its BDD node count and Oak-checked LRAT certificate
+length. Both production BDD workers retained their trusted machine verdicts.
+[Worker placements, controls and raw samples](argument-register-homes-arm64-2026-12-01.json).
 
 ## Witness checking, BDD batching and ARM64 span stores
 

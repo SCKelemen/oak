@@ -260,6 +260,24 @@ without a SAT solver or candidate search. A proved property exits 0, a
 replayed violation or an incomplete reachability search exits 1, and rejected
 evidence exits 2.
 
+The v10 source-evidence profile uses the Go frontend to check a self-contained
+Oak source file before reconstructing its obligations. The table gives the
+public CLI entry points for the four JSON evidence kinds: scalar, induction,
+trace and closure.
+
+| CLI mode | JSON evidence | Outcome |
+| --- | --- | --- |
+| Default (`--solver oak`) or `--solver sat`, with default `--cross go` | Produces v10 and replays v1–v10 | Reports a checked proof or a replayed counterexample. An exhausted protocol search can report `open` and emit no evidence. |
+| `--solver self --cross none` | `--certify` and `--replay` exit 2 | Runs the standalone Oak proof engine on frontend-validated input. On the cycle fixture with one case, the parent stays open and the failed induction step is refuted. |
+| `--solver go`, `--solver wasm`, or `--solver self --cross go` | `--certify` and `--replay` exit 2 | These modes report their ordinary ladder verdicts. |
+
+CI replays archived producer output with SAT search disabled. For example, the
+same byte-division protocol checks three induction obligations under v9 and six
+under v10. Removing its v10 scalar preservation step makes replay exit 2.
+The corpus also covers the signed counterexample at `x = -128`, the 288-state
+closure, and a ten-action violation that replays with `--cases 1`.
+[CLI compatibility tests](../../prove_evidence_test.go) · [Archived source and evidence](../../prove/testdata)
+
 ```sh
 oak prove --certify ordered --cases 1 examples/verification_synthesis.oak > ordered.json
 oak prove --certify ordered --replay ordered.json examples/verification_synthesis.oak
@@ -290,6 +308,9 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   admitted fragment. It replays each SAT model through the interpreter
   and displays signed inputs at their declared types. Other expressions
   use its existing proof boundary.
+  A request to certify a scalar theorem outside this profile exits 2. For
+  example, general runtime `u16` division and trapping 64-bit multiplication
+  are outside the v10 profile.
   The widening fixture refutes `no_wrap` at `x = 4294967295` and proves
   the matching rewrite when a 16-bit input widens before the addition.
   For the guarded eight-bit shift, excluding `k >= 8` proves the theorem.
@@ -1109,8 +1130,10 @@ backend and kept, and the pending theorems of a run are streamed to it on
 standard input, one process per order at the same time, each theorem
 taking the first verdict within the budget (the race the Go decider runs
 across goroutines, run across processes). Settled jobs publish a per-theorem
-cancellation byte: losing workers skip that job or stop at a BDD polling
-point, then continue the batch. Output is flushed after each theorem.
+cancellation byte. Losing workers skip that job or stop at a polling
+point while checking the problem, blasting terms or examining roots. A
+worker that observes cancellation continues the batch without emitting a
+verdict for that job. Output is flushed after each theorem.
 Cancellation selects no new evidence and preserves the Oak-lowering
 preference and all admission checks. Standalone multi-order races preserve
 their BDD stacks across 4,096-transition quanta; a bounded per-term result
@@ -1293,6 +1316,94 @@ refuted and fails the run under the default solver and the Go ladder, a
 module package's test files are proved with its private functions and its
 imports, the rows that need the test host are open under both solvers, and
 every theorem `oak test --list` shows for `examples/testing` has a row.
+
+### 4.3 The largest value the interpreter and the lowering build
+
+Two parts of the prover build the zero value of a type whole. The
+interpreter does, for a global or a local declared without a value
+(`evaluator/zero.go`). The Go lowering of a theorem to the bit level does,
+for such a local and for a variant of a sum, whose value carries the
+payload of every variant beside its tag (`asm/verify.go`). Nothing else
+the interpreter allocates is sized by a type: an array literal has the
+elements the source wrote, and a copy has the elements of a value that
+exists. The lowering builds two other values that a type sizes, and the
+same bound holds them: a local it models as a span memory, when a copy, a
+call or a result reads the whole of it (`materialized`, `localSpanValue`),
+and an aggregate parameter of a theorem, whose leaves and union tag domains
+are noted one by one (`bindAggregateParams`). Past the bound the lowering
+declines the theorem before it allocates, a copy of a local of 2^25 bytes
+with `reading a whole: a value of [33554432]u8 with more than 16777216
+leaves` and such a parameter with `parameter a:` before the type and the
+bound. A constant table (§3) has a bound of its own, 4096 elements
+(`compiler.ProofConstantTables`): a longer array is not read by value, and
+a theorem that reads it goes to the interpreter and to this bound.
+
+A type is not bounded by the memory of the machine. `oak prove` on a
+theorem that makes `Big.Not`, where `Big` has a variant with a payload of
+2^64 bytes, held 22 GB after twelve seconds and did not finish; on a
+program with a global of 2^60 bytes it held 15.9 GB after 49 seconds; and
+the REPL did the same at the first expression typed after such a
+declaration. Both parts therefore count before they build, and build no
+zero value of more than
+
+```text
+16777216 leaves (2^24)
+```
+
+A leaf is a scalar the value holds: an integer, a float, a `Bool`, an
+atomic cell, the tag of a sum. An array has its length times the leaves of
+an element, where an element with no leaf counts for one, and a record the
+leaves of its fields. The number is one
+(`evaluator.ZeroValueLeaves`, `asm.zeroValueLeaves`, held equal by a test),
+and each part counts what it builds, which differs in two places:
+
+| | The interpreter | The lowering |
+| --- | --- | --- |
+| A sum | Its tag and the payload of its first variant: that is its zero value (`10-syntax.md` §2). | Its tag and the payload of every variant. |
+| An array field of a record that the lowering models as a span memory (`declareSpanFields`) | Every element. | Nothing: the field is a memory, not leaves. |
+
+Past the bound nothing is built. The interpreter's error says why: `the
+zero value of [65536][65536][65536][65536]u8 has more than 16777216 scalar
+elements, and the interpreter builds no value that large`.
+
+- **A local in the interpreter** stops the evaluation with the error. A
+  theorem whose evaluation reaches the declaration is `open`, with
+  `evaluation failed at x = 0:` and that sentence; where the solver
+  written in Oak enumerates the theorem and decides it, the row is still
+  `open`, as `the Go interpreter disagrees with the Oak enumeration: Go
+  open (…), Oak decided`.
+- **A global in the interpreter** does not stop the program. The global is
+  a name without a value: the error is what the name holds, and whatever
+  reads the global fails with that sentence. A theorem that reads it is
+  `open` and the other theorems of the package are decided, which is how
+  the prover carries any package state it cannot quantify
+  (`prove/environment.go`). The REPL evaluates the session's declarations
+  again for each expression: it prints the error for an expression that
+  uses the value and evaluates one that does not. A global whose
+  initializer reads such a global is not carried: it stops `oak prove` for
+  the package, with the sentence after `loading the program in the
+  interpreter:` and exit status 2.
+- **The lowering declines** the theorem, with the type and the bound as
+  its reason (`a value of Big with more than 16777216 leaves`), as it
+  declines any construct it does not lower. It does not decide: the other
+  rungs are still tried, and the reason is in the row when none of them
+  settles the theorem. The theorem above that makes `Big.Not` is
+  `decided` by the exhaustive rung, since the interpreter's `Big.Not`
+  carries no payload.
+
+The number is sixteen times the largest value any program in this
+repository makes (two buffers of 2^20 bytes, `benchmarks/http`). At the
+bound one zero value costs the interpreter 0.4 GB and 0.13 seconds, and a
+theorem that calls a function with such a local costs `oak prove` 5.7 GB
+and 28 seconds; four times more is 23 GB (darwin/arm64, 2026-11-30). It
+bounds the zero values the prover and the REPL build and is not a rule of
+the language: a compiled program has values of any size its target lays
+out (`90-backend.md` §6b).
+
+Pinned: `evaluator/zero_bound_test.go`, `asm/zero_value_bound_test.go`, `asm/whole_read_bound_test.go`,
+`prove_value_bound_cli_test.go` (the three programs above under the Go
+ladder and the default solver, and the REPL), and the corpus cases
+`post-review/d26-*`.
 
 ## 5. The Lean projection
 

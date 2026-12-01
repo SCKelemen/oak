@@ -1401,7 +1401,7 @@ type generator struct {
 	openLoops []string
 	// callerHomes: in a function that calls, the caller-saved registers a
 	// variable may live in once the callee-saved ones are taken — x16, x17
-	// and the argument registers no parameter occupies — each saved before
+	// and available argument registers — each saved before
 	// a call and restored after it (callerSpill), one store and one load per
 	// call instead of one memory access per read or write from a frame slot.
 	callerHomes []int
@@ -2770,6 +2770,15 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 			default:
 				rp.local = g.declareRecord(p.Name.Value, rp.layout)
 			}
+		}
+	}
+	// The prologue has moved each incoming GPR argument to its parameter
+	// home before the body runs. Reuse those argument registers for locals
+	// just like the remaining caller-saved homes. Parameter homes are
+	// assigned first so the entry moves cannot overwrite an unread input.
+	if g.hasCalls {
+		for r := 2; r < nextReg; r++ {
+			g.callerHomes = append(g.callerHomes, r)
 		}
 	}
 	g.head = g.newLabel("head")

@@ -257,12 +257,45 @@ func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCa
 	}
 }
 
-// zeroArrayInitializer is the zero initializer of an owned-array wrapper:
-// {0} zeroes the first element and, by C's rule, the rest; a zero-length
-// array has no first element, so its wrapper takes the empty braces.
-func zeroArrayInitializer(length int64) string {
-	if length == 0 {
+// initializerElements is the number of elements at which a C compiler stops
+// counting an initializer's: clang counts them in 32 bits, so an array of
+// 2^32 elements is "an aggregate with no elements" to `{0}`, and one of
+// 2^32 + 1 is an aggregate of one.
+const initializerElements = 1 << 32
+
+// arrayDimensions lists the lengths of an owned array type and of the owned
+// arrays its elements are, outermost first: [2][4]u8 is 2, 4. They are the
+// aggregates `{0}` reaches, since it names the first element of the first
+// element.
+func (cg *CodeGenerator) arrayDimensions(info localContainer) []int64 {
+	var lengths []int64
+	for info.kind == containerOwnedArray {
+		lengths = append(lengths, info.length)
+		if info.elementType == nil {
+			break
+		}
+		info = cg.classifyContainer(info.elementType)
+	}
+	return lengths
+}
+
+// zeroArrayInitializer is the zero initializer of an owned-array wrapper,
+// given the lengths of its dimensions (arrayDimensions): {0} zeroes the
+// first element and, by C's rule, the rest. Two arrays have no first
+// element for it to name, and their wrapper takes the empty braces, which
+// zero every member: a zero-length array, and an array with a dimension of
+// 2^32 or more elements, whose count the C compiler does not hold
+// (initializerElements). `big: [4294967296]u8` was clang's "initializer
+// for aggregate with no elements requires explicit braces"
+// (docs/spec/90-backend.md section 6d).
+func zeroArrayInitializer(lengths ...int64) string {
+	if len(lengths) != 0 && lengths[0] == 0 {
 		return " = { { } }"
+	}
+	for _, length := range lengths {
+		if length >= initializerElements {
+			return " = { { } }"
+		}
 	}
 	return " = {0}"
 }
