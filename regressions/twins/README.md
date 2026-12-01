@@ -186,7 +186,8 @@ from a tree. It is the original's own bytes, rewritten where the tree says:
 - a renaming replaces the bytes of each token that spells a renamed name;
 - a reordering cuts the file at the lines its declarations begin on, each
   with the `//` lines that stand directly on it, and joins the pieces in
-  another order; a split writes the pieces to two files;
+  another order; a split writes the pieces to two files, each under the
+  package clause;
 - an added declaration is written on lines of its own: after the
   declaration it is named after, or after the last line;
 - a rewrite of a body replaces a token or a call, adds a line, or takes
@@ -327,7 +328,8 @@ in a block of their own. Three things keep statements out of it:
 ## The programs
 
 The suite twins a program of the result differential when its line says
-`built` and the program ends: PROGRAMS_COUNT.
+`built` and the program ends: 602 of the 621 that are built. The other 19
+are recorded as `timeout` and have no result to hold a twin to.
 
 A program that stands in a module (an `oak.mod` beside it or above it) is
 built in a copy of the module: its directory, and the directories its
