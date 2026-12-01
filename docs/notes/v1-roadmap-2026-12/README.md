@@ -185,3 +185,30 @@ Later the same afternoon:
   from a global declared after it passes `oak vet` and is refused by
   `oak build`; the tour's nested-module program is refused as a single
   file, with the fallback code.
+
+In the evening of 2026-12-01:
+
+- **`backends-c.md`, row A13**: a conditional, a match or a block used
+  as a container where it stands builds (#1234); a store into a value
+  that has no name is refused where code is generated (the road map's
+  Q60).
+- **`backends-native.md`, rows NV-1 and NV-3**: the work of the two-way
+  trap decision is bounded (#1283, reported by its author). The
+  verified native build of the whole Oak solver was still stopped at
+  five minutes and 8.4 GiB in a run of the fix effort.
+- **`prover.md`**: the parity rows moved again (#1272, #1273, #1281),
+  and the prover written in Oak is held to the interpreter over
+  generated bodies (#1275).
+- **`dogfood.md`, and the road map's row A18**: the value differential
+  takes every combination of argument types the checker accepts
+  (#1276), and twins hold 593 of the differential's programs to
+  rewritten copies of themselves (#1274).
+- **Not in any inventory, found since**: the generic function declared
+  inside a body is closed for the shapes first found (#1269) and open
+  for two; the span over an array literal has its repair in the gate
+  (#1277); a generic function with a shape constraint called from above
+  its declaration passes `oak vet` and stops in the C compiler; a
+  package binding with an inferred type is not in scope above its
+  declaration (the road map's Q62); `return e` inside a bare block of a
+  function that yields a value is refused; a function with a region
+  parameter declared in a body is refused, with the fallback code.
