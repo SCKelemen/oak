@@ -1,14 +1,21 @@
 // A function declared inside a body that reads a binding of the function
-// around it is a capture, refused as the same function written as a
-// literal is: OAK-T0401, at the declaration. Found with the inventory's
-// A13 N2: the declared form was accepted with its capture, a session ran
-// it out of the enclosing environment, and the C compiler stopped on the
-// undeclared function, since no compiled lane has a place for one.
+// around it is refused where code is generated, under the code a literal
+// that captures has: OAK-T0401, at the declaration. A command that
+// generates no code runs it in the environment it was declared in, so
+// `oak prove` decides the theorem. Found with the inventory's A13 N2: the
+// declared form passed `oak vet` with its capture and the C compiler
+// stopped on the undeclared function, since no compiled lane has a place
+// for an environment. Whether a declared function may capture is not
+// settled.
 // finding: library-language-requests-2026-11 D32
 // roadmap: A13
 // frontend: reject OAK-T0401
-main: (): i32 {
-  k: u32 = 5
-  add: (i: u32): u32 = i + k
-  i32_bits_u32(add(u32(37)))
+// prove: decided law_addk
+addk: (k: u32, i: u32): u32 {
+  add: (j: u32): u32 = j + k
+  add(i)
 }
+
+law_addk: theorem (x: u8) { addk(u32(5), u32(x)) == u32(x) + u32(5) }
+
+main: (): i32 = i32_bits_u32(addk(u32(5), u32(37)))
