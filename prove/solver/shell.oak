@@ -1068,7 +1068,9 @@ prove_tables: (arena: []u32, n_raw: u32, cases: u32, budget: u32, lean_path: []u
   b0: c.Ptr = malloc(c.Size(lw.built_total * u32(4)))
   b1: c.Ptr = malloc(c.Size(lw.built_total * u32(4)))
   b2: c.Ptr = malloc(c.Size(lw.built_total * u32(4)))
-  le: Lem = lem_layout()
+  // A row for each function the file declares or generates is room for
+  // every theorem's row and the protocols' rows beside them.
+  le: Lem = lem_layout_for(raw.nfuncs * u32(2) + u32(64))
   le_raw: c.Ptr = malloc(c.Size(le.total * u32(4)))
   ex: Exp = exp_layout()
   ex_raw: c.Ptr = malloc(c.Size(ex.total * u32(4)))
