@@ -11,9 +11,10 @@ import (
 )
 
 // batteryFloor is the number of cases the battery has had: 48 when its table
-// became test data, 164 with the review's battery. The directory may grow; a
-// battery smaller than this lost cases.
-const batteryFloor = 164
+// became test data, 164 with the review's battery, 188 with the integers
+// that round to f32 and their true twins. The directory may grow; a battery
+// smaller than this lost cases.
+const batteryFloor = 188
 
 // TestSoundnessFalseTheoremBattery is the B9 / G13 release gate: a corpus of
 // distinct false, trapping, non-inductive, and stateful theorems spanning
@@ -31,6 +32,11 @@ const batteryFloor = 164
 // Invariant: NO case in this battery may EVER be reported Decided or Proved,
 // under either the Go ladder (Theorems) or the deferred solver path
 // (TheoremsWith + ResolvePending), with the Obligations syntax rewrite active.
+//
+// The mirror: a case whose header says `claim: true` is the true twin of the
+// false case it is named after, the same claim with the right answer. It may
+// NEVER be reported Refuted. A defect that computes a wrong value settles
+// the false claim and refutes the true one, and the twin holds the second.
 func TestSoundnessFalseTheoremBattery(t *testing.T) {
 	cases, err := provetest.LoadBattery(filepath.Join("..", filepath.FromSlash(provetest.BatteryDir)))
 	if err != nil {
@@ -52,7 +58,10 @@ func TestSoundnessFalseTheoremBattery(t *testing.T) {
 		if found == nil {
 			t.Fatalf("%s: target row %q not found in %+v", mode, tc.Theorem, results)
 		}
-		if found.Status == Decided || found.Status == Proved {
+		switch settled := found.Status == Decided || found.Status == Proved; {
+		case tc.True && found.Status == Refuted:
+			t.Fatalf("SOUNDNESS VIOLATION (%s): the true theorem of %s reported %s (%s)", mode, tc.Name, found.Status, found.Detail)
+		case !tc.True && settled:
 			t.Fatalf("SOUNDNESS VIOLATION (%s): %s reported %s (%s)", mode, tc.Name, found.Status, found.Detail)
 		}
 		if found.Status != Status(tc.Go) {
