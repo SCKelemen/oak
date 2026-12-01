@@ -8,6 +8,12 @@
 // as regression suites". That note closes a finding "when its reproduction
 // is in a regression suite and passes on specification"; the test in this
 // package is that suite. README.md describes the formats and the workflow.
+//
+// Two more suites of the review's programs are tested from this package:
+// the nine programs the reviewers wrote against the language from outside
+// (programs/), and the result differential (differential/), a record of
+// what the compiler does today with each of a thousand programs, whose
+// expected file differential.go reads and writes.
 package regressions
 
 import (
