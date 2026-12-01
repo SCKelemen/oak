@@ -36,8 +36,6 @@ var treeWalks = map[string]string{
 	"returnLowering.replaceQuantifierReturns": "replaces the returns of a quantifier's body, as deep as the body",
 	"returnLowering.unwindSourceReturns":      "places the deferred statements at the returns of the function body, as deep as the body",
 	"returnLowering.withReturnValue":          "follows the arms and the tail of one operand, as deep as the operand",
-	"returnLowering.nestInExpression":         "follows the arms of one conditional to its blocks, where nestBlock counts the continuation",
-	"returnLowering.nestInStatement":          "follows the alternatives of one statement to its blocks, where nestBlock counts the continuation",
 	"returnLowering.snapshotReturnValue":      "follows the payloads of one variant expression",
 	"returnLowering.snapshotReturnPlace":      "follows the path of one indexed place",
 	"returnBindings.block":                    "resolves the names of the function body, as deep as the body",

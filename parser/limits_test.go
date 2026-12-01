@@ -302,6 +302,52 @@ func TestNestingAtTheLimit(t *testing.T) {
 	}
 }
 
+// A function of nothing but guard clauses is flat as it is written and as
+// deep as its returns are many when they are lowered (return.go). It is
+// refused at the guard clause that stands too deep, the same one however
+// many follow it, and its body is emptied: no pass is handed the tree the
+// lowering would have made of it.
+func TestEarlyReturnsAreRefusedWhereTheyStandTooDeep(t *testing.T) {
+	guards := func(n int) string {
+		return "f: (c: Bool): i32 {\n" + repeat("  c ? { return 1 } | {}\n", n) + "  0\n}\n"
+	}
+	// Five nodes for a guard clause, treeLevels for each level the limit
+	// leaves a function at the top level of a file, and the six nodes of
+	// the body around the first clause and inside the last.
+	accepted := (treeLevels*(MaxNestingDepth-1) - 6) / 5
+	if _, p := parseInput(guards(accepted), true); len(p.Diagnostics()) != 0 {
+		t.Fatalf("%d guard clauses raise:%s", accepted, firstDiagnostics(p.Diagnostics()))
+	}
+	for _, n := range []int{accepted + 1, accepted + 2, 2 * accepted, 100 * accepted} {
+		var (
+			program *ast.Program
+			p       *Parser
+		)
+		withStack(func() { program, p = parseInput(guards(n), true) })
+		diagnostics := p.Diagnostics()
+		if len(diagnostics) != 1 || len(nestingLimits(diagnostics)) != 1 {
+			t.Fatalf("%d guard clauses: want the nesting limit and nothing else, got:%s", n, firstDiagnostics(diagnostics))
+		}
+		// Clause k is on line k+1. The first that stands too deep is the
+		// one after the last accepted, and it is reported there, or at
+		// the clause after it when the lowering stops before it measures.
+		line := diagnostics[0].Range.Start.Line + 1
+		if first := accepted + 2; line != first && line != first+1 {
+			t.Errorf("%d guard clauses: the limit is reported on line %d, want line %d or %d", n, line, first, first+1)
+		}
+		if !strings.Contains(diagnostics[0].Message, "early returns") {
+			t.Errorf("%d guard clauses: the message does not say what nests: %s", n, diagnostics[0].Message)
+		}
+		function, isFunction := program.Statements[0].(*ast.FunctionStatement)
+		if !isFunction {
+			t.Fatalf("%d guard clauses: the tree holds %T", n, program.Statements[0])
+		}
+		if body, isBlock := function.Body.(*ast.BlockExpression); !isBlock || len(body.Block.Statements) != 0 {
+			t.Errorf("%d guard clauses: the body of the function is not emptied: %T", n, function.Body)
+		}
+	}
+}
+
 // A string literal split over any number of lines is one literal
 // (docs/spec/10-syntax.md section 2a): the parser folds each `+` as it
 // reads it, so the pieces nest nothing and no count of them is the limit.
@@ -320,19 +366,28 @@ func TestJoinedStringLiteralsNestNothing(t *testing.T) {
 // TestTreeDepthIsBounded holds the parser to the bound it gives the passes
 // behind it, on every Oak file of the repository: a file that nests n
 // levels parses to a tree of at most treeLevels times n nodes under its
-// root. n is found as the smallest limit the file parses under.
+// root. n is found as the smallest limit the file parses under. The
+// files that stand at the limit or past it are the cases about the limit
+// (regressions/cases/post-review/d30-*); every other file is far below it.
 func TestTreeDepthIsBounded(t *testing.T) {
-	deepest, deepestHeight := 0, 0
+	deepest, deepestHeight, aboutTheLimit := 0, 0, 0
 	for index, source := range fuzzseed.Sources(t, 1<<20) {
 		nests := func(limit int) bool {
 			_, p := parseLimited(source, true, limit, MaxSyntaxErrors)
 			return len(nestingLimits(p.Diagnostics())) == 0
 		}
-		limit := 8
-		for !nests(limit) {
-			if limit *= 2; limit > MaxNestingDepth {
-				t.Fatalf("source %d does not parse under the limit of %d levels", index, MaxNestingDepth)
+		if !nests(MaxNestingDepth) {
+			// Past the limit: the tree is what the parser had read.
+			program, _ := parseInput(source, true)
+			if _, over := treeHeight(program, treeBound); over {
+				t.Errorf("source %d is past the limit and parses to a tree deeper than %d nodes", index, treeBound)
 			}
+			aboutTheLimit++
+			continue
+		}
+		limit := 8
+		for limit < MaxNestingDepth && !nests(limit) {
+			limit = min(2*limit, MaxNestingDepth)
 		}
 		for low := limit / 2; low+1 < limit; {
 			if middle := (low + limit) / 2; nests(middle) {
@@ -351,12 +406,14 @@ func TestTreeDepthIsBounded(t *testing.T) {
 		if height-1 > treeLevels*limit {
 			t.Errorf("source %d nests %d levels and parses to a tree %d nodes deep, more than %d for a level", index, limit, height-1, treeLevels)
 		}
-		if limit > deepest {
+		if limit == MaxNestingDepth {
+			aboutTheLimit++
+		} else if limit > deepest {
 			deepest, deepestHeight = limit, height-1
 		}
 	}
 	// The limit stands well above what the repository's own sources need.
-	t.Logf("the deepest source of the repository nests %d levels, in a tree %d nodes deep", deepest, deepestHeight)
+	t.Logf("the deepest source of the repository nests %d levels, in a tree %d nodes deep; %d sources are cases at the limit or past it", deepest, deepestHeight, aboutTheLimit)
 	if deepest*4 > MaxNestingDepth {
 		t.Errorf("a source of the repository nests %d levels: the limit of %d leaves it less than four times that", deepest, MaxNestingDepth)
 	}

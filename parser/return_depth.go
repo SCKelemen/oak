@@ -17,9 +17,11 @@ import (
 // hold the lowered tree to the bound the parser gives every other one
 // (limits.go):
 //
-//   - while a body is lowered, the continuations the lowering builds inside
-//     one another are counted (loweringDepth), so its own recursion is
-//     bounded whatever the body holds;
+//   - while a body is lowered, the nodes that stand between the body and
+//     the continuation being built are counted (loweringDepth), so the
+//     lowering's own recursion is bounded whatever the body holds, and a
+//     body of nothing but guard clauses is refused at the first that
+//     stands too deep;
 //   - when a body is lowered, its tree is measured (holdLoweredDepth). A
 //     body over the bound is reported once, OAK-P1008, and emptied, so no
 //     pass ever walks it.
@@ -30,30 +32,32 @@ import (
 // loweringDepth is what the lowering of one function body counts, shared
 // with the lowerings it starts for the bodies of its quantifiers.
 type loweringDepth struct {
-	open   int  // continuations being built, one inside another
-	limit  int  // the most that may be open
+	open   int  // nodes between the body and the continuation being built
+	limit  int  // the most there may be: the deepest tree the body may be
 	passed bool // the limit was passed, and reported
 }
 
-// descend opens one more continuation. It reports false when that is one
-// too many, or was once: the lowering then builds nothing further, and the
-// body is emptied when it returns. at is where the continuation begins.
-func (lr *returnLowering) descend(at token.Token) bool {
+// descend steps levels nodes down the tree on the way to a continuation: a
+// block, a statement, a conditional, one of its arms. It reports false
+// when that is deeper than the body may be, or once was: the lowering then
+// builds nothing further, and the body is emptied when it returns. at is
+// the place of the node.
+func (lr *returnLowering) descend(at token.Token, levels int) bool {
 	depth := lr.depth
 	if depth.passed {
 		return false
 	}
-	if depth.open >= depth.limit {
+	if depth.open+levels > depth.limit {
 		depth.passed = true
 		lr.p.returnsNestTooDeep(at)
 		return false
 	}
-	depth.open++
+	depth.open += levels
 	return true
 }
 
-// ascend closes the continuation descend opened.
-func (lr *returnLowering) ascend() { lr.depth.open-- }
+// ascend steps back up the levels descend went down.
+func (lr *returnLowering) ascend(levels int) { lr.depth.open -= levels }
 
 // loweredDepthLimit is the deepest tree a function body may be once its
 // returns are lowered, for a function that stands depth levels of nesting

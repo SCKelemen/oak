@@ -414,11 +414,20 @@ func (lr *returnLowering) nestBlock(block *ast.BlockStatement, k []ast.Statement
 	if at.Line == 0 && len(block.Statements) > 0 {
 		at = statementStart(block.Statements[0])
 	}
-	if !lr.descend(at) {
+	if !lr.descend(at, 1) {
 		return
 	}
 	lr.nestBlockLevel(block, k, owned)
-	lr.ascend()
+	lr.ascend(1)
+}
+
+// nestContinuation lowers the statements that follow a block, which join
+// the block's own when it is done: they stand at the block's level, not
+// one below it.
+func (lr *returnLowering) nestContinuation(tail *ast.BlockStatement) {
+	lr.ascend(1)
+	lr.nestBlock(tail, nil, true)
+	lr.depth.open++
 }
 
 func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Statement, owned bool) {
@@ -475,7 +484,7 @@ func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Stat
 			pending = append(actions, k...)
 		}
 		tail := &ast.BlockStatement{Statements: pending}
-		lr.nestBlock(tail, nil, true)
+		lr.nestContinuation(tail)
 		block.Statements = append(block.Statements[:end:end], tail.Statements...)
 		block.DeferredFrom = 0
 		block.DeferredAt = nil
@@ -483,6 +492,10 @@ func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Stat
 }
 
 func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement, owned bool) {
+	if stmt == nil || !lr.descend(statementStart(stmt), 1) {
+		return
+	}
+	defer lr.ascend(1)
 	switch s := stmt.(type) {
 	case *ast.BlockStatement:
 		lr.nestBlock(s, k, owned)
@@ -510,6 +523,11 @@ func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement,
 // gets nest (its own returns, or k appended), a chained conditional its
 // arms, a bare expression arm becomes a block running it and then k.
 func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statement, slot *ast.Expression, owned bool) {
+	at, _ := ast.ExpressionToken(expr)
+	if !lr.descend(at, 1) {
+		return
+	}
+	defer lr.ascend(1)
 	switch e := expr.(type) {
 	case *ast.BlockExpression:
 		if e.Block == nil {
@@ -529,7 +547,12 @@ func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statemen
 					next = cloneStatements(k)
 				}
 			}
+			// The arm is a node between the conditional and its body.
+			if !lr.descend(arm.Token, 1) {
+				return
+			}
 			lr.nestInExpression(arm.Body, next, &arm.Body, owned)
+			lr.ascend(1)
 		}
 	default:
 		if len(k) > 0 && slot != nil {

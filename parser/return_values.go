@@ -390,11 +390,13 @@ func (lr *returnLowering) sequenceReturnGroup(values []ast.Expression, tok token
 	var sequence func(int) ast.Expression
 	sequence = func(start int) ast.Expression {
 		// The continuation of each operand that returns holds the one of
-		// the next: their nesting is counted (return_depth.go).
-		if !lr.descend(tok) {
+		// the next, three nodes down at the least (the block expression,
+		// its block and the statement): their nesting is counted
+		// (return_depth.go).
+		if !lr.descend(tok, 3) {
 			return returnValueBlock(tok)
 		}
-		defer lr.ascend()
+		defer lr.ascend(3)
 		index := start
 		for index < len(ready) && !expressionReturns(ready[index], true) {
 			index++
