@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -32,6 +33,10 @@ const (
 
 // shown bounds how many forms a failure spells out.
 const shown = 40
+
+// slowProgram is how long one program's lowering takes before the log
+// names it.
+const slowProgram = 10 * time.Second
 
 // A tally is what the census saw of one form.
 type tally struct {
@@ -165,31 +170,56 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 	// by a program of its own. A function is lowered once: by the first
 	// program that holds it. The programs after it name the functions
 	// they add (OAK_NATIVE_ONLY), so the prelude is not lowered a hundred
-	// times.
+	// times. To know which functions a program adds, its front end is run
+	// first, without the lane: all of those at once, since they share
+	// nothing.
 	started := time.Now()
 	paths := make([]string, 0, len(stdlib.Packages))
 	for path := range stdlib.Packages {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
-	programs := []struct{ label, source string }{
-		{"import(std)", "import(std)\n"},
-		{"import(testing)", "import(std)\nimport(testing)\n"},
+	type program struct {
+		label, source string
+		comp          compiler.Compilation
+		functions     []string
+		err           error
+	}
+	programs := []*program{
+		{label: "import(std)", source: "import(std)\n"},
+		{label: "import(testing)", source: "import(std)\nimport(testing)\n"},
 	}
 	for _, path := range paths {
-		programs = append(programs, struct{ label, source string }{fmt.Sprintf("import(%q)", path), fmt.Sprintf("import(%q)\n", path)})
+		programs = append(programs, &program{label: fmt.Sprintf("import(%q)", path), source: fmt.Sprintf("import(%q)\n", path)})
 	}
+	var checking sync.WaitGroup
+	slots := make(chan struct{}, min(runtime.GOMAXPROCS(0), 8))
+	for _, p := range programs {
+		p.comp = compiler.New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": p.source}).WithImportsBeforeUse().WithTarget(tgt)
+		checking.Add(1)
+		go func() {
+			defer checking.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			model, err := p.comp.Check().Get()
+			if err != nil {
+				p.err = err
+				return
+			}
+			p.functions = functionNames(model.Tree.Root)
+		}()
+	}
+	checking.Wait()
+	frontEnds := time.Since(started)
 	lowered := map[string]bool{}
-	var failed []string
-	for _, program := range programs {
-		comp := compiler.New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": program.source}).WithImportsBeforeUse().WithTarget(tgt)
-		model, err := comp.Check().Get()
-		if err != nil {
-			failed = append(failed, program.label+": "+said(err))
+	var failed, slow []string
+	for _, p := range programs {
+		if p.err != nil {
+			failed = append(failed, p.label+": "+said(p.err))
 			continue
 		}
 		var added []string
-		for _, function := range functionNames(model.Tree.Root) {
+		for _, function := range p.functions {
 			if !lowered[function] {
 				lowered[function] = true
 				added = append(added, function)
@@ -199,9 +229,13 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 			continue
 		}
 		t.Setenv("OAK_NATIVE_ONLY", strings.Join(added, ","))
-		k.from = program.label
-		if _, err := comp.WithNativeBodies().Check().Get(); err != nil {
-			failed = append(failed, program.label+": "+said(err))
+		k.from = p.label
+		begun := time.Now()
+		if _, err := p.comp.WithNativeBodies().Check().Get(); err != nil {
+			failed = append(failed, p.label+": "+said(err))
+		}
+		if took := time.Since(begun); took > slowProgram {
+			slow = append(slow, fmt.Sprintf("%s (%d functions, %s)", p.label, len(added), took.Round(time.Second)))
 		}
 	}
 	t.Setenv("OAK_NATIVE_ONLY", "")
@@ -228,7 +262,12 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 			t.Fatal(err)
 		}
 		k.from = c.Name
-		if _, err := comp.WithTarget(tgt).WithNativeBodies().WithEntryReachable().Check().Get(); err != nil {
+		begun := time.Now()
+		_, err = comp.WithTarget(tgt).WithNativeBodies().WithEntryReachable().Check().Get()
+		if took := time.Since(begun); took > slowProgram {
+			slow = append(slow, fmt.Sprintf("%s (%s)", c.Name, took.Round(time.Second)))
+		}
+		if err != nil {
 			refusedCases = append(refusedCases, c.Name+": "+said(err))
 			continue
 		}
@@ -249,9 +288,12 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 		k.see(start)
 		stub = k.instructions - before
 	}
-	t.Logf("%s: the library, %d programs, %d functions, %d bodies in %s; the corpus, %d of %d cases lowered and %d not, %d bodies in %s; the start stub, %d instructions; the seam checker refused %d bodies, which are not counted",
-		name, len(programs)-len(failed), libraryFunctions, libraryBodies, library.Round(time.Second),
+	t.Logf("%s: the library, %d programs, %d functions, %d bodies in %s (%s of it the front ends alone); the corpus, %d of %d cases lowered and %d not, %d bodies in %s; the start stub, %d instructions; the seam checker refused %d bodies, which are not counted",
+		name, len(programs)-len(failed), libraryFunctions, libraryBodies, library.Round(time.Second), frontEnds.Round(time.Second),
 		accepted, len(cases), len(refusedCases), k.bodies-libraryBodies-min(stub, 1), corpus.Round(time.Second), stub, k.refused)
+	if len(slow) != 0 {
+		t.Logf("%s: the programs that took more than %s: %s", name, slowProgram, strings.Join(slow, "; "))
+	}
 	if len(refusedCases) != 0 {
 		t.Logf("%s: the cases that were not lowered (the front end accepts them, and a later gate or the lane does not):\n  %s", name, strings.Join(refusedCases, "\n  "))
 	}
