@@ -601,15 +601,16 @@ func TestTwinsFiles(t *testing.T) {
 	// The page has the list of the transformations as this package has it.
 	page := string(read(filepath.Join(TwinsDir, "README.md")))
 	for _, transformation := range twinTransformations {
-		if twinRewrites[transformation.Name] == nil && twinComposed[transformation.Name] == nil {
+		if twinRewrites[transformation.Name] == nil && twinComposed[transformation.Name] == nil && transformation.Name != TwinSplit {
 			t.Errorf("the transformation %s has no rewrite", transformation.Name)
 		}
 		if row := fmt.Sprintf("| `%s` | %s | %s |", transformation.Name, transformation.Does, transformation.Keeps); !strings.Contains(page, row) {
 			t.Errorf("%s/README.md has no row that reads\n%s", TwinsDir, row)
 		}
 	}
-	if len(twinRewrites)+len(twinComposed) != len(twinTransformations) {
-		t.Errorf("%d rewrites and %d compositions for %d transformations", len(twinRewrites), len(twinComposed), len(twinTransformations))
+	// The split makes two files, and is not among the rewrites of one.
+	if len(twinRewrites)+len(twinComposed)+1 != len(twinTransformations) {
+		t.Errorf("%d rewrites, %d compositions and the split for %d transformations", len(twinRewrites), len(twinComposed), len(twinTransformations))
 	}
 
 	total := 0

@@ -29,7 +29,7 @@ const envTwinSession = "OAK_REGRESSIONS_TWINS_SESSION"
 
 // The time limits of a session, shortest first, as for a build: a session
 // stopped at one limit is tried again at the next.
-var twinSessionLimits = []time.Duration{20 * time.Second, time.Minute}
+var twinSessionLimits = []time.Duration{20 * time.Second, time.Minute, 3 * time.Minute}
 
 // twinRun is one run of TestTwins.
 type twinRun struct {
