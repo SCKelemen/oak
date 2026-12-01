@@ -70,3 +70,37 @@ risks, what was done since the review, and what could not be determined.
   small program that calls the library, not for the library itself.
 - The adversarial security review of the toolchain was stopped during the
   review and is not part of any inventory.
+
+## Since the inventory
+
+The files are not edited after the fact. What is known to have changed
+or to be wrong in them, as of 2026-12-01:
+
+- **`backends-native.md`, rows NV-1 and NV-2.** The native-validation
+  session read rows NV-1 to NV-8 and found them correct, with two
+  updates. The two-way trap obligation (NV-1) is implemented on a branch
+  of its own and not landed: it turns four `compiler` tests red, because
+  the converse is undecided for equal bodies. With it, three rotation
+  functions of the library that are realized as one rotate instruction
+  are a `mismatch`: the Oak source traps at a count of zero and at a count
+  of the width or more, and the instruction does not. For NV-2, the
+  callee is recorded in the verdict and `--verified` refuses it; what is
+  open is only the label of the caller. Reported by that session; not
+  re-run.
+- **`prover.md`, line 18 and rows PE-15 and X1.** The default mode no
+  longer races on the clock (#1190), and the prover written in Oak
+  refuses 3 of 267 files of theorems whole, not 78 (#1201). The prover
+  session's order from here is in the road map's §4 B.
+- **`tools-modules.md`.** Found after the file was written: two megabytes
+  of `[` end `oak vet` and the language server with a stack overflow in
+  the parser, which has no nesting limit (item SF-11 of
+  `language-types.md`; in work); and the tour names a flag that does not
+  exist, `oak mod api -o` (in work).
+- **`language-memory.md`, row A7, and `dogfood.md`, row N1.** Both closed
+  on 2026-12-01 (#1200, #1206).
+- **`performance.md`, rows PERF-19 and PERF-20.** Both closed on
+  2026-12-01 (#1203, #1204).
+- **The road map's row A19** named two things in the first version of
+  this inventory's summary: the defects found after the review (D1 to
+  D18), which is what these files mean by it, and the reviewers' nine
+  programs as a suite, which is row A21 now.
