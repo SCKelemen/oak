@@ -815,9 +815,13 @@ That is about the argument of a generic type. A generic function whose
 own type parameter binds to an array, a view, a span or a function type
 is still refused, as the fourth limit above says (`OAK-T1007`), and an
 instance of a generic type is a named argument whatever it holds:
-`keep(o)` with `o: Opt[[2]u8]` specializes. The spelling that identifies
-an instance would name such a specialization as well. Whether a generic
-function should take an argument that has no name is not settled here.
+`keep(o)` with `o: Opt[[2]u8]` specializes. One instance is not a named
+argument. An instance whose view or span states an alignment has the
+symbol of the instance that states none, so the type has no name of its
+own, and `keep(a)` with `a: Opt[[align 64]f32]` is refused by the same
+limit, which says so. The spelling that identifies an instance would name
+a specialization at an array as well. Whether a generic function should
+take an argument that has no name is not settled here.
 
 A generic type may apply another generic type to its own parameters, in a
 record's field or a sum's payload and at any depth:

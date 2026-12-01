@@ -351,3 +351,49 @@ main: (): i32 {
 		t.Errorf("no specialization keep_Opt_arr_u8_2")
 	}
 }
+
+// Two instances keep the limit a generic function had at them
+// (OAK-T1007, docs/spec/20-types.md section 11.2), and each is refused
+// for what it is. An instance whose view states an alignment has the
+// symbol of the instance that states none, so a specialization named by it
+// would take its parameter without the fact: before this was reported as
+// a mismatch between the two sums, which reads as a mistake of the call.
+// An instance at a record shape has no symbol, and the array beside the
+// shape is not what is in the way.
+func TestGenericFunctionAtAnInstanceWithNoNameOfItsOwn(t *testing.T) {
+	for _, program := range []struct {
+		name, kind string
+		compiled   bool
+		source     string
+	}{
+		{"view that states an alignment", "a type applied to a view that states an alignment has no name", true, `
+Opt[T]: type = Some: T | None
+keep[T]: (x: T): T = x
+strong[R]: (src: View[f32, R]): Opt[[align 64]f32] = .None
+pick: (data: []f32): u32 {
+  a: Opt[[align 64]f32] = strong(data)
+  b: Opt[[align 64]f32] = keep(a)
+  b ? | .Some(v) => len(v) | .None => u32(42)
+}
+`},
+		{"record shape beside an array", "a type applied to a record shape that no declaration names has no name", false, `
+Pair[A, B]: type = Both: A | Other: B
+keep[T]: (x: T): T = x
+main: (): i32 {
+  p: Pair[[2]u8, { a: u8 }] = .Both([2]u8{ 42, 2 })
+  q: Pair[[2]u8, { a: u8 }] = keep(p)
+  q ? | .Both(xs) => i32(xs[0]) | .Other(r) => i32(r.a)
+}
+`},
+	} {
+		t.Run(program.name, func(t *testing.T) {
+			checker := setupTypeChecker(program.source)
+			checker.SetCompiledLaneChecks(program.compiled)
+			checker.CheckProgram(parseProgram(program.source))
+			diagnostics := checker.Diagnostics()
+			if len(diagnostics) != 1 || diagnostics[0].Code != CodeNotSpecialized || !strings.Contains(diagnostics[0].Title, program.kind) {
+				t.Errorf("got %v, want one %s saying %q", checker.Errors(), CodeNotSpecialized, program.kind)
+			}
+		})
+	}
+}

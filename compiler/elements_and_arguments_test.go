@@ -639,15 +639,32 @@ main: (): i32 {
 // literal, it is not passed, returned or stored, and its owner is not
 // written while it lives. The checker refused the application before
 // (`cannot instantiate Box with these arguments`), so none of these was
-// ever asked of an instance.
+// ever asked of an instance. The same holds of a generic sum at a view
+// that goes through a generic function over no region: the function had
+// no specialization there (OAK-T1007), and has one that the borrow rule
+// refuses.
 func TestGenericRecordAtAViewIsHeldToTheBorrowRules(t *testing.T) {
 	const box = "Box[T]: type = struct { v: T, n: u8 }\n\n"
 	const local = "  back: [2]u8 = [u8(42), u8(7)]\n  b: Box[[]u8] = Box { v: view(&back), n: u8(1) }\n"
+	const through = `Opt[T]: type = Some: T | None
+
+keep[T]: (x: T): T = x
+
+first[R]: (src: View[u8, R]): Opt[View[u8, R]] = len(src) > 0 ? .Some(src) | .None
+
+main: (): i32 {
+  xs: [2]u8 = [u8(42), u8(7)]
+  o := first(view(&xs))
+  k := keep(o)
+  k ? | .Some(v) => i32(v[0]) | .None => 1
+}
+`
 	for _, tc := range []struct{ name, source, code string }{
 		{"passed", box + "first: (b: Box[[]u8]): u8 = b.v[0]\n\nmain: (): i32 {\n" + local + "  i32(first(b))\n}\n", "OAK-B0109"},
 		{"returned", box + "make: (): Box[[]u8] {\n" + local + "  b\n}\n\nmain: (): i32 {\n  b: Box[[]u8] = make()\n  i32(b.v[0])\n}\n", "OAK-B0109"},
 		{"stored", box + "main: (): i32 {\n" + local + "  bs: [1]Box[[]u8] = [b]\n  i32(bs[0].v[0])\n}\n", "OAK-B0109"},
 		{"owner written while it lives", box + "main: (): i32 {\n" + local + "  back[0] = u8(1)\n  i32(b.v[0])\n}\n", "OAK-B0103"},
+		{"sum through a generic function over no region", through, "OAK-B0109"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			comp := func() Compilation { return New().WithSource("held.oak", tc.source) }
@@ -656,6 +673,80 @@ func TestGenericRecordAtAViewIsHeldToTheBorrowRules(t *testing.T) {
 			}
 			if _, err := comp().Check().Get(); err == nil || !strings.Contains(err.Error(), tc.code) {
 				t.Errorf("a check: want %s, got %v\n%s", tc.code, err, tc.source)
+			}
+		})
+	}
+}
+
+// An instance at an argument that has no name is laid out like a declared
+// type, so the rules of the layout phase reach it: a record with a field
+// the layout model does not place (docs/spec/40-records.md section 6) and
+// a type over the size limit of the compiled lanes
+// (docs/spec/90-backend.md section 6b). Each names the instance as the
+// source writes it. Both are rules of a compilation that lowers: a check
+// that generates no code accepts what it accepts of a declared type, and
+// the interpreter runs the record it can build. Before, the record was
+// refused as an application on every lane, and the sum passed oak vet and
+// stopped in the C compiler.
+func TestInstanceAtAnUnnamedArgumentIsHeldToTheLayoutRules(t *testing.T) {
+	for _, program := range []struct {
+		name, compiled, instance, checked string
+		interpreted                       bool
+		source                            string
+	}{
+		{"sum over the size limit", "OAK-R0306", "Opt[[1073741824][1073741824]u8]", "", false, `
+Opt[T]: type =
+  | Some: T
+  | None
+
+size: (o: Opt[[1073741824][1073741824]u8]): i32 = o ?
+  | .Some(a) => 1
+  | .None => 42
+
+main: (): i32 {
+  o: Opt[[1073741824][1073741824]u8] = .None
+  size(o)
+}
+`},
+		{"record at an array of no elements", "OAK-R0305", "Box[[0]u8]", "", true, `
+Box[T]: type = struct { v: T, n: u8 }
+
+main: (): i32 {
+  b: Box[[0]u8]
+  b.n = u8(42)
+  i32(b.n)
+}
+`},
+		{"record at an array of strings", "OAK-R0305", "Box[[2]string]", "OAK-B0109", false, `
+Box[T]: type = struct { v: T, n: u8 }
+
+main: (): i32 {
+  b: Box[[2]string]
+  b.n = u8(42)
+  i32(b.n)
+}
+`},
+	} {
+		t.Run(program.name, func(t *testing.T) {
+			t.Parallel()
+			name := "layout_" + strings.NewReplacer(" ", "_").Replace(program.name)
+			source := strings.TrimSpace(program.source) + "\n"
+			comp := func() Compilation { return New().WithSource(name+".oak", source) }
+			_, err := comp().EmitC().Get()
+			if err == nil || !strings.Contains(err.Error(), program.compiled) || !strings.Contains(err.Error(), program.instance) {
+				t.Errorf("a build: want the refusal %s naming %s, got %v", program.compiled, program.instance, err)
+			}
+			_, err = comp().Check().Get()
+			switch {
+			case program.checked == "" && err != nil:
+				t.Errorf("a check that generates no code: %v", err)
+			case program.checked != "" && (err == nil || !strings.Contains(err.Error(), program.checked)):
+				t.Errorf("a check that generates no code: want the refusal %s, got %v", program.checked, err)
+			}
+			if program.interpreted {
+				if got := interpretCheckedCompilation(t, comp()); got != 42 {
+					t.Errorf("interpreted %d, want 42", got)
+				}
 			}
 		})
 	}

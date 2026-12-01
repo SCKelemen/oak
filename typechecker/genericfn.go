@@ -464,7 +464,12 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	atoms := make([]string, 0, len(args))
 	for index, arg := range args {
 		atom, ok := tc.argumentAtom(arg, true)
-		if !ok {
+		// An instance whose view or span states an alignment has the
+		// symbol of the instance that states none (structural_atoms.go,
+		// docs/spec/20-types.md section 11.2), so a specialization named
+		// by it would declare the parameter without the fact its argument
+		// has. The type has no name of its own.
+		if !ok || carriesAlignmentFact(arg) {
 			return unnamed(index)
 		}
 		atoms = append(atoms, atom)
@@ -650,8 +655,13 @@ func (tc *TypeChecker) extensibleRecordSpelling(requirement *RecordType) string 
 // unnamedArgument says what kind of type an argument without a name is,
 // and whether it is a type a function written at it could take: an array,
 // a view, a span, a function type, the unit type, a record shape, and a
-// generic type applied to one of those. Any other type without a name (a
-// Buffer, an atomic cell) is not passed to a function at all.
+// generic type applied to what its instance is not identified by. An
+// instance is identified by an array, a view, a span or a function type
+// among its arguments (docs/spec/20-types.md section 11.2), so what is
+// left is a record shape, and a view or a span that states an alignment:
+// the fact is no part of the instance's symbol, and the type that states
+// it has no name of its own. Any other type without a name (a Buffer, an
+// atomic cell) is not passed to a function at all.
 func unnamedArgument(arg Type) (kind string, taken bool) {
 	switch t := arg.(type) {
 	case *ArrayType:
@@ -669,14 +679,30 @@ func unnamedArgument(arg Type) (kind string, taken bool) {
 	case *RecordType:
 		return "a record shape that no declaration names", true
 	case *GenericType:
-		for _, inner := range t.TypeArgs {
-			if _, named := typeAtom(inner); named {
-				continue
-			}
-			if kind, taken := unnamedArgument(inner); taken {
+		// What is in the way comes first: a view or a span that states
+		// an alignment, or an argument no instance is identified by. An
+		// instance with neither that still has no symbol is described by
+		// its first argument without a name, as before.
+		const states = " that states an alignment"
+		for _, identified := range []bool{true, false} {
+			for _, inner := range t.TypeArgs {
+				aligned := carriesAlignmentFact(inner)
+				_, named := typeAtom(inner)
+				if !named && identified {
+					_, named = ArgumentSpelling(inner)
+				}
+				if named && !aligned {
+					continue
+				}
+				kind, taken := unnamedArgument(inner)
+				if !taken {
+					return "", false
+				}
+				if aligned && !strings.HasSuffix(kind, states) {
+					kind += states
+				}
 				return "a type applied to " + kind, true
 			}
-			return "", false
 		}
 	}
 	return "", false
