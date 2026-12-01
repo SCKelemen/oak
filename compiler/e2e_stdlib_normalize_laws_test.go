@@ -245,11 +245,11 @@ main: (): i32 {
     }
     index = index + u32(1)
   }
-  fail == u32(0) ? { 42 } | { i32_bits_u32((fail - u32(1)) % u32(200) + u32(1)) }
+  fail == u32(0) ? { 0 } | { i32_bits_u32((fail - u32(1)) % u32(200) + u32(1)) }
 }
 `)
 	code, abnormal := buildAndRun(t, "stdlib_normalize_laws", b.String())
-	if abnormal || code != 42 {
+	if abnormal || code != 0 {
 		t.Fatalf("exit=(%d,%v): (case*4+form) mod 200 is exit-1", code, abnormal)
 	}
 }

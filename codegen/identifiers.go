@@ -12,6 +12,11 @@ package codegen
 //     cSymbol emits it as oak_<name>, or as oak_0_<name> when oak_<name> is
 //     a name the emitter itself may define.
 //
+// "As written" is in the characters C has: both mappings first spell the
+// name with cSpelling, which leaves a name of ASCII as it is and writes
+// every other character as an escape, so that no name of the program
+// holds a character the C compiler refuses.
+//
 // Three spellings also depend on the translation unit and are settled per
 // unit: a variable that shares its name with a top-level binding spelled
 // like a C library function (cVariable), the name of a type, which owns
@@ -38,7 +43,10 @@ package codegen
 // already uses.
 
 import (
+	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/typechecker"
@@ -332,6 +340,106 @@ func decimal(text string) bool {
 	return true
 }
 
+// cSpelling writes a name in the characters every C compiler takes in an
+// identifier: the letters and digits of ASCII and the underscore, which is
+// what C99 6.4.2.1 allows without a universal character name. It is the
+// one place this backend respells a character of a name, and every name
+// it writes passes through it (docs/spec/90-backend.md, "C identifier
+// mangling"): the two mappings below call it first, and a name that is
+// made a part of a longer one (a variant in the constructor and the tag of
+// its type, a field in the name of a layout assertion, a function in the
+// name of a trampoline) is spelled by it where the parts are joined.
+//
+// A character of ASCII is written as it is. Any other code point is
+// written as `_U` and its number in six lowercase hexadecimal digits:
+// `café` is caf_U0000e9, and the same word written with `e` and the
+// combining acute accent U+0301 is cafe_U000301. An underscore that stands
+// in a name before `U` and six such digits is written `_U00005f`, so that
+// a name which reads like a spelling is not one: caf_U0000e9, the ASCII
+// name, is caf_U00005fU0000e9. A name of ASCII characters that holds no
+// such text is therefore spelled as it is written, which is every name of
+// a program that keeps to ASCII.
+//
+// The spelling is injective on all strings. Reading a spelling from the
+// left and taking each `_U` with six digits for the character it numbers
+// gives the name back: an underscore the spelling left as it was is never
+// followed by `U` and six digits, because in the name it was not, and what
+// follows it in the spelling is the name's own characters until the next
+// escape, which begins with an underscore. A byte that is no encoding of a
+// code point is numbered above the last code point, so it is no
+// character's spelling either.
+//
+// The escape is not the elaborator's (modules.Escape, `_x` and six
+// digits), on purpose. A package-qualified name reaches this function
+// already written with that one, for the `@` and the `,` of a generic
+// package's arguments if for nothing else, and must stay as it is; with
+// one shape for both, this function would have to respell such a name or
+// to know where it came from. No name the compiler makes holds `_U` and
+// six digits.
+//
+// Which names a program may write is the language's question
+// (docs/spec/10-syntax.md); this function answers only how a name the
+// front end accepted is written in C.
+func cSpelling(name string) string {
+	plain := true
+	for i := 0; i < len(name); i++ {
+		if name[i] >= utf8.RuneSelf || (name[i] == '_' && readsAsEscape(name[i+1:])) {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return name
+	}
+	var spelled strings.Builder
+	for i := 0; i < len(name); {
+		switch b := name[i]; {
+		case b == '_' && readsAsEscape(name[i+1:]):
+			writeEscape(&spelled, '_')
+			i++
+		case b < utf8.RuneSelf:
+			spelled.WriteByte(b)
+			i++
+		default:
+			r, size := utf8.DecodeRuneInString(name[i:])
+			if r == utf8.RuneError && size == 1 {
+				r = unicode.MaxRune + 1 + rune(b)
+			}
+			writeEscape(&spelled, r)
+			i += size
+		}
+	}
+	return spelled.String()
+}
+
+// CSpelling is cSpelling for the other emitters that write a name of the
+// program into a language with C's identifiers: the Metal lane
+// (codegen/metal), whose compiler refuses the same characters.
+func CSpelling(name string) string {
+	return cSpelling(name)
+}
+
+// writeEscape writes the escape of one character: `_U` and six lowercase
+// hexadecimal digits, which hold every code point and the 256 numbers
+// above them that cSpelling gives stray bytes.
+func writeEscape(spelled *strings.Builder, r rune) {
+	fmt.Fprintf(spelled, "_U%06x", r)
+}
+
+// readsAsEscape reports whether text begins with what follows the
+// underscore of an escape: `U` and six lowercase hexadecimal digits.
+func readsAsEscape(text string) bool {
+	if len(text) < 7 || text[0] != 'U' {
+		return false
+	}
+	for i := 1; i <= 6; i++ {
+		if c := text[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // cIdent maps an Oak value name to its C spelling: the name itself, or
 // oak_id_<name> when the name is reserved. The mapping is injective: two
 // escaped names differ where the Oak names do, two unescaped names are
@@ -350,10 +458,14 @@ func cIdent(name string) string {
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
 		name = user
 	}
-	if compilerName(name) || !reservedValue(name) {
-		return name
+	// A name the spelling changed is held to the reserved spellings like
+	// any other, whoever made it up: the spelling of a name that begins
+	// with a character outside ASCII begins with an underscore.
+	spelled := cSpelling(name)
+	if (spelled == name && compilerName(name)) || !reservedValue(spelled) {
+		return spelled
 	}
-	return valueEscape + name
+	return valueEscape + spelled
 }
 
 // valueEscape and symbolEscape are the two escape prefixes. The symbol
@@ -468,19 +580,26 @@ func cSymbolAt(packageName, name string, further int) string {
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
 		name = user
 	}
+	// What is reserved is judged on the spelling (cSpelling). A name the
+	// spelling changed is held to it whoever made the name up, as in
+	// cIdent; whether an unchanged name is the compiler's is judged on the
+	// name, as it always was.
+	spelled := cSpelling(name)
+	changed := spelled != name
 	// Judged before the package joins it: `_f` in package p would read
 	// p__f, the spelling of a package-qualified name.
-	reserved := !compilerName(name) && strings.HasPrefix(name, "_")
+	reserved := (changed || !compilerName(name)) && strings.HasPrefix(spelled, "_")
 	if packageName != "" && packageName != "main" {
 		name = packageName + "_" + name
+		spelled = cSpelling(packageName) + "_" + spelled
 	}
-	if reserved || (!compilerName(name) && reservedSymbol(name)) {
+	if reserved || ((changed || !compilerName(name)) && reservedSymbol(spelled)) {
 		further++
 	}
 	if further == 0 {
-		return "oak_" + name
+		return "oak_" + spelled
 	}
-	return "oak_" + strings.Repeat("0", further) + "_" + name
+	return "oak_" + strings.Repeat("0", further) + "_" + spelled
 }
 
 // FFISymbolClaim says what the generated C already means by a symbol the
@@ -719,7 +838,20 @@ func typeSymbols(cName string, shape *ast.ADTType) []string {
 		if variant == nil || variant.Name == nil {
 			continue
 		}
-		symbols = append(symbols, cName+"_"+variant.Name.Value, cName+"_tag_"+variant.Name.Value)
+		symbols = append(symbols, variantConstructor(cName, variant.Name.Value), variantTag(cName, variant.Name.Value))
 	}
 	return symbols
+}
+
+// variantConstructor and variantTag are the two names a sum type emitted
+// as cName defines for one of its variants: the constructor and the member
+// of the tag enumeration. The variant is a part of both names and is
+// spelled as one (cSpelling); every site that writes either name asks
+// here, so the definition and its uses agree.
+func variantConstructor(cName, variant string) string {
+	return cName + "_" + cSpelling(variant)
+}
+
+func variantTag(cName, variant string) string {
+	return cName + "_tag_" + cSpelling(variant)
 }

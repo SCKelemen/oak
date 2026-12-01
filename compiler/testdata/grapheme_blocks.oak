@@ -1,0 +1,62 @@
+import(std)
+
+// Compare counting with the public boundary iterator on every slice of a
+// buffer. Slices vary both the alignment and the bytes visible after a block.
+windows_agree: (buffer: []u8): Bool {
+  start: u32 = 0
+  while start <= u32(16) {
+    end: u32 = start
+    while end <= len(buffer) {
+      text: []u8 = buffer[start:end]
+      at: u32 = 0
+      count: u32 = 0
+      while at < len(text) {
+        next: u32 = grapheme_next(text, at)
+        next <= at || next > len(text) ? { return false }
+        at = next
+        count = count + u32(1)
+      }
+      grapheme_count(text) != count ? { return false }
+      end = end + u32(1)
+    }
+    start = start + u32(1)
+  }
+  true
+}
+
+main: (): i32 {
+  // All CR/LF arrangements of a full block. Count pairs bytewise.
+  block: [16]u8
+  mask: u32 = 0
+  while mask < u32(65536) {
+    expected: u32 = 16
+    cr: Bool = false
+    i: u32 = 0
+    while i < u32(16) {
+      lf: Bool = ((mask >> i) & u32(1)) != u32(0)
+      block[i] = lf ? u8(10) | u8(13)
+      cr && lf ? { expected = expected - u32(1) }
+      cr = !lf
+      i = i + u32(1)
+    }
+    grapheme_count(view(&block)) != expected ? { return 1 }
+    mask = mask + u32(1)
+  }
+
+  // U+0600 (Prepend) before an ASCII run, then a combining mark, an
+  // invalid byte and a CRLF. Exercise joins on both sides of a block.
+  mixed: [68]u8
+  i: u32 = 0
+  while i < len(mixed) {
+    mixed[i] = u8(97)
+    i = i + u32(1)
+  }
+  mixed[12] = u8(216)
+  mixed[13] = u8(128)
+  mixed[30] = u8(204)
+  mixed[31] = u8(129)
+  mixed[45] = u8(255)
+  mixed[61] = u8(13)
+  mixed[62] = u8(10)
+  windows_agree(view(&mixed)) ? 42 | 2
+}
