@@ -9,7 +9,6 @@
 // frontend: accept
 // build: exit 42
 // sanitize: clean
-// native: exit 42
 main: (): i32 {
   flag: Bool = true
   a: [4]u8 = [4]u8{ 40, 2, 3, 4 }

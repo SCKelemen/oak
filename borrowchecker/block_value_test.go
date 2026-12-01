@@ -24,6 +24,7 @@ parse[R]: (src: View[u8, R]): Res[Frame[R], FrameError] = len(src) < u32(2) ? { 
 Rec: type = struct { data: [4]u8, n: u32 }
 Opt: type = Some: u32 | None
 first: (v: []u8): u8 = v[0]
+twice[R]: (f: (u32) -> u32, buf: View[u8, R]): Cursor[R] = Cursor { data: buf, pos: f(u32(1)) }
 name: (k: u8): string = k == u8(1) ? { "one" } | { "other" }
 `
 
@@ -197,5 +198,22 @@ func TestBlockValueBoundPassedOrMatchedIsRefused(t *testing.T) {
 				t.Fatalf("want OAK-B0109 naming both locals, got:\n%s", text)
 			}
 		})
+	}
+}
+
+// Where the checker cannot name everything a value may borrow, a block that
+// declares storage is refused, and a block that declares none is not: there
+// is nothing of its own for the value to borrow.
+func TestBlockValueThatCannotBeTracedFailsClosed(t *testing.T) {
+	// A field of a call's result is not traced, and the function literal
+	// among the arguments is a form the rule does not look into.
+	const untraced = "twice(fn(i: u32): u32 = i + u32(1), view(&a)).data\n"
+	bc := blockValueCheck(t, localA+"x: u8 = (flag ? {\njunk: [4]u8 = [4]u8{ 9, 9, 9, 9 }\njunk[0] = u8(8)\n"+untraced+"} | { view(&a) })[0]\nu32(x)")
+	if text := diagText(bc); len(bc.Diagnostics()) != 1 || !strings.Contains(text, `cannot establish that the value of this block does not borrow "junk"`) {
+		t.Fatalf("want one refusal that names the block's storage, got:\n%s", text)
+	}
+	bc = blockValueCheck(t, localA+"x: u8 = (flag ? {\nn: u32 = u32(1)\n"+untraced+"} | { view(&a) })[0]\nu32(x)")
+	if len(bc.Diagnostics()) != 0 {
+		t.Fatalf("expected clean, got:\n%s", diagText(bc))
 	}
 }
