@@ -1186,6 +1186,101 @@ the 12 hosted and 16 mixed ARM64 proof pairs, all 48 stress pairs per case,
 build commands, source and binary hashes, phase samples and oracle details.
 [ARM64 witness graph measurements](scalar-witness-graph-arm64-2026-11-30.json).
 
+## Integrated ARM64 solver and BDD cache runtime
+
+On an Apple M5 Max, the complete subtype proofs used less CPU in all 24
+pairs after three changes. The ARM64 backend reuses incoming argument
+registers after moving their values to local storage. The Oak solver passes
+the cache row to its writer and batches eligible conditional and pointwise
+BDD operations. Both builds placed the same twelve workers on Oak's native
+backend. Each timed process read Oak source and finished checking its proof.
+
+| Oak proof | Median CPU before | Median CPU after | Median paired CPU change | Retired instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Subtype completeness | 1,099.3 ms | 990.6 ms | −9.80% | −10.97% |
+| Subtype soundness | 573.1 ms | 511.2 ms | −10.48% | −11.61% |
+| Alignment | 8.6 ms | 8.5 ms | −0.04% | −0.81% |
+| Offset | 153.1 ms | 146.6 ms | −4.40% | −3.31% |
+| Subtraction | 296.3 ms | 287.6 ms | −4.06% | −2.78% |
+
+The 95% sign intervals for paired CPU change were −10.46% to −8.35% for
+completeness and −11.97% to −8.54% for soundness. The alignment interval
+included zero. In a separate 16-pair comparison using the optimized solver,
+switching only `bdd_apply` and `mk` from C-backed to native increased CPU
+by 17.73% and 20.72% on the two subtype proofs.
+
+Both subtype proofs reproduced their clause formulas and exact LRAT records.
+The twelve-worker solver matched the public Go-cross-checked shell's exit
+status, output and Lean projection on all 22 specification files. The full
+native BDD workers retain their trusted machine-verifier verdicts.
+After the outer cancellation changes landed, 16 further pairs measured just
+the ITE and pointwise changes on the merged allocator and cache writer.
+They reduced retired instructions by 6.10% and 6.28%. Median paired CPU
+fell by 2.71% and 2.34% respectively. The soundness CPU interval included
+zero. Both executables passed the updated cancellation and proof controls.
+[Build identities, raw measurements, and certificate checks](integrated-bdd-runtime-arm64-2026-12-01.json).
+
+## ARM64 binary BDD cache publication
+
+The binary cache writer takes a word offset into the arena. Oak can then inline
+the three stores into `bdd_apply`, removing a call and a 68-byte solver layout
+copy from every completed cache miss. The native worker's stack frame shrank
+from 384 to 304 bytes. Lean checks the slot and key from the production apply
+and restrict calls against the cache read-after-write theorem.
+
+| Full Oak proof | Median paired CPU change | 95% sign interval | Retired instructions |
+| --- | ---: | ---: | ---: |
+| Subtype completeness | −3.79% | −5.40% to −2.47% | −2.63% |
+| Subtype soundness | −5.53% | −6.80% to −3.13% | −2.86% |
+
+Each row covers 24 pairs on an Apple M5 Max with twelve native workers.
+Both proofs reproduced their clause and LRAT bytes. On the hosted C build,
+the CPU intervals included zero and instruction counts moved by less than
+0.02% in 20 pairs.
+
+Sixteen separate four-way rounds measured worker placement before the change.
+Holding the ten native SAT and certificate workers fixed, moving only
+`bdd_apply` to native code cost 21.80% CPU for completeness and 23.45% for
+soundness. Moving only `mk` cost 5.43% and 2.12%. Moving both cost 26.00%
+and 29.97%. Each contrast uses the same ten-worker baseline.
+[Raw samples, build identities, and certificate checks](bdd-cache-slot-arm64-2026-12-01.json).
+
+## Reusing ARM64 argument registers in BDD apply
+
+Oak's native AArch64 emitter can assign scalar locals to x2–x7 after the
+prologue has read its incoming arguments. On the `ed2f4ecb` solver, BDD
+apply falls from 575 to 541 instructions and from 108 to 71 stack accesses
+in its machine body. Its frame shrinks from 384 to 352 bytes.
+
+Across 56 paired complete proof requests per law on an Apple M5 Max, the
+twelve-worker build used 4.67% less CPU for subtype completeness and
+6.18% less for soundness. Retired instructions fell 3.12% and
+3.45%, respectively. Every request reproduced the Go-cross-checked
+public row, including its BDD node count and Oak-checked LRAT certificate
+length. Both production BDD workers retained their trusted machine verdicts.
+[Worker placements, controls and raw samples](argument-register-homes-arm64-2026-12-01.json).
+
+### BDD ITE transitions and pointwise bit-vector operations
+
+Across 20 paired complete source requests on Apple M5 Max, the hosted solver
+used 3.65% less CPU for subtype completeness and 2.86% less for soundness.
+With twelve selected ARM64-native workers the reductions were 1.96% and
+1.11%. Retired instructions fell 5.80% and 5.90% in that placement. The
+three smaller alignment, offset and subtraction controls changed CPU by
+−0.66% to +1.55% across both placements. Both subtype results reproduced
+their byte-identical LRAT records and passed independent Go replay.
+[Inputs, compiler and executable hashes, treatment order and raw pairs](bdd-ite-vectors-arm64-2026-12-01.json).
+
+The ITE worker carries each child result to its parent and charges transitions
+up to the next quantum or bitmap read. The pointwise bit-vector worker batches
+fresh terminal lanes and still appends every result to the transcript. Lean
+checks the actual terminal scan, the exact transcript writes and the final
+frame, cursor and charge for admitted widths. The executable controls compare
+all 4,096 two-variable ITE truth-table triples at each pause under 27
+schedules and exercise 2,207 pointwise cases, including all arena words and
+real bitmap reads. Run `python3 benchmarks/solver/bdd_vector_check.py prove/solver`
+with `oak` and the repository's Lean toolchain on `PATH`.
+
 ## Witness checking, BDD batching and ARM64 span stores
 
 The baseline and candidate both execute twelve Oak-native solver workers on
