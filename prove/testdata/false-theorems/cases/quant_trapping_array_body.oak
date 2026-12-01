@@ -1,0 +1,6 @@
+// The index under the binder runs past the array: a[4] traps. The Go
+// ladder does not place the trap and leaves the row open.
+// theorem: t
+// go: open
+t: theorem (a: [4]u32) { forall (i: u8) { a[u32(i)] == a[u32(i)] } }
+main: (): i32 = 0

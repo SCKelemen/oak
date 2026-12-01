@@ -1,0 +1,7 @@
+// The guard is off by one: it admits s = 128, the width, where the shift
+// traps.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (x: u128, s: u128) { s > u128(128) || (x << s) == (x << s) }
+main: (): i32 = 0
