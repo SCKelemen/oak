@@ -2280,14 +2280,19 @@ FC_FCVTZU: u32 = 6
 // between float widths `fcvt` (nothing between equal widths); from an
 // integer `scvtf`/`ucvtf` at the integer's contract width; to an integer
 // `fcvtzs`/`fcvtzu` at the target's width (toward zero, saturating, NaN to
-// zero), a target narrower than 32 bits refused; then the result sits in
-// the context at the target's contract.
+// zero), or at 32 bits for an 8- or 16-bit target, which is then
+// narrowed (the trunc and checked rows, exact in range) or clamped (the
+// saturating row and the constructor, clamp_narrow); then the result sits
+// in the context at the target's contract. The checked row (node word d
+// 3) is a Result instead: Err where the trunc row traps, else Ok of the
+// value (evaluator/floats.go truncateFloatToInteger, checkedResult).
 step_float_conv: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, width: u32, phase: u32, ret: u32): () {
   target: u32 = node_a(sx, node)
   target_signed: Bool = node_b(sx, node) != u32(0)
   src_node: u32 = node_c(sx, node)
   target_float: Bool = node_d(sx, node) == u32(1)
   trunc_trap: Bool = node_d(sx, node) == u32(2)
+  checked: Bool = node_d(sx, node) == u32(3)
   phase == u32(0) ? {
     shape: u32 = float_shape(sx, src_node)
     w[f + u32(3)] = u32(1)
@@ -2312,27 +2317,54 @@ step_float_conv: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
       } | { fail_at(lw, w, u32(47)) }
     } | {
     shape != u32(0) ? {
-      target < u32(32) ? { fail_at(lw, w, u32(48)) } | {
-        w[f + u32(4)] = target_signed ? { FC_FCVTZS } | { FC_FCVTZU }
-        w[f + u32(5)] = shape
-        push_frame_l(lw, w, F_EXPR, src_node, shape)
-      }
+      w[f + u32(4)] = target_signed ? { FC_FCVTZS } | { FC_FCVTZU }
+      w[f + u32(5)] = shape
+      push_frame_l(lw, w, F_EXPR, src_node, shape)
     } | { fail_at(lw, w, u32(49)) } } } }
   } | {
     mode: u32 = w[f + u32(4)]
-    mode == FC_LITERAL ? { set_state(lw, w, LS_RET, t_adapt(lw, w, b, ret, width)) } | {
+    mode == FC_LITERAL ? {
+      set_state(lw, w, LS_RET, t_adapt(lw, w, b, ret, width))
+      pop_frame_l(lw, w)
+    } | {
+      to_integer: Bool = mode == FC_FCVTZS || mode == FC_FCVTZU
+      // fcvtz saturates at its own width: an 8- or 16-bit target converts
+      // at 32 bits, where every value of its range is exact.
+      narrow: Bool = to_integer && target < u32(32)
       // A float truncated to an integer traps on NaN and outside the
-      // target's open interval (asm/floats_lowering.go truncRangeTrap).
-      (trunc_trap && (mode == FC_FCVTZS || mode == FC_FCVTZU)) ? {
-        add_trap(lw, w, b, trunc_range_trap(lw, w, b, ret, w[f + u32(5)], target, target_signed))
-      } | { }
+      // target's open interval (asm/floats_lowering.go truncRangeTrap);
+      // the checked row is Err there.
+      outside: u32 = (to_integer && (trunc_trap || checked)) ? { trunc_range_trap(lw, w, b, ret, w[f + u32(5)], target, target_signed) } | { NONE }
+      (to_integer && trunc_trap) ? { add_trap(lw, w, b, outside) } | { }
       converted: u32 = mode == FC_FCVT ? { w[f + u32(5)] == target ? { ret } | { float_op(lw, w, b, FOP_FCVT, target, ret, NONE, NONE) } } | {
         fop: u32 = mode == FC_SCVTF ? { FOP_SCVTF } | { mode == FC_UCVTF ? { FOP_UCVTF } | { mode == FC_FCVTZS ? { FOP_FCVTZS } | { FOP_FCVTZU } } }
-        t_float(lw, w, b, fop, target, ret, NONE, NONE)
+        wide: u32 = t_float(lw, w, b, fop, narrow ? { u32(32) } | { target }, ret, NONE, NONE)
+        // In range the low bits are the value; out of range the trap or
+        // Err holds, and the saturating row clamps.
+        !narrow ? { wide } | {
+          (trunc_trap || checked) ? { t_truncate(lw, w, b, wide, target) } | { t_truncate(lw, w, b, clamp_narrow(lw, w, b, wide, target, target_signed), target) }
+        }
       }
-      set_state(lw, w, LS_RET, target < width ? { t_extend(lw, w, b, converted, target, width, target_signed) } | { t_truncate(lw, w, b, converted, width) })
+      (to_integer && checked) ? { checked_result(lw, w, b, sx, node, outside, converted) } | {
+        set_state(lw, w, LS_RET, target < width ? { t_extend(lw, w, b, converted, target, width, target_signed) } | { t_truncate(lw, w, b, converted, width) })
+        pop_frame_l(lw, w)
+      }
     }
-    pop_frame_l(lw, w)
+  }
+}
+
+// clamp_narrow is the saturating row's value for an 8- or 16-bit target
+// from the 32-bit fcvtz result x, which has sent NaN to zero and saturated
+// at 32 bits: x clamped to the target's range (evaluator/floats.go
+// saturateFloatToInteger).
+clamp_narrow: (lw: Lower, w: [*]u32, b: [*]u32, x: u32, bits: u32, signed: Bool): u32 {
+  signed ? {
+    most: u32 = t_const64(lw, w, b, mask64(bits - u32(1)), u32(32))
+    least: u32 = t_const64(lw, w, b, mask64(u32(32)) ^ mask64(bits - u32(1)), u32(32))
+    t_ite(lw, w, b, t_cmp(lw, w, b, CC_GT, x, most), most, t_ite(lw, w, b, t_cmp(lw, w, b, CC_LT, x, least), least, x))
+  } | {
+    most: u32 = t_const64(lw, w, b, mask64(bits), u32(32))
+    t_ite(lw, w, b, t_cmp(lw, w, b, CC_HI, x, most), most, x)
   }
 }
 
@@ -2459,6 +2491,8 @@ step_agg: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
   kind == SYN_CALL ? { step_call(lw, w, b, sx, f, node, u32(0), phase) } | {
   // A checked arithmetic form's Result (step_arithmetic).
   kind == SYN_ARITH ? { step_arithmetic(lw, w, b, sx, f, node, u32(32), phase, state(lw, w, LS_RET)) } | {
+  // The checked conversion of a float's Result (step_float_conv).
+  kind == SYN_FLOATCONV ? { step_float_conv(lw, w, b, sx, f, node, u32(32), phase, state(lw, w, LS_RET)) } | {
   kind == SYN_FIELD ? {
     base_node: u32 = node_a(sx, node)
     phase == u32(0) ? {
@@ -2526,7 +2560,7 @@ step_agg: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
     pop_frame_l(lw, w)
     push_frame_l(lw, w, F_MATCH, node, typ)
     w[frame_at(lw, w, state(lw, w, LS_SP) - u32(1)) + u32(6)] = u32(1)
-  } | { fail_at(lw, w, u32(15)) } } } } } } } } } } }
+  } | { fail_at(lw, w, u32(15)) } } } } } } } } } } } }
 }
 
 // Compare one child at a time. Stack space depends on nesting depth, so a
