@@ -18,6 +18,14 @@ dividend), and division by a power of two that wrapped to zero, where
 
 namespace Oak.StrengthReduction
 
+/-- The shifted register operand in full-width ADD and SUB computes the same
+modular result as scaling the right operand before the arithmetic operation. -/
+theorem scaled_add_sub {w : Nat} (base index : BitVec w) (shift : Nat) :
+    (base + (index <<< shift) = base + index * BitVec.twoPow w shift) ∧
+    (base - (index <<< shift) = base - index * BitVec.twoPow w shift) := by
+  rw [BitVec.shiftLeft_eq_mul_twoPow]
+  exact ⟨rfl, rfl⟩
+
 /-- `x * 2^k = x << k` at 8 bits, every `k`. -/
 theorem mul_pow_two_8 (x k : BitVec 8) : x * (1#8 <<< k) = x <<< k := by bv_decide
 /-- `x / 2^k = x >> k` (unsigned) at 8 bits, every `k`. -/
