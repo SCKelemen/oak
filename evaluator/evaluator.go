@@ -274,17 +274,37 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		}
 		// Check if this is a method call: recv.method(args). The dotted
 		// form is one; an index in callee position, `fs[i](x)`, is a call
-		// of the element (docs/spec/10-syntax.md section 13). A method
-		// named in brackets is still called (bracketedMethod).
+		// of the element (docs/spec/10-syntax.md section 13).
+		var function object.Object
 		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok {
-			if methodName, ok := indexExpr.Index.(*ast.Identifier); ok && (indexExpr.Dot || bracketedMethod(node, methodName, env)) {
-				// This is a method call: recv.method(args)
-				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env, tail)
+			if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
+				if indexExpr.Dot {
+					// This is a method call: recv.method(args)
+					return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env, tail)
+				}
+				// A name in brackets. The interpreter read every such
+				// callee as a method, from before the tree told a dot
+				// from a bracket, and for one shape that reading ran: the
+				// value is of a sum type that declares the method,
+				// `s[weight](x)`. It still runs: whether it is a form is
+				// not settled, and the compiled lanes refuse it
+				// (typechecker, checkBracketedMethodCall). Anything else
+				// in brackets is an index. The value is evaluated once.
+				recv := Eval(indexExpr.Left, env)
+				if isAbrupt(recv) {
+					return recv
+				}
+				if sum, isSum := recv.(*object.ADTValue); isSum {
+					key := sum.TypeName + "::" + methodName.Value
+					if _, declared := env.Get(key); declared {
+						return callMethod(recv, key, node.Arguments, env, tail)
+					}
+				}
+				function = evalIndexOf(indexExpr, recv, env)
 			}
 		}
 		// The checker selects some intrinsics (such as len) before lexical
 		// value lookup. A first-class identifier still follows evalIdentifier.
-		var function object.Object
 		if id, named := node.Function.(*ast.Identifier); named && node.CheckedBinding == ast.CallIntrinsic {
 			if builtin, found := getBuiltin(id.Value); found {
 				function = builtin
@@ -1706,24 +1726,6 @@ func evalFunctionStatement(fn *ast.FunctionStatement, env *object.Environment) o
 }
 
 // evalMethodCall evaluates a method call: recv.method(args)
-// bracketedMethod reports whether a callee written with brackets and a
-// name, `s[weight](x)`, is the method call the interpreter read every such
-// callee as before the tree told a dot from a bracket. It is one where the
-// checker resolved a method for it (typechecker, checkBracketedMethodCall:
-// the receiver is a value of a sum type that declares the method). In a
-// program that was not checked it is one where the name is no binding, and
-// so no index. Any other name in brackets is an index, and the call is a
-// call of the element. Whether the bracketed method is a form is not
-// settled (docs/spec/10-syntax.md section 13); a session and `oak prove`
-// ran it, and run it.
-func bracketedMethod(node *ast.InvocationExpression, name *ast.Identifier, env *object.Environment) bool {
-	if node.ResolvedMethod != "" {
-		return true
-	}
-	_, bound := env.Get(name.Value)
-	return !bound
-}
-
 func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args []ast.Expression, env *object.Environment, tail bool) object.Object {
 	// Evaluate receiver
 	recv := Eval(recvExpr, env)
@@ -1740,6 +1742,12 @@ func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args 
 		}
 		methodKey = value.TypeName + "::" + methodName
 	}
+	return callMethod(recv, methodKey, args, env, tail)
+}
+
+// callMethod calls the method bound as methodKey with the receiver, which
+// is already evaluated, ahead of the arguments.
+func callMethod(recv object.Object, methodKey string, args []ast.Expression, env *object.Environment, tail bool) object.Object {
 	method, ok := env.Get(methodKey)
 	if !ok {
 		return newError("unknown method: %s", methodKey)
@@ -2139,7 +2147,12 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 	if isAbrupt(left) {
 		return left
 	}
+	return evalIndexOf(ie, left, env)
+}
 
+// evalIndexOf indexes left, the value of ie.Left, which is already
+// evaluated: a field of a record, or an element of an array or a view.
+func evalIndexOf(ie *ast.IndexExpression, left object.Object, env *object.Environment) object.Object {
 	// Check if this is record field access (index is identifier) or array indexing
 	if fieldName, ok := ie.Index.(*ast.Identifier); ok {
 		// Special case: raw() method on ADT values. A record may declare a

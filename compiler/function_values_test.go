@@ -941,6 +941,25 @@ main: (): i32 {
   i32_bits_u32(table[i][j](u32(19)) + table[i - u32(1)][j](u32(20)))
 }
 `},
+		// What is indexed is evaluated once.
+		{"the array is the result of a call", `
+one: (x: u32): u32 = x + u32(1)
+
+two: (x: u32): u32 = x + u32(2)
+
+count: u32 = 0
+
+table: (): [2](u32) -> u32 {
+  count = count + u32(1)
+  [one, two]
+}
+
+main: (): i32 {
+  i: u32 = 1
+  r: u32 = table()[i](u32(39))
+  i32_bits_u32(r + count)
+}
+`},
 		// The index is evaluated before the argument
 		// (docs/spec/90-backend.md section 15).
 		{"the index before the argument", `
@@ -983,6 +1002,20 @@ main: (): i32 {
 pick: (): Side = .Left
 
 main: (): i32 = i32_bits_u32(pick()[weight](u32(41)))
+`},
+	// The value is evaluated once.
+	{"a call with an effect", sideWithAMethod + `
+count: u32 = 0
+
+next: (): Side {
+  count = count + u32(1)
+  .Left
+}
+
+main: (): i32 {
+  r: u32 = next()[weight](u32(40))
+  i32_bits_u32(r + count)
+}
 `},
 	// A binding of the method's name does not make the brackets an
 	// index: a sum type has no elements.

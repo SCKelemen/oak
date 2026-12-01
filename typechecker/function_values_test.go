@@ -510,12 +510,16 @@ main: (): i32 {
 		}
 	}
 	// A check that generates no code reads it as the method, as it did,
-	// and records the method for the interpreter.
+	// and leaves the call as it is written: no method is recorded on it,
+	// so every analysis after the checker sees what it saw.
 	uncompiled, program := checkedWhereNoCodeIsGenerated(bracketed)
 	if errs := uncompiled.Errors(); len(errs) != 0 {
 		t.Fatalf("a method name in brackets, where no code is generated: want no error, got %v", errs)
 	}
 	resolved := "no call found"
+	if program == nil {
+		t.Fatal("no program")
+	}
 	for _, statement := range program.Statements {
 		fn, isFunction := statement.(*ast.FunctionStatement)
 		if !isFunction || fn.Name == nil || fn.Name.Value != "main" {
@@ -535,8 +539,8 @@ main: (): i32 {
 			}
 		}
 	}
-	if resolved != "Side::weight" {
-		t.Errorf("the call resolved %q, want the method Side::weight", resolved)
+	if resolved != "" {
+		t.Errorf("the call records %q, want no method recorded on a bracketed call", resolved)
 	}
 	// A name that is no method of the type is an index for every command.
 	for mode, check := range map[string]func(string) *TypeChecker{

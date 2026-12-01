@@ -4309,9 +4309,10 @@ func (tc *TypeChecker) checkBracketedMethodCall(expr *ast.InvocationExpression, 
 		return nil, false
 	}
 	before := len(tc.Diagnostics())
-	// The interpreter calls the method the checker resolved, as for the
-	// dotted form (evaluator.go).
-	expr.ResolvedMethod = key
+	// The call is left as it is written, with no method recorded on it,
+	// which is how it was left: the interpreter finds the method by the
+	// value's type (evaluator.go), and every analysis after the checker
+	// sees the call it saw.
 	result := tc.checkMethodCall(access.Left, member.Value, expr.Arguments)
 	if tc.CompiledLaneChecks() && !tc.hasErrorsSince(before) {
 		d := tc.addTypeDiagnostic(access, CodeNotIndexable, fmt.Sprintf("index expression not supported for type: %s", recvType))
