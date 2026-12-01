@@ -1,0 +1,155 @@
+// Compare the entire allocated data region, scheduler, and every live frame.
+// The pending parent reads the delivered child from STATE_RESULT. Slot 8
+// retains the low child once phase 2 starts. Slot 9 is dead in the new worker.
+same_ite: (l: Layout, a: []u32, b: []u32): Bool {
+  i: u32 = 0
+  while i < l.stack_at {
+    a[i] != b[i] ? { return false }
+    i = i + u32(1)
+  }
+  i = l.bits_at
+  while i < l.total {
+    a[i] != b[i] ? { return false }
+    i = i + u32(1)
+  }
+  depth: u32 = a[l.state_at + STATE_SP]
+  q: u32 = 0
+  while q < depth {
+    f: u32 = l.stack_at + q * FRAME_WORDS
+    phase: u32 = a[f + u32(3)]
+    i = u32(0)
+    while i < FRAME_WORDS {
+      (i != u32(9) && (i != u32(8) || phase == u32(2)) && a[f + i] != b[f + i]) ? { return false }
+      i = i + u32(1)
+    }
+    (q + u32(1) == depth && a[l.state_at + STATE_EXCEEDED] == u32(0)) ? {
+      result: u32 = b[l.state_at + STATE_RESULT]
+      (phase == u32(1) && a[f + u32(8)] != result) ? { return false }
+      (phase == u32(2) && a[f + u32(9)] != result) ? { return false }
+    } | { }
+    q = q + u32(1)
+  }
+  true
+}
+
+// Compare an ITE truth-table triple on two identically initialized arenas.
+ite_case: (l: Layout, cond_table: u32, x: u32, y: u32, mode: u32): Bool {
+  old: [4096]u32
+  new: [4096]u32
+  solver_init(l, span(&old))
+  solver_init(l, span(&new))
+  fs: [16]u32 = make_functions(l, span(&old))
+  gs: [16]u32 = make_functions(l, span(&new))
+  scheduled: u32 = mode == u32(2) || mode == u32(3) ? {u32(0)} | {u32(1)}
+  old[l.state_at + STATE_SCHEDULED] = scheduled
+  new[l.state_at + STATE_SCHEDULED] = scheduled
+  mode == u32(9) ? {
+    old[l.state_at + STATE_EXCEEDED] = u32(1)
+    new[l.state_at + STATE_EXCEEDED] = u32(1)
+  }
+  expected: u32 = (cond_table & x) | ((cond_table ^ u32(15)) & y)
+  ok: Bool = true
+  done: Bool = false
+  i: u32 = 0
+  while ok && !done && i < u32(50) {
+    fuel: u32 = mode == u32(0) ? {i % u32(4)} | {
+      mode == u32(1) ? {u32(1)} | {mode == u32(8) ? {u32(4095)} | {NONE}}
+    }
+    // Move the real bitmap read across the first eight transitions. Also
+    // cover disabled polling, a preexisting latch, exhausted fuel and wrap.
+    enabled: Bool = mode != u32(0) && mode != u32(2) && mode != u32(5)
+    latched: Bool = mode == u32(4) || mode == u32(5)
+    ticks: u32 = mode >= u32(10) ? {u32(4095) - ((mode - u32(10)) % u32(8))} | {
+      mode == u32(6) ? {NONE} | {mode == u32(7) ? {u32(4096)} | {u32(4094)}}
+    }
+    signal: Bool = mode >= u32(18)
+    mode == u32(26) && i == u32(0) ? { fuel = u32(0) }
+    old[l.state_at + STATE_FUEL] = fuel
+    new[l.state_at + STATE_FUEL] = fuel
+    old[l.state_at + STATE_PAUSED] = u32(0)
+    new[l.state_at + STATE_PAUSED] = u32(0)
+    setup(enabled, latched, ticks, signal)
+    a: u32 = scalar_ite(l, span(&old), fs[cond_table], fs[x], fs[y])
+    stopped: Bool = stream_cancelled
+    after_ticks: u32 = stream_cancel_ticks
+    after_polls: u32 = polls
+    setup(enabled, latched, ticks, signal)
+    b: u32 = diagram_ite(l, span(&new), gs[cond_table], gs[x], gs[y])
+    ok = a == b && stopped == stream_cancelled && after_ticks == stream_cancel_ticks &&
+      after_polls == polls && same_ite(l, view(&old), view(&new))
+    (i == u32(0) && mode == u32(26)) ? {ok = ok && stream_cancelled && polls == u32(1)}
+    done = old[l.state_at + STATE_SP] == u32(0)
+    (done && !stopped && mode != u32(9)) ? {ok = ok && a == fs[expected]}
+    i = i + u32(1)
+  }
+  ok && done
+}
+
+// A conjunction with the last variable crosses two bitmap intervals inside
+// one apply call. Each of the 2300 nonterminal parents takes four transitions.
+ite_chain: (l: Layout, mem: [*]u32): u32 {
+  edge: u32 = BDD_TRUE
+  i: u32 = 2300
+  while i > u32(0) {
+    i = i - u32(1)
+    edge = mk(l, mem, i, BDD_FALSE, edge)
+  }
+  edge
+}
+
+long_run: (quantum: u32, signal: Bool): Bool {
+  l: Layout = layout_for(u32(8192), u32(0))
+  old: [262144]u32
+  new: [262144]u32
+  solver_init(l, span(&old))
+  solver_init(l, span(&new))
+  x: u32 = ite_chain(l, span(&old))
+  y: u32 = mk(l, span(&old), u32(2300), BDD_FALSE, BDD_TRUE)
+  xx: u32 = ite_chain(l, span(&new))
+  yy: u32 = mk(l, span(&new), u32(2300), BDD_FALSE, BDD_TRUE)
+  old[l.state_at + STATE_SCHEDULED] = u32(1)
+  new[l.state_at + STATE_SCHEDULED] = u32(1)
+  ticks: u32 = 0
+  total_polls: u32 = 0
+  done: Bool = false
+  ok: Bool = true
+  rounds: u32 = 0
+  while !done && ok && rounds < u32(4) {
+    old[l.state_at + STATE_FUEL] = quantum
+    new[l.state_at + STATE_FUEL] = quantum
+    old[l.state_at + STATE_PAUSED] = u32(0)
+    new[l.state_at + STATE_PAUSED] = u32(0)
+    setup(true, false, ticks, signal)
+    a: u32 = scalar_ite(l, span(&old), x, y, BDD_FALSE)
+    stopped: Bool = stream_cancelled
+    after_ticks: u32 = stream_cancel_ticks
+    after_polls: u32 = polls
+    setup(true, false, ticks, signal)
+    b: u32 = diagram_ite(l, span(&new), xx, yy, BDD_FALSE)
+    ok = a == b && stopped == stream_cancelled && after_ticks == stream_cancel_ticks &&
+      after_polls == polls && same_ite(l, view(&old), view(&new)) && !exceeded(l, span(&new))
+    ticks = after_ticks
+    total_polls = total_polls + after_polls
+    done = old[l.state_at + STATE_SP] == u32(0)
+    rounds = rounds + u32(1)
+  }
+  ok && done && (signal ? {stream_cancelled && total_polls == u32(1)} | {
+    !stream_cancelled && total_polls == u32(2) &&
+      (quantum == NONE ? {NONE - old[l.state_at + STATE_FUEL] == u32(9201)} | {rounds == u32(3)})
+  })
+}
+
+check_ite: (): i32 {
+  l: Layout = layout_for(u32(16), u32(0))
+  ok: Bool = true
+  i: u32 = 0
+  while ok && i < u32(4096) {
+    mode: u32 = 0
+    while ok && mode < u32(27) {
+      ok = ite_case(l, i >> u32(8), (i >> u32(4)) & u32(15), i & u32(15), mode)
+      mode = mode + u32(1)
+    }
+    i = i + u32(1)
+  }
+  (ok && long_run(NONE, false) && long_run(u32(4096), false) && long_run(NONE, true)) ? { 0 } | { 1 }
+}
