@@ -742,6 +742,18 @@ type TypeChecker struct {
 	// a function declared inside a body. Reading one is no capture
 	// (typechecker/closures.go).
 	declaredFunctions map[*TypeScheme]bool
+	// localTemplates are the generic functions declared inside bodies, by
+	// the scope that declares each and its name there
+	// (typechecker/genericfn.go, templateInScope).
+	localTemplates map[*TypeEnvironment]map[string]*ast.FunctionStatement
+	// valueConflict is set while the name of a generic function is typed
+	// as a value: a type parameter two positions bind to two types is
+	// written here and not reported as an argument's
+	// (typechecker/genericfn.go, bindingConflict).
+	valueConflict *string
+	// calleeName is the name in callee position of the call being checked,
+	// while that name is typed.
+	calleeName *ast.Identifier
 	// selfSignature is the signature bound for recursion in the body of the
 	// package function being checked (checkFunctionStatement); nil in a
 	// method's body and outside a body. A call whose callee resolves to it
@@ -3245,7 +3257,14 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// receiver and selector prepended, checked below as an extern call.
 		funcType = tc.checkMessageSendCallee(expr, signature)
 	} else {
+		// The name of the function called is not a value: a constrained
+		// generic function is typed here by its scheme, and specialized
+		// below once the call has met its contract
+		// (checkGenericFunctionValue).
+		outerCallee := tc.calleeName
+		tc.calleeName, _ = expr.Function.(*ast.Identifier)
 		funcType = tc.checkExpression(expr.Function)
+		tc.calleeName = outerCallee
 	}
 	if funcType == nil {
 		return nil

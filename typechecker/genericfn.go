@@ -112,6 +112,39 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 		scheme.GeneralizationBarriers = facts.Barriers
 		tc.env.Set(stmt.Name.Value, scheme)
 	}
+	if tc.insideBody() {
+		if tc.localTemplates == nil {
+			tc.localTemplates = make(map[*TypeEnvironment]map[string]*ast.FunctionStatement)
+		}
+		if tc.localTemplates[tc.env] == nil {
+			tc.localTemplates[tc.env] = make(map[string]*ast.FunctionStatement)
+		}
+		tc.localTemplates[tc.env][stmt.Name.Value] = stmt
+	}
+}
+
+// templateInScope is the generic function a name stands for where the
+// checker is. The templates are kept by name, and a name inside a body can
+// stand for something else: a function declared inside the body hides a
+// generic function of the package, as it hides any other, and a generic
+// function declared inside the body is the one its scope declared. Where
+// no binding of a body has the name, as in the body of a specialization,
+// which is checked at package level, it is the template of that name.
+//
+// The call `same(x)` beside a declared `same: (v: u32): u32` went to the
+// package's `same[T]`, on every lane: the checker rewrote it to the
+// instance before any lane ran.
+func (tc *TypeChecker) templateInScope(name string) (*ast.FunctionStatement, bool) {
+	if tc.globalEnv != nil {
+		for env := tc.env; env != nil && env != tc.globalEnv; env = env.outer {
+			if _, bound := env.store[name]; bound {
+				template, declared := tc.localTemplates[env][name]
+				return template, declared
+			}
+		}
+	}
+	template, isTemplate := tc.functionTemplates[name]
+	return template, isTemplate
 }
 
 // IsFunctionTemplate reports whether name is a registered generic function.
@@ -157,7 +190,7 @@ func (tc *TypeChecker) resolveGenericInvocation(expr *ast.InvocationExpression) 
 	if !isIdent {
 		return nil, false
 	}
-	template, isTemplate := tc.functionTemplates[ident.Value]
+	template, isTemplate := tc.templateInScope(ident.Value)
 	if !isTemplate || typeParamsConstrained(template.TypeParams) {
 		return nil, false
 	}
@@ -249,6 +282,18 @@ func (tc *TypeChecker) bindFieldAccessorTypeParams(paramType ast.Expression, acc
 	return tc.bindTypeParams(fn.Return, fieldType, paramSet, bindings, at, argPosition)
 }
 
+// bindingConflict reports a type parameter that two positions bind to two
+// types. A call names the argument. The name of a generic function as a
+// value has no argument: checkGenericFunctionValue sets valueConflict and
+// reports the two types as the mismatch of the value and its position.
+func (tc *TypeChecker) bindingConflict(at ast.Node, position int, parameter string, first, second Type) {
+	if tc.valueConflict != nil {
+		*tc.valueConflict = fmt.Sprintf("its type parameter %s would be both %s and %s", parameter, tc.SourceSpelling(first), tc.SourceSpelling(second))
+		return
+	}
+	tc.addError(at, "argument %d: type parameter %s bound to both %s and %s", position, parameter, first, second)
+}
+
 // bindTypeParams walks a parameter's type expression beside the concrete
 // argument type, binding bare type-parameter positions. Conflicting
 // bindings are errors; positions the walk cannot relate contribute nothing
@@ -261,7 +306,7 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 		}
 		if existing, bound := bindings[t.Value]; bound {
 			if !existing.Equals(argType) {
-				tc.addError(at, "argument %d: type parameter %s bound to both %s and %s", argPosition, t.Value, existing, argType)
+				tc.bindingConflict(at, argPosition, t.Value, existing, argType)
 				return false
 			}
 			return true
@@ -272,7 +317,7 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 		bind := func(name string, typ Type) bool {
 			if existing, bound := bindings[name]; bound {
 				if !existing.Equals(typ) {
-					tc.addError(at, "argument %d: type parameter %s bound to both %s and %s", argPosition, name, existing, typ)
+					tc.bindingConflict(at, argPosition, name, existing, typ)
 					return false
 				}
 				return true
@@ -453,57 +498,106 @@ func (tc *TypeChecker) instantiateAt(expr ast.Node, template *ast.FunctionStatem
 // and the template, which no stage after the checker has, was "identifier
 // not found" in the interpreter and an undeclared name in C.
 func (tc *TypeChecker) checkGenericFunctionValue(ident *ast.Identifier, expected Type) (Type, bool) {
-	template, isTemplate := tc.functionTemplates[ident.Value]
-	if !isTemplate || typeParamsConstrained(template.TypeParams) || tc.enclosingBindingNamed(ident.Value) {
+	template, isTemplate := tc.templateInScope(ident.Value)
+	if !isTemplate || len(template.TypeParams) == 0 || ident == tc.calleeName {
 		return nil, false
 	}
+	// A constrained generic function is a template as well: its body is
+	// checked once against the contract, and each use that satisfies the
+	// contract is specialized (specializeConstrainedCall). As a value it is
+	// the instance too, and the contract is checked at the type arguments
+	// the position gives, as a call checks it at the ones it infers.
+	constrained := typeParamsConstrained(template.TypeParams)
 	parameters := make([]string, 0, len(template.TypeParams))
 	paramSet := make(map[string]bool, len(template.TypeParams))
 	for _, tp := range template.TypeParams {
 		parameters = append(parameters, tp.Name.Value)
 		paramSet[tp.Name.Value] = true
 	}
-	which, verb := "type parameter "+parameters[0], "is"
-	if len(parameters) > 1 {
-		which, verb = "type parameters "+strings.Join(parameters[:len(parameters)-1], ", ")+" and "+parameters[len(parameters)-1], "are"
-	}
 	name := ast.SourceSpelling(ident.Value)
-	undetermined := func(why string) (Type, bool) {
+	// A function with an extensible-record parameter is a template of that
+	// parameter's type and has no type parameter the source wrote
+	// (rowfn.go, docs/spec/40-records.md section 15): the message names
+	// what the program wrote.
+	kind, note := "a generic function", "a generic function is a template; its instances are the functions, and a value is one of them (docs/spec/20-types.md section 11.2)"
+	if tc.rowFunctionTemplates[template.Name.Value] {
+		kind, note = "a function of an extensible record", "a function with an extensible-record parameter is a template of that parameter's type (docs/spec/40-records.md section 15); its instances are the functions, and a value is one of them (docs/spec/20-types.md section 11.2)"
+	}
+	undetermined := func(missing []string, why string) (Type, bool) {
+		which, verb := tc.typeParametersPhrase(template, missing)
 		d := tc.addTypeDiagnostic(ident, CodeUndeterminedTypeParameter,
-			fmt.Sprintf("%s is a generic function, and %s of %s %s not determined here: %s", name, which, name, verb, why))
-		d.AddNote("a generic function is a template; its instances are the functions, and a value is one of them (docs/spec/20-types.md section 11.2)")
-		d.AddHelp(fmt.Sprintf("give the position a function type, as an annotation does: `f: (u8) -> u8 = %s` (u8 stands for the types you mean), or call %s where it is used", name, name))
+			fmt.Sprintf("%s is %s, and %s %s not determined here: %s", name, kind, which, verb, why))
+		d.AddNote(note)
+		d.AddHelp(fmt.Sprintf("give the position a function type, as the annotation of a binding or of a parameter does (`f: (u8) -> u8 = %s`, with the types you mean), or call %s where it is used", name, name))
 		return nil, true
 	}
 	wanted, isFunction := expected.(*FunctionType)
 	if !isFunction || wanted == nil {
-		return undetermined("no position gives the value a function type to take its type arguments from")
+		return undetermined(parameters, "no position gives the value a function type")
 	}
 	if len(typeVarsIn(wanted)) != 0 {
-		return undetermined(fmt.Sprintf("the type the position gives, %s, is not determined itself", wanted))
+		return undetermined(parameters, fmt.Sprintf("the type the position gives, %s, is not determined itself", tc.SourceSpelling(wanted)))
 	}
 	if len(wanted.Parameters) != len(template.Parameters) {
-		tc.addCodedError(ident, CodeTypeMismatch, "%s takes %d parameters, and the position expects %s", name, len(template.Parameters), wanted)
+		takes := "parameters"
+		if len(template.Parameters) == 1 {
+			takes = "parameter"
+		}
+		tc.addCodedError(ident, CodeTypeMismatch, "%s takes %d %s, and the position expects %s", name, len(template.Parameters), takes, tc.SourceSpelling(wanted))
 		return nil, true
 	}
 	bindings := make(map[string]Type)
+	var conflict string
+	tc.valueConflict = &conflict
+	fits := true
 	for i, parameter := range template.Parameters {
-		if !tc.bindTypeParams(parameter.Type, wanted.Parameters[i], paramSet, bindings, ident, i+1) {
-			return nil, true
+		if fits = tc.bindTypeParams(parameter.Type, wanted.Parameters[i], paramSet, bindings, ident, i+1); !fits {
+			break
 		}
 	}
-	if template.ReturnType != nil && !tc.bindTypeParams(template.ReturnType, wanted.ReturnType, paramSet, bindings, ident, len(template.Parameters)+1) {
+	if fits && template.ReturnType != nil {
+		fits = tc.bindTypeParams(template.ReturnType, wanted.ReturnType, paramSet, bindings, ident, len(template.Parameters)+1)
+	}
+	tc.valueConflict = nil
+	if !fits {
+		if conflict != "" {
+			tc.addCodedError(ident, CodeTypeMismatch, "%s is no %s: %s", name, tc.SourceSpelling(wanted), conflict)
+		}
 		return nil, true
 	}
 	args := make([]Type, 0, len(parameters))
+	var missing []string
 	for _, parameter := range parameters {
 		bound, determined := bindings[parameter]
 		if !determined {
-			return undetermined(fmt.Sprintf("the type the position gives, %s, says nothing about %s", wanted, parameter))
+			missing = append(missing, parameter)
+			continue
 		}
 		args = append(args, bound)
 	}
-	mangled, ok := tc.instantiateAt(ident, template, args)
+	if len(missing) != 0 {
+		what := "it is"
+		if len(missing) > 1 {
+			what = "they are"
+		}
+		return undetermined(missing, fmt.Sprintf("the type the position gives, %s, does not say what %s", tc.SourceSpelling(wanted), what))
+	}
+	var mangled string
+	var ok bool
+	if constrained {
+		if !tc.valueSatisfiesContract(ident, name, bindings, wanted) {
+			return nil, true
+		}
+		// As a call of a constrained function (specializeConstrainedCall).
+		for index, arg := range args {
+			if !tc.requireFunctionTypeArgument(ident, template.Name.Value, index, arg) {
+				return nil, true
+			}
+		}
+		mangled, ok = tc.instantiateFunctionTemplate(template, args, ident)
+	} else {
+		mangled, ok = tc.instantiateAt(ident, template, args)
+	}
 	if !ok {
 		return nil, true
 	}
@@ -513,18 +607,30 @@ func (tc *TypeChecker) checkGenericFunctionValue(ident *ast.Identifier, expected
 	return tc.checkIdentifier(ident), true
 }
 
-// enclosingBindingNamed reports whether a binding inside a body has the
-// name: a parameter, a local or a binder hides a function of the package.
-func (tc *TypeChecker) enclosingBindingNamed(name string) bool {
-	if tc.globalEnv == nil {
+// valueSatisfiesContract checks the contract of a constrained generic
+// function at the type arguments a position gives its name as a value, and
+// reports the first requirement they do not meet under the code a call
+// reports it with (OAK-T0104, generic_constraints.go).
+func (tc *TypeChecker) valueSatisfiesContract(ident *ast.Identifier, name string, bindings map[string]Type, wanted *FunctionType) bool {
+	scheme, bound := tc.env.Get(ident.Value)
+	if !bound || scheme == nil {
+		return true
+	}
+	for _, constraint := range scheme.Constraints {
+		concrete, determined := bindings[constraint.Var]
+		if !determined || tc.SatisfiesConstraint(concrete, constraint) {
+			continue
+		}
+		d := tc.addTypeDiagnostic(ident, CodeConstraintUnsatisfied,
+			fmt.Sprintf("type `%s` does not satisfy `%s`", tc.SourceSpelling(concrete), constraint))
+		d.AddNote(fmt.Sprintf("the type the position gives %s, %s, makes `%s = %s`", name, tc.SourceSpelling(wanted), constraint.Var, tc.SourceSpelling(concrete)))
+		if detail := tc.constraintMismatchDetail(concrete, constraint); detail != "" {
+			d.AddNote(detail)
+		}
+		d.AddHelp("give the position a function type whose types satisfy the declared requirement, or change the generic contract explicitly")
 		return false
 	}
-	for env := tc.env; env != nil && env != tc.globalEnv; env = env.outer {
-		if _, bound := env.store[name]; bound {
-			return true
-		}
-	}
-	return false
+	return true
 }
 
 // instantiateFunctionTemplate builds (or reuses) one specialization. The
@@ -721,6 +827,30 @@ func (tc *TypeChecker) typeParameterPhrase(template *ast.FunctionStatement, para
 		return "the type of its extensible-record parameter"
 	}
 	return "its type parameter " + parameter
+}
+
+// typeParametersPhrase names several type parameters of a template as
+// typeParameterPhrase names one, and gives the verb that agrees with them.
+func (tc *TypeChecker) typeParametersPhrase(template *ast.FunctionStatement, parameters []string) (phrase, verb string) {
+	var named, parts []string
+	for _, parameter := range parameters {
+		if _, row := tc.functionTemplateRowRequirements[template.Name.Value][parameter]; row {
+			parts = append(parts, tc.typeParameterPhrase(template, parameter))
+		} else {
+			named = append(named, parameter)
+		}
+	}
+	switch len(named) {
+	case 0:
+	case 1:
+		parts = append([]string{"its type parameter " + named[0]}, parts...)
+	default:
+		parts = append([]string{"its type parameters " + strings.Join(named[:len(named)-1], ", ") + " and " + named[len(named)-1]}, parts...)
+	}
+	if len(parameters) > 1 {
+		return strings.Join(parts, " and "), "are"
+	}
+	return strings.Join(parts, " and "), "is"
 }
 
 // extensibleRecordSpelling writes the requirement of an extensible-record

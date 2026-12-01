@@ -50,7 +50,7 @@ func (tc *TypeChecker) checkClosureCaptures(fn *ast.FunctionLiteral) {
 // checkLocalFunctionCaptures reports OAK-T0401 when a function declared
 // inside a body reads a binding of the function around it: a parameter, a
 // local, the binder of a pattern. It is the literal's rule for the declared
-// form (docs/spec/60-effects-allocation.md section 10). Such a function is
+// form (docs/spec/60-effects-allocation.md section 11). Such a function is
 // a code pointer as a literal is, and the declaration was accepted with its
 // capture: the interpreter ran it out of the enclosing environment, and no
 // compiled lane had a place to keep one, so the program passed `oak vet`
@@ -85,7 +85,7 @@ func (tc *TypeChecker) checkLocalFunctionCaptures(stmt *ast.FunctionStatement) {
 	}
 	d := tc.addTypeDiagnostic(stmt.Name, CodeClosureCaptureStorage,
 		fmt.Sprintf("function %s captures %v without established environment storage", ast.SourceSpelling(stmt.Name.Value), captures))
-	d.AddNote("a function declared inside a body is a code pointer, as a function literal is: it has no environment to keep a binding of the function around it in (docs/spec/60-effects-allocation.md section 10)")
+	d.AddNote("a function declared inside a body is a code pointer, as a function literal is: it has no environment to keep a binding of the function around it in (docs/spec/60-effects-allocation.md section 11)")
 	d.AddNote("capturing a local never silently heap-promotes it; storage justification surfaces are planned")
 	d.AddHelp("pass the value as a parameter of the function")
 }
@@ -98,14 +98,18 @@ func (tc *TypeChecker) insideBody() bool {
 
 // enclosingBinding reports whether name is a binding of a function around
 // the place the checker is at that holds a value there: a parameter, a
-// local, a binder. A function declared inside a body, and the name a
-// function has in its own body, are functions and not values held.
+// local, a binder. A function declared inside a body, generic or not, and
+// the name a function has in its own body, are functions and not values
+// held.
 func (tc *TypeChecker) enclosingBinding(name string) bool {
 	if tc.globalEnv == nil {
 		return false
 	}
 	for env := tc.env; env != nil && env != tc.globalEnv; env = env.outer {
 		if scheme, bound := env.store[name]; bound {
+			if _, template := tc.localTemplates[env][name]; template {
+				return false
+			}
 			return !tc.declaredFunctions[scheme]
 		}
 	}
