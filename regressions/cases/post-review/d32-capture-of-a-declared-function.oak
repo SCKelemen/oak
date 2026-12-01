@@ -1,0 +1,14 @@
+// A function declared inside a body that reads a binding of the function
+// around it is a capture, refused as the same function written as a
+// literal is: OAK-T0401, at the declaration. Found with the inventory's
+// A13 N2: the declared form was accepted with its capture, a session ran
+// it out of the enclosing environment, and the C compiler stopped on the
+// undeclared function, since no compiled lane has a place for one.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// frontend: reject OAK-T0401
+main: (): i32 {
+  k: u32 = 5
+  add: (i: u32): u32 = i + k
+  i32_bits_u32(add(u32(37)))
+}
