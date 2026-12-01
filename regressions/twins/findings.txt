@@ -1,0 +1,6 @@
+# The twins: what the specification says about the lines of ledger.tsv
+# (README.md, "When a twin differs"). Written by hand: a block for each
+# finding, with the transformations it is about, the programs and what
+# their twins gave where the finding is about some only, the section that
+# says the twin means what the original means, who it goes to, and an
+# account.

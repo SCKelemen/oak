@@ -1,0 +1,7 @@
+# The twins: the programs that do not give what the result differential
+# records for them when they are rewritten in a way that keeps their meaning
+# (README.md). Written by OAK_REGRESSIONS_TWINS=update and never edited by
+# hand. What the specification says comes from findings.txt, which is.
+# host: darwin/arm64
+# seed: 20261201
+# program	transformation	recorded	gave	where	owner	finding
