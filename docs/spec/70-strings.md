@@ -177,7 +177,8 @@ A generic `len` or indexing operator should not hide an O(n) scan where programm
 ## 8. Literals
 
 Source ingestion checks the entire file with `source.ValidateUTF8` against
-Unicode Table 3-7. When a literal produces a `string`, the type checker also
+Unicode Table 3-7, and refuses a file that is not valid UTF-8 at its first
+such byte (`OAK-S0501`). When a literal produces a `string`, the type checker also
 checks its decoded bytes. Hex escapes can form a multibyte scalar across
 joined literals. An ill-formed sequence reports its decoded byte offset at
 compile time. A literal projected directly to a byte view with `str_bytes`

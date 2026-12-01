@@ -1147,7 +1147,7 @@ program did not write, and now says that the condition must be `Bool`.
 | `OAK-P0000` | `OAK-P1012` | A third arm after the two of a Bool conditional. |
 | `OAK-M0112` | `OAK-S0501` | A source file of a package that is not valid UTF-8. `OAK-M0112` is a defect of a manifest or of the module graph alone. |
 | none: a plain error | `OAK-S0501` | A single source file that is not valid UTF-8. It names the line and column of the first byte that is not. |
-| none: a plain error | `OAK-M0118` | A fluent builder call whose function belongs to a standard library package the program does not import, at the name after the dot. |
+| none: a plain error | `OAK-M0118` | Library sugar that resolves to a member of a standard library package the program does not import: a fluent builder call, at the name after the dot, and the code generated for a derived codec or a typed text literal, at the clause that asked for it. |
 | none: a plain error | `OAK-T1003` | A declaration under a name of the spliced standard library, at the name (`83-modules.md` §9: Oak has no shadowing). |
 
 `OAK-P1008` and `OAK-P1009` are held for a change in review and are not
