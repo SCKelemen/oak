@@ -821,6 +821,14 @@ type loopEvent struct {
 	// entry (nil: every path): the summary holds on those inputs, and the
 	// coupling proof's body premise assumes it.
 	reached *term
+	// trapsBefore, on the machine side, are the conditions of the trapping
+	// ends the executor had recorded when it reached the loop: guards
+	// evaluated before the loop on this path, or on another branch. A
+	// machine that does not trap passed every one of them, which is the
+	// premise a guard hoisted out of the loop gives the converse trap-domain
+	// obligation of the loop's iterations (decideLoopTrapDomains). A merged
+	// event keeps none.
+	trapsBefore []*term
 	// oakPath, on the Oak side, is the lowering's path condition at the
 	// loop (an arm the loop sits in): a call summary conjoins it with the
 	// machine's path at the call as the callee loop's reached condition
@@ -1342,6 +1350,21 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 		return nil, reason, false
 	}
 	ev := &loopEvent{index: eventIndex, header: map[string]*term{}, fresh: map[string]*term{}, width: map[string]int{}, next: map[string]*term{}, reached: state.pathCondition(), at: shape.header}
+	// A site reached again (another path to the same loop) keeps only the
+	// ends its first reach had recorded: an end recorded since may lie
+	// past the loop on the earlier path, where the machine has not yet
+	// evaluated it when an iteration runs.
+	before := map[*term]bool{}
+	if prior != nil {
+		for _, cond := range prior.trapsBefore {
+			before[cond] = true
+		}
+	}
+	for _, end := range x.ends {
+		if end.result == trapPath && end.cond != nil && (prior == nil || before[end.cond]) {
+			ev.trapsBefore = append(ev.trapsBefore, end.cond)
+		}
+	}
 	if n := len(x.loopStack); n > 0 {
 		ev.parent = x.loopStack[n-1]
 	}
@@ -4489,6 +4512,12 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			// trapping inputs are not the same on the two sides.
 			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnv(names, env))}, true
 		}
+		if okA && asmValue != trapPath && concrete.witnessTrapped && machineRunDoesNotTrap(asmRun, env) {
+			// The other direction: the Oak body traps on this input (its
+			// witness run noted a trap of its own on a live path) and the
+			// machine ran to a value, trapping on no path the input takes.
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): Oak traps where the machine yields a value", fn.Name, describeEnv(names, env))}, true
+		}
 		if !okA || !okO || asmValue == trapPath || concrete.witnessTrapped {
 			// Beyond the unrolling budget on this input, or an input on
 			// which both bodies trap (an element read past a length the
@@ -5461,6 +5490,30 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			if entry, known := oakEv.entryCondition(); known && entry != nil {
 				oakRuns := binaryTerm("and", oakReached, truncate(substitute(entry, sigma), 1))
 				equal, decided = implies(premise, oakRuns, asmReached)
+				if decided && equal && oakEv.headerTrap != nil {
+					// The other direction of the extra machine entry below:
+					// the source evaluates its header on the zero-trip entry
+					// the machine skips. The per-iteration trap proof speaks
+					// of the iterations the machine loop reaches, so a trap
+					// of this first source header is discharged apart: it
+					// holds nowhere there, or the machine traps around the
+					// loop on the same inputs (its rotated entry test).
+					headerTrap, known := oakEv.entryPredicate(oakEv.headerTrap)
+					extra := conjoin(premise, conjoin(oakReached, notTerm(asmReached)))
+					covered := false
+					if known {
+						trap := truncate(substitute(headerTrap, sigma), 1)
+						holds, settled := implies(extra, trap, constTerm(0, 1))
+						covered = settled && holds
+						if !covered && exec.trap != nil {
+							holds, settled = implies(conjoin(extra, trap), truncate(substitute(exec.trap, sigma), 1), constTerm(1, 1))
+							covered = settled && holds
+						}
+					}
+					if !covered {
+						return evidence(fmt.Sprintf("loop %d may trap in a source header the machine skips", k+1))
+					}
+				}
 			}
 		}
 		if !decided || !equal {
@@ -5844,7 +5897,8 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	if asmTerm == nil {
 		witnessNote = ""
 	}
-	return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level — %s (%s)%s%s%s", fn.Name, loopsNote, strings.Join(pairs, ", "), invariantNote, memoryNote, witnessNote)}
+	// decideLoopTrapDomains above decided both directions in every scope.
+	return Verdict{Kind: VerdictProven, trapsAdmitted: true, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level — %s (%s)%s%s%s", fn.Name, loopsNote, strings.Join(pairs, ", "), invariantNote, memoryNote, witnessNote)}
 }
 
 // logicalConjuncts flattens only genuine one-bit conjunctions. In particular,

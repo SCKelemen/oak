@@ -22,7 +22,12 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-14-system-effects"
+	// 16: the trap-domain admission is two-way, and a proof decides its
+	// atomic fences and ordering strength (asm/ordering.go). A proof stored
+	// under the one-way rule decided nothing where the Oak body traps, and
+	// one stored before the ordering decision did not decide it; neither
+	// is read.
+	verdictCacheNamespace     = "verdict-cache-16-two-way-traps-ordering"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
