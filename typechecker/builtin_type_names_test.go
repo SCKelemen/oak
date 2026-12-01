@@ -62,6 +62,9 @@ func resolverKnows(name string) (place string, known bool) {
 		tc.CheckProgram(program)
 		refused := false
 		for _, d := range tc.Diagnostics() {
+			// As an encoding, a name the resolver does not know is refused
+			// with the encodings it has; elsewhere it is an unknown type,
+			// and any other diagnostic is about a name the resolver knows.
 			if probe.encoding || (d.Code == CodeUnknownType && strings.Contains(d.Message, "unknown type "+name)) {
 				refused = true
 			}

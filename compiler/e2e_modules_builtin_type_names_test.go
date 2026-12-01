@@ -139,6 +139,22 @@ func TestE2EModulesUnimportedBuiltinTypeNameExportsReserveNothing(t *testing.T) 
 	}, 42)
 }
 
+// A custody state is a marker wherever a type is written, not only in a
+// record field: the transitions of docs/spec/92-ffi.md section 2.8.5 name
+// their states in a parameter, a result and a local, and the program still
+// compiles beside a package that exports types named Host and Device.
+func TestE2EModulesCustodyStatesAreNotCapturedByImportedExports(t *testing.T) {
+	_, err := New().WithPackageDir(writeModule(t, map[string]string{
+		"oak.mod":             helloManifest,
+		"shadows/shadows.oak": shadowsPackage(),
+		"main.oak": "package main\n\nimport(\"example.com/hello/shadows\")\n" + custodyProgram +
+			"\nused: (): i32 = shadows.width(shadows.View { w: 2 })\n",
+	})).EmitC().Get()
+	if err != nil {
+		t.Fatalf("custody transitions beside exported types named like their states: %v", err)
+	}
+}
+
 // The advice is not lost with the names. A bare View is no builtin form,
 // so where a package exports a View the checker's unknown type is still
 // restated with the spelling to write, and where only an unimported
