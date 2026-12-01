@@ -145,16 +145,17 @@ func editManifest(stdout, stderr io.Writer, dir string, edits []edit) int {
 
 // setRequireDirective applies --require path@version to the lines of a
 // manifest. A line that already requires the path at that version stays
-// as it is, with its pin and its comment, however the version is spelled
-// (`v1.2.0` is `1.2.0`). At another version a line that states a path and
-// a version and nothing more has its version set. A pinned line (five
-// fields, docs/spec/83-modules.md section 4.4) is not rewritten: its
-// digest is of the archive of the version it states, so the pin can be
-// neither kept nor guessed, and a requirement that lost its pin would be
-// accepted from wherever the cache was filled. That line is returned for
-// the refusal. A line with any other number of fields is left for the
-// parse of the result to refuse. Without a line for the path one is
-// appended.
+// as it is, with its pin and its comment; the versions are compared as
+// the manifest parser reads them, not as text. At another version a line
+// that states a path and a version and nothing more has its version set.
+// A pinned line (five fields, docs/spec/83-modules.md section 4.4) is not
+// rewritten: its digest is of the archive of the version it states, so
+// the pin can be neither kept nor guessed, and a requirement that lost
+// its pin would be accepted from wherever the cache was filled. That line
+// is returned for the refusal; what the edit should do instead is not
+// settled (docs/spec/115-tooling.md section 2). A line with any other
+// number of fields is left for the parse of the result to refuse. Without
+// a line for the path one is appended.
 func setRequireDirective(lines []manifestLine, path, version string) ([]manifestLine, *manifestLine) {
 	wanted, _ := packageapi.ParseVersion(version)
 	for i, existing := range lines {
@@ -178,9 +179,10 @@ func setRequireDirective(lines []manifestLine, path, version string) ([]manifest
 
 // pinnedRequireRefusal is what `oak mod edit --require path@version` says
 // about the pinned line it does not rewrite: the place of the directive in
-// oak.mod, as a line and a UTF-16 column (docs/spec/15-diagnostics.md
-// section 10), and the two things the author of the edit can mean, each
-// with the way to say it. Nothing is written when an edit is refused.
+// oak.mod, as a line and a UTF-16 column
+// (docs/spec/15-diagnostics.md section 10), and the two things the author
+// of the edit can mean, each with the way to say it. Nothing is written
+// when an edit is refused.
 func pinnedRequireRefusal(manifestPath string, pinned manifestLine, lines []manifestLine, path, version string) string {
 	fields := modules.DirectiveFields(pinned.text)
 	indent := pinned.text[:len(pinned.text)-len(strings.TrimLeftFunc(pinned.text, unicode.IsSpace))]
