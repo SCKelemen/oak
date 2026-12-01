@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 )
@@ -215,22 +216,86 @@ func generalizationExpressionType(expr ast.Expression, env *TypeEnvironment) Typ
 	return nil
 }
 
+// captureBindings counts the names capture analysis has entered into a set of
+// bound names. Like generalizationWalks, the count depends on the programs
+// checked and not on the machine, so a test can hold the cost of the
+// analysis to the size of the program without timing anything
+// (TestCaptureAnalysisCostIsLinearInDeclarations).
+var captureBindings atomic.Uint64
+
+// boundNames is the set of names that are bound at a point of a capture walk.
+// A walk never copies it. The names that were bound when the walk began are
+// read where they already are: in outer, the set the caller passed (the
+// package-level bindings, for the template pass of resolveTemplateBarriers),
+// or through enclosing, the walk of the function this one is nested in. The
+// names the walk binds itself are in own, and in order in the order they
+// were bound, so that a block or a match arm releases what it bound when it
+// ends: order is a stack, and own holds exactly the names on it.
+//
+// The walk used to copy the whole set for every block and once more for
+// every function. With every package-level binding in the set, checking a
+// package cost its bindings times its blocks: a quarter of the time and
+// three fifths of the bytes of building the largest Oak package in the tree.
+type boundNames struct {
+	outer     map[string]bool
+	enclosing *boundNames
+	own       map[string]bool
+	order     []string
+}
+
+// has reports whether name is bound here: by this walk, by a walk around it,
+// or in a set a caller passed.
+func (b *boundNames) has(name string) bool {
+	for scope := b; scope != nil; scope = scope.enclosing {
+		if scope.own[name] || scope.outer[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// bind makes name bound until the scope that is open in this walk is
+// released. A name that is bound already stays as it is, so that a scope
+// does not release a binding it did not make.
+func (b *boundNames) bind(name string) {
+	if b.has(name) {
+		return
+	}
+	if b.own == nil {
+		b.own = make(map[string]bool)
+	}
+	b.own[name] = true
+	b.order = append(b.order, name)
+	captureBindings.Add(1)
+}
+
+// release withdraws every binding made since order had mark entries: the
+// names a block or a match arm bound, when it ends.
+func (b *boundNames) release(mark int) {
+	for i := len(b.order) - 1; i >= mark; i-- {
+		delete(b.own, b.order[i])
+	}
+	b.order = b.order[:mark]
+}
+
 // observe records every scheme whose barrier can affect the result,
 // including a callee whose barrier is currently empty.
 func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment, outerBound map[string]bool, observe func(*TypeScheme)) GeneralizationFacts {
+	return functionCaptureFactsIn(fn, env, &boundNames{outer: outerBound}, observe)
+}
+
+// functionCaptureFactsIn is functionCaptureFactsWithBound for a function
+// whose surroundings are a walk in progress: around holds the names bound
+// where fn stands, and is read, never written.
+func functionCaptureFactsIn(fn *ast.FunctionLiteral, env *TypeEnvironment, around *boundNames, observe func(*TypeScheme)) GeneralizationFacts {
 	facts := GeneralizationFacts{}
 	if fn == nil || fn.Body == nil {
 		return facts
 	}
-	bound := make(map[string]bool, len(outerBound)+len(fn.Arguments))
-	for name, isBound := range outerBound {
-		if isBound {
-			bound[name] = true
-		}
-	}
+	bound := &boundNames{enclosing: around}
 	for _, arg := range fn.Arguments {
 		if arg != nil {
-			bound[arg.Value] = true
+			bound.bind(arg.Value)
 		}
 	}
 	referenced := make(map[string]bool)
@@ -240,7 +305,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 	walkExpr = func(expr ast.Expression) {
 		switch e := expr.(type) {
 		case *ast.Identifier:
-			if !bound[e.Value] {
+			if !bound.has(e.Value) {
 				referenced[e.Value] = true
 			}
 		case *ast.PrefixExpression:
@@ -286,7 +351,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			// §6b): neither is a value the body captures, whatever names
 			// the type is written with (size_of[[4]Opt[T]]()).
 			if indexed, ok := e.Function.(*ast.IndexExpression); ok && !indexed.Dot {
-				if callee, ok := indexed.Left.(*ast.Identifier); ok && layoutBuiltinNames[callee.Value] && !bound[callee.Value] {
+				if callee, ok := indexed.Left.(*ast.Identifier); ok && layoutBuiltinNames[callee.Value] && !bound.has(callee.Value) {
 					return
 				}
 			}
@@ -306,25 +371,19 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 				if arm == nil {
 					continue
 				}
-				names := patternBindingNames(arm.Pattern)
-				previous := make(map[string]bool, len(names))
-				for _, name := range names {
-					previous[name] = bound[name]
-					bound[name] = true
+				// A binder is in scope for its arm, and a name that was
+				// bound before the arm is still bound after it.
+				mark := len(bound.order)
+				for _, name := range patternBindingNames(arm.Pattern) {
+					bound.bind(name)
 				}
 				walkExpr(arm.Body)
-				for _, name := range names {
-					if previous[name] {
-						bound[name] = true
-					} else {
-						delete(bound, name)
-					}
-				}
+				bound.release(mark)
 			}
 		case *ast.VariantExpression:
 			walkExpr(e.Payload)
 		case *ast.FunctionLiteral:
-			nested := functionCaptureFactsWithBound(e, env, bound, observe)
+			nested := functionCaptureFactsIn(e, env, bound, observe)
 			facts.Barriers |= nested.Barriers
 		}
 	}
@@ -335,13 +394,13 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 		case *ast.VariableDeclaration:
 			walkExpr(s.Value)
 			if s.Name != nil {
-				bound[s.Name.Value] = true
+				bound.bind(s.Name.Value)
 				if typ := generalizationDeclaredType(s.Type, env); typ != nil {
 					env.SetType(s.Name.Value, typ)
 				}
 			}
 		case *ast.AssignmentStatement:
-			if s.Name != nil && !bound[s.Name.Value] {
+			if s.Name != nil && !bound.has(s.Name.Value) {
 				referenced[s.Name.Value] = true
 			}
 			walkExpr(s.Value)
@@ -368,9 +427,9 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			walkBlock(s)
 		case *ast.FunctionStatement:
 			if s.Name != nil {
-				bound[s.Name.Value] = true
+				bound.bind(s.Name.Value)
 			}
-			nested := functionStatementCaptureFactsWithBound(s, env, bound, observe)
+			nested := functionStatementCaptureFactsIn(s, env, bound, observe)
 			facts.Barriers |= nested.Barriers
 		case *ast.UnsafeBlock:
 			facts = facts.With(GeneralizationUnsafeAssumption)
@@ -381,16 +440,14 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 		if block == nil {
 			return
 		}
-		outer := bound
+		// What the block binds is bound until it ends, and nothing a
+		// block does unbinds a name that was bound before it began.
+		mark := len(bound.order)
 		outerEnv := env
-		bound = make(map[string]bool, len(outer))
-		for name, isBound := range outer {
-			bound[name] = isBound
-		}
 		env = NewEnclosedTypeEnvironment(outerEnv)
 		for _, binder := range binders {
 			if binder != nil && binder.Name != nil {
-				bound[binder.Name.Value] = true
+				bound.bind(binder.Name.Value)
 				if typ := generalizationDeclaredType(binder.Type, outerEnv); typ != nil {
 					env.SetType(binder.Name.Value, typ)
 				}
@@ -400,7 +457,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			walkStmt(statement)
 		}
 		env = outerEnv
-		bound = outer
+		bound.release(mark)
 	}
 	walkBlock(fn.Body)
 	for name := range referenced {
@@ -648,6 +705,12 @@ func functionStatementCaptureFacts(fn *ast.FunctionStatement, env *TypeEnvironme
 }
 
 func functionStatementCaptureFactsWithBound(fn *ast.FunctionStatement, env *TypeEnvironment, outerBound map[string]bool, observe func(*TypeScheme)) GeneralizationFacts {
+	return functionStatementCaptureFactsIn(fn, env, &boundNames{outer: outerBound}, observe)
+}
+
+// functionStatementCaptureFactsIn is functionStatementCaptureFactsWithBound
+// for a declaration inside a walk in progress (functionCaptureFactsIn).
+func functionStatementCaptureFactsIn(fn *ast.FunctionStatement, env *TypeEnvironment, around *boundNames, observe func(*TypeScheme)) GeneralizationFacts {
 	if fn == nil {
 		return GeneralizationFacts{}
 	}
@@ -680,7 +743,7 @@ func functionStatementCaptureFactsWithBound(fn *ast.FunctionStatement, env *Type
 			&ast.ExpressionStatement{Expression: fn.Body},
 		}}
 	}
-	return functionCaptureFactsWithBound(&ast.FunctionLiteral{Arguments: arguments, Body: body}, env, outerBound, observe)
+	return functionCaptureFactsIn(&ast.FunctionLiteral{Arguments: arguments, Body: body}, env, around, observe)
 }
 
 func conservativePatternBindingFacts(pattern ast.Pattern) map[string]GeneralizationFacts {
@@ -1178,10 +1241,10 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 	return facts
 }
 
-func locallyBoundStorage(expr ast.Expression, bound map[string]bool) bool {
+func locallyBoundStorage(expr ast.Expression, bound *boundNames) bool {
 	switch e := expr.(type) {
 	case *ast.Identifier:
-		return bound[e.Value]
+		return bound.has(e.Value)
 	case *ast.IndexExpression:
 		return locallyBoundStorage(e.Left, bound)
 	case *ast.SliceExpression:

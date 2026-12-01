@@ -76,8 +76,11 @@ func TestTemporaryScrutineeHoldsItsBorrows(t *testing.T) {
 			"s: [*]u8 = span(&data)\n  tail(s) ? | .Ok(t) => { s[1] = 7\n t.rest[0] = 9\n u32(t.rest[0]) } | .Err(e) => u32(0)", "OAK-B0107"},
 		{"conditional between calls is not traced",
 			"(flag ? parse(view(&data)) | parse(view(&other))) ? | .Ok(f) => { data[1] = 9\n u32(f.payload[0]) } | .Err(e) => u32(0)", "OAK-B0109"},
+		// The arms borrow what is declared before the conditional: a value
+		// that borrows a local of its own block is refused where the block
+		// ends as well (block_value_test.go).
 		{"block arms that build the value are not traced",
-			"(flag ? { local: [4]u8 = [4]u8{ 1, 2, 3, 4 }\n parse(view(&local)) } | { parse(view(&other)) }) ? | .Ok(f) => u32(f.payload[0]) | .Err(e) => u32(0)", "OAK-B0109"},
+			"(flag ? { pad: u32 = u32(0)\n parse(view(&data)) } | { parse(view(&other)) }) ? | .Ok(f) => u32(f.payload[0]) | .Err(e) => u32(0)", "OAK-B0109"},
 		{"field of a call's result is not traced",
 			"open(view(&data)).data ? | v => { data[1] = 9\n u32(v[0]) }", "OAK-B0109"},
 	} {

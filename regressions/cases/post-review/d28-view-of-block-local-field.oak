@@ -1,0 +1,24 @@
+// A record that holds a view is a borrow too: each arm yields a cursor over
+// an array it declares, and a field of the conditional's value is read
+// where it stands, after both arms have ended (OAK-B0109). The review found
+// the program accepted.
+// finding: borrowing-ownership F11
+// roadmap: A7
+// probe: borrowing-ownership/p/p34.oak
+// probe: fixes/probes/batch7/view-escapes-block/p34.oak
+// frontend: reject OAK-B0109
+Cursor[R]: type = struct { data: View[u8, R], pos: u32 }
+
+open[R]: (buf: View[u8, R]): Cursor[R] = Cursor { data: buf, pos: 0 }
+
+main: (): i32 {
+  flag: Bool = true
+  x: u8 = (flag ? {
+    a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+    open(view(&a))
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    open(view(&b))
+  }).data[0]
+  i32(x)
+}
