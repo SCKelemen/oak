@@ -64,6 +64,7 @@ import Oak.AArch64BranchExecution
 import Oak.AArch64ControlFlow
 import Oak.AArch64ConditionProvenance
 import Oak.AArch64RegisterSelect
+import Oak.AArch64ZeroBranch
 import Oak.AArch64EdgeCopies
 import Oak.AArch64SpillMemory
 import Oak.AArch64BreakpointEncoding
