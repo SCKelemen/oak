@@ -36,15 +36,15 @@ OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 1
 ```
 
 A pass makes 3,823 twins of 610 programs and builds and runs each: 13
-minutes of processor time. With the session lane it also gives 1,762 of
-them to the session, and takes nearly half as much again: 18 minutes 45
-seconds of processor time, which was 18 minutes at four jobs on a host
-with other work on it, and 39 minutes on the same host an hour later
-(2026-12-01). So neither runs with `go test ./regressions`; the variable
-turns the suite on. Without it the test is skipped, and `TestTwinsFiles`
-(`../twins_test.go`) alone runs: it makes every twin, with no compiler, in
-about ten seconds, and holds the ledger, the findings and this page to
-each other.
+minutes of processor time, and 21 minutes at four jobs on a host with
+other work on it (2026-12-01). With the session lane it also gives 1,762
+of them to the session, and takes nearly half as much again: 19 minutes
+of processor time, which was 18 minutes at four jobs once and 39 an hour
+later, on the same host with more work on it. So neither runs with
+`go test ./regressions`; the variable turns the suite on. Without it the
+test is skipped, and `TestTwinsFiles` (`../twins_test.go`) alone runs: it
+makes every twin, with no compiler, in about ten seconds, and holds the
+ledger, the findings and this page to each other.
 
 | Variable | Effect |
 | --- | --- |
@@ -388,11 +388,11 @@ that.
   in another order, or in two files, is not put to it; nor is a program in
   a module.
 
-The lane is asked for because of what it costs. In the pass of 2026-12-01
+The lane is asked for because of what it costs. In a pass of 2026-12-01
 it compared 1,762 twins in 5 minutes 49 seconds of processor time, where
-the builds and the runs of all 3,823 took 12 minutes 56 seconds. It left
-out 375 twins: those of 89 programs the session does not run and of 10 it
-takes more than five seconds of processor time for.
+the builds and the runs of all 3,823 took 13 minutes. It left out 375
+twins: those of 89 programs the session does not run and of 10 it takes
+more than five seconds of processor time for.
 
 A session reads lines, and a file is not always the lines a session takes
 (`docs/spec/115-tooling.md` section 1: an input is one line, or several

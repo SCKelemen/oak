@@ -695,7 +695,8 @@ func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork,
 	// The lines of the twins that gave a result are replaced, those of the
 	// twins a -run pattern left out or that gave none are kept, as are
 	// those of a lane that did not run, and those of twins that are not
-	// made any more are dropped.
+	// made any more, or whose program the session does not run any more,
+	// are dropped.
 	made := map[string]bool{}
 	twins := 0
 	for _, items := range work {
@@ -739,7 +740,7 @@ func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork,
 		t.Error(err)
 		return
 	}
-	t.Logf("wrote %s: %d lines, of which %d observed in this run and %d kept; %d of twins that are not made any more removed", TwinLedgerFile, len(ledger.Lines), len(r.lines), kept, dropped)
+	t.Logf("wrote %s: %d lines, of which %d observed in this run and %d kept; %d removed, of twins that are not made any more or whose program the session does not run", TwinLedgerFile, len(ledger.Lines), len(r.lines), kept, dropped)
 }
 
 // TestTwinAnswer holds the reading of what a session printed: the answer
