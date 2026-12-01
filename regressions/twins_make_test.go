@@ -518,6 +518,9 @@ type twinWalk struct {
 	// function. opaque names a construct whose names are not rewritten.
 	inBody, inModule, generic bool
 	opaque                    string
+	// theorem: inside a theorem, whose body `oak prove` reads and the
+	// transformations of bodies leave as it is written.
+	theorem bool
 	// scope holds what the bodies around have declared so far.
 	scope *twinScope
 	// statement is the place of the declaration of the package the walk
@@ -593,15 +596,15 @@ func (s *twinSource) visit(v reflect.Value, holder reflect.Type, field string, w
 			walk.scope = &twinScope{outer: walk.scope}
 		case *ast.BlockStatement:
 			walk.scope = &twinScope{outer: walk.scope}
-			if walk.inBody {
+			if walk.inBody && !walk.theorem {
 				s.blocks = append(s.blocks, n)
 			}
 		case *ast.MatchExpression:
-			if walk.inBody {
+			if walk.inBody && !walk.theorem {
 				s.matches = append(s.matches, n)
 			}
 		case *ast.WhileStatement:
-			if walk.inBody {
+			if walk.inBody && !walk.theorem {
 				s.whiles = append(s.whiles, n)
 			}
 		}
@@ -753,6 +756,7 @@ func (s *twinSource) declaration(node any, walk *twinWalk) {
 			}
 		}
 		walk.generic = walk.generic || len(n.TypeParams) > 0
+		walk.theorem = walk.theorem || n.Theorem
 		walk.inBody = true
 	}
 }
