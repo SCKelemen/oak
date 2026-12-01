@@ -373,6 +373,7 @@ import Oak.Stdlib.ProbabilisticFiltersSharedSequential
 import Oak.Stdlib.ProbabilisticFiltersSizingLaws
 
 import Oak.Stdlib.TestingPropertyLaws
+import Oak.Stdlib.ComparatorCheckLaws
 import Oak.Stdlib.EqualRangeCheckLaws
 import Oak.Stdlib.TestingDifferentialLaws
 import Oak.Stdlib.HashLaws
@@ -447,6 +448,7 @@ import Oak.BDDUniqueARM64Probe
 import Oak.BDDUniqueARM64Hit
 import Oak.BDDUniqueARM64Miss
 import Oak.BDDUniqueARM64Entry
+import Oak.BDDUniqueARM64Exhaust
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence

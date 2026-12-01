@@ -2160,7 +2160,9 @@ and 100,000 need 34,464 slots. Size the workspace once for the largest
 batch you expect and reuse it for shorter batches. A short workspace returns
 `.Err(.ScratchTooSmall)` before any writes. Success returns the input
 length. An already sorted batch costs one scan. To check a read-only
-view, call `sort.sort_is_sorted_by(rows, account_order)`. For tests with
+view, call `sort.sort_is_sorted_by(rows, account_order)`. In a property
+test, pass three generated rows to `laws.law_comparator(a, b, c, account_order, id)`
+to check the ordering, including ties on distinct records. For tests with
 duplicate keys, `laws.law_stable_sort_by` checks the complete output
 against the original records. [Runnable example with tagged IDs](../examples/sort/stable_test.oak)
 
@@ -3132,7 +3134,9 @@ laws apply to records as well as scalars. Functions and operations:
 `law_commutative_by`, `law_associative_by`, `law_identity`, `law_absorbing`,
 `law_distributive`, `law_monotone_by`, `law_deterministic`. Relations:
 `law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
-Use `law_total_order_views` for comparators on whole views and
+Use `law_comparator` for a callback returning `Ordering` and
+`law_comparator_views` when its operands are borrowed views.
+Use `law_total_order_views` for Boolean order and equality on views and
 `law_equal_range_by` for a sorted lookup's half-open result.
 `law_dedup_by` checks the compacted prefix against the original records.
 `law_stable_sort_by` checks a stable permutation against a snapshot.

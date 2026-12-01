@@ -49,14 +49,11 @@ TestStringOrder: (): () {
   check_strings(view(&a), view(&b)[1:66])
 }
 
-string_le: (a: string, b: string): Bool = cmp.is_less_or_equal(strings.order(a, b))
-string_eq: (a: string, b: string): Bool = a == b
-
 check_string_order_law: (a: []u8, b: []u8, c: []u8): () {
   left: string = str_from_utf8(a)
   middle: string = str_from_utf8(b)
   right: string = str_from_utf8(c)
-  laws.law_total_order(left, middle, right, string_le, string_eq, u32(7570))
+  laws.law_comparator(left, middle, right, strings.order, u32(7570))
 }
 
 PropertyStringOrder: (tape: []u8): () {
@@ -80,9 +77,6 @@ PropertyStringOrder: (tape: []u8): () {
   check_string_order_law(view(&a)[0:x], view(&b)[0:y], view(&c)[0:z])
 }
 
-byte_le: (a: []u8, b: []u8): Bool = cmp.is_less_or_equal(bytes.order(a, b))
-byte_eq: (a: []u8, b: []u8): Bool = slices.equal(a, b)
-
 FuzzStringOrder: (tape: []u8): () {
   choices: [1]TestChoices
   cut: u32 = test_range(span(&choices), tape, u32(0), len(tape))
@@ -91,7 +85,8 @@ FuzzStringOrder: (tape: []u8): () {
   test_check(bytes.order(a, b) == slices.order(a, b), u32(7567))
   is_valid_utf8(a) && is_valid_utf8(b) ? { check_strings(a, b) }
   split: u32 = test_range(span(&choices), tape, u32(0), len(b))
-  laws.law_total_order_views(a, b[0:split], b[split:len(b)], byte_le, byte_eq, u32(7571))
+  test_check((bytes.order(a, b[0:split]) == Ordering.Equal) == slices.equal(a, b[0:split]), u32(7572))
+  laws.law_comparator_views(a, b[0:split], b[split:len(b)], bytes.order, u32(7571))
 
   // Force a shared prefix and vary its length so fuzzing reaches both words.
   left: [16]u8

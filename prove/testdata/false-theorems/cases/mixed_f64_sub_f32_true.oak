@@ -1,0 +1,10 @@
+// An f32 beside an f64 widens, exactly (docs/spec/20-types.md section
+// 11.3.4): with the f64 on the left, 0.0 - 1.0 is -1.0, the pattern
+// 0xbff0000000000000. A reading that takes the f32's bits, 0x3f800000, for
+// the low half of an f64 has a number near 5.3e-315, makes the difference
+// the pattern 0x800000003f800000, and refutes this.
+// theorem: right_sub
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/mixed-float-width/theorems.oak
+right_sub: theorem () { u64_bits_f64(f64_bits_u64(u64(0x0000000000000000)) - f32_bits_u32(u32(0x3f800000))) == u64(0xbff0000000000000) }

@@ -69,6 +69,9 @@ func TestE2EStdlibGrapheme(t *testing.T) {
 		{"ascii", [][]rune{{'a'}, {'b'}, {'c'}}},
 		{"crlf", [][]rune{{'a'}, {'\r', '\n'}, {'b'}, {'\n'}, {'\r'}}},
 		{"control", [][]rune{{0x01}, {0x0301}, {'x', 0x0301}}},
+		{"ascii_then_extend", [][]rune{{'x'}, {'a', 0x0301}, {'b'}}},
+		{"crlf_then_extend", [][]rune{{'x'}, {'\r', '\n'}, {0x0301}, {'b'}}},
+		{"prepend_ascii", [][]rune{{0x0600, 'a'}, {'b'}}},
 		{"combining", [][]rune{{'e', 0x0301, 0x0323}, {'a'}}},
 		{"hangul_jamo", [][]rune{{0x1100, 0x1161, 0x11A8}, {0x1100, 0x1161}, {0xAC00, 0x11A8}, {0xAC01, 0x11A8}, {0x1160}}},
 		{"hangul_break", [][]rune{{0x11A8}, {0x1100}}},
@@ -117,50 +120,90 @@ func TestE2EStdlibGraphemeConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	var body strings.Builder
-	count := 0
+	// Each row holds the byte length, cluster count, UTF-8 bytes and the
+	// expected end offsets. Compile one walker for the entire corpus.
+	var rows []byte
+	var lines []int
+	lineNo := 0
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
-		line := scanner.Text()
-		if i := strings.IndexByte(line, '#'); i >= 0 {
-			line = line[:i]
-		}
-		line = strings.TrimSpace(line)
-		if line == "" {
+		lineNo++
+		line, _, _ := strings.Cut(scanner.Text(), "#")
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
 			continue
 		}
-		fields := strings.Fields(line)
 		if fields[0] != "÷" || fields[len(fields)-1] != "÷" {
-			t.Fatalf("unexpected line shape: %q", line)
+			t.Fatalf("line %d: unexpected markers", lineNo)
 		}
-		var text []byte
-		var ends []int
-		for i := 1; i < len(fields); i++ {
-			switch fields[i] {
+		var text, ends []byte
+		for _, field := range fields[1:] {
+			switch field {
 			case "÷":
-				ends = append(ends, len(text))
+				if len(text) > 255 {
+					t.Fatalf("line %d exceeds a one-byte offset", lineNo)
+				}
+				ends = append(ends, byte(len(text)))
 			case "×":
 			default:
-				value, err := strconv.ParseUint(fields[i], 16, 32)
+				value, err := strconv.ParseUint(field, 16, 32)
 				if err != nil {
-					t.Fatalf("bad scalar %q in %q", fields[i], line)
+					t.Fatalf("bad scalar %q on line %d: %v", field, lineNo, err)
 				}
 				text = utf8.AppendRune(text, rune(value))
 			}
 		}
-		body.WriteString(oakClusterCheck(fmt.Sprintf("c%d", count), text, ends, 1000+count))
-		count++
+		rows = append(rows, byte(len(text)), byte(len(ends)))
+		rows = append(rows, text...)
+		rows = append(rows, ends...)
+		lines = append(lines, lineNo)
 	}
 	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if count < 700 {
-		t.Fatalf("only %d conformance lines parsed", count)
+	if len(lines) < 700 {
+		t.Fatalf("only %d conformance lines parsed", len(lines))
 	}
-	src := "import(std)\nmain: (): i32 {\n  fail: u32 = 0\n" + body.String() + "  fail == u32(0) ? { 42 } | { i32_bits_u32(fail % u32(200) + u32(1)) }\n}\n"
-	code, abnormal := buildAndRun(t, "stdlib_grapheme_conformance", src)
-	if abnormal || code != 42 {
-		t.Fatalf("exit=(%d,%v): conformance line index mod 200 is exit-1 (%d lines)", code, abnormal, count)
+	src := `package main
+import("grapheme")
+putchar: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+main: (): i32 {
+` + graphemeByteArray("data", rows) + `  rows: []u8 = view(&data)
+  i: u32 = 0
+  while i < len(rows) {
+    n: u32 = u32(rows[i])
+    count: u32 = u32(rows[i + u32(1)])
+    i = i + u32(2)
+    text: []u8 = rows[i:i + n]
+    ends: []u8 = rows[i + n:i + n + count]
+    i = i + n + count
+    grapheme.grapheme_count(text) != count ? { return 1 }
+    cluster: u32 = 0
+    offset: u32 = 0
+    while offset <= n {
+      end: Bool = cluster < count && offset == u32(ends[cluster])
+      grapheme.grapheme_is_boundary(text, offset) != (offset == u32(0) || end) ? { return 1 }
+      end ? { cluster = cluster + u32(1) }
+      (offset == u32(0) || end) && cluster < count ? {
+        grapheme.grapheme_next(text, offset) != u32(ends[cluster]) ? { return 1 }
+      }
+      offset = offset + u32(1)
+    }
+    _ = putchar(c.Int(46))
+  }
+  0
+}
+`
+	root := writeModule(t, map[string]string{
+		"oak.mod":  "module example.com/grapheme_conformance\n",
+		"main.oak": src,
+	})
+	stdout, code, abnormal := buildAndRunFrom(t, "grapheme_conformance", New().WithPackageDir(root))
+	if code != 0 || abnormal || stdout != strings.Repeat(".", len(lines)) {
+		if len(stdout) < len(lines) {
+			t.Fatalf("grapheme conformance failed at %s:%d (exit %d, abnormal %v)", path, lines[len(stdout)], code, abnormal)
+		}
+		t.Fatalf("unexpected conformance output or exit (%d, %v)", code, abnormal)
 	}
 }
 
@@ -168,6 +211,23 @@ func TestE2EStdlibGraphemeQualified(t *testing.T) {
 	src := `package main
 import("grapheme")
 main: (): i32 {
+  pair: [2]u8
+  a: u32 = 0
+  while a < u32(128) {
+    b: u32 = 0
+    while b < u32(128) {
+      pair[0] = u8_trunc_u32(a)
+      pair[1] = u8_trunc_u32(b)
+      // Compare the shortcut with the Unicode property table and rule machine.
+      state: grapheme.GraphemeState = grapheme.grapheme_advance(grapheme.grapheme_initial(), grapheme.grapheme_class(a))
+      breaks: Bool = grapheme.grapheme_breaks(state, grapheme.grapheme_class(b))
+      expected: u32 = breaks ? u32(1) | u32(2)
+      grapheme.grapheme_next(view(&pair), u32(0)) != expected ? { return 1 }
+      b = b + u32(1)
+    }
+    a = a + u32(1)
+  }
+  grapheme.grapheme_next(view(&pair), u32(4294967295)) != u32(2) ? { return 2 }
   text: [7]u8 = [7]u8{ 240, 159, 135, 186, 240, 159, 135 }
   flag: [8]u8 = [8]u8{ 240, 159, 135, 186, 240, 159, 135, 184 }
   first: u32 = grapheme.grapheme_next(view(&flag), u32(0))

@@ -1,0 +1,9 @@
+// An f32 beside an f64 widens, exactly (docs/spec/20-types.md section
+// 11.3.4): with the f32 on the left, 1.0 * 2.5 is 2.5, the pattern
+// 0x4004000000000000. A reading at the left operand's width takes the
+// f64's low 32 bits, 0x00000000, for an f32, 0.0, makes the product the
+// f32 pattern 0x00000000, and refutes this.
+// theorem: right_mul
+// claim: true
+// go: decided
+right_mul: theorem () { u64_bits_f64(f32_bits_u32(u32(0x3f800000)) * f64_bits_u64(u64(0x4004000000000000))) == u64(0x4004000000000000) }
