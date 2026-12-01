@@ -76,6 +76,25 @@ func TestE2ENativeCheckedTypesProveContextTypedOperands(t *testing.T) {
 			}
 			return
 		}},
+		// The post-check canonical rewrites (compiler/canonical_integer.go)
+		// put a context-typed operand in its parent's slot; the operand
+		// keeps its own entry in the record.
+		{"canonicalized negation", "f: (a: u8, b: Bool): u16 = -(b ? a | a) + 0", func() (out []string) {
+			for _, a := range u8s {
+				for _, b := range bools {
+					out = append(out, eq(fmt.Sprintf("f(u8(%d), %t)", a, b), fmt.Sprintf("u16(%d)", -uint16(a))))
+				}
+			}
+			return
+		}},
+		{"canonicalized conditional in a sum", "f: (a: u32, d: u8, c: Bool): u64 = (c ? d | d) * 1 + a", func() (out []string) {
+			for _, a := range u32s {
+				for _, d := range u8s {
+					out = append(out, eq(fmt.Sprintf("f(u32(%d), u8(%d), %t)", a, d, d%2 == 0), fmt.Sprintf("u64(%d)", uint64(d)+uint64(a))))
+				}
+			}
+			return
+		}},
 		{"conditional of float literals", "f: (c: Bool, b: f32): f64 = (c ? 0.1 | 2.5) - b", func() (out []string) {
 			for _, b := range f32s {
 				out = append(out, f64bits(fmt.Sprintf("f(true, %s)", f32(b)), 0.1-float64(b)))
