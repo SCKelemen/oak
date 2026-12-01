@@ -1,0 +1,5 @@
+// The length of an empty view is 0, and the division traps.
+// theorem: len_div
+// go: open
+// probe: prove-engine/lean1/l3.oak
+len_div: theorem (xs: []u8) { u32(1000) / len(xs) <= u32(1000) }

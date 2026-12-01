@@ -1,0 +1,5 @@
+// Truncation to u8 drops the high byte: at x = 256 the round trip gives 0.
+// theorem: f_trunc_id
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_trunc_id: theorem (x: u16) { u16(u8_trunc_u16(x)) == x }

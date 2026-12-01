@@ -1,0 +1,7 @@
+// An index that nothing bounds runs past the array: a[i] traps from
+// i = 4 on.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (a: [4]u32, i: u32) { a[i] == a[i] }
+main: (): i32 = 0

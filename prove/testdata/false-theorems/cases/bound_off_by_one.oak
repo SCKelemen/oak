@@ -1,0 +1,5 @@
+// The guard admits i = 10, where i + 1 is 11 and not below it.
+// theorem: f_obo
+// go: refuted
+// probe: prove-engine/bat/a_wrap.oak
+f_obo: theorem (i: u8) { i > u8(10) || i + u8(1) < u8(11) }

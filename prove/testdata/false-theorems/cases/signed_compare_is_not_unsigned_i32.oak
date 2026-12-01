@@ -1,0 +1,6 @@
+// Signed order is not the order of the bits, at 32 bits: -1 is below 0,
+// and 4294967295 is not.
+// theorem: f_w_cmp
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_cmp: theorem (x: i32, y: i32) { (x < y) == (u32_bits_i32(x) < u32_bits_i32(y)) }

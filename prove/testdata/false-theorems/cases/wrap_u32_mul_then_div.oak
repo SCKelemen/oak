@@ -1,0 +1,5 @@
+// Tripling wraps, so dividing by 3 does not undo it: x = 2147483648.
+// theorem: f_w_mul3
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_mul3: theorem (x: u32) { x * u32(3) / u32(3) == x }

@@ -1,0 +1,6 @@
+// The binder shadows the parameter of the same name: the quantified claim
+// is false, and the parameter is 3 only at 3.
+// theorem: f_q_shadow
+// go: refuted
+// probe: prove-engine/bat/h_quant.oak
+f_q_shadow: theorem (x: u8) { forall (x: u8) { x == u8(3) } || x == u8(3) }

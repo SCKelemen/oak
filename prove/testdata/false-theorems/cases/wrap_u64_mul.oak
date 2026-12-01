@@ -1,0 +1,5 @@
+// A u64 product wraps: twice 9223372036854775808 is 0.
+// theorem: t
+// go: refuted
+t: theorem (x: u64) { x * u64(2) >= x }
+main: (): i32 = 0

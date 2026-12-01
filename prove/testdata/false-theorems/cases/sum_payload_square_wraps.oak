@@ -1,0 +1,10 @@
+// A square's area wraps: 65536 * 65536 is 0, below the area of side 1.
+// theorem: f_area_mono
+// go: refuted
+// probe: prove-engine/bat/i_loops.oak
+Shape: type =
+  | Circle: u32
+  | Square: u32
+  | Empty
+area: (s: Shape): u32 = s ? | .Circle(r) => r * r * u32(3) | .Square(w) => w * w | .Empty => u32(0)
+f_area_mono: theorem (a: u32, b: u32) { a > b || area(.Square(a)) <= area(.Square(b)) }

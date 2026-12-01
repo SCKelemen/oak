@@ -1,0 +1,5 @@
+// The sum of the midpoint wraps before it is halved, at 32 bits.
+// theorem: f_w_mid
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_mid: theorem (a: u32, b: u32) { a > b || (a + b) / u32(2) >= a }

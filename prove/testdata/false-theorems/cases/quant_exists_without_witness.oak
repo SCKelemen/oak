@@ -1,0 +1,5 @@
+// No byte doubles to an odd byte: y = 1 has no witness.
+// theorem: f_q_exists
+// go: refuted
+// probe: prove-engine/bat/h_quant.oak
+f_q_exists: theorem (y: u8) { exists (x: u8) { x * u8(2) == y } }

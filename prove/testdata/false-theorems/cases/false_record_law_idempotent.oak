@@ -1,0 +1,7 @@
+// Adding a record to itself doubles its field: {v: 1} gives {v: 2}. The
+// declared law is false.
+// theorem: law_bad_add_idempotent
+// go: refuted
+Box: type = struct { v: u8 }
+bad_add: (a: Box, b: Box): Box laws { idempotent } = Box { v: a.v + b.v }
+main: (): i32 = 0

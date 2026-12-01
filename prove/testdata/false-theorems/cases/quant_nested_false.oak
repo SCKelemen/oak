@@ -1,0 +1,5 @@
+// For i = 1 no byte j makes the sum 0, and no two bytes sum past 510.
+// theorem: t
+// go: refuted
+t: theorem (y: u32) { forall (i: u8) { exists (j: u8) { u32(i) + u32(j) == y } } }
+main: (): i32 = 0

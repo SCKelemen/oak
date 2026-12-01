@@ -1,0 +1,9 @@
+// The store may be to element 0, which then no longer equals the original.
+// theorem: f_arr_store
+// go: refuted
+// probe: prove-engine/bat/i_loops.oak
+f_arr_store: theorem (a: [4]u32, i: u32, v: u32) {
+  b: [4]u32 = a
+  b[i & u32(3)] = v
+  b[u32(0)] == a[u32(0)]
+}

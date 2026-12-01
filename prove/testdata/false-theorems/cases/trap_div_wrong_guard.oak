@@ -1,0 +1,6 @@
+// The guard is inverted: the division runs exactly when d is 0, and traps.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (x: u64, d: u64) { d != u64(0) || (x / d) <= x }
+main: (): i32 = 0
