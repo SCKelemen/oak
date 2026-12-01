@@ -231,21 +231,12 @@ main: (): i32 = 0
 }
 
 func TestDivisionProtocolEvidenceVersions(t *testing.T) {
-	source := compiler.SourceText{Path: "split.oak", Text: `Split: protocol = {
-  data { quot: u8, rem: u8, original: u8 }
-  init { quot: u8(0), rem: u8(0), original: u8(0) }
-  initial Run
-  split(k: u8): Run -> Run then {
-    data.quot = k / u8(8)
-    data.rem = k % u8(8)
-    data.original = k
-  }
-}
-consistent: theorem (s: SplitState, d: SplitData) {
-  d.rem < u8(8) && d.quot * u8(8) + d.rem == d.original
-}
-main: (): i32 = 0
-`}
+	const path = "testdata/power-of-two-division-protocol.oak"
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := compiler.SourceText{Path: path, Text: string(body)}
 	solve, checker := evidenceTestSolver(t)
 	for _, tc := range []struct {
 		name, divisor string

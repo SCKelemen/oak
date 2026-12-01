@@ -260,6 +260,24 @@ without a SAT solver or candidate search. A proved property exits 0, a
 replayed violation or an incomplete reachability search exits 1, and rejected
 evidence exits 2.
 
+The v10 source-evidence profile uses the Go frontend to check a self-contained
+Oak source file before reconstructing its obligations. The table gives the
+public CLI entry points for the four JSON evidence kinds: scalar, induction,
+trace and closure.
+
+| CLI mode | JSON evidence | Outcome |
+| --- | --- | --- |
+| Default (`--solver oak`) or `--solver sat`, with default `--cross go` | Produces v10 and replays v1–v10 | Reports a checked proof or a replayed counterexample. An exhausted protocol search can report `open` and emit no evidence. |
+| `--solver self --cross none` | `--certify` and `--replay` exit 2 | Runs the standalone Oak proof engine on frontend-validated input. On the cycle fixture with one case, the parent stays open and the failed induction step is refuted. |
+| `--solver go`, `--solver wasm`, or `--solver self --cross go` | `--certify` and `--replay` exit 2 | These modes report their ordinary ladder verdicts. |
+
+CI replays archived producer output with SAT search disabled. For example, the
+same byte-division protocol checks three induction obligations under v9 and six
+under v10. Removing its v10 scalar preservation step makes replay exit 2.
+The corpus also covers the signed counterexample at `x = -128`, the 288-state
+closure, and a ten-action violation that replays with `--cases 1`.
+[CLI compatibility tests](../../prove_evidence_test.go) · [Archived source and evidence](../../prove/testdata)
+
 ```sh
 oak prove --certify ordered --cases 1 examples/verification_synthesis.oak > ordered.json
 oak prove --certify ordered --replay ordered.json examples/verification_synthesis.oak
@@ -290,6 +308,9 @@ oak prove --certify consistency --replay consistency.json golden/quint/two_phase
   admitted fragment. It replays each SAT model through the interpreter
   and displays signed inputs at their declared types. Other expressions
   use its existing proof boundary.
+  A request to certify a scalar theorem outside this profile exits 2. For
+  example, general runtime `u16` division and trapping 64-bit multiplication
+  are outside the v10 profile.
   The widening fixture refutes `no_wrap` at `x = 4294967295` and proves
   the matching rewrite when a 16-bit input widens before the addition.
   For the guarded eight-bit shift, excluding `k >= 8` proves the theorem.
