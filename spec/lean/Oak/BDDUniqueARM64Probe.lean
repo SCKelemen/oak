@@ -12,7 +12,7 @@ open Oak.AArch64SpillMemory (Memory)
 open Oak.CNFEmission (Layout NONE)
 open ARM64Key (Reg read put read_put raw_put loadWord load_at Physical loopWords)
 
-inductive Condition where | ne | hs | hi deriving DecidableEq
+inductive Condition where | ne | hs | hi | lo deriving DecidableEq
 inductive Operand where | word (r : Reg) | literal (v : UInt32) deriving DecidableEq
 inductive Op where
   | field (d base : Reg) (off : Nat)
@@ -30,7 +30,7 @@ def operand (b : Operand) (r : Registers) := match b with
   | .word n => read r n | .literal v => v
 
 def holds (cc : Condition) (a b : UInt32) : Bool := match cc with
-  | .ne => a != b | .hs => decide (b ≤ a) | .hi => decide (b < a)
+  | .ne => a != b | .hs => decide (b ≤ a) | .hi => decide (b < a) | .lo => decide (a < b)
 
 private def destination (pc : Nat) (displacement : Int) : Option Nat :=
   (Int.ofNat pc + displacement).toNat?
@@ -46,7 +46,7 @@ def decodeAt (image : Array (BitVec 32)) (pc : Nat) : Option Op := do
     let br ← image[pc+1]?
     let tag := br &&& 0xff00001f
     let cc ← if tag=0x54000001 then some .ne else if tag=0x54000002 then some .hs
-      else if tag=0x54000008 then some .hi else none
+      else if tag=0x54000008 then some .hi else if tag=0x54000003 then some .lo else none
     return .branch a (if cmpReg then .word b else .literal imm) cc
       (← destination (pc+1) (br.extractLsb' 5 19).toInt)
   else if w &&& 0xfc000000 = 0x14000000 then
@@ -203,14 +203,14 @@ def round (code : Array (BitVec 32)) (mem : Memory) (r : Registers) := do
 
 -- A frame for the immutable inputs, descriptor and span pointers, and link.
 def Frame (r out : Registers) :=
-  ∀ (q : Reg), q ∈ ([3,6,7,19,20,21,22,30] : List Reg) → out q = r q
+  ∀ (q : Reg), q ∈ ([3,6,7,19,20,21,22,28,29,30] : List Reg) → out q = r q
 theorem Frame.put {r out : Registers} (f : Frame r out) (d : Reg) (v : UInt32)
-    (tmp : d ∉ ([3,6,7,19,20,21,22,30] : List Reg)) : Frame r (put out d v) := by
+    (tmp : d ∉ ([3,6,7,19,20,21,22,28,29,30] : List Reg)) : Frame r (put out d v) := by
   intro q h
   have ne : q ≠ d := by rintro rfl; exact tmp h
   simpa only [raw_put,ne,and_false,if_false] using f q h
 theorem Frame.readAt {r out : Registers} (f : Frame r out) (q : Reg)
-    (keep : q ∈ ([3,6,7,19,20,21,22,30] : List Reg)) : read out q = read r q := by
+    (keep : q ∈ ([3,6,7,19,20,21,22,28,29,30] : List Reg)) : read out q = read r q := by
   simp only [ARM64Key.read,Oak.AArch64BitwiseFunction.readW,f q keep]
 
 /-- A nonzero bucket whose fingerprint differs reaches the same loop header.
@@ -312,6 +312,8 @@ structure Homes (s : ARM64Key.State) (r : Registers) : Prop where
   arena : r 20#5 = s.regs 20#5
   length : read r 21#5 = read s.regs 21#5
   link : r 30#5 = s.regs 30#5
+  x28 : r 28#5 = s.regs 28#5
+  x29 : r 29#5 = s.regs 29#5
 
 theorem home_homes {l a mem} (s : ARM64Key.State) (view : ARM64Probe.View l a mem s.regs) :
     ∃ r, ARM64Probe.keyHeader mem s = some r ∧ Homes s r ∧
@@ -352,7 +354,9 @@ theorem home_homes {l a mem} (s : ARM64Key.State) (view : ARM64Probe.View l a me
       ⟨(f.readAt _ (by decide)).trans (readSame _ x3),(f.readAt _ (by decide)).trans sg,
         (f.readAt _ (by decide)).trans lo,(f.readAt _ (by decide)).trans hi,
         (f _ (by decide)).trans x19,(f _ (by decide)).trans x20,(f.readAt _ (by decide)).trans (readSame _ x21),
-        (f _ (by decide)).trans x30⟩,vv.frame (f _ (by decide)) (f _ (by decide)) (f.readAt _ (by decide)),
+        (f _ (by decide)).trans x30,
+        (f _ (by decide)).trans (by apply closed <;> decide),
+        (f _ (by decide)).trans (by apply closed <;> decide)⟩,vv.frame (f _ (by decide)) (f _ (by decide)) (f.readAt _ (by decide)),
         UInt32.and_le_right,?_,?_,?_⟩ <;> simp [r,ARM64Probe.prepared,read_put,key,NONE]
 
 /-- Entire path starting at the taken unequal-edge arm, across the first

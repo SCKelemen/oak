@@ -71,6 +71,7 @@ func TestBuildWASIModules(t *testing.T) {
 		"examples/stdlib_ring.oak",
 		"examples/stdlib_strings.oak",
 		"examples/stdlib_priority_queue.oak",
+		"compiler/testdata/grapheme_blocks.oak",
 		"examples/verification_quantum.oak",
 	} {
 		module := filepath.Join(dir, strings.TrimSuffix(filepath.Base(source), ".oak")+".wasm")

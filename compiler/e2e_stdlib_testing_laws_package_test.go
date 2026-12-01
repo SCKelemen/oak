@@ -34,6 +34,8 @@ pair_le: (a: Pair, b: Pair): Bool = a.hi <= b.hi && a.lo <= b.lo
 pair_key_order: (row: Pair, key: u32): Ordering =
   row.hi < key ? .Less | (row.hi == key ? .Equal | .Greater)
 
+pair_order: (a: Pair, b: Pair): Ordering = pair_key_order(a, b.hi)
+
 band: (k: u32, x: u8): Bool {
   k == u32(0) ? { x < u8(10) } | { x >= u8(10) }
 }
@@ -79,6 +81,8 @@ main: (): i32 {
   }
   keys: []u8 = view(&bytes)
   laws.law_total_order_views(keys[0:7], keys[0:8], keys, byte_view_le, byteops.equal, u32(13))
+  laws.law_comparator_views(keys[0:7], keys[0:8], keys, byteops.order, u32(15))
+  laws.law_comparator(a, Pair { hi: a.hi, lo: b.lo }, c, pair_order, u32(16))
   rows: [3]Pair = [a, b, b]
   window: []Pair = view(&rows)[1:3]
   bounds: sort.SortRange = sort.sort_equal_range_by(window, u32(4), pair_key_order)

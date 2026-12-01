@@ -312,6 +312,11 @@ sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 observed_order: (item: Ordering, key: u8): Ordering = item
 check_orders: (items: []Ordering, bounds: SortRange): RangeCheck = check_equal_range(items, u8(0), bounds, observed_order)
 `},
+	{name: "testing/laws/comparator", file: "ComparatorCheckExtracted.lean", namespace: "Oak.Stdlib.ComparatorCheck", deps: []string{"sort", "testing/laws"}, source: `
+check_orders: (aa: Ordering, bb: Ordering, cc: Ordering, ab: Ordering, ba: Ordering,
+    bc: Ordering, cb: Ordering, ca: Ordering, ac: Ordering): u64 =
+  comparator_clause(aa, bb, cc, ab, ba, bc, cb, ca, ac)
+`},
 }
 
 // leanStdlibProgram assembles a package's extraction program and its roots.

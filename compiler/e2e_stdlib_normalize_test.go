@@ -264,7 +264,7 @@ main: (): i32 {
     !ok ? { fail = index + u32(1) }
     index = index + u32(1)
   }
-  fail == u32(0) ? { 42 } | { i32_bits_u32((fail - u32(1)) % u32(200) + u32(1)) }
+  fail == u32(0) ? { 0 } | { i32_bits_u32((fail - u32(1)) % u32(200) + u32(1)) }
 }
 `)
 	return b.String()
@@ -294,11 +294,7 @@ func TestE2EStdlibNormalizeConformance(t *testing.T) {
 		}
 		src := normalizeConformanceProgram(cases[start:end])
 		code, abnormal := buildAndRun(t, fmt.Sprintf("stdlib_normalize_conformance_%d", chunk), src)
-		if abnormal || code != 42 {
-			index := start + code - 1
-			for index < end && (index-start)%200 != code-1 {
-				index++
-			}
+		if abnormal || code != 0 {
 			t.Fatalf("chunk %d (cases %d..%d): exit=(%d,%v); first failing case is index %d mod 200 within the chunk", chunk, start, end, code, abnormal, code-1)
 		}
 		start = end
