@@ -133,6 +133,33 @@ main: (): i32 {
   assert(problem_shape_valid(l, view(&dense)))
   dense[u32(65714)] = dense[u32(65713)]
   refuse(l, span(&mem), view(&dense))
+  // Low IDs can interrupt a strictly ordered high subsequence. Check both
+  // directions, a valid change of direction, and a nonadjacent duplicate
+  // crossing the leaf/select boundary in each direction.
+  dense[u32(4)] = u32(17)
+  direction: u32 = 0
+  while direction < u32(2) {
+   first: u32 = direction == u32(0) ? { u32(32768) } | { CNF_VAR_KEY - u32(1) }
+   dense[HEADER_WORDS + u32(1)] = first
+   i = u32(0)
+   while i < u32(1088) {
+    step: u32 = i + u32(1)
+    high: u32 = direction == u32(0) ? { first + step } | { first - step }
+    dense[u32(179) + i] = i % u32(2) == u32(0) ? { u32(200) + i } | { high }
+    i = i + u32(1)
+   }
+   assert(problem_shape_valid(l, view(&dense)))
+   saved_high: u32 = dense[u32(182)]
+   dense[u32(182)] = dense[u32(180)]
+   refuse(l, span(&mem), view(&dense))
+   dense[u32(182)] = saved_high
+   dense[u32(179) + u32(701)] = direction == u32(0) ? { CNF_VAR_KEY - u32(1) } | { u32(32768) }
+   assert(problem_shape_valid(l, view(&dense)))
+   dense[u32(179) + u32(1087)] = first
+   refuse(l, span(&mem), view(&dense))
+   direction = direction + u32(1)
+  }
+  dense[HEADER_WORDS + u32(1)] = good[HEADER_WORDS + u32(1)]
   // Force a saturated hash range [tag - 32769, tag). Its upper half has
   // 16385 IDs, so a floor/floor split would miss the duplicate at tag - 1.
   dense[u32(4)] = u32(17)
