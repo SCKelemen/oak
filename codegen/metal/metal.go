@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
@@ -148,6 +149,11 @@ func (k Kernel) descriptorLine() string {
 	parts = append(parts, "independence "+k.Independence)
 	if k.Threadgroup > 0 {
 		parts = append(parts, fmt.Sprintf("threadgroup %d", k.Threadgroup))
+	}
+	if entry := k.Entry(); entry != k.Name {
+		// The function a host asks the library for, where it is not
+		// spelled as the kernel is named.
+		parts = append(parts, "entry "+entry)
 	}
 	return k.Name + ": " + strings.Join(parts, "; ")
 }
@@ -341,11 +347,11 @@ func (em *emitter) requireStruct(t oakType) string {
 		msl := scalarMSL[f.typ.element]
 		switch f.typ.kind {
 		case "view":
-			fmt.Fprintf(&b, "  device const %s* %s;\n  uint %s_len;\n", msl, f.name, f.name)
+			fmt.Fprintf(&b, "  device const %s* %s;\n  uint %s_len;\n", msl, fieldIdent(f.name), fieldIdent(f.name))
 		case "span":
-			fmt.Fprintf(&b, "  device %s* %s;\n  uint %s_len;\n", msl, f.name, f.name)
+			fmt.Fprintf(&b, "  device %s* %s;\n  uint %s_len;\n", msl, fieldIdent(f.name), fieldIdent(f.name))
 		default:
-			fmt.Fprintf(&b, "  %s %s;\n", msl, f.name)
+			fmt.Fprintf(&b, "  %s %s;\n", msl, fieldIdent(f.name))
 		}
 	}
 	b.WriteString("};\n\n")
@@ -534,7 +540,7 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 			structName := em.requireStruct(t)
 			var init []string
 			for _, f := range em.records[t.record] {
-				fname := name + "__" + f.name
+				fname := name + "__" + fieldIdent(f.name)
 				msl := scalarMSL[f.typ.element]
 				switch f.typ.kind {
 				case "view":
@@ -1210,7 +1216,7 @@ func (em *emitter) expr(expr ast.Expression, want oakType) (string, error) {
 					if f.typ.kind != "scalar" {
 						return "", em.fail("%s is a buffer field and can only be indexed, measured with len, windowed, or passed on", e.String())
 					}
-					return ident(base.Value) + "." + f.name, nil
+					return ident(base.Value) + "." + fieldIdent(f.name), nil
 				}
 			}
 			return "", em.fail("%s has no field %s", rt.record, field.Value)
@@ -1335,7 +1341,7 @@ func (em *emitter) bufferRef(e ast.Expression) (string, oakType, bool) {
 		}
 		for _, f := range em.records[rt.record] {
 			if f.name == field.Value && f.typ.isBuffer() {
-				return ident(base.Value) + "." + f.name, f.typ, true
+				return ident(base.Value) + "." + fieldIdent(f.name), f.typ, true
 			}
 		}
 	}
@@ -2114,12 +2120,30 @@ var mslReserved = map[string]bool{
 }
 
 // ident renders an Oak name as an MSL identifier: reserved words and names
-// ending in _len (which the buffer lengths use) get a suffix.
+// ending in _len (which the buffer lengths use) get a suffix, and a
+// character outside ASCII is spelled as the C backend spells it
+// (codegen.CSpelling, docs/spec/90-backend.md, "C identifier mangling"):
+// the Metal compiler refuses the characters a C compiler does, a zero
+// width joiner among them.
 func ident(name string) string {
 	if mslReserved[name] || strings.HasSuffix(name, "_len") || strings.HasPrefix(name, "oak_") {
-		return name + "_"
+		return codegen.CSpelling(name + "_")
 	}
-	return strings.ReplaceAll(name, ".", "__")
+	return codegen.CSpelling(strings.ReplaceAll(name, ".", "__"))
+}
+
+// fieldIdent renders the name of a record's field as the member of its
+// MSL struct. A field is written as the program names it, in the
+// characters MSL takes (codegen.CSpelling).
+func fieldIdent(name string) string {
+	return codegen.CSpelling(name)
+}
+
+// Entry is the name of the kernel's function in the Metal source, which
+// the host asks the compiled library for: the kernel's Oak name as ident
+// writes it.
+func (k Kernel) Entry() string {
+	return ident(k.Name)
 }
 
 // laneIndexed reports whether an index expression depends on lane(): it

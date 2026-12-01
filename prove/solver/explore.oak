@@ -27,7 +27,7 @@ ROW_DROPPED: u32 = 3
 // A row: kind, name (an arena string), detail (an arena string), flags.
 row_push: (le: Lem, ew: [*]u32, kind: u32, name: u32, detail: u32): () {
   n: u32 = lst(le, ew, LN_NROWS)
-  n >= LE_ROWS ? { le_fail(le, ew, u32(990)) } | {
+  n >= le.rows_cap ? { le_fail(le, ew, u32(990)) } | {
     at: u32 = le.rows_at + n * LE_ROW_WORDS
     ew[at] = kind
     ew[at + u32(1)] = name
