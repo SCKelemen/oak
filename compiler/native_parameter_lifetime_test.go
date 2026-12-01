@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
@@ -22,6 +23,18 @@ calculate: (salt: u32, retained: u32): u32 {
   last: u32 = step(next)
   first + next + last + retained
 }`
+	for _, width := range []struct {
+		typ   string
+		class asm.RegClass
+	}{{"u32", asm.ClassW}, {"u64", asm.ClassX}} {
+		t.Run(width.typ, func(t *testing.T) {
+			checkParameterLastUse(t, strings.ReplaceAll(source, "u32", width.typ), width.class)
+		})
+	}
+}
+
+func checkParameterLastUse(t *testing.T, source string, view asm.RegClass) {
+	t.Helper()
 	model, err := New().WithSource("params.oak", source).Check().Get()
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +56,7 @@ calculate: (salt: u32, retained: u32): u32 {
 	if v := asm.Verify(body, fn, fn.Body); v.Kind != asm.VerdictProven {
 		t.Fatalf("machine verification: %s", v.Message)
 	}
-	// The first parameter moves from w0 to its saved register in the
+	// The first parameter moves from argument register zero to its home in the
 	// prologue. Both loop iterations need it. The call after the loop places
 	// its result in that same home.
 	home, calls := -1, 0
@@ -61,7 +74,7 @@ calculate: (salt: u32, retained: u32): u32 {
 		}
 		dst, isDst := ins.Operands[0].(asm.Register)
 		src, isSrc := ins.Operands[1].(asm.Register)
-		if !isDst || !isSrc || src.Class != asm.ClassW || src.Num != 0 || dst.Class != asm.ClassW {
+		if !isDst || !isSrc || src.Class != view || src.Num != 0 || dst.Class != view {
 			continue
 		}
 		if calls == 0 && dst.Num >= 19 && dst.Num <= 28 {
