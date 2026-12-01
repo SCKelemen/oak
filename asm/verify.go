@@ -14040,7 +14040,10 @@ func (lo *oakLowering) arithmeticOutcome(name, prim, kind string, args []ast.Exp
 	if !known || len(args) != 2 {
 		return nil, nil, nil, 0, false, fmt.Sprintf("call to %s", name), false
 	}
-	if kind == "mul" && 2*n > 64 {
+	// A 64-bit product's high half is no term. In a theorem its overflow
+	// comes from the operands' 32-bit halves (wideProductOverflow), as the
+	// lowering written in Oak computes it; the verifier keeps refusing it.
+	if kind == "mul" && (n > 64 || (2*n > 64 && lo.nans == nil)) {
 		return nil, nil, nil, 0, false, fmt.Sprintf("%s: whether a %d-bit product overflows (its high half is not modeled at the bit level)", name, n), false
 	}
 	operands := [2]*term{}
@@ -14078,6 +14081,17 @@ func (lo *oakLowering) arithmeticOutcome(name, prim, kind string, args []ast.Exp
 			bound = least
 		}
 	case "mul":
+		if 2*n > 64 {
+			wrapped = binaryTerm("mul", a, b)
+			overflow = wideProductOverflow(a, b, signed)
+			bound = most
+			if signed {
+				// Past the type, the product takes the bound of its sign:
+				// the operands' signs differ (neither is zero there).
+				bound = iteTerm(binaryTerm("xor", bit(cmpTerm("lt", a, zero)), bit(cmpTerm("lt", b, zero))), least, most)
+			}
+			break
+		}
 		wide := 2 * n
 		product := binaryTerm("mul", extendTerm(a, n, wide, signed), extendTerm(b, n, wide, signed))
 		wrapped = truncate(product, n)
@@ -14090,6 +14104,38 @@ func (lo *oakLowering) arithmeticOutcome(name, prim, kind string, args []ast.Exp
 		return nil, nil, nil, 0, false, fmt.Sprintf("call to %s", name), false
 	}
 	return wrapped, overflow, bound, n, signed, "", true
+}
+
+// wideProductOverflow is whether the exact product of two 64-bit operands
+// lies outside their type, from the operands' 32-bit halves, each product
+// of two halves exact in 64 bits (prove/solver/lower.oak
+// wide_product_overflow, the twin). Of the magnitudes x1:x0 and y1:y0, the
+// product reaches 2^64 when both high halves are set, or else when
+// x1*y0 + x0*y1 + (x0*y0 >> 32), which then does not wrap, reaches 2^32.
+// Unsigned, that is the overflow. Signed, a product below 2^64 is exact
+// and overflows past 2^63 - 1, or 2^63 when negative.
+func wideProductOverflow(x, y *term, signed bool) *term {
+	zero := constTerm(0, 64)
+	negX, negY := cmpTerm("lt", x, zero), cmpTerm("lt", y, zero)
+	ax, ay := x, y
+	if signed {
+		ax = iteTerm(negX, binaryTerm("sub", zero, x), x)
+		ay = iteTerm(negY, binaryTerm("sub", zero, y), y)
+	}
+	half, low := constTerm(32, 64), constTerm(0xFFFFFFFF, 64)
+	x1, x0 := binaryTerm("shr", ax, half), binaryTerm("and", ax, low)
+	y1, y0 := binaryTerm("shr", ay, half), binaryTerm("and", ay, low)
+	bothHigh := andBit(notBit(isBits(x1, zero)), notBit(isBits(y1, zero)))
+	mid := binaryTerm("add", binaryTerm("mul", x1, y0), binaryTerm("mul", x0, y1))
+	carry := binaryTerm("shr", binaryTerm("mul", x0, y0), half)
+	high := binaryTerm("shr", binaryTerm("add", mid, carry), half)
+	past := orBit(bothHigh, notBit(isBits(high, zero)))
+	if !signed {
+		return past
+	}
+	negative := binaryTerm("xor", bit(negX), bit(negY))
+	limit := binaryTerm("add", constTerm(0x7FFFFFFFFFFFFFFF, 64), extendTerm(negative, 1, 64, false))
+	return orBit(past, bit(cmpTerm("hi", binaryTerm("mul", ax, ay), limit)))
 }
 
 // saturatingConversion lowers {target}_saturating_{source} between integer

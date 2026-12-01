@@ -1616,10 +1616,11 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
             arith: Arith = arithmetic_form(rx, raw, name)
             arith.ok ? {
               // A saturating or trapping operation: both operands at the
-              // named type, then one SYN_ARITH. A 64-bit product's
-              // overflow needs its high half, which no term models.
+              // named type, then one SYN_ARITH. A product wider than 64
+              // bits has no terms for its halves (lower.oak
+              // wide_product_overflow).
               nargs != u32(2) ? { sr_fail(s, w, u32(200)) } | {
-              (arith.kind == ARITH_MUL && arith.width > u32(32)) ? { sr_fail(s, w, u32(201)) } | {
+              (arith.kind == ARITH_MUL && arith.width > u32(64)) ? { sr_fail(s, w, u32(201)) } | {
                 w[at + u32(5)] = arith.width
                 w[at + u32(6)] = arith.signed
                 w[at + u32(9)] = arith.kind

@@ -871,8 +871,8 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 			// Both operands at the named type, then the result's type, as
 			// prove/solver/syntax.oak serializes them.
 			width, signed, _ := contractBits(&ast.Identifier{Value: prim})
-			if kind == "mul" && 2*width > 64 {
-				return 0, fmt.Sprintf("%s: whether a %d-bit product overflows (its high half is not modeled at the bit level)", ident.Value, width), false
+			if kind == "mul" && width > 64 {
+				return 0, fmt.Sprintf("%s: whether a %d-bit product overflows (the lowering written in Oak takes a product's halves at 64 bits at most)", ident.Value, width), false
 			}
 			operands := [2]uint32{}
 			for i, arg := range e.Arguments {

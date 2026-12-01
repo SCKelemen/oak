@@ -1792,7 +1792,7 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
   // A checked conversion's operand is at its own (the source's) width.
   source: u32 = kind == ARITH_CONV ? { scalar_width(sx, node_type(sx, node_c(sx, node))) } | { n }
   phase == u32(0) ? {
-    (kind == ARITH_MUL && n > u32(32)) ? { fail_at(lw, w, u32(57)) } | {
+    (kind == ARITH_MUL && n > u32(64)) ? { fail_at(lw, w, u32(57)) } | {
       w[f + u32(3)] = u32(1)
       push_frame_l(lw, w, F_EXPR, node_c(sx, node), source)
     }
@@ -1819,17 +1819,23 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
     least: u32 = signed ? { t_const64(lw, w, b, u64(1) << u64(n - u32(1)), n) } | { zero }
     minuend_side: u32 = t_ite(lw, w, b, t_cmp(lw, w, b, CC_LT, x, zero), least, most)
     wide: u32 = n * u32(2)
-    product: u32 = kind == ARITH_MUL ? { t_binary(lw, w, b, BOP_MUL, t_extend(lw, w, b, x, n, wide, signed), t_extend(lw, w, b, y, n, wide, signed)) } | { NONE }
+    // A 64-bit product's high half is no term: its overflow comes from the
+    // operands' 32-bit halves (wide_product_overflow).
+    halves: Bool = kind == ARITH_MUL && n > u32(32)
+    product: u32 = (kind == ARITH_MUL && !halves) ? { t_binary(lw, w, b, BOP_MUL, t_extend(lw, w, b, x, n, wide, signed), t_extend(lw, w, b, y, n, wide, signed)) } | { NONE }
     wrapped: u32 = kind == ARITH_ADD ? { t_binary(lw, w, b, BOP_ADD, x, y) } | {
-      kind == ARITH_SUB ? { t_binary(lw, w, b, BOP_SUB, x, y) } | { t_truncate(lw, w, b, product, n) } }
+      kind == ARITH_SUB ? { t_binary(lw, w, b, BOP_SUB, x, y) } | { halves ? { t_binary(lw, w, b, BOP_MUL, x, y) } | { t_truncate(lw, w, b, product, n) } } }
     overflow: u32 = kind == ARITH_ADD ? {
       signed ? { t_cmp(lw, w, b, CC_LT, t_binary(lw, w, b, BOP_AND, t_binary(lw, w, b, BOP_XOR, x, wrapped), t_binary(lw, w, b, BOP_XOR, y, wrapped)), zero) } | { t_cmp(lw, w, b, CC_LO, wrapped, x) }
     } | {
       kind == ARITH_SUB ? {
         signed ? { t_cmp(lw, w, b, CC_LT, t_binary(lw, w, b, BOP_AND, t_binary(lw, w, b, BOP_XOR, x, y), t_binary(lw, w, b, BOP_XOR, x, wrapped)), zero) } | { t_cmp(lw, w, b, CC_LO, x, y) }
-      } | { t_cmp(lw, w, b, CC_NE, t_extend(lw, w, b, wrapped, n, wide, signed), product) } }
+      } | { halves ? { wide_product_overflow(lw, w, b, x, y, signed) } | { t_cmp(lw, w, b, CC_NE, t_extend(lw, w, b, wrapped, n, wide, signed), product) } } }
+    // Saturated, a product past the type takes the bound of its sign: the
+    // operands' signs differ (neither is zero where it overflows).
+    product_negative: u32 = halves ? { t_binary(lw, w, b, BOP_XOR, t_bit(lw, w, b, t_cmp(lw, w, b, CC_LT, x, zero)), t_bit(lw, w, b, t_cmp(lw, w, b, CC_LT, y, zero))) } | { NONE }
     bound: u32 = kind == ARITH_MUL ? {
-      signed ? { t_ite(lw, w, b, t_cmp(lw, w, b, CC_LT, product, t_const(lw, w, b, u32(0), wide)), least, most) } | { most }
+      signed ? { t_ite(lw, w, b, halves ? { product_negative } | { t_cmp(lw, w, b, CC_LT, product, t_const(lw, w, b, u32(0), wide)) }, least, most) } | { most }
     } | {
       signed ? { minuend_side } | { kind == ARITH_ADD ? { most } | { least } } }
     node_vhi(sx, node) == u32(2) ? { checked_result(lw, w, b, sx, node, overflow, wrapped) } | {
@@ -1841,6 +1847,37 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
     pop_frame_l(lw, w)
     }
   } } }
+}
+
+// wide_product_overflow is whether the exact product of two 64-bit
+// operands lies outside their type, from the operands' 32-bit halves,
+// each product of two halves exact in 64 bits. Of the magnitudes x1:x0
+// and y1:y0, the product reaches 2^64 when both high halves are set, or
+// else when x1*y0 + x0*y1 + (x0*y0 >> 32), which then does not wrap,
+// reaches 2^32. Unsigned, that is the overflow. Signed, a product below
+// 2^64 is exact and overflows past 2^63 - 1, or 2^63 when negative.
+wide_product_overflow: (lw: Lower, w: [*]u32, b: [*]u32, x: u32, y: u32, signed: Bool): u32 {
+  zero: u32 = t_const(lw, w, b, u32(0), u32(64))
+  neg_x: u32 = t_cmp(lw, w, b, CC_LT, x, zero)
+  neg_y: u32 = t_cmp(lw, w, b, CC_LT, y, zero)
+  ax: u32 = signed ? { t_ite(lw, w, b, neg_x, t_binary(lw, w, b, BOP_SUB, zero, x), x) } | { x }
+  ay: u32 = signed ? { t_ite(lw, w, b, neg_y, t_binary(lw, w, b, BOP_SUB, zero, y), y) } | { y }
+  half: u32 = t_const(lw, w, b, u32(32), u32(64))
+  low: u32 = t_const64(lw, w, b, u64(0xFFFFFFFF), u32(64))
+  x1: u32 = t_binary(lw, w, b, BOP_SHR, ax, half)
+  x0: u32 = t_binary(lw, w, b, BOP_AND, ax, low)
+  y1: u32 = t_binary(lw, w, b, BOP_SHR, ay, half)
+  y0: u32 = t_binary(lw, w, b, BOP_AND, ay, low)
+  both_high: u32 = t_andbit(lw, w, b, is_not_bits(lw, w, b, x1, zero), is_not_bits(lw, w, b, y1, zero))
+  mid: u32 = t_binary(lw, w, b, BOP_ADD, t_binary(lw, w, b, BOP_MUL, x1, y0), t_binary(lw, w, b, BOP_MUL, x0, y1))
+  carry: u32 = t_binary(lw, w, b, BOP_SHR, t_binary(lw, w, b, BOP_MUL, x0, y0), half)
+  high: u32 = t_binary(lw, w, b, BOP_SHR, t_binary(lw, w, b, BOP_ADD, mid, carry), half)
+  past: u32 = t_orbit(lw, w, b, both_high, is_not_bits(lw, w, b, high, zero))
+  signed ? {
+    negative: u32 = t_binary(lw, w, b, BOP_XOR, t_bit(lw, w, b, neg_x), t_bit(lw, w, b, neg_y))
+    limit: u32 = t_binary(lw, w, b, BOP_ADD, t_const64(lw, w, b, u64(0x7FFFFFFFFFFFFFFF), u32(64)), t_zero_extend(lw, w, b, negative, u32(64)))
+    t_orbit(lw, w, b, past, t_bit(lw, w, b, t_cmp(lw, w, b, CC_HI, t_binary(lw, w, b, BOP_MUL, ax, ay), limit)))
+  } | { past }
 }
 
 // checked_result returns the Result of a checked form: Err (variant 1)
