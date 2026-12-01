@@ -415,14 +415,13 @@ the environment it was declared in. Whether a declared function may
 capture is not settled. On every lane it may read what needs no
 environment: its own name, a function of the package, a function or an
 extern binding declared before it in the same body, a package-level
-binding. A generic function
-declared inside a body is a template like one of the package, and its
-instances are functions of the program, or of the body where the function
-reads its body (`20-types.md` §11.2); an extern binding declared inside a
-body is the foreign function for the rest of its block (`92-ffi.md` §2.3).
-A generic function does not hold a declaration yet (`OAK-T1007`,
-`20-types.md` §11.2). Whether the grammar keeps the form, beside a function
-literal bound to a local, is not settled.
+binding. A generic function declared inside a body is a template like one
+of the package, and its instances are functions of the program, or of the
+body where the function reads its body (`20-types.md` §11.2); an extern
+binding declared inside a body is the foreign function for the rest of its
+block (`92-ffi.md` §2.3). A generic function does not hold a declaration
+yet (`OAK-T1007`, `20-types.md` §11.2). Whether the grammar keeps the form,
+beside a function literal bound to a local, is not settled.
 
 A name in the body of a function declared inside a body means what it
 meant where the function is declared: a declaration of the body that

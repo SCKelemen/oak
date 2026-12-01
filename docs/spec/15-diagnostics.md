@@ -1155,6 +1155,7 @@ accepted and stopped in the C compiler, builds and has no row.
 | `OAK-T1001` | accepted | A generic function declared inside a body calls a function declared before it in that body. |
 | accepted | `OAK-T1001` | A generic function declared inside a body names a generic function that the body declares after it, where the package has none of that name. Its instance called the later declaration; the function that is not generic was refused as it is now. |
 | `OAK-T0401` | accepted | A function declared inside a body, or a function literal, reads a member `p.x` beside a binding `x` of the function around it: the label after a dot reads no binding. |
+| accepted | `OAK-D0101` | A recursion that goes through a function of the package which a function of a body calls by a name the body declares after it (`85-discipline.md` §2): the call was read as a call of the body's declaration, and the recursion was not seen. |
 | `OAK-T0401`, for the compiled lanes | accepted | A function declared inside a body calls an extern binding declared before it in that body: the binding is the foreign function for the rest of its block, and a function to what follows it (`10-syntax.md` §3). |
 
 ### 2026-12-01: codes for the fallback diagnostics programs meet most
