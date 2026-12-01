@@ -212,8 +212,12 @@ func (v *Validator) Model(instruction asm.Instruction) (stage, model string) {
 	return stage, v.ModelAt(stage, instruction.Mnemonic)
 }
 
-// ModelAt says whether a stage models a mnemonic.
+// ModelAt says whether a stage models a mnemonic, an instruction's or a
+// form's: a form spells the conditional branch `b.cond`.
 func (v *Validator) ModelAt(stage, mnemonic string) string {
+	if mnemonic == conditionalBranchForm {
+		mnemonic = conditionalBranch
+	}
 	if v.stages[stage][mnemonic] {
 		return Modeled
 	}
@@ -227,7 +231,7 @@ func (v *Validator) ModelAt(stage, mnemonic string) string {
 // the validator refuses would enter a list unseen; the census holds the
 // codes apart (README.md, "What the shape tells apart").
 func (v *Validator) UnreadCondition(instruction asm.Instruction) string {
-	if instruction.Mnemonic == "b." && instruction.Cond != "al" && instruction.Cond != "nv" && !v.conditions[instruction.Cond] {
+	if instruction.Mnemonic == conditionalBranch && instruction.Cond != "al" && instruction.Cond != "nv" && !v.conditions[instruction.Cond] {
 		return instruction.Cond
 	}
 	for _, operand := range instruction.Operands {

@@ -100,6 +100,25 @@ func (k *take) see(fn *asm.Function) {
 	}
 }
 
+// newTake is a take that has seen nothing.
+func newTake(validator *Validator) *take {
+	return &take{validator: validator, forms: map[Form]*tally{}, functions: map[string]bool{}, unread: map[string]string{}}
+}
+
+// observe has the take see every body the seam checker admits, and count
+// the ones it refuses, until stop is called (asm.ObserveChecked).
+func (k *take) observe() (stop func()) {
+	return asm.ObserveChecked(func(fn *asm.Function, admitted bool) {
+		if !admitted {
+			k.mu.Lock()
+			k.refused++
+			k.mu.Unlock()
+			return
+		}
+		k.see(fn)
+	})
+}
+
 // lines are the take as a list holds it.
 func (k *take) lines() []Line {
 	lines := make([]Line, 0, len(k.forms))
@@ -154,17 +173,8 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 	}
 	t.Setenv("OAK_VERIFY_ONLY", "census: no function has this name")
 	t.Setenv("OAK_NATIVE_ONLY", "")
-	k := &take{validator: validator, forms: map[Form]*tally{}, functions: map[string]bool{}, unread: map[string]string{}}
-	stop := asm.ObserveChecked(func(fn *asm.Function, admitted bool) {
-		if !admitted {
-			k.mu.Lock()
-			k.refused++
-			k.mu.Unlock()
-			return
-		}
-		k.see(fn)
-	})
-	defer stop()
+	k := newTake(validator)
+	defer k.observe()()
 
 	// The library: the bootstrap module and every package, each imported
 	// by a program of its own. A function is lowered once: by the first

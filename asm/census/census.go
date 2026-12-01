@@ -44,6 +44,13 @@ func (f Form) Less(g Form) bool {
 	return f.Operands < g.Operands
 }
 
+// A conditional branch's mnemonic as an instruction holds it, with the
+// condition beside it, and as a form spells it.
+const (
+	conditionalBranch     = "b."
+	conditionalBranchForm = "b.cond"
+)
+
 // FormsOf are the forms of a function's instructions, in the order of the
 // instructions. A symbol is a label when the function defines it and a
 // symbol of the program otherwise: a branch to the first stays in the
@@ -68,10 +75,10 @@ func FormsOf(fn *asm.Function) []Form {
 // given.
 func FormOf(instruction asm.Instruction, labels map[string]bool) Form {
 	form := Form{Mnemonic: instruction.Mnemonic}
-	if form.Mnemonic == "b." {
+	if form.Mnemonic == conditionalBranch {
 		// The condition of a conditional branch is part of its spelling
 		// and not an operand: the form says that there is one.
-		form.Mnemonic = "b.cond"
+		form.Mnemonic = conditionalBranchForm
 	}
 	shapes := make([]string, len(instruction.Operands))
 	for i, operand := range instruction.Operands {

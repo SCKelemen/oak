@@ -27,12 +27,16 @@ OAK_CENSUS=1 go test ./asm/census -run '^TestCensus$' -count=1 -timeout 30m
 OAK_CENSUS=update go test ./asm/census -run '^TestCensus$' -count=1 -timeout 30m
 ```
 
-The first is part of `go test ./...` and lowers nothing: `TestCensusFiles`
-holds that the lists are as the census writes them (well formed, sorted,
-each form once) and that their validator column says what the validator's
-sources say today; `TestValidatorStages` holds the reading of those
-sources; `TestForms` holds the definition of a form. It takes about a
-second.
+The first is part of `go test ./...` and does not take the census.
+`TestCensusFiles` holds that the lists are as the census writes them (well
+formed, sorted, each form once) and that their validator column says what
+the validator's sources say today; `TestValidatorStages` holds the reading
+of those sources; `TestForms` and `TestLists` hold the definition of a
+form and the format of a list. `TestObserverChangesNoBuild` builds the few
+programs of the corpus that state a result for `oak build --native`, with
+the verifier, and holds two things: the build is the same bytes with the
+census's observer installed, and every form of those builds is a form of
+the lists. Together they take DEFAULT.
 
 The second takes the census and fails when the forms of a target are not
 its list: it names the forms added, the forms removed, and the forms the
@@ -42,8 +46,7 @@ were seen in, and the forms only one target has. The third writes the
 lists. The lists are never edited by hand.
 
 The census does not run the verifier and builds no solver. It takes
-TIME and holds MEMORY at its peak on a 16-core darwin/arm64 host,
-which is why it runs on request.
+TIME and holds MEMORY at its peak, which is why it runs on request.
 
 ## What is lowered, and where the forms are read
 
@@ -81,11 +84,14 @@ body the checker refuses is not read.
 
 **The verifier is not run.** `OAK_VERIFY_ONLY` names no function, so every
 body is trusted without a look, the search keeps the plain lowering, and
-no realization is kept. One kind of body is therefore never lowered here:
-a caller with a proven realization in place of its call. Its instruction
-is the realization's, which is read where it was proposed; what the
-census cannot see is a form that only the code around such an instruction
-would have.
+no realization is kept. Two kinds of body are therefore never lowered
+here: a function lowered from its proven realization through the search,
+and a caller with the realization's instruction where its call was. The
+instruction is the realization's, which is read where it was proposed;
+what the census cannot see is a form that only the code around such an
+instruction would have. `TestObserverChangesNoBuild` holds the other side
+for the programs it builds: they are lowered with the verifier, and every
+form of theirs is to be listed.
 
 ## A form
 
