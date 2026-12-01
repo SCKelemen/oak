@@ -137,13 +137,11 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 			case "is_nan", "is_finite", "is_infinite", "is_normal", "total_order":
 				return 0, false
 			}
-			widest := 0
-			for _, arg := range e.Arguments {
-				if w, isFloat := lo.floatWidthOf(arg); isFloat {
-					widest = max(widest, w)
-				}
-			}
-			return widest, true
+			// A typed argument fixes the call's width; a call over
+			// literals alone is f64 whatever its context (typechecker
+			// checkFloatIntrinsic), so it is no literal for the context
+			// to type.
+			return lo.floatArgumentWidth(e, 64), true
 		}
 	}
 	return 0, false
@@ -260,10 +258,8 @@ func (lo *oakLowering) floatArgumentWidth(call *ast.InvocationExpression, width 
 	if widest != 0 {
 		return widest
 	}
-	if width == 64 {
-		return 64
-	}
-	return 32
+	// Literals alone: f64, whatever the context's width.
+	return 64
 }
 
 // lowerFloatIntrinsic lowers a float intrinsic to bit operations, or fails
@@ -274,6 +270,9 @@ func (lo *oakLowering) lowerFloatIntrinsic(name string, call *ast.InvocationExpr
 	args := make([]*term, len(call.Arguments))
 	for i, arg := range call.Arguments {
 		own := lo.floatOperandWidth(arg)
+		if own == 0 && floatLiteralComposite(arg) {
+			return nil, floatLiteralCompositeReason, false
+		}
 		if own == 0 || own == w {
 			own = w
 		}
@@ -412,16 +411,7 @@ func floatCanonicalNaN(t *term, w int) *term {
 // `fcvtzs`/`fcvtzu` (toward zero, saturating, NaN to zero — the backends'
 // rule) at the integer's width.
 func (lo *oakLowering) floatConversion(target string, operand ast.Expression, width int) (*term, string, bool) {
-	return lo.floatConversionTrapping(target, operand, width, false)
-}
-
-// truncConversion lowers `{target}_trunc_{source}` from a float: the
-// conversion toward zero, and its trap. The C helper traps on NaN and on a
-// value outside the target's open interval (codegen/floats.go
-// floatIntegerBounds), as the native lowering does. The value on the other
-// paths is fcvtz*'s.
-func (lo *oakLowering) truncConversion(target string, operand ast.Expression, width int) (*term, string, bool) {
-	return lo.floatConversionTrapping(target, operand, width, true)
+	return lo.floatConversionTrapping(target, "", operand, width, false)
 }
 
 // truncRangeTrap is the 1-bit trap condition of a w-bit float x truncated
@@ -451,13 +441,31 @@ func truncRangeTrap(x *term, w, bits int, signed bool) *term {
 	return notBit(andBit(above, below))
 }
 
-func (lo *oakLowering) floatConversionTrapping(target string, operand ast.Expression, width int, trunc bool) (*term, string, bool) {
+// floatConversionTrapping lowers a conversion to or from a float. source
+// is the operand type a named conversion states (`{target}_{op}_{source}`),
+// empty for a constructor: the checker types the operand by it, so an
+// operand of literals is that type's constant, converted — `f32_round_f64(
+// 0.1)` rounds the f64 nearest 0.1, which is not always the f32 nearest
+// 0.1 — and an integer operand is lowered at that type's width. With trunc
+// (`{target}_trunc_{source}` from a float) the conversion toward zero
+// carries its trap: the C helper traps on NaN and on a value outside the
+// target's open interval (codegen/floats.go floatIntegerBounds), as the
+// native lowering does. The value on the other paths is fcvtz*'s.
+func (lo *oakLowering) floatConversionTrapping(target, source string, operand ast.Expression, width int, trunc bool) (*term, string, bool) {
 	targetBits, targetSigned, ok := contractBits(&ast.Identifier{Value: target})
 	if !ok {
 		return nil, fmt.Sprintf("conversion to %s", target), false
 	}
 	targetFloat := target == "f32" || target == "f64"
 	srcFloatWidth, srcFloat := lo.floatWidthOf(operand)
+	if source == "f32" || source == "f64" {
+		srcFloatWidth, srcFloat = 32, true
+		if source == "f64" {
+			srcFloatWidth = 64
+		}
+	} else if source == "" && lo.contextTyped(operand) {
+		return nil, contextTypedReason, false
+	}
 	if srcFloat && srcFloatWidth == 0 {
 		// A literal: it is the target's constant.
 		if !targetFloat {
@@ -482,6 +490,9 @@ func (lo *oakLowering) floatConversionTrapping(target string, operand ast.Expres
 		}
 	case targetFloat:
 		srcWidth, srcSigned, known := lo.operandContract(operand)
+		if source != "" {
+			srcWidth, srcSigned, known = contractBits(&ast.Identifier{Value: source})
+		}
 		if !known {
 			return nil, fmt.Sprintf("conversion to %s from an operand of unknown width", target), false
 		}
@@ -592,6 +603,9 @@ func (lo *oakLowering) lowerFloatOperands(leftExpr, rightExpr ast.Expression, fa
 		return nil, nil, 0, fmt.Sprintf("a floating-point operation at %d bits", width), false
 	}
 	operand := func(expr ast.Expression, own int) (*term, string, bool) {
+		if own == 0 && floatLiteralComposite(expr) {
+			return nil, floatLiteralCompositeReason, false
+		}
 		if own == 0 || own == width {
 			return lo.lower(expr, width)
 		}
@@ -608,6 +622,23 @@ func (lo *oakLowering) lowerFloatOperands(leftExpr, rightExpr ast.Expression, fa
 		return nil, nil, 0, reason, false
 	}
 	return left, right, width, "", true
+}
+
+// floatLiteralCompositeReason is why an operation over a conditional of
+// float literals is not lowered without the checker's types.
+const floatLiteralCompositeReason = "a conditional or block of float literals as an operand (the checker types it by its context, f64 by default; the checker's types are not attached)"
+
+// floatLiteralComposite reports a conditional, match, or block as a float
+// operand whose own width is not known: its arms are literals. It is not a
+// literal for its peer to type: the checker types it by the expected type
+// and as f64 where there is none, so `(c ? 0.1 | 2.5) - b` over an f32 b
+// is an f64 difference.
+func floatLiteralComposite(expr ast.Expression) bool {
+	switch expr.(type) {
+	case *ast.MatchExpression, *ast.BlockExpression:
+		return true
+	}
+	return false
 }
 
 // floatOperandWidth is one operand's own float width, 0 for a literal or a

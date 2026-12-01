@@ -153,6 +153,8 @@ func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 		{"scalar-widening", "no_wrap", 1, "4294967295"},
 		{"scalar-widening", "widen_add", 0, "checked scalar proof"},
 		{"scalar-widening", "wide", 0, "checked scalar proof"},
+		{"scalar-source-guard", "guarded_sum", 0, "checked scalar proof"},
+		{"scalar-source-guard", "boundary_sum", 1, "x=8 (assertion failed)"},
 		{"scalar-shifts", "guarded_shift", 0, "checked scalar proof"},
 		{"scalar-shifts", "boundary_shift", 1, "k=8 (shift count out of range: 8)"},
 		{"scalar-shifts", "guarded_assert", 0, "checked scalar proof"},

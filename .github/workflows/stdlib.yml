@@ -99,10 +99,10 @@ jobs:
         run: |
           go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|SortSearchBy|SortBudgetFallback|SortDedupMatchesGo|SortStableBy|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
           go run . test --run '^PropertySortAdversarial$' --seed 42 --runs 500 examples/testing
-          go test ./testrunner -run '^Test(DedupLawRejectsIncorrectPrefixes|StableSortLawRejectsIncorrectRecords)$' -count=1
-          go run . test --run '^(TestSortNestedPartitions|TestStableWorkspace|TestStableMergeRuns|TestStableMergePasses|(Test|Property)(RecordSearch|DedupRuns|StableRecords))$' --seed 42 --runs 500 examples/sort
+          go test ./testrunner -run '^Test(DedupLawRejectsIncorrectPrefixes|StableSortLawRejectsIncorrectRecords|ComparatorLawRejectsInconsistentOrders)$' -count=1
+          go run . test --run '^(TestSortNestedPartitions|TestStableWorkspace|TestStableMergeRuns|TestStableMergePasses|(Test|Property)(FirstTrue|RecordSearch|DedupRuns|StableRecords))$' --seed 42 --runs 500 examples/sort
           go run . test --sim '^Sim(RecordSearch|DedupBatches|StableBatches)$' --seed 42 --runs 500 examples/sort
-          go run . test --sanitize --fuzz '^Fuzz(RecordSearch|HeapSortWindow|SortSpanWindow|DedupRuns|StableRecords)$' --seed 42 --runs 1000 examples/sort
+          go run . test --sanitize --fuzz '^Fuzz(FirstTrue|RecordSearch|HeapSortWindow|SortSpanWindow|DedupRuns|StableRecords)$' --seed 42 --runs 1000 examples/sort
           go run . prove spec/oak/stdlib_varint
           go run . test --run '^(Test|Property)SignedVarint' --seed 42 --runs 300 examples/varint
           go run . test --sim '^SimSignedVarintStream$' --seed 42 --runs 500 examples/varint
@@ -127,6 +127,10 @@ jobs:
           go run . test examples/kernels
       - name: Test intrusive
         run: go test ./compiler -run 'TestE2EStdlibIntrusive' -count=1 && go run . test examples/intrusive
+      - name: Check generated grapheme properties
+        run: |
+          python3 stdlib/generate_grapheme.py
+          git diff --exit-code -- stdlib/grapheme.oak
       - name: Test grapheme
         run: go test ./compiler -run 'TestE2EStdlibGrapheme' -count=1
       - name: Check generated normalization tables

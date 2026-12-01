@@ -10696,7 +10696,18 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			// its context works at its operand's width and is then widened:
 			// `^x` over a u8 is at most 255 in a u64 context.
 			if _, isFloat := lo.floatWidthOf(e.Right); !isFloat {
-				if w, signed, scalar := lo.operandContract(e.Right); scalar && w > 1 && w < width {
+				w, signed, scalar := lo.valueContract(e.Right)
+				if !scalar && !contextualScalar(e.Right) {
+					// Not a literal the context types: an operand whose
+					// type is not known has no width to negate at. The
+					// context's width negated `-u16_trapping_add(c, c)` at
+					// 32 bits in a u32 result.
+					return nil, "a negation or complement of an operand of unknown type", false
+				}
+				if scalar && w > 1 && w < width {
+					if lo.contextTyped(e.Right) {
+						return nil, contextTypedReason, false
+					}
 					narrow, reason, ok := lo.lower(e, w)
 					if !ok {
 						return nil, reason, false
@@ -10906,9 +10917,9 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 					// saturates, as fcvtz* does), or a float rounded to
 					// another width (round).
 					if op == "trunc" && floatSource && !floatTarget {
-						return lo.truncConversion(t, e.Arguments[0], width)
+						return lo.floatConversionTrapping(t, src, e.Arguments[0], width, true)
 					}
-					return lo.floatConversion(t, e.Arguments[0], width)
+					return lo.floatConversionTrapping(t, src, e.Arguments[0], width, false)
 				case op == "saturating" && !floatSource && !floatTarget && len(e.Arguments) == 1:
 					return lo.saturatingConversion(t, src, e.Arguments[0], width)
 				case op == "trunc" || op == "bits":
@@ -10922,7 +10933,15 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			// operand's signedness, narrowing keeps the low bits; then the
 			// converted value sits in the context at the target's signedness.
 			var converted *term
-			if srcWidth, srcSigned, known := lo.operandContract(e.Arguments[0]); known {
+			srcWidth, srcSigned, known := lo.operandContract(e.Arguments[0])
+			if _, _, source, named := typechecker.ConversionParts(ident.Value); named {
+				// A named conversion states its operand's type, and the
+				// checker types the operand by it.
+				srcWidth, srcSigned, known = contractBits(&ast.Identifier{Value: source})
+			} else if lo.contextTyped(e.Arguments[0]) {
+				return nil, contextTypedReason, false
+			}
+			if known {
 				operand, reason, ok := lo.lower(e.Arguments[0], srcWidth)
 				if !ok {
 					return nil, reason, false
@@ -10988,6 +11007,9 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			if w == 0 {
 				w = width
 			}
+			if w < width && lo.contextTyped(e) {
+				return nil, contextTypedReason, false
+			}
 			left, reason, okL := lo.lower(e.Left, w)
 			if !okL {
 				return nil, reason, false
@@ -11044,10 +11066,14 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		// width it never wrapped: a theorem false at x = 4294967295 was
 		// decided, and a certificate agreed.
 		w, signed, scalar := lo.operandContract(e)
-		if !scalar && (typedComposite(e.Left) || typedComposite(e.Right)) {
+		if !scalar && !(contextualScalar(e.Left) && contextualScalar(e.Right)) {
+			// Only an expression of literals takes the context's width.
 			return nil, "an arithmetic operand with unknown result width", false
 		}
 		if scalar && w > 1 && w < width {
+			if lo.contextTyped(e) {
+				return nil, contextTypedReason, false
+			}
 			narrow, reason, ok := lo.lower(e, w)
 			if !ok {
 				return nil, reason, false
@@ -11457,6 +11483,49 @@ func contextualScalar(expr ast.Expression) bool {
 	}
 }
 
+// contextTypedReason is why a body with a context-typed operand is not
+// lowered.
+const contextTypedReason = "a conditional or block operand the checker types by its context (the checker's types are not attached)"
+
+// contextTyped reports an operand whose type the checker takes from the
+// expected type of its context rather than from the operand itself: a
+// conditional, match, or block (typechecker.checkMatchExpressionContext
+// returns the expected type; its arms widen one by one), reached through
+// the operators that hand their own expected type down — negation and
+// complement, and the left operand of an arithmetic, bitwise, or shift
+// operator (the right one when the left is built of literals, which is
+// then checked second). Without the checker's record of that type the
+// arms' own type is a guess: `-(b ? a | a)` over u8 in a u16 result is
+// negated at 16 bits, and at 8 bits it is another value. An operation over
+// such an operand that would be lowered narrower than its context is
+// therefore not lowered at all. With the checker's types attached the
+// record answers and nothing is context-typed here.
+func (lo *oakLowering) contextTyped(expr ast.Expression) bool {
+	if lo.checkedTypes != nil {
+		if _, recorded := lo.checkedScalar(expr); recorded {
+			return false
+		}
+	}
+	switch e := expr.(type) {
+	case *ast.MatchExpression:
+		return true
+	case *ast.BlockExpression:
+		result := e.Result()
+		return result != nil && lo.contextTyped(result)
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "^") && lo.contextTyped(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			if typechecker.IsLiteralOnlyExpression(e.Left) && !typechecker.IsLiteralOnlyExpression(e.Right) {
+				return lo.contextTyped(e.Right)
+			}
+			return lo.contextTyped(e.Left)
+		}
+	}
+	return false
+}
+
 func typedComposite(expr ast.Expression) bool {
 	switch expr.(type) {
 	case *ast.BlockExpression, *ast.MatchExpression:
@@ -11574,8 +11643,13 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		// that width: `a < b` over i32 and i64 compares 64-bit values. The
 		// left operand's contract alone compared at 32 bits. A shift keeps
 		// its left operand's type; the count's width does not widen it.
+		// An operand without a contract takes its peer's only when it is
+		// built of literals, which the checker types by the peer. Any
+		// other operand of unknown type leaves the operation's width
+		// unknown: taking the peer's computed `i8_trunc_i16(a) *
+		// i16_trapping_add(a, a)` at 8 bits.
 		lw, ls, lok := lo.valueContract(e.Left)
-		if !lok && typedComposite(e.Left) {
+		if !lok && !contextualScalar(e.Left) {
 			return 0, false, false
 		}
 		if e.Operator == "<<" || e.Operator == ">>" {
@@ -11585,7 +11659,7 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 			return lo.valueContract(e.Right)
 		}
 		rw, rs, rok := lo.valueContract(e.Right)
-		if !rok && typedComposite(e.Right) {
+		if !rok && !contextualScalar(e.Right) {
 			return 0, false, false
 		}
 		switch {
@@ -11638,6 +11712,15 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 			}
 			if w, signed, ok := contractBits(ident); ok && len(e.Arguments) == 1 {
 				return w, signed, true
+			}
+			if prim, op, _, isArithmetic := typechecker.ArithmeticParts(ident.Value); isArithmetic && len(e.Arguments) == 2 {
+				// The saturating and trapping forms yield the named type
+				// (docs/spec/20-types.md section 11.1a); the checked form
+				// a Result.
+				if op == "checked" {
+					return 0, false, false
+				}
+				return contractBits(&ast.Identifier{Value: prim})
 			}
 			if typechecker.FloatIntrinsicName(ident.Value) {
 				switch ident.Value {

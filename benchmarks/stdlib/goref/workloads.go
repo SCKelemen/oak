@@ -884,6 +884,16 @@ func sumBitPositions(data []byte, invert byte) uint64 {
 }
 
 func init() {
+	var ascii string
+	var graphemeCount *workload
+	graphemeCount = register("grapheme/count_ascii_crlf", "go", func(scale float64) {
+		ascii = strings.Repeat("ready 12345678\r\n", scaled(scale, 4096))
+		graphemeCount.items = uint64(len(ascii))
+		graphemeCount.bytes = graphemeCount.items
+	}, func() uint64 {
+		return uint64(len(ascii) - strings.Count(ascii, "\r\n"))
+	})
+
 	var urls []string
 	var parseURLs *workload
 	parseURLs = register("url/parse_ipv6", "go", func(scale float64) {
@@ -930,6 +940,7 @@ func init() {
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })
 	register("sort/lower_bound_by", "go", sortSetup, sortLowerBound)
+	register("sort/first_true", "go", sortSetup, sortLowerBound)
 	register("sort/dedup_unique", "go", sortSetup, func() uint64 { return sortDedup(false) })
 	register("sort/dedup_groups", "go", sortSetup, func() uint64 { return sortDedup(true) })
 	register("sort/stable_random", "go", sortSetup, func() uint64 { return sortStable(sortRecords) })

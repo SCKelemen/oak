@@ -15,7 +15,7 @@ import (
 	"github.com/SCKelemen/oak/stdlib"
 )
 
-// Every run writes all five result indices for each query. Reporting a mismatching
+// Every run writes all six result indices for each query. Reporting a mismatching
 // answer kills a mutant. A failed build, trap or truncated output fails the test.
 const recordSearchDriver = `package main
 import("sort")
@@ -36,7 +36,7 @@ main: (): i32 {
       j: u32 = 0
       while j < len(view(&keys)) {
         at: u32 = sort.sort_lower_bound_by(window, keys[j], compare_key)
-        base: u32 = u32(5)*j
+        base: u32 = u32(6)*j
         result[base] = u8_trunc_u32(at)
         hit: Option[u32] = sort.sort_search_by(window, keys[j], compare_key)
         result[base+u32(1)] = hit ? | .Some(i) => u8_trunc_u32(i) | .None => u8(255)
@@ -44,6 +44,9 @@ main: (): i32 {
         bounds: sort.SortRange = sort.sort_equal_range_by(window, keys[j], compare_key)
         result[base+u32(3)] = u8_trunc_u32(bounds.start)
         result[base+u32(4)] = u8_trunc_u32(bounds.end)
+        key: u16 = keys[j]
+        first: u32 = sort.sort_first_true(len(window), fn(i: u32): Bool = window[i] >= u32(key))
+        result[base+u32(5)] = u8_trunc_u32(first)
         j = j + u32(1)
       }
       !host.host_write_all(host.host_stdout(), view(&result)) ? { return i32(1) }
@@ -76,7 +79,7 @@ func TestE2EStdlibSortSearchByMatchesGo(t *testing.T) {
 		queries = append(queries, fmt.Sprint(key))
 	}
 	driver := fmt.Sprintf(recordSearchDriver, len(ids), len(ids), strings.Join(values, ", "),
-		len(keys), len(keys), strings.Join(queries, ", "), 5*len(keys))
+		len(keys), len(keys), strings.Join(queries, ", "), 6*len(keys))
 	var want []byte
 	for start := 0; start <= len(ids); start += 4 {
 		for end := start; end <= len(ids); end++ {
@@ -89,13 +92,15 @@ func TestE2EStdlibSortSearchByMatchesGo(t *testing.T) {
 					hit = byte(at)
 				}
 				upper := sort.Search(end-start, func(i int) bool { return ids[start+i] > uint32(key) })
-				want = append(want, byte(at), hit, byte(upper), byte(at), byte(upper))
+				want = append(want, byte(at), hit, byte(upper), byte(at), byte(upper), byte(at))
 			}
 		}
 	}
 
 	for _, tc := range []struct{ name, old, replacement string }{
 		{name: "library"},
+		{"predicate_ignores_first", "predicate(mid) ?", "mid != u32(0) && predicate(mid) ?"},
+		{"predicate_ignores_last", "predicate(mid) ?", "mid != n - u32(1) && predicate(mid) ?"},
 		{"skip_equals", "| order == Ordering.Less", "| order != Ordering.Greater"},
 		{"upper_stops_at_equal", "upper ? order != Ordering.Greater", "upper ? order == Ordering.Less"},
 		{"skip_short_tail", "while end < limit && compare(items[end]", "while end < limit && end + u32(1) < limit && compare(items[end]"},
@@ -129,11 +134,53 @@ func TestE2EStdlibSortSearchByMatchesGo(t *testing.T) {
 			}
 			for i := range want {
 				if got[i] != want[i] {
-					t.Fatalf("query %d, result byte %d: got %d, want %d", i/5, i%5, got[i], want[i])
+					t.Fatalf("query %d, result byte %d: got %d, want %d", i/6, i%6, got[i], want[i])
 				}
 			}
-			t.Logf("matched Go on %d queries", len(want)/5)
+			t.Logf("matched Go on %d queries", len(want)/6)
 		})
+	}
+}
+
+// The domain is virtual, so even the maximum length costs only the probes.
+// Count actual callback entries in both the interpreter and compiled program.
+func TestE2EStdlibSortSearchByIndexProbes(t *testing.T) {
+	const program = `package main
+import("sort")
+check: (n: u32, cut: u32): () {
+  count: [1]u32
+  calls: [*]u32 = span(&count)
+  at: u32 = sort.sort_first_true(n, fn(i: u32): Bool {
+    assert(i < n)
+    calls[0] = calls[0] + u32(1)
+    i >= cut
+  })
+  assert(at == (cut < n ? cut | n))
+  assert(calls[0] <= u32(32))
+  assert(n != u32(0) || calls[0] == u32(0))
+}
+main: (): i32 {
+  check(u32(0), u32(0))
+  width: u32 = 0
+  while width < u32(32) {
+    n: u32 = u32(1) << width
+    check(n-u32(1), n)
+    check(n, u32(0))
+    check(n, n/u32(2))
+    check(n+u32(1), n)
+    width = width + u32(1)
+  }
+  check(u32(0xffffffff), u32(0xffffffff))
+  check(u32(0xffffffff), u32(0xfffffffe))
+  check(u32(0xffffffff), u32(0))
+  42
+}`
+	dir := writeModule(t, map[string]string{"oak.mod": "module example.com/firsttrue\n", "main.oak": program})
+	if got := interpretModule(t, dir); got != 42 {
+		t.Fatalf("interpreter returned %d", got)
+	}
+	if got, abnormal := buildPackageAndRun(t, New().WithPackageDir(dir)); abnormal || got != 42 {
+		t.Fatalf("compiled search returned (%d, abnormal=%v)", got, abnormal)
 	}
 }
 

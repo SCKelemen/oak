@@ -293,15 +293,14 @@ syn_leaf_indices: (sx: []u32): u32 = sx[u32(9)]
 syn_variants: (sx: []u32): u32 = sx[u32(10)]
 
 syn_params_at: (sx: []u32): u32 = SYN_HEADER + syn_functions(sx) * SYN_FUNC_WORDS
+// The syntax serializers append each function's parameter rows in directory order.
+// A trailing zero-parameter function starts at the end of the parameter table.
 syn_param_total: (sx: []u32): u32 {
-  params: u32 = 0
-  f: u32 = 0
   n: u32 = syn_functions(sx)
-  while f < n {
-    params = params + sx[SYN_HEADER + f * SYN_FUNC_WORDS + u32(1)]
-    f = f + u32(1)
+  n == u32(0) ? { u32(0) } | {
+    last: u32 = n - u32(1)
+    fn_param_start(sx, last) + fn_param_count(sx, last)
   }
-  params
 }
 syn_types_at: (sx: []u32): u32 = syn_params_at(sx) + syn_param_total(sx) * SYN_PARAM_WORDS
 syn_type_leaves_at: (sx: []u32): u32 = syn_types_at(sx) + syn_types(sx) * SYN_TYPE_WORDS

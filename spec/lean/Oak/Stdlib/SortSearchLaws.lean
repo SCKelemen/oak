@@ -51,42 +51,80 @@ private theorem probe (xs : Array UInt32) (key : UInt16) (upper : Bool) (lo hi :
       simp only [UInt16.toNat_toUInt32] at le gt
       cases upper <;> simp [less, eq, threshold, Nat.not_lt.mpr le, Nat.not_lt.mpr gt] <;> rfl
 
-private theorem bound_loop_spec (xs : Array UInt32) (key : UInt16) (upper : Bool) (cut : UInt32)
-    (partition : ∀ i, i < xs.size → ((xs.getD i 0).toNat < threshold key upper ↔ i < cut.toNat))
+private abbrev midpoint (lo hi : UInt32) := lo + (hi - lo) / 2
+
+-- Both extracted loops keep the cut in [lo, hi]. The step contract gives
+-- the predicate an in-bounds index even when the cut itself is past the end.
+private theorem bisect_to (n : Nat) (cut : UInt32)
+    (run : UInt32 → UInt32 → Nat → Option (UInt32 × UInt32))
+    (stop : ∀ i f, run i i (f+1) = some (i, i))
+    (step : ∀ lo hi f, lo < hi → (midpoint lo hi).toNat < n →
+      run lo hi (f+1) = if (midpoint lo hi).toNat < cut.toNat
+        then run (midpoint lo hi + 1) hi f else run lo (midpoint lo hi) f)
     (steps : Nat) (lo hi : UInt32) (left : lo.toNat ≤ cut.toNat) (right : cut.toNat ≤ hi.toNat)
-    (inside : hi.toNat ≤ xs.size) (width : hi.toNat - lo.toNat < 2^steps) :
-    boundLoop xs key upper lo hi (steps + 1) = some (cut, cut) := by
+    (inside : hi.toNat ≤ n) (width : hi.toNat - lo.toNat < 2^steps) :
+    run lo hi (steps + 1) = some (cut, cut) := by
   induction steps generalizing lo hi with
   | zero =>
     simp only [Nat.pow_zero] at width
     have el : lo = cut := UInt32.toNat_inj.mp (by omega)
     have er : hi = cut := UInt32.toNat_inj.mp (by omega)
     subst lo; subst hi
-    simp [oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1]
+    exact stop cut 0
   | succ steps ih =>
     by_cases h : lo < hi
-    · let mid := lo + (hi - lo) / 2
-      have hlt := UInt32.lt_iff_toNat_lt.mp h
-      have hm : mid.toNat = lo.toNat + (hi.toNat - lo.toNat) / 2 :=
-        mid_nat lo hi (UInt32.le_iff_toNat_le.mpr (by omega))
-      have hmhi : mid.toNat < hi.toNat := by omega
-      have hp := partition mid.toNat (by omega)
-      have hs := toNat_succ mid (by have := hi.toNat_lt; omega)
+    · have hlt := UInt32.lt_iff_toNat_lt.mp h
+      have hm := mid_nat lo hi (UInt32.le_iff_toNat_le.mpr (by omega))
+      change (midpoint lo hi).toNat = _ at hm
+      have hmhi : (midpoint lo hi).toNat < hi.toNat := by omega
+      have hs := toNat_succ (midpoint lo hi) (by have := hi.toNat_lt; omega)
       rw [Nat.pow_succ] at width
-      rw [probe xs key upper lo hi h]
-      change (if (xs.getD mid.toNat 0).toNat < threshold key upper then _ else _) = _
+      rw [step lo hi _ h (by omega)]
       split
-      · rename_i before
-        have := hp.mp before
-        exact ih (mid+1) hi (by omega) right inside (by omega)
-      · rename_i after
-        have := mt hp.mpr after
-        exact ih lo mid left (by omega) (by omega) (by omega)
+      · exact ih _ hi (by omega) right inside (by omega)
+      · exact ih lo _ left (by omega) (by omega) (by omega)
     · rw [UInt32.lt_iff_toNat_lt] at h
       have el : lo = cut := UInt32.toNat_inj.mp (by omega)
       have er : hi = cut := UInt32.toNat_inj.mp (by omega)
       subst lo; subst hi
-      simp [oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1]
+      exact stop cut _
+
+private theorem bound_loop_spec (xs : Array UInt32) (key : UInt16) (upper : Bool) (cut : UInt32)
+    (partition : ∀ i, i < xs.size → ((xs.getD i 0).toNat < threshold key upper ↔ i < cut.toNat))
+    (steps : Nat) (lo hi : UInt32) (left : lo.toNat ≤ cut.toNat) (right : cut.toNat ≤ hi.toNat)
+    (inside : hi.toNat ≤ xs.size) (width : hi.toNat - lo.toNat < 2^steps) :
+    boundLoop xs key upper lo hi (steps + 1) = some (cut, cut) := by
+  apply bisect_to xs.size cut (boundLoop xs key upper) _ _ steps lo hi left right inside width
+  · intro i f
+    simp [oak_apply__sort_ubound_ufrom_uu32_uu16__compare__sort_ucompare_ukey.loop1]
+  · intro lo hi f h hm
+    rw [probe xs key upper lo hi h]
+    simp only [midpoint] at hm ⊢
+    simp only [partition _ hm]
+
+/-- A Boolean table represents the outcome of an arbitrary pure index
+predicate. For every false prefix and true suffix, the extracted search
+returns their boundary using at most 32 probes and a final loop check. -/
+theorem first_true_spec (flags : Array Bool) (cut : UInt32)
+    (fits : flags.size < 2^32) (bound : cut.toNat ≤ flags.size)
+    (partition : ∀ i, i < flags.size → flags.getD i false = decide (cut.toNat ≤ i)) :
+    sort_first_true_flags flags 33 = some cut := by
+  have n := ofNat_exact flags.size fits
+  have loop := bisect_to flags.size cut (oak_name__0clos_u0_usort_ufirst_utrue.loop1 flags)
+    (by intro i f; simp [oak_name__0clos_u0_usort_ufirst_utrue.loop1])
+    (by
+      intro lo hi f h hm
+      rw [oak_name__0clos_u0_usort_ufirst_utrue.loop1]
+      simp only [h, decide_true, ↓reduceIte, oak_name__0clos_ulit_u0, pure_bind]
+      simp only [midpoint] at hm ⊢
+      rw [partition _ hm]
+      by_cases before : (lo + (hi - lo) / 2).toNat < cut.toNat
+      · simp only [before, Nat.not_le.mpr before, decide_false, Bool.false_eq_true, ↓reduceIte]
+        rfl
+      · simp only [before, Nat.le_of_not_gt before, decide_true, ↓reduceIte]
+        rfl)
+    32 0 flags.size.toUInt32 (by simp) (by omega) (by omega) (by omega)
+  simp [sort_first_true_flags, oak_name__0clos_u0_usort_ufirst_utrue, loop]
 
 /-- Linear reference index of the first element greater than or equal to the key. -/
 def firstGE (xs : Array UInt32) (key : UInt16) : Nat :=

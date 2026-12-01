@@ -202,6 +202,16 @@ func TestScalarEvidenceAndInductionReplay(t *testing.T) {
 				t.Fatal("accepted the old obligations for new widths")
 			}
 		}
+		if name == "widen_add" {
+			// Keep the parameter and output widths; only the inner addition wraps earlier.
+			narrow := source
+			narrow.Text = strings.Replace(source.Text, "u32(x) + u32(1)", "u16(x) + u16(1)", 1)
+			rebound := ev
+			rebound.SourceSHA256 = digest(narrow.Text)
+			if _, err := ReplayEvidence(narrow, name, rebound, 1, checkLRAT); err == nil || !strings.Contains(err.Error(), "wrong obligation") {
+				t.Fatalf("replayed evidence after changing the adder width: %v", err)
+			}
+		}
 		if _, err := ReplayEvidence(source, name+"x", ev, 1, checkLRAT); err == nil {
 			t.Fatal("wrong theorem")
 		}

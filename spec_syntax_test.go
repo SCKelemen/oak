@@ -2,11 +2,13 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/codegen/lean"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/discipline"
 	"github.com/SCKelemen/oak/prove"
@@ -83,6 +85,7 @@ func TestOakSyntaxAgrees(t *testing.T) {
 					x, _ := strconv.ParseUint(fields[5+i], 10, 32)
 					got[i] = uint32(x)
 				}
+				checkParameterDirectory(t, names[index], got)
 				want, ok := prove.GoSyntax(model, names[index])
 				if !ok {
 					// The Oak side takes more than the Go serializer where a
@@ -120,5 +123,84 @@ func TestOakSyntaxAgrees(t *testing.T) {
 			}
 			t.Logf("%d of %d pending theorems compared", len(seen), len(names))
 		})
+	}
+}
+
+// Function parameter starts are prefix sums. The Oak reader uses the last row's
+// end as the parameter table size, including when that row has no parameters.
+func checkParameterDirectory(t *testing.T, name string, words []uint32) {
+	t.Helper()
+	const header, row = 16, 8
+	if len(words) < header || uint64(words[0]) > uint64((len(words)-header)/row) {
+		t.Fatalf("%s: truncated syntax function directory", name)
+	}
+	var params uint64
+	for f := 0; f < int(words[0]); f++ {
+		off := header + f*row
+		if uint64(words[off]) != params {
+			t.Fatalf("%s: function %d starts at parameter %d, want %d", name, f, words[off], params)
+		}
+		params += uint64(words[off+1])
+	}
+	// These are the wire section widths from asm/syntax.go. Check that the
+	// directory leads all the way to the end of the actual serialized table.
+	total := uint64(header) + uint64(words[0])*row + params*4 + uint64(words[6])*8 +
+		uint64(words[7])*2 + uint64(words[8])*2 + uint64(words[10])*3 + uint64(words[9]) +
+		uint64(words[1])*8 + uint64(words[2])
+	if total != uint64(len(words)) {
+		t.Fatalf("%s: directory and section counts imply %d words, got %d", name, total, len(words))
+	}
+}
+
+func TestOakSyntaxParameterDirectoryProof(t *testing.T) {
+	leanBin := leanBinary(t)
+	model, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const namespace = "Oak.ParameterDirectory"
+	worker, err := lean.Emit(model.Tree.Root, model.TypeChecker, namespace, map[string]bool{"syn_param_total": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := os.ReadFile(filepath.Join("benchmarks", "solver", "SyntaxParameterDirectory.lean"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "ParameterDirectory.lean")
+	if err := os.WriteFile(path, append([]byte(worker), proof...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(t.Context(), leanBin, path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("parameter directory proof: %v\n%s", err, out)
+	}
+	if err := cnfAxiomAudit(string(out), namespace, []string{"parameter_total"}); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func TestOakSyntaxParameterEdges(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "mixed.oak")
+	source := `pair: (x: u32, y: u32): u32 = x + y
+zero: (): u32 = 0
+unary: (x: u32): u32 = x
+mixed: theorem (x: u32) = pair(unary(x), zero()) == x
+mixed_refuted: theorem (x: u32) = pair(unary(x), zero()) == x + u32(1)
+mixed_trap: theorem (x: u32) = pair(unary(x), zero()) == x / x
+`
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, solver := range []string{"self", "go"} {
+		code, out := oak(t, "prove", "--solver", solver, "--cross", "none", file)
+		if code != 1 {
+			t.Fatalf("%s exit %d: %s", solver, code, out)
+		}
+		for _, row := range []string{"decided   mixed:", "refuted   mixed_refuted: counterexample x=0", "refuted   mixed_trap: the body traps at x=0"} {
+			if !strings.Contains(out, row) {
+				t.Errorf("%s missing %q in:\n%s", solver, row, out)
+			}
+		}
 	}
 }

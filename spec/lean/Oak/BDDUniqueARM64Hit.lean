@@ -21,7 +21,7 @@ def occupiedOps : List (Nat × Op) :=
 theorem occupiedDecode : decoded image occupiedPCs = some occupiedOps := by decide +kernel
 def selected (r : Registers) (mask e hash : UInt32) :=
   put (put (put r 11 mask) 27 (e &&& mask)) 12 (e ^^^ hash)
-private def occupied (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
+def occupied (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
   block code mem occupiedPCs 8 66 r
 private theorem select {r : Registers} {mem : Memory} {e mask hash : UInt32}
     (bucket : read r 26#5 = e) (live : e ≠ 0) (finger : (e ^^^ hash) ≤ mask)
@@ -42,7 +42,7 @@ theorem lowDecode : decoded image (fieldPCs 73) = some (fieldOps 73 8 7) := by d
 theorem highDecode : decoded image (fieldPCs 80) = some (fieldOps 80 12 22) := by decide +kernel
 def checked (r : Registers) (base n value : UInt32) :=
   put (put (put r 12 base) 12 (base+n)) 12 value
-private def fieldAt (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (r : Registers) :=
+def fieldAt (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (r : Registers) :=
   block code mem (fieldPCs p) p (p+7) r
 private theorem checkField {r : Registers} {mem : Memory} {p off : Nat} {w : Reg} {base n value : UInt32}
     (ops : decoded image (fieldPCs p) = some (fieldOps p off w))
@@ -56,14 +56,14 @@ private theorem checkField {r : Registers} {mem : Memory} {p off : Nat} {w : Reg
   simp (disch := decide) [guard,fieldOps,List.foldlM,step,operand,holds,read_put,load_put_other,
     field,node,safe,cell,other,real,want,checked,-UInt32.toNat_add]
 
-private def leavePCs := [87,88,89,93,0,1]
+def leavePCs := [87,88,89,93,0,1]
 private def leaveOps : List (Nat × Op) :=
   [(87,.shiftOne 12 27),(88,.xor 25 12 6),(89,.jump 93),(93,.jump 0),
    (0,.allOnes 11),(1,.branch 25 (.word 11) .ne 94)]
 private theorem leaveDecode : decoded image leavePCs = some leaveOps := by decide +kernel
 private def finished (r : Registers) (n flip : UInt32) :=
   put (put (put r 12 (n <<< (1:UInt32))) 25 ((n <<< (1:UInt32)) ^^^ flip)) 11 NONE
-private def leave (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
+def leave (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
   block code mem leavePCs 87 94 r
 private theorem leave_edge {r : Registers} {mem : Memory} {n flip : UInt32}
     (node : read r 27#5 = n) (sign : read r 6#5 = flip) (done : (n <<< (1:UInt32)) ^^^ flip ≠ NONE) :
@@ -98,11 +98,14 @@ private theorem runStep {k : Nat} {origin : BitVec 64} {s t : Oak.AArch64NestedC
 /-- `origin` is the address of the common return tail. The relative PC after
 RET denotes precisely the incoming link. Arbitrary saved values do not affect
 X0 or the link, and the incoming frame is released. -/
-theorem epilogue_returns (origin : BitVec 64) (mem : Memory) (sp : Nat) (r : Registers)
+theorem epilogue_restores (origin : BitVec 64) (mem : Memory) (sp : Nat) (r : Registers)
     (aligned : sp % 16 = 0) (room : sp+80 < 2^64) :
     ∃ out, epilogue image origin mem sp r = some out ∧
       out.regs 0 = (read r 25#5).toBitVec.zeroExtend 64 ∧ out.sp = sp+80 ∧
-      origin+out.pc = r 30 ∧ out.mem = mem := by
+      origin+out.pc = r 30 ∧ out.mem = mem ∧
+      (∀ i : Nat, i<9 → out.regs (BitVec.ofNat 5 (19+i)) =
+        Oak.AArch64SpillMemory.loadBytes 8 mem (sp+8*i)) ∧
+      out.regs 28#5 = r 28#5 ∧ out.regs 29#5 = r 29#5 ∧ out.regs 30#5 = r 30#5 := by
   unfold epilogue
   rw [epilogueDecode]
   simp only [Option.bind_eq_bind,Option.bind_some]
@@ -114,12 +117,24 @@ theorem epilogue_returns (origin : BitVec 64) (mem : Memory) (sp : Nat) (r : Reg
       conv => lhs; simp (disch := omega) [Oak.AArch64NestedCall.execute,Oak.AArch64NestedCall.advance,
         Oak.AArch64NestedCall.validAccess,aligned]
       all_goals split <;> first | omega | rfl
-  refine ⟨_,rfl,?_,rfl,?_,rfl⟩
+  refine ⟨_,rfl,?_,rfl,?_,rfl,?_,?_,?_,?_⟩
   · simp [ARM64Key.read,Oak.AArch64BitwiseFunction.readW,Oak.AArch64BitwiseFunction.writeW,
       Oak.AArch64SpillMemory.writeReg,BitVec.extractLsb'_setWidth_of_le (by decide : 0+32≤64)]
   · simp [Oak.AArch64BitwiseFunction.readX,Oak.AArch64SpillMemory.writeReg,
       Oak.AArch64BitwiseFunction.writeW]
     rw [BitVec.add_comm,BitVec.sub_add_cancel]
+  · intro i hi
+    have choices : i=0 ∨ i=1 ∨ i=2 ∨ i=3 ∨ i=4 ∨ i=5 ∨ i=6 ∨ i=7 ∨ i=8 := by omega
+    rcases choices with h|h|h|h|h|h|h|h|h <;> subst i <;> rfl
+  all_goals rfl
+
+theorem epilogue_returns (origin : BitVec 64) (mem : Memory) (sp : Nat) (r : Registers)
+    (aligned : sp % 16 = 0) (room : sp+80 < 2^64) :
+    ∃ out, epilogue image origin mem sp r = some out ∧
+      out.regs 0 = (read r 25#5).toBitVec.zeroExtend 64 ∧ out.sp = sp+80 ∧
+      origin+out.pc = r 30 ∧ out.mem = mem := by
+  obtain ⟨out,run,result,stack,ret,frame,_⟩ := epilogue_restores origin mem sp r aligned room
+  exact ⟨out,run,result,stack,ret,frame⟩
 
 inductive Column where | var | low | high deriving DecidableEq
 namespace Column
@@ -187,7 +202,8 @@ private theorem reachReturn {l a mem r h hash} (live : ARM64Probe.Live l a mem r
     (view : NodeView l a mem r (entry l a h &&& l.umask))
     (done : ((entry l a h &&& l.umask) <<< (1:UInt32)) ^^^ read r 6#5 ≠ NONE) :
     ∃ out, matchedPath image mem r = some out ∧
-      read out 25#5 = ((entry l a h &&& l.umask) <<< (1:UInt32)) ^^^ read r 6#5 ∧ out 30#5 = r 30#5 := by
+      read out 25#5 = ((entry l a h &&& l.umask) <<< (1:UInt32)) ^^^ read r 6#5 ∧
+      out 28#5=r 28#5 ∧ out 29#5=r 29#5 ∧ out 30#5=r 30#5 := by
   let e := entry l a h
   let n := e &&& l.umask
   let rd := ARM64Probe.loaded r l.unique_at (l.unique_at+h) e
@@ -232,7 +248,9 @@ private theorem reachReturn {l a mem r h hash} (live : ARM64Probe.Live l a mem r
     have first : ARM64Probe.header image mem r = some rd := ARM64Probe.load_header live
     simp only [first,sel,varRun,lowRun,highRun,Option.bind_eq_bind,Option.bind_some]
     exact last
-  · simpa [finished,raw_put] using hf 30#5 (by decide)
+  · exact ⟨by simpa [finished,raw_put] using hf 28#5 (by decide),
+      by simpa [finished,raw_put] using hf 29#5 (by decide),
+      by simpa [finished,raw_put] using hf 30#5 (by decide)⟩
 
 /-- The mask, decoded index, and passing fingerprint follow from the interner's
 representation invariant and agreement on the normalized triple. -/
@@ -252,7 +270,7 @@ theorem Match.of_state {l old a h v lo hi} (s : Oak.BDDUnique.State l old a)
   exact ⟨(mt (s.empty idx).mp occupied),finger,node ▸ slot.2.2.1,node ▸ vars.trans var,
     node ▸ lows.trans low,node ▸ highs.trans high⟩
 
-private theorem finished_ne {l n flip} (g : Geometry l) (valid : n<l.cap) (bit : flip ≤ (1 : UInt32)) :
+theorem finished_ne {l n flip} (g : Geometry l) (valid : n<l.cap) (bit : flip ≤ (1 : UInt32)) :
     (n <<< (1:UInt32)) ^^^ flip ≠ NONE := by
   intro eq
   have small := g.cap
@@ -290,18 +308,29 @@ def returning (code : Array (BitVec 32)) (mem : Memory) (origin : BitVec 64) (sp
   let finished ← matchedPath code mem r
   epilogue code origin mem sp finished
 
+/-- Values at the end of the matched-node path: X19–X27 are loaded
+from the actual incoming frame, and X28–X30 survive the path in registers. -/
+structure Reloaded (m : Memory) (sp : Nat) (before after : Registers) : Prop where
+  slots : ∀ i : Nat, i<9 → after (BitVec.ofNat 5 (19+i)) =
+    Oak.AArch64SpillMemory.loadBytes 8 m (sp+8*i)
+  x28 : after 28#5=before 28#5
+  x29 : after 29#5=before 29#5
+  link : after 30#5=before 30#5
+
 theorem live_hit {l a mem r h hash} (live : ARM64Probe.Live l a mem r h hash) (g : Geometry l)
     (hit : Match l a h hash (read r 3#5) (read r 7#5) (read r 22#5))
     (view : NodeView l a mem r (entry l a h &&& l.umask)) (bit : read r 6#5 ≤ 1)
     (origin : BitVec 64) (sp fuel : Nat) (aligned : sp%16=0) (room : sp+80<2^64) :
     let edge := ((entry l a h &&& l.umask) <<< (1:UInt32)) ^^^ read r 6#5
     (∃ out, returning image mem origin sp r = some out ∧ out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧
-      out.sp = sp+80 ∧ origin+out.pc = r 30#5 ∧ out.mem = mem) ∧
+      out.sp = sp+80 ∧ origin+out.pc = r 30#5 ∧ out.mem = mem ∧ Reloaded mem sp r out.regs) ∧
     Oak.CNFEmission.mk.loop1 l a (read r 3#5) (read r 6#5) (read r 7#5) (read r 22#5)
       hash h NONE (fuel+2) = some (a,h,edge) := by
-  obtain ⟨placed,run,edge,link⟩ := reachReturn live hit view (finished_ne g hit.node bit)
-  obtain ⟨out,finish,result,stack,ret,frame⟩ := epilogue_returns origin mem sp placed aligned room
-  refine ⟨⟨out,?_,edge ▸ result,stack,ret.trans link,frame⟩,source_hit g hit bit fuel⟩
+  obtain ⟨placed,run,edge,x28,x29,link⟩ := reachReturn live hit view (finished_ne g hit.node bit)
+  obtain ⟨out,finish,result,stack,ret,frame,slots,rest28,rest29,rest30⟩ :=
+    epilogue_restores origin mem sp placed aligned room
+  refine ⟨⟨out,?_,edge ▸ result,stack,ret.trans link,frame,
+    ⟨slots,rest28.trans x28,rest29.trans x29,rest30.trans link⟩⟩,source_hit g hit bit fuel⟩
   simp only [returning,run,Option.bind_eq_bind,Option.bind_some,finish]
 
 /-- The selected code region begins at the taken unequal-cofactor destination.
@@ -344,21 +373,22 @@ theorem next_homes {s r next} (h : Homes s r) (f : Frame r next) : Homes s next 
   ⟨(f.readAt _ (by decide)).trans h.var,(f.readAt _ (by decide)).trans h.sign,
    (f.readAt _ (by decide)).trans h.low,(f.readAt _ (by decide)).trans h.high,
    (f _ (by decide)).trans h.descriptor,(f _ (by decide)).trans h.arena,
-   (f.readAt _ (by decide)).trans h.length,(f _ (by decide)).trans h.link⟩
+   (f.readAt _ (by decide)).trans h.length,(f _ (by decide)).trans h.link,
+   (f _ (by decide)).trans h.x28,(f _ (by decide)).trans h.x29⟩
 
 def homeReturning (rejected : Nat) (mem : Memory) (s : ARM64Key.State) := do
   let r ← ARM64Probe.keyHeader mem s
   let next ← rounds image mem rejected r
   returning image mem (s.pc + BitVec.ofNat 64 tailOffset) s.sp.toNat next
 
-theorem source_finish {l : Layout} {a : Array UInt32} {v x y e last : UInt32} {fuel : Nat}
+theorem source_finish {l : Layout} {a out : Array UInt32} {v x y e last : UInt32} {fuel : Nat}
     (different : x ≠ y)
     (run : let f := y &&& 1
            let lo := x ^^^ f
            let hi := y ^^^ f
            let key := hashWord v lo hi
-           Oak.CNFEmission.mk.loop1 l a v f lo hi key (key &&& l.umask) NONE fuel = some (a,last,e)) :
-    Oak.CNFEmission.mk l a v x y fuel = some (e,a) := by
+           Oak.CNFEmission.mk.loop1 l a v f lo hi key (key &&& l.umask) NONE fuel = some (out,last,e)) :
+    Oak.CNFEmission.mk l a v x y fuel = some (e,out) := by
   have hash : Oak.CNFEmission.hash3 v (x ^^^ (y &&& 1)) (y ^^^ (y &&& 1)) fuel =
       some (hashWord v (x ^^^ (y &&& 1)) (y ^^^ (y &&& 1))) := rfl
   simp only [Oak.CNFEmission.mk,beq_eq_false_iff_ne.mpr different,Bool.false_eq_true,if_false,hash,
@@ -374,7 +404,8 @@ theorem finish_homes {l a mem r last} (s : ARM64Key.State) (homes : Homes s r)
     let edge := ((entry l a last &&& l.umask) <<< (1:UInt32)) ^^^ ARM64Key.flip s
     (∃ out, returning image mem (s.pc + BitVec.ofNat 64 tailOffset) s.sp.toNat r = some out ∧
       out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧ out.sp = s.sp.toNat+80 ∧
-      (s.pc + BitVec.ofNat 64 tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem) ∧
+      (s.pc + BitVec.ofNat 64 tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem ∧
+      Reloaded mem s.sp.toNat s.regs out.regs) ∧
     Oak.CNFEmission.mk.loop1 l a (read s.regs 3#5) (ARM64Key.flip s) (ARM64Key.low s) (ARM64Key.high s)
       (ARM64Key.key s) last NONE (fuel+2) = some (a,last,edge) := by
   have here := NodeView.physical p desc g space hit.node
@@ -384,10 +415,11 @@ theorem finish_homes {l a mem r last} (s : ARM64Key.State) (homes : Homes s r)
   have hitR : Match l a last (ARM64Key.key s) (read r 3#5) (read r 7#5) (read r 22#5) := by
     rw [homes.var,homes.low,homes.high]; exact hit
   have bit : ARM64Key.flip s ≤ 1 := UInt32.and_le_right
-  obtain ⟨⟨out,run,result,stack,ret,frame⟩,loop⟩ := live_hit live g hitR atR (homes.sign ▸ bit)
+  obtain ⟨⟨out,run,result,stack,ret,frame,reloaded⟩,loop⟩ := live_hit live g hitR atR (homes.sign ▸ bit)
     (s.pc+BitVec.ofNat 64 tailOffset) s.sp.toNat fuel aligned room
   rw [homes.var,homes.sign,homes.low,homes.high] at loop
-  exact ⟨⟨out,run,homes.sign ▸ result,stack,ret.trans homes.link,frame⟩,loop⟩
+  exact ⟨⟨out,run,homes.sign ▸ result,stack,ret.trans homes.link,frame,
+    ⟨reloaded.slots,reloaded.x28.trans homes.x28,reloaded.x29.trans homes.x29,reloaded.link.trans homes.link⟩⟩,loop⟩
 
 /-- Matching after any finite run of rejected fingerprints returns the exact complemented edge.
 All W inputs may have dirty X upper halves. Geometry supplies the three span
@@ -403,7 +435,8 @@ theorem home_hit {l a mem k last} (s : ARM64Key.State) (p : Physical l a s mem)
     (aligned : s.sp.toNat % 16 = 0) (room : s.sp.toNat+80 < 2^64) (fuel : Nat) :
     let edge := ((entry l a last &&& l.umask) <<< (1:UInt32)) ^^^ ARM64Key.flip s
     (∃ out, homeReturning k mem s = some out ∧ out.regs 0#5 = edge.toBitVec.zeroExtend 64 ∧
-      out.sp = s.sp.toNat+80 ∧ (s.pc + BitVec.ofNat 64 tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem) ∧
+      out.sp = s.sp.toNat+80 ∧ (s.pc + BitVec.ofNat 64 tailOffset)+out.pc = s.regs 30#5 ∧ out.mem=mem ∧
+      Reloaded mem s.sp.toNat s.regs out.regs) ∧
     Oak.CNFEmission.mk l a (read s.regs 3#5) (read s.regs 4#5) (read s.regs 5#5) (fuel+2+k) = some (edge,a) := by
   obtain ⟨start,setup,initial,home⟩ := ARM64Probe.home_homes s (ARM64Probe.View.physical p g space)
   obtain ⟨r,skips,live,fr⟩ := rejection_run misses home

@@ -18,11 +18,13 @@ import (
 // in registers: most vector locals are used once, right after they are
 // declared.
 
-// lastUses maps each name declared in the list to the index of the last
-// statement mentioning it (nil when the list declares nothing); a name the
-// trailing node mentions gets an index past the list.
-func lastUses(stmts []ast.Statement, trailing ast.Node) map[string]int {
+// lastUses maps each initial or locally declared name to its last enclosing
+// statement. A use in the trailing node gets an index past the list.
+func lastUses(stmts []ast.Statement, trailing ast.Node, initial ...string) map[string]int {
 	declared := map[string]bool{}
+	for _, name := range initial {
+		declared[name] = true
+	}
 	for _, stmt := range stmts {
 		if d, ok := stmt.(*ast.VariableDeclaration); ok && d.Name != nil {
 			declared[d.Name.Value] = true

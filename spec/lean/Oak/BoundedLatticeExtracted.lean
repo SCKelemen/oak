@@ -50,25 +50,9 @@ def dnf_decide (d1 : UInt8) (d2 : UInt8) (fuel : Nat) : Option (Bool) := do
   let r1 ← dnf_covered d2 fuel
   pure ((d1 &&& (~~~r1)) == (0 : UInt8))
 
-def dnf_countermodel.loop1 (uncovered : UInt8) (found : Bool) (model : UInt8) (c : UInt32) : Nat → Option (Bool × UInt8 × UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if (decide (c < (8 : UInt32))) then do
-      let r2 ← dnf_has uncovered c fuel
-      let failing : Bool := r2
-      let model := (if (failing && (!found)) then (c.toUInt8) else model)
-      let found := (found || failing)
-      let c := (c + (1 : UInt32))
-      dnf_countermodel.loop1 uncovered found model c fuel
-    else pure (found, model, c)
-
 def dnf_countermodel (d1 : UInt8) (d2 : UInt8) (fuel : Nat) : Option (UInt8) := do
   let r1 ← dnf_covered d2 fuel
   let uncovered : UInt8 := (d1 &&& (~~~r1))
-  let found : Bool := false
-  let model : UInt8 := (0 : UInt8)
-  let c : UInt32 := (0 : UInt32)
-  let (found, model, c) ← dnf_countermodel.loop1 uncovered found model c fuel
-  pure model
+  pure (if ((uncovered == (0 : UInt8)) || ((uncovered &&& (1 : UInt8)) != (0 : UInt8))) then (0 : UInt8) else (if ((uncovered &&& (14 : UInt8)) != (0 : UInt8)) then (if ((uncovered &&& (2 : UInt8)) != (0 : UInt8)) then (1 : UInt8) else (if ((uncovered &&& (4 : UInt8)) != (0 : UInt8)) then (2 : UInt8) else (3 : UInt8))) else (if ((uncovered &&& (48 : UInt8)) != (0 : UInt8)) then (if ((uncovered &&& (16 : UInt8)) != (0 : UInt8)) then (4 : UInt8) else (5 : UInt8)) else (if ((uncovered &&& (64 : UInt8)) != (0 : UInt8)) then (6 : UInt8) else (7 : UInt8)))))
 
 end Oak.BoundedLatticeExtracted

@@ -886,6 +886,34 @@ def sort_u32_search (items : Array UInt32) (key : UInt32) (fuel : Nat) : Option 
   let r1 ← sort_search_u32 items key fuel
   pure r1
 
+def oak_name__0clos_ulit_u0 (i : UInt32) (flags : Array Bool) (fuel : Nat) : Option (Bool) := do
+  pure (flags.getD i.toNat false)
+
+def oak_name__0clos_u0_usort_ufirst_utrue.loop1 (__oak_capture_flags : Array Bool) (low : UInt32) (high : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (low < high)) then do
+      let mid : UInt32 := (low + ((high - low) / (2 : UInt32)))
+      let r1 ← oak_name__0clos_ulit_u0 mid __oak_capture_flags fuel
+      let (low, high) ← (if r1 then (do
+          let high := mid
+          pure (low, high))
+        else (do
+          let low := (mid + (1 : UInt32))
+          pure (low, high)))
+      oak_name__0clos_u0_usort_ufirst_utrue.loop1 __oak_capture_flags low high fuel
+    else pure (low, high)
+
+def oak_name__0clos_u0_usort_ufirst_utrue (n : UInt32) (__oak_capture_flags : Array Bool) (fuel : Nat) : Option (UInt32) := do
+  let low : UInt32 := (0 : UInt32)
+  let high : UInt32 := n
+  let (low, high) ← oak_name__0clos_u0_usort_ufirst_utrue.loop1 __oak_capture_flags low high fuel
+  pure low
+
+def sort_first_true_flags (flags : Array Bool) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← oak_name__0clos_u0_usort_ufirst_utrue (flags.size.toUInt32) flags fuel
+  pure r1
+
 def sort_lower_bound_u32.loop1 (items : Array UInt32) (key : UInt32) (low : UInt32) (high : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do

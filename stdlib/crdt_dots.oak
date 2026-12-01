@@ -422,7 +422,8 @@ pub dots_apply_delta: (entries: [*]Dotted, size: DotSize, vv: [*]u64, cloud: [*]
     // Checks, before any store: actors in range, cloud room, entry room.
     in_range: Bool = !has_live || dot_actor(live.dot) < len(vv)
     fresh: Bool = has_live && in_range && !ctx_contains_span(vv, cloud, size.cloud, live.dot)
-    need: u32 = fresh && dot_seq(live.dot) - vv[dot_actor(live.dot)] != u64(1) ? u32(1) | u32(0)
+    // Counted in u64: len(dead) + 1 increments cannot wrap it.
+    need: u64 = fresh && dot_seq(live.dot) - vv[dot_actor(live.dot)] != u64(1) ? u64(1) | u64(0)
     // A new entry in a full store needs one of the dead entries to leave.
     tight: Bool = fresh && size.count == len(entries)
     frees: Bool = false
@@ -430,13 +431,13 @@ pub dots_apply_delta: (entries: [*]Dotted, size: DotSize, vv: [*]u64, cloud: [*]
     while in_range && i < len(dead) {
       d: u64 = dead[i].dot
       dot_actor(d) >= len(vv) ? { in_range = false } | {
-        !ctx_contains_span(vv, cloud, size.cloud, d) && dot_seq(d) - vv[dot_actor(d)] != u64(1) ? { need = need + u32(1) }
+        !ctx_contains_span(vv, cloud, size.cloud, d) && dot_seq(d) - vv[dot_actor(d)] != u64(1) ? { need = need + u64(1) }
         frees = frees || (tight && dots_find(entries, size.count, dead[i]) < size.count)
       }
       i = i + u32(1)
     }
     !in_range ? { .Err(.ActorOutOfRange) } | {
-      need > len(cloud) - size.cloud || (tight && !frees) ? { .Err(.Full) } | {
+      need > u64(len(cloud) - size.cloud) || (tight && !frees) ? { .Err(.Full) } | {
         count: u32 = size.count
         cloud_count: u32 = size.cloud
         i = u32(0)

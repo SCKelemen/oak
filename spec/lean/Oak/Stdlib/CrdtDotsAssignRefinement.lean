@@ -40,7 +40,7 @@ every input, by induction over the fuel of each extracted loop.
 
 * **`dots_apply_delta`, every outcome** (`dots_apply_delta_spec`,
   `dots_apply_delta_shape`). For a `DotsChecked` state, span lengths below
-  `2 ^ 32`, fewer than `2 ^ 32 - 1` dead entries and fuel above the three
+  `2 ^ 32` and fuel above the three
   lengths plus three: `Err(.ActorOutOfRange)` exactly when a delta dot
   names an actor outside the vector, otherwise `Err(.Full)` exactly when
   `DeltaFull` holds, each with nothing written; otherwise `Ok` and a live
@@ -75,9 +75,8 @@ every input, by induction over the fuel of each extracted loop.
 * **The delta-mutator law over the extraction**
   (`dots_assign_eq_apply_delta`, `dots_clear_eq_apply_delta`). Under the
   hypotheses of `dots_assign_refines` or `dots_clear_refines` with
-  `record` set, a state in which a dot is attached to one key
-  (`DotsFunctional`, which `dots_valid` does not check) and a range of
-  fewer than `2 ^ 32 - 1` entries: `dots_apply_delta`, given the state the
+  `record` set and a state in which a dot is attached to one key
+  (`DotsFunctional`, which `dots_valid` does not check): `dots_apply_delta`, given the state the
   mutator started from, the delta's live entry and the entries the
   mutator recorded in `dead`, returns `Ok` and leaves the same entries,
   vector and cloud as the mutator.
@@ -1499,7 +1498,7 @@ theorem needCount_after_add (s : DotsState) (c : DotsChecked s) (dot : UInt64)
 /-! ## `dots_apply_delta`: the checking loop -/
 
 theorem apply_loop1_off (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
-    (dead : Array Dotted) (need : UInt32) (tight frees : Bool) (i : UInt32) (fuel : Nat) :
+    (dead : Array Dotted) (need : UInt64) (tight frees : Bool) (i : UInt32) (fuel : Nat) :
     dots_apply_delta.loop1 entries size vv cloud dead false need tight frees i (fuel + 1) =
       some (entries, vv, cloud, false, need, frees, i) := by
   unfold dots_apply_delta.loop1
@@ -1507,7 +1506,7 @@ theorem apply_loop1_off (entries : Array Dotted) (size : DotSize) (vv cloud : Ar
 
 /-- A dead dot whose actor is outside the vector ends the checking loop. -/
 theorem apply_loop1_stop (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
-    (dead : Array Dotted) (need : UInt32) (tight frees : Bool) (i : UInt32) (fuel : Nat)
+    (dead : Array Dotted) (need : UInt64) (tight frees : Bool) (i : UInt32) (fuel : Nat)
     (hv : vv.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hi : i.toNat < dead.size)
     (hact : ¬ (dotActor (dead.getD i.toNat default).dot).toNat < vv.size) :
     dots_apply_delta.loop1 entries size vv cloud dead true need tight frees i (fuel + 2) =
@@ -1526,7 +1525,7 @@ theorem apply_loop1_stop (entries : Array Dotted) (size : DotSize) (vv cloud : A
 vector: the dot is counted when it takes a cloud word, and `frees` records
 a dead entry the store holds. -/
 theorem apply_loop1_step (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
-    (dead : Array Dotted) (need : UInt32) (tight frees : Bool) (i : UInt32) (fuel : Nat)
+    (dead : Array Dotted) (need : UInt64) (tight frees : Bool) (i : UInt32) (fuel : Nat)
     (he : entries.size < 2 ^ 32) (hv : vv.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
     (hd : dead.size < 2 ^ 32) (hcount : size.count.toNat ≤ entries.size)
     (hcc : size.cloud.toNat ≤ cloud.size)
@@ -1589,13 +1588,13 @@ theorem apply_loop1 (entries : Array Dotted) (size : DotSize) (vv cloud : Array 
     (hcc : size.cloud.toNat ≤ cloud.size)
     (hes : EntriesSorted (entries.toList.take size.count.toNat))
     (hcs : (cloud.toList.take size.cloud.toNat).Pairwise (· < ·)) (fuel : Nat) :
-    ∀ (i need : UInt32) (frees : Bool), i.toNat ≤ dead.size →
+    ∀ (i : UInt32) (need : UInt64) (frees : Bool), i.toNat ≤ dead.size →
     (dead.size - i.toNat) + size.count.toNat + size.cloud.toNat + 1 < fuel →
     ∃ inr need' frees' i',
       dots_apply_delta.loop1 entries size vv cloud dead true need tight frees i fuel =
         some (entries, vv, cloud, inr, need', frees', i') ∧
       (inr = true ↔ ∀ x, x ∈ dead.toList.drop i.toNat → (dotActor x.dot).toNat < vv.size) ∧
-      (inr = true → need.toNat + (dead.size - i.toNat) < 2 ^ 32 →
+      (inr = true → need.toNat + (dead.size - i.toNat) < 2 ^ 64 →
         need'.toNat = need.toNat + needCount vv (cloud.toList.take size.cloud.toNat)
           ((dead.toList.drop i.toNat).map (·.dot))) ∧
       (inr = true → (frees' = true ↔ frees = true ∨ (tight = true ∧
@@ -1623,7 +1622,7 @@ theorem apply_loop1 (entries : Array Dotted) (size : DotSize) (vv cloud : Array 
           by_cases hn : NeedsRoom vv (cloud.toList.take size.cloud.toNat)
               (dead.getD i.toNat default).dot
           · rw [if_pos hn] at h2 ⊢
-            have e := toNat_succ need (by omega)
+            have e := toNat_succ64 need (by omega)
             have := h2 hin (by rw [e]; omega)
             rw [this, e]; omega
           · rw [if_neg hn] at h2 ⊢
@@ -1994,8 +1993,7 @@ theorem dots_apply_delta_shape (entries : Array Dotted) (size : DotSize) (vv clo
   simp only [hshape, ↓reduceIte, Option.bind_eq_bind, Option.pure_def, Option.bind_some]
 
 /-- **`dots_apply_delta`, every outcome.** For a state `dots_valid` accepts
-in storage of lengths below `2 ^ 32`, a `dead` span of fewer than
-`2 ^ 32 - 1` entries, and fuel above the three lengths plus three:
+in storage and a `dead` span of lengths below `2 ^ 32`, and fuel above the three lengths plus three:
 
 * some delta dot names an actor outside the vector: `Err(.ActorOutOfRange)`;
 * otherwise there is no room (`DeltaFull`): `Err(.Full)`;
@@ -2006,7 +2004,7 @@ of the old state not listed dead plus the live entry when it is fresh, the
 context enlarged by exactly the delta's dots. -/
 theorem dots_apply_delta_spec (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
     (has_live : Bool) (live : Dotted) (dead : Array Dotted)
-    (he : entries.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32) (hd : dead.size + 1 < 2 ^ 32)
+    (he : entries.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32) (hd : dead.size < 2 ^ 32)
     (hcount : size.count.toNat ≤ entries.size) (hcc : size.cloud.toNat ≤ cloud.size)
     (c : DotsChecked (liveOf entries size.count vv (cloud.toList.take size.cloud.toNat)))
     (fuel : Nat) (hf : dead.size + entries.size + cloud.size + 3 < fuel) :
@@ -2077,7 +2075,7 @@ theorem dots_apply_delta_spec (entries : Array Dotted) (size : DotSize) (vv clou
       false (by rw [hz]; omega) (by rw [hz]; omega)
     rw [hz, List.drop_zero] at h1 h2 h3
     have hneed0 : (if (fr && dotSeq live.dot - vv.getD (dotActor live.dot).toNat 0 != 1) = true
-        then (1 : UInt32) else 0).toNat =
+        then (1 : UInt64) else 0).toNat =
         needCount vv (cloud.toList.take size.cloud.toNat)
           (if Fresh vv (cloud.toList.take size.cloud.toNat) has_live live then [live.dot] else []) := by
       by_cases hF : Fresh vv (cloud.toList.take size.cloud.toNat) has_live live
@@ -2091,7 +2089,7 @@ theorem dots_apply_delta_spec (entries : Array Dotted) (size : DotSize) (vv clou
         rfl
     refine ⟨inr, need', frees', i', by rw [h0]; exact heq, h1, fun hin => ?_, fun hin => ?_⟩
     · have hle : (if (fr && dotSeq live.dot - vv.getD (dotActor live.dot).toNat 0 != 1) = true
-          then (1 : UInt32) else 0).toNat ≤ 1 := by split <;> decide
+          then (1 : UInt64) else 0).toNat ≤ 1 := by split <;> decide
       rw [h2 hin (by omega), hneed0, deltaDots, needCount_append]
     · rw [h3 hin]
       simp only [Bool.false_eq_true, false_or, Bool.and_eq_true, beq_iff_eq]
@@ -2113,13 +2111,13 @@ theorem dots_apply_delta_spec (entries : Array Dotted) (size : DotSize) (vv clou
       simp only [h0', apply_loop1_off, Option.bind_some, Bool.not_false, ↓reduceIte]
   · obtain ⟨inr, need', frees', i', heq, h1, h2, h3⟩ := hloop (hinr'.mpr hr.1)
     have hin : inr = true := h1.mpr hr.2
-    have hcond : (decide (need' > cloud.size.toUInt32 - size.cloud) ||
+    have hcond : (decide (need' > (cloud.size.toUInt32 - size.cloud).toUInt64) ||
         fr && size.count == entries.size.toUInt32 && !frees') = true := by
       rw [Bool.or_eq_true, decide_eq_true_eq]
       rcases hfull with h | ⟨hF, hfullc, hnone⟩
       · left
-        show cloud.size.toUInt32 - size.cloud < need'
-        rw [UInt32.lt_iff_toNat_lt, hsub, h2 hin]; exact h
+        show (cloud.size.toUInt32 - size.cloud).toUInt64 < need'
+        rw [UInt64.lt_iff_toNat_lt, UInt32.toNat_toUInt64, hsub, h2 hin]; exact h
       · right
         have hfrees : frees' = false :=
           Bool.eq_false_iff.mpr (fun h => by
@@ -2130,7 +2128,7 @@ theorem dots_apply_delta_spec (entries : Array Dotted) (size : DotSize) (vv clou
     simp only [heq, Option.bind_some, hin, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hcond]
   · obtain ⟨inr, need', frees', i', heq, h1, h2, h3⟩ := hloop (hinr'.mpr hr.1)
     have hin : inr = true := h1.mpr hr.2
-    have hcond : (decide (need' > cloud.size.toUInt32 - size.cloud) ||
+    have hcond : (decide (need' > (cloud.size.toUInt32 - size.cloud).toUInt64) ||
         fr && size.count == entries.size.toUInt32 && !frees') = false := by
       rw [Bool.eq_false_iff]
       intro hb
@@ -2138,8 +2136,8 @@ theorem dots_apply_delta_spec (entries : Array Dotted) (size : DotSize) (vv clou
       apply hnf
       rcases hb with h | h
       · left
-        have h' : cloud.size.toUInt32 - size.cloud < need' := h
-        rw [UInt32.lt_iff_toNat_lt, hsub, h2 hin] at h'
+        have h' : (cloud.size.toUInt32 - size.cloud).toUInt64 < need' := h
+        rw [UInt64.lt_iff_toNat_lt, UInt32.toNat_toUInt64, hsub, h2 hin] at h'
         exact h'
       · right
         rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
@@ -2365,7 +2363,7 @@ event each, and room (`¬ DeltaFull`): `Ok`, a live state that `dots_valid`
 accepts again, and `DotStore.join` of the state with the delta. -/
 theorem dots_apply_delta_refines (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
     (has_live : Bool) (live : Dotted) (dead : Array Dotted)
-    (he : entries.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32) (hd : dead.size + 1 < 2 ^ 32)
+    (he : entries.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32) (hd : dead.size < 2 ^ 32)
     (hcount : size.count.toNat ≤ entries.size) (hcc : size.cloud.toNat ≤ cloud.size)
     (c : DotsChecked (liveOf entries size.count vv (cloud.toList.take size.cloud.toNat)))
     (hrange : DeltaInRange vv has_live live dead.toList)
@@ -2519,7 +2517,7 @@ theorem removed_eq (l : List Dotted) (lo hi n : Nat) (hhi : hi ≤ n) :
 
 /-- **The delta-mutator law for `dots_assign`, over the extraction.** Under
 the hypotheses of `dots_assign_refines` with `record` set, a state in which
-a dot names one event, and a range of fewer than `2 ^ 32 - 1` entries:
+a dot names one event:
 `dots_assign` returns `Ok` with a delta, and `dots_apply_delta` applied to
 the state `dots_assign` started from, with that delta's live entry and the
 entries `dots_assign` recorded in `dead` (as the span `dv`), returns `Ok`
@@ -2530,7 +2528,7 @@ theorem dots_assign_eq_apply_delta (entries : Array Dotted) (count : UInt32) (vv
     (drop : UInt64 → Prop)
     (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
     (hlo : lo.toNat ≤ hi.toNat) (hhi : hi.toNat ≤ count.toNat) (hcount : count.toNat ≤ entries.size)
-    (hcc : cc.toNat ≤ cloud.size) (hrange : hi.toNat - lo.toNat + 1 < 2 ^ 32)
+    (hcc : cc.toNat ≤ cloud.size)
     (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
     (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
     (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
@@ -2633,7 +2631,7 @@ theorem dots_assign_eq_apply_delta (entries : Array Dotted) (count : UInt32) (vv
 
 /-- **The delta-mutator law for `dots_clear`, over the extraction.** Under
 the hypotheses of `dots_clear_refines` with `record` set, a state in which
-a dot names one event, and a range of fewer than `2 ^ 32 - 1` entries:
+a dot names one event:
 `dots_apply_delta` applied to the state `dots_clear` started from, without
 a live entry and with the entries `dots_clear` recorded in `dead`, returns
 `Ok` and leaves the same live state as `dots_clear`. -/
@@ -2641,7 +2639,7 @@ theorem dots_clear_eq_apply_delta (entries : Array Dotted) (count : UInt32) (vv 
     (cc : UInt32) (lo hi : UInt32) (dead : Array Dotted) (drop : UInt64 → Prop)
     (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
     (hlo : lo.toNat ≤ hi.toNat) (hhi : hi.toNat ≤ count.toNat) (hcount : count.toNat ≤ entries.size)
-    (hcc : cc.toNat ≤ cloud.size) (hrange : hi.toNat - lo.toNat + 1 < 2 ^ 32)
+    (hcc : cc.toNat ≤ cloud.size)
     (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
     (hfun : DotsFunctional (liveOf entries count vv (cloud.toList.take cc.toNat)))
     (hroom : ¬ dead.size < hi.toNat - lo.toNat)
