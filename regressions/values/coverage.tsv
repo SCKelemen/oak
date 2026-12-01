@@ -483,17 +483,23 @@ constant	u8_trapping_add(u8, u8)	not-constant 103/103
 constant	u8_trapping_mul(u8, u8)	not-constant 107/107
 constant	u8_trapping_sub(u8, u8)	not-constant 108/108
 prove	bf16_round_f32(f32)	open 10/488
+prove	copysign(f64, f32)	open 21/150
 prove	f16_round_f32(f32)	open 10/686
 prove	f8e4m3_round_f32(f32)	open 76/416
 prove	f8e4m3_saturating_f32(f32)	open 10/416
 prove	f8e5m2_round_f32(f32)	open 10/686
 prove	f8e5m2_saturating_f32(f32)	open 10/686
+prove	total_order(f32, f64)	open 21/150
+prove	total_order(f64, f32)	open 21/150
 prove-go	bf16_round_f32(f32)	open 10/488
+prove-go	copysign(f64, f32)	open 21/150
 prove-go	f16_round_f32(f32)	open 10/686
 prove-go	f8e4m3_round_f32(f32)	open 76/416
 prove-go	f8e4m3_saturating_f32(f32)	open 10/416
 prove-go	f8e5m2_round_f32(f32)	open 10/686
 prove-go	f8e5m2_saturating_f32(f32)	open 10/686
+prove-go	total_order(f32, f64)	open 21/150
+prove-go	total_order(f64, f32)	open 21/150
 prove-self	-u128	open 525/525
 prove-self	^u128	open 525/525
 prove-self	arm64.rorv32(u32, u32)	open 126/126

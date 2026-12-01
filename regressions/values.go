@@ -39,6 +39,10 @@ const (
 	// ValueFindingsFile says, by hand, what the specification says is
 	// right for the lines of the ledger.
 	ValueFindingsFile = ValuesDir + "/findings.txt"
+	// ValueOpenClaimsFile lists, by hand, closed claims that the
+	// specification leaves open: every mode of `oak prove` is held to
+	// leave each of them open.
+	ValueOpenClaimsFile = ValuesDir + "/open-claims.txt"
 )
 
 const (
@@ -578,8 +582,8 @@ func parseValueLedger(text []byte) (valueLedger, error) {
 }
 
 // valueFinding is one block of the findings file: what the specification
-// says about some lines of the ledger. It is written by hand, and it is
-// the only part of the suite's records that is.
+// says about some lines of the ledger. It is written by hand, as the open
+// claims file is and no other part of the suite's records.
 type valueFinding struct {
 	// Name labels the finding in the ledger's lines.
 	Name string
@@ -601,7 +605,8 @@ type valueFinding struct {
 	// Theorems are closed claims that show the finding where no line of
 	// the ledger does: the specification leaves each open, every lane that
 	// computes gives one result for it today, and the provers among Wrong
-	// settle it all the same. TestValues holds them (findingTheorems).
+	// settle it all the same. TestValues holds them (openClaims). When the
+	// finding is repaired they go to the open claims file.
 	Theorems []string
 }
 
@@ -691,6 +696,23 @@ func parseValueFindings(text []byte) ([]valueFinding, error) {
 		return nil, err
 	}
 	return findings, nil
+}
+
+// parseValueOpenClaims reads the open claims file: a claim on each line
+// that is not blank and not a comment.
+func parseValueOpenClaims(text []byte) ([]string, error) {
+	var claims []string
+	for number, line := range strings.Split(string(text), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if slices.Contains(claims, line) {
+			return nil, fmt.Errorf("%s:%d: the claim is listed twice: %s", ValueOpenClaimsFile, number+1, line)
+		}
+		claims = append(claims, line)
+	}
+	return claims, nil
 }
 
 // judgeValueLine fills the fields of a line that say what is right and who

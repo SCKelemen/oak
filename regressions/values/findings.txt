@@ -3,7 +3,8 @@
 # block for each finding, with the operations it is about, the lanes it
 # says are wrong, the lane whose outcome is right (or `undecided` and what
 # will decide it), the section that says so, who it goes to, any theorems
-# that show it where no line does, and an account.
+# that show it where no line does (they go to open-claims.txt when the
+# finding is repaired), and an account.
 
 finding: float-to-u128
 operation: u128_trunc_f32(f32)
@@ -31,39 +32,3 @@ interpreter's, written into the C as a signed literal, so from 2^63 its
 upper half is ones. The lines record what each lane does until the
 decision is made; if the six are refused, the operations leave the table
 and the lines with them.
-
-finding: prover-settles-the-nan-of-a-widened-argument
-operation: copysign(f32, f64)
-operation: copysign(f64, f32)
-operation: total_order(f32, f64)
-operation: total_order(f64, f32)
-wrong: prove prove-go
-right: build
-where: docs/spec/125-verification.md, "The NaN of an operation is some NaN, in every rung"; docs/spec/20-types.md section 11.3.3
-owner: the evaluation of closed theorems in `oak prove` (the owner of the prover)
-theorem: u64_bits_f64(copysign(f32_bits_u32(u32(0x7fc55555)), f64_bits_u64(u64(0x0)))) == u64(0x7ff8aaaaa0000000)
-theorem: total_order(f32_bits_u32(u32(0x7fc00000)), f64_bits_u64(u64(0x3ff0000000000000)))
-theorem: u64_bits_f64(copysign(f64_bits_u64(u64(0x3ff0000000000000)), f32_bits_u32(u32(0xffc00000)))) == u64(0xbff0000000000000)
-An `f32` argument of a float intrinsic beside an `f64` widens, and a
-widening is an operation: where it yields a NaN, that is some NaN, with
-the sign, the quiet bit and the payload the implementation gives it
-(section 11.3.3). A theorem is a claim about every conforming lane, so a
-claim that holds for one such NaN and fails for another is `open`
-(125-verification.md). `oak prove` at its defaults and with `--solver go`
-settle it instead, from the one NaN the interpreter computes, when the
-theorem is closed and the widening is the checker's: with the widening
-written out, `copysign(f64(x), y)`, they leave the same claim open and say
-why, as they do for `max`, `min_num` and `fma` of the same arguments.
-`--solver self --cross none` leaves every one of them open. The lines are
-the rows on which a compiled program contradicts the verdict. Widening an
-`f32` signaling NaN, the compiled program quiets it and the interpreter
-does not, and both may: `copysign` of 0x7fa00001 and 0.0 is
-0x7ffc000020000000 compiled and 0x7ff4000020000000 in the interpreter. The
-two modes decide the second pattern and refute the first, and they decide
-that `total_order` puts that signaling NaN before the quiet NaN
-0x7ff8000000000000, where the compiled program puts it after. The
-theorems are the same defect where every lane computes one result today,
-so that no row shows it: the pattern of a widened quiet NaN with a
-payload, where `total_order` puts a widened NaN beside a number, and the
-sign `copysign` takes from a widened NaN. Both modes give each a verdict.
-No lane that computes is wrong on any of them.

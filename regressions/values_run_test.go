@@ -67,6 +67,8 @@ type valueRun struct {
 	ledger   valueLedger
 	coverage valueCoverage
 	findings []valueFinding
+	// claims are the claims of the open claims file.
+	claims []string
 
 	// noWasi says what the wasip1 lane lacks on this host, or is empty;
 	// wasiRunner is the script that runs its modules under Node.
@@ -177,6 +179,13 @@ func TestValues(t *testing.T) {
 	}
 	v.slots = make(chan struct{}, jobs)
 	v.ledger, v.coverage, v.findings = readValueRecords(t)
+	claims, err := os.ReadFile(ValueOpenClaimsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.claims, err = parseValueOpenClaims(claims); err != nil {
+		t.Fatal(err)
+	}
 
 	ops, _ := valueOperationsOfTheChecker(t)
 	parts := valueParts(ops, func(op valueOperation) []valueRow { return v.rows(t, op) })
@@ -234,66 +243,84 @@ func TestValues(t *testing.T) {
 			v.part(t, part)
 		})
 	}
-	if slices.ContainsFunc(v.findings, func(finding valueFinding) bool { return len(finding.Theorems) != 0 }) {
-		t.Run(valueFindingsPart, func(t *testing.T) {
+	if len(v.claims) != 0 || slices.ContainsFunc(v.findings, func(finding valueFinding) bool { return len(finding.Theorems) != 0 }) {
+		t.Run(valueClaimsPart, func(t *testing.T) {
 			t.Parallel()
 			v.slots <- struct{}{}
 			defer func() { <-v.slots }()
-			v.findingTheorems(t)
+			v.openClaims(t)
 		})
 	}
 }
 
-// valueFindingsPart names the subtest that holds the theorems of the
-// findings, beside the parts of the families.
-const valueFindingsPart = "findings"
+// valueClaimsPart names the subtest that holds the open claims and the
+// theorems of the findings, beside the parts of the families.
+const valueClaimsPart = "claims"
 
-// findingTheorems holds the theorems of the findings
-// (valueFinding.Theorems): claims that the specification leaves open and
-// that no row shows, because every lane that computes gives one result for
-// them today. A prover the finding calls wrong gives each a verdict, and
-// one it does not call wrong leaves each open. The findings are written by
-// hand, so nothing here is recorded and a difference fails with update
-// too.
-func (v *valueRun) findingTheorems(t *testing.T) {
-	dir := filepath.Join(v.h.root, "values", valueFindingsPart)
+// openClaims holds the closed claims that the specification leaves open
+// and that no row shows, because every lane that computes gives one result
+// for them today: the open claims file, which every mode of `oak prove` is
+// to leave open, and the theorems of the findings (valueFinding.Theorems),
+// which the provers a finding calls wrong settle and the others leave
+// open. Both are written by hand, so nothing here is recorded and a
+// difference fails with update too.
+func (v *valueRun) openClaims(t *testing.T) {
+	dir := filepath.Join(v.h.root, "values", valueClaimsPart)
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// A list of claims: its name, the provers that are known to settle
+	// them, and what to do when one that is not gives a verdict.
+	type list struct {
+		name, from string
+		claims     []string
+		settle     []string
+		verdict    string
+	}
+	lists := []list{{
+		name: "open-claims", from: ValueOpenClaimsFile, claims: v.claims,
+		verdict: fmt.Sprintf("That is a finding (%s/README.md, \"When the lanes disagree\"): report it, and move the claim to a block of %s that calls the lane wrong.", ValuesDir, ValueFindingsFile),
+	}}
 	for _, finding := range v.findings {
-		if len(finding.Theorems) == 0 {
+		lists = append(lists, list{
+			name: finding.Name, from: ValueFindingsFile + ", the finding " + finding.Name, claims: finding.Theorems, settle: finding.Wrong,
+			verdict: fmt.Sprintf("That is a finding (%s/README.md, \"When the lanes disagree\"): report it, and name the lane in `wrong`.", ValuesDir),
+		})
+	}
+	for _, list := range lists {
+		if len(list.claims) == 0 {
 			continue
 		}
-		name := finding.Name + ".oak"
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(findingTheoremFile(finding)), 0o644); err != nil {
+		name := list.name + ".oak"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(claimsTheoremFile(list.claims)), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		for _, mode := range valueProvers {
 			args := append(append([]string{"prove"}, mode.flags...), name)
 			run := v.within(t.Context(), valueProveLimits, dir, nil, v.h.oak, args...)
 			if run.err != nil || stopped(run) || run.signal != 0 || run.exit > 1 {
-				t.Errorf("the theorems of the finding %s, `oak %s`: %s\n%s", finding.Name, strings.Join(args, " "), describe(run), indent(lastLines(run.output(), 20)))
+				t.Errorf("%s, `oak %s`: %s\n%s", list.from, strings.Join(args, " "), describe(run), indent(lastLines(run.output(), 20)))
 				continue
 			}
-			verdicts := make([]proverVerdict, 2*len(finding.Theorems))
+			verdicts := make([]proverVerdict, 2*len(list.claims))
 			for _, match := range valueProveRow.FindAllStringSubmatch(run.stdout, -1) {
 				index, _ := strconv.Atoi(match[2][1:])
 				if index >= len(verdicts) || (match[2][0] == 'n') != (index%2 == 1) {
-					t.Errorf("`oak %s` reports %s, which is not a theorem of the finding %s", strings.Join(args, " "), match[2], finding.Name)
+					t.Errorf("%s: `oak %s` reports %s, which is not one of its claims", list.from, strings.Join(args, " "), match[2])
 					continue
 				}
 				if verdict := (proverVerdict{status: match[1], said: match[3]}); verdicts[index].status == "" || verdict.status != "open" {
 					verdicts[index] = verdict
 				}
 			}
-			wrong := slices.Contains(finding.Wrong, mode.lane)
-			for i, theorem := range finding.Theorems {
+			settles := slices.Contains(list.settle, mode.lane)
+			for i, claim := range list.claims {
 				statement, negation := verdicts[2*i], verdicts[2*i+1]
 				if statement.status == "" || negation.status == "" {
-					t.Errorf("`oak %s` has no row for a theorem of the finding %s:\n    %s\n%s", strings.Join(args, " "), finding.Name, theorem, indent(lastLines(run.output(), 10)))
+					t.Errorf("%s: `oak %s` has no row for the claim\n    %s\n%s", list.from, strings.Join(args, " "), claim, indent(lastLines(run.output(), 10)))
 					continue
 				}
 				// The claim holds for one result the specification
@@ -302,12 +329,12 @@ func (v *valueRun) findingTheorems(t *testing.T) {
 				verdict := statement.status != "open" || negation.status != "open"
 				said := fmt.Sprintf("%s: %s; its negation %s: %s", statement.status, statement.said, negation.status, negation.said)
 				switch {
-				case wrong && !verdict:
-					t.Errorf("%s: the finding %s says that the lane %s settles a claim the specification leaves open, and it leaves this one open:\n    %s\n    %s\nA finding that is repaired leaves the file: take out the theorem, or the lane from `wrong`, and the block when it has no line and no theorem left.",
-						ValueFindingsFile, finding.Name, mode.lane, theorem, said)
-				case !wrong && verdict:
-					t.Errorf("%s: the finding %s does not call the lane %s wrong, and it gives a verdict on a claim the specification leaves open:\n    %s\n    %s\nThat is a finding (%s/README.md, \"When the lanes disagree\"): report it, and name the lane in `wrong`.",
-						ValueFindingsFile, finding.Name, mode.lane, theorem, said, ValuesDir)
+				case settles && !verdict:
+					t.Errorf("%s says that the lane %s settles a claim the specification leaves open, and it leaves this one open:\n    %s\n    %s\nA finding that is repaired leaves the file: take the lane out of `wrong`, and when no prover is left there move the theorem to %s, which holds every prover to leaving it open.",
+						list.from, mode.lane, claim, said, ValueOpenClaimsFile)
+				case !settles && verdict:
+					t.Errorf("%s: the lane %s gives a verdict on a claim the specification leaves open:\n    %s\n    %s\n%s",
+						list.from, mode.lane, claim, said, list.verdict)
 				}
 			}
 		}

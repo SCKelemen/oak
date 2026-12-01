@@ -533,13 +533,13 @@ func (op valueOperation) claim(row valueRow, outcome valueOutcome) string {
 	return strings.Join(parts, " && ")
 }
 
-// findingTheoremFile is the theorem file of a finding's theorems
-// (valueFinding.Theorems): each stated as t<n> and denied as n<n>,
-// numbered as theoremFile numbers its own.
-func findingTheoremFile(finding valueFinding) string {
+// claimsTheoremFile is the theorem file of some closed claims (the
+// theorems of a finding, the open claims file): each stated as t<n> and
+// denied as n<n>, numbered as theoremFile numbers its own.
+func claimsTheoremFile(claims []string) string {
 	var text strings.Builder
-	for i, theorem := range finding.Theorems {
-		fmt.Fprintf(&text, "t%d: theorem () { %s }\nn%d: theorem () { !(%s) }\n", 2*i, theorem, 2*i+1, theorem)
+	for i, claim := range claims {
+		fmt.Fprintf(&text, "t%d: theorem () { %s }\nn%d: theorem () { !(%s) }\n", 2*i, claim, 2*i+1, claim)
 	}
 	return text.String()
 }

@@ -371,8 +371,18 @@ func TestValueProgramsCheck(t *testing.T) {
 	}
 	for _, finding := range findings {
 		if len(finding.Theorems) != 0 {
-			sources["the theorems of the finding "+finding.Name] = findingTheoremFile(finding)
+			sources["the theorems of the finding "+finding.Name] = claimsTheoremFile(finding.Theorems)
 		}
+	}
+	if text, err = os.ReadFile(ValueOpenClaimsFile); err != nil {
+		t.Fatal(err)
+	}
+	open, err := parseValueOpenClaims(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 0 {
+		sources["the open claims"] = claimsTheoremFile(open)
 	}
 	for name, source := range sources {
 		// Through the module loader, as the command does it: a program
@@ -517,8 +527,15 @@ The claim depends on which NaN a widening yields.
 	if err != nil || len(findings) != 3 || len(findings[0].Operations) != 2 || findings[0].Text != "An integer is rounded to f64 first.\nIt is then rounded again." {
 		t.Fatalf("the findings read as %+v: %v", findings, err)
 	}
-	if got, want := findingTheoremFile(findings[2]), "t0: theorem () { is_nan(f64(x)) == true }\nn1: theorem () { !(is_nan(f64(x)) == true) }\nt2: theorem () { total_order(x, y) }\nn3: theorem () { !(total_order(x, y)) }\n"; got != want || len(findings[0].Theorems) != 0 {
+	if got, want := claimsTheoremFile(findings[2].Theorems), "t0: theorem () { is_nan(f64(x)) == true }\nn1: theorem () { !(is_nan(f64(x)) == true) }\nt2: theorem () { total_order(x, y) }\nn3: theorem () { !(total_order(x, y)) }\n"; got != want || len(findings[0].Theorems) != 0 {
 		t.Errorf("the theorems of a finding are stated as\n%s\nwant\n%s", got, want)
+	}
+	claims, err := parseValueOpenClaims([]byte("# why they are here\n\ntotal_order(x, y)\n  is_nan(f64(x)) == true\n# another\n"))
+	if err != nil || !slices.Equal(claims, []string{"total_order(x, y)", "is_nan(f64(x)) == true"}) {
+		t.Errorf("the open claims read as %q: %v", claims, err)
+	}
+	if _, err := parseValueOpenClaims([]byte("total_order(x, y)\n\ntotal_order(x, y)\n")); err == nil {
+		t.Error("a claim that is listed twice is accepted")
 	}
 	// A prover that settles one of two results the specification allows:
 	// the lanes that compute stand together, whichever each gave.
@@ -609,6 +626,9 @@ func TestValuesFiles(t *testing.T) {
 	}
 	findings, err := parseValueFindings(read(ValueFindingsFile))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseValueOpenClaims(read(ValueOpenClaimsFile)); err != nil {
 		t.Fatal(err)
 	}
 	ops, _ := valueOperationsOfTheChecker(t)

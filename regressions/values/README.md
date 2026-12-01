@@ -32,10 +32,10 @@ model held to the language by a generated suite. It covers the builtins,
 one operation at a time ("What it does not do" says what is left of each
 row).
 
-Six of the disagreements it found were repaired before it landed, and
-each is the suite's evidence that it finds what it is for: the suite
-shows each with a compiler built from before the repair, and with the
-repair every one of its rows agrees.
+Seven of the disagreements it found are repaired, six of them before it
+landed, and each is the suite's evidence that it finds what it is for: the
+suite shows each with a compiler built from before the repair, and with
+the repair every one of its rows agrees.
 
 | Found | Rows | Repaired by |
 | --- | ---: | --- |
@@ -45,6 +45,7 @@ repair every one of its rows agrees.
 | The interpreter cannot convert a `u128` to a float: the REPL stops, a constant initializer does not build, `oak prove` leaves the theorem open. | 2,643 | #1240 |
 | The Oak prover's lexer reads an `f32` decimal literal through `f64`. | 2 | #1252 |
 | `oak prove` in its default mode refutes the true `is_normal(1e-40)` and its negation: the one wrong verdict of the default mode, on a row no cross-check looks at. | 1 | #1256 |
+| `oak prove` at its defaults and with `--solver go` settles which NaN the widening of an `f32` intrinsic argument yields, from the one the interpreter computes, where the compiled program computes another (found by the family `float-intrinsics-mixed`). | 13 | #1270 |
 
 One class it did not find, because every operation in it had all its
 arguments at one type: the prover written in Oak read an `f32` argument of
@@ -96,8 +97,9 @@ OAK_REGRESSIONS_VALUES=1 go test ./regressions -run '^TestValues$/^float-convers
 OAK_REGRESSIONS_VALUES=1 go test ./regressions -run '^TestValues$/^integer-operators$/^03$' -count=1
 ```
 
-The subtest `findings` is not a family: it holds the theorems of
-`findings.txt` ("The recorded files").
+The subtest `claims` is not a family: it holds the claims of
+`open-claims.txt` and the theorems of `findings.txt` ("The recorded
+files").
 
 With `-v` the last lines of the log give the number of operations and rows,
 how many rows each lane had an outcome for, on how many rows the lanes
@@ -407,6 +409,12 @@ compute. On an `unspecified` row where those lanes all gave one result,
 that result is stated, and a prover that settles it stands with them: no
 lane says otherwise there.
 
+So a row shows a prover that says more than the specification only where
+two lanes that compute differ. Where they give one result, the claim can
+be written down: `open-claims.txt` lists closed claims that the
+specification leaves open, and every mode of `oak prove` is held to
+leaving each of them, and its negation, open.
+
 The theorem files are small. When the suite was written, `oak prove` in
 its default mode took time that grew with the square of the theorems of a
 file (2,000 closed theorems took a hundred times what 200 took), and
@@ -424,7 +432,8 @@ it refuses alone.
 | `operations.tsv` | The operations the type checker accepts: family, operation, result type. | `OAK_REGRESSIONS_VALUES=update go test ./regressions -run TestValueOperations` |
 | `ledger.tsv` | The rows on which the lanes disagree, with what each lane gave and what the specification says is right. | `OAK_REGRESSIONS_VALUES=update go test ./regressions -run TestValues`; the judgments also by `-run TestValuesFiles` |
 | `coverage.tsv` | For a lane and an operation, how many of the operation's rows the lane has nothing to say about, and why. | The same run of `TestValues`. |
-| `findings.txt` | What the specification says about the lines of the ledger. | **By hand.** It is the only one that is. |
+| `findings.txt` | What the specification says about the lines of the ledger. | **By hand.** |
+| `open-claims.txt` | Closed claims that the specification leaves open, which every mode of `oak prove` is to leave open. | **By hand.** A line that is not a comment is a claim. |
 
 A line of the ledger has seven fields separated by tabs. One of them, as
 it stood when the suite landed:
@@ -473,9 +482,11 @@ A theorem shows the finding where no line of the ledger does. The
 specification leaves the claim open, every lane that computes gives one
 result for it today, so no row disagrees, and the provers among `wrong`
 settle it all the same. `TestValues` states and denies each theorem in
-every mode of `oak prove` (the subtest `findings`), and fails, with
+every mode of `oak prove` (the subtest `claims`), and fails, with
 `update` too, when a prover the finding calls wrong leaves one open or
-another prover gives one a verdict.
+another prover gives one a verdict. When the finding is repaired its
+theorems go to `open-claims.txt`, where the same subtest holds every
+prover to leaving them open: they guard the repair where no row does.
 
 `TestValuesFiles` (no compiler executable) holds every line to its finding
 and fails for a line no finding claims and for a finding that claims no
@@ -526,16 +537,18 @@ a lane does not run or decide as `coverage.tsv` says.
 - **A repair.** The change that makes the lanes agree runs the suite with
   `update`, the lines leave the ledger in that change, and when a finding
   has no line left its block leaves `findings.txt`. A theorem of the block
-  leaves when `TestValues` says that the prover no longer settles it, and
-  a block that keeps one stays. From then on the rows guard the repair:
-  they are the classes' rows, and they must agree.
+  goes to `open-claims.txt` when `TestValues` says that no prover settles
+  it any more, and a block that keeps one stays. From then on the rows
+  guard the repair, and the claims do: the rows are the classes' rows, and
+  they must agree.
 - **Another change of a line or of the coverage.** A lane that gives a
   different wrong value, a body the native backend now lowers or no longer
   lowers, a theorem a prover now leaves open: record it with `update` and
   say in the pull request, operation by operation, why it changed. If the
   change is not about that operation, it has a defect.
 
-The files are never edited by hand, `findings.txt` apart.
+The files are never edited by hand, `findings.txt` and `open-claims.txt`
+apart.
 
 ## Another host
 
@@ -569,8 +582,8 @@ committing it, as `../differential/README.md` describes for its file.
 - **A prover that says more than the specification** is found by a row
   only where two lanes that compute give two results for it. A prover that
   settles which NaN an operation yields where every lane computes the same
-  one is seen only through a theorem of `findings.txt`, which someone
-  wrote.
+  one is seen only through a claim of `open-claims.txt` or a theorem of
+  `findings.txt`, which someone wrote.
 - **Closed theorems.** A prover is asked about an operation at given
   operands, which its exhaustive rung settles by evaluating. A theorem
   with a parameter, which the bit-level rung decides, is not asked, so
