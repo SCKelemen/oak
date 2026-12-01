@@ -171,6 +171,9 @@ cases/post-review/d36-builtin-name-declared-in-a-body.oak	built	99	e3b0c44298
 cases/post-review/d36-generic-declared-in-a-body-not-called.oak	built	1	e3b0c44298
 cases/post-review/d36-generic-declared-in-two-bodies.oak	built	12	e3b0c44298
 cases/post-review/d36-record-function-declared-in-two-bodies.oak	built	42	e3b0c44298
+cases/post-review/d39-type-declared-once.oak	built	1	e3b0c44298
+cases/post-review/d39-type-declared-twice-in-a-file.oak	refused-oak	-	-
+cases/post-review/d39-type-declared-twice-with-other-fields.oak	refused-oak	-	-
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
@@ -985,7 +988,7 @@ differential/verify-language/ts/probes/s/h04_global.oak	refused-oak	-	-
 differential/verify-language/ts/probes/s/h05_function_name.oak	refused-oak	-	-
 differential/verify-language/ts/probes/s/h06_match_binder.oak	built	5	e3b0c44298
 differential/verify-language/ts/probes/s/h07_dup_function.oak	refused-oak	-	-
-differential/verify-language/ts/probes/s/h08_dup_type.oak	built	0	e3b0c44298
+differential/verify-language/ts/probes/s/h08_dup_type.oak	refused-oak	-	-
 differential/verify-language/ts/probes/s/h09_param_shadows_global.oak	refused-oak	-	-
 differential/verify-language/ts/probes/s/h10_infer_redeclare.oak	refused-oak	-	-
 differential/verify-language/ts/probes/s/h11_type_as_var.oak	built	1	e3b0c44298
