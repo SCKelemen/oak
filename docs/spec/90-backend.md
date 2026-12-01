@@ -1351,9 +1351,65 @@ a name the ISO C headers of the unit define: a name of the program is not a
 reason for the C compiler to refuse what the front end accepted. The end of
 this section lists what that does not yet cover.
 
+**The characters of a name.** The one alphabet every C compiler takes in
+an identifier is the letters and digits of ASCII and the underscore. C99
+6.4.2.1 admits more only as universal character names, from the ranges of
+its Annex D, and which characters a compiler takes written as they stand
+is the compiler's choice and changes with the dialect. A name the front
+end accepted may hold a character that the C compiler `oak build` drives
+refuses: a zero width joiner or non-joiner, a combining mark, a fullwidth
+letter. So a name is *spelled* before either mapping looks at it
+(`cSpelling`):
+
+- a character of ASCII is written as it is;
+- any other code point is written as `_U` and its number in six lowercase
+  hexadecimal digits, so `café` is `caf_U0000e9`;
+- an underscore that stands in the name before `U` and six such digits is
+  written `_U00005f`, so the ASCII name `caf_U0000e9` is
+  `caf_U00005fU0000e9`.
+
+The spelling is injective on all strings. Read from the left, each `_U`
+with six digits is the character it numbers, and an underscore that was
+left as it was is never followed by `U` and six digits, because in the
+name it was not. Two names therefore stay two: `café` written with the
+precomposed letter is `caf_U0000e9`, written with `e` and the combining
+accent U+0301 it is `cafe_U000301`, and neither is the spelling of a name
+of ASCII. A name of ASCII characters that holds no `_U` with six digits
+is spelled as it is written, which leaves the C of a program that keeps to
+ASCII as it was, the compiler's own names and the elaborator's
+package-qualified ones (`83-modules.md` §7) included.
+
+What the two mappings below call taken is judged on the spelling. The
+spelling of a name that begins outside ASCII begins with an underscore, so
+`λ` is the value `oak_id__U0003bb` and the symbol `oak_0__U0003bb`. Where a
+name is a part of a longer one (a variant in the constructor and the tag
+of its type, a record and a field in a layout assertion, a field in an
+accessor, a function in a trampoline), the part is spelled and the parts
+are joined as before. The native lanes and the test runner take a
+function's symbol from the same function (`codegen.CFunctionName`), so a
+symbol of the companion object and a call of the test harness are spelled
+as the definition is.
+
+The spelling is for identifiers only. A comment of the generated C, a
+string literal (the name of a source file, the name the test host records
+for a kernel and its arguments, the name a measured constant is asked for
+by) and every diagnostic carry a name as the program wrote it.
+
+The other lanes that write a name into text: the Metal lane spells a
+kernel, its parameters, its locals and the fields of a record the same way
+(`56-kernels.md` §5), because the Metal compiler refuses the characters a
+C compiler does; the Lean extraction has an escape of its own
+(`95-extraction.md` §4a); the Wasm lane exports a function under its Oak
+name, which a Wasm name, a string of UTF-8, holds as it is.
+
+Which characters an identifier may hold is the language's question and is
+not settled (`docs/notes/v1-roadmap-2026-12/language-types.md`, LQ4). This
+section says how the backend writes a name the front end accepted, whatever
+that set comes to be.
+
 **Value names** are locals, parameters, receivers, match and quantifier
 binders, record fields, payload members (a variant names its member of the
-payload union) and top-level bindings. A value name is emitted as written
+payload union) and top-level bindings. A value name is emitted as spelled
 unless that spelling already means something in the translation unit, and
 then as `oak_id_<name>`, at every site: declarators, uses, field accesses,
 designated initializers, `offsetof` operands. A spelling is taken when it is
@@ -1500,7 +1556,10 @@ specializations and the compiler's temporaries contain `__`
 (`oak_std__option_uor`, `oak__scrutinee_0`, `__oak_tail_0`), which no user
 identifier may (`83-modules.md` §7); a lifted literal, the pointer type of
 a function-typed element and a method begin with a digit. Oak keywords
-(`struct`, `type`) cannot be identifiers at all.
+(`struct`, `type`) cannot be identifiers at all. Such a name is spelled
+like any other, which leaves it as it is while it is ASCII: the method
+`umfang` of a record `Größe` is `oak_8Gr_U0000f6_U0000dfe_umfang`, the
+length before it the receiver's in bytes as the program wrote it.
 
 **Names the FFI binds** (`92-ffi.md` §2.3, §2.9) are C's own spellings and
 are never mapped. An export's wrapper is defined under its symbol. An
@@ -1533,7 +1592,9 @@ translation unit:
 - names the emitter composes from two declarations (a trampoline
   `oak_tramp_<a>_<b>`, a layout assertion `oak_layout_off_<T>_<field>`,
   the constructor of a variant `tag_V` beside the tag of a variant `V`):
-  the compositions are not injective;
+  the compositions are not injective, and spelling their parts one by one
+  does not make them so (a field `U0000e9_x` of a record `A` beside a
+  field `x` of a record `Aé`);
 - the statics of the `oak test` harness (`oak_test_report`, …), which
   share the unit in a test build;
 - an identifier containing `__` that the single-file loader lets through

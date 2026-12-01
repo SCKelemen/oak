@@ -311,11 +311,14 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 	// The proven layout (Oak.RecordLayoutRefinement / Oak.LayoutSpec),
 	// enforced at C compile time: a mismatch makes the array type negative
 	// and cc fails. Declared layout also pins the record's alignment.
+	// The assertions are named after the record, a part of their names
+	// (cSpelling).
+	recordPart := cSpelling(typeName)
 	cg.write(fmt.Sprintf("typedef char oak_layout_size_%s[ (sizeof(%s) == %du) ? 1 : -1 ];\n",
-		typeName, cName, layout.Size))
+		recordPart, cName, layout.Size))
 	if recordLit.Layout != nil {
 		cg.write(fmt.Sprintf("typedef char oak_layout_align_%s[ (_Alignof(%s) == %du) ? 1 : -1 ];\n",
-			typeName, cName, layout.Alignment))
+			recordPart, cName, layout.Alignment))
 	}
 	if spec.NoPadding {
 		// The density claim (docs/spec/40-records.md section 6a), ratified
@@ -325,11 +328,11 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 			members = append(members, fmt.Sprintf("sizeof(((%s *)0)->%s)", cName, cIdent(field.Name)))
 		}
 		cg.write(fmt.Sprintf("typedef char oak_layout_dense_%s[ (sizeof(%s) == (%s)) ? 1 : -1 ];\n",
-			typeName, cName, strings.Join(members, " + ")))
+			recordPart, cName, strings.Join(members, " + ")))
 	}
 	for _, placed := range layout.Fields {
 		cg.write(fmt.Sprintf("typedef char oak_layout_off_%s_%s[ (offsetof(%s, %s) == %du) ? 1 : -1 ];\n",
-			typeName, cIdent(placed.Name), cName, cIdent(placed.Name), placed.Offset))
+			recordPart, cIdent(placed.Name), cName, cIdent(placed.Name), placed.Offset))
 	}
 	cg.write("\n")
 	cg.defined(cName)

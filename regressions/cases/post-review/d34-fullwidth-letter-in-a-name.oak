@@ -1,0 +1,23 @@
+// A name the front end accepts is not what stops the C compiler. The names
+// below are fullwidth letters: U+FF41 for a top-level binding and a local
+// that begins with it, U+FF46 for a function. The program builds and exits
+// 0. Found after the review: `oak vet` passed and the C compiler refused
+// the identifier, which the backend had written as it stood ("unexpected
+// character <U+FF41>").
+// Whether an identifier may hold such a character is not settled (road map
+// inventory language-types, LQ4). If the language refuses it, this case
+// states `frontend: reject` and loses its other lines.
+// finding: library-language-requests-2026-11 D34
+// roadmap: A13
+// probe: roadmap-2026-12/work/language-types/mine/id_fullwidth.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+ａ: u32 = 1
+
+ｆ: (n: u32): u32 = n + ａ
+
+main: (): i32 {
+  ａ2: u32 = ｆ(ａ)
+  ａ2 == u32(2) ? 0 | 1
+}

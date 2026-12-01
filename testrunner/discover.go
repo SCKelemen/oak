@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/target"
 )
@@ -102,9 +103,12 @@ func (p Package) compilation() compiler.Compilation {
 // symbol is the C name the generated translation unit gives a top-level
 // function of the root package: root declarations keep their source names
 // whatever the package clause says (docs/spec/83-modules.md section 7,
-// compiler/modules.go merge); only imported packages are renamed.
+// compiler/modules.go merge); only imported packages are renamed. The
+// name is the backend's to spell (docs/spec/90-backend.md, "C identifier
+// mangling"), so the harness asks it: `oak_<name>` for a name of ASCII
+// that the generated C does not use itself.
 func (p Package) symbol(name string) string {
-	return "oak_" + name
+	return codegen.CFunctionName("", name)
 }
 
 // packageClause returns the package name declared by the first statement of

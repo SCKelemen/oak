@@ -1080,9 +1080,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	cg.indentLevel++
 
 	for i, variant := range adt.Variants {
-		variantName := variant.Name.Value
-		tagName := fmt.Sprintf("%s_tag_%s", cName, variantName)
-		cg.write(fmt.Sprintf("  %s", tagName))
+		cg.write(fmt.Sprintf("  %s", variantTag(cName, variant.Name.Value)))
 		if i < len(adt.TagValues) {
 			// A representation choice recorded on the declaration (a
 			// shift-DFA state type: tags are field offsets 6*i).
@@ -1266,7 +1264,7 @@ func (cg *CodeGenerator) emitADTEquality(typeName, cName string, tc *typechecker
 		if _, isUnit := variant.Payload.(*typechecker.UnitType); isUnit {
 			continue
 		}
-		cases = append(cases, fmt.Sprintf("    case %s_tag_%s: return %s;\n", cName, variant.Name,
+		cases = append(cases, fmt.Sprintf("    case %s: return %s;\n", variantTag(cName, variant.Name),
 			cg.equalityTerm(variant.Payload, "a.payload."+cIdent(variant.Name), "b.payload."+cIdent(variant.Name))))
 	}
 	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
@@ -1330,7 +1328,7 @@ func unitVariantPayload(variant *ast.ADTVariant) bool {
 // emitADTConstructor emits a constructor function for an ADT variant
 func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVariant, zeroInit bool) {
 	variantName := variant.Name.Value
-	funcName := fmt.Sprintf("%s_%s", typeName, variantName)
+	funcName := variantConstructor(typeName, variantName)
 
 	// Emit source location comment for constructor
 	loc := cg.getSourceLocation(variant.Token)
@@ -1345,8 +1343,8 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	if unitVariantPayload(variant) {
 		// Unit-producing C calls have type void. A comma expression runs
 		// the argument once and constructs the tag-only value.
-		cg.write(fmt.Sprintf("#define %s(oak__unit_arg) ((void)(oak__unit_arg), (%s){ .tag = %s_tag_%s })\n\n",
-			funcName, typeName, typeName, variantName))
+		cg.write(fmt.Sprintf("#define %s(oak__unit_arg) ((void)(oak__unit_arg), (%s){ .tag = %s })\n\n",
+			funcName, typeName, variantTag(typeName, variantName)))
 		return
 	}
 
@@ -1366,7 +1364,7 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	} else {
 		cg.write(fmt.Sprintf("  %s res;\n", typeName))
 	}
-	cg.write(fmt.Sprintf("  res.tag = %s_tag_%s;\n", typeName, variantName))
+	cg.write(fmt.Sprintf("  res.tag = %s;\n", variantTag(typeName, variantName)))
 	if variant.Payload != nil {
 		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", cIdent(variantName)))
 	}
@@ -1655,7 +1653,7 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			variantName := pattern.Variant.Value
 			cg.write("  if ( ")
 			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s", cName, variantName))
+			cg.output.WriteString(".tag == " + variantTag(cName, variantName))
 			cg.emitPayloadLiteralGuard(arm, adt, pattern, match.Scrutinee, tc)
 			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
@@ -1716,7 +1714,7 @@ func (cg *CodeGenerator) endVoidArm() {
 // pattern is an error, since guarding on the tag alone took the arm for
 // every payload.
 func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) {
-	path := ".payload." + pattern.Variant.Value
+	path := ".payload." + cIdent(pattern.Variant.Value)
 	if !cg.emitPayloadGuardAt(adt, pattern, scrutinee, path, tc) {
 		cg.refuseNestedPayload(arm, pattern)
 	}
@@ -1751,8 +1749,8 @@ func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.Varia
 		}
 		cg.output.WriteString(" && ")
 		cg.emitExpressionFragment(scrutinee, tc)
-		cg.output.WriteString(fmt.Sprintf("%s.tag == %s_tag_%s", path, inner, payload.Variant.Value))
-		return cg.emitPayloadGuardAt(innerADT, payload, scrutinee, path+".payload."+payload.Variant.Value, tc)
+		cg.output.WriteString(fmt.Sprintf("%s.tag == %s", path, variantTag(inner, payload.Variant.Value)))
+		return cg.emitPayloadGuardAt(innerADT, payload, scrutinee, path+".payload."+cIdent(payload.Variant.Value), tc)
 	}
 	return false
 }
@@ -2033,7 +2031,7 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 			variantName := pattern.Variant.Value
 			emitGuard()
 			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s", cName, variantName))
+			cg.output.WriteString(".tag == " + variantTag(cName, variantName))
 			cg.emitPayloadLiteralGuard(arm, adt, pattern, match.Scrutinee, tc)
 			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
@@ -3307,7 +3305,7 @@ func (cg *CodeGenerator) cFunctionPointer(fn *ast.FunctionTypeExpression, name s
 }
 
 func (cg *CodeGenerator) fieldAccessorCName(record, field string) string {
-	return fmt.Sprintf("oak_field_%s_%s", cg.cTypeName(record), field)
+	return fmt.Sprintf("oak_field_%s_%s", cg.cTypeName(record), cSpelling(field))
 }
 
 // emitFieldAccessorHelpers materializes each context-specialized accessor
@@ -3881,7 +3879,15 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 // can hide a slot (`__` is the compiler's), so the slots need none of the
 // pointer aliases a shadowed parameter does.
 func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.TypeChecker) {
-	engine := "oak_tramp_" + strings.Join(members, "_")
+	// The members are parts of the engine's name and of its states, and
+	// are spelled as parts (cSpelling).
+	spelled := make(map[string]string, len(members))
+	parts := make([]string, len(members))
+	for i, member := range members {
+		parts[i] = cSpelling(member)
+		spelled[member] = parts[i]
+	}
+	engine := "oak_tramp_" + strings.Join(parts, "_")
 	stateType := engine + "_state"
 	first := cg.programFunctions[members[0]]
 	returnType := cg.parseTypeExpression(first.ReturnType)
@@ -3894,7 +3900,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		if i == len(members)-1 {
 			separator = ""
 		}
-		cg.write(fmt.Sprintf("    %s_%s%s\n", engine, member, separator))
+		cg.write(fmt.Sprintf("    %s_%s%s\n", engine, spelled[member], separator))
 	}
 	cg.write(fmt.Sprintf("} %s;\n\n", stateType))
 
@@ -3921,7 +3927,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 
 	cg.tailGroup = make(map[string]string, len(members))
 	for _, member := range members {
-		cg.tailGroup[member] = engine + "_" + member
+		cg.tailGroup[member] = engine + "_" + spelled[member]
 	}
 	cg.tailGroupParams = first.Parameters
 	cg.tailGroupSlots = slots
@@ -3930,7 +3936,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	for _, member := range members {
 		fn := cg.programFunctions[member]
 		cg.localTypes = cg.buildLocalTypes(fn)
-		cg.write(fmt.Sprintf("  case %s_%s: {\n", engine, member))
+		cg.write(fmt.Sprintf("  case %s_%s: {\n", engine, spelled[member]))
 		if slots {
 			// The member's parameters are its own copies of the slots, as
 			// the parameters of a call are copies of its arguments. The
@@ -3974,9 +3980,9 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		}
 		cg.write(" ) {\n")
 		if returnType == "void" {
-			cg.write(fmt.Sprintf("  %s( %s_%s", engine, engine, member))
+			cg.write(fmt.Sprintf("  %s( %s_%s", engine, engine, spelled[member]))
 		} else {
-			cg.write(fmt.Sprintf("  return %s( %s_%s", engine, engine, member))
+			cg.write(fmt.Sprintf("  return %s( %s_%s", engine, engine, spelled[member]))
 		}
 		for _, param := range fn.Parameters {
 			cg.write(", " + cg.cVariable(param.Name.Value))
@@ -4904,9 +4910,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			if mangled, resolved := tc.VariantResolution(e); resolved && mangled != "" {
 				typeName = cg.cTypeName(mangled)
 			}
-			variantName := e.Variant.Value
-			constructorName := fmt.Sprintf("%s_%s", typeName, variantName)
-			cg.output.WriteString(fmt.Sprintf("%s(", constructorName))
+			cg.output.WriteString(variantConstructor(typeName, e.Variant.Value) + "(")
 			if e.Payload != nil {
 				cg.emitExpressionFragment(e.Payload, tc)
 			}
@@ -4942,8 +4946,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				cg.output.WriteString("OAK_UNRESOLVED_VARIANT")
 				return
 			}
-			constructorName := fmt.Sprintf("%s_%s", cg.cTypeName(adtName), e.Variant.Value)
-			cg.output.WriteString(fmt.Sprintf("%s(", constructorName))
+			cg.output.WriteString(variantConstructor(cg.cTypeName(adtName), e.Variant.Value) + "(")
 			if e.Payload != nil {
 				cg.emitExpressionFragment(e.Payload, tc)
 			}
@@ -5343,8 +5346,7 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 	for _, arm := range expr.Arms {
 		if variantPattern, ok := arm.Pattern.(*ast.VariantPattern); ok {
 			variantName := variantPattern.Variant.Value
-			tagName := fmt.Sprintf("%s_tag_%s", typeName, variantName)
-			cg.write(fmt.Sprintf("    case %s: {\n", tagName))
+			cg.write(fmt.Sprintf("    case %s: {\n", variantTag(typeName, variantName)))
 			cg.indentLevel++
 
 			// Extract payload if present
@@ -5357,7 +5359,7 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 					if unit {
 						cg.write(fmt.Sprintf("      u8 %s = 0;\n", payloadName))
 					} else {
-						cg.write(fmt.Sprintf("      %s = scrutinee.payload.%s;\n", binder, variantName))
+						cg.write(fmt.Sprintf("      %s = scrutinee.payload.%s;\n", binder, cIdent(variantName)))
 					}
 				} else {
 					// Payload is not a binding - this shouldn't happen in valid code
