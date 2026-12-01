@@ -157,6 +157,7 @@ cases/post-review/d33-conditional-field-read-in-place.oak	built	42	e3b0c44298
 cases/post-review/d33-conditional-indexed-in-place.oak	built	42	e3b0c44298
 cases/post-review/d33-conditional-sliced-in-place.oak	built	42	e3b0c44298
 cases/post-review/d33-conditional-stored-through-in-place.oak	built	42	e3b0c44298
+cases/post-review/d33-store-into-a-value.oak	refused-oak	-	-
 cases/post-review/d34-a-name-that-reads-like-an-escape.oak	built	0	e3b0c44298
 cases/post-review/d34-combining-mark-in-a-name.oak	built	0	e3b0c44298
 cases/post-review/d34-fullwidth-letter-in-a-name.oak	built	0	e3b0c44298
