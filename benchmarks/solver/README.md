@@ -1211,6 +1211,21 @@ soundness. Moving only `mk` cost 5.43% and 2.12%. Moving both cost 26.00%
 and 29.97%. Each contrast uses the same ten-worker baseline.
 [Raw samples, build identities, and certificate checks](bdd-cache-slot-arm64-2026-12-01.json).
 
+## Reusing ARM64 argument registers in BDD apply
+
+Oak's native AArch64 emitter can assign scalar locals to x2–x7 after the
+prologue has read its incoming arguments. On the `ed2f4ecb` solver, BDD
+apply falls from 575 to 541 instructions and from 108 to 71 stack accesses
+in its machine body. Its frame shrinks from 384 to 352 bytes.
+
+Across 56 paired complete proof requests per law on an Apple M5 Max, the
+twelve-worker build used 4.67% less CPU for subtype completeness and
+6.18% less for soundness. Retired instructions fell 3.12% and
+3.45%, respectively. Every request reproduced the Go-cross-checked
+public row, including its BDD node count and Oak-checked LRAT certificate
+length. Both production BDD workers retained their trusted machine verdicts.
+[Worker placements, controls and raw samples](argument-register-homes-arm64-2026-12-01.json).
+
 ## Witness checking, BDD batching and ARM64 span stores
 
 The baseline and candidate both execute twelve Oak-native solver workers on
