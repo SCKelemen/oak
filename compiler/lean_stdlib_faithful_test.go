@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -346,7 +347,7 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	c.pathInputs = []string{
 		"", ".", "/", "a/b/c", "a//b", "a/./b", "a/../b", "/../a", "abc/../..", "/a/b/../../..", "abc/def/..", ".//..//a",
 	}
-	// Sorts include three scalar sorts, grouped dedup, and stable sorts of packed and tagged records.
+	// Sorts include three scalar sorts, predicate search, grouped dedup, and stable sorts of packed and tagged records.
 	// Varint has encode+decode lines; bytes: hex enc/dec,
 	// b64 enc/dec; random: one line per seed; hash: crc and sha per input;
 	// f64: format, fixed, and eleven math functions per value; f32: format
@@ -355,7 +356,7 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	// text: validate, count, and a decode scan per input; grapheme: one
 	// boundary chain per input; normalize: nfc, nfd, is_nfc per input; url:
 	// one line per reference; path: one line per path.
-	c.lines = 6*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
+	c.lines = 7*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
 		13*len(c.f64Bits) + 3*len(c.f32Bits) + 2*len(c.floatTexts) + 7*len(c.kernelVecs) + 2*len(c.mathPairs) +
 		4*len(c.textInputs) + len(c.graphInputs) + 3*len(c.normInputs) + len(c.urlInputs) + len(c.pathInputs)
 	return c
@@ -469,6 +470,7 @@ put_sep: (): () {
 put_nl: (): () {
   put(u8(10))
 }
+first_true_flags: (flags: []Bool): u32 = sort.sort_first_true(len(flags), fn(i: u32): Bool = flags[i])
 same_sort_group: (a: u32, b: u32): Bool = (a >> u32(8)) == (b >> u32(8))
 stable_key_order: (a: u32, b: u32): Ordering =
   (a >> u32(8)) < (b >> u32(8)) ? .Less | (same_sort_group(a, b) ? .Equal | .Greater)
@@ -502,6 +504,12 @@ put_f32: (x: f32): () { put_sep(); put_u64(bits_f32(x)) }
 			fmt.Fprintf(&b, "  true ? { s: [*]u32 = span(&%s_%d)\n    sort.sort_%s[u32](s) }\n", kind, i, kind)
 			fmt.Fprintf(&b, "  put_text(text_literal(\"sort_%s %d\")); put_u32s(view(&%s_%d)); put_nl()\n", kind, i, kind, i)
 		}
+		flags := make([]string, len(items))
+		for j := range flags {
+			flags[j] = strconv.FormatBool(j >= i%(len(items)+1))
+		}
+		fmt.Fprintf(&b, "  flags: [%d]Bool = [%s]\n", len(flags), strings.Join(flags, ", "))
+		fmt.Fprintf(&b, "  put_text(text_literal(\"first_true %d\")); put_sep(); put_u64(u64(first_true_flags(view(&flags)))); put_nl()\n", i)
 		fmt.Fprintf(&b, "  rows: [%d]u32 = %s\n", len(items), oakU32Array(packedSortRecords(items)))
 		b.WriteString("  count: u32 = sort.sort_dedup_by(span(&rows), same_sort_group)\n")
 		fmt.Fprintf(&b, "  put_text(text_literal(\"dedup %d\")); put_u32s(view(&rows)[0:count]); put_nl()\n", i)
@@ -759,6 +767,10 @@ def sortLines (i : Nat) (keys records : Array UInt32) : IO Unit := do
   IO.println (showSort s!"sort_heap {i}" (Oak.Stdlib.SortU32.sort_u32_heap keys fuel))
   IO.println (showSort s!"sort_span {i}" (Oak.Stdlib.SortU32.sort_u32_span keys fuel))
   IO.println (showSort s!"sort_insertion {i}" (Oak.Stdlib.SortU32.sort_u32_insertion keys fuel))
+  let flags := keys.mapIdx fun j _ => decide (i % (keys.size + 1) ≤ j)
+  let some at_ := Oak.Stdlib.SortU32.sort_first_true_flags flags fuel
+    | throw (IO.userError "predicate search exhausted fuel")
+  IO.println s!"first_true {i} {at_.toNat}"
   IO.println (showDedup s!"dedup {i}" (Oak.Stdlib.SortU32.sort_u32_dedup_by_group records fuel))
   let some need := Oak.Stdlib.SortU32.sort_stable_scratch_len records.size.toUInt32 fuel
     | throw (IO.userError "stable sort workspace calculation failed")

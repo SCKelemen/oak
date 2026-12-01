@@ -2082,6 +2082,19 @@ is. On an Apple M4 Max (`benchmarks/stdlib`, 100k u32), `sort_span` runs at
 0.92× Go's `slices.Sort` on random input, 1.1× on reversed, and 1.4× on
 sorted (heapsort was 1.2×, 21×, and 22×).
 
+Use `sort_first_true` when you have a count and a predicate on indices.
+For example, find the first deadline at or after a cutoff in a borrowed
+view of nondecreasing timestamps.
+
+```oak
+first_due_at_or_after: (deadlines: []u64, cutoff: u64): u32 =
+  sort.sort_first_true(len(deadlines), fn(i: u32): Bool = deadlines[i] >= cutoff)
+```
+
+The result is `len(deadlines)` if every timestamp precedes the cutoff.
+For small test inputs, scan from the start until the predicate first
+succeeds and compare that index with the search result. [Packed byte keys, full-width indices and fuzz tests](../examples/sort/first_true_test.oak)
+
 Use `sort_lower_bound_by` to find where a key belongs and `sort_search_by`
 to retrieve the first matching record. A pure comparator takes the stored
 element first and the lookup key second. For example, a table sorted by ID
