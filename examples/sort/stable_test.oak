@@ -95,6 +95,10 @@ check_stable_batch: (keys: []u8, batch: u32): () {
     test_check(same_entry(rows[0], guard) && same_entry(rows[n + u32(1)], guard), u32(106))
     again = used < n
   }
+  n >= u32(3) ? {
+    laws.law_comparator(before[0], before[n / u32(2)], before[n-u32(1)], account_order, u32(129))
+    laws.law_comparator(before[0], before[n / u32(2)], before[n-u32(1)], later_account_first, u32(130))
+  }
   laws.law_stable_sort_by(view(&before)[0:n], view(&rows)[1:n + u32(1)], account_order, same_entry, u32(107))
 }
 
