@@ -244,3 +244,16 @@ main: (): i32 {
 		t.Fatalf("exit=(%d,%v)", code, abnormal)
 	}
 }
+
+func TestE2EStdlibGraphemeBlocks(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("testdata", "grapheme_blocks.oak"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{nil, {"-DOAK_PORTABLE_INTRINSICS"}} {
+		_, code, abnormal := buildAndRunOutput(t, "grapheme_blocks", string(source), flags...)
+		if code != 42 || abnormal {
+			t.Fatalf("flags=%v: exit=(%d,%v)", flags, code, abnormal)
+		}
+	}
+}

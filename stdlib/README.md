@@ -2619,10 +2619,13 @@ values; the table (`grapheme_table`, 1631 ranges) is generated from the
 checked-in extract `unicode17_grapheme.json` by `generate_grapheme.py`, and
 the extract from the UCD files by `extract_grapheme.py`.
 
-The rules run as a state machine — `GraphemeState { prev, ri_run, pict,
-conjunct }` with `grapheme_initial`, `grapheme_breaks(state, props)` and
-`grapheme_advance(state, props)` exported — so each decision is one table
-lookup and a bounded state, no allocation, no recursion, no lookback.
+For adjacent ASCII bytes, only CR followed by LF forms a pair. The counter
+counts boundaries within 16-byte ASCII blocks and carries the final byte’s
+grapheme class across each block boundary. It decodes each non-ASCII scalar
+once. For other input, the state machine uses
+`grapheme_initial`, `grapheme_breaks(state, props)` and
+`grapheme_advance(state, props)` with a Unicode property lookup and bounded
+state. Both paths operate on the caller's view without allocating.
 `spec/lean/Oak/GraphemeBreak.lean` states the rules GB3 to GB13 and GB999
 as scans over the preceding text (`ruleBreak`, the annex's wording) and the
 machine as `breaks`/`advance` folded over the text (`machineBreak`), and
