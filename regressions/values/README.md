@@ -339,11 +339,15 @@ A theorem whose body traps is never settled (road map decision Q2), so on
 a row that traps everywhere a prover that settles the statement or its
 negation has given a value, and disagrees.
 
-`oak prove` in its default mode takes time that grows with the square of
-the theorems of a file (2,000 closed theorems take a hundred times what
-200 take), so its files hold 50 rows. `--solver self` reports the first
-4,096 theorems of a file and says nothing about the rest, so the other
-modes' files hold 400 rows.
+The theorem files are small. When the suite was written, `oak prove` in
+its default mode took time that grew with the square of the theorems of a
+file (2,000 closed theorems took a hundred times what 200 took), and
+`--solver self` reported the first 4,096 theorems of a file and said
+nothing about the rest (repaired by #1232). So a file of the default mode
+holds 50 rows and one of the other modes 400. A mode that refuses a whole
+file for one theorem's syntax ("the file is outside the Oak parser's
+subset") is given the rows in halves, and has nothing to say about a row
+it refuses alone.
 
 ## The recorded files
 

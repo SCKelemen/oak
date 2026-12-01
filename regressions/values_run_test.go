@@ -36,11 +36,11 @@ var (
 
 // valueProveRows is how many rows one theorem file of the default mode
 // states, and valueProveRowsFast how many one of the other two modes. Each
-// row is two theorems. `oak prove` in its default mode takes time that
-// grows with the square of the theorems of a file (2,000 take a hundred
-// times what 200 take), so its files are small. `--solver self` reports
-// the first 4,096 theorems of a file and says nothing of the rest, so no
-// file comes near that.
+// row is two theorems. When the suite was written, `oak prove` in its
+// default mode took time that grew with the square of the theorems of a
+// file (2,000 took a hundred times what 200 took), so its files are
+// small, and `--solver self` reported the first 4,096 theorems of a file
+// and said nothing of the rest, so no file comes near that.
 const (
 	valueProveRows     = 50
 	valueProveRowsFast = 400
