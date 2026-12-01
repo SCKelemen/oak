@@ -68,9 +68,9 @@ binding is read from above and the program builds. Section 2 gives the
 two declarations one scope; the order that
 docs/spec/60-effects-allocation.md section 10a makes part of a program is
 that of an initializer and the constant it reads, not that of a function
-and a binding. The checker says as much of itself: "package scope is
-order-independent for annotated globals", whose types it records before
-it checks a body (typechecker/typechecker.go). Either it is to do the
-same for an inferred one, or the specification is to say that an inferred
-binding is in scope from its declaration on; until one of the two, the
-twin differs.
+and a binding. The row "Order-independent package scope" of
+docs/spec/STATUS.md claims it for annotated bindings, whose types the
+checker records before it checks a body (typechecker/typechecker.go), and
+says nothing of an inferred one. Either the checker is to do the same for
+an inferred binding, or the specification is to say that one is in scope
+from its declaration on; until one of the two, the twin differs.
