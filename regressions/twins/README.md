@@ -29,7 +29,7 @@ OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 1
 ```
 
 A pass builds and runs about 2,300 twins. It is about ten minutes of
-processor time, and at the default four jobs it took 22 minutes, twice, on
+processor time, and at the default four jobs it took 23 minutes and 22 on
 a 16-core darwin/arm64 host that was busy with other work. So it does not
 run with `go test ./regressions`; the variable turns it on. Without it the
 test is skipped, and `TestTwinsFiles` (`../twins_test.go`) alone runs: it
