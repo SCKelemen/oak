@@ -162,6 +162,9 @@ cases/post-review/d34-fullwidth-letter-in-a-name.oak	built	0	e3b0c44298
 cases/post-review/d34-names-that-differ-by-normal-form.oak	built	0	e3b0c44298
 cases/post-review/d34-zero-width-joiner-in-a-name.oak	built	0	e3b0c44298
 cases/post-review/d34-zero-width-non-joiner-in-a-name.oak	built	0	e3b0c44298
+cases/post-review/d37-span-global-over-a-literal-is-package-state.oak	built	5	e3b0c44298
+cases/post-review/d37-span-over-a-literal-is-one-storage.oak	built	9	e3b0c44298
+cases/post-review/d37-span-over-a-literal-of-a-generic-sum.oak	built	9	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
