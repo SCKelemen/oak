@@ -75,7 +75,7 @@ the recorded files to each other. It takes a few seconds.
 
 The second runs the lanes. A pass is about twenty-three minutes of
 processor time. At the default four jobs on a 16-core darwin/arm64 host
-it took thirteen and eighteen minutes while the host was busy with other
+it took thirteen to nineteen minutes while the host was busy with other
 work, and it takes less on a host it has to itself. So it runs on request:
 without the variable `TestValues` is skipped.
 
