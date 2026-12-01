@@ -1,0 +1,79 @@
+// P10: tagged unions by value, payload records, wildcard arms, results of calls.
+P2: type = struct {
+  x: i32
+  y: i32
+}
+
+Shape: type =
+  | Circle: u32
+  | Rect: P2
+  | Big: u64
+  | Empty
+
+Tok: type =
+  | Num: i64
+  | Op: u8
+  | End
+
+make: (n: u32) -> Shape {
+  r: u32 = n % u32(4)
+  k: u32 = n * u32(2654435761)
+  k = k ^ (k >> u32(15))
+  k = k * u32(0x2c1b3c6d)
+  k = k ^ (k >> u32(12))
+  k = k * u32(0x297a2d39)
+  k = k ^ (k >> u32(15))
+  k = k + n
+  k = k ^ (n << u32(3))
+  k = k + u32(17)
+  k = k ^ (k >> u32(5))
+  r == u32(0) ? .Empty | (r == u32(1) ? .Circle(k) | (r == u32(2) ? .Rect(P2 { x: i32_bits_u32(k), y: i32_bits_u32(n) - i32(100) }) | .Big(u64(k) * u64(0x100000001b3))))
+}
+
+area: (s: Shape) -> u64 = s ?
+  | .Circle(r) -> u64(r) * u64(3)
+  | .Rect(p) -> u64_bits_i64(i64(p.x) * i64(p.y))
+  | .Big(b) -> b ^ u64(0xdeadbeefcafef00d)
+  | .Empty -> u64(77)
+
+lex: (c: u8) -> Tok = c < u8(10) ? .Num(i64(c) - i64(5)) | (c < u8(200) ? .Op(c) | .End)
+
+eval: (t: Tok, acc: i64) -> i64 {
+  r: i64 = acc
+  t ?
+    | .Num(v) -> { r = r * i64(31) + v }
+    | .Op(o) -> { r = r - i64(o) }
+    | _ -> { r = i64(0) - r - i64(1) }
+  r
+}
+
+grow: (s: Shape, d: u32) -> Shape = s ?
+  | .Circle(r) -> .Circle(r + d)
+  | .Rect(p) -> .Rect(P2 { x: p.x + i32_bits_u32(d), y: p.y })
+  | .Big(b) -> .Circle(u32_trunc_u64(b) ^ d)
+  | .Empty -> .Big(u64(d))
+
+run: (n: u32) -> u64 {
+  h: u64 = u64(0xcbf29ce484222325)
+  acc: i64 = i64(1)
+  i: u32 = u32(0)
+  while i < n {
+    s: Shape = make(i)
+    h = (h ^ area(s)) * u64(0x100000001b3)
+    h = (h ^ area(grow(s, i))) * u64(0x100000001b3)
+    h = (h ^ area(grow(grow(make(i + u32(1)), u32(3)), i))) * u64(0x100000001b3)
+    acc = eval(lex(u8_trunc_u32(i * u32(7))), acc)
+    h = (h ^ u64_bits_i64(acc)) * u64(0x100000001b3)
+    i = i + u32(1)
+  }
+  h
+}
+
+check: () -> u64 = run(u32(300))
+
+fold8: (c: u64) -> u64 = (c ^ (c >> u64(8)) ^ (c >> u64(16)) ^ (c >> u64(24)) ^ (c >> u64(32)) ^ (c >> u64(40)) ^ (c >> u64(48)) ^ (c >> u64(56))) & u64(127)
+
+main: () -> i32 = {
+  c: u64 = check()
+  i32_bits_u32(u32_trunc_u64(fold8(c)))
+}

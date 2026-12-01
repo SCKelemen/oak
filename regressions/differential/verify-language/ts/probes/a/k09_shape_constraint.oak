@@ -1,0 +1,10 @@
+// EXPECT: accept -- shape-constrained generic with an inferred call (10-syntax 9)
+XY: type = { x: f32, y: f32 }
+Tagged: type = { tag: u32 }
+length2[T: XY]: (value: T): f32 = value.x * value.x + value.y * value.y
+tag_of[T: XY & Tagged]: (value: T): u32 = value.tag
+Point: type = struct { x: f32, y: f32, tag: u32 }
+main: (): i32 = {
+  p: Point = Point { x: 3.0, y: 4.0, tag: 7 }
+  (length2(p) == 25.0 && tag_of(p) == 7) ? 0 | 1
+}

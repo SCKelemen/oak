@@ -1,0 +1,11 @@
+// EXPECT: reject -- a constrained generic bound to a local and used at two record types
+XY: type = { x: f32, y: f32 }
+getx[T: XY]: (v: T): f32 = v.x
+A: type = struct { x: f32, y: f32 }
+B: type = struct { y: f32, x: f32, z: f32 }
+main: (): i32 = {
+  f := getx
+  a: A = A { x: 1.0, y: 2.0 }
+  b: B = B { y: 2.0, x: 5.0, z: 3.0 }
+  (f(a) == 1.0 && f(b) == 5.0) ? 0 | 1
+}

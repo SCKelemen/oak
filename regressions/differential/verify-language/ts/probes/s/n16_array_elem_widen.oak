@@ -1,0 +1,2 @@
+// EXPECT: reject -- [2]u8 assigned to [2]u16
+main: (): i32 = { xs: [2]u8 = [1, 2]; ys: [2]u16 = xs; 0 }

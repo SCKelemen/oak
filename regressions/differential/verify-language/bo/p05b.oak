@@ -1,0 +1,11 @@
+Ring: type = struct { slots: [4]u8, n: u32 }
+run[R]: (s: Span[Ring, R], v: []u8): View[u8, R] = view(&s[0].slots)
+launder: (v: []u8, g: ([*]Ring, []u8) -> []u8): []u8 {
+  local: [1]Ring = [1]Ring{ Ring { slots: [4]u8{ 41, 42, 43, 44 }, n: 0 } }
+  g(span(&local), v)
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = launder(view(&data), run)
+  i32(r[0])
+}

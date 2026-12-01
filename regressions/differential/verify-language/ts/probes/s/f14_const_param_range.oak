@@ -1,0 +1,3 @@
+// EXPECT: reject -- IrqId[300] with N: u8 (OAK-T0602)
+IrqId[N: u8]: type = u16 where value < N
+main: (): i32 = { i: IrqId[300] = IrqId[300](1); 0 }

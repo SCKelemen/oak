@@ -1,0 +1,22 @@
+journal: u32 = 0
+
+slow_a: (): u32 {
+  i: u32 = 0
+  while i < u32(1) {
+    i = i + u32(1)
+  }
+  journal = journal * u32(10) + u32(1)
+  u32(1)
+}
+
+mark_b: (): u32 {
+  journal = journal * u32(10) + u32(2)
+  u32(2)
+}
+
+pair: (a: u32, b: u32): u32 = a + b
+
+main: (): u32 {
+  r: u32 = pair(slow_a(), mark_b())
+  journal + r - u32(3)
+}

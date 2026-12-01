@@ -1,0 +1,15 @@
+Row: type = struct(align: 16) { a: u8 }
+sum: (v: []u8): u32 {
+  t: u32 = 0
+  i: u32 = 0
+  while i < len(v) {
+    t = t + u32(v[i])
+    i = i + u32(1)
+  }
+  t
+}
+main: (): i32 {
+  rows: [3]Row = [3]Row{ Row { a: 1 }, Row { a: 2 }, Row { a: 4 } }
+  flat: []u8 = view_as[u8](view(&rows))
+  i32_bits_u32(sum(flat) + len(flat) * u32(16))
+}

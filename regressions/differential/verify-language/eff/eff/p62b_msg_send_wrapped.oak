@@ -1,0 +1,13 @@
+objc_getClass: (name: c.String): c.Ptr effects { } = c.extern("objc_getClass")
+sel_registerName: (name: c.String): c.Ptr effects { } = c.extern("sel_registerName")
+hot: (): u64 forbids { Memory.Allocate, Os.Syscall } = {
+  n: u64 = 0
+  unsafe {
+    cls: c.Ptr = objc_getClass(c.cstr(str_bytes("NSObject\0")))
+    alloc: c.Ptr = sel_registerName(c.cstr(str_bytes("alloc\0")))
+    fresh: c.Ptr = c.msg_send[() -> c.Ptr](cls, alloc)
+    n = u64(1)
+  }
+  n
+}
+main: (): i32 = hot() == u64(1) ? i32(0) | i32(1)

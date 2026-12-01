@@ -278,12 +278,24 @@ report, and gives a sanitized case ten times the default timeout, at least
 | `oak mod init <module-path> [dir]` | `go mod init` | Create `oak.mod` with `module` and `oak` directives; refuses to overwrite and rejects standard-library paths. |
 | `oak mod download [dir]` | `go mod download` | Fetch pinned requirements into the cache, verifying digests and carried `api.json` (`83-modules.md` 4.4). **Network.** |
 | `oak mod tidy [-w] [dir]` | `go mod tidy` | Reconcile `require` directives with imports (`83-modules.md` 4.5). |
-| `oak mod edit [--require p@v] [--droprequire p] [--replace p=>dir] [--dropreplace p] [--module-version v] [--profile p] [dir]` | `go mod edit` | Rewrite directives line by line, in command-line order; the result must parse (a `replace` without its `require` is rejected, as always); `--droprequire` also drops the module's `replace`. |
+| `oak mod edit [--require p@v] [--droprequire p] [--replace p=>dir] [--dropreplace p] [--module-version v] [--profile p] [dir]` | `go mod edit` | Rewrite directives line by line, in command-line order; the result must parse (a `replace` without its `require` is rejected, as always); `--droprequire` also drops the module's `replace`. No edit drops a pin without saying so (below). |
 | `oak mod vendor [dir]` | `go mod vendor` | Copy the dependency modules a build would locate (replace directives, then the cache, at the versions minimal version selection picks) into `vendor/<module path>/` — regular `.oak` files, `oak.mod`, `api.json` only, every destination checked to lie under `vendor/` — and write `vendor/modules.txt`. A vendored module takes precedence over replace directives and the cache when the loader locates it (`83-modules.md` 4.3), so the tree builds with neither. |
 | `oak mod verify [dir]` | `go mod verify` | Every download writes a record beside the cached module (`.oakdigest`: the verified archive digest and a hash over the extracted files). `verify` recomputes the tree hash of each cached requirement and reports `modified`, `missing`, or `unrecorded` entries. |
 | `oak mod graph [dir]` | `go mod graph` | The requirement graph reachable from the module, one `module requirement@version` line per edge, root first, following `replace` directives and the cache. |
 | `oak mod why <import-path> [dir]` | `go mod why` | For each package of the module that reaches the path, a shortest import chain. |
 | `oak mod api`, `diff`, `bump`, `compat`, `pack`, `upgrade`, `try` | — | API snapshots and semver (`82-package-semver.md` sections 6–8). |
+
+**Not settled: a new version of a pinned requirement.**
+`oak mod edit --require path@version` leaves a `require` line that already
+states the version as it is, with its archive URL and digest
+(`83-modules.md` 4.4) and its comment. At another version the digest is of
+another archive, and the flag has no way to state the new one. Whether the
+edit should then drop the pin and say so, take the new location and
+digest, or stay refused is an open decision. Until it is decided the tool
+refuses: it writes nothing and names the line of `oak.mod`. The pin moves
+by writing the line that `oak mod pack` printed for the new version, and
+it goes by `--droprequire` followed by `--require`; `--droprequire`
+reports the pin of a line it removes.
 
 ## 3. Environment
 

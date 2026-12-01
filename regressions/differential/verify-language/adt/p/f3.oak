@@ -1,0 +1,9 @@
+Outer: type = Wrap: Inner | Zero
+Inner: type = X: u8 | Y
+
+main: (): i32 {
+  o: Outer = .Wrap(.X(5))
+  o ?
+    | .Wrap(i) -> 7
+    | .Zero -> 0
+}

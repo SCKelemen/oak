@@ -1,0 +1,16 @@
+Enum: type = A | B | C
+Small: type = S: u8 | N
+Big: type = L: u64 | M: u8
+P: type = struct { x: u8, y: u64 }
+Rec: type = R: P | Z
+
+static_assert(size_of[Enum]() == u32(4))
+static_assert(size_of[Small]() == u32(8))
+static_assert(offset_of[Small](payload) == u32(4))
+static_assert(size_of[Big]() == u32(16))
+static_assert(offset_of[Big](tag) == u32(0))
+static_assert(offset_of[Big](payload) == u32(8))
+static_assert(align_of[Big]() == u32(8))
+static_assert(size_of[Rec]() == u32(24))
+
+main: (): i32 = 12

@@ -1,0 +1,6 @@
+f: (b: Bool): i32 = b ?
+  | true -> 1
+
+main: (): i32 {
+  f(false)
+}

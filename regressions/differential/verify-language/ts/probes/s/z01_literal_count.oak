@@ -1,0 +1,2 @@
+// EXPECT: reject -- [3]u32 initialized with two elements
+main: (): i32 = { xs: [3]u32 = [1, 2]; 0 }

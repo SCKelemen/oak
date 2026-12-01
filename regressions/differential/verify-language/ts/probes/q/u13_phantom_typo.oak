@@ -1,0 +1,4 @@
+// EXPECT: reject -- a misspelled phantom argument (Thred) silently makes a new type
+Thread: type = struct { id: u8 }
+Idx[P]: type = struct { raw: u32 }
+main: (): i32 = { t: Idx[Thred]; t.raw = 4; t.raw == 4 ? 0 | 1 }

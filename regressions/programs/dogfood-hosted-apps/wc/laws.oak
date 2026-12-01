@@ -1,0 +1,43 @@
+package main
+
+// Theorems about wc's counting logic, checked with `oak prove .`.
+
+// words_bounded is the invariant the word counter keeps: n bytes hold at
+// most n/2 words, plus one when n is odd and the last byte is inside a word.
+words_bounded: (c: Counts): Bool =
+  c.words <= c.bytes / u64(2) + (c.in_word && (c.bytes & u64(1)) == u64(1) ? u64(1) | u64(0))
+
+// Base case: nothing counted yet.
+words_bounded_at_start: theorem () { words_bounded(counts_zero()) }
+
+// Inductive step: one more byte preserves the invariant, as long as the
+// byte counter does not wrap.
+words_bounded_step: theorem (c: Counts, b: u8) {
+  !(words_bounded(c) && c.bytes < u64(18446744073709551615)) || words_bounded(count_byte(c, b))
+}
+
+// The same step without the overflow guard: expected to be refuted.
+words_bounded_step_unguarded: theorem (c: Counts, b: u8) {
+  !words_bounded(c) || words_bounded(count_byte(c, b))
+}
+
+// Lines never outnumber bytes (same guard).
+lines_bounded_step: theorem (c: Counts, b: u8) {
+  !(c.lines <= c.bytes && c.bytes < u64(18446744073709551615)) || count_byte(c, b).lines <= count_byte(c, b).bytes
+}
+
+// A byte is counted exactly once, and the word count moves by zero or one.
+step_counts_one_byte: theorem (c: Counts, b: u8) {
+  count_byte(c, b).bytes == c.bytes + u64(1) && (count_byte(c, b).words == c.words || count_byte(c, b).words == c.words + u64(1))
+}
+
+// The loop agrees with two explicit steps on every two-byte input.
+chunk_is_two_steps: theorem (x: u8, y: u8) {
+  data: [2]u8 = [2]u8{ x, y }
+  count_chunk(counts_zero(), view(&data)) == count_byte(count_byte(counts_zero(), x), y)
+}
+
+// The loop itself, over an input of any length: what I actually want to say.
+chunk_counts_every_byte: theorem (c: Counts, data: []u8) {
+  count_chunk(c, data).bytes == c.bytes + u64(len(data))
+}

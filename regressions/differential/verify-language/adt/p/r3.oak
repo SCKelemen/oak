@@ -1,0 +1,7 @@
+Point2: type = struct { x: i32, y: i32 }
+Point3: type = Point2 & { z: i32 }
+
+main: (): i32 {
+  p: Point3 = Point3 { x: 1, y: 2, z: 3 }
+  p.x + p.y + p.z
+}

@@ -1,0 +1,6 @@
+// EXPECT: reject -- unknown type in a struct field
+P: type = struct { a: u23, b: u8 }
+main: (): i32 = {
+  p: P
+  0
+}

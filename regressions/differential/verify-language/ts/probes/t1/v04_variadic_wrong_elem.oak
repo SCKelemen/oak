@@ -1,0 +1,3 @@
+// EXPECT: reject -- a trailing variadic argument of the wrong type
+total: (base: u32, rest: ...u32) -> u32 = base + len(rest)
+main: (): i32 = i32_bits_u32(total(1, true))

@@ -1,0 +1,8 @@
+Celsius: type = f64
+Name: type = string
+Grid: type = [4]u8
+main: (): i32 {
+  c: Celsius = .f64
+  n: Name = .string
+  42
+}

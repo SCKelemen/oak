@@ -1,0 +1,31 @@
+package main
+search: (xs: []u32, key: u32): u32 = {
+  lo: u32 = 0
+  hi: u32 = len(xs)
+  found: u32 = len(xs)
+  step: u32 = 0
+  while step < u32(32) {
+    lo < hi ? {
+      mid: u32 = lo + (hi - lo) / u32(2)
+      v: u32 = xs[mid]
+      v == key ? {
+        found = mid
+        lo = hi
+      } | {
+        v < key ? { lo = mid + u32(1) } | { hi = mid }
+      }
+    } | { }
+    step = step + u32(1)
+  }
+  found
+}
+sorted: (a: [4]u32): Bool = a[0] <= a[1] && a[1] <= a[2] && a[2] <= a[3]
+hit_is_key: theorem (a: [4]u32, key: u32) {
+  at: u32 = search(view(&a), key)
+  at >= u32(4) || a[at] == key
+}
+miss_is_absent: theorem (a: [4]u32, key: u32) {
+  at: u32 = search(view(&a), key)
+  !sorted(a) || at < u32(4) || (a[0] != key && a[1] != key && a[2] != key && a[3] != key)
+}
+main: (): i32 = 0

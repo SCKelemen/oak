@@ -1,0 +1,13 @@
+package lib
+
+pub Slot: type = u16 where value < u16(8)
+
+pub GROUPS: u32 (measured: 1, 8) = 1
+
+pub low: (x: u16): Slot = Slot(x & u16(7))
+
+pub merge: (a: u32, b: u32): u32 laws { associative, commutative } = a | b
+
+pub step: (n: u32): u32 forbids { Memory.Allocate } = n + u32(1)
+
+pub bounded: theorem (x: u16) { low(x) < u16(8) }

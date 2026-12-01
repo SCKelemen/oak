@@ -1,0 +1,9 @@
+both: (v: []u8, s: [*]u8): u32 {
+  before: u32 = u32(v[0])
+  s[0] = 99
+  before + u32(v[0])
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  i32_bits_u32(both(view(&data), span(&data)))
+}

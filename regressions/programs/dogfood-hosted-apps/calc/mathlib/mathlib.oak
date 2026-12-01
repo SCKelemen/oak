@@ -1,0 +1,45 @@
+package mathlib
+
+// gcd is the greatest common divisor of a and b; gcd(0, 0) is 0.
+pub gcd: (a: u32, b: u32): u32 {
+  x: u32 = a
+  y: u32 = b
+  while y != u32(0) {
+    r: u32 = x % y
+    x = y
+    y = r
+  }
+  x
+}
+
+// min_u32 and max_u32 are the smaller and the larger of two values.
+pub min_u32: (a: u32, b: u32): u32 = a < b ? a | b
+pub max_u32: (a: u32, b: u32): u32 = a < b ? b | a
+
+// abs_diff is |a - b| without wrapping.
+pub abs_diff: (a: u32, b: u32): u32 = a < b ? b - a | a - b
+
+// midpoint is the floor of (a + b) / 2, computed without overflow.
+pub midpoint: (a: u32, b: u32): u32 = min_u32(a, b) + abs_diff(a, b) / u32(2)
+
+// clamp limits x to [lo, hi]; the caller keeps lo <= hi.
+pub clamp: (x: u32, lo: u32, hi: u32): u32 = x < lo ? lo | (x > hi ? hi | x)
+
+// Interval is a closed interval [lo, hi] over any ordered element type.
+pub Interval[T]: type = struct {
+  lo: T
+  hi: T
+}
+
+// interval_of orders its two bounds.
+pub interval_of[T]: (a: T, b: T): Interval[T] = a < b ? Interval { lo: a, hi: b } | Interval { lo: b, hi: a }
+
+// interval_contains reports whether x lies in the interval.
+pub interval_contains[T]: (i: Interval[T], x: T): Bool = !(x < i.lo) && !(i.hi < x)
+
+// interval_hull is the smallest interval covering both arguments.
+pub interval_hull[T]: (a: Interval[T], b: Interval[T]): Interval[T] =
+  Interval { lo: a.lo < b.lo ? a.lo | b.lo, hi: a.hi < b.hi ? b.hi | a.hi }
+
+// interval_overlaps reports whether two intervals share a point.
+pub interval_overlaps[T]: (a: Interval[T], b: Interval[T]): Bool = !(a.hi < b.lo) && !(b.hi < a.lo)

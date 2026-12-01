@@ -1,0 +1,13 @@
+P: type = struct(packed) { tag: u8, words: [4]u64 }
+fill: (s: [*]u64, x: u64): () {
+  i: u32 = 0
+  while i < len(s) {
+    s[i] = x
+    i = i + u32(1)
+  }
+}
+main: (): i32 {
+  p: P
+  fill(span(&p.words), u64(10))
+  p.words[3] == u64(10) ? 0 | 1
+}

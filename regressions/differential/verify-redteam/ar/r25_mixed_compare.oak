@@ -1,0 +1,6 @@
+pub less: (a: u32, b: u64): Bool = a < b
+never_less: theorem (a: u32, b: u64) { b != u64(4294967296) || !less(a, b) }
+always_less: theorem (a: u32, b: u64) { b != u64(4294967296) || less(a, b) }
+same: theorem (a: u32, b: u64) { b != u64(4294967296) || a != u32(0) || a == b }
+quot: theorem (a: u32, b: u64) { b != u64(4294967297) || a != u32(1) || a / b == u64(1) }
+main: (): i32 = never_less(u32(5), u64(4294967296)) ? 1 | 0

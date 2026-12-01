@@ -1,0 +1,12 @@
+TwoCmd: type = TTick: WakeArg | TStop
+WakeArg: type = struct { arg: u16, delta: u8 }
+
+get: (c: TwoCmd): u8 = c ?
+  | .TTick(w) -> w.delta
+  | .TStop -> u8(0)
+
+main: (): i32 {
+  w: WakeArg = WakeArg { arg: 1, delta: 2 }
+  c: TwoCmd = TwoCmd.TStop
+  get(c) == u8(0) ? 7 | 1
+}

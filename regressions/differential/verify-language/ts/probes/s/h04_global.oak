@@ -1,0 +1,3 @@
+// EXPECT: reject -- a local shadowing a global
+limit: i32 = 10
+main: (): i32 = { limit: i32 = 2; limit }

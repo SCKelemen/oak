@@ -1,0 +1,5 @@
+main: (): i32 {
+  s: string = "\x00abc"
+  v: []u8 = str_bytes(s)
+  i32(v[1])
+}

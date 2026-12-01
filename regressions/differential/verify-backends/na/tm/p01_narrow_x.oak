@@ -1,0 +1,75 @@
+// P01: wrapping arithmetic at every integer width.
+mix64: (h: u64, v: u64) -> u64 = (h ^ v) * u64(0x100000001b3) + (h >> u64(29))
+
+add8: (a: u8, b: u8) -> u8 = a + b
+sub8: (a: u8, b: u8) -> u8 = a - b
+mul8: (a: u8, b: u8) -> u8 = a * b
+adds8: (a: i8, b: i8) -> i8 = a + b
+subs8: (a: i8, b: i8) -> i8 = a - b
+muls8: (a: i8, b: i8) -> i8 = a * b
+add16: (a: u16, b: u16) -> u16 = a + b
+mul16: (a: u16, b: u16) -> u16 = a * b
+adds16: (a: i16, b: i16) -> i16 = a + b
+muls16: (a: i16, b: i16) -> i16 = a * b
+add32: (a: u32, b: u32) -> u32 = a + b
+mul32: (a: u32, b: u32) -> u32 = a * b
+adds32: (a: i32, b: i32) -> i32 = a + b
+muls32: (a: i32, b: i32) -> i32 = a * b
+neg8: (a: i8) -> i8 = -a
+neg16: (a: i16) -> i16 = -a
+neg32: (a: i32) -> i32 = -a
+neg64: (a: i64) -> i64 = -a
+not8: (a: u8) -> u8 = ^a
+not16: (a: u16) -> u16 = ^a
+
+check: () -> u64 {
+  h: u64 = u64(0xcbf29ce484222325)
+  i: u32 = u32(0)
+  while i < u32(256) {
+    a: u8 = u8_trunc_u32(i)
+    b: u8 = u8_trunc_u32(i * u32(37) + u32(11))
+    sa: i8 = i8_bits_u8(a)
+    sb: i8 = i8_bits_u8(b)
+    h = mix64(h, u64(add8(a, b)))
+    h = mix64(h, u64(sub8(a, b)))
+    h = mix64(h, u64(mul8(a, b)))
+    h = mix64(h, u64_bits_i64(i64(adds8(sa, sb))))
+    h = mix64(h, u64_bits_i64(i64(subs8(sa, sb))))
+    h = mix64(h, u64_bits_i64(i64(muls8(sa, sb))))
+    h = mix64(h, u64_bits_i64(i64(neg8(sa))))
+    h = mix64(h, u64(not8(a)))
+    w: u16 = u16_trunc_u32(i * u32(257) + u32(0x7ff0))
+    x: u16 = u16_trunc_u32(i * u32(9973) + u32(3))
+    sw: i16 = i16_bits_u16(w)
+    sx: i16 = i16_bits_u16(x)
+    h = mix64(h, u64(add16(w, x)))
+    h = mix64(h, u64(mul16(w, x)))
+    h = mix64(h, u64_bits_i64(i64(adds16(sw, sx))))
+    h = mix64(h, u64_bits_i64(i64(muls16(sw, sx))))
+    h = mix64(h, u64_bits_i64(i64(neg16(sw))))
+    h = mix64(h, u64(not16(w)))
+    d: u32 = i * u32(0x01010101) + u32(0x7ffffff0)
+    e: u32 = i * u32(0x9e3779b9) + u32(7)
+    sd: i32 = i32_bits_u32(d)
+    se: i32 = i32_bits_u32(e)
+    h = mix64(h, u64(add32(d, e)))
+    h = mix64(h, u64(mul32(d, e)))
+    h = mix64(h, u64_bits_i64(i64(adds32(sd, se))))
+    h = mix64(h, u64_bits_i64(i64(muls32(sd, se))))
+    h = mix64(h, u64_bits_i64(i64(neg32(sd))))
+    h = mix64(h, u64_bits_i64(neg64(i64(sd) * i64(0x100000001))))
+    i = i + u32(1)
+  }
+  h = mix64(h, u64_bits_i64(i64(neg8(i8(-128)))))
+  h = mix64(h, u64_bits_i64(i64(neg16(i16(-32768)))))
+  h = mix64(h, u64_bits_i64(i64(neg32(i32(-2147483648)))))
+  h = mix64(h, u64_bits_i64(neg64(i64(-9223372036854775807) - i64(1))))
+  h
+}
+
+fold8: (c: u64) -> u64 = (c ^ (c >> u64(8)) ^ (c >> u64(16)) ^ (c >> u64(24)) ^ (c >> u64(32)) ^ (c >> u64(40)) ^ (c >> u64(48)) ^ (c >> u64(56))) & u64(127)
+
+main: () -> i32 = {
+  c: u64 = check()
+  i32_bits_u32(u32_trunc_u64(fold8(c)))
+}

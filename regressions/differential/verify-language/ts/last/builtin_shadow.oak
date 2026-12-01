@@ -1,0 +1,3 @@
+// EXPECT: reject -- a user function named like a builtin conversion; exit code shows which one a call reaches
+u8_trunc_u32: (x: u32): u8 = 7
+main: (): i32 = { w: u32 = 300; i32(u8_trunc_u32(w)) }

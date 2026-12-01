@@ -1,0 +1,2 @@
+// EXPECT: reject -- a function-literal parameter shadowing an enclosing local
+main: (): i32 = { x: u32 = 1; inc := fn(x: u32): u32 = x + 1; i32_bits_u32(inc(2)) }

@@ -1,0 +1,3 @@
+// EXPECT: accept -- 25-type-inference 2.1: T is solved from the first argument, then the literal takes it
+max[T]: (a: T, b: T): T { a < b ? b | a }
+main: (): i32 = { w: u64 = 40; m: u64 = max(w, 2); m == 40 ? 0 | 1 }

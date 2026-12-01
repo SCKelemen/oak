@@ -1,0 +1,7 @@
+zero: (s: [*]u8): () { s[0] = 0 }
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  defer zero(span(&data))
+  v: []u8 = view(&data)
+  i32(v[1])
+}

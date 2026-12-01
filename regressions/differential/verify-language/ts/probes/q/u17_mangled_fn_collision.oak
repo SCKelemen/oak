@@ -1,0 +1,4 @@
+// EXPECT: reject -- a user function named like the specialization max[u32] mangles to
+max[T]: (a: T, b: T): T { a < b ? b | a }
+max_u32: (a: u32, b: u32): u32 = 0
+main: (): i32 = { n: u32 = max[u32](2, 40); n == 40 ? 0 | 1 }

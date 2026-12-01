@@ -1,0 +1,9 @@
+// EXPECT: reject -- a user refinement named like the instance IrqId[4] specializes to (IrqId_4), with a weaker predicate
+IrqId[N: u32]: type = u16 where value < N
+IrqId_4: type = u16 where value < u16(1000)
+P: type = struct { table: [4]u8, secret: [4]u8 }
+at: (p: P, i: IrqId[4]): u8 = p.table[i]
+main: (): i32 = {
+  p: P = P { table: [0, 0, 0, 0], secret: [61, 62, 63, 64] }
+  i32(at(p, IrqId_4(u16(7))))
+}

@@ -1,0 +1,7 @@
+// EXPECT: accept -- int + i64 widening
+main: (): i32 = {
+  x := 300
+  b: i64 = 1
+  z := x + b
+  z == 301 ? 0 | 9
+}

@@ -1,0 +1,18 @@
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+// Expr[Bool]: .Int is unreachable, .Flag and .Id are required.
+only_id: (e: Expr[Bool]): i32 = e ?
+  | .Id(v) -> 1
+
+with_dead: (e: Expr[Bool]): i32 = e ?
+  | .Int(n) -> 0
+  | .Flag(b) -> 1
+  | .Id(v) -> 2
+
+main: (): i32 {
+  e: Expr[Bool] = .Flag(true)
+  only_id(e) + with_dead(e)
+}

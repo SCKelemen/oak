@@ -1,0 +1,10 @@
+package main
+
+check: (): () = {
+  static_assert(u32(1) == u32(2))
+}
+
+main: (): i32 = {
+  check()
+  0
+}

@@ -1,0 +1,8 @@
+Row: type = struct { q: [2]f32, k: [2]f32 }
+main: (): i32 {
+  cache: [2]Row = [2]Row{ Row { q: [2]f32{ 1.0, 2.0 }, k: [2]f32{ 3.0, 4.0 } }, Row { q: [2]f32{ 5.0, 6.0 }, k: [2]f32{ 7.0, 8.0 } } }
+  flat: []f32 = view_as[f32](view(&cache))
+  s: [*]Row = span(&cache)
+  s[0] = Row { q: [2]f32{ 9.0, 9.0 }, k: [2]f32{ 9.0, 9.0 } }
+  flat[0] == 9.0 ? 1 | 0
+}

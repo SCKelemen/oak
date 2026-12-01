@@ -1,0 +1,9 @@
+Color: type = Red | Green
+Color_tag: type = struct { a: u32 }
+main: (): i32 {
+  bytes: [2]u8 = [7, 0]
+  v: []u8 = view(&bytes)
+  c: Color = .Red
+  r: Color_tag = Color_tag { a: u32(42) }
+  i32_bits_u32(r.a)
+}

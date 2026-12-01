@@ -1,0 +1,2 @@
+// EXPECT: reject -- a store through a read-only view
+main: (): i32 = { xs: [2]u8 = [1, 2]; v: []u8 = view(&xs); v[0] = 9; 0 }

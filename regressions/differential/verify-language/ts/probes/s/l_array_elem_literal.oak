@@ -1,0 +1,2 @@
+// EXPECT: reject -- array element literal out of range
+main: (): i32 = { xs: [2]u8 = [1, 256]; 0 }

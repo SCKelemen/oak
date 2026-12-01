@@ -1,0 +1,9 @@
+main: (): i32 {
+  t: u32 = 1
+  flag: Bool = true
+  flag ? {
+    t: u32 = 2
+    assert(t == u32(2))
+  }
+  i32_bits_u32(t)
+}

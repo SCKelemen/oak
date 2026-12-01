@@ -1,0 +1,9 @@
+// EXPECT: reject -- unknown return type, body is a zero-initialized local of it
+mk: (): Strng = {
+  s: Strng
+  s
+}
+main: (): i32 = {
+  _ = mk()
+  0
+}

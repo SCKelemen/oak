@@ -1,0 +1,12 @@
+c_malloc: (n: c.Size): c.Ptr effects { Memory.Allocate } = c.extern("malloc")
+c_free: (p: c.Ptr): () effects { Memory.Allocate } = c.extern("free")
+main: (): i32 {
+  r: u8 = u8(0)
+  unsafe {
+    b: Buffer[u8] = c.own[u8](c_malloc(c.Size(u32(16))), u32(16))
+    v: []u8 = view(&b)
+    c_free(c.disown(b))
+    r = v[0]
+  }
+  i32(r)
+}

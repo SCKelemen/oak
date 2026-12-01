@@ -1,0 +1,3 @@
+// EXPECT: reject -- a record field of type any
+Box: type = struct { v: any }
+main: (): i32 = { b: Box; 0 }

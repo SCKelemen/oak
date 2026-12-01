@@ -1,0 +1,4 @@
+main: (): i32 {
+  s := "hello"
+  s == "hello" ? 42 | 1
+}

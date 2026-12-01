@@ -1,0 +1,4 @@
+// EXPECT: reject -- IrqId[4] is not IrqId[8]
+IrqId[N: u32]: type = u16 where value < N
+f: (i: IrqId[4]): u16 = i
+main: (): i32 = { j: IrqId[8] = IrqId[8](7); _ = f(j); 0 }

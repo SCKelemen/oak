@@ -1,0 +1,3 @@
+// EXPECT: reject -- Bool argument for a u32 parameter
+f: (x: u32): u32 = x
+main: (): i32 = { _ = f(true); 0 }

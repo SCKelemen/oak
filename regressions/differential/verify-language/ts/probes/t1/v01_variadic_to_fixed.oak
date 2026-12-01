@@ -1,0 +1,7 @@
+// EXPECT: reject -- a variadic function value where the fixed ([]u32) function type is expected (T1 site)
+total: (base: u32, rest: ...u32) -> u32 = base + len(rest)
+main: (): i32 = {
+  h: (u32, []u32) -> u32 = total
+  xs: [2]u32 = [1, 2]
+  i32_bits_u32(h(1, view(&xs)))
+}

@@ -1,0 +1,8 @@
+// EXPECT: reject -- an out-of-range literal bound to a refined type, then used as a proven index
+Slot: type = u16 where value < u16(8)
+P: type = struct { table: [8]u8, secret: [8]u8 }
+main: (): i32 = {
+  p: P = P { table: [0, 0, 0, 0, 0, 0, 0, 0], secret: [61, 62, 63, 64, 65, 66, 67, 68] }
+  s: Slot = 14
+  i32(p.table[s])
+}

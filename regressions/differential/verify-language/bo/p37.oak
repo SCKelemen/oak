@@ -1,0 +1,13 @@
+Pair[R]: type = struct { a: View[u8, R], b: View[u8, R] }
+second[R]: (p: Pair[R]): View[u8, R] = p.b
+evil: (buf: []u8): []u8 {
+  local: [4]u8 = [4]u8{ 41, 42, 43, 44 }
+  p: Pair = Pair { a: buf, b: view(&local) }
+  r: []u8 = second(p)
+  r
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  r: []u8 = evil(view(&data))
+  i32(r[0])
+}

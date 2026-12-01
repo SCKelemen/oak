@@ -1,0 +1,79 @@
+package main
+
+CAP: u32 = 8
+
+Ring: type = struct { buf: [8]u32, head: u32, len: u32 }
+Popped: type = | Got: u32 | Empty
+
+inv: (r: Ring): Bool = r.head < CAP && r.len <= CAP
+
+push: (r: [*]Ring, v: u32): Bool = {
+  r[0].len < CAP ? {
+    tail: u32 = (r[0].head + r[0].len) & u32(7)
+    r[0].buf[tail] = v
+    r[0].len = r[0].len + u32(1)
+    true
+  } | false
+}
+
+pop: (r: [*]Ring): Popped = {
+  r[0].len > u32(0) ? {
+    v: u32 = r[0].buf[r[0].head & u32(7)]
+    r[0].head = (r[0].head + u32(1)) & u32(7)
+    r[0].len = r[0].len - u32(1)
+    .Got(v)
+  } | .Empty
+}
+
+is_got: (p: Popped, want: u32): Bool = p ? | .Got(x) => x == want | .Empty => false
+is_empty: (p: Popped): Bool = p ? | .Got(x) => false | .Empty => true
+
+pop_capacity: theorem (r: Ring) {
+  box: [1]Ring = [1]Ring{ r }
+  got: Popped = pop(span(&box))
+  empty: Bool = is_empty(got)
+  !inv(r) || (empty ? r.len == u32(0) && box[0].len == u32(0) | r.len > u32(0) && box[0].len == r.len - u32(1))
+}
+
+push_pop_empty: theorem (r: Ring, v: u32) {
+  box: [1]Ring = [1]Ring{ r }
+  ok: Bool = push(span(&box), v)
+  got: Popped = pop(span(&box))
+  hit: Bool = is_got(got, v)
+  !(inv(r) && r.len == u32(0)) || (ok && hit)
+}
+
+// FIFO: two pushes onto an empty ring come back in order.
+fifo_two: theorem (r: Ring, a: u32, b: u32) {
+  box: [1]Ring = [1]Ring{ r }
+  ok1: Bool = push(span(&box), a)
+  ok2: Bool = push(span(&box), b)
+  g1: Popped = pop(span(&box))
+  g2: Popped = pop(span(&box))
+  h1: Bool = is_got(g1, a)
+  h2: Bool = is_got(g2, b)
+  !(inv(r) && r.len == u32(0)) || (ok1 && ok2 && h1 && h2)
+}
+
+// FIFO from any state with room: what was oldest stays oldest, the pushed value is read after len pops.
+pop_is_oldest: theorem (r: Ring) {
+  box: [1]Ring = [1]Ring{ r }
+  oldest: u32 = r.buf[r.head & u32(7)]
+  got: Popped = pop(span(&box))
+  hit: Bool = is_got(got, oldest)
+  !(inv(r) && r.len > u32(0)) || hit
+}
+
+// Fill to capacity from empty, then one more push is refused (counted loop).
+fill_then_full: theorem (r: Ring, v: u32) {
+  box: [1]Ring = [1]Ring{ r }
+  accepted: u32 = 0
+  i: u32 = 0
+  while i < u32(9) {
+    push(span(&box), v) ? { accepted = accepted + u32(1) } | { }
+    i = i + u32(1)
+  }
+  !(inv(r) && r.len == u32(0)) || (accepted == CAP && box[0].len == CAP)
+}
+
+main: (): i32 = 0

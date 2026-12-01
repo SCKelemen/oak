@@ -1,0 +1,22 @@
+Handle: type = struct { fd: u32 }
+CLOSED: u32 = 0
+Lifecycle: protocol = {
+  resource Handle
+  initial Open
+  mk: Open -> Open via open(): fresh
+  look: Open -> Open via inspect(borrowed h)
+  shut: Open -> Closed via close(consumed h)
+}
+open: (): Handle = Handle { fd: 3 }
+inspect: (h: Handle): u32 = h.fd
+close: (h: Handle): () { CLOSED = CLOSED + u32(1) }
+
+Box: type = struct { inner: Handle }
+unbox: (b: Box): () { close(b.inner) }
+main: (): i32 {
+  h: Handle = open()
+  b: Box = Box { inner: h }
+  unbox(b)
+  close(h)
+  i32_bits_u32(CLOSED)
+}

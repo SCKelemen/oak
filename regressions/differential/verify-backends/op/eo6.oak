@@ -1,0 +1,9 @@
+counter: Atomic[u32]
+
+bump: (): u32 {
+  atomic_fetch_add_relaxed(counter, u32(1)) + u32(1)
+}
+
+main: (): u32 {
+  atomic_load_relaxed(counter) * 10 + bump()
+}

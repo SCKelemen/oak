@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal 0x1FF does not fit u8
+main: (): i32 = { x: u8 = 0x1FF; 0 }

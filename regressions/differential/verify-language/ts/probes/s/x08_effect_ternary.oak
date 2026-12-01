@@ -1,0 +1,5 @@
+// EXPECT: reject -- a conditional choosing between a pure and an allocating function for an effects { } parameter
+grow: (n: u32): u32 effects { Memory.Allocate } = n + 1
+pure: (n: u32): u32 = n
+launch: (step: (u32) -> u32 effects { }, x: u32): u32 forbids { Memory.Allocate } = step(x)
+main: (): i32 = { c: Bool = true; _ = launch(c ? grow | pure, 1); 0 }

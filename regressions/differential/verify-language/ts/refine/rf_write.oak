@@ -1,0 +1,9 @@
+// EXPECT: reject -- out-of-bounds WRITE through an out-of-range literal typed as a refinement
+Slot: type = u16 where value < u16(8)
+P: type = struct { table: [8]u8, secret: [8]u8 }
+main: (): i32 = {
+  p: P
+  s: Slot = 15
+  p.table[s] = 99
+  i32(p.secret[7])
+}

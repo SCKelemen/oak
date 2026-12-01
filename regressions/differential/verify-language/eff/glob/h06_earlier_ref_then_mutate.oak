@@ -1,0 +1,7 @@
+ROWS: u32 = 4
+CELLS: u32 = ROWS * 10
+grow: (): () { ROWS = ROWS + u32(1) }
+main: (): i32 {
+  grow()
+  i32_bits_u32(CELLS + ROWS) - i32(45)
+}

@@ -1,0 +1,8 @@
+Config: type = struct {
+  retries: u8 = 3
+  verbose: Bool
+}
+main: (): i32 {
+  c: Config = Config { verbose: true }
+  i32(c.retries)
+}

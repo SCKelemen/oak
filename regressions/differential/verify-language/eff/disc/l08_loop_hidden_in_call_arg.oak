@@ -1,0 +1,10 @@
+id: (x: u32): u32 = x
+main: (): i32 {
+  go: Bool = true
+  y: u32 = id(go ? {
+    k: u32 = u32(0)
+    while true { k = k + u32(1) }
+    k
+  } | u32(0))
+  i32_bits_u32(y)
+}
