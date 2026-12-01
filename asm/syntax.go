@@ -900,9 +900,10 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 		// (floatConversion); a bits row stays a bit move either way.
 		target := ""
 		floatConv := false
-		truncTrap := false  // a float truncated to an integer: it traps out of range
-		saturating := false // an integer clamped to a narrower type of its signedness
-		namedSource := ""   // the integer source a conversion's name gives
+		truncTrap := false    // a float truncated to an integer: it traps out of range
+		saturating := false   // an integer clamped to a narrower type of its signedness
+		namedSource := ""     // the integer source a conversion's name gives
+		floatSourceName := "" // the float source a conversion's name gives
 		switch ident.Value {
 		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 			target = ident.Value
@@ -925,6 +926,8 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 					truncTrap = op == "trunc" && floatSource && !floatTarget
 					if !floatSource {
 						namedSource = src
+					} else {
+						floatSourceName = src
 					}
 				case op == "saturating" && !floatSource && !floatTarget:
 					target = t
@@ -973,6 +976,17 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 						ssWord = 1
 					}
 					operand = w.node(synConv, uint32(sw), ssWord, operand, 0, 0, 0, w.scalarType(sw, ss))
+				}
+			}
+			// So is a float literal a named row converts from a float, at
+			// the row's source format: f32_round_f64(1.0000000596046448)
+			// rounds the literal's f64 pattern, and i16_saturating_f64 of a
+			// literal converts an f64. It is the source format's conversion
+			// of the literal, whose type namedSourceType allocated.
+			if floatSourceName != "" && floatLiteralOperand(e.Arguments[0]) {
+				if sw, _, known := contractBits(&ast.Identifier{Value: floatSourceName}); known {
+					st, _, _ := w.typeID(&oakType{kind: oakScalar, width: sw, float: true})
+					operand = w.node(synFloatConv, uint32(sw), 0, operand, 1, 0, 0, st)
 				}
 			}
 			return w.node(synFloatConv, uint32(width), signedWord, operand, floatTargetWord, 0, 0, resultType), "", true
@@ -1314,6 +1328,15 @@ func (w *syntaxWriter) namedSourceType(name string) {
 		return
 	}
 	w.scalarType(width, signed)
+}
+
+// floatLiteralOperand reports a float literal, or one negated.
+func floatLiteralOperand(e ast.Expression) bool {
+	if prefix, isPrefix := e.(*ast.PrefixExpression); isPrefix && prefix.Operator == "-" {
+		e = prefix.Right
+	}
+	_, isLiteral := e.(*ast.FloatLiteral)
+	return isLiteral
 }
 
 // integerLiteralOperand reports an integer literal, or one negated.
