@@ -66,6 +66,7 @@ import Oak.AArch64ConditionProvenance
 import Oak.AArch64RegisterSelect
 import Oak.AArch64EdgeCopies
 import Oak.AArch64SpillMemory
+import Oak.AArch64ScaledAddend
 import Oak.AArch64BreakpointEncoding
 import Oak.AArch64Barrier
 import Oak.AArch64Stage2Maintenance

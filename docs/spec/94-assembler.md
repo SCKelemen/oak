@@ -6818,7 +6818,11 @@ of `add` or `sub`. The operand before the product is evaluated first. The
 scale can occur on either side of the multiplication. The selector checks
 that the multiplication has the enclosing operation's width and that the
 literal or named constant is a representable power of two greater than one. The underlying
-modular identity is `Oak.StrengthReduction.scaled_add_sub`.
+modular identity is `Oak.StrengthReduction.scaled_add_sub`. The independent
+`Oak.AArch64ScaledAddend.checked` decoder connects the exact emitted
+word to Arm ASL addition or subtraction for any initial register state.
+The object gate covers four complete leaf arithmetic instructions and
+the six frame/cache address calculations in the native `bdd_apply` worker.
 
 **Vector block loads (2026-09-16, AArch64 lane;
 `nativegen/vector_blocks.go`).** For lanes wider than a byte the lowering
