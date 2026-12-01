@@ -28,9 +28,9 @@ ledger does not hold, and for a line of the ledger that no longer differs.
 OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
 ```
 
-A pass builds and runs about 2,300 twins. It is about nine minutes of
-processor time, and at the default four jobs it took 23 minutes on a
-16-core darwin/arm64 host that was busy with other work. So it does not
+A pass builds and runs about 2,300 twins. It is about ten minutes of
+processor time, and at the default four jobs it took 22 minutes, twice, on
+a 16-core darwin/arm64 host that was busy with other work. So it does not
 run with `go test ./regressions`; the variable turns it on. Without it the
 test is skipped, and `TestTwinsFiles` (`../twins_test.go`) alone runs: it
 makes every twin, with no compiler, in about five seconds, and holds the
