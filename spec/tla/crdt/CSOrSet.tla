@@ -3,8 +3,8 @@
 (* set, with the two statements that out-of-order deltas break (docs/spec/   *)
 (* 106-crdt.md sections 7 and 15).                                           *)
 EXTENDS TOrSet
-CONSTANTS Writers, SeenDurable, Loss, MaxFaults
-VARIABLES X, c, base, D, A, S, net, seen, log, Hist, causal, faults
+CONSTANTS Writers, SeenDurable, Loss, MaxFaults, Echo
+VARIABLES X, c, base, D, A, S, E, net, seen, log, Hist, causal, faults
 INSTANCE CausalSync
 
 \* At most one entry per actor per element, at every replica, in every
