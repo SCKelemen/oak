@@ -1327,3 +1327,28 @@ program had identical native objects and both entry paths matched the independen
 C and Go checksum. The final compiler produced the same linked code for both
 programs as the compiler used for the timings.
 [Standalone program samples and code identities](../native/results/span-store-runtime-arm64-2026-11-30.json).
+
+## Packed syntax parameter tables
+
+Looking up a type or node in the Oak proof frontend used to sum every function's
+arity to locate the next table. Both source serializers store each function's
+starting parameter index. The last row's start plus its arity gives the same
+size in constant time, including when its arity is zero. The checked extraction
+proves equality with the sum for every packed directory. The Go and Oak
+serializers' actual output is checked against the packing premise on the
+specification corpus.
+
+On the M5 Max, the two full subtype requests previously visited 37,198,480 and
+12,033,273 function rows. Median hosted lowering CPU, with its nested witness
+phase subtracted within each measurement, fell from 16.38 to 5.49 ms for
+completeness and from 6.22 to 1.90 ms for soundness. Across 20 alternating
+full-process pairs with twelve native workers, median CPU fell 2.84% and 0.22%.
+The soundness CPU interval included zero. Retired instructions fell 4.29% and
+2.44%. The complete bit problems, clause formulas and independently replayed
+LRAT records matched byte for byte.
+
+In 16 hosted pairs the specification's pattern laws used 6.09% less median
+CPU. Generated theorems with 64, 128 and 255 reachable helpers used 15.23%,
+38.34% and 69.32% less. The 256-helper input retained the existing decline at
+the directory capacity. The reader runs through the C backend on both measured
+ARM64 placements. [Raw pairs, input hashes and certificate checks](syntax-parameter-directory-arm64-2026-12-01.json).
