@@ -2686,6 +2686,105 @@ against values computed outside the compiler. *Not claimed:* that no other
 operator shares a width inference between the two sides; the integer
 operand contract (`operandContract`) is still read by both.
 
+**The model differential (2026-12-01; `asm/model_differential_test.go`,
+roadmap N-03).** `proven` says machine code equals the Oak side's term;
+`TestModelDifferential` holds that term to the interpreter. It writes
+scalar bodies, keeps the ones the checker admits, runs each on the
+interpreter, and evaluates the Oak side on the same input in each way a
+verdict reads it: the witness run (`lo.concrete`, the trap noted by
+`addTrap`), the symbolic term `asm.Verify` compares with the machine's
+together with the trap-domain lowering's traps, and the theorem decider's
+lowering with its trap obligations — each without the checker's types,
+which is how `asm.Verify` reads a body on the native lane and in an asm
+unit (AArch64 and RV64), and with them, which is how the theorem decider
+reads one. The interpreter traps exactly where the Oak side traps;
+otherwise the two results are bit-equal at the result type, a float NaN
+compared as a NaN (`20-types.md` §11.3.3). A body the Oak side does not
+lower is counted by reason and is no disagreement: the verifier leaves it
+trusted. *Bodies.* A systematic section: the identity and every binary
+operator (`+ - * / % << >> & | ^`, the six comparisons, `&&`, `||`) over
+every ordered pair of the eleven scalar types (`u8`..`u64`, `i8`..`i64`,
+`f32`, `f64`, `Bool`) into every result type, so every mixed-width pair
+the checker admits is there in both orders and in every wider result; the
+unary operators; a narrower `+ - *` inside a wider operator or comparison
+on either side, and a negation, complement, shift, or quotient inside one;
+every constructor and every `{target}_{op}_{source}` for `trunc`,
+`saturating`, `bits`, and `round`, alone and in a wider sum and
+comparison; the saturating and trapping arithmetic family; the float
+intrinsics at every width combination; conditionals with arms of two
+types; `&&`, `||`, and `?` over a dividing operand that traps only where
+it is evaluated; literal divisors (the powers of two the Oak side
+rewrites, zero, negatives) and literal shift counts around the width. A
+seeded random section: expressions to depth four over two to four
+parameters, one body in four declaring typed or inferred locals first.
+*Inputs.* The cross product of each parameter's boundary values (0, 1, 2,
+width−1, width, width+1, the sign bit and the value below it, the maximum
+and the value below it; for floats ±0, 1, −2.5, ±∞, a quiet and a signaling NaN,
+the least subnormal, the greatest finite value, 2^31 or 2^63, and 0.1),
+then seeded rows drawn from a longer boundary list (each side of every
+integer range a conversion can leave, the f32 rounding ties, the 2^24 and
+2^53 steps, NaN payloads) and from random bits. *Size.* By default 47,343
+bodies, of which the checker admits 18,979, on 499,766 rows (the
+interpreter traps on 26,265), in about twenty seconds;
+`OAK_MODEL_DIFF_ROWS`, `OAK_MODEL_DIFF_SEED`, and `OAK_MODEL_DIFF_DEPTH`
+enlarge it, and a sweep of 5,349,782 rows over 221,063 admitted bodies
+(467,199 traps) agrees everywhere. *What it found.* Read without the
+checker's types the Oak side guessed widths the language does not give.
+(1) A conditional is typed by its context: the checker hands the expected
+type down through negation, complement, and the left operand of an
+arithmetic, bitwise, or shift operator, and a conditional under one has
+that type, its arms widened one by one. `-(b ? a | a)` over `u8` in a
+`u16` result is a 16-bit negation, and `(c ? d | d) + a` over `u8` and
+`u32` in a `u64` result does not wrap at 32 bits; the Oak side took the
+arms' type and computed 8-bit and 32-bit results. (2) The saturating and
+trapping arithmetic forms had no type on the Oak side, so an operator
+over one took its width from the other operand or from the context:
+`i8_trunc_i16(a) * i16_trapping_add(a, a)` was an 8-bit product. (3) A
+float intrinsic over literals alone is `f64` whatever its context, and a
+conditional of float literals is typed by its context and `f64` without
+one; the Oak side read both at the other operand's width, and
+`is_normal(1.0e-40)` was false. With the checker's types attached three
+readings were still wrong: a negation or complement of an
+arithmetic-family call was computed at the context's width, the literal
+intrinsic at the context's width, and the operand of a named conversion
+at the target's width (`f32_round_f64(1.0e30 - (-0.0))` kept the low half
+of an `f64`). The consequences differ by reader. The native lowering reads
+the checker's record and computed every one of these bodies correctly, so
+on the native lane the guess made the verifier call correct machine code a
+mismatch and refuse the build; no wrong native program was proven. An asm
+unit whose machine code made the Oak side's mistake was proven
+(`TestVerifyConditionalTypedByItsContext`,
+`TestVerifyArithmeticFamilyOperandWidth`,
+`TestVerifyLiteralFloatIntrinsicIsF64`). The theorem decider proved two
+false theorems and refuted two true ones
+(`TestTheoremModelDifferentialFindings`). *What changed.* The
+arithmetic family has its named type, a literal intrinsic is `f64`, a
+named conversion's operand has the named type, and an operand of unknown
+type no longer borrows its peer's width. The conditional is not modeled
+without the checker's record: an operation over a context-typed
+conditional that the Oak side would lower narrower than its context is
+not lowered (`contextTyped`), and neither is a float operation over a
+conditional of literals, so such a body is trusted, on the native lane
+too, where it used to be refused (`TestE2ENativeModelDifferentialFindings`
+runs each on both lanes). With the record attached the Oak side lowers
+them and agrees. *Not claimed.* The differential covers typed scalar
+bodies: no span, index, aggregate, record store, loop, call to a program
+function, package cell, or vector, so the out-of-range indices and record
+stores of the roadmap row are not in it. It compares the Oak side with the
+interpreter and says nothing of machine code. The uninterpreted operation
+terms (`fadd`, `fcvt`, `udiv`, …) are evaluated by `floatEval`, the
+witness search's evaluation, so their structure and that evaluation are
+held, not the instruction set's. Where the language leaves a result open
+nothing is compared: which NaN an operation yields (its bits are read only
+from copies), `min_num`/`max_num` beside a signaling NaN, and
+`total_order` or `copysign`'s sign operand over a NaN that was widened
+first. The forms the Oak side declines are outside it by construction: a
+float converted to `u8`, `i8`, `u16`, or `i16`, the rounding intrinsics,
+a 64-bit saturating or trapping product, an inferred local whose source
+type is not unambiguous, a comparison of literals, and the two
+conditional forms above. Attaching the checker's record to `asm.Verify`,
+which would turn those two back into proofs, is not done.
+
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
 vector stores: a `str qN` (or `dN`) through a span base — indexed,
