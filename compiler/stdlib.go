@@ -6,10 +6,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/stdlib"
 	"github.com/SCKelemen/oak/util"
@@ -424,8 +424,9 @@ var stdlibExports = &stdlibExportTable{}
 // stdlibExportParses counts the library packages the table has parsed. The
 // count depends on the names asked about and not on the machine, so a test
 // holds it at zero for programs that are given no advice
-// (TestExportTableParsesNothingForAcceptedPrograms).
-var stdlibExportParses atomic.Uint64
+// (TestExportTableParsesNothingForAcceptedPrograms). It is one of the
+// process's counters (internal/stats).
+var stdlibExportParses = &stats.ExportParses
 
 // stdlibPackagePaths lists the registered library packages in path order.
 func stdlibPackagePaths() []string {
