@@ -907,10 +907,16 @@ cmp_foldable: (code: u32): Bool = code == CC_EQ || code == CC_NE || code == CC_H
 // operands' forms given at their own widths and, for the constant cases,
 // at the left operand's width (asm/wordlevel.go formUncached and
 // structural): a constant when both sides are constants or one form, else
-// the comparison's atom, an equality's operands sorted.
+// the comparison's atom, an equality's operands sorted. An IEEE
+// comparison of two f32 or f64 constants folds too, as the evaluator
+// compares them (fold_float_cmp: a NaN is unordered, whatever its
+// pattern), where Go folds every constant term; one form beside itself
+// does not, since a NaN is not equal to itself, and no fact is recorded of
+// an IEEE comparison (wl_record_cmp).
 wl_cmp_form: (wl: Wl, m: [*]u32, w: u32, code: u32, cw: u32, lcf: u32, rcf: u32, lo: u32, ro: u32, same_widths: Bool): u32 {
   folded: Bool = cmp_foldable(code) && cw > u32(0) && cw <= u32(64)
-  (folded && form_is_const(wl, m, lcf) && form_is_const(wl, m, rcf)) ? { wl_const(wl, m, w, fold_cmp(code, form_constant(wl, m, lcf), form_constant(wl, m, rcf), cw)) } | {
+  ieee: Bool = code >= FCMP_EQ && code <= FCMP_GE && (cw == u32(32) || cw == u32(64))
+  ((folded || ieee) && form_is_const(wl, m, lcf) && form_is_const(wl, m, rcf)) ? { wl_const(wl, m, w, fold_cmp(code, form_constant(wl, m, lcf), form_constant(wl, m, rcf), cw)) } | {
   (folded && lcf == rcf) ? { wl_const(wl, m, w, fold_cmp(code, u64(0), u64(0), cw)) } | {
     symmetric: Bool = (code == CC_EQ || code == CC_NE) && same_widths
     a: u32 = (symmetric && ro < lo) ? { ro } | { lo }

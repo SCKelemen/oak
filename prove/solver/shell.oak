@@ -728,9 +728,10 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
     } | {
     status == STATUS_REFUTED ? {
       kind = ROW_REFUTED
-      ap_counterexample_word(le, ew)
       marked: u32 = signed_marks(sx, out, u32(4) + race_count)
       bits: []u32 = view(out)
+      // A trap that fires there refutes the theorem as the body trapping.
+      refutation_trap(lw, work_raw, b0, view(out), u32(4), race_count) ? { ap_traps(le, ew, subslice(bits, u32(4), marked - u32(4)), marked - u32(4)) } | { ap_counterexample_word(le, ew) }
       ap_counterexample_of(le, ew, ser, ser_raw, subslice(bits, u32(4), marked - u32(4)), marked - u32(4), false)
       ap_certificate_after_refuted(le, ew, view(cert)) ? { } | { kind = ROW_OPEN }
     } | {
@@ -751,9 +752,9 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
       cert_count: u32 = cert[u32(3)]
       (cert[u32(0)] == CERT_MODEL && refutation_confirmed(lw, work_raw, b0, view(cert), u32(4), cert_count)) ? {
         kind = ROW_REFUTED
-        ap_counterexample_word(le, ew)
         marked: u32 = signed_marks(sx, cert, u32(4) + cert_count)
         cbits: []u32 = view(cert)
+        refutation_trap(lw, work_raw, b0, view(cert), u32(4), cert_count) ? { ap_traps(le, ew, subslice(cbits, u32(4), marked - u32(4)), marked - u32(4)) } | { ap_counterexample_word(le, ew) }
         ap_counterexample_of(le, ew, ser, ser_raw, subslice(cbits, u32(4), marked - u32(4)), marked - u32(4), false)
         ap_cert_model(le, ew)
       } | {

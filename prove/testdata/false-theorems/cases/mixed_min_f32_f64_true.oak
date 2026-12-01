@@ -1,0 +1,9 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4): min(1.5, 2.0)
+// is 1.5, the pattern 0x3ff8000000000000. A reading at the first
+// argument's width takes the f64's low 32 bits, 0x00000000, for an f32,
+// 0.0, gives 0.0, and refutes this.
+// theorem: right_min
+// claim: true
+// go: decided
+right_min: theorem () { u64_bits_f64(min(f32_bits_u32(u32(0x3fc00000)), f64_bits_u64(u64(0x4000000000000000)))) == u64(0x3ff8000000000000) }

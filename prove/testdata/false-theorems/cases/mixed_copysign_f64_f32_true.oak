@@ -1,0 +1,10 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4):
+// copysign(1.0, -1.0) takes the sign of the f32 and is -1.0, the pattern
+// 0xbff0000000000000. A reading that takes the f32's bits, 0xbf800000, for
+// the low half of an f64 has a positive number near 1.6e-314, gives 1.0,
+// and refutes this.
+// theorem: right_copysign
+// claim: true
+// go: decided
+right_copysign: theorem () { u64_bits_f64(copysign(f64(1.0), f32(-1.0))) == u64(0xbff0000000000000) }

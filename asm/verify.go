@@ -14144,6 +14144,10 @@ func (lo *oakLowering) checkedForm(e *ast.InvocationExpression) (name, result st
 			if _, _, isInteger := integerBits(source); isInteger {
 				return ident.Value, target, true
 			}
+			// From a float, in the theorem decider (checkedFloatConversion).
+			if lo.nans != nil && (source == "f32" || source == "f64") {
+				return ident.Value, target, true
+			}
 		}
 	}
 	return "", "", false
@@ -14220,6 +14224,9 @@ func (lo *oakLowering) checkedValue(e *ast.InvocationExpression, typ *oakType) (
 // the target narrower (docs/spec/20-types.md section 11.1); in range, the
 // low bits are the value. The bounds are saturatingConversion's.
 func (lo *oakLowering) checkedConversion(name, target, source string, operand ast.Expression) (value, overflow *term, reason string, ok bool) {
+	if source == "f32" || source == "f64" {
+		return lo.checkedFloatConversion(name, target, source, operand)
+	}
 	n, signed, knownTarget := integerBits(target)
 	m, sourceSigned, knownSource := integerBits(source)
 	if !knownTarget || !knownSource || signed != sourceSigned || n >= m {
@@ -14239,6 +14246,29 @@ func (lo *oakLowering) checkedConversion(name, target, source string, operand as
 		outside = cmpTerm("hi", v, constTerm(mask(n), m))
 	}
 	return truncate(v, n), outside, "", true
+}
+
+// checkedFloatConversion lowers the operand of {target}_checked_f32 or
+// {target}_checked_f64: it is Err where the trunc row traps (truncRangeTrap:
+// NaN, or outside the target's open interval), else Ok of the float toward
+// zero (floatToInteger), as evaluator/floats.go truncateFloatToInteger and
+// checkedResult compute it. The operand takes the named source type, as
+// floatConversionTrapping's does.
+func (lo *oakLowering) checkedFloatConversion(name, target, source string, operand ast.Expression) (value, overflow *term, reason string, ok bool) {
+	n, signed, knownTarget := integerBits(target)
+	if !knownTarget {
+		return nil, nil, fmt.Sprintf("call to %s", name), false
+	}
+	w := 32
+	if source == "f64" {
+		w = 64
+	}
+	x, reason, ok := lo.lower(operand, w)
+	if !ok {
+		return nil, nil, reason, false
+	}
+	outside := truncRangeTrap(x, w, n, signed)
+	return floatToInteger(x, n, signed, false), outside, "", true
 }
 
 // aggregateOperandType is the record, array, or sum type an equality's

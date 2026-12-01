@@ -1,0 +1,11 @@
+// An f32 argument beside an f64 in a float intrinsic widens, exactly, as
+// beside an operator (docs/spec/20-types.md section 11.3.4):
+// total_order(1.0, 2.0) holds. A reading that takes the f32's bits,
+// 0x40000000, for the low half of an f64 has a number near 5.3e-315, finds
+// 1.0 after it, and refutes this. The arguments are built from their bits,
+// the f64 first; mixed_total_order_f32_f64 has the f32 first, as literals.
+// theorem: right_total_order
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/mixed-intrinsic/theorems.oak
+right_total_order: theorem () { total_order(f64_bits_u64(u64(0x3ff0000000000000)), f32_bits_u32(u32(0x40000000))) }
