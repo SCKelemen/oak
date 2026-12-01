@@ -174,7 +174,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 		// The prover written in Oak (prove/solver/shell.oak): the file to
 		// the rows, with the Go ladder as the cross-check when asked.
-		return selfProve(target, *cases, *conflicts, *cross == "go", *leanOut, *witness, stdout, stderr)
+		return selfProve(target, o, stdout, stderr)
 	}
 	// Invariant candidates get their base and step obligations generated
 	// before checking (prove/protocols.go), and declared operator laws
@@ -512,11 +512,10 @@ func lawSources(target string) [][]byte {
 // selfProve runs the prover written in Oak on one law file: the solver
 // program in its shell mode (OAK_SOLVER_MODE=prove) reads an unchanged
 // snapshot of the frontend-checked file, decides every theorem, and prints
-// the rows; with leanOut it also writes the Lean
-// projection (lean.oak). With crossCheck the Go ladder decides the same
-// file and every row's status must agree, and the Go extractor's
-// projection must match the written one byte for byte.
-func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut string, witness bool, stdout, stderr io.Writer) int {
+// the rows and optionally writes the Lean projection (lean.oak). A Go
+// cross-check compares the original decisions and projection; --check
+// submits the source-bound projection to the kernel after those decisions.
+func selfProve(target string, o proveOptions, stdout, stderr io.Writer) int {
 	info, err := os.Stat(target)
 	if err != nil || info.IsDir() {
 		fmt.Fprintf(stderr, "oak prove: --solver self takes one law file, got %s\n", target)
@@ -549,16 +548,16 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 		return 2
 	}
 	run := exec.Command(binary)
-	run.Env = append(os.Environ(), "OAK_SOLVER_MODE=prove", "OAK_PROVE_FILE="+absolute, fmt.Sprintf("OAK_PROVE_CASES=%d", cases), fmt.Sprintf("OAK_PROVE_CONFLICTS=%d", conflicts))
-	if leanOut != "" {
-		leanAbsolute, err := filepath.Abs(leanOut)
+	run.Env = append(os.Environ(), "OAK_SOLVER_MODE=prove", "OAK_PROVE_FILE="+absolute, fmt.Sprintf("OAK_PROVE_CASES=%d", o.cases), fmt.Sprintf("OAK_PROVE_CONFLICTS=%d", o.conflicts))
+	if o.lean != "" {
+		leanAbsolute, err := filepath.Abs(o.lean)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2
 		}
 		run.Env = append(run.Env, "OAK_PROVE_LEAN="+leanAbsolute)
 	}
-	if witness {
+	if o.witness {
 		// The shell writes the witness driver, has this compiler build it,
 		// and runs the binary (prove/solver/witness.oak).
 		compilerPath, err := os.Executable()
@@ -580,7 +579,14 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 	run.Stderr = stderr
 	runErr := childproc.Run(run)
 	rows := out.String()
-	fmt.Fprint(stdout, rows)
+	report := stdout
+	if o.check {
+		var comparison strings.Builder
+		report = &comparison
+		defer func() { fmt.Fprint(stdout, rows, comparison.String()) }()
+	} else {
+		fmt.Fprint(stdout, rows)
+	}
 	code := 0
 	if runErr != nil {
 		if exit, isExit := runErr.(*exec.ExitError); isExit {
@@ -590,58 +596,87 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 			return 2
 		}
 	}
-	if !crossCheck {
-		// Without the comparison, a theorem the shell made no row for would
-		// pass unseen: it is an open row of its own, and the run is not
-		// clean. With --cross go the comparison reports it as missing. A
-		// file the shell refused whole (status 2) says so already.
-		if missing := selfMissingRows(rows, model); code < 2 && len(missing) != 0 {
-			for _, row := range missing {
-				fmt.Fprintln(stdout, row)
-			}
-			if code == 0 {
-				code = 1
+	if o.check && code != 0 && code != 1 {
+		return code // A refused source, failed witness or incomplete projection.
+	}
+	var roots []string
+	refuted := map[string]bool{}
+	var failed bool
+	if o.cross == "go" {
+		results, err := prove.Theorems(model, o.cases)
+		if err != nil {
+			fmt.Fprintf(stderr, "oak prove: %v\n", err)
+			return 2
+		}
+		// Compare the shell's own decisions before any Lean promotion.
+		results = certificateRung(model, results, true, "", o.conflicts, io.Discard)
+		failed = !compareSelfProveRows(rows, results, report)
+		if o.lean != "" {
+			for _, r := range results {
+				roots = append(roots, r.Name)
+				if o.check && r.Status == prove.Refuted {
+					refuted[r.Name] = true
+				}
 			}
 		}
-		return code
+	} else if code < 2 {
+		// Missing shell rows are an independent failure, even if Lean
+		// discharges every row the shell did produce.
+		for _, row := range selfMissingRows(rows, model) {
+			fmt.Fprintln(report, row)
+			failed = true
+		}
 	}
-	// The Go ladder reuses the successfully checked model, row by row.
-	results, err := prove.Theorems(model, cases)
-	if err == nil {
-		// The same ladder the shell runs: the certificate rung follows the
-		// diagram on the Go side too, so a row the diagram left over its
-		// budget and the certificate decided compares like with like.
-		results = certificateRung(model, results, true, "", conflicts, io.Discard)
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "oak prove: %v\n", err)
-		return 2
-	}
-	if !compareSelfProveRows(rows, results, stdout) && code == 0 {
-		code = 1
-	}
-	if leanOut != "" {
-		// The projection written in Oak against the Go extractor's.
-		var roots []string
-		for _, r := range results {
-			roots = append(roots, r.Name)
+	if o.lean != "" && (o.cross == "go" || o.check) {
+		// Bind the public artifact to the checked source, including when
+		// decision comparison is disabled. Extraction alone decides no rows.
+		var shell selfShellOutput
+		if o.check {
+			shell, err = parseSelfOutput(rows)
+			if err != nil {
+				fmt.Fprintf(stderr, "oak prove: %v\n", err)
+				return 2
+			}
+			if o.cross != "go" {
+				// Protocol summaries and reachable-state rows are public
+				// projection roots too, even without Go decision comparison.
+				for _, r := range shell.results {
+					roots = append(roots, r.Name)
+				}
+			}
 		}
 		want, _, err := leanProjection(comp, roots)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: lean: %v\n", err)
 			return 2
 		}
-		got, err := os.ReadFile(leanOut)
+		got, err := os.ReadFile(o.lean)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2
 		}
-		if string(got) == want {
-			fmt.Fprintf(stdout, "oak prove: the Lean projection agrees with the Go extractor (%d bytes)\n", len(got))
+		if string(got) != want {
+			fmt.Fprint(report, leanDifference(string(got), want))
+			failed = true
 		} else {
-			fmt.Fprint(stdout, leanDifference(string(got), want))
-			code = 1
+			if o.cross == "go" {
+				fmt.Fprintf(report, "oak prove: the Lean projection agrees with the Go extractor (%d bytes)\n", len(got))
+			}
+			if o.check {
+				updated, settled, err := shell.checkWithLean(model, o.leanBinary, o.lean, want, refuted)
+				if err != nil {
+					fmt.Fprintf(stderr, "oak prove: %v\n", err)
+					return 2
+				}
+				rows = updated
+				if settled {
+					code = 0
+				}
+			}
 		}
+	}
+	if failed && code == 0 {
+		return 1
 	}
 	return code
 }
@@ -760,11 +795,8 @@ func compareSelfProveRows(rows string, results []prove.Result, stdout io.Writer)
 func selfMissingRows(rows string, model *compiler.SemanticModel) []string {
 	named := map[string]bool{}
 	for _, line := range strings.Split(rows, "\n") {
-		// The ten-byte status column, then the name and ": ".
-		if len(line) > 10 {
-			if colon := strings.Index(line[10:], ": "); colon > 0 {
-				named[line[10:10+colon]] = true
-			}
+		if row, ok := selfShellRow(line); ok {
+			named[row.Name] = true
 		}
 	}
 	var missing []string

@@ -467,4 +467,4 @@ jobs:
       # decided files everywhere, the Lean-proved file here, where the
       # toolchain is installed.
       - name: Prove the self-hosted laws
-        run: go test . -run 'TestSelfHostedLaws' -count=1 -v
+        run: go test . -run 'TestSelfHostedLaws|TestSelfLean' -count=1 -v
