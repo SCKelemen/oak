@@ -2294,7 +2294,10 @@ step_float_conv: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
   trunc_trap: Bool = node_d(sx, node) == u32(2)
   checked: Bool = node_d(sx, node) == u32(3)
   phase == u32(0) ? {
-    shape: u32 = float_shape(sx, src_node)
+    // The operand's own float type where the serializer gave it one:
+    // float_shape stops at a literal, so `16777217.0 + x` over an f64
+    // looked like a literal (reason 46).
+    shape: u32 = is_float_type(sx, node_type(sx, src_node)) ? { scalar_width(sx, node_type(sx, src_node)) } | { float_shape(sx, src_node) }
     w[f + u32(3)] = u32(1)
     shape == u32(1) ? {
       // A literal: the target's constant.
