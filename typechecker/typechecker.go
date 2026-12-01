@@ -701,6 +701,9 @@ type TypeChecker struct {
 	// number (failed.go).
 	failed   map[ast.Node]bool
 	failures int
+	// checking is the innermost statement or expression being checked,
+	// where an error that has no node of its own is reported (placed.go).
+	checking ast.Node
 	// expressionTypes records the checked type of every expression by
 	// position (the shift-width pattern), so a backend working on lowered
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
@@ -759,6 +762,12 @@ type TypeChecker struct {
 	specializationNames        map[string]Instantiation
 	specializationReserved     map[string]bool
 	functionInstantiationOrder []string
+	// genericLiterals holds, for each function literal of a generic
+	// function (of a specialization, and of a constrained template as it
+	// is checked at its declaration), what the function declares with a
+	// type parameter: a capture of one of those has no storage
+	// (genericfn.go, reportGenericCapture).
+	genericLiterals map[*ast.FunctionLiteral]*genericCaptures
 	// rowFunctionTemplates marks source functions whose extensible-record
 	// parameters are representation-polymorphic. They share the ordinary
 	// function monomorphizer after rowfn.go replaces each open parameter
@@ -945,23 +954,16 @@ func (tc *TypeChecker) ClearErrors() {
 	tc.diagnostics.Clear()
 }
 
-// addError creates and adds a diagnostic error
-// If node is provided, uses its position; otherwise creates a diagnostic with zero range
+// addError creates and adds a diagnostic error at node, or where the
+// checker is when the check has no node of its own (placed.go).
 func (tc *TypeChecker) addError(node ast.Node, format string, args ...interface{}) {
 	message := fmt.Sprintf("[type error] "+format, tc.distinctSpellings(args)...)
 	var d *diagnostic.Diagnostic
-	if node != nil {
+	if node = tc.placeOf(node); node != nil {
 		d = diagnostic.NewDiagnosticFromNode(node, "typechecker", message)
 	} else {
-		// Fallback: create diagnostic with zero range
-		d = diagnostic.NewDiagnostic(
-			lsp.Range{
-				Start: lsp.Position{Line: 0, Character: 0},
-				End:   lsp.Position{Line: 0, Character: 0},
-			},
-			"typechecker",
-			message,
-		)
+		// Nothing is being checked: an error about the program as a whole.
+		d = diagnostic.NewDiagnostic(lsp.Range{}, "typechecker", message)
 	}
 	tc.explainRecordFlow(d, args)
 	tc.diagnostics.AddDiagnostic(d)
@@ -1839,8 +1841,13 @@ func (tc *TypeChecker) ParseTypeExpression(expr ast.Expression) Type {
 func (tc *TypeChecker) checkStatement(stmt ast.Statement) {
 	before := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
+	outer := tc.checking
+	if stmt != nil {
+		tc.checking = stmt
+	}
 	defer func() {
 		tc.finishMonomorphicTransaction(!tc.hasErrorsSince(before))
+		tc.checking = outer
 	}()
 
 	switch s := stmt.(type) {
@@ -1927,7 +1934,12 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 		}
 	}
 	reported, failures := len(tc.Diagnostics()), tc.failures
+	outer := tc.checking
+	if expr != nil {
+		tc.checking = expr
+	}
 	defer func() {
+		tc.checking = outer
 		result = tc.declaredRecords(result)
 		// An expression without a type that reported an error, or that
 		// holds an expression that failed, has failed (failed.go).
@@ -5935,7 +5947,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 				// If it's an IntersectionType, we need to normalize it to a RecordType
 				if intersection, ok := intersectionType.(*IntersectionType); ok {
 					// Collect all record types from the intersection and merge them
-					recordType := tc.normalizeIntersectionToRecord(intersection)
+					recordType := tc.normalizeIntersectionToRecord(intersection, variant.Literal)
 					if recordType != nil {
 						// Composition forms a semantic record and selects no
 						// representation (docs/spec/40-records.md section
@@ -7285,7 +7297,7 @@ func (tc *TypeChecker) implementsIntersection(concreteType Type, intersection *I
 
 // normalizeIntersectionToRecord normalizes an IntersectionType to a single RecordType
 // by merging all record types in the intersection
-func (tc *TypeChecker) normalizeIntersectionToRecord(intersection *IntersectionType) *RecordType {
+func (tc *TypeChecker) normalizeIntersectionToRecord(intersection *IntersectionType, written ast.Node) *RecordType {
 	mergedFields := make(map[string]Type)
 
 	for _, typ := range intersection.Types {
@@ -7295,7 +7307,7 @@ func (tc *TypeChecker) normalizeIntersectionToRecord(intersection *IntersectionT
 				// Check for conflicts
 				if existingType, exists := mergedFields[fieldName]; exists {
 					if !latticeAtomIdentical(existingType, fieldType) {
-						tc.addError(nil, "intersection type: field %s has conflicting types %s and %s", fieldName, existingType, fieldType)
+						tc.addError(written, "intersection type: field %s has conflicting types %s and %s", fieldName, existingType, fieldType)
 						return nil
 					}
 				} else {
@@ -7310,7 +7322,7 @@ func (tc *TypeChecker) normalizeIntersectionToRecord(intersection *IntersectionT
 					for fieldName, fieldType := range recordType.Fields {
 						if existingType, exists := mergedFields[fieldName]; exists {
 							if !latticeAtomIdentical(existingType, fieldType) {
-								tc.addError(nil, "intersection type: field %s has conflicting types %s and %s", fieldName, existingType, fieldType)
+								tc.addError(written, "intersection type: field %s has conflicting types %s and %s", fieldName, existingType, fieldType)
 								return nil
 							}
 						} else {
@@ -7321,7 +7333,7 @@ func (tc *TypeChecker) normalizeIntersectionToRecord(intersection *IntersectionT
 			}
 		} else {
 			// Non-record type in intersection - this is an error for type definitions
-			tc.addError(nil, "intersection type contains non-record type %s", typ)
+			tc.addError(written, "intersection type contains non-record type %s", typ)
 			return nil
 		}
 	}

@@ -1482,11 +1482,47 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `gset_scan_encoded`; `words_decode_spec`, `gset_decode_spec`;
   `reg_encode_decode`, `lww_encode_decode`, `words_encode_decode`,
   `gset_encode_decode`; and the counter wrappers
-  (`gcounter_encode_eq`, …, `words_shaped_total`). The LWW-Element-Set
-  and the sequence codecs are not refined.
+  (`gcounter_encode_eq`, …, `words_shaped_total`).
+  `Oak/Stdlib/CrdtCodecLwwSetRefinement.lean` is the LWW-Element-Set the
+  same way (`encLwwSet`): `lwwset_size_spec`, `lwwset_put_spec`,
+  `lwwset_encode_spec`; `lwwset_scan_spec` — total, and what is accepted
+  is canonical and `lwwset_valid`; `lwwset_scan_encoded`;
+  `lwwset_fill_spec`, `lwwset_decode_spec`; `lwwset_encode_decode`.
+  `Oak/Stdlib/CrdtCodecShapeRefinement.lean`: `bcounter_shape_spec` —
+  `bcounter_shape` accepts exactly the lengths `n * n + n`;
+  `shaped_bcounter`. The sequence codec is not refined.
+  `Oak/Stdlib/CrdtSyncStateRefinement.lean` is the full-state message
+  against the byte model `stateMsg` (`01 0B hi` then `encDots` with an
+  empty cloud): `sync_send_state_spec`, `sync_send_state_outcomes` —
+  every outcome of `sync_send` for a counter below the log's base;
+  `sync_scan_state_spec`, `sync_scan_state_of` — the scan is total on an
+  input not typed as deltas, and a state it accepts is canonical
+  (`StateMsg`); `sync_scan_state_encoded`; `sync_send_state_scan` — the
+  receiver's scan accepts the bytes the sender wrote, with the state
+  header for `log.next`, holding the sender's state. Three standard
+  axioms only.
+  `Oak/Stdlib/CrdtSyncJoinRefinement.lean` is the in-place join:
+  `join_loop1`, `join_loop2`, `join_loop3_eq`, `join_loop4`,
+  `join_loop5` — the five loops of `sync_join` on lists (`keepL`, `addL`,
+  `bmerge`); `merge_eq_join` — the merge of the two runs is `dotsJoin`
+  for sorted entries; `sync_join_spec`, `sync_join_live` — the state
+  `sync_join` leaves is `dotsJoinState` of the two states, and `changed`
+  is false exactly when that is the receiver's state;
+  `sync_join_checked` — it is valid and denotes `DotStore.join` (this one
+  inherits the `bv_decide` axioms of `CrdtMergeRefinement.lean`);
+  `sync_join_count_spec` — the count of that join, nothing written.
+  `Oak/Stdlib/CrdtSyncReceiveStateRefinement.lean` is the receive path
+  of a state message: `StateOutcome` — every outcome, in the order the
+  code decides; `sync_receive_state_spec`; `StateOutcome.checked` — the
+  state after is valid and denotes `DotStore.join`;
+  `sync_receive_state_accepted` — `sync_receive` on any state message
+  `sync_scan` accepts returns for a stated fuel with that outcome;
+  `sync_send_receive_state` — the same for the bytes `sync_send` wrote;
+  and four kernel-checked instances (`sync_receive_state_joins`,
+  `sync_receive_state_full`, `sync_receive_state_unsorted`,
+  `sync_receive_state_sorted`).
   Not over the extraction: the error outcomes of `ormap_counter_inc`
-  and its delta law, the anti-entropy layer's full-state join and
-  message (`sync_join`, `sync_send_state`, `sync_receive_state`),
+  and its delta law,
   the bounded
   counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
@@ -2069,14 +2105,66 @@ most; the kernel-decided facts use no axioms.
   `queue_pop_front_spec`, `queue_front_spec`, `queue_init_spec`.
   `insert_after_member_drops`, `erase_after_foreign_pos` and
   `push_back_member_drops` are kernel-evaluated witnesses that the
-  preconditions are needed. The search, reverse, splice, size and
-  validate functions and the safe-mode forms are not covered.
+  preconditions are needed.
+- `Oak/Stdlib/IntrusiveForwardWalk.lean`: the walks over `FList` and
+  `QList`. `forward_size_spec` and `queue_size_spec`: the result is the
+  length of the sequence and nothing changes; the step bound is never
+  reached (`FList.length_lt`). `forward_previous_spec`: for a hook other
+  than the sentinel, the hook directly before it in `s :: xs`, or `NIL`
+  when it is not an element. `forward_erase_spec`: an element leaves the
+  sequence and is reset to unlinked, with result `true` (from
+  `forward_previous_spec`, `forward_erase_after_spec` and `split_unique`);
+  `forward_erase_absent`: the sentinel or a hook that is not an element
+  gives `false` and no change. `forward_reverse`, `forward_splice_after`,
+  `forward_validate`, `queue_append`, `queue_validate` and the safe-mode
+  forms are not covered.
 - `Oak/Stdlib/IntrusiveCounted.lean`: the counted header over the ring
   model of `IntrusiveListLaws.lean`. `CList list links xs` adds to `Ring`
   and `ListAt` that the count is the length; `counted_push_front_spec`,
   `counted_push_back_spec`, `counted_pop_front_spec`,
   `counted_pop_back_spec` and `counted_size_spec` follow from the list
-  statements. The insert, erase, splice and init forms are not covered.
+  statements, as do `counted_init_spec`, `counted_insert_before_spec`,
+  `counted_insert_after_spec` (insertion at a split point),
+  `counted_erase_spec` (an element) and `counted_splice_spec` (two
+  counted lists of one array that share no hook: the second is appended
+  to the first and emptied; the sum of the counts does not wrap).
+- `Oak/Stdlib/IntrusiveWheelPlace.lean`, `IntrusiveWheelSlots.lean`,
+  `IntrusiveWheelModel.lean`, `IntrusiveWheel.lean`,
+  `IntrusiveWheelTick.lean`: the hierarchical timer wheel, for every `u64`
+  tick and deadline. Slots are numbered `0 .. 255` (slot `64 * l + j` is
+  slot `j` of level `l`); `gap n k` is the number of ticks from tick `n`
+  until slot `k` is next expired (level 0) or cascaded (upper levels), and
+  `Placed n d k` says a timer with deadline `d` may sit in slot `k` at
+  tick `n`: on level 0 the slot is the one the next tick expires and
+  `d <= n`, or it is expired exactly at tick `d`; on an upper level the
+  slot is next cascaded at or before tick `d`. `wheel_slot_spec` gives the
+  slot `wheel_slot` returns (`slotIdx`); `placed_slot`, `slot_quiet`,
+  `placed_step`, `placed_due` and `placed_fire` are the arithmetic of one
+  tick, proved over the naturals by `omega` (no `bv_decide`). `Lists links
+  sen m S` is a family of `m` lists in one `Ring` with distinct in-range
+  sentinels none of which is an element; `Lists.remove`,
+  `Lists.push_back` and `Lists.splice` are `list_unlink`,
+  `list_insert_before` and `list_splice` with the frame over the whole
+  family. `Inv w links deadlines S`: the 257 hooks from `base` are the
+  sentinels of such a family, the scratch list is empty, and every timer
+  is `Placed` by `deadlines`. `wheel_init_spec`, `wheel_add_spec` (with
+  `armed_add`), `wheel_cancel_armed`, `wheel_cancel_unarmed` and
+  `wheel_cascade_spec` keep it and state the change of the slot
+  sequences. `wheel_tick_spec`: one tick appends to the caller's list
+  exactly the armed timers with deadline at or before the current tick,
+  in the order of `phase_order` (the level-0 slot, then the due timers of
+  the cascaded level-1, level-2 and level-3 slots), keeps exactly the
+  others armed, and advances the tick by one, with no hypothesis on the
+  tick: at `2^64 - 1` every armed timer is due. `wheel_run_spec`: over
+  `m` ticks from `n0` (not wrapping), tick `i` expires exactly the timers
+  armed at the start with deadline `n0 + i` (at or before `n0` for
+  `i = 0`), and the expired list has no repetition, so each timer fires
+  once, at its deadline tick. `casc_self_nil`: no timer is placed back
+  into the slot being cascaded. `add_without_deadline_entry_fires_early`
+  and `cancel_sentinel_strands_timers` are kernel-evaluated witnesses of
+  two conditions that are not checked. `wheel_now` and timers added or
+  cancelled between the ticks of a run are covered by composing the
+  single-call theorems, not by a theorem over traces.
 
 ## 7. Next
 

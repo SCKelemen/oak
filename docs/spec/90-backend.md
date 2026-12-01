@@ -993,8 +993,7 @@ Three things the rule leaves as they were:
   or a fold computes is refused above the `u32` range (`20-types.md`
   §11.0). A literal length above it is not refused by the language or by
   this rule, which bounds bytes: `[4294967296]u8` is under the limit of a
-  64-bit target. A global or a local of that type still stops in the C
-  compiler, which counts the elements of its initializer in 32 bits.
+  64-bit target. §6d says what the compiled lanes do with such an array.
 - **What a process can hold.** A type under the limit can be larger than
   the stack it is declared on, or than what the platform loads. On
   darwin/arm64 a local of 1 GiB that the program reads ends the process
@@ -1035,6 +1034,63 @@ A function pointer over `T` needs step 1 alone: a declarator may name an
 incomplete type, and every call is emitted after every definition. A
 program in which no type is reached before its definition has none of
 this, and its C is what it was.
+
+### 6d. The length of an array in a compiled lane
+
+A compiled lane holds a length in a `u32`: `len` returns one, and a view
+or a span is a pointer and a `u32` (`40-records.md` §6b). An owned array
+can have more elements than a `u32` counts and still be under the size
+limit of a target with 64-bit pointers (§6b): `[4294967296]u8` is 4 GiB.
+On a target with 32-bit pointers every such array is over the limit, and
+§6b reports it where it is declared.
+
+**What the lanes do with such an array.** They lay it out, give it its zero
+value, index it with a `u32` or a `u64`, copy it, compare it, pass it, and
+take a slice of fewer than 2^32 elements between bounds: a program that
+wrote the last element of a 4294967297-element local through a `u64` index
+read it back. The zero value asks one thing of the C backend. It writes
+`{0}` for a value-less array, which names the first element, and the C
+compiler counts the elements of an initializer in 32 bits: for
+4294967296 of them `{0}` was clang's `initializer for aggregate with no
+elements requires explicit braces`, while 4294967297 built. An array with
+a dimension of 2^32 or more elements therefore takes the empty braces that
+a zero-length array already took, which zero every member whatever the
+count (`codegen/arrays.go`, `zeroArrayInitializer`).
+
+**What they cannot do** is hold its length. The four expressions below
+used to build, with the count modulo 2^32 where the length belongs: for
+`a: [4294967297]u8`, `len(a)` was 1, with a C compiler warning about the
+constant, and `a[:]` was a view of one element, with no warning. A
+compilation that lowers for the code generator refuses them, after type
+checking and before any backend runs, with one error at each:
+
+| Code | Rule |
+| --- | --- |
+| `OAK-R0307` | No expression takes, as a `u32`, a length that is known when the program is compiled to be more than 4294967295: `len(a)`, `view(&a)` and `span(&a)` of an owned array of that many elements, and a slice of one whose bounds are omitted or literal and leave that many (`a[:]`, `a[1:]`). The error gives the type, the count and where the `u32` is: `len of [4294967296]u8 is 4294967296, and a compiled lane returns it as a u32, which holds at most 4294967295`. |
+
+`oak vet` applies the rule too (`115-tooling.md` §2). A check that
+generates no code does not: `Compilation.Check`, `oak prove`, the REPL,
+the language server. The interpreter builds no value of more than 2^24
+elements (`125-verification.md` §4.3), so it has no such array to measure;
+what it is asked of a smaller one is unchanged. One function decides the
+rule (`checkArrayLengths`, `compiler/array_lengths.go`), from the type the
+checker recorded for the operand, so an instance of a generic function is
+checked as the function it is.
+
+**Not refused: a slice with a bound computed at run time.** Its length is
+not known when the program is compiled, and most such slices fit. The
+slice helper checks `low <= high <= length` and then stores `high - low`
+in the view's `u32`, so a slice of 2^32 or more elements of such an array
+is a view of that count modulo 2^32: shorter than was asked for, and
+within the array. Trapping there is one more compare in the helper every
+slice calls. It is left with the question below.
+
+**Not settled: whether a length is a `u32`** in the language
+(`20-types.md` §11.0, road map Q29). This section restricts the compiled
+lanes and decides nothing about it. If a length is a `u32`, the arrays of
+this section are not types and the rule has nothing left to refuse. If it
+is not, `len`, a view and a span need a wider count before the rule can
+go.
 
 ## 7. Integer semantics
 

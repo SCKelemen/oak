@@ -35,7 +35,7 @@ func ProtocolGuardExclusivity(tree *SyntaxTree) []ast.Statement {
 			continue
 		}
 		prefix := snakeCase(machine.name)
-		s := newSynth(helperContext(decl.Name.Token.SemanticContext, machine.name+"Exclusive"))
+		s := newSynth(helperContext(decl.Name.Token.SemanticContext, machine.name+"Exclusive"), generatedFor(decl.Name, "protocol %s", machine.name))
 		for _, step := range machine.steps {
 			groups := map[string][]*ast.ProtocolTransition{}
 			var sources []string

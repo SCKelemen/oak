@@ -37,6 +37,10 @@ type Verdict struct {
 	// path that never decided the obligation cannot report proof
 	// (requireTrapAdmission, the last gate of Verify).
 	trapsAdmitted bool
+	// orderingDecided: the body's atomic fences and the strength of its
+	// atomic accesses were decided for this proof (asm/ordering.go); a
+	// proof of a body that reaches either without it is not reported.
+	orderingDecided bool
 }
 
 // requireTrapAdmission is the last gate of the trap-domain rule: a verdict

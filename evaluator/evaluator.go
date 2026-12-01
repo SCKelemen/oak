@@ -1808,6 +1808,20 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 	// cell fields, arrays of cells) is built by the same routine, one cell
 	// object per cell, so storage paths resolve to identities.
 	if vd.Value == nil && vd.Type != nil {
+		// A zero value is the one allocation a type sizes, and it has a
+		// bound (ZeroValueLeaves). A local over it stops the evaluation
+		// here. A global over it is a name without a value: the error is
+		// what the name holds, so whatever reads the global fails with the
+		// reason and the rest of the program is evaluated, which is how
+		// the prover carries package state it cannot quantify
+		// (prove.proofEnvironment).
+		if tooLarge := zeroValueTooLarge(vd.Type, env); tooLarge != nil {
+			if env.IsRoot() {
+				env.Set(vd.Name.Value, tooLarge)
+				return NULL
+			}
+			return tooLarge
+		}
 		if zero, known := zeroValue(vd.Type, env); known {
 			env.Set(vd.Name.Value, zero)
 			return zero

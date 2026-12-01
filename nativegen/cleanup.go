@@ -41,6 +41,9 @@ import (
 //     becomes `str rS, [rB]` when both temporaries are dead. The source may
 //     be the matching zero register; aliases that would change the base or
 //     source are rejected (`Oak.Forwarding.zero_index_store`).
+//     The direct form, where the value is stored from its own register,
+//     is the same rule without the copy: `mov wI, wzr; str rS, [rB, wI,
+//     uxtw #scale]` becomes `str rS, [rB]` when wI is dead.
 //
 // The pass runs to a fixpoint; cleanedCopies counts the instructions it
 // removed.
@@ -165,6 +168,52 @@ func foldZeroIndexStore(dataMove, indexMove, store asm.Instruction) (asm.Instruc
 	// must stand on a dominating length guard or the seam checker rejects it.
 	out.CheckedFacts = nil
 	return out, dataTmp.Num, indexTmp.Num, true
+}
+
+// foldDirectZeroIndexStore is foldZeroIndexStore for a store whose value is
+// already in its own register (or is the zero register): `mov wI, wzr; str
+// rS, [rB, wI, uxtw #scale]` is `str rS, [rB]`. The lowering stores a scalar
+// span value directly from the register that holds it, so the copy the
+// three-instruction shape forwards is no longer there. The equality is the
+// same one (`Oak.Forwarding.zero_index_store`); the caller requires the
+// index temporary dead after the store, and the rewritten direct access
+// must still pass the seam checker.
+func foldDirectZeroIndexStore(indexMove, store asm.Instruction) (asm.Instruction, int, bool) {
+	indexTmp, indexSource, indexOK := isRegisterOrZeroMove(indexMove)
+	if !indexOK || indexTmp.Class != asm.ClassW || !indexSource.ZeroRegister() ||
+		indexMove.Cond != "" || store.Cond != "" ||
+		store.Mnemonic != "str" || len(store.Operands) != 2 {
+		return asm.Instruction{}, 0, false
+	}
+	stored, isStored := store.Operands[0].(asm.Register)
+	memory, isMemory := store.Operands[1].(asm.Memory)
+	if !isStored || !isMemory || (stored.Class != asm.ClassW && stored.Class != asm.ClassX) {
+		return asm.Instruction{}, 0, false
+	}
+	if _, ordinary := generalReg(stored); !ordinary && !stored.ZeroRegister() {
+		return asm.Instruction{}, 0, false
+	}
+	expectedShift := 3
+	if stored.Class == asm.ClassW {
+		expectedShift = 2
+	}
+	if memory.Mode != asm.MemOffset || memory.Offset != 0 || memory.Index == nil ||
+		memory.Index.Class != asm.ClassW || memory.Index.Num != indexTmp.Num ||
+		memory.Extend != "uxtw" || memory.Shift != expectedShift || memory.MulVL ||
+		memory.Base.Class != asm.ClassX || memory.Base.ZeroRegister() ||
+		indexTmp.Num == memory.Base.Num ||
+		(!stored.ZeroRegister() && indexTmp.Num == stored.Num) {
+		return asm.Instruction{}, 0, false
+	}
+	memory.Index = nil
+	memory.Shift = 0
+	memory.Extend = ""
+	out := store
+	out.Operands = []asm.Operand{stored, memory}
+	// As in foldZeroIndexStore: the indexed proof no longer describes an
+	// operand, so the direct access stands on a dominating length guard.
+	out.CheckedFacts = nil
+	return out, indexTmp.Num, true
 }
 
 // liveAfter computes, for every instruction, the set of general registers
@@ -335,6 +384,16 @@ func cleanupOnce(items []asm.Item, zeroStores bool) ([]asm.Item, int) {
 		hasNext := false
 		if i+1 < len(items) {
 			next, hasNext = items[i+1].(asm.Instruction)
+		}
+		if hasNext {
+			// Rule 5, direct form: the value is stored from its own register,
+			// so only the materialized zero index goes.
+			if folded, indexTmp, ok := foldDirectZeroIndexStore(ins, next); ok && dead(i+1, indexTmp) {
+				out = append(out, folded)
+				removed++
+				i++
+				continue
+			}
 		}
 		// Rule 4: moving Wa to itself can still zero-extend into Xa.
 		if d, s, isMove := isRegisterMove(ins); isMove && d.Num == s.Num &&

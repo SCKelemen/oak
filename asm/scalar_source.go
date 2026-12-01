@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/bits"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/typechecker"
@@ -52,6 +53,15 @@ func UnsignedScalarSourceCNF(fn *ast.FunctionStatement, tc *typechecker.TypeChec
 	return (scalarReader{tc: tc, legacyUnsigned: true}).sourceCNF(fn)
 }
 
+// ScalarInductionCNF reconstructs the source fragment admitted by a protocol
+// evidence version. Expanding it can add obligations to the same protocol.
+func ScalarInductionCNF(fn *ast.FunctionStatement, tc *typechecker.TypeChecker, version int) (CNF, error) {
+	if version < 3 {
+		return UnsignedScalarSourceCNF(fn, tc)
+	}
+	return (scalarReader{tc: tc, evidenceVersion: version}).sourceCNF(fn)
+}
+
 func (s scalarReader) sourceCNF(fn *ast.FunctionStatement) (CNF, error) {
 	source, err := s.read(fn)
 	if err != nil {
@@ -67,7 +77,13 @@ func (s scalarReader) sourceCNF(fn *ast.FunctionStatement) (CNF, error) {
 // CheckedScalarTranslation exports the equivalence obligation directly from
 // checked source and production roots. Only that obligation needs clauses.
 func CheckedScalarTranslation(fn *ast.FunctionStatement, tc *typechecker.TypeChecker, produced CNF) (CNF, error) {
-	source, err := (scalarReader{tc: tc}).read(fn)
+	return CheckedScalarTranslationForVersion(fn, tc, produced, 0)
+}
+
+// CheckedScalarTranslationForVersion reconstructs the division rules used
+// when the scalar certificate was issued.
+func CheckedScalarTranslationForVersion(fn *ast.FunctionStatement, tc *typechecker.TypeChecker, produced CNF, version int) (CNF, error) {
+	source, err := (scalarReader{tc: tc, evidenceVersion: version}).read(fn)
 	if err != nil {
 		return CNF{}, err
 	}
@@ -117,12 +133,38 @@ func scalarWiden(x *term, width int) *term {
 }
 
 type scalarReader struct {
-	legacyUnsigned bool
-	tc             *typechecker.TypeChecker
-	locals         map[string]*term
-	widths         map[string]int
-	path           *term    // nil at unconditional entry
-	traps          *[]*term // shared across lexical scopes and both arms
+	legacyUnsigned  bool
+	evidenceVersion int // zero selects the current source fragment
+	tc              *typechecker.TypeChecker
+	locals          map[string]*term
+	widths          map[string]int
+	path            *term    // nil at unconditional entry
+	traps           *[]*term // shared across lexical scopes and both arms
+}
+
+// Blast with no declared inputs and room only for the terminal node.
+// An input or a symbolic bit makes the divisor ineligible. expr has
+// already recorded the traps incurred in computing it on its source path.
+func (s scalarReader) divisor(t *term) (uint64, bool) {
+	if t.kind == termConst {
+		return t.value, true
+	}
+	if !evidenceAtLeast(s.evidenceVersion, 8) || t.kind == termParam {
+		return 0, false
+	}
+	bl := &blaster{bdd: newBDD(1)}
+	word := bl.blast(t)
+	if len(word) != t.width || bl.exceeded() {
+		return 0, false
+	}
+	var value uint64
+	for i, edge := range word {
+		if edge != bddFalse && edge != bddTrue {
+			return 0, false
+		}
+		value |= uint64(edge) << i
+	}
+	return value, true
 }
 
 // A signed negative word widens by complementing at the source width,
@@ -133,12 +175,22 @@ func (s scalarReader) extend(x *term, expr ast.Expression, width int) *term {
 	if x.width == width || !signedScalar(s.typeName(expr)) {
 		return low
 	}
-	sign := &term{kind: termCmp, op: "hs", width: 1, left: x, right: constTerm(uint64(1)<<(x.width-1), x.width)}
 	complement := func(v *term) *term {
 		return &term{kind: termBinary, op: "xor", width: v.width, left: v, right: constTerm(mask(v.width), v.width)}
 	}
 	negative := complement(scalarWiden(complement(x), width))
-	return &term{kind: termIte, width: width, cond: sign, left: negative, right: low}
+	return &term{kind: termIte, width: width, cond: scalarNegative(x), left: negative, right: low}
+}
+
+func scalarNegative(x *term) *term {
+	return &term{kind: termCmp, op: "hs", width: 1, left: x, right: constTerm(uint64(1)<<(x.width-1), x.width)}
+}
+
+// Conditional two's-complement negation also produces the unsigned
+// magnitude of the signed minimum at its original width.
+func scalarNegateIf(x, negate *term) *term {
+	minus := &term{kind: termBinary, op: "sub", width: x.width, left: constTerm(0, x.width), right: x}
+	return &term{kind: termIte, width: x.width, cond: negate, left: minus, right: x}
 }
 
 func scalarBit(op string, a, b *term) *term {
@@ -184,6 +236,9 @@ func (s scalarReader) expr(expr ast.Expression) (*term, error) {
 		}
 		return constTerm(0, 1), nil
 	case *ast.InvocationExpression:
+		if len(e.Arguments) == 2 {
+			return s.arithmetic(e, name, w)
+		}
 		return s.conversion(e, name, w)
 	case *ast.PrefixExpression:
 		if !s.legacyUnsigned && e.Operator == "-" && w > 1 {
@@ -221,6 +276,93 @@ func (s scalarReader) expr(expr ast.Expression) (*term, error) {
 	return nil, fmt.Errorf("%w: %s", ErrScalarFragment, expr)
 }
 
+func (s scalarReader) arithmetic(call *ast.InvocationExpression, target string, w int) (*term, error) {
+	id, ok := call.Function.(*ast.Identifier)
+	if !ok || call.CheckedBinding != ast.CallIntrinsic || s.legacyUnsigned || w <= 1 {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
+	}
+	prim, mode, op, ok := typechecker.ArithmeticParts(id.Value)
+	if !ok || prim != target || (mode != "saturating" && mode != "trapping") {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
+	}
+	if op != "add" && op != "sub" && !(op == "mul" && w <= 32) {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
+	}
+	var operands [2]*term
+	for i, arg := range call.Arguments {
+		if s.typeName(arg) != target {
+			return nil, fmt.Errorf("%w: operand of %s", ErrScalarFragment, call)
+		}
+		x, err := s.expr(arg)
+		if err != nil {
+			return nil, err
+		}
+		operands[i] = x
+	}
+	a, b := operands[0], operands[1]
+	if op == "mul" {
+		return s.product(call, mode, a, b), nil
+	}
+	// Without overflow, adding a negative operand decreases a and
+	// subtracting one increases it. At a wrap the order reverses.
+	result := &term{kind: termBinary, op: op, width: w, left: a, right: b}
+	left, right := result, a
+	if op == "sub" {
+		left, right = a, result
+	}
+	compare := "lo"
+	negative := constTerm(0, 1)
+	low, high := constTerm(0, w), constTerm(mask(w), w)
+	if signedScalar(prim) {
+		compare = "lt"
+		negative = scalarNegative(b)
+		low, high = constTerm(uint64(1)<<(w-1), w), constTerm(mask(w-1), w)
+	}
+	less := &term{kind: termCmp, op: compare, width: 1, left: left, right: right}
+	overflow := scalarBit("xor", negative, less)
+	if mode == "trapping" {
+		s.trapIf(overflow)
+		return result, nil
+	}
+	// A negative addend sends an overflow down. Subtraction reverses it.
+	down := negative
+	if op == "sub" {
+		down = scalarNot(negative)
+	}
+	bound := &term{kind: termIte, width: w, cond: down, left: low, right: high}
+	return &term{kind: termIte, width: w, cond: overflow, left: bound, right: result}, nil
+}
+
+// The product is exact at double width. Compare it to the mathematical
+// bounds before projecting the low bits to the declared result width.
+func (s scalarReader) product(call *ast.InvocationExpression, mode string, a, b *term) *term {
+	w := a.width
+	wide := 2 * w
+	product := &term{kind: termBinary, op: "mul", width: wide,
+		left: s.extend(a, call.Arguments[0], wide), right: s.extend(b, call.Arguments[1], wide)}
+	low := &term{kind: termBinary, op: "and", width: w, left: product, right: constTerm(mask(w), w)}
+	limit := mask(w)
+	aboveOp := "hi"
+	var below *term
+	if signedScalar(s.typeName(call)) {
+		limit, aboveOp = mask(w-1), "gt"
+		below = &term{kind: termCmp, op: "lt", width: 1, left: product, right: constTerm(-(limit + 1), wide)}
+	}
+	above := &term{kind: termCmp, op: aboveOp, width: 1, left: product, right: constTerm(limit, wide)}
+	if mode == "trapping" {
+		s.trapIf(above)
+		if below != nil {
+			s.trapIf(below)
+		}
+		return low
+	}
+	result := &term{kind: termIte, width: w, cond: above, left: constTerm(limit, w), right: low}
+	if below != nil {
+		result = &term{kind: termIte, width: w, cond: below, left: constTerm(limit+1, w), right: result}
+	}
+	return result
+}
+
 func (s scalarReader) conversion(call *ast.InvocationExpression, target string, width int) (*term, error) {
 	id, named := call.Function.(*ast.Identifier)
 	if !named || call.CheckedBinding != ast.CallIntrinsic || len(call.Arguments) != 1 || width <= 1 {
@@ -236,7 +378,7 @@ func (s scalarReader) conversion(call *ast.InvocationExpression, target string, 
 		}
 	} else {
 		dst, operation, src, ok := typechecker.ConversionParts(id.Value)
-		if s.legacyUnsigned || !ok || dst != target || src != source || s.width(source) <= 1 || (operation != "trunc" && operation != "bits") {
+		if s.legacyUnsigned || !ok || dst != target || src != source || s.width(source) <= 1 {
 			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
 		}
 		op = operation
@@ -256,13 +398,30 @@ func (s scalarReader) conversion(call *ast.InvocationExpression, target string, 
 			if x.width == width && !sameSign {
 				return x, nil
 			}
-		case "trunc":
+		case "trunc", "saturating":
 			if x.width > width && sameSign {
-				return &term{kind: termBinary, op: "and", width: width, left: x, right: constTerm(mask(width), width)}, nil
+				low := &term{kind: termBinary, op: "and", width: width, left: x, right: constTerm(mask(width), width)}
+				if op == "trunc" {
+					return low, nil
+				}
+				return s.saturate(x, low, arg), nil
 			}
 		}
 	}
 	return nil, fmt.Errorf("%w: %s", ErrScalarFragment, call)
+}
+
+// A value fits exactly when extending its low bits recovers the input.
+// On overflow the input's original sign selects the destination bound.
+func (s scalarReader) saturate(x, low *term, arg ast.Expression) *term {
+	w := low.width
+	fits := &term{kind: termCmp, op: "eq", width: 1, left: s.extend(low, arg, x.width), right: x}
+	bound := constTerm(mask(w), w)
+	if signedScalar(s.typeName(arg)) {
+		minimum, maximum := constTerm(uint64(1)<<(w-1), w), constTerm(mask(w-1), w)
+		bound = &term{kind: termIte, width: w, cond: scalarNegative(x), left: minimum, right: maximum}
+	}
+	return &term{kind: termIte, width: w, cond: fits, left: low, right: bound}
 }
 
 func (s scalarReader) block(e *ast.BlockExpression) (*term, error) {
@@ -314,6 +473,85 @@ func (s scalarReader) block(e *ast.BlockExpression) (*term, error) {
 	return nil, fmt.Errorf("%w: expected a scalar block result", ErrScalarFragment)
 }
 
+func (s scalarReader) division(e *ast.InfixExpression, w int, a, b *term) (*term, error) {
+	if s.legacyUnsigned || w != max(a.width, b.width) || min(a.width, b.width) <= 1 {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	signed := signedScalar(s.typeName(e))
+	if signed && evidenceAtLeast(s.evidenceVersion, 9) {
+		b = s.extend(b, e.Right, w)
+	}
+	divisor, fixed := s.divisor(b)
+	if !fixed || (!signed && divisor != 0 && bits.OnesCount64(divisor) != 1) {
+		if signed || w != 8 || !evidenceAtLeast(s.evidenceVersion, 10) {
+			return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+		}
+		if !fixed {
+			s.trapIf(&term{kind: termCmp, op: "eq", width: 1, left: b, right: constTerm(0, 8)})
+		}
+		return scalarByteDivision(a, b, e.Operator == "%"), nil
+	}
+	if divisor == 0 {
+		// The value is unobservable on the path that reaches this trap.
+		s.trapIf(constTerm(1, 1))
+		return constTerm(0, w), nil
+	}
+	if signed && !evidenceAtLeast(s.evidenceVersion, 9) {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	var negateResult *term
+	if signed {
+		a = s.extend(a, e.Left, w)
+		negative := scalarNegative(a)
+		a = scalarNegateIf(a, negative)
+		negateResult = negative
+		if divisor>>(w-1) != 0 {
+			divisor = -divisor & mask(w)
+			if e.Operator == "/" {
+				negateResult = scalarNot(negative)
+			}
+		}
+	}
+	if bits.OnesCount64(divisor) != 1 {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	count := constTerm(uint64(bits.TrailingZeros64(divisor)), w)
+	quotient := &term{kind: termBinary, op: "shr", width: w, left: a, right: count}
+	result := quotient
+	if e.Operator == "%" {
+		// Recover the remainder of the magnitudes, before applying
+		// the dividend's sign. All operations stay at the source width.
+		multiple := &term{kind: termBinary, op: "shl", width: w, left: quotient, right: count}
+		result = &term{kind: termBinary, op: "sub", width: w, left: a, right: multiple}
+	}
+	if signed {
+		result = scalarNegateIf(result, negateResult)
+	}
+	return result, nil
+}
+
+// Test each shifted divisor against the remaining dividend. Comparing
+// d <= r >> k before subtracting ensures that d << k fits in the byte.
+func scalarByteDivision(x, d *term, remainder bool) *term {
+	r, q := x, constTerm(0, 8)
+	for k := 7; k >= 0; k-- {
+		count := constTerm(uint64(k), 8)
+		high := &term{kind: termBinary, op: "shr", width: 8, left: r, right: count}
+		fits := &term{kind: termCmp, op: "ls", width: 1, left: d, right: high}
+		multiple := &term{kind: termBinary, op: "shl", width: 8, left: d, right: count}
+		left := &term{kind: termBinary, op: "sub", width: 8, left: r, right: multiple}
+		r = &term{kind: termIte, width: 8, cond: fits, left: left, right: r}
+		if !remainder {
+			bit := &term{kind: termIte, width: 8, cond: fits, left: constTerm(1<<k, 8), right: constTerm(0, 8)}
+			q = &term{kind: termBinary, op: "or", width: 8, left: q, right: bit}
+		}
+	}
+	if remainder {
+		return r
+	}
+	return q
+}
+
 func (s scalarReader) infix(e *ast.InfixExpression, w int) (*term, error) {
 	if _, overloaded := s.tc.OperatorCallee(e.Token); overloaded {
 		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
@@ -334,7 +572,13 @@ func (s scalarReader) infix(e *ast.InfixExpression, w int) (*term, error) {
 		return nil, err
 	}
 	width := max(a.width, b.width)
-	if op := map[string]string{"+": "add", "-": "sub", "&": "and", "|": "or", "^": "xor"}[e.Operator]; op != "" && min(a.width, b.width) > 1 && w == width {
+	if e.Operator == "/" || e.Operator == "%" {
+		return s.division(e, w, a, b)
+	}
+	if e.Operator == "*" && s.legacyUnsigned {
+		return nil, fmt.Errorf("%w: %s", ErrScalarFragment, e)
+	}
+	if op := map[string]string{"+": "add", "-": "sub", "*": "mul", "&": "and", "|": "or", "^": "xor"}[e.Operator]; op != "" && min(a.width, b.width) > 1 && w == width {
 		// Unsigned child words already zero-extend in the term operation.
 		if signedScalar(s.typeName(e)) {
 			a, b = s.extend(a, e.Left, w), s.extend(b, e.Right, w)

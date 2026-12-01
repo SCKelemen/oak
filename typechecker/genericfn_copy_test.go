@@ -45,7 +45,8 @@ var (
 		&ast.Identifier{}, &ast.IntegerLiteral{}, &ast.FloatLiteral{}, &ast.StringLiteral{}, &ast.Boolean{},
 		&ast.FieldAccessorExpression{}, &ast.PrefixExpression{}, &ast.InfixExpression{}, &ast.IndexExpression{},
 		&ast.InvocationExpression{}, &ast.MatchExpression{}, &ast.VariantExpression{}, &ast.BlockExpression{},
-		&ast.SliceExpression{}, &ast.RecordLiteral{}, &ast.ArrayLiteral{},
+		&ast.SliceExpression{}, &ast.RecordLiteral{}, &ast.ArrayLiteral{}, &ast.FunctionLiteral{},
+		&ast.QuantifierExpression{},
 	}
 	specializedPatterns = []ast.Pattern{
 		&ast.WildcardPattern{}, &ast.BindingPattern{}, &ast.LiteralPattern{}, &ast.VariantPattern{},
@@ -154,7 +155,14 @@ func TestSpecializationCopyCoversItsCases(t *testing.T) {
 			}
 			return true
 		})
-		cases[fn.Name.Name] = found
+		// The copy of one expression has a function of its name beside
+		// the method, for a caller without a function to specialize.
+		if cases[fn.Name.Name] == nil {
+			cases[fn.Name.Name] = map[string]bool{}
+		}
+		for kind := range found {
+			cases[fn.Name.Name][kind] = true
+		}
 	}
 	kinds := func(nodes any) map[string]bool {
 		out := map[string]bool{}
@@ -312,6 +320,10 @@ func (p *populator) node(prototype any) any {
 	case *ast.RecordLiteral:
 		// The two views of a record literal's fields name the same fields.
 		node.Fields = map[string]ast.Expression{node.FieldOrder[0].Name: node.FieldOrder[0].Value}
+	case *ast.FunctionLiteral:
+		// The two lists of a typed literal's parameters hold the same
+		// names, as the parser builds them.
+		node.Arguments = []*ast.Identifier{node.Parameters[0].Name}
 	case *ast.Identifier:
 		if p.typeParameter {
 			node.Value = "T"
@@ -333,23 +345,23 @@ func specializedCopies(t *testing.T, typeParameter bool, bindings map[string]ast
 	}
 	for _, prototype := range specializedStatements {
 		original, reference := build(prototype)
-		copied, ok := substituteStmt(original.(ast.Statement), bindings)
+		copied, ok := (&specialization{bindings: bindings}).substituteStmt(original.(ast.Statement))
 		visit("statement "+nodeKind(prototype), original, reference, copied, ok)
 	}
 	for _, prototype := range specializedExpressions {
 		original, reference := build(prototype)
-		copied, ok := substituteExpr(original.(ast.Expression), bindings)
+		copied, ok := (&specialization{bindings: bindings}).substituteExpr(original.(ast.Expression))
 		visit("expression "+nodeKind(prototype), original, reference, copied, ok)
 	}
 	for _, prototype := range specializedPatterns {
 		original, reference := build(prototype)
-		copied, ok := substitutePattern(original.(ast.Pattern), bindings)
+		copied, ok := (&specialization{bindings: bindings}).substitutePattern(original.(ast.Pattern))
 		visit("pattern "+nodeKind(prototype), original, reference, copied, ok)
 	}
 	plain = true
 	for _, prototype := range specializedTypes {
 		original, reference := build(prototype)
-		copied, ok := substituteType(original.(ast.Expression), bindings)
+		copied, ok := (&specialization{bindings: bindings}).substituteType(original.(ast.Expression))
 		visit("type "+nodeKind(prototype), original, reference, copied, ok)
 	}
 }
@@ -665,7 +677,7 @@ func TestSpecializationCopyOfAnAppliedArgument(t *testing.T) {
 func TestSpecializedTypeStandsWhereItWasWritten(t *testing.T) {
 	written := token.Token{SemanticContext: "pkg#file.oak", TokenKind: token.IDENT, Literal: "T", Line: 4, Column: 9, EndLine: 4, EndColumn: 10, ByteStart: 40, ByteEnd: 41}
 	bindings := map[string]ast.Expression{"T": &ast.Identifier{Value: "Marker"}}
-	whole, ok := substituteType(&ast.Identifier{Token: written, Value: "T"}, bindings)
+	whole, ok := (&specialization{bindings: bindings}).substituteType(&ast.Identifier{Token: written, Value: "T"})
 	if !ok {
 		t.Fatal("the substitution failed")
 	}
@@ -674,7 +686,7 @@ func TestSpecializedTypeStandsWhereItWasWritten(t *testing.T) {
 	}
 	bracket := written
 	bracket.Literal, bracket.Column = "[", 6
-	element, ok := substituteType(&ast.IndexExpression{Token: bracket, TypeForm: ast.IndexArrayType, Left: &ast.IntegerLiteral{Token: written, Value: 2}, Index: &ast.Identifier{Token: written, Value: "T"}}, bindings)
+	element, ok := (&specialization{bindings: bindings}).substituteType(&ast.IndexExpression{Token: bracket, TypeForm: ast.IndexArrayType, Left: &ast.IntegerLiteral{Token: written, Value: 2}, Index: &ast.Identifier{Token: written, Value: "T"}})
 	if !ok {
 		t.Fatal("the substitution failed")
 	}
@@ -701,7 +713,7 @@ func TestSpecializedDeclarationFieldsAreAccountedFor(t *testing.T) {
 
 	template := (&populator{}).node(&ast.FunctionStatement{}).(*ast.FunctionStatement)
 	reference := (&populator{}).node(&ast.FunctionStatement{}).(*ast.FunctionStatement)
-	instance, ok := substituteFunctionAST(template, map[string]ast.Expression{}, "template_u8")
+	instance, ok := (&specialization{bindings: map[string]ast.Expression{}}).substituteFunctionAST(template, "template_u8")
 	if !ok {
 		t.Fatal("the copy failed")
 	}
@@ -757,5 +769,365 @@ func TestSpecializationKeepsADiscard(t *testing.T) {
 	}
 	if statement, isExpression := body.Block.Statements[0].(*ast.ExpressionStatement); !isExpression || !statement.Discard {
 		t.Fatalf("the statement lost its discard: %#v", body.Block.Statements[0])
+	}
+}
+
+// unspecialized states, for every kind of statement and expression the
+// syntax tree has and the copy does not carry, why a generic body does not
+// hold it or what the copy says when it does. A kind that is added to the
+// syntax tree and is in neither list fails
+// TestEveryKindOfSyntaxIsCopiedOrAccountedFor: carry it in the copy, or
+// say here why not.
+var unspecialized = map[string]string{
+	// Expressions.
+	"FunctionTypeExpression": "a type, copied where a type stands (ownedType); the parser reads none where an expression stands",
+	"ImportExpression":       "an import is a package-level declaration's value",
+	"TryExpression":          "lowered to a match before the checker runs (compiler/try.go)",
+	// Statements.
+	"FunctionStatement":     "refused: a function declared inside a body is a declaration with marks of its own, which the copy does not carry (OAK-T1007)",
+	"ReturnStatement":       "lowered by the parser when the body is complete (parser/return.go)",
+	"IfStatement":           "made by the lowering after the checker, from a Bool match in statement position",
+	"ADTType":               "a type is declared at package level",
+	"InterfaceType":         "an interface is declared at package level",
+	"InterfaceMethod":       "part of an interface declaration",
+	"TagDeclaration":        "a tag is declared at package level",
+	"TypeParameter":         "part of a declaration's head",
+	"PackageStatement":      "the head of a file",
+	"ModuleDeclaration":     "a nested package is declared at package level",
+	"ImportStatement":       "an import is a package-level statement",
+	"ConcurrentDeclaration": "a declaration at package level",
+	"LiteralsDeclaration":   "a declaration at package level",
+	"ProtocolDeclaration":   "a declaration at package level",
+	"REPLCommand":           "a directive of the interactive session, never part of a function",
+}
+
+// syntaxKinds reads the syntax tree's own source for the types that are
+// statements, expressions and patterns: each declares the marker method of
+// its interface.
+func syntaxKinds(t *testing.T) (statements, expressions, patterns map[string]bool) {
+	t.Helper()
+	packages, err := goparser.ParseDir(gotoken.NewFileSet(), "../ast", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statements, expressions, patterns = map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, pkg := range packages {
+		for _, file := range pkg.Files {
+			for _, decl := range file.Decls {
+				method, isMethod := decl.(*goast.FuncDecl)
+				if !isMethod || method.Recv == nil || len(method.Recv.List) != 1 {
+					continue
+				}
+				receiver := method.Recv.List[0].Type
+				if star, isPointer := receiver.(*goast.StarExpr); isPointer {
+					receiver = star.X
+				}
+				name, isName := receiver.(*goast.Ident)
+				if !isName {
+					continue
+				}
+				switch method.Name.Name {
+				case "statementNode":
+					statements[name.Name] = true
+				case "expressionNode":
+					expressions[name.Name] = true
+				case "patternNode":
+					patterns[name.Name] = true
+				}
+			}
+		}
+	}
+	if len(statements) == 0 || len(expressions) == 0 || len(patterns) == 0 {
+		t.Fatalf("read %d statement, %d expression and %d pattern kinds from ../ast", len(statements), len(expressions), len(patterns))
+	}
+	return statements, expressions, patterns
+}
+
+// What a generic body may hold is a closed list: every kind of statement,
+// expression and pattern the syntax tree has is one the copy carries, or
+// has a stated reason not to be. A function literal and a quantifier were
+// in neither list, and a generic function that held one was refused with a
+// message about its type arguments.
+func TestEveryKindOfSyntaxIsCopiedOrAccountedFor(t *testing.T) {
+	statements, expressions, patterns := syntaxKinds(t)
+	listed := func(nodes any) map[string]bool {
+		out := map[string]bool{}
+		list := reflect.ValueOf(nodes)
+		for i := 0; i < list.Len(); i++ {
+			out[nodeKind(list.Index(i).Interface())] = true
+		}
+		return out
+	}
+	accountedFor := map[string]bool{}
+	for what, kinds := range map[string]struct{ all, copied map[string]bool }{
+		"statement":  {statements, listed(specializedStatements)},
+		"expression": {expressions, listed(specializedExpressions)},
+		"pattern":    {patterns, listed(specializedPatterns)},
+	} {
+		for kind := range kinds.all {
+			reason, stated := unspecialized[kind]
+			switch {
+			case kinds.copied[kind] && stated:
+				t.Errorf("the %s %s is copied, and unspecialized says it is not: %s", what, kind, reason)
+			case !kinds.copied[kind] && !stated:
+				t.Errorf("the %s %s is neither copied by genericfn.go nor accounted for: a generic function that holds one is refused; carry it in the copy and list it in this file, or say in unspecialized why a body does not hold it", what, kind)
+			}
+			accountedFor[kind] = true
+		}
+		for kind := range kinds.copied {
+			if !kinds.all[kind] {
+				t.Errorf("the tests list the %s %s, which the syntax tree does not have", what, kind)
+			}
+		}
+	}
+	for kind := range unspecialized {
+		if !accountedFor[kind] {
+			t.Errorf("unspecialized lists %s, which is no statement, expression or pattern of the syntax tree", kind)
+		}
+	}
+}
+
+// A kind the copy does not carry stops it with a reason a reader can use:
+// what the construct is, in the words of the language, at the construct.
+func TestSpecializationCopySaysWhatItDoesNotCarry(t *testing.T) {
+	inner := &ast.FunctionStatement{Token: token.Token{Line: 3, Column: 3}, Name: &ast.Identifier{Token: token.Token{Line: 3, Column: 3}, Value: "inner"}}
+	for _, tt := range []struct {
+		name string
+		copy func(c *specialization) bool
+		at   ast.Node
+		want string
+	}{
+		{"a function declared inside the body", func(c *specialization) bool { _, ok := c.substituteStmt(inner); return ok }, inner,
+			"the function inner is declared inside its body"},
+		{"a statement of another kind", func(c *specialization) bool { _, ok := c.substituteStmt(&ast.IfStatement{}); return ok }, nil,
+			"its body holds a form that a specialization does not carry"},
+		{"an expression of another kind", func(c *specialization) bool { _, ok := c.substituteExpr(&ast.ImportExpression{}); return ok }, nil,
+			"its body holds a form that a specialization does not carry"},
+		{"a function type where an expression stands", func(c *specialization) bool { _, ok := c.substituteExpr(&ast.FunctionTypeExpression{}); return ok }, nil,
+			"a function type stands where its body has an expression"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &specialization{bindings: map[string]ast.Expression{"T": &ast.Identifier{Value: "u8"}}}
+			if tt.copy(c) {
+				t.Fatal("the copy carried it")
+			}
+			if c.refused == nil || c.refused.what != tt.want && !strings.Contains(c.refused.what, tt.want) {
+				t.Fatalf("the copy stopped with %+v, want a reason that says %q", c.refused, tt.want)
+			}
+			if tt.at != nil && c.refused.at != tt.at {
+				t.Errorf("the reason is placed at %v, want the construct", c.refused.at)
+			}
+			if strings.Contains(c.refused.what, "ast.") || strings.Contains(c.refused.what, "*") {
+				t.Errorf("the reason names a type of the compiler: %s", c.refused.what)
+			}
+		})
+	}
+}
+
+// A typed function literal lists its parameter names twice, with their
+// annotations and without, and the two lists hold the same names. So do
+// the copy's, and they are the copy's own.
+func TestSpecializedLiteralKeepsItsTwoListsOfNames(t *testing.T) {
+	name := &ast.Identifier{Value: "n"}
+	literal := &ast.FunctionLiteral{
+		Arguments:  []*ast.Identifier{name},
+		Parameters: []*ast.FunctionParameter{{Name: name, Type: &ast.Identifier{Value: "T"}}},
+		ReturnType: &ast.Identifier{Value: "T"},
+		Body:       &ast.BlockStatement{Statements: []ast.Statement{&ast.ExpressionStatement{Expression: &ast.Identifier{Value: "n"}}}},
+	}
+	c := &specialization{bindings: map[string]ast.Expression{"T": &ast.Identifier{Value: "u8"}}}
+	copied, ok := c.substituteExpr(literal)
+	if !ok {
+		t.Fatalf("the copy stopped: %+v", c.refused)
+	}
+	clone := copied.(*ast.FunctionLiteral)
+	if len(clone.Arguments) != 1 || len(clone.Parameters) != 1 || clone.Arguments[0] != clone.Parameters[0].Name {
+		t.Fatalf("the copy's two lists hold different names: %v and %v", clone.Arguments, clone.Parameters)
+	}
+	if clone.Arguments[0] == name {
+		t.Errorf("the copy holds the template's name")
+	}
+	if got := clone.Parameters[0].Type.String() + " " + clone.ReturnType.String(); got != "u8 u8" {
+		t.Errorf("the parameter and the result are %s, want u8 u8", got)
+	}
+	if len(c.literals) != 1 || c.literals[0] != clone {
+		t.Errorf("the copy did not note its literal: %v", c.literals)
+	}
+	// A name that is a type parameter's would be read as the type.
+	for _, shadowing := range []*ast.FunctionLiteral{
+		{Arguments: []*ast.Identifier{{Value: "T"}}, Body: &ast.BlockStatement{}},
+		{Parameters: []*ast.FunctionParameter{{Name: &ast.Identifier{Value: "T"}, Type: &ast.Identifier{Value: "u8"}}}, Body: &ast.BlockStatement{}},
+	} {
+		c := &specialization{bindings: map[string]ast.Expression{"T": &ast.Identifier{Value: "u8"}}}
+		if _, ok := c.substituteExpr(shadowing); ok || c.refused == nil || !strings.Contains(c.refused.what, "has the name of its type parameter T") {
+			t.Errorf("a literal's parameter named T: ok=%v, reason %+v", ok, c.refused)
+		}
+	}
+	quantifier := &ast.QuantifierExpression{Binders: []*ast.FunctionParameter{{Name: &ast.Identifier{Value: "T"}, Type: &ast.Identifier{Value: "u8"}}}}
+	c = &specialization{bindings: map[string]ast.Expression{"T": &ast.Identifier{Value: "u8"}}}
+	if _, ok := c.substituteExpr(quantifier); ok || c.refused == nil || !strings.Contains(c.refused.what, "the binder T has the name of its type parameter T") {
+		t.Errorf("a binder named T: ok=%v, reason %+v", ok, c.refused)
+	}
+}
+
+// `T.Variant(payload)` and `T.Variant` are a method call and a field
+// access to the parser. Where T is a type parameter whose argument is a
+// declared sum type with that variant, the copy makes them the variant's
+// construction, as the compiler does for a declared type before the
+// checker runs (compiler/variants.go); under any other condition it copies
+// what is written, for the checker to judge as it judges the same text at
+// a declared type.
+func TestSpecializedQualifiedVariant(t *testing.T) {
+	at := token.Token{Line: 5, Column: 23, Literal: "T"}
+	qualified := func() *ast.IndexExpression {
+		return &ast.IndexExpression{Token: token.Token{Line: 5, Column: 24, Literal: "."}, Dot: true,
+			Left: &ast.Identifier{Token: at, Value: "T"}, Index: &ast.Identifier{Token: token.Token{Line: 5, Column: 25}, Value: "Ok"}}
+	}
+	call := func() *ast.InvocationExpression {
+		return &ast.InvocationExpression{Token: token.Token{Line: 5, Column: 27, Literal: "("}, Function: qualified(), Arguments: []ast.Expression{&ast.Identifier{Value: "v"}}}
+	}
+	status := func(name, variant string) bool { return name == "Status" && (variant == "Ok" || variant == "Bad") }
+	option := func(name, variant string) bool { return name == "Option" && variant == "Ok" }
+	one := map[string]ast.Expression{"T": &ast.Identifier{Value: "Status"}}
+	applied := map[string]ast.Expression{"T": &ast.IndexExpression{TypeForm: ast.IndexGenericType, Left: &ast.Identifier{Value: "Option"}, Index: &ast.Identifier{Value: "u8"}}}
+
+	// With a payload, and without.
+	template := call()
+	copied, ok := (&specialization{bindings: one, variants: status}).substituteExpr(template)
+	variant, isVariant := copied.(*ast.VariantExpression)
+	if !ok || !isVariant {
+		t.Fatalf("T.Ok(v) at Status is %T %v, want the variant's construction", copied, copied)
+	}
+	if variant.TypeName == nil || variant.TypeName.Value != "Status" || variant.TypeName.Token != at {
+		t.Errorf("the variant's type is %+v, want Status where T was written", variant.TypeName)
+	}
+	if variant.Variant == nil || variant.Variant.Value != "Ok" || variant.Variant == template.Function.(*ast.IndexExpression).Index {
+		t.Errorf("the variant is %+v, want a copy of Ok", variant.Variant)
+	}
+	if payload, isName := variant.Payload.(*ast.Identifier); !isName || payload.Value != "v" || payload == template.Arguments[0] {
+		t.Errorf("the payload is %+v, want a copy of v", variant.Payload)
+	}
+	if variant.Token != template.Token {
+		t.Errorf("the construction stands at %+v, want the call's place", variant.Token)
+	}
+	bare, ok := (&specialization{bindings: one, variants: status}).substituteExpr(qualified())
+	if variant, isVariant := bare.(*ast.VariantExpression); !ok || !isVariant || variant.TypeName.Value != "Status" || variant.Variant.Value != "Ok" || variant.Payload != nil {
+		t.Errorf("T.Ok at Status is %T %v, want the variant without a payload", bare, bare)
+	}
+
+	// Not a variant of the argument, no declarations at hand, two
+	// arguments: what is written, with the argument's name for T.
+	for name, c := range map[string]*specialization{
+		"another member":  {bindings: one, variants: func(string, string) bool { return false }},
+		"no declarations": {bindings: one},
+	} {
+		copied, ok := c.substituteExpr(call())
+		written, isCall := copied.(*ast.InvocationExpression)
+		if !ok || !isCall {
+			t.Errorf("%s: T.Ok(v) is %T, want the call as written", name, copied)
+			continue
+		}
+		if head, isAccess := written.Function.(*ast.IndexExpression); !isAccess || !head.Dot || head.Left.(*ast.Identifier).Value != "Status" {
+			t.Errorf("%s: the callee is %v, want Status.Ok", name, written.Function)
+		}
+	}
+	twoArguments := call()
+	twoArguments.Arguments = append(twoArguments.Arguments, &ast.Identifier{Value: "w"})
+	if copied, ok := (&specialization{bindings: one, variants: status}).substituteExpr(twoArguments); !ok {
+		t.Errorf("a call with two arguments stopped the copy")
+	} else if _, isCall := copied.(*ast.InvocationExpression); !isCall {
+		t.Errorf("a call with two arguments is %T: a variant has one payload", copied)
+	}
+
+	// An argument written as an application has no one name to qualify
+	// a variant by: the copy stops and says what to write.
+	c := &specialization{bindings: applied, variants: option}
+	if _, ok := c.substituteExpr(call()); ok || c.refused == nil {
+		t.Fatalf("T.Ok(v) at Option[u8] was copied")
+	}
+	if !strings.Contains(c.refused.what, "a variant is qualified by a type written as one name") || !strings.Contains(c.refused.help, ".Ok") || c.refused.note != oneNameNote {
+		t.Errorf("the copy stopped with %+v", c.refused)
+	}
+	if name, isName := c.refused.at.(*ast.Identifier); !isName || name.Token != at {
+		t.Errorf("the reason is placed at %v, want the type parameter", c.refused.at)
+	}
+}
+
+// The tokens of a specialization say the package and the file of the
+// template and, after them, the specialization (stampSemanticContext). A
+// node that two views of the copy hold is reached twice by the stamp: the
+// value of a record literal's field, which the literal has by name and in
+// written order, and the name of a typed function literal's parameter. The
+// second time, the stamp took the token for one that already named another
+// specialization and wrote the specialization alone, so the token lost its
+// package: a field of the package's own `pub(opaque)` type, read as the
+// value of a record literal's field in a generic function, was refused as
+// a read from outside the package (OAK-M0110), and the diagnostic had no
+// file.
+func TestSpecializationIsStampedOnceWhateverHoldsItsNodes(t *testing.T) {
+	const template, instance = "pkg#file.oak", "pkg#file.oak|copy_u8"
+	var contexts func(v reflect.Value, path string, visit func(path, context string))
+	contexts = func(v reflect.Value, path string, visit func(path, context string)) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if !v.IsNil() {
+				contexts(v.Elem(), path, visit)
+			}
+		case reflect.Struct:
+			if v.Type() == tokenType {
+				visit(path, v.Interface().(token.Token).SemanticContext)
+				return
+			}
+			for i := 0; i < v.NumField(); i++ {
+				if field := v.Type().Field(i); field.IsExported() && !field.Anonymous {
+					contexts(v.Field(i), path+"."+field.Name, visit)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				contexts(v.Index(i), fmt.Sprintf("%s[%d]", path, i), visit)
+			}
+		case reflect.Map:
+			for _, key := range v.MapKeys() {
+				contexts(v.MapIndex(key), fmt.Sprintf("%s[%v]", path, key), visit)
+			}
+		}
+	}
+	specializedCopies(t, false, map[string]ast.Expression{}, func(kind string, original, reference, copied any, ok bool) {
+		if !ok {
+			t.Errorf("%s: the copy failed", kind)
+			return
+		}
+		stampSemanticContext(reflect.ValueOf(copied), "copy_u8")
+		contexts(reflect.ValueOf(copied), nodeKind(copied), func(path, context string) {
+			if context != instance {
+				t.Errorf("%s: the token at %s says %q, want %q", kind, path, context, instance)
+			}
+		})
+		contexts(reflect.ValueOf(original), nodeKind(original), func(path, context string) {
+			if context != template {
+				t.Errorf("%s: the stamp reached the template: the token at %s says %q", kind, path, context)
+			}
+		})
+	})
+
+	// What a token says of its package and file is kept whatever follows
+	// it, and a token without either takes the specialization alone, as
+	// in a single source.
+	for existing, want := range map[string]string{
+		"":                       "copy_u8",
+		"copy_u8":                "copy_u8",
+		"pkg#file.oak":           "pkg#file.oak|copy_u8",
+		"pkg#file.oak|copy_u8":   "pkg#file.oak|copy_u8",
+		"pkg#file.oak|return:3":  "pkg#file.oak|copy_u8",
+		"pkg#file.oak|other_u16": "pkg#file.oak|copy_u8",
+		"std":                    "std|copy_u8",
+		"#Helper":                "#Helper|copy_u8",
+	} {
+		name := &ast.Identifier{Token: token.Token{SemanticContext: existing}}
+		stampSemanticContext(reflect.ValueOf(name), "copy_u8")
+		if name.Token.SemanticContext != want {
+			t.Errorf("a token that says %q is stamped %q, want %q", existing, name.Token.SemanticContext, want)
+		}
 	}
 }

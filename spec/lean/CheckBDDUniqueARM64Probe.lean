@@ -35,12 +35,12 @@ example : pair image (memory 7 0x90000002 0x12345678) (registers 7 0x12340007 16
 -- the emitted unsigned HI must fall through. Replacing it by HS wrongly walks.
 example : pair image (memory 7 0 0x31) (registers 7 0x18 16) = none ∧
     pair image (memory 7 0x1f 0x31) (registers 7 0x18 16) = none ∧
-    pair (image.set! 68 0x54000322) (memory 7 0x1f 0x31) (registers 7 0x18 16) =
+    pair (image.set! 65 0x54000322) (memory 7 0x1f 0x31) (registers 7 0x18 16) =
       some (0,0x31,7) := by decide +kernel
 
 -- A redirected backward B is rejected. A valid first probe on the shorter
 -- span cannot justify the next load when its word index equals the length.
-example : pair (image.set! 96 0x17ffffa1) (memory 7 0x90000002 0x31)
+example : pair (image.set! 93 0x17ffffa4) (memory 7 0x90000002 0x31)
       (registers 7 0x12340007 16) = none ∧
     pair image (memory 6 0x90000002 0x31) (registers 6 0x12340006 15) = none := by decide +kernel
 

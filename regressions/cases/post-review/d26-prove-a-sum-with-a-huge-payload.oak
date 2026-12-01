@@ -1,0 +1,25 @@
+// `oak prove` decides a theorem that makes a value of a sum one of whose
+// variants has a payload no machine holds: the variant made carries none.
+// Found after the review, with #1104: the Go lowering of a theorem builds
+// the value of a sum with the payload of every variant beside its tag, leaf
+// by leaf, and for this theorem it held 22 GB after twelve seconds and did
+// not finish. It builds no value of more than 2^24 leaves now and declines
+// the theorem with that reason (docs/spec/125-verification.md section 4.3),
+// and the exhaustive rung, whose `Big.Not` has no payload, decides it. The
+// payload is over the size limit of every target, so `oak vet` refuses the
+// program for the compiled lanes (OAK-R0306).
+// finding: library-language-requests-2026-11 D26
+// roadmap: A13
+// frontend: reject OAK-R0306
+// prove: decided not_is_empty
+Big: type =
+  | Has: [65536][65536][65536][65536]u8
+  | Not
+
+empty: (b: Big): u8 = b ?
+  | .Has(cells) => u8(0)
+  | .Not => u8(1)
+
+not_is_empty: theorem (x: u8) { empty(Big.Not) + x == x + u8(1) }
+
+main: (): i32 = 0

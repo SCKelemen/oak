@@ -74,7 +74,7 @@ func (tc *TypeChecker) addResourceDiagnosticWithCode(node ast.Node, code, title 
 	// spelling (docs/spec/83-modules.md section 7).
 	title = modules.DemangleText(title)
 	var d *diagnostic.Diagnostic
-	if node != nil {
+	if node = tc.placeOf(node); node != nil {
 		d = diagnostic.NewDiagnosticFromNodeWithCode(node, "borrow", code, title)
 	} else {
 		d = diagnostic.NewDiagnosticWithCode(lsp.Range{}, "borrow", code, title)

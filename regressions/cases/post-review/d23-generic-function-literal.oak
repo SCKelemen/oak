@@ -1,0 +1,23 @@
+// A function literal in a generic function is specialized with it: the
+// literal of `twice[u8]` is the literal the same function written at `u8`
+// has, and the program exits 42 on the C lane and the native lane. Found
+// after the review: the copy a specialization is made from had no case for
+// a function literal, and the call was refused with `cannot instantiate
+// twice: type arguments must be mangleable concrete types`.
+// finding: library-language-requests-2026-11 D23
+// roadmap: A9
+// probe: fixes/probes/batch6/g3-fn-literal-in-generic.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+apply: (f: (u32) -> u32, v: u32): u32 = f(v)
+
+twice[T]: (x: T, v: u32): u32 = apply(fn(n: u32): u32 = n * 2, v)
+
+double[T]: (v: T): T {
+  f: (T) -> T = fn(n: T): T = n + n
+  f(v)
+}
+
+main: (): i32 = i32_bits_u32(twice[u8](u8(1), u32(13)) + twice[u16](u16(1), u32(4))) + i32(double[u8](u8(4)))

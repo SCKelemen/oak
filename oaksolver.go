@@ -762,8 +762,9 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 		// 4: a witness input, or an input of the exhaustive rung, fired a
 		// trap obligation (refuted there); 5 and 7: the exhaustive rung
 		// decided or refuted; 6: the exhaustive rung's evaluation failed
-		// (the Go interpreter's to explain, a decided verdict for the race).
-		decided := v.Status == 0 || v.Status == 1 || v.Status == 4 || v.Status == 5 || v.Status == 6 || v.Status == 7
+		// (the Go interpreter's to explain, a decided verdict for the race);
+		// prove.OakSkeletonProven: the problem's control skeleton proved it.
+		decided := v.Status == 0 || v.Status == 1 || v.Status == 4 || v.Status == 5 || v.Status == 6 || v.Status == 7 || v.Status == prove.OakSkeletonProven
 		switch {
 		case decided && (!hasSyntax || isOak || oakLoweringDone[index]):
 			// The Oak lowering's verdict is preferred when it applies: a
@@ -838,7 +839,7 @@ func parseOakVerdict(text string) (prove.SolverVerdict, int, error) {
 		numbers = append(numbers, n)
 	}
 	index, status, nodes, lowered, listed := numbers[0], numbers[1], numbers[2], numbers[3], numbers[4]
-	if index < 0 || status < 0 || status > 7 || nodes < 0 || (lowered != 0 && lowered != 1) || listed < 0 || listed > len(fields)-5 {
+	if index < 0 || status < 0 || (status > 7 && status != prove.OakSkeletonProven) || nodes < 0 || (lowered != 0 && lowered != 1) || listed < 0 || listed > len(fields)-5 {
 		return prove.SolverVerdict{}, -1, fmt.Errorf("oak solver: unreadable verdict %q", text)
 	}
 	v := prove.SolverVerdict{Status: status, Nodes: nodes, Lowered: lowered != 0}

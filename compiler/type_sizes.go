@@ -674,7 +674,7 @@ func (c *typeSizeCheck) report(at token.Token, tooLarge *typeSizeError, instance
 	named.what += instance
 	tooLarge = &named
 	diag := diagnostic.NewDiagnosticFromTokenWithCode(&at, "compiler", CodeTypeSize, tooLarge.title(c.built))
-	diag.Package, diag.File = at.Origin()
+	diag.Package, diag.File = diagnostic.TokenOrigin(&at)
 	site := typeSizeSite{pkg: diag.Package, file: diag.File, at: diag.Range, title: diag.Title}
 	if c.reported[site] {
 		return

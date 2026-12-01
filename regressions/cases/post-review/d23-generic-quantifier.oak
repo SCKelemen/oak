@@ -1,0 +1,24 @@
+// A quantifier in a generic function is specialized with it, and its
+// binders may range over the type parameter: `refl[u8]` enumerates `u8` and
+// `refl[Bool]` the two truth values, as the same functions written at those
+// types do. The theorem is decided through the specialization. Found after
+// the review: the copy a specialization is made from had no case for a
+// quantifier, and the call was refused with `cannot instantiate refl: type
+// arguments must be mangleable concrete types`.
+// finding: library-language-requests-2026-11 D23
+// roadmap: A9
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided refl_holds
+// prove: decided found_holds
+refl[T]: (x: T): Bool = forall (v: T) { v == v }
+
+found[T]: (x: T): Bool = exists (v: T) { v == x }
+
+refl_holds: theorem (y: u8) { refl[u8](y) }
+
+found_holds: theorem (y: u8) { found[u8](y) }
+
+main: (): i32 = (refl[u8](u8(1)) && refl[Bool](true) && found[u8](u8(7))) ? 42 | 1

@@ -2,8 +2,34 @@ package asm
 
 import (
 	"math/rand"
+	"strconv"
 	"testing"
 )
+
+// Each conditional shares earlier results, as reads through conditional stores
+// do. Reset the term caches before each walk to include the first analysis.
+func BenchmarkSignificantBitsSharedDAG(b *testing.B) {
+	for _, depth := range []int{256, 4096, 32768} {
+		b.Run(strconv.Itoa(depth), func(b *testing.B) {
+			guard := paramTerm("guard", 1)
+			terms := make([]term, depth+1)
+			terms[0] = term{kind: termConst, width: 64, value: 1 << 43}
+			for i := 1; i < len(terms); i++ {
+				terms[i] = term{kind: termIte, width: 64, cond: guard, left: &terms[i-1], right: &terms[i/2]}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				for j := range terms {
+					terms[j].sigBits = 0
+				}
+				if got := significantBits(&terms[depth]); got != 44 {
+					b.Fatalf("significant bits = %d, want 44", got)
+				}
+			}
+		})
+	}
+}
 
 // Independently evaluate mixed-width DAGs under every small input valuation.
 // This exercises truncation, overflow, ITE joins, and unsupported operations.

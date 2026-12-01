@@ -1980,6 +1980,9 @@ type symbolicState struct {
 	// effects the path has performed, oldest first (asm/system_effects.go).
 	trapped   *term
 	sysEvents []*sysEvent
+	// orderLog: the path's accesses of span cells, in order, each with the
+	// strength of its instruction (asm/ordering.go).
+	orderLog []orderAccess
 }
 
 type frameSlot struct {
@@ -2596,6 +2599,9 @@ func executeBodyChunkJoiningWithMode(fn *Function, sig *ast.FunctionStatement, c
 	}
 	exec := &pathExecutor{items: fn.Items, labels: labels, resultClass: resultClass, spans: spans, declared: declared, concrete: concrete != nil, env: concrete, records: composites, arch: fn.Arch, globals: fn.Globals, fn: fn, notes: state.notes, recordSpans: recordSpans, abstractAllPureCalls: abstractAllPure}
 	exec.resultReg = Register{Class: resultClass, Num: chunk}
+	// The loads are recorded for a body with system instructions: their
+	// place among the events is compared (asm/system_effects.go).
+	exec.spanReader.record = concrete == nil && hasSystemEffects(fn, nil)
 	exec.resultHalf = half
 	exec.floatResult = floatResult
 	exec.resultChunk = chunk
@@ -2832,6 +2838,19 @@ type pathExecutor struct {
 	sysSeen, controlSeen bool
 	sysEnds              int
 	sysTrace             []*sysEvent
+	// cellRead: a package cell was loaded (its place among the events is
+	// not recorded, so a body with events that reads one is trusted).
+	cellRead bool
+	// Ordering and fences (asm/ordering.go): the instruction whose form
+	// the span access being executed takes, what the body's accesses
+	// provide span by span, the fences its callees' summaries passed over
+	// by call site, and the Oak lowering the verdict was decided against.
+	accessMnemonic string
+	orderMerged    bool
+	orderSupplies  map[string]*orderSupply
+	fenceSites     map[int]string
+	fenceConflict  bool
+	oakSide        *oakLowering
 }
 
 // compositeArg is a record or union parameter: its scalar leaves and size
@@ -3048,7 +3067,7 @@ func (s *symbolicState) clone() *symbolicState {
 			termBounds[t] = bound
 		}
 	}
-	return &symbolicState{arch: s.arch, regs: regs, invalidEntryGPR: invalidEntryGPR, flags: s.flags, disp: s.disp, frame: frame, vregs: vregs, fregs: fregs, rvcfg: rvcfg, globals: globals, writes: cloneWrites(s.writes), unknownFrom: s.unknownFrom, bounds: bounds, notes: s.notes, termBounds: termBounds, path: s.path, trapped: s.trapped, sysEvents: s.sysEvents[:len(s.sysEvents):len(s.sysEvents)]}
+	return &symbolicState{arch: s.arch, regs: regs, invalidEntryGPR: invalidEntryGPR, flags: s.flags, disp: s.disp, frame: frame, vregs: vregs, fregs: fregs, rvcfg: rvcfg, globals: globals, writes: cloneWrites(s.writes), unknownFrom: s.unknownFrom, bounds: bounds, notes: s.notes, termBounds: termBounds, path: s.path, trapped: s.trapped, sysEvents: s.sysEvents[:len(s.sysEvents):len(s.sysEvents)], orderLog: s.orderLog[:len(s.orderLog):len(s.orderLog)]}
 }
 
 // pathNode is one fork on a path: the condition (1 bit) the path took
@@ -3965,7 +3984,7 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 			// the equivalence: it drops from the fork it came from, and
 			// the condition that reached it leaves the input domain
 			// (pathEffects.trap).
-			x.ends = append(x.ends, pathEnd{result: trapPath, cond: state.pathCondition(), path: state.path})
+			x.ends = append(x.ends, pathEnd{result: trapPath, cond: state.pathCondition(), path: state.path, order: state.orderLog, ordered: true})
 			return nil, nil, "", true
 		case "bl":
 			x.callAt = pc
@@ -4231,12 +4250,17 @@ type pathEnd struct {
 	effects *pathEffects
 	cond    *term
 	path    *pathNode
+	// order: the path's accesses of span cells when it ended (ordered set):
+	// a return, an exception return, or a trap reached at its own block. A
+	// guard's trapping side is no end of its own (the path goes on).
+	order   []orderAccess
+	ordered bool
 }
 
 // end records a path that returned result from state.
 func (x *pathExecutor) end(result *term, state *symbolicState) (*term, *pathEffects, string, bool) {
 	x.noteSystemTrace(state)
-	x.ends = append(x.ends, pathEnd{result: result, effects: state.effects(), path: state.path})
+	x.ends = append(x.ends, pathEnd{result: result, effects: state.effects(), path: state.path, order: state.orderLog, ordered: true})
 	return nil, nil, "", true
 }
 
@@ -4244,7 +4268,7 @@ func (x *pathExecutor) end(result *term, state *symbolicState) (*term, *pathEffe
 // through memory: the first is the path's result, the rest ride along.
 func (x *pathExecutor) endWords(words []*term, state *symbolicState) (*term, *pathEffects, string, bool) {
 	x.noteSystemTrace(state)
-	x.ends = append(x.ends, pathEnd{result: words[0], more: words[1:], effects: state.effects(), path: state.path})
+	x.ends = append(x.ends, pathEnd{result: words[0], more: words[1:], effects: state.effects(), path: state.path, order: state.orderLog, ordered: true})
 	return nil, nil, "", true
 }
 
@@ -4581,6 +4605,9 @@ func (x *pathExecutor) mergeTwo(cond *term, a, b *symbolicState) (*symbolicState
 	}
 	out.globals = x.mergeCells(cond, a.globals, b.globals)
 	out.writes = mergeWrites(cond, a.writes, b.writes)
+	// A merged path's accesses are no longer one path's: the ordering is
+	// then decided by span alone (asm/ordering.go).
+	x.orderMerged = true
 	// No system effect follows a fork (pathExecutor.noteControl), so the
 	// merged path's trap condition is kept only for completeness.
 	switch {
@@ -4761,6 +4788,9 @@ func (x *pathExecutor) loadPair(instr Instruction, state *symbolicState) (string
 }
 
 func (x *pathExecutor) load(instr Instruction, state *symbolicState) (string, bool) {
+	// The instruction whose ordering form the span read takes (asm/ordering.go).
+	x.accessMnemonic = instr.Mnemonic
+	defer func() { x.accessMnemonic = "" }()
 	dest, isReg := instr.Operands[0].(Register)
 	if !isReg || dest.Class == ClassV {
 		return "a vector-register load", false
@@ -4774,6 +4804,7 @@ func (x *pathExecutor) load(instr Instruction, state *symbolicState) (string, bo
 		return "a load through a register that is not a span base", false
 	}
 	if name, isGlobal := globalAddrOf(base); isGlobal {
+		x.cellRead = true
 		// The global's cell: its value on entry, a parameter of the proof
 		// (a store to it leaves the body trusted, so the value never
 		// changes along a verified path).
@@ -5656,11 +5687,13 @@ var oakComparisons = map[string][2]string{
 // signedness (i8/i16/i32/i64 compare signed, everything else unsigned),
 // and the span/view parameters with their element widths.
 type oakLowering struct {
-	checkedTypes      *typechecker.TypeEnvironment
-	spanReader        spanReader
-	primitiveScope    map[string]ast.Expression // exact lexical source types, inference only
-	inferredLocalSeen bool
-	inferenceBlocked  bool // monotonic: legacy explicit shadow/rebinding occurred
+	exactSignedPowerOfTwo     bool // enabled for current theorem obligations
+	exactUnsignedByteDivision bool
+	checkedTypes              *typechecker.TypeEnvironment
+	spanReader                spanReader
+	primitiveScope            map[string]ast.Expression // exact lexical source types, inference only
+	inferredLocalSeen         bool
+	inferenceBlocked          bool // monotonic: legacy explicit shadow/rebinding occurred
 
 	// expandCallApplications recovers body-level proofs after machine inlining.
 	expandCallApplications bool
@@ -5881,6 +5914,20 @@ type oakLowering struct {
 	// (reached through a call, in a conditional or a loop, in a value):
 	// the event list is then not the body's whole.
 	sysSkipped bool
+	// Ordering and fences (asm/ordering.go): the fences passed over, each
+	// with the outermost inlined call it was reached through (fenceCall
+	// numbers those calls; 0 outside any), and what the atomic operations
+	// ask of each span's cells.
+	passedFences []passedFence
+	fenceCall    int
+	fenceCalls   int
+	fenceCallee  string
+	orderDemands map[string]*orderDemand
+	// orderLog: the atomic operations' accesses in evaluation order, each
+	// with the order it asks and the condition under which it runs;
+	// lastRead is the latest read through a span's write log.
+	orderLog []orderAccess
+	lastRead spanRead
 }
 
 // oakLocal is a typed local of a statement body: its current symbolic
@@ -6159,7 +6206,94 @@ func (t *oakType) field(name string) (*oakType, bool) {
 	return nil, false
 }
 
-// zeroValue is the all-zero value of a type (a value-less array local).
+// zeroLeaves counts the leaves zeroValue builds for a type: one for a
+// scalar, the fields' for a record, the tag's and every payload's for a
+// sum, and the length times the element's for an array, whose every
+// element counts for one at least: an element with no leaf is still a
+// value zeroValue makes. The count stops growing one past zeroValueLeaves,
+// which is all its callers ask of it, so no product overflows.
+func zeroLeaves(typ *oakType) uint64 {
+	if typ == nil {
+		return 0
+	}
+	add := func(total, leaves uint64) uint64 {
+		if total += leaves; total > zeroValueLeaves {
+			return zeroValueLeaves + 1
+		}
+		return total
+	}
+	switch typ.kind {
+	case oakScalar:
+		return 1
+	case oakRecord:
+		total := uint64(0)
+		for _, f := range typ.fields {
+			total = add(total, zeroLeaves(f.typ))
+		}
+		return total
+	case oakADT:
+		total := uint64(1)
+		for _, v := range typ.variants {
+			total = add(total, zeroLeaves(v.payload))
+		}
+		return total
+	default:
+		if typ.length <= 0 {
+			return 0
+		}
+		element := max(1, zeroLeaves(typ.elem))
+		if uint64(typ.length) > zeroValueLeaves/element {
+			return zeroValueLeaves + 1
+		}
+		return uint64(typ.length) * element
+	}
+}
+
+// zeroValueWithin is zeroValue under the bound: it declines, with the
+// reason, a type whose zero value has more than zeroValueLeaves leaves, and
+// builds nothing of it.
+func zeroValueWithin(typ *oakType) (*oakValue, string, bool) {
+	if zeroLeaves(typ) > zeroValueLeaves {
+		return nil, zeroValueTooLarge(typ), false
+	}
+	return zeroValue(typ), "", true
+}
+
+// zeroValueTooLarge is the reason the lowering declines a zero value: the
+// type and the bound.
+func zeroValueTooLarge(typ *oakType) string {
+	return fmt.Sprintf("a value of %s with more than %d leaves", zeroTypeText(typ), uint64(zeroValueLeaves))
+}
+
+// zeroTypeText spells a type for zeroValueTooLarge as the source writes
+// it, an array with its element (`[65536][256]u8`), where describe says
+// what a scalar is.
+func zeroTypeText(typ *oakType) string {
+	switch {
+	case typ == nil:
+		return "nothing"
+	case typ.name != "":
+		return typ.name
+	case typ.refinement != "":
+		return typ.refinement
+	case typ.kind == oakArray:
+		return fmt.Sprintf("[%d]%s", typ.length, zeroTypeText(typ.elem))
+	case typ.kind != oakScalar:
+		return typ.describe()
+	case typ.float:
+		return fmt.Sprintf("f%d", typ.width)
+	case typ.width == 1:
+		return "Bool"
+	case typ.signed:
+		return fmt.Sprintf("i%d", typ.width)
+	}
+	return fmt.Sprintf("u%d", typ.width)
+}
+
+// zeroValue is the all-zero value of a type (a value-less array local). It
+// builds every leaf, so a caller that takes a type the program wrote asks
+// zeroValueWithin; checkedValue builds a Result it has checked to be a
+// scalar beside two tags.
 func zeroValue(typ *oakType) *oakValue {
 	switch typ.kind {
 	case oakScalar:
@@ -6222,7 +6356,13 @@ func (lo *oakLowering) aggregateValue(expr ast.Expression, typ *oakType) (*oakVa
 		if !known {
 			return nil, fmt.Sprintf("the variant %s of %s", e.Variant.Value, typ.name), false
 		}
-		out := zeroValue(typ)
+		// The value carries the zero of every variant's payload beside the
+		// tag, so a sum with one huge payload is too large whichever
+		// variant this is.
+		out, reason, ok := zeroValueWithin(typ)
+		if !ok {
+			return nil, reason, false
+		}
 		out.fields["tag"].scalar = constTerm(uint64(variant.tag), 32)
 		if (e.Payload == nil) != (variant.payload == nil) {
 			return nil, fmt.Sprintf("the variant %s.%s with the wrong payload shape", typ.name, e.Variant.Value), false
@@ -7106,6 +7246,20 @@ func (lo *oakLowering) rootIsParam(e ast.Expression) bool {
 // index as that memory (elementUnderIndexTerm, recordArrayMemory) rather
 // than as a fold over the leaves.
 const spanArrayFieldElements = 64
+
+// zeroValueLeaves is the largest zero value the lowering builds, in leaves
+// (zeroLeaves): 2^24, the interpreter's bound (evaluator.ZeroValueLeaves;
+// docs/spec/125-verification.md section 4.3 states the number once, for
+// both). The lowering builds a value leaf by leaf, a sum with the payload
+// of every variant, so a type decides how much it allocates: a theorem
+// that made a value of a sum with a payload of 2^64 bytes held 22 GB after
+// twelve seconds and did not finish. Past the bound the lowering declines
+// the theorem with the type and the bound as its reason, and the other
+// deciders are still tried.
+//
+// A field the lowering models as a span memory (declareSpanFields) is not
+// built and is not counted: its size is no cost here.
+const zeroValueLeaves = 1 << 24
 
 // leafMemoryOf reports the memory whose elements the scalars are, in
 // order: `m[0]`, `m[1]`, … (spanElemName) for one m, at least
@@ -8153,7 +8307,11 @@ func (lo *oakLowering) declareTypedLocal(s *ast.VariableDeclaration) (string, bo
 		// Value-less storage is zero (docs/spec/90-backend.md §6): an
 		// array's elements, a record's fields, a sum's tag and payloads,
 		// as both backends fill them.
-		lo.locals[s.Name.Value] = &oakLocal{agg: zeroValue(typ)}
+		zero, reason, ok := zeroValueWithin(typ)
+		if !ok {
+			return reason, false
+		}
+		lo.locals[s.Name.Value] = &oakLocal{agg: zero}
 		return "", true
 	}
 	value, reason, ok := lo.aggregateValue(s.Value, typ)
@@ -8186,7 +8344,28 @@ func (lo *oakLowering) declareSpanFields(s *ast.VariableDeclaration, typ *oakTyp
 		// model (returnSlotValueless, the machine side's rule).
 		return false, "", true
 	}
-	agg := zeroValue(typ)
+	// The span fields are memories, not leaves: only the other fields are
+	// built, and only they count toward zeroValueLeaves. A record that
+	// holds a large byte array is what the span model is for.
+	span := map[string]bool{}
+	for _, f := range spanFields {
+		span[f.name] = true
+	}
+	leaves := uint64(0)
+	for _, f := range typ.fields {
+		if span[f.name] {
+			continue
+		}
+		if leaves += zeroLeaves(f.typ); leaves > zeroValueLeaves {
+			return true, zeroValueTooLarge(typ), false
+		}
+	}
+	agg := &oakValue{typ: typ, fields: map[string]*oakValue{}}
+	for _, f := range typ.fields {
+		if !span[f.name] {
+			agg.fields[f.name] = zeroValue(f.typ)
+		}
+	}
 	if lo.zeroSpans == nil {
 		lo.zeroSpans, lo.localSpans, lo.localSpanWidths = map[string]bool{}, map[string]bool{}, map[string]int{}
 	}
@@ -9607,6 +9786,9 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 		// are named by this call's line, as the machine side names them
 		// by the `bl`'s line when it summarizes the same callee.
 		lo.externSite, lo.externSeq = call.Token.Line, 0
+		// A fence met inside is this call's (asm/ordering.go).
+		lo.fenceCalls++
+		lo.fenceCall, lo.fenceCallee = lo.fenceCalls, name
 	}
 	bound := map[string]*oakLocal{}
 	calleeFloats := map[string]int{}
@@ -9837,6 +10019,9 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 			}
 		}
 		delete(lo.inlining, name)
+		if len(lo.inlining) == 0 {
+			lo.fenceCall, lo.fenceCallee = 0, ""
+		}
 		lo.locals = saved
 	}, "", true
 }
@@ -10703,7 +10888,9 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		}
 		if e.Operator == "/" || e.Operator == "%" {
 			// Unsigned division and remainder by a constant power of two
-			// are a shift and a mask. Any other divisor: the quotient is
+			// are a shift and a mask. The theorem decider also handles
+			// signed power-of-two magnitudes and all unsigned byte divisors
+			// exactly. Otherwise the quotient is
 			// the uninterpreted operation udiv/sdiv of the operands at
 			// their width (asm/floats_ops.go) and the remainder is
 			// a - (a / b) * b, the machines' definition (Oak.IntegerDivision;
@@ -10731,6 +10918,11 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 				}
 				return adaptWidth(binaryTerm("shr", left, constTerm(uint64(bits.TrailingZeros64(right.value)), w)), width), "", true
 			}
+			if signed && lo.exactSignedPowerOfTwo && right.kind == termConst {
+				if value := signedPowerOfTwoDivision(left, right.value, e.Operator == "%"); value != nil {
+					return extendTerm(value, w, width, true), "", true
+				}
+			}
 			if lo.trapsTracked || lo.trapDomainTracked {
 				lo.addTrap(cmpTerm("eq", right, constTerm(0, w)))
 			}
@@ -10741,6 +10933,9 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 				if lo.witnessTrapped {
 					return nil, "a zero divisor on this input", false
 				}
+			}
+			if !signed && w == 8 && lo.exactUnsignedByteDivision && (right.kind != termConst || right.value != 0) {
+				return adaptWidth(unsignedByteDivision(left, right, e.Operator == "%"), width), "", true
 			}
 			op := "udiv"
 			if signed {
@@ -11485,6 +11680,13 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 	var verdict Verdict
 	rules := recordRules(func() { verdict = verifyUnit(fn, sig, oakBody) })
 	verdict.Rules = rules
+	if verdict.Kind == VerdictProven && !verdict.orderingDecided && fn != nil && reachesOrdering(oakBody, fn.Callees) {
+		// A body that reaches an atomic fence or an ordered atomic access
+		// is proven only once its barriers and the strength of its
+		// accesses were decided (verifyOrdering).
+		verdict = Verdict{Kind: VerdictTrusted, Callees: verdict.Callees, Rules: verdict.Rules,
+			Message: fmt.Sprintf("asm unit %s: not verified (atomic fences or ordered atomic accesses on a path that does not decide them) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
+	}
 	if verdict.Kind == VerdictProven && len(verdict.SystemEffects) == 0 && hasSystemEffects(fn, oakBody) {
 		// A body with system instructions is proven only through the
 		// event model (verifySystemEffects, which names the events): a
@@ -11566,7 +11768,7 @@ func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression
 		}
 		// Each chunk's run decided the trap domain of the one body.
 		return verdictWithCallees(
-			Verdict{Kind: VerdictProven, Message: first.Message + " (both result chunks)", trapsAdmitted: first.trapsAdmitted && second.trapsAdmitted},
+			Verdict{Kind: VerdictProven, Message: first.Message + " (both result chunks)", trapsAdmitted: first.trapsAdmitted && second.trapsAdmitted, orderingDecided: first.orderingDecided && second.orderingDecided},
 			first.Callees, second.Callees,
 		)
 	}
@@ -11757,6 +11959,7 @@ func verifyExecutionWithApplications(fn *Function, sig *ast.FunctionStatement, o
 		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified (every path traps) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
 	}
 	lowering := prepareLowering(fn, sig, nil)
+	exec.oakSide = lowering // what the ordering and the fences are decided against
 	lowering.expandCallApplications = expandCalls || len(exec.appliedCallees) == 0
 	lowering.allowedApplications = exec.appliedCallees
 	lowering.abstractAllPureCalls = exec.abstractAllPureCalls

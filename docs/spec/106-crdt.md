@@ -2004,16 +2004,39 @@ three counters are the word vector under their type byte
 `words_shaped` (`pncounter_encode_eq`, `bcounter_encode_eq`;
 `shaped_gcounter`: every length; `shaped_pncounter`: an even length;
 `words_shaped_total`: it returns for every type and count from fuel
-65538 on).
+65538 on). `bcounter_shape_spec`
+(`spec/lean/Oak/Stdlib/CrdtCodecShapeRefinement.lean`): **`bcounter_shape`
+returns `Ok(n)` with `words = n * n + n` when the length has that form
+and `Err(.ShapeMismatch)` when it has it for no `n`**, for every fuel
+from 65538 on (the loop returns the least `n` with
+`words ≤ n * (n + 1)`, `shape_loop_spec`); `shaped_bcounter`: so
+`words_shaped` accepts a bounded-counter length exactly when it is
+`n * n + n`.
 
-Not proved: that the Oak loops of the LWW-Element-Set and the sequence
-compute a model's functions (their scan, fill, size and put loops are
-related to this section by the tests above, not by a theorem; the
-integers they read and write are, above), and so their round trip and
-canonicity and that a decoded state of theirs satisfies `*_valid`
-(tested on every accepted decode, compiled and under the fuzz targets);
-that `bcounter_shape` accepts exactly the lengths `n*n + n` (the bounded
-counter's theorems take its verdict as it is); the 64-bit width in the
+The LWW-Element-Set is proved the same way
+(`spec/lean/Oak/Stdlib/CrdtCodecLwwSetRefinement.lean`), against
+`encLwwSet items`: the header, the count, then per element the key gap,
+`add` and `rm` (`lflat`). `lwwset_size_spec`, `lwwset_put_spec`,
+`lwwset_encode_spec`: every outcome of the encoder — `Invalid` for an
+array `lwwset_valid` refuses, `Full` for a short destination, both with
+the destination as it was, otherwise the canonical bytes from position 0
+and nothing after them. `lwwset_scan_spec`: **the scan returns for every
+input, and what it accepts is byte for byte the canonical encoding of
+the set it holds, which `lwwset_valid` accepts** — keys strictly
+increasing with the 64-bit width included, and no element with both
+timestamps zero (`lscan_loop`, `LScan`). `lwwset_scan_encoded`: it
+accepts every canonical encoding of a valid set. `lwwset_fill_spec`,
+`lwwset_decode_spec`: every outcome of the decoder.
+`lwwset_encode_decode`: **`decode(encode(s)) = s` through the extracted
+functions.** No hypothesis beyond the `u32` lengths and the fuel was
+needed.
+
+Not proved: that the Oak loops of the sequence compute a model's
+functions (its scan, fill, size and put loops are related to this
+section by the tests above, not by a theorem; the integers they read and
+write are, above), and so its round trip and canonicity and that a
+decoded sequence satisfies `seq_valid` (tested on every accepted decode,
+compiled and under the fuzz targets); the 64-bit width in the
 hand model of `CrdtCodecLaws.lean` (the extraction theorems above have
 it); that a decoder never traps (tested, and fuzzed; the success paths read
 `src` and write the destination through bounds-checked accesses, so a
@@ -2645,11 +2668,105 @@ conditions above, `sync_receive` returns for every fuel from
 `Received` for the records the message reads as, from `seen` on** —
 nothing is assumed about who wrote the bytes.
 
-Not proved: that `sync_join` computes the model's join (related to this
-section by the differential test, not by a theorem); what
-`sync_send` writes for a counter below the log (the full-state message of
-`sync_send_state`, and its scan), and what `sync_receive_state` makes of
-it; the protocol — that `seen` and the acknowledgements make the
+The full-state message is refined the same way
+(`spec/lean/Oak/Stdlib/CrdtSyncStateRefinement.lean`), against one byte
+model: `stateMsg hi es vv` is `01 0B`, the shortest encoding of `hi`,
+then `encDots es vv []` of section 14. `sync_send_state_spec` and
+`sync_send_state_outcomes`: **for a counter below the log's base,
+`sync_send` has three outcomes** — `Invalid` when `dots_valid` refuses
+the state with an empty cloud, `Full` when `dst` is shorter than
+`stateMsg log.next` of the state, both with `dst` as given; otherwise
+exactly those bytes from position 0, every later byte as it was, and the
+result `(length, log.next, full)`. `sync_scan_state_spec`: **on an input
+whose type byte is not `0A`, `sync_scan` returns for every fuel from
+`2 * len(src) + 32` on, and a header it accepts is a `StateMsg`** —
+`lo = 0`, `0 < hi ≤ 2^63 - 1`, the embedded dot store `Accepted`
+(section 14) with no cloud, and the input byte for byte `stateMsg hi` of
+the state it holds; `sync_scan_state_of` gives the same for any accepted
+header of kind state. `sync_scan_state_encoded` is the converse: every
+`stateMsg hi` of a state `dots_valid` accepts without a cloud, with
+`0 < hi ≤ 2^63 - 1`, is accepted, whatever `actors` is (the replica
+count of a state message is checked by `sync_receive`, not by the scan),
+and holds that state. `sync_send_state_scan` composes them: **the bytes
+`sync_send` wrote for a counter below the base of a log with
+`next ≤ 2^63 - 1` are accepted by `sync_scan` with the state header for
+`log.next`, holding the sender's entries and vector.** The bound on
+`next` is the precondition of `sync_open` and part of the log's
+invariant; a state message numbered above it is refused by the scan.
+These theorems depend on the three standard axioms only.
+
+The join of a received state is refined in
+`spec/lean/Oak/Stdlib/CrdtSyncJoinRefinement.lean`. `sync_join` does not
+build the join in a third array: it compacts the receiver's entries in
+place, collects at the front of the scratch the other side's entries the
+receiver has not seen, merges the two runs from the back, and joins the
+vectors. Each of its five loops is characterized on lists (`keepL` and
+`addL`, the two runs; `bmerge`, the merge from the back), with the
+aliasing argument explicit: a write is never above the read position, so
+the unread entries are as they were (`join_loop1`, `join_loop2`,
+`join_loop4`, `join_loop5`). `merge_eq_join`: for sorted entry lists the
+merge of the two runs is the entry join of `dots_merge` (`dotsJoin`),
+because both are strictly increasing lists with the same members.
+`sync_join_spec` and `sync_join_live`: **on two prefixes with sorted
+entries, vectors of one length and a join that fits the receiver's array,
+`sync_join` returns the join's count, leaves the join's entries in the
+first `count` positions and the join's vector, keeps the array sizes, and
+reports `changed = false` exactly when the join is the receiver's
+state** — the join being `dotsJoinState`, the one `dots_merge` is proved
+to compute. `sync_join_checked`: on two states `dots_valid` accepts the
+result is again one and denotes `DotStore.join` of the two.
+`sync_join_count_spec`: `sync_join_count` returns the number of entries of
+that join and the four arrays as given, so the `Full` decided on it
+leaves the store and the vector as they were. `sync_join_checked` inherits the
+three `bv_decide` axioms of `CrdtMergeRefinement.lean` through
+`dotsJoinState_checked` and `dotsJoinState_refines`; the other theorems
+depend on the three standard axioms only.
+
+Receiving a state message composes the three
+(`spec/lean/Oak/Stdlib/CrdtSyncReceiveStateRefinement.lean`).
+`StateOutcome` states what receiving the state `B` numbered `hi` does, in
+the order the code decides: `ShapeMismatch`, nothing written, when `B` is
+for another replica count than `len(vv)` or the scratch vector has
+another length; `Full`, nothing written, when `B` has more entries than
+the scratch holds; `Full` with the entries and the vector as given when
+the join has more entries than the store holds (the scratch then holds
+the decoded state); otherwise a receipt, not `refused`, with
+`seen = hi`, the receiver's state equal to `dotsJoinState` of its state
+and `B`, and the log as given when that join is the receiver's state and
+cut at `next + 1` otherwise. `sync_receive_state_spec`:
+**`sync_receive_state` returns and its outcome is `StateOutcome`**, for
+the header of an accepted state message and a receiver whose entries are
+sorted. `StateOutcome.checked`: when the receiver's state is one
+`dots_valid` accepts, the state after is again one and denotes
+`DotStore.join` of the two (the received state is one by
+`StateMsg.checked`). `sync_receive_state_accepted`: **for any bytes
+`sync_scan` accepts as a state message, with `seen < hi`,
+`log.next < 2^63 - 1`, the count inside the entries and the log inside
+its storage, `sync_receive` returns for every fuel from
+`2 * len(src) + len(entries) + len(scratch) + len(vv) + 32` on, returns
+the slots as given, and its outcome is `StateOutcome` for the state the
+message holds** — nothing is assumed about who wrote the bytes. With
+`sync_receive_state_refines` above, the log keeps its invariant.
+`sync_send_receive_state`: **the bytes `sync_send` wrote for a counter
+below its log's base, received, give `StateOutcome` for the sender's
+entries and vector, numbered with the sender's `next`.** The entry
+statements depend on the three standard axioms; `StateOutcome.checked`
+inherits the three `bv_decide` axioms of `CrdtMergeRefinement.lean`.
+
+Four kernel-checked instances bound these statements. The state
+`(7, dot (0, 1))` under the vector `(1, 0)`, numbered 3, at a receiver
+holding `(5, dot (1, 1))` under `(0, 1)` leaves both entries, the vector
+`(1, 1)`, `seen = 3` and the log cut at 1 (`sync_receive_state_joins`);
+at a store with room for one entry it is `Full` with the entry and the
+vector as they were (`sync_receive_state_full`). And the receiver's
+entries must be sorted, which `sync_receive` does not check: a store
+holding `(9, dot 1)` then `(7, dot 2)`, out of order, under the vector
+`(2)`, receiving the state `(7, dot 2)` under `(2)`, ends with no entry,
+where the join keeps `(7, dot 2)` (`sync_receive_state_unsorted`; with
+the two entries in order the call keeps it,
+`sync_receive_state_sorted`).
+
+Not proved: the protocol — that `seen` and the acknowledgements make the
 hypothesis of `Inv.interval` true in every execution and every reachable
 state has `Inv` (model-checked on bounded instances and tested, not
 proved: the Lean theorems are the inductive steps, not the induction over

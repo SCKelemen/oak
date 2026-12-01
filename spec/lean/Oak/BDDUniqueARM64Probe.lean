@@ -84,7 +84,7 @@ private def block (image : Array (BitVec 32)) (mem : Memory) (pcs : List Nat)
   return out
 
 private def headerPCs := [0,1,3,4,5,7]
-private def rejectPCs := [8,64,65,66,67,93,94,95,96]
+private def rejectPCs := [8,61,62,63,64,90,91,92,93]
 
 def header (image : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
   block image mem headerPCs 0 8 r
@@ -94,12 +94,12 @@ def reject (image : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
 def image := loopWords.toArray
 
 private def headerOps : List (Nat × Op) :=
-  [(0,.allOnes 11),(1,.branch 25 (.word 11) .ne 97),(3,.field 11 19 16),
-   (4,.add 11 11 (.word 23)),(5,.branch 11 (.word 21) .hs 107),(7,.indexed 26 20 11)]
+  [(0,.allOnes 11),(1,.branch 25 (.word 11) .ne 94),(3,.field 11 19 16),
+   (4,.add 11 11 (.word 23)),(5,.branch 11 (.word 21) .hs 104),(7,.indexed 26 20 11)]
 private def rejectOps : List (Nat × Op) :=
-  [(8,.branch 26 (.literal 0) .ne 64),(64,.field 10 19 20),(65,.mask 27 26 10),
-   (66,.xor 12 26 24),(67,.branch 12 (.word 10) .hi 93),(93,.add 12 23 (.literal 1)),
-   (94,.field 10 19 20),(95,.mask 23 12 10),(96,.jump 0)]
+  [(8,.branch 26 (.literal 0) .ne 61),(61,.field 11 19 20),(62,.mask 27 26 11),
+   (63,.xor 12 26 24),(64,.branch 12 (.word 11) .hi 90),(90,.add 12 23 (.literal 1)),
+   (91,.field 11 19 20),(92,.mask 23 12 11),(93,.jump 0)]
 
 private theorem headerDecode : decoded image headerPCs = some headerOps := by decide +kernel
 private theorem rejectDecode : decoded image rejectPCs = some rejectOps := by decide +kernel
@@ -150,11 +150,11 @@ private def loaded (r : Registers) (base i e : UInt32) :=
   put (put (put (put r 11 0xffffffff) 11 base) 11 i) 26 e
 
 private def advanced (r : Registers) (mask e hash h : UInt32) :=
-  let r := put r 10 mask
+  let r := put r 11 mask
   let r := put r 27 (e &&& mask)
   let r := put r 12 (e ^^^ hash)
   let r := put r 12 (h + 1)
-  let r := put r 10 mask
+  let r := put r 11 mask
   put r 23#5 ((h+1) &&& mask)
 
 def successor (l : Layout) (h : UInt32) := (h+1) &&& l.umask
@@ -247,7 +247,7 @@ def loadSites (code : Array (BitVec 32)) : Option (List Nat) := do
     | .field _ _ _ | .indexed _ _ _ => some pc
     | _ => none
 
-theorem rejected_load_sites : loadSites image = some [3,7,64,94,3,7] := by decide +kernel
+theorem rejected_load_sites : loadSites image = some [3,7,61,91,3,7] := by decide +kernel
 
 
 -- The setup is the three words immediately preceding the loop image.

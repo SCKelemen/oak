@@ -1,0 +1,10 @@
+Opt[A]: type =
+  | Some: A
+  | None
+
+mk[T]: (v: u8): T = T.Some(v)
+
+main: (): i32 {
+  o: Opt[u8] = mk[Opt[u8]](u8(42))
+  o ? | .Some(v) => i32(v) | .None => 1
+}
