@@ -49,6 +49,66 @@ func libraryCallTarget(call *ast.InvocationExpression) (library, member string, 
 	return base.Value, memberIdent.Value, true
 }
 
+// libraryFormCallee recognizes a callee that is a member of a
+// compiler-known library with a bracketed argument: `c.own[T]`,
+// `c.borrow[T]`, `c.borrow_mut[T]` (docs/spec/92-ffi.md sections 2.7 and
+// 2.8) and `c.msg_send[(params) -> ret]` (section 2.12). The bracket holds
+// a type, never a value, and the whole callee is the name of a form the
+// emitter lowers at the call: it is recognized by its shape, not by a list
+// of members, so a member that gains a bracket is one too.
+func libraryFormCallee(fn ast.Expression) bool {
+	index, isIndex := fn.(*ast.IndexExpression)
+	if !isIndex || index.Dot {
+		return false
+	}
+	access, isAccess := index.Left.(*ast.IndexExpression)
+	if !isAccess {
+		return false
+	}
+	base, isIdent := access.Left.(*ast.Identifier)
+	if !isIdent || !typechecker.CompilerKnownLibrary(base.Value) {
+		return false
+	}
+	_, isMember := access.Index.(*ast.Identifier)
+	return isMember
+}
+
+// cConversionCall recognizes a conversion `c.T(x)` (docs/spec/92-ffi.md
+// section 2.2): a cast to the C spelling of T, with nothing of its own to
+// run. `c.String("literal")` is not one: it names an interned literal.
+func cConversionCall(call *ast.InvocationExpression) bool {
+	library, member, isLibrary := libraryCallTarget(call)
+	if !isLibrary || library != "c" || member == "String" || len(call.Arguments) != 1 {
+		return false
+	}
+	_, known := typechecker.CTypeSpelling(member)
+	return known
+}
+
+// libraryValueCall recognizes a call of a library member that the emitter
+// lowers where it stands and whose arguments are ordinary expressions: an
+// instruction function of `arm64` or `simd`, `c.disown(b)`. The argument
+// forms of an extern call take names and literals only and are not among
+// them, and a conversion is held like a cast (cConversionCall).
+func libraryValueCall(call *ast.InvocationExpression) bool {
+	if _, _, isLibrary := libraryCallTarget(call); !isLibrary || cConversionCall(call) {
+		return false
+	}
+	if _, ok := boundarySpanArgument(call); ok {
+		return false
+	}
+	if _, ok := cStringArgument(call); ok {
+		return false
+	}
+	if _, _, ok := argvArgument(call); ok {
+		return false
+	}
+	if _, ok := outArgument(call); ok {
+		return false
+	}
+	return true
+}
+
 // boundarySpanArgument recognizes `c.span_of(v)` / `c.span_mut_of(s)` in the
 // argument list of an extern call (docs/spec/92-ffi.md section 2.5) and
 // returns the view or span operand. The typechecker has already confirmed the
@@ -956,13 +1016,21 @@ func (cg *CodeGenerator) emitForeignBorrow(member string, element ast.Expression
 	if member == "borrow_string" {
 		// c.borrow_string(p) (section 2.7.1): the u8 view over the bytes
 		// before the terminator, whose offset oak_cstr_len reads at
-		// runtime (a NULL pointer is the empty view).
+		// runtime (a NULL pointer is the empty view). The view names the
+		// pointer twice, as its base and under the scan, so the pointer
+		// is the helper's parameter and the operand is written once: an
+		// operand that is a call runs once, and base and length are of
+		// the one string it returned.
 		structName := cg.emitViewType("u8")
-		cg.output.WriteString(fmt.Sprintf("(%s){ (const u8 *)( ", structName))
+		cg.sliceHelpers["oak_borrow_string"] = fmt.Sprintf(`static inline %[1]s oak_borrow_string(const void *p) {
+  %[1]s result = { (const u8 *)p, oak_cstr_len( p ) };
+  return result;
+}
+
+`, structName)
+		cg.output.WriteString("oak_borrow_string( ")
 		cg.emitExpressionFragment(call.Arguments[0], tc)
-		cg.output.WriteString(" ), oak_cstr_len( ")
-		cg.emitExpressionFragment(call.Arguments[0], tc)
-		cg.output.WriteString(" ) }")
+		cg.output.WriteString(" )")
 		return
 	}
 	elementC := cg.parseTypeExpression(element)
