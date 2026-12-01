@@ -1,6 +1,6 @@
 # Regression suites of the v1 readiness review
 
-Four suites live here. Each is a test of this Go package, and each drives
+Five suites live here. Each is a test of this Go package, and each drives
 the `oak` command from outside, as a user does.
 
 | Suite | Holds | What a pass says | Takes |
@@ -9,11 +9,13 @@ the `oak` command from outside, as a user does.
 | The nine programs ([programs/README.md](programs/README.md)) | `programs/`: four hosted applications and five systems programs that two reviewers wrote against the language from outside, as they wrote them. | Real programs build, pass their tests and run. | About fifteen seconds. |
 | The result differential ([differential/README.md](differential/README.md)) | `differential/`: 1,015 single-file programs of the reviewers, and `expected.tsv`, which records what the compiler does **today** with each of them and with each case of the corpus. | A change alters the programs it is about, and no others. | About two minutes at four jobs, five on a busy host. On request. |
 | The value differential ([values/README.md](values/README.md)) | `values/`: the builtin operations on scalars, as the type checker gives them, and a list of float literals; the classes of their inputs; and `ledger.tsv`, the inputs on which the lanes are known to disagree. Its programs are generated. | For an operation at an input, every lane gives the same value or the same trap: the C lane at three optimization levels and for WASI, the native lane, a constant initializer, the REPL and three modes of `oak prove`. | Six to ten minutes at four jobs. On request. |
+| The twins ([twins/README.md](twins/README.md)) | `twins/`: the ways the suite rewrites a program that the specification says keep its meaning (its names spelled another way, its declarations in another order, a declaration added that nothing uses), and `ledger.tsv`, the twins that are known to differ. The twins are generated from the programs of the result differential. | A program that builds, and each of its twins, give the result that `expected.tsv` records for the program: what every lane shares is held too. | About ten minutes of processor time: 22 minutes at four jobs on a busy host. On request. |
 
 ```sh
 go test ./regressions                                   # the corpus and the nine programs
 OAK_REGRESSIONS_DIFFERENTIAL=1 go test ./regressions -run TestDifferential -count=1 -timeout 60m
 OAK_REGRESSIONS_VALUES=1 go test ./regressions -run TestValues -count=1 -timeout 90m
+OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
 ```
 
 The times are those of a 16-core darwin/arm64 host with other work on it.
@@ -23,7 +25,9 @@ the corpus states what is right, and a lane that does not do it is a
 failure or a line of the ledger. A line of the differential states what the
 compiler does, right or wrong, and fails when that changes. The value
 differential holds the lanes to each other: it fails when two of them give
-different outcomes for a row that its ledger does not hold.
+different outcomes for a row that its ledger does not hold. The twins hold
+what the lanes share, the front end: they fail when a program and the same
+program written another way give different results.
 
 The suites are item 3 of "What to do first" in the road map
 (`docs/notes/v1-roadmap-2026-11.md` section 5; rows A18 and A21). Until CI
@@ -54,6 +58,7 @@ OAK_REGRESSIONS_OAK=$PWD/build/oak OAK_REGRESSIONS_VALUES=1 go test ./regression
 | The nine programs | A step of a program failed: a build, the number of tests that pass, an exit status. | Repair the compiler. A program is not edited to pass ([programs/README.md](programs/README.md), "When a step fails"). |
 | The result differential | A program's result is not its line of `expected.tsv`. | Decide, program by program, whether the change is about that program. If it is, record the new line and say why in the pull request; if it is not, the change has a defect ([differential/README.md](differential/README.md), "When a line changes"). |
 | The value differential | Two lanes give different outcomes for a row that `values/ledger.tsv` does not hold, or a line of it no longer holds. | A disagreement is a finding: report it, say in `values/findings.txt` what the specification gives for it, and record the row. A repair takes its lines out of the ledger in the same change ([values/README.md](values/README.md), "When the lanes disagree" and "When a line changes"). |
+| The twins | A twin does not give the result recorded for its program and `twins/ledger.tsv` does not hold the difference, or a line of it no longer differs. | Decide whether the transformation keeps the meaning of that program. If it does not, the suite is repaired. If it does, the difference is a finding: report it, say in `twins/findings.txt` what the specification gives, and record the line ([twins/README.md](twins/README.md), "When a twin differs"). |
 
 A step that hit a time limit on a loaded machine is run again alone before
 it is believed. A test that is skipped says why with `go test -v`: a lane or

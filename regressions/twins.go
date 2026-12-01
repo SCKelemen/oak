@@ -1,0 +1,419 @@
+package regressions
+
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The twins (twins/README.md). Every other suite of this package compares
+// two things that compute: a recorded result with a build, one lane with
+// another. A defect that every lane shares passes all of them, and the
+// front end is shared by every lane. What shows such a defect is a twin: a
+// second program that the specification says means the same as the first,
+// and gives another result.
+//
+// This file holds what needs no compiler: the list of the transformations,
+// the programs that are given twins, and the formats of the recorded files.
+// The transformations themselves read a program with the parser
+// (twins_make_test.go).
+
+const (
+	// TwinsDir holds the suite's page and its recorded files, relative to
+	// this package's directory.
+	TwinsDir = "twins"
+	// TwinLedgerFile lists the twins that are known not to give what their
+	// original is recorded to give.
+	TwinLedgerFile = TwinsDir + "/ledger.tsv"
+	// TwinFindingsFile says, by hand, what the specification says about
+	// the lines of the ledger.
+	TwinFindingsFile = TwinsDir + "/findings.txt"
+)
+
+const (
+	// envTwins turns the suite on: 1 holds every twin to the line the
+	// result differential records for its original, update writes the
+	// ledger again. With update the test that needs no compiler executable
+	// writes the ledger's judgments again as well.
+	envTwins = "OAK_REGRESSIONS_TWINS"
+	// envTwinSeed draws the shuffles from another seed.
+	envTwinSeed = "OAK_REGRESSIONS_TWINS_SEED"
+)
+
+// DefaultTwinSeed seeds the shuffles. A run with another seed
+// (OAK_REGRESSIONS_TWINS_SEED) makes other shuffles and does not record.
+const DefaultTwinSeed uint64 = 20261201
+
+// The transformations, by the names the ledger and the subtests give them.
+const (
+	TwinRenameLocals  = "rename-locals"
+	TwinRenamePackage = "rename-package"
+	TwinReverse       = "reverse-declarations"
+	TwinShuffle       = "shuffle-declarations"
+	TwinLocalFunction = "unused-local-function"
+	TwinLocalGeneric  = "unused-local-generic"
+	TwinPackageUnused = "unused-package-function"
+)
+
+// twinTransformation is one rewrite of a program that keeps its meaning.
+type twinTransformation struct {
+	// Name is what the ledger and a subtest call it.
+	Name string
+	// Does says what is rewritten.
+	Does string
+	// Keeps names the sections of the specification by which the rewrite
+	// keeps the meaning of the program.
+	Keeps string
+}
+
+// twinTransformations are the transformations of the suite, in the order
+// they are applied and reported. twins/README.md has a row for each, which
+// TestTwinsFiles holds to this list, and twins_make_test.go the rewrite.
+var twinTransformations = []twinTransformation{
+	{
+		Name:  TwinRenameLocals,
+		Does:  "Every name that only bodies declare (a binding, a parameter, the binder of a pattern, a function declared in a body) is spelled another way, wherever the program spells it.",
+		Keeps: "`docs/spec/83-modules.md` sections 3.4 and 7; `docs/spec/10-syntax.md` section 3",
+	},
+	{
+		Name:  TwinRenamePackage,
+		Does:  "Every function and binding of the package is spelled another way, wherever the program spells it: but `main`, an export, a foreign function, a method, an operator, a kernel and a theorem.",
+		Keeps: "`docs/spec/83-modules.md` sections 3.4 and 7",
+	},
+	{
+		Name:  TwinReverse,
+		Does:  "The declarations of the package stand in the reverse order. The package clause and the imports stay first, and the declarations that are not functions, types or interfaces keep their order among themselves.",
+		Keeps: "`docs/spec/83-modules.md` section 2; `docs/spec/60-effects-allocation.md` section 10a",
+	},
+	{
+		Name:  TwinShuffle,
+		Does:  "The same, in an order drawn from the seed that is neither the source's nor its reverse.",
+		Keeps: "`docs/spec/83-modules.md` section 2; `docs/spec/60-effects-allocation.md` section 10a",
+	},
+	{
+		Name:  TwinLocalFunction,
+		Does:  "A function that nothing calls is added for each function of the package that is not generic. Its body declares a function under that name, with the same signature and another body.",
+		Keeps: "`docs/spec/10-syntax.md` section 3; `docs/spec/83-modules.md` section 2",
+	},
+	{
+		Name:  TwinLocalGeneric,
+		Does:  "The same for each generic function of the package.",
+		Keeps: "`docs/spec/10-syntax.md` section 3; `docs/spec/20-types.md` section 11.2; `docs/spec/83-modules.md` section 2",
+	},
+	{
+		Name:  TwinPackageUnused,
+		Does:  "A function of the package that nothing calls is added under each name that only bodies declare functions under, with the signature of the first of them and another body.",
+		Keeps: "`docs/spec/10-syntax.md` section 3; `docs/spec/83-modules.md` section 2",
+	},
+}
+
+// twinTransformationNamed returns the place of a transformation in the
+// list, or -1.
+func twinTransformationNamed(name string) int {
+	return slices.IndexFunc(twinTransformations, func(t twinTransformation) bool { return t.Name == name })
+}
+
+// twinPrograms returns the programs of the result differential that are
+// given twins, and for every other program that the expected file records
+// as built, why it is given none. dir is this package's directory.
+//
+// A twin is held to the line of its original, so the original is a program
+// that builds and ends. A program that stands in a module is left out: it
+// is built in its module, beside the packages it imports, and a twin of it
+// would have to be a twin of the module.
+func twinPrograms(dir string, expected Expected) (programs []string, without map[string]string, err error) {
+	without = map[string]string{}
+	for _, result := range expected.Results {
+		if result.Status != StatusBuilt {
+			continue
+		}
+		if result.Exit == EndTimeout {
+			without[result.Path] = "it does not end: there is no result to hold a twin to"
+			continue
+		}
+		module, err := inModule(dir, result.Path)
+		switch {
+		case err != nil:
+			return nil, nil, err
+		case module:
+			without[result.Path] = "it stands in a module, and is built with the packages beside it"
+		default:
+			programs = append(programs, result.Path)
+		}
+	}
+	return programs, without, nil
+}
+
+// inModule reports whether a program has an oak.mod beside it or above it,
+// below dir.
+func inModule(dir, program string) (bool, error) {
+	for at := path.Dir(program); at != "." && at != "/"; at = path.Dir(at) {
+		_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(at), "oak.mod"))
+		switch {
+		case err == nil:
+			return true, nil
+		case !os.IsNotExist(err):
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// twinOutcome writes what a program did for the ledger: "built 7
+// e3b0c44298" (the status, how the program ended and the digest of what it
+// printed, as the expected file has them), "refused-oak OAK-T0501" with the
+// first code of the refusal, "refused-c".
+func twinOutcome(result Result, code string) string {
+	switch {
+	case result.Status == StatusBuilt:
+		return strings.Join([]string{result.Status, result.Exit, result.Digest}, " ")
+	case code != "":
+		return result.Status + " " + code
+	}
+	return result.Status
+}
+
+// twinNoVerdict starts the outcome of a twin the compiler neither built
+// nor refused: "no-verdict exit:70", "no-verdict signal:SIGSEGV". The
+// compiler failing on a program is a result here, since the program's twin
+// was built.
+const twinNoVerdict = "no-verdict"
+
+// twinLine is one line of the ledger: a twin that does not give what its
+// original is recorded to give.
+type twinLine struct {
+	// Program is the original's path in the expected file and
+	// Transformation the name of the rewrite.
+	Program, Transformation string
+	// Recorded is the original's line of the expected file and Gave what
+	// the twin did, both as twinOutcome writes them.
+	Recorded, Gave string
+	// Where is the section of the specification that says the two mean
+	// the same, Owner who the line goes to, and Finding the block of the
+	// findings file the two come from. A line no finding claims has "?"
+	// in each.
+	Where, Owner, Finding string
+}
+
+func (l twinLine) key() string { return l.Program + "\t" + l.Transformation }
+
+// twinLedger is the ledger file.
+type twinLedger struct {
+	// Host and Seed are the host and the seed the lines were recorded
+	// with.
+	Host  string
+	Seed  uint64
+	Lines []twinLine
+}
+
+func (l twinLedger) line(program, transformation string) (twinLine, bool) {
+	for _, line := range l.Lines {
+		if line.Program == program && line.Transformation == transformation {
+			return line, true
+		}
+	}
+	return twinLine{}, false
+}
+
+const twinLedgerHeader = `# The twins: the programs that do not give what the result differential
+# records for them when they are rewritten in a way that keeps their meaning
+# (README.md). Written by OAK_REGRESSIONS_TWINS=update and never edited by
+# hand. What the specification says comes from findings.txt, which is.
+`
+
+// twinLineOrder orders two lines: by program, then by the place of the
+// transformation in the list.
+func twinLineOrder(a, b twinLine) int {
+	if order := strings.Compare(a.Program, b.Program); order != 0 {
+		return order
+	}
+	return twinTransformationNamed(a.Transformation) - twinTransformationNamed(b.Transformation)
+}
+
+// formatTwinLedger renders the ledger, its lines in the order of the
+// programs and then of the transformations.
+func formatTwinLedger(ledger twinLedger) []byte {
+	lines := slices.Clone(ledger.Lines)
+	slices.SortFunc(lines, twinLineOrder)
+	var text strings.Builder
+	text.WriteString(twinLedgerHeader)
+	fmt.Fprintf(&text, "# host: %s\n# seed: %d\n", ledger.Host, ledger.Seed)
+	text.WriteString("# program\ttransformation\trecorded\tgave\twhere\towner\tfinding\n")
+	for _, line := range lines {
+		fmt.Fprintf(&text, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", line.Program, line.Transformation, line.Recorded, line.Gave, line.Where, line.Owner, line.Finding)
+	}
+	return []byte(text.String())
+}
+
+// parseTwinLedger reads the ledger file.
+func parseTwinLedger(text []byte) (twinLedger, error) {
+	ledger := twinLedger{Seed: DefaultTwinSeed}
+	seen := map[string]int{}
+	for number, line := range strings.Split(strings.TrimRight(string(text), "\n"), "\n") {
+		number++
+		switch {
+		case strings.HasPrefix(line, "# host: "):
+			ledger.Host = strings.TrimPrefix(line, "# host: ")
+			continue
+		case strings.HasPrefix(line, "# seed: "):
+			seed, err := strconv.ParseUint(strings.TrimPrefix(line, "# seed: "), 10, 64)
+			if err != nil {
+				return twinLedger{}, fmt.Errorf("%s:%d: the seed is not a number", TwinLedgerFile, number)
+			}
+			ledger.Seed = seed
+			continue
+		case line == "" || strings.HasPrefix(line, "#"):
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 7 {
+			return twinLedger{}, fmt.Errorf("%s:%d: want program, transformation, recorded, gave, where, owner and finding, separated by tabs", TwinLedgerFile, number)
+		}
+		entry := twinLine{fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6]}
+		switch {
+		case !strings.HasSuffix(entry.Program, ".oak") || path.Clean(entry.Program) != entry.Program:
+			return twinLedger{}, fmt.Errorf("%s:%d: %q is not the path of a program", TwinLedgerFile, number, entry.Program)
+		case twinTransformationNamed(entry.Transformation) < 0:
+			return twinLedger{}, fmt.Errorf("%s:%d: %q is not a transformation of the suite", TwinLedgerFile, number, entry.Transformation)
+		case entry.Recorded == entry.Gave:
+			return twinLedger{}, fmt.Errorf("%s:%d: the twin gave what is recorded for %s: the line records no difference", TwinLedgerFile, number, entry.Program)
+		case !strings.HasPrefix(entry.Recorded, StatusBuilt+" "):
+			return twinLedger{}, fmt.Errorf("%s:%d: %s is recorded as %q, and only a program that builds is given twins", TwinLedgerFile, number, entry.Program, entry.Recorded)
+		}
+		if first, twice := seen[entry.key()]; twice {
+			return twinLedger{}, fmt.Errorf("%s:%d: the same twin of %s as line %d", TwinLedgerFile, number, entry.Program, first)
+		}
+		seen[entry.key()] = number
+		ledger.Lines = append(ledger.Lines, entry)
+	}
+	return ledger, nil
+}
+
+// twinFinding is one block of the findings file: what the specification
+// says about some lines of the ledger. It is written by hand, and it is
+// the only part of the suite's records that is.
+type twinFinding struct {
+	// Name labels the finding in the ledger's lines.
+	Name string
+	// Transformations are the rewrites whose differences it is about.
+	Transformations []string
+	// Programs, when any is stated, are the programs it is about: a path,
+	// or the beginning of paths when it ends in "/".
+	Programs []string
+	// Gave, when any is stated, are beginnings of what a twin of the
+	// finding gave: "refused-oak OAK-T0501", "built".
+	Gave []string
+	// Where is the section of the specification that says the twin means
+	// what the original means.
+	Where string
+	// Owner is who the finding goes to, and Text the account of it.
+	Owner, Text string
+}
+
+// claims reports whether a line of the ledger belongs to the finding.
+func (f twinFinding) claims(line twinLine) bool {
+	if !slices.Contains(f.Transformations, line.Transformation) {
+		return false
+	}
+	program := len(f.Programs) == 0
+	for _, pattern := range f.Programs {
+		program = program || line.Program == pattern || (strings.HasSuffix(pattern, "/") && strings.HasPrefix(line.Program, pattern))
+	}
+	gave := len(f.Gave) == 0
+	for _, begins := range f.Gave {
+		gave = gave || line.Gave == begins || strings.HasPrefix(line.Gave, begins+" ")
+	}
+	return program && gave
+}
+
+// parseTwinFindings reads the findings file: blocks separated by blank
+// lines, each `key: value` lines and then text.
+func parseTwinFindings(text []byte) ([]twinFinding, error) {
+	var findings []twinFinding
+	var current *twinFinding
+	flush := func() error {
+		if current == nil {
+			return nil
+		}
+		f := *current
+		current = nil
+		switch {
+		case len(f.Transformations) == 0:
+			return fmt.Errorf("%s: the finding %s names no transformation", TwinFindingsFile, f.Name)
+		case f.Where == "" || f.Owner == "" || strings.TrimSpace(f.Text) == "":
+			return fmt.Errorf("%s: the finding %s needs where, owner and a sentence that says what is wrong", TwinFindingsFile, f.Name)
+		}
+		for _, transformation := range f.Transformations {
+			if twinTransformationNamed(transformation) < 0 {
+				return fmt.Errorf("%s: the finding %s names the transformation %s, which is not one", TwinFindingsFile, f.Name, transformation)
+			}
+		}
+		for _, other := range findings {
+			if other.Name == f.Name {
+				return fmt.Errorf("%s: two findings are named %s", TwinFindingsFile, f.Name)
+			}
+		}
+		f.Text = strings.TrimSpace(f.Text)
+		findings = append(findings, f)
+		return nil
+	}
+	for number, line := range strings.Split(string(text), "\n") {
+		number++
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		key, value, isField := strings.Cut(line, ": ")
+		if current == nil {
+			name := strings.TrimSpace(value)
+			if !isField || key != "finding" || name == "" || name == unjudged || strings.ContainsAny(name, " \t") {
+				return nil, fmt.Errorf("%s:%d: a block starts with `finding: <name>`, a name without spaces", TwinFindingsFile, number)
+			}
+			current = &twinFinding{Name: name}
+			continue
+		}
+		value = strings.TrimSpace(value)
+		switch {
+		case isField && key == "transformation":
+			current.Transformations = append(current.Transformations, value)
+		case isField && key == "program":
+			current.Programs = append(current.Programs, value)
+		case isField && key == "gave":
+			current.Gave = append(current.Gave, value)
+		case isField && key == "where":
+			current.Where = value
+		case isField && key == "owner":
+			current.Owner = value
+		default:
+			current.Text += line + "\n"
+		}
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	return findings, nil
+}
+
+// judgeTwinLine fills the fields of a line that say where the
+// specification gives the twin its meaning and who the line goes to, from
+// the first finding that claims the line. A line no finding claims is left
+// unjudged.
+func judgeTwinLine(line twinLine, findings []twinFinding) twinLine {
+	line.Where, line.Owner, line.Finding = unjudged, unjudged, unjudged
+	for _, finding := range findings {
+		if finding.claims(line) {
+			line.Where, line.Owner, line.Finding = finding.Where, finding.Owner, finding.Name
+			return line
+		}
+	}
+	return line
+}
