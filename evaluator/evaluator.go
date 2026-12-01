@@ -354,6 +354,14 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		// runtime existence at all.
 		return NULL
 
+	case *ast.InterfaceType:
+		// An interface is a constraint the checker holds a type argument
+		// to, and nothing at run time (docs/spec/20-types.md section 8).
+		// The declaration had no case here, so a session and `oak prove`
+		// stopped at a program that declares one ("unknown node type"),
+		// which every build runs.
+		return NULL
+
 	case *ast.WhileStatement:
 		return evalWhileStatement(node, env)
 
