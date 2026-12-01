@@ -1303,10 +1303,15 @@ for such a local and for a variant of a sum, whose value carries the
 payload of every variant beside its tag (`asm/verify.go`). Nothing else
 the interpreter allocates is sized by a type: an array literal has the
 elements the source wrote, and a copy has the elements of a value that
-exists. The lowering builds two other values that a type sizes, and this
-section does not bound them: a local it models as a span memory, when a
-copy reads the whole of it, and an aggregate parameter of a theorem. A
-constant table (§3) has a bound of its own, 4096 elements
+exists. The lowering builds two other values that a type sizes, and the
+same bound holds them: a local it models as a span memory, when a copy, a
+call or a result reads the whole of it (`materialized`, `localSpanValue`),
+and an aggregate parameter of a theorem, whose leaves and union tag domains
+are noted one by one (`bindAggregateParams`). Past the bound the lowering
+declines the theorem before it allocates, a copy of a local of 2^25 bytes
+with `reading a whole: a value of [33554432]u8 with more than 16777216
+leaves` and such a parameter with `parameter a:` before the type and the
+bound. A constant table (§3) has a bound of its own, 4096 elements
 (`compiler.ProofConstantTables`): a longer array is not read by value, and
 a theorem that reads it goes to the interpreter and to this bound.
 
@@ -1372,7 +1377,7 @@ bounds the zero values the prover and the REPL build and is not a rule of
 the language: a compiled program has values of any size its target lays
 out (`90-backend.md` §6b).
 
-Pinned: `evaluator/zero_bound_test.go`, `asm/zero_value_bound_test.go`,
+Pinned: `evaluator/zero_bound_test.go`, `asm/zero_value_bound_test.go`, `asm/whole_read_bound_test.go`,
 `prove_value_bound_cli_test.go` (the three programs above under the Go
 ladder and the default solver, and the REPL), and the corpus cases
 `post-review/d26-*`.
