@@ -422,6 +422,25 @@ block (`92-ffi.md` §2.3). A generic function does not hold a declaration
 yet (`OAK-T1007`, `20-types.md` §11.2). Whether the grammar keeps the form,
 beside a function literal bound to a local, is not settled.
 
+A function declared inside a body is its own function, generic or not. The
+rule of scope above is the whole of what its name means: inside its block
+the name is that function, and outside it the declaration changes nothing.
+Two bodies, or the two arms of a conditional, may each declare a function
+of one name, and a body may declare one under the name of a function of
+the package; each call is a call of the declaration its scope gives it,
+and an instance of a generic function is an instance of that declaration
+(`20-types.md` §11.2). A declaration under the name of a compiler builtin
+is the one its name calls in the function that declares it, as it is for
+a function of the package, and one under the name of a primitive type is
+refused (`OAK-T1003`, `83-modules.md` §3.4).
+
+This hiding and the sentence "Oak has no shadowing" (`83-modules.md` §3.4
+and §7, `15-diagnostics.md` at `OAK-T1003`) disagree: a local or a
+parameter under the name of a function in scope is `OAK-T1003`, and a
+function declared in a body under that name hides it. Which of the two
+holds for a function declared in a body is **not settled**; every lane
+runs the hiding programs, so they keep running.
+
 A binding whose type is a function type with no parameter is written with
 parentheses, `z: (() -> u32) = f`: `z: () -> u32 = f` is the declaration of
 a function `z`, as a name, a parameter list and a result always are.

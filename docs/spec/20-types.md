@@ -817,6 +817,28 @@ body hides a generic function of the package, for a call and for a value
 instance, on every lane. A generic function declared inside a body is a
 function there: naming it reads no binding of the body.
 
+The instances of a generic function belong to its declaration, not to its
+name. A specialization is named by the function and its type arguments
+(`same_u32`), and a function declared inside a body may share its name
+with another body's, or with the package's. So the checker keeps a generic
+function declared inside a body under a name of its own, `0in<n>_<name>`
+in the order the declarations are met, which no program can write
+(`83-modules.md` §7), and names its instances from that: two bodies that
+each declare `pick[T]` and call it at `u32` call two functions. The body
+of an instance is checked at package level; the names of generic functions
+in it are read in the scope its template was declared in, so a function
+declared in a body calls itself and the generic functions declared before
+it around it. A function with an extensible-record parameter declared in a
+body is kept the same way (`40-records.md` §15). A message names the
+function as the program wrote it.
+
+The generic functions of a unit were kept by the name the program wrote.
+A function declared inside a body then replaced the package's function of
+that name for every call checked after it, in any function, and two bodies
+shared the instance of the first at each type: every lane returned the
+other function's value for a program `oak vet` accepted. The members of a
+package were never affected, since each has a name of its package.
+
 A type argument may itself be an instance of a generic type, a record's as
 well as a sum's. `keep(p)` with `p: Box[u8]` and `keep[Box[u8]](p)` are one
 specialization, `keep_Box_u8`, whose parameter has the type `Box[u8]`: the
