@@ -13,7 +13,7 @@ open ARM64Key (Reg read put raw_put read_put loadWord Physical)
 open ARM64Probe (Op walk block decoded step operand holds image load_put_other Frame Live successor)
 open ARM64Hit (Column NodeView Match)
 
-private def dispatch (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
+def dispatch (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
   walk code mem ARM64Hit.occupiedPCs 8 r
 private theorem dispatch_run {mem : Memory} {r : Registers} {e mask hash : UInt32}
     (bucket : read r 26#5 = e) (live : e ≠ 0) (tag : read r 24#5 = hash)
@@ -24,7 +24,7 @@ private theorem dispatch_run {mem : Memory} {r : Registers} {e mask hash : UInt3
   simp (disch := decide) [guard,ARM64Hit.occupiedOps,List.foldlM,step,operand,holds,ARM64Hit.selected,
     read_put,bucket,live,tag,field]
 
-private def compareAt (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (s : Nat × Registers) := do
+def compareAt (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (s : Nat × Registers) := do
   if s.1=90 then return s
   guard (s.1=p)
   walk code mem (ARM64Hit.fieldPCs p) p s.2
@@ -44,13 +44,13 @@ private theorem compare_run {r : Registers} {mem : Memory} {p off : Nat} {w : Re
 private theorem compared (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (r : Registers) :
     compareAt code mem p (90,r) = some (90,r) := rfl
 
-private def nextPCs := [90,91,92,93]
+def nextPCs := [90,91,92,93]
 private def nextOps : List (Nat × Op) :=
   [(90,.add 12 23 (.literal 1)),(91,.field 11 19 20),(92,.mask 23 12 11),(93,.jump 0)]
 private theorem nextDecode : decoded image nextPCs = some nextOps := by decide +kernel
 private def resumed (r : Registers) (h mask : UInt32) :=
   put (put (put r 12 (h+1)) 11 mask) 23 ((h+1) &&& mask)
-private def advance (code : Array (BitVec 32)) (mem : Memory) (s : Nat × Registers) := do
+def advance (code : Array (BitVec 32)) (mem : Memory) (s : Nat × Registers) := do
   guard (s.1=90)
   block code mem nextPCs 90 0 s.2
 private theorem advance_run {r : Registers} {mem : Memory} {h mask : UInt32}

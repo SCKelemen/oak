@@ -144,7 +144,7 @@ private theorem prologue (origin : BitVec 64) (m : Memory) (b : Nat) (r : Regist
       all_goals split <;> first | omega | rfl
   rfl
 
-private theorem run_add (code : Array (BitVec 32)) (origin : BitVec 64) (i j : Nat) (s : State) :
+theorem run_add (code : Array (BitVec 32)) (origin : BitVec 64) (i j : Nat) (s : State) :
     run code origin (i+j) s = (run code origin i s).bind (run code origin j) := by
   induction i generalizing s with
   | zero => simp [run]

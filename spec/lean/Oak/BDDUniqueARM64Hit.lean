@@ -21,7 +21,7 @@ def occupiedOps : List (Nat × Op) :=
 theorem occupiedDecode : decoded image occupiedPCs = some occupiedOps := by decide +kernel
 def selected (r : Registers) (mask e hash : UInt32) :=
   put (put (put r 11 mask) 27 (e &&& mask)) 12 (e ^^^ hash)
-private def occupied (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
+def occupied (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
   block code mem occupiedPCs 8 66 r
 private theorem select {r : Registers} {mem : Memory} {e mask hash : UInt32}
     (bucket : read r 26#5 = e) (live : e ≠ 0) (finger : (e ^^^ hash) ≤ mask)
@@ -42,7 +42,7 @@ theorem lowDecode : decoded image (fieldPCs 73) = some (fieldOps 73 8 7) := by d
 theorem highDecode : decoded image (fieldPCs 80) = some (fieldOps 80 12 22) := by decide +kernel
 def checked (r : Registers) (base n value : UInt32) :=
   put (put (put r 12 base) 12 (base+n)) 12 value
-private def fieldAt (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (r : Registers) :=
+def fieldAt (code : Array (BitVec 32)) (mem : Memory) (p : Nat) (r : Registers) :=
   block code mem (fieldPCs p) p (p+7) r
 private theorem checkField {r : Registers} {mem : Memory} {p off : Nat} {w : Reg} {base n value : UInt32}
     (ops : decoded image (fieldPCs p) = some (fieldOps p off w))
@@ -56,14 +56,14 @@ private theorem checkField {r : Registers} {mem : Memory} {p off : Nat} {w : Reg
   simp (disch := decide) [guard,fieldOps,List.foldlM,step,operand,holds,read_put,load_put_other,
     field,node,safe,cell,other,real,want,checked,-UInt32.toNat_add]
 
-private def leavePCs := [87,88,89,93,0,1]
+def leavePCs := [87,88,89,93,0,1]
 private def leaveOps : List (Nat × Op) :=
   [(87,.shiftOne 12 27),(88,.xor 25 12 6),(89,.jump 93),(93,.jump 0),
    (0,.allOnes 11),(1,.branch 25 (.word 11) .ne 94)]
 private theorem leaveDecode : decoded image leavePCs = some leaveOps := by decide +kernel
 private def finished (r : Registers) (n flip : UInt32) :=
   put (put (put r 12 (n <<< (1:UInt32))) 25 ((n <<< (1:UInt32)) ^^^ flip)) 11 NONE
-private def leave (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
+def leave (code : Array (BitVec 32)) (mem : Memory) (r : Registers) :=
   block code mem leavePCs 87 94 r
 private theorem leave_edge {r : Registers} {mem : Memory} {n flip : UInt32}
     (node : read r 27#5 = n) (sign : read r 6#5 = flip) (done : (n <<< (1:UInt32)) ^^^ flip ≠ NONE) :
