@@ -18,11 +18,12 @@ const (
 	CodeMalformedToken     = "OAK-P1005" // the scanner could not form a token: an unclosed string, an illegal character
 	CodeMalformedNumber    = "OAK-P1006" // a numeric literal does not parse or is out of range
 	CodeTopLevelStatement  = "OAK-P1007" // a statement at the top level of a source file, which holds imports and declarations
+	CodeNestingLimit       = "OAK-P1008" // nesting deeper than the parser's limit (limits.go); the parser stops there
 )
 
 // addCodedErrorAtToken records an error with a stable code at a token.
 func (p *Parser) addCodedErrorAtToken(tok *token.Token, code, message string) {
-	p.diagnostics.AddDiagnostic(diagnostic.NewDiagnosticFromTokenWithCode(p.anchor(tok), "parser", code, message))
+	p.report(diagnostic.NewDiagnosticFromTokenWithCode(p.anchor(tok), "parser", code, message))
 }
 
 // anchor returns the token a diagnostic about tok is reported at: tok, or

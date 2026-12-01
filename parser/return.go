@@ -70,6 +70,8 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 }
 
 type returnLowering struct {
+	// depth counts the continuations being built (return_depth.go).
+	depth                 *loweringDepth
 	stableGuardParameters map[string]bool
 	joinExit              func(*ast.ReturnStatement) []ast.Statement
 	dynamicNames          map[string]bool
@@ -94,13 +96,16 @@ type pendingReturnBody struct {
 	annotated bool
 	args      []*ast.Identifier
 	params    []*ast.FunctionParameter
+	// depth is the level of nesting the function stands at in its file
+	// (limits.go): what is left of the limit bounds its lowered tree.
+	depth int
 }
 
 func (p *Parser) lowerReturns(body *ast.BlockStatement, typ ast.Expression, annotated bool, args []*ast.Identifier, params []*ast.FunctionParameter) {
 	if body == nil || !p.sawReturn {
 		return
 	}
-	pending := pendingReturnBody{body: body, typ: typ, annotated: annotated, args: args, params: params}
+	pending := pendingReturnBody{body: body, typ: typ, annotated: annotated, args: args, params: params, depth: p.depth}
 	if p.parsingProgram {
 		p.pendingReturns = append(p.pendingReturns, pending)
 		return
@@ -108,9 +113,17 @@ func (p *Parser) lowerReturns(body *ast.BlockStatement, typ ast.Expression, anno
 	p.lowerReturnBody(pending)
 }
 
+// lowerReturnBody lowers the returns of one function body and holds the
+// tree that comes of it to the nesting limit (return_depth.go).
 func (p *Parser) lowerReturnBody(pending pendingReturnBody) {
+	depth := &loweringDepth{limit: p.loweredDepthLimit(pending.depth)}
+	p.rewriteReturns(pending, depth)
+	p.holdLoweredDepth(pending, depth)
+}
+
+func (p *Parser) rewriteReturns(pending pendingReturnBody, depth *loweringDepth) {
 	body, typ := pending.body, pending.typ
-	lr := &returnLowering{p: p, returnType: typ, unit: isUnitTypeExpression(typ) || (typ == nil && pending.annotated), dynamicNames: make(map[string]bool)}
+	lr := &returnLowering{p: p, depth: depth, returnType: typ, unit: isUnitTypeExpression(typ) || (typ == nil && pending.annotated), dynamicNames: make(map[string]bool)}
 	if !pending.annotated {
 		lr.returnType = nil
 	}
@@ -389,10 +402,26 @@ func (lr *returnLowering) nest(block *ast.BlockStatement) {
 // k belongs to this path. When owned is true the block also came from a
 // deep copy, so its suffix can move to one normal successor. Additional
 // normal successors get independent nodes for later per-node type checking.
+//
+// Every continuation is built through here, one inside another for each
+// statement that returns, so this is where their nesting is counted
+// (return_depth.go).
 func (lr *returnLowering) nestBlock(block *ast.BlockStatement, k []ast.Statement, owned bool) {
 	if block == nil {
 		return
 	}
+	at := block.Token
+	if at.Line == 0 && len(block.Statements) > 0 {
+		at = statementStart(block.Statements[0])
+	}
+	if !lr.descend(at) {
+		return
+	}
+	lr.nestBlockLevel(block, k, owned)
+	lr.ascend()
+}
+
+func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Statement, owned bool) {
 	end := len(block.Statements)
 	if block.DeferredFrom > 0 && block.DeferredFrom <= end {
 		end = block.DeferredFrom

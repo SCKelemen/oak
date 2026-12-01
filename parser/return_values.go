@@ -389,6 +389,12 @@ func (lr *returnLowering) sequenceReturnGroup(values []ast.Expression, tok token
 	}
 	var sequence func(int) ast.Expression
 	sequence = func(start int) ast.Expression {
+		// The continuation of each operand that returns holds the one of
+		// the next: their nesting is counted (return_depth.go).
+		if !lr.descend(tok) {
+			return returnValueBlock(tok)
+		}
+		defer lr.ascend()
 		index := start
 		for index < len(ready) && !expressionReturns(ready[index], true) {
 			index++
@@ -475,7 +481,7 @@ func (lr *returnLowering) prepareReturnQuantifier(q *ast.QuantifierExpression) a
 	lr.replaceQuantifierReturns(body, !q.Universal)
 	lr.nextValue++
 	id := lr.nextValue
-	iter := &returnLowering{p: lr.p, returnType: lr.ident("Bool", q.Token), cellSuffix: fmt.Sprintf("_q%d", id)}
+	iter := &returnLowering{p: lr.p, depth: lr.depth, returnType: lr.ident("Bool", q.Token), cellSuffix: fmt.Sprintf("_q%d", id)}
 	iter.loops(body)
 	iter.nest(body)
 	iter.declare(body)
