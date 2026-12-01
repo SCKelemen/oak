@@ -332,10 +332,10 @@ one, is a diagnostic at the `return`; a value returned from inside a loop
 of a function literal without a return annotation needs the annotation
 (the cell needs a type; a guard clause does not). A `return` that breaks
 one of these rules is `OAK-P1011`. Type errors surface
-through the ordinary checker on the lowered form. The names
-The lowering chooses fresh names for its temporaries. In single-file
-programs these spellings keep their source meaning. Package sources follow
-the identifier rules in `83-modules.md`.
+through the ordinary checker on the lowered form.
+The lowering chooses fresh names for its temporaries. They contain `__`,
+which no source may write, in a file given alone or in a package
+(`83-modules.md` §7, `OAK-M0108`), so no binding of the program meets one.
 
 ## 3. Functions
 

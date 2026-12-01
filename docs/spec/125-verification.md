@@ -146,7 +146,10 @@ statement. Nothing is added to the language: the generated
 theorems are the ones a programmer would write, produced so the
 preservation shape is never misspelled. The generation is a syntax
 rewrite on the parsed program (`Compilation.WithSyntaxRewrite`), so a
-build never sees it.
+build never sees it. Only the names are not a programmer's: `__` is a
+sequence no source may write (`83-modules.md` §7), so a file that
+declares `paid__base` itself is refused (`OAK-M0108`), alone or in a
+package, and no declaration of the program stands in for an obligation.
 
 ### 2b. Protocol liveness
 

@@ -797,6 +797,15 @@ keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
 internal spelling.
 
+The rule is one rule for every program. A file given alone is held to it
+by every command, as the files of a directory and the inputs of a session
+are, and so are the files `oak test` joins. The identifiers are read as
+the file wrote them: before a `return` is lowered (`10-syntax.md` §2e), and
+before a command adds the declarations it generates, whose names are the
+compiler's to spell (the obligations of `oak prove`, `125-verification.md`
+§2a). A declaration of the program is therefore never taken for a generated
+one, by its name, in any lane.
+
 **Scope is per package.** The flattened program is an implementation device,
 not a scoping rule. The names legal inside a package — its locals,
 parameters, and receivers — are determined by that package's own
