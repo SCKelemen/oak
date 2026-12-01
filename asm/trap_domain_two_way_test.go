@@ -271,3 +271,108 @@ func TestTwoWayTrapDomainGuardDroppedOnOnePath(t *testing.T) {
 	unguarded := "  bind x0 = a\n  bind x1 = b\n  cmp x0, #3\n  b.hi seven\n  udiv x0, x0, x1\n  ret\nseven:\n  mov x0, #7\n  ret"
 	requireRefused(t, twoWayCase{"a status chain, the divisor unchecked", decl, status, unguarded}, true)
 }
+
+// verifyWithoutCheck verifies without the seam checker: the bodies below
+// load through an index the machine does not guard, which Check refuses
+// on its own; what is under test is the verifier's converse obligation.
+func verifyWithoutCheck(t *testing.T, decl, oak, machine string) Verdict {
+	t.Helper()
+	unit, errs := ParseUnit("v.oakasm", decl+" = {\n"+machine+"\n}\n")
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	sig, err := parseSignature(decl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := parseSignatureWithBody(decl + " = " + oak)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Verify(unit.Functions[0], sig, spec.Body)
+}
+
+// A bound through a quotient and its scaling (abstractArithmetic): under
+// `n <= len(v)` and `i < n / 3` the read `v[i * 3]` cannot trap, and the
+// machine may drop its guard. A scale that does not undo the quotient, or
+// an offset past it, leaves a source trap no machine trap covers.
+func TestTwoWayTrapDomainScaledBound(t *testing.T) {
+	decl := "scan: (v: []u32, n: u32) -> u32"
+	oak := func(index string) string {
+		return "{\n assert(n <= len(v))\n i: u32 = u32(0)\n s: u32 = u32(0)\n while i < n / u32(3) {\n  s = s + v[" + index + "]\n  i = i + u32(1)\n }\n s\n}"
+	}
+	machine := func(index string) string {
+		return "  bind x0, w1 = v\n  bind w2 = n\n  clobber x9, x10, x11, x12, x13\n  cmp w2, w1\n  b.hi trap\n  mov w10, #3\n  udiv w11, w2, w10\n  mov w9, #0\n  mov w12, #0\nloop:\n  cmp w9, w11\n  b.hs done\n" + index + "  ldr w13, [x0, w13, uxtw #2]\n  add w12, w12, w13\n  add w9, w9, #1\n  b loop\ndone:\n  mov w0, w12\n  ret" + trapEpilogue
+	}
+	if v := verifyWithoutCheck(t, decl, oak("i * u32(3)"), machine("  mul w13, w9, w10\n")); v.Kind != VerdictProven {
+		t.Errorf("the scale that undoes the quotient: got %s: %s", v.Kind, v.Message)
+	}
+	// i * 4 under i < n / 3 reaches past n.
+	if v := verifyWithoutCheck(t, decl, oak("i * u32(4)"), machine("  lsl w13, w9, #2\n")); v.Kind == VerdictProven {
+		t.Errorf("a scale of four against a quotient by three: proven: %s", v.Message)
+	}
+	// i * 3 + 3 is one stride past the last element the quotient admits.
+	if v := verifyWithoutCheck(t, decl, oak("i * u32(3) + u32(3)"), machine("  mul w13, w9, w10\n  add w13, w13, #3\n")); v.Kind == VerdictProven {
+		t.Errorf("an offset of a whole stride: proven: %s", v.Message)
+	}
+}
+
+// Every fact abstractArithmetic assumes is a theorem of unsigned
+// arithmetic at the term's width: checked here on every value of an
+// eight-bit dividend, each unknown given the value its term has.
+func TestArithmeticAbstractionFactsAreTheorems(t *testing.T) {
+	a, x, b := paramTerm("a", 8), paramTerm("x", 8), paramTerm("b", 8)
+	for _, c := range []uint64{1, 2, 3, 5, 16, 255} {
+		quotients := []*term{floatTerm("udiv", 8, a, constTerm(c, 8)), floatTerm("rv.udiv", 8, a, constTerm(c, 8)), floatTerm("udiv", 8, a, b)}
+		scaled := []*term{binaryTerm("mul", x, constTerm(c, 8)), binaryTerm("mul", constTerm(c, 8), x)}
+		if c&(c-1) == 0 && c > 1 {
+			k := uint64(0)
+			for uint64(1)<<k != c {
+				k++
+			}
+			quotients = append(quotients, binaryTerm("shr", a, constTerm(k, 8)))
+			scaled = append(scaled, binaryTerm("shl", x, constTerm(k, 8)))
+		}
+		for _, q := range quotients {
+			for _, s := range scaled {
+				root := binaryTerm("and", truncate(cmpTerm("lo", x, q), 1), truncate(cmpTerm("hs", s, a), 1))
+				abstracted, ok := abstractArithmetic(root)
+				if !ok {
+					t.Fatalf("c=%d: no abstraction of %s", c, root)
+				}
+				// Each unknown stands for the term at its place.
+				unknown := map[string]*term{}
+				var find func(orig, abs *term)
+				find = func(orig, abs *term) {
+					if orig == nil || abs == nil {
+						return
+					}
+					if abs.kind == termParam && orig.kind != termParam {
+						unknown[abs.name] = orig
+						return
+					}
+					find(orig.left, abs.left)
+					find(orig.right, abs.right)
+					find(orig.cond, abs.cond)
+				}
+				find(root, abstracted.terms[0])
+				if len(unknown) == 0 {
+					t.Fatalf("c=%d: nothing abstracted in %s", c, root)
+				}
+				for av := uint64(0); av < 256; av++ {
+					for xv := uint64(0); xv < 256; xv += 7 {
+						for _, bv := range []uint64{0, 1, 2, 3, 200, 255} {
+							env := map[string]uint64{"a": av, "x": xv, "b": bv}
+							for name, orig := range unknown {
+								env[name] = orig.eval(env)
+							}
+							if abstracted.facts.eval(env)&1 != 1 || abstracted.remainders.eval(env)&1 != 1 {
+								t.Fatalf("c=%d a=%d x=%d b=%d: a fact of %s is false: %s / %s", c, av, xv, bv, root, abstracted.facts, abstracted.remainders)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}

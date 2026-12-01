@@ -243,6 +243,38 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		_, large := dagNodes(smallTrapNodes, terms...)
 		return !large
 	}
+	// arithmetic decides premise -> (a = b) with the quotients and the
+	// scalings that undo them as unknowns, under the theorems of unsigned
+	// division about them (abstractArithmetic). It answers only a proof.
+	arithmetic := func(premise, a, b *term) bool {
+		abstracted, applies := abstractArithmetic(premise, a, b)
+		if !applies {
+			return false
+		}
+		for name, width := range abstracted.widths {
+			source.fresh[name] = width
+		}
+		under := binaryTerm("and", truncate(abstracted.terms[0], 1), truncate(abstracted.facts, 1))
+		for attempt := 0; attempt < 2; attempt++ {
+			if attempt == 1 {
+				if abstracted.remainders.kind == termConst {
+					break
+				}
+				under = binaryTerm("and", under, truncate(abstracted.remainders, 1))
+			}
+			if !smallTerms(under, abstracted.terms[1], abstracted.terms[2]) {
+				return false
+			}
+			holds, decided := newImplies()(under, abstracted.terms[1], abstracted.terms[2])
+			if trace {
+				fmt.Fprintf(os.Stderr, "verify loop trap domain: quotients as unknowns (%d of them, attempt %d): holds=%v decided=%v\n", len(abstracted.widths), attempt+1, holds, decided)
+			}
+			if holds && decided {
+				return true
+			}
+		}
+		return false
+	}
 	covered := func(premise, oakTrap, machineTrap *term) bool {
 		oak := trapOrFalse(oakTrap)
 		machine := dropUnreachableTraps(trapOrFalse(substitute(machineTrap, sigma)))
@@ -281,8 +313,14 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 					continue
 				}
 			}
+			if arithmetic(premise, truncate(trap, 1), constTerm(0, 1)) {
+				continue
+			}
 			if !never && smallTerms(path, machine) {
 				if holds, decided := newImplies()(path, machine, constTerm(1, 1)); decided && holds {
+					continue
+				}
+				if arithmetic(path, machine, constTerm(1, 1)) {
 					continue
 				}
 			}
@@ -478,7 +516,15 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 					changed = true
 					continue
 				}
-				if holds, decided := preserved(step, after, constTerm(1, 1)); decided && holds {
+				if arithmetic(step, after, constTerm(1, 1)) {
+					kept = append(kept, c)
+					continue
+				}
+				holds, decided := preserved(step, after, constTerm(1, 1))
+				if trace {
+					fmt.Fprintf(os.Stderr, "verify loop trap domain: loop %d bound candidate %s: preserved=%v decided=%v\n", k+1, c, holds, decided)
+				}
+				if decided && holds {
 					kept = append(kept, c)
 				} else {
 					changed = true

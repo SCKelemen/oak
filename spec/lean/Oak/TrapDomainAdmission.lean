@@ -190,6 +190,50 @@ theorem converse_from_returning_ends {Input : Type}
   obtain ⟨e, he, holds⟩ := cover i hi returns
   exact refute e he i hi holds returns traps
 
+/-! ## Unsigned quotients
+
+The facts `asm/arith_abstraction.go` assumes about a quotient it replaces by
+an unknown, each a theorem of the naturals; at a width `w` the terms are
+below `2 ^ w`, and the scaled products below are below the dividend, so
+they do not wrap. That the Go code states exactly these is checked by
+`TestArithmeticAbstractionFactsAreTheorems`, not here. -/
+
+theorem quotient_le (a c : Nat) : a / c ≤ a := Nat.div_le_self a c
+
+theorem quotient_lt (a c : Nat) (two : 2 ≤ c) (pos : a ≠ 0) : a / c < a :=
+  Nat.div_lt_self (Nat.pos_of_ne_zero pos) two
+
+theorem remainder_lt (a c : Nat) (pos : 0 < c) : a - (a / c) * c < c := by
+  have h : a - (a / c) * c = a % c := by
+    have := Nat.div_add_mod a c
+    rw [Nat.mul_comm] at this
+    omega
+  rw [h]
+  exact Nat.mod_lt a pos
+
+theorem quotient_bound (a c w : Nat) (fits : a < 2 ^ w) : a / c ≤ (2 ^ w - 1) / c :=
+  Nat.div_le_div_right (by omega)
+
+/-- A number below a quotient, scaled back, is below the dividend: the
+index `mid * 512` under `mid < len / 512`. -/
+theorem scaled_below_quotient (x a c : Nat) (below : x < a / c) : x * c < a := by
+  cases c with
+  | zero => simp at below
+  | succ c =>
+    have next : (x + 1) * (c + 1) ≤ a :=
+      (Nat.le_div_iff_mul_le (Nat.succ_pos c)).mp below
+    have expand : (x + 1) * (c + 1) = x * (c + 1) + (c + 1) := Nat.succ_mul x (c + 1)
+    omega
+
+theorem scaled_at_most_quotient (x a c : Nat) (atMost : x ≤ a / c) : x * c ≤ a := by
+  cases c with
+  | zero => simp
+  | succ c => exact (Nat.le_div_iff_mul_le (Nat.succ_pos c)).mp atMost
+
+/-- AArch64's `udiv` by a divisor that may be zero: the quotient is at most
+the dividend either way, the naturals' `a / 0 = 0` being the machine's. -/
+theorem quotient_le_any_divisor (a b : Nat) : a / b ≤ a := Nat.div_le_self a b
+
 /-- One well-typed input on which the source traps and the machine returns
 refutes the converse coverage, whatever fact the elision relied on. -/
 theorem uncovered_source_trap_refutes {Input : Type}
