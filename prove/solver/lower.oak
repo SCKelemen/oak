@@ -1762,11 +1762,23 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
   n: u32 = node_a(sx, node)
   signed: Bool = node_b(sx, node) != u32(0)
   kind: u32 = node_vlo(sx, node)
+  // A checked conversion's operand is at its own (the source's) width.
+  source: u32 = kind == ARITH_CONV ? { scalar_width(sx, node_type(sx, node_c(sx, node))) } | { n }
   phase == u32(0) ? {
     (kind == ARITH_MUL && n > u32(32)) ? { fail_at(lw, w, u32(57)) } | {
       w[f + u32(3)] = u32(1)
-      push_frame_l(lw, w, F_EXPR, node_c(sx, node), n)
+      push_frame_l(lw, w, F_EXPR, node_c(sx, node), source)
     }
+  } | {
+  (phase == u32(1) && kind == ARITH_CONV) ? {
+    // The checked conversion between integers of one signedness, the target
+    // narrower: Err exactly when the operand is outside the target's range
+    // (it does not extend back from the target's width), else Ok of it
+    // (asm/verify.go checkedConversion).
+    x: u32 = t_truncate(lw, w, b, ret, source)
+    narrow: u32 = t_truncate(lw, w, b, x, n)
+    outside: u32 = t_cmp(lw, w, b, CC_NE, t_extend(lw, w, b, narrow, n, source, signed), x)
+    checked_result(lw, w, b, sx, node, outside, narrow)
   } | {
   phase == u32(1) ? {
     w[f + u32(4)] = ret
@@ -1793,19 +1805,7 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
       signed ? { t_ite(lw, w, b, t_cmp(lw, w, b, CC_LT, product, t_const(lw, w, b, u32(0), wide)), least, most) } | { most }
     } | {
       signed ? { minuend_side } | { kind == ARITH_ADD ? { most } | { least } } }
-    node_vhi(sx, node) == u32(2) ? {
-      // The checked form: a Result, Err (variant 1) where the exact result
-      // left the range, else Ok (variant 0) of the wrapped result; Err's
-      // Overflow has one variant, its tag 0 (syntax.oak sr_checked_result).
-      typ: u32 = node_type(sx, node)
-      block: u32 = zero_block(lw, w, b, sx, typ)
-      block == NONE ? { } | {
-        set_leaf(lw, w, block, u32(0), t_ite(lw, w, b, overflow, t_const(lw, w, b, variant_tag(sx, typ, u32(1)), u32(32)), t_const(lw, w, b, variant_tag(sx, typ, u32(0)), u32(32))))
-        set_leaf(lw, w, block, variant_offset(sx, typ, u32(0)), wrapped)
-        set_ret_agg(lw, w, typ, block)
-      }
-      pop_frame_l(lw, w)
-    } | {
+    node_vhi(sx, node) == u32(2) ? { checked_result(lw, w, b, sx, node, overflow, wrapped) } | {
     result: u32 = node_vhi(sx, node) == u32(0) ? { t_ite(lw, w, b, overflow, bound, wrapped) } | {
       add_trap(lw, w, b, overflow)
       wrapped
@@ -1813,7 +1813,21 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
     set_state(lw, w, LS_RET, n < width ? { t_extend(lw, w, b, result, n, width, signed) } | { t_truncate(lw, w, b, result, width) })
     pop_frame_l(lw, w)
     }
-  } }
+  } } }
+}
+
+// checked_result returns the Result of a checked form: Err (variant 1)
+// where overflow holds, else Ok (variant 0) of the value; Err's Overflow has
+// one variant, its tag 0 (syntax.oak sr_checked_result). The frame ends.
+checked_result: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, node: u32, overflow: u32, value: u32): () {
+  typ: u32 = node_type(sx, node)
+  block: u32 = zero_block(lw, w, b, sx, typ)
+  block == NONE ? { } | {
+    set_leaf(lw, w, block, u32(0), t_ite(lw, w, b, overflow, t_const(lw, w, b, variant_tag(sx, typ, u32(1)), u32(32)), t_const(lw, w, b, variant_tag(sx, typ, u32(0)), u32(32))))
+    set_leaf(lw, w, block, variant_offset(sx, typ, u32(0)), value)
+    set_ret_agg(lw, w, typ, block)
+  }
+  pop_frame_l(lw, w)
 }
 
 // Round toward zero by adding |d|-1 to a negative dividend before the
