@@ -112,6 +112,11 @@ structure State (l : Layout) (a b : Array UInt32) : Prop where
       0<n.toNat ∧ n.toNat < (count l a).toNat ∧ n<l.cap ∧
         entry l b h = packed l.umask (nodeHash l a n) n
 
+  /-- Every occupied slot was written by an insertion. Even a full node
+  arena leaves at least one of the mask's addressable slots empty. -/
+  occupiedSlots : ∃ used : List Nat, used.length < (count l a).toNat ∧ used.length ≤ l.umask.toNat ∧
+    ∀ h, h ≤ l.umask → entry l a h ≠ 0 → h.toNat ∈ used
+
 private theorem away {l : Layout} (g : Geometry l) (c : Cell) (valid : c.valid l)
     (notSlot : ∀ h, c ≠ .slot h) :
     ∀ h, h≤l.umask → (l.unique_at+h).toNat ≠ (c.addr l).toNat := by
@@ -145,7 +150,8 @@ theorem State.occupied {l a b} (s : State l a b) {h : UInt32} (idx : h≤l.umask
 
 theorem State.initial {l : Layout} (g : Geometry l) (m : Array UInt32) (space : l.total.toNat ≤ m.size)
     (countOne : count l m = 1) (empty : ∀ h, h≤l.umask → entry l m h = 0) : State l m m :=
-  ⟨g,rfl,space,by intros; rfl,by rw [countOne]; decide,by intro h idx; simp [empty h idx]⟩
+  ⟨g,rfl,space,by intros; rfl,by rw [countOne]; decide,by intro h idx; simp [empty h idx],
+    ⟨[],by simp [countOne],by simp,by intro h idx ne; exact (ne (empty h idx)).elim⟩⟩
 
 def store (l : Layout) (m : Array UInt32) (c : Cell) (v : UInt32) := m.setIfInBounds (c.addr l).toNat v
 
@@ -213,7 +219,7 @@ theorem State.insert {l a b} (s : State l a b) {h : UInt32} (idx : h≤l.umask)
   have nh := UInt32.lt_iff_toNat_lt.mp room
   have next : (n+1).toNat = n.toNat+1 := by change (n.toNat+1)%4294967296 = _; change n.toNat < l.cap.toNat at nh; omega
   have inc : n+1 ≠ 0 := by intro eq; rw [eq] at next; change 0 = _ at next; omega
-  refine ⟨s.geo,by simpa [a',b',insertWords] using s.sameSize,by simpa [a',insertWords] using s.space,?_,?_,?_⟩
+  refine ⟨s.geo,by simpa [a',b',insertWords] using s.sameSize,by simpa [a',insertWords] using s.space,?_,?_,?_,?_⟩
   · intro q outside
     have ne : ((Cell.slot h).addr l).toNat ≠ q := outside h idx
     simp only [a',b',insert_nat (n:=n) s.geo s.space room idx,insert_nat (n:=n) s.geo sizeB room idx,ne,if_false,s.nonUnique q outside]
@@ -248,6 +254,16 @@ theorem State.insert {l a b} (s : State l a b) {h : UInt32} (idx : h≤l.umask)
               show readCell l a' (.low prev)=readCell l a (.low prev) by simpa [a',different] using ra (.low prev) valid,
               show readCell l a' (.high prev)=readCell l a (.high prev) by simpa [a',different] using ra (.high prev) valid]
         exact ⟨pos,by change prev.toNat < _; omega,valid,by rw [show entry l a j-1=prev from rfl,fields]; exact code⟩
+  · obtain ⟨used,below,_,covers⟩ := s.occupiedSlots
+    change used.length < n.toNat at below
+    have fits : n ≤ l.umask := (s.geo.fit n room) ▸ UInt32.and_le_right (a := n) (b := l.umask)
+    refine ⟨h.toNat :: used, by simp only [List.length_cons,ct,next]; omega,
+      by have := UInt32.le_iff_toNat_le.mp fits; simp only [List.length_cons]; omega, ?_⟩
+    intro j valid live
+    by_cases same : h=j
+    · simp [same]
+    · have unmodified : entry l a' j = entry l a j := by simpa [a',same] using ra (.slot j) valid
+      exact List.mem_cons_of_mem _ (covers j valid (unmodified ▸ live))
 
 theorem State.exhaust {l a b} (s : State l a b) :
     State l (store l a .exceeded 1) (store l b .exceeded 1) := by
@@ -256,7 +272,7 @@ theorem State.exhaust {l a b} (s : State l a b) :
   have rb (d : Cell) (valid : d.valid l) := store_cell s.geo (m:=b) (c:=.exceeded) trivial valid sizeB 1
   have ct : count l (store l a .exceeded 1) = count l a := by
     simpa using ra .count trivial
-  refine ⟨s.geo,by simpa using s.sameSize,by simpa using s.space,?_,by rw [ct]; exact s.positive,?_⟩
+  refine ⟨s.geo,by simpa using s.sameSize,by simpa using s.space,?_,by rw [ct]; exact s.positive,?_,?_⟩
   · intro q outside
     simp [store_nat s.geo (c:=.exceeded) trivial s.space,store_nat s.geo (c:=.exceeded) trivial sizeB,s.nonUnique q outside]
   · intro j idx
@@ -271,6 +287,12 @@ theorem State.exhaust {l a b} (s : State l a b) :
       simp only [nodeHash,store_cell s.geo (c:=.exceeded) trivial (d:=.var _) valid s.space,
         store_cell s.geo (c:=.exceeded) trivial (d:=.low _) valid s.space,
         store_cell s.geo (c:=.exceeded) trivial (d:=.high _) valid s.space,reduceCtorEq,if_false]
+
+  · obtain ⟨used,below,space,covered⟩ := s.occupiedSlots
+    refine ⟨used,ct ▸ below,space,?_⟩
+    intro j valid live
+    have unmodified : entry l (store l a .exceeded 1) j = entry l a j := by simpa using ra (.slot j) valid
+    exact covered j valid (unmodified ▸ live)
 
 /-- A concrete initialized table for every allocation. Production initialization
 also sets scratch and metadata; State.initial allows arbitrary contents there. -/
