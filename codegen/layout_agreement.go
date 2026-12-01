@@ -78,9 +78,11 @@ func layoutAgreementName(query typechecker.LayoutQuery) string {
 	return name.String()
 }
 
-// writeIdentifierText appends text with every byte a C identifier cannot
-// hold replaced by an underscore.
+// writeIdentifierText appends text with every character of ASCII a C
+// identifier cannot hold replaced by an underscore, and every character
+// outside ASCII spelled as in any other name (cSpelling).
 func writeIdentifierText(out *strings.Builder, text string) {
+	text = cSpelling(text)
 	for i := 0; i < len(text); i++ {
 		c := text[i]
 		if c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
