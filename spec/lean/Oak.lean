@@ -113,6 +113,7 @@ import Oak.GlobalBorrowEffects
 import Oak.MatchLookahead
 import Oak.TypeLatticeRefinement
 import Oak.BoundedLattice
+import Oak.BoundedProduct
 import Oak.TypeLatticeAtomIdentity
 import Oak.ADTSemantics
 import Oak.SemanticRecord
@@ -452,6 +453,7 @@ import Oak.BDDUniqueProbeBound
 import Oak.BDDUniqueARM64Entry
 import Oak.BDDUniqueARM64Exhaust
 import Oak.BDDUniqueARM64Insert
+import Oak.BDDUniqueARM64Total
 import Oak.BddComplement
 import Oak.BddCache
 import Oak.IndexCongruence

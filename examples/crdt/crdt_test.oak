@@ -1065,13 +1065,14 @@ PropertyCrdtSeq: (data: []u8): () {
   seq_rebuilt(view(&a)[u32(0):na], view(&av), view(&ax), u32(9390))
   seq_rebuilt(view(&b)[u32(0):nb], view(&bv), view(&bx), u32(9390))
   seq_rebuilt(view(&c)[u32(0):nc], view(&cv), view(&cx), u32(9390))
-  // Commutes.
+  // Commutes. The destinations have no index yet: seq_rebuilt builds it.
+  noidx: [1]u32
   ab: [16]crdt.SeqNode
   abv: [3]u64
   ba: [16]crdt.SeqNode
   bav: [3]u64
-  nab: u32 = ok_u32(crdt.seq_merge(span(&ab), span(&abv), view(&a)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9391))
-  nba: u32 = ok_u32(crdt.seq_merge(span(&ba), span(&bav), view(&b)[u32(0):nb], view(&bv), view(&a)[u32(0):na], view(&av)), u32(9391))
+  nab: u32 = ok_u32(crdt.seq_merge(span(&ab), span(&abv), span(&noidx)[u32(0):u32(0)], view(&a)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9391))
+  nba: u32 = ok_u32(crdt.seq_merge(span(&ba), span(&bav), span(&noidx)[u32(0):u32(0)], view(&b)[u32(0):nb], view(&bv), view(&a)[u32(0):na], view(&av)), u32(9391))
   test_check(same_nodes(view(&ab)[u32(0):nab], view(&ba)[u32(0):nba]) && same_words(view(&abv), view(&bav)), u32(9391))
   test_check(crdt.seq_valid(view(&ab)[u32(0):nab], view(&abv)), u32(9391))
   // Associates: (a join b) join c against a join (b join c).
@@ -1081,14 +1082,14 @@ PropertyCrdtSeq: (data: []u8): () {
   bcv: [3]u64
   right: [16]crdt.SeqNode
   rightv: [3]u64
-  nleft: u32 = ok_u32(crdt.seq_merge(span(&left), span(&leftv), view(&ab)[u32(0):nab], view(&abv), view(&c)[u32(0):nc], view(&cv)), u32(9392))
-  nbc: u32 = ok_u32(crdt.seq_merge(span(&bc), span(&bcv), view(&b)[u32(0):nb], view(&bv), view(&c)[u32(0):nc], view(&cv)), u32(9392))
-  nright: u32 = ok_u32(crdt.seq_merge(span(&right), span(&rightv), view(&a)[u32(0):na], view(&av), view(&bc)[u32(0):nbc], view(&bcv)), u32(9392))
+  nleft: u32 = ok_u32(crdt.seq_merge(span(&left), span(&leftv), span(&noidx)[u32(0):u32(0)], view(&ab)[u32(0):nab], view(&abv), view(&c)[u32(0):nc], view(&cv)), u32(9392))
+  nbc: u32 = ok_u32(crdt.seq_merge(span(&bc), span(&bcv), span(&noidx)[u32(0):u32(0)], view(&b)[u32(0):nb], view(&bv), view(&c)[u32(0):nc], view(&cv)), u32(9392))
+  nright: u32 = ok_u32(crdt.seq_merge(span(&right), span(&rightv), span(&noidx)[u32(0):u32(0)], view(&a)[u32(0):na], view(&av), view(&bc)[u32(0):nbc], view(&bcv)), u32(9392))
   test_check(same_nodes(view(&left)[u32(0):nleft], view(&right)[u32(0):nright]) && same_words(view(&leftv), view(&rightv)), u32(9392))
   // Idempotent.
   aa: [16]crdt.SeqNode
   aav: [3]u64
-  naa: u32 = ok_u32(crdt.seq_merge(span(&aa), span(&aav), view(&a)[u32(0):na], view(&av), view(&a)[u32(0):na], view(&av)), u32(9393))
+  naa: u32 = ok_u32(crdt.seq_merge(span(&aa), span(&aav), span(&noidx)[u32(0):u32(0)], view(&a)[u32(0):na], view(&av), view(&a)[u32(0):na], view(&av)), u32(9393))
   test_check(same_nodes(view(&aa)[u32(0):naa], view(&a)[u32(0):na]) && same_words(view(&aav), view(&av)), u32(9393))
   // The merged document, and the same state reached by deltas.
   abx: [66]u32
@@ -1133,7 +1134,7 @@ PropertyCrdtSeq: (data: []u8): () {
     gone: u64 = ok_seq_id(crdt.seq_delete(span(&f), na, span(&fx), test_range(choices, data, u32(0), ax[1] - u32(1))), u32(9396))
     fb: [16]crdt.SeqNode
     fbv: [3]u64
-    nfb: u32 = ok_u32(crdt.seq_merge(span(&fb), span(&fbv), view(&f)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9396))
+    nfb: u32 = ok_u32(crdt.seq_merge(span(&fb), span(&fbv), span(&noidx)[u32(0):u32(0)], view(&f)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9396))
     g: [16]crdt.SeqNode = ab
     gx: [66]u32 = abx
     ng: u32 = seq_deliver(span(&g), nab, span(&abv), span(&gx), crdt.SeqNode { id: gone, parent: u64(0), right: u64(0), value: u64(0), flags: u64(4) }, true, u32(9396))

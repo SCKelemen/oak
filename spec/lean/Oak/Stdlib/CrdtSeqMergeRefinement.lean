@@ -12,8 +12,9 @@ node sets, and what the union keeps.
   nodes of one id. **`seq_merge_spec`**: for vectors of the destination
   vector's length, the merge answers `Ok` with the length of the union,
   stores the union at the front of the destination and the pointwise
-  maximum in the vector, exactly when the union fits; otherwise `Full`
-  with both destinations untouched. The loops are those of
+  maximum in the vector, exactly when the union fits the destination
+  and has at most `SEQ_SLOT` nodes; otherwise `Full` with the
+  destinations and the index untouched. The loops are those of
   `lwwset_merge` (`CrdtMergeRefinement.lean`) on another record.
 * **`seqUnion_refines`**: on sorted lists the union holds, under each id,
   the node of the side that holds it or `seqJoin` of the two
@@ -39,13 +40,21 @@ node sets, and what the union keeps.
 
 Preconditions the code does not check: agreement (`seq_merge_disagree`,
 `CrdtSeqRefinement.lean`, is a kernel-checked instance without it), and
-that the union has at most `SEQ_SLOT` (`2^31 - 1`) nodes, which
-`seq_valid` requires of every state and `seq_merge` does not test
-(`seq_merge_oversize`).
+that is all: a union of more than `SEQ_SLOT` (`2^31 - 1`) nodes, which
+`seq_valid` refuses in every state, is `Err(.Full)` with nothing written
+(`seq_merge_oversize`, `seq_merge_ok_slots`).
 
-`seq_merge_stale_index` is a kernel-checked run of `seq_merge` after
-which the index built before it still passes the header test of the reads
-and is wrong: the merge changed a deleted bit and no count.
+**The index.** A merge can change a deleted bit and no count, so an index
+built before it can carry the right count and the wrong document. On `Ok`
+the merge stores `SEQ_NONE` in the first word of the index it is given
+(`marked`), and no read and no mutator accepts such an index, for any
+nodes: `marked_reads`, `marked_fits`, `seq_len_marked`,
+`seq_read_marked`, `seq_insert_marked`, `seq_delete_marked`,
+`seq_apply_delete_marked`, `seq_apply_insert_marked`, and
+`seq_merge_marks` for the index a successful merge returns.
+`seq_merge_marks_instance` is the kernel-checked run that used to leave a
+stale index. An index the caller does not pass to the merge is not
+marked.
 
 **Not proved here:** associativity as a statement about three calls of
 `seq_merge` (it is `seqUnion_assoc` on the live nodes that
@@ -362,47 +371,112 @@ theorem seq_union_count_spec (a b : Array SeqNode) (ha : a.size < 2 ^ 32) (hb : 
   simp only [Option.bind_eq_bind, heq, Option.bind_some]
   rfl
 
-/-- **`seq_merge` refines the two-pointer union.** For vectors of the
+/-- The room `seq_merge_nodes` tests the union against: the destination's
+length or `SEQ_SLOT`, whichever is less. -/
+theorem room_toNat (dst : Array SeqNode) (hd : dst.size < 2 ^ 32) :
+    (if decide (dst.size.toUInt32 < SEQ_SLOT) = true then (dst.size.toUInt32).toUInt64
+      else SEQ_SLOT.toUInt64).toNat = min dst.size 2147483647 := by
+  have hs : SEQ_SLOT.toNat = 2147483647 := rfl
+  by_cases h : dst.size.toUInt32 < SEQ_SLOT
+  · rw [if_pos (decide_eq_true h), UInt32.toNat_toUInt64, size_toUInt32 dst hd]
+    rw [UInt32.lt_iff_toNat_lt, size_toUInt32 dst hd, hs] at h
+    omega
+  · rw [if_neg (by simpa using h), UInt32.toNat_toUInt64, hs]
+    rw [UInt32.lt_iff_toNat_lt, size_toUInt32 dst hd, hs] at h
+    omega
+
+/-- **`seq_merge_nodes` refines the two-pointer union.** For vectors of the
 destination vector's length, spans below `2^32` and fuel above the source
 lengths, the merge returns `Ok` with the length of the union, the union
 stored at the front of the destination nodes and the pointwise maximum of
-the vectors, exactly when the union fits; otherwise `Err(.Full)` with
-both destinations untouched. -/
-theorem seq_merge_spec (dst a b : Array SeqNode) (dvv avv bvv : Array UInt64)
+the vectors, exactly when the union fits the destination and has at most
+`SEQ_SLOT` nodes; otherwise `Err(.Full)` with both destinations
+untouched. -/
+theorem seq_merge_nodes_spec (dst a b : Array SeqNode) (dvv avv bvv : Array UInt64)
     (hd : dst.size < 2 ^ 32) (ha : a.size < 2 ^ 32) (hb : b.size < 2 ^ 32)
     (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hbv : bvv.size = dvv.size)
     (fuel : Nat) (hf : a.size + b.size < fuel) (hfv : dvv.size < fuel) :
-    seq_merge dst dvv a avv b bvv fuel =
-      if (seqUnion a.toList b.toList).length ≤ dst.size then
+    seq_merge_nodes dst dvv a avv b bvv fuel =
+      if (seqUnion a.toList b.toList).length ≤ min dst.size 2147483647 then
         some (.Ok (seqUnion a.toList b.toList).length.toUInt32,
           splice dst 0 (seqUnion a.toList b.toList), vvJoin avv bvv)
       else some (.Err .Full, dst, dvv) := by
   have hle := seqUnion_length_le a.toList b.toList
   simp only [Array.length_toList] at hle
   have hvj := frontier_join_into_spec dvv avv bvv hdv hav hbv fuel hfv
-  unfold seq_merge
+  have hroom := room_toNat dst hd
+  have hsumN : (((a.size.toUInt32).toUInt64) + ((b.size.toUInt32).toUInt64)).toNat =
+      a.size + b.size := by
+    rw [UInt64.toNat_add, UInt32.toNat_toUInt64, UInt32.toNat_toUInt64, size_toUInt32 a ha,
+      size_toUInt32 b hb]
+    omega
+  unfold seq_merge_nodes
   rw [hav, hbv]
   simp only [bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
-  by_cases hsum : a.size + b.size ≤ dst.size
+  by_cases hsum : a.size + b.size ≤ min dst.size 2147483647
   · have hc : decide ((((a.size.toUInt32).toUInt64) + ((b.size.toUInt32).toUInt64)) ≤
-        ((dst.size.toUInt32).toUInt64)) = true := decide_eq_true ((sum_fits a b dst ha hb hd).mpr hsum)
-    have hcap : (seqUnion a.toList b.toList).length ≤ dst.size := by omega
+        (if decide (dst.size.toUInt32 < SEQ_SLOT) = true then (dst.size.toUInt32).toUInt64
+          else SEQ_SLOT.toUInt64)) = true :=
+      decide_eq_true (by rw [UInt64.le_iff_toNat_le, hsumN, hroom]; exact hsum)
+    have hcap : (seqUnion a.toList b.toList).length ≤ min dst.size 2147483647 := by omega
     simp only [hc, ↓reduceIte, Option.bind_eq_bind, Option.pure_def, Option.bind_some, hvj,
-      seq_union_into_spec dst a b hd ha hb hcap fuel hf, if_pos hcap]
+      seq_union_into_spec dst a b hd ha hb (by omega) fuel hf, if_pos hcap]
   · have hc : decide ((((a.size.toUInt32).toUInt64) + ((b.size.toUInt32).toUInt64)) ≤
-        ((dst.size.toUInt32).toUInt64)) = false :=
-      decide_eq_false (fun h => hsum ((sum_fits a b dst ha hb hd).mp h))
+        (if decide (dst.size.toUInt32 < SEQ_SLOT) = true then (dst.size.toUInt32).toUInt64
+          else SEQ_SLOT.toUInt64)) = false :=
+      decide_eq_false (fun h => hsum (by rw [UInt64.le_iff_toNat_le, hsumN, hroom] at h; exact h))
     obtain ⟨c, hcount, hcn⟩ := seq_union_count_spec a b ha hb fuel hf
     simp only [hc, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind, Option.pure_def,
       Option.bind_some, hcount]
-    by_cases hcap : (seqUnion a.toList b.toList).length ≤ dst.size
-    · have hc2 : decide (c ≤ ((dst.size.toUInt32).toUInt64)) = true :=
-        decide_eq_true ((le_size64 dst hd c).mpr (by omega))
+    by_cases hcap : (seqUnion a.toList b.toList).length ≤ min dst.size 2147483647
+    · have hc2 : decide (c ≤ (if decide (dst.size.toUInt32 < SEQ_SLOT) = true then
+          (dst.size.toUInt32).toUInt64 else SEQ_SLOT.toUInt64)) = true :=
+        decide_eq_true (by rw [UInt64.le_iff_toNat_le, hroom, hcn]; exact hcap)
       simp only [hc2, ↓reduceIte, Option.bind_some, hvj,
-        seq_union_into_spec dst a b hd ha hb hcap fuel hf, if_pos hcap]
-    · have hc2 : decide (c ≤ ((dst.size.toUInt32).toUInt64)) = false :=
-        decide_eq_false (fun h => hcap (by have := (le_size64 dst hd c).mp h; omega))
+        seq_union_into_spec dst a b hd ha hb (by omega) fuel hf, if_pos hcap]
+    · have hc2 : decide (c ≤ (if decide (dst.size.toUInt32 < SEQ_SLOT) = true then
+          (dst.size.toUInt32).toUInt64 else SEQ_SLOT.toUInt64)) = false :=
+        decide_eq_false (fun h => hcap (by rw [UInt64.le_iff_toNat_le, hroom, hcn] at h; exact h))
       simp only [hc2, Bool.false_eq_true, ↓reduceIte, if_neg hcap, Option.bind_some]
+
+/-- The index after a successful `seq_merge`: its first word, the node
+count it describes, is `SEQ_NONE`, which is no node count. An empty index
+is unchanged. -/
+abbrev marked (index : Array UInt32) : Array UInt32 := index.setIfInBounds 0 SEQ_NONE
+
+/-- **`seq_merge` refines the two-pointer union and marks the index.** As
+`seq_merge_nodes_spec`; on `Ok` the index is `marked`, on `Err(.Full)` it is
+untouched. -/
+theorem seq_merge_spec (dst a b : Array SeqNode) (dvv avv bvv : Array UInt64)
+    (index : Array UInt32)
+    (hd : dst.size < 2 ^ 32) (ha : a.size < 2 ^ 32) (hb : b.size < 2 ^ 32)
+    (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hbv : bvv.size = dvv.size)
+    (hi : index.size < 2 ^ 32)
+    (fuel : Nat) (hf : a.size + b.size < fuel) (hfv : dvv.size < fuel) :
+    seq_merge dst dvv index a avv b bvv fuel =
+      if (seqUnion a.toList b.toList).length ≤ min dst.size 2147483647 then
+        some (.Ok (seqUnion a.toList b.toList).length.toUInt32,
+          splice dst 0 (seqUnion a.toList b.toList), vvJoin avv bvv, marked index)
+      else some (.Err .Full, dst, dvv, index) := by
+  unfold seq_merge
+  rw [seq_merge_nodes_spec dst a b dvv avv bvv hd ha hb hdv hav hbv fuel hf hfv]
+  by_cases hcap : (seqUnion a.toList b.toList).length ≤ min dst.size 2147483647
+  · simp only [if_pos hcap, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+    by_cases h0 : index.size = 0
+    · have hm : marked index = index := by
+        apply Array.ext
+        · simp [marked]
+        · intro i h1 h2; rw [h0] at h2; omega
+      have hz : (index.size.toUInt32 != 0) = false := by rw [h0]; rfl
+      simp only [hz, Bool.false_eq_true, ↓reduceIte, Option.bind_some, hm]
+    · have hz : (index.size.toUInt32 != 0) = true := by
+        rw [bne_iff_ne]
+        intro h
+        have := congrArg UInt32.toNat h
+        rw [size_toUInt32 index hi] at this
+        exact h0 this
+      simp only [hz, ↓reduceIte, Option.bind_some]
+  · simp only [if_neg hcap, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
 
 /-- The live prefix of the destination after a merge that fits is the
 union. -/
@@ -927,23 +1001,27 @@ the destination and has at most `SEQ_SLOT` nodes, the merge answers `Ok`
 with its length; the live nodes of the destination are the union
 (`seqUnion`: under each id the node of the side that holds it, or the
 first side's node with the deleted bits OR-ed, `seqUnion_refines` and
-`seqJoin_agree`); the vector is the pointwise maximum; the state
-satisfies `SeqValid`; and it is a tree when both sources are. -/
+`seqJoin_agree`); the vector is the pointwise maximum; the index is
+`marked`; the state satisfies `SeqValid`; and it is a tree when both
+sources are. -/
 theorem seq_merge_valid (dst a b : Array SeqNode) (dvv avv bvv : Array UInt64)
+    (index : Array UInt32)
     (hd : dst.size < 2 ^ 32) (ha : a.size < 2 ^ 32) (hb : b.size < 2 ^ 32)
     (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hbv : bvv.size = dvv.size)
+    (hi : index.size < 2 ^ 32)
     (hva : SeqValid a avv) (hvb : SeqValid b bvv) (hag : Agree a.toList b.toList)
     (hfit : (seqUnion a.toList b.toList).length ≤ dst.size)
     (hslots : (seqUnion a.toList b.toList).length ≤ 2147483647)
     (fuel : Nat) (hf : a.size + b.size < fuel) (hfv : dvv.size < fuel) :
     ∃ (k : UInt32) (dst' : Array SeqNode),
-      seq_merge dst dvv a avv b bvv fuel = some (.Ok k, dst', vvJoin avv bvv) ∧
+      seq_merge dst dvv index a avv b bvv fuel =
+        some (.Ok k, dst', vvJoin avv bvv, marked index) ∧
       k.toNat = (seqUnion a.toList b.toList).length ∧
       live dst' k = (seqUnion a.toList b.toList).toArray ∧
       SeqValid (live dst' k) (vvJoin avv bvv) ∧
       (Rooted a → Rooted b → Rooted (live dst' k)) := by
-  have hspec := seq_merge_spec dst a b dvv avv bvv hd ha hb hdv hav hbv fuel hf hfv
-  rw [if_pos hfit] at hspec
+  have hspec := seq_merge_spec dst a b dvv avv bvv index hd ha hb hdv hav hbv hi fuel hf hfv
+  rw [if_pos (by omega)] at hspec
   have hlive := live_splice dst (seqUnion a.toList b.toList) hfit hd
   have hk : (seqUnion a.toList b.toList).length.toUInt32.toNat =
       (seqUnion a.toList b.toList).length := by
@@ -963,9 +1041,10 @@ theorem seq_merge_valid (dst a b : Array SeqNode) (dvv avv bvv : Array UInt64)
     exact rooted_union a b hva.sorted hvb.sorted hag hra hrb
 
 /-- **`seq_merge` followed by `seq_index`**: the merge of two valid trees
-that agree, then `seq_index` on the live nodes, leaves a state that
-satisfies every invariant (`SeqValid`, `Indexed`, `Depths`), and
-`seq_index` answers the length of the document of the union. -/
+that agree, then `seq_index` on the live nodes and the index the merge
+marked, leaves a state that satisfies every invariant (`SeqValid`,
+`Indexed`, `Depths`), and `seq_index` answers the length of the document
+of the union. -/
 theorem seq_merge_index (dst a b : Array SeqNode) (dvv avv bvv : Array UInt64)
     (hd : dst.size < 2 ^ 32) (ha : a.size < 2 ^ 32) (hb : b.size < 2 ^ 32)
     (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hbv : bvv.size = dvv.size)
@@ -979,63 +1058,86 @@ theorem seq_merge_index (dst a b : Array SeqNode) (dvv avv bvv : Array UInt64)
     (hscr : 6 * (seqUnion a.toList b.toList).length + 2 ≤ scratch.size)
     (hfi : 3 * (seqUnion a.toList b.toList).length + 3 ≤ fuel) :
     ∃ (k v : UInt32) (dst' : Array SeqNode) (index' scratch' : Array UInt32),
-      seq_merge dst dvv a avv b bvv fuel = some (.Ok k, dst', vvJoin avv bvv) ∧
+      seq_merge dst dvv index a avv b bvv fuel =
+        some (.Ok k, dst', vvJoin avv bvv, marked index) ∧
       live dst' k = (seqUnion a.toList b.toList).toArray ∧
-      seq_index (live dst' k) index scratch fuel = some (.Ok v, index', scratch') ∧
+      seq_index (live dst' k) (marked index) scratch fuel = some (.Ok v, index', scratch') ∧
       v.toNat = (doc (seqUnion a.toList b.toList).toArray).length ∧
       SeqValid (live dst' k) (vvJoin avv bvv) ∧ Indexed (live dst' k) index' ∧
       Depths (live dst' k) index' := by
-  obtain ⟨k, dst', hm, hk, hlive, hvalid, hroot⟩ := seq_merge_valid dst a b dvv avv bvv hd ha hb hdv
-    hav hbv hva hvb hag hfit hslots fuel hf hfv
+  obtain ⟨k, dst', hm, hk, hlive, hvalid, hroot⟩ := seq_merge_valid dst a b dvv avv bvv index hd ha
+    hb hdv hav hbv hi hva hvb hag hfit hslots fuel hf hfv
   have hsz : (live dst' k).size = (seqUnion a.toList b.toList).length := by rw [hlive]; simp
+  have hms : (marked index).size = index.size := Array.size_setIfInBounds
+  have hmc : cap (marked index) = cap index := by unfold cap; rw [hms]
   obtain ⟨v, index', scratch', hix, hv, _, _, hx, hdp⟩ := seq_index_tree hvalid (hroot hra hrb)
-    index scratch hi hs h2 (by rw [hsz]; exact hcap) (by rw [hsz]; exact hscr) fuel
-    (by rw [hsz]; exact hfi)
+    (marked index) scratch (by rw [hms]; exact hi) hs (by rw [hms]; exact h2)
+    (by rw [hsz, hmc]; exact hcap) (by rw [hsz]; exact hscr) fuel (by rw [hsz]; exact hfi)
   exact ⟨k, v, dst', index', scratch', hm, hlive, hix, by rw [hv, hlive], hvalid, hx, hdp⟩
 
-/-- **`seq_merge` does not bound the node count**: a union of more than
-`SEQ_SLOT` (`2^31 - 1`) nodes that fits the destination is stored and
-answered with `Ok`, and the result is not a valid state for any vector,
-because `seq_valid` requires at most `SEQ_SLOT` nodes. (Such a union needs
-sources of `2^30` nodes; no instance is constructed here.) -/
+/-- **`seq_merge` bounds the node count**: a union of more than `SEQ_SLOT`
+(`2^31 - 1`) nodes is refused with `Err(.Full)`, whatever the length of
+the destination, and the nodes, the vector and the index are untouched.
+So `seq_merge` never answers `Ok` for a state with more nodes than
+`seq_valid` allows. -/
 theorem seq_merge_oversize (dst a b : Array SeqNode) (dvv avv bvv : Array UInt64)
+    (index : Array UInt32)
     (hd : dst.size < 2 ^ 32) (ha : a.size < 2 ^ 32) (hb : b.size < 2 ^ 32)
     (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hbv : bvv.size = dvv.size)
-    (hfit : (seqUnion a.toList b.toList).length ≤ dst.size)
+    (hi : index.size < 2 ^ 32)
     (hbig : 2147483647 < (seqUnion a.toList b.toList).length)
     (fuel : Nat) (hf : a.size + b.size < fuel) (hfv : dvv.size < fuel) :
-    ∃ (k : UInt32) (dst' : Array SeqNode),
-      seq_merge dst dvv a avv b bvv fuel = some (.Ok k, dst', vvJoin avv bvv) ∧
-      ∀ vv, ¬ SeqValid (live dst' k) vv := by
-  have hspec := seq_merge_spec dst a b dvv avv bvv hd ha hb hdv hav hbv fuel hf hfv
-  rw [if_pos hfit] at hspec
-  refine ⟨_, _, hspec, fun vv hv => ?_⟩
-  have hs := hv.slots
-  rw [live_splice dst (seqUnion a.toList b.toList) hfit hd] at hs
-  simp at hs
-  omega
+    seq_merge dst dvv index a avv b bvv fuel = some (.Err .Full, dst, dvv, index) := by
+  rw [seq_merge_spec dst a b dvv avv bvv index hd ha hb hdv hav hbv hi fuel hf hfv,
+    if_neg (by omega)]
+
+/-- An `Ok` of `seq_merge` counts at most `SEQ_SLOT` nodes. -/
+theorem seq_merge_ok_slots (dst a b dst' : Array SeqNode) (dvv avv bvv vv' : Array UInt64)
+    (index index' : Array UInt32) (k : UInt32)
+    (hd : dst.size < 2 ^ 32) (ha : a.size < 2 ^ 32) (hb : b.size < 2 ^ 32)
+    (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hbv : bvv.size = dvv.size)
+    (hi : index.size < 2 ^ 32)
+    (fuel : Nat) (hf : a.size + b.size < fuel) (hfv : dvv.size < fuel)
+    (h : seq_merge dst dvv index a avv b bvv fuel = some (.Ok k, dst', vv', index')) :
+    k.toNat = (seqUnion a.toList b.toList).length ∧ k.toNat ≤ 2147483647 ∧
+      k.toNat ≤ dst.size ∧ index' = marked index := by
+  rw [seq_merge_spec dst a b dvv avv bvv index hd ha hb hdv hav hbv hi fuel hf hfv] at h
+  by_cases hcap : (seqUnion a.toList b.toList).length ≤ min dst.size 2147483647
+  · rw [if_pos hcap] at h
+    simp only [Option.some.injEq, Prod.mk.injEq, Result_u32_Error.Ok.injEq] at h
+    obtain ⟨hk, _, _, hx⟩ := h
+    have hkn : k.toNat = (seqUnion a.toList b.toList).length := by
+      rw [← hk]
+      show (UInt32.ofNat _).toNat = _
+      rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    exact ⟨hkn, by omega, by omega, hx.symm⟩
+  · rw [if_neg hcap] at h
+    simp at h
 
 /-- **Merging in either order gives the same state**: for sorted sources
 and destinations the union fits, `seq_merge(a, b)` and `seq_merge(b, a)`
 answer the same count and leave the same live nodes and the same vector,
 so the same document. -/
 theorem seq_merge_comm (d₁ d₂ a b : Array SeqNode) (v₁ v₂ avv bvv : Array UInt64)
+    (x₁ x₂ : Array UInt32)
     (hd₁ : d₁.size < 2 ^ 32) (hd₂ : d₂.size < 2 ^ 32) (ha : a.size < 2 ^ 32) (hb : b.size < 2 ^ 32)
     (hv₁ : v₁.size < 2 ^ 32) (hv₂ : v₂.size = v₁.size) (hav : avv.size = v₁.size)
-    (hbv : bvv.size = v₁.size) (hsa : IdSorted a) (hsb : IdSorted b)
+    (hbv : bvv.size = v₁.size) (hx₁ : x₁.size < 2 ^ 32) (hx₂ : x₂.size < 2 ^ 32)
+    (hsa : IdSorted a) (hsb : IdSorted b)
     (hfit₁ : (seqUnion a.toList b.toList).length ≤ d₁.size)
     (hfit₂ : (seqUnion a.toList b.toList).length ≤ d₂.size)
+    (hslots : (seqUnion a.toList b.toList).length ≤ 2147483647)
     (fuel : Nat) (hf : a.size + b.size < fuel) (hfv : v₁.size < fuel) :
     ∃ (k : UInt32) (x y : Array SeqNode) (vv : Array UInt64),
-      seq_merge d₁ v₁ a avv b bvv fuel = some (.Ok k, x, vv) ∧
-      seq_merge d₂ v₂ b bvv a avv fuel = some (.Ok k, y, vv) ∧
+      seq_merge d₁ v₁ x₁ a avv b bvv fuel = some (.Ok k, x, vv, marked x₁) ∧
+      seq_merge d₂ v₂ x₂ b bvv a avv fuel = some (.Ok k, y, vv, marked x₂) ∧
       live x k = live y k ∧ doc (live x k) = doc (live y k) := by
   have hcomm := seqUnion_comm a.toList b.toList (sorted_toList hsa) (sorted_toList hsb)
-  have h1 := seq_merge_spec d₁ a b v₁ avv bvv hd₁ ha hb hv₁ hav hbv fuel hf hfv
-  have h2 := seq_merge_spec d₂ b a v₂ bvv avv hd₂ hb ha (by omega) (by omega) (by omega) fuel
+  have h1 := seq_merge_spec d₁ a b v₁ avv bvv x₁ hd₁ ha hb hv₁ hav hbv hx₁ fuel hf hfv
+  have h2 := seq_merge_spec d₂ b a v₂ bvv avv x₂ hd₂ hb ha (by omega) (by omega) (by omega) hx₂ fuel
     (by omega) (by omega)
-  rw [if_pos hfit₁] at h1
-  rw [← hcomm, if_pos hfit₂, vvJoin_comm bvv avv (by omega)] at h2
+  rw [if_pos (by omega)] at h1
+  rw [← hcomm, if_pos (by omega), vvJoin_comm bvv avv (by omega)] at h2
   have hl : live (splice d₁ 0 (seqUnion a.toList b.toList))
         (seqUnion a.toList b.toList).length.toUInt32 =
       live (splice d₂ 0 (seqUnion a.toList b.toList))
@@ -1045,41 +1147,165 @@ theorem seq_merge_comm (d₁ d₂ a b : Array SeqNode) (v₁ v₂ avv bvv : Arra
 
 /-- **Merging a state with itself changes nothing**: the live nodes of the
 destination are the source's and the vector is the source's. -/
-theorem seq_merge_idem (dst a : Array SeqNode) (dvv avv : Array UInt64) (hd : dst.size < 2 ^ 32)
-    (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hsa : IdSorted a)
-    (hfit : a.size ≤ dst.size) (fuel : Nat) (hf : a.size + a.size < fuel) (hfv : dvv.size < fuel) :
+theorem seq_merge_idem (dst a : Array SeqNode) (dvv avv : Array UInt64) (index : Array UInt32)
+    (hd : dst.size < 2 ^ 32)
+    (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hi : index.size < 2 ^ 32)
+    (hsa : IdSorted a)
+    (hfit : a.size ≤ dst.size) (hslots : a.size ≤ 2147483647)
+    (fuel : Nat) (hf : a.size + a.size < fuel) (hfv : dvv.size < fuel) :
     ∃ (k : UInt32) (dst' : Array SeqNode),
-      seq_merge dst dvv a avv a avv fuel = some (.Ok k, dst', avv) ∧ k.toNat = a.size ∧
-      live dst' k = a := by
+      seq_merge dst dvv index a avv a avv fuel = some (.Ok k, dst', avv, marked index) ∧
+      k.toNat = a.size ∧ live dst' k = a := by
   have hidem := seqUnion_idem a.toList (sorted_toList hsa)
-  have h1 := seq_merge_spec dst a a dvv avv avv hd (by omega) (by omega) hdv hav hav fuel hf hfv
-  rw [hidem, Array.length_toList, if_pos hfit, vvJoin_idem] at h1
+  have h1 := seq_merge_spec dst a a dvv avv avv index hd (by omega) (by omega) hdv hav hav hi fuel
+    hf hfv
+  rw [hidem, Array.length_toList, if_pos (by omega), vvJoin_idem] at h1
   have hl := live_splice dst a.toList (by rw [Array.length_toList]; exact hfit) hd
   rw [Array.length_toList] at hl
   exact ⟨_, _, h1, size_toUInt32 a (by omega), by rw [hl]⟩
 
-/-! ## A stale index after a real merge -/
+/-! ## The index after a merge -/
 
-/-- **A real `seq_merge` leaves a stale index with an unchanged count**
-(kernel-checked). One replica holds the node visible and has built its
-index; the other holds it deleted. `seq_merge` of the two answers `Ok(1)`,
-the count the index records, and the destination holds the node deleted,
-so the document is empty; the old index still passes the header test of
-the reads: `seq_len` answers 1 and `seq_read` writes the deleted value.
-So such a merge exists, and the rule "rebuild the index after every
-`seq_merge`" cannot be replaced by a comparison of counts. -/
-theorem seq_merge_stale_index :
+/-- **No node count passes the header test of the reads on a marked
+index.** -/
+theorem marked_reads (index : Array UInt32) (count : UInt32) (fuel : Nat) :
+    seq_index_reads count (marked index) fuel = some false := by
+  unfold seq_index_reads seq_capacity
+  simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_some, Option.some.injEq]
+  have hms : (marked index).size = index.size := Array.size_setIfInBounds
+  rw [hms]
+  by_cases h0 : 0 < index.size
+  · have hg : (marked index).getD 0 0 = SEQ_NONE := by
+      show (index.setIfInBounds 0 SEQ_NONE).getD 0 0 = SEQ_NONE
+      rw [getD_set, if_pos ⟨rfl, h0⟩]
+    rw [hg]
+    generalize index.size.toUInt32 = w
+    simp only [SEQ_HEAD, SEQ_NONE]
+    bv_decide
+  · have hz : index.size = 0 := by omega
+    rw [hz]
+    rfl
+
+/-- **No node count and no capacity pass the header test of the mutators
+on a marked index.** -/
+theorem marked_fits (index : Array UInt32) (capacity count : UInt32) (fuel : Nat) :
+    seq_index_fits capacity count (marked index) fuel = some (false, marked index) := by
+  unfold seq_index_fits seq_capacity
+  simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_some, Option.some.injEq,
+    Prod.mk.injEq, and_true]
+  have hms : (marked index).size = index.size := Array.size_setIfInBounds
+  rw [hms]
+  by_cases h0 : 0 < index.size
+  · have hg : (marked index).getD 0 0 = SEQ_NONE := by
+      show (index.setIfInBounds 0 SEQ_NONE).getD 0 0 = SEQ_NONE
+      rw [getD_set, if_pos ⟨rfl, h0⟩]
+    rw [hg]
+    generalize index.size.toUInt32 = w
+    simp only [SEQ_HEAD, SEQ_NONE]
+    bv_decide
+  · have hz : index.size = 0 := by omega
+    rw [hz]
+    rfl
+
+/-- **`seq_len` refuses a marked index**, for any nodes. -/
+theorem seq_len_marked (nodes : Array SeqNode) (index : Array UInt32) (fuel : Nat) :
+    seq_len nodes (marked index) fuel = some (.Err .ShapeMismatch) := by
+  unfold seq_len
+  rw [marked_reads]
+  rfl
+
+/-- **`seq_read` refuses a marked index** and writes nothing, for any
+nodes. -/
+theorem seq_read_marked (nodes : Array SeqNode) (index : Array UInt32) (out : Array UInt64)
+    (fuel : Nat) :
+    seq_read nodes (marked index) out fuel = some (.Err .ShapeMismatch, out) := by
+  unfold seq_read
+  rw [marked_reads]
+  rfl
+
+/-- **`seq_insert` refuses a marked index** and writes nothing. -/
+theorem seq_insert_marked (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64)
+    (index : Array UInt32) (actor position : UInt32) (value : UInt64) (fuel : Nat) :
+    seq_insert nodes count vv (marked index) actor position value fuel =
+      some (.Err .ShapeMismatch, nodes, vv, marked index) := by
+  unfold seq_insert
+  rw [marked_fits]
+  rfl
+
+/-- **`seq_delete` refuses a marked index** and writes nothing. -/
+theorem seq_delete_marked (nodes : Array SeqNode) (count : UInt32) (index : Array UInt32)
+    (position : UInt32) (fuel : Nat) :
+    seq_delete nodes count (marked index) position fuel =
+      some (.Err .ShapeMismatch, nodes, marked index) := by
+  unfold seq_delete
+  rw [marked_fits]
+  rfl
+
+/-- **`seq_apply_delete` refuses a marked index** and writes nothing. -/
+theorem seq_apply_delete_marked (nodes : Array SeqNode) (count : UInt32) (index : Array UInt32)
+    (id_ : UInt64) (fuel : Nat) :
+    seq_apply_delete nodes count (marked index) id_ fuel =
+      some (.Err .ShapeMismatch, nodes, marked index) := by
+  unfold seq_apply_delete
+  rw [marked_fits]
+  rfl
+
+/-- **`seq_apply_insert` refuses a marked index** and writes nothing. -/
+theorem seq_apply_insert_marked (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64)
+    (index : Array UInt32) (node : SeqNode) (fuel : Nat) :
+    seq_apply_insert nodes count vv (marked index) node fuel =
+      some (.Err .ShapeMismatch, nodes, vv, marked index) := by
+  unfold seq_apply_insert
+  rw [marked_fits]
+  rfl
+
+/-- **After a successful `seq_merge` nothing reads through the index it
+was given**, whatever that index held: for every node array, `seq_len`
+and `seq_read` answer `Err(.ShapeMismatch)` on the index the merge
+returns, until `seq_index` rebuilds it (`seq_merge_index`). The mutators
+answer the same (`seq_insert_marked`, `seq_delete_marked`,
+`seq_apply_delete_marked`, `seq_apply_insert_marked`). So a merge that
+changes a deleted bit and no count cannot leave an index that shows the
+deleted element. -/
+theorem seq_merge_marks (dst a b dst' : Array SeqNode) (dvv avv bvv vv' : Array UInt64)
+    (index index' : Array UInt32) (k : UInt32)
+    (hd : dst.size < 2 ^ 32) (ha : a.size < 2 ^ 32) (hb : b.size < 2 ^ 32)
+    (hdv : dvv.size < 2 ^ 32) (hav : avv.size = dvv.size) (hbv : bvv.size = dvv.size)
+    (hi : index.size < 2 ^ 32)
+    (fuel : Nat) (hf : a.size + b.size < fuel) (hfv : dvv.size < fuel)
+    (h : seq_merge dst dvv index a avv b bvv fuel = some (.Ok k, dst', vv', index')) :
+    ∀ (nodes : Array SeqNode) (out : Array UInt64) (f : Nat),
+      seq_len nodes index' f = some (.Err .ShapeMismatch) ∧
+      seq_read nodes index' out f = some (.Err .ShapeMismatch, out) := by
+  obtain ⟨_, _, _, hx⟩ := seq_merge_ok_slots dst a b dst' dvv avv bvv vv' index index' k hd ha hb
+    hdv hav hbv hi fuel hf hfv h
+  subst hx
+  intro nodes out f
+  exact ⟨seq_len_marked nodes index f, seq_read_marked nodes index out f⟩
+
+/-- **The merge that used to leave a stale index** (kernel-checked). One
+replica holds the node visible and has built its index; the other holds it
+deleted. `seq_merge` of the two answers `Ok(1)`, the count the index
+recorded, and the destination holds the node deleted, so the document is
+empty. The index comes back marked: `seq_len` and `seq_read` refuse it,
+and after `seq_index` they answer the empty document. -/
+theorem seq_merge_marks_instance :
     (seq_index #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 1 }]
         (Array.replicate 6 0) (Array.replicate 8 0) 40).map (·.2.1) = some #[1, 1, 0, 1, 0, 1] ∧
-    seq_merge #[default] #[0]
+    seq_merge #[default] #[0] #[1, 1, 0, 1, 0, 1]
         #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 1 }] #[1]
         #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] #[1] 40 =
-      some (.Ok 1, #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }], #[1]) ∧
+      some (.Ok 1, #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }], #[1],
+        #[4294967295, 1, 0, 1, 0, 1]) ∧
     doc #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] = [] ∧
-    seq_len #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] #[1, 1, 0, 1, 0, 1] 8 =
-      some (.Ok 1) ∧
-    seq_read #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] #[1, 1, 0, 1, 0, 1]
-        #[0] 8 = some (.Ok 1, #[7]) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
+    seq_len #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }]
+        #[4294967295, 1, 0, 1, 0, 1] 8 = some (.Err .ShapeMismatch) ∧
+    seq_read #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }]
+        #[4294967295, 1, 0, 1, 0, 1] #[0] 8 = some (.Err .ShapeMismatch, #[0]) ∧
+    ((seq_index #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }]
+        #[4294967295, 1, 0, 1, 0, 1] (Array.replicate 8 0) 40).bind (fun r =>
+      seq_read #[{ id_ := 1, parent := 0, right := 0, value := 7, flags := 3 }] r.2.1 #[0] 8)) =
+      some (.Ok 0, #[0]) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> decide +kernel
 
 end Oak.Stdlib.Crdt.SeqRefinement

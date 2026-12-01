@@ -214,13 +214,13 @@ theorem dots_merge_failure_frame (dst a b out : Array Dotted)
       subst hp
       simp at hfin
 
-/-- **A failed `seq_merge` leaves the destination nodes and vector
+/-- **A failed `seq_merge_nodes` leaves the destination nodes and vector
 unchanged**: both checks precede the first store. -/
-theorem seq_merge_failure_frame (dst a b out : Array SeqNode) (dst_vv a_vv b_vv out_vv : Array UInt64)
-    (fuel : Nat) (e : Error)
-    (h : seq_merge dst dst_vv a a_vv b b_vv fuel = some (.Err e, out, out_vv)) :
+theorem seq_merge_nodes_failure_frame (dst a b out : Array SeqNode)
+    (dst_vv a_vv b_vv out_vv : Array UInt64) (fuel : Nat) (e : Error)
+    (h : seq_merge_nodes dst dst_vv a a_vv b b_vv fuel = some (.Err e, out, out_vv)) :
     out = dst ∧ out_vv = dst_vv ∧ (e = .ShapeMismatch ∨ e = .Full) := by
-  unfold seq_merge at h
+  unfold seq_merge_nodes at h
   simp only [Option.bind_eq_bind] at h
   split at h
   · simp at h
@@ -243,5 +243,27 @@ theorem seq_merge_failure_frame (dst a b out : Array SeqNode) (dst_vv a_vv b_vv 
       simp at hp
       subst hp
       simp at hfin
+
+/-- **A failed `seq_merge` leaves the destination nodes, the vector and the
+index unchanged**: the index is written only after the merge of the nodes
+has succeeded. -/
+theorem seq_merge_failure_frame (dst a b out : Array SeqNode) (dst_vv a_vv b_vv out_vv : Array UInt64)
+    (index out_index : Array UInt32) (fuel : Nat) (e : Error)
+    (h : seq_merge dst dst_vv index a a_vv b b_vv fuel = some (.Err e, out, out_vv, out_index)) :
+    out = dst ∧ out_vv = dst_vv ∧ out_index = index ∧ (e = .ShapeMismatch ∨ e = .Full) := by
+  unfold seq_merge at h
+  simp only [Option.bind_eq_bind] at h
+  rcases Option.bind_eq_some_iff.mp h with ⟨⟨r, d, v⟩, hn, hfin⟩
+  cases r with
+  | Err e' =>
+    simp at hfin
+    obtain ⟨he, hd, hv, hx⟩ := hfin
+    subst he hd hv hx
+    obtain ⟨h1, h2, h3⟩ := seq_merge_nodes_failure_frame dst a b _ dst_vv a_vv b_vv _ fuel _ hn
+    exact ⟨h1, h2, rfl, h3⟩
+  | Ok k =>
+    exfalso
+    simp only [Option.pure_def, Option.bind_some] at hfin
+    split at hfin <;> simp at hfin
 
 end Oak.Stdlib.Crdt
