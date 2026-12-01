@@ -1545,15 +1545,32 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
       base: u32 = w[at + u32(4)]
       is_float_call ? {
         code: u32 = w[at + u32(5)]
+        // The widest float argument's type: a narrower one widens exactly
+        // first (docs/spec/20-types.md section 11.3.4; asm/floats_lowering.go
+        // floatArgumentWidth), a float conversion node over it, as an f32
+        // beside an f64 in an operator does. Read at the wider width, its
+        // pattern was zero-extended, not converted.
         float_type: u32 = NONE
         k: u32 = 0
         while k < nargs {
           argt: u32 = sn_type(s, w, w[s.acc_at + base + k])
-          (float_type == NONE && ty_float(s, w, argt)) ? { float_type = argt } | { }
+          (ty_float(s, w, argt) && (float_type == NONE || ty_word(s, w, argt, u32(7)) > ty_word(s, w, float_type, u32(7)))) ? { float_type = argt } | { }
+          k = k + u32(1)
+        }
+        k = 0
+        while k < nargs && float_type != NONE {
+          arg: u32 = w[s.acc_at + base + k]
+          argt: u32 = sn_type(s, w, arg)
+          (ty_float(s, w, argt) && ty_word(s, w, argt, u32(7)) < ty_word(s, w, float_type, u32(7))) ? {
+            w[s.acc_at + base + k] = sr_emit(s, w, SYN_FLOATCONV, ty_word(s, w, float_type, u32(7)), u32(0), arg, u32(1), u32(0), u32(0), float_type)
+          } | { }
           k = k + u32(1)
         }
         nargs != float_intrinsic_arity(code) ? { sr_fail(s, w, u32(117)) } | {
-          typ: u32 = (code >= FI_IS_NAN && code <= FI_TOTAL_ORDER) ? { sr_bool_type(s, w) } | { float_type }
+          // With no typed argument the call is an f64, as the checker types
+          // it (docs/spec/20-types.md section 11.3.2): beside an f32 it widens
+          // the f32, `x == sqrt(2.0)` comparing at f64.
+          typ: u32 = (code >= FI_IS_NAN && code <= FI_TOTAL_ORDER) ? { sr_bool_type(s, w) } | { float_type == NONE ? { sr_scalar_type(s, w, u32(64), u32(0), u32(1)) } | { float_type } }
           list: u32 = acc_list(s, w, base)
           sr_deliver(s, w, sr_emit(s, w, SYN_FLOATCALL, code, list, nargs, u32(0), u32(0), u32(0), typ))
         }

@@ -466,9 +466,6 @@ prove	f8e4m3_round_f32(f32)	open 76/416
 prove	f8e4m3_saturating_f32(f32)	open 10/416
 prove	f8e5m2_round_f32(f32)	open 10/686
 prove	f8e5m2_saturating_f32(f32)	open 10/686
-prove	is_finite(0x1p1000)	open 1/1
-prove	is_infinite(0x1p1000)	open 1/1
-prove	is_normal(0x1p-130)	open 1/1
 prove-go	bf16_round_f32(f32)	open 10/488
 prove-go	f16_round_f32(f32)	open 10/686
 prove-go	f8e4m3_round_f32(f32)	open 76/416
