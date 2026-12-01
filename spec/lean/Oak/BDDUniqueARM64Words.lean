@@ -1,6 +1,11 @@
 -- Generated from the selected AArch64 mk in TestBDDUniqueARM64KeyWords.
 namespace Oak.BDDUnique.ARM64Key
 
+def entryWords : List (BitVec 32) :=
+  [0xd10143ff, 0xa90053f3, 0xa9015bf5, 0xa90263f7, 0xa9036bf9, 0xf90023fb,
+   0xaa0003f3, 0xaa0103f4, 0x2a0203f5, 0x2a1f03e9, 0x6b05009f, 0x54000081,
+   0x2a0403ea, 0x2a0a03e9, 0x14000079]
+
 def words : List (BitVec 32) :=
   [0x120000a6, 0x4a060087, 0x4a0600b6, 0x528f362a, 0x72b3c6ea, 0x1b0a7c77,
    0x52994eeb, 0x72b0bd6b, 0x1b0b7cea, 0x4a0a02f7, 0x5295c7ab, 0x72b8564b,

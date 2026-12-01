@@ -35,7 +35,7 @@ def holds (cc : Condition) (a b : UInt32) : Bool := match cc with
 private def destination (pc : Nat) (displacement : Int) : Option Nat :=
   (Int.ofNat pc + displacement).toNat?
 
-private def decodeAt (image : Array (BitVec 32)) (pc : Nat) : Option Op := do
+def decodeAt (image : Array (BitVec 32)) (pc : Nat) : Option Op := do
   let w ← image[pc]?
   let d := w.extractLsb' 0 5
   let a := w.extractLsb' 5 5
