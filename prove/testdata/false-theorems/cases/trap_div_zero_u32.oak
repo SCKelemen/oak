@@ -1,0 +1,5 @@
+// Division traps at y = 0, which nothing excludes, at 32 bits.
+// theorem: f_w_div
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_div: theorem (x: u32, y: u32) { x / y <= x }

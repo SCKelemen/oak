@@ -1,0 +1,12 @@
+// The counter reaches 3, so the invariant fails at a reachable state,
+// n = 2.
+// theorem: too_tight
+// go: refuted
+Step: protocol = {
+  data { n: u8 }
+  init { n: u8(0) }
+  initial Run
+  inc: Run -> Run when data.n < u8(3) then { data.n = data.n + u8(1) }
+}
+too_tight: theorem (s: StepState, d: StepData) { d.n < u8(2) }
+main: (): i32 = 0

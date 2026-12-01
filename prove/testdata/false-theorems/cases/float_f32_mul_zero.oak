@@ -1,0 +1,5 @@
+// Infinity times zero is a NaN, not zero.
+// theorem: f_f_mul_zero
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_mul_zero: theorem (x: f32) { x * f32_bits_u32(u32(0)) == f32_bits_u32(u32(0)) }

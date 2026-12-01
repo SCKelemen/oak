@@ -1,0 +1,7 @@
+// The division is under a binder that reaches 0, and traps there. Every
+// domain is a byte, so the claim is enumerated.
+// theorem: f_q_trap
+// go: open
+// probe: prove-engine/bat/h_quant.oak
+// probe: prove-engine/bat/qtrap.oak
+f_q_trap: theorem (y: u8) { forall (x: u8) { y / x <= y } }

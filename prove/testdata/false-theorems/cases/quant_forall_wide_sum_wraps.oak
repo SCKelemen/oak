@@ -1,0 +1,5 @@
+// The sum under the binder wraps at 32 bits: y = 4294967295, x = 1.
+// theorem: f_q_wide_forall
+// go: refuted
+// probe: prove-engine/bat/h_quant.oak
+f_q_wide_forall: theorem (y: u32) { forall (x: u8) { u32(x) + y >= y } }

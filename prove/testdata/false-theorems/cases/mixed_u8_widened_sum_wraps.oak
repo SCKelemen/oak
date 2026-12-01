@@ -1,0 +1,5 @@
+// The sum is made at 32 bits and wraps there: 1 + 4294967295 is 0.
+// theorem: f_u32_wrap_cmp
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_u32_wrap_cmp: theorem (x: u8) { u32(x) + u32(0xFFFFFFFF) >= u32(x) }

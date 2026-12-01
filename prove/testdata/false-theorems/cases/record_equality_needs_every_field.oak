@@ -1,0 +1,6 @@
+// Two records with the same x and different y are not equal.
+// theorem: f_rec_eq
+// go: refuted
+// probe: prove-engine/bat/i_loops.oak
+P2: type = struct { x: u32, y: u32 }
+f_rec_eq: theorem (p: P2, q: P2) { p.x != q.x || p == q }

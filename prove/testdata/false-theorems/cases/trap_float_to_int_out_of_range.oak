@@ -1,0 +1,7 @@
+// The truncating conversion traps outside the i32 range, and for a NaN.
+// theorem: total
+// go: refuted
+// probe: redteam-arith-types/repro/r23_trunc_trap_theorem.oak
+pub cut: (x: f64): i32 = i32_trunc_f64(x)
+
+total: theorem (x: f64) { cut(x) == cut(x) }

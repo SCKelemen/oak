@@ -1,0 +1,6 @@
+// The least i32 divided by -1 wraps to itself, so the quotient is not
+// positive.
+// theorem: t
+// go: refuted
+t: theorem (x: i32) { x >= i32(0) || (x / i32(-1)) > i32(0) }
+main: (): i32 = 0

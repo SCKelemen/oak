@@ -1,0 +1,13 @@
+// The claim reads a global that a function writes: it is 0 at the start
+// and 1 after a call of bump.
+// theorem: fresh
+// go: open
+// probe: prove-engine/bat/o_state.oak
+counter: u32 = 0
+
+bump: (): u32 {
+  counter = counter + u32(1)
+  counter
+}
+
+fresh: theorem (x: u8) { counter == u32(1) || x == x + u8(1) }

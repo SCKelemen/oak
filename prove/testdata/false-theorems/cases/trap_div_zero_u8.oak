@@ -1,0 +1,5 @@
+// Division traps at y = 0, which nothing excludes.
+// theorem: f_div_any
+// go: refuted
+// probe: prove-engine/bat/b_shift_div.oak
+f_div_any: theorem (x: u8, y: u8) { x / y <= x }

@@ -1,0 +1,6 @@
+// Division of a u32 by a zero constant traps for every x.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (x: u32) { (x / u32(0)) == u32(0) }
+main: (): i32 = 0

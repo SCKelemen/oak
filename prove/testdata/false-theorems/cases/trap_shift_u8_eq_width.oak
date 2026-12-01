@@ -1,0 +1,6 @@
+// A shift by the operand's width traps, and the guard admits s = 8.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (x: u8, s: u8) { s != u8(8) || (x << s) == u8(0) }
+main: (): i32 = 0

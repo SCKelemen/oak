@@ -1,0 +1,5 @@
+// Division by 7 drops the remainder: 1 / 7 * 7 is 0.
+// theorem: f_w_divmul
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_divmul: theorem (x: u32) { (x / u32(7)) * u32(7) == x }
