@@ -251,6 +251,7 @@ read_final_words: (words: [*]u32, start: u32): Bool {
 
 solve_one: (l: Layout, mem: [*]u32, p: []u32, index: u32, lowered: u32): () {
   status: u32 = solve(l, mem, p)
+  status == STATUS_CANCELLED ? { return }
   nodes: u32 = node_count(l, mem)
   status != STATUS_REFUTED ? {
     report_counts(index, status, nodes, lowered, u32(0))
@@ -1089,6 +1090,7 @@ solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_r
     released_t: c.Ptr = c.disown(tbuf)
     released_b: c.Ptr = c.disown(bbuf)
   }
+  status == STATUS_CANCELLED ? { return }
   // Past the budget, the control skeleton (skeleton_in_oak): a proof there
   // is a proof of the theorem, reported as STATUS_SKELETON_PROVEN.
   skeleton: [2]u32

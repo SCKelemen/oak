@@ -20,10 +20,10 @@ unsigned byte division for runtime divisors. The 288-state two-phase-commit
 fixture exercises finite closure for three participants. Its bad property
 has a replayable trace. [Merged arithmetic work](https://github.com/SCKelemen/oak/pull/1176) · [Evidence contract](../spec/125-verification.md#replayable-safety-evidence) · [Protocol replay tests](../../prove/evidence_test.go)
 
-The next deliverable should be a release test for the evidence Oak already
-accepts. After that, the critical dependency is a proof connecting the typed
-source reader to the clauses actually consumed by the checker. The order
-below applies the existing S01–S15 gates to this baseline.
+The checked-in replay corpus covers evidence v1–v10. The next dependency
+is a proof connecting the typed source reader to the clauses actually
+consumed by the checker. The order below applies the existing S01–S15
+gates to this baseline.
 
 For the first release, keep exact runtime division at `u8` and use finite
 closure for fixed-size array protocols such as two-phase commit. Treat
@@ -39,13 +39,16 @@ needs its own source semantics, evidence and refusal cases.
 | 4. Qualify failures and shipped executables (S02, S03, S09–S13) | Start malformed-input, allocation, cancellation and reproducible-build work alongside the semantics proof. Once verdict checking is complete, connect the checker entry point to each produced binary and run the whole solver on ARM64, RV64 and Wasm. | A truncated proof, exhausted budget, interrupted worker or stale cache entry cannot produce an accepted verdict. Clean builds reproduce the recorded artifact hashes. Each target executes the same positive, negative and refusal corpus with its target, backend and toolchain recorded. |
 | 5. Qualify cost and publish one candidate (S14, S15) | Set per-target time and memory budgets on compiler obligations, protocol checks and synthetic SAT cases. Record solve plus replay time, proof bytes, peak memory and verdict coverage. Attach the proofs, artifacts, CI runs and remaining trust assumptions to one candidate revision. | Each required gate has reviewed completion evidence for that revision in the [requirements ledger](../proofs/selfhost-solver-v1-requirements.json). A missing target run or unexplained skip keeps the release open. |
 
-**First PR.** Collect one genuine archived certificate per evidence version
-in the repository and wire them into the existing CLI replay test. Give the
-unreachable-cycle and two-phase-commit fixtures explicit verdict and evidence-kind
-expectations. Compare the v9 byte-division protocol's three obligations with
-v10's six, then remove a preservation obligation and check that replay rejects
-it. This gives the source-to-CNF work a compatibility test independent of the
-current producer. [CLI replay harness](../../prove_evidence_test.go) · [Versioned protocol tests](../../prove/scalar_division_test.go)
+**Replay baseline.** The CLI tests replay thirteen saved records covering all
+ten evidence versions and all four evidence kinds. The v9 and v10 byte-division
+records share a source file. CI checks the extra v10 preservation obligation
+and rejects changed widths, guards and source hashes. The release gates still
+require candidate-specific evidence. [CLI tests](../../prove_evidence_test.go) · [Mode and operation profile](../spec/125-verification.md#replayable-safety-evidence)
+
+**Next PR.** Connect the checked AST for unsigned widening, wrapping addition
+and comparison to the source terms used in the translation obligation. Use the
+two widening laws and a guarded trap from step 2 as acceptance cases. This is
+the first dependency of the whole source-to-CNF proof.
 
 **Experiments.** Keep vivification opt-in. The existing trial grew proofs on
 all three compiler obligations and found no end-to-end speedup. Reconsider

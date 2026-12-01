@@ -466,16 +466,17 @@ terminal_case: (op: u32, x: u32, y: u32): u32 {
   }
 }
 
+cache_slot: (l: Layout, op: u32, x: u32, y: u32): u32 = l.cache_at + (hash3(op, x, y) & l.cmask) * u32(4)
+
 cache_get: (l: Layout, mem: [*]u32, op: u32, x: u32, y: u32): u32 {
-  e: u32 = l.cache_at + (hash3(op, x, y) & l.cmask) * u32(4)
+  e: u32 = cache_slot(l, op, x, y)
   (mem[e] == ((op << u32(28)) | x) && mem[e + u32(1)] == y) ? { mem[e + u32(2)] } | { NONE }
 }
 
-cache_put: (l: Layout, mem: [*]u32, op: u32, x: u32, y: u32, r: u32): () {
-  e: u32 = l.cache_at + (hash3(op, x, y) & l.cmask) * u32(4)
-  mem[e] = (op << u32(28)) | x
-  mem[e + u32(1)] = y
-  mem[e + u32(2)] = r
+cache_put: (slot: u32, mem: [*]u32, op: u32, x: u32, y: u32, r: u32): () {
+  mem[slot] = (op << u32(28)) | x
+  mem[slot + u32(1)] = y
+  mem[slot + u32(2)] = r
 }
 
 push_frame: (l: Layout, mem: [*]u32, sp: u32, op: u32, x: u32, y: u32): () {
@@ -602,7 +603,7 @@ bdd_apply: (l: Layout, mem: [*]u32, op: u32, x0: u32, y0: u32): u32 {
             }
           } | {
             r: u32 = mk(l, mem, mem[f + u32(4)], mem[f + u32(7)], result)
-            cache_put(l, mem, op, x, y, r)
+            cache_put(cache_slot(l, op, x, y), mem, op, x, y, r)
             sp = sp - u32(1)
             result = r
           }
@@ -815,7 +816,7 @@ restrict_run: (l: Layout, mem: [*]u32, e0: u32, v: u32, value: u32): u32 {
         }
       } | {
         r: u32 = mk(l, mem, mem[l.var_at + idx], mem[f + u32(2)], mem[f + u32(3)])
-        cache_put(l, mem, OP_RESTRICT, e, key, r)
+        cache_put(cache_slot(l, OP_RESTRICT, e, key), mem, OP_RESTRICT, e, key, r)
         sp = sp - u32(1)
         result = r
         restrict_deliver(l, mem, sp, r)
@@ -1241,6 +1242,7 @@ leaf_variable: (p: []u32, leaf: u32, bit: u32): u32 = p[HEADER_WORDS + leaf * LE
 // this helper, so all flattened map offsets have already been bounded.
 // A 1024-word bitmap checks a 32768-ID window in one scan. Large maps
 // start with the low window and record the bounds of the remaining IDs.
+// If those IDs arrive in strict order, they are already known to be distinct.
 // Wider sparse ranges use the same scratch as a hash table. If it fills,
 // both halves are checked independently, retaining all IDs in an odd split.
 // Oak.ProblemVariableWindows proves the bitmap identity and split coverage.
@@ -1255,6 +1257,8 @@ problem_variables_valid: (p: []u32): Bool {
   width: u32 = first_window ? { u32(32768) } | { CNF_VAR_KEY }
   sparse_min: u32 = CNF_VAR_KEY
   sparse_max: u32 = 0
+  ascending: Bool = true
+  descending: Bool = true
   depth: u32 = 0
   done: Bool = false
   ok: Bool = true
@@ -1291,8 +1295,8 @@ problem_variables_valid: (p: []u32): Bool {
               used = used + u32(1)
             }
           } | first_window ? {
-            v < sparse_min ? { sparse_min = v }
-            v > sparse_max ? { sparse_max = v }
+            v < sparse_min ? { sparse_min = v } | { descending = false }
+            v > sparse_max ? { sparse_max = v } | { ascending = false }
           }
         }
       } | { }
@@ -1300,7 +1304,7 @@ problem_variables_valid: (p: []u32): Bool {
     }
     first_window ? {
       first_window = false
-      done = sparse_min == CNF_VAR_KEY
+      done = ascending || descending
       !done ? {
         start = sparse_min
         width = sparse_max - sparse_min + u32(1)
@@ -1331,20 +1335,20 @@ problem_variables_valid: (p: []u32): Bool {
 // themselves describe live storage. Extra backing words are allowed.
 problem_shape_valid: (l: Layout, p: []u32): Bool {
   ok: Bool = false
-  len(p) >= HEADER_WORDS ? {
+  len(p) >= HEADER_WORDS && !stream_cancelled ? {
     n: u32 = problem_terms(p)
     leaves: u32 = problem_leaves(p)
     roots: u32 = problem_roots(p)
     words: u64 = u64(HEADER_WORDS) + u64(leaves) * u64(LEAF_WORDS) + u64(n) * u64(TERM_WORDS) + u64(roots) + u64(problem_select_slots(p)) * u64(64)
     ok = roots > u32(0) && words <= u64(len(p)) && l.selects_at >= l.bits_at && u64(n) * u64(64) <= u64(l.selects_at - l.bits_at)
     leaf: u32 = 0
-    while leaf < leaves && ok {
+    while leaf < leaves && ok && !cancel_tick() {
       width: u32 = leaf_width(p, leaf)
       ok = width > u32(0) && width <= u32(64)
       leaf = leaf + u32(1)
     }
     t: u32 = 0
-    while t < n && ok {
+    while t < n && ok && !cancel_tick() {
       kind: u32 = term_kind(p, t)
       width: u32 = term_width(p, t)
       op: u32 = term_op(p, t)
@@ -1370,13 +1374,13 @@ problem_shape_valid: (l: Layout, p: []u32): Bool {
       t = t + u32(1)
     }
     r: u32 = 0
-    while r < roots && ok {
+    while r < roots && ok && !cancel_tick() {
       ok = p[roots_at(p) + r] < n
       r = r + u32(1)
     }
-    ok ? { ok = problem_variables_valid(p) } | { }
+    ok && !stream_cancelled ? { ok = problem_variables_valid(p) } | { }
   } | { }
-  ok
+  ok && !stream_cancelled
 }
 
 // A constant shift count reduced modulo the width (the machine's rule).
@@ -1568,13 +1572,13 @@ blast_term_kind: (l: Layout, mem: [*]u32, p: []u32, t: u32, kind: u32): Bool {
   ok
 }
 
-// solve_roots reads the roots of a fully blasted problem: every trap root
-// must be the false node and the claim root (the last) the true node.
-solve_roots: (l: Layout, mem: [*]u32, p: []u32): u32 {
+// Read a range of a fully blasted problem. Only the last root of the
+// whole problem is a claim; all other roots must be false.
+solve_root_range: (l: Layout, mem: [*]u32, p: []u32, first: u32, end: u32): u32 {
   status: u32 = STATUS_PROVEN
   roots: u32 = problem_roots(p)
-  r: u32 = 0
-  while r < roots {
+  r: u32 = first
+  while r < end {
     root: u32 = p[roots_at(p) + r]
     bit: u32 = mem[l.bits_at + root * u32(64)]
     want: u32 = r + u32(1) == roots ? { BDD_TRUE } | { BDD_FALSE }
@@ -1584,18 +1588,39 @@ solve_roots: (l: Layout, mem: [*]u32, p: []u32): u32 {
   status
 }
 
+solve_roots: (l: Layout, mem: [*]u32, p: []u32): u32 =
+  solve_root_range(l, mem, p, u32(0), problem_roots(p))
+
+// Keep bitmap I/O outside the root comparison. The first root in each
+// batch consumes one tick here. The rest end before the next bitmap read.
+finish_roots: (l: Layout, mem: [*]u32, p: []u32): u32 {
+  stream_cancelled ? { return STATUS_CANCELLED }
+  !stream_cancel_enabled ? { return solve_roots(l, mem, p) }
+  roots: u32 = problem_roots(p)
+  first: u32 = 0
+  status: u32 = STATUS_PROVEN
+  while first < roots && !cancel_tick() {
+    room: u32 = u32(4096) - stream_cancel_ticks
+    count: u32 = roots - first < room ? { roots - first } | { room }
+    end: u32 = first + count
+    solve_root_range(l, mem, p, first, end) == STATUS_REFUTED ? { status = STATUS_REFUTED }
+    stream_cancel_ticks = stream_cancel_ticks + (count - u32(1))
+    first = end
+  }
+  stream_cancelled ? { STATUS_CANCELLED } | { status }
+}
+
 // solve blasts every term and reads the roots.
 solve: (l: Layout, mem: [*]u32, p: []u32): u32 {
   solver_init(l, mem)
   supported: Bool = problem_shape_valid(l, p)
   n: u32 = supported ? { problem_terms(p) } | { u32(0) }
   t: u32 = 0
-  while t < n && supported && !exceeded(l, mem) && !stream_cancelled {
-    ignored_cancel: Bool = cancel_tick()
+  while t < n && supported && !exceeded(l, mem) && !cancel_tick() {
     supported = blast_term(l, mem, p, t)
     t = t + u32(1)
   }
-  stream_cancelled ? { STATUS_CANCELLED } | { !supported ? { STATUS_UNSUPPORTED } | { exceeded(l, mem) ? { STATUS_EXCEEDED } | { solve_roots(l, mem, p) } } }
+  stream_cancelled ? { STATUS_CANCELLED } | { !supported ? { STATUS_UNSUPPORTED } | { exceeded(l, mem) ? { STATUS_EXCEEDED } | { finish_roots(l, mem, p) } } }
 }
 
 // The outcome of a race: the status, which variant decided (NONE when
@@ -1614,6 +1639,10 @@ solve_begin: (l: Layout, mem: [*]u32): () {
 
 solve_resume: (l: Layout, mem: [*]u32, p: []u32, quantum: u32): u32 {
   status: u32 = mem[l.state_at + STATE_STATUS]
+  status == STATUS_RUNNING && quantum > u32(0) && stream_cancelled ? {
+    mem[l.state_at + STATE_STATUS] = STATUS_CANCELLED
+    return STATUS_CANCELLED
+  }
   (status == STATUS_RUNNING && quantum > u32(0) && mem[l.state_at + STATE_TERM] == u32(0)) ? {
     !problem_shape_valid(l, p) ? {
       status = stream_cancelled ? { STATUS_CANCELLED } | { STATUS_UNSUPPORTED }
@@ -1625,7 +1654,7 @@ solve_resume: (l: Layout, mem: [*]u32, p: []u32, quantum: u32): u32 {
     mem[l.state_at + STATE_PAUSED] = u32(0)
     t: u32 = mem[l.state_at + STATE_TERM]
     terms: u32 = 0
-    while t < problem_terms(p) && status == STATUS_RUNNING && !paused(l, mem) && terms < quantum {
+    while t < problem_terms(p) && status == STATUS_RUNNING && !paused(l, mem) && terms < quantum && !cancel_tick() {
       // Bound constant terms independently of recursive BDD transitions.
       terms = terms + u32(1)
       {
@@ -1642,7 +1671,7 @@ solve_resume: (l: Layout, mem: [*]u32, p: []u32, quantum: u32): u32 {
         }
       }
     }
-    (status == STATUS_RUNNING && t == problem_terms(p)) ? { status = solve_roots(l, mem, p) } | { }
+    (status == STATUS_RUNNING && t == problem_terms(p)) ? { status = finish_roots(l, mem, p) } | { }
     stream_cancelled ? { status = STATUS_CANCELLED } | { }
     mem[l.state_at + STATE_STATUS] = status
   } | { }
@@ -1681,6 +1710,7 @@ solve_race_scheduled: (l: Layout, m0: [*]u32, p0: []u32, m1: [*]u32, p1: []u32, 
       (s2 == STATUS_PROVEN || s2 == STATUS_REFUTED) ? { winner = u32(2) } | { }
     } | { }
   }
+  stream_cancelled ? { return Race { status: STATUS_CANCELLED, winner: NONE, nodes: u32(0) } }
   winner == u32(0) ? { Race { status: s0, winner: u32(0), nodes: node_count(l, m0) } } | {
     winner == u32(1) ? { Race { status: s1, winner: u32(1), nodes: node_count(l, m1) } } | {
       winner == u32(2) ? { Race { status: s2, winner: u32(2), nodes: node_count(l, m2) } } | {

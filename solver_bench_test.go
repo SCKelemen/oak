@@ -142,6 +142,46 @@ func BenchmarkOakSAT(b *testing.B) {
 	benchmarkSAT(b, solver, false)
 }
 
+// Time admission through a fresh CNF worker. The single true constant
+// keeps solving trivial while every active leaf ID still needs checking.
+func BenchmarkOakOrderedVariableMap(b *testing.B) {
+	solver := os.Getenv("OAK_SAT_BENCH_BINARY")
+	if solver == "" {
+		var err error
+		solver, err = oakSolverBinary()
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	const leaves = 1024
+	for _, direction := range []string{"ascending", "descending"} {
+		b.Run(direction, func(b *testing.B) {
+			problem := []uint32{1, leaves, 1, 2000000, 0, 0, 0, 0}
+			for leaf := range leaves {
+				problem = append(problem, 64)
+				for bit := range 64 {
+					index := leaf*64 + bit
+					if direction == "descending" {
+						index = leaves*64 - 1 - index
+					}
+					problem = append(problem, uint32(32768+6001*index))
+				}
+			}
+			problem = append(problem, 1, 0, 1, 0, 0, 0, 1, 0, 0)
+			input := encodeSolverTestWords(append([]uint32{uint32(len(problem)), 2000000, 256, 0}, problem...))
+			b.SetBytes(int64(len(input)))
+			for b.Loop() {
+				cmd := exec.CommandContext(b.Context(), solver)
+				cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE=")
+				cmd.Stdin = bytes.NewReader(input)
+				if out, err := cmd.Output(); err != nil || string(out) != "s CONSTANT 1\n" {
+					b.Fatalf("CNF worker returned %q, err %v", out, err)
+				}
+			}
+		})
+	}
+}
+
 // Measure the prebuilt Oak clause engine through the production protocol.
 // Check a reference record with both checkers and require identical stdout
 // and certificate bytes on every timed run.

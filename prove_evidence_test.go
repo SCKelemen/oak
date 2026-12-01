@@ -2,15 +2,145 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/prove"
 )
+
+func readArchivedEvidence(t *testing.T, path string) prove.Evidence {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ev prove.Evidence
+	if err := json.Unmarshal(raw, &ev); err != nil {
+		t.Fatal(err)
+	}
+	return ev
+}
+
+func TestArchivedEvidenceReplay(t *testing.T) {
+	t.Setenv("OAK_SAT_SOLVER", filepath.Join(t.TempDir(), "missing-solver"))
+	const fixtures = "prove/testdata/"
+	const commitProtocol = "golden/quint/two_phase_commit.oak"
+	for _, tc := range []struct {
+		archive, source, property, kind, detail string
+		exit                                    int
+	}{
+		{"guarded-shift-protocol-v1", fixtures + "guarded-shift-protocol.oak", "consistent", "induction", "checked induction proof (3 obligations)", 0},
+		{"guarded-shift-protocol-v2", fixtures + "guarded-shift-protocol.oak", "consistent", "induction", "checked induction proof (6 obligations)", 0},
+		{"scalar-conversions-v3", fixtures + "scalar-conversions.oak", "signed_boundary", "scalar", "replayed source counterexample x=-128", 1},
+		{"scalar-saturation-v4", fixtures + "scalar-saturation.oak", "clamp_signed", "scalar", "checked scalar proof (2 obligations)", 0},
+		{"scalar-overflow-v5", fixtures + "scalar-overflow.oak", "guarded_increment", "scalar", "checked scalar proof (2 obligations)", 0},
+		{"scalar-product-v6", fixtures + "scalar-product.oak", "guarded_double", "scalar", "checked scalar proof (2 obligations)", 0},
+		{"power-of-two-division-protocol-v7", fixtures + "power-of-two-division-protocol.oak", "consistent", "induction", "checked induction proof (6 obligations)", 0},
+		{"signed-division-protocol-v8", fixtures + "signed-division-protocol.oak", "nonpositive", "induction", "checked induction proof (3 obligations)", 0},
+		{"unsigned-byte-division-protocol-v9", fixtures + "unsigned-byte-division-protocol.oak", "bounded", "induction", "checked induction proof (3 obligations)", 0},
+		{"unsigned-byte-division-protocol-v10", fixtures + "unsigned-byte-division-protocol.oak", "bounded", "induction", "checked induction proof (6 obligations)", 0},
+		{"unreachable-cycle-v10", fixtures + "unreachable-cycle.oak", "bounded", "closure", "checked closure of 2 reachable states", 0},
+		{"two-phase-commit-closure-v10", commitProtocol, "consistency", "closure", "checked closure of 288 reachable states", 0},
+		{"two-phase-commit-trace-v10", commitProtocol, "never_all_committed", "trace", "replayed violation at Committed", 1},
+	} {
+		t.Run(tc.archive, func(t *testing.T) {
+			path := fixtures + tc.archive + ".json"
+			ev := readArchivedEvidence(t, path)
+			if !strings.HasSuffix(tc.archive, fmt.Sprintf("-v%d", ev.Version)) || ev.Kind != tc.kind {
+				t.Fatalf("archive contains version %d, kind %q", ev.Version, ev.Kind)
+			}
+			status := prove.Decided
+			if tc.exit == 1 {
+				status = prove.Refuted
+			}
+			want := fmt.Sprintf("%-9s %s: %s", status, tc.property, tc.detail)
+			for _, solver := range []string{"oak", "sat"} {
+				args := []string{"prove", "--solver", solver, "--certify", tc.property, "--replay", path}
+				if tc.kind == "trace" {
+					args = append(args, "--cases", "1")
+				}
+				code, out := oak(t, append(args, tc.source)...)
+				if code != tc.exit || !strings.HasPrefix(out, want) {
+					t.Fatalf("%s: exit %d: %s", solver, code, out)
+				}
+			}
+		})
+	}
+}
+
+func TestArchivedEvidenceRejectsChanges(t *testing.T) {
+	t.Setenv("OAK_SAT_SOLVER", filepath.Join(t.TempDir(), "missing-solver"))
+	const fixture = "prove/testdata/unsigned-byte-division-protocol"
+	original, err := os.ReadFile(fixture + ".oak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, from, to, diagnostic string }{
+		{"source hash", "", "", "does not match the source"},
+		{"field width", "q: u8", "q: u16", "wrong obligation"},
+		{"guard", "k != u8(0)", "k != u8(1)", "wrong obligation"},
+		{"missing preservation", "", "", "wrong evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ev := readArchivedEvidence(t, fixture+"-v10.json")
+			src := string(original)
+			switch tc.name {
+			case "source hash":
+				ev.SourceSHA256 = strings.Repeat("0", 64)
+			case "missing preservation":
+				if len(ev.Obligations) != 6 || ev.Obligations[4].Name != "scalar_step_0" {
+					t.Fatalf("missing archived preservation obligation")
+				}
+				ev.Obligations = slices.Delete(ev.Obligations, 4, 5)
+			default:
+				src = strings.Replace(src, tc.from, tc.to, 1)
+				if src == string(original) {
+					t.Fatalf("source does not contain %q", tc.from)
+				}
+				// Bind to the edited source so replay must check the old obligations.
+				ev.SourceSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(src)))
+			}
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := writeTree(t, map[string]string{"source.oak": src, "proof.json": string(raw)})
+			var out, diag bytes.Buffer
+			code := oakCLI(&out, &diag, "prove", "--certify", "bounded", "--replay", filepath.Join(dir, "proof.json"), filepath.Join(dir, "source.oak"))
+			if code != 2 || out.Len() != 0 || !strings.Contains(diag.String(), tc.diagnostic) {
+				t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), diag.String())
+			}
+		})
+	}
+}
+
+func TestArchivedEvidenceModes(t *testing.T) {
+	t.Setenv("OAK_SAT_SOLVER", filepath.Join(t.TempDir(), "missing-solver"))
+	const file = "prove/testdata/unreachable-cycle.oak"
+	for _, mode := range [][]string{{"--solver", "go"}, {"--solver", "wasm"}, {"--solver", "self"}, {"--solver", "self", "--cross", "none"}, {"--solver", "sat", "--cross", "none"}} {
+		args := append([]string{"prove"}, mode...)
+		args = append(args, "--certify", "bounded", "--replay", "prove/testdata/unreachable-cycle-v10.json", file)
+		var out, diag bytes.Buffer
+		if code := oakCLI(&out, &diag, args...); code != 2 || out.Len() != 0 || !strings.Contains(diag.String(), "usage: oak prove --certify") {
+			t.Fatalf("%v: exit %d, stdout %q, stderr %q", mode, code, out.String(), diag.String())
+		}
+	}
+	var out, diag bytes.Buffer
+	if code := oakCLI(&out, &diag, "prove", "--certify", "bounded", "--cases", "1", file); code != 1 || out.Len() != 0 || !strings.Contains(diag.String(), "bounded open") {
+		t.Fatalf("one-case generation: exit %d, stdout %q, stderr %q", code, out.String(), diag.String())
+	}
+	code, result := oak(t, "prove", "--solver", "self", "--cross", "none", "--cases", "1", file)
+	if code != 1 || !strings.Contains(result, "open      bounded:") || !strings.Contains(result, "refuted   bounded__step:") {
+		t.Fatalf("standalone verdict: exit %d: %s", code, result)
+	}
+}
 
 func TestEvidenceCLIReplayWithoutSATSearch(t *testing.T) {
 	dir := t.TempDir()

@@ -413,7 +413,12 @@ func lowerTheoremUnwound(sig *ast.FunctionStatement, functions map[string]*ast.F
 			continue
 		}
 		if typ, ok := lowering.oakTypeOf(param.Type); ok && typ.kind != oakScalar {
-			continue // bound below as an aggregate of leaves
+			// Bound below as an aggregate of leaves, within the bound a
+			// value is built to (docs/spec/125-verification.md section 4.3).
+			if zeroLeaves(typ) > zeroValueLeaves {
+				return undecided(fmt.Sprintf("parameter %s: %s", param.Name.Value, zeroValueTooLarge(typ)))
+			}
+			continue
 		}
 		return undecided(fmt.Sprintf("parameter %s: %s is not a fixed-width scalar, record, or sum type", param.Name.Value, typeText(param.Type)))
 	}
