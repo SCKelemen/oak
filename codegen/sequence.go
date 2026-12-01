@@ -1042,16 +1042,49 @@ func indexedPlace(expr ast.Expression) bool {
 // A captured pointer can be used for both the base and length of a span.
 //
 // This is the place a store assigns, and its root need not be a name: a
-// conditional, a call's result, a literal. Such a root is a value, and the
-// store is made in a temporary that holds it: through to the storage a
-// span selects, and into a copy of an owned array or a record, as when the
-// value is bound to a local first. Written where it stood, the root had no
-// lvalue and the store was a name the C compiler stops on
-// (OAK_UNSUPPORTED_LVALUE).
+// conditional, a call's result. Where a step of the place selects through
+// a span, the store reaches the span's storage whatever holds the span, so
+// the root is evaluated into a temporary and the store is made through it:
+// `rest(s)[i].n = v`. Written where it stood, the root had no lvalue and
+// the store was a name the C compiler stops on (OAK_UNSUPPORTED_LVALUE).
+//
+// Where no step does, the root is held by value and the store would be
+// made in a copy that no binding reaches. What that store means is not
+// settled, and a compilation that generates code refuses it first
+// (OAK-T1106, typechecker.CodeStoreIntoValue; docs/spec/90-backend.md
+// section 5b). The root is left where it is written, so a tree that was
+// checked without that refusal still stops on the marker and never stores
+// into a copy.
 func (cg *CodeGenerator) sequencePlace(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
 	s := sequencer{cg: cg, tc: tc}
 	defer s.finish()
-	return s.place(expr, true)
+	return s.place(expr, cg.placeReachesSpan(expr))
+}
+
+// placeReachesSpan reports whether a step of the place selects an element
+// of a span. That element is the span's storage: the span is a descriptor,
+// and a temporary that holds it, or a record that holds it, selects the
+// same elements.
+func (cg *CodeGenerator) placeReachesSpan(expr ast.Expression) bool {
+	for {
+		switch e := expr.(type) {
+		case *ast.InvocationExpression:
+			if !isCoreIndex(e) {
+				return false
+			}
+			if cg.localContainerOf(e.Arguments[0]).kind == containerSpan {
+				return true
+			}
+			expr = e.Arguments[0]
+		case *ast.IndexExpression:
+			if !e.Dot && cg.localContainerOf(e.Left).kind == containerSpan {
+				return true
+			}
+			expr = e.Left
+		default:
+			return false
+		}
+	}
 }
 
 // sequencePlace is the place of an atomic cell (sequenceAtomic). A cell is
@@ -1063,7 +1096,8 @@ func (s *sequencer) sequencePlace(expr ast.Expression) ast.Expression {
 
 // place sequences the projections of a place. holdRoot says a root that is
 // not a name is evaluated into a temporary, which is right for the target
-// of a store and wrong for a cell.
+// of a store that goes through a span and wrong for a cell and for a
+// store into a value.
 func (s *sequencer) place(expr ast.Expression, holdRoot bool) ast.Expression {
 	switch e := expr.(type) {
 	case *ast.InvocationExpression:
