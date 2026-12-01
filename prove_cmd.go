@@ -14,6 +14,7 @@ import (
 	"github.com/SCKelemen/clix/v2"
 
 	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
@@ -259,7 +260,10 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		for i, name := range names {
 			byName[name] = verdicts[i]
 		}
-		results = prove.ResolvePending(results, byName, func(name string) (prove.Result, bool) { return prove.GoDecision(model, name, "") }, func(name string) (prove.Result, bool) { return prove.GoWitness(model, name) })
+		// One setup of the Go checks for every theorem of the file
+		// (prove.CrossCheck): per theorem it cost the whole file each time.
+		checks := prove.NewCrossCheck(model)
+		results = prove.ResolvePending(results, byName, func(name string) (prove.Result, bool) { return checks.Decision(name, "") }, func(name string) (prove.Result, bool) { return checks.Witness(name) })
 		if *cross == "go" {
 			for i, r := range results {
 				if _, oak := byName[r.Name]; !oak || !(strings.Contains(r.Detail, "the Oak solver") || strings.Contains(r.Detail, "decided in Oak") || strings.Contains(r.Detail, "enumerated in Oak")) || (r.Status != prove.Decided && r.Status != prove.Refuted) {
@@ -269,7 +273,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 				if strings.Contains(r.Detail, "enumerated in Oak") {
 					// The exhaustive rung ran in Oak: the Go interpreter's
 					// enumeration must agree.
-					fromGo, ok := prove.GoEnumeration(model, r.Name, *cases)
+					fromGo, ok := checks.Enumeration(r.Name, *cases)
 					switch {
 					case !ok:
 					case r.Status == fromGo.Status:
@@ -284,12 +288,12 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 				if loweredInOak {
 					replayOrder = "" // the Oak lowering's orders are its own; any order of the Go decider's may confirm the verdict
 				}
-				fromGo, ok := prove.GoDecision(model, r.Name, replayOrder)
+				fromGo, ok := checks.Decision(r.Name, replayOrder)
 				if ok && fromGo.Status == prove.Open {
 					// The Go lowering does not take the theorem: the Go
 					// interpreter's enumeration is the cross-check when the
 					// domain is finite, else the verdict stands alone.
-					if enumerated, finite := prove.GoEnumeration(model, r.Name, *cases); finite {
+					if enumerated, finite := checks.Enumeration(r.Name, *cases); finite {
 						if enumerated.Status == r.Status {
 							results[i].Detail += "; the Go interpreter agrees"
 						} else {
@@ -587,6 +591,18 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 		}
 	}
 	if !crossCheck {
+		// Without the comparison, a theorem the shell made no row for would
+		// pass unseen: it is an open row of its own, and the run is not
+		// clean. With --cross go the comparison reports it as missing. A
+		// file the shell refused whole (status 2) says so already.
+		if missing := selfMissingRows(rows, model); code < 2 && len(missing) != 0 {
+			for _, row := range missing {
+				fmt.Fprintln(stdout, row)
+			}
+			if code == 0 {
+				code = 1
+			}
+		}
 		return code
 	}
 	// The Go ladder reuses the successfully checked model, row by row.
@@ -734,6 +750,36 @@ func compareSelfProveRows(rows string, results []prove.Result, stdout io.Writer)
 	}
 	fmt.Fprintf(stdout, "oak prove: the Go ladder agrees on %d of %d rows\n", agreed, len(results))
 	return valid
+}
+
+// selfMissingRows is an open row for each theorem of the checked model that
+// the shell's rows do not name, in declaration order. The protocols'
+// generated obligations (ProtocolProof) are reported through their
+// invariant's and their guards' rows, by the shell as by the ladder, and
+// are not asked for.
+func selfMissingRows(rows string, model *compiler.SemanticModel) []string {
+	named := map[string]bool{}
+	for _, line := range strings.Split(rows, "\n") {
+		// The ten-byte status column, then the name and ": ".
+		if len(line) > 10 {
+			if colon := strings.Index(line[10:], ": "); colon > 0 {
+				named[line[10:10+colon]] = true
+			}
+		}
+	}
+	var missing []string
+	for _, stmt := range model.Tree.Root.Statements {
+		fn, isFn := stmt.(*ast.FunctionStatement)
+		if !isFn || !fn.Theorem || fn.Name == nil || fn.ProtocolProof != nil || named[fn.Name.Value] {
+			continue
+		}
+		reason := "the Oak shell made no row for this theorem"
+		if op, isLaw := prove.IsLawObligation(fn.Name.Value); isLaw {
+			reason = fmt.Sprintf("a law of %s, whose obligation the Oak shell does not state yet", op)
+		}
+		missing = append(missing, fmt.Sprintf("%-10s%s: %s", prove.Open, fn.Name.Value, reason))
+	}
+	return missing
 }
 
 // snapshotLawSource gives the self-hosted shell the exact bytes checked by

@@ -112,7 +112,7 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	}
 	for _, stmt := range user {
 		if name := declarationName(stmt); exports[name] {
-			return fmt.Errorf("import: declaration %q conflicts with a standard library export", name)
+			return libraryExportConflict(stmt, name)
 		}
 	}
 	tree.Root.Statements = append(declarations, user...)
@@ -302,7 +302,7 @@ func (n libraryNames) apply(program *ast.Program) error {
 			return
 		}
 		if owner, isLibrary := sugarOwner(id.Value); isLibrary {
-			failure = fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", id.Value, owner, owner)
+			failure = sugarImportError(id, fmt.Sprintf("%s belongs to the standard library package %q; add import(%q)", id.Value, owner, owner))
 		}
 	}}).walk(reflect.ValueOf(program), false)
 	return failure

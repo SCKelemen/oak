@@ -937,8 +937,13 @@ prove_file_contents: (file_bytes: [*]u8, nbytes: u32, cases: u32, budget: u32, l
     n_raw = parse_source(par, span(&pbuf), view(&file_words), nbytes, span(&tables), u32(0), arena_words)
     reason = parse_reason(par, span(&pbuf))
     n_raw == u32(0) ? { } | {
+      // The theorems the functions' laws state (tree.oak parse_law_source),
+      // as the Go rewrite states them: source of the file, ahead of the
+      // generated obligations.
+      law_end0: u32 = parse_law_source(par, span(&pbuf), view(&file_words), file_bytes, nbytes, nbytes + GEN_MAX)
+      law_end: u32 = law_end0 == NONE ? { nbytes } | { law_end0 }
       guard_start: [1]u32
-      total: u32 = generate_into(view(&tables), n_raw, file_bytes, nbytes, span(&guard_start))
+      total: u32 = generate_into(view(&tables), n_raw, file_bytes, law_end, span(&guard_start))
       // OAK_PROVE_TRACE=1 prints the generated source.
       (total != NONE && total > nbytes && trace_env()) ? { write_bytes(view(file_bytes), nbytes, total) } | { }
       total == NONE ? {
@@ -950,7 +955,7 @@ prove_file_contents: (file_bytes: [*]u8, nbytes: u32, cases: u32, budget: u32, l
           words_of_prefix(view(file_bytes), span(&file_words), total)
           n_raw = parse_source(par, span(&pbuf), view(&file_words), total, span(&tables), u32(0), arena_words)
           reason = parse_reason(par, span(&pbuf))
-          (n_raw != u32(0) && !mark_generated_proofs(raw_layout(view(&tables)), span(&tables), nbytes, guard_start[u32(0)])) ? { n_raw = u32(0); reason = u32(901) } | { }
+          (n_raw != u32(0) && !mark_generated_proofs(raw_layout(view(&tables)), span(&tables), law_end, guard_start[u32(0)])) ? { n_raw = u32(0); reason = u32(901) } | { }
         } | { }
       }
     }

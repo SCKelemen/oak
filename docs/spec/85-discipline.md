@@ -261,7 +261,8 @@ structural iteration over finite sequences.
 
 `break` leaves the innermost enclosing `while`; it is legal only inside a
 loop body (a function literal starts a fresh scope, so a break inside one
-cannot leave a loop outside it — `break outside a while loop` otherwise).
+cannot leave a loop outside it — `break outside a while loop` otherwise,
+`OAK-T1601`).
 A bounded loop that breaks early is still bounded: the canonical shape
 certifies an upper bound on iterations, and leaving sooner cannot exceed
 it, so the strict profile accepts a break in a certified loop unchanged.

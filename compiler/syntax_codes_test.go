@@ -78,6 +78,12 @@ func TestCoreSyntaxCodesReachThePipeline(t *testing.T) {
 		{parser.CodeMalformedToken, `s := "hello`, 1, 6, "unclosed string literal"},
 		{parser.CodeMalformedNumber, "x := 99999999999999999999999", 1, 6, "integer literal out of range"},
 		{parser.CodeMalformedNumber, "x := 2r102", 1, 6, "invalid radix literal"},
+		{parser.CodeExpectedType, "x: = 1", 1, 4, "unexpected token in type expression: '='"},
+		{parser.CodeExpectedType, "T: type = 3", 1, 11, "expected record type, type alias, or variant list after '=', got '3'"},
+		{parser.CodeReturnRule, "x: i32 = true ? { return 3 } | 0", 1, 19, "return is only allowed inside a function body"},
+		{parser.CodeReturnRule, "f: (): u32 {\n  return\n}", 2, 3, "return needs the function's value"},
+		{parser.CodeConditionalThirdArm, "x := c ? a | b | d", 1, 16, "a `?` conditional has two arms and this `|` would start a third"},
+		{parser.CodeUnexpectedToken, "p := P { x: 1 y: 2 }", 1, 15, "expected ',' or '}' after record field value"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.code+"/"+tc.input, func(t *testing.T) {
@@ -162,10 +168,11 @@ func TestREPLDirectiveIsASyntaxErrorOnEveryRoute(t *testing.T) {
 	}
 }
 
-// Most of the parser's errors carry no specific code yet, the early-return
-// and defer rules among them (docs/spec/10-syntax.md sections 2e and 4b). They
-// take the same path: whatever code the parser assigned, the error reaches
-// every route with its file and its position.
+// Many of the parser's errors carry no specific code yet, the defer rules
+// among them (docs/spec/10-syntax.md section 4b); the rules of early return
+// share one (section 2e, parser.CodeReturnRule). They take the same path:
+// whatever code the parser assigned, the error reaches every route with its
+// file and its position.
 func TestUncodedSyntaxErrorsKeepTheirPosition(t *testing.T) {
 	for _, tc := range []struct {
 		text         string

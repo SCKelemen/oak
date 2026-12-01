@@ -583,9 +583,7 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		// ingestion instead of flowing byte-exact into `string` values and
 		// generated C.
 		if offset, ok := source.ValidateUTF8(text.Text); !ok {
-			return nil, phaseError("source", []string{
-				fmt.Sprintf("source is not valid UTF-8 at byte offset %d", offset),
-			})
+			return nil, sourceEncodingError(text, offset)
 		}
 		file := text.File(1)
 		tokens := layout.New(scanner.NewFile(file))
@@ -1601,8 +1599,4 @@ func (comp Compilation) EmitLean(namespace string) Stage[string] {
 		}
 		return lean.EmitWith(model.Tree.Root, model.TypeChecker, namespace, names, comp.leanOptions(model.Tree))
 	})
-}
-
-func phaseError(phase string, errors []string) error {
-	return fmt.Errorf("%s failed: %s", phase, strings.Join(errors, "; "))
 }

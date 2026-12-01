@@ -48,7 +48,7 @@ func (p *Parser) parseSeparated[T any](
 			// A failed required item is never a successful empty sequence.
 			// Preserve a production's own error, or diagnose its silent failure.
 			if len(p.diagnostics.Errors()) == errorsBefore {
-				p.addErrorAtToken(&itemToken, "expected list item")
+				p.addCodedErrorAtToken(&itemToken, CodeUnexpectedToken, "expected list item")
 			}
 			return nil, false
 		}
