@@ -1,0 +1,22 @@
+// A generic function named where a function value is expected is the
+// instance the position asks for, and the program exits 42 on the C lane.
+// The review's `type-system` F12 and the inventory's A13 X1: the name was
+// typed `fn(T) -> T` and left in the tree, where no stage after the checker
+// has the template, so `f: (u32) -> u32 = identity` passed `oak vet` and was
+// "identifier not found" in a session and an undeclared name in C.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// probe: fixes/probes/batch8/function-values/generic_as_value.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+identity[T]: (value: T): T = value
+
+apply: (f: (u32) -> u32, x: u32): u32 = f(x)
+
+main: (): i32 {
+  f: (u32) -> u32 = identity
+  g: (Bool) -> Bool = identity
+  fs: [2](u32) -> u32 = [identity, identity]
+  g(true) ? i32_bits_u32(f(u32(20)) + apply(identity, u32(20)) + fs[1](u32(2))) | 1
+}

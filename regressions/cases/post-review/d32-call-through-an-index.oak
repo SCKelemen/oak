@@ -1,0 +1,21 @@
+// An index in callee position is a call of the element, whatever the index
+// is, and the program exits 42 on the C lane. Found by the inventory of
+// 2026-12-01: with a name for the index, `fs[i](x)` was read as a method
+// `i` of `fs` and refused, `method calls only supported for ADT types, got
+// [2]fn(u32) -> u32`, under the fallback code, while `fs[1](x)` built.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// probe: fixes/probes/batch8/function-values/index_variable.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+one: (x: u32): u32 = x + u32(1)
+
+two: (x: u32): u32 = x + u32(2)
+
+main: (): i32 {
+  fs: [2](u32) -> u32 = [one, two]
+  v: [](u32) -> u32 = view(&fs)
+  i: u32 = 1
+  i32_bits_u32(fs[i](u32(19)) + v[i - u32(1)](u32(20)))
+}

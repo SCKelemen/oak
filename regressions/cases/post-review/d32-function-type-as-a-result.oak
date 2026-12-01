@@ -1,0 +1,28 @@
+// A function whose result is a function type has that type in C, and the
+// program exits 42 on the C lane. Left open by #1202: the result was
+// spelled `void`, so `pick()(x)`, and any call of `pick` the source inliner
+// did not remove, was `called object type 'void' is not a function or
+// function pointer` in the C compiler for a program `oak vet` accepted.
+// finding: library-language-requests-2026-11 D32
+// roadmap: A13
+// probe: fixes/probes/batch8/function-values/result_type.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+one: (x: u32): u32 = x + u32(1)
+
+two: (x: u32): u32 = x + u32(2)
+
+pick: (): (u32) -> u32 = one
+
+choose: (n: u32): (u32) -> u32 {
+  n == u32(0) ? { return two }
+  one
+}
+
+apply: (f: (u32) -> u32, x: u32): u32 = f(x)
+
+main: (): i32 {
+  f: (u32) -> u32 = pick()
+  i32_bits_u32(f(u32(9)) + pick()(u32(9)) + apply(choose(u32(1)), u32(9)) + choose(u32(0))(u32(10)))
+}
