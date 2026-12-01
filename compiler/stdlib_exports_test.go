@@ -168,7 +168,7 @@ func (p adviceProbe) suggested(exporters map[string][]stdlibExport, name string,
 // names lists the distinct members of the probe's packages that have one of
 // the kinds, leaving out a name the imported package exports itself: that
 // name is advised with the qualifier the program already has.
-func (p adviceProbe) names(exporters map[string][]stdlibExport, members map[string][]stdlibMember, kinds map[modules.MemberKind]bool) []string {
+func (p adviceProbe) names(members map[string][]stdlibMember, kinds map[modules.MemberKind]bool) []string {
 	own := map[string]bool{}
 	for _, member := range members[p.imported] {
 		own[member.Name] = true
@@ -188,20 +188,20 @@ func (p adviceProbe) names(exporters map[string][]stdlibExport, members map[stri
 }
 
 // program writes the probe and returns the number of its first naming line,
-// counted from zero. line gives the line that names the i-th name; open and
-// close wrap the lines in a function when they are statements.
-func (p adviceProbe) program(names []string, open string, line func(i int, name string) string, close string) (text string, first int) {
+// counted from zero. line gives the line that names the i-th name; head and
+// tail wrap the lines in a function when they are statements.
+func (p adviceProbe) program(names []string, head string, line func(i int, name string) string, tail string) (text string, first int) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "package main\nimport(%q)\n\n", p.imported)
 	first = 3
-	if open != "" {
-		b.WriteString(open)
+	if head != "" {
+		b.WriteString(head)
 		first++
 	}
 	for i, name := range names {
 		b.WriteString(line(i, name))
 	}
-	b.WriteString(close)
+	b.WriteString(tail)
 	fmt.Fprintf(&b, "\nmain: (): i32 {\n  %s\n  0\n}\n", p.use)
 	return b.String(), first
 }
@@ -224,10 +224,10 @@ func TestImportAdviceNamesEveryLibraryPackage(t *testing.T) {
 	}
 	valueKinds := map[modules.MemberKind]bool{modules.KindValue: true}
 	advised := map[string]bool{}
-	typesAdvised, valuesAdvised, valuesBound := 0, 0, 0
+	typesNamed, typesAdvised, valuesNamed, valuesAdvised := 0, 0, 0, 0
 	for _, probe := range probes {
 		// Types and interfaces, each in the signature of a declaration.
-		names := probe.names(exporters, members, typeMemberKinds)
+		names := probe.names(members, typeMemberKinds)
 		text, first := probe.program(names, "", func(i int, name string) string {
 			return fmt.Sprintf("oak_probe_%d: (x: %s): i32 = 0\n", i, name)
 		}, "")
@@ -265,10 +265,11 @@ func TestImportAdviceNamesEveryLibraryPackage(t *testing.T) {
 				t.Logf("import(%q): no advice for type %s", probe.imported, name)
 			}
 		}
+		typesNamed += len(names)
 		typesAdvised += len(reported)
 
 		// Values, each read by a statement of one function.
-		names = probe.names(exporters, members, valueKinds)
+		names = probe.names(members, valueKinds)
 		text, first = probe.program(names, "oak_probe: (): i32 {\n", func(i int, name string) string {
 			return fmt.Sprintf("  v%d := %s\n", i, name)
 		}, "  0\n}\n")
@@ -302,10 +303,20 @@ func TestImportAdviceNamesEveryLibraryPackage(t *testing.T) {
 				advised[path] = true
 			}
 		}
+		// A value name is passed over only when it is bound without an
+		// import: a builtin's name, or a name of the core prelude.
+		for _, name := range names {
+			if !reported[name] {
+				t.Logf("import(%q): no advice for value %s", probe.imported, name)
+			}
+		}
+		valuesNamed += len(names)
 		valuesAdvised += len(reported)
-		valuesBound += len(names) - len(reported)
 	}
-	t.Logf("advice checked for %d types and interfaces and %d values; %d value names are bound without an import (builtins and the core prelude)", typesAdvised, valuesAdvised, valuesBound)
+	t.Logf("advice checked for %d of %d types and interfaces and %d of %d values", typesAdvised, typesNamed, valuesAdvised, valuesNamed)
+	if 20*(typesNamed-typesAdvised) > typesNamed || 20*(valuesNamed-valuesAdvised) > valuesNamed {
+		t.Errorf("more than one name in twenty is given no advice: %d of %d types and interfaces and %d of %d values are advised on", typesAdvised, typesNamed, valuesAdvised, valuesNamed)
+	}
 	for _, path := range all {
 		if !advised[path] {
 			t.Errorf("no advice names the library package %q: the import to add is not suggested for any of its %d exported members", path, len(members[path]))
