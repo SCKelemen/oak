@@ -132,29 +132,58 @@ entries, and the freeze keeps its questions in the register of §6.
 What to do, and in which order, is §5.
 
 **Since the inventory.** Everything above is the state at `98c4b0fb3`.
-By `b636b91e`, later on 2026-12-01, with a row in §8 for each:
+By `ce77a30c`, on the morning of 2026-12-01, with a row in §8 for each
+change that landed:
 
+- **Open: `--verified` builds a wrong program for mixed float widths.**
+  An operator with one `f32` and one `f64` operand (`+ - * /` and the six
+  comparisons: 20 operations) is not widened on the native lane, and the
+  validator's model of the Oak body made the same mistake, so the verdict
+  is `proven`. `sub: (a: f64, b: f32): f64 = a - b` returns the wrong
+  number under `--native` and `--verified` and the right one on the C
+  lane. The prover written in Oak has it too: `--solver self --cross
+  none` decides a false theorem, and the default mode says `open` because
+  the Go side disagrees. Found on 2026-12-01 by a new suite that compares
+  the value of every builtin operation on every lane. The
+  native-validation session has a fix in its gate and the prover session
+  is on the Oak solver. It is the review's headline class again (row B4):
+  both sides took an operand's width from the syntax by one shared rule,
+  and nothing builds a body's term from the checker's types.
+- Found and closed the same morning (#1221): an integer converted to
+  `f32` was rounded twice in the interpreter and in both provers, so a
+  false theorem was `decided` on the default path; and because the C
+  generator folds a global's initializer with the interpreter, a wrong
+  constant was emitted for a global. The battery of false theorems holds
+  the class now (#1222).
 - No way for safe code to reach undefined behavior is known on the
-  default build: a block's value may not borrow what the block declares
-  (#1200).
-- All nine of the reviewers' programs build and pass their tests (#1206).
-- No program of the differential's 1,193 passes `oak vet` and fails in
-  the C compiler. Three did.
-- The two costs that had entered with fixes are gone (#1203, #1204):
-  `oak vet` of the largest Oak package in the tree costs 17.2 billion
-  instructions where it cost 24.7, and a hello world 0.5 billion where it
-  cost 2.8.
-- The `compiler` package has no failing test: 2,269 tests on the tip.
-- From the prover session: the default mode gives one output for one
-  input (#1190), and the prover written in Oak refuses 3 of 267 files of
-  theorems whole, where it refused 78 (#1201).
-- In work: a nesting limit and an error limit in the parser; function
-  values on the C lane; identifiers the C compiler refuses; block arms
-  read in place; the differential and the nine programs as suites in the
-  tree; the false-theorem battery in every solver mode, with a step for
-  the release workflow that is left to the owner; a command that counts
-  what v1 is to retire; counters that hold the front end's cost, with a
-  baseline in the tree.
+  default build (#1200), and on the native lane `proven` needs the
+  machine code to trap exactly where the Oak body traps (#1215).
+- The fix effort's gate is in the tree (#1213): the result differential,
+  1,229 programs each held to a recorded result and none refused by the C
+  compiler, and the reviewers' nine programs, which all build and pass
+  their tests (#1206). No job runs them yet.
+- The battery of false theorems runs in every solver mode (#1216,
+  #1222): 188 cases, none settled, and a true twin is never refuted. The
+  step that makes it a release gate is open for the owner (#1217).
+- What v1 is to retire is counted by a command, with a dated record
+  (#1210, [retirement-counts.md](retirement-counts.md)). Its first
+  reading, thirty hours after the inventory: 614 more Lean theorems, 302
+  more lines of instruction semantics in Go, and no more native theorems
+  in `spec/oak`.
+- The commonest fallback diagnostics have registered codes (#1219): over
+  9,696 programs, 2,308 diagnostics carried a fallback code and 246 do.
+- Costs: the two that had entered with fixes are gone (#1203, #1204), and
+  a long line of additions is linear (#1214).
+- The `compiler` package has no failing test: 2,280 tests on the tip.
+- From the prover session: one output for one input in the default mode
+  (#1190); the prover written in Oak recovers at declarations (#1201),
+  has no token limit (#1209), has a word-level rung (#1218) and states
+  laws (#1224). By its census the self shell decides 17,570 of the rows
+  the Go prover decides, where it decided 10,206.
+- In work: the parser's nesting and error limits (sent back once: a run
+  of early returns is not nesting); function values on the C lane;
+  identifiers the C compiler refuses; block arms read in place; counters
+  that hold the front end's cost; the value differential as a suite.
 - The prover session intends to own certificates for diagram verdicts
   (B10), the first step of the longest chain, if the owner agrees (Q45).
 
@@ -276,10 +305,10 @@ landed log of §8.
 
 | Gate | Requirement | State on 2026-12-01 |
 | --- | --- | --- |
-| G10 One semantics | The interpreter, the C lane at every optimization level, the native lane and the WASI lane agree on values and output over the corpus and over generated programs, checked on every commit. A verdict names the source body it judged. | **Does not hold.** Nothing compares lanes on every commit. What exists: the regression corpus, checked on the front end, the C lane, the sanitizers and `oak prove` when someone runs it; `tools/lanes` with 24 generated programs that have fixed seeds and no effects; and, outside the tree, the fix effort's differential, which builds and runs 1,193 of the reviewers' programs before and after a change. No piece compares standard output between lanes, optimization levels are compared on one program, and the corpus's native lanes run in no CI job. Four silent wrong values on 2026-11-30 (#1102, #1112, #1116, #1118) and a use-after-scope read on 2026-12-01 were each found by a re-run, not by a test. |
-| G11 Safe subset | No known way for safe code to reach undefined behavior. Emitted C is clean under AddressSanitizer and UndefinedBehaviorSanitizer over the corpus and the committed probe sets. A removed check is a discharged obligation. | **Does not hold, with no way known on the default build.** The one that was known on the morning of 2026-12-01 is closed: a view of an array that a block declares, yielded by the block and read after the block ended (`borrowing-ownership` F11), is refused since #1200. The 23 critical and high findings of the red team hold on the default build, both sanitizer recipes, `--native` and `--verified`, and 129 of its programs hold on the default build. The standing sanitizer run lacks `-O2` and the probe sets. Open: `borrowing-ownership` F7 (Q6); the machine operations that need no `unsafe`, and externs and trusted assembler units that are not recorded assumptions (Q24), so "safe code" is not yet checkable; in native validation "the Oak body traps" does not yet imply "the machine code traps", so a dropped check can be `proven`; a simulated realization (`entropysim`, `replace io => iosim`) builds into a product since `73e74e6f`; a removed bounds check still rests on pattern matching. |
-| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | **Does not hold.** Since #1206 no program of the differential's 1,193 passes `oak vet` and fails in the C compiler; three did. Kinds outside that list still do: `int(5)`, `uint(5)` and `uptr(7)` (Q4); a generic function used as a value, a function declared inside a body and a function type as a result (in work); an identifier that holds a zero-width joiner, a combining mark or a fullwidth letter (in work); a sound block arm that is indexed or stored through where it stands (in work). The front end is unbounded on hostile input: 15 of the reviewers' 168 inputs run past 20 seconds, three of four generators are quadratic, there is no nesting limit (in work), and a 2,000-term expression passes `oak vet` and crashes the C compiler. A C failure still reaches the user as the C compiler's text. What closed since the review is in §8, each shape a diagnostic or a build now; every diagnostic has a place (#1145). |
-| G13 True verdicts | A false or trapping theorem is never reported settled, in any solver mode or file form. A corpus of false theorems is a release gate. Everything stated is checked: theorems in test files, laws, `static_assert`. | **Its first sentence holds on everything that was run.** The review's battery of false theorems has none settled under `oak`, `go`, `sat` (230 rows each) or `self` (187 rows), and the third re-run found no false or trapping theorem decided in 21 new ones. `--solver wasm` has been run by nobody. No release gate holds any of this (B9). `oak prove` states and refutes the laws of scalar functions, and the build still consumes a refuted law (Q37). `--verified` verifies afresh since `98020e38`. |
+| G10 One semantics | The interpreter, the C lane at every optimization level, the native lane and the WASI lane agree on values and output over the corpus and over generated programs, checked on every commit. A verdict names the source body it judged. | **Does not hold.** Nothing compares lanes on every commit. What exists: the regression corpus, checked on the front end, the C lane, the sanitizers and `oak prove` when someone runs it; `tools/lanes` with 24 generated programs that have fixed seeds and no effects; and, in the tree since #1213 and run by hand, the result differential (1,229 programs, each held to a recorded result) and the reviewers' nine programs. No piece compares standard output between lanes, optimization levels are compared on one program, and the corpus's native lanes run in no CI job. Four silent wrong values on 2026-11-30 (#1102, #1112, #1116, #1118) and a use-after-scope read on 2026-12-01 were each found by a re-run, not by a test. Two more wrong values on 2026-12-01 (a folded global, closed by #1221; mixed float widths on the native lane and under `--verified`, open) were found by the first pass of a suite that compares the value of every builtin operation across lanes, which is in work. |
+| G11 Safe subset | No known way for safe code to reach undefined behavior. Emitted C is clean under AddressSanitizer and UndefinedBehaviorSanitizer over the corpus and the committed probe sets. A removed check is a discharged obligation. | **Does not hold, with no way known on the default build.** The one that was known on the morning of 2026-12-01 is closed: a view of an array that a block declares, yielded by the block and read after the block ended (`borrowing-ownership` F11), is refused since #1200. The 23 critical and high findings of the red team hold on the default build, both sanitizer recipes, `--native` and `--verified`, and 129 of its programs hold on the default build. The standing sanitizer run lacks `-O2` and the probe sets. Open: `borrowing-ownership` F7 (Q6); the machine operations that need no `unsafe`, and externs and trusted assembler units that are not recorded assumptions (Q24), so "safe code" is not yet checkable; in native validation a `proven` verdict needs the machine code to trap exactly where the Oak body traps since #1215, with the completeness of the trap collector audited and not proven; a simulated realization (`entropysim`, `replace io => iosim`) builds into a product since `73e74e6f`; a removed bounds check still rests on pattern matching. |
+| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | **Does not hold.** The differential in the tree (#1213) holds 1,229 programs, and a test fails if one of them passes `oak vet` and fails in the C compiler; three did at the inventory. Kinds outside that list still do: `int(5)`, `uint(5)` and `uptr(7)` (Q4); a generic function used as a value, a function declared inside a body and a function type as a result (in work); an identifier that holds a zero-width joiner, a combining mark or a fullwidth letter (in work); a sound block arm that is indexed or stored through where it stands (in work); more than 2,048 early returns in a row, which is the C compiler's limit on nested brackets; and one of the six conversions from a float to `u128` (Q55). The front end is unbounded on hostile input: 15 of the reviewers' 168 inputs run past 20 seconds, three of four generators are quadratic, there is no nesting limit (in work), and a 2,000-term expression passes `oak vet` and crashes the C compiler. A C failure still reaches the user as the C compiler's text. What closed since the review is in §8, each shape a diagnostic or a build now; every diagnostic has a place (#1145). |
+| G13 True verdicts | A false or trapping theorem is never reported settled, in any solver mode or file form. A corpus of false theorems is a release gate. Everything stated is checked: theorems in test files, laws, `static_assert`. | **Its first sentence held on everything that had been run until 2026-12-01, and failed twice that day.** An integer converted to `f32` was rounded twice, so a false theorem was `decided` on the default path (closed, #1221). And `--solver self --cross none` decides false theorems about an operator with one `f32` and one `f64` operand (open; the default mode says `open`). Neither class was in the review's battery. The battery is in the tree and runs in every solver mode, Wasm included where a runtime exists: 188 cases, none settled, and a true twin is never refuted (#1216, #1222). It is not a release gate until #1217 is merged. `oak prove` states and refutes the laws of scalar functions, in the Oak shell too (#1224), and the build still consumes a refuted law (Q37). `--verified` verifies afresh since `98020e38`. |
 | G14 Certified verdicts | Every settled row carries a certificate a kernel written in Oak checked. Caches hold certificates or are bound to the compiler's content hash, live in an owner-checked directory, and are never the only basis of a `--verified` build. | **Holds for one kind of row.** Only clause verdicts carry a certificate (LRAT, checked by a kernel in Go and one in Oak), and only under `--solver sat`, inside `--solver self` and with `--certify`. The default mode certifies 0 of 477 decided rows; `--solver self` 153 of 314. Diagram, enumeration, word-level, exploration and native `proven` verdicts carry none, and nobody is working on certificates for diagrams, which decide most rows. The cache sentence holds for `--verified`; a plain `--native` build still believes a verdict file its owner edited, and a solver planted in the user's own proof cache still runs. |
 | G15 Lean replaced | No claim in the v1 evidence statement cites Lean. `oak prove` and its statuses name no external tool. See Q1 for how much of `spec/lean` must be gone. | **Further away than at the review.** `spec/lean` went from 901 files and 11,261 theorems to 1,220 files and 17,030 theorems in two days; three quarters of the new theorems are library proofs over the extraction, and none has a completed CI run. 96 of 108 proved rows in `STATUS.md` cite Lean. The native corpus went from 264 theorems to 467, and decides in a second round trips that take hundreds of lines of Lean. The ledger of stage C0 has not started. |
 | G16 Model checkers replaced | Safety, liveness under fairness, deadlock and reachability are checked natively with replayable counterexample traces. TLC, Apalache and Stateright are not run by any workflow. | **Further away than at the review.** Five workflow jobs run TLC, Apalache or Stateright, where three did, and 28 modules that exist only in TLA+ were added for the library. Natively: safety, with a shortest path that is replayed before it is reported; two forms of liveness, with fairness per step name only and no lasso; no form for deadlock or reachability; traces are not yet replay artifacts of `oak test`; no compiled engine. The two unsound verdicts the review found are fixed and held by tests. |
@@ -293,13 +322,13 @@ Where the production gates stand:
 | --- | --- | --- |
 | G1 Target CI | **CI is stalled, not red.** Each workflow's slot is held by a run that waits for a runner, so later pushes are replaced behind it; a verdict arrives 9 to 24 hours late, for about one commit in two hundred. 646 commits have landed since the last green `CI` run (2026-11-28). `ARM64 hosts` has one green run of 634; the native-solver lane has never completed. The branch is unprotected. Hash, crypto and hosted-runtime tests run only on x86-64. | A verdict for every batch within the hour on the three targets, a required check, and a per-commit ledger showing each test passed on some lane. |
 | G2 Agreement | Superseded in strength by G10. | Nothing beyond G10. |
-| G3 Known failures | The corpus's known-failure list is empty. On the tip no test of the `compiler` package fails (2,269 tests, 2026-12-01), the root test that was red is fixed (#1187), and one root test does not finish (`TestOakShellAgreesNative`). Findings without a corpus case are in no list. | An empty list, held by a run. |
+| G3 Known failures | The corpus's known-failure list is empty. On the tip no test of the `compiler` package fails (2,280 tests, 2026-12-01), the root test that was red is fixed (#1187), and one root test does not finish (`TestOakShellAgreesNative`). Findings without a corpus case are in no list. | An empty list, held by a run. |
 | G4 Releases | No tag, no release, no tag ruleset. The draft-release workflow exists; its three green rehearsals predate the notices step. Eight build outputs are tracked in the repository. Archives are arm64 only. | Tag `v0.1.0` from a qualified commit; archives for the hosts Q12 decides; signing if Q13 says so. |
 | G5 Compatibility | 7 surfaces frozen. A changelog and a contributing guide exist (`c11b6402`); no rule in CI, no release notes, no change process. | G19, plus a `## Changes` rule enforced in CI. |
 | G6 Hosted runtime | Works for a command-line program through the C lane on the three targets. Paths to 4,096 bytes, a read-only file system reported as `Access` and `stat` at 2^32 bytes work since `0b299995`. Nothing that writes to the host links under `--link oak` or `--verified`: a six-line hello is refused. There is no general file package: no sequential or append access, no `rmdir`. | A general file package on the three targets with its simulated twin; Q9 decides whether hosted programs are in the verified profile at 1.0. |
 | G7 Standard library | 100 packages, where the review counted 56; 2,560 public declarations, where it counted 1,166. Ten are stabilizing and 83 have no mark. The flat prelude injects 80 names, and one library import still exposes all of them. Two naming regimes and six failure conventions coexist. | Workstream S: the cut (Q7), then one sweep per package. |
-| G8 Diagnostics and tooling | The registry holds 147 specific codes; 450 of 784 emission sites (57%) still use a fallback code, and the number of such sites grew. Every diagnostic has a line and a column, and a place in generated code (#1145). `oak test` names no source location for a failure. | Workstream T. |
-| G9 Performance | Measured again on 2026-12-01, in instructions: start-up 1,827 million to 110 million; a rebuild of an unchanged program 5.2 to 28.6 billion to 118 million; a check of 8,000 functions 134 to 254 billion to about 20 billion, linear on five shapes; an empty `import(std)` binary 397,840 bytes to 16,848. Two costs that entered with fixes on 2026-11-29 were removed on 2026-12-01 (F10, F11: #1203, #1204). Nothing gates any of it in CI. | Workstream F: a gate on deterministic counters. |
+| G8 Diagnostics and tooling | The registry holds 158 specific codes. 401 of 788 emission sites (51%) still use a fallback code, and a test holds each package's count so that it can only fall (#1219); over 9,696 programs, 246 diagnostics carry a fallback code where 2,308 did. Every diagnostic has a line and a column, and a place in generated code (#1145). `oak test` names no source location for a failure. | Workstream T. |
+| G9 Performance | Measured again on 2026-12-01, in instructions: start-up 1,827 million to 110 million; a rebuild of an unchanged program 5.2 to 28.6 billion to 118 million; a check of 8,000 functions 134 to 254 billion to about 20 billion, linear on five shapes; an empty `import(std)` binary 397,840 bytes to 16,848. Two costs that entered with fixes on 2026-11-29 were removed on 2026-12-01 (F10, F11: #1203, #1204), and a long line of additions is linear (#1214). Nothing gates any of it in CI. | Workstream F: a gate on deterministic counters. |
 
 ## 4. The work
 
@@ -354,9 +383,12 @@ inventories hold the rest. The path to the three gates:
    (SF-11, in work) and the emitter (CP-12) on hostile input.
 2. G10 as a job (A18). Commit the reviewers' probe sets and the result
    differential, with a baseline in which no program is refused by the C
-   compiler. Extend `tools/lanes` with the interpreter and every
-   optimization level, comparing output and traps over generated programs
-   that have effects and fresh seeds. Run the sanitizers at `-O2` and the
+   compiler (landed, #1213, with the nine programs; run by hand). Extend
+   `tools/lanes` with the interpreter and every optimization level,
+   comparing output and traps over generated programs that have effects
+   and fresh seeds (a suite that compares the value of every builtin
+   operation on every lane is in work; its first pass found two
+   defects). Run the sanitizers at `-O2` and the
    corpus's native lanes on an arm64 job. Then make it a required check
    (R1), and put the defects of 2026-11-30 back one at a time to see each
    one fail it.
@@ -364,10 +396,14 @@ inventories hold the rest. The path to the three gates:
    area. After Q24, the machine operations and recorded assumptions, which
    make "safe code" checkable. After Q4 and Q5, the integer model and the
    grammar chain, with workstream L.
-4. Native validation: the two-way trap obligation (in work in the
-   native-validation session), then a bound on canonicalization, then a
-   census of the library's verdicts. Until the first a dropped check can be
-   `proven`. The bound is needed for the native CI lanes to finish and is
+4. Native validation: the two-way trap obligation (landed, #1215), then
+   a bound on canonicalization, then a census of the library's verdicts.
+   The mixed-width float defect of 2026-12-01 showed what is behind row
+   B4: the validator's model of a body and the lowering each took an
+   operand's width from the syntax, by one shared rule, so a wrong
+   program was `proven`. The integer path still has that shape. A
+   generated differential of the model against the interpreter (N-03) is
+   the check that is missing. The bound is needed for the native CI lanes to finish and is
    not shown to be enough: by that session's profile about two thirds of a
    run is the bit-level attempt that ends at its node budget, on functions
    that are never proven, which is what Q47 is about.
@@ -406,7 +442,9 @@ entries, 14 are done, 24 done in part and 26 open. The path:
 
 1. G13 held, not only true: ratify Q2; commit the false-theorem corpus and
    run it in every solver mode and both file forms as a check the release
-   workflow depends on (B9, M; in work). What had to come before it has
+   workflow depends on (B9, M; landed as a test, #1216 and #1222; the
+   step in the release workflow is #1217, open for the owner). What had to
+   come before it has
    landed: the default mode's winner does not read the clock (PE-15,
    #1190; five runs of one file gave five outputs before and one after).
 2. G14, first step: settle the status words (Q46), then put an evidence
@@ -424,14 +462,18 @@ entries, 14 are done, 24 done in part and 26 open. The path:
    job (PP-06); one step budget with reason codes (PP-05).
 
 Parity of the prover written in Oak, in the prover session's order:
-recovery at top-level declarations in the Oak parser (landed, #1201: 3
-of 267 files of theorems are refused whole, where 78 were), then, by its
-census of the 9,152 rows that Go decides and the self shell does not: the
-token capacity (4,090 rows in two files), the self shell's speed on nine
-files that pass 60 s (2,769 rows), the lowering gaps by row count (floats
-and `u128` first, then the word-level forms), and generics last (about
-six rows). Over those 267 files the two
-never give opposite verdicts.
+recovery at top-level declarations in the Oak parser (landed, #1201),
+the token capacity (landed, #1209), a word-level rung (landed, #1218) and
+law obligations (landed, #1224). By its census the self shell decides
+17,570 of the rows Go decides, where it decided 10,206, and 180 rows have
+no self row, where 7,230 had none. Next, in its order: mixed float widths
+in the Oak solver; the cost of the default mode's cross-check, which is
+quadratic in the theorems of a file (2,000 take 35 s); the conversion of
+a `u128` to a float in the interpreter; the shell's row table, which was
+silent past 4,096 theorems until #1224 made a missing row `open`;
+generics last. Over those 267 files the two never give opposite
+verdicts; on generated theorems about mixed float widths they do, which
+is how that defect shows in the default mode.
 
 Nobody is on B9, the evidence class, or certificates for diagrams and for
 the word level.
@@ -593,7 +635,9 @@ build).
 1. F10 and F11 (S each; landed on 2026-12-01, #1203 and #1204). Both costs entered with fixes on
    2026-11-29, before the fix effort's gate measured anything.
 2. F7: the counter gate in CI (M), straight after, so that its baseline
-   records the gains.
+   records the gains. The counters, a growth ratio per shape and a
+   baseline in the tree are in the fix effort's gate (#1225); CI does not
+   run them yet.
 3. After Q14: `--opt 2` by default, and `--opt` on `oak test`. Generated
    code at the default level retires 3.9 to 5.5 times the instructions it
    does at level 2, and since unused code is stripped the library no longer
@@ -799,22 +843,24 @@ need no decision.
    #1206); the shapes are in work.
 2. **Take back the two costs** that entered with fixes (F10, F11), then put
    the counter gate in CI so that they stay gone (F7). Both are taken
-   back (#1203, #1204); the counters and their baseline are in work.
+   back (#1203, #1204); the counters and their baseline are in the fix
+   effort's gate (#1225).
 3. **Make the gate a job.** Commit the reviewers' probe sets, the result
    differential and the nine real programs to the tree (A18, A21), and run
    them with the corpus on every batch on an arm64 host. Until CI gives a
    verdict within the hour this is the same run by hand that it is today,
-   but from the tree and for every session, not for one. The suites are
-   in work.
+   but from the tree and for every session, not for one. The suites
+   landed (#1213); no job runs them.
 4. **Hold what is true about verdicts.** The false-theorem corpus in every
    solver mode, as a check the release workflow depends on (B9), after a
-   default mode whose winner does not read the clock (PE-15). The second
-   landed (#1190); the first is in work.
+   default mode whose winner does not read the clock (PE-15). Both
+   landed (#1190; #1216 and #1222); the step in the release workflow is
+   #1217, open for the owner.
 5. **Count what is to be retired.** The ledger of stage C0 on every commit:
    Lean files and theorems, workflow jobs that run an external checker,
    lines of instruction semantics outside Oak. Whether the growth stops is
-   a decision (Q38, Q40); that it is seen is not. A command that counts
-   them is in work.
+   a decision (Q38, Q40); that it is seen is not. The command and its
+   record landed (#1210).
 6. **Start the two long chains that nobody owns.** Certificates for diagram
    verdicts (B10) and `isa/arm64` in Oak (E3). Each is about two months,
    each is on a critical path, and neither waits on anything but an owner
@@ -876,8 +922,8 @@ replaces both with counts on every commit.
 Decisions only the owner can make, with the review's recommendation.
 Q19 to Q37 came out of the fixes: each is a place where a fix stopped short
 because the answer is a rule of the language. Q38 to Q47 came out of the
-inventory of 2026-12-01, and Q48 to Q50 out of the fixes that landed the
-same day. Their recommendations are the fix effort's and the inventories',
+inventory of 2026-12-01, and Q48 to Q56 out of the fixes and the
+findings of the same day. Their recommendations are the fix effort's and the inventories',
 not the review's.
 
 The table below is the part of the register that has a number in this
@@ -915,11 +961,11 @@ Free to ratify in the first sitting, because the change is on the tip and
 the review recommended it: Q2 and the register's GR14, I8, I10, I11, O2,
 O7, ED10, ED11, PS27, PS28, PS29, PS34 and the five of N14.
 
-**Five sittings** hold every open row: (1) the surface, orders 1 to 3; (2)
-the promise, order 4, with Q10, Q12 to Q15, Q17, Q18 and Q44; (3)
+**Five sittings** hold every open row: (1) the surface, orders 1 to 3, with Q55 and Q56; (2)
+the promise, order 4, with Q10, Q12 to Q15, Q17, Q18, Q44, Q51, Q53 and Q54; (3)
 resources, effects and run time, order 5, with Q24, Q25, Q42, Q49 and
 Q50; (4)
-proofs, orders 6 and 9, with Q3, Q37, Q38, Q40, Q45 to Q47; (5) the
+proofs, orders 6 and 9, with Q3, Q37, Q38, Q40, Q45 to Q47 and Q52; (5) the
 library, orders 7, 8 and 10, with Q26 to Q28, Q30, Q33, Q34, Q39, Q41,
 Q43 and Q48.
 
@@ -977,6 +1023,12 @@ Q43 and Q48.
 | Q48 | Generic instances at types that have no name, from #1202. (a) An instance at an array, view, span or function type has a C name now (`oak_Opt_arr_u8_4`, `oak_Opt_view_u8`, `oak_Opt_fn_u8_to_u8`), and the names are in headers that C code is written against (`92-ffi.md` §2.6). (b) A generic function called at such an argument is still refused (`OAK-T1007`, the fourth limit of `20-types.md` §11.2), though the spelling now exists. (c) A view's alignment fact is not part of an instance's identity: `Opt[[align 64]f32]` and `Opt[[]f32]` are one C struct, and a generic record's field reads back without the fact. | Settle the naming scheme before the first tag, because a header makes it an interface. Admit (b): it is one call, and the limit's sentence and its test go with it. Keep (c) as it is, a fact that is not representation, and say so in `20-types.md`. |
 | Q49 | Views written in place, from #1200 and #1205. Each is refused where a reader might expect it to be accepted. (a) A record field initialized from `view(&s[i].field)`, a slice or a region result: `50-borrowing.md` §8b lists what an initializer may be, and the checker accepts each once it is bound to a name. (b) `view(s)` as an operand while another reader of `s` lives is treated as a direct use of `s`, where §2 says readers may overlap. (c) `view_as` and `span_as` of a source written in place. (d) A path deeper than one field (`view(&o.items[0].data)`), in both forms. (e) A scalar field of a record that leaves a block holding a view of the block's local: no array is read, and it is refused because the record carries the view. (f) A foreign borrow (`c.borrow`) yielded by a block: `92-ffi.md` §2.7 lends the buffer until the block ends, though the memory may outlive it. (g) Two diagnostics for one cause when such a value is a scrutinee. | The written-in-place form means what the bound form means: admit (a) to (d) where the checker can trace the owner, with (b) as a reader. Keep (e): the rule is by what a value carries, not by what is read from it. For (f), say in `92-ffi.md` who lends the buffer. Keep (g). |
 | Q50 | The order of what a library member does, from #1206. The pass that orders operands for C treats a conversion as a cast and knows nothing about the members of `arm64` and `simd`: each call is one that is never moved, so what the call does itself (a barrier, the trap of a load) is not ordered against the operands around it. Ordering it needs, for each member, whether it is pure, can trap or writes; the cost is in the emitted C of SIMD kernels, where both loads of `simd.add_u8x16(simd.load_u8x16(a, i), simd.load_u8x16(b, i))` would be held in temporaries unless both bounds are proven. | One table of what each member does, beside the members' declarations, read by this pass and by the effect checker: it is the fact Q24 asks for the machine operations. Order a trap against writes and calls; do not order the traps of two loads against each other. |
+| Q51 | `oak mod edit --require` at another version of a pinned requirement, from #1207. The line's digest is of another archive, and the flag has no way to state the new one. Since #1207 the tool refuses, writes nothing and names the line; before it, the pin was dropped without a word. | Keep the refusal. The way to move a pin is a command that downloads, verifies and writes the five fields (`oak mod get`, which does not exist yet). |
+| Q52 | Lean outside `spec/lean`, from the count of #1210: 183 files with 1,882 theorems (the Sail bridge, the verification experiment and a few more). G15 and Q1 speak of `spec/lean`. | They are inside G15: "no claim cites Lean" does not depend on where a file lies. Count them with the rest. |
+| Q53 | The upkeep of the differential's expected file, from #1213. A corpus case that has no line there fails the differential and not the default tests; and a session that lands a change without running the differential leaves lines behind the tip. | The default test fails for a missing line once every session's gate runs the differential. Until then the fix effort records the drift in a pull request of its own that names the commit. |
+| Q54 | Printed diagnostic codes that #1219 moved. A package's file that is not UTF-8 prints `OAK-S0501` where it printed `OAK-M0112`; a declaration under a library's name prints `OAK-T1003` and not a code of its own; the count of fallback sites fails below its numbers as well as above. Whether a printed code may change before 1.0 is the stability policy for diagnostics, which is not written (the inventories' DG-07). | Accept the three. Write the policy before the first tag: a code's meaning is stable from the release that first prints it. |
+| Q55 | Six conversions from a float to `u128` (`u128_trunc_fN`, `u128_saturating_fN`, `u128_checked_fN`), found by the value differential. The checker accepts them and no lane computes them: on the C lane `trunc` traps and `checked` is `Err` on every input and `saturating` does not compile; the interpreter and the provers clamp at 2^64 - 1; a folded global sign-extends. `20-types.md` §11.3.4 lists `uM_trunc_fN` for every unsigned type, and §11 says `u128` only "comes back down". | Refuse the six in the checker for 1.0 and say so in §11.3.4. Implementing them is a 128-bit conversion in every lane. |
+| Q56 | Widening of an `f32` to an `f64` outside operators, seen by the native-validation session. `r: f64 = a`, a return, a call argument and a match arm with an `f32` are type errors on every lane, where `20-types.md` §11.3.4 says that widening between floating-point types is implicit and exact. | Decide it with Q36, the integer question of the same shape, and make the chapter and the checker say the same thing. |
 
 ## 7. Risks
 
@@ -1235,3 +1287,13 @@ of this note gives the counts.
 | B3, G18 | PE-15: the default mode raced its variable orders, so one file gave different outputs from run to run | The race takes the lowest slot that decides, not the first to finish. Five runs of one file with no cache gave five outputs before and one after. | #1190 | reported by its author; not re-run |
 | B, C1 | Parity of the prover written in Oak (`prover.md`, row X1): 78 of 267 files of theorems were refused whole | The Oak parser recovers at top-level declarations: a declaration outside its subset is recorded with its reason and the parse goes on. 66 of the 78 files produce rows (9,794 decided as Go decides them, 112 refuted as Go refutes them, no opposite verdict); 3 are still refused, by the lexer. 9,152 rows that Go decides are not yet decided by the self shell. | #1201 | reported by its author; not re-run |
 | B1 | Left by #1170, and a regression the instruction-models inventory named (its item P3) | A theorem's aggregate parameters and a large local array read whole are held to the bound of 2^24 leaves and declined before anything is built. A store at any index into a local that a callee declared after the innermost guard is lowered under the guard, so the six register-file and byte-memory theorems that #845 left `open` are decided again. | #1189, #1198 | reported by their author; not re-run |
+| A18, A21, G10 | The standing gates that existed only outside the tree: the result differential and the reviewers' nine programs (inventory N3) | Two suites under `regressions/`: 1,229 programs each held to a recorded result (build status, exit status, a digest of the output), with a test that fails for any program the C compiler refuses, and the nine programs built, tested and run. One freestanding program was changed in one place, said in its header. Open: Q53; no job runs either. | #1213 | the 1,102 copied files searched for paths and names; its expected file against the fix effort's own results, 0 of 1,192 common programs differ; whole `compiler` package on the tree of this change with #1207, #1211, #1212 and #1214 (2,276 tests, none failing); with a compiler from the tip after #1215, 1,229 of 1,229 as recorded |
+| B9, G13 | PE-05: no false-theorem corpus as a gate; the battery ran in two in-process modes of the Go prover only | The battery is test data, 188 cases where the tree had 48, read by two tests. Every case runs through the command line in the default mode, `--solver go`, `--solver sat`, `--solver self` and `--solver wasm`, as a file and as a package, against a recorded matrix per mode; a control true theorem must be decided in each mode. None is settled. A mirror rule holds true twins: never refuted. The step for the release workflow is #1217, open for the owner. | #1216, #1222 | the battery on the tip with #1215 in; on the compiler before #1221, 162 of 168 runs of the new cases fail |
+| C0 | RL-4, first part, and the first risk of §7: nothing counted what v1 is to retire | `go run ./tools/retirement` counts a commit: Lean files and theorems, Oak theorems, workflow jobs that name an external checker, TLA+ and Sail sources, the instruction semantics in Go. [retirement-counts.md](retirement-counts.md) keeps one row per commit. A count, not a rule. Open: Q52. | #1210 | its row at the tip is the row it committed; its numbers at `98c4b0fb3` are the inventories' |
+| T4 | MP-17 (`modules-packages` F5, fourth part): `oak mod edit --require` rewrote a pinned line without its pin and said nothing | At the same version the line is kept as it is; at another version the edit is refused and names the line; `--droprequire` reports the pin it drops. Open: Q51. `oak mod get` still does not exist. | #1207 | the same stack as #1213 |
+| T4, T6 | Found by #1204's agent and by the tools-modules inventory: a table of builtin type names that lacked the builtin constructors; a flag in the tour that does not exist | The pass asks the checker for its builtin names, and a test holds the two together both ways (`View`, `Span`, `Buffer`, `Str`, `Utf8`, `Utf16`, `Utf32`, `Ascii` were missing). The tour's line is fixed, and every `oak` command in a shell block of the tour is held to a registered command and its flags. | #1211, #1212 | the same stack |
+| F | PERF-23: `IsLiteralOnlyExpression` walked a whole operand for every operator above it | Each pass that asks keeps its own record of long operands, dropped with the check. One line of 100,000 additions in a session costs 9.6 billion instructions where it cost 385; a file of 8,000 additions, 738 million where it cost 3,134. Held by a test that counts nodes at n and 2n. | #1214 | the same stack; differential 1,229 of 1,229 |
+| T3, G8 | DG-15 (`diagnostics` finding 8): 450 of 784 emission sites printed a fallback code, and the count was growing | Nine new codes and 24 sites moved to codes that existed, chosen by a census of what `oak vet` prints over 9,696 programs: 2,308 diagnostics carried a fallback code and 246 do. 401 of 788 sites are left, and a test holds each package's count. Three errors that had no code at all have one. Open: Q54. | #1219 | whole `compiler` package (2,280 tests, none failing: also the first whole run with #1215, #1216 and #1218 in); differential 1,229 of 1,229; sweeps: five refused targets name a registered code, nothing else changed |
+| A, G11 | NV-1: in native validation "the Oak body traps" did not imply "the machine code traps", so a dropped check could be `proven` | `proven` needs the machine code to trap exactly where the Oak body traps; a path that does not decide both directions is downgraded. Two rotations of the library were respelled total, and a third is no longer realized as a rotate. Open: the completeness of the trap collector is audited, not proven; stores before a trap and the kind of trap are not compared. | #1215 | reported by its author; with a compiler built after it the differential in the tree gives 1,229 of 1,229 as recorded |
+| B1, G13, G10 | Not in the review: an integer converted to `f32` was rounded twice in the interpreter and in both provers, so a false theorem was `decided` on the default path; a global's initializer, which the C generator folds with the interpreter, was emitted with the wrong constant | One rounding in all three, and so in the folded global. A test compares compiled, interpreted and folded values against exact rounding. | #1221 | the theorems and the global run here before and after; the battery of #1222 fails on the commit before it |
+| B, C1 | Parity of the prover written in Oak (`prover.md`, rows X1 and following) | No token limit (#1209); a word-level rung (#1218); laws stated in the Oak shell, and under `--cross none` a theorem the shell gives no row is `open` with exit status 1 (#1224). By its author's census the self shell decides 17,570 of the rows Go decides, where it decided 10,206. | #1209, #1218, #1224 | reported by their author; the battery's three law cases under the self shell are refuted, refuted and open |
