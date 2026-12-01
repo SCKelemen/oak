@@ -402,6 +402,7 @@ Run `oak env` to inspect the resolved values of all standard variables, or
 | `OAK_EMULATOR` | `qemu-<arch>` | User-mode emulator `oak run` uses for foreign Linux targets (`OAK_EMULATOR_ARGS` appends extra arguments) |
 | `OAK_EMULATOR_ARGS` | empty | Extra whitespace-separated arguments passed to `OAK_EMULATOR` |
 | `OAK_BACKTRACE` | `0` | When set to anything other than `0`, prints the compiler's Go stack trace on internal compiler errors (`OAK-I0001`) |
+| `OAK_STATS` | `0` | When set to anything other than `0`, a command prints one line of counters of the work it did on standard error when it ends (`oak stats: files=… tokens=… type-checks=… c-bytes=…`); the counts depend on the program, not on the machine |
 | `OAKROOT` | derived | Enclosing module root (directory containing `oak.mod`) for the working directory; read-only derived value in `oak env` |
 
 ### Additional solver and native diagnostic variables

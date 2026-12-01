@@ -114,6 +114,8 @@ import Oak.MatchLookahead
 import Oak.TypeLatticeRefinement
 import Oak.BoundedLattice
 import Oak.BoundedProduct
+import Oak.BoundedScalarLaws
+import Oak.BoundedFormulaLaws
 import Oak.TypeLatticeAtomIdentity
 import Oak.ADTSemantics
 import Oak.SemanticRecord
@@ -218,6 +220,7 @@ import Oak.Stdlib.CrdtSeqInsertRefinement
 import Oak.Stdlib.CrdtSeqApplyRefinement
 import Oak.Stdlib.CrdtSeqLocalRefinement
 import Oak.Stdlib.CrdtSeqShapeRefinement
+import Oak.Stdlib.CrdtSeqSyncRefinement
 import Oak.Stdlib.CrdtSeqLinkRefinement
 import Oak.Stdlib.CrdtSeqWalkRefinement
 import Oak.Stdlib.CrdtSeqIndexRefinement

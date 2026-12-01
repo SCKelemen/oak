@@ -2370,14 +2370,24 @@ step_float_call: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
   args: u32 = node_b(sx, node)
   nargs: u32 = node_c(sx, node)
   phase == u32(0) ? {
+    // The widest typed argument's width (the serializer has widened the
+    // narrower ones, syntax.oak): an argument's own type where the
+    // serializer gave it one, so `1.0 * x` over an f32 is an f32, though
+    // float_shape stops at its literal; else its shape.
     fw: u32 = 0
     i: u32 = 0
-    while i < nargs && fw == u32(0) {
-      shape: u32 = float_shape(sx, list_item(sx, args, i))
-      fw = shape >= u32(32) ? { shape } | { fw }
+    while i < nargs {
+      arg: u32 = list_item(sx, args, i)
+      own: u32 = is_float_type(sx, node_type(sx, arg)) ? { scalar_width(sx, node_type(sx, arg)) } | { float_shape(sx, arg) }
+      fw = (own >= u32(32) && own > fw) ? { own } | { fw }
       i = i + u32(1)
     }
-    fw = fw == u32(0) ? { width == u32(64) ? { u32(64) } | { u32(32) } } | { fw }
+    // With no typed argument the call is at f64: the checker types a
+    // literal-only intrinsic call so in any context (a literal with no
+    // context of its own is an f64, docs/spec/20-types.md section 11.3.2).
+    // `is_normal(0x1p-130)` asks of the f64; read at the Bool context's
+    // f32 it was subnormal.
+    fw = fw == u32(0) ? { u32(64) } | { fw }
     w[f + u32(6)] = fw
     w[f + u32(3)] = u32(1)
     push_frame_l(lw, w, F_EXPR, list_item(sx, args, u32(0)), fw)

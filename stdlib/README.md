@@ -4012,7 +4012,31 @@ call that returns one has written nothing.
   durable, the log and the acknowledged counters need not be. Measured:
   387 ns per change sent, validated, applied, logged again and
   acknowledged in a store of 1,000 entries, with 7 bytes of message and 32
-  bytes of log per change. Sequences are not covered.
+  bytes of log per change. Sequences travel under the same algorithm
+  (section 15.10): `seq_sync_record_insert(slots, log, node)` and
+  `seq_sync_record_delete(slots, log, id)` log what `seq_insert` and
+  `seq_delete` returned, `seq_sync_send(dst, slots, log, acked, nodes,
+  vv)` writes the operations a neighbor lacks or the full state, and
+  `seq_sync_receive(nodes, count, vv, index, slots, log, seen, src,
+  scratch, scratch_vv, words)` applies or refuses a message and keeps the
+  index current; the log, the acknowledgements and `sync_collect` are
+  shared. A replica that applies only contiguous intervals never lacks a
+  node's parent or right origin, so no delta is retried. Tested against a
+  model; not proved and not measured.
+- **Causal stability** (section 15.11), for the one dot-store type that
+  keeps entries for what is gone: a removed element of a remove-wins set
+  holds its remove entry until `rwset_forget_delta(entries, count, vv,
+  matrix, elem, dead)` removes it, which it does only when every entry of
+  the element is causally stable: every member has reported a vector that
+  covers it (`stable_encode(dst, actor, vv)` writes a report,
+  `stable_receive(matrix, vv, src)` keeps the latest of each member in a
+  matrix of `n * n` words), and this replica holds everything each member
+  had created by its report (`stable_dot(matrix, vv, dot)` is the rule).
+  Forgetting is a delta like any other and goes to `sync_record`; reads do
+  not change. The membership is the vector's actors, fixed. A sequence
+  keeps its tombstones: its insert rule names deleted nodes, and section
+  15.11 says what reclaiming them would need. Tested against the history
+  of adds and removes; not proved and not measured.
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store

@@ -420,10 +420,12 @@ any. A delete moves nothing. `seq_merge` is one pass; `seq_index` as
 above.
 
 **Tombstones are permanent.** A node costs 40 bytes from its insertion
-on, deleted or not, and nothing reclaims it: dropping a deleted node is
-sound only when no replica can still insert next to it (causal stability),
-which needs a stability frontier over a known membership that the caller
-would have to supply. `Full` is back-pressure.
+on, deleted or not, and nothing reclaims it. Causal stability (section
+15.11) is not enough for a sequence: the insert rule names a deleted node
+as a parent or a right origin however long ago every replica saw the
+delete, so a replica that dropped one could not apply the next insert
+beside it. Section 15.11 says what would be needed. `Full` is
+back-pressure.
 
 **Tested, model-checked, proved.** The state lattice is proved as a model
 (section 9). Over the extracted code, `seq_valid` is proved to decide the
@@ -442,7 +444,7 @@ Fugue's non-interleaving was found (section 13, rows 12 to 14).
 **Not provided** (follow-ups): an order-statistic tree over a slab with
 `u32` links, for positions and inserts in `O(log n)`; the FugueMax order;
 run-length coding in the encoding (section 14.6); tombstone reclamation
-under causal stability;
+(section 15.11 says why causal stability alone does not give it);
 rich-text marks; a move operation; a JSON document type.
 
 ## 7. Deltas
@@ -1453,7 +1455,7 @@ which is what the mutation shows.
 | 2P-Set | 8 bytes per element added plus 8 per element removed | elements ever added | tombstones |
 | LWW-Element-Set | 24 bytes per element ever touched | elements ever touched | removed elements keep their record |
 | OR-Set | 16 bytes per entry, 8 per actor, 8 per cloud dot | live elements; at most one entry per actor per element once that actor's earlier deltas have arrived (section 7), and at every step under the anti-entropy layer (section 15) | nothing: a removal frees its entries |
-| Remove-wins set | 16 bytes per entry, 8 per actor, 8 per cloud dot | elements ever added or removed; at most one entry per actor per element once that actor's earlier deltas have arrived (section 7), and at every step under section 15 | one entry per element ever touched: a removal is an entry |
+| Remove-wins set | 16 bytes per entry, 8 per actor, 8 per cloud dot | elements ever added or removed; at most one entry per actor per element once that actor's earlier deltas have arrived (section 7), and at every step under section 15 | one entry per element ever touched: a removal is an entry, until it is causally stable and `rwset_forget_delta` removes it (section 15.11) |
 | MV-Register | 16 bytes per sibling (at most one per actor), 8 per actor | concurrent writers | nothing |
 | OR-Map | 16 bytes per entry, 8 per actor, 8 per cloud dot, for the whole map (one shared context) | live keys times: concurrent writers (register), live elements times concurrent adders (set), contributing actors (counter); at most one entry per actor per key, or per key and element, once that actor's earlier deltas have arrived (section 7), and at every step under section 15 | nothing: a key removal frees the key's entries |
 | Sequence | 40 bytes per node, 8 per actor; derived, not state: an index of 16 bytes per node of capacity plus 8, and 24 bytes per node of scratch during a rebuild | elements ever inserted | every node: a deleted element keeps its 40 bytes (tombstone) |
@@ -2110,10 +2112,10 @@ changed only by the `_delta` mutators, each followed by `sync_record`, and
 by `sync_receive`; a `dots_apply_delta` or `dots_merge` beside the layer
 is a change the layer has not numbered.
 
-The sequence (section 6.1) is not covered: its deltas are not dot-store
-deltas, and it refuses out-of-order deltas on its own. The counters,
-registers and sorted sets have no per-actor bound to protect and need no
-layer; their deltas may arrive in any order.
+The sequence (section 6.1) travels under the same algorithm with its own
+records and messages (15.10): its deltas are not dot-store deltas. The
+counters, registers and sorted sets have no per-actor bound to protect and
+need no layer; their deltas may arrive in any order.
 
 ### 15.2 State, and what must be durable
 
@@ -2389,8 +2391,9 @@ at 1,000 the protocol's share shows.
 Tests. `compiler/e2e_stdlib_crdt_sync_test.go` (`TestE2EStdlibCrdtSync`,
 compiled and interpreted) compares the package with a Go model written
 from this section — a state as a set of entries and a vector, joined by
-definition; the log as a list of records — over nine generated traces of
-3 to 5 replicas (add-wins sets, maps of registers, maps of counters; logs
+definition; the log as a list of records — over twelve generated traces of
+3 to 5 replicas (add-wins sets, maps of registers, maps of counters, and
+remove-wins sets with the reports and the forgetting of 15.11; logs
 of 5 to 512 slots): mutations, sends from the acknowledged counter, from
 other counters and into short buffers, deliveries late, twice, out of
 order and to another replica than the addressee, acknowledgements,
@@ -2791,3 +2794,348 @@ proved: the Lean theorems are the inductive steps, not the induction over
 executions); the counter-valued map's increment against `Inv` (its drop
 is by actor, not by key; it is in the differential traces); liveness
 beyond the model checker's instances.
+
+### 15.10 Sequences
+
+The same algorithm for the sequence of section 6.1, in the same file. What
+the causal condition buys a sequence is not a bound but closure:
+`seq_apply_insert` refuses a node whose parent or right origin has not
+arrived and `seq_apply_delete` a delete whose node has not arrived, and
+both leave the retry to the caller. A replica that applies the interval
+`[lo, hi)` of a neighbor only when it holds everything the neighbor held
+at `lo` never meets either case: the neighbor held the parent, the right
+origin or the node when it numbered the change, so each is in its state at
+`lo` or in an earlier change of the interval. No retry queue is needed,
+and a replica that has fallen behind the log is sent the state.
+
+A sequence has its own log and its own counters per neighbor. The log
+type, the durability rules of 15.2, the acknowledgement and garbage
+collection are those of the dot store: `sync_open`, `sync_ack_encode`,
+`sync_ack` and `sync_collect` serve both. The state must be changed only
+by `seq_insert` and `seq_delete`, each followed by its record call, and by
+`seq_sync_receive`.
+
+| Function | What it does |
+| --- | --- |
+| `seq_sync_record_insert(slots, log, node): Result[SyncLog, Error]` | numbers and logs a local insert; `node` is what `seq_insert` returned |
+| `seq_sync_record_delete(slots, log, id): Result[SyncLog, Error]` | numbers and logs a local delete; `id` is what `seq_delete` returned |
+| `seq_sync_send(dst, slots, log, acked, nodes, vv): Result[SyncSent, Error]` | writes the message for one neighbor: nothing, the operations from `acked` on, or the full state |
+| `seq_sync_receive(nodes, count, vv, index, slots, log, seen, src, scratch, scratch_vv, words): Result[SyncReceipt, Error]` | applies a sequence deltas or state message from one neighbor, or refuses it; the index is current afterwards |
+
+**The log.** A change is one operation. An insert takes two slots,
+`{ seq | live, key: value, dot: id }` then `{ seq, key: parent, dot: right
+origin }`; a delete one, `{ seq, key: 0, dot: id }`. Which side a node is
+on is not stored: by the rules of a well-formed node (`seq_node_ok`) it is
+a left child exactly when its right origin is its parent and that parent
+is not the root. A full log drops its oldest operations and an operation
+larger than the whole log empties it, as in 15.5.
+
+**Messages.** A dot is two integers, its actor and its sequence number;
+the root is `00 00`.
+
+**Deltas** (`0D`): `[version type lo hi]`, then `hi - lo` operations in
+order. An operation starts with a head:
+
+| Head | Operation | Fields after the head |
+| --- | --- | --- |
+| `00` | delete | id |
+| `01` | insert, a left child | id, parent, value |
+| `02` | insert, a right child without a right origin | id, parent (the root allowed), value |
+| `03` | insert, a right child with a right origin | id, parent (the root allowed), right origin, value |
+
+One operation has one encoding. A decoder refuses `lo >= hi`, `hi` above
+`2^63 - 1`, a head above 3, an actor above 65535, a sequence number above
+`2^48 - 1`, a sequence number of 0 except in the root `00 00` where the
+root is allowed, a node that is not well formed (its own parent or right
+origin; a parent or right origin by its actor that is not earlier; under
+head `03` a right origin equal to the parent), a missing operation and a
+trailing byte (`Invalid`); then a dot whose actor is at or above the
+receiver's replica count (`ActorOutOfRange`).
+
+**State** (`0E`): `[version type hi]`, then the sequence encoding of the
+sender's state (section 14, type `09`) to the end of the message. A
+decoder refuses `hi` of 0 or above `2^63 - 1` and whatever `seq_decode`
+refuses.
+
+Replica 0 of two types "ab", inserts "c" between them, "d" after "c", and
+deletes "a": five changes, and the document "cdb".
+
+```
+01 0D 00 05                 the interval [0, 5)
+02 00 01 00 00 61           change 0: (0, 1), right child of the root, "a"
+02 00 02 00 01 62           change 1: (0, 2), right child of (0, 1), "b"
+01 00 03 00 02 63           change 2: (0, 3), left child of (0, 2), "c"
+03 00 04 00 03 00 02 64     change 3: (0, 4), right child of (0, 3),
+                            right origin (0, 2), "d"
+00 00 01                    change 4: delete (0, 1)
+
+01 0E 05                    the full state, numbered 5
+01 09 02 04                 a sequence: n = 2, 4 nodes
+04 04                       actor 0: vector word 4, 4 nodes
+03 61  11 62  10 63  19 02 64
+00 00                       actor 1: vector word 0, no node
+```
+
+**Receiving** follows 15.5: a message that starts after `seen` is refused
+and changes nothing; one wholly below `seen` is a duplicate; otherwise the
+operations from `seen` on are applied in order with `seq_apply_insert` and
+`seq_apply_delete`, and each one that changed the state is logged for this
+replica's other neighbors. The first operation to apply is the call's
+error if it is refused, with nothing changed; a later one that is refused
+ends the call successfully with `seen` at that operation, and it is sent
+again. Between replicas that follow the protocol the only refusal is
+`Full`, storage with no room for a new node.
+
+A full state is decoded into the scratch and joined into the nodes in
+place, from the back, and the index is rebuilt. Everything that can
+refuse it is decided before the first store to the state:
+
+- it disagrees with the state on a node both hold, in any field but the
+  deleted bit (`Invalid`): the join would not be a union;
+- the join does not fit the nodes, or `words` is shorter than
+  `seq_scratch_words` of the join (`Full`);
+- its nodes are not a tree (`Invalid`). The decoder accepts an encoding
+  whose parent links form a cycle (section 14); `seq_index` refuses it,
+  and is run on the decoded nodes first, with the state's own index as its
+  output, which the rebuild then overwrites.
+
+A state that adds something cuts the log (15.5). So a full state costs two
+index builds and one pass over both node arrays; an operation costs what
+`seq_apply_insert` or `seq_apply_delete` costs, plus the copy into the
+log.
+
+A call that returns an error has not changed the nodes, the vector, the
+index or the log. As for a dot store, the state is the caller's to keep
+valid, and a replica that does not follow the protocol can make two
+replicas disagree for good: an insert under an id that the id's actor
+later uses for another node is accepted where it arrives first and
+refused elsewhere.
+
+Left out, beyond 15.8: run-length coding of typed runs in a deltas
+message (an insert is about six bytes); tombstone reclamation (15.11).
+
+**Verification.** Tests, and one fact about the log; the protocol for
+sequences is not proved and not model-checked.
+`compiler/e2e_stdlib_crdt_seq_sync_test.go` (`TestE2EStdlibCrdtSeqSync`,
+compiled and interpreted) compares the package with a Go model written
+from this section — the Fugue model of `TestE2EStdlibCrdtSeq` with a
+vector, joined by definition; the log as a list of operations — over
+seven generated traces of 2 to 4 replicas (logs of 1 to 512 slots):
+inserts and deletes, sends from the acknowledged counter, from other
+counters and into short buffers, deliveries late, twice, out of order and
+to another replica than the addressee, acknowledgements, garbage
+collection, crashes with and without `seen`, and in two traces forged
+messages: mutations of real ones, and well-formed messages no correct
+sender writes (an absent parent, an absent right origin, a held node with
+another value, a delete of an absent node after an insert that applies, a
+state whose nodes are each other's parent, a state that disagrees with
+the receiver's). After every operation the result code, the message
+bytes and the replica's whole protocol state (nodes, vector, the document
+read through the index, log, counters) must equal the model's, and the
+kept index must equal one rebuilt from the nodes. In the five traces
+without forged messages the model requires that no delivery of a message
+is answered with an error and that the replicas hold the same nodes and
+read the same document at quiescence.
+`examples/crdt/seq_sync_test.oak`: `TestCrdtSeqSyncVectors` (the bytes
+above, a prefix into a short buffer, a duplicate, a refused gap, the state
+after a restart and the log cut it causes), `TestCrdtSeqSyncErrors` (every
+refusal, with the state it must leave) and `TestCrdtSeqSyncConverges`
+(three replicas typing and deleting, half of the exchanges lost and every
+message delivered twice, equal after a closing exchange).
+
+Proved over the extraction
+(`spec/lean/Oak/Stdlib/CrdtSeqSyncRefinement.lean`), about the slot layout
+only: `side_of_ok` (for a well-formed node that is not deleted the flags
+are a function of the parent and the right origin, which is why the log
+does not store the side), `seq_sync_op_insert` (**the two slots written
+for an insert read back as exactly the node that was logged**, for any
+node `seq_sync_record_insert` accepts) and `seq_sync_op_delete` (the one
+slot of a delete reads back as its id). They use `bv_decide` for three
+facts about one 64-bit word.
+
+Not proved: any statement about `seq_sync_send` and `seq_sync_receive`
+(they are extracted, and the existing theorems about `seq_apply_insert`,
+`seq_apply_delete`, `seq_index` and the log functions they call still
+hold, but no theorem composes them); the round trip of an operation's
+encoding; that the in-place join equals `seq_merge`; the frame of a
+refused call; the closure argument above for every execution; and
+`TestLeanCrdtSyncFaithful` does not run these functions, so nothing but
+the shared compiler ties their extraction to the compiled code.
+`CausalSync.tla` models the dot-store layer only.
+
+### 15.11 Causal stability, and what can be reclaimed
+
+**What is kept for something that is gone.** Of the types that travel
+under this layer, two keep state for what was removed:
+
+| Type | Kept | Reclaimed |
+| --- | --- | --- |
+| Add-wins set, MV-register, flags, OR-Map | nothing: a removal frees its entries | — |
+| Remove-wins set | the remove entry of a removed element, and the add entries that remove did not observe | `rwset_forget_delta`, once every entry of the element is causally stable |
+| Sequence | every deleted node | not provided; see the end of this section |
+
+The 2P-Set and the LWW-Element-Set (section 5) are not dot stores and do
+not travel under this layer; nothing here applies to them.
+
+**Causal stability.** An event is causally stable at a replica when every
+event that replica has yet to receive is causally after it (Baquero,
+Almeida, Shoker, "Making Operation-Based CRDTs Operation-Based", DAIS
+2014). A remove entry is needed only so that an add concurrent with the
+remove loses; once the remove is stable no such add can arrive.
+
+The counters of this layer do not show stability. `acked[j]` says that
+neighbor `j` holds what this replica held at one of its changes; it does
+not say what else `j` had created by then, and an add `j` made before it
+saw the remove may still be on its way. Stability needs each member's
+vector. So each member reports its vector, and a replica keeps the latest
+vector it has of every member in a matrix of `n * n` words, row `k` for
+actor `k`. The membership is the `n` actors of the vector: fixed, one
+replica per actor. A dot `(a, s)` is stable at the replica with vector
+`vv` when, for every member `k`,
+
+```
+matrix[k][a] >= s          k has seen the event
+matrix[k][k] <= vv[k]      this replica holds every event k created before its report
+```
+
+The second line is the half that is easy to leave out. Without it a
+replica would forget a remove that every member has seen while an add
+that one of them made first is still in flight, and that add would win.
+
+| Function | What it does |
+| --- | --- |
+| `stable_encode(dst, actor, vv): Result[u32, Error]` | writes the report of `actor`, whose vector is `vv`; `ActorOutOfRange`, or `Full` with nothing written |
+| `stable_receive(matrix, vv, src): Result[u32, Error]` | reads a report and raises its actor's row to it, word by word; returns the actor; `vv` is the receiver's vector and gives `n`; `ShapeMismatch` when the matrix is not `n * n` words, `Invalid` when `src` is not exactly one report for `n` members from one of them; nothing written on error |
+| `stable_dot(matrix, vv, dot): Bool` | the rule above; false for a matrix of the wrong size, a dot that is none, or an actor outside the vector |
+| `rwset_forget_delta(entries, count, vv, matrix, elem, dead): Result[Delta, Error]` | removes every entry of `elem` when the element holds a remove entry and each of its entries, add or remove, is stable; otherwise changes nothing and returns an empty delta; `ShapeMismatch`, `Invalid` for an element of 2^63 or more, `Full` when `dead` is short; nothing written on error |
+
+```
+report   01 0F actor n word[0] .. word[n-1]
+```
+
+The report of actor 1 of three, whose vector is `[3, 300, 0]`, is
+`01 0F 01 03 03 AC 02 00`. Reports may be lost, duplicated, delayed,
+reordered and relayed by anyone: a member's vectors only grow, so the
+word-by-word maximum of the reports received is the latest one. A replica
+reports to itself the same way.
+
+**Forgetting is a change.** `rwset_forget_delta` is a mutator like the
+others: its delta names the entries it removed, goes to `sync_record`, and
+reaches the other replicas as a numbered change. One replica can therefore
+forget alone, whenever it sees stability, and the others follow; two
+replicas that forget the same entries produce deltas that are duplicates
+of each other. The vectors do not move: forgetting is not an event of the
+set.
+
+**Why reads do not change.** Let `E` be the entries of an absent element
+at a replica, all stable there.
+
+1. An event the replica lacks was created by some member `k` under a
+   sequence number above the replica's vector word for `k` (the context
+   is a vector, 15.1), so above row `k`'s own word, so after `k`'s report,
+   when `k` had seen every dot of `E`.
+2. So every event on the element that the replica lacks is causally after
+   all of `E`. In the history without forgetting, the earliest of them
+   were created by replicas that still held `E` and replace all of it;
+   the later ones arrive after those (15.1). Until one arrives the
+   element is absent with `E` or without it; from then on `E` is gone
+   either way.
+3. A replica that still holds `E` receives the forgetting before any
+   later change of the replica that forgot, by the causal condition.
+   Forgetting without logging the delta would break exactly this: a later
+   add from the forgetting replica names only the entries its author
+   held, and a replica that still held the remove entry would keep the
+   element absent.
+
+A present element is never forgotten: it holds no remove entry.
+
+**Rules for the caller.** The matrix is volatile; lost, it restarts at
+zero and nothing is stable until the members report again. A report must
+not be ahead of the stored state it reflects (15.2). A member that never
+reports, or an actor index no replica uses, blocks all forgetting. A
+report is trusted as its member's word: one that claims more than the
+member has seen makes an entry look stable that is not, as a forged
+message can already make replicas disagree (15.6). Adding or removing
+members is out of scope: the matrix has no notion of a member that left.
+The state must be under this layer (a vector context, no cloud).
+
+**Cost.** The matrix is `8 * n * n` bytes; a report at most `4 + 10 n`
+bytes; `stable_dot` reads `2 n` words; forgetting an element costs that
+per entry it holds, two binary-search probes, and the move that closes
+the gap. Not measured.
+
+**Why a sequence keeps its tombstones.** Three facts; both cases of the
+first are pinned by `TestCrdtSeqTombstoneIsStillNamed` in
+`examples/crdt/reclaim_test.oak`.
+
+1. The insert rule (section 6) names deleted nodes for as long as they
+   exist. An insert after a visible node that has a right child becomes a
+   left child of the first node of that subtree, deleted or not; an insert
+   after a visible node without one records the next node of the
+   traversal, deleted or not, as its right origin. Both happen however
+   long ago every replica saw the delete. A replica that had dropped the
+   node would refuse the insert (`Invalid`: an absent parent or right
+   origin), and replicas that had not would accept it.
+2. Deletes have no dots, so no vector says when a replica saw one. The
+   reports above can show that every member has seen an insert; they
+   cannot show that every member has seen a delete.
+3. A deleted node that has a live descendant cannot be dropped without
+   giving that descendant another parent. Text typed left to right is a
+   chain of right children, so a delete in the middle of it keeps the
+   rest of the text below it.
+
+What would be sound without changing the tree, worked out on paper for
+this section and neither implemented nor checked by a machine: a subtree
+may be dropped when all its nodes are deleted, no node outside it names
+one inside as its right origin, and the node just before it in the
+traversal is deleted too, all of this in a state that every member holds
+and since which this replica has received everything the members created
+before they held it. No later insert can then name a node of the subtree.
+That needs a second counter in the acknowledgement (the acknowledging
+replica's own, which is a change of the message format of 15.4) and a
+record of when each candidate became eligible, and it reclaims only
+deleted runs at the end of a branch, less their first node. It was not
+built: the cost is a protocol change and the gain excludes the common
+case.
+
+Reclaiming the common case needs re-parenting, and re-parenting moves the
+place a concurrent insert lands in, so every member must switch at the
+same cut. That is a membership-wide agreement: an epoch that every member
+confirms (consensus, or a stable cut acknowledged by all), messages that
+carry the epoch, and operations of an older epoch refused or rebased. It
+is the larger change that tombstone reclamation for sequences waits for.
+
+**Verification.** Tests; nothing here is proved or model-checked.
+`TestE2EStdlibCrdtSync` (15.9) runs three more traces of remove-wins sets
+(3 and 4 replicas; one calm, one with a log of 16 slots), with reports
+written, read late, twice and out of order, catch-up points after which
+entries are stable while the replicas go on changing, and two ambushes:
+a remove that one member has not been shown to have seen, and a remove
+that every member has seen but that one member answered first with an add
+still in flight. As for the other traces, the result code, the message
+bytes and the whole protocol state, with the matrix, must equal the
+model's after every operation, compiled and interpreted. In addition,
+after every operation and at every replica, what the set reads for each
+element must equal what the history of adds and removes says (an element
+is present when an add that no later event observed survives and no such
+remove does), computed from the events the replica's vector covers and
+knowing nothing of entries, messages or forgetting. Each trace must
+forget while the replicas are still changing, be refused for a missing
+row, and be refused for the second line of the rule alone; at the end,
+with every replica level and one round of reports, every remove entry
+must go, everywhere.
+
+`TestE2EStdlibCrdtSyncForgetGuards` runs the model with one guard removed
+at a time (the second line of the rule; one row allowed not to cover the
+dot; forgetting without logging the delta) and requires the same checks
+to fail: the first two as a wrong read, the third as replicas that differ
+at quiescence. `examples/crdt/reclaim_test.oak` has the report bytes and
+every refusal of `stable_receive` (`TestCrdtStableReport`) and a
+three-replica run of both blocked cases and of forgetting
+(`TestCrdtForgetWaitsForStability`).
+
+Not proved: the argument above; any statement about the four functions
+(they are extracted, with no theorem about them); that
+`rwset_forget_delta` leaves the store valid (it removes one contiguous
+range with `dots_clear`, whose specification is proved for its other
+callers). `TestLeanCrdtSyncFaithful` does not run these functions.

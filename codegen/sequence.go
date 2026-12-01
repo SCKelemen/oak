@@ -1182,8 +1182,8 @@ func (cg *CodeGenerator) hoist(value, original ast.Expression, tc *typechecker.T
 	if cg.refuseHeldFormName(value, tc) {
 		return value
 	}
-	name, cType := cg.sequenceTemporary(value, original, tc)
-	cg.write(fmt.Sprintf("  %s %s = ", cType, name))
+	name, declaration := cg.sequenceTemporary(value, original, tc)
+	cg.write(fmt.Sprintf("  %s = ", declaration))
 	cg.emitExpressionFragment(value, tc)
 	cg.output.WriteString(";\n")
 	return &ast.Identifier{Token: tokenOf(original), Value: name}
@@ -1230,8 +1230,8 @@ func (cg *CodeGenerator) refuseHeldFormName(value ast.Expression, tc *typechecke
 // needs sequencing: the temporary is declared, then assigned inside the
 // branch structure, so hoisted operands run only when their arm does.
 func (cg *CodeGenerator) hoistStatementForm(value, original ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
-	name, cType := cg.sequenceTemporary(value, original, tc)
-	cg.write(fmt.Sprintf("  %s %s;\n", cType, name))
+	name, declaration := cg.sequenceTemporary(value, original, tc)
+	cg.write(fmt.Sprintf("  %s;\n", declaration))
 	cg.assignTo(name, value, tc)
 	return &ast.Identifier{Token: tokenOf(original), Value: name}
 }
@@ -1326,28 +1326,52 @@ func (cg *CodeGenerator) scalarMatch(match *ast.MatchExpression) bool {
 	return len(match.Arms) > 0
 }
 
-// sequenceTemporary names a fresh temporary for a member and spells its C
-// type from the checker's recorded type, falling back to __typeof__ of the
-// member when the type has no C spelling.
-func (cg *CodeGenerator) sequenceTemporary(value, original ast.Expression, tc *typechecker.TypeChecker) (name, cType string) {
+// sequenceTemporary names a fresh temporary for a member and declares it:
+// its C type, spelled from the checker's recorded type, and its name. The
+// type falls back to __typeof__ of the member when it has no C spelling.
+//
+// A function value is a pointer whose declarator holds the name
+// (cFunctionPointer), so its temporary is declared that way and not as a
+// type and a name. It had no declaration before: a match on a sum type
+// whose value is a function, called where it stands or passed, has no
+// expression for __typeof__ to read, and the build stopped on "no
+// statement position" for a program `oak vet` had accepted.
+func (cg *CodeGenerator) sequenceTemporary(value, original ast.Expression, tc *typechecker.TypeChecker) (name, declaration string) {
 	name = fmt.Sprintf("oak__seq_%d", cg.seqCounter)
 	cg.seqCounter++
-	return name, cg.temporaryType(name, value, original, tc)
+	if function, isFunction := cg.checkedTemporaryType(original, tc).(*typechecker.FunctionType); isFunction {
+		if signature, spelled := callableTypeExpression(function); spelled {
+			if cg.localTypes == nil {
+				cg.localTypes = map[string]localContainer{}
+			}
+			cg.localTypes[name] = localContainer{kind: containerUnknown}
+			return name, cg.cFunctionPointer(signature.(*ast.FunctionTypeExpression), name)
+		}
+	}
+	return name, cg.temporaryType(name, value, original, tc) + " " + name
+}
+
+// checkedTemporaryType is the type the checker recorded for the member a
+// temporary holds, by its place and then by the expression.
+func (cg *CodeGenerator) checkedTemporaryType(original ast.Expression, tc *typechecker.TypeChecker) typechecker.Type {
+	if tc == nil {
+		return nil
+	}
+	var checked typechecker.Type
+	if tok, positioned := ast.ExpressionToken(original); positioned {
+		checked, _ = tc.ExpressionTypeAt(tok)
+	}
+	if checked == nil && tc.Env() != nil {
+		checked = tc.Env().CheckedExpressionType(original)
+	}
+	return checked
 }
 
 func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expression, tc *typechecker.TypeChecker) string {
 	if cg.localTypes == nil {
 		cg.localTypes = map[string]localContainer{}
 	}
-	var checked typechecker.Type
-	if tc != nil {
-		if tok, positioned := ast.ExpressionToken(original); positioned {
-			checked, _ = tc.ExpressionTypeAt(tok)
-		}
-		if checked == nil && tc.Env() != nil {
-			checked = tc.Env().CheckedExpressionType(original)
-		}
-	}
+	checked := cg.checkedTemporaryType(original, tc)
 	// `int` has no C spelling: which C type the platform names lower to is
 	// undecided (docs/notes/v1-roadmap-2026-11.md section 6, Q4). A member
 	// of that type takes the fallback below (docs/spec/90-backend.md

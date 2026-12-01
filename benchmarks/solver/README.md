@@ -1469,8 +1469,24 @@ formulas in Go, reproduced byte for byte on ARM64, and passed the Oak checker.
 Three deliberately false claims produced counterexamples. The public
 Lean projections matched across exporters. Elaborating that standalone file
 reported 20 failed theorem scripts, including loop claims at insufficient
-fuel. The checked-in Lean source refinements passed their separate kernel
-checks.
+fuel. Separate kernel proofs cover the same 33 extracted law bodies. Thirteen
+scalar laws hold at any fuel, sixteen scalar laws and all three four-node
+formula laws hold at fuel 9 or greater, and fuel 17 suffices for the nested
+containment law. [Extracted definitions](../../spec/lean/Oak/BoundedLawsExtracted.lean),
+[scalar proofs](../../spec/lean/Oak/BoundedScalarLaws.lean),
+[formula proofs](../../spec/lean/Oak/BoundedFormulaLaws.lean),
+[scalar controls](../../spec/lean/CheckBoundedScalarLaws.lean),
+[formula controls](../../spec/lean/CheckBoundedFormulaLaws.lean).
+
+The public CLI was timed separately with warm compiler caches. Each elapsed
+time includes starting the command, reading the full source, checking all 33
+laws, and reporting the verdicts. In 20 order-balanced pairs, the default
+`oak prove lattice.oak` went from 5.44 to 2.71 seconds (−50.89% paired).
+With `--solver self`, the medians were 5.58 and 2.82 seconds (−49.63%).
+With `--solver self --cross none` they were 1.13 and 1.03 seconds (−9.42%).
+Holding the final compiler fixed and changing only the Oak input model
+reduced elapsed time 57.18% with the Go solver and 7.30% with the
+self-hosted solver and cross-check disabled, across 16 further pairs.
 
 To repeat the formula-program comparison, supply the two full versions of
 `spec/oak/lattice.oak` and an ARM64 Oak compiler.

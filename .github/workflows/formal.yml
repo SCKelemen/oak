@@ -203,7 +203,7 @@ jobs:
         run: |
           command -v cc
           go test ./compiler -run '^TestBDDUniqueARM64KeyWords$' -count=1 -timeout=10m
-          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSyntaxParameter.*|TestBoundedProduct.*|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
+          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSyntaxParameter.*|TestBoundedProduct.*|TestBoundedLawsExtraction|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
 
   native-bitwise-images:
     # Keep full-file fixed proofs and fresh compiler/writer correspondence
@@ -273,6 +273,14 @@ jobs:
       - name: Build formal specification
         working-directory: spec/lean
         run: lake build
+
+      - name: Check all 30 bounded scalar lattice laws and their fuel bounds
+        working-directory: spec/lean
+        run: lake env lean CheckBoundedScalarLaws.lean
+
+      - name: Check the three bounded four-node formula laws and their fuel threshold
+        working-directory: spec/lean
+        run: lake env lean CheckBoundedFormulaLaws.lean
 
       - name: Check the exact bounded DNF product
         working-directory: spec/lean
@@ -467,4 +475,4 @@ jobs:
       # decided files everywhere, the Lean-proved file here, where the
       # toolchain is installed.
       - name: Prove the self-hosted laws
-        run: go test . -run 'TestSelfHostedLaws' -count=1 -v
+        run: go test . -run 'TestSelfHostedLaws|TestSelfLean' -count=1 -v

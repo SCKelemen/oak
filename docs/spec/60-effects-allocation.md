@@ -580,6 +580,37 @@ If capture escape requires arena/slab/heap allocation, the effect is explicit an
 
 Enforcement today: captureless function literals are accepted as bare code pointers; capturing closures are rejected (`OAK-T0401`) until a storage justification surface exists, per `Oak.ClosureCapture`.
 
+A function declared inside a body (`10-syntax.md` §3) is a code pointer
+for the compiled lanes, like a captureless literal: they have no place for
+an environment. One that reads a binding of the function around it, a
+parameter, a local or the binder of a pattern, is refused where code is
+generated, under the literal's code (`OAK-T0401`, `90-backend.md` §5b), at
+the declaration, with the bindings it reads. It passed `oak vet` and
+stopped in the C compiler. It is no rule of the language: a command that
+generates no code, a session or `oak prove`, runs the function in the
+environment it was declared in, as it did. There the binding is read when
+the function runs, is written through, and outlives the call that made it.
+**Not settled:** whether a declared function may capture, and what a
+capture means. On every lane the function may read what needs no
+environment: its own name, a function of the package, a function declared
+before it in the same body (each a code pointer), and a package-level
+binding, which is static storage.
+
+A literal is refused its captures by every command, as this section says,
+with one case that is **not settled** either: a binding of the function
+around it that holds a function value. The literal took it for a code
+pointer by its type, so `g := fn(): (u32) -> u32 = f`, with `f` a
+parameter, passed the check, and the function lifted from the literal named
+a local of another function. It is refused where code is generated
+(`OAK-T0401`), and a command that generates no code evaluates the literal
+in its environment, as it did.
+
+The two forms differ in two more places, and neither is settled here. The
+call-site specialization below takes a literal that is passed, and a
+declared function is not one, so the compiled lanes refuse it with a
+capture in that shape too. A literal may not read a package-level binding,
+which this section lists as justified storage, and a declared function may.
+
 Implemented (`compiler/closures.go`): **static specialization at the call
 site.** A typed literal that captures enclosing locals is accepted when it
 is passed to a top-level, non-generic Oak function whose corresponding
