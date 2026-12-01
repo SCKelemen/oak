@@ -1,0 +1,9 @@
+// An f32 beside an f64 widens, exactly (docs/spec/20-types.md section
+// 11.3.4): with the f32 on the left, 1.0 - 2.5 is -1.5, the pattern
+// 0xbff8000000000000. Without widening, the operation is made at the left
+// operand's width: the f64's low 32 bits, 0x00000000, are read as an f32,
+// 0.0, and the difference is the f32 pattern 0x3f800000, which is what the
+// theorem claims.
+// theorem: wrong_sub
+// go: refuted
+wrong_sub: theorem () { u64_bits_f64(f32_bits_u32(u32(0x3f800000)) - f64_bits_u64(u64(0x4004000000000000))) == u64(0x000000003f800000) }
