@@ -2,7 +2,8 @@ package typechecker
 
 import (
 	"fmt"
-	"sync/atomic"
+
+	"github.com/SCKelemen/oak/internal/stats"
 )
 
 // TypeScheme represents a polymorphic type scheme: ∀α₁...αₙ. C => τ
@@ -404,8 +405,9 @@ func makeMonomorphicSchemeFor(typ Type, constraints []Constraint, variables []*T
 // scheme it then inspected. The count depends on the programs checked and
 // not on the machine, so a test can hold the cost of generalization to the
 // size of the program without timing anything
-// (TestGeneralizationCostIsLinearInDeclarations).
-var generalizationWalks atomic.Uint64
+// (TestGeneralizationCostIsLinearInDeclarations). It is one of the
+// process's counters (internal/stats).
+var generalizationWalks = &stats.GeneralizationWalks
 
 // findFreeTypeVars finds all type variables in a type that are not bound in the environment
 // freeTypeVarBinders implements FV(type) minus FV(environment) by binder
