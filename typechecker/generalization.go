@@ -2,9 +2,9 @@ package typechecker
 
 import (
 	"strings"
-	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/stats"
 )
 
 // GeneralizationBarrier records one reason a locally inferred type must remain
@@ -220,8 +220,9 @@ func generalizationExpressionType(expr ast.Expression, env *TypeEnvironment) Typ
 // bound names. Like generalizationWalks, the count depends on the programs
 // checked and not on the machine, so a test can hold the cost of the
 // analysis to the size of the program without timing anything
-// (TestCaptureAnalysisCostIsLinearInDeclarations).
-var captureBindings atomic.Uint64
+// (TestCaptureAnalysisCostIsLinearInDeclarations). It is one of the
+// process's counters (internal/stats).
+var captureBindings = &stats.CaptureBindings
 
 // boundNames is the set of names that are bound at a point of a capture walk.
 // A walk never copies it. The names that were bound when the walk began are

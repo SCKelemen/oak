@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/semir"
 
 	"github.com/SCKelemen/oak/ast"
@@ -1007,6 +1008,7 @@ func constParameterKind(param *ast.TypeParameter) string {
 }
 
 func (tc *TypeChecker) CheckProgram(program *ast.Program) {
+	stats.TypeChecks.Add(1)
 	if !tc.checkPackageCallableNames(program) {
 		return
 	}

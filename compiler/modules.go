@@ -34,6 +34,7 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
@@ -1397,6 +1398,7 @@ func (l *moduleLoader) loadStdlibPackage(path, text string) *loadedPackage {
 	}
 	l.packages[path] = pkg
 	l.preludeCore = true
+	stats.LibraryPackages.Add(1)
 	file, parsed := l.parseFile("<stdlib>/"+path+".oak", text)
 	if !parsed {
 		return nil
