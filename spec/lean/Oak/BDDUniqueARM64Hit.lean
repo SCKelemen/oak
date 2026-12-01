@@ -98,11 +98,14 @@ private theorem runStep {k : Nat} {origin : BitVec 64} {s t : Oak.AArch64NestedC
 /-- `origin` is the address of the common return tail. The relative PC after
 RET denotes precisely the incoming link. Arbitrary saved values do not affect
 X0 or the link, and the incoming frame is released. -/
-theorem epilogue_returns (origin : BitVec 64) (mem : Memory) (sp : Nat) (r : Registers)
+theorem epilogue_restores (origin : BitVec 64) (mem : Memory) (sp : Nat) (r : Registers)
     (aligned : sp % 16 = 0) (room : sp+80 < 2^64) :
     ∃ out, epilogue image origin mem sp r = some out ∧
       out.regs 0 = (read r 25#5).toBitVec.zeroExtend 64 ∧ out.sp = sp+80 ∧
-      origin+out.pc = r 30 ∧ out.mem = mem := by
+      origin+out.pc = r 30 ∧ out.mem = mem ∧
+      (∀ i : Nat, i<9 → out.regs (BitVec.ofNat 5 (19+i)) =
+        Oak.AArch64SpillMemory.loadBytes 8 mem (sp+8*i)) ∧
+      out.regs 28#5 = r 28#5 ∧ out.regs 29#5 = r 29#5 ∧ out.regs 30#5 = r 30#5 := by
   unfold epilogue
   rw [epilogueDecode]
   simp only [Option.bind_eq_bind,Option.bind_some]
@@ -114,12 +117,24 @@ theorem epilogue_returns (origin : BitVec 64) (mem : Memory) (sp : Nat) (r : Reg
       conv => lhs; simp (disch := omega) [Oak.AArch64NestedCall.execute,Oak.AArch64NestedCall.advance,
         Oak.AArch64NestedCall.validAccess,aligned]
       all_goals split <;> first | omega | rfl
-  refine ⟨_,rfl,?_,rfl,?_,rfl⟩
+  refine ⟨_,rfl,?_,rfl,?_,rfl,?_,?_,?_,?_⟩
   · simp [ARM64Key.read,Oak.AArch64BitwiseFunction.readW,Oak.AArch64BitwiseFunction.writeW,
       Oak.AArch64SpillMemory.writeReg,BitVec.extractLsb'_setWidth_of_le (by decide : 0+32≤64)]
   · simp [Oak.AArch64BitwiseFunction.readX,Oak.AArch64SpillMemory.writeReg,
       Oak.AArch64BitwiseFunction.writeW]
     rw [BitVec.add_comm,BitVec.sub_add_cancel]
+  · intro i hi
+    have choices : i=0 ∨ i=1 ∨ i=2 ∨ i=3 ∨ i=4 ∨ i=5 ∨ i=6 ∨ i=7 ∨ i=8 := by omega
+    rcases choices with h|h|h|h|h|h|h|h|h <;> subst i <;> rfl
+  all_goals rfl
+
+theorem epilogue_returns (origin : BitVec 64) (mem : Memory) (sp : Nat) (r : Registers)
+    (aligned : sp % 16 = 0) (room : sp+80 < 2^64) :
+    ∃ out, epilogue image origin mem sp r = some out ∧
+      out.regs 0 = (read r 25#5).toBitVec.zeroExtend 64 ∧ out.sp = sp+80 ∧
+      origin+out.pc = r 30 ∧ out.mem = mem := by
+  obtain ⟨out,run,result,stack,ret,frame,_⟩ := epilogue_restores origin mem sp r aligned room
+  exact ⟨out,run,result,stack,ret,frame⟩
 
 inductive Column where | var | low | high deriving DecidableEq
 namespace Column
@@ -344,21 +359,22 @@ theorem next_homes {s r next} (h : Homes s r) (f : Frame r next) : Homes s next 
   ⟨(f.readAt _ (by decide)).trans h.var,(f.readAt _ (by decide)).trans h.sign,
    (f.readAt _ (by decide)).trans h.low,(f.readAt _ (by decide)).trans h.high,
    (f _ (by decide)).trans h.descriptor,(f _ (by decide)).trans h.arena,
-   (f.readAt _ (by decide)).trans h.length,(f _ (by decide)).trans h.link⟩
+   (f.readAt _ (by decide)).trans h.length,(f _ (by decide)).trans h.link,
+   (f _ (by decide)).trans h.x28,(f _ (by decide)).trans h.x29⟩
 
 def homeReturning (rejected : Nat) (mem : Memory) (s : ARM64Key.State) := do
   let r ← ARM64Probe.keyHeader mem s
   let next ← rounds image mem rejected r
   returning image mem (s.pc + BitVec.ofNat 64 tailOffset) s.sp.toNat next
 
-theorem source_finish {l : Layout} {a : Array UInt32} {v x y e last : UInt32} {fuel : Nat}
+theorem source_finish {l : Layout} {a out : Array UInt32} {v x y e last : UInt32} {fuel : Nat}
     (different : x ≠ y)
     (run : let f := y &&& 1
            let lo := x ^^^ f
            let hi := y ^^^ f
            let key := hashWord v lo hi
-           Oak.CNFEmission.mk.loop1 l a v f lo hi key (key &&& l.umask) NONE fuel = some (a,last,e)) :
-    Oak.CNFEmission.mk l a v x y fuel = some (e,a) := by
+           Oak.CNFEmission.mk.loop1 l a v f lo hi key (key &&& l.umask) NONE fuel = some (out,last,e)) :
+    Oak.CNFEmission.mk l a v x y fuel = some (e,out) := by
   have hash : Oak.CNFEmission.hash3 v (x ^^^ (y &&& 1)) (y ^^^ (y &&& 1)) fuel =
       some (hashWord v (x ^^^ (y &&& 1)) (y ^^^ (y &&& 1))) := rfl
   simp only [Oak.CNFEmission.mk,beq_eq_false_iff_ne.mpr different,Bool.false_eq_true,if_false,hash,
