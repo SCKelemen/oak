@@ -1122,6 +1122,35 @@ the private `oak_0index` macro, which checks the index once. Its
 digit-prefixed suffix keeps the C name `oak_index` available to an Oak
 function named `index`.
 
+The thing indexed, sliced, measured or stored through need not be a name.
+Where the emitter cannot read the container off the way the expression is
+written (a conditional, a match or a block, a call through a function
+value, a string literal), it is the container of the type the checker gave
+the expression, spelled as a declaration of that type spells it, an
+element that is a function type or an instance of a generic sum included.
+It is evaluated once and in the order of §15, with the statements of its
+arms before the access: `(flag ? { view(&a) } | { view(&b) })[i]`,
+`len(flag ? s | t)`, `(flag ? fs | gs)[0](x)`. Before this such an access
+was written as a name the C compiler stops on
+(`OAK_UNSUPPORTED_INDEX_TARGET`, `OAK_UNSUPPORTED_LEN_TARGET`) for a
+program `oak vet` accepts.
+
+The root of a store's target that is not a name is held in a temporary
+before the store; it was written as `OAK_UNSUPPORTED_LVALUE` or
+`OAK_UNSUPPORTED_STORE_TARGET`. A span selects its storage, so
+`(flag ? { span(&a) } | { span(&b) })[i] = v` and `rest(s)[i].n = v` store
+through to it. An owned array and a record are held by value, so a store
+into `pick(a)[i]` or into `make().n` reaches no binding, as when the value
+is bound to a local first. The backend lowers a store into
+`(flag ? a | b)[i]` the same way, and there the lanes differ: the
+interpreter stores into the array the conditional selects. What that
+store means is not decided, and this section does not decide it.
+
+A row stored at an index the checker did not prove,
+`grid[i] = [10, 11, 12]`, is one argument of the checked store: the
+literal is parenthesized, as for `oak_0index`, because the braces of a
+compound literal do not group its commas for the preprocessor.
+
 ## 8a. Constant globals
 
 A top-level scalar binding (a fixed-width integer, float, or `Bool`) with a
@@ -1236,6 +1265,14 @@ collides with a program function. A binding inferred from a literal
 signature. Nested literals are lifted while the outer body is emitted, so
 their definitions precede it. There is no closure object and no
 allocation; the only indirection is the pointer the program wrote.
+
+An untyped literal (`fn(a, b) { ... }`, `10-syntax.md` §3c) is lifted the
+same way, with the signature it was checked with: each parameter `i32`
+and the result the type of its body, which is the signature a binding
+inferred from it is declared with. Before this the checker accepted one
+in a compiled program and the backend wrote it as a name the C compiler
+stops on (`OAK_UNSUPPORTED_UNTYPED_FUNCTION_LITERAL`), bound, passed or
+called.
 
 ## 10. Source/debug information
 
@@ -2061,7 +2098,14 @@ compiler prefers. The backend closes the gap at every statement position
   oak__seq_N;`, fills it by the statement-position match structure
   (the scrutinee evaluated once, exactly one arm selected, payload and
   catch-all bindings declared inside their arm, each arm ending in the
-  assignment of its value), and reads the temporary. The temporary's
+  assignment of its value), and reads the temporary. `T` is spelled from
+  the checked type, since no C expression holds the value for
+  `__typeof__` to read: by the names of the sequencing rule above, by the
+  monomorphized name for an instance of a generic sum, and as its
+  declaration would spell it for an array, a view or a span whose element
+  is a function type or such an instance. Not yet spelled: a
+  statement-only value that is itself a function, which is declared with
+  the `__typeof__` of its arms and stops in the C compiler. The temporary's
   name is the backend's own, so no binding of an arm can capture it. A
   variable named bare ahead of such a member, which the member may
   assign, is read into a temporary first. A quantifier's body in this

@@ -2316,17 +2316,25 @@ func (cg *CodeGenerator) buildLocalTypes(fn *ast.FunctionStatement) map[string]l
 // localContainerOf resolves the container represented by an expression.
 // Unknown receivers stay unsupported.
 func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
-	// A conditional, a match or a block is the container its value is. The
-	// arms are not read for it: the checker gave the whole expression one
-	// type, the type a temporary that held it would be declared with
-	// (temporaryType). Indexed, sliced, measured, stored through or read
-	// for a field where it stands, it was an unknown container, and the
-	// access was written as a name the C compiler stops on
-	// (OAK_UNSUPPORTED_INDEX_TARGET) for a program `oak vet` accepts.
-	switch expr.(type) {
-	case *ast.MatchExpression, *ast.BlockExpression:
-		return cg.checkedContainerOf(expr)
+	if info := cg.spelledContainerOf(expr); info.kind != containerUnknown {
+		return info
 	}
+	// What the spelling does not say, the checker did: it gave the
+	// expression a type, the type a temporary that held it would be
+	// declared with (temporaryType). A conditional, a match or a block has
+	// no spelling to read a container off, and neither has a call through
+	// a function value or a string literal. Indexed, sliced, measured or
+	// stored through where it stands, each was an unknown container, and
+	// the access was written as a name the C compiler stops on
+	// (OAK_UNSUPPORTED_INDEX_TARGET, OAK_UNSUPPORTED_LEN_TARGET) for a
+	// program `oak vet` accepts.
+	return cg.checkedContainerOf(expr)
+}
+
+// spelledContainerOf reads the container off the way an expression is
+// written: a name, a literal with its type, a borrow or a derivation of
+// one, a call to a function of the program, an element, a field.
+func (cg *CodeGenerator) spelledContainerOf(expr ast.Expression) localContainer {
 	// A typed list literal is the container its shape states: `[]T{ ... }`
 	// a view of its own storage, `[N]T{ ... }` an owned array. A bare
 	// literal that no context typed arrives here as the first: the
@@ -2459,11 +2467,18 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 }
 
 // checkedContainerOf classifies an expression by the type the checker
-// recorded for it, for the forms localContainerOf does not read the
-// container off: the value of a conditional, of a match, of a block.
+// recorded for it: for the node, and for a node the lowering or the
+// sequencing pass rebuilt, at its token, as a temporary's type is found.
+//
+// The type is spelled as the declaration of a binding of that type would
+// spell it, and classified as that declaration is. An element that is a
+// function type or an instance of a generic sum has no spelling among the
+// names a temporary is declared with (checkedTypeExpression); it takes the
+// one an inferred callable's signature has (callableTypeExpression), so a
+// conditional of `[2](u16) -> u16` arrays is the array it is.
 func (cg *CodeGenerator) checkedContainerOf(expr ast.Expression) localContainer {
 	tc := cg.typeChecker
-	if tc == nil || tc.Env() == nil {
+	if expr == nil || tc == nil || tc.Env() == nil {
 		return localContainer{kind: containerUnknown}
 	}
 	checked := tc.Env().CheckedExpressionType(expr)
@@ -2472,7 +2487,10 @@ func (cg *CodeGenerator) checkedContainerOf(expr ast.Expression) localContainer 
 			checked, _ = tc.ExpressionTypeAt(tok)
 		}
 	}
-	typeExpr, ok := checkedTypeExpression(checked)
+	if checked == nil {
+		return localContainer{kind: containerUnknown}
+	}
+	typeExpr, ok := callableTypeExpression(checked)
 	if !ok {
 		return localContainer{kind: containerUnknown}
 	}
@@ -6340,7 +6358,17 @@ func (cg *CodeGenerator) emitIndexAssignment(stmt *ast.IndexAssignmentStatement,
 		cg.output.WriteString(fmt.Sprintf(".v, %d, (u64)( ", info.length))
 		cg.emitExpressionFragment(index, tc)
 		cg.output.WriteString(" ), ")
-		cg.emitExpressionFragment(value, tc)
+		if _, isLiteral := value.(*ast.ArrayLiteral); isLiteral {
+			// oak_store is a macro, and the braces of a compound literal
+			// do not group its commas for the preprocessor (as for
+			// oak_0index): a row stored at an index the checker did not
+			// prove, `grid[i] = [10, 11, 12]`, was three arguments too many.
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(value, tc)
+			cg.output.WriteString(" )")
+		} else {
+			cg.emitExpressionFragment(value, tc)
+		}
 		cg.output.WriteString(" );\n")
 	default:
 		cg.write("  OAK_UNSUPPORTED_STORE_TARGET;\n")
@@ -6728,14 +6756,60 @@ func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechec
 // and the expression is that function's name — a plain code pointer, which
 // is all a captureless literal is (capturing literals are rejected by the
 // checker, OAK-T0401). The lifted definition is spliced after the
-// prototypes, so any function may refer to it. An untyped literal has no
-// declared parameter types to lower and is left unsupported.
+// prototypes, so any function may refer to it. An untyped literal
+// (`fn(a, b) { ... }`) is lifted with the signature the checker gave it
+// (signedFunctionLiteral); one the checker recorded no function type for
+// fails closed.
 func (cg *CodeGenerator) emitFunctionLiteral(expr *ast.FunctionLiteral, tc *typechecker.TypeChecker) {
 	if len(expr.Parameters) == 0 && expr.ReturnType == nil {
-		cg.output.WriteString("OAK_UNSUPPORTED_UNTYPED_FUNCTION_LITERAL")
-		return
+		signed, ok := cg.signedFunctionLiteral(expr, tc)
+		if !ok {
+			cg.output.WriteString("OAK_UNSUPPORTED_UNTYPED_FUNCTION_LITERAL")
+			return
+		}
+		expr = signed
 	}
 	cg.output.WriteString(cg.cFunctionName(cg.liftFunctionLiteral(expr, tc)))
+}
+
+// signedFunctionLiteral gives an untyped literal the signature it was
+// checked with (docs/spec/10-syntax.md section 3c): each parameter is i32
+// and the result is the type of the body. The checker accepts the shape in
+// a compiled program, and it was written as a name the C compiler stops on
+// (OAK_UNSUPPORTED_UNTYPED_FUNCTION_LITERAL), bound, passed or called. The
+// signature is the one a binding inferred from the literal is declared with
+// (inferredCallableDeclaration), so the pointer and the function it points
+// at are one C type. The copy is the emitter's: the checked tree keeps the
+// literal as it was written.
+func (cg *CodeGenerator) signedFunctionLiteral(expr *ast.FunctionLiteral, tc *typechecker.TypeChecker) (*ast.FunctionLiteral, bool) {
+	if tc == nil || tc.Env() == nil {
+		return nil, false
+	}
+	checked := tc.Env().CheckedExpressionType(expr)
+	if checked == nil {
+		if tok, positioned := ast.ExpressionToken(expr); positioned {
+			checked, _ = tc.ExpressionTypeAt(tok)
+		}
+	}
+	signature, isFunction := checked.(*typechecker.FunctionType)
+	if !isFunction || signature.Variadic || len(signature.Parameters) != len(expr.Arguments) {
+		return nil, false
+	}
+	signed := *expr
+	signed.Parameters = make([]*ast.FunctionParameter, 0, len(expr.Arguments))
+	for i, argument := range expr.Arguments {
+		parameterType, ok := callableTypeExpression(signature.Parameters[i])
+		if !ok || argument == nil {
+			return nil, false
+		}
+		signed.Parameters = append(signed.Parameters, &ast.FunctionParameter{Token: argument.Token, Name: argument, Type: parameterType})
+	}
+	result, ok := callableTypeExpression(signature.ReturnType)
+	if !ok {
+		return nil, false
+	}
+	signed.ReturnType = result
+	return &signed, true
 }
 
 // liftFunctionLiteral emits a typed function literal as a top-level
