@@ -1140,7 +1140,15 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 				}
 				tc.recordOperatorLaws(fn, operand)
 			}
-			if len(fn.TypeParams) > 0 && fn.Receiver == nil && !typeParamsConstrained(fn.TypeParams) {
+			// Every generic function of the package is a template before
+			// any body is checked: a package has one scope
+			// (docs/spec/83-modules.md section 2), so a call above the
+			// declaration is a call of an instance as one below it is.
+			// A function with a constraint was recorded only where its
+			// declaration is checked, so a call above it passed the
+			// contract, was left as it was written, and reached the C
+			// compiler as a call of an undeclared function.
+			if len(fn.TypeParams) > 0 && fn.Receiver == nil && fn.Name != nil {
 				if tc.functionTemplates == nil {
 					tc.functionTemplates = make(map[string]*ast.FunctionStatement)
 				}
