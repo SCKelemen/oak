@@ -2903,6 +2903,25 @@ than the local, and two matches reusing the binder. The serializer for the
 Oak-side solver (`asm/syntax.go`, `bind`) binds by its own table and is not
 changed here.
 
+**Labels and call targets (2026-12-01; `nativegen/nativegen.go`,
+`newLabel`; `asm/check.go` and `asm/rv64_check.go`, `enterLabel`).** A
+body's labels and the symbols it calls or transfers to share one name
+space in the object, and the encoder resolves a name to a label of the
+body before a symbol (`asm/encode.go`). The seam checker and the verifier
+read `bl head_1` as a call of the function `head_1`. With a program
+function of that name and a generated label `head_1` in the caller, the
+encoder emitted a jump into the caller's own body: the build succeeded,
+every body was judged against the call, and the program did not return.
+Two rules close it. The generator never spells a label as a function of
+the program (it takes the next number). The seam checker refuses, on both
+architectures, a body with a label that has the name of an Oak-visible
+function other than the body itself, so a hand-written unit and any other
+producer of labels fail closed. Symbols outside the program's functions
+(the runtime's, data) are not covered by the first rule; the second covers
+the ones the checker is given as Oak-visible, and no others.
+`compiler/e2e_native_label_names_test.go` and the "label named as a
+function" row of `asm.TestCheckerRejections` hold the two rules.
+
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
 vector stores: a `str qN` (or `dN`) through a span base — indexed,
