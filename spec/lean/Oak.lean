@@ -67,6 +67,7 @@ import Oak.AArch64RegisterSelect
 import Oak.AArch64ZeroBranch
 import Oak.AArch64EdgeCopies
 import Oak.AArch64SpillMemory
+import Oak.AArch64ScaledAddend
 import Oak.AArch64BreakpointEncoding
 import Oak.AArch64Barrier
 import Oak.AArch64Stage2Maintenance
@@ -300,6 +301,7 @@ import Oak.Stdlib.Utf8Laws
 import Oak.Stdlib.Utf8SequenceLaws
 import Oak.Stdlib.Utf8ScanLaws
 import Oak.Stdlib.StringsExtracted
+import Oak.Stdlib.StringsIndexRuneLaws
 import Oak.Stdlib.StringsUtf16WriteLaws
 import Oak.Stdlib.StringsUtf32WriteLaws
 import Oak.Stdlib.UrlExtracted

@@ -84,8 +84,8 @@ jobs:
       - name: Test strings
         run: |
           go test ./compiler -run 'TestE2EStdlibText|TestDecodedStringLiterals' -count=1
-          go run . test --run '^(Test|Property)String(Match|Order)$' --seed 42 --runs 500 examples/text
-          go run . test --sanitize --fuzz '^FuzzString(Match|Order)$' --seed 42 --runs 1000 examples/text
+          go run . test --run '^(Test|Property)String(Match|Order|IndexRune)$' --seed 42 --runs 500 examples/text
+          go run . test --sanitize --fuzz '^FuzzString(Match|Order|IndexRune)$' --seed 42 --runs 1000 examples/text
           go run . test --sim '^SimString(MatchChunks|Order)$' --seed 42 --runs 500 examples/text
       - name: Test strconv
         run: go test ./compiler -run 'TestE2EStdlibStrconv' -count=1
