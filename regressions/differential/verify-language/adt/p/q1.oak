@@ -1,0 +1,6 @@
+Comparison: type =
+  | Less:    i8 = -1
+  | Equal:   i8 = 0
+  | Greater: i8 = 1
+
+main: (): i32 = 1

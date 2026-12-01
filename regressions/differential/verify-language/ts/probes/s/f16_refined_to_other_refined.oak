@@ -1,0 +1,4 @@
+// EXPECT: reject -- two refinements of one base with different predicates are distinct
+Slot: type = u16 where value < u16(8)
+Wide: type = u16 where value < u16(4)
+main: (): i32 = { s: Slot = Slot(7); w: Wide = s; 0 }

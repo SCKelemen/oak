@@ -1,0 +1,18 @@
+package main
+import("host")
+
+Big: type = u64 where value <= u64(9223372036854775807)
+
+Pair: type = struct { table: [4]u32, secret: [4]u32 }
+
+read: (p: [*]Pair, i: Big): u32 = p[0].table[i]
+
+main: (): i32 = {
+  box: [1]Pair = [1]Pair{ Pair { table: [4]u32{ 1, 2, 3, 4 }, secret: [4]u32{ 11, 22, 33, 44 } } }
+  n: u64 = u64(6)
+  leaked: u32 = read(span(&box), Big(n))
+  leaked == u32(33) ? {
+    host.host_write_all(host.host_stdout(), text_literal("OOB read: bound K+1 wrapped in the checker\n"))
+    7
+  } | 0
+}

@@ -1,0 +1,7 @@
+// EXPECT: reject -- int (32-bit) + i8 must not silently narrow to i8; if accepted, exit shows the result
+main: (): i32 = {
+  x := 300
+  b: i8 = 1
+  z := x + b
+  z == 301 ? 0 | 9
+}

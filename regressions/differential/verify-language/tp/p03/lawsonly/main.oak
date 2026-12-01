@@ -1,0 +1,9 @@
+package main
+
+minus: (a: u32, b: u32): u32 laws { associative, commutative, identity(u32(0)) } = a - b
+plus: (a: u32, b: u32): u32 laws { associative, commutative, identity(u32(0)) } = a + b
+fplus: (a: f32, b: f32): f32 laws { associative, commutative } = a + b
+P: type = struct { x: u8, y: u8 }
+pmax: (a: P, b: P): P laws { associative, commutative, idempotent } = P { x: a.x > b.x ? a.x | b.x, y: a.y > b.y ? a.y | b.y }
+
+main: (): i32 = 0

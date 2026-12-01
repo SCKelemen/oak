@@ -1,0 +1,14 @@
+// unit function ending in a match with a wildcard arm (literal patterns)
+bump: (n: u32, out: [*]i32): () {
+  n ?
+    | 0 => { out[0] = out[0] + 1 }
+    | 1 => { out[0] = out[0] + 10 }
+    | _ => { out[0] = out[0] + 100 }
+}
+
+main: (): i32 {
+  acc: [1]i32 = [0]
+  bump(u32(0), span(&acc))
+  // expected 1
+  acc[0]
+}

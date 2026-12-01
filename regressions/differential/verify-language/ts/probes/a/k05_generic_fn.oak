@@ -1,0 +1,9 @@
+// EXPECT: accept -- inferred and explicit instantiation (20-types 11.2)
+max[T]: (a: T, b: T): T { a < b ? b | a }
+identity[T]: (value: T): T = value
+main: (): i32 = {
+  w: u64 = max(u64(40), u64(2))
+  n: u32 = max[u32](2, 40)
+  b: Bool = identity(true)
+  (w == 40 && n == 40 && b) ? 0 | 1
+}

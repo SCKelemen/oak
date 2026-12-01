@@ -1,0 +1,12 @@
+// top-level binding pattern, statement position
+f: (n: i32): i32 {
+  r: i32 = 0
+  n ?
+    | 0 -> { r = 1 }
+    | k -> { r = k + 1 }
+  r
+}
+
+main: (): i32 {
+  f(4)
+}

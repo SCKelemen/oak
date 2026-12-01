@@ -1,0 +1,6 @@
+// EXPECT: accept -- an inferred literal binding should be usable where i32 is wanted
+f: (v: i32): i32 = v
+main: (): i32 = {
+  x := 5
+  f(x)
+}

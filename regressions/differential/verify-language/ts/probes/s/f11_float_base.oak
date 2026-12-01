@@ -1,0 +1,3 @@
+// EXPECT: reject -- refinement over a float base (OAK-T0602)
+F: type = f32 where value > 0.0
+main: (): i32 = 0

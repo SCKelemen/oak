@@ -1,0 +1,5 @@
+// EXPECT: reject -- argument lacks a field the shape constraint requires (OAK-T0104)
+XY: type = { x: f32, y: f32 }
+length2[T: XY]: (value: T): f32 = value.x * value.x + value.y * value.y
+OnlyX: type = struct { x: f32 }
+main: (): i32 = { p: OnlyX = OnlyX { x: 3.0 }; _ = length2(p); 0 }

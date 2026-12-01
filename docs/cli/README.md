@@ -362,7 +362,7 @@ oak mod <subcommand> [flags] [arguments]
 | `init` | `oak mod init <module-path> [dir]` | Create `oak.mod` for a new module (first path segment must contain a dot) |
 | `download` | `oak mod download [dir]` | Fetch pinned requirements into `$OAKMODCACHE`, verifying digests and carried `api.json` (the only networked command; refuses unpinned requirements) |
 | `tidy` | `oak mod tidy [-w] [dir]` | Reconcile `require` directives in `oak.mod` with imports (`-w` writes changes) |
-| `edit` | `oak mod edit [--require p@v] [--droprequire p] [--replace p=>dir] [--dropreplace p] [--module-version v] [--profile p] [dir]` | Edit `oak.mod` directives in command-line order, preserving digest pins |
+| `edit` | `oak mod edit [--require p@v] [--droprequire p] [--replace p=>dir] [--dropreplace p] [--module-version v] [--profile p] [dir]` | Edit `oak.mod` directives in command-line order. `--require` keeps a pinned requirement at the version it states and refuses another version; only `--droprequire` drops a digest pin, and it reports it |
 | `graph` | `oak mod graph [dir]` | Print the module requirement graph |
 | `why` | `oak mod why <import-path> [dir]` | Show which packages import a package or module path |
 | `vendor` | `oak mod vendor [dir]` | Copy dependencies into `vendor/` so builds need no module cache |

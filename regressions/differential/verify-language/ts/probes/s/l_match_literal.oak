@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal pattern that does not fit the scrutinee type
+main: (): i32 = { x: u8 = 1; x ? 300 => 1 | other => 0 }

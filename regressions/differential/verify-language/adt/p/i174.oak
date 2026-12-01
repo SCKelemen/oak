@@ -1,0 +1,12 @@
+import(std)
+
+Point: type = struct { x: i64 }
+read_first: (items: [*]i64): Point {
+  Point { x: items[0] }
+}
+
+main: (): i32 {
+  storage: [2]i64 = [i64(41), i64(2)]
+  p: Point = read_first(span(&storage))
+  p.x == i64(41) ? 41 | 1
+}

@@ -1,0 +1,10 @@
+Dev: type = Uart | Null
+fn (d: Dev) spin(): u32 {
+  k: u32 = u32(0)
+  while true { k = k + u32(1) }
+  k
+}
+main: (): i32 {
+  d: Dev = Dev.Uart
+  i32_bits_u32(d.spin())
+}

@@ -1,0 +1,5 @@
+// EXPECT: reject -- body reads a field the constraint does not grant
+XY: type = { x: f32, y: f32 }
+bad[T: XY]: (value: T): f32 = value.z
+P: type = struct { x: f32, y: f32, z: f32 }
+main: (): i32 = { p: P = P { x: 1.0, y: 2.0, z: 3.0 }; _ = bad(p); 0 }

@@ -1,0 +1,3 @@
+// EXPECT: reject -- U is not a declared type parameter (typo for T) in an unconstrained generic
+first[T]: (a: T, b: U): T = a
+main: (): i32 = { _ = first(u32(1), true); 0 }

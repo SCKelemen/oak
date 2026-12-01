@@ -1,0 +1,8 @@
+Point: type = struct { x: u32, y: u32 }
+point_eq: (a: Point, b: Point): Bool = derive.equal
+point_hash: (v: Point): u64 = derive.hash
+hot: (): Bool forbids { Os.Syscall, Memory.Allocate } = {
+  p: Point = Point { x: u32(1), y: u32(2) }
+  point_eq(p, p) && point_hash(p) == point_hash(p)
+}
+main: (): i32 = hot() ? i32(0) | i32(1)

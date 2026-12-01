@@ -1,0 +1,3 @@
+// EXPECT: reject -- duplicate constructors in one ADT
+Color: type = Red | Red
+main: (): i32 = 0

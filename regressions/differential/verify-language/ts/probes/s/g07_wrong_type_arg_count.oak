@@ -1,0 +1,5 @@
+// EXPECT: reject -- too many type arguments
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = { x: Option[u32, u32] = .None; 0 }

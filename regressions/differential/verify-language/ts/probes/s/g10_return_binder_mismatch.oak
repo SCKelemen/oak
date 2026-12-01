@@ -1,0 +1,3 @@
+// EXPECT: reject -- instantiated result type does not match the declared binding
+identity[T]: (value: T): T = value
+main: (): i32 = { x: Bool = identity(u32(7)); 0 }

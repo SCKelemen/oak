@@ -1,0 +1,15 @@
+cursor: u32 = 0
+next_byte: (): u8 {
+  i: u32 = 0
+  while i < u32(1) {
+    cursor = cursor + u32(1000)
+    i = i + u32(1)
+  }
+  u8(7)
+}
+
+main: (): i32 {
+  buf: [4]u8
+  buf[cursor] = next_byte()
+  i32(buf[0])
+}

@@ -1,0 +1,2 @@
+// EXPECT: accept -- u128 arithmetic and narrowing back
+main: (): i32 = { a: u128 = u128(u64(18446744073709551615)); b: u128 = a + 1; c: u64 = u64_trunc_u128(b); c == 0 ? 0 | 1 }

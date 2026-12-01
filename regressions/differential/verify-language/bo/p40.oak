@@ -1,0 +1,14 @@
+Frame[R]: type = struct { kind: u32, payload: View[u8, R] }
+FrameError: type = | Short | Bad
+Res[T, E]: type = Good: T | Fail: E
+parse[R]: (src: View[u8, R]): Res[Frame[R], FrameError] = len(src) < u32(2) ? { .Fail(.Short) } | { .Good(Frame { kind: u32(src[0]), payload: subslice(src, u32(1), len(src) - u32(1)) }) }
+
+body: (buf: []u8): u32 {
+  r: Res[Frame, FrameError] = parse(buf)
+  payload: []u8 = r ? | .Good(f) => f.payload | .Fail(e) => buf
+  u32(payload[0])
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  i32_bits_u32(body(view(&data)))
+}

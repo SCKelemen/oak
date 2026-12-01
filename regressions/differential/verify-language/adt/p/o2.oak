@@ -1,0 +1,10 @@
+import(std)
+
+inner: (r: Result[Option[i32], i32]): i32 = r ?
+  | .Ok(o) -> 1
+  | .Err(e) -> e
+
+main: (): i32 {
+  v: Result[Option[i32], i32] = .Ok(.Some(41))
+  inner(v)
+}

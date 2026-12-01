@@ -1,0 +1,25 @@
+package main
+
+// Returns the index of key in the sorted view xs, or len(xs) when absent.
+search: (xs: []u32, key: u32): u32 = {
+  lo: u32 = 0
+  hi: u32 = len(xs)
+  found: u32 = len(xs)
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    v: u32 = xs[mid]
+    v == key ? {
+      found = mid
+      lo = hi
+    } | {
+      v < key ? { lo = mid + u32(1) } | { hi = mid }
+    }
+  }
+  found
+}
+
+main: (): i32 = {
+  xs: [5]u32 = [5]u32{ 1, 3, 5, 7, 9 }
+  at: u32 = search(view(&xs), u32(7))
+  at == u32(3) ? 0 | 1
+}

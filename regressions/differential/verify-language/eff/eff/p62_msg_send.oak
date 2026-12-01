@@ -1,0 +1,12 @@
+import("objc")
+hot: (): u64 forbids { Memory.Allocate, Os.Syscall } = {
+  string_class: c.Ptr = objc.objc_class(str_bytes("NSObject\0"))
+  alloc: c.Ptr = objc.objc_sel(str_bytes("alloc\0"))
+  n: u64 = 0
+  unsafe {
+    fresh: c.Ptr = c.msg_send[() -> c.Ptr](string_class, alloc)
+    n = u64(1)
+  }
+  n
+}
+main: (): i32 = hot() == u64(1) ? i32(0) | i32(1)

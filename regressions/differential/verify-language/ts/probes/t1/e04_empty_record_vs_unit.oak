@@ -1,0 +1,5 @@
+// EXPECT: reject -- an empty semantic record is not unit (20-types.md section 2: representation equality does not create nominal type equality)
+E: type = { }
+g: (): () = {}
+f: (e: E): i32 = 3
+main: (): i32 = f(g())

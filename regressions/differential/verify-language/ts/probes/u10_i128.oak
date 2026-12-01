@@ -1,0 +1,5 @@
+// EXPECT: reject -- spec: there is no i128
+main: (): i32 = {
+  x: i128
+  0
+}

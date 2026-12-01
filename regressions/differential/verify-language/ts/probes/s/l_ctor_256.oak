@@ -1,0 +1,2 @@
+// EXPECT: reject -- constructor literal out of range
+main: (): i32 = { x := u8(256); 0 }

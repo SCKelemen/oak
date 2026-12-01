@@ -1,0 +1,2 @@
+// EXPECT: reject -- i32_trunc_u64 crosses signedness
+main: (): i32 = { x: u64 = 3; y := i32_trunc_u64(x); 0 }

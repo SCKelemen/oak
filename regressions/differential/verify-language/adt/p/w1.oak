@@ -1,0 +1,20 @@
+Shape: type =
+  | Circle: i32
+  | Square: i32
+  | Empty
+
+// unit function whose body ends in a match; every arm is tag-guarded
+note: (s: Shape, out: [*]i32): () {
+  s ?
+    | .Circle(r) => { out[0] = out[0] + r }
+    | .Square(w) => { out[0] = out[0] + w * w }
+    | .Empty => { out[0] = out[0] + 1000 }
+}
+
+main: (): i32 {
+  acc: [1]i32 = [0]
+  note(.Circle(5), span(&acc))
+  note(.Square(3), span(&acc))
+  // expected 5 + 9 = 14
+  acc[0]
+}

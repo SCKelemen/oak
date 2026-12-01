@@ -1,0 +1,10 @@
+// EXPECT: accept -- spec 20-types.md 5.1: AB and BA both satisfy u8_ab; expect exit 1*10+2 + 1*10+2 = 24
+u8_ab: type = { a, b: u8 }
+AB: type = struct { a: u8, b: u8 }
+BA: type = struct { b: u8, a: u8 }
+score: (v: u8_ab): u8 = v.a * 10 + v.b
+main: (): i32 = {
+  x: AB = AB { a: 1, b: 2 }
+  y: BA = BA { b: 2, a: 1 }
+  i32(score(x)) + i32(score(y))
+}

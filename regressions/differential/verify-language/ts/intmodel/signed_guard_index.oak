@@ -1,0 +1,8 @@
+// EXPECT: reject -- signed index under an upper-bound-only guard: must stay checked (or be rejected)
+get: (xs: [3]i32, i: i32): i32 = i < 3 ? xs[i] | 0
+pick: (k: i32): i32 = k - 5
+main: (): i32 = {
+  secret: [4]i32 = [71, 72, 73, 74]
+  xs: [3]i32 = [1, 2, 3]
+  get(xs, pick(1))
+}

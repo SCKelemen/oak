@@ -1,0 +1,5 @@
+classify: (n: i32): i32 = n ? 0 => 10 | other => other + 1
+
+main: (): i32 {
+  classify(i32(4)) == i32(5) ? 0 | 1
+}

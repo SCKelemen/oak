@@ -1,0 +1,4 @@
+// EXPECT: reject -- alias cycle
+A: type = B
+B: type = A
+main: (): i32 = { a: A; 0 }

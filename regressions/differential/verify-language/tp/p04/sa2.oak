@@ -1,0 +1,5 @@
+package main
+
+static_assert(u32(1) == u32(2))
+
+main: (): i32 = 0

@@ -1,0 +1,10 @@
+package main
+
+import("example.com/hello/geom")
+
+P3: type = geom.Point & { z: i32 }
+
+main: (): i32 {
+  p: P3 = P3 { x: 1, y: 2, z: 3 }
+  p.x + p.y + p.z
+}

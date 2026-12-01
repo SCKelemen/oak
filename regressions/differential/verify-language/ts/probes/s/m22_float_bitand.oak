@@ -1,0 +1,2 @@
+// EXPECT: reject -- bitwise & on floats
+main: (): i32 = { x: f32 = 1.0; y := x & x; 0 }

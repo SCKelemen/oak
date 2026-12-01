@@ -1,0 +1,5 @@
+// EXPECT: reject -- unknown type name with initializer
+main: (): i32 = {
+  x: Strng = "hi"
+  0
+}

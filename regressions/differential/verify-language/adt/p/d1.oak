@@ -1,0 +1,18 @@
+P: type = struct { a: u8, b: u32, c: u8 }
+p_eq: (x: P, y: P): Bool = derive.equal
+p_hash: (v: P): u64 = derive.hash
+
+main: (): i32 {
+  x: P = P { a: 1, b: 2, c: 3 }
+  storage: [2]P
+  s: [*]P = span(&storage)
+  s[1] = P { a: 9, b: 9, c: 9 }
+  s[1].a = u8(1)
+  s[1].b = u32(2)
+  s[1].c = u8(3)
+  y: P = s[1]
+  ok1: Bool = p_eq(x, y)
+  ok2: Bool = x == y
+  ok3: Bool = p_hash(x) == p_hash(y)
+  (ok1 && ok2 && ok3) ? 42 | 1
+}

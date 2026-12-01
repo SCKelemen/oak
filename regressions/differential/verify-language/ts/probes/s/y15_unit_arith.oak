@@ -1,0 +1,3 @@
+// EXPECT: reject -- arithmetic on unit
+g: (): () = {}
+main: (): i32 = { x := g() + 1; 0 }

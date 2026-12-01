@@ -1,0 +1,21 @@
+Wide: type = struct {
+  a: u64
+  b: u64
+  c: u32
+  tag: u8
+}
+
+bump: (w: Wide, k: u64, n: u32) -> Wide {
+  i: u32 = u32(0)
+  while i < n {
+    w.a = w.a + k
+    w.tag = w.tag + u8(1)
+    i = i + u32(1)
+  }
+  w
+}
+
+main: () -> i32 = {
+  w: Wide = bump(Wide { a: u64(1), b: u64(2), c: u32(3), tag: u8(4) }, u64(10), u32(3))
+  i32_bits_u32(u32(w.tag)) + i32(35)
+}

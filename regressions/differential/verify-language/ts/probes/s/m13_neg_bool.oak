@@ -1,0 +1,2 @@
+// EXPECT: reject -- unary minus on Bool
+main: (): i32 = { b := -true; 0 }

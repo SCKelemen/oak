@@ -1,0 +1,13 @@
+Cursor[R]: type = struct { data: View[u8, R], pos: u32 }
+open[R]: (buf: View[u8, R]): Cursor[R] = Cursor { data: buf, pos: 0 }
+main: (): i32 {
+  flag: Bool = true
+  x: u8 = (flag ? {
+    a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+    open(view(&a))
+  } | {
+    b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+    open(view(&b))
+  }).data[0]
+  i32(x)
+}

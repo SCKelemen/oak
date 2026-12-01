@@ -1,0 +1,2 @@
+// EXPECT: reject -- literal 1e39 does not fit f32
+main: (): i32 = { x: f32 = 1e39; 0 }

@@ -1,0 +1,8 @@
+// EXPECT: accept -- a struct field whose type is declared later in the file (STATUS: order-independent package scope)
+Outer: type = struct { inner: Inner, n: u8 }
+Inner: type = struct { v: u8 }
+main: (): i32 = {
+  i: Inner = Inner { v: 3 }
+  o: Outer = Outer { inner: i, n: 1 }
+  o.inner.v == 3 ? 0 | 1
+}

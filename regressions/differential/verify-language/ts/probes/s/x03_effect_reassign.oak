@@ -1,0 +1,10 @@
+// EXPECT: reject -- an effects { } binding reassigned to a Memory.Allocate function, then launched under forbids
+grow: (n: u32): u32 effects { Memory.Allocate } = n + 1
+pure: (n: u32): u32 = n
+launch: (step: (u32) -> u32 effects { }, x: u32): u32 forbids { Memory.Allocate } = step(x)
+main: (): i32 = {
+  s: (u32) -> u32 effects { } = pure
+  s = grow
+  _ = launch(s, 1)
+  0
+}

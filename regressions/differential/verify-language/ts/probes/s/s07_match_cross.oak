@@ -1,0 +1,2 @@
+// EXPECT: reject -- match arms of i32 and u32 joined without an expected type
+main: (): i32 = { a: i32 = -1; b: u32 = 1; c := true ? a | b; 0 }

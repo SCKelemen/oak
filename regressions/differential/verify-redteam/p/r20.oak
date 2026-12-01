@@ -1,0 +1,12 @@
+BIG: u16 = 999
+Slot: type = u16 where value < u16(4)
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+get: (i: Slot): u8 = TABLE[i]
+Opt[T]: type = Some: T | None
+wrap: (x: u16): Opt[u16] = .Some(x)
+unwrap: (p: Opt[Slot]): u8 = p ? | .Some(s) => get(s) | .None => u8(0)
+main: (): i32 {
+  q: Opt[u16] = wrap(BIG)
+  w: Opt[Slot] = .Some(Slot(1))
+  i32(unwrap(w)) + (q ? | .Some(n) => i32(n) | .None => 0)
+}

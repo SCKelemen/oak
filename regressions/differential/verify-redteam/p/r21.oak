@@ -1,0 +1,11 @@
+BIG: u16 = 999
+Slot: type = u16 where value < u16(4)
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+get: (i: Slot): u8 = TABLE[i]
+Opt[T]: type = Some: T | None
+Box[T]: type = struct { item: T, n: u32 }
+main: (): i32 {
+  b: Box[Slot] = Box { item: BIG, n: 1 }
+  s: Slot = b.item
+  i32(get(s))
+}

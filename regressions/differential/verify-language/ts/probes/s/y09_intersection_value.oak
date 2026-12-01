@@ -1,0 +1,4 @@
+// EXPECT: reject -- an intersection of two structs as a value type
+A: type = struct { x: u8 }
+B: type = struct { y: u8 }
+main: (): i32 = { v: A & B; 0 }

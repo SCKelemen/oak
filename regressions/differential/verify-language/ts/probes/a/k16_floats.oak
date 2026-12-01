@@ -1,0 +1,8 @@
+// EXPECT: accept -- f32/f64 arithmetic, implicit float widening, explicit rounding
+main: (): i32 = {
+  a: f32 = 1.5; b: f64 = 2.25
+  c: f64 = f64(a) + b
+  d: f32 = f32_round_f64(c)
+  e: i32 = i32_trunc_f64(c)
+  (c == 3.75 && d == 3.75 && e == 3) ? 0 | 1
+}

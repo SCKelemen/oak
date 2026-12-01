@@ -1,0 +1,15 @@
+User: type = struct { n: u8 }
+Id[T]: type = u64
+UserId: type = Id[User]
+Meters: type = u32
+
+main: (): i32 {
+  raw: u64 = 5
+  a: UserId = UserId(5)
+  b: UserId = raw
+  c: Id[User] = raw
+  d: Meters = Meters(3)
+  e: Meters = u32(3)
+  x: u32 = d
+  42
+}

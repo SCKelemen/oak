@@ -1,0 +1,6 @@
+import(std)
+Node: type = struct { value: i32, next: Option[Node] }
+main: (): i32 {
+  n: Node = Node { value: 1, next: .None }
+  n.value
+}
