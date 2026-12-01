@@ -6799,6 +6799,14 @@ vector block loads (`benchmarks/native/README.md` "Multiply-add forms").
 What the increment buys is the instruction itself, and the lanes whose
 cores have less spare issue than an M4 are where that tells.
 
+For a full-width 32- or 64-bit integer expression `base + index * 2^k` or
+`base - index * 2^k`, the native lowering uses the shifted register operand
+of `add` or `sub`. The operand before the product is evaluated first. The
+scale can occur on either side of the multiplication. The selector checks
+that the multiplication has the enclosing operation's width and that the
+constant is a representable power of two greater than one. The underlying
+modular identity is `Oak.StrengthReduction.scaled_add_sub`.
+
 **Vector block loads (2026-09-16, AArch64 lane;
 `nativegen/vector_blocks.go`).** For lanes wider than a byte the lowering
 forms a vector load's address in a register (`vecAddress`), so the

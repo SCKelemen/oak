@@ -7982,11 +7982,46 @@ func (g *generator) sourceOperand(expr ast.Expression, typ scalar, mnemonic stri
 			}
 		}
 	}
+	if !g.rvLane && (mnemonic == "add" || mnemonic == "sub") {
+		if index, shift, ok := g.scaledAddend(expr, typ); ok {
+			r, fixed, err := g.operand(index, typ)
+			if err != nil {
+				return nil, 0, false, err
+			}
+			return asm.Shifted{Reg: reg(r, typ), Kind: "lsl", Amount: shift}, r, fixed, nil
+		}
+	}
 	r, fixed, err := g.operand(expr, typ)
 	if err != nil {
 		return nil, 0, false, err
 	}
 	return reg(r, typ), r, fixed, nil
+}
+
+// AArch64 ADD/SUB can scale their right register in the instruction. A
+// full-width product by 2^k has exactly the same low bits as that shift.
+// Require the product itself to have the result width, so a preceding
+// narrow multiplication still wraps before a wider addition.
+func (g *generator) scaledAddend(expr ast.Expression, typ scalar) (ast.Expression, int64, bool) {
+	product, ok := expr.(*ast.InfixExpression)
+	if !ok || product.Operator != "*" || g.tc == nil || typ.isFloat || typ.isVec ||
+		(typ.bits != 32 && typ.bits != 64) {
+		return nil, 0, false
+	}
+	productType, err := g.typeOf(product, &typ)
+	if err != nil || productType != typ {
+		return nil, 0, false
+	}
+	index := product.Left
+	scale, constant := g.constantOperand(product.Right, typ)
+	if !constant {
+		index = product.Right
+		scale, constant = g.constantOperand(product.Left, typ)
+	}
+	if !constant || scale < 2 || scale > mask64(typ.bits) || scale&(scale-1) != 0 {
+		return nil, 0, false
+	}
+	return index, int64(bits.TrailingZeros64(scale)), true
 }
 
 // addSubImmediate spells the constant field shared by AArch64 add, sub, and
