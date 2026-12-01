@@ -49,5 +49,10 @@ main: (): i32 = 0
 		if mode != nil && mode[1] == "go" && (rows["once_vector"] != "decided" || rows["twice_vector"] != "refuted") {
 			t.Fatalf("%v: want once_vector decided and twice_vector refuted:\n%s", mode, text)
 		}
+		// The word-level rung written in Oak substitutes the guard's
+		// equality and folds the conversion (prove/solver/word.oak).
+		if mode != nil && mode[1] == "self" && !strings.Contains(text, "decided   once_vector: by word-level normalization") {
+			t.Fatalf("%v: want once_vector decided by word-level normalization:\n%s", mode, text)
+		}
 	}
 }
