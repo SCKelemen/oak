@@ -19,6 +19,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/nativegen"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 const (
@@ -27,7 +28,13 @@ const (
 	// under the one-way rule decided nothing where the Oak body traps, and
 	// one stored before the ordering decision did not decide it; neither
 	// is read.
-	verdictCacheNamespace     = "verdict-cache-16-two-way-traps-ordering"
+	//
+	// 17: the verifier reads the checker's record of a natively lowered
+	// body's types (asm.Function.CheckedTypes), and the key covers what it
+	// reads of the record (checkedTypeSpelling). A verdict stored before
+	// was reached on the declaration-derived reading alone, and a body it
+	// left trusted may now be proven; none is read.
+	verdictCacheNamespace     = "verdict-cache-17-checked-types"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
@@ -352,6 +359,23 @@ func verdictCacheKeyWithDigests(
 	functions map[string]*ast.FunctionStatement,
 	declarations string,
 ) string {
+	return verdictCacheKeyChecked(compiler, description, sourceText, baseDirect, fnStrings, calleeDigests, nil, asmFn, fn, functions, declarations)
+}
+
+// verdictCacheKeyChecked is verdictCacheKeyWithDigests with the checked-type
+// part of the key precomputed (checkedTypeKey); nil computes it here. The
+// key is the same either way.
+func verdictCacheKeyChecked(
+	compiler, description, sourceText string,
+	baseDirect []string,
+	fnStrings map[string]string,
+	calleeDigests map[string]string,
+	checked *checkedTypeKey,
+	asmFn *asm.Function,
+	fn *ast.FunctionStatement,
+	functions map[string]*ast.FunctionStatement,
+	declarations string,
+) string {
 	h := sha256.New()
 	write := func(parts ...string) {
 		for _, part := range parts {
@@ -465,7 +489,135 @@ func verdictCacheKeyWithDigests(
 			write("callee-digest", name, digest)
 		}
 	}
+	// The checker's record, when the verifier is handed it
+	// (asm.Function.CheckedTypes): what the Oak side reads of it under the
+	// function as written, under a rewritten reference body, and under
+	// every program function the verdict can reach. Two bodies of one text
+	// whose expressions the checker typed differently do not share a
+	// verdict. A function without the record has no such part, so its key
+	// is not one a function with the record can have.
+	if types := asmFn.CheckedTypes; types != nil {
+		own := ""
+		switch {
+		case checked != nil && checked.ownSet:
+			own = checked.own
+		case fn != nil:
+			own = checkedTypeSpelling(types, fn)
+		}
+		write("checked-types", own)
+		if asmFn.Body != nil {
+			write("checked-types-lowered-body", checkedTypeSpelling(types, asmFn.Body))
+		}
+		var typeDigests map[string]string
+		if checked != nil {
+			typeDigests = checked.digests
+		}
+		var missing []string
+		for _, name := range rootCallees {
+			if _, ok := typeDigests[name]; !ok {
+				missing = append(missing, name)
+			}
+		}
+		var computed map[string]string
+		if len(missing) > 0 {
+			computed = computeCalleeDigests(missing, functions, checkedTypeSpellings(types, missing, functions), nil)
+		}
+		for _, name := range rootCallees {
+			digest, ok := typeDigests[name]
+			if !ok {
+				digest = computed[name]
+			}
+			write("callee-checked-types", name, digest)
+		}
+	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// checkedTypeKey is the checked-type part of a verdict key, precomputed:
+// the spelling of the function as written (own, when ownSet) and the
+// Merkle digests of the program functions' spellings (digests, the
+// callee-digest construction over checkedTypeSpelling in place of the
+// function text). What is absent is computed by the key.
+type checkedTypeKey struct {
+	own     string
+	ownSet  bool
+	digests map[string]string
+}
+
+// checkedTypeSpelling spells what the verifier's Oak side reads of the
+// checker's record under a node (asm.CheckedTypeSpelling): each expression
+// with a reading, by its position in a fixed walk of the syntax (the
+// exported fields in order, a map by its sorted keys), and the number of
+// expressions walked. Equal syntax with equal readings spells the same;
+// a reading that differs at any expression spells differently.
+func checkedTypeSpelling(types *typechecker.TypeEnvironment, node ast.Node) string {
+	var out strings.Builder
+	index := 0
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Interface:
+			if !v.IsNil() {
+				walk(v.Elem())
+			}
+		case reflect.Pointer:
+			if v.IsNil() {
+				return
+			}
+			if expr, ok := v.Interface().(ast.Expression); ok {
+				if reading := asm.CheckedTypeSpelling(types, expr); reading != "" {
+					fmt.Fprintf(&out, "%d=%s;", index, reading)
+				}
+				index++
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		case reflect.Map:
+			keys := v.MapKeys()
+			sort.Slice(keys, func(i, j int) bool { return fmt.Sprint(keys[i].Interface()) < fmt.Sprint(keys[j].Interface()) })
+			for _, key := range keys {
+				walk(v.MapIndex(key))
+			}
+		}
+	}
+	if node != nil {
+		walk(reflect.ValueOf(node))
+	}
+	fmt.Fprintf(&out, "n=%d", index)
+	return out.String()
+}
+
+// checkedTypeSpellings is checkedTypeSpelling for every program function
+// the roots reach, by name: the texts computeCalleeDigests folds.
+func checkedTypeSpellings(types *typechecker.TypeEnvironment, roots []string, functions map[string]*ast.FunctionStatement) map[string]string {
+	spellings := map[string]string{}
+	var reach func(name string)
+	reach = func(name string) {
+		fn, isFunction := functions[name]
+		if _, seen := spellings[name]; seen || !isFunction {
+			return
+		}
+		spellings[name] = checkedTypeSpelling(types, fn)
+		if fn == nil {
+			return
+		}
+		for _, callee := range directCalleeNames(fn.Body, functions) {
+			reach(callee)
+		}
+	}
+	for _, name := range roots {
+		reach(name)
+	}
+	return spellings
 }
 
 // identifiersUnder visits every identifier under a node.

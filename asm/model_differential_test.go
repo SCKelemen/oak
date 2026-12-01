@@ -315,10 +315,14 @@ func (c *mdCompiled) interpret(args []uint64) (mdResult, error) {
 //   - theorem: the theorem decider's lowering (lowerTheorem: trapsTracked
 //     and the exact division forms), evaluated on the input.
 //
-// checked attaches the checker's types (lo.checkedTypes), as the theorem
-// decider is given them (prove.declarationsOf). asm.Verify is not handed
-// them: the native lane and the asm unit tests (verifyCase) both read the
-// declaration-derived fallback, which is where #1229's rule lived.
+// checked attaches the checker's types. The witness and symbolic modes
+// attach them the way asm.Verify is handed them for a natively lowered
+// body: on the function (Function.CheckedTypes), from which
+// prepareLowering takes them, on both lanes. The theorem mode attaches
+// them as the theorem decider is given them (prove.declarationsOf). The
+// modes without them are what asm.Verify reads for a hand-written unit and
+// in the asm unit tests (verifyCase): the declaration-derived fallback,
+// which is where #1229's rule lived.
 type mdMode struct {
 	name    string
 	kind    string
@@ -330,9 +334,11 @@ var mdModes = []mdMode{
 	{name: "witness", kind: "witness"},
 	{name: "witness/rv64", kind: "witness", arch: ArchRV64},
 	{name: "witness/checked", kind: "witness", checked: true},
+	{name: "witness/rv64/checked", kind: "witness", checked: true, arch: ArchRV64},
 	{name: "symbolic", kind: "symbolic"},
 	{name: "symbolic/rv64", kind: "symbolic", arch: ArchRV64},
 	{name: "symbolic/checked", kind: "symbolic", checked: true},
+	{name: "symbolic/rv64/checked", kind: "symbolic", checked: true, arch: ArchRV64},
 	{name: "theorem", kind: "theorem"},
 	{name: "theorem/checked", kind: "theorem", checked: true},
 }
@@ -348,9 +354,12 @@ type mdLowered struct {
 
 func (c *mdCompiled) lowering(mode mdMode, concrete map[string]uint64) (*oakLowering, *Function) {
 	fn := &Function{Name: "f", Arch: mode.arch}
-	lo := prepareLowering(fn, c.sig, concrete)
 	if mode.checked {
-		lo.checkedTypes = c.tc.Env()
+		fn.CheckedTypes = c.tc.Env()
+	}
+	lo := prepareLowering(fn, c.sig, concrete)
+	if mode.checked && lo.checkedTypes != fn.CheckedTypes {
+		panic("the Oak side was prepared without the function's checked types")
 	}
 	return lo, fn
 }

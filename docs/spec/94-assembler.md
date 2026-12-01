@@ -2785,6 +2785,105 @@ type is not unambiguous, a comparison of literals, and the two
 conditional forms above. Attaching the checker's record to `asm.Verify`,
 which would turn those two back into proofs, is not done.
 
+**The checker's types in the verifier (2026-12-01;
+`asm.Function.CheckedTypes`, `compiler/native_search.go`,
+`compiler/verdict_cache.go`).** It is done
+now, and this paragraph replaces the last sentence of the one above and
+its statement that `asm.Verify` reads a native body without the checker's
+types. *What the verifier reads.* The compiler hands `asm.Verify` the
+type checker's record of the program (`CheckedExpressionType`) on every
+natively lowered body — the candidate search's (`nativeDriver.Materialize`)
+and the realization search's — and the Oak side (`prepareLowering`, the
+call summaries, the never-traps probe, the tail-step proof) reads an
+operand's type from it wherever the record has the node: `valueContract`,
+`operandContract` for a conditional, match, or block, the float width of
+an operand, and `contextTyped`, which declines nothing the record
+answers. So `-(b ? a | a)` over `u8` in a `u16` result,
+`(c ? d | d) + a`, `(c ? a | a) << 4`, and `(c ? 0.1 | 2.5) - b` beside
+an `f32` are lowered at the checker's type and proven on the native lane
+(`TestE2ENativeCheckedTypesProveContextTypedOperands`, which also runs
+each), and machine code computing the arms' own width is not proven with
+the same record attached
+(`TestVerifyCheckedTypesDecideContextTypedOperands`). *What remains the
+fallback.* The record is keyed by the identity of the syntax node, so it
+answers only for the nodes the checker typed and cannot answer for
+another. A hand-written unit has no record (`CheckedTypes` is nil): its
+signature and body are parsed from the unit. On the native lane a node
+without an entry is read from the declarations as before, and where the
+declarations do not decide it the body is declined, never typed from a
+neighbor (`TestVerifyCheckedTypesAreNotBorrowed`): a judged rewrite stage
+(`asm.Function.Body`: unrolling, vectorization, strength reduction), which
+is a deep copy of the body and has no entry under any node; an
+instruction realization, which is parsed from its template; and the
+invocation an operator definition was rewritten to. Three readings do not
+consult the record at all: an inferred local's type
+(`inferredLocalType`, from the initializer's syntax, so an inferred local
+without an unambiguous source type is still declined), the width a
+parameter or an annotated local is bound at (from its annotation), and
+the width an arithmetic operator works at, which the Oak side derives
+from its operands' types by the promotion rule (`operandContract`) rather
+than taking the checker's word for the operator's own node. *The nodes
+are the checker's.* Between the checker and the verifier the program is
+transformed in five places, and in each the record stays right or has no
+entry. Source inlining (`compiler/inline.go`) runs before
+the check: the checker types the expanded tree, or, when nothing was
+inlined, the clone the source check typed, which is then the tree the
+backends read. Generic instances are copies the checker made and typed
+itself, sharing no node with their template. The post-specialization
+canonical rewrites (`compiler/canonical.go`, `canonical_integer.go`)
+change the tree after the check, and only by putting an operand the
+checker typed in the place of an operator whose checked type is the
+operand's (`x + 0` becomes `x`, `b == true` becomes `b`); every node left
+keeps the type the checker gave it. The operator-definition rewrite
+replaces an infix node with a new invocation, which has no entry, over
+the operands, which keep theirs. The native lane's own rewrites copy
+before they change anything. *Independence.* The lowering has always read
+the checker (`nativegen`), so both sides of a native verdict now take
+their types from one checker, and a type the checker got wrong would be
+wrong on both. (They read two tables the checker writes side by side: the
+lowering the one keyed by source position, the verifier the one keyed by
+node, so a position that two nodes share is not a mistake the two sides
+share.) That is acceptable only because the checker is the language's
+definition of those types, not an implementation choice the verifier is
+there to audit, and because the reading is itself held to the
+interpreter: `TestModelDifferential` runs the witness and the symbolic
+readings with the record attached through this same path
+(`Function.CheckedTypes` into `prepareLowering`) on both lanes
+(`witness/checked`, `witness/rv64/checked`, `symbolic/checked`,
+`symbolic/rv64/checked`; 460,882 and 459,174 of the 499,766 rows
+compared in each witness and each symbolic mode, the rest declined),
+beside the readings without it, and the interpreter it compares with
+takes its types from the checker too. The differential's bodies are
+scalar, so the record's reading of a loop, a span, an aggregate, or a
+call is held by it only through the scalar operands inside them. What
+the verifier still checks independently of the lowering is everything
+else: the operations, their order, the widening and wrapping at the types
+given, the traps. *The verdict cache.* A verdict now depends on the
+record, so the key covers what the Oak side reads of it
+(`asm.CheckedTypeSpelling`): for the function as written, a rewritten
+reference body, and every program function the body reaches, the reading
+at each expression in a fixed walk of the syntax; two bodies of one text
+that the checker typed differently do not share a verdict
+(`TestVerdictCacheKeyCoversCheckedTypes`). The namespace is
+`verdict-cache-17-checked-types`. *Census.* The stdlib prelude
+(`examples/stdlib_builder.oak`, `--native --verify-fresh`, the cache off)
+before and after: 474 proven, 47 witness-checked, 94 trusted, and 44
+bodies left to the C backend, both times; of the 615 units none changes
+its verdict kind in either direction. None could gain: no prelude body
+was trusted for a type the Oak side could not read (no trusted unit names
+a context-typed operand, an operand of unknown type, or an inferred
+local; the largest class, 21 units and more through their callees, is a
+condition that is a call, which is not a question of types). Ten proven
+units word their proof differently between the two builds (BDD sizes, the
+variable order, the spelling rules listed); two builds of the unchanged
+compiler differ in the same way on the same units, so that is the
+decider's own variation and not the record. The build took 2,199 s
+before and 1,976 s after on a machine whose load average was between 50
+and 280 throughout, which bounds nothing more than "no visible cost":
+the key's walk of the syntax is taken once a function for the candidate
+search, and the Oak side's lookups are map reads. The gain is where the declined forms occur, which
+the differential and the tests above hold, not in the prelude.
+
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
 vector stores: a `str qN` (or `dN`) through a span base — indexed,
