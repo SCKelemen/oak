@@ -36,6 +36,8 @@ import (
 // fields (type, leaf offset), the leaf indices of the theorem's parameter
 // leaves in the decider's name order, the nodes (8 words each: kind, a, b,
 // c, d, value low, value high, type), and the lists (node ids).
+// Parameter rows are packed in function-table order. Each function starts at
+// the sum of preceding arities, including when its own arity is zero.
 
 const (
 	synIntLit      = 0  // vlo, vhi

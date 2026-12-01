@@ -50,6 +50,9 @@ func sampleNames() []string {
 		"view_sum", "span_fill", "arr_ange", "assert_eq_point", "assert_ok", "cpu_count", "host", "widen",
 		"la1_grid", "la12_a0", "lab", "str_lit_0", "str_lit_12", "str_lit_x", "time", "index", "x", "value", "total",
 		"max_u32", "Point", "Option_u32", "id", "id_pool_allocate", "user_name", "oak", "OAK", "OAK_INLINE", "π")
+	// Names the spelling changes (cSpelling), and ASCII names that read
+	// like the spelling of one.
+	reserved = append(reserved, spellingSamples...)
 	for _, name := range reserved {
 		add(name)
 		for _, prefix := range []string{"oak_", "oak_id_", "oak_0_", "id_", "_", "0_", "x_"} {
@@ -77,11 +80,15 @@ func TestValueNamesAreInjectiveAndUnreserved(t *testing.T) {
 			t.Fatalf("%q and %q are both emitted as %q", prior, name, c)
 		}
 		owner[c] = name
-		if c != name && c != valueEscape+name {
-			t.Errorf("cIdent(%q) = %q: neither the name nor its escape", name, c)
+		spelled := cSpelling(name)
+		if c != spelled && c != valueEscape+spelled {
+			t.Errorf("cIdent(%q) = %q: neither the name's spelling nor its escape", name, c)
 		}
-		if c == name && reservedValue(c) {
+		if c == spelled && reservedValue(c) {
 			t.Errorf("cIdent(%q) leaves a reserved spelling", name)
+		}
+		if !c99Identifier.MatchString(c) {
+			t.Errorf("cIdent(%q) = %q is not an identifier of C99", name, c)
 		}
 		if cKeywords[c] || unitNames[c] || cLibraryNames[c] {
 			t.Errorf("cIdent(%q) = %q is a C keyword or a name the unit defines", name, c)
@@ -110,17 +117,21 @@ func TestSymbolNamesAreInjectiveAndUnreserved(t *testing.T) {
 			t.Fatalf("%q and %q are both emitted as %q", prior, name, c)
 		}
 		owner[c] = name
+		spelled := cSpelling(name)
 		switch {
-		case c == "oak_"+name:
-			if reservedSymbol(name) {
+		case c == "oak_"+spelled:
+			if reservedSymbol(spelled) {
 				t.Errorf("cSymbol(%q) = %q, which the emitter may define", name, c)
 			}
-		case c == symbolEscape+name:
-			if !reservedSymbol(name) {
+		case c == symbolEscape+spelled:
+			if !reservedSymbol(spelled) {
 				t.Errorf("cSymbol(%q) escapes a free name", name)
 			}
 		default:
 			t.Errorf("cSymbol(%q) = %q: neither oak_<name> nor its escape", name, c)
+		}
+		if !c99Identifier.MatchString(c) {
+			t.Errorf("cSymbol(%q) = %q is not an identifier of C99", name, c)
 		}
 		if value, clash := values[c]; clash {
 			t.Errorf("cSymbol(%q) = %q is also the value spelling of %q", name, c, value)
@@ -224,6 +235,21 @@ func TestSymbolAndValueSpellings(t *testing.T) {
 		{"main", "id_int", "oak_0_id_int"},
 		{"main", "id_printf", "oak_0_id_printf"},
 		{"view", "u8", "oak_0_view_u8"},
+		// A name outside ASCII is spelled before it is placed (cSpelling):
+		// the spelling of one that begins outside ASCII begins with an
+		// underscore and is escaped like `_hidden`.
+		{"main", "café", "oak_caf_U0000e9"},
+		{"main", "cafe\u0301", "oak_cafe_U000301"},
+		{"main", "caf_U0000e9", "oak_caf_U00005fU0000e9"},
+		{"main", "λ", "oak_0__U0003bb"},
+		{"geometry", "λ", "oak_0_geometry__U0003bb"},
+		{"geometry", "größe", "oak_geometry_gr_U0000f6_U0000dfe"},
+		{"main", "add_é", "oak_add__U0000e9"},
+		{"main", "eq_oak_T_é", "oak_0_eq_oak_T__U0000e9"},
+		{"main", "view_é", "oak_view__U0000e9"},
+		{"main", "6Händel_merge", "oak_6H_U0000e4ndel_merge"},
+		{"main", "Option_Größe", "oak_Option_Gr_U0000f6_U0000dfe"},
+		{"main", "std__é", "oak_std___U0000e9"},
 	}
 	for _, c := range symbols {
 		if got := cSymbol(c.pkg, c.name); got != c.want {
@@ -242,6 +268,10 @@ func TestSymbolAndValueSpellings(t *testing.T) {
 		{"_hidden", "oak_id__hidden"}, {"oak_assert", "oak_id_oak_assert"},
 		{"oak_id_int", "oak_id_oak_id_int"}, {"OAK_INLINE", "oak_id_OAK_INLINE"},
 		{"typeof", "oak_id_typeof"}, {"asm", "oak_id_asm"}, {"fabs", "oak_id_fabs"},
+		{"café", "caf_U0000e9"}, {"cafe\u0301", "cafe_U000301"}, {"caf_U0000e9", "caf_U00005fU0000e9"},
+		{"a\u200db", "a_U00200db"}, {"a\u200cb", "a_U00200cb"}, {"\uff41", "oak_id__U00ff41"},
+		{"λ", "oak_id__U0003bb"}, {"а", "oak_id__U000430"}, {"x_é", "x__U0000e9"},
+		{"é__then", "oak_id__U0000e9__then"}, {"oak_é", "oak_id_oak__U0000e9"},
 	}
 	for _, c := range values {
 		if got := cIdent(c.name); got != c.want {
@@ -469,5 +499,176 @@ func TestElementFragmentsAreInjective(t *testing.T) {
 			t.Fatalf("%q and %q share the fragment %q", other, element, got)
 		}
 		owner[got] = element
+	}
+}
+
+// c99Identifier is an identifier C99 6.4.2.1 allows without a universal
+// character name: a letter of ASCII or an underscore, then letters, digits
+// and underscores.
+var c99Identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// spellingSamples are names the spelling changes, and ASCII names that
+// read like the spelling of one: the word `café` with the precomposed
+// letter and with a combining accent, a zero width joiner and non-joiner,
+// a fullwidth letter, Cyrillic and Greek, a character beyond the basic
+// plane, an underscore before a character outside ASCII, and the escapes
+// of some of them written out in ASCII.
+var spellingSamples = []string{
+	"café", "café", "a‍b", "a‌b", "ａ", "а", "λ", "größe_max", "x_é", "\U0001d4b3",
+	"Café", "Café", "Größe", "Λ",
+	"caf_U0000e9", "cafe_U000301", "a_U00200db", "U0000e9", "U0003bb", "x_U00005fU0000e9", "x__U0000e9",
+	"caf_U00005fU0000e9", "U00005f", "x_U0000E9", "x_U0000e", "x_u0000e9",
+}
+
+// unspell reads a spelling back: each `_U` with six lowercase hexadecimal
+// digits is the character it numbers, a byte above the last code point,
+// and every other character is itself. It is written here from the rule
+// of docs/spec/90-backend.md, not from cSpelling.
+func unspell(spelled string) string {
+	var name []byte
+	for i := 0; i < len(spelled); {
+		if spelled[i] == '_' && i+8 <= len(spelled) && spelled[i+1] == 'U' {
+			number, digits := rune(0), true
+			for _, c := range []byte(spelled[i+2 : i+8]) {
+				switch {
+				case c >= '0' && c <= '9':
+					number = number*16 + rune(c-'0')
+				case c >= 'a' && c <= 'f':
+					number = number*16 + rune(c-'a') + 10
+				default:
+					digits = false
+				}
+			}
+			if digits {
+				if number > 0x10ffff {
+					name = append(name, byte(number-0x110000))
+				} else {
+					name = append(name, string(number)...)
+				}
+				i += 8
+				continue
+			}
+		}
+		name = append(name, spelled[i])
+		i++
+	}
+	return string(name)
+}
+
+// The spelling of a name is the name while it is ASCII and holds nothing
+// that reads like an escape: the names every program in the tree is
+// written with, the compiler's own and the elaborator's included.
+func TestSpellingKeepsASCIINames(t *testing.T) {
+	names := []string{
+		"", "_", "__", "x", "main", "a_b", "a__b", "_U", "x_U", "x_U12345", "x_U12345g", "x_UABCDEF", "U123456",
+		"std__option_uor", "__oak_spec__add__u8__", "0lit_0", "6Handle_merge", "0fn_len",
+		"pair_x000040u8_x00002c3__make", "oak_name__na_x0000efve", "x_x0000e9", "Opt_arr_u8_4",
+		"void *", "_Atomic(u32)", "fnptr(u8) to u8",
+	}
+	for _, name := range sampleNames() {
+		ascii := true
+		for i := 0; i < len(name); i++ {
+			ascii = ascii && name[i] < 0x80
+		}
+		if ascii && !strings.Contains(name, "_U") {
+			names = append(names, name)
+		}
+	}
+	if len(names) < 1000 {
+		t.Fatalf("only %d ASCII names were sampled", len(names))
+	}
+	for _, name := range names {
+		if got := cSpelling(name); got != name {
+			t.Errorf("cSpelling(%q) = %q, want the name", name, got)
+		}
+	}
+}
+
+// Each character outside ASCII is written as `_U` and six hexadecimal
+// digits, and so is an underscore that stands before text reading like
+// that: the cases of the finding (language-types inventory, A13 / X3) and
+// the ones beside them.
+func TestSpellingEscapes(t *testing.T) {
+	for name, want := range map[string]string{
+		"a‍b":                "a_U00200db",   // zero width joiner
+		"a‌b":                "a_U00200cb",   // zero width non-joiner
+		"café":              "cafe_U000301", // e and a combining acute accent
+		"café":               "caf_U0000e9",  // the precomposed letter
+		"ａ":                  "_U00ff41",     // fullwidth a
+		"а":                  "_U000430",     // Cyrillic a
+		"λ":                  "_U0003bb",
+		"größe_max":          "gr_U0000f6_U0000dfe_max",
+		"x_é":                "x__U0000e9",
+		"é_x":                "_U0000e9_x",
+		"\U0001d4b3":         "_U01d4b3",
+		"\U0010ffff":         "_U10ffff",
+		"caf_U0000e9":        "caf_U00005fU0000e9",
+		"_U0000e9":           "_U00005fU0000e9",
+		"x__U0000e9":         "x__U00005fU0000e9",
+		"caf_U00005fU0000e9": "caf_U00005fU00005fU0000e9",
+		"x_U0000e9é":         "x_U00005fU0000e9_U0000e9",
+		"a\xffb":             "a_U1100ffb", // a byte that encodes no code point
+		"\xc3":               "_U1100c3",   // the first byte of é alone
+		"�":                  "_U00fffd",   // the replacement character itself
+		"x_U0000E9":          "x_U0000E9",  // not an escape: the digits are lowercase
+		"x_U0000e":           "x_U0000e",   // not an escape: five digits
+		"x_u0000e9":          "x_u0000e9",
+		"U0000e9":            "U0000e9",
+	} {
+		if got := cSpelling(name); got != want {
+			t.Errorf("cSpelling(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// Two names never share a spelling, and a spelling is made of the
+// characters of its name that are ASCII and of escapes: every string read
+// back from its spelling is the string, over the samples, over every
+// sequence of up to four pieces of an escape and of what surrounds one,
+// and over random byte strings.
+func TestSpellingIsInjective(t *testing.T) {
+	owner := map[string]string{}
+	check := func(name string) {
+		t.Helper()
+		spelled := cSpelling(name)
+		if prior, taken := owner[spelled]; taken && prior != name {
+			t.Fatalf("%q and %q are both spelled %q", prior, name, spelled)
+		}
+		owner[spelled] = name
+		if back := unspell(spelled); back != name {
+			t.Fatalf("cSpelling(%q) = %q, which reads back as %q", name, spelled, back)
+		}
+		for i := 0; i < len(spelled); i++ {
+			if spelled[i] >= 0x80 {
+				t.Fatalf("cSpelling(%q) = %q holds a byte outside ASCII", name, spelled)
+			}
+		}
+		if again := cSpelling(spelled); unspell(again) != spelled {
+			t.Fatalf("the spelling %q of %q, spelled again as %q, does not read back", spelled, name, again)
+		}
+	}
+	for _, name := range sampleNames() {
+		check(name)
+	}
+	pieces := []string{"_", "U", "_U", "0", "e9", "0000e9", "00005f", "_U0000e9", "_U00005f", "é", "é", "a", "\xff", "__", "\U0001d4b3"}
+	var sequences func(prefix string, depth int)
+	sequences = func(prefix string, depth int) {
+		check(prefix)
+		if depth == 0 {
+			return
+		}
+		for _, piece := range pieces {
+			sequences(prefix+piece, depth-1)
+		}
+	}
+	sequences("", 4)
+	random := rand.New(rand.NewSource(1))
+	alphabet := []byte("_U0e9f5a\xc3\xa9\xff")
+	for n := 0; n < 200000; n++ {
+		name := make([]byte, random.Intn(20))
+		for i := range name {
+			name[i] = alphabet[random.Intn(len(alphabet))]
+		}
+		check(string(name))
 	}
 }

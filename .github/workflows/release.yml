@@ -57,6 +57,18 @@ jobs:
         run: sh .github/scripts/build-release.sh "$RUNNER_TEMP/dist" "$TAG"
       - name: Test the extracted compiler on native and Wasm applications
         run: sh .github/scripts/qualify-release.sh "$RUNNER_TEMP/dist"
+      # Gate G13 of the v1 road map: no solver mode of the archived compiler
+      # reports a false or trapping theorem settled
+      # (prove/testdata/false-theorems). Every mode must run here, the WASI
+      # solver of the archive included.
+      - name: Hold the false-theorem battery in every solver mode
+        env:
+          OAK_REQUIRE_BATTERY_MODES: '1'
+        run: |
+          mkdir "$RUNNER_TEMP/battery"
+          tar -C "$RUNNER_TEMP/battery" -xzf "$RUNNER_TEMP"/dist/oak-*.tar.gz
+          OAK_BATTERY_OAK=$(echo "$RUNNER_TEMP"/battery/oak-*/oak) \
+            go test . -run '^TestFalseTheoremBatteryInEverySolverMode$' -count=1 -timeout 20m -v
       - uses: actions/upload-artifact@v4
         with:
           name: qualified-${{ matrix.host }}

@@ -32,6 +32,7 @@
             "31": "lattice",
             "32": "distributive_lattice",
             "33": "stable_sort",
+            "34": "comparator",
             "40": "exhaustive",
             "41": "exclusive",
             "42": "classifies",
@@ -85,7 +86,8 @@
             "26": "overlap",
             "27": "range",
             "28": "unreached",
-            "29": "within"
+            "29": "within",
+            "30": "reverse"
           }
         },
         {
