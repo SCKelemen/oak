@@ -394,7 +394,10 @@ merged without a textual conflict. The rule that prevents it:
    (`diagnostic.NewDiagnostic` and its relatives) prints the fallback of
    the family of its source. Only the packages that
    `diagnostic/registry_test.go` lists for a fallback, each with its
-   reason, may print it, and that list is there to shrink.
+   reason, may print it, and that list is there to shrink. It shrinks by
+   lowering the number of sites that `diagnostic/fallback_sites_test.go`
+   records for a package and holds the package's count to, until a package
+   at zero leaves the list.
 
 The test holds one tree to this rule. Two changes that are both still open
 are held apart by the table, as item 2 describes, and by a `reserved` row
