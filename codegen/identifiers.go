@@ -818,7 +818,20 @@ func typeSymbols(cName string, shape *ast.ADTType) []string {
 		if variant == nil || variant.Name == nil {
 			continue
 		}
-		symbols = append(symbols, cName+"_"+variant.Name.Value, cName+"_tag_"+variant.Name.Value)
+		symbols = append(symbols, variantConstructor(cName, variant.Name.Value), variantTag(cName, variant.Name.Value))
 	}
 	return symbols
+}
+
+// variantConstructor and variantTag are the two names a sum type emitted
+// as cName defines for one of its variants: the constructor and the member
+// of the tag enumeration. The variant is a part of both names and is
+// spelled as one (cSpelling); every site that writes either name asks
+// here, so the definition and its uses agree.
+func variantConstructor(cName, variant string) string {
+	return cName + "_" + cSpelling(variant)
+}
+
+func variantTag(cName, variant string) string {
+	return cName + "_tag_" + cSpelling(variant)
 }
