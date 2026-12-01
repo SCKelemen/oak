@@ -2662,6 +2662,30 @@ application of `fadd`, which the witnesses cannot tell apart:
 (`floor`, `ceil`, `trunc`, `round`), a float converted to `u8` or `u16`
 (the narrow saturation), and a loop body that stores (`fill_f64`).
 
+**Mixed-width float operands (2026-12-01; `asm/floats_lowering.go`
+`lowerFloatOperands`, `nativegen` `floatWidens`).** An operator or a float
+intrinsic over one `f32` and one `f64` operand is computed at `f64`, the
+`f32` widened exactly first (`20-types.md` §11.3.4). The Oak side takes
+each operand at its *own* width — the checker's recorded type where there
+is one, the declared width otherwise, never the other operand's — and
+applies `fcvt` to the narrower one; a nested operation is at its wider
+operand's width whichever side that operand is on. The native lowering
+emits the `fcvt` (`fcvt.d.s` on RV64) where an operand's type is narrower
+than the operation's. Until this date both sides lowered the two operands
+at the left operand's width: the lowering read an `f32`'s bits through the
+`d` view, the Oak side built the same term, and `a - b` over `(f64, f32)`
+was `proven` and wrong on `--native` and `--verified` (all four arithmetic
+operators and six comparisons, both orders; `max(a, b)` was refused as a
+mismatch because only the Oak side was wrong there). The two sides now
+derive the widening separately — the lowering from the operation type the
+checker recorded, the Oak side from each operand's type — and
+`TestVerifyMixedWidthFloatOperators` holds that machine code without the
+`fcvt` is not proven for each of the twenty forms, while
+`TestE2ENativeMixedWidthFloatOperators` runs each on the native lane
+against values computed outside the compiler. *Not claimed:* that no other
+operator shares a width inference between the two sides; the integer
+operand contract (`operandContract`) is still read by both.
+
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
 vector stores: a `str qN` (or `dN`) through a span base — indexed,

@@ -6986,10 +6986,27 @@ func (g *generator) expr(expr ast.Expression, hint *scalar) (int, error) {
 	if err != nil || hint == nil {
 		return r, err
 	}
-	if typ, err := g.typeOf(expr, hint); err == nil && implicitlyWidens(typ, *hint) {
+	typ, err := g.typeOf(expr, hint)
+	if err != nil {
+		return r, nil
+	}
+	switch {
+	case implicitlyWidens(typ, *hint):
 		g.widen(r, typ, *hint)
+	case floatWidens(typ, *hint):
+		// docs/spec/20-types.md section 11.3.4: widening between
+		// floating-point types is implicit and exact. The f32 sits in the
+		// S view; read as a D register its bits are not the f64 of that
+		// value, so the context's width needs the conversion.
+		g.emit("fcvt", reg(r, *hint), reg(r, typ))
 	}
 	return r, nil
+}
+
+// floatWidens reports the implicit float widening the checker admits
+// without a conversion (docs/spec/20-types.md section 11.3.4): f32 to f64.
+func floatWidens(from, to scalar) bool {
+	return from.isFloat && to.isFloat && !from.isVec && !to.isVec && from.bits < to.bits
 }
 
 // implicitlyWidens reports the integer widening the checker admits
@@ -8190,7 +8207,7 @@ func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 	leftTyped := errL == nil && !isLiteral(e.Left)
 	rightTyped := errR == nil && !isLiteral(e.Right)
 	switch {
-	case leftTyped && rightTyped && implicitlyWidens(left, right):
+	case leftTyped && rightTyped && (implicitlyWidens(left, right) || floatWidens(left, right)):
 		return right, nil
 	case leftTyped:
 		return left, nil
