@@ -104,6 +104,7 @@ with and without layout by `parser/codes_test.go`; the constants live in
 | `OAK-P1005` | The scanner could not form a token, such as an unclosed string or an illegal character. |
 | `OAK-P1006` | A numeric literal does not parse or is out of range. |
 | `OAK-P1007` | A statement stands at the top level of a source file, which holds imports and declarations (`83-modules.md` §2). |
+| `OAK-P1008` | A construct is nested deeper than the parser's limit (`10-syntax.md` §15). The parser stops there. |
 
 `OAK-P1007` is a rule of the file, not of the grammar a block and the REPL
 share. The parser reports it when asked to
@@ -112,6 +113,15 @@ loader ask for every file they parse. It is asserted by
 `parser/top_level_test.go` and, on each route, by
 `compiler/top_level_test.go`. A file of nothing but statements is told about
 the first ten and the number of the rest.
+
+`OAK-P1008` is a limit of the implementation and not a rule of the grammar:
+the parser accepts 1000 levels of nesting and reports the token that
+passes them, once, and nothing after it (`10-syntax.md` §15). The parser
+stops in the same way after 20 syntax errors, whatever their codes; the
+twentieth carries a note that says so, and the note, like the count of
+statements above, has no code. Both are asserted by
+`parser/limits_test.go` and `parser/error_limit_test.go`, and on each
+command by `nesting_limit_cli_test.go`.
 
 A syntax error reaches the user as the parser recorded it. `Compilation.Parse`
 and the package loader return the parser's diagnostics, each with its code,
@@ -287,6 +297,7 @@ cases is a small tree with one of these defects.
 | `OAK-P1005` | `parser.CodeMalformedToken` | The scanner could not form a token. | §2 |
 | `OAK-P1006` | `parser.CodeMalformedNumber` | A numeric literal does not parse or is out of range. | §2 |
 | `OAK-P1007` | `parser.CodeTopLevelStatement` | A statement stands at the top level of a source file. | §2, `83-modules.md` §2 |
+| `OAK-P1008` | `parser.CodeNestingLimit` | A construct is nested deeper than the parser's limit, which is the implementation's; the parser stops there. | §2, `10-syntax.md` §15 |
 | `OAK-R0000` | `diagnostic.CodeReprGeneric` | Fallback of the family; nothing prints it. | §2 |
 | `OAK-R0301` | `compiler.CodeLayoutClaim` | The declared layout claim of a record does not hold. | `40-records.md` §6a |
 | `OAK-R0302` | `compiler.CodeStaticAssert` | A `static_assert` is false, or cannot be evaluated at compile time. | `40-records.md` §6b |

@@ -33,10 +33,10 @@ const MaxNestingDepth = 1000
 
 // MaxSyntaxErrors is the number of syntax errors the parser reports for
 // one file. The error that reaches it carries a note that says so, and the
-// parser stops: what follows a few dozen syntax errors is not what the
-// programmer wrote, and a file of nothing but errors used to be told about
-// every one of them (100,000 diagnostics for 400 KB of `try`).
-const MaxSyntaxErrors = 25
+// parser stops: what the parser recovers after twenty mistakes is not what
+// the programmer wrote, and a file of nothing but errors used to be told
+// about every one of them (100,000 diagnostics for 400 KB of `try`).
+const MaxSyntaxErrors = 20
 
 // treeLevels is the number of nodes that one level of nesting puts on a
 // path of the tree, at most: a conditional whose branch is a block holds
