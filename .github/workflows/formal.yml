@@ -172,15 +172,19 @@ jobs:
       - name: Check BDD node interning and its unique table
         working-directory: spec/lean
         run: |
-          lake build Oak.BDDUniqueInit Oak.BDDUniqueARM64Exhaust
+          lake build Oak.BDDUniqueInit Oak.BDDUniqueARM64Total
           lake env lean CheckBDDUniqueState.lean
           lake env lean CheckBDDUniqueInit.lean
           lake env lean CheckBDDUniqueARM64Key.lean
           lake env lean CheckBDDUniqueARM64Probe.lean
           lake env lean CheckBDDUniqueARM64Hit.lean
+          lake build Oak.BDDUniqueProbeBound
+          lake env lean CheckBDDUniqueProbeBound.lean
           lake env lean CheckBDDUniqueARM64Miss.lean
           lake env lean CheckBDDUniqueARM64Entry.lean
           lake env lean CheckBDDUniqueARM64Exhaust.lean
+          lake env lean CheckBDDUniqueARM64Insert.lean
+          lake env lean CheckBDDUniqueARM64Total.lean
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -199,7 +203,7 @@ jobs:
         run: |
           command -v cc
           go test ./compiler -run '^TestBDDUniqueARM64KeyWords$' -count=1 -timeout=10m
-          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
+          go test . -run '^(TestLRATFormulaBinding|TestOakLRATFormulaBinding|TestLRATFormulaBindingMatchesLean|TestOakLRATAllocatedEntry|TestOakLRATRawStreamEntry|TestLRATLifecycle.*|TestLRATNative.*|TestOakCNFLiteral.*|TestOakCNFEmission.*|TestOakBDDUniqueCollisions|TestOakWitnessGraph.*|TestOakCNFGates.*|TestOakCNFFolds.*|TestOakCNFEquality.*|TestOakCNFNodes.*|TestOakCNFTable.*|TestOakCNFObligation.*|TestOakCNFObligationStore.*|TestOakCNFRoots.*|TestOakCNFLayout.*|TestOakCNFAllocation.*|TestOakSolverAllocation.*|TestOakProblemInputAdmission|TestOakSyntaxParameter.*|TestBoundedProduct.*|TestBoundedLawsExtraction|TestOakSolverStream.*|TestOakSolverCancellationAllocationFailure|TestCNFAxiomAudit|TestOakLRATAgrees)$' -count=1 -timeout=10m -v
 
   native-bitwise-images:
     # Keep full-file fixed proofs and fresh compiler/writer correspondence
@@ -270,6 +274,18 @@ jobs:
         working-directory: spec/lean
         run: lake build
 
+      - name: Check all 30 bounded scalar lattice laws and their fuel bounds
+        working-directory: spec/lean
+        run: lake env lean CheckBoundedScalarLaws.lean
+
+      - name: Check the three bounded four-node formula laws and their fuel threshold
+        working-directory: spec/lean
+        run: lake env lean CheckBoundedFormulaLaws.lean
+
+      - name: Check the exact bounded DNF product
+        working-directory: spec/lean
+        run: lake env lean CheckBoundedProduct.lean
+
       - name: Audit session obligations and aggregate admissions
         working-directory: spec/lean
         run: lake env lean CheckSessionObligations.lean
@@ -315,6 +331,14 @@ jobs:
         env:
           OAK_REQUIRE_SHIFT_GUARD_LEAN: '1'
         run: go test ./asm -run '^TestShiftTrapGuardRefinement$' -count=1 -v
+
+      - name: Check typed unsigned source against the scalar reader's claim and trap terms
+        env:
+          OAK_REQUIRE_ORACLES: '1'
+        run: |
+          go test ./asm -run '^TestScalarSourceTermsMatchLean$' -count=1 -timeout=10m -v
+          cd spec/lean
+          lake env lean CheckScalarSourceTerms.lean
 
       - name: Check bounded production correspondence
         run: go test ./asm -run 'TestAArch64Branch26RelocationMatchesLean|TestAArch64ADRL21PatchBoundaries|TestRV64PCRelMatchesLean|TestValidateCNFAllocationMatchesLean|TestValidateCNFTraceMatchesLean|TestNativeCNFReplay(Apply|Term|Word|WordPairs|Header|Finish|Settled|MetadataSettled|Recording)MatchesLean|TestNativeCNFReplayWordProjection' -count=1 -v
@@ -451,4 +475,4 @@ jobs:
       # decided files everywhere, the Lean-proved file here, where the
       # toolchain is installed.
       - name: Prove the self-hosted laws
-        run: go test . -run 'TestSelfHostedLaws' -count=1 -v
+        run: go test . -run 'TestSelfHostedLaws|TestSelfLean' -count=1 -v

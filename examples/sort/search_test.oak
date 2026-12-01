@@ -19,6 +19,9 @@ account_id: (raw: u32): Id[Account] {
 by_id: (entry: Entry, key: Id[Account]): Ordering = cmp.compare(entry.id.raw, key.raw)
 newest_first: (entry: Entry, key: u32): Ordering = cmp.compare(key, entry.revision)
 
+first_id_at_least: (rows: []Entry, raw: u32): u32 =
+  sort.sort_first_true(len(rows), fn(i: u32): Bool = rows[i].id.raw >= raw)
+
 // Two linear scans over the payload give the expected insertion points.
 check_id: (entries: []Entry, raw: u32): () {
   first: u32 = 0
@@ -129,7 +132,8 @@ SimRecordSearch: (tape: []u8): () {
   while n < count {
     raw: u32 = test_range(span(&choices), tape, u32(0), u32(7))
     key: Id[Account] = account_id(raw)
-    at: u32 = sort.sort_lower_bound_by(view(&entries)[0:n], key, by_id)
+    at: u32 = first_id_at_least(view(&entries)[0:n], raw)
+    test_check_eq_u32(at, sort.sort_lower_bound_by(view(&entries)[0:n], key, by_id), u32(17))
     j: u32 = n
     while j > at { entries[j] = entries[j-u32(1)]; j = j-u32(1) }
     history[n] = raw

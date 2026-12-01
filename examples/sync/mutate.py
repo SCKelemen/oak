@@ -31,7 +31,7 @@ MUTATIONS = {
     "mutex-woken-takes-as-locked": (
         "    prior: u32 = atomic_exchange_acq_rel(m[0].state, MUTEX_CONTENDED)\n    prior == MUTEX_UNLOCKED ? { code = u32(0) } | {",
         "    prior: u32 = atomic_exchange_acq_rel(m[0].state, MUTEX_CONTENDED)\n    prior == MUTEX_UNLOCKED ? { atomic_store_release(m[0].state, MUTEX_LOCKED)\n code = u32(0) } | {"),
-    "sem-release-never-wakes": ("  (prior >> u64(32)) != u64(0)\n}", "  (prior >> u64(32)) == u64(77)\n}"),
+    "sem-release-never-wakes": ("  (cur >> u64(32)) != u64(0)\n}", "  (cur >> u64(32)) == u64(77)\n}"),
     "sem-waiter-does-not-register": (
         "        atomic_compare_exchange_relaxed_relaxed(s[0].state, cur, cur + SEM_WAITER) == cur ? {",
         "        atomic_compare_exchange_relaxed_relaxed(s[0].state, cur, cur) == cur ? {"),
@@ -51,7 +51,7 @@ MUTATIONS = {
     "rw-writer-ignores-readers": (
         "    (cur & RW_WRITER) == u32(0) && (cur >> u32(3)) == u32(0) ? {\n      atomic_compare_exchange_acquire_relaxed(m[0].state, cur, cur | RW_WRITER) == cur",
         "    (cur & RW_WRITER) == u32(0) ? {\n      atomic_compare_exchange_acquire_relaxed(m[0].state, cur, cur | RW_WRITER) == cur"),
-    "once-complete-never-wakes": ("  prior == ONCE_RUNNING_WAITED\n", "  prior == u32(77)\n"),
+    "once-complete-never-wakes": ("  cur == ONCE_RUNNING_WAITED\n", "  cur == u32(77)\n"),
     "once-two-winners": (
         "  prior == ONCE_NEW ? .Run | (prior == ONCE_DONE ? .Ready | .Busy)",
         "  prior == ONCE_NEW || prior == ONCE_RUNNING ? .Run | (prior == ONCE_DONE ? .Ready | .Busy)"),

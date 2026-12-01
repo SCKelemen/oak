@@ -61,7 +61,7 @@ committed or not, plus untracked files. Rules, from sound to heuristic:
    package's name as a table entry, or the path of an example or benchmark
    directory that imports it. Packages that import the changed one count as
    changed too. Example directories that no Go test names are run with
-   `oak test`. A file of the flat prelude, or one a flat-prelude package
+   `oak test`, or with `oak vet` when they hold no Oak tests. A file of the flat prelude, or one a flat-prelude package
    imports, falls back to rule 1.
 4. **Other files** (docs, examples, golden files). The tests selected are
    those whose source names the file's path or one of its parent

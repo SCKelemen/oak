@@ -188,3 +188,19 @@ func contains(names []string, want string) bool {
 	}
 	return false
 }
+
+func TestOakVerb(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.oak"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := oakVerb(dir); got != "vet" {
+		t.Errorf("program only: got %q, want vet", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "lru_test.oak"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := oakVerb(dir); got != "test" {
+		t.Errorf("with a test file: got %q, want test", got)
+	}
+}

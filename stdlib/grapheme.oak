@@ -5,8 +5,8 @@
 // conjunct. The rules GB1 to GB13 and GB999 are implemented as a state machine
 // over the Grapheme_Cluster_Break class of each scalar plus two auxiliary
 // properties (Extended_Pictographic for GB11, Indic_Conjunct_Break for GB9c),
-// so a decision costs one table lookup and a bounded state; nothing allocates
-// and nothing recurses. `spec/lean/Oak/GraphemeBreak.lean` states the rules
+// with a table lookup for general Unicode and a direct ASCII path. Neither
+// path allocates or recurses. `spec/lean/Oak/GraphemeBreak.lean` states the rules
 // and this machine and proves them equivalent.
 //
 // Ill-formed UTF-8: an undecodable byte is its own cluster (a boundary before
@@ -141,7 +141,12 @@ pub grapheme_advance: (state: GraphemeState, props: u32): GraphemeState {
 // from the start of the scan. An undecodable byte at `at` is a one-byte
 // cluster; one inside the scan ends the cluster before it.
 pub grapheme_next: (src: []u8, at: u32): u32 {
-  at >= len(src) ? { len(src) } | {
+  // One remaining byte is a cluster even when it is malformed. Between
+  // adjacent ASCII bytes only CR × LF suppresses the boundary (GB3).
+  at >= len(src) || len(src) - at == u32(1) ? { len(src) } |
+  src[at] < u8(128) && src[at + u32(1)] < u8(128) ? {
+    src[at] == u8(13) && src[at + u32(1)] == u8(10) ? { at + u32(2) } | { at + u32(1) }
+  } | {
     first: Result[strings.TextScalar, strings.TextError] = strings.utf8_decode(src, at)
     !strings.text_decode_ok(first) ? { at + u32(1) } | {
       head: strings.TextScalar = strings.text_decoded(first)
@@ -164,13 +169,51 @@ pub grapheme_next: (src: []u8, at: u32): u32 {
   }
 }
 
+// ASCII has only four grapheme classes and no auxiliary property bits.
+grapheme_ascii_class: (b: u8): u32 =
+  b >= u8(32) && b < u8(127) ? GB_OTHER |
+  b == u8(13) ? GB_CR | b == u8(10) ? GB_LF | GB_CONTROL
+
 // grapheme_count: the number of clusters in the view (zero for an empty view).
 pub grapheme_count: (src: []u8): u32 {
   count: u32 = 0
   pos: u32 = 0
+  // GB4 forces a boundary after Control, including before a leading Extend.
+  state: GraphemeState = grapheme_advance(grapheme_initial(), GB_CONTROL)
   while pos < len(src) {
-    pos = grapheme_next(src, pos)
-    count = count + u32(1)
+    first: u8 = src[pos]
+    ascii: Bool = false
+    len(src) - pos >= u32(16) && first < u8(128) ? {
+      block: simd.U8x16 = simd.load_u8x16(src, pos)
+      ascii = simd.movemask_u8x16(block) == u32(0)
+      ascii ? {
+        cr: u32 = simd.movemask_u8x16(simd.eq_u8x16(block, simd.splat_u8x16(u8(13))))
+        lf: u32 = simd.movemask_u8x16(simd.eq_u8x16(block, simd.splat_u8x16(u8(10))))
+        pairs: u32 = cr & (lf >> u32(1))
+        count = count + (u32(15) - simd.popcount_u32(pairs))
+        grapheme_breaks(state, grapheme_ascii_class(first)) ? { count = count + u32(1) }
+        // Every ASCII scalar clears the RI, pictographic and conjunct runs.
+        state = grapheme_advance(grapheme_initial(), grapheme_ascii_class(src[pos + u32(15)]))
+        pos = pos + u32(16)
+      }
+    }
+    !ascii ? {
+      // A malformed byte behaves like a single Control: GB4 and GB5
+      // give it a boundary on each side.
+      props: u32 = GB_CONTROL
+      next: u32 = pos + u32(1)
+      first < u8(128) ? { props = grapheme_ascii_class(first) } | {
+        item: Result[strings.TextScalar, strings.TextError] = strings.utf8_decode(src, pos)
+        strings.text_decode_ok(item) ? {
+          scalar: strings.TextScalar = strings.text_decoded(item)
+          props = grapheme_class(scalar.value)
+          next = scalar.next
+        }
+      }
+      grapheme_breaks(state, props) ? { count = count + u32(1) }
+      state = grapheme_advance(state, props)
+      pos = next
+    }
   }
   count
 }
