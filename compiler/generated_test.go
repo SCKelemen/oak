@@ -134,7 +134,7 @@ func TestAnErrorInADerivedBodyIsAtTheClause(t *testing.T) {
 	const source = "S: type = struct { x: i32 }\n" +
 		"s_hash: (v: S): u64 = derive.hash\n\n" +
 		"main: (): i32 = s_hash(S { x: 1 }) == u64(0) ? 0 | 1\n"
-	d := diagnosticThatSays(t, checkedDiagnosticsOf(t, New().WithSource("main.oak", source)), "OAK-T0000", "cannot widen i32 to u64")
+	d := diagnosticThatSays(t, checkedDiagnosticsOf(t, New().WithSource("main.oak", source)), "OAK-T1105", "cannot widen i32 to u64")
 	if d.File != "" || d.Range.Start.Line != 1 || d.Range.Start.Character != 22 || d.Range.End.Character != 33 {
 		t.Errorf("the error is at %v in %q, want `derive.hash` on line 2: %s", d.Range, d.File, d.PlainText())
 	}
