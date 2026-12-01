@@ -168,11 +168,34 @@ func TestEmittedCOfTheLibraryHoldsNoUnsupportedMarker(t *testing.T) {
 // sliced, measured, stored through or read for a field stands, over the
 // values (the first table) and over the element types (the second). Each
 // is accepted, and its C names no marker.
+//
+// With OAK_IN_PLACE_TWINS set to a directory the test also writes each
+// twin there, its oracle beside it and the pairs in index.tsv, for the
+// lanes a test of this package does not drive: `oak vet`, `oak build` at
+// each `--opt`, and `oak run --sanitize`.
 func TestEmittedCOfInPlaceArmsHoldsNoUnsupportedMarker(t *testing.T) {
 	skipInShort(t)
 	values, elements := inPlaceTwins(), inPlaceElementTwins()
 	if len(values) < 500 || len(elements) < 500 {
 		t.Fatalf("%d and %d twins: a table shrank", len(values), len(elements))
+	}
+	if dump := os.Getenv("OAK_IN_PLACE_TWINS"); dump != "" {
+		var index strings.Builder
+		for _, twin := range append(values, elements...) {
+			// The forms of one value and use share an oracle.
+			_, shared, _ := strings.Cut(twin.name, "/")
+			file := strings.ReplaceAll(twin.name, "/", ".") + ".oak"
+			oracle := strings.ReplaceAll(shared, "/", ".") + ".oracle.oak"
+			for name, text := range map[string]string{file: twin.source, oracle: twin.oracle} {
+				if err := os.WriteFile(filepath.Join(dump, name), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			index.WriteString(twin.name + "\t" + file + "\t" + oracle + "\n")
+		}
+		if err := os.WriteFile(filepath.Join(dump, "index.tsv"), []byte(index.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, twin := range append(values, elements...) {
 		code, err := New().WithSource("twin.oak", twin.source).EmitC().Get()
