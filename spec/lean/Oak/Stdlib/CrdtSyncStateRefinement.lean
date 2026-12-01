@@ -4,7 +4,7 @@ import Oak.Stdlib.CrdtCodecDecodeRefinement
 # Oak.Stdlib.CrdtSyncStateRefinement — the full-state message
 
 Continues `CrdtSyncSendRefinement.lean` and `CrdtCodecDecodeRefinement.lean`
-over the extracted `sync_send_state`, `sync_send` and `sync_scan` of
+over the extracted `sync_send_state`, `sync_send_changes` and `sync_scan` of
 `stdlib/crdt_sync.oak`, for the message a sender falls back to when its log
 no longer reaches what the neighbor acknowledged (`docs/spec/106-crdt.md`
 section 15, `01 0B hi` then the dot-store encoding of the state).
@@ -17,7 +17,7 @@ section 15, `01 0B hi` then the dot-store encoding of the state).
   destination as it was. Otherwise `stateMsg` is written from position 0,
   every byte after it is as it was, and the result is its length, `hi` =
   `log.next` and `full`.
-* `sync_send_state_outcomes`: the same for `sync_send` with a counter below
+* `sync_send_state_outcomes`: the same for `sync_send_changes` with a counter below
   the log's base.
 * `StateMsg`, `sync_scan_state_spec`: **`sync_scan` is total on an input
   that is not typed as deltas, and what it accepts as a state is canonical.**
@@ -28,9 +28,9 @@ section 15, `01 0B hi` then the dot-store encoding of the state).
 * `sync_scan_state_encoded`: `sync_scan` accepts `stateMsg hi` of every
   state `dots_valid` accepts without a cloud, for `0 < hi ≤ 2^63 - 1`,
   whatever `actors` is, and the state it then holds is that state.
-* `sync_send_state_scan`: **`sync_send` → `sync_scan`.** For a counter
+* `sync_send_state_scan`: **`sync_send_changes` → `sync_scan`.** For a counter
   below the base of a log whose `next` is within `2^63 - 1`, the bytes
-  `sync_send` wrote are accepted by `sync_scan` with the state header for
+  `sync_send_changes` wrote are accepted by `sync_scan` with the state header for
   `log.next`, holding the sender's state.
 
 Lengths are `u32` in Oak: each array length below `2 ^ 32` is a hypothesis.
@@ -184,7 +184,7 @@ theorem sync_send_state_spec (dst : Array UInt8) (log : SyncLog) (entries : Arra
       · rw [hsumN, stateMsg_length]; omega
       · simpa only [stateMsg, List.append_assoc] using wB
 
-/-- **`sync_send` with a counter below the log: every outcome.** The
+/-- **`sync_send_changes` with a counter below the log: every outcome.** The
 outcomes of `sync_send_state_spec`, for the storage being exactly the
 log's slots. -/
 theorem sync_send_state_outcomes (dst : Array UInt8) (slots : Array SyncSlot) (log : SyncLog) (acked : UInt64)
@@ -192,7 +192,7 @@ theorem sync_send_state_outcomes (dst : Array UInt8) (slots : Array SyncSlot) (l
     (hlo : acked < log.base) (hhi : acked < log.next)
     (hs : dst.size < 2 ^ 32) (he : entries.size < 2 ^ 32) (hv : vv.size < 2 ^ 32) (fuel : Nat)
     (hf : entries.size + vv.size + 12 ≤ fuel) :
-    ∃ r dst', sync_send dst slots log acked entries vv fuel = some (r, dst') ∧
+    ∃ r dst', sync_send_changes dst slots log acked entries vv fuel = some (r, dst') ∧
       ((¬ DotsChecked (stateOf entries vv #[]) ∧ r = .Err .Invalid ∧ dst' = dst) ∨
        (DotsChecked (stateOf entries vv #[]) ∧
           dst.size < (stateMsg log.next entries.toList vv.toList).length ∧ r = .Err .Full ∧ dst' = dst) ∨
@@ -408,9 +408,9 @@ theorem sync_scan_state_encoded (src : Array UInt8) (hs : src.size < 2 ^ 32) (hi
     subst hres
     exact ⟨_, he, hst, rfl, hE, hVV, fa, fm⟩
 
-/-- **`sync_send` → `sync_scan`: the receiver reads the state that was
+/-- **`sync_send_changes` → `sync_scan`: the receiver reads the state that was
 sent.** For a counter below the base of a log whose `next` is within
-`2^63 - 1` (the invariant `Refines` has it), `sync_send` does one of three
+`2^63 - 1` (the invariant `Refines` has it), `sync_send_changes` does one of three
 things: it refuses a state `dots_valid` refuses (`Invalid`), or a
 destination shorter than the message (`Full`), in both cases returning the
 destination as given; or it writes `stateMsg log.next` of the state, and
@@ -423,11 +423,11 @@ theorem sync_send_state_scan (dst : Array UInt8) (slots : Array SyncSlot) (log :
     (hs : dst.size < 2 ^ 32) (he : entries.size < 2 ^ 32) (hv : vv.size < 2 ^ 32) (fuel : Nat)
     (hf : entries.size + vv.size + 12 ≤ fuel) :
     (¬ DotsChecked (stateOf entries vv #[]) ∧
-      sync_send dst slots log acked entries vv fuel = some (.Err .Invalid, dst)) ∨
+      sync_send_changes dst slots log acked entries vv fuel = some (.Err .Invalid, dst)) ∨
     (DotsChecked (stateOf entries vv #[]) ∧ dst.size < (stateMsg log.next entries.toList vv.toList).length ∧
-      sync_send dst slots log acked entries vv fuel = some (.Err .Full, dst)) ∨
+      sync_send_changes dst slots log acked entries vv fuel = some (.Err .Full, dst)) ∨
     (DotsChecked (stateOf entries vv #[]) ∧ ∃ (n : UInt32) (out : Array UInt8),
-      sync_send dst slots log acked entries vv fuel = some (.Ok ⟨n, log.next, true⟩, out) ∧
+      sync_send_changes dst slots log acked entries vv fuel = some (.Ok ⟨n, log.next, true⟩, out) ∧
       n.toNat = (stateMsg log.next entries.toList vv.toList).length ∧
       Wrote dst out 0 (stateMsg log.next entries.toList vv.toList) ∧
       (out.extract 0 n.toNat).toList = stateMsg log.next entries.toList vv.toList ∧

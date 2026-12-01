@@ -1414,7 +1414,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and the acknowledged counters leave, and no other.
   `Oak/Stdlib/CrdtSyncReceiveRefinement.lean`: `sync_ack_spec`,
   `sync_ack_advances`, `sync_ack_bounded`, `sync_ack_refusal_lowers`;
-  the guard of `sync_receive` in terms of the scanned header —
+  the guard of `sync_receive_changes` in terms of the scanned header —
   `sync_receive_malformed`, `sync_receive_refuses`,
   `sync_receive_duplicate`, `sync_receive_refused_iff`;
   `sync_receive_seen` — `seen` only advances, within the message;
@@ -1425,7 +1425,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `trim` that fits; `scan_cases` — what `sync_scan` checked of a deltas
   message, which is what `sync_relog_ok` assumes; `sync_skip_some`,
   `sync_apply_next`; `sync_receive_refines`, `sync_receive_keeps` —
-  every outcome of `sync_receive` keeps the log's invariant.
+  every outcome of `sync_receive_changes` keeps the log's invariant.
   `Oak/Stdlib/CrdtSyncAckRefinement.lean`: `sync_ack_round_trip` —
   `sync_ack` on the bytes `sync_ack_encode` wrote returns what the
   written `seen` and `refused` mean (`ackOf`); `sync_ack_encode_full`.
@@ -1437,7 +1437,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   range. `Oak/Stdlib/CrdtSyncSendRefinement.lean`: `slot_eq`,
   `sync_lower_spec`, `sync_record_end_spec`, `sync_record_size_spec`,
   `sync_record_put_spec`, `sync_send_deltas_spec`; `sync_send_scan` —
-  for a counter inside a log with the invariant, `sync_send` returns
+  for a counter inside a log with the invariant, `sync_send_changes` returns
   `Full` and the destination as given, or writes exactly `msgOf acked hi`
   of the logged records from `acked` on, as many as fit, which
   `sync_scan` at the receiver accepts with that header and those
@@ -1460,9 +1460,9 @@ the compiler compiles, up to the extractor and the compiler being correct:
   forward; `Run`, `Run.stopped`, `Run.join` — the records applied in
   order until one does not fit, and the join they denote;
   `sync_receive_deltas_msg`, `sync_send_receive_deltas` — for a deltas
-  message that is the encoding of records (what `sync_send` wrote), at
+  message that is the encoding of records (what `sync_send_changes` wrote), at
   a valid state without a cloud and a log with the invariant,
-  `sync_receive` returns and the outcome is `Received`: `Full` with
+  `sync_receive_changes` returns and the outcome is `Received`: `Full` with
   nothing changed when the first record from `seen` on does not fit,
   otherwise a receipt whose `seen` advanced by the records applied,
   whose state is a `Run` of the records from `seen` on and whose log
@@ -1475,8 +1475,24 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `scan_loop2_at`, `scan_loop1_at`; `sync_scan_canonical` — a deltas
   message `sync_scan` accepts is byte for byte `msgOf lo hi rs` for the
   records it reads as; `scan_records_at` — each of its records is in
-  place; `sync_receive_deltas_accepted` — the outcome of `sync_receive`
+  place; `sync_receive_deltas_accepted` — the outcome of `sync_receive_changes`
   is `Received` for every deltas message it accepts.
+  `Oak/Stdlib/CrdtSyncEchoRefinement.lean` is what the public
+  `sync_send` and `sync_receive` add around `sync_send_changes` and
+  `sync_receive_changes` (echoes, section 15.12 of `106-crdt.md`):
+  `sync_echo_same`, `sync_echo_extends`, `sync_echo_replaces`;
+  `sync_send_in_echo` — inside the echo the message is `sync_echo_put`;
+  `sync_send_below_echo` — below it, `sync_send_changes` on the log cut
+  at the echo's start; `sync_send_plain`, `sync_send_no_echo`,
+  `sync_send_past_echo` — everywhere else `sync_send` is
+  `sync_send_changes`; `sync_receive_not_echo`,
+  `sync_receive_changes_type` — on a deltas or state message
+  `sync_receive` is `sync_receive_changes`; `sync_receive_echo` — an
+  echo message changes neither the state nor the log;
+  `sync_echo_get_ok`, `sync_echo_get_addressee`; and
+  `seq_sync_send_in_echo`, `seq_sync_send_below_echo`,
+  `seq_sync_send_plain`, `seq_sync_receive_not_echo` for sequences. Three
+  standard axioms only.
   `Oak/Stdlib/CrdtCodecEncodeRefinement.lean` and
   `Oak/Stdlib/CrdtCodecDecodeRefinement.lean` are the dot-store codec
   against one byte model, `encDots`: `enc_word_eq`, `wordN_canon`,
@@ -1512,7 +1528,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `Oak/Stdlib/CrdtSyncStateRefinement.lean` is the full-state message
   against the byte model `stateMsg` (`01 0B hi` then `encDots` with an
   empty cloud): `sync_send_state_spec`, `sync_send_state_outcomes` —
-  every outcome of `sync_send` for a counter below the log's base;
+  every outcome of `sync_send_changes` for a counter below the log's base;
   `sync_scan_state_spec`, `sync_scan_state_of` — the scan is total on an
   input not typed as deltas, and a state it accepts is canonical
   (`StateMsg`); `sync_scan_state_encoded`; `sync_send_state_scan` — the
@@ -1533,9 +1549,9 @@ the compiler compiles, up to the extractor and the compiler being correct:
   of a state message: `StateOutcome` — every outcome, in the order the
   code decides; `sync_receive_state_spec`; `StateOutcome.checked` — the
   state after is valid and denotes `DotStore.join`;
-  `sync_receive_state_accepted` — `sync_receive` on any state message
+  `sync_receive_state_accepted` — `sync_receive_changes` on any state message
   `sync_scan` accepts returns for a stated fuel with that outcome;
-  `sync_send_receive_state` — the same for the bytes `sync_send` wrote;
+  `sync_send_receive_state` — the same for the bytes `sync_send_changes` wrote;
   and four kernel-checked instances (`sync_receive_state_joins`,
   `sync_receive_state_full`, `sync_receive_state_unsorted`,
   `sync_receive_state_sorted`).
