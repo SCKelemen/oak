@@ -11,13 +11,13 @@ both provers.
 What shows such a defect is a **twin**: the same program, rewritten in a
 way the specification says keeps its meaning. This suite takes each program
 the result differential records as built (`../differential/expected.tsv`),
-makes its twins, and has two lanes to put them to:
+makes its twins, and puts each to two lanes:
 
 - **the build**: the twin is built with `oak build` at its defaults and
   run, and held to the line recorded for the original;
-- **the session**, on request: the twin is read by `oak repl`, the
-  interpreter, which then evaluates `main()`, and is held to what the
-  session says of the original in the same run.
+- **the session**: the twin is read by `oak repl`, the interpreter, which
+  then evaluates `main()`, and is held to what the session says of the
+  original in the same run.
 
 A twin that gives another result, or that the compiler refuses, is a
 difference, and every difference is a finding: either of the compiler, or
@@ -43,9 +43,9 @@ each other.
 
 | Variable | Effect |
 | --- | --- |
-| `OAK_REGRESSIONS_TWINS=1` | Build and run every twin and compare with `../differential/expected.tsv` and `ledger.tsv`. |
+| `OAK_REGRESSIONS_TWINS=1` | Put every twin to both lanes and compare with `../differential/expected.tsv` and `ledger.tsv`. |
 | `OAK_REGRESSIONS_TWINS=update` | The same, and write `ledger.tsv` again instead of failing on a difference. |
-| `OAK_REGRESSIONS_TWINS_SESSION=1` | Put the twins to the session lane too ("The session" below). Without it the lines of that lane are neither compared nor written again. |
+| `OAK_REGRESSIONS_TWINS_SESSION=0` | Leave the session lane out ("The session" below). The lines of that lane are then neither compared nor written again. |
 | `OAK_REGRESSIONS_TWINS_SEED=N` | Draw the shuffles and the samples from another seed. Such a run compares and does not record. |
 | `OAK_REGRESSIONS_JOBS=N` | Twins built and run at a time (default 4; `-parallel` bounds it too). |
 | `OAK_REGRESSIONS_OAK=path` | Test this `oak` executable instead of building one, as for the corpus. |
@@ -370,10 +370,13 @@ that.
   session says of a program, so a twin is held to its original and not to
   a file.
 - A program the session answers with a diagnostic gives nothing to hold a
-  twin to: the session did not run it. Neither does one the session has
-  not answered for in twenty seconds: the interpreter takes minutes for a
-  loop of some hundred million turns that the built program runs in a
-  second. The twins of both are put to the build alone.
+  twin to: the session did not run it. Neither does one the session takes
+  more than five seconds of processor time for: the interpreter takes
+  minutes for a loop of some hundred million turns that the built program
+  runs in a second, and it checks its whole program again for each
+  declaration it is given. The bound is on processor time and not on the
+  clock, so that the lane has the same programs on a busy machine. The
+  twins of both are put to the build alone.
 - The session reads its input in order, so a twin whose declarations stand
   in another order, or in two files, is not put to it; nor is a program in
   a module.
@@ -406,10 +409,18 @@ read as a line of the build lane, so that a branch which took such a
 ledger in can write it again. `findings.txt` is written by hand: a block
 for each finding, with the transformations it is about, optionally the
 programs, the lanes and what the twins gave, the section, the owner, and
-an account. A finding about a transformation is also about the twins that
-apply it with others. `TestTwinsFiles` fails for a line no block claims
-and for a block that claims no line, so a difference is never recorded
-without what the specification says about it.
+an account with one program and what each lane gives for it. A finding
+about a transformation is also about the twins that apply it with others.
+`TestTwinsFiles` fails for a line no block claims and for a block that
+claims no line, so a difference is never recorded without what the
+specification says about it.
+
+One kind of block claims no line. Writing a transformation means reading
+what the specification says of a form, and trying it; what turns up there
+is sometimes a form the suite must keep its twins off, because the
+specification gives it another meaning. A defect of the compiler in such a
+form is recorded all the same, in a block with `by hand:` and the reason
+no twin shows it. It names no transformation.
 
 ## When a twin differs
 
@@ -458,11 +469,12 @@ line of it here would say so. No line of the ledger is of that kind today.
 
 ## What it does not do
 
-- It puts a twin to the build and, on request, to the session. `oak prove`
-  decides theorems, and a twin is not put to it: that needs a theorem
-  about each program's result.
+- It puts a twin to the build and to the session. `oak prove` decides
+  theorems, and a twin is not put to it: that needs a theorem about each
+  program's result.
 - The session lane leaves out the twins it cannot read in order and the
-  programs it does not run, or not in twenty seconds.
+  programs the session does not run, or not in five seconds of processor
+  time.
 - Two transformations are composed for one program in four, in two
   combinations. The others are applied alone.
 - It does not twin a program that does not end, or one in a module that

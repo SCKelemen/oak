@@ -471,6 +471,11 @@ type twinFinding struct {
 	Gave []string
 	// Lanes, when any is stated, are the lanes it is about.
 	Lanes []string
+	// ByHand, when it is stated, says why no twin shows the finding: it
+	// was found by hand where a transformation was written, the suite
+	// keeps its twins off it, and it names no transformation and claims
+	// no line.
+	ByHand string
 	// Where is the section of the specification that says the twin means
 	// what the original means.
 	Where string
@@ -512,7 +517,9 @@ func parseTwinFindings(text []byte) ([]twinFinding, error) {
 		f := *current
 		current = nil
 		switch {
-		case len(f.Transformations) == 0:
+		case f.ByHand != "" && len(f.Transformations)+len(f.Programs)+len(f.Gave)+len(f.Lanes) != 0:
+			return fmt.Errorf("%s: the finding %s was found by hand, and no twin shows it: it names no transformation, program, lane or result", TwinFindingsFile, f.Name)
+		case f.ByHand == "" && len(f.Transformations) == 0:
 			return fmt.Errorf("%s: the finding %s names no transformation", TwinFindingsFile, f.Name)
 		case f.Where == "" || f.Owner == "" || strings.TrimSpace(f.Text) == "":
 			return fmt.Errorf("%s: the finding %s needs where, owner and a sentence that says what is wrong", TwinFindingsFile, f.Name)
@@ -566,6 +573,8 @@ func parseTwinFindings(text []byte) ([]twinFinding, error) {
 			current.Gave = append(current.Gave, value)
 		case isField && key == "lane":
 			current.Lanes = append(current.Lanes, value)
+		case isField && key == "by hand" && value != "":
+			current.ByHand = value
 		case isField && key == "where":
 			current.Where = value
 		case isField && key == "owner":

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -23,9 +24,9 @@ import (
 	"github.com/SCKelemen/oak/repl"
 )
 
-// envTwinSession turns the session lane on with 1. A session costs several
-// times what a build costs, so the twins are put to the build lane alone
-// unless it is asked for.
+// envTwinSession leaves the session lane out with 0: the twins are then
+// put to the build alone, and the lines of the session lane are neither
+// compared nor written again.
 const envTwinSession = "OAK_REGRESSIONS_TWINS_SESSION"
 
 // The time limits of a session, shortest first, as for a build: a session
@@ -50,8 +51,10 @@ type twinRun struct {
 	findings []twinFinding
 	update   bool
 	seed     uint64
-	// session says that the twins are put to the session lane too.
-	session bool
+	// session says that the twins are put to the session lane too, and
+	// sessionCPU is the processor time its sessions took, in nanoseconds.
+	session    bool
+	sessionCPU atomic.Int64
 
 	mu sync.Mutex
 	// made counts the twins of each transformation, and observed holds
@@ -87,8 +90,9 @@ type twinOriginal struct {
 	answer string
 	// speaks says that the session runs the program: its answer is a value
 	// or a trap, and no diagnostic. slow says that it was given up for the
-	// processor time it took, and heard that it was asked at all.
-	speaks, slow, heard bool
+	// processor time it took, and silent that the session gave no result
+	// for it: the machine or the test decided, and not the program.
+	speaks, slow, silent bool
 }
 
 // twinWork is one twin to observe.
@@ -106,9 +110,9 @@ type twinWork struct {
 //
 //	OAK_REGRESSIONS_TWINS=1 go test ./regressions -run TestTwins -count=1 -timeout 120m
 //
-// With OAK_REGRESSIONS_TWINS_SESSION=1 a twin that keeps the order of its
-// declarations is also read by the session, the interpreter, and held to
-// what the session says of the original.
+// A twin that keeps the order of its declarations is also read by the
+// session, the interpreter, and held to what the session says of the
+// original; OAK_REGRESSIONS_TWINS_SESSION=0 leaves that lane out.
 //
 // A twin that does not give what its original gives fails unless the
 // ledger has the difference, and a line of the ledger whose twin gives the
@@ -117,7 +121,7 @@ type twinWork struct {
 // that gave no result (a build that was stopped at its last time limit, a
 // command that did not start) fails in both modes.
 func TestTwins(t *testing.T) {
-	r := &twinRun{seed: DefaultTwinSeed, made: map[string]int{}, observed: map[string]string{}, unasked: map[string]bool{}, originals: map[string]*twinOriginal{}}
+	r := &twinRun{seed: DefaultTwinSeed, session: true, made: map[string]int{}, observed: map[string]string{}, unasked: map[string]bool{}, originals: map[string]*twinOriginal{}}
 	switch mode := os.Getenv(envTwins); mode {
 	case "":
 		t.Skipf("the twins take minutes and run on request: set %s=1 (%s/README.md)", envTwins, TwinsDir)
@@ -138,11 +142,11 @@ func TestTwins(t *testing.T) {
 		t.Fatalf("%s=update records the twins of the seed %d; a run with %s=%d compares and does not record", envTwins, DefaultTwinSeed, envTwinSeed, r.seed)
 	}
 	switch text := os.Getenv(envTwinSession); text {
-	case "", "0":
-	case "1":
-		r.session = true
+	case "", "1":
+	case "0":
+		r.session = false
 	default:
-		t.Fatalf("%s=%q: 1 puts the twins to the session lane too", envTwinSession, text)
+		t.Fatalf("%s=%q: 0 leaves the session lane out", envTwinSession, text)
 	}
 	jobs := defaultJobs
 	if text := os.Getenv(envJobs); text != "" {
@@ -260,9 +264,25 @@ func (r *twinRun) twin(t *testing.T, index int, item twinWork) {
 	original := r.original(item)
 	original.asked.Do(func() {
 		answer, _, err := r.ask(t.Context(), work+"-original-session", item.source, twinSessionCPU)
-		original.answer, original.heard, original.slow = answer, true, err == nil && answer == ""
-		original.speaks = err == nil && answer != "" && !strings.HasPrefix(answer, twinSessionRefused) && !strings.Contains(answer, "error[")
+		switch {
+		case err != nil:
+			// Said once, by the first of its twins.
+			original.silent = true
+			r.mu.Lock()
+			r.unresolved++
+			r.mu.Unlock()
+			t.Errorf("no result on the %s lane for the program itself: %v\nThe machine or the test decided this, not the program. Its twins are not put to the session in this run, and nothing is recorded for them. Run it again: %s=1 go test ./regressions -run '^TestTwins$/^%s$/^%s$' -count=1",
+				twinLaneSession, err, envTwins, item.twin.Transformation, strings.ReplaceAll(differentialName(item.program), "/", "$/^"))
+		case answer == "":
+			original.slow = true
+		default:
+			original.answer = answer
+			original.speaks = !strings.HasPrefix(answer, twinSessionRefused) && !strings.Contains(answer, "error[")
+		}
 	})
+	if original.silent {
+		return
+	}
 	if !original.speaks {
 		// The session does not run the original, or not in the processor
 		// time an original is given: it gives nothing to hold a twin to.
@@ -569,7 +589,12 @@ func (r *twinRun) ask(ctx context.Context, work, text string, cpu time.Duration)
 			cmd.Stdin = strings.NewReader(input)
 			cmd.Stdout, cmd.Stderr = &output, &output
 		}, r.d.h.oak, "repl")
-		if cpu > 0 && started != nil && started.ProcessState != nil && started.ProcessState.UserTime()+started.ProcessState.SystemTime() > cpu {
+		var took time.Duration
+		if started != nil && started.ProcessState != nil {
+			took = started.ProcessState.UserTime() + started.ProcessState.SystemTime()
+			r.sessionCPU.Add(int64(took))
+		}
+		if cpu > 0 && took > cpu {
 			// Whether it ended or was stopped at the limit.
 			return "", "", nil
 		}
@@ -638,19 +663,19 @@ func (r *twinRun) finish(t *testing.T, programs int, work map[string][]twinWork,
 		total += r.made[transformation.Name]
 		each = append(each, fmt.Sprintf("%s %d (%d differ)", transformation.Name, r.made[transformation.Name], differ[transformation.Name]))
 	}
-	session := "the session lane was not asked for"
+	session := "the session lane was left out"
 	if r.session {
 		refuses, slow := 0, 0
 		for _, original := range r.originals {
 			switch {
 			case original.slow:
 				slow++
-			case original.heard && !original.speaks:
+			case original.answer != "" && !original.speaks:
 				refuses++
 			}
 		}
-		session = fmt.Sprintf("on the session lane, which compared %d twins and left out %d, those of %d programs the session does not run and of %d it takes more than %s of processor time for: %d",
-			r.answered, len(r.unasked), refuses, slow, twinSessionCPU, lanes[twinLaneSession])
+		session = fmt.Sprintf("on the session lane, which compared %d twins in %s of processor time and left out %d, those of %d programs the session does not run and of %d it takes more than %s of processor time for: %d",
+			r.answered, time.Duration(r.sessionCPU.Load()).Round(100*time.Millisecond), len(r.unasked), refuses, slow, twinSessionCPU, lanes[twinLaneSession])
 	}
 	t.Logf("seed %d: %d twins of %d programs: %s. Differ on the build lane: %d; %s; observations without a result: %d; of a program that does not give its own line: %d. %s wall, %s CPU in the commands run; the longest build took %s, and the longest run of a twin that ended %s",
 		r.seed, total, programs, strings.Join(each, ", "), lanes[twinLaneBuild], session, r.unresolved, r.stale,

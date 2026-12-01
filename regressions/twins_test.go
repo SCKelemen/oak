@@ -355,11 +355,18 @@ lane: session
 where: docs/spec/10-syntax.md section 3d
 owner: the interpreter
 The session reads the local another way.
+
+finding: seen-by-hand
+by hand: the suite keeps its twins off the form
+where: docs/spec/10-syntax.md section 4c
+owner: the emitter
+A form that no twin has.
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 3 || findings[1].Name != "order" || len(findings[1].Transformations) != 2 || findings[0].Text != "A generic function declared in a body replaces the package's." {
+	if len(findings) != 4 || findings[1].Name != "order" || len(findings[1].Transformations) != 2 || findings[0].Text != "A generic function declared in a body replaces the package's." ||
+		findings[3].ByHand != "the suite keeps its twins off the form" || findings[3].Text != "A form that no twin has." {
 		t.Fatalf("the findings were read as %+v", findings)
 	}
 	line := twinLine{Program: "cases/type-system/f13.oak", Transformation: TwinLocalGeneric, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "built 3 e3b0c44298"}
@@ -431,14 +438,15 @@ The session reads the local another way.
 		}
 	}
 	for name, malformed := range map[string]string{
-		"no name":             "transformation: rename-locals\nwhere: x\nowner: y\nText.\n",
-		"no transformation":   "finding: a\nwhere: x\nowner: y\nText.\n",
-		"another's name":      "finding: a\ntransformation: rename\nwhere: x\nowner: y\nText.\n",
-		"no account":          "finding: a\ntransformation: rename-locals\nwhere: x\nowner: y\n",
-		"no owner":            "finding: a\ntransformation: rename-locals\nwhere: x\nText.\n",
-		"two of one name":     "finding: a\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n\nfinding: a\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
-		"the unjudged's name": "finding: ?\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
-		"a lane that is none": "finding: a\ntransformation: rename-locals\nlane: prove\nwhere: x\nowner: y\nText.\n",
+		"no name":               "transformation: rename-locals\nwhere: x\nowner: y\nText.\n",
+		"no transformation":     "finding: a\nwhere: x\nowner: y\nText.\n",
+		"another's name":        "finding: a\ntransformation: rename\nwhere: x\nowner: y\nText.\n",
+		"no account":            "finding: a\ntransformation: rename-locals\nwhere: x\nowner: y\n",
+		"no owner":              "finding: a\ntransformation: rename-locals\nwhere: x\nText.\n",
+		"two of one name":       "finding: a\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n\nfinding: a\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
+		"the unjudged's name":   "finding: ?\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
+		"a lane that is none":   "finding: a\ntransformation: rename-locals\nlane: prove\nwhere: x\nowner: y\nText.\n",
+		"a twin of one by hand": "finding: a\nby hand: no twin\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
 	} {
 		if _, err := parseTwinFindings([]byte(malformed)); err == nil {
 			t.Errorf("a findings file with %s is accepted", name)
@@ -618,7 +626,7 @@ func TestTwinsFiles(t *testing.T) {
 		claimed[judged.Finding]++
 	}
 	for _, finding := range findings {
-		if claimed[finding.Name] == 0 {
+		if claimed[finding.Name] == 0 && finding.ByHand == "" {
 			t.Errorf("%s: the finding %s claims no line of %s: a finding that is repaired leaves with its lines", TwinFindingsFile, finding.Name, TwinLedgerFile)
 		}
 	}
