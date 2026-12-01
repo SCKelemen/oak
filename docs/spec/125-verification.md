@@ -1079,7 +1079,12 @@ every variable order that applies as a word table — and the law file's
 source bytes go along, once per run. The lexer and parser written in Oak
 (`prove/solver/tree.oak`) read them into the raw parse tree (identifiers,
 operators, and type names as strings, nothing resolved; the same grammar
-as the Go front end over the law-file subset, run as a frame stack), the
+as the Go front end over the law-file subset, run as a frame stack; a
+top-level declaration outside that subset, a generic one for instance, is
+skipped with its reason and the parse goes on at the next declaration, so
+a theorem skipped itself is `open` with `outside the Oak parser's subset
+(reason N)`, one that names a skipped declaration is declined by the
+serializer, and the others are lowered as usual, `px_recover`), the
 serializer written in Oak (`prove/solver/syntax.oak`) resolves, types,
 and lays out that tree into the syntax table of the lowering written in
 Oak when the theorem is in that lowering's subset (integers, Bool, floats

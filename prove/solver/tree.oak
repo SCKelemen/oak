@@ -118,6 +118,10 @@ PX_TOKEN_WORDS: u32 = 4
 PX_PEXTRA: u32 = 4096
 PX_PROTOS: u32 = 64
 PROTO_WORDS: u32 = 20
+// Top-level declarations the parser skipped (px_recover): two words each,
+// the declaration's first token and the reason it failed.
+PX_SKIPS: u32 = 256
+PX_STATE_WORDS: u32 = 64
 
 // State words.
 PS_FAILED: u32 = 0
@@ -150,6 +154,12 @@ PS_NPROTOS: u32 = 24
 // (header words 13 and 14; syntax.oak sr_constant reads a constant there).
 PS_GLOBALS: u32 = 25
 PS_NGLOBALS: u32 = 26
+// The skipped declarations, and the state at the start of the top-level
+// statement being parsed, which px_recover returns to: the token, then
+// the counters of what the statement may have built.
+PS_NSKIPS: u32 = 27
+PS_SNAP_CUR: u32 = 28
+PS_SNAP_FIRST: u32 = 29
 
 // Frame kinds.
 P_EXPR: u32 = 0
@@ -183,6 +193,7 @@ Par: type = struct {
   acc_at: u32,
   pextra_at: u32,
   protos_at: u32,
+  skips_at: u32,
   state_at: u32,
   total: u32,
   out_total: u32
@@ -205,7 +216,8 @@ par_layout: (): Par {
   acc_at: u32 = frames_at + PX_FRAMES * PX_FRAME_WORDS
   pextra_at: u32 = acc_at + PX_ACC
   protos_at: u32 = pextra_at + PX_PEXTRA
-  state_at: u32 = protos_at + PX_PROTOS * PROTO_WORDS
+  skips_at: u32 = protos_at + PX_PROTOS * PROTO_WORDS
+  state_at: u32 = skips_at + PX_SKIPS * u32(2)
   Par {
     tokens_at: tokens_at,
     strings_at: strings_at,
@@ -224,7 +236,8 @@ par_layout: (): Par {
     pextra_at: pextra_at,
     protos_at: protos_at,
     state_at: state_at,
-    total: state_at + u32(32),
+    skips_at: skips_at,
+    total: state_at + PX_STATE_WORDS,
     out_total: RAW_HEADER + PX_STRINGS * u32(2) + PX_POOL_WORDS + PX_TYPES * u32(4) + PX_FUNCS * u32(8) + PX_PARAMS * u32(4) + PX_RECORDS * u32(4) + PX_FIELDS * u32(4) + PX_ADTS * u32(4) + PX_VARIANTS * u32(4) + PX_NODES * u32(8) + PX_LISTS + PX_PROTOS * PROTO_WORDS
   }
 }
@@ -2026,6 +2039,7 @@ step_block_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
       }
     } | {
       w[at + u32(1)] = u32(2)
+      top ? { px_snapshot(p, w) } | { }
       px_push(p, w, P_STMT, NONE, NONE)
     }
   } | { }
@@ -2081,8 +2095,87 @@ step_quant_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
   } }
 }
 
+// --- recovery at top-level declarations --------------------------------------
+//
+// A top-level declaration outside the subset does not end the parse: the
+// parser records it (its first token and the reason), takes back what the
+// declaration built, and goes on at the next declaration, a token at the
+// start of a line. Only the theorems that need what was skipped stay
+// outside: a theorem skipped itself is reported with its reason, and one
+// that calls or names a skipped declaration is refused by the serializer.
+
+// The state words a top-level statement may advance, which px_recover
+// restores: the accumulator, the tables of what a declaration adds, and
+// the nesting it is parsed at. Interned strings and types are kept.
+SNAP_WORDS: u32 = 15
+
+snap_word: (k: u32): u32 = k == u32(0) ? { PS_ACC_SP } | { k == u32(1) ? { PS_NFUNCS } | { k == u32(2) ? { PS_NPARAMS } | { k == u32(3) ? { PS_NRECORDS } | {
+  k == u32(4) ? { PS_NFIELDS } | { k == u32(5) ? { PS_NADTS } | { k == u32(6) ? { PS_NVARIANTS } | { k == u32(7) ? { PS_NNODES } | {
+  k == u32(8) ? { PS_NLISTS } | { k == u32(9) ? { PS_ARM_DEPTH } | { k == u32(10) ? { PS_BRACE_OFF } | { k == u32(11) ? { PS_BLOCK_DEPTH } | {
+  k == u32(12) ? { PS_NDECLS } | { k == u32(13) ? { PS_NPEXTRA } | { PS_NPROTOS } } } } } } } } } } } } } }
+
+px_snapshot: (p: Par, w: [*]u32): () {
+  set_pst(p, w, PS_SNAP_CUR, cur(p, w))
+  k: u32 = 0
+  while k < SNAP_WORDS {
+    set_pst(p, w, PS_SNAP_FIRST + k, pst(p, w, snap_word(k)))
+    k = k + u32(1)
+  }
+}
+
+// line_start reports whether token i begins a line: the first token of
+// the source, or one right after a newline (a top-level declaration is
+// not indented).
+line_start: (p: Par, w: [*]u32, src: []u32, i: u32): Bool {
+  start: u32 = tok_start(p, w, i)
+  start == u32(0) || src_byte(src, start - u32(1)) == u32(10)
+}
+
+// px_recover returns to the file scope after a failure inside a top-level
+// statement: the skip recorded, the statement's work taken back, and the
+// cursor on the next declaration. False when the failure is not inside a
+// top-level statement or the skip table is full, and the parse fails.
+px_recover: (p: Par, w: [*]u32, src: []u32): Bool {
+  file: u32 = pfr_at(p, u32(0))
+  n: u32 = pst(p, w, PS_NSKIPS)
+  ok: Bool = pst(p, w, PS_SP) >= u32(2) && w[file] == P_BLOCK && w[file + u32(2)] == u32(2) && n < PX_SKIPS
+  ok ? {
+    start: u32 = pst(p, w, PS_SNAP_CUR)
+    w[p.skips_at + n * u32(2)] = start
+    w[p.skips_at + n * u32(2) + u32(1)] = pst(p, w, PS_FAILED)
+    set_pst(p, w, PS_NSKIPS, n + u32(1))
+    k: u32 = 0
+    while k < SNAP_WORDS {
+      set_pst(p, w, snap_word(k), pst(p, w, PS_SNAP_FIRST + k))
+      k = k + u32(1)
+    }
+    // The next declaration: a token at the start of a line other than a
+    // closing bracket or a separator, or the end of the source.
+    c: u32 = start + u32(1)
+    last: u32 = pst(p, w, PS_NTOKENS) - u32(1)
+    searching: Bool = true
+    while searching && c < last {
+      k2: u32 = tok_kind(p, w, c)
+      searching = k2 == T_EOF ? { false } | { !(line_start(p, w, src, c) && k2 != T_SEMI && k2 != T_RBRACE && k2 != T_RPAREN && k2 != T_RBRACK) }
+      searching ? { c = c + u32(1) } | { }
+    }
+    set_pst(p, w, PS_CUR, c)
+    set_pst(p, w, PS_SP, u32(1))
+    w[file + u32(1)] = u32(0)
+    set_pst(p, w, PS_RET, NONE)
+    set_pst(p, w, PS_FAILED, u32(0))
+  } | { }
+  ok
+}
+
+// parse_skips is how many top-level declarations the parse skipped;
+// parse_skip_token and parse_skip_reason read the i-th.
+parse_skips: (p: Par, w: [*]u32): u32 = pst(p, w, PS_NSKIPS)
+parse_skip_token: (p: Par, w: [*]u32, i: u32): u32 = w[p.skips_at + i * u32(2)]
+parse_skip_reason: (p: Par, w: [*]u32, i: u32): u32 = w[p.skips_at + i * u32(2) + u32(1)]
+
 px_run: (p: Par, w: [*]u32, src: []u32): () {
-  while pst(p, w, PS_SP) > u32(0) && !px_failed(p, w) {
+  while pst(p, w, PS_SP) > u32(0) && (!px_failed(p, w) || px_recover(p, w, src)) {
     at: u32 = pfr_at(p, pst(p, w, PS_SP) - u32(1))
     kind: u32 = w[at]
     kind == P_EXPR ? { step_expr_p(p, w, src, at) } | {
@@ -2242,7 +2335,7 @@ px_table_words: (p: Par, w: [*]u32): u32 {
 // count, or 0 with the reason in the state.
 parse_source: (p: Par, w: [*]u32, src: []u32, n: u32, out: [*]u32, out_at: u32, out_cap: u32): u32 {
   k: u32 = 0
-  while k < u32(32) {
+  while k < PX_STATE_WORDS {
     set_pst(p, w, k, u32(0))
     k = k + u32(1)
   }
