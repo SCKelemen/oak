@@ -35,11 +35,18 @@ import (
 // applies an interval under the causal condition never lacks a parent, a
 // right origin or the target of a delete), and at quiescence the replicas
 // hold the same nodes and read the same document.
+//
+// Every trace runs with echoes (section 15.12), as the dot-store traces of
+// e2e_stdlib_crdt_sync_test.go do: the model keeps the echo per neighbor
+// and writes and reads the sequence echo message (type 17). An echo message
+// that reaches another replica than its addressee is refused there, and is
+// the one delivery of an unforged message that is answered with an error.
+// TestE2EStdlibCrdtSeqSyncRelay counts what echoes save on a line.
 
 type crdtSeqSyncConfig struct {
 	replicas, capacity, logCap, wire, scratch int
-	// calm: as for crdtSyncConfig.
-	calm bool
+	// calm, noEcho: as for crdtSyncConfig.
+	calm, noEcho bool
 }
 
 // crdtSeqSyncRec is one logged operation: an insert of `node` (not
@@ -63,6 +70,8 @@ type crdtSeqSyncReplica struct {
 	next, base  uint64
 	recs        []crdtSeqSyncRec
 	acked, seen []uint64
+	// elo, ehi: the echo per neighbor, as for crdtSyncReplica.
+	elo, ehi []uint64
 }
 
 type crdtSeqSyncModel struct {
@@ -84,6 +93,12 @@ type crdtSeqSyncModel struct {
 	forgedTree, forgedPartial int
 	// forgeries counts the forged messages, so that their kinds rotate.
 	forgeries int
+	// As for crdtSyncModel: echo messages written, the changes they stand
+	// for, those refused, received again, delivered to another replica than
+	// their addressee, written in place of a full state; intervals that
+	// stop at an echo; the bytes of every message and the operations of
+	// every deltas message written.
+	echoes, echoed, echoRefused, echoStale, echoStray, echoStates, upto, wireBytes, records int
 }
 
 func newCrdtSeqSyncModel(cfg crdtSeqSyncConfig) *crdtSeqSyncModel {
@@ -94,6 +109,8 @@ func newCrdtSeqSyncModel(cfg crdtSeqSyncConfig) *crdtSeqSyncModel {
 			vv:    make([]uint64, cfg.replicas),
 			acked: make([]uint64, cfg.replicas),
 			seen:  make([]uint64, cfg.replicas),
+			elo:   make([]uint64, cfg.replicas),
+			ehi:   make([]uint64, cfg.replicas),
 		})
 	}
 	return m
@@ -233,13 +250,34 @@ func (m *crdtSeqSyncModel) stateBytes(p *crdtSeqSyncReplica) []byte {
 	return append(binary.AppendUvarint([]byte{1, 14}, p.next), crdtCodecEncode(m.codecState(p))...)
 }
 
-// send is section 15.4 for a sequence: nothing when the neighbor has
-// everything; the full state when the log starts after `from`; otherwise
-// the operations from `from` on, as many as fit after a header sized for
-// `next`.
-func (m *crdtSeqSyncModel) send(r int, from uint64, limit int) (code, hi, full uint64, wire []byte) {
+// send is sections 15.4 and 15.12 for a sequence. With `from` inside the
+// echo of `peer` (and the echo this log's): the echo message for the rest
+// of it. Otherwise nothing when the neighbor has everything; the full state
+// when the log starts after `from`; or the operations from `from` on, up
+// to the echo when `from` is below it, as many as fit after a header sized
+// for where the interval could end.
+func (m *crdtSeqSyncModel) send(r, peer int, from uint64, limit int) (code, hi, full uint64, wire []byte) {
 	p := m.reps[r]
-	if from >= p.next {
+	lo, end := p.elo[peer], p.ehi[peer]
+	if lo <= from && from < end && end <= p.next {
+		wire = crdtSyncEncodeEcho(17, peer, from, end)
+		if len(wire) > limit {
+			return crdtFull, 0, 0, nil
+		}
+		m.echoes++
+		m.echoed += int(end - from)
+		if from < p.base {
+			m.echoStates++
+		}
+		m.wireBytes += len(wire)
+		return crdtOk, end, 0, wire
+	}
+	upto := p.next
+	if p.base <= from && from < lo && lo < end && end <= p.next {
+		upto = lo
+		m.upto++
+	}
+	if from >= upto {
 		return crdtOk, p.next, 0, nil
 	}
 	if from < p.base {
@@ -248,13 +286,17 @@ func (m *crdtSeqSyncModel) send(r int, from uint64, limit int) (code, hi, full u
 			return crdtFull, 0, 0, nil
 		}
 		m.fulls++
+		m.wireBytes += len(wire)
 		return crdtOk, p.next, 1, wire
 	}
-	used := 2 + len(binary.AppendUvarint(nil, from)) + len(binary.AppendUvarint(nil, p.next))
+	used := 2 + len(binary.AppendUvarint(nil, from)) + len(binary.AppendUvarint(nil, upto))
 	var recs []crdtSeqSyncRec
 	for _, rec := range p.recs {
 		if rec.seq < from {
 			continue
+		}
+		if rec.seq >= upto {
+			break
 		}
 		size := len(crdtSeqSyncPutRec(nil, rec))
 		if used+size > limit {
@@ -266,11 +308,14 @@ func (m *crdtSeqSyncModel) send(r int, from uint64, limit int) (code, hi, full u
 	if len(recs) == 0 {
 		return crdtFull, 0, 0, nil
 	}
-	if from+uint64(len(recs)) < p.next {
+	if from+uint64(len(recs)) < upto {
 		m.partial++
 	}
 	m.intervals++
-	return crdtOk, from + uint64(len(recs)), 0, crdtSeqSyncEncodeDeltas(from, recs)
+	m.records += len(recs)
+	wire = crdtSeqSyncEncodeDeltas(from, recs)
+	m.wireBytes += len(wire)
+	return crdtOk, from + uint64(len(recs)), 0, wire
 }
 
 // crdtSeqSyncNodeOK: the node is one a correct replica can have created
@@ -423,7 +468,51 @@ func crdtSeqSyncTree(s crdtSeqState) bool {
 	return true
 }
 
+// receiveEcho is section 15.12: an echo message addressed to this replica
+// raises `seen` to its end, unless it starts after `seen`.
+func (m *crdtSeqSyncModel) receiveEcho(r, from int, b []byte) (code uint64, refused bool) {
+	p := m.reps[r]
+	rd := &crdtWireReader{b: b, at: 2}
+	to, lo, hi := rd.uv(), rd.uv(), rd.uv()
+	if rd.bad || rd.at != len(b) || lo >= hi || hi > crdtSyncSeqMax || to > 1<<32-1 || !bytes.Equal(crdtSyncEncodeEcho(17, int(to), lo, hi), b) {
+		return crdtInvalid, false
+	}
+	if to != uint64(r) {
+		m.echoStray++
+		return crdtInvalid, false
+	}
+	if lo > p.seen[from] {
+		m.echoRefused++
+		return crdtOk, true
+	}
+	if hi > p.seen[from] {
+		p.seen[from] = hi
+	} else {
+		m.echoStale++
+	}
+	return crdtOk, false
+}
+
+// receive is sections 15.10 and 15.12: an echo message, or a deltas or
+// state message, after which what this replica numbered is the sender's
+// echo.
 func (m *crdtSeqSyncModel) receive(r, from int, b []byte) (code uint64, refused bool) {
+	if len(b) >= 2 && b[0] == 1 && b[1] == 17 {
+		return m.receiveEcho(r, from, b)
+	}
+	p := m.reps[r]
+	before := p.next
+	code, refused = m.receiveChanges(r, from, b)
+	if code == crdtOk && p.next != before && !m.cfg.noEcho {
+		if !(p.elo[from] < p.ehi[from] && p.ehi[from] == before) {
+			p.elo[from] = before
+		}
+		p.ehi[from] = p.next
+	}
+	return code, refused
+}
+
+func (m *crdtSeqSyncModel) receiveChanges(r, from int, b []byte) (code uint64, refused bool) {
 	p := m.reps[r]
 	w, ok := crdtSeqSyncParse(b)
 	if !ok {
@@ -575,7 +664,9 @@ func (m *crdtSeqSyncModel) words(r int, code, q1, q2 uint64) []uint64 {
 		}
 	}
 	words = append(words, p.acked...)
-	return append(words, p.seen...)
+	words = append(words, p.seen...)
+	words = append(words, p.elo...)
+	return append(words, p.ehi...)
 }
 
 // The operations of a trace, as the driver decodes them:
@@ -588,7 +679,8 @@ func (m *crdtSeqSyncModel) words(r int, code, q1, q2 uint64) []uint64 {
 //	      the next id
 //	7     r reads acknowledgement x as coming from peer y
 //	8     garbage collection at r
-//	9     crash of r; x = 1 loses `seen` too
+//	9     crash of r (the log, the acknowledged counters and the echoes
+//	      go); x = 1 loses `seen` too
 //	10    r receives the forged bytes inj[x >> 16 : (x >> 16) + (x & 65535)]
 //	      as coming from replica y
 func (m *crdtSeqSyncModel) push(o crdtOp) {
@@ -607,7 +699,7 @@ func (m *crdtSeqSyncModel) push(o crdtOp) {
 			from = p.acked[o.x&255]
 		}
 		var wire []byte
-		code, q1, q2, wire = m.send(r, from, int(o.x>>8))
+		code, q1, q2, wire = m.send(r, int(o.x&255), from, int(o.x>>8))
 		if code != crdtOk {
 			q1 = 1 // the driver reports that the buffer was left untouched
 		}
@@ -639,9 +731,12 @@ func (m *crdtSeqSyncModel) push(o crdtOp) {
 				q1 = 1
 			}
 			q2 = p.seen[o.y]
-		} else if o.op == 10 || len(wire) != 0 {
+		} else if o.op == 10 || (len(wire) != 0 && !(wire[1] == 17 && bytes.Equal(wire, m.msgs[o.x]) && wire[2] != byte(r))) {
 			// A send that wrote nothing leaves an empty message, which is
-			// no message: its delivery is refused and is not counted.
+			// no message: its delivery is refused and is not counted. Nor
+			// is an echo message delivered to another replica than its
+			// addressee (the addressee is one byte: fewer than 128
+			// replicas).
 			m.errors++
 		}
 	case 7:
@@ -653,6 +748,7 @@ func (m *crdtSeqSyncModel) push(o crdtOp) {
 		p.base = p.next
 		for j := range p.acked {
 			p.acked[j] = 0
+			p.elo[j], p.ehi[j] = 0, 0
 			if o.x == 1 {
 				p.seen[j] = 0
 			}
@@ -746,12 +842,25 @@ func crdtSeqSyncTrace(t *testing.T, name string, random *rand.Rand, cfg crdtSeqS
 	msgTo := []int{}
 	ackFrom := []int{}
 	ackTo := []int{}
+	strays := 0
 	push := func(o crdtOp) {
 		before := len(m.acks)
 		m.push(o)
 		if o.op == 5 {
 			msgFrom = append(msgFrom, int(o.r))
 			msgTo = append(msgTo, int(o.x&255))
+			// An echo message is true of its addressee only: every other
+			// one also reaches a replica that is neither end of it, which
+			// must refuse it.
+			if id := len(m.msgs) - 1; n > 2 && !cfg.calm && len(m.msgs[id]) > 1 && m.msgs[id][1] == 17 {
+				if strays++; strays%2 == 1 {
+					stray := 0
+					for stray == msgTo[id] || stray == msgFrom[id] {
+						stray++
+					}
+					m.push(crdtOp{6, uint64(stray), uint64(id), o.r})
+				}
+			}
 		}
 		if len(m.acks) != before {
 			ackFrom = append(ackFrom, int(o.r))
@@ -911,7 +1020,7 @@ word: (show: Bool, h: u64, w: u64): u64 {
 
 // digest folds the operation's result and the replica's whole protocol
 // state, in the order of the model's 'words'.
-digest: (show: Bool, start: u64, code: u64, q1: u64, q2: u64, n: []crdt.SeqNode, vv: []u64, out: []u64, log: crdt.SyncLog, s: []crdt.SyncSlot, ak: []u64, sn: []u64): u64 {
+digest: (show: Bool, start: u64, code: u64, q1: u64, q2: u64, n: []crdt.SeqNode, vv: []u64, out: []u64, log: crdt.SyncLog, s: []crdt.SyncSlot, ak: []u64, sn: []u64, el: []u64, eh: []u64): u64 {
   h: u64 = word(show, word(show, word(show, word(show, start, code), q1), q2), u64(len(n)))
   i: u32 = 0
   while i < len(n) {
@@ -943,6 +1052,16 @@ digest: (show: Bool, start: u64, code: u64, q1: u64, q2: u64, n: []crdt.SeqNode,
   i = u32(0)
   while i < len(sn) {
     h = word(show, h, sn[i])
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(el) {
+    h = word(show, h, el[i])
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(eh) {
+    h = word(show, h, eh[i])
     i = i + u32(1)
   }
   h
@@ -986,6 +1105,8 @@ run: (): u32 {
   lslots: [$R]u32
   acked: [$RR]u64
   seen: [$RR]u64
+  elo: [$RR]u64
+  ehi: [$RR]u64
   msgs: [$MW]u8
   mlen: [$M]u32
   acks: [$AW]u8
@@ -1045,7 +1166,7 @@ run: (): u32 {
       room: u32 = u32_trunc_u64(x >> u64(8))
       from: u64 = y == NONE ? acked[vb + peer] | y
       mb: u32 = nm * u32($W)
-      crdt.seq_sync_send(span(&msgs)[mb:mb + room], view(&logs)[lb:lb + log.slots], log, from, view(&nod)[eb:eb + c], view(&vvs)[vb:vb + u32($R)]) ?
+      crdt.seq_sync_send(span(&msgs)[mb:mb + room], view(&logs)[lb:lb + log.slots], log, peer, from, crdt.SyncEcho { lo: elo[vb + peer], hi: ehi[vb + peer] }, view(&nod)[eb:eb + c], view(&vvs)[vb:vb + u32($R)]) ?
         | .Err(e) => {
           code = err_code(e)
           q1 = flag(zeros(view(&msgs)[mb:mb + u32($W)]))
@@ -1067,11 +1188,16 @@ run: (): u32 {
       from: u32 = u32_trunc_u64(y)
       off: u32 = op == u64(6) ? u32_trunc_u64(x) * u32($W) | u32_trunc_u64(x >> u64(16))
       n: u32 = op == u64(6) ? mlen[u32_trunc_u64(x)] | u32_trunc_u64(x & u64(65535))
-      res: Result[crdt.SyncReceipt, crdt.Error] = op == u64(6) ? crdt.seq_sync_receive(span(&nod)[eb:eb + u32($CAP)], c, span(&vvs)[vb:vb + u32($R)], span(&idx)[ib:ib + u32($IW)], span(&logs)[lb:lb + u32($L)], log, seen[vb + from], view(&msgs)[off:off + n], span(&gn), span(&gv), span(&sw)) | crdt.seq_sync_receive(span(&nod)[eb:eb + u32($CAP)], c, span(&vvs)[vb:vb + u32($R)], span(&idx)[ib:ib + u32($IW)], span(&logs)[lb:lb + u32($L)], log, seen[vb + from], view(&inj)[off:off + n], span(&gn), span(&gv), span(&sw))
+      res: Result[crdt.SyncReceipt, crdt.Error] = op == u64(6) ? crdt.seq_sync_receive(span(&nod)[eb:eb + u32($CAP)], c, span(&vvs)[vb:vb + u32($R)], span(&idx)[ib:ib + u32($IW)], span(&logs)[lb:lb + u32($L)], log, r, seen[vb + from], view(&msgs)[off:off + n], span(&gn), span(&gv), span(&sw)) | crdt.seq_sync_receive(span(&nod)[eb:eb + u32($CAP)], c, span(&vvs)[vb:vb + u32($R)], span(&idx)[ib:ib + u32($IW)], span(&logs)[lb:lb + u32($L)], log, r, seen[vb + from], view(&inj)[off:off + n], span(&gn), span(&gv), span(&sw))
       res ?
         | .Err(e) => { code = err_code(e) }
         | .Ok(got) => {
           c = got.count
+          $ECHO ? {
+            mine: crdt.SyncEcho = crdt.sync_echo(crdt.SyncEcho { lo: elo[vb + from], hi: ehi[vb + from] }, log, got.log)
+            elo[vb + from] = mine.lo
+            ehi[vb + from] = mine.hi
+          }
           log = got.log
           seen[vb + from] = got.seen
           q1 = flag(got.refused)
@@ -1119,6 +1245,8 @@ run: (): u32 {
       j: u32 = 0
       while j < u32($R) {
         acked[vb + j] = u64(0)
+        elo[vb + j] = u64(0)
+        ehi[vb + j] = u64(0)
         x == u64(1) ? { seen[vb + j] = u64(0) }
         j = j + u32(1)
       }
@@ -1136,9 +1264,9 @@ run: (): u32 {
     crdt.seq_index(view(&nod)[eb:eb + c], span(&ci), span(&sw)) ?
       | .Err(e) => { code = code + u64(3000) }
       | .Ok(v) => { !same_index(view(&ci), view(&idx)[ib:ib + u32($IW)], c, u32($CAP)) ? { code = code + u64(2000) } }
-    sum: u64 = digest(false, h, code, q1, q2, view(&nod)[eb:eb + c], view(&vvs)[vb:vb + u32($R)], view(&out)[u32(0):shown], log, view(&logs)[lb:lb + log.slots], view(&acked)[vb:vb + u32($R)], view(&seen)[vb:vb + u32($R)])
+    sum: u64 = digest(false, h, code, q1, q2, view(&nod)[eb:eb + c], view(&vvs)[vb:vb + u32($R)], view(&out)[u32(0):shown], log, view(&logs)[lb:lb + log.slots], view(&acked)[vb:vb + u32($R)], view(&seen)[vb:vb + u32($R)], view(&elo)[vb:vb + u32($R)], view(&ehi)[vb:vb + u32($R)])
     sum != expect[t] ? {
-      shown2: u64 = digest(true, h, code, q1, q2, view(&nod)[eb:eb + c], view(&vvs)[vb:vb + u32($R)], view(&out)[u32(0):shown], log, view(&logs)[lb:lb + log.slots], view(&acked)[vb:vb + u32($R)], view(&seen)[vb:vb + u32($R)])
+      shown2: u64 = digest(true, h, code, q1, q2, view(&nod)[eb:eb + c], view(&vvs)[vb:vb + u32($R)], view(&out)[u32(0):shown], log, view(&logs)[lb:lb + log.slots], view(&acked)[vb:vb + u32($R)], view(&seen)[vb:vb + u32($R)], view(&elo)[vb:vb + u32($R)], view(&ehi)[vb:vb + u32($R)])
       newline()
       failed = t + u32(1)
     }
@@ -1163,6 +1291,7 @@ func crdtSeqSyncProgram(prelude string, m *crdtSeqSyncModel) string {
 	messages, acks := len(m.msgs)+1, len(m.acks)+1
 	words := 4*cfg.capacity + 2
 	r := strings.NewReplacer(
+		"$ECHO", fmt.Sprint(!cfg.noEcho),
 		"$RCAP", fmt.Sprint(cfg.replicas*cfg.capacity),
 		"$RIW", fmt.Sprint(cfg.replicas*words),
 		"$RR", fmt.Sprint(cfg.replicas*cfg.replicas),
@@ -1294,11 +1423,104 @@ func crdtSeqSyncLog(t *testing.T, m *crdtSeqSyncModel) {
 	if m.cfg.calm && m.intervals < 4*m.fulls {
 		t.Fatalf("a calm trace is carried by full states: %d intervals, %d full states", m.intervals, m.fulls)
 	}
+	t.Logf("%d echo messages for %d changes (%d of them where the log no longer reached back), %d intervals stopped at an echo; %d echo messages refused, %d received again, %d delivered to another replica; %d bytes of messages",
+		m.echoes, m.echoed, m.echoStates, m.upto, m.echoRefused, m.echoStale, m.echoStray, m.wireBytes)
+	if m.echoes == 0 || (!m.cfg.calm && m.cfg.replicas > 2 && m.echoStray == 0) {
+		t.Fatalf("the trace does not exercise echo messages, or none that reaches another replica than its addressee")
+	}
 	if m.forged {
 		t.Logf("forged deliveries by result: %d applied or refused as a gap or a duplicate, %d ShapeMismatch, %d ActorOutOfRange, %d Full, %d Invalid",
 			m.forgedCodes[crdtOk], m.forgedCodes[crdtShapeMismatch], m.forgedCodes[crdtActorOutOfRange], m.forgedCodes[crdtFull], m.forgedCodes[crdtInvalid])
 		if m.forgedCodes[crdtOk] == 0 || m.forgedCodes[crdtInvalid] == 0 || m.forgedTree == 0 || m.forgedPartial == 0 {
 			t.Fatalf("a forged trace has no forged message accepted, none refused as invalid, no state refused for a cycle (%d), or no interval cut short by a refused operation (%d)", m.forgedTree, m.forgedPartial)
 		}
+	}
+}
+
+// crdtSeqSyncRelay: a line of replicas, each exchanging with its neighbors
+// on the line only. In every round the two ends each type at the end of
+// what they read (and now and then delete their first character), then
+// every neighboring pair exchanges in both directions until both have
+// acknowledged everything. Every operation of an end crosses the line
+// through the replicas between; without echoes each hop also returns it to
+// the replica it came from.
+func crdtSeqSyncRelay(t *testing.T, cfg crdtSeqSyncConfig, rounds, changes int) *crdtSeqSyncModel {
+	t.Helper()
+	m := newCrdtSeqSyncModel(cfg)
+	n := cfg.replicas
+	for round := 0; round < rounds; round++ {
+		for _, r := range []int{0, n - 1} {
+			for k := 0; k < changes; k++ {
+				visible := len(m.reps[r].nodes.visible())
+				if k == changes-1 && round%3 == 2 && visible != 0 {
+					m.push(crdtOp{1, uint64(r), 0, 0})
+					continue
+				}
+				m.push(crdtOp{0, uint64(r), uint64(visible), uint64(97 + (round*changes+k)%26)})
+			}
+		}
+		for quiet := false; !quiet; {
+			quiet = true
+			for i := 0; i < n; i++ {
+				for _, j := range []int{i - 1, i + 1} {
+					if j < 0 || j >= n || m.reps[i].acked[j] >= m.reps[i].next {
+						continue
+					}
+					quiet = false
+					m.push(crdtOp{5, uint64(i), uint64(cfg.wire)<<8 | uint64(j), crdtSyncAcked})
+					before := len(m.acks)
+					m.push(crdtOp{6, uint64(j), uint64(len(m.msgs) - 1), uint64(i)})
+					if len(m.acks) == before {
+						t.Fatalf("relay: replica %d did not take the message of replica %d", j, i)
+					}
+					m.push(crdtOp{7, uint64(i), uint64(len(m.acks) - 1), uint64(j)})
+				}
+			}
+		}
+		for r := 0; r < n; r++ {
+			m.push(crdtOp{8, uint64(r), 0, 0})
+		}
+	}
+	a := m.reps[0]
+	for r := 1; r < n; r++ {
+		b := m.reps[r]
+		if fmt.Sprint(m.codecState(a).words) != fmt.Sprint(m.codecState(b).words) || a.nodes.text() != b.nodes.text() {
+			t.Fatalf("relay: replicas 0 and %d differ:\n%q\n%q", r, a.nodes.text(), b.nodes.text())
+		}
+	}
+	return m
+}
+
+// What echoes save for sequences, as counts of the bytes and operations
+// the package writes (both runs are executed by the package, compiled, and
+// must match the model byte for byte): the same typing at the two ends of
+// a line of three and of five replicas, with echoes and without.
+func TestE2EStdlibCrdtSeqSyncRelay(t *testing.T) {
+	for _, n := range []int{3, 5} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			t.Parallel()
+			const rounds, changes = 8, 6
+			cfg := crdtSeqSyncConfig{replicas: n, capacity: 112, logCap: 512, wire: 768, scratch: 112, calm: true}
+			with := crdtSeqSyncRelay(t, cfg, rounds, changes)
+			cfg.noEcho = true
+			without := crdtSeqSyncRelay(t, cfg, rounds, changes)
+			if with.reps[0].nodes.text() != without.reps[0].nodes.text() || fmt.Sprint(with.codecState(with.reps[0]).words) != fmt.Sprint(without.codecState(without.reps[0]).words) {
+				t.Fatalf("the document ends differently with echoes: %q, %q", with.reps[0].nodes.text(), without.reps[0].nodes.text())
+			}
+			t.Logf("line of %d, %d operations at the ends: %d bytes in %d messages carrying %d operations with echoes (%d echo messages for %d changes); %d bytes in %d messages carrying %d operations without",
+				n, 2*rounds*changes, with.wireBytes, len(with.msgs), with.records, with.echoes, with.echoed, without.wireBytes, len(without.msgs), without.records)
+			if without.echoes != 0 || with.echoes == 0 || with.fulls != 0 || without.fulls != 0 || with.errors != 0 || without.errors != 0 {
+				t.Fatalf("the relay does not run on intervals and echoes: %d and %d echo messages, %d and %d full states, %d and %d errors", with.echoes, without.echoes, with.fulls, without.fulls, with.errors, without.errors)
+			}
+			// With echoes the operations sent are those of the outward
+			// hops alone: each operation crosses each of the n - 1 links
+			// at most once (a delete both ends made is relayed once).
+			// Without them every relayed operation also returns.
+			if with.records > (n-1)*2*rounds*changes || 2*with.records > without.records+2*rounds*changes || 3*with.wireBytes > 2*without.wireBytes {
+				t.Fatalf("echoes saved too little: %d operations and %d bytes with, %d and %d without", with.records, with.wireBytes, without.records, without.wireBytes)
+			}
+			crdtSeqSyncRunCompiled(t, fmt.Sprintf("crdt_seq_sync_relay%d", n), with)
+			crdtSeqSyncRunCompiled(t, fmt.Sprintf("crdt_seq_sync_relay%d_plain", n), without)
+		})
 	}
 }

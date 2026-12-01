@@ -1,0 +1,276 @@
+// Causal stability and reclaiming the entries of a remove-wins set
+// (stable_encode, stable_receive, stable_dot and rwset_forget_delta of
+// stdlib/crdt_sync.oak; docs/spec/106-crdt.md section 15.11), and the two
+// facts about sequences that keep their tombstones. Run with
+// `oak test examples/crdt`.
+package main
+
+import("crdt")
+import(testing)
+
+reclaim_code: (r: Result[u32, crdt.Error]): u32 = r ? | .Ok(v) => u32(0) | .Err(e) => codec_code(e)
+
+forget_code: (r: Result[crdt.Delta, crdt.Error]): u32 = r ? | .Ok(v) => u32(0) | .Err(e) => codec_code(e)
+
+// reclaim_report: replica `actor`, whose vector is `vv`, reports to the
+// replica that keeps `matrix` and has the vector `mine`.
+reclaim_report: (matrix: [*]u64, mine: []u64, actor: u32, vv: []u64, id: u32): () {
+  wire: [40]u8
+  n: u32 = ok_u32(crdt.stable_encode(span(&wire), actor, vv), id)
+  test_check(ok_u32(crdt.stable_receive(matrix, mine, view(&wire)[u32(0):n]), id) == actor, id)
+}
+
+// reclaim_ship: one message from the sender's counter 0 (the log is never
+// collected in these tests, so it is the interval of everything), applied
+// at the receiver. Returns the receipt.
+reclaim_ship: (se: []crdt.Dotted, sv: []u64, sl: []crdt.SyncSlot, slog: crdt.SyncLog, de: [*]crdt.Dotted, dc: u32, dv: [*]u64, dl: [*]crdt.SyncSlot, dlog: crdt.SyncLog, seen: u64, id: u32): crdt.SyncReceipt {
+  wire: [256]u8
+  ge: [8]crdt.Dotted
+  gv: [3]u64
+  sent: crdt.SyncSent = sync_sent(crdt.sync_send(span(&wire), sl, slog, u32(0), u64(0), crdt.SyncEcho { lo: u64(0), hi: u64(0) }, se, sv), id)
+  test_check(!sent.full, id)
+  got: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(de, dc, dv, dl, dlog, u32(0), seen, view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), id)
+  test_check(!got.refused && got.seen == sent.hi, id)
+  got
+}
+
+// The report of section 15.11, byte for byte, and what stable_receive
+// refuses. A refused report leaves the matrix as it was.
+TestCrdtStableReport: (): () {
+  vv: [3]u64 = [3]u64{ 3, 300, 0 }
+  mine: [3]u64
+  matrix: [9]u64
+  short: [8]u64
+  wire: [40]u8
+  want: [8]u8 = [8]u8{ 1, 15, 1, 3, 3, 172, 2, 0 }
+  n: u32 = ok_u32(crdt.stable_encode(span(&wire), u32(1), view(&vv)), u32(9520))
+  test_check(sync_bytes(view(&wire)[u32(0):n], view(&want)), u32(9520))
+  test_check(ok_u32(crdt.stable_receive(span(&matrix), view(&mine), view(&wire)[u32(0):n]), u32(9521)) == u32(1), u32(9521))
+  test_check(matrix[3] == u64(3) && matrix[4] == u64(300) && matrix[5] == u64(0) && matrix[0] == u64(0) && matrix[8] == u64(0), u32(9521))
+  // An older report arriving late changes nothing; a newer one raises.
+  older: [3]u64 = [3]u64{ 2, 299, 0 }
+  n = ok_u32(crdt.stable_encode(span(&wire), u32(1), view(&older)), u32(9522))
+  _ = ok_u32(crdt.stable_receive(span(&matrix), view(&mine), view(&wire)[u32(0):n]), u32(9522))
+  test_check(matrix[3] == u64(3) && matrix[4] == u64(300), u32(9522))
+  newer: [3]u64 = [3]u64{ 2, 301, 7 }
+  n = ok_u32(crdt.stable_encode(span(&wire), u32(1), view(&newer)), u32(9522))
+  _ = ok_u32(crdt.stable_receive(span(&matrix), view(&mine), view(&wire)[u32(0):n]), u32(9522))
+  test_check(matrix[3] == u64(3) && matrix[4] == u64(301) && matrix[5] == u64(7), u32(9522))
+  // Encoding: an actor outside the vector, a short buffer (nothing written).
+  test_check(reclaim_code(crdt.stable_encode(span(&wire), u32(3), view(&vv))) == u32(2), u32(9523))
+  tiny: [7]u8
+  test_check(reclaim_code(crdt.stable_encode(span(&tiny), u32(1), view(&vv))) == u32(4) && tiny[0] == u8(0) && tiny[6] == u8(0), u32(9523))
+  // Receiving: every malformed report is Invalid and writes nothing.
+  before: [9]u64
+  i: u32 = 0
+  while i < u32(9) {
+    before[i] = matrix[i]
+    i = i + u32(1)
+  }
+  n = ok_u32(crdt.stable_encode(span(&wire), u32(0), view(&vv)), u32(9524))
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&wire)[u32(0):n - u32(1)])) == u32(5), u32(9524))
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&wire)[u32(0):n + u32(1)])) == u32(5), u32(9524))
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&wire)[u32(0):u32(0)])) == u32(5), u32(9524))
+  wrong_type: [6]u8 = [6]u8{ 1, 12, 0, 3, 1, 1 }
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&wrong_type))) == u32(5), u32(9525))
+  wrong_version: [7]u8 = [7]u8{ 2, 15, 0, 3, 1, 1, 1 }
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&wrong_version))) == u32(5), u32(9525))
+  two_members: [6]u8 = [6]u8{ 1, 15, 0, 2, 9, 9 }
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&two_members))) == u32(5), u32(9525))
+  four_members: [8]u8 = [8]u8{ 1, 15, 0, 4, 9, 9, 9, 9 }
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&four_members))) == u32(5), u32(9525))
+  no_such_actor: [7]u8 = [7]u8{ 1, 15, 3, 3, 9, 9, 9 }
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&no_such_actor))) == u32(5), u32(9525))
+  // 129, 0 is the integer 1 in two bytes: not canonical.
+  long_actor: [8]u8 = [8]u8{ 1, 15, 129, 0, 3, 9, 9, 9 }
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&long_actor))) == u32(5), u32(9526))
+  long_word: [8]u8 = [8]u8{ 1, 15, 1, 3, 9, 137, 0, 9 }
+  test_check(reclaim_code(crdt.stable_receive(span(&matrix), view(&mine), view(&long_word))) == u32(5), u32(9526))
+  test_check(same_words(view(&matrix), view(&before)), u32(9526))
+  // A matrix of the wrong size.
+  n = ok_u32(crdt.stable_encode(span(&wire), u32(1), view(&vv)), u32(9527))
+  test_check(reclaim_code(crdt.stable_receive(span(&short), view(&mine), view(&wire)[u32(0):n])) == u32(1), u32(9527))
+  test_check(!crdt.stable_dot(view(&short), view(&mine), crdt.dot_pack(u32(1), u64(1))), u32(9527))
+  // stable_dot refuses a dot that is none, or of an actor outside the vector.
+  test_check(!crdt.stable_dot(view(&matrix), view(&mine), crdt.dot_pack(u32(1), u64(0))), u32(9527))
+  test_check(!crdt.stable_dot(view(&matrix), view(&mine), crdt.dot_pack(u32(3), u64(1))), u32(9527))
+}
+
+// Three replicas. Replica 0 adds 5, replica 1 removes it; replica 2 lags.
+// The remove entry cannot be forgotten until replica 2 has seen it. Then
+// replica 2 adds 5 again while replica 1 removes it: the entries cannot be
+// forgotten at replica 0 while it lacks the add replica 2 made before its
+// report, although every member has seen them.
+TestCrdtForgetWaitsForStability: (): () {
+  e0: [8]crdt.Dotted
+  e1: [8]crdt.Dotted
+  e2: [8]crdt.Dotted
+  v0: [3]u64
+  v1: [3]u64
+  v2: [3]u64
+  l0: [16]crdt.SyncSlot
+  l1: [16]crdt.SyncSlot
+  l2: [16]crdt.SyncSlot
+  m0: [9]u64
+  dead: [4]crdt.Dotted
+  log0: crdt.SyncLog = crdt.sync_open(u64(0))
+  log1: crdt.SyncLog = crdt.sync_open(u64(0))
+  log2: crdt.SyncLog = crdt.sync_open(u64(0))
+  s01: u64 = 0
+  s10: u64 = 0
+  s20: u64 = 0
+  s02: u64 = 0
+  elem: u64 = 5
+  d: crdt.Delta = sync_delta(crdt.rwset_add_delta(span(&e0), u32(0), span(&v0), u32(0), elem, span(&dead)), u32(9530))
+  log0 = sync_log(crdt.sync_record(span(&l0), log0, d, view(&dead)), u32(9530))
+  c0: u32 = d.count
+  got: crdt.SyncReceipt = reclaim_ship(view(&e0)[u32(0):c0], view(&v0), view(&l0)[u32(0):log0.slots], log0, span(&e1), u32(0), span(&v1), span(&l1), log1, s10, u32(9531))
+  c1: u32 = got.count
+  log1 = got.log
+  s10 = got.seen
+  d = sync_delta(crdt.rwset_remove_delta(span(&e1), c1, span(&v1), u32(1), elem, span(&dead)), u32(9532))
+  log1 = sync_log(crdt.sync_record(span(&l1), log1, d, view(&dead)), u32(9532))
+  c1 = d.count
+  got = reclaim_ship(view(&e1)[u32(0):c1], view(&v1), view(&l1)[u32(0):log1.slots], log1, span(&e0), c0, span(&v0), span(&l0), log0, s01, u32(9533))
+  c0 = got.count
+  log0 = got.log
+  s01 = got.seen
+  test_check(c0 == u32(1) && e0[0].key == u64(10) && e0[0].dot == crdt.dot_pack(u32(1), u64(1)) && !crdt.rwset_contains(view(&e0)[u32(0):c0], elem), u32(9533))
+  // Every member reports. Replica 2 has seen nothing: not stable.
+  reclaim_report(span(&m0), view(&v0), u32(0), view(&v0), u32(9534))
+  reclaim_report(span(&m0), view(&v0), u32(1), view(&v1), u32(9534))
+  reclaim_report(span(&m0), view(&v0), u32(2), view(&v2), u32(9534))
+  test_check(!crdt.stable_dot(view(&m0), view(&v0), e0[0].dot), u32(9534))
+  d = sync_delta(crdt.rwset_forget_delta(span(&e0), c0, view(&v0), view(&m0), elem, span(&dead)), u32(9535))
+  test_check(d.count == c0 && !d.has_live && d.dead == u32(0) && e0[0].key == u64(10), u32(9535))
+  kept: crdt.SyncLog = sync_log(crdt.sync_record(span(&l0), log0, d, view(&dead)), u32(9535))
+  test_check(kept.next == log0.next && kept.slots == log0.slots, u32(9535))
+  // Replica 2 catches up and reports: stable, and forgotten.
+  got = reclaim_ship(view(&e0)[u32(0):c0], view(&v0), view(&l0)[u32(0):log0.slots], log0, span(&e2), u32(0), span(&v2), span(&l2), log2, s20, u32(9536))
+  c2: u32 = got.count
+  log2 = got.log
+  s20 = got.seen
+  reclaim_report(span(&m0), view(&v0), u32(2), view(&v2), u32(9536))
+  test_check(crdt.stable_dot(view(&m0), view(&v0), e0[0].dot), u32(9536))
+  d = sync_delta(crdt.rwset_forget_delta(span(&e0), c0, view(&v0), view(&m0), elem, span(&dead)), u32(9537))
+  test_check(d.count == u32(0) && !d.has_live && d.dead == u32(1) && dead[0].key == u64(10) && dead[0].dot == crdt.dot_pack(u32(1), u64(1)), u32(9537))
+  log0 = sync_log(crdt.sync_record(span(&l0), log0, d, view(&dead)), u32(9537))
+  c0 = d.count
+  test_check(!crdt.rwset_contains(view(&e0)[u32(0):c0], elem), u32(9537))
+  // The forgetting travels as a change; the vectors do not move.
+  got = reclaim_ship(view(&e0)[u32(0):c0], view(&v0), view(&l0)[u32(0):log0.slots], log0, span(&e1), c1, span(&v1), span(&l1), log1, s10, u32(9538))
+  c1 = got.count
+  log1 = got.log
+  s10 = got.seen
+  got = reclaim_ship(view(&e0)[u32(0):c0], view(&v0), view(&l0)[u32(0):log0.slots], log0, span(&e2), c2, span(&v2), span(&l2), log2, s20, u32(9538))
+  c2 = got.count
+  log2 = got.log
+  s20 = got.seen
+  test_check(c1 == u32(0) && c2 == u32(0) && v1[0] == u64(1) && v1[1] == u64(1) && v2[1] == u64(1), u32(9538))
+  // An element that was forgotten is added again like any other.
+  d = sync_delta(crdt.rwset_add_delta(span(&e2), c2, span(&v2), u32(2), elem, span(&dead)), u32(9539))
+  log2 = sync_log(crdt.sync_record(span(&l2), log2, d, view(&dead)), u32(9539))
+  c2 = d.count
+  got = reclaim_ship(view(&e2)[u32(0):c2], view(&v2), view(&l2)[u32(0):log2.slots], log2, span(&e0), c0, span(&v0), span(&l0), log0, s02, u32(9539))
+  c0 = got.count
+  log0 = got.log
+  s02 = got.seen
+  test_check(crdt.rwset_contains(view(&e0)[u32(0):c0], elem), u32(9539))
+  // Replica 1, which has not seen that add, removes 5. Replica 0 holds the
+  // add (2,1) and the remove (1,2): absent.
+  d = sync_delta(crdt.rwset_remove_delta(span(&e1), c1, span(&v1), u32(1), elem, span(&dead)), u32(9540))
+  log1 = sync_log(crdt.sync_record(span(&l1), log1, d, view(&dead)), u32(9540))
+  c1 = d.count
+  got = reclaim_ship(view(&e1)[u32(0):c1], view(&v1), view(&l1)[u32(0):log1.slots], log1, span(&e0), c0, span(&v0), span(&l0), log0, s01, u32(9540))
+  c0 = got.count
+  log0 = got.log
+  s01 = got.seen
+  test_check(c0 == u32(2) && !crdt.rwset_contains(view(&e0)[u32(0):c0], elem), u32(9540))
+  // Replica 2 adds 5 once more, before it sees the remove, then receives
+  // replica 0's changes and reports; replica 1 receives them and reports.
+  d = sync_delta(crdt.rwset_add_delta(span(&e2), c2, span(&v2), u32(2), elem, span(&dead)), u32(9541))
+  log2 = sync_log(crdt.sync_record(span(&l2), log2, d, view(&dead)), u32(9541))
+  c2 = d.count
+  got = reclaim_ship(view(&e0)[u32(0):c0], view(&v0), view(&l0)[u32(0):log0.slots], log0, span(&e2), c2, span(&v2), span(&l2), log2, s20, u32(9541))
+  c2 = got.count
+  log2 = got.log
+  s20 = got.seen
+  got = reclaim_ship(view(&e0)[u32(0):c0], view(&v0), view(&l0)[u32(0):log0.slots], log0, span(&e1), c1, span(&v1), span(&l1), log1, s10, u32(9541))
+  c1 = got.count
+  log1 = got.log
+  s10 = got.seen
+  reclaim_report(span(&m0), view(&v0), u32(0), view(&v0), u32(9542))
+  reclaim_report(span(&m0), view(&v0), u32(1), view(&v1), u32(9542))
+  reclaim_report(span(&m0), view(&v0), u32(2), view(&v2), u32(9542))
+  // Every member has seen both entries, but replica 2 reported after its
+  // second add, which replica 0 lacks: that add is concurrent with the
+  // remove, and forgetting now would let it win.
+  test_check(m0[1] >= u64(2) && m0[4] >= u64(2) && m0[7] >= u64(2) && m0[8] == u64(2) && v0[2] == u64(1), u32(9542))
+  test_check(!crdt.stable_dot(view(&m0), view(&v0), crdt.dot_pack(u32(1), u64(2))), u32(9542))
+  d = sync_delta(crdt.rwset_forget_delta(span(&e0), c0, view(&v0), view(&m0), elem, span(&dead)), u32(9543))
+  test_check(d.count == c0 && d.dead == u32(0), u32(9543))
+  // The add arrives: still absent, the remove wins. Once replica 1 has it
+  // too and has reported, both entries go.
+  got = reclaim_ship(view(&e2)[u32(0):c2], view(&v2), view(&l2)[u32(0):log2.slots], log2, span(&e0), c0, span(&v0), span(&l0), log0, s02, u32(9544))
+  c0 = got.count
+  log0 = got.log
+  s02 = got.seen
+  test_check(c0 == u32(2) && e0[0].key == u64(10) && e0[1].key == u64(11) && e0[1].dot == crdt.dot_pack(u32(2), u64(2)) && !crdt.rwset_contains(view(&e0)[u32(0):c0], elem), u32(9544))
+  got = reclaim_ship(view(&e0)[u32(0):c0], view(&v0), view(&l0)[u32(0):log0.slots], log0, span(&e1), c1, span(&v1), span(&l1), log1, s10, u32(9545))
+  c1 = got.count
+  log1 = got.log
+  s10 = got.seen
+  reclaim_report(span(&m0), view(&v0), u32(0), view(&v0), u32(9545))
+  reclaim_report(span(&m0), view(&v0), u32(1), view(&v1), u32(9545))
+  d = sync_delta(crdt.rwset_forget_delta(span(&e0), c0, view(&v0), view(&m0), elem, span(&dead)), u32(9546))
+  test_check(d.count == u32(0) && d.dead == u32(2), u32(9546))
+  // A present element is never forgotten, stable or not.
+  d = sync_delta(crdt.rwset_add_delta(span(&e0), d.count, span(&v0), u32(0), elem, span(&dead)), u32(9547))
+  c0 = d.count
+  full: [9]u64 = [9]u64{ 9, 9, 9, 9, 9, 9, 9, 9, 9 }
+  high: [3]u64 = [3]u64{ 9, 9, 9 }
+  test_check(crdt.stable_dot(view(&full), view(&high), e0[0].dot), u32(9547))
+  d = sync_delta(crdt.rwset_forget_delta(span(&e0), c0, view(&high), view(&full), elem, span(&dead)), u32(9547))
+  test_check(d.count == u32(1) && d.dead == u32(0) && crdt.rwset_contains(view(&e0)[u32(0):c0], elem), u32(9547))
+  // Errors: a matrix of the wrong size, an element outside the domain, a
+  // dead buffer too short. Nothing is written.
+  d = sync_delta(crdt.rwset_remove_delta(span(&e0), c0, span(&v0), u32(0), elem, span(&dead)), u32(9548))
+  c0 = d.count
+  none: [0]crdt.Dotted
+  short: [8]u64
+  test_check(forget_code(crdt.rwset_forget_delta(span(&e0), c0, view(&high), view(&short), elem, span(&dead))) == u32(1), u32(9548))
+  test_check(forget_code(crdt.rwset_forget_delta(span(&e0), u32(9), view(&high), view(&full), elem, span(&dead))) == u32(1), u32(9548))
+  test_check(forget_code(crdt.rwset_forget_delta(span(&e0), c0, view(&high), view(&full), u64(9223372036854775808), span(&dead))) == u32(5), u32(9548))
+  test_check(forget_code(crdt.rwset_forget_delta(span(&e0), c0, view(&high), view(&full), elem, span(&none))) == u32(4), u32(9548))
+  test_check(c0 == u32(1) && e0[0].key == u64(10), u32(9548))
+}
+
+// Why a sequence keeps its tombstones (section 15.11). A deleted node that
+// every replica knows to be deleted is still named by the next insert: as
+// the parent, when it is the first node after a visible one that has a
+// right child, and as the right origin, when it follows a visible node
+// that has none. A replica that had dropped it could not apply either.
+TestCrdtSeqTombstoneIsStillNamed: (): () {
+  nodes: [16]crdt.SeqNode
+  vv: [2]u64
+  index: [66]u32
+  a: crdt.SeqNode = ok_seq_node(crdt.seq_insert(span(&nodes), u32(0), span(&vv), span(&index), u32(0), u32(0), u64(97)), u32(9550))
+  b: crdt.SeqNode = ok_seq_node(crdt.seq_insert(span(&nodes), u32(1), span(&vv), span(&index), u32(0), u32(1), u64(98)), u32(9550))
+  test_check(b.parent == a.id && (b.flags & u64(1)) == u64(1), u32(9550))
+  test_check(ok_seq_id(crdt.seq_delete(span(&nodes), u32(2), span(&index), u32(1)), u32(9551)) == b.id, u32(9551))
+  // After "a", whose right child is the tombstone: a left child of it.
+  c: crdt.SeqNode = ok_seq_node(crdt.seq_insert(span(&nodes), u32(2), span(&vv), span(&index), u32(1), u32(1), u64(99)), u32(9552))
+  test_check(c.parent == b.id && c.right == b.id && (c.flags & u64(1)) == u64(0), u32(9552))
+
+  other: [16]crdt.SeqNode
+  ov: [2]u64
+  oi: [66]u32
+  x: crdt.SeqNode = ok_seq_node(crdt.seq_insert(span(&other), u32(0), span(&ov), span(&oi), u32(0), u32(0), u64(120)), u32(9553))
+  y: crdt.SeqNode = ok_seq_node(crdt.seq_insert(span(&other), u32(1), span(&ov), span(&oi), u32(0), u32(0), u64(121)), u32(9553))
+  test_check(y.parent == x.id && (y.flags & u64(1)) == u64(0), u32(9553))
+  test_check(ok_seq_id(crdt.seq_delete(span(&other), u32(2), span(&oi), u32(1)), u32(9554)) == x.id, u32(9554))
+  // After "y", which has no right child and is followed by the tombstone:
+  // a right child of "y" whose right origin is the tombstone.
+  z: crdt.SeqNode = ok_seq_node(crdt.seq_insert(span(&other), u32(2), span(&ov), span(&oi), u32(1), u32(1), u64(122)), u32(9555))
+  test_check(z.parent == y.id && z.right == x.id && (z.flags & u64(1)) == u64(1), u32(9555))
+}

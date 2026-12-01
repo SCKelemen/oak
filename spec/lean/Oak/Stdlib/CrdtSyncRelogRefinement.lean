@@ -6,7 +6,7 @@ import Oak.Stdlib.CrdtVarintRefinement
 
 Continues `CrdtSyncReceiveRefinement.lean` over the same extraction
 (`stdlib/crdt_sync.oak`): what `sync_relog` stores, and with it the
-invariant of the log (`Refines`) across every outcome of `sync_receive`.
+invariant of the log (`Refines`) across every outcome of `sync_receive_changes`.
 
 * **Reading a record** (`recAt src start`, `recEnd src start`): the record
   at a position of a message as a `Rec` of the model, and the position after
@@ -25,7 +25,7 @@ invariant of the log (`Refines`) across every outcome of `sync_receive`.
 * `receive_loop2_refines`, `receive_deltas_refines`: the apply loop of
   `sync_receive_deltas` keeps the invariant, with `sync_fits` and
   `sync_apply` opaque except for the position `sync_apply` returns.
-* `sync_receive_refines`: every outcome of `sync_receive` keeps the
+* `sync_receive_refines`: every outcome of `sync_receive_changes` keeps the
   invariant of the log.
 
 Not here: what `sync_apply` and `sync_join` store in the state.
@@ -892,7 +892,7 @@ theorem receive_deltas_refines {m : Model} (entries : Array Dotted) (size : UInt
     exact receive_loop2_refines src head fuel _ _ _ _ _ _ _ _ res m href
       (by rw [UInt64.le_iff_toNat_le]; omega) hwf' hbound (fun _ => hf) hloop
 
-/-! ## Every outcome of `sync_receive` -/
+/-! ## Every outcome of `sync_receive_changes` -/
 
 section Outcome
 
@@ -901,8 +901,8 @@ variable (entries : Array Dotted) (count : UInt32) (vv : Array UInt64) (slots : 
   (fuel : Nat) (r : Result_SyncReceipt_Error) (out : Array Dotted) (out_vv : Array UInt64)
   (out_slots : Array SyncSlot) (out_scratch : Array Dotted) (out_scratch_vv : Array UInt64)
 
-/-- **Every outcome of `sync_receive` keeps the invariant of the log.** On
-a log with the invariant, whatever `sync_receive` returns — a refusal, a
+/-- **Every outcome of `sync_receive_changes` keeps the invariant of the log.** On
+a log with the invariant, whatever `sync_receive_changes` returns — a refusal, a
 duplicate, an applied full state, applied deltas, or an error — the slot
 storage keeps its size; an error leaves the slots as they were, so the log
 the caller still holds has the invariant; and a receipt's log has the
@@ -913,7 +913,7 @@ The fuel covers the storage and the records of a deltas message;
 theorem sync_receive_refines {m : Model} (hm : Refines slots log m)
     (hf : ∀ head, sync_scan src vv.size.toUInt32 fuel = some (.Ok head) → head.kind = ENC_SYNC_DELTAS →
       slots.size + (head.hi.toNat - seen.toNat) + 14 ≤ fuel)
-    (h : sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    (h : sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (r, out, out_vv, out_slots, out_scratch, out_scratch_vv)) :
     out_slots.size = slots.size ∧ (∀ e, r = .Err e → out_slots = slots) ∧
       ∀ rc, r = .Ok rc → ∃ m', Refines out_slots rc.log m' ∧ m.next ≤ m'.next ∧
@@ -921,7 +921,7 @@ theorem sync_receive_refines {m : Model} (hm : Refines slots log m)
   have same : ∀ rc, r = .Ok rc → rc.log = log → rc.seen = seen → out_slots = slots →
       ∃ m', Refines out_slots rc.log m' ∧ m.next ≤ m'.next ∧ m'.next ≤ m.next + (rc.seen.toNat - seen.toNat) :=
     fun rc _ h1 h2 h3 => ⟨m, by rw [h1, h3]; exact hm, Nat.le_refl _, by omega⟩
-  unfold sync_receive at h
+  unfold sync_receive_changes at h
   cases hs : sync_scan src vv.size.toUInt32 fuel with
   | none => simp [hs] at h
   | some sc =>
@@ -1031,11 +1031,11 @@ theorem sync_receive_refines {m : Model} (hm : Refines slots log m)
                     rw [UInt64.le_iff_toNat_le, UInt64.le_iff_toNat_le] at hs2
                     exact ⟨m', h1, h3, by omega⟩
 
-/-- **Every outcome of `sync_receive` keeps the invariant of the log**, for
+/-- **Every outcome of `sync_receive_changes` keeps the invariant of the log**, for
 every fuel from `len(slots) + 2^63 + 14` on: an accepted interval ends
 within `2^63 - 1`, so that covers every message. -/
 theorem sync_receive_keeps {m : Model} (hm : Refines slots log m) (hf : slots.size + 2 ^ 63 + 14 ≤ fuel)
-    (h : sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    (h : sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (r, out, out_vv, out_slots, out_scratch, out_scratch_vv)) :
     out_slots.size = slots.size ∧ (∀ e, r = .Err e → out_slots = slots) ∧
       ∀ rc, r = .Ok rc → ∃ m', Refines out_slots rc.log m' ∧ m.next ≤ m'.next ∧

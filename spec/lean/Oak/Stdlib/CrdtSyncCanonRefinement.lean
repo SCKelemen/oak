@@ -17,8 +17,8 @@ acceptance says about the bytes.
   is one accepted encoding of an interval of records.
 * `sync_receive_deltas_accepted`: so the forward theorems
   (`sync_fits_iff`, `sync_apply_spec`, `sync_receive_deltas_msg`) hold for
-  every accepted deltas message, not only for what `sync_send` wrote: the
-  outcome of `sync_receive` is `Received` for the records from `seen` on,
+  every accepted deltas message, not only for what `sync_send_changes` wrote: the
+  outcome of `sync_receive_changes` is `Received` for the records from `seen` on,
   for every fuel from `len(src) + len(entries) + len(slots) + 17` on.
 * `scan_records_at`: each record of an accepted message is in place, which
   is the hypothesis of `sync_fits_iff`, `sync_apply_spec`, `sync_apply_join`.
@@ -485,10 +485,10 @@ theorem sync_scan_canonical (src : Array UInt8) (hs : src.size < 2 ^ 32) (actors
             have hk' : ENC_SYNC_STATE = ENC_SYNC_DELTAS := hk
             exact absurd hk' (by decide)
 
-/-- **`sync_receive` on any deltas message it accepts.** For bytes that
+/-- **`sync_receive_changes` on any deltas message it accepts.** For bytes that
 `sync_scan` accepts as a deltas message for the receiver's vector, a state
 `dots_valid` accepts held without a cloud, a log with the invariant,
-`lo ≤ seen < hi` and sequence numbers left: `sync_receive` returns, for
+`lo ≤ seen < hi` and sequence numbers left: `sync_receive_changes` returns, for
 every fuel from `len(src) + len(entries) + len(slots) + 17` on, and the
 outcome is `Received` for the records the message reads as, from `seen`
 on. Nothing is assumed about who wrote the bytes. -/
@@ -503,7 +503,7 @@ theorem sync_receive_deltas_accepted (src : Array UInt8) (hs : src.size < 2 ^ 32
     (hf : src.size + entries.size + slots.size + 17 ≤ fuel) :
     Received entries count vv slots m seen
       ((recsAt src head.at_ (head.hi.toNat - head.lo.toNat)).drop (seen.toNat - head.lo.toNat)) scratch
-      scratch_vv (sync_receive entries count vv slots log seen src scratch scratch_vv fuel) := by
+      scratch_vv (sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel) := by
   obtain ⟨hlist, _, hlt, hmax, hall⟩ := sync_scan_canonical src hs _ fuel head hscan hk
   have hlen := recsAt_length src (head.hi.toNat - head.lo.toNat) head.at_
   generalize recsAt src head.at_ (head.hi.toNat - head.lo.toNat) = rs at hlist hall hlen ⊢

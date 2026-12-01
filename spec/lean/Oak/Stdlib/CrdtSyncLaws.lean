@@ -41,13 +41,13 @@ input and every fuel: a call that reports an error returns the state, the
 log and the destination buffer it was given (`sync_record_failure_frame`,
 `sync_collect_failure_frame`, `sync_send_failure_frame`,
 `sync_ack_encode_failure_frame`, `sync_receive_failure_frame`). The scratch
-of `sync_receive` is outside the frame: a refused full state may have been
+of `sync_receive_changes` is outside the frame: a refused full state may have been
 decoded into it.
 
 Not proved: that the Oak loops compute the model's join (`sync_apply`,
 `sync_join`, the log and the message encoding are related to the definitions
 of section 15 by `compiler/e2e_stdlib_crdt_sync_test.go`, not by a
-theorem); that a successful `sync_receive` that stops early has applied
+theorem); that a successful `sync_receive_changes` that stops early has applied
 exactly the deltas below the `seen` it returns; the protocol itself — that
 `seen` and the acknowledgements make the hypothesis of `Inv.interval` true
 in every execution, and that every replica's state has `Inv` in every
@@ -442,13 +442,13 @@ theorem sync_send_deltas_failure_frame (dst out : Array UInt8) (slots : Array Sy
   · simp at h; exact h.2.symm
   · simp [Option.bind_eq_some_iff] at h
 
-/-- **A refused `sync_send` writes nothing**: a state that is not valid, a
+/-- **A refused `sync_send_changes` writes nothing**: a state that is not valid, a
 buffer too short for the state or for one record, a slot count that is not
 the log's. -/
 theorem sync_send_failure_frame (dst out : Array UInt8) (slots : Array SyncSlot) (log : SyncLog)
     (acked : UInt64) (entries : Array Dotted) (vv : Array UInt64) (fuel : Nat) (e : Error)
-    (h : sync_send dst slots log acked entries vv fuel = some (.Err e, out)) : out = dst := by
-  unfold sync_send at h
+    (h : sync_send_changes dst slots log acked entries vv fuel = some (.Err e, out)) : out = dst := by
+  unfold sync_send_changes at h
   simp only [Option.bind_eq_bind] at h
   split at h
   · simp at h; exact h.2.symm
@@ -549,7 +549,7 @@ theorem sync_receive_state_failure_frame (entries out : Array Dotted) (size : UI
         exact ⟨hif.2.1.symm, hif.2.2.1.symm⟩
       · simp [Option.bind_eq_some_iff] at hif
 
-/-- **A refused `sync_receive` leaves the state and the log unchanged**:
+/-- **A refused `sync_receive_changes` leaves the state and the log unchanged**:
 the entries, the vector and the log's slots are the ones it was given, for
 every error — a malformed message, a dot out of range, a mismatched shape,
 an exhausted sequence number, a full state that does not fit the scratch or
@@ -557,10 +557,10 @@ the store, a first delta that does not fit. -/
 theorem sync_receive_failure_frame (entries out : Array Dotted) (count : UInt32) (vv out_vv : Array UInt64)
     (slots out_slots : Array SyncSlot) (log : SyncLog) (seen : UInt64) (src : Array UInt8)
     (scratch out_scratch : Array Dotted) (scratch_vv out_scratch_vv : Array UInt64) (fuel : Nat) (e : Error)
-    (h : sync_receive entries count vv slots log seen src scratch scratch_vv fuel =
+    (h : sync_receive_changes entries count vv slots log seen src scratch scratch_vv fuel =
       some (.Err e, out, out_vv, out_slots, out_scratch, out_scratch_vv)) :
     out = entries ∧ out_vv = vv ∧ out_slots = slots := by
-  unfold sync_receive at h
+  unfold sync_receive_changes at h
   simp only [Option.bind_eq_bind] at h
   rcases Option.bind_eq_some_iff.mp h with ⟨scanned, _, h2⟩
   cases scanned with
