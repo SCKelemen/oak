@@ -127,6 +127,10 @@ jobs:
           go run . test examples/kernels
       - name: Test intrusive
         run: go test ./compiler -run 'TestE2EStdlibIntrusive' -count=1 && go run . test examples/intrusive
+      - name: Check generated grapheme properties
+        run: |
+          python3 stdlib/generate_grapheme.py
+          git diff --exit-code -- stdlib/grapheme.oak
       - name: Test grapheme
         run: go test ./compiler -run 'TestE2EStdlibGrapheme' -count=1
       - name: Check generated normalization tables
