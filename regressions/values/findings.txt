@@ -1,2 +1,110 @@
 # The value differential: what the specification says about the lines of
-# ledger.tsv (README.md, "When the lanes disagree"). Written by hand.
+# ledger.tsv (README.md, "When the lanes disagree"). Written by hand: a
+# block for each finding, with the operations it is about, the lanes it
+# says are wrong, the lane whose outcome is right (or `unsettled`), the
+# section that says so, who it goes to, and an account.
+
+finding: integer-to-f32-rounds-twice
+operation: f32_round_u64(u64)
+operation: f32_round_i64(i64)
+wrong: constant repl prove prove-go prove-self
+right: build
+where: docs/spec/20-types.md section 11.3.4
+owner: the interpreter and the provers
+A conversion rounds once, to nearest even: "integers not exactly
+representable round like any other value" (the round row), and section
+11.3.3 fixes one rounding for every conversion. The interpreter converts
+the integer to f64 and rounds that to f32 (evaluator/floats.go), and the
+float evaluation of the Go prover (asm/floats_ops.go) and of the Oak
+prover (prove/solver/lower.oak) do the same. An integer of more than 53
+bits that lies just beside a tie of binary32 is rounded onto the tie by
+the first step, and the tie then goes to the even neighbor, which is the
+wrong one for the integer. In each binade from 2^53 up that is three
+inputs: the integer above the tie that rounds down, the one below the tie
+that rounds up, and the one below the last tie. The compiled program and
+the native lane round once. A constant initializer is evaluated by the
+interpreter, so a global of the compiled program holds the wrong value as
+well. `oak prove` decides the false statement and refutes the true one in
+all three modes.
+
+finding: u128-to-float-not-evaluated
+operation: f32_round_u128(u128)
+operation: f64_round_u128(u128)
+wrong: constant repl prove prove-go
+right: build
+where: docs/spec/20-types.md section 11.3.4
+owner: the interpreter
+The round row is defined "for every integer type", u128 among them
+(section 11), and every conversion is total. The interpreter stops on
+every input with "requires a u128 operand, got U128". So the REPL reports
+an error, `oak build` refuses a program that has the conversion in a
+constant initializer ("does not fold"), which `oak vet` accepts, and
+`oak prove` leaves every theorem about it open in its default mode and
+with `--solver go` ("evaluation failed"). The compiled program computes
+the value. The suite reads the interpreter's error as its trap, which is
+what these lines record.
+
+finding: mixed-float-operand-not-widened
+operation: f32 + f64
+operation: f32 - f64
+operation: f32 * f64
+operation: f32 / f64
+operation: f32 == f64
+operation: f32 != f64
+operation: f32 < f64
+operation: f32 <= f64
+operation: f32 > f64
+operation: f32 >= f64
+operation: f64 + f32
+operation: f64 - f32
+operation: f64 * f32
+operation: f64 / f32
+operation: f64 == f32
+operation: f64 != f32
+operation: f64 < f32
+operation: f64 <= f32
+operation: f64 > f32
+operation: f64 >= f32
+wrong: native prove-self
+right: build
+where: docs/spec/20-types.md section 11.3.4
+owner: the native backend and its validator, and the Oak prover
+"Widening between floating-point types is implicit and exact": an
+operator of an f32 and an f64 widens the f32 and is the operation at f64.
+The native backend does not widen. In arithmetic with the f32 on the
+right it reads the f32's bits as those of an f64 (`0.0 - 1.0f` is
+0x800000003f800000 and not -1.0); a comparison is made at 32 bits on the
+low half of the f64 (`0.0f < 1.0` is false). Its validator proves the
+lowered body equal to the Oak body in both cases, so the lowering and the
+model it is checked against share the error. With the f32 on the left of
+an arithmetic operator the validator refuses the body, which
+coverage.tsv records. The Oak prover makes the same error: with
+`--solver self` `oak prove` decides the false statement and refutes the
+true one (`another-value` where the native lane has no outcome to state).
+The default mode leaves these rows open, because the Go interpreter
+disagrees with the Oak enumeration.
+
+finding: float-to-u128
+operation: u128_trunc_f32(f32)
+operation: u128_trunc_f64(f64)
+operation: u128_saturating_f32(f32)
+operation: u128_saturating_f64(f64)
+operation: u128_checked_f32(f32)
+operation: u128_checked_f64(f64)
+right: unsettled
+where: docs/spec/20-types.md sections 11 and 11.3.4
+owner: the maintainer, then the C backend and the interpreter
+The type checker accepts a conversion from a float to u128 and no lane
+computes one. Section 11.3.4 gives `uM_trunc_fN`, `uM_saturating_fN` and
+`uM_checked_fN` for the unsigned types without excepting u128; section 11
+gives u128 only the conversions that "come back down", and the checker's
+own advice for `u128(x: f64)` is to widen the u64 conversion, "u128 is
+only ever a source of conversions". So whether the six exist is not
+settled. Today the compiled program traps on every input of `trunc`
+(`u128_trunc_f32(0.0)` among them), yields Err for every input of
+`checked`, and does not compile for `saturating` (the emitted C names
+`UINT128_MAX`, which nothing declares). The interpreter, and with it the
+REPL and two modes of `oak prove`, is right below 2^64 and clamps at
+2^64 - 1 above it. A constant initializer holds a third value: the
+interpreter's, written into the C as a signed literal, so from 2^63 its
+upper half is ones.

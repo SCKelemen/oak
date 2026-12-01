@@ -257,12 +257,18 @@ vd_start_row: (): u64 effects { Host.Read } {
 
 // runtimeProgram is the program that evaluates every row of a part with
 // operands it reads at run time. Each operation is a function of its
-// operands (op0, op1, ...), so that a lane which lowers function bodies
-// lowers the operation by itself; its inputs are a table of 64-bit cells,
-// and its driver (rows0, rows1, ...) calls it on each row from the starting
-// row on and prints the result. The operations in without are left out, and the rows keep their
-// numbers.
-func (p valuePart) runtimeProgram(without map[int]bool) string {
+// operands (op0, op1, ...); its inputs are a table of 64-bit cells, and
+// its driver (rows0, rows1, ...) calls it on each row from the starting
+// row on and prints the result. The operations in without are left out,
+// and the rows keep their numbers.
+//
+// The compiler puts a small helper's body where it is called
+// (docs/spec/90-backend.md section 9), so as written each operation is
+// evaluated inside its driver, as it would be in a program that used it.
+// With apart each operation declares its effects, which are none, and
+// that keeps it a function: the native backend then lowers the operation
+// by itself and checks the lowered body against the Oak body.
+func (p valuePart) runtimeProgram(without map[int]bool, apart bool) string {
 	var text strings.Builder
 	var kept []valueOperation
 	for k, op := range p.Ops {
@@ -290,7 +296,11 @@ func (p valuePart) runtimeProgram(without map[int]bool) string {
 				writeTable(&text, table+"h", p.Rows[k], func(row valueRow) uint64 { return row.Operands[i].Hi })
 			}
 		}
-		fmt.Fprintf(&text, "op%d: (%s): %s = %s\n", k, strings.Join(parameters, ", "), op.Result, op.apply(probeOperands[:len(types)]))
+		effects := ""
+		if apart {
+			effects = " effects { }"
+		}
+		fmt.Fprintf(&text, "op%d: (%s): %s%s = %s\n", k, strings.Join(parameters, ", "), op.Result, effects, op.apply(probeOperands[:len(types)]))
 		words := op.observation("r")
 		if len(words) == 1 {
 			words = append(words, "u64(0)")

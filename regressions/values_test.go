@@ -340,11 +340,12 @@ func TestValueProgramsCheck(t *testing.T) {
 		}
 	}
 	for name, source := range map[string]string{
-		"the program of run-time operands":      part.runtimeProgram(nil),
+		"the program of run-time operands":      part.runtimeProgram(nil, false),
+		"the program of operations kept apart":  part.runtimeProgram(nil, true),
 		"the program of constant initializers":  constants,
 		"the theorems":                          theorems,
 		"the expressions the REPL is given":     bodies.String(),
-		"the program without its first operand": part.runtimeProgram(map[int]bool{0: true}),
+		"the program without its first operand": part.runtimeProgram(map[int]bool{0: true}, false),
 	} {
 		// Through the module loader, as the command does it: a program
 		// that imports a package of the standard library needs it.
@@ -587,4 +588,4 @@ func TestValuesFiles(t *testing.T) {
 	t.Logf("%d lines of the ledger under %d findings; %d entries of coverage", len(ledger.Lines), len(findings), entries)
 }
 
-var valueCoverageEntry = regexp.MustCompile(`^(left-to-c|not-constant|open|refused) [0-9]+/[0-9]+$`)
+var valueCoverageEntry = regexp.MustCompile(`^(left-to-c|not-constant|open|refused|refused-by-cc) [0-9]+/[0-9]+$`)

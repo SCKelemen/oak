@@ -78,6 +78,11 @@ type valuePartResult struct {
 	// one, and coverage what each lane does not give of each operation.
 	lines    []valueLine
 	coverage valueCoverage
+	// remarks holds, for each of lines, what the lanes said about the row.
+	remarks []string
+	// refusedByCC holds the operations whose emitted C the C compiler
+	// refuses, with what it said.
+	refusedByCC map[int]string
 }
 
 func (r *valuePartResult) say(lane string, row int, text string) {
@@ -265,7 +270,9 @@ func (v *valueRun) part(t *testing.T, part valuePart) {
 		t.Fatal(err)
 	}
 	lane(laneProve, func(string) error { return v.prove(ctx, result, theorems, laneProve, valueProveRows) })
-	lane(laneProveGo, func(string) error { return v.prove(ctx, result, theorems, laneProveGo, valueProveRowsFast, "--solver", "go") })
+	lane(laneProveGo, func(string) error {
+		return v.prove(ctx, result, theorems, laneProveGo, valueProveRowsFast, "--solver", "go")
+	})
 	lane(laneProveSelf, func(string) error {
 		return v.prove(ctx, result, theorems, laneProveSelf, valueProveRowsFast, "--solver", "self", "--cross", "none")
 	})
@@ -312,16 +319,50 @@ var (
 func (v *valueRun) compiled(ctx context.Context, result *valuePartResult, dir, lane string, flags ...string) error {
 	part := result.part
 	without := map[int]bool{}
+	leaveOut := func(k int, reason, said string) {
+		without[k] = true
+		result.because(lane, k, reason)
+		result.say(lane, part.base(k), said)
+	}
+	// The operations the C compiler refused on an earlier lane are the
+	// same program text here.
+	for k, said := range result.refusedByCC {
+		leaveOut(k, coverageRefusedByCC, said)
+	}
 	binary := filepath.Join(dir, "program")
 	var build ran
 	for {
-		if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(part.runtimeProgram(without)), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(part.runtimeProgram(without, lane == laneNative)), 0o644); err != nil {
 			return err
 		}
 		args := append(append([]string{"build"}, flags...), "-o", binary, "main.oak")
 		build = v.within(ctx, valueBuildLimits, dir, nil, v.h.oak, args...)
 		if build.err == nil && !stopped(build) && build.signal == 0 && build.exit == 0 {
 			break
+		}
+		// The compiler accepted the program and the C compiler refuses
+		// what was emitted for it (road map gate G12). That is a finding
+		// about the operations at fault, which are found by halving; the
+		// others still run.
+		if build.err == nil && !stopped(build) && build.signal == 0 && RefusalStatus(build.output()) == StatusRefusedC && len(result.refusedByCC) == 0 {
+			var kept []int
+			for k := range part.Ops {
+				if !without[k] {
+					kept = append(kept, k)
+				}
+			}
+			refused, err := v.refusedOperations(ctx, part, dir, kept, lane == laneNative, flags)
+			if err != nil {
+				return err
+			}
+			if len(refused) == 0 {
+				return fmt.Errorf("the C compiler refuses the part's program, and accepts each half of its operations:\n%s", indent(lastLines(build.output(), 20)))
+			}
+			result.refusedByCC = refused
+			for k, said := range refused {
+				leaveOut(k, coverageRefusedByCC, said)
+			}
+			continue
 		}
 		// The native backend checks each body it lowers against the Oak
 		// body and fails the build when the two differ. That is a
@@ -335,11 +376,10 @@ func (v *valueRun) compiled(ctx context.Context, result *valuePartResult, dir, l
 			if k >= len(part.Ops) || without[k] {
 				return fmt.Errorf("the native build refuses a function the program does not have: %s", match[0])
 			}
-			without[k] = true
-			result.because(lane, k, coverageRefused)
-			result.say(lane, part.base(k), match[2])
+			leaveOut(k, coverageRefused, match[2])
 		}
 	}
+	_ = os.WriteFile(filepath.Join(dir, "oak-build.txt"), []byte(build.output()), 0o644)
 	if said := cCompilerSaid(build.output()); said != "" {
 		return fmt.Errorf("the C compiler spoke about the part's program, which `oak build` accepted (road map gate G12): %s", said)
 	}
@@ -487,8 +527,9 @@ func (v *valueRun) session(ctx context.Context, result *valuePartResult, dir str
 }
 
 // notConstant matches the checker's report that an initializer is not a
-// compile-time constant, and its line.
-var notConstant = regexp.MustCompile(`(?m)^warning\[OAK-T0501\]: ([0-9]+):`)
+// compile-time constant, and its line. A program that imports a package is
+// reported with its file's name.
+var notConstant = regexp.MustCompile(`(?m)^warning\[OAK-T0501\]: (?:[^:\n]*:)?([0-9]+):[0-9]+: `)
 
 // constantEnd is how the build of a constant program ended.
 type constantEnd uint8
@@ -498,21 +539,46 @@ const (
 	// constantUnfolded: the compiler evaluated an initializer and the
 	// evaluation stopped ("does not fold"), which is its trap.
 	constantUnfolded
+	// constantNotConstant: the compiler does not take an initializer as a
+	// constant, though `oak vet` did not say so.
+	constantNotConstant
 	// constantRefusedByCC: the compiler wrote C for the initializers and
 	// the C compiler refused it.
 	constantRefusedByCC
 )
 
-var unfolded = regexp.MustCompile(`does not fold: ([^\n]*)`)
+// constantBuild is the end of one build of a constant program.
+type constantBuild struct {
+	binary string
+	end    constantEnd
+	// row is the row whose global the compiler named, or -1: it names the
+	// global of an initializer that is not a constant and of one it wrote
+	// as C and could not evaluate for the initializers after it, and not
+	// the one whose evaluation stopped. said is what it said.
+	row  int
+	said string
+}
+
+var (
+	unfoldedNamed    = regexp.MustCompile(`global g([0-9]+) does not fold for later initializers: ([^\n]*)`)
+	unfolded         = regexp.MustCompile(`does not fold: ([^\n]*)`)
+	notConstantNamed = regexp.MustCompile(`global g([0-9]+) has an initializer that is not a compile-time constant`)
+)
+
+// constantNamedRows bounds how many rows of one program the lane takes out
+// one build at a time before it asks operation by operation.
+const constantNamedRows = 48
 
 // constant runs the lane of constant initializers: each row is a global
 // whose initializer is the operation at literal operands.
 //
-// The compiler stops at the first initializer it cannot evaluate and says
-// neither which global nor which line, so a row that traps cannot stand in
-// the program of the others. The rows on which the build lane trapped are
-// built one program each; the others are one program, and when that does
-// not build the rows at fault are found by halving.
+// The compiler stops at the first initializer it cannot evaluate, and for
+// most of them says neither which global nor which line, so a row that
+// traps cannot stand in the program of the others. The rows on which the
+// build lane trapped are built one program each; the others are one
+// program, and when that does not build the rows at fault are taken out:
+// by name where the compiler names one, and otherwise by asking for the C
+// of each operation's rows and then of each row.
 func (v *valueRun) constant(ctx context.Context, result *valuePartResult, dir string) error {
 	part := result.part
 	expected, ran := result.outcomes[laneBuild]
@@ -532,187 +598,272 @@ func (v *valueRun) constant(ctx context.Context, result *valuePartResult, dir st
 		return fmt.Errorf("`oak vet` of the program of every row: %s\n%s", describe(vet), indent(lastLines(vet.output(), 20)))
 	}
 	outcomes := make([]valueOutcome, part.count())
-	constant := make([]bool, part.count())
-	for i := range constant {
-		constant[i] = true
-	}
+	inconstant := make([]bool, part.count())
 	for _, match := range notConstant.FindAllStringSubmatch(vet.output(), -1) {
 		line, _ := strconv.Atoi(match[1])
 		row, isRow := lines[line]
 		if !isRow {
-			return fmt.Errorf("`oak vet` reports line %d, which is not a row's:\n%s", line, indent(lastLines(vet.output(), 10)))
+			// A line of the library the program imports.
+			continue
 		}
-		constant[row] = false
+		inconstant[row] = true
+		k, _ := part.at(row)
+		result.because(laneConstant, k, coverageNotConstant)
+	}
+	// An initializer the compiler refuses as not constant is not one for
+	// any row of its operation: the judgment is of the expression's form.
+	wholeOperation := func(row int) {
+		k, _ := part.at(row)
+		for i := range part.Rows[k] {
+			inconstant[part.base(k)+i] = true
+		}
+		result.because(laneConstant, k, coverageNotConstant)
+	}
+	settle := func(row int, build constantBuild) {
+		outcomes[row] = valueOutcome{Kind: outcomeTrap}
+		if build.end == constantRefusedByCC {
+			outcomes[row] = valueOutcome{Kind: outcomeRefused}
+		}
+		result.say(laneConstant, row, build.said)
+	}
+	constants := func(rows []int) []int {
+		kept := rows[:0]
+		for _, row := range rows {
+			if !inconstant[row] && outcomes[row].Kind == outcomeNone {
+				kept = append(kept, row)
+			}
+		}
+		return kept
 	}
 	var together, alone []int
 	for row := range every {
-		switch {
-		case !constant[row]:
-		case expected[row].Kind == outcomeTrap:
+		if expected[row].Kind == outcomeTrap {
 			alone = append(alone, row)
-		default:
+		} else {
 			together = append(together, row)
 		}
 	}
-	for k := range part.Ops {
-		for i := range part.Rows[k] {
-			if !constant[part.base(k)+i] {
-				result.because(laneConstant, k, coverageNotConstant)
+
+	// The rows that are expected to have a value: first the compiler's C
+	// alone, which is where an initializer folds or does not.
+	for named := 0; ; {
+		together = constants(together)
+		build, err := v.buildConstant(ctx, part, dir, "together", together, true)
+		if err != nil {
+			return err
+		}
+		if build.end == constantBuilt {
+			break
+		}
+		switch {
+		case build.end == constantNotConstant && build.row >= 0:
+			wholeOperation(build.row)
+		case build.end == constantUnfolded && build.row >= 0 && named < constantNamedRows:
+			named++
+			settle(build.row, build)
+		default:
+			before := len(together)
+			if together, err = v.scanConstants(ctx, result, dir, together, settle, wholeOperation); err != nil {
+				return err
+			}
+			if len(constants(together)) == before {
+				return fmt.Errorf("the constant program of %d rows does not build, and the rows of each of its operations do: %s", before, build.said)
 			}
 		}
 	}
-
-	// The rows that are expected to have a value. When their program does
-	// not build, the rows the compiler refuses by themselves are taken out
-	// first: an operation it cannot evaluate in an initializer fails on
-	// every row, and asking for the C alone costs little.
-	binary, end, said, err := v.buildConstant(ctx, part, dir, "together", together, false)
+	// Then the program itself.
+	build, err := v.buildConstant(ctx, part, dir, "together", together, false)
 	if err != nil {
 		return err
 	}
-	if end != constantBuilt {
-		var kept []int
-		for start := 0; start < len(together); {
-			k, _ := part.at(together[start])
-			stop := start
-			for stop < len(together) && together[stop] < part.base(k)+len(part.Rows[k]) {
-				stop++
-			}
-			rows := together[start:stop]
-			start = stop
-			if _, end, _, err := v.buildConstant(ctx, part, dir, "operation", rows, true); err != nil {
-				return err
-			} else if end == constantBuilt {
-				kept = append(kept, rows...)
-				continue
-			}
-			for _, row := range rows {
-				_, end, said, err := v.buildConstant(ctx, part, dir, "alone", []int{row}, true)
-				switch {
-				case err != nil:
-					return err
-				case end == constantBuilt:
-					kept = append(kept, row)
-				default:
-					outcomes[row] = valueOutcome{Kind: outcomeTrap}
-					result.say(laneConstant, row, said)
-				}
-			}
-		}
-		together = kept
-		if binary, end, _, err = v.buildConstant(ctx, part, dir, "together", together, false); err != nil {
-			return err
-		}
-	}
-	if end != constantBuilt {
-		// What is left is refused by the C compiler, or only together.
+	if build.end != constantBuilt {
+		// The C compiler refuses what the compiler wrote for some rows.
 		bad, err := v.isolate(ctx, part, dir, together)
 		if err != nil {
 			return err
 		}
-		kept := together[:0]
-		for _, row := range together {
-			if _, isBad := bad[row]; isBad {
-				alone = append(alone, row)
-			} else {
-				kept = append(kept, row)
-			}
+		for row, end := range bad {
+			settle(row, end)
 		}
-		together = kept
-		if binary, end, said, err = v.buildConstant(ctx, part, dir, "together", together, false); err != nil {
+		together = constants(together)
+		if build, err = v.buildConstant(ctx, part, dir, "together", together, false); err != nil {
 			return err
-		} else if end != constantBuilt {
-			return fmt.Errorf("the program of the rows that build alone does not build: %s", said)
+		} else if build.end != constantBuilt {
+			return fmt.Errorf("the program of the rows that build alone does not build: %s", build.said)
 		}
 	}
 	if len(together) != 0 {
-		if err := v.readConstants(ctx, part, dir, binary, together, outcomes); err != nil {
+		if err := v.readConstants(ctx, part, dir, build.binary, together, outcomes); err != nil {
 			return err
 		}
 	}
-	// The rows that are expected to trap, and those the C compiler refused.
-	slices.Sort(alone)
+	// The rows that are expected to trap: the C of each alone, since a
+	// row that does not fold ends there. Those that do fold, where the
+	// build lane trapped, are one program again.
+	var folded []int
 	for _, row := range alone {
-		// The C alone first: a row that does not fold ends there.
-		_, end, said, err := v.buildConstant(ctx, part, dir, "alone", []int{row}, true)
-		if err == nil && end == constantBuilt {
-			binary, end, said, err = v.buildConstant(ctx, part, dir, "alone", []int{row}, false)
+		if inconstant[row] {
+			continue
 		}
+		build, err := v.buildConstant(ctx, part, dir, "alone", []int{row}, true)
 		switch {
 		case err != nil:
 			return err
-		case end == constantUnfolded:
-			outcomes[row] = valueOutcome{Kind: outcomeTrap}
-			result.say(laneConstant, row, said)
-		case end == constantRefusedByCC:
-			outcomes[row] = valueOutcome{Kind: outcomeRefused}
-			result.say(laneConstant, row, said)
+		case build.end == constantNotConstant:
+			wholeOperation(row)
+		case build.end != constantBuilt:
+			settle(row, build)
 		default:
-			if err := v.readConstants(ctx, part, dir, binary, []int{row}, outcomes); err != nil {
+			folded = append(folded, row)
+		}
+	}
+	if folded = constants(folded); len(folded) != 0 {
+		build, err := v.buildConstant(ctx, part, dir, "folded", folded, false)
+		if err != nil {
+			return err
+		}
+		if build.end != constantBuilt {
+			bad, err := v.isolate(ctx, part, dir, folded)
+			if err != nil {
 				return err
 			}
+			for row, end := range bad {
+				settle(row, end)
+			}
+			folded = constants(folded)
+			if build, err = v.buildConstant(ctx, part, dir, "folded", folded, false); err != nil {
+				return err
+			} else if build.end != constantBuilt {
+				return fmt.Errorf("the program of the rows that build alone does not build: %s", build.said)
+			}
+		}
+		if len(folded) != 0 {
+			if err := v.readConstants(ctx, part, dir, build.binary, folded, outcomes); err != nil {
+				return err
+			}
+		}
+	}
+	for row := range outcomes {
+		if inconstant[row] {
+			outcomes[row] = valueOutcome{}
 		}
 	}
 	result.outcomes[laneConstant] = outcomes
 	return nil
 }
 
+// scanConstants takes out of rows those the compiler refuses by
+// themselves: it asks for the C of each operation's rows, and of each row
+// of an operation it refuses. An operation the compiler cannot evaluate in
+// an initializer fails on every row, and asking for the C alone costs
+// little.
+func (v *valueRun) scanConstants(ctx context.Context, result *valuePartResult, dir string, rows []int, settle func(int, constantBuild), wholeOperation func(int)) ([]int, error) {
+	part := result.part
+	var kept []int
+	for start := 0; start < len(rows); {
+		k, _ := part.at(rows[start])
+		stop := start
+		for stop < len(rows) && rows[stop] < part.base(k)+len(part.Rows[k]) {
+			stop++
+		}
+		operation := rows[start:stop]
+		start = stop
+		build, err := v.buildConstant(ctx, part, dir, "operation", operation, true)
+		switch {
+		case err != nil:
+			return nil, err
+		case build.end == constantBuilt:
+			kept = append(kept, operation...)
+			continue
+		case build.end == constantNotConstant:
+			wholeOperation(operation[0])
+			continue
+		}
+		for _, row := range operation {
+			build, err := v.buildConstant(ctx, part, dir, "alone", []int{row}, true)
+			switch {
+			case err != nil:
+				return nil, err
+			case build.end == constantBuilt:
+				kept = append(kept, row)
+			case build.end == constantNotConstant:
+				wholeOperation(row)
+			default:
+				settle(row, build)
+			}
+		}
+	}
+	return kept, nil
+}
+
 // buildConstant builds the constant program of some rows, or with onlyC
-// asks the compiler for its C and stops there: that is where an initializer
-// folds or does not.
-func (v *valueRun) buildConstant(ctx context.Context, part valuePart, dir, name string, rows []int, onlyC bool) (binary string, end constantEnd, said string, err error) {
+// asks the compiler for its C and stops there.
+func (v *valueRun) buildConstant(ctx context.Context, part valuePart, dir, name string, rows []int, onlyC bool) (constantBuild, error) {
 	if len(rows) == 0 {
-		return "", constantBuilt, "", nil
+		return constantBuild{row: -1}, nil
 	}
 	source, _ := part.constantProgram(rows)
 	if err := os.WriteFile(filepath.Join(dir, name+".oak"), []byte(source), 0o644); err != nil {
-		return "", 0, "", err
+		return constantBuild{}, err
 	}
-	binary = filepath.Join(dir, name)
+	binary := filepath.Join(dir, name)
 	args := []string{"build", "-o", binary, name + ".oak"}
 	if onlyC {
 		args = []string{"build", "--emit-c", "-o", binary + ".c", name + ".oak"}
 	}
 	build := v.within(ctx, valueBuildLimits, dir, nil, v.h.oak, args...)
 	output := build.output()
+	row := func(text string) int {
+		number, err := strconv.Atoi(text)
+		if err != nil || !slices.Contains(rows, number) {
+			return -1
+		}
+		return number
+	}
 	switch {
 	case build.err != nil || stopped(build) || build.signal != 0 || build.exit > 1:
-		return "", 0, "", fmt.Errorf("`oak build` of a constant program: %s\n%s", describe(build), indent(lastLines(output, 20)))
+		return constantBuild{}, fmt.Errorf("`oak %s`: %s\n%s", strings.Join(args, " "), describe(build), indent(lastLines(output, 20)))
 	case build.exit == 0:
 		if spoke := cCompilerSaid(output); spoke != "" {
-			return "", constantRefusedByCC, spoke, nil
+			return constantBuild{end: constantRefusedByCC, row: -1, said: spoke}, nil
 		}
-		return binary, constantBuilt, "", nil
+		return constantBuild{binary: binary, row: -1}, nil
+	}
+	if match := notConstantNamed.FindStringSubmatch(output); match != nil {
+		return constantBuild{end: constantNotConstant, row: row(match[1]), said: "not a compile-time constant"}, nil
+	}
+	if match := unfoldedNamed.FindStringSubmatch(output); match != nil {
+		return constantBuild{end: constantUnfolded, row: row(match[1]), said: match[2]}, nil
 	}
 	if match := unfolded.FindStringSubmatch(output); match != nil {
-		return "", constantUnfolded, match[1], nil
+		return constantBuild{end: constantUnfolded, row: -1, said: match[1]}, nil
 	}
 	if RefusalStatus(output) == StatusRefusedC {
-		return "", constantRefusedByCC, strings.TrimSpace(cDiagnostic.FindString(output)), nil
+		return constantBuild{end: constantRefusedByCC, row: -1, said: strings.TrimSpace(cDiagnostic.FindString(output))}, nil
 	}
-	return "", 0, "", fmt.Errorf("`oak build` refuses a constant program that `oak vet` accepts:\n%s", indent(lastLines(output, 20)))
+	return constantBuild{}, fmt.Errorf("`oak %s` refuses a constant program that `oak vet` accepts:\n%s", strings.Join(args, " "), indent(lastLines(output, 20)))
 }
 
 // isolate finds the rows whose initializers keep the program of rows from
 // building, by halving.
-func (v *valueRun) isolate(ctx context.Context, part valuePart, dir string, rows []int) (map[int]constantEnd, error) {
-	_, end, _, err := v.buildConstant(ctx, part, dir, "half", rows, false)
+func (v *valueRun) isolate(ctx context.Context, part valuePart, dir string, rows []int) (map[int]constantBuild, error) {
+	build, err := v.buildConstant(ctx, part, dir, "half", rows, false)
 	switch {
 	case err != nil:
 		return nil, err
-	case end == constantBuilt:
+	case build.end == constantBuilt:
 		return nil, nil
 	case len(rows) == 1:
-		return map[int]constantEnd{rows[0]: end}, nil
+		return map[int]constantBuild{rows[0]: build}, nil
 	}
-	bad := map[int]constantEnd{}
+	bad := map[int]constantBuild{}
 	for _, half := range [][]int{rows[:len(rows)/2], rows[len(rows)/2:]} {
 		found, err := v.isolate(ctx, part, dir, half)
 		if err != nil {
 			return nil, err
 		}
-		for row, end := range found {
-			bad[row] = end
+		for row, build := range found {
+			bad[row] = build
 		}
 	}
 	if len(bad) == 0 {
@@ -931,6 +1082,13 @@ func (v *valueRun) judge(t *testing.T, result *valuePartResult) {
 			recorded, isRecorded := v.ledger.line(op.Name(), row.key(op))
 			if distinct > 1 {
 				result.lines = append(result.lines, valueLine{Operation: op.Name(), Input: row.key(op), Lanes: lanes})
+				var said []string
+				for _, lane := range valueLanes {
+					if text := result.said[lane][number]; text != "" {
+						said = append(said, lane+": "+text)
+					}
+				}
+				result.remarks = append(result.remarks, strings.Join(said, "; "))
 			}
 			describe := func() string {
 				text := fmt.Sprintf("%s at %s (%s)\n      %s", op.Name(), row.key(op), row.From, lanes)
@@ -1022,6 +1180,7 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 	rows, incomplete := 0, 0
 	gave := map[string]int{}
 	var lines []valueLine
+	var remarks []string
 	coverage := valueCoverage{}
 	for _, result := range v.results {
 		if len(result.failed) != 0 {
@@ -1040,6 +1199,7 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 			}
 		}
 		lines = append(lines, result.lines...)
+		remarks = append(remarks, result.remarks...)
 		for lane, entries := range result.coverage {
 			if coverage[lane] == nil {
 				coverage[lane] = map[string]string{}
@@ -1062,6 +1222,9 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 	t.Logf("%d of %d operations and %d rows in %d parts (%d parts without a result). Rows with an outcome: %s. The lanes disagree on %d rows, %d of them as %s records. %s wall, %s CPU in the commands run",
 		len(ran), len(ops), rows, len(v.results), incomplete, strings.Join(perLane, ", "), len(lines), known, ValueLedgerFile,
 		wall.Round(100*time.Millisecond), time.Duration(v.h.cpu.Load()).Round(100*time.Millisecond))
+	if len(lines) != 0 {
+		t.Logf("The disagreements, by operation and by which lanes stand together:\n%s", disagreementSummary(lines, remarks))
+	}
 	if !v.update {
 		return
 	}
@@ -1114,4 +1277,83 @@ func (v *valueRun) finish(t *testing.T, ops []valueOperation, wall time.Duration
 	if unjudgedLines != 0 {
 		t.Errorf("%d lines of %s are claimed by no finding: say in %s what the specification gives for them, and record again", unjudgedLines, ValueLedgerFile, ValueFindingsFile)
 	}
+}
+
+// disagreementSummary groups the rows on which the lanes disagree by
+// operation and by which lanes gave the same outcome, and shows the count
+// and the first row of each group with what the lanes said about it.
+func disagreementSummary(lines []valueLine, remarks []string) string {
+	type group struct {
+		operation, shape string
+		rows             int
+		first            valueLine
+		remark           string
+	}
+	var groups []*group
+	index := map[string]*group{}
+	for i, line := range lines {
+		// The shape of a line is its lanes without the values: which
+		// stand together, and which trapped.
+		var shape []string
+		for _, lanes := range strings.Fields(line.Lanes) {
+			names, outcome, _ := strings.Cut(lanes, "=")
+			if strings.HasPrefix(outcome, "0x") || strings.HasPrefix(outcome, "Ok(") || outcome == "true" || outcome == "false" {
+				outcome = "value"
+			}
+			shape = append(shape, names+"="+outcome)
+		}
+		key := line.Operation + "\t" + strings.Join(shape, " ")
+		g, seen := index[key]
+		if !seen {
+			g = &group{operation: line.Operation, shape: strings.Join(shape, " "), first: line, remark: remarks[i]}
+			index[key] = g
+			groups = append(groups, g)
+		}
+		g.rows++
+	}
+	slices.SortStableFunc(groups, func(a, b *group) int { return strings.Compare(a.operation, b.operation) })
+	var text strings.Builder
+	for _, g := range groups {
+		fmt.Fprintf(&text, "  %s, %d rows: %s\n      first: %s  %s\n", g.operation, g.rows, g.shape, g.first.Input, g.first.Lanes)
+		if g.remark != "" {
+			fmt.Fprintf(&text, "      %s\n", g.remark)
+		}
+	}
+	return strings.TrimRight(text.String(), "\n")
+}
+
+// refusedOperations finds, by halving, the operations of a part whose
+// functions the C compiler refuses: the program of the operations in
+// among, and then of each half of them.
+func (v *valueRun) refusedOperations(ctx context.Context, part valuePart, dir string, among []int, apart bool, flags []string) (map[int]string, error) {
+	without := map[int]bool{}
+	for k := range part.Ops {
+		without[k] = !slices.Contains(among, k)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "some.oak"), []byte(part.runtimeProgram(without, apart)), 0o644); err != nil {
+		return nil, err
+	}
+	args := append(append([]string{"build"}, flags...), "-o", filepath.Join(dir, "some"), "some.oak")
+	build := v.within(ctx, valueBuildLimits, dir, nil, v.h.oak, args...)
+	switch {
+	case build.err != nil || stopped(build) || build.signal != 0:
+		return nil, fmt.Errorf("`oak %s`: %s", strings.Join(args, " "), describe(build))
+	case build.exit == 0:
+		return nil, nil
+	case RefusalStatus(build.output()) != StatusRefusedC:
+		return nil, fmt.Errorf("`oak %s` of some of the part's operations: %s\n%s", strings.Join(args, " "), describe(build), indent(lastLines(build.output(), 20)))
+	case len(among) == 1:
+		return map[int]string{among[0]: strings.TrimSpace(cDiagnostic.FindString(build.output()))}, nil
+	}
+	refused := map[int]string{}
+	for _, half := range [][]int{among[:len(among)/2], among[len(among)/2:]} {
+		found, err := v.refusedOperations(ctx, part, dir, half, apart, flags)
+		if err != nil {
+			return nil, err
+		}
+		for k, said := range found {
+			refused[k] = said
+		}
+	}
+	return refused, nil
 }

@@ -709,6 +709,9 @@ const (
 	// coverageRefused: the native backend refused the operation's body:
 	// its own check of the lowered code against the Oak body failed.
 	coverageRefused = "refused"
+	// coverageRefusedByCC: the compiler accepted the operation and the C
+	// compiler refused what was emitted for it.
+	coverageRefusedByCC = "refused-by-cc"
 )
 
 const valueCoverageHeader = `# The value differential: what each lane does not run or does not decide
