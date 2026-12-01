@@ -213,6 +213,9 @@ from the seed.
 
 A rewrite that does not read back the way it was meant makes no twin.
 
+The body of a theorem is left as it is written by every transformation of
+bodies: `oak prove` reads it, and the lanes of this suite do not.
+
 ### The names that are not rewritten
 
 A renaming goes by spelling: a name is rewritten at every token that spells
