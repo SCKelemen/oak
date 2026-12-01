@@ -417,12 +417,13 @@ PropertyCrdtCodecSeq: (data: []u8): () {
     nb = seq_mutate(span(&b), nb, span(&bv), span(&bx), u32(2), span(&logb), i, choices, data)
     i = i + u32(1)
   }
+  noidx: [1]u32
   ab: [16]crdt.SeqNode
   abv: [3]u64
   ba: [16]crdt.SeqNode
   bav: [3]u64
-  nab: u32 = ok_u32(crdt.seq_merge(span(&ab), span(&abv), view(&a)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9440))
-  nba: u32 = ok_u32(crdt.seq_merge(span(&ba), span(&bav), view(&b)[u32(0):nb], view(&bv), view(&a)[u32(0):na], view(&av)), u32(9440))
+  nab: u32 = ok_u32(crdt.seq_merge(span(&ab), span(&abv), span(&noidx)[u32(0):u32(0)], view(&a)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9440))
+  nba: u32 = ok_u32(crdt.seq_merge(span(&ba), span(&bav), span(&noidx)[u32(0):u32(0)], view(&b)[u32(0):nb], view(&bv), view(&a)[u32(0):na], view(&av)), u32(9440))
   d: [16]crdt.SeqNode = a
   dv: [3]u64 = av
   dx: [66]u32 = ax

@@ -1251,8 +1251,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   accepts with a range holding exactly the dropped entries the state
   after satisfies `DotsChecked` and denotes `DotStore.clear`
   (`clearState_checked`, `clearState_refines`).
-  `dots_apply_delta_spec` — on a state `dots_valid` accepts, with fewer
-  than `2^32 - 1` dead entries and fuel above the entry, cloud and dead
+  `dots_apply_delta_spec` — on a state `dots_valid` accepts, with fuel above the entry, cloud and dead
   lengths plus three, every outcome of `dots_apply_delta`:
   `Err(.ActorOutOfRange)` or `Err(.Full)` (`DeltaFull`) with nothing
   written, or `Ok` with a live state that is `Applied` (checked again,
@@ -1316,7 +1315,7 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `awset_add_delta_law`, `awset_remove_delta_law`,
   `mvreg_write_delta_law`, `rwset_add_delta_law`,
   `rwset_remove_delta_law`, `ormap_put_delta_law`,
-  `ormap_remove_delta_law`), for a count below `2^32 - 1`.
+  `ormap_remove_delta_law`).
   `Oak/Stdlib/CrdtMapCounterRefinement.lean` adds the increment of the
   counter-valued map, the one mutator that is not a single `dots_assign`
   or `dots_clear`: `ormap_counter_event_refines` — on a state
@@ -1379,15 +1378,20 @@ the compiler compiles, up to the extractor and the compiler being correct:
   linking loops, the threaded walk and the copying loop.
   `Oak/Stdlib/CrdtSeqMergeRefinement.lean` is the merge:
   `seq_merge_spec` — the merge stores the two-pointer union `seqUnion`
-  and the pointwise maximum of the vectors when the union fits;
+  and the pointwise maximum of the vectors when the union fits and has at
+  most `SEQ_SLOT` nodes, and marks the index it is given;
   `seqUnion_refines`, `seqUnion_comm`, `seqUnion_assoc`,
   `seqUnion_idem` — the union by id is a join; `seq_merge_valid` — two
   valid states whose records of one id agree up to the deleted bit merge
   into a valid state, a tree when both are; `seq_merge_index` — followed
   by `seq_index` every invariant holds; `seq_merge_comm` — the two
   orders give the same live nodes, vector and document;
-  `seq_merge_stale_index` — a kernel-checked merge that changes no count
-  and leaves the old index wrong.
+  `seq_merge_oversize`, `seq_merge_ok_slots` — a larger union is `Full`
+  with nothing written; `marked_reads`, `marked_fits`, `seq_merge_marks`
+  — no read and no mutator accepts the index a successful merge returns,
+  until `seq_index` rebuilds it; `seq_merge_marks_instance` — the
+  kernel-checked merge that changes no count and used to leave the old
+  index wrong.
   `Oak/Stdlib/CrdtVarintRefinement.lean` is the LEB128 integers of the
   encoding over the extracted `enc_put`, `enc_get` and `enc_size`, at
   any offset: `enc_get_eq` (total, fuel-independent), `enc_put_spec`,

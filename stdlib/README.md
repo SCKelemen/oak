@@ -3955,8 +3955,10 @@ call that returns one has written nothing.
   a visible position and returns the new node, which is its delta;
   `seq_delete(nodes, count, index, position)` returns the deleted id, its
   delta; `seq_len(nodes, index)`, `seq_read(nodes, index, out)`;
-  `seq_merge(dst, dst_vv, a, a_vv, b, b_vv)` joins two states, after which
-  the caller rebuilds the destination's index;
+  `seq_merge(dst, dst_vv, index, a, a_vv, b, b_vv)` joins two states and
+  marks `index` (the destination's, or an empty span) so that nothing
+  reads through it until `seq_index` has rebuilt it; a union above
+  `2^31 - 1` nodes is `Full`;
   `seq_apply_insert(nodes, count, vv, index, node)` and
   `seq_apply_delete(nodes, count, index, id)` apply deltas in any order
   and any number of times, except that a delta whose parent, right origin
