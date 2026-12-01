@@ -2,8 +2,10 @@ package compiler
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -26,8 +28,12 @@ import (
 //     (TestCounterBaseline, testdata/counters/baseline.txt);
 //   - the budgets that are absolute (TestCounterBudgets).
 //
-// A test that reads the counters must not run in parallel with another
-// compilation: the counters are the process's.
+// The counters are the process's. A test that reads them does not run in
+// parallel with another compilation, and the fixed inputs are each compiled
+// in a process of its own, as a command compiles them: what the compiler
+// does once in a process (parsing the library for an index, before #1204)
+// is done for every command and is invisible to the second compilation of
+// a test binary.
 
 // countsOf compiles a program to C and returns what the process counted
 // for it.
@@ -44,8 +50,9 @@ func countsOf(t *testing.T, comp Compilation) stats.Counts {
 // internal/scaling with 500 functions and with 2,000, and requires of every
 // count that four times the program costs at most 4.4 times as much. A
 // count that fails is a pass that looks at the whole program once for each
-// declaration: the two costs that entered the front end in November 2026
-// were of that kind, and neither moved a test.
+// declaration: the capture walk did, from #915 to #1203, and no test moved.
+// With that walk the constants shape counts 1,541,496 and 24,165,996
+// bindings here, and allocates 9.6 times the bytes.
 func TestCountersGrowLinearlyWithAProgram(t *testing.T) {
 	const small, large = 500, 2000
 	for _, shape := range scaling.Shapes {
@@ -106,44 +113,130 @@ main: (): i32 {
 	}
 }
 
-// compilation is the input as the compiler is given it, and sources the
-// texts of its own package.
-func (in counterInput) compilation(t *testing.T) (comp Compilation, sources []string) {
+// counted is what a process of its own counted for one input.
+type counted struct {
+	// counts are those of a build to C, the first thing the process did.
+	counts stats.Counts
+	// loaded are the library packages the loader holds for the program.
+	loaded []string
+	// sources are the texts of the input's own package.
+	sources []string
+}
+
+// countedInputs keeps what was counted for an input, for the two tests
+// that read it.
+var countedInputs = map[string]counted{}
+
+// The child process is told which package directory to compile through
+// counterChildEnv, and answers on standard output with a line of counters
+// (stats.LinePrefix) and a line of the library packages it loaded.
+const (
+	counterChildEnv    = "OAK_COUNTERS_COMPILE"
+	counterChildLoaded = "oak loaded:"
+)
+
+// TestCounterInputInItsOwnProcess is the other half of count: run by it,
+// in a new process of the test binary, it builds the one package it is
+// told to and prints what the process counted. Run with the other tests,
+// it does nothing.
+func TestCounterInputInItsOwnProcess(t *testing.T) {
+	dir := os.Getenv(counterChildEnv)
+	if dir == "" {
+		t.Skip("run by TestCounterBaseline and TestCounterBudgets, in a process of its own")
+	}
+	comp := New().WithPackageDir(dir)
+	counts := countsOf(t, comp)
+	tree, err := comp.Parse().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loaded []string
+	for path := range tree.Modules.StandardLibrary {
+		loaded = append(loaded, path)
+	}
+	sort.Strings(loaded)
+	fmt.Println(stats.LinePrefix + counts.String())
+	fmt.Println(counterChildLoaded, strings.Join(loaded, " "))
+}
+
+// count builds an input in a process of its own and returns what that
+// process counted.
+func (in counterInput) count(t *testing.T) counted {
 	t.Helper()
-	if in.dir == "" {
+	if known, done := countedInputs[in.name]; done {
+		return known
+	}
+	var result counted
+	dir := in.dir
+	if dir == "" {
 		files := map[string]string{"oak.mod": helloManifest}
 		for name, text := range in.files {
 			files[name] = text
-			sources = append(sources, text)
+			result.sources = append(result.sources, text)
 		}
-		return New().WithPackageDir(writeModule(t, files)), sources
-	}
-	paths, err := filepath.Glob(filepath.Join(in.dir, "*.oak"))
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("no sources in %s: %v", in.dir, err)
-	}
-	for _, path := range paths {
-		text, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
+		dir = writeModule(t, files)
+	} else {
+		paths, err := filepath.Glob(filepath.Join(dir, "*.oak"))
+		if err != nil || len(paths) == 0 {
+			t.Fatalf("no sources in %s: %v", dir, err)
 		}
-		sources = append(sources, string(text))
+		for _, path := range paths {
+			text, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result.sources = append(result.sources, string(text))
+		}
 	}
-	return New().WithPackageDir(in.dir), sources
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(executable, "-test.run=^TestCounterInputInItsOwnProcess$", "-test.count=1")
+	child.Env = append(os.Environ(), counterChildEnv+"="+dir)
+	var stdout, stderr bytes.Buffer
+	child.Stdout, child.Stderr = &stdout, &stderr
+	if err := child.Run(); err != nil {
+		t.Fatalf("%s: the process that builds it: %v\n%s%s", in.name, err, stdout.String(), stderr.String())
+	}
+	answered := 0
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		if counts, ok := stats.ParseLine(line); ok {
+			result.counts = counts
+			answered++
+		}
+		if loaded, ok := strings.CutPrefix(line, counterChildLoaded); ok {
+			result.loaded = strings.Fields(loaded)
+			answered++
+		}
+	}
+	if answered != 2 {
+		t.Fatalf("%s: the process that builds it printed no counts:\n%s%s", in.name, stdout.String(), stderr.String())
+	}
+	countedInputs[in.name] = result
+	return result
 }
 
 // The counts a baseline holds as they are, and the ones it holds for each
 // thousand tokens of source. The inputs are sources of the tree and change
 // daily, so a count of work is held as a rate: what a token costs. A rate
 // did not move by more than 4 percent over three days in which the solver
-// package grew by 12 percent.
+// package grew by 12 percent (the bytes allocated: by 7 percent).
 var (
-	countersHeldExactly = map[string]bool{"type-checks": true}
+	countersHeldExactly = map[string]bool{"type-checks": true, otherFiles: true}
 	countersNotHeld     = map[string]bool{
 		// The size of the input, and what the budgets hold absolutely.
 		"files": true, "tokens": true, "library-packages": true, "export-parses": true,
 	}
 )
+
+// otherFiles is a count the baseline derives: the source texts parsed that
+// are not files of the input's own package. They are the library packages
+// it loads, the core prelude, and the declarations the compiler generates
+// as text. A pass that parses more of the library than the program imports
+// shows here first; it also makes every rate look better than it is, since
+// the tokens it reads are tokens.
+const otherFiles = "other-files"
 
 // countersHeldFrom is the smallest count that is held as a rate: under it a
 // count moves by whole percents when a declaration is added.
@@ -203,28 +296,28 @@ func (b counterBaseline) marginFor(counter string) float64 {
 	return b.margin[""]
 }
 
-// heldCounts is what the baseline holds of one input's counts: the exact
-// ones as they are, the others for each thousand tokens.
-func heldCounts(counts stats.Counts) (held []stats.Count, values []float64) {
-	tokens, _ := counts.Value("tokens")
-	for _, count := range counts {
-		switch {
-		case countersNotHeld[count.Name]:
-		case countersHeldExactly[count.Name]:
-			held, values = append(held, count), append(values, float64(count.Value))
-		case count.Value >= countersHeldFrom && tokens != 0:
-			held, values = append(held, count), append(values, 1000*float64(count.Value)/float64(tokens))
+// held is what the baseline holds of an input's counts: the two exact ones
+// as they are, then the others for each thousand tokens.
+func (c counted) held() (names []string, values []float64) {
+	tokens, _ := c.counts.Value("tokens")
+	files, _ := c.counts.Value("files")
+	checks, _ := c.counts.Value("type-checks")
+	names = []string{otherFiles, "type-checks"}
+	values = []float64{float64(files) - float64(len(c.sources)), float64(checks)}
+	for _, count := range c.counts {
+		if !countersNotHeld[count.Name] && !countersHeldExactly[count.Name] && count.Value >= countersHeldFrom && tokens != 0 {
+			names, values = append(names, count.Name), append(values, 1000*float64(count.Value)/float64(tokens))
 		}
 	}
-	return held, values
+	return names, values
 }
 
 // TestCounterBaseline holds what a compile costs on three fixed inputs to
-// testdata/counters/baseline.txt: a count that is held may not differ from
-// its baseline by more than the margin the file states. A rise is a cost
-// that entered with the change under test; a fall is a gain, which the
-// baseline has to record or the next rise is not seen. Either way the
-// change that moves a count moves the baseline with it:
+// testdata/counters/baseline.txt: a value that is held may not differ from
+// its line by more than the margin the file states. A rise is a cost that
+// entered with the change under test; a fall is a gain, which the baseline
+// has to record or the next rise is not seen. Either way the change that
+// moves a count moves the baseline with it:
 //
 //	OAK_COUNTERS=write go test ./compiler -run TestCounterBaseline
 //
@@ -234,51 +327,53 @@ func TestCounterBaseline(t *testing.T) {
 	write := os.Getenv("OAK_COUNTERS") == "write"
 	var baseline counterBaseline
 	if write {
-		baseline = counterBaseline{margin: map[string]float64{"": 10, stats.AllocBytes: 25}, values: map[string]float64{}}
+		baseline = counterBaseline{margin: map[string]float64{"": 10, stats.AllocBytes: 25}}
 		if _, err := os.Stat(counterBaselineFile); err == nil {
 			baseline.margin = readCounterBaseline(t).margin
 		}
 	} else {
 		baseline = readCounterBaseline(t)
 	}
-	// The first compilation of a process fills the compiler's lazy tables
-	// (the fields the syntax walks visit, the library's export spellings):
-	// some 3,000 objects, which is 4 percent of a hello world. They are
-	// filled here, so that what is measured does not depend on which test
-	// ran first.
-	warm, _ := counterInputs()[0].compilation(t)
-	countsOf(t, warm)
 	var body strings.Builder
 	seen := map[string]bool{}
 	for _, input := range counterInputs() {
-		comp, _ := input.compilation(t)
-		counts := countsOf(t, comp)
-		t.Logf("%s: %s", input.name, counts)
-		held, values := heldCounts(counts)
-		for i, count := range held {
-			key := input.name + " " + count.Name
+		result := input.count(t)
+		t.Logf("%s: %s", input.name, result.counts)
+		names, values := result.held()
+		// When the process parsed texts the baseline does not know of, their
+		// tokens are in every rate: the count of texts is the finding, and
+		// the rates are not compared.
+		otherTexts := false
+		for i, name := range names {
+			key := input.name + " " + name
 			seen[key] = true
-			if countersHeldExactly[count.Name] {
-				fmt.Fprintf(&body, "%s %s %d\n", input.name, count.Name, count.Value)
+			exact := countersHeldExactly[name]
+			if exact {
+				fmt.Fprintf(&body, "%s %s %.0f\n", input.name, name, values[i])
 			} else {
-				fmt.Fprintf(&body, "%s %s %.2f\n", input.name, count.Name, values[i])
+				fmt.Fprintf(&body, "%s %s %.2f\n", input.name, name, values[i])
 			}
 			if write {
 				continue
 			}
 			want, recorded := baseline.values[key]
-			margin := baseline.marginFor(count.Name)
+			margin := baseline.marginFor(name)
 			switch {
 			case !recorded:
-				t.Errorf("%s: %s is %.2f and the baseline has no line for it", input.name, count.Name, values[i])
-			case countersHeldExactly[count.Name] && values[i] != want:
-				t.Errorf("%s: %s is %.0f, the baseline says %.0f", input.name, count.Name, values[i], want)
+				t.Errorf("%s: %s is %.2f and the baseline has no line for it", input.name, name, values[i])
+			case exact && values[i] != want:
+				t.Errorf("%s: %s is %.0f, the baseline says %.0f", input.name, name, values[i], want)
+				if name == otherFiles {
+					otherTexts = true
+					t.Logf("%s: its rates are not compared: the tokens they are for include texts the baseline does not count", input.name)
+				}
+			case exact || otherTexts:
 			case values[i] > want*(1+margin/100):
 				t.Errorf("%s: %s is %.2f for a thousand tokens, %.1f%% above the baseline's %.2f (margin %.0f%%): a cost has entered",
-					input.name, count.Name, values[i], 100*(values[i]/want-1), want, margin)
+					input.name, name, values[i], 100*(values[i]/want-1), want, margin)
 			case values[i] < want*(1-margin/100):
 				t.Errorf("%s: %s is %.2f for a thousand tokens, %.1f%% below the baseline's %.2f (margin %.0f%%): record the gain",
-					input.name, count.Name, values[i], 100*(1-values[i]/want), want, margin)
+					input.name, name, values[i], 100*(1-values[i]/want), want, margin)
 			}
 		}
 	}
@@ -308,7 +403,7 @@ func TestCounterBaseline(t *testing.T) {
 	}
 	for _, key := range baseline.written {
 		if !seen[key] {
-			t.Errorf("the baseline holds %q, which is no longer counted or has fallen under %d: remove the line or write the baseline again", key, countersHeldFrom)
+			t.Errorf("the baseline holds %q, which is no longer counted or has fallen under %d: write the baseline again", key, countersHeldFrom)
 		}
 	}
 	if t.Failed() {
@@ -320,15 +415,19 @@ const counterBaselineHeader = `# What a compile costs on three fixed inputs, hel
 # (compiler/counters_test.go; docs/spec/115-tooling.md section 3.3).
 #
 # The inputs: a hello world that imports host; a program that imports
-# strings and calls it once; the package prove/solver. Each is compiled to
-# C, and the compiler's counters (OAK_STATS, internal/stats) are read.
+# strings and calls it once; the package prove/solver. Each is built to C
+# in a process of its own, and the compiler's counters (OAK_STATS,
+# internal/stats) are read.
 #
-# A line is: input, counter, value. type-checks is the count itself. Every
-# other value is the count for each thousand tokens of the input, because
-# the inputs are sources of this tree and grow: what is held is what a
-# token costs. A count under 1,000 is not held, and neither are the counts
-# that are the size of the input (files, tokens) or have a budget of their
-# own (library-packages, export-parses: TestCounterBudgets).
+# A line is: input, counter, value. Two values are counts and are held
+# exactly: other-files, the source texts parsed that are not files of the
+# input's own package (the library packages it loads, the core prelude,
+# declarations the compiler generates as text), and type-checks. Every
+# other value is the count for each thousand tokens parsed, because the
+# inputs are sources of this tree and grow: what is held is what a token
+# costs. A count under 1,000 is not held, and neither are the counts that
+# are the size of the input (files, tokens) or have a budget of their own
+# (library-packages, export-parses: TestCounterBudgets).
 #
 # The rule: a value may not differ from its line by more than the margin,
 # in percent, stated below (alloc-bytes has its own: the bytes a token
@@ -351,7 +450,7 @@ var importPath = regexp.MustCompile(`import\("([^"]+)"\)`)
 // TestExportTableParsesNothingForAcceptedPrograms.)
 func TestCounterBudgets(t *testing.T) {
 	for _, input := range counterInputs() {
-		comp, sources := input.compilation(t)
+		result := input.count(t)
 		// What the program imports, from the text of its sources and of
 		// the packages they import, without the loader.
 		imported := map[string]bool{}
@@ -364,32 +463,21 @@ func TestCounterBudgets(t *testing.T) {
 				}
 			}
 		}
-		for _, text := range sources {
+		for _, text := range result.sources {
 			follow(text)
 		}
-
-		before := stats.Snapshot()
-		tree, err := comp.Parse().Get()
-		if err != nil {
-			t.Fatalf("%s: %v", input.name, err)
-		}
-		counts := stats.Snapshot().Since(before)
-		loaded, _ := counts.Value("library-packages")
-		for path := range tree.Modules.StandardLibrary {
+		for _, path := range result.loaded {
 			if !imported[path] {
 				t.Errorf("%s: the library package %q is loaded and nothing imports it", input.name, path)
 			}
 		}
-		if int(loaded) != len(tree.Modules.StandardLibrary) || int(loaded) != len(imported) {
-			t.Errorf("%s: %d library packages loaded, for the %d the program holds and the %d it imports", input.name, loaded, len(tree.Modules.StandardLibrary), len(imported))
+		loaded, _ := result.counts.Value("library-packages")
+		if int(loaded) != len(result.loaded) || int(loaded) != len(imported) {
+			t.Errorf("%s: a build loads %d library packages, for the %d the program holds and the %d it imports",
+				input.name, loaded, len(result.loaded), len(imported))
 		}
-
-		counts = countsOf(t, comp)
-		if parses, _ := counts.Value("export-parses"); parses != 0 {
+		if parses, _ := result.counts.Value("export-parses"); parses != 0 {
 			t.Errorf("%s: %d library packages parsed to advise on a name, in a program that is accepted", input.name, parses)
-		}
-		if loaded, _ := counts.Value("library-packages"); int(loaded) != len(imported) {
-			t.Errorf("%s: a build loads %d library packages, the program imports %d", input.name, loaded, len(imported))
 		}
 		t.Logf("%s: imports %d library package(s), loads %d; none parsed for advice", input.name, len(imported), loaded)
 	}

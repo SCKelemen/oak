@@ -2,15 +2,19 @@
 # (compiler/counters_test.go; docs/spec/115-tooling.md section 3.3).
 #
 # The inputs: a hello world that imports host; a program that imports
-# strings and calls it once; the package prove/solver. Each is compiled to
-# C, and the compiler's counters (OAK_STATS, internal/stats) are read.
+# strings and calls it once; the package prove/solver. Each is built to C
+# in a process of its own, and the compiler's counters (OAK_STATS,
+# internal/stats) are read.
 #
-# A line is: input, counter, value. type-checks is the count itself. Every
-# other value is the count for each thousand tokens of the input, because
-# the inputs are sources of this tree and grow: what is held is what a
-# token costs. A count under 1,000 is not held, and neither are the counts
-# that are the size of the input (files, tokens) or have a budget of their
-# own (library-packages, export-parses: TestCounterBudgets).
+# A line is: input, counter, value. Two values are counts and are held
+# exactly: other-files, the source texts parsed that are not files of the
+# input's own package (the library packages it loads, the core prelude,
+# declarations the compiler generates as text), and type-checks. Every
+# other value is the count for each thousand tokens parsed, because the
+# inputs are sources of this tree and grow: what is held is what a token
+# costs. A count under 1,000 is not held, and neither are the counts that
+# are the size of the input (files, tokens) or have a budget of their own
+# (library-packages, export-parses: TestCounterBudgets).
 #
 # The rule: a value may not differ from its line by more than the margin,
 # in percent, stated below (alloc-bytes has its own: the bytes a token
@@ -23,21 +27,24 @@
 margin 10
 margin alloc-bytes 25
 
-hello nodes 523.12
+hello other-files 4
 hello type-checks 2
+hello nodes 523.12
 hello capture-bindings 267.81
 hello c-bytes 7009.05
-hello alloc-bytes 1237697.17
-hello mallocs 7349.07
-strings nodes 502.13
+hello alloc-bytes 1291334.84
+hello mallocs 7678.09
+strings other-files 8
 strings type-checks 2
+strings nodes 502.13
 strings generalization-walks 19.31
 strings capture-bindings 193.63
 strings c-bytes 5790.52
-strings alloc-bytes 1802183.92
-strings mallocs 7277.20
-solver nodes 569.13
+strings alloc-bytes 1810705.36
+strings mallocs 7313.95
+solver other-files 6
 solver type-checks 3
+solver nodes 569.13
 solver generalization-walks 88.15
 solver capture-bindings 649.56
 solver inline-call-site-scans 6.15
@@ -45,5 +52,5 @@ solver inline-candidate-checks 6.65
 solver inline-caller-scopes 4.22
 solver c-functions 4.19
 solver c-bytes 8886.93
-solver alloc-bytes 4139986.63
-solver mallocs 20739.76
+solver alloc-bytes 4142594.28
+solver mallocs 20750.67
