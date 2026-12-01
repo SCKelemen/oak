@@ -1,0 +1,3 @@
+limit: i32 = true ? { return 3 } | 0
+
+main: (): i32 = limit

@@ -1,0 +1,5 @@
+main: (): i32 {
+  big: i64 = 70000
+  small: u32 = u32(big)
+  small == u32(70000) ? 0 | 1
+}
