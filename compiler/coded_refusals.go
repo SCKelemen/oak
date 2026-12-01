@@ -8,7 +8,7 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-// Three refusals were plain errors: a line of text with no code, no place
+// These refusals were plain errors: a line of text with no code, no place
 // and nothing for an editor to show (docs/spec/15-diagnostics.md section
 // 1). Each is a diagnostic here, built where the refusal is known, with the
 // words it had.
@@ -61,7 +61,9 @@ func libraryExportConflict(stmt ast.Statement, name string) error {
 
 // sugarImportError is the rejection of library sugar whose flat name
 // belongs to a standard library package the program does not import, at
-// the name the sugar resolves.
+// the name the sugar resolves: the name after the dot of a fluent call, or
+// a name of generated code, which is at the clause that asked for the code
+// (compiler/generated.go).
 func sugarImportError(at ast.Node, message string) error {
 	d := diagnostic.NewDiagnosticFromNodeWithCode(at, "compiler", CodeSugarImport, message)
 	return &DiagnosticError{Phase: "modules", Diagnostics: []*diagnostic.Diagnostic{d}}

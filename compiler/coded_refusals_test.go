@@ -129,3 +129,38 @@ func TestAFluentCallWithoutItsImportIsADiagnostic(t *testing.T) {
 		}
 	}
 }
+
+// A derived codec generates calls of the library's functions by their flat
+// names. Without the import of the package that owns one, the refusal was
+// `JsonError belongs to the standard library package "json"; add
+// import("json")`, about a name the program did not write. It is the same
+// diagnostic as for a fluent call, at the clause that asked for the codec.
+func TestGeneratedSugarWithoutItsImportIsADiagnostic(t *testing.T) {
+	const source = "package main\n\n" +
+		"import(\"strings\")\n\n" +
+		"Point: type = struct { x: u32 }\n\n" +
+		"main: (): i32 = {\n" +
+		"  out: [64]u8\n" +
+		"  dst: [*]u8 = span(&out)\n" +
+		"  b: strings.TextBuilder = strings.text_builder()\n" +
+		"  written: Result[u32, u8] = encode[Point, Json](Point { x: 4 }, dst)\n" +
+		"  b.length == u32(0) ? 42 | 1\n" +
+		"}\n"
+	dir := writeTree(t, map[string]string{"oak.mod": "module example.com/app\n", "main.oak": source})
+	err := New().WithPackageDir(dir).Check().Err()
+	rejected := rejectionOf(t, "Check", err)
+	if rejected.Phase != "modules" || len(rejected.Diagnostics) != 1 {
+		t.Fatalf("want one diagnostic of the modules phase, got:\n%v", err)
+	}
+	d := rejected.Diagnostics[0]
+	if d.Code != CodeSugarImport || !strings.Contains(d.Title, `belongs to the standard library package "json"; add import("json")`) {
+		t.Errorf("want %s naming the import of json, got: %s", CodeSugarImport, d.PlainText())
+	}
+	line := strings.Split(source, "\n")[10]
+	if !strings.HasSuffix(d.File, "main.oak") || d.Range.Start.Line != 10 || d.Range.Start.Character != strings.Index(line, "encode") {
+		t.Errorf("at %v in %q, want the `encode` on line 11 of main.oak: %s", d.Range, d.File, d.PlainText())
+	}
+	if !hasNote(d, "in the code the compiler generated for the JSON writer of u32") {
+		t.Errorf("the diagnostic does not say that the name is generated: %s", d.PlainText())
+	}
+}

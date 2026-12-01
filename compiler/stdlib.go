@@ -302,7 +302,7 @@ func (n libraryNames) apply(program *ast.Program) error {
 			return
 		}
 		if owner, isLibrary := sugarOwner(id.Value); isLibrary {
-			failure = fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", id.Value, owner, owner)
+			failure = sugarImportError(id, fmt.Sprintf("%s belongs to the standard library package %q; add import(%q)", id.Value, owner, owner))
 		}
 	}}).walk(reflect.ValueOf(program), false)
 	return failure
