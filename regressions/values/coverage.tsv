@@ -443,26 +443,6 @@ constant	u8_trapping_mul(u8, u8)	not-constant 107/107
 constant	u8_trapping_sub(u8, u8)	not-constant 108/108
 prove	bf16_round_f32(f32)	open 10/488
 prove	f16_round_f32(f32)	open 10/686
-prove	f32 != f64	open 17/120
-prove	f32 * f64	open 66/120
-prove	f32 + f64	open 81/119
-prove	f32 - f64	open 77/120
-prove	f32 / f64	open 73/120
-prove	f32 < f64	open 30/120
-prove	f32 <= f64	open 34/120
-prove	f32 == f64	open 16/120
-prove	f32 > f64	open 25/120
-prove	f32 >= f64	open 30/120
-prove	f64 != f32	open 7/120
-prove	f64 * f32	open 75/120
-prove	f64 + f32	open 69/120
-prove	f64 - f32	open 67/120
-prove	f64 / f32	open 74/120
-prove	f64 < f32	open 31/119
-prove	f64 <= f32	open 28/120
-prove	f64 == f32	open 7/119
-prove	f64 > f32	open 24/120
-prove	f64 >= f32	open 26/120
 prove	f8e4m3_round_f32(f32)	open 76/416
 prove	f8e4m3_saturating_f32(f32)	open 10/416
 prove	f8e5m2_round_f32(f32)	open 10/686
@@ -484,14 +464,20 @@ prove-self	ceil(f32)	open 116/116
 prove-self	ceil(f64)	open 116/116
 prove-self	f16_bits_u16(u16)	open 74/74
 prove-self	f16_round_f32(f32)	open 686/686
+prove-self	f32 != f64	open 21/120
 prove-self	f32 * f32	open 53/188
-prove-self	f32 * f64	open 46/120
+prove-self	f32 * f64	open 47/120
 prove-self	f32 + f32	open 48/188
-prove-self	f32 + f64	open 33/119
+prove-self	f32 + f64	open 40/119
 prove-self	f32 - f32	open 55/188
-prove-self	f32 - f64	open 41/120
+prove-self	f32 - f64	open 43/120
 prove-self	f32 / f32	open 55/188
 prove-self	f32 / f64	open 46/120
+prove-self	f32 < f64	open 23/120
+prove-self	f32 <= f64	open 22/120
+prove-self	f32 == f64	open 22/120
+prove-self	f32 > f64	open 24/120
+prove-self	f32 >= f64	open 22/120
 prove-self	f32(0.1000000000000000055511151231257827021181583404541015625)	open 1/1
 prove-self	f32(0.463376447558403)	open 1/1
 prove-self	f32(0x1.00000100000000000001p0)	open 1/1
@@ -525,14 +511,20 @@ prove-self	f32(f8e4m3)	open 256/256
 prove-self	f32(f8e5m2)	open 256/256
 prove-self	f32_round_f64(f64)	open 10/488
 prove-self	f32_round_u128(u128)	open 1452/1452
-prove-self	f64 * f32	open 23/120
+prove-self	f64 != f32	open 23/120
+prove-self	f64 * f32	open 45/120
 prove-self	f64 * f64	open 55/187
-prove-self	f64 + f32	open 22/120
+prove-self	f64 + f32	open 41/120
 prove-self	f64 + f64	open 53/188
-prove-self	f64 - f32	open 21/120
+prove-self	f64 - f32	open 40/120
 prove-self	f64 - f64	open 53/188
-prove-self	f64 / f32	open 24/120
+prove-self	f64 / f32	open 49/120
 prove-self	f64 / f64	open 59/188
+prove-self	f64 < f32	open 20/119
+prove-self	f64 <= f32	open 20/120
+prove-self	f64 == f32	open 20/119
+prove-self	f64 > f32	open 22/120
+prove-self	f64 >= f32	open 20/120
 prove-self	f64(0.1000000000000000055511151231257827021181583404541015625)	open 1/1
 prove-self	f64(0.463376447558403)	open 1/1
 prove-self	f64(0x1.00000100000000000001p0)	open 1/1

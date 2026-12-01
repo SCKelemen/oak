@@ -32,7 +32,7 @@ model held to the language by a generated suite. It covers the builtins,
 one operation at a time ("What it does not do" says what is left of each
 row).
 
-Two of the disagreements of its first pass were repaired before it
+Three of the disagreements of its first pass were repaired before it
 landed, and each is the suite's evidence that it finds what it is for.
 With a compiler built from `2a1a9bcdd`, before #1221, it shows the
 rounding on 93 rows of `f32_round_u64` and `f32_round_i64`: right on the
@@ -41,8 +41,11 @@ all three modes of `oak prove`. With one built from `1dad489cc`, before
 #1229, it shows the native lane computing 16 operators of an `f32` and an
 `f64` without widening the `f32`, on 560 rows, while the native validator
 called the lowered bodies proven (it refused the bodies of four more).
-With the repairs every one of those rows agrees. What it found and is
-still open is in `findings.txt`.
+With one built from `368980211`, before #1231, it shows the prover
+written in Oak making the same error on 857 rows of the 20 operators,
+where `oak prove --solver self` decided the false statement. With the
+repairs every one of those rows agrees. What it found and is still open
+is in `findings.txt`.
 
 A row is one operation at one input. A pass says that on every row, every
 lane that has an outcome for the row has the same one, except on the rows
@@ -354,14 +357,14 @@ modes' files hold 400 rows.
 A line of the ledger has seven fields separated by tabs:
 
 ```
-f64 - f32	0x0000000000000000,0x3f800000	build,build-opt0,build-opt2,native,wasip1,constant,repl,prove-go=0xbff0000000000000 prove-self=another-value	0xbff0000000000000	docs/spec/20-types.md section 11.3.4	the Oak prover, prove/solver (the owner of the prover)	oak-prover-mixed-float-operand-not-widened
+f32(8.46465253829956)	-	build,build-opt0,build-opt2,native,wasip1,constant,repl,prove,prove-go=0x41076f37 prove-self=another-value	0x41076f37	docs/spec/20-types.md section 11.3.2	the Oak prover's lexer (the owner of the prover)	oak-prover-reads-f32-literal-through-f64
 ```
 
 | Field | Value |
 | --- | --- |
 | operation | The operation with its operand types, as `operations.tsv` names it. |
-| input | The bit pattern of each operand in hexadecimal, separated by commas. A signed operand is read in two's complement and a float in its format. |
-| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0xbff0000000000000`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
+| input | The bit pattern of each operand in hexadecimal, separated by commas (`0x0000000000000000,0x3f800000`). A signed operand is read in two's complement and a float in its format. `-` for a literal, which has no operand. |
+| lanes | What each lane gave: the lanes that gave the same outcome together. An outcome is a value in the result's type (`0x41076f37`, `true`, `Ok(0x2c)`, `Err`), `NaN`, `trap`, `another-value`, `inconsistent`, or `refused-by-cc` for a constant initializer the C compiler refused. A lane with nothing to say is not named. |
 | right | The outcome the specification gives, or `undecided` and what will decide it (`undecided: Q55`, a decision of the road map). |
 | where | The section that says so, or the sections that leave it open. |
 | owner | Who the line goes to. |
@@ -370,13 +373,13 @@ f64 - f32	0x0000000000000000,0x3f800000	build,build-opt0,build-opt2,native,wasip
 A block of `findings.txt`:
 
 ```
-finding: oak-prover-mixed-float-operand-not-widened
-operation: f64 - f32
-operation: f32 < f64
+finding: oak-prover-reads-f32-literal-through-f64
+operation: f32(8.46465253829956)
+operation: f32(1.60561865568161)
 wrong: prove-self
 right: build
-where: docs/spec/20-types.md section 11.3.4
-owner: the Oak prover, prove/solver (the owner of the prover)
+where: docs/spec/20-types.md section 11.3.2
+owner: the Oak prover's lexer (the owner of the prover)
 The account of the finding, in sentences.
 ```
 
