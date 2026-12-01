@@ -1040,20 +1040,72 @@ func indexedPlace(expr ast.Expression) bool {
 
 // Each earlier indexed projection is resolved before the next index runs.
 // A captured pointer can be used for both the base and length of a span.
+//
+// This is the place a store assigns, and its root need not be a name: a
+// conditional, a call's result. Where a step of the place selects through
+// a span, the store reaches the span's storage whatever holds the span, so
+// the root is evaluated into a temporary and the store is made through it:
+// `rest(s)[i].n = v`. Written where it stood, the root had no lvalue and
+// the store was a name the C compiler stops on (OAK_UNSUPPORTED_LVALUE).
+//
+// Where no step does, the root is held by value and the store would be
+// made in a copy that no binding reaches. What that store means is not
+// settled, and a compilation that generates code refuses it first
+// (OAK-T1106, typechecker.CodeStoreIntoValue; docs/spec/90-backend.md
+// section 5b). The root is left where it is written, so a tree that was
+// checked without that refusal still stops on the marker and never stores
+// into a copy.
 func (cg *CodeGenerator) sequencePlace(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
 	s := sequencer{cg: cg, tc: tc}
 	defer s.finish()
-	return s.sequencePlace(expr)
+	return s.place(expr, cg.placeReachesSpan(expr))
 }
 
+// placeReachesSpan reports whether a step of the place selects an element
+// of a span. That element is the span's storage: the span is a descriptor,
+// and a temporary that holds it, or a record that holds it, selects the
+// same elements.
+func (cg *CodeGenerator) placeReachesSpan(expr ast.Expression) bool {
+	for {
+		switch e := expr.(type) {
+		case *ast.InvocationExpression:
+			if !isCoreIndex(e) {
+				return false
+			}
+			if cg.localContainerOf(e.Arguments[0]).kind == containerSpan {
+				return true
+			}
+			expr = e.Arguments[0]
+		case *ast.IndexExpression:
+			if !e.Dot && cg.localContainerOf(e.Left).kind == containerSpan {
+				return true
+			}
+			expr = e.Left
+		default:
+			return false
+		}
+	}
+}
+
+// sequencePlace is the place of an atomic cell (sequenceAtomic). A cell is
+// storage and is never held by value: a root that is not a name stays
+// where it is written, for the emitter to lower or to refuse.
 func (s *sequencer) sequencePlace(expr ast.Expression) ast.Expression {
+	return s.place(expr, false)
+}
+
+// place sequences the projections of a place. holdRoot says a root that is
+// not a name is evaluated into a temporary, which is right for the target
+// of a store that goes through a span and wrong for a cell and for a
+// store into a value.
+func (s *sequencer) place(expr ast.Expression, holdRoot bool) ast.Expression {
 	switch e := expr.(type) {
 	case *ast.InvocationExpression:
 		if isCoreIndex(e) {
-			return s.sequencePlace(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]})
+			return s.place(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]}, holdRoot)
 		}
 	case *ast.IndexExpression:
-		base := s.sequencePlace(e.Left)
+		base := s.place(e.Left, holdRoot)
 		index := e.Index
 		if !e.Dot {
 			if indexedPlace(e.Left) {
@@ -1066,13 +1118,23 @@ func (s *sequencer) sequencePlace(expr ast.Expression) ast.Expression {
 			r.Left, r.Index = base, index
 			return &r
 		}
+		return expr
+	case *ast.Identifier, nil:
+		return expr
 	}
-	return expr
+	if !holdRoot {
+		return expr
+	}
+	root := s.sequence(expr)
+	if _, held := root.(*ast.Identifier); held {
+		return root
+	}
+	return s.cg.hoist(root, expr, s.tc)
 }
 
 func (cg *CodeGenerator) capturePlace(value, original ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
 	name := fmt.Sprintf("oak__place_%d", len(cg.capturedPlaces))
-	ctype := cg.temporaryType(name, value, original, tc)
+	ctype := cg.temporaryType(name, value, original, false, tc)
 	if cg.placeInPackedRecord(original) {
 		// The address need not be a multiple of the type's alignment: the
 		// pointer's target is the type at alignment 1 (packed_places.go).
@@ -1182,7 +1244,7 @@ func (cg *CodeGenerator) hoist(value, original ast.Expression, tc *typechecker.T
 	if cg.refuseHeldFormName(value, tc) {
 		return value
 	}
-	name, declaration := cg.sequenceTemporary(value, original, tc)
+	name, declaration := cg.sequenceTemporary(value, original, false, tc)
 	cg.write(fmt.Sprintf("  %s = ", declaration))
 	cg.emitExpressionFragment(value, tc)
 	cg.output.WriteString(";\n")
@@ -1230,7 +1292,7 @@ func (cg *CodeGenerator) refuseHeldFormName(value ast.Expression, tc *typechecke
 // needs sequencing: the temporary is declared, then assigned inside the
 // branch structure, so hoisted operands run only when their arm does.
 func (cg *CodeGenerator) hoistStatementForm(value, original ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
-	name, declaration := cg.sequenceTemporary(value, original, tc)
+	name, declaration := cg.sequenceTemporary(value, original, true, tc)
 	cg.write(fmt.Sprintf("  %s;\n", declaration))
 	cg.assignTo(name, value, tc)
 	return &ast.Identifier{Token: tokenOf(original), Value: name}
@@ -1329,6 +1391,8 @@ func (cg *CodeGenerator) scalarMatch(match *ast.MatchExpression) bool {
 // sequenceTemporary names a fresh temporary for a member and declares it:
 // its C type, spelled from the checker's recorded type, and its name. The
 // type falls back to __typeof__ of the member when it has no C spelling.
+// statements says the member is assigned by statements
+// (hoistStatementForm), so that no C expression holds it.
 //
 // A function value is a pointer whose declarator holds the name
 // (cFunctionPointer), so its temporary is declared that way and not as a
@@ -1336,7 +1400,7 @@ func (cg *CodeGenerator) scalarMatch(match *ast.MatchExpression) bool {
 // whose value is a function, called where it stands or passed, has no
 // expression for __typeof__ to read, and the build stopped on "no
 // statement position" for a program `oak vet` had accepted.
-func (cg *CodeGenerator) sequenceTemporary(value, original ast.Expression, tc *typechecker.TypeChecker) (name, declaration string) {
+func (cg *CodeGenerator) sequenceTemporary(value, original ast.Expression, statements bool, tc *typechecker.TypeChecker) (name, declaration string) {
 	name = fmt.Sprintf("oak__seq_%d", cg.seqCounter)
 	cg.seqCounter++
 	if function, isFunction := cg.checkedTemporaryType(original, tc).(*typechecker.FunctionType); isFunction {
@@ -1348,7 +1412,7 @@ func (cg *CodeGenerator) sequenceTemporary(value, original ast.Expression, tc *t
 			return name, cg.cFunctionPointer(signature.(*ast.FunctionTypeExpression), name)
 		}
 	}
-	return name, cg.temporaryType(name, value, original, tc) + " " + name
+	return name, cg.temporaryType(name, value, original, statements, tc) + " " + name
 }
 
 // checkedTemporaryType is the type the checker recorded for the member a
@@ -1367,7 +1431,7 @@ func (cg *CodeGenerator) checkedTemporaryType(original ast.Expression, tc *typec
 	return checked
 }
 
-func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expression, tc *typechecker.TypeChecker) string {
+func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expression, statements bool, tc *typechecker.TypeChecker) string {
 	if cg.localTypes == nil {
 		cg.localTypes = map[string]localContainer{}
 	}
@@ -1392,16 +1456,32 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 		cg.localTypes[name] = cg.classifyContainer(typeExpr)
 		return cg.parseTypeExpression(typeExpr)
 	}
-	// A match that takes the statement form has no C expression for
+	// A member that takes the statement form has no C expression for
 	// __typeof__ to read. When its value is a generic instantiation the
 	// temporary takes the monomorphized name (typechecker/mono.go), the
-	// name its C typedef carries. Every other value keeps __typeof__.
-	if match, isMatch := value.(*ast.MatchExpression); isMatch && !cg.scalarMatch(match) {
-		if generic, isGeneric := checked.(*typechecker.GenericType); isGeneric {
-			if typeExpr, ok := typechecker.ArgumentSpelling(generic); ok {
-				cg.localTypes[name] = cg.classifyContainer(typeExpr)
-				return cg.parseTypeExpression(typeExpr)
-			}
+	// name its C typedef carries. When it is an array, a view or a span
+	// whose element has no name above (a function type, an instance of a
+	// generic sum), it takes the container's, spelled as the access that
+	// reads the temporary classifies it (checkedContainerOf). Such a
+	// conditional was declared with the __typeof__ of its arms' statements
+	// when an arm held any, and a match on a sum type was refused as a
+	// match with no statement position. Every other value keeps __typeof__.
+	//
+	// A match on a sum type never has a C expression, whoever holds it, so
+	// it is spelled the same way where the caller did not say.
+	match, isMatch := value.(*ast.MatchExpression)
+	if statements || isMatch && !cg.scalarMatch(match) {
+		var typeExpr ast.Expression
+		spelled := false
+		switch t := checked.(type) {
+		case *typechecker.GenericType:
+			typeExpr, spelled = typechecker.ArgumentSpelling(t)
+		case *typechecker.ArrayType:
+			typeExpr, spelled = callableTypeExpression(t)
+		}
+		if spelled {
+			cg.localTypes[name] = cg.classifyContainer(typeExpr)
+			return cg.parseTypeExpression(typeExpr)
 		}
 	}
 	cg.seqTypeofFallbacks++

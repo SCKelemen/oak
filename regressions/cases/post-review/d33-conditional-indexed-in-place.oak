@@ -1,0 +1,17 @@
+// A conditional may stand where the thing indexed stands. Each arm is a
+// block that yields a view of an array declared before the conditional, and
+// the element read is 42. Found after the review: the program passed
+// `oak vet` and stopped in the C compiler on OAK_UNSUPPORTED_INDEX_TARGET,
+// the name the emitter writes for a container it cannot classify.
+// finding: library-language-requests-2026-11 D33
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+main: (): i32 {
+  flag: Bool = true
+  a: [4]u8 = [4]u8{ 1, 42, 3, 4 }
+  b: [4]u8 = [4]u8{ 5, 6, 7, 8 }
+  x: u8 = (flag ? { view(&a) } | { view(&b) })[1]
+  i32(x)
+}

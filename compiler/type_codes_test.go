@@ -41,6 +41,7 @@ func TestCoreTypeCodes(t *testing.T) {
 		{"OAK-T1104", "main: (): i32 {\n  n: i32 = 3\n  n.width = 4\n  n\n}\n", 3, 3, "cannot assign a field of i32"},
 		{"OAK-T1105", "main: (): i32 {\n  big: i64 = 70000\n  small: u32 = u32(big)\n  0\n}\n", 3, 20, "cannot widen i64 to u32"},
 		{"OAK-T1105", "main: (): i32 {\n  small: u8 = u8_trunc_u8(u8(1))\n  0\n}\n", 2, 29, "invalid narrowing: cannot narrow u8 to u8"},
+		{"OAK-T1106", "main: (): i32 {\n  flag: Bool = true\n  a: [2]u8 = [1, 2]\n  b: [2]u8 = [3, 4]\n  (flag ? a | b)[0] = u8(9)\n  i32(a[0])\n}\n", 5, 21, "this store reaches no binding"},
 		{"OAK-T1201", "f: (a: i32): i32 = a\nmain: (): i32 = f(1, 2)\n", 2, 18, "expects 1 arguments, got 2"},
 		{"OAK-T1202", "main: (): i32 {\n  x: i32 = 1\n  x(2)\n}\n", 3, 4, "call non-function type: i32"},
 		{"OAK-T1301", "P: type = { x: i32 }\nmain: (): i32 {\n  p: P = P{ x: 1 }\n  p.y\n}\n", 4, 4, "field y not found"},
@@ -55,7 +56,14 @@ func TestCoreTypeCodes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.code+"/"+tc.message, func(t *testing.T) {
-			_, err := New().WithSource("codes.oak", tc.source).Check().Get()
+			comp := New().WithSource("codes.oak", tc.source)
+			// A restriction of the compiled lanes (docs/spec/90-backend.md
+			// section 5b) is raised by a check that is held to what the
+			// code generator lowers, as `oak vet` holds it.
+			if tc.code == "OAK-T1106" {
+				comp = comp.WithCodegenChecks()
+			}
+			_, err := comp.Check().Get()
 			var rejected *DiagnosticError
 			if !errors.As(err, &rejected) {
 				t.Fatalf("want a diagnostic rejection, got %v", err)

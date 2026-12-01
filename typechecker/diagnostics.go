@@ -62,6 +62,7 @@ const (
 	CodeOperandTypes     = "OAK-T1103" // an operator's operands are outside its domain
 	CodeNotIndexable     = "OAK-T1104" // a value is indexed, sliced or has a field named, and its type has neither elements nor fields
 	CodeConversion       = "OAK-T1105" // a conversion between numeric types that its form does not perform
+	CodeStoreIntoValue   = "OAK-T1106" // a store whose place is a value with no name and no span on its path, for the compiled lanes
 
 	// Calls.
 	CodeArgumentCount = "OAK-T1201" // a call passes the wrong number of arguments

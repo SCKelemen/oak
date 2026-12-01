@@ -4436,6 +4436,73 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 	if stmt == nil || stmt.Target == nil {
 		return
 	}
+	before := len(tc.Diagnostics())
+	tc.checkStore(stmt)
+	tc.refuseStoreIntoValue(stmt, before)
+}
+
+// storedValue is the root of a store's place when the store reaches no
+// binding: the root is not a name, and no step from it to the stored
+// element or field selects through a span. nil otherwise.
+//
+// A place is a name and the fields and elements read off it: `a[i]`,
+// `r.f`, `rs[i].data[j]`. A span on the way selects storage of its own,
+// whatever holds the span, so `rest(s)[i].n` and
+// `(flag ? { span(&a) } | { span(&b) })[i]` are places too. What is left is
+// the value of a call, a conditional, a match, a block or a literal with
+// an element or a field named after it: `pick(a)[i]`, `make().n`,
+// `(flag ? a | b)[i]`.
+func (tc *TypeChecker) storedValue(target *ast.IndexExpression) ast.Expression {
+	for place := target; ; {
+		if !place.Dot {
+			if array, ok := tc.env.CheckedExpressionType(place.Left).(*ArrayType); ok && array.IsSpan {
+				return nil
+			}
+		}
+		step, isStep := place.Left.(*ast.IndexExpression)
+		if !isStep {
+			if _, named := place.Left.(*ast.Identifier); named {
+				return nil
+			}
+			return place.Left
+		}
+		place = step
+	}
+}
+
+// refuseStoreIntoValue refuses, for the compiled lanes, a store that
+// reaches no binding (storedValue; docs/spec/90-backend.md section 5b).
+//
+// What such a store means is not settled. The interpreter and the provers
+// store into the array a conditional selects (`(flag ? a | b)[i] = v`
+// writes `a`), and into a copy where the value comes from a call. A
+// compiled lane holds the value in a temporary, so a build would store
+// into a copy in both: `oak prove` would decide a theorem about the
+// conditional that is false of the built program. Until the language
+// says which it is, the commands that ran the store run it, and it is
+// refused where code is generated, so that `oak vet` agrees with
+// `oak build` and no verdict is about a program a build does not make.
+func (tc *TypeChecker) refuseStoreIntoValue(stmt *ast.IndexAssignmentStatement, before int) {
+	if !tc.CompiledLaneChecks() || tc.hasErrorsSince(before) {
+		return
+	}
+	value := tc.storedValue(stmt.Target)
+	if value == nil {
+		return
+	}
+	held := "a value"
+	if valueType := tc.env.CheckedExpressionType(value); valueType != nil {
+		held = fmt.Sprintf("a value of type %s", valueType)
+	}
+	d := tc.addTypeDiagnostic(stmt, CodeStoreIntoValue, fmt.Sprintf("this store reaches no binding: it is made into %s that has no name", held))
+	d.AddNote("the value of a call, a conditional, a match, a block or a literal is held by value where code is generated, so the store would be made in a temporary; a command that generates no code stores into the array a conditional selects, and what the store means is not settled (docs/spec/90-backend.md section 5b)")
+	d.AddHelp("bind the value to a local first and store into the local, or store through a span")
+	tc.noteCompiledLaneRefusal(d)
+}
+
+// checkStore types an element or field store: the place, the authority on
+// the path to it, and the value.
+func (tc *TypeChecker) checkStore(stmt *ast.IndexAssignmentStatement) {
 	stmt.Target.Left = tc.resolveReturnPlace(stmt.Target.Left)
 	seqType := tc.checkExpression(stmt.Target.Left)
 	if seqType == nil {
