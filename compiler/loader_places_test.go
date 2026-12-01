@@ -117,7 +117,7 @@ func TestAnEmptyPackageIsAtItsImport(t *testing.T) {
 func TestInvalidUTF8IsAtItsByte(t *testing.T) {
 	text := "package main\n\nmain: (): i32 = 0 // caf\xe9\n"
 	dir := writeTree(t, map[string]string{"oak.mod": "module example.com/app\n", "main.oak": text})
-	d := diagnosticThatSays(t, checkedDiagnosticsOf(t, New().WithPackageDir(dir)), CodeManifest, "not valid UTF-8")
+	d := diagnosticThatSays(t, checkedDiagnosticsOf(t, New().WithPackageDir(dir)), CodeSourceEncoding, "not valid UTF-8")
 	if want := strings.Index(strings.Split(text, "\n")[2], "\xe9"); !strings.HasSuffix(d.File, "main.oak") || d.Range.Start.Line != 2 || d.Range.Start.Character != want {
 		t.Errorf("the error is at %v in %q, want line 3, column %d of main.oak: %s", d.Range, d.File, want+1, d.PlainText())
 	}

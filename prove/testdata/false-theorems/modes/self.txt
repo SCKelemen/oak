@@ -24,9 +24,9 @@ div_is_not_rem                               file     refuted
 div_not_strictly_monotonic                   file     refuted
 div_strictly_below                           file     refuted
 div_then_mul                                 file     refuted
-false_record_law_idempotent                  file     no-theorems
-false_scalar_law_assoc                       file     no-theorems
-false_u128_law_comm                          file     no-theorems
+false_record_law_idempotent                  file     refuted
+false_scalar_law_assoc                       file     refuted
+false_u128_law_comm                          file     open
 float_f32_abs_nan                            file     refuted
 float_f32_add_bits_commute                   file     open
 float_f32_add_zero_bits                      file     open
