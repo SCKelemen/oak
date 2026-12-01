@@ -1,0 +1,20 @@
+// A generic function declared inside a body that reads a binding of the
+// function around it is held to the rule of the function that is not
+// generic: it is refused where code is generated, under the code a
+// literal that captures has (`OAK-T0401`), at its declaration, and a
+// command that generates no code runs it in the environment it was
+// declared in, so `oak prove` decides the theorem. Every command refused
+// it as an undefined name (`OAK-T1001`): its instance was read at package
+// level. Whether a declared function may capture is not settled.
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: reject OAK-T0401
+// prove: decided law_addk
+addk: (k: u32, i: u32): u32 {
+  add[T]: (unused: T, j: u32): u32 = j + k
+  add(u8(0), i)
+}
+
+law_addk: theorem (x: u8) { addk(u32(5), u32(x)) == u32(x) + u32(5) }
+
+main: (): i32 = i32_bits_u32(addk(u32(5), u32(37)))
