@@ -1,0 +1,5 @@
+// A signed operand widens by sign extension: i32(-1) has every bit set.
+// theorem: f_widen
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_widen: theorem (x: i8) { u32_bits_i32(i32(x)) < u32(256) }

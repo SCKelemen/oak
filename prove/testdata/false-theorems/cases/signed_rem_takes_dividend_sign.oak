@@ -1,0 +1,5 @@
+// A remainder has the sign of the dividend: -1 % 2 is -1.
+// theorem: f_srem_nonneg
+// go: refuted
+// probe: prove-engine/bat/b_shift_div.oak
+f_srem_nonneg: theorem (x: i8, y: i8) { y == i8(0) || (x % y) >= i8(0) }

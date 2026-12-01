@@ -1,0 +1,5 @@
+// Truncation to u8 drops the high bits: at x = 256 the round trip gives 0.
+// theorem: t
+// go: refuted
+t: theorem (x: u32) { u32(u8_trunc_u32(x)) == x }
+main: (): i32 = 0

@@ -1,0 +1,5 @@
+// A NaN is not equal to itself, at 64 bits either.
+// theorem: t
+// go: refuted
+t: theorem (x: f64) { x == x }
+main: (): i32 = 0

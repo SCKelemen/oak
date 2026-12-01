@@ -1,0 +1,5 @@
+// The bits of a negative i8 are a byte of 128 or more: -1 is 255.
+// theorem: f_bits
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_bits: theorem (x: i8) { u8_bits_i8(x) < u8(128) }

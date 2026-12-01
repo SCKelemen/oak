@@ -1,0 +1,5 @@
+// Division by 7 is not strictly monotonic: 0 / 7 and 1 / 7 are both 0.
+// theorem: f_w_dmono
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_dmono: theorem (x: u32, y: u32) { x >= y || x / u32(7) < y / u32(7) }

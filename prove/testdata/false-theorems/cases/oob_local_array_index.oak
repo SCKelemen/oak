@@ -1,0 +1,8 @@
+// The index reaches 4, one past a local array of four: a[4] traps.
+// theorem: f_arr_oob
+// go: refuted
+// probe: prove-engine/bat/g_agg.oak
+f_arr_oob: theorem (i: u8) {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  a[u32(i) % u32(5)] >= u8(1)
+}

@@ -27,8 +27,11 @@ SHA256_K: [64]u32 = [64]u32{
   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
 }
 
-// Rotate right by 1..31 bits; both shifts stay below the width, so neither traps.
-rotr32: (x: u32, n: u32): u32 = (x >> n) | (x << (u32(32) - n))
+// Rotate right by `n mod 32` bits, as bits.rotate_right_u32 spells it: both
+// counts are masked below the width, so no count traps and the rotation is
+// the machine's one instruction on every input (docs/spec/94-assembler.md
+// section 8, "Two-way trap-domain admission").
+rotr32: (x: u32, n: u32): u32 = (x >> (n & u32(31))) | (x << ((u32(32) - n) & u32(31)))
 
 // The 64 rounds over a loaded message schedule (FIPS 180-4 section
 // 6.2.2). Every index below is proven by the loop bounds — `i < 16`,

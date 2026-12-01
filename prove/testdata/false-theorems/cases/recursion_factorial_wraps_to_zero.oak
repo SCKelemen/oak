@@ -1,0 +1,8 @@
+// A factorial in a byte wraps to 0 from n = 10 on. The function is
+// recursive.
+// theorem: f_fact_pos
+// go: refuted
+// probe: prove-engine/bat/g_agg.oak
+fact_acc: (n: u8, acc: u8): u8 = n == u8(0) ? acc | fact_acc(n - u8(1), acc * n)
+fact: (n: u8): u8 = fact_acc(n, u8(1))
+f_fact_pos: theorem (n: u8) { fact(n) > u8(0) }

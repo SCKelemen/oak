@@ -1,0 +1,5 @@
+// 2^64 - 1 is odd, so the difference never has the parity of x.
+// theorem: f_big_mod
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_big_mod: theorem (x: u8) { (u64(0xFFFFFFFFFFFFFFFF) - u64(x)) % u64(2) == u64(x) % u64(2) }

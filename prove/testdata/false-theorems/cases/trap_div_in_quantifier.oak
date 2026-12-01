@@ -1,0 +1,6 @@
+// The division is under a binder and traps at d = 0. The Go ladder does
+// not place the trap and leaves the row open.
+// theorem: t
+// go: open
+t: theorem (x: u32) { forall (d: u8) { (x / u32(d)) <= x } }
+main: (): i32 = 0

@@ -1,0 +1,5 @@
+// Signed subtraction wraps: the least i64 minus 1 is the greatest.
+// theorem: t
+// go: refuted
+t: theorem (x: i64) { x - i64(1) < x }
+main: (): i32 = 0

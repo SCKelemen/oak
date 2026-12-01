@@ -1,0 +1,5 @@
+// A u128 increment wraps at the largest value.
+// theorem: t
+// go: refuted
+t: theorem (x: u128) { x + u128(1) > x }
+main: (): i32 = 0

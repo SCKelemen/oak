@@ -1,0 +1,6 @@
+// Nothing is at or below a NaN: at x = NaN the claim fails whatever the
+// minimum is.
+// theorem: f_f_minle
+// go: refuted
+// probe: prove-engine/bat/e_float.oak
+f_f_minle: theorem (x: f32, y: f32) { min(x, y) <= x }

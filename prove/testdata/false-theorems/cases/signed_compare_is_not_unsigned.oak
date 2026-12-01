@@ -1,0 +1,6 @@
+// Signed order is not the order of the bits: -1 is below 0, and 255 is
+// not.
+// theorem: f_cmp
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_cmp: theorem (x: i8, y: i8) { (x < y) == (u8_bits_i8(x) < u8_bits_i8(y)) }
