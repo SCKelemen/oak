@@ -29,7 +29,7 @@ var closureBuiltins = map[string]bool{
 // enclosing non-function bindings. Top-level function references are direct
 // code pointers, not environment.
 func (tc *TypeChecker) checkClosureCaptures(fn *ast.FunctionLiteral) {
-	captures := tc.closureCaptures(fn)
+	captures := tc.closureCaptures(fn, tc.literalCaptures)
 	if len(captures) == 0 {
 		return
 	}
@@ -47,9 +47,108 @@ func (tc *TypeChecker) checkClosureCaptures(fn *ast.FunctionLiteral) {
 	d.AddHelp("pass the value as a parameter, or use a captureless function value")
 }
 
-// closureCaptures computes the literal's free variables that resolve to
-// enclosing non-function bindings, sorted for deterministic diagnostics.
-func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral) []string {
+// checkLocalFunctionCaptures reports OAK-T0401 when a function declared
+// inside a body reads a binding of the function around it: a parameter, a
+// local, the binder of a pattern. It is the literal's rule for the declared
+// form (docs/spec/60-effects-allocation.md section 10). Such a function is
+// a code pointer as a literal is, and the declaration was accepted with its
+// capture: the interpreter ran it out of the enclosing environment, and no
+// compiled lane had a place to keep one, so the program passed `oak vet`
+// and stopped in the C compiler.
+//
+// What is not a capture needs no environment: the function's own name, a
+// function of the package, a function declared before it inside the same
+// body (each a code pointer), and a package-level binding, which is static
+// storage. A literal is refused the last one as well (literalCaptures); the
+// two forms agree about the bindings of the function around them.
+func (tc *TypeChecker) checkLocalFunctionCaptures(stmt *ast.FunctionStatement) {
+	if stmt == nil || stmt.Name == nil || stmt.Body == nil || !tc.insideBody() {
+		return
+	}
+	binders := []*ast.Identifier{stmt.Name}
+	if stmt.Receiver != nil && stmt.Receiver.Name != nil {
+		binders = append(binders, stmt.Receiver.Name)
+	}
+	for _, parameter := range stmt.Parameters {
+		if parameter != nil && parameter.Name != nil {
+			binders = append(binders, parameter.Name)
+		}
+	}
+	body, isBlock := stmt.Body.(*ast.BlockExpression)
+	block := &ast.BlockStatement{Statements: []ast.Statement{&ast.ExpressionStatement{Expression: stmt.Body}}}
+	if isBlock && body.Block != nil {
+		block = body.Block
+	}
+	captures := tc.closureCaptures(&ast.FunctionLiteral{Arguments: binders, Body: block}, tc.enclosingBinding)
+	if len(captures) == 0 {
+		return
+	}
+	d := tc.addTypeDiagnostic(stmt.Name, CodeClosureCaptureStorage,
+		fmt.Sprintf("function %s captures %v without established environment storage", ast.SourceSpelling(stmt.Name.Value), captures))
+	d.AddNote("a function declared inside a body is a code pointer, as a function literal is: it has no environment to keep a binding of the function around it in (docs/spec/60-effects-allocation.md section 10)")
+	d.AddNote("capturing a local never silently heap-promotes it; storage justification surfaces are planned")
+	d.AddHelp("pass the value as a parameter of the function")
+}
+
+// insideBody reports whether the checker is inside the body of a function:
+// a declaration met here is local to it.
+func (tc *TypeChecker) insideBody() bool {
+	return tc.globalEnv != nil && tc.env != nil && tc.env != tc.globalEnv
+}
+
+// enclosingBinding reports whether name is a binding of a function around
+// the place the checker is at that holds a value there: a parameter, a
+// local, a binder. A function declared inside a body, and the name a
+// function has in its own body, are functions and not values held.
+func (tc *TypeChecker) enclosingBinding(name string) bool {
+	if tc.globalEnv == nil {
+		return false
+	}
+	for env := tc.env; env != nil && env != tc.globalEnv; env = env.outer {
+		if scheme, bound := env.store[name]; bound {
+			return !tc.declaredFunctions[scheme]
+		}
+	}
+	return false
+}
+
+// literalCaptures is what a function literal captures: every binding in
+// scope that is not a function, a package-level one included, and a
+// binding of a function around it that holds a function value. The second
+// had no check: `g := fn(): (u32) -> u32 = f`, with f a parameter or a
+// local, passed as a code pointer by its type, and the lifted function
+// named a local of another function.
+func (tc *TypeChecker) literalCaptures(name string) bool {
+	scheme, ok := tc.env.Get(name)
+	if !ok || scheme == nil {
+		return false // undefined names are ordinary type errors, not captures
+	}
+	if _, isFunction := scheme.Type.(*FunctionType); isFunction {
+		// A direct code pointer needs no environment; a function value
+		// that a function around the literal holds does.
+		return tc.enclosingBinding(name)
+	}
+	return true
+}
+
+// noteDeclaredFunction records that a binding is a declared function: the
+// name a function has in its own body, and the name of a function declared
+// inside a body.
+func (tc *TypeChecker) noteDeclaredFunction(scheme *TypeScheme) {
+	if scheme == nil {
+		return
+	}
+	if tc.declaredFunctions == nil {
+		tc.declaredFunctions = make(map[*TypeScheme]bool)
+	}
+	tc.declaredFunctions[scheme] = true
+}
+
+// closureCaptures computes the free variables of a function value that
+// captured reports as captures, sorted for deterministic diagnostics. The
+// value is a literal, or a function declared inside a body under the
+// literal's shape (checkLocalFunctionCaptures).
+func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral, captured func(name string) bool) []string {
 	if fn == nil || fn.Body == nil {
 		return nil
 	}
@@ -59,7 +158,7 @@ func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral) []string {
 			locals[param.Value] = true
 		}
 	}
-	captured := make(map[string]bool)
+	found := make(map[string]bool)
 
 	var walkExpr func(expr ast.Expression, locals map[string]bool)
 	var walkStmt func(stmt ast.Statement, locals map[string]bool)
@@ -68,14 +167,9 @@ func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral) []string {
 		if locals[name] || closureBuiltins[name] || name == "()" {
 			return
 		}
-		scheme, ok := tc.env.Get(name)
-		if !ok || scheme == nil {
-			return // undefined names are ordinary type errors, not captures
+		if captured(name) {
+			found[name] = true
 		}
-		if _, isFunction := scheme.Type.(*FunctionType); isFunction {
-			return // direct code pointer, no environment needed
-		}
-		captured[name] = true
 	}
 
 	walkExpr = func(expr ast.Expression, locals map[string]bool) {
@@ -203,6 +297,19 @@ func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral) []string {
 			for _, inner := range s.Statements {
 				walkStmt(inner, blockLocals)
 			}
+		case *ast.FunctionStatement:
+			// A function declared inside the value: its name is a local
+			// from here on, and its body reads what the value reads.
+			if s.Name != nil {
+				locals[s.Name.Value] = true
+			}
+			nested := copyLocals(locals)
+			for _, param := range s.Parameters {
+				if param != nil && param.Name != nil {
+					nested[param.Name.Value] = true
+				}
+			}
+			walkExpr(s.Body, nested)
 		case *ast.UnsafeBlock:
 			if s.Body != nil {
 				blockLocals := copyLocals(locals)
@@ -217,8 +324,8 @@ func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral) []string {
 		walkStmt(stmt, locals)
 	}
 
-	names := make([]string, 0, len(captured))
-	for name := range captured {
+	names := make([]string, 0, len(found))
+	for name := range found {
 		names = append(names, name)
 	}
 	sort.Strings(names)

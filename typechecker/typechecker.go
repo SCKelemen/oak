@@ -737,6 +737,11 @@ type TypeChecker struct {
 	provenIndices          map[tokenKey]bool
 	// auditElision keeps every proven access checked (SetElisionAudit).
 	auditElision bool
+	// declaredFunctions are the bindings inside bodies that are declared
+	// functions: the name a function has in its own body, and the name of
+	// a function declared inside a body. Reading one is no capture
+	// (typechecker/closures.go).
+	declaredFunctions map[*TypeScheme]bool
 	// selfSignature is the signature bound for recursion in the body of the
 	// package function being checked (checkFunctionStatement); nil in a
 	// method's body and outside a body. A call whose callee resolves to it
@@ -5808,7 +5813,11 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			Variadic:   isVariadic,
 		})
 		tc.selfSignature = funcEnv.store[stmt.Name.Value]
+		tc.noteDeclaredFunction(tc.selfSignature)
 	}
+	// A function declared inside a body may not read a binding of the
+	// function around it (typechecker/closures.go).
+	tc.checkLocalFunctionCaptures(stmt)
 
 	// Save current environment and switch to function environment
 	oldEnv := tc.env
@@ -5897,6 +5906,12 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		funcScheme = predeclared
 	}
 	tc.env.Set(key, funcScheme)
+	if tc.insideBody() {
+		// The name of a function declared inside a body is a function to
+		// what follows it there, not a value the body holds
+		// (typechecker/closures.go).
+		tc.noteDeclaredFunction(funcScheme)
+	}
 }
 
 func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
