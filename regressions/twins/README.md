@@ -283,7 +283,7 @@ those were its last, in the same pull request.
 To look at a twin, keep it:
 
 ```sh
-OAK_REGRESSIONS_KEEP=$PWD/build/twins OAK_REGRESSIONS_TWINS=1 go test ./regressions -run 'TestTwins/unused-local-generic/cases/type-system' -count=1
+OAK_REGRESSIONS_KEEP=/tmp/oak-twins OAK_REGRESSIONS_TWINS=1 go test ./regressions -run 'TestTwins/unused-local-generic/cases/type-system' -count=1
 ```
 
 ## Another host
