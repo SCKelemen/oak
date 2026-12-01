@@ -1,0 +1,3 @@
+// EXPECT: reject -- base literal bound to a refined type without the construction
+Slot: type = u16 where value < u16(8)
+main: (): i32 = { s: Slot = 5; 0 }

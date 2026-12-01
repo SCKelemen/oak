@@ -1,0 +1,8 @@
+poke: (addr: u64, value: u64): () forbids { Memory.Allocate, Os.Syscall, Memory.MMIOWrite } {
+  reg := arm64.mmio_unsafe_rw_u64(addr)
+  arm64.mmio_write_rw_u64(reg, value)
+}
+main: (): i32 {
+  poke(u64(4096), u64(42))
+  i32(0)
+}

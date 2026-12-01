@@ -1,0 +1,4 @@
+sys: (ch: c.Int): c.Int effects { Os.Syscall } = c.extern("putchar")
+quiet: (ch: c.Int): c.Int effects { } = sys(ch)
+launch: (step: (c.Int) -> c.Int effects { }, x: c.Int): c.Int = step(x)
+main: (): i32 = i32(launch(quiet, c.Int(33))) == i32(33) ? i32(0) | i32(1)

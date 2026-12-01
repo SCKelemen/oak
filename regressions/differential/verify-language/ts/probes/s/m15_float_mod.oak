@@ -1,0 +1,2 @@
+// EXPECT: reject -- % on floats (20-types 11.3.5)
+main: (): i32 = { x: f64 = 5.5; y := x % 2.0; 0 }

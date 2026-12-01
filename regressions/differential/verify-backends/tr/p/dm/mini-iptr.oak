@@ -1,0 +1,4 @@
+main: (): i32 {
+  x: iptr = iptr(5)
+  x == iptr(5) ? 0 | 1
+}

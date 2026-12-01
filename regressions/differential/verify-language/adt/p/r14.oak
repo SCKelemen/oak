@@ -1,0 +1,11 @@
+Comparison: type =
+  | Less    := 9
+  | Equal   := 0
+  | Greater := 1
+
+main: (): i32 {
+  c: Comparison = .Greater
+  c ?
+    | .Greater -> 7
+    | _ -> 1
+}

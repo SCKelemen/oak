@@ -1,0 +1,5 @@
+c_printf: (fmt: c.String, a: c.Int): c.Int = c.extern("printf")
+main: (): i32 {
+  w: i32 = i32(c_printf(c.String("value=%d\n"), c.Int(i32(42))))
+  0
+}

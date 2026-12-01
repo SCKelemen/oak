@@ -1,0 +1,119 @@
+package main
+
+import(testing)
+import("bytes")
+
+// A function may not return a view (OAK-B0109) and, at the review snapshot,
+// a text literal bound to a local cannot be held across a call that reaches
+// an extern (test_check does), so the sample document is named in exactly
+// one expression and the helpers return plain values.
+// 0: not found, 1: found and equal to want, 2: found but different.
+sample_lookup: (path: []u8, want: []u8): u32 =
+  lookup_code(text_literal("{\"a\": {\"b\": [10, 20, {\"c\": \"x\\ny\"}]}, \"d\": null, \"e\\u0041\": true}"), path, want)
+
+lookup_code: (doc: []u8, path: []u8, want: []u8): u32 {
+  f: Found = lookup(doc, path)
+  !f.found ? u32(0) | (bytes.equal(doc[f.start:f.end], want) ? u32(1) | u32(2))
+}
+
+TestValidates: (): () {
+  p: Parsed = document_end(text_literal("{\"a\": [1, 2.5e3, -0, \"s\", true, false, null, {}, []]}"))
+  test_check(p.ok, u32(1))
+  test_check(p.next == u32(53), u32(2))
+}
+
+TestLookup: (): () {
+  test_check(sample_lookup(text_literal("a.b.0"), text_literal("10")) == u32(1), u32(10))
+  test_check(sample_lookup(text_literal("a.b.1"), text_literal("20")) == u32(1), u32(11))
+  test_check(sample_lookup(text_literal("a.b.2.c"), text_literal("\"x\\ny\"")) == u32(1), u32(12))
+  test_check(sample_lookup(text_literal("d"), text_literal("null")) == u32(1), u32(13))
+  test_check(sample_lookup(text_literal("a.b.2"), text_literal("{\"c\": \"x\\ny\"}")) == u32(1), u32(14))
+  test_check(sample_lookup(text_literal(""), text_literal("")) == u32(2), u32(15))
+  test_check(sample_lookup(text_literal("."), text_literal("")) == u32(2), u32(16))
+  // an escaped key compares by scalar: "e\u0041" is "eA"
+  test_check(sample_lookup(text_literal("eA"), text_literal("true")) == u32(1), u32(17))
+}
+
+TestMissing: (): () {
+  test_check(sample_lookup(text_literal("zzz"), text_literal("")) == u32(0), u32(20))
+  test_check(sample_lookup(text_literal("a.b.3"), text_literal("")) == u32(0), u32(21))
+  test_check(sample_lookup(text_literal("a.b.x"), text_literal("")) == u32(0), u32(22))
+  test_check(sample_lookup(text_literal("d.e"), text_literal("")) == u32(0), u32(23))
+}
+
+// rejects_at checks that `doc` is refused and the fault is reported at `at`.
+rejects_at: (doc: []u8, at: u32): Bool {
+  p: Parsed = document_end(doc)
+  !p.ok && p.next == at
+}
+
+TestMalformed: (): () {
+  test_check(rejects_at(text_literal(""), u32(0)), u32(30))
+  test_check(rejects_at(text_literal("{\"a\": 1,}"), u32(8)), u32(31))
+  test_check(rejects_at(text_literal("[1 2]"), u32(3)), u32(32))
+  test_check(rejects_at(text_literal("{\"a\" 1}"), u32(5)), u32(33))
+  test_check(rejects_at(text_literal("{} x"), u32(3)), u32(34))
+  test_check(rejects_at(text_literal("[1, 2"), u32(5)), u32(35))
+  test_check(rejects_at(text_literal("{1: 2}"), u32(1)), u32(36))
+  test_check(rejects_at(text_literal("tru"), u32(0)), u32(37))
+  test_check(rejects_at(text_literal("[\"abc]"), u32(1)), u32(38))
+}
+
+TestDepthLimit: (): () {
+  deep: [200]u8
+  {
+    dst: [*]u8 = span(&deep)
+    i: u32 = 0
+    while i < u32(100) {
+      dst[i] = u8(91)
+      dst[u32(199) - i] = u8(93)
+      i = i + u32(1)
+    }
+  }
+  all: []u8 = view(&deep)
+  // 100 nested arrays exceed the 64-level stack: refused at the 65th '['.
+  test_check(rejects_at(all, u32(64)), u32(40))
+  // 64 nested arrays are fine.
+  test_check(document_end(all[u32(36):u32(164)]).ok, u32(41))
+}
+
+// Arbitrary bytes never trap, and an accepted document ends inside the input.
+PropertyTotal: (data: []u8): () {
+  p: Parsed = document_end(data)
+  test_check(p.next <= len(data), u32(50))
+  p.ok ? {
+    f: Found = lookup(data, text_literal("a.0"))
+    test_check(!f.found || (f.start <= f.end && f.end <= len(data)), u32(51))
+  }
+}
+
+// A generated array of small integers validates and indexes correctly.
+PropertyArrayIndex: (data: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  count: u32 = test_range(choices, data, u32(1), u32(9))
+  pick: u32 = test_range(choices, data, u32(0), count - u32(1))
+  text: [32]u8
+  path: [1]u8
+  n: u32 = 0
+  {
+    dst: [*]u8 = span(&text)
+    dst[0] = u8(91)
+    i: u32 = 0
+    while i < count {
+      dst[u32(1) + i * u32(2)] = u8(48) + u8_trunc_u32(i)
+      dst[u32(2) + i * u32(2)] = i + u32(1) < count ? u8(44) | u8(93)
+      i = i + u32(1)
+    }
+    n = u32(1) + count * u32(2)
+    p: [*]u8 = span(&path)
+    p[0] = u8(48) + u8_trunc_u32(pick)
+  }
+  all: []u8 = view(&text)
+  doc: []u8 = all[u32(0):n]
+  test_check(document_end(doc).ok, u32(60))
+  f: Found = lookup(doc, view(&path))
+  test_check(f.found, u32(61))
+  test_check(f.end - f.start == u32(1), u32(62))
+  test_check(doc[f.start] == u8(48) + u8_trunc_u32(pick), u32(63))
+}

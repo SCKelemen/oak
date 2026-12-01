@@ -1,0 +1,3 @@
+A: type = struct { buf: [4]u8, n: u32 }
+a_eq: (x: A, y: A): Bool = derive.equal
+main: (): i32 = 42

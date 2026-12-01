@@ -1,0 +1,8 @@
+AB: type = struct { a: u8, b: u8 }
+CD: type = struct { a: u8, b: u8 }
+take: (v: AB): u8 = v.a
+main: (): i32 {
+  c: CD = CD { a: 1, b: 2 }
+  x: AB = c
+  i32(take(c))
+}

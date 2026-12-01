@@ -1,0 +1,3 @@
+// EXPECT: reject -- a read-only view passed where a writable span is expected (authority escalation)
+poke: (s: [*]u8): () = { s[0] = 9 }
+main: (): i32 = { xs: [2]u8 = [1, 2]; v: []u8 = view(&xs); poke(v); 0 }

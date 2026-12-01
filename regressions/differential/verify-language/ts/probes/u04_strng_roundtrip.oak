@@ -1,0 +1,7 @@
+// EXPECT: reject -- unknown type flows through a function
+id: (s: Strng): Strng = s
+main: (): i32 = {
+  x: Strng
+  y: Strng = id(x)
+  0
+}

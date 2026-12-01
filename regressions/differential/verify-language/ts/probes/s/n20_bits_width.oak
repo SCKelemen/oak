@@ -1,0 +1,2 @@
+// EXPECT: reject -- i32_bits_u64 changes width
+main: (): i32 = { x: u64 = 3; y := i32_bits_u64(x); 0 }

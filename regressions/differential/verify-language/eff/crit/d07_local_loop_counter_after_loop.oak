@@ -1,0 +1,13 @@
+Pair: type = struct { table: [4]u32, canary: u32 }
+main: (): i32 {
+  p: Pair = Pair { table: [u32(0), u32(0), u32(0), u32(0)], canary: u32(7) }
+  put(span(&p.table), true)
+  p.canary == u32(7) ? i32(0) | i32(1)
+}
+put: (t: [*]u32, flag: Bool): () {
+  i: u32 = u32(0)
+  while i < len(t) {
+    i = i + u32(1)
+  }
+  t[i] = u32(3735928559)
+}

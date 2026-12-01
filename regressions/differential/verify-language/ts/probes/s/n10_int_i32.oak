@@ -1,0 +1,3 @@
+// EXPECT: reject -- int and i32 are distinct types (20-types 11): no implicit flow either way
+f: (v: i32): i32 = v
+main: (): i32 = { x := 5; f(x) }

@@ -1,0 +1,3 @@
+twice: (x: u32): u32 = x * u32(2)
+A: u32 = twice(u32(21))
+main: (): i32 = i32_bits_u32(A) - i32(42)

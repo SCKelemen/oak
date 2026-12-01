@@ -1,0 +1,8 @@
+frame: (buf: []u8, at: u32): []u8 = subslice(buf, at, 2)
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  v: []u8 = view(&data)
+  f: []u8 = v.frame(1)
+  data[0] = 9
+  i32(f[0])
+}

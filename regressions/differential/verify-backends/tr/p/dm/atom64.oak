@@ -1,0 +1,8 @@
+counter: Atomic[u64]
+
+main: (): i32 {
+  atomic_store_release(counter, u64(41))
+  prev: u64 = atomic_fetch_add_relaxed(counter, u64(1))
+  now: u64 = atomic_load_acquire(counter)
+  prev == u64(41) && now == u64(42) ? 0 | 1
+}

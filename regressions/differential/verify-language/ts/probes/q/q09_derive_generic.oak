@@ -1,0 +1,5 @@
+// EXPECT: accept -- derive.equal on a record used from a generic function
+Point: type = struct { x: u32, y: u32 }
+point_eq: (a: Point, b: Point): Bool = derive.equal
+same[T]: (a: T, b: T, eq: (T, T) -> Bool): Bool = eq(a, b)
+main: (): i32 = { p: Point = Point { x: 1, y: 2 }; q: Point = Point { x: 1, y: 2 }; same(p, q, point_eq) ? 0 | 1 }

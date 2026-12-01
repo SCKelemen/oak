@@ -1,0 +1,11 @@
+// EXPECT: reject -- a match binder shadowing a local
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = {
+  x: i32 = 1
+  o: Option[i32] = .Some(5)
+  o ?
+    | .Some(x) => x
+    | .None => 0
+}

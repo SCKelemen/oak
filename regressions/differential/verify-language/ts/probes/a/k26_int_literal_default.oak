@@ -1,0 +1,3 @@
+// EXPECT: accept -- an inferred literal binding used with an i32 API (the natural reading of x := 5)
+twice: (v: i32): i32 = v * 2
+main: (): i32 = { x := 5; twice(x) == 10 ? 0 | 1 }

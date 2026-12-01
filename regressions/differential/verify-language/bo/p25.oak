@@ -1,0 +1,11 @@
+note: (): () { }
+zero: (s: [*]u8): () { s[0] = 0 }
+frame: (buf: []u8, at: u32): []u8 {
+  defer note()
+  subslice(buf, at, 2)
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  f: []u8 = frame(view(&data), 1)
+  i32(f[0])
+}

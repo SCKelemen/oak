@@ -1,0 +1,9 @@
+List: type =
+  | Cons: List
+  | Nil
+main: (): i32 {
+  l: List = .Nil
+  l ?
+    | .Cons(t) -> 1
+    | .Nil -> 2
+}

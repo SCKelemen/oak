@@ -1,0 +1,5 @@
+// EXPECT: reject -- a closed shape position is not width subtyping: extra field z
+XY: type = { x: u8, y: u8 }
+XYZ: type = struct { x: u8, y: u8, z: u8 }
+f: (p: XY): u8 = p.x
+main: (): i32 = { q: XYZ = XYZ { x: 1, y: 2, z: 3 }; i32(f(q)) }

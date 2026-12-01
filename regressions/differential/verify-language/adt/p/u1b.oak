@@ -1,0 +1,12 @@
+Opt[T]: type =
+  | Some: T
+  | None
+
+f: (w: Opt[Opt[Bool]]): i32 = w ?
+  | .Some(.Some(true)) -> 1
+  | .None -> 0
+
+main: (): i32 {
+  a: Opt[Opt[Bool]] = .Some(.Some(false))
+  f(a) + 40
+}

@@ -1,0 +1,6 @@
+P: type = struct { x: i32, y: i32 }
+main: (): i32 {
+  p: P = P { x: 1, y: 2 }
+  { x, y } := p
+  x + y
+}

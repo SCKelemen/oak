@@ -1,0 +1,8 @@
+// EXPECT: reject -- 20-types.md section 5: "Named record types remain nominal in ordinary value positions"
+Meters: type = { v: u32 }
+Feet: type = { v: u32 }
+alt: (m: Meters): u32 = m.v
+main: (): i32 = {
+  f: Feet = Feet { v: 3 }
+  i32(alt(f))
+}

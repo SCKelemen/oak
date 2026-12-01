@@ -1,0 +1,17 @@
+package main
+
+T: [8]u32 = [8]u32{ 1, 2, 3, 4, 5, 6, 7, 8 }
+
+pick: (i: u32, sh: u32): u32 = {
+  assert(i < u32(8))
+  T[i] << sh
+}
+
+// "pick never traps under its precondition": the only spelling is a theorem whose value is ignored.
+pick_total: theorem (i: u32, sh: u32) {
+  i >= u32(8) || sh >= u32(32) || pick(i, sh) == pick(i, sh)
+}
+pick_total_wrong: theorem (i: u32, sh: u32) {
+  i >= u32(8) || pick(i, sh) == pick(i, sh)
+}
+main: (): i32 = 0

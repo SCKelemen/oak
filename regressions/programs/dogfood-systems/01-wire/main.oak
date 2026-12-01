@@ -1,0 +1,35 @@
+package main
+
+// Builds the classic "example.com A" query, hex-dumps it, and decodes it.
+
+import("host")
+import("example.com/wire/dns")
+
+HEX: [16]u8 = [16]u8{ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102 }
+
+hex_dump: (msg: []u8): () {
+  line: [3]u8
+  count: u32 = len(msg)
+  i: u32 = 0
+  while i < count {
+    b: u8 = msg[i]
+    line[0] = HEX[u32(b >> 4)]
+    line[1] = HEX[u32(b & 0xF)]
+    line[2] = (i % u32(16)) == u32(15) || i + u32(1) == count ? u8(10) | u8(32)
+    _ = host.host_write_all(host.host_stdout(), view(&line))
+    i = i + u32(1)
+  }
+}
+
+main: (): i32 {
+  dns.layout_claims()
+  buf: [64]u8
+  n: u32 = dns.encode_query(span(&buf), u16(0x1234), str_bytes("example.com"), u16(1)) ? | .Ok(wrote) => wrote | .Err(e) => u32(0)
+  n == u32(0) ? { return 2 }
+  whole: []u8 = view(&buf)
+  msg: []u8 = subslice(whole, u32(0), n)
+  hex_dump(msg)
+  header_ok: Bool = dns.decode_header(msg) ? | .Ok(h) => h.id == u16(0x1234) && h.recursion_desired && h.qdcount == u16(1) | .Err(e) => false
+  question_ok: Bool = dns.decode_question(msg, dns.HEADER_SIZE) ? | .Ok(q) => q.labels == u32(2) && q.next == n | .Err(e) => false
+  header_ok && question_ok ? 0 | 1
+}

@@ -1,0 +1,6 @@
+// EXPECT: accept -- 20-types 5.1 verbatim: AB and BA both satisfy u8_ab in a value position
+u8_ab: type = { a, b: u8 }
+AB: type = struct { a: u8, b: u8 }
+BA: type = struct { b: u8, a: u8 }
+sum: (v: u8_ab): u8 = v.a + v.b
+main: (): i32 = { x: AB = AB { a: 1, b: 2 }; y: BA = BA { b: 4, a: 3 }; (sum(x) == 3 && sum(y) == 7) ? 0 | 1 }

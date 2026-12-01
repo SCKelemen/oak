@@ -1,0 +1,2 @@
+// EXPECT: reject -- uint (machine word) and u8 mixed: result typed u8 would narrow the uint
+main: (): i32 = { a: uint = 300; b: u8 = 1; c: u8 = a + b; 0 }

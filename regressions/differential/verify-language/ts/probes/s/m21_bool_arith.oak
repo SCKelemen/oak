@@ -1,0 +1,2 @@
+// EXPECT: reject -- Bool + Bool
+main: (): i32 = { b := true + false; 0 }

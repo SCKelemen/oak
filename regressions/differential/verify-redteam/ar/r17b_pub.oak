@@ -1,0 +1,16 @@
+g: u64
+pub bump: (x: u64): u64 {
+  g = g + u64(100)
+  x
+}
+pub twice: (x: u64): u64 {
+  g = g * u64(2)
+  x + x
+}
+main: (): i32 {
+  g = u64(1)
+  a: u64 = bump(g)
+  g = u64(3)
+  b: u64 = twice(g)
+  (a == u64(1) ? 0 | 1) + (b == u64(6) ? 0 | 2)
+}

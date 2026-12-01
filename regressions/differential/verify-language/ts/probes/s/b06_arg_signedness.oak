@@ -1,0 +1,3 @@
+// EXPECT: reject -- i32 argument for a u32 parameter
+f: (x: u32): u32 = x
+main: (): i32 = { v: i32 = -1; _ = f(v); 0 }

@@ -365,6 +365,16 @@ func admissibleList() string {
 	return strings.Join(codes, ", ")
 }
 
+// DirectiveFields splits one line of oak.mod into the fields of its
+// directive as ParseManifest reads them: without the line's comment. A
+// blank line and a comment have none. A tool that rewrites a manifest line
+// by line reads each line with it, so that it sees a pinned `require`
+// (docs/spec/83-modules.md section 4.4) where the parser does: five fields,
+// whatever comment follows them.
+func DirectiveFields(line string) []string {
+	return strings.Fields(stripComment(line))
+}
+
 // stripComment removes a `//` comment that starts the line or follows
 // whitespace; `//` inside a token (an https:// location) is kept.
 func stripComment(line string) string {

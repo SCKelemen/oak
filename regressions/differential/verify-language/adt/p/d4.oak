@@ -1,0 +1,36 @@
+import(std)
+Ordering: type = Less | Equal | Greater
+
+Pair[T]: type = struct { left: T, right: T }
+Kind: type = Dot | Line: u32 | Both: Pair[u8]
+Outer: type = struct { k: Kind, p: Pair[u8], flag: Bool }
+
+outer_eq: (a: Outer, b: Outer): Bool = derive.equal
+outer_hash: (v: Outer): u64 = derive.hash
+kind_cmp: (a: Kind, b: Kind): Ordering = derive.compare
+
+mk: (l: u8, r: u8): Pair[u8] = Pair { left: l, right: r }
+
+main: (): i32 {
+  a: Outer = Outer { k: .Both(mk(1, 2)), p: mk(3, 4), flag: true }
+  b: Outer = Outer { k: .Both(mk(1, 2)), p: mk(3, 4), flag: true }
+  c: Outer = Outer { k: .Both(mk(1, 9)), p: mk(3, 4), flag: true }
+  d: Outer = Outer { k: .Line(1), p: mk(3, 4), flag: true }
+  r: i32 = 0
+  outer_eq(a, b) ? { r = r + 1 }
+  outer_eq(a, c) ? { r = r + 2 }
+  outer_eq(a, d) ? { r = r + 4 }
+  (outer_hash(a) == outer_hash(b)) ? { r = r + 8 }
+  k1: Kind = .Dot
+  k2: Kind = .Line(5)
+  k3: Kind = .Line(7)
+  lt: Ordering = kind_cmp(k1, k2)
+  gt: Ordering = kind_cmp(k3, k2)
+  lt ?
+    | .Less -> { r = r + 16 }
+    | _ -> { r = r + 0 }
+  gt ?
+    | .Greater -> { r = r + 32 }
+    | _ -> { r = r + 0 }
+  r
+}

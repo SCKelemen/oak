@@ -1,0 +1,7 @@
+point2: type = { x: u8, y: u8 }
+point3: type = point2 & { z: u8 }
+
+main: (): i32 {
+  p: point3 = point3 { x: 1, y: 2, z: 3 }
+  i32(p.x) + i32(p.y) + i32(p.z)
+}

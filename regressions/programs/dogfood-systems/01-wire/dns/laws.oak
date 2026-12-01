@@ -1,0 +1,120 @@
+package dns
+
+// Theorems about the codec, discharged by `oak prove dns`.
+
+// --- 1. Round trips on fields -------------------------------------------
+
+// Splitting a u16 into its big-endian bytes and joining them is the identity.
+be16_round_trip: theorem (v: u16) { be16(hi8(v), lo8(v)) == v }
+
+// Joining two bytes and splitting them gives the bytes back.
+be16_split: theorem (hi: u8, lo: u8) { hi8(be16(hi, lo)) == hi && lo8(be16(hi, lo)) == lo }
+
+// A byte swap is an involution.
+swap16_involution: theorem (v: u16) { swap16(swap16(v)) == v }
+
+// The flag word carries every field of a header and nothing in the
+// reserved bits, for every header whose 4-bit fields are in range.
+flags_round_trip: theorem (h: Header) {
+  w: u16 = pack_flags(h)
+  !(h.opcode < u8(16) && h.rcode < u8(16)) || (
+    flag_opcode(w) == h.opcode && flag_rcode(w) == h.rcode && flag_reserved(w) == u16(0) &&
+    ((w & 0x8000) != u16(0)) == h.response && ((w & 0x0400) != u16(0)) == h.authoritative &&
+    ((w & 0x0200) != u16(0)) == h.truncated && ((w & 0x0100) != u16(0)) == h.recursion_desired &&
+    ((w & 0x0080) != u16(0)) == h.recursion_available)
+}
+
+// The theorem a codec author wants: decode(encode(h)) == h through bytes.
+header_round_trip: theorem (h: Header) {
+  buf: [12]u8
+  wrote: Bool = encode_header(span(&buf), h) ? | .Ok(n) => n == u32(12) | .Err(e) => false
+  back: Bool = decode_header(view(&buf)) ? | .Ok(d) => d == h | .Err(e) => false
+  !(h.opcode < u8(16) && h.rcode < u8(16)) || (wrote && back)
+}
+
+// --- 2. Bounds -----------------------------------------------------------
+
+// A range that fits never wraps, and its last byte is inside the buffer.
+fits_is_safe: theorem (length: u32, offset: u32, width: u32) {
+  !(fits(length, offset, width) && width > u32(0)) ||
+    (offset + width >= offset && offset + width <= length && offset + (width - u32(1)) < length)
+}
+
+// The label walker never claims more bytes than the buffer holds
+// (stated over every two-byte message).
+scan_within_input: theorem (b0: u8, b1: u8) {
+  buf: [2]u8 = [2]u8{ b0, b1 }
+  scan_name(view(&buf), u32(0)) ? | .Ok(s) => s.wire <= u32(2) && s.wire >= u32(1) | .Err(e) => true
+}
+
+// --- 3. Length arithmetic ------------------------------------------------
+
+// A legal presentation name (at most 253 bytes) gives a legal wire name,
+// and a one-question query never exceeds 271 bytes; nothing wraps.
+query_size_bounded: theorem (dotted: u32) {
+  !(dotted <= u32(253)) ||
+    (name_wire_size(dotted) <= MAX_NAME && name_wire_size(dotted) >= u32(1) &&
+     HEADER_SIZE + question_wire_size(name_wire_size(dotted)) <= u32(271))
+}
+
+// Padding is always a multiple of four...
+pad4_aligned: theorem (n: u32) { (pad4(n) & 0x3) == u32(0) }
+
+// ...and, away from the top of the range, adds fewer than four bytes.
+pad4_bounds: theorem (n: u32) { !(n <= u32(0xFFFFFFFC)) || (pad4(n) >= n && pad4(n) - n < u32(4)) }
+
+// --- 4. Deliberately false ----------------------------------------------
+
+// Without the range hypothesis the padded length wraps to zero.
+pad4_never_shrinks: theorem (n: u32) { pad4(n) >= n }
+
+// --- 5. The same round trip over the pure core --------------------------
+
+// decode(encode(h)) == h, field by field (record `==` on a local is
+// outside the bit-level subset: "the aggregate d in scalar position").
+header_core_round_trip: theorem (h: Header) {
+  d: Header = header_of_bytes(header_bytes(h))
+  !(h.opcode < u8(16) && h.rcode < u8(16)) ||
+    (d.id == h.id && d.response == h.response && d.opcode == h.opcode && d.authoritative == h.authoritative &&
+     d.truncated == h.truncated && d.recursion_desired == h.recursion_desired &&
+     d.recursion_available == h.recursion_available && d.rcode == h.rcode && d.qdcount == h.qdcount &&
+     d.ancount == h.ancount && d.nscount == h.nscount && d.arcount == h.arcount)
+}
+
+// encode(decode(bytes)) == bytes for every 12 bytes whose reserved bits
+// are zero: the codec loses nothing. The packed wire record supplies the
+// 96 bits.
+header_bytes_canonical: theorem (w: WireHeader) {
+  b: [12]u8 = [12]u8{
+    hi8(w.id), lo8(w.id), hi8(w.flags), lo8(w.flags), hi8(w.qdcount), lo8(w.qdcount),
+    hi8(w.ancount), lo8(w.ancount), hi8(w.nscount), lo8(w.nscount), hi8(w.arcount), lo8(w.arcount)
+  }
+  e: [12]u8 = header_bytes(header_of_bytes(b))
+  !(flag_reserved(w.flags) == u16(0)) ||
+    (e[0] == b[0] && e[1] == b[1] && e[2] == b[2] && e[3] == b[3] && e[4] == b[4] && e[5] == b[5] &&
+     e[6] == b[6] && e[7] == b[7] && e[8] == b[8] && e[9] == b[9] && e[10] == b[10] && e[11] == b[11])
+}
+
+// The reserved bits of every encoded header are zero.
+header_bytes_reserved_zero: theorem (h: Header) {
+  b: [12]u8 = header_bytes(h)
+  flag_reserved(be16(b[2], b[3])) == u16(0)
+}
+
+// Two 16-bit fields written at a data-dependent offset read back intact
+// and do not disturb each other (a span of a local array, a view of it).
+put16: (dst: [*]u8, offset: u32, v: u16): u32 {
+  dst[offset] = hi8(v)
+  dst[offset + u32(1)] = lo8(v)
+  offset + u32(2)
+}
+get16: (src: []u8, offset: u32): u16 = be16(src[offset], src[offset + u32(1)])
+
+put_get_disjoint: theorem (a: u16, b: u16, off: u32) {
+  buf: [8]u8
+  off <= u32(4) ? {
+    n1: u32 = put16(span(&buf), off, a)
+    n2: u32 = put16(span(&buf), n1, b)
+    get16(view(&buf), off) == a && get16(view(&buf), n1) == b && n2 == off + u32(4)
+  } | true
+}

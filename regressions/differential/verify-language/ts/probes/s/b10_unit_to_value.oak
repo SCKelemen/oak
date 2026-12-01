@@ -1,0 +1,3 @@
+// EXPECT: reject -- unit call result bound to a u32
+g: (): () = {}
+main: (): i32 = { x: u32 = g(); 0 }

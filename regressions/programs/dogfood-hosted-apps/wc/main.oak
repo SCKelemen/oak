@@ -1,0 +1,255 @@
+package main
+
+import("buffer")
+import("bytes")
+import("host")
+import("io")
+import("process")
+import("processnative")
+import("streamnative")
+import("strings")
+
+// The io port's region: [0..64) holds the path, [64..) is the read window.
+path_window: (): u32 = u32(64)
+data_window: (): u32 = u32(65536)
+
+// append_right appends value right-aligned in width columns.
+append_right: (b: strings.TextBuilder, dst: [*]u8, value: u64, width: u32): strings.TextBuilder {
+  digits: u32 = 1
+  v: u64 = value
+  while v >= u64(10) {
+    v = v / u64(10)
+    digits = digits + u32(1)
+  }
+  out: strings.TextBuilder = b
+  pad: u32 = digits < width ? width - digits | u32(0)
+  while pad > u32(0) {
+    out = strings.append_rune(out, dst, u32(32))
+    pad = pad - u32(1)
+  }
+  strings.append_u64(out, dst, value)
+}
+
+// print_counts writes " lines words bytes[ name]\n" to standard output.
+print_counts: (c: Counts, name: []u8): () {
+  line: [96]u8
+  n: u32 = 0
+  {
+    dst: [*]u8 = span(&line)
+    b: strings.TextBuilder = strings.text_builder()
+    b = append_right(b, dst, c.lines, u32(8))
+    b = append_right(b, dst, c.words, u32(8))
+    b = append_right(b, dst, c.bytes, u32(8))
+    n = strings.finish_text(b) ? | .Ok(written) => written | .Err(e) => u32(0)
+  }
+  out: i64 = host.host_stdout()
+  text: []u8 = view(&line)
+  _ = host.host_write_all(out, text[u32(0):n])
+  len(name) > u32(0) ? {
+    _ = host.host_write_all(out, text_literal(" "))
+    _ = host.host_write_all(out, name)
+  } | {}
+  _ = host.host_write_all(out, text_literal("\n"))
+}
+
+// io_one submits one request on file slot 0 and waits for its completion.
+io_one: (ring: [*]io.IoRing, reqs: [*]io.IoRequest, done: [*]io.IoCompletion, mem: [*]u8, op: u32, offset: u64, base: u32, n: u32): io.IoCompletion {
+  _ = io.io_submit(ring, reqs, io.io_request(op, u32(0), offset, base, n, u64(0), false))
+  _ = io.io_wait(ring, reqs, done, mem, u32(1))
+  done[0]
+}
+
+// last_slash returns the index of the last '/' in path, or len(path).
+last_slash: (path: []u8): u32 {
+  found: u32 = len(path)
+  i: u32 = 0
+  while i < len(path) {
+    path[i] == u8(47) ? { found = i } | {}
+    i = i + u32(1)
+  }
+  found
+}
+
+// name_listed reports whether base is one of the NUL-terminated names in
+// listing[0..n).
+name_listed: (listing: []u8, n: u32, base: []u8): Bool {
+  found: Bool = false
+  start: u32 = 0
+  while start < n && !found {
+    end: u32 = start
+    while end < n && listing[end] != u8(0) {
+      end = end + u32(1)
+    }
+    found = bytes.equal(listing[start:end], base)
+    start = end + u32(1)
+  }
+  found
+}
+
+// file_missing asks the port whether path names an existing entry. The
+// port's open creates a missing file (O_RDWR|O_CREAT), and stat needs an
+// open file, so the only read-only question it can answer is "is the base
+// name listed in its directory". Returns 0 when listed, else an io error.
+file_missing: (path: []u8): u32 {
+  ring_state: [1]io.IoRing
+  requests: [4]io.IoRequest
+  completions: [4]io.IoCompletion
+  region: [65600]u8
+  slash: u32 = last_slash(path)
+  has_dir: Bool = slash < len(path)
+  dir_len: u32 = has_dir ? (slash == u32(0) ? u32(1) | slash) | u32(1)
+  base_start: u32 = has_dir ? slash + u32(1) | u32(0)
+  base_start == len(path) || dir_len + u32(1) > path_window() ? { io.io_err_invalid() } | {
+    io.io_open_region(span(&ring_state), span(&region), u32(1))
+    {
+      dst: [*]u8 = span(&region)
+      has_dir ? {
+        i: u32 = 0
+        while i < dir_len {
+          dst[i] = path[i]
+          i = i + u32(1)
+        }
+      } | { dst[0] = u8(46) }
+      dst[dir_len] = u8(0)
+    }
+    listed: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_readdir(), u64(dir_len + u32(1)), u32(0), u32(65600))
+    listed.error != u32(0) ? { listed.error } | {
+      all: []u8 = view(&region)
+      out_start: u32 = dir_len + u32(1)
+      name_listed(all[out_start:out_start + listed.result], listed.result, path[base_start:len(path)]) ? u32(0) | io.io_err_not_found()
+    }
+  }
+}
+
+FileCount: type = struct { counts: Counts, error: u32 }
+
+// count_file counts one named file through the io port. error is 0 on
+// success, else the port's error code (99: the path does not fit).
+count_file: (path: []u8): FileCount {
+  ring_state: [1]io.IoRing
+  requests: [4]io.IoRequest
+  completions: [4]io.IoCompletion
+  region: [65600]u8
+  missing: u32 = len(path) + u32(1) > path_window() ? u32(99) | file_missing(path)
+  missing != u32(0) ? {
+    FileCount { counts: counts_zero(), error: missing }
+  } | {
+    io.io_open_region(span(&ring_state), span(&region), u32(1))
+    {
+      dst: [*]u8 = span(&region)
+      i: u32 = 0
+      while i < len(path) {
+        dst[i] = path[i]
+        i = i + u32(1)
+      }
+      dst[i] = u8(0)
+    }
+    opened: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_open(), u64(0), u32(0), len(path) + u32(1))
+    opened.error != u32(0) ? {
+      FileCount { counts: counts_zero(), error: opened.error }
+    } | {
+      total: Counts = counts_zero()
+      offset: u64 = 0
+      error: u32 = 0
+      more: Bool = true
+      while more {
+        got: io.IoCompletion = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_pread(), offset, path_window(), data_window())
+        got.error != u32(0) ? {
+          error = got.error
+          more = false
+        } | {
+          got.result == u32(0) ? { more = false } | {
+            data: []u8 = view(&region)
+            total = count_chunk(total, data[path_window():path_window() + got.result])
+            offset = offset + u64(got.result)
+          }
+        }
+      }
+      _ = io_one(span(&ring_state), span(&requests), span(&completions), span(&region), io.io_op_close(), u64(0), u32(0), u32(0))
+      FileCount { counts: total, error: error }
+    }
+  }
+}
+
+// wc_stdin counts standard input.
+wc_stdin: (): i32 {
+  cursor_state: [1]buffer.Cursor
+  storage: [65536]u8
+  total: Counts = counts_zero()
+  status: i32 = 0
+  more: Bool = true
+  while more {
+    got: i64 = streamnative.streamnative_fill(span(&cursor_state), span(&storage), streamnative.streamnative_stdin())
+    got <= i64(0) ? {
+      more = false
+      status = got < i64(0) ? 1 | 0
+    } | {
+      {
+        chunk: []u8 = buffer.peek(span(&cursor_state), view(&storage))
+        total = count_chunk(total, chunk)
+      }
+      buffer.reset(span(&cursor_state))
+    }
+  }
+  status == 0 ? { print_counts(total, text_literal("")) } | {
+    _ = host.host_write_all(host.host_stderr(), text_literal("wc: read error on standard input\n"))
+  }
+  status
+}
+
+// wc_files counts each named file and prints a total when there are several.
+wc_files: (inputs: [*]process.Inputs, store: []u8, count: u32): i32 {
+  total: Counts = counts_zero()
+  status: i32 = 0
+  i: u32 = 1
+  while i < count {
+    name: []u8 = process.inputs_arg(inputs, store, i)
+    r: FileCount = count_file(name)
+    r.error == u32(0) ? {
+      print_counts(r.counts, name)
+      total = Counts {
+        lines: total.lines + r.counts.lines,
+        words: total.words + r.counts.words,
+        bytes: total.bytes + r.counts.bytes,
+        in_word: false
+      }
+    } | {
+      err: i64 = host.host_stderr()
+      _ = host.host_write_all(err, text_literal("wc: "))
+      _ = host.host_write_all(err, name)
+      r.error == io.io_err_not_found() ? {
+        _ = host.host_write_all(err, text_literal(": No such file or directory\n"))
+      } | {
+        _ = host.host_write_all(err, r.error == u32(99) ? text_literal(": path longer than the io port's 63 bytes\n") | text_literal(": cannot open for reading (io error "))
+        r.error == u32(99) ? {} | {
+          digits: [16]u8
+          n: u32 = 0
+          {
+            dst: [*]u8 = span(&digits)
+            n = strings.finish_text(strings.append_u64(strings.text_builder(), dst, u64(r.error))) ? | .Ok(written) => written | .Err(e) => u32(0)
+          }
+          text: []u8 = view(&digits)
+          _ = host.host_write_all(err, text[u32(0):n])
+          _ = host.host_write_all(err, text_literal(")\n"))
+        }
+      }
+      status = 1
+    }
+    i = i + u32(1)
+  }
+  count > u32(2) ? { print_counts(total, text_literal("total")) } | {}
+  status
+}
+
+main: (): i32 {
+  inputs_state: [1]process.Inputs
+  arg_store: [8192]u8
+  captured: Bool = processnative.processnative_args(span(&inputs_state), span(&arg_store))
+  captured ? {
+    count: u32 = process.inputs_arg_count(span(&inputs_state))
+    count <= u32(1) ? wc_stdin() | wc_files(span(&inputs_state), view(&arg_store), count)
+  } | {
+    _ = host.host_write_all(host.host_stderr(), text_literal("wc: too many arguments\n"))
+    2
+  }
+}

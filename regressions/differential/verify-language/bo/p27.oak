@@ -1,0 +1,9 @@
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  s: [*]u8 = span(&data)
+  lo: [*]u8 = subslice(s, 0, 2)
+  hi: [*]u8 = subslice(s, 2, 2)
+  lo[0] = 1
+  hi[0] = 2
+  i32(lo[0]) + i32(hi[0])
+}

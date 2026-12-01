@@ -1,0 +1,138 @@
+package main
+
+import("buffer")
+import("bytes")
+import("host")
+import("json")
+import("pagesnative")
+import("process")
+import("processnative")
+import("streamnative")
+import("strings")
+
+// The whole document is held in memory mapped from the host: Oak has no
+// growable collection, and a megabyte array on the stack would not survive
+// a WASI module's default stack.
+doc_capacity: (): u32 = u32(16777216)
+
+// write_u64 writes a decimal number to a descriptor.
+write_u64: (fd: i64, value: u64): () {
+  digits: [24]u8
+  n: u32 = 0
+  {
+    dst: [*]u8 = span(&digits)
+    n = strings.finish_text(strings.append_u64(strings.text_builder(), dst, value)) ? | .Ok(written) => written | .Err(e) => u32(0)
+  }
+  text: []u8 = view(&digits)
+  _ = host.host_write_all(fd, text[u32(0):n])
+}
+
+// fail writes "jsonq: <message>\n" to standard error and returns `status`.
+fail: (message: []u8, status: i32): i32 {
+  err: i64 = host.host_stderr()
+  _ = host.host_write_all(err, text_literal("jsonq: "))
+  _ = host.host_write_all(err, message)
+  _ = host.host_write_all(err, text_literal("\n"))
+  status
+}
+
+// line_of is the 1-based line of byte offset `at`.
+line_of: (src: []u8, at: u32): u32 {
+  line: u32 = 1
+  i: u32 = 0
+  while i < at {
+    src[i] == u8(10) ? { line = line + u32(1) }
+    i = i + u32(1)
+  }
+  line
+}
+
+// read_all fills storage from standard input: the byte count, -1 on a read
+// error, -2 when the input does not fit.
+read_all: (cursor: [*]buffer.Cursor, storage: [*]u8): i64 {
+  total: i64 = 0
+  status: i64 = 0
+  while status == i64(0) {
+    got: i64 = streamnative.streamnative_fill(cursor, storage, streamnative.streamnative_stdin())
+    got > i64(0) ? { total = total + got } | {
+      // 0 means end of input, or a full tail: tell them apart.
+      status = got < i64(0) ? i64(-1) | (buffer.tail_space(cursor, len(storage)) == u32(0) ? i64(-2) | i64(1))
+    }
+  }
+  status < i64(0) ? status | total
+}
+
+// print_value writes the selected value and a newline. With `raw`, a string
+// is written decoded, without its quotes.
+print_value: (value: []u8, raw: Bool): i32 {
+  out: i64 = host.host_stdout()
+  raw && len(value) > u32(0) && value[0] == u8(34) ? {
+    scratch: [65536]u8
+    n: u32 = 0
+    decoded: Bool = false
+    {
+      dst: [*]u8 = span(&scratch)
+      json.json_string_decode(dst, value) ? | .Ok(written) => {
+        n = written
+        decoded = true
+      } | .Err(e) => {}
+    }
+    decoded ? {
+      text: []u8 = view(&scratch)
+      _ = host.host_write_all(out, text[u32(0):n])
+      _ = host.host_write_all(out, text_literal("\n"))
+      0
+    } | { fail(text_literal("string too long for -r (64 KiB scratch)"), 1) }
+  } | {
+    _ = host.host_write_all(out, value)
+    _ = host.host_write_all(out, text_literal("\n"))
+    0
+  }
+}
+
+// run validates the document and prints the value at `path`.
+run: (src: []u8, path: []u8, raw: Bool): i32 {
+  parsed: Parsed = document_end(src)
+  !parsed.ok ? {
+    err: i64 = host.host_stderr()
+    _ = host.host_write_all(err, text_literal("jsonq: invalid JSON at byte "))
+    write_u64(err, u64(parsed.next))
+    _ = host.host_write_all(err, text_literal(" (line "))
+    write_u64(err, u64(line_of(src, parsed.next)))
+    _ = host.host_write_all(err, text_literal(")\n"))
+    1
+  } | {
+    found: Found = lookup(src, path)
+    found.found ? print_value(src[found.start:found.end], raw) | fail(text_literal("path not found"), 1)
+  }
+}
+
+main: (): i32 {
+  inputs_state: [1]process.Inputs
+  arg_store: [4096]u8
+  captured: Bool = processnative.processnative_args(span(&inputs_state), span(&arg_store))
+  argc: u32 = captured ? process.inputs_arg_count(span(&inputs_state)) | u32(0)
+  args: []u8 = view(&arg_store)
+  raw: Bool = argc == u32(3) && bytes.equal(process.inputs_arg(span(&inputs_state), args, u32(1)), text_literal("-r"))
+  argc != u32(2) && !raw ? { fail(text_literal("usage: jsonq [-r] <dotted.path> < document.json"), 2) } | {
+    path: []u8 = process.inputs_arg(span(&inputs_state), args, argc - u32(1))
+    mapped: [1]Bool
+    p: c.Ptr = pagesnative.pagesnative_map(doc_capacity(), span(&mapped))
+    !mapped[0] ? { fail(text_literal("cannot map memory for the document"), 1) } | {
+      status: i32 = 0
+      unsafe {
+        doc: Buffer[u8] = c.own[u8](p, doc_capacity())
+        cursor_state: [1]buffer.Cursor
+        got: i64 = read_all(span(&cursor_state), span(&doc))
+        got < i64(0) ? {
+          status = fail(got == i64(-2) ? text_literal("document larger than 16 MiB") | text_literal("read error on standard input"), 1)
+        } | {
+          all: []u8 = view(&doc)
+          status = run(all[u32(0):u32_trunc_u64(u64_bits_i64(got))], path, raw)
+        }
+        _ = pagesnative.pagesnative_unmap(c.disown(doc), doc_capacity())
+      }
+      status
+    }
+  }
+}

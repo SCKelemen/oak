@@ -1,0 +1,51 @@
+package main
+
+Head: type = u32 where value < u32(8)
+Len: type = u32 where value <= u32(8)
+
+Ring: type = struct { buf: [8]u32, head: Head, len: Len }
+Popped: type = | Got: u32 | Empty
+
+ring_new: (): Ring = Ring { buf: [8]u32{ 0, 0, 0, 0, 0, 0, 0, 0 }, head: Head(u32(0)), len: Len(u32(0)) }
+
+push: (r: [*]Ring, v: u32): Bool = {
+  n: u32 = r[0].len
+  h: u32 = r[0].head
+  n < u32(8) ? {
+    r[0].buf[Head((h + n) & u32(7))] = v
+    r[0].len = Len(n + u32(1))
+    true
+  } | false
+}
+
+pop: (r: [*]Ring): Popped = {
+  n: u32 = r[0].len
+  h: Head = r[0].head
+  n > u32(0) ? {
+    v: u32 = r[0].buf[h]
+    r[0].head = Head((h + u32(1)) & u32(7))
+    r[0].len = Len(n - u32(1))
+    .Got(v)
+  } | .Empty
+}
+
+is_got: (p: Popped, want: u32): Bool = p ? | .Got(x) => x == want | .Empty => false
+
+// With refined fields the invariant is the parameter's type: no hypothesis to write.
+fifo_two: theorem (r: Ring, a: u32, b: u32) {
+  box: [1]Ring = [1]Ring{ r }
+  ok1: Bool = push(span(&box), a)
+  ok2: Bool = push(span(&box), b)
+  g1: Popped = pop(span(&box))
+  g2: Popped = pop(span(&box))
+  h1: Bool = is_got(g1, a)
+  h2: Bool = is_got(g2, b)
+  r.len != u32(0) || (ok1 && ok2 && h1 && h2)
+}
+
+main: (): i32 = {
+  box: [1]Ring = [1]Ring{ ring_new() }
+  ok: Bool = push(span(&box), u32(41))
+  got: Popped = pop(span(&box))
+  is_got(got, u32(41)) && ok ? 0 | 1
+}

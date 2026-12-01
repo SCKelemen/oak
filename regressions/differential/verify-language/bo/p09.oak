@@ -1,0 +1,12 @@
+dangle: (buf: []u8, flag: Bool): []u8 {
+  flag ? {
+    local: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+    return view(&local)
+  }
+  buf
+}
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 10, 20, 30, 40 }
+  f: []u8 = dangle(view(&data), true)
+  i32(f[0])
+}

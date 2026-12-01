@@ -101,11 +101,11 @@ func newEditCommand() *clix.Command {
 	cmd := clix.NewCommand("edit")
 	cmd.Short = "rewrite oak.mod directives"
 	cmd.Usage = "oak mod edit [--require p@v] [--droprequire p] [--replace p=>dir] [--dropreplace p] [--module-version v] [--profile p] [dir]"
-	cmd.Long = "Each flag may repeat; the edits apply in command-line order, and the result must parse before oak.mod is rewritten."
+	cmd.Long = "Each flag may repeat; the edits apply in command-line order, and the result must parse before oak.mod is rewritten. A pinned requirement (a require line with an archive URL and digest) keeps its line when --require names the version it states and is refused at another version; only --droprequire drops a pin, and it says so."
 	var dir string
 	var edits []edit
 	for _, f := range []struct{ name, usage string }{
-		{"require", "add or replace the requirement path@version"},
+		{"require", "add the requirement path@version, or set the version of an unpinned one"},
 		{"droprequire", "drop the require (and replace) of a path"},
 		{"replace", "set a replace path=>dir"},
 		{"dropreplace", "drop the replace of a path"},

@@ -1,0 +1,11 @@
+seen: u64
+tick: (k: u64): u64 {
+  seen = seen * u64(10) + k
+  k
+}
+pub deep: (k: u64): u64 = tick(k) + u64(0)
+pub pair: (x: u64, y: u64): u64 = x * u64(10) + y
+main: (): i32 {
+  r: u64 = pair(deep(1), tick(2))
+  seen == u64(12) && r == u64(12) ? 0 | 1
+}

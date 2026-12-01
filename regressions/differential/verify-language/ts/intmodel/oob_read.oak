@@ -1,0 +1,8 @@
+// EXPECT: reject -- out-of-bounds READ from safe code: signed index, upper-bound-only guard
+P: type = struct { secret: [4]u8, open: [4]u8 }
+minus: (k: i32): i32 = k - 2
+read: (p: P, i: i32): u8 = i < 4 ? p.open[i] | 0
+main: (): i32 = {
+  p: P = P { secret: [10, 20, 30, 77], open: [1, 2, 3, 4] }
+  i32(read(p, minus(1)))
+}

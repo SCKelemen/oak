@@ -1,0 +1,7 @@
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  w := view(&data)
+  before: u8 = w[0]
+  data[0] = 9
+  i32(w[0]) - i32(before)
+}

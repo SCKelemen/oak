@@ -1,0 +1,10 @@
+Bytes: type = []u8
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  v: Bytes = view(&data)
+  before: u8 = v[0]
+  data[0] = 9
+  s: [*]u8 = span(&data)
+  s[0] = 77
+  i32(v[0]) - i32(before)
+}

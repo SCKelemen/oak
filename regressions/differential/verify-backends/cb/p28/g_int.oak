@@ -1,0 +1,5 @@
+int: u32 = 40
+main: (): i32 {
+  x: u32 = int + u32(2)
+  i32_bits_u32(x)
+}

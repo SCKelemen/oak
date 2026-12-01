@@ -1,0 +1,2 @@
+// EXPECT: reject -- integer literal compared with f32 (20-types 11.3.2)
+main: (): i32 = { x: f32 = 1.0; (x == 1) ? 1 | 0 }

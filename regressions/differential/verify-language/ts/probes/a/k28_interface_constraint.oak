@@ -1,0 +1,6 @@
+// EXPECT: accept -- an interface-constrained generic over a method receiver
+Shape: interface = { area: () -> u32 }
+Sq: type = struct { side: u32 }
+fn (s: Sq) area(): u32 = s.side * s.side
+measure[T: Shape]: (v: T): u32 = v.area()
+main: (): i32 = { q: Sq = Sq { side: 3 }; measure(q) == 9 ? 0 | 1 }

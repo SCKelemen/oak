@@ -1,0 +1,4 @@
+// EXPECT: reject -- a variadic function passed to a higher-order parameter of fixed arity (T1 site)
+total: (base: u32, rest: ...u32) -> u32 = base + len(rest)
+apply: (f: (u32, []u32) -> u32, xs: []u32): u32 = f(7, xs)
+main: (): i32 = { xs: [2]u32 = [1, 2]; i32_bits_u32(apply(total, view(&xs))) }

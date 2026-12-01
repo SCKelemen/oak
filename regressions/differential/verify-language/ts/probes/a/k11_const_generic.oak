@@ -1,0 +1,8 @@
+// EXPECT: accept -- const parameters inferred from array lengths and given explicitly
+sum[N: u32]: (v: [N]u32): u32 {
+  t: u32 = 0
+  i: u32 = 0
+  while i < N { t = t + v[i]; i = i + 1 }
+  t
+}
+main: (): i32 = { a: [3]u32 = [1, 2, 3]; b: [5]u32 = [1, 1, 1, 1, 1]; (sum(a) == 6 && sum[5](b) == 5) ? 0 | 1 }

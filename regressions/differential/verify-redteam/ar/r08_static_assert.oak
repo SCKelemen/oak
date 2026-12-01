@@ -1,0 +1,4 @@
+R: type = struct { a: u8, b: u32 }
+static_assert(size_of[R]() == u32(999))
+static_assert(u32(1) == u32(2))
+main: (): i32 = 0

@@ -1,0 +1,3 @@
+// EXPECT: reject -- explicit const argument that disagrees with the array length
+sum[N: u32]: (v: [N]u32): u32 = v[0]
+main: (): i32 = { a: [3]u32 = [1, 2, 3]; _ = sum[4](a); 0 }
