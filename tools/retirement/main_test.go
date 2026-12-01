@@ -15,7 +15,9 @@ import (
 // and a theorem added to the tree must not fail a test.
 
 // fixture is a small tree with one of everything the command counts, and
-// beside each a text that only looks like it.
+// beside each a text that only looks like it. A test writes it to a
+// directory of its own: as files of the repository its Lean and its Oak
+// would be counted with the tree's.
 var fixture = map[string]string{
 	// Seven theorems, among lines that only look like one: in comments, in
 	// strings and in a macro's quotation, and words that begin like one.
