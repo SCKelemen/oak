@@ -1,0 +1,21 @@
+A: type =
+  | None
+  | One: i32
+
+B: type =
+  | None
+  | Two: i32
+
+fa: (a: A): i32 = a ?
+  | .None -> 1
+  | .One(n) -> n
+
+fb: (b: B): i32 = b ?
+  | .None -> 2
+  | .Two(n) -> n
+
+main: (): i32 {
+  a: A = .None
+  b: B = .None
+  fa(a) * 10 + fb(b)
+}

@@ -1,0 +1,12 @@
+Shape: type =
+  | Circle: i32
+  | Empty
+
+f: (s: Shape): i32 = s ?
+  | .Circle(r) -> r
+  | .Nope -> 7
+
+main: (): i32 {
+  s: Shape = .Empty
+  f(s)
+}

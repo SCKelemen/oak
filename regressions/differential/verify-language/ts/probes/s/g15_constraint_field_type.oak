@@ -1,0 +1,5 @@
+// EXPECT: reject -- field present with the wrong type (u32 x where f32 is required)
+XY: type = { x: f32, y: f32 }
+length2[T: XY]: (value: T): f32 = value.x * value.x + value.y * value.y
+Q: type = struct { x: u32, y: f32 }
+main: (): i32 = { p: Q = Q { x: 3, y: 4.0 }; _ = length2(p); 0 }

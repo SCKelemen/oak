@@ -75,6 +75,16 @@ ap_bit_level_skeleton: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x74656C656B73206C), u64(0x28206E6F), u32(12))
 }
 
+// "by word-level normalization (both sides reduce to one polynomial
+// modulo 2^w)", the Go ladder's text (asm/theorem.go).
+ap_word_level: (le: Lem, ew: [*]u32): () {
+  ap_lits(le, ew, u64(0x2D64726F77207962), u64(0x6F6E206C6576656C), u32(16))
+  ap_lits(le, ew, u64(0x74617A696C616D72), u64(0x746F6228206E6F69), u32(16))
+  ap_lits(le, ew, u64(0x2073656469732068), u64(0x7420656375646572), u32(16))
+  ap_lits(le, ew, u64(0x6F7020656E6F206F), u64(0x6C61696D6F6E796C), u32(16))
+  ap_lits(le, ew, u64(0x206F6C75646F6D20), u64(0x29775E32), u32(12))
+}
+
 ap_bdd_nodes: (le: Lem, ew: [*]u32): () {
   ap_lits(le, ew, u64(0x646F6E2044444220), u64(0x7365), u32(10))
 }
@@ -659,6 +669,12 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
     sb_dec(le, ew, u64(NONE - n0))
     ap_close(le, ew)
   } | {
+  word_level_in_oak(lw, b0, n0) ? {
+    // The forms decide it (word.oak): no diagram, and no clauses to
+    // certify, as the Go ladder's word-level rows.
+    kind = ROW_DECIDED
+    ap_word_level(le, ew)
+  } | {
     // The bit level: the other orders when they apply, then the race.
     n1: u32 = reorder_in_oak(lw, work_raw, b0, b1, n0, sx, ORDER_BLOCKS)
     n2: u32 = reorder_in_oak(lw, work_raw, b0, b2, n0, sx, ORDER_CONTROL)
@@ -753,7 +769,7 @@ decide_serialized: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, wo
         ap_cert_none(le, ew)
       } } } }
     } } }
-  } } }
+  } } } }
   kind
 }
 
@@ -896,7 +912,8 @@ prove_file_contents: (file_bytes: [*]u8, nbytes: u32, cases: u32, budget: u32, l
   // the file is parsed again with.
   nwords: u32 = (nbytes + GEN_MAX + u32(3)) / u32(4)
   words_raw: c.Ptr = malloc(c.Size((nwords + u32(1)) * u32(4)))
-  par: Par = par_layout()
+  // Sized for the source with its generated obligations.
+  par: Par = par_layout_for(nbytes + GEN_MAX)
   par_raw: c.Ptr = malloc(c.Size(par.total * u32(4)))
   arena_words: u32 = (nbytes + GEN_MAX) * u32(16) + u32(16384)
   arena_raw: c.Ptr = malloc(c.Size(arena_words * u32(4)))

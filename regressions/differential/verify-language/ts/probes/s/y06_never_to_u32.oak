@@ -1,0 +1,2 @@
+// EXPECT: reject -- fabricating a u32 from a zero-initialized never (never <= T makes this type-check if y04 is accepted)
+main: (): i32 = { n: never; x: u32 = n; i32_bits_u32(x) }

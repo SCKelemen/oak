@@ -1,0 +1,17 @@
+mark: (s: [*]u8, id: u32): u8 {
+  (id < u32(16)) ?
+    | true => {
+        s[id] = u8(1)
+        u8(1)
+      }
+    | false => u8(0)
+}
+
+main: (): i32 {
+  storage: [16]u8
+  s: [*]u8 = span(&storage)
+  x: u32 = u32(0)
+  r: u8 = mark(s, u32(3))
+  (r == u8(1)) ? { x = u32(1) } | { x = u32(2) }
+  (s[3] == u8(1) && x == u32(1)) ? 50 | 1
+}

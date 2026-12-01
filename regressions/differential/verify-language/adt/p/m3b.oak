@@ -1,0 +1,5 @@
+json: tag = { name: string, omit: Bool }
+User: type = struct {
+  id(jsn: "user_id"): u64
+}
+main: (): i32 = 1

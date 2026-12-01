@@ -1,0 +1,7 @@
+// A measured constant is any value of its range, 1 to 16, not the 4
+// written beside it.
+// theorem: t
+// go: open
+TILE: u32 (measured: 1, 16) = 4
+t: theorem (x: u32) { x == x && TILE == u32(4) }
+main: (): i32 = 0

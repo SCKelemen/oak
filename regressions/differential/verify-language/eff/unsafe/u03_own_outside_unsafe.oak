@@ -1,0 +1,5 @@
+c_malloc: (n: c.Size): c.Ptr effects { Memory.Allocate } = c.extern("malloc")
+main: (): i32 {
+  b: Buffer[u8] = c.own[u8](c_malloc(c.Size(u32(16))), u32(16))
+  i32(0)
+}

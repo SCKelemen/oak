@@ -1,0 +1,39 @@
+package mathlib
+
+// 1. midpoint lies between its arguments (the reason it exists: (a + b) / 2
+//    would wrap).
+midpoint_between: theorem (a: u32, b: u32) {
+  min_u32(a, b) <= midpoint(a, b) && midpoint(a, b) <= max_u32(a, b)
+}
+
+// 2. clamp lands inside a well-formed range.
+clamp_in_range: theorem (x: u32, lo: u32, hi: u32) {
+  !(lo <= hi) || (lo <= clamp(x, lo, hi) && clamp(x, lo, hi) <= hi)
+}
+
+// 3. gcd is symmetric.
+gcd_commutes: theorem (a: u32, b: u32) { gcd(a, b) == gcd(b, a) }
+
+// 3b. The same claim over a domain small enough to enumerate.
+gcd_commutes_u8: theorem (a: u8, b: u8) { gcd(u32(a), u32(b)) == gcd(u32(b), u32(a)) }
+
+// 3c. gcd divides both arguments (again only over the enumerable domain).
+gcd_divides_u8: theorem (a: u8, b: u8) {
+  gcd(u32(a), u32(b)) == u32(0) ? (a == u8(0) && b == u8(0)) | (u32(a) % gcd(u32(a), u32(b)) == u32(0) && u32(b) % gcd(u32(a), u32(b)) == u32(0))
+}
+
+// 4. abs_diff is symmetric, and min + max is the sum (in wrapping arithmetic).
+abs_diff_symmetric: theorem (a: u32, b: u32) { abs_diff(a, b) == abs_diff(b, a) }
+min_max_sum: theorem (a: u32, b: u32) { min_u32(a, b) + max_u32(a, b) == a + b }
+
+// 5. The generic structure, stated at u32: an interval built from two bounds
+//    contains both, and a hull contains what either argument contains.
+interval_holds_bounds: theorem (a: u32, b: u32) {
+  interval_contains[u32](interval_of[u32](a, b), a) && interval_contains[u32](interval_of[u32](a, b), b)
+}
+hull_covers: theorem (a: u32, b: u32, c: u32, d: u32, x: u32) {
+  !interval_contains[u32](interval_of[u32](a, b), x) || interval_contains[u32](interval_hull[u32](interval_of[u32](a, b), interval_of[u32](c, d)), x)
+}
+
+// 6. A false claim, to see a refutation: the textbook midpoint wraps.
+midpoint_is_naive: theorem (a: u32, b: u32) { midpoint(a, b) == (a + b) / u32(2) }

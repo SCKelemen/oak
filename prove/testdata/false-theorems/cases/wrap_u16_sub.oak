@@ -1,0 +1,5 @@
+// Unsigned subtraction wraps: at x = 0 the difference is 65535.
+// theorem: t
+// go: refuted
+t: theorem (x: u16) { x - u16(1) < x }
+main: (): i32 = 0

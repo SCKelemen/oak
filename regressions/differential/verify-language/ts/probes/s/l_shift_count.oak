@@ -1,0 +1,2 @@
+// EXPECT: reject -- constant shift count reaching the width
+main: (): i32 = { x: u8 = 1; y: u8 = x << 8; 0 }

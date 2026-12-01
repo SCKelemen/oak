@@ -1,0 +1,11 @@
+wide_cmp: theorem () {
+  x := 128
+  b: i8 = 1
+  x > b
+}
+
+main: (): i32 = {
+  x := 128
+  b: i8 = 1
+  x > b ? 0 | 7
+}

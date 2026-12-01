@@ -1,0 +1,5 @@
+// EXPECT: reject -- any as a generic argument of a value type
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = { o: Option[any] = .None; 0 }

@@ -1,0 +1,2 @@
+// EXPECT: reject -- redeclaration in the same scope
+main: (): i32 = { x: i32 = 1; x: i32 = 2; x }

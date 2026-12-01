@@ -1,0 +1,14 @@
+BIG: u16 = 999
+Slot: type = u16 where value < u16(4)
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+get: (i: Slot): u8 = TABLE[i]
+Rec: type = struct { p: Slot, q: Slot }
+main: (): i32 {
+  recs: [1]Rec = [1]Rec{ Rec { p: Slot(1), q: Slot(2) } }
+  true ? {
+    sp: [*]Rec = span(&recs)
+    s: [*]u16 = span_as[u16](sp)
+    s[0] = BIG
+  }
+  i32(get(recs[0].p))
+}

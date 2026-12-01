@@ -1,0 +1,20 @@
+B17: type = struct {
+  packed: [16]u8
+  scale: u8
+}
+
+make: (k: u8) -> B17 {
+  block: B17
+  block.scale = k
+  i: u32 = u32(0)
+  while i < u32(16) {
+    block.packed[i] = u8_trunc_u32(i) + k
+    i = i + u32(1)
+  }
+  block
+}
+
+main: () -> i32 = {
+  b: B17 = make(u8(3))
+  i32_bits_u32(u32(b.packed[5]) + u32(b.scale))
+}

@@ -1,0 +1,6 @@
+// EXPECT: reject -- int (32-bit) compared with i8: if accepted the comparison must be at int width (300 > 1)
+main: (): i32 = {
+  x := 300
+  b: i8 = 1
+  x > b ? 0 | 9
+}

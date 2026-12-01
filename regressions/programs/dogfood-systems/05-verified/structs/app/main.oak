@@ -1,0 +1,38 @@
+package main
+
+// A closed program over the ring buffer and the block pool, for the
+// native and verified lanes: no externs, no host hook, no globals.
+
+import(std)
+import("example.com/structs/ring")
+import("example.com/structs/pool")
+
+ring_demo: (): u32 {
+  store: [1]ring.Ring[u8, 4]
+  r: [*]ring.Ring[u8, 4] = span(&store)
+  a: ring.PushResult = ring.push(r, u8(10))
+  b: ring.PushResult = ring.push(r, u8(20))
+  dropped: Bool = ring.push_overwrite(r, u8(30))
+  x: u8 = option_or[u8](ring.pop(r), u8(0))
+  y: u8 = option_or[u8](ring.pop(r), u8(0))
+  u32(x) + u32(y) + ring.length(r) + ring.slot(u32(3), u32(2), u32(4)) + ring.advance(u32(3), u32(4))
+}
+
+pool_demo: (): u32 {
+  arena: [32]u8
+  map: [4]u8
+  state: [1]pool.Pool
+  p: [*]pool.Pool = span(&state)
+  storage: [*]u8 = span(&arena)
+  used: [*]u8 = span(&map)
+  blocks: u32 = pool.init(p, storage, used, u32(8)) ? | .Ok(n) => n | .Err(e) => u32(0)
+  first: u32 = pool.alloc(p, storage, used) ? | .Ok(b) => b.index | .Err(e) => u32(99)
+  second: u32 = pool.alloc(p, storage, used) ? | .Ok(b) => b.index | .Err(e) => u32(99)
+  live: u32 = pool.free(p, storage, used, pool.Block { index: first }) ? | .Ok(n) => n | .Err(e) => u32(99)
+  blocks * u32(100) + second * u32(10) + live + pool.capacity_of(u32(32), u32(8)) + pool.offset_of_block(u32(3), u32(8))
+}
+
+main: (): i32 {
+  // ring: 10 + 20 + 1 + 1 + 0 = 32; pool: 400 + 10 + 1 + 4 + 24 = 439
+  ring_demo() == u32(32) && pool_demo() == u32(439) ? 42 | 1
+}

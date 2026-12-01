@@ -1,0 +1,6 @@
+// 2^64 - 1 - x has its top bit set, so a shift right by 63 leaves 1, not
+// 0.
+// theorem: f_big_shr
+// go: refuted
+// probe: prove-engine/bat/c_sign.oak
+f_big_shr: theorem (x: u8) { ((u64(0xFFFFFFFFFFFFFFFF) - u64(x)) >> u64(63)) == u64(0) }

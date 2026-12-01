@@ -1,0 +1,5 @@
+// The least i8 has no absolute value: -(-128) is -128.
+// theorem: f_abs_nonneg
+// go: refuted
+// probe: prove-engine/bat/a_wrap.oak
+f_abs_nonneg: theorem (x: i8) { (x < i8(0) ? -x | x) >= i8(0) }

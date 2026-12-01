@@ -1,0 +1,2 @@
+// EXPECT: reject -- bitwise on signed operands (10-syntax 3b)
+main: (): i32 = { a: i32 = 6; b := a & 3; 0 }

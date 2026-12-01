@@ -1,0 +1,2 @@
+// EXPECT: reject -- f32 + f64 without an explicit widening (record what the checker does)
+main: (): i32 = { x: f32 = 1.0; y: f64 = 2.0; z := x + y; 0 }

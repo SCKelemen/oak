@@ -1,11 +1,58 @@
-# Regression corpus of the v1 readiness review
+# Regression suites of the v1 readiness review
 
-This directory holds reproductions of the findings of the v1 readiness review
-(`docs/notes/v1-review-2026-11/`) and of defects found since, one small Oak
-program per case, and a ledger of the cases that still fail. It is row A18 of the road map
-(`docs/notes/v1-roadmap-2026-11.md`): "the review's probe sets committed as
-regression suites". The road map closes a finding "when its reproduction is in
-a regression suite and passes on `specification`"; this is that suite.
+Three suites of programs live here. Each is a test of this Go package, and
+each drives the `oak` command from outside, as a user does.
+
+| Suite | Holds | What a pass says | Takes |
+| --- | --- | --- | --- |
+| The corpus (this page) | `cases/`: one small program per finding of the review (`docs/notes/v1-review-2026-11/`) or defect found since, with a header that states the **correct** behavior on each lane. `ledger.txt`: the lanes that still fail. | Oak does what is right, case by case. | About a minute. |
+| The nine programs ([programs/README.md](programs/README.md)) | `programs/`: four hosted applications and five systems programs that two reviewers wrote against the language from outside, as they wrote them. | Real programs build, pass their tests and run. | About fifteen seconds. |
+| The result differential ([differential/README.md](differential/README.md)) | `differential/`: 1,015 single-file programs of the reviewers, and `expected.tsv`, which records what the compiler does **today** with each of them and with each case of the corpus. | A change alters the programs it is about, and no others. | About two minutes at four jobs, five on a busy host. On request. |
+
+```sh
+go test ./regressions                                   # the corpus and the nine programs
+OAK_REGRESSIONS_DIFFERENTIAL=1 go test ./regressions -run TestDifferential -count=1 -timeout 60m
+```
+
+The times are those of a 16-core darwin/arm64 host with other work on it.
+
+The corpus and the differential are not two of the same thing. A case of
+the corpus states what is right, and a lane that does not do it is a
+failure or a line of the ledger. A line of the differential states what the
+compiler does, right or wrong, and fails when that changes.
+
+The suites are item 3 of "What to do first" in the road map
+(`docs/notes/v1-roadmap-2026-11.md` section 5; rows A18 and A21). Until CI
+gives a verdict on each commit, they are the gate, run by hand: run all
+three before pushing a change to the checker, the borrow checker, lowering,
+the inliner, the C emitter or the module loader. Build the compiler once
+and name it, so the three test the same one:
+
+```sh
+go build -o build/oak .
+OAK_REGRESSIONS_OAK=$PWD/build/oak go test ./regressions -count=1
+OAK_REGRESSIONS_OAK=$PWD/build/oak OAK_REGRESSIONS_DIFFERENTIAL=1 go test ./regressions -run TestDifferential -count=1 -timeout 60m
+```
+
+## When a suite fails
+
+| Suite | A failure is | What to do |
+| --- | --- | --- |
+| The corpus | A lane that is not in the ledger failed: a regression, or a new case without its ledger line. | Repair the compiler. A line is never added to the ledger to quiet a lane that used to pass ("The ledger", below). |
+| The nine programs | A step of a program failed: a build, the number of tests that pass, an exit status. | Repair the compiler. A program is not edited to pass ([programs/README.md](programs/README.md), "When a step fails"). |
+| The result differential | A program's result is not its line of `expected.tsv`. | Decide, program by program, whether the change is about that program. If it is, record the new line and say why in the pull request; if it is not, the change has a defect ([differential/README.md](differential/README.md), "When a line changes"). |
+
+A step that hit a time limit on a loaded machine is run again alone before
+it is believed. A test that is skipped says why with `go test -v`: a lane or
+a step that needs a tool this host lacks.
+
+## The corpus
+
+The corpus holds reproductions of the findings of the v1 readiness review
+and of defects found since, one small Oak program per case, and a ledger of
+the cases that still fail. The road map closes a finding "when its
+reproduction is in a regression suite and passes on `specification`"; the
+corpus is that suite.
 
 | File | Content |
 | --- | --- |
@@ -19,10 +66,12 @@ A case states what Oak must do, never what the compiler does today. A case
 that fails today is in the ledger; when the fix lands the case passes and its
 ledger lines are deleted. From then on the case guards the fix.
 
+The rest of this page is about the corpus.
+
 ## Running
 
 ```sh
-go test ./regressions                              # everything
+go test ./regressions -run TestCorpus              # every case
 go test ./regressions -run 'TestCorpus/c-backend'  # one report's cases
 go test ./regressions -run 'TestCorpus/c-backend/01-store-index-once/sanitize' -v
 go test ./regressions -run TestCorpusFiles         # headers and ledger only, no compiler
@@ -44,6 +93,10 @@ lane.
 | `OAK_REQUIRE_REGRESSION_LANES=1` | A lane that cannot run because a tool is missing fails the test instead of being skipped. CI sets it. It does not apply to the `native` lane on a host that is not AArch64: no tool is missing there. |
 | `OAK_REGRESSIONS_TIMEOUT=90s` | The time limit of one case (default 5 minutes). |
 | `OAK_REGRESSIONS_KEEP=dir` | Keep every case's files there: the copied source, the emitted C, the binaries. |
+
+`OAK_REGRESSIONS_OAK`, `OAK_REQUIRE_REGRESSION_LANES` and
+`OAK_REGRESSIONS_KEEP` are read by the other two suites as well; the rest
+are the corpus's.
 
 A release gate that checks a built archive runs
 `OAK_REGRESSIONS_OAK=<the archived oak> OAK_REGRESSIONS_STRICT=1 OAK_REQUIRE_REGRESSION_LANES=1 go test ./regressions -run TestCorpus -count=1`.

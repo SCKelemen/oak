@@ -1,0 +1,3 @@
+// EXPECT: reject -- infinite-size struct
+List: type = struct { head: u32, tail: List }
+main: (): i32 = { l: List; 0 }

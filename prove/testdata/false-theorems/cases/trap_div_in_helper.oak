@@ -1,0 +1,8 @@
+// The division is in a function the theorem calls, and traps there at
+// d = 0.
+// theorem: t
+// go: refuted
+// detail: traps
+div_h: (a: u32, b: u32): u32 = a / b
+t: theorem (x: u32, d: u32) { div_h(x, d) <= x }
+main: (): i32 = 0

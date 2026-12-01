@@ -1,0 +1,4 @@
+Point2: type = struct { x: i32, y: i32 }
+Point3: type = Point2 & { z: i32 }
+static_assert(size_of[Point3]() == u32(4))
+main: (): i32 = 19

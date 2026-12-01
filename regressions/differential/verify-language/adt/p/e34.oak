@@ -1,0 +1,10 @@
+Shape: type =
+  | Circle: i32
+  | Empty
+
+mk: (n: i32): Shape = n > 0 ? .Circle(n) | .Empty
+
+main: (): i32 {
+  mk(0) ?
+    | .Circle(n) -> n
+}

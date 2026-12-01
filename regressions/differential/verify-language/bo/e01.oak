@@ -1,0 +1,7 @@
+main: (): i32 {
+  data: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  v: []u8 = view(&data)
+  n: u8 = v[0]
+  data[0] = n + 1
+  i32(data[0])
+}

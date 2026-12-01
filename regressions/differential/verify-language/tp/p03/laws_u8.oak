@@ -1,0 +1,6 @@
+package main
+
+B: type = struct { v: u8 }
+bsub: (a: B, b: B): B laws { associative } = B { v: a.v - b.v }
+
+main: (): i32 = 0

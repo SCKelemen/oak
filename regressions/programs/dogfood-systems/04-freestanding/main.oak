@@ -1,0 +1,28 @@
+package main
+
+// Firmware-shaped use of the codec: no OS, no libc. The only way out is
+// the host boundary's write hook (a UART on a real board) and main's
+// return value.
+
+import("host")
+import("example.com/firmware/dns")
+
+say: (text: []u8): () {
+  _ = host.host_write_all(host.host_stdout(), text)
+}
+
+main: (): i32 {
+  buf: [64]u8
+  n: u32 = dns.encode_query(span(&buf), u16(0x1234), str_bytes("example.com"), u16(1)) ? | .Ok(wrote) => wrote | .Err(e) => u32(0)
+  whole: []u8 = view(&buf)
+  msg: []u8 = subslice(whole, u32(0), n)
+  header_ok: Bool = dns.decode_header(msg) ? | .Ok(h) => h.id == u16(0x1234) && h.qdcount == u16(1) | .Err(e) => false
+  question_ok: Bool = dns.decode_question(msg, dns.HEADER_SIZE) ? | .Ok(q) => q.labels == u32(2) && q.next == n | .Err(e) => false
+  n == u32(29) && header_ok && question_ok ? {
+    say(str_bytes("dns: ok\n"))
+    0
+  } | {
+    say(str_bytes("dns: FAILED\n"))
+    1
+  }
+}

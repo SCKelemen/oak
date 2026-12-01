@@ -367,7 +367,7 @@ def uuid_v8 (custom : Array UInt8) (dst : Array UInt8) (fuel : Nat) : Option (Re
   pure (r1, dst)
 
 def uuid_rotl32 (x : UInt32) (n : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure ((x <<< n) ||| (x >>> ((32 : UInt32) - n)))
+  pure ((x <<< (n &&& (31 : UInt32))) ||| (x >>> (((32 : UInt32) - n) &&& (31 : UInt32))))
 
 def uuid_name_block.loop1 (block : Array UInt8) (namespace_ : Array UInt8) (name : Array UInt8) (index : UInt64) (big_endian : Bool) (total : UInt64) (last : Bool) (j : UInt32) : Nat → Option (Array UInt8 × UInt32)
   | 0 => none

@@ -1,0 +1,8 @@
+// EXPECT: reject -- unknown type as a generic argument
+Option[T]: type =
+  | Some: T
+  | None
+main: (): i32 = {
+  x: Option[Strng] = .None
+  0
+}

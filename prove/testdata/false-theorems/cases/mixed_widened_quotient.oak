@@ -1,0 +1,6 @@
+// Dividing before or after widening gives the same quotient, never one
+// more.
+// theorem: f_w_dwid
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_dwid: theorem (x: u32) { u64(x) / u64(7) == u64(x / u32(7)) + u64(1) }

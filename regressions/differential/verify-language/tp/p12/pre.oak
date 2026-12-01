@@ -1,0 +1,25 @@
+package main
+
+// A leading assert is the only way to say "requires".
+div_floor: (a: u32, b: u32): u32 = {
+  assert(b != u32(0))
+  assert(b <= u32(16))
+  a / b
+}
+
+// The caller establishes the precondition; is the callee's check discharged?
+half: (a: u32): u32 = div_floor(a, u32(2))
+
+// A theorem that calls it without the precondition: the trap is an obligation.
+uses_div_bad: theorem (a: u32, b: u32) { div_floor(a, b) <= a }
+uses_div_ok: theorem (a: u32, b: u32) { b == u32(0) || b > u32(16) || div_floor(a, b) <= a }
+
+// Bounded quantifiers as array specifications.
+sorted4: (a: [4]u32): Bool = forall (i: u8, j: u8) { !(i < j && j < u8(4)) || a[u32(i)] <= a[u32(j)] }
+first_is_min: theorem (a: [4]u32) { !sorted4(a) || forall (k: u8) { k >= u8(4) || a[0] <= a[u32(k)] } }
+
+// Using one theorem inside another: it is just a call, inlined.
+lemma_mask: theorem (x: u32) { (x & u32(7)) < u32(8) }
+uses_lemma: theorem (x: u32, y: u32) { !lemma_mask(x) || ((x & u32(7)) + (y & u32(7))) < u32(16) }
+
+main: (): i32 = i32_bits_u32(half(u32(8))) - 4

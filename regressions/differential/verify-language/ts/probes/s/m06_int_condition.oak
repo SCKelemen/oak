@@ -1,0 +1,2 @@
+// EXPECT: reject -- integer used as a positional condition (no truthiness)
+main: (): i32 = { c: u32 = 1; c ? 1 | 2 }

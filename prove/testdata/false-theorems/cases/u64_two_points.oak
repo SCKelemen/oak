@@ -1,0 +1,5 @@
+// False at one pair of values of 2^128.
+// theorem: f_w_one2
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_one2: theorem (x: u64, y: u64) { x + y != u64(0x0123456789ABCDEF) || x != u64(0x1111111111111111) }

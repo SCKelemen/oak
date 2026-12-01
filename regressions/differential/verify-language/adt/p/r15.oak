@@ -1,0 +1,10 @@
+Status: type =
+  | Ok: 200
+  | NotFound: 404
+
+main: (): i32 {
+  s: Status = .NotFound
+  s ?
+    | .Ok -> 1
+    | .NotFound -> 2
+}

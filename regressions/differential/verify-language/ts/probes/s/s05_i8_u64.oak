@@ -1,0 +1,2 @@
+// EXPECT: reject -- i8 < u64
+main: (): i32 = { a: i8 = -1; b: u64 = 1; (a < b) ? 1 | 0 }

@@ -1,0 +1,19 @@
+BIG: u16 = 999
+Slot: type = u16 where value < u16(4)
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+get: (i: Slot): u8 = TABLE[i]
+IDX: u16 = 999
+SINK: u32 = 0
+note: (s: Slot): () { SINK = SINK + u32(get(s)) }
+peek: (i: u16): () {
+  n: u32 = 0
+  while n < u32(1) {
+    defer note(Slot(i))
+    i < u16(4) ? { break }
+    n = n + u32(1)
+  }
+}
+main: (): i32 {
+  peek(IDX)
+  i32_bits_u32(SINK)
+}

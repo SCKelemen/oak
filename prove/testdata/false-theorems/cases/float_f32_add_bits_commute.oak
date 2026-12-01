@@ -1,0 +1,6 @@
+// Which NaN an addition yields is not fixed, so the bits of x + y and of y
+// + x may differ when an operand is a NaN.
+// theorem: f_f_addcomm
+// go: open
+// probe: prove-engine/bat/e_float.oak
+f_f_addcomm: theorem (x: f32, y: f32) { u32_bits_f32(x + y) == u32_bits_f32(y + x) }

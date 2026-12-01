@@ -1,0 +1,19 @@
+Opt[T]: type =
+  | Some: T
+  | None
+
+// nested match inside an arm (the workaround for nested patterns)
+f: (w: Opt[Opt[Bool]]): i32 = w ?
+  | .Some(inner) -> (inner ?
+      | .Some(b) -> (b ? 1 | 2)
+      | .None -> 3)
+  | .None -> 4
+
+main: (): i32 {
+  a: Opt[Opt[Bool]] = .Some(.Some(true))
+  b: Opt[Opt[Bool]] = .Some(.Some(false))
+  c: Opt[Opt[Bool]] = .Some(.None)
+  d: Opt[Opt[Bool]] = .None
+  // expected 1234 -> 210
+  f(a) * 1000 + f(b) * 100 + f(c) * 10 + f(d)
+}

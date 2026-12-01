@@ -1,0 +1,19 @@
+Shape: type =
+  | Circle: i32
+  | Empty
+
+// value-returning function, block arms with trailing values: fine?
+area: (s: Shape, out: [*]i32): i32 {
+  s ?
+    | .Circle(r) => { out[0] = out[0] + r
+                      r }
+    | _ => { out[0] = out[0] + 100
+             0 }
+}
+
+main: (): i32 {
+  acc: [1]i32 = [0]
+  a: i32 = area(.Circle(5), span(&acc))
+  // expected 5 + 5 = 10
+  acc[0] + a
+}

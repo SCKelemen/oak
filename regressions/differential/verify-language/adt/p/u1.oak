@@ -1,0 +1,17 @@
+Opt[T]: type =
+  | Some: T
+  | None
+
+Wrap: type =
+  | W: Opt[Bool]
+  | Z
+
+f: (w: Wrap): i32 = w ?
+  | .W(.Some(true)) -> 1
+  | .Z -> 0
+
+main: (): i32 {
+  a: Wrap = .W(.Some(false))
+  b: Wrap = .W(.None)
+  f(a) + f(b) + 40
+}

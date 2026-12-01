@@ -1,0 +1,8 @@
+package main
+
+import("example.com/hello/geom")
+
+static_assert(size_of[geom.Point]() == u32(8))
+static_assert(offset_of[geom.Point](y) == u32(4))
+
+main: (): i32 = 6

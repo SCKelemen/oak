@@ -1,0 +1,4 @@
+// EXPECT: reject -- AB and BA never substitute for each other
+AB: type = struct { a: u8, b: u8 }
+BA: type = struct { b: u8, a: u8 }
+main: (): i32 = { x: AB = AB { a: 1, b: 2 }; y: BA = x; 0 }

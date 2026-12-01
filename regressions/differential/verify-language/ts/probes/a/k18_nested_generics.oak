@@ -1,0 +1,10 @@
+// EXPECT: accept -- nested generic applications
+Option[T]: type =
+  | Some: T
+  | None
+Pair[A, B]: type = struct { first: A, second: B }
+main: (): i32 = {
+  p: Pair[Option[u8], Pair[u32, Bool]] = Pair { first: .Some(3), second: Pair { first: 9, second: true } }
+  inner: u8 = p.first ? | .Some(v) => v | .None => 0
+  (inner == 3 && p.second.first == 9 && p.second.second) ? 0 | 1
+}

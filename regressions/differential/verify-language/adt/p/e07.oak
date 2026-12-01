@@ -1,0 +1,18 @@
+Opt[T]: type =
+  | Some: T
+  | None
+
+f: (w: Opt[i32]): i32 = w ?
+  | .Some(n) -> n
+  | .None -> 0
+  | _ -> 99
+
+g: (b: Bool): i32 = b ?
+  | true -> 1
+  | false -> 2
+  | _ -> 3
+
+main: (): i32 {
+  a: Opt[i32] = .Some(4)
+  f(a) + g(true)
+}

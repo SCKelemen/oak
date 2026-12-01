@@ -1,0 +1,4 @@
+// EXPECT: reject -- a base value passed through identity[Slot]
+Slot: type = u16 where value < u16(8)
+identity[T]: (value: T): T = value
+main: (): i32 = { x: u16 = 200; s := identity[Slot](x); 0 }

@@ -1,0 +1,6 @@
+// Signed and unsigned division differ on the same bits: 4294967294 / 2 is
+// 2147483647, and -2 / 2 is -1.
+// theorem: f_w_usdiv
+// go: refuted
+// probe: prove-engine/bat/d_wide.oak
+f_w_usdiv: theorem (x: u32, y: u32) { y == u32(0) || u32_bits_i32(i32_bits_u32(x) / i32_bits_u32(y)) == x / y }

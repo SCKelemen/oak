@@ -1,0 +1,12 @@
+// EXPECT: reject -- a Memory.Allocate function stored in a rowed record field by assignment after construction
+grow: (n: u32): u32 effects { Memory.Allocate } = n + 1
+pure: (n: u32): u32 = n
+Step: type = struct { run: (u32) -> u32 effects { } }
+launch: (step: (u32) -> u32 effects { }, x: u32): u32 forbids { Memory.Allocate } = step(x)
+main: (): i32 = {
+  st: Step = Step { run: pure }
+  st.run = grow
+  r: (u32) -> u32 effects { } = st.run
+  _ = launch(r, 1)
+  0
+}

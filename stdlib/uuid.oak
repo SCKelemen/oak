@@ -346,8 +346,9 @@ UUID_MD5_S: [64]u32 = [64]u32{
   6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
 }
 
-// Rotate left by 1..31 bits; both shifts stay below the width.
-uuid_rotl32: (x: u32, n: u32): u32 = (x << n) | (x >> (u32(32) - n))
+// Rotate left by `n mod 32` bits; both counts are masked below the width,
+// so no count traps (as bits.rotate_left_u32).
+uuid_rotl32: (x: u32, n: u32): u32 = (x << (n & u32(31))) | (x >> ((u32(32) - n) & u32(31)))
 
 // uuid_name_block fills `block` (64 bytes) with block `index` of the padded
 // message both digests consume: namespace, name, the byte 0x80, zeros, and

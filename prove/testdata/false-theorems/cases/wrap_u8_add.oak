@@ -1,0 +1,5 @@
+// Unsigned addition wraps: at x = 255 the sum is 0.
+// theorem: t
+// go: refuted
+t: theorem (x: u8) { x + u8(1) > x }
+main: (): i32 = 0

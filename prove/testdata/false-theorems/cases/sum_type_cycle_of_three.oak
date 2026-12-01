@@ -1,0 +1,7 @@
+// next has a cycle of three, not of two: next(next(Red)) is Blue.
+// theorem: f_cycle2
+// go: refuted
+// probe: prove-engine/bat/g_agg.oak
+Color: type = Red | Green | Blue
+next: (c: Color): Color = c ? | .Red => .Green | .Green => .Blue | .Blue => .Red
+f_cycle2: theorem (c: Color) { next(next(c)) == c }

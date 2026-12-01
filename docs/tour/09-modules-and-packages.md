@@ -133,7 +133,7 @@ oak mod init example.com/hello
 oak mod tidy -w
 
 # Snapshot public APIs, classify semver changes, and verify compatibility.
-oak mod api -o api.json .
+oak mod api . > api.json
 oak mod diff old-api.json api.json
 oak mod bump old-api.json api.json
 oak mod compat dep-api.json .

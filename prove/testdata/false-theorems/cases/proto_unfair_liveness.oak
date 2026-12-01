@@ -1,0 +1,12 @@
+// No fairness is declared, so the machine may take spin forever and never
+// reach Done.
+// theorem: spin_live1
+// go: refuted
+// detail: eventually Done
+Spin: protocol = {
+  initial Wait
+  spin: Wait -> Wait
+  finish: Wait -> Done
+  eventually Done
+}
+main: (): i32 = 0

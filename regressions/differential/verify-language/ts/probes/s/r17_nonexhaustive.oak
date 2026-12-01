@@ -1,0 +1,6 @@
+// EXPECT: reject -- non-exhaustive match
+Color: type = Red | Green | Blue
+f: (c: Color): i32 = c ?
+  | .Red => 1
+  | .Green => 2
+main: (): i32 = f(.Blue)

@@ -1,0 +1,3 @@
+// EXPECT: reject -- a local shadowing a function
+helper: (): i32 = 1
+main: (): i32 = { helper: i32 = 2; helper }

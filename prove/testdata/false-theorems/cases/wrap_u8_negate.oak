@@ -1,0 +1,5 @@
+// Negating an unsigned byte wraps: -1 is 255, which is not below 1.
+// theorem: f_neg_unsigned
+// go: refuted
+// probe: prove-engine/bat/a_wrap.oak
+f_neg_unsigned: theorem (x: u8) { x == u8(0) || -x < x }

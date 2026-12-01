@@ -1,0 +1,6 @@
+// Division by a zero constant traps for every x.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (x: i32) { (x / i32(0)) == i32(0) }
+main: (): i32 = 0

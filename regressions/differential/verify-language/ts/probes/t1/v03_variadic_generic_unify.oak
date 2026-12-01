@@ -1,0 +1,4 @@
+// EXPECT: reject -- a variadic function unified against a fixed function type through a generic parameter (T1 site: unifyFunction)
+total: (base: u32, rest: ...u32) -> u32 = base + len(rest)
+call2[A, B, R]: (f: (A, B) -> R, a: A, b: B): R = f(a, b)
+main: (): i32 = { xs: [2]u32 = [1, 2]; i32_bits_u32(call2(total, u32(7), view(&xs))) }

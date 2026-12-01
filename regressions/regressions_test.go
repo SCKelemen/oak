@@ -167,6 +167,8 @@ func TestCorpus(t *testing.T) {
 	}
 
 	h := newHarness(t)
+	// The corpus alone compiles under the sanitizers.
+	h.clang, h.noSanitizer = h.findSanitizer(t)
 	// The native lane runs on AArch64 hosts. On x86-64 `oak build --native`
 	// lowers nothing and builds through C alone, so the lane would repeat
 	// the build lane and pass where the native backend is wrong. The
@@ -252,7 +254,6 @@ func newHarness(t *testing.T) *harness {
 	if _, err := exec.LookPath("cc"); err != nil {
 		h.noCC = "no C compiler (cc) on PATH"
 	}
-	h.clang, h.noSanitizer = h.findSanitizer(t)
 	return h
 }
 
@@ -302,6 +303,13 @@ func (r ran) output() string { return r.stdout + r.stderr }
 // compiler, the prover's solver and built programs, and none may outlive
 // the case.
 func (h *harness) command(ctx context.Context, dir, name string, args ...string) ran {
+	return h.prepared(ctx, dir, nil, name, args...)
+}
+
+// prepared is command for a program that reads its standard input or may
+// write without end: prepare sees the command before it starts, and may
+// give it an input or take its output from it.
+func (h *harness) prepared(ctx context.Context, dir string, prepare func(*exec.Cmd), name string, args ...string) ran {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = h.env
@@ -310,6 +318,9 @@ func (h *harness) command(ctx context.Context, dir, name string, args ...string)
 	cmd.WaitDelay = 2 * time.Second // a descendant must not hold the pipes open
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if prepare != nil {
+		prepare(cmd)
+	}
 	err := cmd.Run()
 	result := ran{stdout: stdout.String(), stderr: stderr.String()}
 	if state := cmd.ProcessState; state != nil {

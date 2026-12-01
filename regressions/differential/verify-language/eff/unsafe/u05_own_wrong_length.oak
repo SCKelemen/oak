@@ -1,0 +1,11 @@
+c_malloc: (n: c.Size): c.Ptr effects { Memory.Allocate } = c.extern("malloc")
+main: (): i32 {
+  r: u8 = u8(0)
+  unsafe {
+    b: Buffer[u8] = c.own[u8](c_malloc(c.Size(u32(16))), u32(1000000))
+    s: [*]u8 = span(&b)
+    s[999999] = u8(7)
+    r = s[999999]
+  }
+  i32(r) - i32(7)
+}

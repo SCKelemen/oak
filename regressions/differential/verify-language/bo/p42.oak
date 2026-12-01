@@ -1,0 +1,17 @@
+Rec: type = struct { arr: [4]u8, n: u32 }
+STATE: Rec = Rec { arr: [4]u8{ 1, 2, 3, 4 }, n: 0 }
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+poke: (): () {
+  STATE.arr[0] = 9
+  STATE.n = STATE.n + u32(1)
+}
+peek: (): u8 = TABLE[0]
+main: (): i32 {
+  v: []u8 = view(&STATE.arr)
+  before: u8 = v[0]
+  poke()
+  s: [*]u8 = span(&TABLE)
+  s[0] = 7
+  seen: u8 = peek()
+  i32(v[0]) - i32(before) + i32(seen)
+}

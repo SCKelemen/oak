@@ -1,0 +1,3 @@
+// EXPECT: reject -- T cannot be inferred and is not supplied
+zero[T]: (): u32 = 0
+main: (): i32 = { _ = zero(); 0 }

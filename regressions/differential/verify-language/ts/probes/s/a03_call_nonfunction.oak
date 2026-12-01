@@ -1,0 +1,5 @@
+// EXPECT: reject -- calling a non-function value
+main: (): i32 = {
+  x: i32 = 3
+  x(1)
+}

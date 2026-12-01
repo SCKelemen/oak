@@ -1,0 +1,4 @@
+// EXPECT: reject -- near-miss spellings of builtin types in signatures of functions that are called
+a: (x: u32): usize = 1
+b: (x: u32): String = 1
+main: (): i32 = 0

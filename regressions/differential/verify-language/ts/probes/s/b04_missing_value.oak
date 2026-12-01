@@ -1,0 +1,3 @@
+// EXPECT: reject -- unit body for a u32 function
+f: (x: u32): u32 = { y: u32 = x }
+main: (): i32 = { _ = f(5); 0 }

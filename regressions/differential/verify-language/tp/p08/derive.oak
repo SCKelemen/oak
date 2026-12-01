@@ -1,0 +1,25 @@
+package main
+
+Point: type = struct { x: u32, y: u32 }
+Ordering: type = Less | Equal | Greater
+
+point_eq: (a: Point, b: Point): Bool = derive.equal
+point_hash: (v: Point): u64 = derive.hash
+point_cmp: (a: Point, b: Point): Ordering = derive.compare
+
+eq_refl: theorem (a: Point) { point_eq(a, a) }
+eq_sym: theorem (a: Point, b: Point) { point_eq(a, b) == point_eq(b, a) }
+eq_is_fieldwise: theorem (a: Point, b: Point) { point_eq(a, b) == (a.x == b.x && a.y == b.y) }
+hash_respects_eq: theorem (a: Point, b: Point) { !point_eq(a, b) || point_hash(a) == point_hash(b) }
+cmp_refl: theorem (a: Point) { point_cmp(a, a) == .Equal }
+cmp_antisym: theorem (a: Point, b: Point) {
+  l: Ordering = point_cmp(a, b)
+  r: Ordering = point_cmp(b, a)
+  (l == .Less) == (r == .Greater)
+}
+cmp_eq_agrees: theorem (a: Point, b: Point) {
+  c: Ordering = point_cmp(a, b)
+  (c == .Equal) == point_eq(a, b)
+}
+
+main: (): i32 = 0

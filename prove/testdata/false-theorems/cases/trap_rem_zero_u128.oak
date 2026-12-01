@@ -1,0 +1,6 @@
+// The remainder of a u128 by zero traps for every x.
+// theorem: t
+// go: refuted
+// detail: traps
+t: theorem (x: u128) { (x % u128(0)) == u128(0) }
+main: (): i32 = 0

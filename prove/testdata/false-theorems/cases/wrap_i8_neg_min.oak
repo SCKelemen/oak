@@ -1,0 +1,5 @@
+// The least i8 is its own negation: at x = -128 neither side holds.
+// theorem: t
+// go: refuted
+t: theorem (x: i8) { x >= i8(0) || -x > i8(0) }
+main: (): i32 = 0

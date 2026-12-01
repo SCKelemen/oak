@@ -1,0 +1,2 @@
+// EXPECT: accept -- a constant shift on a machine-sized unsigned value
+main: (): i32 = { x: uint = 1; y: uint = x << 3; y == 8 ? 0 | 1 }
