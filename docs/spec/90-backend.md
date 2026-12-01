@@ -726,7 +726,7 @@ copied or matched. Every position that has a type of its own is unaffected:
 an annotated binding, a parameter, a result, a field, an element and an
 assignment hand that type to the constructor.
 
-Three forms are held in the same way. A command that generates no code
+Four forms are held in the same way. A command that generates no code
 runs each, as it did, and what the language says of each is not settled:
 
 | What is written | Code | What the compiled lanes lack |
@@ -734,6 +734,7 @@ runs each, as it did, and what the language says of each is not settled:
 | A function declared inside a body that reads a binding of the function around it, a parameter, a local or the binder of a pattern: `k: u32 = 5`, then `add: (i: u32): u32 = i + k` | `OAK-T0401` | A place for the environment: the function is a function of the unit (§9). A session and `oak prove` run it in the environment it was declared in. Whether a declared function may capture is not settled (`60-effects-allocation.md` §11). |
 | A function literal that reads a binding of the function around it which holds a function value: `g := fn(): (u32) -> u32 = f`, with `f` a parameter | `OAK-T0401` | The same: the function lifted from the literal named a local of another function. A literal that reads a binding which holds no function is refused for every command (`60-effects-allocation.md` §11). |
 | A method named in brackets after a value of a sum type that declares it: `s[weight](x)` | `OAK-T1104` | The call. A name in brackets is an index, and a sum type has no elements; the reading of the name as a method, which a session and `oak prove` keep, was never lowered. Whether it is a form is not settled (`10-syntax.md` §13). |
+| A store into a value that has no name: the root of the store's place is a call, a conditional, a match, a block or a literal, and no step from it to the stored element or field selects through a span. `(flag ? a \| b)[i] = v`, `pick(a)[i] = v`, `make().n = v` | `OAK-T1106` | A binding for the store to reach: the value is held in a temporary, so the store would be made in a copy (§8). A session and `oak prove` store into the array a conditional selects, and into a copy of what a call returns. Whether the store is an error, a store into a copy, or a store into the place an arm names is not settled. |
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
@@ -1144,16 +1145,24 @@ was written as a name the C compiler stops on
 (`OAK_UNSUPPORTED_INDEX_TARGET`, `OAK_UNSUPPORTED_LEN_TARGET`) for a
 program `oak vet` accepts.
 
-The root of a store's target that is not a name is held in a temporary
-before the store; it was written as `OAK_UNSUPPORTED_LVALUE` or
-`OAK_UNSUPPORTED_STORE_TARGET`. A span selects its storage, so
-`(flag ? { span(&a) } | { span(&b) })[i] = v` and `rest(s)[i].n = v` store
-through to it. An owned array and a record are held by value, so a store
-into `pick(a)[i]` or into `make().n` reaches no binding, as when the value
-is bound to a local first. The backend lowers a store into
-`(flag ? a | b)[i]` the same way, and there the lanes differ: the
-interpreter stores into the array the conditional selects. What that
-store means is not decided, and this section does not decide it.
+The root of a store's place need not be a name either. Where a step of
+the place selects through a span, the store reaches the span's storage
+whatever holds the span, and the root is held in a temporary before the
+store: `(flag ? { span(&a) } | { span(&b) })[i] = v`, `rest(s)[i].n = v`,
+and `hold(s).items[i] = v` for a record that holds a span. Such a store
+was written as `OAK_UNSUPPORTED_STORE_TARGET` or `OAK_UNSUPPORTED_LVALUE`.
+
+Where no step does, the root is an owned array or a record held by value,
+and the store would be made in a temporary that no binding reaches:
+`pick(a)[i] = v`, `make().n = v`, `(flag ? a | b)[i] = v`. What such a
+store means is not decided. The interpreter and the provers store into
+the array a conditional selects and into a copy of what a call returns; a
+store into the temporary would make `oak prove` decide a theorem that is
+false of the built program. Until it is decided the store is refused where
+code is generated (`OAK-T1106`, §5b), a session and `oak prove` run it as
+they did, and the emitter leaves such a root where it is written, so that
+a tree checked without the refusal stops in the C compiler and never
+stores into a copy.
 
 A row stored at an index the checker did not prove,
 `grid[i] = [10, 11, 12]`, is one argument of the checked store: the

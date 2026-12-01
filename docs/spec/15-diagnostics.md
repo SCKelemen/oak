@@ -81,6 +81,7 @@ argument, a return, an array element). They are asserted by
 | `OAK-T1103` | An operator's operands are outside its domain, such as mixed widths, mixed signedness, signed bitwise operands or non-`Bool` logic. |
 | `OAK-T1104` | A value is indexed or sliced, or a field of it is named, read or assigned, and its type has neither elements nor fields. |
 | `OAK-T1105` | A conversion between numeric types is not one that its form performs: a constructor that would narrow or change signedness, a narrowing whose source is not wider, a reinterpretation at another width, a rounding that would widen (`20-types.md` §11.1, §11.3.4). |
+| `OAK-T1106` | For the compiled lanes: a store is made into a value that has no name. The root of its place is a call, a conditional, a match, a block or a literal, and no step from it to the stored element or field selects through a span, so the store reaches no binding (`90-backend.md` §5b). |
 | `OAK-T1201` | A call passes the wrong number of arguments. |
 | `OAK-T1202` | A call's callee is not a function. |
 | `OAK-T1301` | A field access or a record literal names a field the record lacks. |
@@ -347,6 +348,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
 | `OAK-T1104` | `typechecker.CodeNotIndexable` | A value is indexed or sliced, or a field of it is named, and its type has neither elements nor fields. For the compiled lanes: a method named in brackets after a value of a sum type (`90-backend.md` §5b). | §2 |
 | `OAK-T1105` | `typechecker.CodeConversion` | A conversion between numeric types is not one that its form performs. | §2, `20-types.md` §11.1, §11.3.4 |
+| `OAK-T1106` | `typechecker.CodeStoreIntoValue` | For the compiled lanes: a store whose place is not rooted in a name and crosses no span, so that it reaches no binding. | §2, `90-backend.md` §5b, §8 |
 | `OAK-T1201` | `typechecker.CodeArgumentCount` | A call passes the wrong number of arguments. | §2 |
 | `OAK-T1202` | `typechecker.CodeNotCallable` | The callee of a call is not a function. | §2 |
 | `OAK-T1301` | `typechecker.CodeUnknownField` | A field access or a literal names a field the record lacks. | §2 |
@@ -1153,6 +1155,18 @@ program did not write, and now says that the condition must be `Bool`.
 
 `OAK-P1008` and `OAK-P1009` are held for a change in review and are not
 among these.
+
+### 2026-12-01: a store that reaches no binding
+
+A store into a value that has no name passed `oak vet` and stopped in the
+C compiler on a marker. It is a restriction of the compiled lanes now
+(`90-backend.md` §5b, §8): `oak vet` and a build report it, and a session
+and `oak prove` run the program as they did. A store whose place crosses a
+span builds.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-T1106`, for the compiled lanes | A store whose place is not rooted in a name and crosses no span: `(flag ? a \| b)[i] = v`, `pick(a)[i] = v`, `make().n = v`. The C compiler stopped on a marker. A session and `oak prove` store into the array a conditional selects and into a copy of what a call returns, as they did; what the store means is not settled. |
 
 ### 2026-12-01: function values that passed `oak vet` and did not build
 

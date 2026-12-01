@@ -166,10 +166,14 @@ func inPlaceProgramWith(declarations string, before, statements []string, result
 	return inPlacePrelude + declarations + "main: (): i32 {\n  " + strings.ReplaceAll(strings.Join(lines, "\n"), "\n", "\n  ") + "\n}\n"
 }
 
-// inPlaceTwin is one generated case: the program and its oracle.
+// inPlaceTwin is one generated case: the program and its oracle. refused
+// says the twin is a store into a value that has no name, which the
+// compiled lanes refuse (OAK-T1106) and its oracle, a store into a local,
+// is not.
 type inPlaceTwin struct {
 	name, kind, use string
 	source, oracle  string
+	refused         bool
 }
 
 var inPlaceBound = regexp.MustCompile(`\(t\)([\[.])`)
@@ -232,6 +236,12 @@ func inPlaceTwins() []inPlaceTwin {
 // stands. The element decides how the container is spelled in C, and an
 // element with no name of its own (a function type, an instance of a
 // generic sum) was an unknown container after the first table compiled.
+//
+// The stores of this table are of two kinds. Through a span the store
+// reaches the array the arm borrowed, and the twin builds. Into an owned
+// array that the conditional or a call yields it reaches no binding: the
+// twin is refused where code is generated, and its oracle, which stores
+// into the local the value is bound to, builds.
 
 // inPlaceElement is an element type: what it needs declared, how it is
 // written, four values for each of two arrays, and one element read as the
@@ -319,8 +329,10 @@ func inPlaceElementTwins() []inPlaceTwin {
 				uses = append(uses, inPlaceUse{"slice", func(string) []string { return nil }, "(%s)[u32(1):u32(3)][1]"})
 			}
 			if container.kind != "view" {
-				// A span stores through to `a`; an owned array is a copy, and
-				// the store reaches no binding.
+				// A span stores through to `a`. An owned array is held by
+				// value: the store would reach no binding, and it is
+				// refused where code is generated (docs/spec/90-backend.md
+				// section 5b).
 				uses = append(uses, inPlaceUse{"store", func(e string) []string { return []string{"(" + e + ")[1] = " + element.a[3]} }, "a[1]"})
 			}
 			for _, use := range uses {
@@ -357,11 +369,12 @@ func inPlaceElementTwins() []inPlaceTwin {
 					}
 					expression := form.expression(arms["a"], arms["b"])
 					twins = append(twins, inPlaceTwin{
-						name:   form.name + "/" + element.name + "/" + container.name + "/" + use.name,
-						kind:   container.kind,
-						use:    use.name,
-						source: inPlaceProgramWith(prelude, outer, use.statements(expression), result(expression)),
-						oracle: oracle,
+						name:    form.name + "/" + element.name + "/" + container.name + "/" + use.name,
+						kind:    container.kind,
+						use:     use.name,
+						source:  inPlaceProgramWith(prelude, outer, use.statements(expression), result(expression)),
+						oracle:  oracle,
+						refused: container.kind == "array" && use.name == "store",
 					})
 				}
 			}

@@ -1,0 +1,24 @@
+// A store into a value that has no name: the place is an element of a
+// conditional of owned arrays, so where code is generated the value is
+// held in a temporary and the store would reach no binding. It is refused
+// for the compiled lanes (OAK-T1106) until the language says what such a
+// store means. A command that generates no code runs it, so `oak prove`
+// decides the theorem, which holds whatever the store means: it reads the
+// array the conditional does not select. Found with D33: the program
+// passed `oak vet` and stopped in the C compiler on
+// OAK_UNSUPPORTED_STORE_TARGET, and once the conditional was lowered a
+// build stored into a copy where `oak prove` had decided a store into `a`.
+// finding: library-language-requests-2026-11 D33
+// roadmap: A13
+// frontend: reject OAK-T1106
+// prove: decided the_other_array_is_kept
+f: (flag: Bool): u8 {
+  a: [2]u8 = [1, 2]
+  b: [2]u8 = [3, 4]
+  (flag ? a | b)[0] = u8(9)
+  b[1]
+}
+
+the_other_array_is_kept: theorem () { f(true) == u8(4) }
+
+main: (): i32 = i32(f(true))
