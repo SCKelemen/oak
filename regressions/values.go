@@ -321,7 +321,10 @@ const (
 	familyFloatConvert    = "float-conversions"
 	familyCheckedArith    = "checked-arithmetic"
 	familyFloatIntrinsics = "float-intrinsics"
-	familyMachine         = "machine-intrinsics"
+	// familyFloatIntrinsicsMixed are the intrinsics called with an f32
+	// beside an f64, where the narrower argument widens.
+	familyFloatIntrinsicsMixed = "float-intrinsics-mixed"
+	familyMachine              = "machine-intrinsics"
 	// familyLiterals are not the checker's operations: each is one
 	// floating-point literal, read at a type (valueLiterals).
 	familyLiterals = "float-literals"
@@ -330,7 +333,7 @@ const (
 // valueFamilies is the order the families are listed and run in.
 var valueFamilies = []string{
 	familyBool, familyInteger, familyIntegerMixed, familyFloat, familyConstructors,
-	familyIntegerConvert, familyFloatConvert, familyCheckedArith, familyFloatIntrinsics, familyMachine,
+	familyIntegerConvert, familyFloatConvert, familyCheckedArith, familyFloatIntrinsics, familyFloatIntrinsicsMixed, familyMachine,
 	familyLiterals,
 }
 
@@ -372,6 +375,9 @@ func (op valueOperation) family() string {
 		if _, isType := valueTypeNamed(parts[0]); isType {
 			return familyCheckedArith
 		}
+	}
+	if !sameType {
+		return familyFloatIntrinsicsMixed
 	}
 	return familyFloatIntrinsics
 }

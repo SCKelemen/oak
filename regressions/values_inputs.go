@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+	"slices"
 	"strings"
 )
 
@@ -27,6 +28,11 @@ type valueClass struct {
 	// operation; none when the class is not about that operand.
 	values func(op valueOperation, at int) []word
 }
+
+// besideWider names the class of the narrower of two floating-point
+// arguments, which an operation of three operands takes whole beside
+// fewer of the other corner values.
+const besideWider = "beside-wider"
 
 // DefaultValueSeed seeds the random rows. A run with another seed
 // (OAK_REGRESSIONS_VALUES_SEED) takes other random rows and the same class
@@ -152,6 +158,30 @@ var valueClasses = []valueClass{
 		values: floatOperand(func(t valueType) []word {
 			return []word{t.largest(false), t.float(false, 0, 1)}
 		}),
+	},
+	{
+		Name:     besideWider,
+		Sentence: "For a floating-point argument beside one of a wider type, where widening it and reading its bits as the wider type differ most plainly: a negative value with a fraction, a quiet NaN with a payload of each sign, the largest subnormal value and the negative smallest one.",
+		Corner:   true,
+		values: func(op valueOperation, at int) []word {
+			types := op.operandTypes()
+			t, wider := types[at], false
+			for _, other := range types {
+				wider = wider || (other.floating() && other.Bits > t.Bits)
+			}
+			if !t.floating() || !wider {
+				return nil
+			}
+			quiet := uint64(1) << (t.Fraction - 1)
+			payload := quiet | 0x5555555555555555&(quiet-1)
+			return []word{
+				t.float(true, t.bias()+1, quiet>>1), // -2.5
+				t.float(false, t.exponentMask(), payload),
+				t.float(true, t.exponentMask(), payload),
+				t.float(false, 0, t.fractionMask()),
+				t.float(true, 0, 1),
+			}
+		},
 	},
 	{
 		Name:     "float-bounds",
@@ -651,6 +681,7 @@ func parseValueInput(op valueOperation, text string) (valueRow, error) {
 func valueRows(op valueOperation, seed uint64) []valueRow {
 	types := op.operandTypes()
 	corners := make([][]word, len(types))
+	beside := make([][]word, len(types))
 	every := make([][]word, len(types))
 	from := make([]map[word]string, len(types))
 	for at := range types {
@@ -662,7 +693,10 @@ func valueRows(op valueOperation, seed uint64) []valueRow {
 				}
 				from[at][value] = class.Name
 				every[at] = append(every[at], value)
-				if class.Corner {
+				switch {
+				case class.Name == besideWider:
+					beside[at] = append(beside[at], value)
+				case class.Corner:
 					corners[at] = append(corners[at], value)
 				}
 			}
@@ -691,8 +725,8 @@ func valueRows(op valueOperation, seed uint64) []valueRow {
 			add("random", random.random(op, 0))
 		}
 	case 2:
-		for _, a := range corners[0] {
-			for _, b := range corners[1] {
+		for _, a := range append(slices.Clone(corners[0]), beside[0]...) {
+			for _, b := range append(slices.Clone(corners[1]), beside[1]...) {
 				add("corners", a, b)
 			}
 		}
@@ -707,10 +741,18 @@ func valueRows(op valueOperation, seed uint64) []valueRow {
 			add("random", random.random(op, 0), random.random(op, 1))
 		}
 	case 3:
-		few := func(values []word) []word { return values[:min(len(values), tripleCorners)] }
-		for _, a := range few(corners[0]) {
-			for _, b := range few(corners[1]) {
-				for _, c := range few(corners[2]) {
+		// The narrower of two floating-point arguments gives up two of
+		// its corner values for the values of its own class.
+		few := func(at int) []word {
+			keep := tripleCorners
+			if len(beside[at]) != 0 {
+				keep -= 2
+			}
+			return append(slices.Clone(corners[at][:min(len(corners[at]), keep)]), beside[at]...)
+		}
+		for _, a := range few(0) {
+			for _, b := range few(1) {
+				for _, c := range few(2) {
 					add("corners", a, b, c)
 				}
 			}

@@ -107,7 +107,20 @@ operands; every three of the checker's words as a name
 (`arm64`, `simd`, `c`). What the checker accepts with a scalar result is an
 operation.
 
-`operations.tsv` records the answer: 845 operations today, and after them
+**Every combination of argument types.** A callee of two or three
+operands is not only asked for with one type for all its arguments. Every
+callee the checker accepted with two or three operands, and every name it
+calls a builtin, is asked again with every combination of the scalar
+types: 216 callees, 55,769 combinations. The checker accepts 107 with a
+scalar result: 89 give every argument one type, and 18 are an intrinsic
+with an `f32` beside an `f64`, where the narrower argument widens
+(`copysign(f64, f32)`, `fma(f32, f64, f64)`). Those are the family
+`float-intrinsics-mixed`. Nothing else is off that diagonal: the
+instruction functions and the checked arithmetic take exactly the types
+they declare. The operators are asked for between every two types above,
+and a shift's count has the type of the shifted value.
+
+`operations.tsv` records the answer: 863 operations today, and after them
 the 75 literals of "The literals" below.
 
 | Family | Operations | What |
@@ -121,6 +134,7 @@ the 75 literals of "The literals" below.
 | `float-conversions` | 91 | `round` from every integer and from a wider format, `trunc`, `saturating` and `checked` from a float to an integer, `bits` between a format and its carrier, and the saturating narrowings of the 8-bit formats (section 11.3.4). |
 | `checked-arithmetic` | 72 | `{type}_{checked,saturating,trapping}_{add,sub,mul}` (section 11.1a). |
 | `float-intrinsics` | 36 | The eighteen intrinsics of section 11.3.5 at `f32` and at `f64`. |
+| `float-intrinsics-mixed` | 18 | The intrinsics of two and three operands with an `f32` beside an `f64`: `copysign`, `min`, `max`, `min_num`, `max_num` and `total_order` in both orders, and `fma` in its six. |
 | `machine-intrinsics` | 15 | The scalar instruction functions of `arm64` (`rev`, `rbit`, `clz`, `cnt`, `rorv`, `umulh`) and `simd.ctz` and `simd.popcount` (`92-ffi.md` section 3.2, `93-simd.md` section 1.2). |
 
 `TestValueOperations` (no compiler executable) asks the checker again and
@@ -151,10 +165,6 @@ Left out, each for the reason its test gives:
   `compiler/differential_atomic_*_test.go` hold them.
 - **What is not builtin.** The `bits`, `math` and `wide` packages are Oak
   source built from these operations.
-- **Operands of two types in a call.** An intrinsic is tried at one type
-  for all its operands; `min(x: f32, y: f64)` widens `x` and is `min` at
-  `f64`.
-
 ## The inputs
 
 An operand takes its values from classes. Each class is a rule in
@@ -175,6 +185,7 @@ and that the rows of an operation are the same each time they are made.
 | `nan-payloads` | Quiet and signaling NaNs with payloads, of both signs. |
 | `float-ones` | One and minus one. |
 | `float-ends` | The largest normal value and the smallest subnormal value. |
+| `beside-wider` | For a floating-point argument beside one of a wider type, where widening it and reading its bits as the wider type differ most plainly: a negative value with a fraction, a quiet NaN with a payload of each sign, the largest subnormal value and the negative smallest one. |
 | `float-bounds` | The smallest and the largest subnormal value and the smallest and the largest normal value, of both signs. |
 | `float-halves` | A half, one and a half, two, two and a half and three and a half, of both signs, the values beside one, and the largest value below a half: the ties of the rounding intrinsics and the values that round across them. |
 | `float-integers` | Where the format stops holding fractions and where it stops holding every integer, and the powers of two at the bounds of the integer types (2^7, 2^8, 2^15, 2^16, 2^31, 2^32, 2^63, 2^64) where the format reaches them: each with the value below it and the value above it, of both signs. |
@@ -188,13 +199,15 @@ The rows of an operation (`valueRows`):
 - **One operand:** every value of every class, then 16 random patterns.
 - **Two operands:** every pair of the values of the classes marked as
   corners (`zero-one`, `extremes`, `shift-counts`, `float-specials`,
-  `nans`, `float-ones`, `float-ends`, `booleans`), so a division has a
+  `nans`, `float-ones`, `float-ends`, `beside-wider`, `booleans`), so a division has a
   divisor of zero and of minus one against the minimum and a shift every
   count at and past the width; then 72 seeded pairs of the values of all
   the classes; then 16 pairs of random patterns. An operation of two
   different types takes 16 and 4.
 - **Three operands** (`fma`): every triple of the first six corner values,
-  then 96 seeded triples of class values and 32 random ones.
+  then 96 seeded triples of class values and 32 random ones. The narrower
+  of two floating-point arguments gives up two of its six for the five
+  values of `beside-wider`.
 
 A random pattern is drawn by a generator written in the suite (SplitMix64),
 seeded with the seed and the operation's name, so a seed gives the same
@@ -211,7 +224,7 @@ One input is left out because the specification does not settle it:
 `min_num` and `max_num` of a signaling NaN beside a number yield the number
 or some NaN (section 11.3.5).
 
-That is 92,615 rows with the recorded seed.
+That is 97,338 rows with the recorded seed.
 
 ### The literals
 
