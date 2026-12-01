@@ -526,6 +526,7 @@ import Oak.CNFClauseCertificate
 import Oak.CNFFinalObligation
 import Oak.CNFTermRoot
 import Oak.ScalarTranslation
+import Oak.ScalarSourceTerms
 import Oak.CNFBitwiseWordRoot
 import Oak.CNFReplayApply
 import Oak.CNFReplayMemo
