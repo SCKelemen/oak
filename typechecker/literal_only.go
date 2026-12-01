@@ -1,17 +1,18 @@
 package typechecker
 
 import (
-	"sync/atomic"
-
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/stats"
 )
 
 // literalOnlyVisits counts the nodes the literal-only question has visited,
 // by either road (IsLiteralOnlyExpression, LiteralOnly.Is). Like
 // generalizationWalks, the count depends on the programs compiled and not on
 // the machine, so a test can hold the cost of the question to the size of
-// an expression without timing anything.
-var literalOnlyVisits atomic.Uint64
+// an expression without timing anything. It is one of the process's
+// counters (internal/stats), and counts the static assertions' form of the
+// question as well (compiler/static_assert.go).
+var literalOnlyVisits = &stats.LiteralOnlyVisits
 
 // LiteralOnlyVisits reports the nodes the literal-only question has visited
 // in this process, for the scaling tests of the packages that ask it.

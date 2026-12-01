@@ -15,7 +15,9 @@ import (
 // wherever it starts, skipping the causal delta-merging condition. The
 // correct receiver must pass; the planted one must be found within the
 // budget, by one of the simulation's four checks, and reproduce from its
-// saved tape.
+// saved tape. A second plant (section 15.12) keeps a neighbor's echo without
+// the test that two runs are adjacent, so that a node withholds from a
+// neighbor changes that neighbor never sent; it must be found the same way.
 
 // crdtSyncCopy copies the sync tests of examples/crdt into a temporary
 // module with PLANT set. Only the files the simulation needs are copied, so
@@ -57,14 +59,15 @@ func TestCrdtSyncSimulationPasses(t *testing.T) {
 		t.Fatalf("exit %d: %s\n%+v", code, stderr, results)
 	}
 	// The run must have exercised what it claims: refusals, full-state
-	// fallbacks and crashes (classes 224, 226 and 228 of the simulation).
+	// fallbacks, crashes and echo messages (classes 224, 226, 228 and 230
+	// of the simulation).
 	classes := results[0].Classes
-	for _, class := range []uint32{224, 226, 228} {
+	for _, class := range []uint32{224, 226, 228, 230} {
 		if classes[class] == 0 {
 			t.Errorf("class %d was never reached: %v", class, classes)
 		}
 	}
-	t.Logf("%d cases: %d with refusals, %d with full-state fallbacks, %d with crashes", results[0].Cases, classes[224], classes[226], classes[228])
+	t.Logf("%d cases: %d with refusals, %d with full-state fallbacks, %d with crashes, %d with echo messages", results[0].Cases, classes[224], classes[226], classes[228], classes[230])
 }
 
 func TestCrdtSyncSimulationFindsPlantedBug(t *testing.T) {
@@ -78,6 +81,34 @@ func TestCrdtSyncSimulationFindsPlantedBug(t *testing.T) {
 	// A skipped add shows as a delta that does not fit (9410), a skipped
 	// removal as two entries of one actor (9411) or as replicas that never
 	// agree (9413); 9412 is the store's validity.
+	found := false
+	for _, signature := range []string{"invariant:9410", "invariant:9411", "invariant:9412", "liveness:9413"} {
+		found = found || strings.HasPrefix(r.Failure, signature)
+	}
+	if r.Status != "fail" || !found {
+		t.Fatalf("%s %q, want a failure of one of the simulation's checks", r.Status, r.Failure)
+	}
+	t.Logf("found at case %d of 400: %s", r.Cases, r.Failure)
+	if r.Artifact == "" {
+		t.Fatal("no artifact saved")
+	}
+	code, replayed, stderr := runCLI(t, "--replay", r.Artifact, dir)
+	if code != 1 || len(replayed) != 1 || replayed[0].Failure != "reproduced "+r.Failure || replayed[0].Divergence != nil {
+		t.Fatalf("replay of %s: exit %d %+v %s", r.Artifact, code, replayed, stderr)
+	}
+}
+
+func TestCrdtSyncSimulationFindsPlantedEcho(t *testing.T) {
+	t.Parallel()
+	dir := crdtSyncCopy(t, 2)
+	code, results, stderr := crdtSyncRun(t, dir)
+	if code != 1 || len(results) != 1 {
+		t.Fatalf("an echo extended over changes the neighbor never sent was not found within 400 cases: exit %d %+v %s", code, results, stderr)
+	}
+	r := results[0]
+	// A change withheld from a neighbor shows as replicas that never agree
+	// (9413), or as a later delta that names a dot the neighbor's vector
+	// cannot hold (9410) or leaves two entries of one actor (9411).
 	found := false
 	for _, signature := range []string{"invariant:9410", "invariant:9411", "invariant:9412", "liveness:9413"} {
 		found = found || strings.HasPrefix(r.Failure, signature)

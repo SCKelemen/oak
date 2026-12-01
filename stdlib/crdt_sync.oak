@@ -29,10 +29,11 @@
 //              may be ahead of the stored state, never behind, and both are
 //              stored before a message that reflects them is sent; an
 //              acknowledgement reflects the state it acknowledges.
-//   volatile   the log (the slots, SyncLog.base, SyncLog.slots) and the
-//              acknowledged counter per neighbor (the paper's D and A). After
-//              a restart: sync_open(next) and every counter zero, which
-//              makes the next send to each neighbor a full state.
+//   volatile   the log (the slots, SyncLog.base, SyncLog.slots), the
+//              acknowledged counter per neighbor (the paper's D and A) and
+//              the echo per neighbor (SyncEcho, below). After a restart:
+//              sync_open(next), every counter zero and every echo empty,
+//              which makes the next send to each neighbor a full state.
 //   either     the applied counter per neighbor (`seen`). Kept, it must not
 //              be ahead of the stored state (store the state first). Lost,
 //              it restarts at zero: the replica then refuses intervals until
@@ -40,8 +41,11 @@
 //
 // One exchange with a neighbor:
 //
-//   sender    sync_send(dst, log slots, log, acked[j], state)   -> bytes
-//   receiver  sync_receive(state, log, seen[i], bytes, scratch) -> receipt
+//   sender    sync_send(dst, log slots, log, j, acked[j], echo[j], state)
+//                                                               -> bytes
+//   receiver  sync_receive(state, log, own name, seen[i], bytes, scratch)
+//                                                               -> receipt
+//             echo[i] = sync_echo(echo[i], log, receipt.log)
 //             sync_ack_encode(dst, receipt.seen, receipt.refused)
 //   sender    acked[j] = sync_ack(log, acked[j], bytes).acked
 //             (and, when the neighbor refused, sync_send again at once)
@@ -66,8 +70,20 @@
 // rather than failing a mutation, which is garbage collection ahead of the
 // acknowledgements: the neighbors that still needed them get a full state.
 //
-// Sequences (crdt_seq.oak) are not covered: their deltas are not dot-store
-// deltas and they refuse out-of-order deltas on their own.
+// What a neighbor sent is not sent back to it. This is the "avoid
+// back-propagation of delta-groups" rule of Enes, Almeida, Baquero, Leitao,
+// "Efficient Synchronization of State-based CRDTs" (ICDE 2019,
+// https://arxiv.org/abs/1803.02750), section IV, Algorithm 1 lines 5, 11 and
+// 20, where every entry of the buffer is tagged with its origin and the
+// entries tagged j are left out of what goes to j. Here the tag is one
+// interval per neighbor instead of one word per log slot (SyncEcho: the
+// latest run of this replica's changes that are what that neighbor sent),
+// and the changes left out travel as an echo message of three integers, so
+// that the neighbor's counters still advance. See "Echoes" below for what
+// that covers, what it does not, and why it is safe.
+//
+// Sequences (crdt_seq.oak) travel under the same algorithm, with their own
+// records and messages: the `seq_sync_*` functions at the end of this file.
 
 ENC_SYNC_DELTAS: u32 = 10
 ENC_SYNC_STATE: u32 = 11
@@ -319,13 +335,14 @@ sync_send_deltas: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64): Res
   }
 }
 
-// sync_send writes the message for one neighbor into `dst` [ASB18 Algorithm
-// 2, "periodically: ship interval or state"]. `slots` is the live prefix of
-// the log, `acked` that neighbor's counter (0 when unknown), `entries` and
-// `vv` the state. Nothing is written and `bytes` is 0 when the neighbor has
-// acknowledged every change. Otherwise the message is the deltas from
-// `acked` on, as many whole records as fit, or the full state when the log
-// starts after `acked`.
+// sync_send_changes writes the message that carries this replica's changes
+// from `acked` on [ASB18 Algorithm 2, "periodically: ship interval or
+// state"]; sync_send, below, is this with the neighbor's echo left out.
+// `slots` is the live prefix of the log, `acked` a neighbor's counter (0
+// when unknown), `entries` and `vv` the state. Nothing is written and
+// `bytes` is 0 when `acked` is not below log.next. Otherwise the message is
+// the deltas from `acked` on, as many whole records as fit, or the full
+// state when the log starts after `acked`.
 //
 // Err(.ShapeMismatch) when len(slots) is not log.slots; Err(.Full) when
 // `dst` cannot hold the state, or one record; Err(.Invalid) when the state
@@ -337,10 +354,134 @@ sync_send_deltas: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64): Res
 // The room for the deltas is counted with the header as long as it gets
 // (`hi` = log.next): Err(.Full) can be returned for a `dst` that would hold
 // the one-record message with up to 8 bytes to spare.
-pub sync_send: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64, entries: []Dotted, vv: []u64): Result[SyncSent, Error] {
+sync_send_changes: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64, entries: []Dotted, vv: []u64): Result[SyncSent, Error] {
   log.slots != len(slots) ? { .Err(.ShapeMismatch) } | {
     acked >= log.next ? { .Ok(SyncSent { bytes: u32(0), hi: log.next, full: false }) } | {
       acked < log.base ? { sync_send_state(dst, log, entries, vv) } | { sync_send_deltas(dst, slots, log, acked) }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Echoes. A change this replica numbered while it received a message from
+// neighbor j is the join of something j sent: a delta of j's log, or j's
+// full state. j held it when it sent it and a state only grows, so joining
+// it into j again changes nothing, and sending it back is waste: on a line
+// A - B - C every change of A that B relays to C would also return to A.
+//
+// SyncEcho is how B remembers: per neighbor, the latest run [lo, hi) of its
+// own change numbers that are what that neighbor sent. sync_echo keeps it
+// after each receive: the numbers a receive from j assigned are one run
+// (the log's `next` before and after), and it extends j's echo when it
+// starts where the echo ends, and replaces it otherwise. sync_send to j
+// then writes, for a counter below the echo, the changes up to the echo
+// only; for a counter inside it, an echo message
+//
+//   echo    01 10 to lo hi: the sender's changes lo .. hi - 1 are what the
+//           replica named `to` sent it. `to` is the addressee's actor index
+//           (any number the replicas agree names that replica).
+//
+// and past it, what sync_send_changes writes. The receiver of an echo that
+// holds the sender's changes below `lo` (lo <= seen) then holds everything
+// the sender held at `hi`: it advances `seen` to `hi` without being sent a
+// byte of them, and acknowledges as for any message. That is the causal
+// delta-merging condition for the empty join.
+//
+// Three things to know.
+//
+//   - The echo is one run per neighbor, not a tag per record. A change that
+//     j sent and that is not in j's latest run is sent back to j as before
+//     (correct, and what every change was before this). That happens when
+//     this replica numbers a change of its own, or one from another
+//     neighbor, between two receives from j, and j has not acknowledged the
+//     earlier run by the time the later one arrives. A tag per slot would
+//     cover that case; it costs a word in every slot of every log (24 to 32
+//     bytes) and a marker per record on the wire, where this costs 16 bytes
+//     per neighbor and one message of about five bytes per run.
+//   - An echo also covers a full state. A state from j that changed this
+//     replica is one numbered change without a record; without the echo it
+//     is answered with this replica's full state.
+//   - An echo message is for one replica. A deltas or state message is good
+//     for whoever holds what precedes it, which is why safety rests on the
+//     receiver; an echo says "these are yours", which is true of the
+//     addressee only. So it names its addressee and sync_receive refuses it
+//     at any other replica (Err(.Invalid)). What the receiver cannot check
+//     is the sender's claim itself: like the sender's numbering, the echo
+//     must be right, and it is when sync_echo is called with the log before
+//     and after each successful receive from that neighbor and nothing else
+//     writes it.
+//
+// One message per call, as before: a neighbor that is behind the echo is
+// sent the changes before it, then the echo, then the changes after it. A
+// caller that wants all three in one period calls sync_send again with
+// `acked` set to the `hi` of what it just sent (sending ahead).
+// ---------------------------------------------------------------------------
+
+ENC_SYNC_ECHO: u32 = 16
+
+// SyncEcho: this replica's changes numbered lo .. hi - 1 are what one
+// neighbor sent it. Empty when lo >= hi; a new replica's, and one's after a
+// restart, is { 0, 0 }.
+pub SyncEcho: type = struct { lo: u64, hi: u64 }
+
+// sync_echo: a neighbor's echo after a successful sync_receive of one of its
+// messages, from that neighbor's echo before it, the log passed to the
+// receive and the log in its receipt. A receive that numbered nothing (a
+// duplicate, a refusal, an echo message, changes this replica already had)
+// leaves the echo as it was.
+pub sync_echo: (echo: SyncEcho, before: SyncLog, after: SyncLog): SyncEcho =
+  after.next == before.next ? echo | SyncEcho { lo: echo.lo < echo.hi && echo.hi == before.next ? echo.lo | before.next, hi: after.next }
+
+// sync_echo_put writes the echo message of type `tag` for the replica `to`.
+sync_echo_put: (dst: [*]u8, tag: u32, to: u32, lo: u64, hi: u64): Result[SyncSent, Error] {
+  u64(ENC_HEAD) + enc_size(u64(to)) + enc_size(lo) + enc_size(hi) > u64(len(dst)) ? { .Err(.Full) } | {
+    at: u32 = enc_put(dst, enc_put(dst, enc_put(dst, enc_open_put(dst, tag), u64(to)), lo), hi)
+    .Ok(SyncSent { bytes: at, hi: hi, full: false })
+  }
+}
+
+// SyncEchoed: the applied counter after an echo message, and whether the
+// message was refused because it starts after the counter.
+SyncEchoed: type = struct { seen: u64, refused: Bool }
+
+// sync_echo_get reads the echo message of type `tag` at the replica `actor`
+// whose applied counter for the sender is `seen`. Err(.Invalid) unless `src`
+// is exactly one echo message for a non-empty interval, addressed to
+// `actor`.
+sync_echo_get: (src: []u8, tag: u32, actor: u32, seen: u64): Result[SyncEchoed, Error] {
+  to: varint.VarintValue = enc_get(src, enc_open(src, tag))
+  lo: varint.VarintValue = enc_get(src, to.next)
+  hi: varint.VarintValue = enc_get(src, lo.next)
+  hi.next == u32(0) || hi.next != len(src) || to.value != u64(actor) || lo.value >= hi.value || hi.value > SYNC_SEQ_MAX ? { .Err(.Invalid) } | {
+    lo.value > seen ? { .Ok(SyncEchoed { seen: seen, refused: true }) } | { .Ok(SyncEchoed { seen: max_merge(seen, hi.value), refused: false }) }
+  }
+}
+
+// sync_send writes the message for one neighbor into `dst`. `slots` is the
+// live prefix of the log; `to` names the neighbor (its actor index), `acked`
+// is its counter (0 when unknown) and `echo` its echo; `entries` and `vv`
+// are the state. Nothing is written and `bytes` is 0 when the neighbor has
+// acknowledged every change. Otherwise, in this order:
+//
+//   - `acked` is inside the echo: the echo message for [acked, echo.hi).
+//     Nothing of the log or the state is read, so this holds also when the
+//     log no longer reaches back to `acked`.
+//   - `acked` is below the echo and the log reaches back to it: the deltas
+//     from `acked` on, as many whole records as fit, up to the echo.
+//   - otherwise what sync_send_changes writes: the deltas from `acked` on,
+//     or the full state when the log starts after `acked`.
+//
+// An echo that is empty, or that ends after log.next (it is not this log's),
+// is ignored. Errors as for sync_send_changes; Err(.Full) also when `dst`
+// cannot hold the echo message (at most 25 bytes). Nothing is written on
+// error.
+pub sync_send: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, to: u32, acked: u64, echo: SyncEcho, entries: []Dotted, vv: []u64): Result[SyncSent, Error] {
+  log.slots != len(slots) ? { .Err(.ShapeMismatch) } | {
+    echo.lo <= acked && acked < echo.hi && echo.hi <= log.next ? { sync_echo_put(dst, ENC_SYNC_ECHO, to, acked, echo.hi) } | {
+      log.base <= acked && acked < echo.lo && echo.lo < echo.hi && echo.hi <= log.next ? {
+        cut: u32 = sync_lower(slots, echo.lo)
+        sync_send_changes(dst, slots[u32(0):cut], SyncLog { next: echo.lo, base: log.base, slots: cut }, acked, entries, vv)
+      } | { sync_send_changes(dst, slots, log, acked, entries, vv) }
     }
   }
 }
@@ -701,9 +842,10 @@ sync_receive_state: (entries: [*]Dotted, size: u32, vv: [*]u64, log: SyncLog, sr
   }
 }
 
-// sync_receive applies the deltas or state message `src` from one neighbor
-// [ASB18 Algorithm 2, "on receive (delta, d, n)"], under the causal
-// delta-merging condition [ASB18 Definition 6]. `entries[0:count]` and `vv`
+// sync_receive_changes applies the deltas or state message `src` from one
+// neighbor [ASB18 Algorithm 2, "on receive (delta, d, n)"], under the causal
+// delta-merging condition [ASB18 Definition 6]; sync_receive, below, is this
+// and the echo message. `entries[0:count]` and `vv`
 // are the state, `slots` and `log` this replica's own log, `seen` the
 // neighbor's changes already applied here. `scratch` and `scratch_vv` hold a
 // decoded full state: as many entries as the neighbor's store, and len(vv)
@@ -735,7 +877,7 @@ sync_receive_state: (entries: [*]Dotted, size: u32, vv: [*]u64, log: SyncLog, sr
 // that returns an error has not changed the state or the log. A later delta
 // that does not fit ends the call successfully with `seen` at that delta;
 // it is sent again.
-pub sync_receive: (entries: [*]Dotted, count: u32, vv: [*]u64, slots: [*]SyncSlot, log: SyncLog, seen: u64, src: []u8, scratch: [*]Dotted, scratch_vv: [*]u64): Result[SyncReceipt, Error] {
+sync_receive_changes: (entries: [*]Dotted, count: u32, vv: [*]u64, slots: [*]SyncSlot, log: SyncLog, seen: u64, src: []u8, scratch: [*]Dotted, scratch_vv: [*]u64): Result[SyncReceipt, Error] {
   sync_scan(src, len(vv)) ?
     | .Err(e) => .Err(e)
     | .Ok(head) => count > len(entries) || log.slots > len(slots) ? { .Err(.ShapeMismatch) } | {
@@ -747,6 +889,33 @@ pub sync_receive: (entries: [*]Dotted, count: u32, vv: [*]u64, slots: [*]SyncSlo
         }
       }
     }
+}
+
+// sync_receive applies the message `src` from one neighbor: a deltas or
+// state message as sync_receive_changes does (everything said there holds
+// here), or an echo message. `actor` is this replica's own name, the one its
+// neighbors pass to sync_send as `to`; the other arguments are
+// sync_receive_changes's. After a successful call, the caller updates that
+// neighbor's echo with sync_echo and acknowledges the receipt.
+//
+// An echo message for [lo, hi) changes neither the state nor the log:
+//
+//   - lo > seen: it would skip changes, and is refused as an interval that
+//     starts after `seen` is (the receipt says `refused`).
+//   - otherwise `seen` becomes the greater of itself and `hi`: the sender's
+//     changes below `hi` that this replica has not applied are its own.
+//
+// Err(.Invalid) when `src` is none of the three messages, or is an echo
+// message that is malformed, empty, or addressed to another replica than
+// `actor`; then, for an echo message, Err(.ShapeMismatch) when a size
+// exceeds its storage. The other errors are sync_receive_changes's. A call
+// that returns an error has not changed the state or the log.
+pub sync_receive: (entries: [*]Dotted, count: u32, vv: [*]u64, slots: [*]SyncSlot, log: SyncLog, actor: u32, seen: u64, src: []u8, scratch: [*]Dotted, scratch_vv: [*]u64): Result[SyncReceipt, Error] {
+  enc_open(src, ENC_SYNC_ECHO) == u32(0) ? { sync_receive_changes(entries, count, vv, slots, log, seen, src, scratch, scratch_vv) } | {
+    sync_echo_get(src, ENC_SYNC_ECHO, actor, seen) ?
+      | .Err(e) => .Err(e)
+      | .Ok(got) => count > len(entries) || log.slots > len(slots) ? { .Err(.ShapeMismatch) } | { .Ok(SyncReceipt { count: count, log: log, seen: got.seen, refused: got.refused }) }
+  }
 }
 
 // sync_ack_encode writes the acknowledgement of a receipt: `seen` and
@@ -772,5 +941,681 @@ pub sync_ack: (log: SyncLog, acked: u64, src: []u8): Result[SyncAcked, Error] {
   n: varint.VarintValue = enc_get(src, enc_open(src, ENC_SYNC_ACK))
   n.next == u32(0) || n.next + u32(1) != len(src) || u32(src[n.next]) > u32(1) || n.value > log.next ? { .Err(.Invalid) } | {
     u32(src[n.next]) == u32(1) ? { .Ok(SyncAcked { acked: n.value, refused: true }) } | { .Ok(SyncAcked { acked: max_merge(acked, n.value), refused: false }) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Sequences. The same algorithm for the state of crdt_seq.oak (nodes, their
+// count, the vector, and the derived index), with the same log, counters,
+// acknowledgements and durability rules: sync_open, sync_collect,
+// sync_ack_encode and sync_ack serve both. A sequence has its own log (its
+// own slots and SyncLog) and its own counters per neighbor.
+//
+// What the causal condition buys a sequence. seq_apply_insert refuses a node
+// whose parent or right origin has not arrived, and leaves it to the caller
+// to deliver it again; seq_apply_delete refuses a delete whose node has not
+// arrived. A replica that applies the interval [lo, hi) of a neighbor only
+// when it holds everything the neighbor held at `lo` never meets either
+// case: the neighbor held the parent, the right origin or the node when it
+// numbered the change, so each is in its state at `lo` or in an earlier
+// change of the interval. The state stays closed without a retry queue.
+//
+// A change is one operation:
+//
+//   insert  the node seq_insert returned. Logged in two slots: the first
+//           { seq | SYNC_LIVE, key: value, dot: id }, the second
+//           { seq, key: parent, dot: right origin }. Which side the node is
+//           on is not stored: a node is a left child exactly when its right
+//           origin is its parent, which is not the root (seq_node_ok).
+//   delete  the id seq_delete returned. One slot: { seq, key: 0, dot: id }.
+//
+// The state must be changed only by seq_insert and seq_delete, each followed
+// by its seq_sync_record_*, and by seq_sync_receive.
+//
+// Messages, in the conventions of crdt_codec.oak. A dot is two integers, its
+// actor and its sequence number; the root is 0 0.
+//
+//   deltas  01 0D lo hi, then hi - lo operations in sequence order:
+//             00 id                       delete
+//             01 id parent value          insert, a left child
+//             02 id parent value          insert, a right child without a
+//                                         right origin (parent 0 0: the root)
+//             03 id parent origin value   insert, a right child with one
+//   state   01 0E hi, then the sequence encoding of the sender's state
+//           (crdt_codec.oak, type 09).
+//   ack     as for the dot store (01 0C n flag).
+//   echo    01 11 to lo hi: as for the dot store, with its own type, so
+//           that an echo of one log is refused by the other.
+//
+// One operation has one encoding: the head says which fields follow, and a
+// field that the head makes redundant is refused where it could be written
+// (a right origin equal to the parent under head 03, a root parent under
+// head 01).
+// ---------------------------------------------------------------------------
+
+ENC_SYNC_SEQ_DELTAS: u32 = 13
+ENC_SYNC_SEQ_STATE: u32 = 14
+ENC_SYNC_SEQ_ECHO: u32 = 17
+
+// SeqOp: one logged or received operation. A delete uses only node.id.
+SeqOp: type = struct { insert: Bool, node: SeqNode }
+
+seq_op_delete: (id: u64): SeqOp = SeqOp { insert: false, node: SeqNode { id: id, parent: u64(0), right: u64(0), value: u64(0), flags: u64(0) } }
+
+// seq_sync_op: the operation of the record that starts at slot `from`.
+seq_sync_op: (slots: []SyncSlot, from: u32): SeqOp {
+  (slots[from].seq & SYNC_LIVE) != u64(0) ? {
+    parent: u64 = slots[from + u32(1)].key
+    right: u64 = slots[from + u32(1)].dot
+    SeqOp { insert: true, node: SeqNode { id: slots[from].dot, parent: parent, right: right, value: slots[from].key, flags: parent != u64(0) && right == parent ? u64(0) | SEQ_RIGHT } }
+  } | { seq_op_delete(slots[from].dot) }
+}
+
+// seq_sync_log appends the operation to the log as its next change; the
+// rule of sync_record for a full log and for a log shorter than one record.
+seq_sync_log: (slots: [*]SyncSlot, log: SyncLog, op: SeqOp): SyncLog {
+  need: u32 = op.insert ? u32(2) | u32(1)
+  need > len(slots) ? { SyncLog { next: log.next + u64(1), base: log.next + u64(1), slots: u32(0) } } | {
+    room: SyncLog = sync_room(slots, log, need)
+    at: u32 = room.slots
+    op.insert ? {
+      slots[at] = SyncSlot { seq: log.next | SYNC_LIVE, key: op.node.value, dot: op.node.id }
+      slots[at + u32(1)] = SyncSlot { seq: log.next, key: op.node.parent, dot: op.node.right }
+    } | {
+      slots[at] = SyncSlot { seq: log.next, key: u64(0), dot: op.node.id }
+    }
+    SyncLog { next: log.next + u64(1), base: room.base, slots: at + need }
+  }
+}
+
+// seq_sync_record_insert logs a local insert as the next change of the
+// state: call it with the node seq_insert returned. A full log drops its
+// oldest records, as sync_record's does.
+//
+// Err(.ShapeMismatch) when log.slots exceeds the storage; Err(.Overflow)
+// when the sequence number is exhausted (2^63 - 1); Err(.Invalid) when the
+// node is not one seq_insert returns (seq_node_ok, not deleted). Nothing is
+// written on error.
+pub seq_sync_record_insert: (slots: [*]SyncSlot, log: SyncLog, node: SeqNode): Result[SyncLog, Error] {
+  log.slots > len(slots) ? { .Err(.ShapeMismatch) } | {
+    log.next >= SYNC_SEQ_MAX ? { .Err(.Overflow) } | {
+      !seq_node_ok(node) || seq_is_deleted(node) ? { .Err(.Invalid) } | { .Ok(seq_sync_log(slots, log, SeqOp { insert: true, node: node })) }
+    }
+  }
+}
+
+// seq_sync_record_delete logs a local delete: call it with the id
+// seq_delete returned. Errors as for seq_sync_record_insert; Err(.Invalid)
+// when `id` is not a real dot.
+pub seq_sync_record_delete: (slots: [*]SyncSlot, log: SyncLog, id: u64): Result[SyncLog, Error] {
+  log.slots > len(slots) ? { .Err(.ShapeMismatch) } | {
+    log.next >= SYNC_SEQ_MAX ? { .Err(.Overflow) } | {
+      dot_seq(id) == u64(0) ? { .Err(.Invalid) } | { .Ok(seq_sync_log(slots, log, seq_op_delete(id))) }
+    }
+  }
+}
+
+seq_op_head: (op: SeqOp): u64 = !op.insert ? u64(0) | (!seq_is_right(op.node) ? u64(1) | (op.node.right == u64(0) ? u64(2) | u64(3)))
+
+seq_dot_size: (dot: u64): u64 = enc_size(u64(dot_actor(dot))) + enc_size(dot_seq(dot))
+
+seq_dot_put: (dst: [*]u8, at: u32, dot: u64): u32 = enc_put(dst, enc_put(dst, at, u64(dot_actor(dot))), dot_seq(dot))
+
+seq_op_size: (op: SeqOp): u64 {
+  head: u64 = seq_op_head(op)
+  size: u64 = u64(1) + seq_dot_size(op.node.id)
+  head != u64(0) ? { size = size + seq_dot_size(op.node.parent) + enc_size(op.node.value) }
+  head == u64(3) ? { size = size + seq_dot_size(op.node.right) }
+  size
+}
+
+seq_op_put: (dst: [*]u8, start: u32, op: SeqOp): u32 {
+  head: u64 = seq_op_head(op)
+  at: u32 = seq_dot_put(dst, enc_put(dst, start, head), op.node.id)
+  head != u64(0) ? { at = seq_dot_put(dst, at, op.node.parent) }
+  head == u64(3) ? { at = seq_dot_put(dst, at, op.node.right) }
+  head != u64(0) ? { at = enc_put(dst, at, op.node.value) }
+  at
+}
+
+// SeqDot: a dot read from a message, whether it is one, and the position
+// after it (0: the read failed).
+SeqDot: type = struct { dot: u64, ok: Bool, next: u32 }
+
+// seq_dot_get reads a dot at `at`: an actor below 2^16 and a sequence number
+// of at most 48 bits, not 0; or, when `root` allows it, 0 0.
+seq_dot_get: (src: []u8, at: u32, root: Bool): SeqDot {
+  actor: varint.VarintValue = enc_get(src, at)
+  seq: varint.VarintValue = enc_get(src, actor.next)
+  ok: Bool = seq.next != u32(0) && actor.value < u64(DOT_ACTOR_LIMIT) && seq.value <= DOT_SEQ_MAX && (seq.value != u64(0) || (root && actor.value == u64(0)))
+  SeqDot { dot: ok ? dot_pack(u32_trunc_u64(actor.value), seq.value) | u64(0), ok: ok, next: seq.next }
+}
+
+// SeqRead: the operation read at a position, whether it is a well-formed
+// operation, and the position after it (0: the read failed).
+SeqRead: type = struct { op: SeqOp, ok: Bool, next: u32 }
+
+// seq_op_get reads one operation. An insert is accepted when its node is one
+// a correct replica can have created (seq_node_ok), which also refuses the
+// second encodings: a right origin equal to the parent under head 3.
+seq_op_get: (src: []u8, at: u32): SeqRead {
+  head: varint.VarintValue = enc_get(src, at)
+  id: SeqDot = seq_dot_get(src, head.next, false)
+  head.value == u64(0) ? { SeqRead { op: seq_op_delete(id.dot), ok: id.ok, next: id.next } } | {
+    parent: SeqDot = seq_dot_get(src, id.next, head.value != u64(1))
+    right: SeqDot = head.value == u64(3) ? seq_dot_get(src, parent.next, false) | SeqDot { dot: head.value == u64(1) ? parent.dot | u64(0), ok: true, next: parent.next }
+    value: varint.VarintValue = enc_get(src, right.next)
+    node: SeqNode = SeqNode { id: id.dot, parent: parent.dot, right: right.dot, value: value.value, flags: head.value == u64(1) ? u64(0) | SEQ_RIGHT }
+    SeqRead { op: SeqOp { insert: true, node: node }, ok: head.value <= u64(3) && id.ok && parent.ok && right.ok && value.next != u32(0) && seq_node_ok(node), next: value.next }
+  }
+}
+
+// seq_op_ranged: every dot the operation names is of an actor below `actors`.
+seq_op_ranged: (op: SeqOp, actors: u32): Bool {
+  dot_actor(op.node.id) < actors && (op.node.parent == u64(0) || dot_actor(op.node.parent) < actors) && (op.node.right == u64(0) || dot_actor(op.node.right) < actors)
+}
+
+// SeqSyncHead: what seq_sync_scan read. `at` is the position of the first
+// operation, or of the embedded state, whose header is `state`.
+SeqSyncHead: type = struct { kind: u32, lo: u64, hi: u64, at: u32, state: SeqHead }
+
+// seq_sync_scan_deltas checks the operations of a deltas message that starts
+// at `start`: Err(.Invalid) unless they are exactly hi - lo well-formed
+// operations to the end of `src`; then Err(.ActorOutOfRange) when a dot
+// names an actor at or above `actors`. A failed read ends the walk, and
+// every operation read is at least two bytes, so the walk is bounded by
+// the input.
+seq_sync_scan_deltas: (src: []u8, start: u32, lo: u64, hi: u64, actors: u32): Result[SeqSyncHead, Error] {
+  at: u32 = start
+  ok: Bool = lo < hi && hi <= SYNC_SEQ_MAX
+  ranged: Bool = true
+  n: u64 = 0
+  while ok && at != u32(0) && n < hi - lo {
+    read: SeqRead = seq_op_get(src, at)
+    ok = read.ok
+    ranged = ranged && (!ok || seq_op_ranged(read.op, actors))
+    at = read.next
+    n = n + u64(1)
+  }
+  ok && at != u32(0) && at == len(src) && n == hi - lo ? {
+    ranged ? { .Ok(SeqSyncHead { kind: ENC_SYNC_SEQ_DELTAS, lo: lo, hi: hi, at: start, state: SeqHead { actors: u32(0), count: u32(0) } }) } | { .Err(.ActorOutOfRange) }
+  } | { .Err(.Invalid) }
+}
+
+// seq_sync_scan: the header of the sequence deltas or state message `src`,
+// or Err(.Invalid) when `src` is neither. Reads `src` only.
+seq_sync_scan: (src: []u8, actors: u32): Result[SeqSyncHead, Error] {
+  len(src) < ENC_HEAD || u32(src[0]) != ENC_VERSION ? { .Err(.Invalid) } | {
+    u32(src[1]) == ENC_SYNC_SEQ_DELTAS ? {
+      lo: varint.VarintValue = enc_get(src, ENC_HEAD)
+      hi: varint.VarintValue = enc_get(src, lo.next)
+      hi.next == u32(0) ? { .Err(.Invalid) } | { seq_sync_scan_deltas(src, hi.next, lo.value, hi.value, actors) }
+    } | {
+      hi: varint.VarintValue = enc_get(src, u32(src[1]) == ENC_SYNC_SEQ_STATE ? ENC_HEAD | u32(0))
+      hi.next == u32(0) || hi.value == u64(0) || hi.value > SYNC_SEQ_MAX ? { .Err(.Invalid) } | {
+        seq_scan(src[hi.next:len(src)]) ?
+          | .Err(e) => .Err(.Invalid)
+          | .Ok(head) => .Ok(SeqSyncHead { kind: ENC_SYNC_SEQ_STATE, lo: u64(0), hi: hi.value, at: hi.next, state: head })
+      }
+    }
+  }
+}
+
+seq_sync_send_state: (dst: [*]u8, log: SyncLog, nodes: []SeqNode, vv: []u64): Result[SyncSent, Error] {
+  !seq_valid(nodes, vv) ? { .Err(.Invalid) } | {
+    u64(ENC_HEAD) + enc_size(log.next) + seq_size(nodes, vv) > u64(len(dst)) ? { .Err(.Full) } | {
+      at: u32 = enc_put(dst, enc_open_put(dst, ENC_SYNC_SEQ_STATE), log.next)
+      rest: [*]u8 = dst[at:len(dst)]
+      n: u32 = seq_put(rest, nodes, vv)
+      .Ok(SyncSent { bytes: at + n, hi: log.next, full: true })
+    }
+  }
+}
+
+seq_sync_send_deltas: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64): Result[SyncSent, Error] {
+  from: u32 = sync_lower(slots, acked)
+  used: u64 = u64(ENC_HEAD) + enc_size(acked) + enc_size(log.next)
+  end: u32 = from
+  records: u64 = 0
+  more: Bool = true
+  while more && end < len(slots) {
+    op: SeqOp = seq_sync_op(slots, end)
+    size: u64 = seq_op_size(op)
+    used + size <= u64(len(dst)) ? {
+      used = used + size
+      end = end + (op.insert ? u32(2) | u32(1))
+      records = records + u64(1)
+    } | { more = false }
+  }
+  records == u64(0) ? { .Err(.Full) } | {
+    at: u32 = enc_put(dst, enc_open_put(dst, ENC_SYNC_SEQ_DELTAS), acked)
+    at = enc_put(dst, at, acked + records)
+    i: u32 = from
+    while i < end {
+      op: SeqOp = seq_sync_op(slots, i)
+      at = seq_op_put(dst, at, op)
+      i = i + (op.insert ? u32(2) | u32(1))
+    }
+    .Ok(SyncSent { bytes: at, hi: acked + records, full: false })
+  }
+}
+
+// seq_sync_send_changes writes the message that carries this replica's
+// changes from `acked` on, as sync_send_changes does for a dot store:
+// nothing (`bytes` 0) when `acked` is not below log.next, the operations
+// from `acked` on, as many as fit, or the full state when the log starts
+// after `acked`. `slots` is the live prefix of the log; `nodes` and `vv` are
+// the state.
+//
+// Err(.ShapeMismatch) when len(slots) is not log.slots; Err(.Full) when
+// `dst` cannot hold the state, or one operation; Err(.Invalid) when the
+// state is not one seq_valid accepts. Nothing is written on error. As for
+// sync_send_changes, the replicas must agree on the replica count, and the
+// room for the operations is counted with the header as long as it gets.
+seq_sync_send_changes: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, acked: u64, nodes: []SeqNode, vv: []u64): Result[SyncSent, Error] {
+  log.slots != len(slots) ? { .Err(.ShapeMismatch) } | {
+    acked >= log.next ? { .Ok(SyncSent { bytes: u32(0), hi: log.next, full: false }) } | {
+      acked < log.base ? { seq_sync_send_state(dst, log, nodes, vv) } | { seq_sync_send_deltas(dst, slots, log, acked) }
+    }
+  }
+}
+
+// seq_sync_send writes the message for one neighbor into `dst`, as
+// sync_send does for a dot store, with the same three cases in the same
+// order: the echo message (01 11) when `acked` is inside the neighbor's
+// echo; the operations from `acked` up to the echo when it is below it and
+// the log reaches back; otherwise what seq_sync_send_changes writes. `to`
+// names the neighbor, and the echo is kept with sync_echo from the logs of
+// seq_sync_receive. Errors as for seq_sync_send_changes; Err(.Full) also
+// when `dst` cannot hold the echo message. Nothing is written on error.
+pub seq_sync_send: (dst: [*]u8, slots: []SyncSlot, log: SyncLog, to: u32, acked: u64, echo: SyncEcho, nodes: []SeqNode, vv: []u64): Result[SyncSent, Error] {
+  log.slots != len(slots) ? { .Err(.ShapeMismatch) } | {
+    echo.lo <= acked && acked < echo.hi && echo.hi <= log.next ? { sync_echo_put(dst, ENC_SYNC_SEQ_ECHO, to, acked, echo.hi) } | {
+      log.base <= acked && acked < echo.lo && echo.lo < echo.hi && echo.hi <= log.next ? {
+        cut: u32 = sync_lower(slots, echo.lo)
+        seq_sync_send_changes(dst, slots[u32(0):cut], SyncLog { next: echo.lo, base: log.base, slots: cut }, acked, nodes, vv)
+      } | { seq_sync_send_changes(dst, slots, log, acked, nodes, vv) }
+    }
+  }
+}
+
+// SeqStep: one operation applied (`ok`), or the error that refused it; the
+// node count after it and whether it changed the state.
+SeqStep: type = struct { ok: Bool, error: Error, count: u32, changed: Bool }
+
+// seq_sync_apply joins one operation into the state. An operation that is
+// refused has written nothing (seq_apply_insert, seq_apply_delete).
+seq_sync_apply: (nodes: [*]SeqNode, count: u32, vv: [*]u64, index: [*]u32, op: SeqOp): SeqStep {
+  op.insert ? {
+    seq_apply_insert(nodes, count, vv, index, op.node) ?
+      | .Err(e) => SeqStep { ok: false, error: e, count: count, changed: false }
+      | .Ok(n) => SeqStep { ok: true, error: .Invalid, count: n, changed: n != count }
+  } | {
+    seq_apply_delete(nodes, count, index, op.node.id) ?
+      | .Err(e) => SeqStep { ok: false, error: e, count: count, changed: false }
+      | .Ok(changed) => SeqStep { ok: true, error: .Invalid, count: count, changed: changed }
+  }
+}
+
+// The operations of a deltas message from the first one not yet applied,
+// each joined and logged, until one is refused. When that is the first, its
+// error is the call's and nothing has changed; a later one ends the call
+// with what was applied, and is sent again.
+seq_sync_receive_deltas: (nodes: [*]SeqNode, size: u32, vv: [*]u64, index: [*]u32, slots: [*]SyncSlot, log: SyncLog, seen: u64, src: []u8, head: SeqSyncHead): Result[SyncReceipt, Error] {
+  at: u32 = head.at
+  seq: u64 = head.lo
+  while seq < seen {
+    at = seq_op_get(src, at).next
+    seq = seq + u64(1)
+  }
+  count: u32 = size
+  grown: SyncLog = log
+  refusal: Error = .Invalid
+  more: Bool = true
+  while more && seq < head.hi {
+    read: SeqRead = seq_op_get(src, at)
+    step: SeqStep = seq_sync_apply(nodes, count, vv, index, read.op)
+    step.ok ? {
+      step.changed ? { grown = seq_sync_log(slots, grown, read.op) }
+      count = step.count
+      at = read.next
+      seq = seq + u64(1)
+    } | {
+      refusal = step.error
+      more = false
+    }
+  }
+  seq == seen ? { .Err(refusal) } | { .Ok(SyncReceipt { count: count, log: grown, seen: seq, refused: false }) }
+}
+
+// SeqSyncPlan: the node count of the join of the state with a decoded
+// state, whether the join differs from the state, and whether the two agree
+// on every node both hold (all fields but the deleted bit).
+SeqSyncPlan: type = struct { total: u64, changed: Bool, agrees: Bool }
+
+seq_sync_plan: (nodes: [*]SeqNode, count: u32, vv: [*]u64, other: [*]SeqNode, n: u32, other_vv: [*]u64): SeqSyncPlan {
+  i: u32 = 0
+  j: u32 = 0
+  total: u64 = 0
+  changed: Bool = false
+  agrees: Bool = true
+  while i < count && j < n {
+    x: SeqNode = nodes[i]
+    y: SeqNode = other[j]
+    x.id < y.id ? { i = i + u32(1) } | {
+      y.id < x.id ? {
+        changed = true
+        j = j + u32(1)
+      } | {
+        agrees = agrees && x.parent == y.parent && x.right == y.right && x.value == y.value && seq_is_right(x) == seq_is_right(y)
+        changed = changed || (seq_is_deleted(y) && !seq_is_deleted(x))
+        i = i + u32(1)
+        j = j + u32(1)
+      }
+    }
+    total = total + u64(1)
+  }
+  changed = changed || j < n
+  total = total + u64(count - i) + u64(n - j)
+  k: u32 = 0
+  while k < len(vv) {
+    changed = changed || vv[k] < other_vv[k]
+    k = k + u32(1)
+  }
+  SeqSyncPlan { total: total, changed: changed, agrees: agrees }
+}
+
+// seq_sync_join writes the join of nodes[0:count] with other[0:n] into
+// nodes[0:total], in place and from the back: `total` is the size of the
+// union, so the write position never passes the unread nodes of the state.
+// The vectors are joined.
+seq_sync_join: (nodes: [*]SeqNode, count: u32, vv: [*]u64, other: [*]SeqNode, n: u32, other_vv: [*]u64, total: u32): () {
+  i: u32 = count
+  j: u32 = n
+  k: u32 = total
+  while j > u32(0) {
+    y: SeqNode = other[j - u32(1)]
+    i > u32(0) && nodes[i - u32(1)].id >= y.id ? {
+      x: SeqNode = nodes[i - u32(1)]
+      i = i - u32(1)
+      x.id == y.id ? {
+        nodes[k - u32(1)] = seq_join(x, y)
+        j = j - u32(1)
+      } | { nodes[k - u32(1)] = x }
+    } | {
+      nodes[k - u32(1)] = y
+      j = j - u32(1)
+    }
+    k = k - u32(1)
+  }
+  a: u32 = 0
+  while a < len(vv) {
+    vv[a] = max_merge(vv[a], other_vv[a])
+    a = a + u32(1)
+  }
+}
+
+// A full state: decoded into the scratch, checked, then joined in place and
+// the index rebuilt. Everything that can refuse it is decided before the
+// first store to the state: the decoded state agrees with the state on the
+// nodes both hold, the join fits, and the decoded nodes are a tree (an
+// encoding whose parent links form a cycle passes the decoder; seq_index
+// refuses it, run here on the decoded nodes with the state's own index as
+// its output, which the rebuild then overwrites). A state that adds
+// something cuts the log, as for a dot store.
+seq_sync_receive_state: (nodes: [*]SeqNode, size: u32, vv: [*]u64, index: [*]u32, log: SyncLog, src: []u8, head: SeqSyncHead, scratch: [*]SeqNode, scratch_vv: [*]u64, words: [*]u32): Result[SyncReceipt, Error] {
+  head.state.actors != len(vv) || len(scratch_vv) != len(vv) ? { .Err(.ShapeMismatch) } | {
+    head.state.count > len(scratch) ? { .Err(.Full) } | {
+      n: u32 = head.state.count
+      seq_fill(scratch, scratch_vv, src[head.at:len(src)], head.state)
+      plan: SeqSyncPlan = seq_sync_plan(nodes, size, vv, scratch, n, scratch_vv)
+      !plan.agrees ? { .Err(.Invalid) } | {
+        !plan.changed ? { .Ok(SyncReceipt { count: size, log: log, seen: head.hi, refused: false }) } | {
+          plan.total > u64(len(nodes)) || plan.total > u64(SEQ_SLOT) || seq_scratch_words(u32_trunc_u64(plan.total)) > u64(len(words)) ? { .Err(.Full) } | {
+            total: u32 = u32_trunc_u64(plan.total)
+            seq_index(view(scratch)[u32(0):n], index, words) ?
+              | .Err(e) => .Err(.Invalid)
+              | .Ok(visible) => {
+                seq_sync_join(nodes, size, vv, scratch, n, scratch_vv, total)
+                index[0] = SEQ_NONE
+                seq_index(view(nodes)[u32(0):total], index, words) ?
+                  | .Err(e) => .Err(e)
+                  | .Ok(length) => .Ok(SyncReceipt { count: total, log: SyncLog { next: log.next + u64(1), base: log.next + u64(1), slots: u32(0) }, seen: head.hi, refused: false })
+              }
+          }
+        }
+      }
+    }
+  }
+}
+
+// seq_sync_receive_changes applies the sequence deltas or state message
+// `src` from one neighbor, under the causal delta-merging condition, as
+// sync_receive_changes does for a dot store; seq_sync_receive, below, is
+// this and the echo message. `nodes[0:count]`, `vv` and `index` are the state
+// and its current index; `slots` and `log` this replica's own log; `seen`
+// the neighbor's changes already applied here. `scratch` and `scratch_vv`
+// hold a decoded full state (as many nodes as the neighbor's sequence, and
+// len(vv) words) and `words` is seq_index's scratch for the joined state
+// (seq_scratch_words of its node count); their contents after a call are
+// unspecified. The index is current after every successful call.
+//
+//   - A message that starts after `seen` is refused: nothing changes, and
+//     the receipt says `refused`. A full state is never refused.
+//   - A message wholly below `seen` is a duplicate: nothing changes.
+//   - Otherwise the operations from `seen` on are applied in order, and each
+//     one that changed the state is logged for this replica's other
+//     neighbors; or the full state is joined, and the log cut when the join
+//     changed the state. `seen` advances past what was applied.
+//
+// Err(.Invalid) when `src` is not a sequence deltas or state message (a
+// property of the bytes, decided first: every operation well formed, the
+// state one the decoder accepts); Err(.ActorOutOfRange) when an operation
+// names an actor outside the vector; Err(.ShapeMismatch) when a size
+// exceeds its storage, the index does not describe the nodes, or a full
+// state is for another replica count than len(vv) or len(scratch_vv);
+// Err(.Overflow) when this replica's sequence number would be exhausted.
+// For a full state: Err(.Full) when it does not fit the scratch, or its join
+// the nodes or `words`; Err(.Invalid) when it disagrees with the state on a
+// node both hold, or its nodes are not a tree. For deltas: the error of
+// seq_apply_insert or seq_apply_delete for the first operation to apply
+// (Err(.Full) when the nodes are full; Err(.Invalid) for a node that
+// disagrees with the one held, or whose parent, right origin or target is
+// absent, which cannot happen between replicas that follow this protocol).
+// A call that returns an error has not changed the state, the index or the
+// log. A later operation that is refused ends the call successfully with
+// `seen` at that operation; it is sent again.
+//
+// The state is one seq_valid accepts and seq_index indexes: that is the
+// caller's to keep, and it is not checked here.
+seq_sync_receive_changes: (nodes: [*]SeqNode, count: u32, vv: [*]u64, index: [*]u32, slots: [*]SyncSlot, log: SyncLog, seen: u64, src: []u8, scratch: [*]SeqNode, scratch_vv: [*]u64, words: [*]u32): Result[SyncReceipt, Error] {
+  seq_sync_scan(src, len(vv)) ?
+    | .Err(e) => .Err(e)
+    | .Ok(head) => count > len(nodes) || log.slots > len(slots) || !seq_index_fits(len(nodes), count, index) ? { .Err(.ShapeMismatch) } | {
+      head.lo > seen ? { .Ok(SyncReceipt { count: count, log: log, seen: seen, refused: true }) } | {
+        head.hi <= seen ? { .Ok(SyncReceipt { count: count, log: log, seen: seen, refused: false }) } | {
+          log.next >= SYNC_SEQ_MAX || (head.kind == ENC_SYNC_SEQ_DELTAS && head.hi - seen > SYNC_SEQ_MAX - log.next) ? { .Err(.Overflow) } | {
+            head.kind == ENC_SYNC_SEQ_STATE ? { seq_sync_receive_state(nodes, count, vv, index, log, src, head, scratch, scratch_vv, words) } | { seq_sync_receive_deltas(nodes, count, vv, index, slots, log, seen, src, head) }
+          }
+        }
+      }
+    }
+}
+
+// seq_sync_receive applies the message `src` from one neighbor: a sequence
+// deltas or state message as seq_sync_receive_changes does (everything said
+// there holds here), or a sequence echo message, as sync_receive does for a
+// dot store. `actor` is this replica's own name. An echo message changes
+// neither the state, the index nor the log: it is refused when it starts
+// after `seen`, and otherwise raises `seen` to its end. Err(.Invalid) when
+// `src` is none of the three messages, or is an echo message that is
+// malformed, empty, or addressed to another replica; then, for an echo
+// message, Err(.ShapeMismatch) as for the others.
+pub seq_sync_receive: (nodes: [*]SeqNode, count: u32, vv: [*]u64, index: [*]u32, slots: [*]SyncSlot, log: SyncLog, actor: u32, seen: u64, src: []u8, scratch: [*]SeqNode, scratch_vv: [*]u64, words: [*]u32): Result[SyncReceipt, Error] {
+  enc_open(src, ENC_SYNC_SEQ_ECHO) == u32(0) ? { seq_sync_receive_changes(nodes, count, vv, index, slots, log, seen, src, scratch, scratch_vv, words) } | {
+    sync_echo_get(src, ENC_SYNC_SEQ_ECHO, actor, seen) ?
+      | .Err(e) => .Err(e)
+      | .Ok(got) => count > len(nodes) || log.slots > len(slots) || !seq_index_fits(len(nodes), count, index) ? { .Err(.ShapeMismatch) } | { .Ok(SyncReceipt { count: count, log: log, seen: got.seen, refused: got.refused }) }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Causal stability, and reclaiming the entries of a remove-wins set.
+//
+// The only entries a dot store keeps for something that is gone are the
+// remove-wins set's: a removed element holds its remove entry (and the add
+// entries the remove did not observe) for good, so that an add concurrent
+// with the remove loses. An entry is needed only while such an add can
+// still arrive. It cannot once the entry's dot is causally stable here
+// [Baquero, Almeida, Shoker, "Making Operation-Based CRDTs
+// Operation-Based", DAIS 2014: an event is causally stable at a
+// replica when every event that replica has yet to receive is causally
+// after it].
+//
+// The acknowledgement counters of this layer do not show that: `acked[j]`
+// says that neighbor j holds what this replica held at some change, not
+// what else j had created by then. Stability needs each member's vector,
+// so each member reports it (stable_encode), anyone may relay the report,
+// and a replica keeps the latest vector it has of every member in a matrix
+// of n * n words, row k for actor k (stable_receive). The membership is the
+// n actors of the vector, fixed, one replica per actor; a replica reports
+// its own vector to itself the same way. A dot is stable here
+// (stable_dot) when
+//
+//   every row covers it                    every member has seen the event,
+//   row k's own word <= this vector's [k]  and this replica holds every
+//                                          event k created before k's
+//                                          report.
+//
+// Any event this replica lacks was then created by some k after k's
+// report, so after k had seen the dot. A member that has not reported, or
+// whose report this replica has not caught up with, blocks stability; so
+// does an actor index no replica uses. Membership changes are out of scope:
+// the matrix has no notion of a member that left.
+//
+// rwset_forget_delta removes the entries of an absent element when all of
+// them are stable. It is a mutator like the others: it returns a delta,
+// which goes to sync_record and reaches the other replicas as a change.
+// That is what makes it sound to run at one replica at a time: a replica
+// that still holds the entries when a later add arrives would otherwise
+// keep the element absent, because that add's delta names only the entries
+// its author held. Reads do not change, at any replica, at any step: the
+// element is absent before and after, and every later event on it was
+// created by a replica that had seen all the forgotten entries, so it
+// replaces them wherever they still are (compiler/
+// e2e_stdlib_crdt_sync_test.go checks the reads against the history of
+// adds and removes, which knows nothing of forgetting).
+//
+// The matrix is volatile: lost, it restarts at zero and nothing is stable
+// until the members report again. A report must not be ahead of the stored
+// state it reflects (the rule for every message of this layer). Reports are
+// trusted: a report that claims more than its member has seen makes an
+// entry look stable that is not.
+//
+//   report  01 0F actor n word[0] .. word[n-1]: the vector of `actor`.
+//
+// Sequences have nothing of the kind; why is in docs/spec/106-crdt.md
+// section 15.11.
+// ---------------------------------------------------------------------------
+
+ENC_SYNC_STABLE: u32 = 15
+
+// stable_encode writes the report of `actor`, whose vector is `vv`.
+// Returns the length. Err(.ActorOutOfRange) when the actor is outside the
+// vector; Err(.Full), nothing written, when `dst` is short.
+pub stable_encode: (dst: [*]u8, actor: u32, vv: []u64): Result[u32, Error] {
+  actor >= len(vv) ? { .Err(.ActorOutOfRange) } | {
+    size: u64 = u64(ENC_HEAD) + enc_size(u64(actor)) + enc_size(u64(len(vv)))
+    i: u32 = 0
+    while i < len(vv) {
+      size = size + enc_size(vv[i])
+      i = i + u32(1)
+    }
+    size > u64(len(dst)) ? { .Err(.Full) } | {
+      at: u32 = enc_put(dst, enc_put(dst, enc_open_put(dst, ENC_SYNC_STABLE), u64(actor)), u64(len(vv)))
+      i = u32(0)
+      while i < len(vv) {
+        at = enc_put(dst, at, vv[i])
+        i = i + u32(1)
+      }
+      .Ok(at)
+    }
+  }
+}
+
+// stable_receive reads a report and raises the reporting actor's row of
+// the matrix to it, word by word (a member's vectors only grow, so the
+// maximum is its latest report whatever order they arrive in). `vv` is this
+// replica's vector and gives the member count. Returns the actor.
+// Err(.ShapeMismatch) when the matrix is not len(vv) * len(vv) words;
+// Err(.Invalid) when `src` is not exactly one report for len(vv) members
+// from one of them. Nothing is written on error.
+pub stable_receive: (matrix: [*]u64, vv: []u64, src: []u8): Result[u32, Error] {
+  u64(len(vv)) * u64(len(vv)) != u64(len(matrix)) ? { .Err(.ShapeMismatch) } | {
+    who: varint.VarintValue = enc_get(src, enc_open(src, ENC_SYNC_STABLE))
+    n: varint.VarintValue = enc_get(src, who.next)
+    at: u32 = n.next
+    i: u64 = 0
+    while at != u32(0) && i < n.value {
+      at = enc_get(src, at).next
+      i = i + u64(1)
+    }
+    at == u32(0) || at != len(src) || n.value != u64(len(vv)) || who.value >= u64(len(vv)) ? { .Err(.Invalid) } | {
+      row: u32 = u32_trunc_u64(who.value) * len(vv)
+      at = n.next
+      k: u32 = 0
+      while k < len(vv) {
+        item: varint.VarintValue = enc_get(src, at)
+        matrix[row + k] = max_merge(matrix[row + k], item.value)
+        at = item.next
+        k = k + u32(1)
+      }
+      .Ok(u32_trunc_u64(who.value))
+    }
+  }
+}
+
+// stable_dot: the event `dot` is causally stable at the replica whose
+// vector is `vv`, by the reports in `matrix`. False when the matrix is not
+// len(vv) * len(vv) words or the dot is not a real one of these actors.
+pub stable_dot: (matrix: []u64, vv: []u64, dot: u64): Bool {
+  n: u32 = len(vv)
+  actor: u32 = dot_actor(dot)
+  ok: Bool = u64(n) * u64(n) == u64(len(matrix)) && actor < n && dot_seq(dot) != u64(0)
+  k: u32 = 0
+  while ok && k < n {
+    ok = matrix[k * n + actor] >= dot_seq(dot) && matrix[k * n + k] <= vv[k]
+    k = k + u32(1)
+  }
+  ok
+}
+
+// rwset_forget_delta removes every entry of `elem` when the element is
+// absent because of a remove (it holds a remove entry) and each of its
+// entries, add or remove, is stable. Returns the delta, with the removed
+// entries in `dead`; follow it with sync_record. When the element holds no
+// remove entry, or an entry that is not stable, nothing changes and the
+// delta is empty (sync_record does not number it).
+//
+// The state is a remove-wins set under this layer: a dot store whose
+// context is the vector `vv` alone. Err(.ShapeMismatch) when the count
+// exceeds the storage or the matrix is not len(vv) * len(vv) words;
+// Err(.Invalid) when `elem` is 2^63 or more; Err(.Full) when `dead` is too
+// short for the element's entries. Nothing is written on error.
+pub rwset_forget_delta: (entries: [*]Dotted, count: u32, vv: []u64, matrix: []u64, elem: u64, dead: [*]Dotted): Result[Delta, Error] {
+  count > len(entries) || u64(len(vv)) * u64(len(vv)) != u64(len(matrix)) ? { .Err(.ShapeMismatch) } | {
+    elem > I64_MAX_U64 ? { .Err(.Invalid) } | {
+      key: u64 = elem << u64(1)
+      lo: u32 = dots_lower(entries, count, key)
+      mid: u32 = dots_upper(entries, count, lo, key)
+      hi: u32 = dots_upper(entries, count, mid, key | u64(1))
+      ok: Bool = lo < mid
+      i: u32 = lo
+      while ok && i < hi {
+        ok = stable_dot(matrix, vv, entries[i].dot)
+        i = i + u32(1)
+      }
+      !ok ? { .Ok(Delta { count: count, live: Dotted { key: u64(0), dot: u64(0) }, has_live: false, dead: u32(0) }) } | { dots_clear(entries, count, lo, hi, dead, true) }
+    }
   }
 }

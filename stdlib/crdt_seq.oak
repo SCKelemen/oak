@@ -33,9 +33,11 @@
 // arrived is refused with Err(.Invalid) and must be delivered again later).
 //
 // Tombstones are permanent: a node is 40 bytes from its insertion on,
-// deleted or not. Dropping one is sound only when no replica can still
-// insert next to it (causal stability), which needs a stability frontier
-// the caller would supply; not provided. Runs of consecutive elements are
+// deleted or not. Causal stability is not enough to drop one: the insert
+// rule above names a deleted node as a parent or a right origin however
+// long ago every replica saw the delete (docs/spec/106-crdt.md section
+// 15.11 has the argument and what reclaiming would need). Runs of
+// consecutive elements are
 // not merged into one record in memory, because where a run is split would
 // depend on the editing history and equal states would stop being equal
 // bytes; run-length coding belongs in a wire format.

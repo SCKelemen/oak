@@ -15,6 +15,7 @@ import (
 
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/pkgargs"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/modules"
 )
 
@@ -729,12 +730,17 @@ func TestProveVerificationExample(t *testing.T) {
 // build`, `oak run`, `oak prove` and `oak test`, processes of their own to
 // signal (child_signals_cli_test.go, test_signals_cli_test.go), and the
 // session test runs it as `oak repl`, a process with pipes of its own
-// (repl_cli_test.go).
+// (repl_cli_test.go). The counters test runs it as `oak env`, a process
+// that has compiled nothing (stats_cli_test.go).
 func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && (os.Args[1] == "build" || os.Args[1] == "run" || os.Args[1] == "prove" || os.Args[1] == "test" || os.Args[1] == "repl") {
+	if len(os.Args) > 1 && (os.Args[1] == "build" || os.Args[1] == "run" || os.Args[1] == "prove" || os.Args[1] == "test" || os.Args[1] == "repl" || os.Args[1] == "env") {
 		main()
 		return
 	}
+	// A line of counters after every command would be in the output the
+	// tests compare; the counters test asks for it in the processes it
+	// starts.
+	os.Unsetenv(stats.Env)
 	code := m.Run()
 	// A test that asks for the solver with the solver cache off builds it
 	// for this process alone (oakSolverBinary).

@@ -1,0 +1,806 @@
+# The value differential: what each lane does not run or does not decide
+# (README.md). For a lane and an operation, the reason and how many of the
+# operation's rows it holds for. Written by OAK_REGRESSIONS_VALUES=update and
+# never edited by hand.
+# lane	operation	reason rows/of
+build	u128_saturating_f32(f32)	refused-by-cc 123/123
+build	u128_saturating_f64(f64)	refused-by-cc 127/127
+build-opt0	u128_saturating_f32(f32)	refused-by-cc 123/123
+build-opt0	u128_saturating_f64(f64)	refused-by-cc 127/127
+build-opt2	u128_saturating_f32(f32)	refused-by-cc 123/123
+build-opt2	u128_saturating_f64(f64)	refused-by-cc 127/127
+native	-u128	left-to-c 525/525
+native	^u128	left-to-c 525/525
+native	bf16_bits_u16(u16)	left-to-c 75/75
+native	bf16_round_f32(f32)	left-to-c 488/488
+native	copysign(f32, f32)	left-to-c 188/188
+native	copysign(f64, f64)	left-to-c 186/186
+native	f16_bits_u16(u16)	left-to-c 74/74
+native	f16_round_f32(f32)	left-to-c 686/686
+native	f32(bf16)	left-to-c 104/104
+native	f32(f16)	left-to-c 86/86
+native	f32(f8e4m3)	left-to-c 256/256
+native	f32(f8e5m2)	left-to-c 256/256
+native	f32_round_u128(u128)	left-to-c 1452/1452
+native	f64_round_u128(u128)	left-to-c 1191/1191
+native	f8e4m3_bits_u8(u8)	left-to-c 42/42
+native	f8e4m3_round_f32(f32)	left-to-c 416/416
+native	f8e4m3_saturating_f32(f32)	left-to-c 416/416
+native	f8e5m2_bits_u8(u8)	left-to-c 40/40
+native	f8e5m2_round_f32(f32)	left-to-c 686/686
+native	f8e5m2_saturating_f32(f32)	left-to-c 686/686
+native	i16_checked_add(i16, i16)	left-to-c 112/112
+native	i16_checked_f32(f32)	left-to-c 152/152
+native	i16_checked_f64(f64)	left-to-c 152/152
+native	i16_checked_i32(i32)	left-to-c 137/137
+native	i16_checked_i64(i64)	left-to-c 269/269
+native	i16_checked_mul(i16, i16)	left-to-c 111/111
+native	i16_checked_sub(i16, i16)	left-to-c 111/111
+native	i16_saturating_add(i16, i16)	left-to-c 113/113
+native	i16_saturating_i32(i32)	left-to-c 141/141
+native	i16_saturating_i64(i64)	left-to-c 269/269
+native	i16_saturating_mul(i16, i16)	left-to-c 112/112
+native	i16_saturating_sub(i16, i16)	left-to-c 113/113
+native	i16_trapping_add(i16, i16)	left-to-c 113/113
+native	i16_trapping_mul(i16, i16)	left-to-c 112/112
+native	i16_trapping_sub(i16, i16)	left-to-c 111/111
+native	i32_checked_add(i32, i32)	left-to-c 113/113
+native	i32_checked_f32(f32)	left-to-c 120/120
+native	i32_checked_f64(f64)	left-to-c 152/152
+native	i32_checked_i64(i64)	left-to-c 269/269
+native	i32_checked_mul(i32, i32)	left-to-c 112/112
+native	i32_checked_sub(i32, i32)	left-to-c 112/112
+native	i32_saturating_add(i32, i32)	left-to-c 113/113
+native	i32_saturating_i64(i64)	left-to-c 269/269
+native	i32_saturating_mul(i32, i32)	left-to-c 113/113
+native	i32_saturating_sub(i32, i32)	left-to-c 113/113
+native	i32_trapping_add(i32, i32)	left-to-c 113/113
+native	i32_trapping_mul(i32, i32)	left-to-c 113/113
+native	i32_trapping_sub(i32, i32)	left-to-c 113/113
+native	i64_checked_add(i64, i64)	left-to-c 113/113
+native	i64_checked_f32(f32)	left-to-c 120/120
+native	i64_checked_f64(f64)	left-to-c 120/120
+native	i64_checked_mul(i64, i64)	left-to-c 113/113
+native	i64_checked_sub(i64, i64)	left-to-c 113/113
+native	i64_saturating_add(i64, i64)	left-to-c 113/113
+native	i64_saturating_mul(i64, i64)	left-to-c 113/113
+native	i64_saturating_sub(i64, i64)	left-to-c 113/113
+native	i64_trapping_add(i64, i64)	left-to-c 113/113
+native	i64_trapping_mul(i64, i64)	left-to-c 113/113
+native	i64_trapping_sub(i64, i64)	left-to-c 113/113
+native	i8_checked_add(i8, i8)	left-to-c 107/107
+native	i8_checked_f32(f32)	left-to-c 152/152
+native	i8_checked_f64(f64)	left-to-c 152/152
+native	i8_checked_i16(i16)	left-to-c 74/74
+native	i8_checked_i32(i32)	left-to-c 140/140
+native	i8_checked_i64(i64)	left-to-c 268/268
+native	i8_checked_mul(i8, i8)	left-to-c 106/106
+native	i8_checked_sub(i8, i8)	left-to-c 109/109
+native	i8_saturating_add(i8, i8)	left-to-c 108/108
+native	i8_saturating_i16(i16)	left-to-c 75/75
+native	i8_saturating_i32(i32)	left-to-c 140/140
+native	i8_saturating_i64(i64)	left-to-c 269/269
+native	i8_saturating_mul(i8, i8)	left-to-c 105/105
+native	i8_saturating_sub(i8, i8)	left-to-c 109/109
+native	i8_trapping_add(i8, i8)	left-to-c 110/110
+native	i8_trapping_mul(i8, i8)	left-to-c 111/111
+native	i8_trapping_sub(i8, i8)	left-to-c 106/106
+native	is_finite(0x1p1000)	left-to-c 1/1
+native	is_finite(1e300)	left-to-c 1/1
+native	is_finite(f32)	left-to-c 116/116
+native	is_finite(f64)	left-to-c 116/116
+native	is_infinite(0x1p1000)	left-to-c 1/1
+native	is_infinite(f32)	left-to-c 116/116
+native	is_infinite(f64)	left-to-c 116/116
+native	is_nan(0.0)	left-to-c 1/1
+native	is_nan(f32)	left-to-c 116/116
+native	is_nan(f64)	left-to-c 116/116
+native	is_normal(0x1p-130)	left-to-c 1/1
+native	is_normal(1e-40)	left-to-c 1/1
+native	is_normal(f32)	left-to-c 116/116
+native	is_normal(f64)	left-to-c 116/116
+native	total_order(-0.0, 0.0)	left-to-c 1/1
+native	total_order(f32, f32)	left-to-c 188/188
+native	total_order(f64, f64)	left-to-c 188/188
+native	u128 != u128	left-to-c 113/113
+native	u128 != u16	left-to-c 44/44
+native	u128 != u32	left-to-c 45/45
+native	u128 != u64	left-to-c 45/45
+native	u128 != u8	left-to-c 45/45
+native	u128 % u128	left-to-c 113/113
+native	u128 % u16	left-to-c 45/45
+native	u128 % u32	left-to-c 45/45
+native	u128 % u64	left-to-c 45/45
+native	u128 % u8	left-to-c 45/45
+native	u128 & u128	left-to-c 113/113
+native	u128 * u128	left-to-c 113/113
+native	u128 * u16	left-to-c 45/45
+native	u128 * u32	left-to-c 45/45
+native	u128 * u64	left-to-c 45/45
+native	u128 * u8	left-to-c 45/45
+native	u128 + u128	left-to-c 113/113
+native	u128 + u16	left-to-c 45/45
+native	u128 + u32	left-to-c 45/45
+native	u128 + u64	left-to-c 45/45
+native	u128 + u8	left-to-c 45/45
+native	u128 - u128	left-to-c 113/113
+native	u128 - u16	left-to-c 45/45
+native	u128 - u32	left-to-c 45/45
+native	u128 - u64	left-to-c 45/45
+native	u128 - u8	left-to-c 45/45
+native	u128 / u128	left-to-c 113/113
+native	u128 / u16	left-to-c 45/45
+native	u128 / u32	left-to-c 45/45
+native	u128 / u64	left-to-c 45/45
+native	u128 / u8	left-to-c 45/45
+native	u128 < u128	left-to-c 113/113
+native	u128 < u16	left-to-c 45/45
+native	u128 < u32	left-to-c 45/45
+native	u128 < u64	left-to-c 45/45
+native	u128 < u8	left-to-c 45/45
+native	u128 << u128	left-to-c 128/128
+native	u128 <= u128	left-to-c 113/113
+native	u128 <= u16	left-to-c 45/45
+native	u128 <= u32	left-to-c 45/45
+native	u128 <= u64	left-to-c 45/45
+native	u128 <= u8	left-to-c 45/45
+native	u128 == u128	left-to-c 113/113
+native	u128 == u16	left-to-c 45/45
+native	u128 == u32	left-to-c 45/45
+native	u128 == u64	left-to-c 45/45
+native	u128 == u8	left-to-c 45/45
+native	u128 > u128	left-to-c 113/113
+native	u128 > u16	left-to-c 45/45
+native	u128 > u32	left-to-c 45/45
+native	u128 > u64	left-to-c 45/45
+native	u128 > u8	left-to-c 45/45
+native	u128 >= u128	left-to-c 113/113
+native	u128 >= u16	left-to-c 45/45
+native	u128 >= u32	left-to-c 45/45
+native	u128 >= u64	left-to-c 45/45
+native	u128 >= u8	left-to-c 45/45
+native	u128 >> u128	left-to-c 128/128
+native	u128 ^ u128	left-to-c 113/113
+native	u128 | u128	left-to-c 113/113
+native	u128(u128)	left-to-c 525/525
+native	u128(u16)	left-to-c 74/74
+native	u128(u32)	left-to-c 141/141
+native	u128(u64)	left-to-c 269/269
+native	u128(u8)	left-to-c 38/38
+native	u128_checked_f32(f32)	left-to-c 123/123
+native	u128_checked_f64(f64)	left-to-c 127/127
+native	u128_saturating_f32(f32)	refused-by-cc 123/123
+native	u128_saturating_f64(f64)	refused-by-cc 127/127
+native	u128_trunc_f32(f32)	left-to-c 123/123
+native	u128_trunc_f64(f64)	left-to-c 127/127
+native	u16 != u128	left-to-c 45/45
+native	u16 % u128	left-to-c 45/45
+native	u16 * u128	left-to-c 45/45
+native	u16 + u128	left-to-c 45/45
+native	u16 - u128	left-to-c 45/45
+native	u16 / u128	left-to-c 45/45
+native	u16 < u128	left-to-c 45/45
+native	u16 <= u128	left-to-c 45/45
+native	u16 == u128	left-to-c 45/45
+native	u16 > u128	left-to-c 45/45
+native	u16 >= u128	left-to-c 45/45
+native	u16_bits_bf16(bf16)	left-to-c 104/104
+native	u16_bits_f16(f16)	left-to-c 86/86
+native	u16_checked_add(u16, u16)	left-to-c 112/112
+native	u16_checked_f32(f32)	left-to-c 140/140
+native	u16_checked_f64(f64)	left-to-c 140/140
+native	u16_checked_mul(u16, u16)	left-to-c 111/111
+native	u16_checked_sub(u16, u16)	left-to-c 113/113
+native	u16_checked_u128(u128)	left-to-c 525/525
+native	u16_checked_u32(u32)	left-to-c 140/140
+native	u16_checked_u64(u64)	left-to-c 268/268
+native	u16_saturating_add(u16, u16)	left-to-c 112/112
+native	u16_saturating_mul(u16, u16)	left-to-c 110/110
+native	u16_saturating_sub(u16, u16)	left-to-c 110/110
+native	u16_saturating_u128(u128)	left-to-c 525/525
+native	u16_saturating_u32(u32)	left-to-c 140/140
+native	u16_saturating_u64(u64)	left-to-c 269/269
+native	u16_trapping_add(u16, u16)	left-to-c 112/112
+native	u16_trapping_mul(u16, u16)	left-to-c 111/111
+native	u16_trapping_sub(u16, u16)	left-to-c 110/110
+native	u16_trunc_u128(u128)	left-to-c 525/525
+native	u32 != u128	left-to-c 45/45
+native	u32 % u128	left-to-c 45/45
+native	u32 * u128	left-to-c 45/45
+native	u32 + u128	left-to-c 45/45
+native	u32 - u128	left-to-c 45/45
+native	u32 / u128	left-to-c 45/45
+native	u32 < u128	left-to-c 45/45
+native	u32 <= u128	left-to-c 45/45
+native	u32 == u128	left-to-c 45/45
+native	u32 > u128	left-to-c 45/45
+native	u32 >= u128	left-to-c 45/45
+native	u32_checked_add(u32, u32)	left-to-c 113/113
+native	u32_checked_f32(f32)	left-to-c 124/124
+native	u32_checked_f64(f64)	left-to-c 140/140
+native	u32_checked_mul(u32, u32)	left-to-c 113/113
+native	u32_checked_sub(u32, u32)	left-to-c 113/113
+native	u32_checked_u128(u128)	left-to-c 525/525
+native	u32_checked_u64(u64)	left-to-c 269/269
+native	u32_saturating_add(u32, u32)	left-to-c 113/113
+native	u32_saturating_mul(u32, u32)	left-to-c 113/113
+native	u32_saturating_sub(u32, u32)	left-to-c 113/113
+native	u32_saturating_u128(u128)	left-to-c 525/525
+native	u32_saturating_u64(u64)	left-to-c 268/268
+native	u32_trapping_add(u32, u32)	left-to-c 112/112
+native	u32_trapping_mul(u32, u32)	left-to-c 113/113
+native	u32_trapping_sub(u32, u32)	left-to-c 112/112
+native	u32_trunc_u128(u128)	left-to-c 525/525
+native	u64 != u128	left-to-c 45/45
+native	u64 % u128	left-to-c 45/45
+native	u64 * u128	left-to-c 45/45
+native	u64 + u128	left-to-c 45/45
+native	u64 - u128	left-to-c 45/45
+native	u64 / u128	left-to-c 45/45
+native	u64 < u128	left-to-c 45/45
+native	u64 <= u128	left-to-c 45/45
+native	u64 == u128	left-to-c 45/45
+native	u64 > u128	left-to-c 45/45
+native	u64 >= u128	left-to-c 45/45
+native	u64_checked_add(u64, u64)	left-to-c 113/113
+native	u64_checked_f32(f32)	left-to-c 124/124
+native	u64_checked_f64(f64)	left-to-c 124/124
+native	u64_checked_mul(u64, u64)	left-to-c 113/113
+native	u64_checked_sub(u64, u64)	left-to-c 113/113
+native	u64_checked_u128(u128)	left-to-c 524/524
+native	u64_saturating_add(u64, u64)	left-to-c 113/113
+native	u64_saturating_mul(u64, u64)	left-to-c 113/113
+native	u64_saturating_sub(u64, u64)	left-to-c 113/113
+native	u64_saturating_u128(u128)	left-to-c 525/525
+native	u64_trapping_add(u64, u64)	left-to-c 113/113
+native	u64_trapping_mul(u64, u64)	left-to-c 113/113
+native	u64_trapping_sub(u64, u64)	left-to-c 112/112
+native	u64_trunc_u128(u128)	left-to-c 525/525
+native	u8 != u128	left-to-c 45/45
+native	u8 % u128	left-to-c 45/45
+native	u8 * u128	left-to-c 45/45
+native	u8 + u128	left-to-c 45/45
+native	u8 - u128	left-to-c 44/44
+native	u8 / u128	left-to-c 45/45
+native	u8 < u128	left-to-c 45/45
+native	u8 <= u128	left-to-c 45/45
+native	u8 == u128	left-to-c 45/45
+native	u8 > u128	left-to-c 45/45
+native	u8 >= u128	left-to-c 45/45
+native	u8_bits_f8e4m3(f8e4m3)	left-to-c 256/256
+native	u8_bits_f8e5m2(f8e5m2)	left-to-c 256/256
+native	u8_checked_add(u8, u8)	left-to-c 104/104
+native	u8_checked_f32(f32)	left-to-c 140/140
+native	u8_checked_f64(f64)	left-to-c 140/140
+native	u8_checked_mul(u8, u8)	left-to-c 107/107
+native	u8_checked_sub(u8, u8)	left-to-c 108/108
+native	u8_checked_u128(u128)	left-to-c 525/525
+native	u8_checked_u16(u16)	left-to-c 77/77
+native	u8_checked_u32(u32)	left-to-c 139/139
+native	u8_checked_u64(u64)	left-to-c 268/268
+native	u8_saturating_add(u8, u8)	left-to-c 105/105
+native	u8_saturating_mul(u8, u8)	left-to-c 107/107
+native	u8_saturating_sub(u8, u8)	left-to-c 109/109
+native	u8_saturating_u128(u128)	left-to-c 525/525
+native	u8_saturating_u16(u16)	left-to-c 73/73
+native	u8_saturating_u32(u32)	left-to-c 141/141
+native	u8_saturating_u64(u64)	left-to-c 269/269
+native	u8_trapping_add(u8, u8)	left-to-c 103/103
+native	u8_trapping_mul(u8, u8)	left-to-c 107/107
+native	u8_trapping_sub(u8, u8)	left-to-c 108/108
+native	u8_trunc_u128(u128)	left-to-c 524/524
+wasip1	u128_saturating_f32(f32)	refused-by-cc 123/123
+wasip1	u128_saturating_f64(f64)	refused-by-cc 127/127
+constant	abs(-0.0)	not-constant 1/1
+constant	abs(f32)	not-constant 116/116
+constant	abs(f64)	not-constant 116/116
+constant	arm64.clz32(u32)	not-constant 140/140
+constant	arm64.clz64(u64)	not-constant 268/268
+constant	arm64.cnt32(u32)	not-constant 140/140
+constant	arm64.cnt64(u64)	not-constant 268/268
+constant	arm64.rbit32(u32)	not-constant 139/139
+constant	arm64.rbit64(u64)	not-constant 268/268
+constant	arm64.rev32(u32)	not-constant 141/141
+constant	arm64.rev64(u64)	not-constant 269/269
+constant	arm64.rorv32(u32, u32)	not-constant 126/126
+constant	arm64.rorv64(u64, u64)	not-constant 128/128
+constant	arm64.umulh(u64, u64)	not-constant 113/113
+constant	ceil(f32)	not-constant 116/116
+constant	ceil(f64)	not-constant 116/116
+constant	copysign(f32, f32)	not-constant 188/188
+constant	copysign(f64, f64)	not-constant 186/186
+constant	floor(-0.5)	not-constant 1/1
+constant	floor(f32)	not-constant 116/116
+constant	floor(f64)	not-constant 116/116
+constant	fma(0.1, 10.0, -1.0)	not-constant 1/1
+constant	fma(f32, f32, f32)	not-constant 344/344
+constant	fma(f64, f64, f64)	not-constant 344/344
+constant	i16_checked_add(i16, i16)	not-constant 112/112
+constant	i16_checked_f32(f32)	not-constant 152/152
+constant	i16_checked_f64(f64)	not-constant 152/152
+constant	i16_checked_i32(i32)	not-constant 137/137
+constant	i16_checked_i64(i64)	not-constant 269/269
+constant	i16_checked_mul(i16, i16)	not-constant 111/111
+constant	i16_checked_sub(i16, i16)	not-constant 111/111
+constant	i16_saturating_add(i16, i16)	not-constant 113/113
+constant	i16_saturating_mul(i16, i16)	not-constant 112/112
+constant	i16_saturating_sub(i16, i16)	not-constant 113/113
+constant	i16_trapping_add(i16, i16)	not-constant 113/113
+constant	i16_trapping_mul(i16, i16)	not-constant 112/112
+constant	i16_trapping_sub(i16, i16)	not-constant 111/111
+constant	i32_checked_add(i32, i32)	not-constant 113/113
+constant	i32_checked_f32(f32)	not-constant 120/120
+constant	i32_checked_f64(f64)	not-constant 152/152
+constant	i32_checked_i64(i64)	not-constant 269/269
+constant	i32_checked_mul(i32, i32)	not-constant 112/112
+constant	i32_checked_sub(i32, i32)	not-constant 112/112
+constant	i32_saturating_add(i32, i32)	not-constant 113/113
+constant	i32_saturating_mul(i32, i32)	not-constant 113/113
+constant	i32_saturating_sub(i32, i32)	not-constant 113/113
+constant	i32_trapping_add(i32, i32)	not-constant 113/113
+constant	i32_trapping_mul(i32, i32)	not-constant 113/113
+constant	i32_trapping_sub(i32, i32)	not-constant 113/113
+constant	i64_checked_add(i64, i64)	not-constant 113/113
+constant	i64_checked_f32(f32)	not-constant 120/120
+constant	i64_checked_f64(f64)	not-constant 120/120
+constant	i64_checked_mul(i64, i64)	not-constant 113/113
+constant	i64_checked_sub(i64, i64)	not-constant 113/113
+constant	i64_saturating_add(i64, i64)	not-constant 113/113
+constant	i64_saturating_mul(i64, i64)	not-constant 113/113
+constant	i64_saturating_sub(i64, i64)	not-constant 113/113
+constant	i64_trapping_add(i64, i64)	not-constant 113/113
+constant	i64_trapping_mul(i64, i64)	not-constant 113/113
+constant	i64_trapping_sub(i64, i64)	not-constant 113/113
+constant	i8_checked_add(i8, i8)	not-constant 107/107
+constant	i8_checked_f32(f32)	not-constant 152/152
+constant	i8_checked_f64(f64)	not-constant 152/152
+constant	i8_checked_i16(i16)	not-constant 74/74
+constant	i8_checked_i32(i32)	not-constant 140/140
+constant	i8_checked_i64(i64)	not-constant 268/268
+constant	i8_checked_mul(i8, i8)	not-constant 106/106
+constant	i8_checked_sub(i8, i8)	not-constant 109/109
+constant	i8_saturating_add(i8, i8)	not-constant 108/108
+constant	i8_saturating_mul(i8, i8)	not-constant 105/105
+constant	i8_saturating_sub(i8, i8)	not-constant 109/109
+constant	i8_trapping_add(i8, i8)	not-constant 110/110
+constant	i8_trapping_mul(i8, i8)	not-constant 111/111
+constant	i8_trapping_sub(i8, i8)	not-constant 106/106
+constant	is_finite(0x1p1000)	not-constant 1/1
+constant	is_finite(1e300)	not-constant 1/1
+constant	is_finite(f32)	not-constant 116/116
+constant	is_finite(f64)	not-constant 116/116
+constant	is_infinite(0x1p1000)	not-constant 1/1
+constant	is_infinite(f32)	not-constant 116/116
+constant	is_infinite(f64)	not-constant 116/116
+constant	is_nan(0.0)	not-constant 1/1
+constant	is_nan(f32)	not-constant 116/116
+constant	is_nan(f64)	not-constant 116/116
+constant	is_normal(0x1p-130)	not-constant 1/1
+constant	is_normal(1e-40)	not-constant 1/1
+constant	is_normal(f32)	not-constant 116/116
+constant	is_normal(f64)	not-constant 116/116
+constant	max(f32, f32)	not-constant 187/187
+constant	max(f64, f64)	not-constant 187/187
+constant	max_num(f32, f32)	not-constant 166/166
+constant	max_num(f64, f64)	not-constant 164/164
+constant	min(0.1, 0.2)	not-constant 1/1
+constant	min(f32, f32)	not-constant 187/187
+constant	min(f64, f64)	not-constant 188/188
+constant	min_num(f32, f32)	not-constant 167/167
+constant	min_num(f64, f64)	not-constant 166/166
+constant	round(f32)	not-constant 116/116
+constant	round(f64)	not-constant 116/116
+constant	round_even(f32)	not-constant 116/116
+constant	round_even(f64)	not-constant 116/116
+constant	simd.ctz_u32(u32)	not-constant 139/139
+constant	simd.ctz_u64(u64)	not-constant 268/268
+constant	simd.popcount_u32(u32)	not-constant 140/140
+constant	simd.popcount_u64(u64)	not-constant 269/269
+constant	sqrt(2.0)	not-constant 1/1
+constant	sqrt(f32)	not-constant 116/116
+constant	sqrt(f64)	not-constant 116/116
+constant	total_order(-0.0, 0.0)	not-constant 1/1
+constant	total_order(f32, f32)	not-constant 188/188
+constant	total_order(f64, f64)	not-constant 188/188
+constant	trunc(f32)	not-constant 116/116
+constant	trunc(f64)	not-constant 116/116
+constant	u128_checked_f32(f32)	not-constant 123/123
+constant	u128_checked_f64(f64)	not-constant 127/127
+constant	u16_checked_add(u16, u16)	not-constant 112/112
+constant	u16_checked_f32(f32)	not-constant 140/140
+constant	u16_checked_f64(f64)	not-constant 140/140
+constant	u16_checked_mul(u16, u16)	not-constant 111/111
+constant	u16_checked_sub(u16, u16)	not-constant 113/113
+constant	u16_checked_u128(u128)	not-constant 525/525
+constant	u16_checked_u32(u32)	not-constant 140/140
+constant	u16_checked_u64(u64)	not-constant 268/268
+constant	u16_saturating_add(u16, u16)	not-constant 112/112
+constant	u16_saturating_mul(u16, u16)	not-constant 110/110
+constant	u16_saturating_sub(u16, u16)	not-constant 110/110
+constant	u16_trapping_add(u16, u16)	not-constant 112/112
+constant	u16_trapping_mul(u16, u16)	not-constant 111/111
+constant	u16_trapping_sub(u16, u16)	not-constant 110/110
+constant	u32_checked_add(u32, u32)	not-constant 113/113
+constant	u32_checked_f32(f32)	not-constant 124/124
+constant	u32_checked_f64(f64)	not-constant 140/140
+constant	u32_checked_mul(u32, u32)	not-constant 113/113
+constant	u32_checked_sub(u32, u32)	not-constant 113/113
+constant	u32_checked_u128(u128)	not-constant 525/525
+constant	u32_checked_u64(u64)	not-constant 269/269
+constant	u32_saturating_add(u32, u32)	not-constant 113/113
+constant	u32_saturating_mul(u32, u32)	not-constant 113/113
+constant	u32_saturating_sub(u32, u32)	not-constant 113/113
+constant	u32_trapping_add(u32, u32)	not-constant 112/112
+constant	u32_trapping_mul(u32, u32)	not-constant 113/113
+constant	u32_trapping_sub(u32, u32)	not-constant 112/112
+constant	u64_checked_add(u64, u64)	not-constant 113/113
+constant	u64_checked_f32(f32)	not-constant 124/124
+constant	u64_checked_f64(f64)	not-constant 124/124
+constant	u64_checked_mul(u64, u64)	not-constant 113/113
+constant	u64_checked_sub(u64, u64)	not-constant 113/113
+constant	u64_checked_u128(u128)	not-constant 524/524
+constant	u64_saturating_add(u64, u64)	not-constant 113/113
+constant	u64_saturating_mul(u64, u64)	not-constant 113/113
+constant	u64_saturating_sub(u64, u64)	not-constant 113/113
+constant	u64_trapping_add(u64, u64)	not-constant 113/113
+constant	u64_trapping_mul(u64, u64)	not-constant 113/113
+constant	u64_trapping_sub(u64, u64)	not-constant 112/112
+constant	u8_checked_add(u8, u8)	not-constant 104/104
+constant	u8_checked_f32(f32)	not-constant 140/140
+constant	u8_checked_f64(f64)	not-constant 140/140
+constant	u8_checked_mul(u8, u8)	not-constant 107/107
+constant	u8_checked_sub(u8, u8)	not-constant 108/108
+constant	u8_checked_u128(u128)	not-constant 525/525
+constant	u8_checked_u16(u16)	not-constant 77/77
+constant	u8_checked_u32(u32)	not-constant 139/139
+constant	u8_checked_u64(u64)	not-constant 268/268
+constant	u8_saturating_add(u8, u8)	not-constant 105/105
+constant	u8_saturating_mul(u8, u8)	not-constant 107/107
+constant	u8_saturating_sub(u8, u8)	not-constant 109/109
+constant	u8_trapping_add(u8, u8)	not-constant 103/103
+constant	u8_trapping_mul(u8, u8)	not-constant 107/107
+constant	u8_trapping_sub(u8, u8)	not-constant 108/108
+prove	bf16_round_f32(f32)	open 10/488
+prove	f16_round_f32(f32)	open 10/686
+prove	f8e4m3_round_f32(f32)	open 76/416
+prove	f8e4m3_saturating_f32(f32)	open 10/416
+prove	f8e5m2_round_f32(f32)	open 10/686
+prove	f8e5m2_saturating_f32(f32)	open 10/686
+prove-go	bf16_round_f32(f32)	open 10/488
+prove-go	f16_round_f32(f32)	open 10/686
+prove-go	f8e4m3_round_f32(f32)	open 76/416
+prove-go	f8e4m3_saturating_f32(f32)	open 10/416
+prove-go	f8e5m2_round_f32(f32)	open 10/686
+prove-go	f8e5m2_saturating_f32(f32)	open 10/686
+prove-self	-u128	open 525/525
+prove-self	^u128	open 525/525
+prove-self	arm64.rorv32(u32, u32)	open 126/126
+prove-self	arm64.rorv64(u64, u64)	open 128/128
+prove-self	arm64.umulh(u64, u64)	open 113/113
+prove-self	bf16_bits_u16(u16)	open 75/75
+prove-self	bf16_round_f32(f32)	open 488/488
+prove-self	ceil(f32)	open 116/116
+prove-self	ceil(f64)	open 116/116
+prove-self	f16_bits_u16(u16)	open 74/74
+prove-self	f16_round_f32(f32)	open 686/686
+prove-self	f32 != f64	open 21/120
+prove-self	f32 * f32	open 53/188
+prove-self	f32 * f64	open 47/120
+prove-self	f32 + f32	open 48/188
+prove-self	f32 + f64	open 40/119
+prove-self	f32 - f32	open 55/188
+prove-self	f32 - f64	open 43/120
+prove-self	f32 / f32	open 55/188
+prove-self	f32 / f64	open 46/120
+prove-self	f32 < f64	open 23/120
+prove-self	f32 <= f64	open 22/120
+prove-self	f32 == f64	open 22/120
+prove-self	f32 > f64	open 24/120
+prove-self	f32 >= f64	open 22/120
+prove-self	f32(0.1000000000000000055511151231257827021181583404541015625)	open 1/1
+prove-self	f32(0.463376447558403)	open 1/1
+prove-self	f32(0x1.00000100000000000001p0)	open 1/1
+prove-self	f32(1.00000000000000011102230246251565404236316680908203124)	open 1/1
+prove-self	f32(1.00000000000000011102230246251565404236316680908203125)	open 1/1
+prove-self	f32(1.00000000000000011102230246251565404236316680908203126)	open 1/1
+prove-self	f32(1.000000059604644775390624)	open 1/1
+prove-self	f32(1.000000059604644775390625)	open 1/1
+prove-self	f32(1.000000059604644775390626)	open 1/1
+prove-self	f32(1.1754942e-38)	open 1/1
+prove-self	f32(1.1754944e-38)	open 1/1
+prove-self	f32(1.60561865568161)	open 1/1
+prove-self	f32(1e-400)	open 1/1
+prove-self	f32(1e-45)	open 1/1
+prove-self	f32(2.2250738585072014e-308)	open 1/1
+prove-self	f32(2.225073858507201e-308)	open 1/1
+prove-self	f32(2.4703282292062327e-324)	open 1/1
+prove-self	f32(2.4703282292062328e-324)	open 1/1
+prove-self	f32(3.14159265358979323846264338327950288419716939937510)	open 1/1
+prove-self	f32(3.4028235e38)	open 1/1
+prove-self	f32(5e-324)	open 1/1
+prove-self	f32(7.0064923216240853e-46)	open 1/1
+prove-self	f32(7.0064923216240854e-46)	open 1/1
+prove-self	f32(8.46465253829956)	open 1/1
+prove-self	f32(bf16)	open 104/104
+prove-self	f32(f16)	open 86/86
+prove-self	f32(f8e4m3)	open 256/256
+prove-self	f32(f8e5m2)	open 256/256
+prove-self	f32_round_f64(f64)	open 10/488
+prove-self	f32_round_u128(u128)	open 1452/1452
+prove-self	f64 != f32	open 23/120
+prove-self	f64 * f32	open 45/120
+prove-self	f64 * f64	open 55/187
+prove-self	f64 + f32	open 41/120
+prove-self	f64 + f64	open 53/188
+prove-self	f64 - f32	open 40/120
+prove-self	f64 - f64	open 53/188
+prove-self	f64 / f32	open 49/120
+prove-self	f64 / f64	open 59/188
+prove-self	f64 < f32	open 20/119
+prove-self	f64 <= f32	open 20/120
+prove-self	f64 == f32	open 20/119
+prove-self	f64 > f32	open 22/120
+prove-self	f64 >= f32	open 20/120
+prove-self	f64(0.1000000000000000055511151231257827021181583404541015625)	open 1/1
+prove-self	f64(0.463376447558403)	open 1/1
+prove-self	f64(0x1.00000100000000000001p0)	open 1/1
+prove-self	f64(1.00000000000000011102230246251565404236316680908203124)	open 1/1
+prove-self	f64(1.00000000000000011102230246251565404236316680908203125)	open 1/1
+prove-self	f64(1.00000000000000011102230246251565404236316680908203126)	open 1/1
+prove-self	f64(1.000000059604644775390624)	open 1/1
+prove-self	f64(1.000000059604644775390625)	open 1/1
+prove-self	f64(1.000000059604644775390626)	open 1/1
+prove-self	f64(1.1754942e-38)	open 1/1
+prove-self	f64(1.1754944e-38)	open 1/1
+prove-self	f64(1.60561865568161)	open 1/1
+prove-self	f64(1.7976931348623157e308)	open 1/1
+prove-self	f64(1e-400)	open 1/1
+prove-self	f64(1e-45)	open 1/1
+prove-self	f64(2.2250738585072014e-308)	open 1/1
+prove-self	f64(2.225073858507201e-308)	open 1/1
+prove-self	f64(2.4703282292062327e-324)	open 1/1
+prove-self	f64(2.4703282292062328e-324)	open 1/1
+prove-self	f64(3.14159265358979323846264338327950288419716939937510)	open 1/1
+prove-self	f64(3.4028235e38)	open 1/1
+prove-self	f64(5e-324)	open 1/1
+prove-self	f64(7.0064923216240853e-46)	open 1/1
+prove-self	f64(7.0064923216240854e-46)	open 1/1
+prove-self	f64(8.46465253829956)	open 1/1
+prove-self	f64(f32)	open 10/116
+prove-self	f64_round_u128(u128)	open 1191/1191
+prove-self	f8e4m3_bits_u8(u8)	open 42/42
+prove-self	f8e4m3_round_f32(f32)	open 416/416
+prove-self	f8e4m3_saturating_f32(f32)	open 416/416
+prove-self	f8e5m2_bits_u8(u8)	open 40/40
+prove-self	f8e5m2_round_f32(f32)	open 686/686
+prove-self	f8e5m2_saturating_f32(f32)	open 686/686
+prove-self	floor(-0.5)	open 1/1
+prove-self	floor(f32)	open 116/116
+prove-self	floor(f64)	open 116/116
+prove-self	fma(f32, f32, f32)	open 211/344
+prove-self	fma(f64, f64, f64)	open 228/344
+prove-self	i16_checked_add(i16, i16)	open 112/112
+prove-self	i16_checked_f32(f32)	open 152/152
+prove-self	i16_checked_f64(f64)	open 152/152
+prove-self	i16_checked_i32(i32)	open 137/137
+prove-self	i16_checked_i64(i64)	open 269/269
+prove-self	i16_checked_mul(i16, i16)	open 111/111
+prove-self	i16_checked_sub(i16, i16)	open 111/111
+prove-self	i16_saturating_f32(f32)	open 152/152
+prove-self	i16_saturating_f64(f64)	open 152/152
+prove-self	i16_trunc_f32(f32)	open 152/152
+prove-self	i16_trunc_f64(f64)	open 152/152
+prove-self	i32_checked_add(i32, i32)	open 113/113
+prove-self	i32_checked_f32(f32)	open 120/120
+prove-self	i32_checked_f64(f64)	open 152/152
+prove-self	i32_checked_i64(i64)	open 269/269
+prove-self	i32_checked_mul(i32, i32)	open 112/112
+prove-self	i32_checked_sub(i32, i32)	open 112/112
+prove-self	i64_checked_add(i64, i64)	open 113/113
+prove-self	i64_checked_f32(f32)	open 120/120
+prove-self	i64_checked_f64(f64)	open 120/120
+prove-self	i64_checked_mul(i64, i64)	open 113/113
+prove-self	i64_checked_sub(i64, i64)	open 113/113
+prove-self	i64_saturating_mul(i64, i64)	open 113/113
+prove-self	i64_trapping_mul(i64, i64)	open 113/113
+prove-self	i8_checked_add(i8, i8)	open 107/107
+prove-self	i8_checked_f32(f32)	open 152/152
+prove-self	i8_checked_f64(f64)	open 152/152
+prove-self	i8_checked_i16(i16)	open 74/74
+prove-self	i8_checked_i32(i32)	open 140/140
+prove-self	i8_checked_i64(i64)	open 268/268
+prove-self	i8_checked_mul(i8, i8)	open 106/106
+prove-self	i8_checked_sub(i8, i8)	open 109/109
+prove-self	i8_saturating_f32(f32)	open 152/152
+prove-self	i8_saturating_f64(f64)	open 152/152
+prove-self	i8_trunc_f32(f32)	open 152/152
+prove-self	i8_trunc_f64(f64)	open 152/152
+prove-self	is_finite(1e300)	open 1/1
+prove-self	is_normal(1e-40)	open 1/1
+prove-self	max(f32, f32)	open 50/187
+prove-self	max(f64, f64)	open 49/187
+prove-self	max_num(f32, f32)	open 25/166
+prove-self	max_num(f64, f64)	open 32/164
+prove-self	min(f32, f32)	open 50/187
+prove-self	min(f64, f64)	open 44/188
+prove-self	min_num(f32, f32)	open 28/167
+prove-self	min_num(f64, f64)	open 28/166
+prove-self	round(f32)	open 116/116
+prove-self	round(f64)	open 116/116
+prove-self	round_even(f32)	open 116/116
+prove-self	round_even(f64)	open 116/116
+prove-self	simd.ctz_u32(u32)	open 139/139
+prove-self	simd.ctz_u64(u64)	open 268/268
+prove-self	simd.popcount_u32(u32)	open 140/140
+prove-self	simd.popcount_u64(u64)	open 269/269
+prove-self	sqrt(f32)	open 62/116
+prove-self	sqrt(f64)	open 61/116
+prove-self	trunc(f32)	open 116/116
+prove-self	trunc(f64)	open 116/116
+prove-self	u128 != u128	open 113/113
+prove-self	u128 != u16	open 44/44
+prove-self	u128 != u32	open 45/45
+prove-self	u128 != u64	open 45/45
+prove-self	u128 != u8	open 45/45
+prove-self	u128 % u128	open 113/113
+prove-self	u128 % u16	open 45/45
+prove-self	u128 % u32	open 45/45
+prove-self	u128 % u64	open 45/45
+prove-self	u128 % u8	open 45/45
+prove-self	u128 & u128	open 113/113
+prove-self	u128 * u128	open 113/113
+prove-self	u128 * u16	open 45/45
+prove-self	u128 * u32	open 45/45
+prove-self	u128 * u64	open 45/45
+prove-self	u128 * u8	open 45/45
+prove-self	u128 + u128	open 113/113
+prove-self	u128 + u16	open 45/45
+prove-self	u128 + u32	open 45/45
+prove-self	u128 + u64	open 45/45
+prove-self	u128 + u8	open 45/45
+prove-self	u128 - u128	open 113/113
+prove-self	u128 - u16	open 45/45
+prove-self	u128 - u32	open 45/45
+prove-self	u128 - u64	open 45/45
+prove-self	u128 - u8	open 45/45
+prove-self	u128 / u128	open 113/113
+prove-self	u128 / u16	open 45/45
+prove-self	u128 / u32	open 45/45
+prove-self	u128 / u64	open 45/45
+prove-self	u128 / u8	open 45/45
+prove-self	u128 < u128	open 113/113
+prove-self	u128 < u16	open 45/45
+prove-self	u128 < u32	open 45/45
+prove-self	u128 < u64	open 45/45
+prove-self	u128 < u8	open 45/45
+prove-self	u128 << u128	open 128/128
+prove-self	u128 <= u128	open 113/113
+prove-self	u128 <= u16	open 45/45
+prove-self	u128 <= u32	open 45/45
+prove-self	u128 <= u64	open 45/45
+prove-self	u128 <= u8	open 45/45
+prove-self	u128 == u128	open 113/113
+prove-self	u128 == u16	open 45/45
+prove-self	u128 == u32	open 45/45
+prove-self	u128 == u64	open 45/45
+prove-self	u128 == u8	open 45/45
+prove-self	u128 > u128	open 113/113
+prove-self	u128 > u16	open 45/45
+prove-self	u128 > u32	open 45/45
+prove-self	u128 > u64	open 45/45
+prove-self	u128 > u8	open 45/45
+prove-self	u128 >= u128	open 113/113
+prove-self	u128 >= u16	open 45/45
+prove-self	u128 >= u32	open 45/45
+prove-self	u128 >= u64	open 45/45
+prove-self	u128 >= u8	open 45/45
+prove-self	u128 >> u128	open 128/128
+prove-self	u128 ^ u128	open 113/113
+prove-self	u128 | u128	open 113/113
+prove-self	u128(u128)	open 525/525
+prove-self	u128(u16)	open 74/74
+prove-self	u128(u32)	open 141/141
+prove-self	u128(u64)	open 269/269
+prove-self	u128(u8)	open 38/38
+prove-self	u128_checked_f32(f32)	open 123/123
+prove-self	u128_checked_f64(f64)	open 127/127
+prove-self	u128_saturating_f32(f32)	open 123/123
+prove-self	u128_saturating_f64(f64)	open 127/127
+prove-self	u128_trunc_f32(f32)	open 123/123
+prove-self	u128_trunc_f64(f64)	open 127/127
+prove-self	u16 != u128	open 45/45
+prove-self	u16 % u128	open 45/45
+prove-self	u16 * u128	open 45/45
+prove-self	u16 + u128	open 45/45
+prove-self	u16 - u128	open 45/45
+prove-self	u16 / u128	open 45/45
+prove-self	u16 < u128	open 45/45
+prove-self	u16 <= u128	open 45/45
+prove-self	u16 == u128	open 45/45
+prove-self	u16 > u128	open 45/45
+prove-self	u16 >= u128	open 45/45
+prove-self	u16_bits_bf16(bf16)	open 104/104
+prove-self	u16_bits_f16(f16)	open 86/86
+prove-self	u16_checked_add(u16, u16)	open 112/112
+prove-self	u16_checked_f32(f32)	open 140/140
+prove-self	u16_checked_f64(f64)	open 140/140
+prove-self	u16_checked_mul(u16, u16)	open 111/111
+prove-self	u16_checked_sub(u16, u16)	open 113/113
+prove-self	u16_checked_u128(u128)	open 525/525
+prove-self	u16_checked_u32(u32)	open 140/140
+prove-self	u16_checked_u64(u64)	open 268/268
+prove-self	u16_saturating_f32(f32)	open 140/140
+prove-self	u16_saturating_f64(f64)	open 140/140
+prove-self	u16_saturating_u128(u128)	open 525/525
+prove-self	u16_trunc_f32(f32)	open 140/140
+prove-self	u16_trunc_f64(f64)	open 140/140
+prove-self	u16_trunc_u128(u128)	open 525/525
+prove-self	u32 != u128	open 45/45
+prove-self	u32 % u128	open 45/45
+prove-self	u32 * u128	open 45/45
+prove-self	u32 + u128	open 45/45
+prove-self	u32 - u128	open 45/45
+prove-self	u32 / u128	open 45/45
+prove-self	u32 < u128	open 45/45
+prove-self	u32 <= u128	open 45/45
+prove-self	u32 == u128	open 45/45
+prove-self	u32 > u128	open 45/45
+prove-self	u32 >= u128	open 45/45
+prove-self	u32_checked_add(u32, u32)	open 113/113
+prove-self	u32_checked_f32(f32)	open 124/124
+prove-self	u32_checked_f64(f64)	open 140/140
+prove-self	u32_checked_mul(u32, u32)	open 113/113
+prove-self	u32_checked_sub(u32, u32)	open 113/113
+prove-self	u32_checked_u128(u128)	open 525/525
+prove-self	u32_checked_u64(u64)	open 269/269
+prove-self	u32_saturating_u128(u128)	open 525/525
+prove-self	u32_trunc_u128(u128)	open 525/525
+prove-self	u64 != u128	open 45/45
+prove-self	u64 % u128	open 45/45
+prove-self	u64 * u128	open 45/45
+prove-self	u64 + u128	open 45/45
+prove-self	u64 - u128	open 45/45
+prove-self	u64 / u128	open 45/45
+prove-self	u64 < u128	open 45/45
+prove-self	u64 <= u128	open 45/45
+prove-self	u64 == u128	open 45/45
+prove-self	u64 > u128	open 45/45
+prove-self	u64 >= u128	open 45/45
+prove-self	u64_checked_add(u64, u64)	open 113/113
+prove-self	u64_checked_f32(f32)	open 124/124
+prove-self	u64_checked_f64(f64)	open 124/124
+prove-self	u64_checked_mul(u64, u64)	open 113/113
+prove-self	u64_checked_sub(u64, u64)	open 113/113
+prove-self	u64_checked_u128(u128)	open 524/524
+prove-self	u64_saturating_mul(u64, u64)	open 113/113
+prove-self	u64_saturating_u128(u128)	open 525/525
+prove-self	u64_trapping_mul(u64, u64)	open 113/113
+prove-self	u64_trunc_u128(u128)	open 525/525
+prove-self	u8 != u128	open 45/45
+prove-self	u8 % u128	open 45/45
+prove-self	u8 * u128	open 45/45
+prove-self	u8 + u128	open 45/45
+prove-self	u8 - u128	open 44/44
+prove-self	u8 / u128	open 45/45
+prove-self	u8 < u128	open 45/45
+prove-self	u8 <= u128	open 45/45
+prove-self	u8 == u128	open 45/45
+prove-self	u8 > u128	open 45/45
+prove-self	u8 >= u128	open 45/45
+prove-self	u8_bits_f8e4m3(f8e4m3)	open 256/256
+prove-self	u8_bits_f8e5m2(f8e5m2)	open 256/256
+prove-self	u8_checked_add(u8, u8)	open 104/104
+prove-self	u8_checked_f32(f32)	open 140/140
+prove-self	u8_checked_f64(f64)	open 140/140
+prove-self	u8_checked_mul(u8, u8)	open 107/107
+prove-self	u8_checked_sub(u8, u8)	open 108/108
+prove-self	u8_checked_u128(u128)	open 525/525
+prove-self	u8_checked_u16(u16)	open 77/77
+prove-self	u8_checked_u32(u32)	open 139/139
+prove-self	u8_checked_u64(u64)	open 268/268
+prove-self	u8_saturating_f32(f32)	open 140/140
+prove-self	u8_saturating_f64(f64)	open 140/140
+prove-self	u8_saturating_u128(u128)	open 525/525
+prove-self	u8_trunc_f32(f32)	open 140/140
+prove-self	u8_trunc_f64(f64)	open 140/140
+prove-self	u8_trunc_u128(u128)	open 524/524

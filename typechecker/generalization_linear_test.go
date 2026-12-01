@@ -3,9 +3,9 @@ package typechecker
 import (
 	"fmt"
 	"runtime"
-	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/internal/scaling"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 )
@@ -444,69 +444,10 @@ func TestFreeTypeVarBindersAgreesWithExhaustiveWalk(t *testing.T) {
 	}
 }
 
-// The three program shapes of the v1 readiness review's scaling probe
-// (docs/notes/v1-review-2026-11/performance.md, finding F1): n functions and
-// no imports. Every binding and signature in them is fully annotated.
-
-// generalizationChainProgram: each function calls its predecessor.
-func generalizationChainProgram(n int) string {
-	var b strings.Builder
-	b.WriteString("fx0: (x: u64): u64 = x * u64(3) + u64(1)\n")
-	for i := 1; i < n; i++ {
-		fmt.Fprintf(&b, `fx%d: (x: u64): u64 {
-  acc: u64 = x
-  i: u32 = u32(0)
-  while i < u32(4) {
-    acc = acc * u64(%d) + u64(i)
-    i = i + u32(1)
-  }
-  acc > u64(%d) ? acc ^ fx%d(x) | acc + u64(%d)
-}
-`, i, uint64(6364136223846793005)+2*uint64(i), i, i-1, i)
-	}
-	fmt.Fprintf(&b, "main: (): i32 {\n  r: u64 = fx%d(u64(7))\n  (r & u64(1)) == u64(0) ? 0 | 1\n}\n", n-1)
-	return b.String()
-}
-
-// generalizationFlatProgram: independent leaf functions.
-func generalizationFlatProgram(n int) string {
-	var b strings.Builder
-	for i := 0; i < n; i++ {
-		fmt.Fprintf(&b, `fx%d: (x: u64): u64 {
-  acc: u64 = x
-  i: u32 = u32(0)
-  while i < u32(4) {
-    acc = acc * u64(%d) + u64(i)
-    i = i + u32(1)
-  }
-  acc > u64(%d) ? acc ^ x | acc + u64(%d)
-}
-`, i, uint64(6364136223846793005)+2*uint64(i), i, i)
-	}
-	fmt.Fprintf(&b, "main: (): i32 {\n  r: u64 = fx0(u64(7)) + fx%d(u64(9))\n  (r & u64(1)) == u64(0) ? 0 | 1\n}\n", n-1)
-	return b.String()
-}
-
-// generalizationSpanProgram: functions over a view and a record parameter.
-func generalizationSpanProgram(n int) string {
-	var b strings.Builder
-	b.WriteString("P: type = struct { a: u64, b: u32 }\n")
-	for i := 0; i < n; i++ {
-		fmt.Fprintf(&b, `g%d: (src: []u8, p: P): u64 {
-  acc: u64 = p.a + u64(%d)
-  at: u32 = u32(0)
-  while at < len(src) {
-    acc = (acc ^ u64(src[at])) * u64(1099511628211)
-    at = at + u32(1)
-  }
-  acc + u64(p.b)
-}
-`, i, i)
-	}
-	b.WriteString("main: (): i32 {\n  data: [4]u8 = [u8(1), u8(2), u8(3), u8(4)]\n  src: []u8 = view(&data)\n  p: P = P { a: u64(1), b: u32(2) }\n")
-	fmt.Fprintf(&b, "  r: u64 = g0(src, p) + g%d(src, p)\n  (r & u64(1)) == u64(0) ? 0 | 1\n}\n", n-1)
-	return b.String()
-}
+// The program shapes of the v1 readiness review's scaling probe
+// (docs/notes/v1-review-2026-11/performance.md, finding F1) are written by
+// internal/scaling: n functions and no imports, every binding and signature
+// fully annotated.
 
 // generalizationWalksFor type checks one generated program and returns the
 // number of types generalization walked for it.
@@ -545,9 +486,9 @@ func TestGeneralizationCostIsLinearInDeclarations(t *testing.T) {
 		name    string
 		program func(int) string
 	}{
-		{"chain", generalizationChainProgram},
-		{"flat", generalizationFlatProgram},
-		{"span", generalizationSpanProgram},
+		{"chain", scaling.Chain},
+		{"flat", scaling.Flat},
+		{"span", scaling.Span},
 	} {
 		t.Run(shape.name, func(t *testing.T) {
 			small := generalizationWalksFor(t, shape.program(500))
@@ -561,32 +502,6 @@ func TestGeneralizationCostIsLinearInDeclarations(t *testing.T) {
 			}
 		})
 	}
-}
-
-// generalizationConstsProgram: the chain shape with one package-level
-// constant for each function, read by that function inside its loop. The
-// program has n declarations: n/2 constants and n/2 functions.
-func generalizationConstsProgram(n int) string {
-	var b strings.Builder
-	pairs := n / 2
-	for i := 0; i < pairs; i++ {
-		fmt.Fprintf(&b, "K%d: u64 = u64(%d)\n", i, uint64(6364136223846793005)+2*uint64(i))
-	}
-	b.WriteString("fx0: (x: u64): u64 = x * u64(3) + K0\n")
-	for i := 1; i < pairs; i++ {
-		fmt.Fprintf(&b, `fx%d: (x: u64): u64 {
-  acc: u64 = x
-  i: u32 = u32(0)
-  while i < u32(4) {
-    acc = acc * K%d + u64(i)
-    i = i + u32(1)
-  }
-  acc > u64(%d) ? acc ^ fx%d(x) | acc + u64(%d)
-}
-`, i, i, i, i-1, i)
-	}
-	fmt.Fprintf(&b, "main: (): i32 {\n  r: u64 = fx%d(u64(7))\n  (r & u64(1)) == u64(0) ? 0 | 1\n}\n", pairs-1)
-	return b.String()
 }
 
 // captureCostFor type checks one generated program and returns what capture
@@ -636,7 +551,8 @@ func TestCaptureAnalysisCostIsLinearInDeclarations(t *testing.T) {
 	bindings := make([]uint64, len(sizes))
 	allocated := make([]uint64, len(sizes))
 	for i, n := range sizes {
-		bindings[i], allocated[i] = captureCostFor(t, generalizationConstsProgram(int(n)))
+		// n declarations: n/2 constants and the n/2 functions that read them.
+		bindings[i], allocated[i] = captureCostFor(t, scaling.Constants(int(n)/2))
 		t.Logf("%d declarations: %d names bound, %d bytes allocated", n, bindings[i], allocated[i])
 	}
 	if bindings[0] == 0 {

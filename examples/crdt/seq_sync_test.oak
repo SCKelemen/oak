@@ -1,0 +1,326 @@
+// Sequences under causal delta anti-entropy (the `seq_sync_*` functions of
+// stdlib/crdt_sync.oak, docs/spec/106-crdt.md section 15.10), run with
+// `oak test examples/crdt`.
+package main
+
+import("crdt")
+import(testing)
+
+seq_sync_code: (r: Result[crdt.SyncReceipt, crdt.Error]): u32 = r ? | .Ok(v) => u32(0) | .Err(e) => codec_code(e)
+
+seq_log_code: (r: Result[crdt.SyncLog, crdt.Error]): u32 = r ? | .Ok(v) => u32(0) | .Err(e) => codec_code(e)
+
+seq_sent_code: (r: Result[crdt.SyncSent, crdt.Error]): u32 = r ? | .Ok(v) => u32(0) | .Err(e) => codec_code(e)
+
+// seq_typed: replica `actor` inserts `value` at `position` and logs it.
+seq_typed: (nodes: [*]crdt.SeqNode, count: u32, vv: [*]u64, index: [*]u32, slots: [*]crdt.SyncSlot, log: crdt.SyncLog, actor: u32, position: u32, value: u64, id: u32): crdt.SyncLog {
+  node: crdt.SeqNode = ok_seq_node(crdt.seq_insert(nodes, count, vv, index, actor, position, value), id)
+  sync_log(crdt.seq_sync_record_insert(slots, log, node), id)
+}
+
+// seq_text: the document reads as the bytes of `want`.
+seq_text: (nodes: []crdt.SeqNode, index: []u32, want: []u8): Bool {
+  out: [16]u64
+  n: u32 = ok_u32(crdt.seq_read(nodes, index, span(&out)), u32(9489))
+  ok: Bool = n == len(want)
+  i: u32 = 0
+  while ok && i < n {
+    ok = out[i] == u64(u32(want[i]))
+    i = i + u32(1)
+  }
+  ok
+}
+
+// The worked examples of docs/spec/106-crdt.md section 15.10, byte for byte.
+// Replica 0 of two types "ab", inserts "c" between them, "d" after it, and
+// deletes "a": the four heads, a deltas message, its application, a
+// duplicate, a refused gap, and the full state after a restart.
+TestCrdtSeqSyncVectors: (): () {
+  an: [16]crdt.SeqNode
+  av: [2]u64
+  ai: [66]u32
+  al: [16]crdt.SyncSlot
+  bn: [16]crdt.SeqNode
+  bv: [2]u64
+  bi: [66]u32
+  bl: [16]crdt.SyncSlot
+  gn: [16]crdt.SeqNode
+  gv: [2]u64
+  words: [98]u32
+  wire: [64]u8
+  alog: crdt.SyncLog = crdt.sync_open(u64(0))
+  blog: crdt.SyncLog = crdt.sync_open(u64(0))
+  alog = seq_typed(span(&an), u32(0), span(&av), span(&ai), span(&al), alog, u32(0), u32(0), u64(97), u32(9480))
+  alog = seq_typed(span(&an), u32(1), span(&av), span(&ai), span(&al), alog, u32(0), u32(1), u64(98), u32(9480))
+  alog = seq_typed(span(&an), u32(2), span(&av), span(&ai), span(&al), alog, u32(0), u32(1), u64(99), u32(9480))
+  alog = seq_typed(span(&an), u32(3), span(&av), span(&ai), span(&al), alog, u32(0), u32(2), u64(100), u32(9480))
+  gone: u64 = ok_seq_id(crdt.seq_delete(span(&an), u32(4), span(&ai), u32(0)), u32(9480))
+  alog = sync_log(crdt.seq_sync_record_delete(span(&al), alog, gone), u32(9480))
+  test_check(alog.next == u64(5) && alog.base == u64(0) && alog.slots == u32(9), u32(9480))
+  text: [3]u8 = [3]u8{ 99, 100, 98 }
+  test_check(seq_text(view(&an)[u32(0):u32(4)], view(&ai), view(&text)), u32(9480))
+  // The interval [0, 5): a right child of the root, a right child without
+  // a right origin, a left child, a right child with a right origin, a
+  // delete.
+  sent: crdt.SyncSent = sync_sent(crdt.seq_sync_send(span(&wire), view(&al)[u32(0):alog.slots], alog, u32(1), u64(0), sync_no_echo(), view(&an)[u32(0):u32(4)], view(&av)), u32(9481))
+  deltas: [33]u8 = [33]u8{ 1, 13, 0, 5, 2, 0, 1, 0, 0, 97, 2, 0, 2, 0, 1, 98, 1, 0, 3, 0, 2, 99, 3, 0, 4, 0, 3, 0, 2, 100, 0, 0, 1 }
+  test_check(!sent.full && sent.hi == u64(5) && sync_bytes(view(&wire)[u32(0):sent.bytes], view(&deltas)), u32(9481))
+  got: crdt.SyncReceipt = sync_receipt(crdt.seq_sync_receive(span(&bn), u32(0), span(&bv), span(&bi), span(&bl), blog, u32(1), u64(0), view(&deltas), span(&gn), span(&gv), span(&words)), u32(9482))
+  test_check(got.count == u32(4) && got.seen == u64(5) && !got.refused && got.log.next == u64(5) && got.log.slots == u32(9), u32(9482))
+  test_check(same_nodes(view(&an)[u32(0):u32(4)], view(&bn)[u32(0):u32(4)]) && same_words(view(&av), view(&bv)), u32(9482))
+  test_check(same_index(view(&ai), view(&bi), u32(4)) && seq_text(view(&bn)[u32(0):u32(4)], view(&bi), view(&text)), u32(9482))
+  blog = got.log
+  // The same message again changes nothing.
+  got = sync_receipt(crdt.seq_sync_receive(span(&bn), u32(4), span(&bv), span(&bi), span(&bl), blog, u32(1), u64(5), view(&deltas), span(&gn), span(&gv), span(&words)), u32(9483))
+  test_check(got.count == u32(4) && got.seen == u64(5) && !got.refused && got.log.next == u64(5), u32(9483))
+  // A short buffer holds a prefix: the first two operations.
+  sent = sync_sent(crdt.seq_sync_send(span(&wire)[u32(0):u32(18)], view(&al)[u32(0):alog.slots], alog, u32(1), u64(0), sync_no_echo(), view(&an)[u32(0):u32(4)], view(&av)), u32(9484))
+  test_check(!sent.full && sent.hi == u64(2) && sent.bytes == u32(16) && wire[3] == u8(2), u32(9484))
+  // An interval that starts after what the receiver has is refused: a new
+  // replica is offered [2, 5), whose first node hangs under one it lacks.
+  sent = sync_sent(crdt.seq_sync_send(span(&wire), view(&al)[u32(0):alog.slots], alog, u32(1), u64(2), sync_no_echo(), view(&an)[u32(0):u32(4)], view(&av)), u32(9485))
+  cn: [16]crdt.SeqNode
+  cv: [2]u64
+  ci: [66]u32
+  cl: [16]crdt.SyncSlot
+  got = sync_receipt(crdt.seq_sync_receive(span(&cn), u32(0), span(&cv), span(&ci), span(&cl), crdt.sync_open(u64(0)), u32(1), u64(0), view(&wire)[u32(0):sent.bytes], span(&gn), span(&gv), span(&words)), u32(9485))
+  test_check(got.refused && got.count == u32(0) && got.seen == u64(0) && cn[0].id == u64(0) && cv[0] == u64(0), u32(9485))
+  // After a restart the log is empty and the same neighbor is sent the
+  // state: 01 0E, hi = 5, then the sequence encoding.
+  alog = crdt.sync_open(alog.next)
+  sent = sync_sent(crdt.seq_sync_send(span(&wire), view(&al)[u32(0):alog.slots], alog, u32(1), u64(0), sync_no_echo(), view(&an)[u32(0):u32(4)], view(&av)), u32(9486))
+  state: [20]u8 = [20]u8{ 1, 14, 5, 1, 9, 2, 4, 4, 4, 3, 97, 17, 98, 16, 99, 25, 2, 100, 0, 0 }
+  test_check(sent.full && sent.hi == u64(5) && sync_bytes(view(&wire)[u32(0):sent.bytes], view(&state)), u32(9486))
+  got = sync_receipt(crdt.seq_sync_receive(span(&cn), u32(0), span(&cv), span(&ci), span(&cl), crdt.sync_open(u64(0)), u32(1), u64(0), view(&state), span(&gn), span(&gv), span(&words)), u32(9487))
+  // The state added something: the receiver's log is cut.
+  test_check(got.count == u32(4) && got.seen == u64(5) && !got.refused && got.log.next == u64(1) && got.log.base == u64(1) && got.log.slots == u32(0), u32(9487))
+  test_check(same_nodes(view(&an)[u32(0):u32(4)], view(&cn)[u32(0):u32(4)]) && same_words(view(&av), view(&cv)), u32(9487))
+  test_check(same_index(view(&ai), view(&ci), u32(4)) && seq_text(view(&cn)[u32(0):u32(4)], view(&ci), view(&text)), u32(9487))
+  // The state again, to the replica that holds it: nothing changes and the
+  // log is not cut.
+  got = sync_receipt(crdt.seq_sync_receive(span(&bn), u32(4), span(&bv), span(&bi), span(&bl), blog, u32(1), u64(0), view(&state), span(&gn), span(&gv), span(&words)), u32(9488))
+  test_check(got.count == u32(4) && got.seen == u64(5) && got.log.next == u64(5) && got.log.slots == u32(9), u32(9488))
+  test_check(same_index(view(&ai), view(&bi), u32(4)), u32(9488))
+}
+
+// seq_untouched: the replica of TestCrdtSeqSyncErrors is as it was built:
+// two nodes, the vector, the index and the log.
+seq_untouched: (nodes: []crdt.SeqNode, vv: []u64, index: []u32, slots: []crdt.SyncSlot, id: u32): () {
+  text: [2]u8 = [2]u8{ 120, 121 }
+  test_check(nodes[0].id == crdt.dot_pack(u32(0), u64(1)) && nodes[1].id == crdt.dot_pack(u32(0), u64(2)) && nodes[1].flags == u64(1) && nodes[2].id == u64(0), id)
+  test_check(vv[0] == u64(2) && vv[1] == u64(0), id)
+  test_check(seq_text(nodes[u32(0):u32(2)], index, view(&text)), id)
+  seq_rebuilt(nodes[u32(0):u32(2)], vv, index, id)
+  test_check(slots[0].seq == u64(0) && slots[0].dot == u64(0) && slots[1].seq == u64(0), id)
+}
+
+// Every refusal, with the state it must leave. The receiver holds "xy" by
+// actor 0 in storage for three nodes.
+TestCrdtSeqSyncErrors: (): () {
+  bn: [16]crdt.SeqNode
+  bv: [2]u64
+  bi: [66]u32
+  bl: [4]crdt.SyncSlot
+  gn: [16]crdt.SeqNode
+  gv: [2]u64
+  words: [98]u32
+  wire: [64]u8
+  none: crdt.SyncLog = crdt.sync_open(u64(0))
+  typed: [16]u8 = [16]u8{ 1, 13, 0, 2, 2, 0, 1, 0, 0, 120, 2, 0, 2, 0, 1, 121 }
+  // Storage of three nodes; the log is not kept (a restart).
+  got: crdt.SyncReceipt = sync_receipt(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(0), span(&bv), span(&bi), span(&bl), none, u32(1), u64(0), view(&typed), span(&gn), span(&gv), span(&words)), u32(9490))
+  test_check(got.count == u32(2) && got.seen == u64(2) && got.log.next == u64(2), u32(9490))
+  true ? {
+    i: u32 = 0
+    while i < u32(4) {
+      bl[i] = crdt.SyncSlot { seq: u64(0), key: u64(0), dot: u64(0) }
+      i = i + u32(1)
+    }
+  }
+  seq_untouched(view(&bn), view(&bv), view(&bi), view(&bl), u32(9490))
+  // seq_sync_record_*: a slot count beyond the storage, an exhausted
+  // sequence number, a node seq_insert does not return, an id that is none.
+  node: crdt.SeqNode = crdt.SeqNode { id: crdt.dot_pack(u32(0), u64(3)), parent: crdt.dot_pack(u32(0), u64(2)), right: u64(0), value: u64(122), flags: u64(1) }
+  test_check(seq_log_code(crdt.seq_sync_record_insert(span(&bl), crdt.SyncLog { next: u64(0), base: u64(0), slots: u32(5) }, node)) == u32(1), u32(9491))
+  test_check(seq_log_code(crdt.seq_sync_record_insert(span(&bl), crdt.sync_open(u64(9223372036854775807)), node)) == u32(3), u32(9491))
+  test_check(seq_log_code(crdt.seq_sync_record_insert(span(&bl), none, crdt.SeqNode { id: node.id, parent: node.parent, right: u64(0), value: u64(122), flags: u64(3) })) == u32(5), u32(9491))
+  test_check(seq_log_code(crdt.seq_sync_record_insert(span(&bl), none, crdt.SeqNode { id: node.id, parent: node.parent, right: u64(0), value: u64(122), flags: u64(0) })) == u32(5), u32(9491))
+  test_check(seq_log_code(crdt.seq_sync_record_delete(span(&bl), none, crdt.dot_pack(u32(1), u64(0)))) == u32(5), u32(9491))
+  test_check(seq_log_code(crdt.seq_sync_record_delete(span(&bl), crdt.sync_open(u64(9223372036854775807)), node.id)) == u32(3), u32(9491))
+  seq_untouched(view(&bn), view(&bv), view(&bi), view(&bl), u32(9491))
+  // An insert larger than the whole log empties it; a full log drops its
+  // oldest operation.
+  one: [1]crdt.SyncSlot
+  big: crdt.SyncLog = sync_log(crdt.seq_sync_record_insert(span(&one), none, node), u32(9492))
+  test_check(big.next == u64(1) && big.base == u64(1) && big.slots == u32(0) && one[0].dot == u64(0), u32(9492))
+  three: [3]crdt.SyncSlot
+  log: crdt.SyncLog = sync_log(crdt.seq_sync_record_insert(span(&three), none, node), u32(9492))
+  log = sync_log(crdt.seq_sync_record_delete(span(&three), log, node.id), u32(9492))
+  log = sync_log(crdt.seq_sync_record_delete(span(&three), log, node.parent), u32(9492))
+  test_check(log.next == u64(3) && log.base == u64(1) && log.slots == u32(2) && three[0].seq == u64(1) && three[0].dot == node.id && three[1].dot == node.parent, u32(9492))
+  // seq_sync_send: a slot count that is not the log's; a state that is not
+  // valid (the vector is behind a node); a buffer too short for one
+  // operation, and for the state.
+  test_check(seq_sent_code(crdt.seq_sync_send(span(&wire), view(&three)[u32(0):u32(1)], log, u32(1), u64(1), sync_no_echo(), view(&bn)[u32(0):u32(2)], view(&bv))) == u32(1), u32(9493))
+  test_check(seq_sent_code(crdt.seq_sync_send(span(&wire), view(&three)[u32(0):u32(2)], log, u32(1), u64(0), sync_no_echo(), view(&bn)[u32(0):u32(2)], view(&gv))) == u32(5), u32(9493))
+  test_check(seq_sent_code(crdt.seq_sync_send(span(&wire)[u32(0):u32(6)], view(&three)[u32(0):u32(2)], log, u32(1), u64(1), sync_no_echo(), view(&bn)[u32(0):u32(2)], view(&bv))) == u32(4), u32(9493))
+  test_check(seq_sent_code(crdt.seq_sync_send(span(&wire)[u32(0):u32(8)], view(&three)[u32(0):u32(2)], log, u32(1), u64(0), sync_no_echo(), view(&bn)[u32(0):u32(2)], view(&bv))) == u32(4), u32(9493))
+  test_check(wire[0] == u8(0) && wire[1] == u8(0), u32(9493))
+  // seq_sync_receive: bytes that are no sequence message. A dot-store
+  // message; a truncated operation; a byte after the last one; a head that
+  // is none; an integer that is not minimal; a left child of the root; a
+  // right origin that is the parent; a node that is its own parent; a
+  // delete of the dot 0 0; an interval that is empty.
+  dots: [8]u8 = [8]u8{ 1, 10, 0, 1, 1, 7, 0, 1 }
+  cut: [9]u8 = [9]u8{ 1, 13, 2, 3, 2, 1, 1, 0, 2 }
+  extra: [11]u8 = [11]u8{ 1, 13, 2, 3, 2, 1, 1, 0, 2, 122, 0 }
+  head: [10]u8 = [10]u8{ 1, 13, 2, 3, 4, 1, 1, 0, 2, 122 }
+  long: [11]u8 = [11]u8{ 1, 13, 2, 3, 2, 129, 0, 1, 0, 2, 122 }
+  rootleft: [10]u8 = [10]u8{ 1, 13, 2, 3, 1, 1, 1, 0, 0, 122 }
+  origin: [12]u8 = [12]u8{ 1, 13, 2, 3, 3, 1, 1, 0, 2, 0, 2, 122 }
+  own: [10]u8 = [10]u8{ 1, 13, 2, 3, 2, 1, 1, 1, 1, 122 }
+  nothing: [7]u8 = [7]u8{ 1, 13, 2, 3, 0, 0, 0 }
+  empty: [4]u8 = [4]u8{ 1, 13, 2, 2 }
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&dots), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&cut), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&extra), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&head), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&long), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&rootleft), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&origin), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&own), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&nothing), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&empty), span(&gn), span(&gv), span(&words))) == u32(5), u32(9494))
+  seq_untouched(view(&bn), view(&bv), view(&bi), view(&bl), u32(9494))
+  // Well-formed messages that this replica cannot apply. A dot of actor 2
+  // of two (as the node, and as the parent); a node whose parent is absent;
+  // a delete of an absent node; the held node 0:2 with another value; an
+  // index that describes another count.
+  far: [10]u8 = [10]u8{ 1, 13, 2, 3, 2, 2, 1, 0, 2, 122 }
+  farparent: [10]u8 = [10]u8{ 1, 13, 2, 3, 2, 1, 1, 2, 7, 122 }
+  orphan: [10]u8 = [10]u8{ 1, 13, 2, 3, 2, 1, 1, 0, 9, 122 }
+  absent: [7]u8 = [7]u8{ 1, 13, 2, 3, 0, 1, 9 }
+  other: [10]u8 = [10]u8{ 1, 13, 2, 3, 2, 0, 2, 0, 1, 90 }
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&far), span(&gn), span(&gv), span(&words))) == u32(2), u32(9495))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&farparent), span(&gn), span(&gv), span(&words))) == u32(2), u32(9495))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&orphan), span(&gn), span(&gv), span(&words))) == u32(5), u32(9495))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&absent), span(&gn), span(&gv), span(&words))) == u32(5), u32(9495))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&other), span(&gn), span(&gv), span(&words))) == u32(5), u32(9495))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(3), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&typed), span(&gn), span(&gv), span(&words))) == u32(1), u32(9495))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), crdt.sync_open(u64(9223372036854775807)), u32(1), u64(2), view(&orphan), span(&gn), span(&gv), span(&words))) == u32(3), u32(9495))
+  seq_untouched(view(&bn), view(&bv), view(&bi), view(&bl), u32(9495))
+  // Two new nodes for storage with room for one: the first is applied and
+  // logged, the call ends at the second, and the second alone is Full.
+  two: [16]u8 = [16]u8{ 1, 13, 2, 4, 2, 1, 1, 0, 2, 122, 2, 1, 2, 1, 1, 119 }
+  more: crdt.SyncReceipt = sync_receipt(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(2), span(&bv), span(&bi), span(&bl), got.log, u32(1), u64(2), view(&two), span(&gn), span(&gv), span(&words)), u32(9496))
+  test_check(more.count == u32(3) && more.seen == u64(3) && !more.refused && more.log.next == u64(3) && more.log.slots == u32(2), u32(9496))
+  xyz: [3]u8 = [3]u8{ 120, 121, 122 }
+  test_check(seq_text(view(&bn)[u32(0):u32(3)], view(&bi), view(&xyz)) && bv[1] == u64(1) && bl[0].dot == crdt.dot_pack(u32(1), u64(1)), u32(9496))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(3), span(&bv), span(&bi), span(&bl), more.log, u32(1), u64(3), view(&two), span(&gn), span(&gv), span(&words))) == u32(4), u32(9496))
+  test_check(seq_text(view(&bn)[u32(0):u32(3)], view(&bi), view(&xyz)) && bv[1] == u64(1) && bl[2].dot == u64(0), u32(9496))
+  // Full states this replica refuses, each leaving it as it is: one cut
+  // short; one for three replicas; one larger than the scratch; one whose
+  // join does not
+  // fit (1:2 and 1:3 beside the three held); and one that holds
+  // 0:1 with another value.
+  wide: [7]u8 = [7]u8{ 1, 14, 1, 1, 9, 3, 0 }
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(3), span(&bv), span(&bi), span(&bl), more.log, u32(1), u64(0), view(&wide)[u32(0):u32(7)], span(&gn), span(&gv), span(&words))) == u32(5), u32(9497))
+  three_actors: [13]u8 = [13]u8{ 1, 14, 1, 1, 9, 3, 0, 0, 0, 0, 0, 0, 0 }
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(3), span(&bv), span(&bi), span(&bl), more.log, u32(1), u64(0), view(&three_actors), span(&gn), span(&gv), span(&words))) == u32(1), u32(9497))
+  pair: [16]u8 = [16]u8{ 1, 14, 9, 1, 9, 2, 2, 0, 0, 3, 2, 5, 0, 55, 17, 56 }
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(3), span(&bv), span(&bi), span(&bl), more.log, u32(1), u64(0), view(&pair), span(&gn)[u32(0):u32(1)], span(&gv), span(&words))) == u32(4), u32(9497))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(3), span(&bv), span(&bi), span(&bl), more.log, u32(1), u64(0), view(&pair), span(&gn), span(&gv), span(&words))) == u32(4), u32(9497))
+  differs: [13]u8 = [13]u8{ 1, 14, 9, 1, 9, 2, 1, 1, 1, 1, 90, 0, 0 }
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&bn)[u32(0):u32(3)], u32(3), span(&bv), span(&bi), span(&bl), more.log, u32(1), u64(0), view(&differs), span(&gn), span(&gv), span(&words))) == u32(5), u32(9497))
+  test_check(seq_text(view(&bn)[u32(0):u32(3)], view(&bi), view(&xyz)) && bv[0] == u64(2) && bv[1] == u64(1) && bl[2].dot == u64(0), u32(9497))
+  seq_rebuilt(view(&bn)[u32(0):u32(3)], view(&bv), view(&bi), u32(9497))
+  // A state whose nodes are not a tree, offered to an empty replica with
+  // room: 0:5 under 1:5 and 1:5 under 0:5. The decoder accepts it.
+  dn: [16]crdt.SeqNode
+  dv: [2]u64
+  di: [66]u32
+  dl: [4]crdt.SyncSlot
+  ring: [17]u8 = [17]u8{ 1, 14, 9, 1, 9, 2, 2, 5, 1, 37, 3, 55, 5, 1, 21, 3, 56 }
+  test_check(ok_u32(crdt.seq_decode(span(&gn), span(&gv), view(&ring)[u32(3):u32(17)]), u32(9498)) == u32(2), u32(9498))
+  test_check(seq_sync_code(crdt.seq_sync_receive(span(&dn), u32(0), span(&dv), span(&di), span(&dl), none, u32(1), u64(0), view(&ring), span(&gn), span(&gv), span(&words))) == u32(5), u32(9498))
+  test_check(dn[0].id == u64(0) && dn[1].id == u64(0) && dv[0] == u64(0) && dv[1] == u64(0) && di[0] == u32(0) && di[1] == u32(0), u32(9498))
+}
+
+// Three replicas, each typing its own letters at the end of what it reads,
+// exchange with both others, with every message delivered twice and every
+// second exchange dropped; final rounds of exchanges to quiescence leave the
+// three with the same nodes, the same vector and the same document, and no
+// delivery is ever answered with an error. What a replica numbers while it
+// receives is the sender's echo, and is not sent back to it: echo messages
+// travel, and a relayed insert returns to its author only when the echo
+// was replaced before it was acknowledged.
+TestCrdtSeqSyncConverges: (): () {
+  nodes: [48]crdt.SeqNode
+  cnt: [3]u32
+  vvs: [9]u64
+  idx: [198]u32
+  logs: [24]crdt.SyncSlot
+  // Zeroed: three logs as sync_open(0) returns them.
+  lg: [3]crdt.SyncLog
+  acked: [9]u64
+  seen: [9]u64
+  elo: [9]u64
+  ehi: [9]u64
+  echoes: u32 = 0
+  gn: [16]crdt.SeqNode
+  gv: [3]u64
+  words: [98]u32
+  wire: [128]u8
+  ackw: [16]u8
+  round: u32 = 0
+  while round < u32(15) {
+    r: u32 = round % u32(3)
+    // Rounds 0 to 8 type; the last six only exchange (a neighbor behind an
+    // echo takes three messages: what precedes it, the echo, the rest).
+    round < u32(9) ? {
+      at: u32 = ok_u32(crdt.seq_len(view(&nodes)[r * u32(16):r * u32(16) + cnt[r]], view(&idx)[r * u32(66):r * u32(66) + u32(66)]), u32(9500))
+      lg[r] = seq_typed(span(&nodes)[r * u32(16):r * u32(16) + u32(16)], cnt[r], span(&vvs)[r * u32(3):r * u32(3) + u32(3)], span(&idx)[r * u32(66):r * u32(66) + u32(66)], span(&logs)[r * u32(8):r * u32(8) + u32(8)], lg[r], r, at, u64(97) + u64(round), u32(9500))
+      cnt[r] = cnt[r] + u32(1)
+      round % u32(4) == u32(3) ? {
+        id: u64 = ok_seq_id(crdt.seq_delete(span(&nodes)[r * u32(16):r * u32(16) + u32(16)], cnt[r], span(&idx)[r * u32(66):r * u32(66) + u32(66)], u32(0)), u32(9500))
+        lg[r] = sync_log(crdt.seq_sync_record_delete(span(&logs)[r * u32(8):r * u32(8) + u32(8)], lg[r], id), u32(9500))
+      }
+    }
+    // Every replica sends to both others. In the typing rounds every
+    // second exchange is lost.
+    s: u32 = 0
+    while s < u32(6) {
+      from: u32 = s % u32(3)
+      to: u32 = (from + u32(1) + s / u32(3)) % u32(3)
+      lost: Bool = round < u32(9) && (round + s) % u32(2) == u32(1)
+      !lost ? {
+        sent: crdt.SyncSent = sync_sent(crdt.seq_sync_send(span(&wire), view(&logs)[from * u32(8):from * u32(8) + lg[from].slots], lg[from], to, acked[from * u32(3) + to], crdt.SyncEcho { lo: elo[from * u32(3) + to], hi: ehi[from * u32(3) + to] }, view(&nodes)[from * u32(16):from * u32(16) + cnt[from]], view(&vvs)[from * u32(3):from * u32(3) + u32(3)]), u32(9501))
+        sent.bytes != u32(0) && u32(wire[1]) == u32(17) ? { echoes = echoes + u32(1) }
+        twice: u32 = 0
+        while sent.bytes != u32(0) && twice < u32(2) {
+          got: crdt.SyncReceipt = sync_receipt(crdt.seq_sync_receive(span(&nodes)[to * u32(16):to * u32(16) + u32(16)], cnt[to], span(&vvs)[to * u32(3):to * u32(3) + u32(3)], span(&idx)[to * u32(66):to * u32(66) + u32(66)], span(&logs)[to * u32(8):to * u32(8) + u32(8)], lg[to], to, seen[to * u32(3) + from], view(&wire)[u32(0):sent.bytes], span(&gn), span(&gv), span(&words)), u32(9502))
+          cnt[to] = got.count
+          mine: crdt.SyncEcho = crdt.sync_echo(crdt.SyncEcho { lo: elo[to * u32(3) + from], hi: ehi[to * u32(3) + from] }, lg[to], got.log)
+          elo[to * u32(3) + from] = mine.lo
+          ehi[to * u32(3) + from] = mine.hi
+          lg[to] = got.log
+          seen[to * u32(3) + from] = got.seen
+          n: u32 = ok_u32(crdt.sync_ack_encode(span(&ackw), got.seen, got.refused), u32(9503))
+          crdt.sync_ack(lg[from], acked[from * u32(3) + to], view(&ackw)[u32(0):n]) ?
+            | .Ok(v) => { acked[from * u32(3) + to] = v.acked }
+            | .Err(e) => { testing_fail(u32(9503)) }
+          twice = twice + u32(1)
+        }
+      }
+      s = s + u32(1)
+    }
+    round = round + u32(1)
+  }
+  test_check(cnt[0] == u32(9) && cnt[1] == u32(9) && cnt[2] == u32(9), u32(9504))
+  test_check(same_nodes(view(&nodes)[u32(0):u32(9)], view(&nodes)[u32(16):u32(25)]) && same_nodes(view(&nodes)[u32(0):u32(9)], view(&nodes)[u32(32):u32(41)]), u32(9504))
+  test_check(same_words(view(&vvs)[u32(0):u32(3)], view(&vvs)[u32(3):u32(6)]) && same_words(view(&vvs)[u32(0):u32(3)], view(&vvs)[u32(6):u32(9)]), u32(9504))
+  test_check(same_index(view(&idx)[u32(0):u32(66)], view(&idx)[u32(66):u32(132)], u32(9)) && same_index(view(&idx)[u32(0):u32(66)], view(&idx)[u32(132):u32(198)], u32(9)), u32(9505))
+  seq_rebuilt(view(&nodes)[u32(0):u32(9)], view(&vvs)[u32(0):u32(3)], view(&idx)[u32(0):u32(66)], u32(9505))
+  test_check(ok_u32(crdt.seq_len(view(&nodes)[u32(0):u32(9)], view(&idx)[u32(0):u32(66)]), u32(9505)) == u32(7), u32(9505))
+  test_check(echoes > u32(0), u32(9506))
+}

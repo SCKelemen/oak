@@ -194,6 +194,7 @@ import Oak.Stdlib.CrdtSyncRelogRefinement
 import Oak.Stdlib.CrdtSyncAckRefinement
 import Oak.Stdlib.CrdtSyncWireRefinement
 import Oak.Stdlib.CrdtSyncSendRefinement
+import Oak.Stdlib.CrdtSyncEchoRefinement
 import Oak.Stdlib.CrdtSyncApplyRefinement
 import Oak.Stdlib.CrdtSyncDeltasRefinement
 import Oak.Stdlib.CrdtSyncCanonRefinement
@@ -220,6 +221,7 @@ import Oak.Stdlib.CrdtSeqInsertRefinement
 import Oak.Stdlib.CrdtSeqApplyRefinement
 import Oak.Stdlib.CrdtSeqLocalRefinement
 import Oak.Stdlib.CrdtSeqShapeRefinement
+import Oak.Stdlib.CrdtSeqSyncRefinement
 import Oak.Stdlib.CrdtSeqLinkRefinement
 import Oak.Stdlib.CrdtSeqWalkRefinement
 import Oak.Stdlib.CrdtSeqIndexRefinement
