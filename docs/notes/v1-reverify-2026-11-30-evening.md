@@ -213,4 +213,6 @@ every item of the review was inventoried
   `oak vet`, builds, and reads the array after the block has ended. A
   variant returns different values at `--opt 0` and `--opt 2`. The red
   team's 23 rows do not cover it, so "the safe subset holds" in this note
-  means those rows and their neighbors, no more. A fix is in work.
+  means those rows and their neighbors, no more. It was closed on
+  2026-12-01 (#1200): a block's value may not borrow what the block
+  declares.
