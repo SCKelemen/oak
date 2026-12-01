@@ -442,6 +442,23 @@ workspace_self_check: (): Bool {
   ok: Bool = out[u32(0)] == STATUS_PROVEN && out[u32(519)] > u32(1)
   race_bounded(lw, b0, b1, b2, u32(192), u32(192), u32(192), u32(1), u32(4096), span(&out))
   ok = ok && out[u32(0)] == STATUS_EXCEEDED && out[u32(519)] == u32(1)
+  unsafe {
+    other1: Buffer[u32] = c.own[u32](b1, lw.built_total)
+    other2: Buffer[u32] = c.own[u32](b2, lw.built_total)
+    self_copy_words(span(&other1), view(&p), u32(192))
+    self_copy_words(span(&other2), view(&p), u32(192))
+    released1: c.Ptr = c.disown(other1)
+    released2: c.Ptr = c.disown(other2)
+  }
+  // A cancelled race has no winner or witness and never retries a larger budget.
+  stream_cancelled = true
+  variants: u32 = 1
+  while variants <= u32(3) {
+    race_bounded(lw, b0, b1, b2, u32(192), u32(192), u32(192), variants, u32(65536), span(&out))
+    ok = ok && out[u32(0)] == STATUS_CANCELLED && out[u32(1)] == NONE && out[u32(2)] == u32(0) && out[u32(3)] == u32(0) && out[u32(519)] <= u32(1)
+    variants = variants + u32(1)
+  }
+  stream_cancelled = false
   p[t + u32(2) * TERM_WORDS + u32(1)] = u32(99)
   unsafe {
     built: Buffer[u32] = c.own[u32](b0, lw.built_total)
@@ -572,6 +589,12 @@ resume_fairness_check: (): Bool {
     easy: [192]u32 = xor_problem(true)
     r: Race = solve_race(l, span(&a0), view(&hard), span(&a1), view(&easy), span(&a1), view(&easy), u32(2))
     ok = r.status == STATUS_PROVEN && r.winner == u32(1) && node_count(l, span(&a0)) < l.cap
+    stream_cancelled = true
+    r = solve_race(l, span(&a0), view(&hard), span(&a1), view(&easy), span(&a1), view(&easy), u32(2))
+    stream_cancelled = false
+    ok = ok && r.status == STATUS_CANCELLED && r.winner == NONE && r.nodes == u32(0)
+    ok = ok && solve_resume(l, span(&a0), view(&hard), u32(1)) == STATUS_CANCELLED
+    ok = ok && solve_resume(l, span(&a1), view(&easy), u32(1)) == STATUS_CANCELLED
     free(c.disown(a0))
     free(c.disown(a1))
   }

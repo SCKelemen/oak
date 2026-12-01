@@ -1130,8 +1130,10 @@ backend and kept, and the pending theorems of a run are streamed to it on
 standard input, one process per order at the same time, each theorem
 taking the first verdict within the budget (the race the Go decider runs
 across goroutines, run across processes). Settled jobs publish a per-theorem
-cancellation byte: losing workers skip that job or stop at a BDD polling
-point, then continue the batch. Output is flushed after each theorem.
+cancellation byte. Losing workers skip that job or stop at a polling
+point while checking the problem, blasting terms or examining roots. A
+worker that observes cancellation continues the batch without emitting a
+verdict for that job. Output is flushed after each theorem.
 Cancellation selects no new evidence and preserves the Oak-lowering
 preference and all admission checks. Standalone multi-order races preserve
 their BDD stacks across 4,096-transition quanta; a bounded per-term result
