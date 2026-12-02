@@ -50,7 +50,8 @@ main: (): i32 {
 
 	found := false
 	for _, remark := range model.Optimizations.Remarks {
-		if remark.Transform != OptimizationCanonicalBool || remark.Function != specialized.Name.Value {
+		// A remark names the function as a message does, by its spelling.
+		if remark.Transform != OptimizationCanonicalBool || remark.Function != ast.SourceSpelling(specialized.Name.Value) {
 			continue
 		}
 		found = true
@@ -59,7 +60,7 @@ main: (): i32 {
 		}
 	}
 	if !found {
-		t.Fatalf("no canonicalization remark for %s: %+v", specialized.Name.Value, model.Optimizations.Remarks)
+		t.Fatalf("no canonicalization remark for %s: %+v", ast.SourceSpelling(specialized.Name.Value), model.Optimizations.Remarks)
 	}
 }
 
