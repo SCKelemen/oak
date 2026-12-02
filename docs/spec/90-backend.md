@@ -1652,7 +1652,9 @@ translation unit:
   does not make them so (a field `U0000e9_x` of a record `A` beside a
   field `x` of a record `Aé`);
 - the statics of the `oak test` harness (`oak_test_report`, …), which
-  share the unit in a test build.
+  share the unit in a test build;
+- an identifier containing `__` that the single-file loader lets through
+  (`83-modules.md` §7 reserves it; the package loaders enforce that).
 
 ## 12. Small helpers
 
