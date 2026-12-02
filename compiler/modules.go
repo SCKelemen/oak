@@ -2255,14 +2255,15 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 //
 // So where a package that is not the root writes the spelling of one of
 // the root's members, the identifier takes outOfPackageName, binders and
-// uses alike, exactly as the elaborator renames a package's own members: what the package binds under the spelling (a parameter, a
-// local, a type parameter) is what its uses name, and where it binds
-// nothing they name nothing, which the checker reports as it reports any
-// unbound name, at the identifier and under the spelling the source has.
-// It is the rename the root's functions spelled like a builtin take, for
-// the same reason: the name means what its own scope declares and not
-// what the flat program holds under that spelling. Nothing of the root
-// changes, nor of a package that writes no such spelling.
+// uses alike, exactly as the elaborator renames a package's own members:
+// what the package binds under the spelling (a parameter, a local, a type
+// parameter) is what its uses name, and where it binds nothing they name
+// nothing, which the checker reports as it reports any unbound name, at
+// the identifier and under the spelling the source has. It is the rename
+// the root's functions spelled like a builtin take, for the same reason:
+// the name means what its own scope declares and not what the flat
+// program holds under that spelling. This changes nothing of the root, nor
+// of a package that writes no such spelling.
 //
 // A nested module of the root is a package like any other (section 3.5),
 // and so is a standard library package and an instance of a generic
