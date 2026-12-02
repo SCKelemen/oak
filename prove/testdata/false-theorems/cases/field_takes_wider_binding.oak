@@ -1,0 +1,21 @@
+// A move from a wider integer to a narrower one is a conversion the
+// program writes (docs/spec/20-types.md section 11.1), and a field's value
+// that names a binding is that binding, at its type: the parameter `u8` is
+// a u64 and the field `x` a u8, so the literal is refused, and no solver
+// reads the file. A checker that types the value by its spelling, as the
+// type `u8`, takes the literal; the built program then keeps 44 of 300,
+// and an interpreter that reads the parameter keeps all of it. This claims
+// 300.
+// theorem: keeps
+// go: rejected
+// detail: OAK-T1101
+// unrewritten: same
+// probe: fixes/probes/batch8/lookups-of-their-own/probes/field/hole_wider.oak
+P: type = struct { x: u8 }
+
+f: (u8: u64): u8 {
+  p := P { x: u8 }
+  p.x
+}
+
+keeps: theorem () { u64(f(u64(300))) == u64(300) }

@@ -1,0 +1,18 @@
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). The body
+// declares a name that is also a floating-point intrinsic: `abs`, a local
+// that holds a function declared after its use. The source gives 1; this
+// claims 2, which is what a reading that takes the name above the
+// declaration for the body's later declaration gives.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/later-local-builtin/cells/float-intrinsic--abs-a-local-that-holds-a-function-declared-after-its-use--false.oak
+stand_in: (a: f64): f64 = 1000.0
+
+f: (): u32 {
+  use: (a: f64): f64 = abs(a)
+  abs := stand_in
+  use(4.5) == 1000.0 ? u32(2) | u32(1)
+}
+
+means_the_other: theorem () { f() == u32(2) }

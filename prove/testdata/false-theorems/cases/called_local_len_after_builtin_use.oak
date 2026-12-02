@@ -1,0 +1,20 @@
+// A binding of function type is called by its name, however its type was
+// found (docs/spec/83-modules.md section 3.4). Above its declaration `len`
+// is the builtin, and `before` is the array's length, 3; from the
+// declaration on it is a local that holds the function `other`, so the
+// second `len(a)` is 99 and `f()` is 102. A reading that takes both calls
+// for the builtin measures the array twice, and gives 6, which is what this
+// claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/instance-symbols/cells/function-binding--a-local-with-an-inferred-type-read-before-its-declaration.oak
+other: (x: [3]u8): u32 = u32(99)
+
+f: (): u32 {
+  a: [3]u8 = [1, 2, 3]
+  before: u32 = len(a)
+  len := other
+  before + len(a)
+}
+
+means_the_other: theorem () { f() == u32(6) }

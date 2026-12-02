@@ -1,0 +1,16 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `u16_saturating[T]` at `u64` gives 7, as its body says, though
+// `u16_saturating_u64` is also the spelling of a builtin conversion. A
+// reading that takes the instance's call for the conversion converts the
+// argument, gets 1, and refutes this.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/instance-symbols/cells/builtin-conversion--u16_saturating_u64.oak
+u16_saturating[T]: (x: T): u32 = u32(7)
+
+f: (): u32 = u16_saturating(u64(1))
+
+means: theorem () { f() == u32(7) }

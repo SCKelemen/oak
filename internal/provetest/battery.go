@@ -51,9 +51,11 @@ const (
 
 // Rejected is not a status of a row: the front end rejects the program of
 // the case before a solver reads it, so the case has no row. The header of
-// a false case states it for the Go ladder where the claim stands on a
-// name no source may write, a declaration named like a generated
-// obligation (docs/spec/83-modules.md section 7). A program that does not
+// a false case states it for the Go ladder where the claim stands in a
+// program the language refuses: one with a name no source may write, such
+// as a declaration named like a generated obligation
+// (docs/spec/83-modules.md section 7), one that declares a type twice, one
+// that lets a value into a field of another type. A program that does not
 // compile settles nothing, and a true twin is never rejected.
 const Rejected = "rejected"
 

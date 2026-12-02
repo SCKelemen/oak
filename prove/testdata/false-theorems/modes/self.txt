@@ -370,3 +370,8 @@ wrap_u8_double                               file     refuted
 wrap_u8_midpoint                             file     refuted
 wrap_u8_negate                               file     refuted
 wrap_u8_shl_drops_bits                       file     refuted
+field_takes_wider_binding                    file     rejected
+function_under_refinement_name               file     rejected
+moved_capture_under_literal_parameter        file     rejected
+reserved_name_of_utf8_validator              file     rejected
+type_declared_twice                          file     rejected

@@ -1,0 +1,17 @@
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). The body
+// declares a name that is also a floating-point intrinsic: `is_normal`, a
+// function declared after its use. The source gives 1, which is what this
+// claims; a reading that takes the name above the declaration for the body's
+// later declaration gives 2 and refutes it.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/later-local-builtin/cells/float-intrinsic--is_normal-a-function-declared-after-its-use.oak
+f: (): u32 {
+  use: (a: f64): Bool = is_normal(a)
+  is_normal: (a: f64): Bool = false
+  use(4.5) == false ? u32(2) | u32(1)
+}
+
+means: theorem () { f() == u32(1) }

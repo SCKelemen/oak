@@ -726,3 +726,13 @@ wrap_u8_negate                               file     refuted
 wrap_u8_negate                               package  refuted
 wrap_u8_shl_drops_bits                       file     refuted
 wrap_u8_shl_drops_bits                       package  refuted
+field_takes_wider_binding                    file     rejected
+field_takes_wider_binding                    package  rejected
+function_under_refinement_name               file     rejected
+function_under_refinement_name               package  rejected
+moved_capture_under_literal_parameter        file     rejected
+moved_capture_under_literal_parameter        package  rejected
+reserved_name_of_utf8_validator              file     rejected
+reserved_name_of_utf8_validator              package  rejected
+type_declared_twice                          file     rejected
+type_declared_twice                          package  rejected

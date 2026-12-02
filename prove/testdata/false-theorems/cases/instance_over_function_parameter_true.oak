@@ -1,0 +1,21 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `same[T]` at `u32` returns its argument, 1, though the parameter
+// of `g` has the instance's flat spelling, `same_u32`; the parameter holds
+// the function `other`, its call gives 100, and `f()` is 1 + 100 - 100, 1.
+// A reading that calls the instance by that spelling where the call stands
+// calls the parameter twice, gets 101, and refutes this.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/instance-symbols/cells/function-instance--a-parameter-that-holds-a-function.oak
+same[T]: (x: T): T = x
+
+other: (x: u32): u32 = x + u32(100)
+
+g: (same_u32: (u32) -> u32): u32 = same(u32(1)) + same_u32(u32(0)) - u32(100)
+
+f: (): u32 = g(other)
+
+means: theorem () { f() == u32(1) }

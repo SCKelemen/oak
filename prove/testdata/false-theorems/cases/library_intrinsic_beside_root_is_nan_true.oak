@@ -1,0 +1,17 @@
+// The spliced library names its own declarations and the language's, never
+// a declaration of the program (docs/spec/83-modules.md sections 3.4 and
+// 9): `test_ulp_distance_f64` of the testing library calls the intrinsic
+// `is_nan`, whatever the program declares under that name, so the distance
+// of 1.0 and 2.0 is not 0. The program declares a generic function `is_nan`
+// that is true of every value. A flat program in which the library's call
+// finds the program's declaration takes 1.0 for no number, gets 0, and
+// refutes this.
+// theorem: holds
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/package-reach/prelude/prelude_is_nan_generic.oak
+import(testing)
+
+is_nan[T]: (x: T): Bool = true
+
+holds: theorem () { test_ulp_distance_f64(1.0, 2.0) != u64(0) }

@@ -1,0 +1,23 @@
+// The binder of an arm is in scope in the arm only (docs/spec/10-syntax.md
+// section 4c), so the `k` that `use` reads, after the guard, is the
+// package's binding, 7, and `f(.Some(50))` is 7. The lowering of an early
+// return moves the statements after the guard into the arm that falls
+// through (section 2e of that chapter), under its binder `k`, and keeps
+// what their names mean (docs/spec/90-backend.md section 17). A lowering
+// that moves them as they are spelled has `use` read the payload, gets 50,
+// and refutes this.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/moved-names/cells/return--a-function-declared-after-the-guard-reads-the-name.oak
+Opt: type = None | Some: u32
+
+k: u32 = 7
+
+f: (o: Opt): u32 {
+  o ? .None => { return u32(0) } | .Some(k) => { }
+  use: (): u32 = k
+  use()
+}
+
+means: theorem () { f(.Some(u32(50))) == u32(7) }
