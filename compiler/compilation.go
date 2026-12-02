@@ -181,6 +181,10 @@ type Compilation struct {
 	// is several files joined (compiler/import_rules.go).
 	importsBeforeUse bool
 	joinedFiles      bool
+	// generatedSource says the single source is a file oak itself wrote,
+	// whose identifiers may contain the reserved sequence
+	// (compiler/reserved_names.go).
+	generatedSource bool
 	// codegenChecks holds the program to what the code generator lowers
 	// (compiler/match_lowering.go, compiler/value_types.go,
 	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
@@ -590,8 +594,9 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		p := parser.New(tokens)
 		// The identifiers the file spells are read before a return is
 		// lowered, as the loader reads a package's (parseSource): check
-		// holds a file that compiles alone to the reserved spellings.
-		root, original := parseWithSourceNameChecks(p, text.Text, text.Path, true)
+		// holds a file that compiles alone to the reserved spellings
+		// (compiler/reserved_names.go).
+		root, original := parseWithSourceNameChecks(p, text.Text, text.Path, !comp.generatedSource)
 		if !comp.topLevelStatements {
 			p.RejectTopLevelStatements(root)
 		}
@@ -637,20 +642,15 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// held to the place of its imports as each file of a package is
 			// (section 3.2, compiler/import_rules.go), and to the reserved
 			// spellings: no identifier of the source contains `__` or ends
-			// in a native ABI suffix (section 7), which the loader asks of
-			// every file of a package before it elaborates
-			// (moduleLoader.elaborate). The rules are read off the file as
-			// written, before a driver's rewrites add to it: the names a
-			// rewrite generates are the compiler's to spell.
+			// in a native ABI suffix (section 7, compiler/reserved_names.go).
+			// The rules are read off the file as written, before a driver's
+			// rewrites add to it: the names a rewrite generates are the
+			// compiler's to spell.
 			issues := redeclarationDiagnostics(tree.Root, tree.Source.Path)
 			if !comp.joinedFiles {
 				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
 			}
-			reserved := tree.returnSourceDiagnostics
-			if len(reserved) == 0 {
-				reserved = reservedIdentifierDiagnostics(tree.Root, tree.Source.Path, true)
-			}
-			issues = append(issues, reserved...)
+			issues = append(issues, comp.reservedNames(tree)...)
 			if err := comp.gate("modules", issues, nil); err != nil {
 				return nil, err
 			}

@@ -120,3 +120,51 @@ func TestSingleFileUnreservedNameStillRuns(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildGeneratedIsTheDoorForAFileOakWrote: `oak build --generated`
+// takes a file given alone that spells the reserved sequence, which is how
+// the prover's shell has its witness driver built
+// (docs/spec/83-modules.md section 7). The option lets the names through
+// and gives them no meaning of the compiler's: the function spelled like
+// the validator's internal name stays the program's, and the built program
+// returns what `oak prove` decides. It is for one file, built through C,
+// and a build with it is not what a later build without it reads.
+func TestBuildGeneratedIsTheDoorForAFileOakWrote(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil {
+		t.Skip("no C compiler")
+	}
+	root := writeTree(t, map[string]string{
+		"reserved.oak":      reservedName,
+		"reserved/main.oak": reservedName,
+		"twice.oak":         "P__q: type = struct { x: u8 }\nP__q: type = struct { x: u32 }\nmain: (): i32 = 0\n",
+	})
+	t.Chdir(root)
+	out := filepath.Join(root, "out")
+	if status, output := oak(t, "build", "--generated", "-o", out, "reserved.oak"); status != 0 {
+		t.Fatalf("oak build --generated: exit status %d\n%s", status, output)
+	}
+	if status := exitCode(t, exec.Command(out).Run()); status != 1 {
+		t.Errorf("the built program exits %d, want 1: the builtin is the library's validator", status)
+	}
+	// The same bytes without the option, after a build with it.
+	if status, output := oak(t, "build", "-o", out, "reserved.oak"); status == 0 || len(reservedNameLines(output, "reserved.oak")) != 1 {
+		t.Errorf("oak build after a build with --generated: exit status %d, want the name refused:\n%s", status, output)
+	}
+	for _, run := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"build", "--generated", "-o", out, filepath.Join(root, "reserved")}, "--generated takes one file"},
+		{[]string{"build", "--generated", "-o", out, "reserved.oak", "twice.oak"}, "--generated takes one file"},
+		{[]string{"build", "--generated", "--native", "-o", out, "reserved.oak"}, "--generated builds through C"},
+		{[]string{"build", "--generated", "--link", "oak", "-o", out, "reserved.oak"}, "--generated builds through C"},
+	} {
+		if status, output := oak(t, run.args...); status != 2 || !strings.Contains(output, run.want) {
+			t.Errorf("oak %s: exit status %d, want 2 and %q:\n%s", strings.Join(run.args, " "), status, run.want, output)
+		}
+	}
+	// Every other rule of a file given alone stays.
+	if status, output := oak(t, "build", "--generated", "-o", out, "twice.oak"); status == 0 || !strings.Contains(output, "error[OAK-M0103]") {
+		t.Errorf("oak build --generated of a type declared twice: exit status %d, want OAK-M0103:\n%s", status, output)
+	}
+}

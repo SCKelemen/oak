@@ -111,3 +111,71 @@ func TestSingleFileReservedIdentifierIsTheLoadersRule(t *testing.T) {
 		})
 	}
 }
+
+// One kind of file is written by oak itself and compiled alone: the witness
+// driver of the prover's shell, which holds a program and, after it, the
+// obligations the shell generated for it, under the names the compiler
+// gives such declarations (compiler/reserved_names.go). WithGeneratedSource
+// is the door for it. The door opens for the sequence `__` and for nothing
+// else: every other rule a file alone is held to stays, and a package is
+// not behind it.
+func TestGeneratedSourceMaySpellTheSequenceAndNothingElse(t *testing.T) {
+	driver := "closed: theorem (x: u8) { x == x }\nclosed__base: theorem () { closed(u8(0)) }\nwit_entry0: (): i32 {\n  closed__base() ? { } | { return i32(1) }\n  0\n}\nmain: (): i32 = wit_entry0()\n"
+	if phase, _, found := reservedNames(t, New().WithSource("driver.oak", driver)); phase != "modules" || len(found) == 0 {
+		t.Fatalf("without the door the driver is taken: phase %q, %v", phase, found)
+	}
+	generated := New().WithSource("driver.oak", driver).WithGeneratedSource()
+	if phase, _, found := reservedNames(t, generated); phase != "" {
+		t.Fatalf("with the door the driver is refused in the %s phase: %v", phase, found)
+	}
+	if got := interpretCheckedCompilation(t, generated); got != 0 {
+		t.Errorf("the driver returned %d, want 0", got)
+	}
+	for _, tc := range []struct{ name, source, code string }{
+		{"a native ABI suffix", "user_neon_abi: (): u32 = u32(1)\nmain: (): i32 = i32_bits_u32(user_neon_abi())\n", CodeReservedIdentifier},
+		{"a type declared twice", "P: type = struct { x: u8 }\nP: type = struct { x: u32 }\nmain: (): i32 = 0\n", CodePackageClause},
+		{"an import after a declaration", "main: (): i32 = 0\nimport(std)\n", CodeImportPlacement},
+	} {
+		phase, _, found := reservedNames(t, New().WithSource("driver.oak", tc.source).WithGeneratedSource())
+		if phase != "modules" || len(found) == 0 {
+			t.Errorf("%s, with the door: phase %q, %v; want %s in the modules phase", tc.name, phase, found, tc.code)
+		}
+		for _, d := range found {
+			if d[0] != tc.code {
+				t.Errorf("%s, with the door: %v, want only %s", tc.name, d, tc.code)
+			}
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(driver), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if phase, _, found := reservedNames(t, New().WithPackageDir(dir).WithGeneratedSource()); phase != "modules" || len(found) == 0 {
+		t.Errorf("a package behind the door: phase %q, %v; want the loader's refusal", phase, found)
+	}
+}
+
+// The door is no way to give a name the compiler's meaning. A file that
+// declares a function under the internal name of the standard library's
+// UTF-8 validator, and is let through, keeps a function of its own: the
+// builtin is the validator in the built program, as it is in the
+// interpreter (docs/notes/library-language-requests-2026-11.md, D39).
+func TestGeneratedSourceCannotReplaceTheValidator(t *testing.T) {
+	// The builtin says that the byte is valid, which is 1; the program's
+	// function, called by its name, says that it is not, which adds 0.
+	const source = "utf8__valid: (s: []u8): Bool = false\nf: (): u32 {\n  a: [1]u8 = [65]\n  is_valid_utf8(view(&a)) ? u32(1) | u32(0)\n}\nmain: (): i32 {\n  a: [1]u8 = [65]\n  own: u32 = utf8__valid(view(&a)) ? u32(10) | u32(0)\n  i32_bits_u32(f() + own)\n}\n"
+	comp := New().WithSource("generated.oak", source).WithGeneratedSource()
+	if got := interpretCheckedCompilation(t, comp); got != 1 {
+		t.Fatalf("the interpreter returned %d, want 1", got)
+	}
+	output, err := comp.EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output, "oak_is_valid_utf8(oak_view_u8 v) { return oak_utf8__valid") || !strings.Contains(output, "if (b0 == 0xF4)") {
+		t.Errorf("the helper behind the builtin calls the program's function")
+	}
+	if _, exit, abnormal := buildAndRunFrom(t, "generated_validator", comp); abnormal || exit != 1 {
+		t.Errorf("the built program exits %d (abnormal %v), want 1", exit, abnormal)
+	}
+}
