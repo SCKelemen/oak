@@ -75,13 +75,14 @@ var sequenceEffectNodes atomic.Uint64
 // A C compiler reads an expression by recursion, and its stack is the
 // limit. Measured on darwin/arm64 with the emitted spellings, alone in a
 // function: Apple clang 21.0 and LLVM clang 23.1 read 1,100 nested
-// parentheses and report "stack nearly exhausted" at 1,200, then end on a
-// signal; 350 nested casts `((u32)( x ))` and not 400; 150 nested checked
-// indexes of an owned array and not 200, since the index helper is a macro
-// that puts five levels around its operand. The clang of zig 0.16 reads
-// each until its limit of 2,048 brackets. Under statements nested as deep
-// as that limit allows, the same compilers read 128 casts and not 200, and
-// 64 such indexes and not 100: a nested block costs them stack too.
+// parentheses and end on a signal at 1,200; 350 nested casts
+// `((u32)( x ))`, and at 400 report "stack nearly exhausted" and end the
+// same way; 150 nested checked indexes of an owned array and not 200,
+// since the index helper is a macro that puts five levels around its
+// operand. The clang of zig 0.16 reads each until its limit of 2,048
+// brackets. Under statements nested as deep as that limit allows, the same
+// compilers read 128 casts and not 200, and 64 such indexes and not 100: a
+// nested block costs them stack too.
 //
 // So a level is counted for what it costs the compiler that reads the
 // least, a plain parenthesis as one, and 128 of them are an eighth of

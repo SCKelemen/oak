@@ -2416,10 +2416,11 @@ stands after its `if` declares its names in the table of the block the
 
 **The limits these stay under.** Measured on darwin/arm64 with the forms
 the backend emits, each alone in a function. Apple clang 21.0 and LLVM
-clang 23.1 read 1,100 nested parentheses and at 1,200 report `stack nearly
-exhausted` and end on a signal; they read 350 nested casts `((u32)( x ))`
-and not 400, and 150 nested checked indexes of an owned array and not 200
-(the index helper is a macro that puts five levels around its operand).
+clang 23.1 read 1,100 nested parentheses and end on a signal at 1,200;
+they read 350 nested casts `((u32)( x ))` and at 400 report `stack nearly
+exhausted` and end the same way, and they read 150 nested checked indexes
+of an owned array and not 200 (the index helper is a macro that puts five
+levels around its operand).
 Both refuse brackets nested deeper than 2,048; the clang of zig 0.16 reads
 every form up to that limit. A chain of `else if` ends Apple clang between
 3,000 and 5,000 links. Under blocks nested as deep as the bracket limit
@@ -2441,13 +2442,15 @@ order of evaluation are those of §15 and of `10-syntax.md` §3d, whatever
 the depth; the constants are this backend's, chosen under what the C
 compilers measured take.
 
-**Not yet bounded.** A program whose own nesting is at the parser's limit
-is emitted as deep as it is written: a block for each nested block, loop,
-conditional and arm. What the C compiler makes of a function that is flat
-and very long is the C compiler's: Apple clang 21.0 ends on a signal in
-its optimizer (`IPSCCP`), at `--opt 1` and above, for a function of 16,000
-guard clauses that is called with a constant; `--opt 0` builds it, and so
-does LLVM clang 23.1.
+**Not bounded here.** A program whose own nesting is at the parser's limit
+is emitted as deep as it is written, a block for each nested block, loop,
+conditional and arm, which is within what the C compilers measured read.
+What the C compiler makes of a function that is flat and very long is the
+C compiler's: Apple clang 21.0 ends on a signal in its optimizer (the pass
+`IPSCCP`, at the end of its stack), at `--opt 1` and above, when a call
+passes a constant to a function of about 16,000 guard clauses, of a match
+of 20,000 arms or of a chain of 20,000 floating-point terms. `--opt 0`
+builds each, and LLVM clang 23.1 builds the guard clauses.
 
 ## 16. The optimization system
 
