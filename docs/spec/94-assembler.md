@@ -2530,7 +2530,10 @@ The optimization search's other forms of the two (hoisted, rotated,
 reallocated) stay evidence or trusted, and are not the form emitted. A
 diagnostic switch, `OAK_VERIFY_ONLY=<function>`, verifies one function
 and trusts the rest without a look (its verdicts are never cached), so
-a module's one function is a fifteen-second probe under the trace.
+a module's one function is a fifteen-second probe under the trace. The
+switch takes a unit's internal name or the spelling its verdict line
+prints (since 2026-12-02; `asm.TestVerifyOnlyTakesTheSpelling`): the
+spelling selects every unit that prints it.
 
 **The floating-point forms (2026-09-14).** `spec/sail/arm_primitives.sail`
 gains Arm's execute bodies for `fadd`/`faddp`, `fsub`, `fmul`, `fmla`/
@@ -3030,6 +3033,24 @@ producer of labels fail closed. Symbols outside the program's functions
 the ones the checker is given as Oak-visible, and no others.
 `compiler/e2e_native_label_names_test.go` and the "label named as a
 function" row of `asm.TestCheckerRejections` hold the two rules.
+
+**The body's own name (2026-12-02; `asm/check.go`, `enterLabel` and
+`call`).** The exception for the body itself had two faults. A function
+that shares a builtin's spelling is `0fn_<name>` inside the compiler
+(`ast.BuiltinShadowName`) while its unit's labels are spelled as the
+program wrote them, so a unit named `offset_of` or `len` was refused a
+label that a unit named `plain_of` was allowed: the exception now
+compares the label with the function's own spelling too, on both
+architectures. And with the exception taken, `bl f` in the body of `f`
+beside a label `f` was admitted as the recursive call and read as one by
+the verifier, while the encoder linked into the middle of the body. The
+AArch64 checker now refuses a `bl` whose target is a label of the body,
+whatever its name (the row "bl to a label with the function's name"). A
+`b` to such a label is the jump on every reader. The RV64 checker admits
+a call to a label as a call that releases every caller-saved register,
+and RV64 units are checked and trusted, not proven, so no verdict rests
+on the reading there. `asm.TestALabelMayCarryItsOwnFunctionsSpelling`
+holds the first half.
 
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
