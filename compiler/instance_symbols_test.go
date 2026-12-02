@@ -389,6 +389,18 @@ f: (): u32 = size_of(u32(3))
 
 f: (): u32 = size_of(u32(3)) + size_of[u32]()
 `),
+		// The label of a uniform call names what an identifier of its
+		// spelling names at the call (docs/spec/10-syntax.md section 13):
+		// the function, under the name the compiler has for it.
+		cell("layout query", "a function with a body, called by uniform call syntax", 42, `Vec: type = struct { x: u32, y: u32 }
+
+size_of: (v: Vec): u32 = v.x + v.y
+
+f: (): u32 {
+  v := Vec { x: 40, y: 2 }
+  v.size_of()
+}
+`),
 		cell("layout query", "a function with a body, named as a value", 4, `size_of: (n: u32): u32 = n + u32(1)
 
 apply: (g: (u32) -> u32, x: u32): u32 = g(x)
@@ -525,6 +537,11 @@ f: (): u32 = len(u32(5), u32(30)) + len(u64(5), u32(10))
 			"oak.mod":  manifest,
 			"size.oak": "package main\n\nsize_of: (n: u32): u32 = n + u32(1)\n",
 			"main.oak": "package main\n\nf: (): u32 = size_of(u32(3)) + size_of[u32]()\n" + fmt.Sprintf(tail, 8),
+		}},
+		instanceCell{group: "layout query", name: "a function with a body in a package's second file, called by uniform call syntax", want: 42, lanes: true, built: true, files: map[string]string{
+			"oak.mod":  manifest,
+			"size.oak": "package main\n\nVec: type = struct { x: u32, y: u32 }\n\nsize_of: (v: Vec): u32 = v.x + v.y\n",
+			"main.oak": "package main\n\nf: (): u32 {\n  v := Vec { x: 40, y: 2 }\n  v.size_of()\n}\n" + fmt.Sprintf(tail, 42),
 		}},
 		instanceCell{group: "function binding", name: "a local with an inferred type, in a package's second file", want: 99, lanes: true, built: true, files: map[string]string{
 			"oak.mod":   manifest,

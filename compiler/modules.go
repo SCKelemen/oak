@@ -398,6 +398,12 @@ type loadedPackage struct {
 	Edges   []string                  // imported package paths
 	Exports modules.Exports
 	Renames map[string]string
+	// LayoutNamed are the functions of the root with a body that are
+	// spelled like a layout query, each with its internal name. They are
+	// renamed by a walk of their own, which leaves the queries their
+	// spelling (shadowLayoutNamedFunctions), and are not in Renames, which
+	// the elaborator applies to every identifier.
+	LayoutNamed map[string]string
 	// TemplatePath is the generic package's import path when this package
 	// is an instantiation (Path carries the arguments after '@').
 	TemplatePath string
@@ -1774,7 +1780,7 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 		for _, file := range pkg.Files {
 			roots = append(roots, file.Root)
 		}
-		shadowLayoutNamedFunctions(roots)
+		pkg.LayoutNamed = shadowLayoutNamedFunctions(roots)
 	}
 	for _, file := range pkg.Files {
 		// A parameter or a local of function type spelled like a builtin is
@@ -2801,6 +2807,18 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 	for path, pkg := range l.packages {
 		exports[path] = pkg.Exports
 		renames[path] = pkg.Renames
+		if len(pkg.LayoutNamed) != 0 {
+			// What a label of that spelling names is the function, as for
+			// a callable spelled like a builtin: the checker is told both.
+			known := make(map[string]string, len(pkg.Renames)+len(pkg.LayoutNamed))
+			for name, internal := range pkg.Renames {
+				known[name] = internal
+			}
+			for name, internal := range pkg.LayoutNamed {
+				known[name] = internal
+			}
+			renames[path] = known
+		}
 	}
 	links := l.collectLinks(moduleOf)
 	sourceFiles := make([]string, 0, len(l.sourceFiles))
