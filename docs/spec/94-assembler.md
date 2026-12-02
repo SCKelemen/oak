@@ -2925,6 +2925,24 @@ value; the library's census is unchanged by it.
 `compiler.TestE2ENativeLiteralsVerdicts` and
 `compiler.TestE2EVerifiedLiteralStream` the proofs it restores.
 
+**Arrays the verifier does not count (2026-12-02; `asm/verify.go`,
+`maxVerifiedArrayLength`).** The verifier counts an array's elements, and
+compares an index with the count, in 32 bits. An array of more than
+4,294,967,295 elements had its count read modulo 2^32: `[4294967297]u8`
+as one element. A store to such a global at index 0 was proven through
+that reading (0 is below 1), and a store at index 1, which the lowering
+folds against the whole length, was judged a disagreement ("Oak traps
+where the machine yields a value") and failed a build the C lane
+completes. A global or a table of more elements is now not declared to
+the Oak side, an array type of more elements is not a type it reads, and a
+body that names one is not verified: "the array big of 4294967297 elements
+(the verifier counts an array in 32 bits)". The verdict is trusted, never
+proven and never a disagreement. This bounds the verifier and does not
+widen it: the lane's own 32-bit index guard is the lowering's to decline
+(§9), and reading 64-bit counts is not done here.
+`compiler.TestE2ENativeLongArrayIsNotVerified` holds the three verdicts
+and the longest array still read; the programs are judged and not run.
+
 **Labels and call targets (2026-12-01; `nativegen/nativegen.go`,
 `newLabel`; `asm/check.go` and `asm/rv64_check.go`, `enterLabel`).** A
 body's labels and the symbols it calls or transfers to share one name
