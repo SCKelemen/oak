@@ -1605,6 +1605,27 @@ positions of the program are walked in source order, for the header as
 for the C file. The names are a function of the program, and the two
 agree.
 
+**Trampoline names.** The engine of a tail cycle (`85-discipline.md` §2)
+is named after its members, spelled as parts and joined:
+`oak_tramp_ping_pong`, with the type of its states,
+`oak_tramp_ping_pong_state`, and a state for each member,
+`oak_tramp_ping_pong_ping`. That join is not injective either. The cycle
+of `a_b` and `c` and the cycle of `a` and `b_c` are one name, and a member
+spelled `state` names a state as the type is named. So the names of an
+engine are assigned per translation unit, as a container's are
+(`codegen/codegen.go`, `trampolineNames`):
+
+- the first cycle to need a name keeps the joined spelling, so a unit
+  without such a pair is named as it always was;
+- a cycle one of whose names is in use takes all of them behind a `0`,
+  then `00`, and so on: `oak_tramp_0a_b_c`, with the states
+  `oak_tramp_0a_b_c_a` and `oak_tramp_0a_b_c_b_c`;
+- the type of the states of a cycle with a member spelled `state` is
+  `…_0state`.
+
+The cycles are named in the order the analysis finds them, which the
+program fixes, so the names are a function of the program.
+
 **Names that are not Oak identifiers** pass through both mappings
 unchanged. The elaborator's package-qualified names, the encoded names of
 specializations and the compiler's temporaries contain `__`
@@ -1645,12 +1666,13 @@ translation unit:
   global `close` in a program whose host shims include `<unistd.h>`, a
   global named like an intrinsic of `<arm_neon.h>`. Which programs these
   are depends on the target's libc;
-- names the emitter composes from two declarations (a trampoline
-  `oak_tramp_<a>_<b>`, a layout assertion `oak_layout_off_<T>_<field>`,
-  the constructor of a variant `tag_V` beside the tag of a variant `V`):
-  the compositions are not injective, and spelling their parts one by one
-  does not make them so (a field `U0000e9_x` of a record `A` beside a
-  field `x` of a record `Aé`);
+- names the emitter composes from two declarations (a layout assertion
+  `oak_layout_off_<T>_<field>`, the constructor of a variant `tag_V`
+  beside the tag of a variant `V`): the compositions are not injective,
+  and spelling their parts one by one does not make them so (a field
+  `U0000e9_x` of a record `A` beside a field `x` of a record `Aé`). The
+  names of a trampoline are composed the same way and are assigned
+  ("Trampoline names" above);
 - the statics of the `oak test` harness (`oak_test_report`, …), which
   share the unit in a test build;
 - an identifier containing `__` that the single-file loader lets through

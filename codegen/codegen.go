@@ -162,8 +162,11 @@ type CodeGenerator struct {
 	bitsGatesEmitted bool
 	// Trampoline lowering state (docs/spec/85-discipline.md): mutual tail
 	// cycles merge into one state-machine engine so the cycle runs in one
-	// frame. trampolineMember maps a member to its group key; tailGroup maps
-	// members to their state tags while an engine body is being emitted.
+	// frame. trampolineMember maps a member to its group's engine, which
+	// names the group: trampolineGroups has the engine's members and
+	// trampolineStates the type of its states (trampolineNames). tailGroup
+	// maps members to their state tags while an engine body is being
+	// emitted.
 	programFunctions map[string]*ast.FunctionStatement
 	// Processor-feature dispatch (docs/spec/93-simd.md section 6):
 	// dispatchSlots maps a dispatched function to its clause,
@@ -177,6 +180,7 @@ type CodeGenerator struct {
 	featureMode        string
 	trampolineMember   map[string]string
 	trampolineGroups   map[string][]string
+	trampolineStates   map[string]string
 	trampolineEmitted  map[string]bool
 	tailGroup          map[string]string
 	tailGroupParams    []*ast.FunctionParameter
@@ -423,6 +427,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	}
 	cg.trampolineMember = make(map[string]string)
 	cg.trampolineGroups = make(map[string][]string)
+	cg.trampolineStates = make(map[string]string)
 	cg.trampolineEmitted = make(map[string]bool)
 	// The cycles to merge are the ones the compile pipeline's gate accepted
 	// without a record (SetTailGroups), so what the gate does not record
@@ -432,14 +437,18 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	if !cg.tailGroupsGiven {
 		groups = discipline.TrampolineGroups(program, tc)
 	}
+	// The names of the engines, in the order of the groups: each group
+	// takes names no group before it took.
+	trampolineTaken := make(map[string]bool)
 	for _, group := range groups {
 		if !cg.declaresEvery(group) {
 			continue
 		}
-		key := strings.Join(group, "_")
-		cg.trampolineGroups[key] = group
+		engine, states := trampolineNames(group, trampolineTaken)
+		cg.trampolineGroups[engine] = group
+		cg.trampolineStates[engine] = states
 		for _, member := range group {
-			cg.trampolineMember[member] = key
+			cg.trampolineMember[member] = engine
 		}
 	}
 
@@ -1416,10 +1425,10 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		return
 	}
 	stats.CFunctions.Add(1)
-	if key, isMember := cg.trampolineMember[fn.Name.Value]; fn.Receiver == nil && isMember {
-		if !cg.trampolineEmitted[key] {
-			cg.trampolineEmitted[key] = true
-			cg.emitTrampolineGroup(cg.trampolineGroups[key], tc)
+	if engine, isMember := cg.trampolineMember[fn.Name.Value]; fn.Receiver == nil && isMember {
+		if !cg.trampolineEmitted[engine] {
+			cg.trampolineEmitted[engine] = true
+			cg.emitTrampolineGroup(engine, cg.trampolineStates[engine], cg.trampolineGroups[engine], tc)
 		}
 		return
 	}
@@ -3897,17 +3906,15 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 // member's; a tail call between members rebinds the slots. No Oak binding
 // can hide a slot (`__` is the compiler's), so the slots need none of the
 // pointer aliases a shadowed parameter does.
-func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.TypeChecker) {
-	// The members are parts of the engine's name and of its states, and
-	// are spelled as parts (cSpelling).
+//
+// engine and stateType are the names trampolineNames chose for the group.
+func (cg *CodeGenerator) emitTrampolineGroup(engine, stateType string, members []string, tc *typechecker.TypeChecker) {
+	// The members are parts of the names of the engine's states, and are
+	// spelled as parts (cSpelling).
 	spelled := make(map[string]string, len(members))
-	parts := make([]string, len(members))
-	for i, member := range members {
-		parts[i] = cSpelling(member)
-		spelled[member] = parts[i]
+	for _, member := range members {
+		spelled[member] = cSpelling(member)
 	}
-	engine := "oak_tramp_" + strings.Join(parts, "_")
-	stateType := engine + "_state"
 	first := cg.programFunctions[members[0]]
 	returnType := cg.resultCType(first.ReturnType)
 	slots := !cg.sharedParameterNames(members)
@@ -4010,6 +4017,54 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		cg.write("}\n\n")
 		if guarded {
 			cg.write("#endif\n")
+		}
+	}
+}
+
+// trampolineNames chooses the C names one tail cycle defines: its engine,
+// from which the state of a member is named (engine, `_`, the member), and
+// the type of its states. The engine is `oak_tramp_` and the members,
+// spelled as parts and joined by `_`, and the type is the engine and
+// `_state`, so the cycle of `ping` and `pong` has `oak_tramp_ping_pong`,
+// `oak_tramp_ping_pong_state` and the states `oak_tramp_ping_pong_ping` and
+// `oak_tramp_ping_pong_pong`.
+//
+// Joining is not injective: the cycles {`a_b`, `c`} and {`a`, `b_c`} join
+// to one name, and a member spelled `state` names a state as the type is
+// named. taken holds the names the groups before this one defined. A group
+// whose names are not all free takes them behind a `0`, then `00`, and so
+// on (`oak_tramp_0a_b_c`), and a type whose name is a state's takes its
+// `state` behind zeros the same way. The names of a program are a
+// function of the program: the groups come in the order the analysis
+// gives them (docs/spec/90-backend.md, "C identifier mangling").
+func trampolineNames(members []string, taken map[string]bool) (engine, stateType string) {
+	parts := make([]string, len(members))
+	isPart := make(map[string]bool, len(members))
+	for i, member := range members {
+		parts[i] = cSpelling(member)
+		isPart[parts[i]] = true
+	}
+	states := "state"
+	for isPart[states] {
+		states = "0" + states
+	}
+	joined := strings.Join(parts, "_")
+	for escape := ""; ; escape += "0" {
+		engine = "oak_tramp_" + escape + joined
+		stateType = engine + "_" + states
+		names := []string{engine, stateType}
+		for _, part := range parts {
+			names = append(names, engine+"_"+part)
+		}
+		free := true
+		for _, name := range names {
+			free = free && !taken[name]
+		}
+		if free {
+			for _, name := range names {
+				taken[name] = true
+			}
+			return engine, stateType
 		}
 	}
 }
