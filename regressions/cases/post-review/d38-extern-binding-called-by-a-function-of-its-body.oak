@@ -1,0 +1,20 @@
+// An extern binding declared inside a body is the foreign function for
+// the rest of its block (docs/spec/10-syntax.md section 3): a function
+// declared after it in the body calls it, plain or generic, and `main`
+// returns 42. The binding was read as a value the body holds, so the
+// function that is not generic was refused for a capture where code is
+// generated (`OAK-T0401`, "captures [c_abs]"), and the generic one by
+// every command for an undefined name (`OAK-T1001`).
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+run: (): i32 {
+  c_abs: (v: c.Int): c.Int = c.extern("abs")
+  size: (): i32 = i32(c_abs(c.Int(-40)))
+  more[T]: (unused: T): i32 = i32(c_abs(c.Int(-2)))
+  size() + more(u8(0))
+}
+
+main: (): i32 = run()

@@ -85,7 +85,7 @@ func (tc *TypeChecker) custodyTransitionCall(expr ast.Expression) (*BufferType, 
 		return nil, false
 	}
 	callee, isIdent := call.Function.(*ast.Identifier)
-	if !isIdent || !tc.externFunctions[callee.Value] {
+	if !isIdent || !tc.externInScope(callee.Value) {
 		return nil, false
 	}
 	scheme, bound := tc.env.Get(callee.Value)

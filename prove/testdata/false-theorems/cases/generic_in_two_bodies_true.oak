@@ -1,0 +1,21 @@
+// The instances of a generic function belong to its declaration, not to
+// its name (docs/spec/20-types.md section 11.2): two bodies that each
+// declare a `pick` and call it at u32 call two functions, so `first` gives
+// its first argument, 1, and `second` its second, 2. A checker that names
+// an instance by the function's name and its type arguments has `second`
+// call the instance made for `first`, gets 1 from it, and refutes this.
+// theorem: each_calls_its_own
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/local-generics/two_bodies.oak
+first: (): u32 {
+  pick[T]: (x: T, y: T): T = x
+  pick(u32(1), u32(2))
+}
+
+second: (): u32 {
+  pick[T]: (x: T, y: T): T = y
+  pick(u32(1), u32(2))
+}
+
+each_calls_its_own: theorem () { first() == u32(1) && second() == u32(2) }

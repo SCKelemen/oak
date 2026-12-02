@@ -354,6 +354,14 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		// runtime existence at all.
 		return NULL
 
+	case *ast.InterfaceType:
+		// An interface is a constraint the checker holds a type argument
+		// to, and nothing at run time (docs/spec/20-types.md section 8).
+		// The declaration had no case here, so a session and `oak prove`
+		// stopped at a program that declares one ("unknown node type"),
+		// which every build runs.
+		return NULL
+
 	case *ast.WhileStatement:
 		return evalWhileStatement(node, env)
 
@@ -468,6 +476,19 @@ func evalBlockStatement(block *ast.BlockStatement, env *object.Environment, tail
 	}
 	var result object.Object = NULL
 	for i, statement := range block.Statements {
+		// A function declared under a name that is already in scope hides
+		// it from here to the end of the block, and not before
+		// (docs/spec/10-syntax.md section 3): the rest of the block runs
+		// in a scope of its own that holds the declaration. Bound in the
+		// block's scope, the name was the new function in every function
+		// the block had declared before it too, since each reads the
+		// scope it was declared in when it runs: `a` that calls `pick`,
+		// declared above a `pick` of the body, called that one where the
+		// checker and the backends had read the package's.
+		if hiding, hides := hidingScope(statement, env); hides {
+			env = hiding
+			defer object.ReleaseEnvironment(hiding)
+		}
 		result = eval(statement, env, i == trailing)
 		if isAbrupt(result) {
 			return result
@@ -481,6 +502,22 @@ func evalBlockStatement(block *ast.BlockStatement, env *object.Environment, tail
 		}
 	}
 	return result
+}
+
+// hidingScope opens the scope of a function declared inside a body under
+// a name that is in scope already, a function of the package or of a body
+// around it, and reports whether the statement is such a declaration. A
+// name that nothing holds yet is bound where the block is: no function
+// declared before it could name it.
+func hidingScope(statement ast.Statement, env *object.Environment) (*object.Environment, bool) {
+	fn, declares := statement.(*ast.FunctionStatement)
+	if !declares || fn.Name == nil || fn.Receiver != nil {
+		return nil, false
+	}
+	if _, visible := env.Get(fn.Name.Value); !visible {
+		return nil, false
+	}
+	return object.NewEnclosedEnvironment(env), true
 }
 
 func mapBooleans(val bool) *object.Boolean {
