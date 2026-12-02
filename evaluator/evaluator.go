@@ -484,9 +484,7 @@ func evalBlockStatement(block *ast.BlockStatement, env *object.Environment, tail
 		// the block had declared before it too, since each reads the
 		// scope it was declared in when it runs: `a` that calls `pick`,
 		// declared above a `pick` of the body, called that one where the
-		// checker and the backends had read the package's. A name that
-		// means something with no declaration at all, a floating-point
-		// intrinsic, is in scope in that sense too (hidingScope).
+		// checker and the backends had read the package's.
 		if hiding, hides := hidingScope(statement, env); hides {
 			env = hiding
 			defer object.ReleaseEnvironment(hiding)
@@ -506,55 +504,20 @@ func evalBlockStatement(block *ast.BlockStatement, env *object.Environment, tail
 	return result
 }
 
-// hidingScope opens the scope of a declaration of a body that a function
-// declared above it in the same block could otherwise name when it runs,
-// and reports whether the statement is such a declaration.
-//
-// One is a function declared under a name that is in scope already, a
-// function of the package or of a body around it. The other is a function
-// or a local declared under a name that means something with no
-// declaration (meantWithoutBinding): a function above it that calls
-// `min` calls the intrinsic, and asks the scope it runs in whether the
-// program binds the name. Bound in the block's scope, a `min` the body
-// declared later answered that, and `use`, declared above it, ran the
-// body's function in the interpreter where every build ran the intrinsic:
-// `oak prove` refuted a theorem the built program satisfies. A local of
-// that name made the call above it a call of a value that is no function.
-//
-// A name that nothing holds and nothing means is bound where the block
-// is: no function declared before it could name it.
+// hidingScope opens the scope of a function declared inside a body under
+// a name that is in scope already, a function of the package or of a body
+// around it, and reports whether the statement is such a declaration. A
+// name that nothing holds yet is bound where the block is: no function
+// declared before it could name it.
 func hidingScope(statement ast.Statement, env *object.Environment) (*object.Environment, bool) {
-	var name *ast.Identifier
-	switch declared := statement.(type) {
-	case *ast.FunctionStatement:
-		if declared.Name == nil || declared.Receiver != nil {
-			return nil, false
-		}
-		if _, visible := env.Get(declared.Name.Value); visible {
-			return object.NewEnclosedEnvironment(env), true
-		}
-		name = declared.Name
-	case *ast.VariableDeclaration:
-		name = declared.Name
+	fn, declares := statement.(*ast.FunctionStatement)
+	if !declares || fn.Name == nil || fn.Receiver != nil {
+		return nil, false
 	}
-	if name == nil || !meantWithoutBinding(name.Value) {
+	if _, visible := env.Get(fn.Name.Value); !visible {
 		return nil, false
 	}
 	return object.NewEnclosedEnvironment(env), true
-}
-
-// meantWithoutBinding reports a name that a call means where the program
-// binds nothing under it, and that steps aside for a binding of the
-// program: a floating-point intrinsic (docs/spec/20-types.md section
-// 11.3.5, evalFloatIntrinsic) and a compiler-known library
-// (docs/spec/92-ffi.md). The interpreter decides between the two by
-// asking the scope a call runs in, so that scope must not hold a
-// declaration that stands below the function the call is in. Every other
-// builtin is told from a function by the spelling of the callee, and a
-// function of a body under such a name has an internal one
-// (compiler/builtin_shadow.go).
-func meantWithoutBinding(name string) bool {
-	return typechecker.FloatIntrinsicName(name) || typechecker.CompilerKnownLibrary(name)
 }
 
 func mapBooleans(val bool) *object.Boolean {

@@ -52,9 +52,14 @@ type instanceCell struct {
 	// left is set for a program the compiler does not build yet although
 	// the source reads as want: the code it stops with.
 	left string
-	// buildLeft is set for a program that is checked and interpreted as
-	// the source reads, and that a build stops at: the code it stops with.
-	buildLeft string
+	// buildLeft is set for a program that is checked as the source reads
+	// and that a build stops at: the code it stops with. interpreterLeft
+	// is set for one the interpreter does not run: what it says.
+	buildLeft       string
+	interpreterLeft string
+	// other is the value of the candidate the source does not mean, which
+	// a twin of the program states in a false theorem (later_names_test.go).
+	other int
 	// files is the program: one file, or the files of a module directory
 	// when it has an oak.mod.
 	files map[string]string
