@@ -1,0 +1,28 @@
+// The twin of d41-operator-under-a-declared-function: the same program
+// with the function of the body spelled `hundred`. It exits 3, as it did
+// on every lane before the repair.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/operators/operator_hidden_by_local_fn.oak
+// frontend: accept
+// build: exit 3
+// sanitize: clean
+// native: exit 3
+// prove: decided adds
+V: type = struct { x: u32 }
+
+operator(+) plus: (a: V, b: V): V = V { x: a.x + b.x }
+
+f: (): u32 {
+  hundred: (a: V, b: V): V = V { x: 100 }
+  p := V { x: 1 }
+  q := V { x: 2 }
+  r := p + q
+  r.x
+}
+
+adds: theorem () { f() == u32(3) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}
