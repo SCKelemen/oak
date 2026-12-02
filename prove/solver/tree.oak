@@ -575,9 +575,11 @@ int_value: (src: []u32, start: u32, n: u32): u64 {
   v
 }
 
-// FloatBits is a float literal's value as both patterns; ok when the
-// literal is within the exact fast path (a mantissa below 2^53 and a
-// decimal exponent within 22, one correctly rounded IEEE operation).
+// FloatBits is a float literal's value as both patterns, each the
+// literal's exact value rounded once: by one correctly rounded IEEE
+// operation on the fast path (a mantissa below 2^53 and a decimal exponent
+// within 22), else exactly (decimal_float_big). ok unless the literal is
+// one the lexer declines.
 FloatBits: type = struct { f32_bits: u32, f64_lo: u32, f64_hi: u32, ok: Bool }
 
 pow10_f64: (e: u32): f64 {
@@ -663,7 +665,7 @@ decimal_float_value: (src: []u32, start: u32, n: u32): FloatBits {
   while k < n {
     c: u32 = src_byte(src, start + k)
     in_exp ? {
-      c == u32(45) ? { exp_sign = true } | { c == u32(43) ? { } | { c == u32(95) ? { } | { exp = exp * u32(10) + (c - u32(48)) } } }
+      c == u32(45) ? { exp_sign = true } | { c == u32(43) ? { } | { c == u32(95) ? { } | { exp = exp < u32(100000) ? { exp * u32(10) + (c - u32(48)) } | { exp } } } }
     } | {
       c == u32(46) ? { in_fraction = true } | {
       (c == u32(101) || c == u32(69)) ? { in_exp = true } | {
@@ -681,17 +683,19 @@ decimal_float_value: (src: []u32, start: u32, n: u32): FloatBits {
   mag: u32 = exp_sign ? { exp + fraction } | { exp >= fraction ? { exp - fraction } | { fraction - exp } }
   ok = ok && mag <= u32(22)
   m: f64 = f64_round_u64(mantissa)
-  v: f64 = neg ? { m / pow10_f64(mag) } | { m * pow10_f64(mag) }
+  scale: f64 = pow10_f64(ok ? { mag } | { u32(0) })
+  v: f64 = neg ? { m / scale } | { m * scale }
   bits64: u64 = u64_bits_f64(v)
   // The f32 pattern rounds the f64 one, which is the literal's value rounded
   // once already. Every f32 tie is an f64, so the second rounding agrees
   // with one rounding of the exact value unless the first landed exactly on
   // an f32 tie from an inexact value (docs/spec/20-types.md section 11.3.2:
-  // a literal rounds once). That case is declined: 8.46465253829956 is
-  // 0x41076f37 as an f32, and 0x41076f38 through f64.
+  // a literal rounds once). That case is converted exactly, as is every
+  // literal off the fast path: 8.46465253829956 is 0x41076f37 as an f32,
+  // and 0x41076f38 through f64.
   tie32: Bool = (bits64 & u64(0x1FFFFFFF)) == u64(0x10000000)
   ok = ok && !(tie32 && !decimal_exact(mantissa, mag, neg))
-  FloatBits { f32_bits: u32_bits_f32(f32_round_f64(v)), f64_lo: u32_trunc_u64(bits64), f64_hi: u32_trunc_u64(bits64 >> u64(32)), ok: ok }
+  ok ? { FloatBits { f32_bits: u32_bits_f32(f32_round_f64(v)), f64_lo: u32_trunc_u64(bits64), f64_hi: u32_trunc_u64(bits64 >> u64(32)), ok: true } } | { decimal_float_big(src, start, n) }
 }
 
 // decimal_exact: whether mantissa times 10^mag (divided, when neg) is exact
@@ -715,6 +719,254 @@ decimal_exact: (mantissa: u64, mag: u32, neg: Bool): Bool {
       odd < u64(9007199254740992)
     } | { false }
   }
+}
+
+// --- exact decimal literals ------------------------------------------------
+
+// A decimal literal outside the fast path (more than 15 digits, a mantissa
+// of 2^53 or more, a decimal exponent past 22), or one whose f64 lands on
+// an f32 tie from an inexact value, is converted exactly: its digits as an
+// integer, its value their product or quotient by a power of ten, rounded
+// once to each format, ties to even (docs/spec/20-types.md section
+// 11.3.2), as Go's strconv.ParseFloat rounds it for the checker
+// (typechecker.FloatLiteralValue) and the Go serializer (asm/syntax.go).
+// The integers are BIG_LIMBS limbs of 32 bits, least significant first:
+// enough for a literal of at most BIG_DIGITS digits whose decimal exponent
+// is within the f64 range and a margin, every larger value an f64
+// overflow and every smaller one zero in both formats.
+BIG_LIMBS: u32 = 72
+BIG_DIGITS: u32 = 250
+
+big_clear: (a: [*]u32): () {
+  i: u32 = 0
+  while i < BIG_LIMBS {
+    a[i] = u32(0)
+    i = i + u32(1)
+  }
+}
+
+big_copy: (dst: [*]u32, src: [*]u32): () {
+  i: u32 = 0
+  while i < BIG_LIMBS {
+    dst[i] = src[i]
+    i = i + u32(1)
+  }
+}
+
+// big_mul_add sets a to a * m + c: false when the result overflows.
+big_mul_add: (a: [*]u32, m: u32, c: u32): Bool {
+  carry: u64 = u64(c)
+  i: u32 = 0
+  while i < BIG_LIMBS {
+    p: u64 = u64(a[i]) * u64(m) + carry
+    a[i] = u32_trunc_u64(p)
+    carry = p >> u64(32)
+    i = i + u32(1)
+  }
+  carry == u64(0)
+}
+
+// big_bits is the bit length of a, 0 for zero.
+big_bits: (a: [*]u32): u32 {
+  n: u32 = 0
+  i: u32 = BIG_LIMBS
+  while i > u32(0) && n == u32(0) {
+    i = i - u32(1)
+    v: u32 = a[i]
+    v != u32(0) ? {
+      b: u32 = 0
+      while v != u32(0) {
+        v = v >> u32(1)
+        b = b + u32(1)
+      }
+      n = i * u32(32) + b
+    } | { }
+  }
+  n
+}
+
+// big_shl sets a to a shifted left n bits: false when a set bit would
+// leave the top, and then a is unchanged.
+big_shl: (a: [*]u32, n: u32): Bool {
+  fits: Bool = big_bits(a) + n <= BIG_LIMBS * u32(32)
+  fits ? {
+    limbs: u32 = n / u32(32)
+    bits: u32 = n % u32(32)
+    i: u32 = BIG_LIMBS
+    while i > u32(0) {
+      i = i - u32(1)
+      hi: u32 = i >= limbs ? { a[i - limbs] } | { u32(0) }
+      lo: u32 = i >= limbs + u32(1) ? { a[i - limbs - u32(1)] } | { u32(0) }
+      a[i] = bits == u32(0) ? { hi } | { (hi << bits) | (lo >> (u32(32) - bits)) }
+    }
+  } | { }
+  fits
+}
+
+big_shr1: (a: [*]u32): () {
+  i: u32 = 0
+  while i < BIG_LIMBS {
+    next: u32 = i + u32(1) < BIG_LIMBS ? { a[i + u32(1)] } | { u32(0) }
+    a[i] = (a[i] >> u32(1)) | (next << u32(31))
+    i = i + u32(1)
+  }
+}
+
+// big_cmp is 0 when a < b, 1 when they are equal, and 2 when a > b.
+big_cmp: (a: [*]u32, b: [*]u32): u32 {
+  r: u32 = 1
+  i: u32 = BIG_LIMBS
+  while i > u32(0) && r == u32(1) {
+    i = i - u32(1)
+    a[i] < b[i] ? { r = u32(0) } | { a[i] > b[i] ? { r = u32(2) } | { } }
+  }
+  r
+}
+
+// big_sub sets a to a - b, b at most a.
+big_sub: (a: [*]u32, b: [*]u32): () {
+  borrow: u64 = 0
+  i: u32 = 0
+  while i < BIG_LIMBS {
+    d: u64 = u64(a[i]) - u64(b[i]) - borrow
+    a[i] = u32_trunc_u64(d)
+    borrow = d >> u64(63)
+    i = i + u32(1)
+  }
+}
+
+// big_ratio sets num / den to the literal's value: digits times ten to the
+// e10, as a product or a quotient.
+big_ratio: (digits: [*]u32, e10: i32, num: [*]u32, den: [*]u32): Bool {
+  big_copy(num, digits)
+  big_clear(den)
+  den[u32(0)] = u32(1)
+  fits: Bool = true
+  k: i32 = 0
+  while k < e10 && fits {
+    fits = big_mul_add(num, u32(10), u32(0))
+    k = k + i32(1)
+  }
+  while k > e10 && fits {
+    fits = big_mul_add(den, u32(10), u32(0))
+    k = k - i32(1)
+  }
+  fits
+}
+
+Rounded: type = struct { bits: u64, ok: Bool }
+
+// big_round is the IEEE pattern nearest num / den, ties to even, in the
+// format of p significand bits (the leading one counted) with normal
+// exponents emin through emax: 24, -126 and 127 for f32; 53, -1022 and
+// 1023 for f64. An overflow is the format's infinity, and an underflow its
+// subnormal or zero. num and den are consumed, and work is scratch.
+big_round: (num: [*]u32, den: [*]u32, work: [*]u32, p: u32, emin: i32, emax: i32): Rounded {
+  fits: Bool = true
+  // The binary exponent k of the value, 2^k <= num / den < 2^(k + 1): the
+  // bit lengths' difference or one less.
+  k: i32 = i32_bits_u32(big_bits(num)) - i32_bits_u32(big_bits(den))
+  below: Bool = false
+  k >= i32(0) ? {
+    big_copy(work, den)
+    fits = big_shl(work, u32_bits_i32(k))
+    below = big_cmp(num, work) == u32(0)
+  } | {
+    big_copy(work, num)
+    fits = big_shl(work, u32_bits_i32(i32(0) - k))
+    below = big_cmp(work, den) == u32(0)
+  }
+  k = below ? { k - i32(1) } | { k }
+  // The quantum: the weight of the significand's last bit, fixed below
+  // the normal range.
+  q: i32 = (k > emin ? { k } | { emin }) - i32_bits_u32(p - u32(1))
+  fits = fits && (q >= i32(0) ? { big_shl(den, u32_bits_i32(q)) } | { big_shl(num, u32_bits_i32(i32(0) - q)) })
+  // The significand: num / den in p + 1 quotient bits, the top one never
+  // set; the remainder stays in num.
+  big_copy(work, den)
+  fits = fits && big_shl(work, p)
+  m: u64 = 0
+  j: u32 = 0
+  while j <= p {
+    take: Bool = big_cmp(num, work) != u32(0)
+    take ? { big_sub(num, work) } | { }
+    m = m * u64(2) + (take ? { u64(1) } | { u64(0) })
+    big_shr1(work)
+    j = j + u32(1)
+  }
+  // Rounding: twice the remainder against the divisor, a tie to even.
+  big_copy(work, num)
+  fits = fits && big_shl(work, u32(1))
+  side: u32 = big_cmp(work, den)
+  up: Bool = side == u32(2) || (side == u32(1) && (m & u64(1)) == u64(1))
+  m = up ? { m + u64(1) } | { m }
+  top: u64 = u64(1) << u64(p)
+  half: u64 = u64(1) << u64(p - u32(1))
+  carried: Bool = m == top
+  m = carried ? { half } | { m }
+  q = carried ? { q + i32(1) } | { q }
+  e: i32 = q + i32_bits_u32(p - u32(1))
+  inf: u64 = u64_bits_i64(i64(emax) * i64(2) + i64(1)) << u64(p - u32(1))
+  bits: u64 = m == u64(0) ? { u64(0) } | {
+    m < half ? { m } | {
+      e > emax ? { inf } | { (u64_bits_i64(i64(e + emax)) << u64(p - u32(1))) | (m - half) }
+    }
+  }
+  Rounded { bits: bits, ok: fits }
+}
+
+// decimal_float_big converts a decimal literal exactly (the section
+// above): ok unless its f64 overflows, which the checker refuses
+// (typechecker.FloatLiteralValue: a literal does not fit its type), or it
+// has more than BIG_DIGITS digits.
+decimal_float_big: (src: []u32, start: u32, n: u32): FloatBits {
+  digits: [72]u32
+  big_clear(span(&digits))
+  ndig: u32 = 0
+  fraction: u32 = 0
+  in_fraction: Bool = false
+  exp_sign: Bool = false
+  exp: u32 = 0
+  in_exp: Bool = false
+  fits: Bool = true
+  k: u32 = 0
+  while k < n {
+    c: u32 = src_byte(src, start + k)
+    in_exp ? {
+      c == u32(45) ? { exp_sign = true } | { (c == u32(43) || c == u32(95)) ? { } | { exp = exp < u32(100000) ? { exp * u32(10) + (c - u32(48)) } | { exp } } }
+    } | {
+      c == u32(46) ? { in_fraction = true } | {
+      (c == u32(101) || c == u32(69)) ? { in_exp = true } | {
+      c == u32(95) ? { } | {
+        // Leading zeros are no digits of the integer.
+        (ndig > u32(0) || c != u32(48)) ? {
+          ndig = ndig + u32(1)
+          fits = fits && ndig <= BIG_DIGITS && big_mul_add(span(&digits), u32(10), c - u32(48))
+        } | { }
+        in_fraction ? { fraction = fraction + u32(1) } | { }
+      } } }
+    }
+    k = k + u32(1)
+  }
+  e10: i32 = (exp_sign ? { i32(0) - i32_bits_u32(exp) } | { i32_bits_u32(exp) }) - i32_bits_u32(fraction)
+  // The value is below ten to the dexp and at least a tenth of it.
+  dexp: i32 = e10 + i32_bits_u32(ndig)
+  out: FloatBits = FloatBits { f32_bits: u32(0), f64_lo: u32(0), f64_hi: u32(0), ok: fits }
+  (fits && ndig != u32(0) && dexp > i32(310)) ? {
+    out = FloatBits { f32_bits: u32(0x7F800000), f64_lo: u32(0), f64_hi: u32(0x7FF00000), ok: false }
+  } | {
+  (fits && ndig != u32(0) && dexp >= i32(-330)) ? {
+    num: [72]u32
+    den: [72]u32
+    work: [72]u32
+    ratio64: Bool = big_ratio(span(&digits), e10, span(&num), span(&den))
+    r64: Rounded = big_round(span(&num), span(&den), span(&work), u32(53), i32(-1022), i32(1023))
+    ratio32: Bool = big_ratio(span(&digits), e10, span(&num), span(&den))
+    r32: Rounded = big_round(span(&num), span(&den), span(&work), u32(24), i32(-126), i32(127))
+    finite: Bool = r64.bits != u64(0x7FF0000000000000)
+    out = FloatBits { f32_bits: u32_trunc_u64(r32.bits), f64_lo: u32_trunc_u64(r64.bits), f64_hi: u32_trunc_u64(r64.bits >> u64(32)), ok: ratio64 && ratio32 && r64.ok && r32.ok && finite }
+  } | { } }
+  out
 }
 
 // --- strings, nodes, lists, tables ---------------------------------------------------------

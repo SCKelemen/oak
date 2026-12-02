@@ -1,37 +1,13 @@
 # The twins: what the specification says about the lines of ledger.tsv
 # (README.md, "When a twin differs"). Written by hand: a block for each
-# finding, with the transformations it is about, the programs and what
-# their twins gave where the finding is about some only, the section that
-# says the twin means what the original means, who it goes to, and an
-# account. A block has no blank line in it.
-
-finding: local-generic-replaces-package
-transformation: unused-local-generic
-where: docs/spec/10-syntax.md section 3; docs/spec/20-types.md section 11.2
-owner: the type checker (functions declared in a body, #1228)
-A generic function declared in a body is found by its name alone. One
-that stands after the generic function of the package with the same name
-replaces it for every call further down the file, whether anything calls
-the function that holds it or not. This program gives 2, and the source
-says 1:
-    pick[T]: (x: T, y: T): T = x
-    unused: (): u32 {
-      pick[T]: (x: T, y: T): T = y
-      u32(0)
-    }
-    main: (): i32 = i32_bits_u32(pick(u32(1), u32(2)))
-Section 3 puts the name of a function declared in a body in scope from its
-declaration to the end of the block that holds it, and no call of `main`
-stands there. The interpreter and both provers give 2 as well, so no
-comparison of lanes shows it; it was found by hand on 2026-12-01, and
-this suite is the check that would have. The copy shows only where it
-stands between the original and the calls: before the original, or after
-the last call, the program gives 1. A function that is not generic is not
-replaced (`unused-local-function` has no line). One line is a refusal:
-the copy of `differential/verify-redteam/p/f08.oak` has a region
-parameter, which is not inferred for a function declared in a body, so
-the call of the package's function, taken for the copy, is refused
-(`cannot infer type parameter R of pick`).
+# finding, with the transformations it is about, the programs, the lanes
+# and what their twins gave where the finding is about some only, the
+# section that says the twin means what the original means, who it goes
+# to, and an account with one program and what each lane gives for it. A
+# block with `by hand:` is of something seen where a transformation was
+# written that no twin shows, because the suite keeps its twins off it: it
+# names no transformation and claims no line. A block has no blank line in
+# it.
 
 finding: call-before-shape-generic
 transformation: reverse-declarations
@@ -74,3 +50,211 @@ checker records before it checks a body (typechecker/typechecker.go), and
 says nothing of an inferred one. Either the checker is to do the same for
 an inferred binding, or the specification is to say that one is in scope
 from its declaration on; until one of the two, the twin differs.
+
+finding: return-in-bare-block
+transformation: block-around-tail
+gave: refused-oak OAK-T1101
+gave: refused-session OAK-T1101
+where: docs/spec/10-syntax.md sections 2e and 4c
+owner: the parser's lowering of returns (parser/return.go)
+A `return` with a value that stands in a bare block is refused:
+    pick: (c: Bool): u32 {
+      {
+        c ? { return u32(1) }
+      }
+      u32(2)
+    }
+    main: (): i32 = i32_bits_u32(pick(true) * u32(10) + pick(false))
+    gives: theorem () { main() == i32(12) }
+Every lane says `function pick: expected return type u32, got ()`
+(`OAK-T1101`), since the checker says it:
+    oak vet                  exit 1
+    oak prove                exit 2
+    oak prove --solver go    exit 2
+    oak build                exit 1
+    oak repl                 does not take `pick`
+Without the inner braces `oak vet` accepts the program, both provers
+decide the theorem, the built program exits 12 and the session says 12.
+Section 2e: `return e` leaves the function with the value `e` from
+anywhere in its body. Section 4c: a brace block in statement position is a
+scope of its own, and nothing else. A `return` without a value in the same
+place is accepted and leaves the function: a unit function with the guard
+in a bare block skips what follows the block, on every lane. The twin is
+of a guard clause in the arm of a conditional that is the value of a
+record field.
+
+finding: session-body-by-indentation
+transformation: while-by-indentation
+lane: session
+gave: refused-session OAK-P1001
+where: docs/spec/10-syntax.md section 4; docs/spec/115-tooling.md section 1, "The session"
+owner: the session's reading of an input (repl/input.go)
+A session does not read a body written by indentation:
+    count: (n: u32): u32 {
+      i: u32 = 0
+      while i < n
+        i = i + u32(1)
+      i
+    }
+    main: (): i32 = i32_bits_u32(count(u32(3)))
+    gives: theorem () { main() == i32(3) }
+The lanes that read a file take it, and the session does not:
+    oak vet                  exit 0
+    oak prove                decides `gives`
+    oak prove --solver go    decides `gives`
+    oak build                builds, and the program exits 3
+    oak repl                 does not take `count` (`OAK-P1001`)
+The session says `expected next token to be '{', received 'i'` at the
+first line of the body, reads the lines after it as inputs of their own,
+and knows no `count` afterwards. With the body in braces it takes the
+function and says 3. Section 4: a block may be delimited by indentation or
+by braces, both give the same tokens and the same tree, and there is no
+file-wide syntax mode. The session parses an input without the pass that
+makes braces of indentation (`parser.NewREPL(scanner.New(text))`, where
+every other reader of source has `layout.New` between the two). The
+tooling chapter lets an input run over lines while a block is still open,
+and this function's braces are. What a session is to do with a body that
+only its indentation opens, at the top of an input, the chapter does not
+say, and that is the maintainer's.
+
+finding: session-branch-on-its-own-line
+transformation: match-as-conditional
+lane: session
+gave: refused-session OAK-P1001
+where: docs/spec/10-syntax.md section 3a; docs/spec/115-tooling.md section 1, "The session"
+owner: the session's reading of an input (repl/input.go)
+A session does not read a conditional whose positional branches each
+begin a line with `|`:
+    pick: (c: Bool): u32 {
+      c ?
+        | u32(1)
+        | u32(2)
+    }
+    main: (): i32 = i32_bits_u32(pick(true) * u32(10) + pick(false))
+    gives: theorem () { main() == i32(12) }
+The lanes that read a file take it, and the session does not:
+    oak vet                  exit 0
+    oak prove                decides `gives`
+    oak prove --solver go    decides `gives`
+    oak build                builds, and the program exits 12
+    oak repl                 does not take `pick` (`OAK-P1001`)
+The session says `expected next token to be '=>', received '('` at the
+first branch. It parses what it has after each line to learn whether the
+input goes on, and the first branch without the second reads as the arm of
+a match, whose error is not at the end of the input: so the input ends
+there. With both branches on the line of the condition, or as the arms
+`| true => u32(1)` and `| false => u32(2)`, the session takes the function
+and says 12. Section 3a: the conditional, the same with a leading `|` on
+each branch, and the match on `true` and `false` are the same match.
+
+finding: type-twice-in-a-file
+transformation: split-file
+gave: refused-oak OAK-M0103
+where: docs/spec/83-modules.md sections 2 and 8; docs/spec/115-tooling.md section 1, "A single file"
+owner: the front end of a file given alone (docs/notes/v1-roadmap-2026-11.md, A13 and T2)
+A file that declares two types under one name is taken when it is given
+alone, and its lanes do not read the same one of the two:
+    P: type = struct { x: u8 }
+    P: type = struct { x: u32 }
+    wide: (v: u32): u32 {
+      p := P { x: v }
+      p.x / u32(256)
+    }
+    main: (): i32 = i32_bits_u32(wide(u32(300)))
+    gives: theorem () { main() == i32(1) }
+The provers settle a theorem that the built program contradicts:
+    oak vet                  exit 0
+    oak prove                decides `gives`
+    oak prove --solver go    decides `gives`
+    oak build                builds, and the program exits 0
+    oak repl                 does not take the second `P` (`OAK-M0103`)
+The checker and the interpreter read the second declaration, wherever in
+the file `P` is used; the C that is emitted lays the record out by the
+first, and stores 300 as 44. When the two declarations name their fields
+differently the checker takes the second's and the C compiler refuses the
+program. The same file as the only file of a directory, and the same
+declarations in two files, are `P redeclared` (`OAK-M0103`), which is what
+section 8 gives a duplicate type declaration. Section 2 makes the files of
+a package a storage spelling, and the tooling chapter makes a single file
+a package of that one file, held to the rules the same file is held to in
+a directory. So the twin is right and its original is not:
+`h08_dup_type.oak` is in the result differential as built because it is,
+and the review wrote it to be refused (`EXPECT: reject`). Two functions
+and two bindings under one name are refused both ways (`OAK-T1003`).
+
+finding: session-name-declared-later
+by hand: a program the session does not take as it stands has no session to hold a twin to, and 26 of the 610 are left out of the lane for this
+where: docs/spec/83-modules.md sections 2 and 10
+owner: the session's check of an input (repl/session.go)
+A session does not take a function that calls one declared further down:
+    main: (): i32 = i32_bits_u32(helper(u32(2)))
+    helper: (x: u32): u32 = x + u32(40)
+    gives: theorem () { main() == i32(42) }
+The lanes:
+    oak vet                  exit 0
+    oak prove                decides `gives`
+    oak prove --solver go    decides `gives`
+    oak build                builds, and the program exits 42
+    oak repl                 does not take `main` (`OAK-T1001`, `undefined variable: helper`)
+Section 2 gives the declarations of a package one scope, and section 10
+says of a session that its declarations behave as in a build, "and a
+function may be declared after the statement that calls it". The session
+checks each input against what it has, and `docs/spec/115-tooling.md`
+section 1 has an input that does not check change nothing: so `main` is
+gone when `helper` arrives. The same holds for a type named before it is
+declared (`OAK-T1002`). One of the two sentences is to give way, and that
+is the maintainer's; until then a twin whose declarations stand in another
+order is not put to the session.
+
+finding: record-literal-as-a-statement
+by hand: `block-around-tail` puts no block where the braces would read as a record, so no twin has the form
+where: docs/spec/90-backend.md section 5b; docs/spec/115-tooling.md section 1, `oak vet`; docs/spec/10-syntax.md section 4c
+owner: the checker's gate for the values the compiled lanes do not represent
+A record literal without a type, standing as a statement, passes `oak vet`
+and stops in the C compiler:
+    main: (): i32 {
+      x: u32 = 42
+      { q: x }
+      i32_bits_u32(x)
+    }
+    gives: theorem () { main() == i32(42) }
+The lanes:
+    oak vet                  exit 0
+    oak prove                decides `gives`
+    oak prove --solver go    decides `gives`
+    oak build                exit 1: the C compiler refuses `(void)( { .q = x } )`
+    oak repl                 says 42
+Section 4c: braces in statement position that read as record syntax are a
+record, which is how these are read. Section 5b of the backend chapter: an
+anonymous record value has no layout in the compiled lanes and is refused
+while types are checked (`OAK-T0901`), as `r := { q: x }` is. The tooling
+chapter: a program `oak vet` accepts is not one a build then refuses for a
+record the backend lacks. The same braces with a type before them
+(`P { q: x }` on a line of its own) build. Seen while the rule of section
+4c was read for `block-around-tail`: a block that holds one declaration
+without an initializer, `{ q: u32 }`, is such a record too, and is taken
+by `oak vet` and refused by the C compiler the same way.
+
+finding: package-span-declared-later
+transformation: reverse-declarations
+transformation: shuffle-declarations
+gave: refused-oak OAK-B0109
+where: docs/spec/83-modules.md section 2
+owner: the borrow checker (the backing owner of a span of the package)
+A span of the package (`BUF: [*]u8 = [1, 2, 3]`, and as much
+`BUF: [*]u8 = span(&ARR)` over a named array) that a function hands on
+is known to the borrow checker only when the span is declared above
+that function. Below it, `oak vet` and `oak build` refuse the function:
+`cannot establish the backing owner of this view or span`, at the
+argument. With the span declared first the program builds and returns
+5. Section 2 gives every declaration of a package one scope, wherever
+it stands in the file, so the two orders are one program; the order
+that docs/spec/60-effects-allocation.md section 10a makes part of a
+program is that of an initializer and the constant it reads, not that
+of a function and a binding. The refusal is older than the corpus case
+that shows it (cases/post-review/d37-span-global-over-a-literal-is-
+package-state.oak, the first program of the list with a span of the
+package handed to a function): a compiler from before that case gives
+the same two results for the two orders. Nothing is built wrongly; a
+program that is refused in one order of its declarations and built in
+another is the finding.

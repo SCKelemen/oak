@@ -311,6 +311,26 @@ def cache_get (l : Layout) (mem : Array UInt32) (op : UInt32) (x : UInt32) (y : 
   let e : UInt32 := r1
   pure ((if (((mem.getD e.toNat (0 : UInt32)) == ((op <<< (28 : UInt32)) ||| x)) && ((mem.getD (e + (1 : UInt32)).toNat (0 : UInt32)) == y)) then (mem.getD (e + (2 : UInt32)).toNat (0 : UInt32)) else NONE), mem)
 
+def start_high_child (mem : Array UInt32) (f : UInt32) (op : UInt32) (result : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let child : UInt32 := (FRAME_WORDS - (3 : UInt32))
+  let row : Array UInt32 := (mem.extract (f + (3 : UInt32)).toNat ((f + (3 : UInt32)).toNat + (child + (4 : UInt32)).toNat))
+  let row_lo : Nat := (f + (3 : UInt32)).toNat
+  let row := row.setIfInBounds 4 result
+  let mem := ((mem.extract 0 row_lo) ++ row ++ (mem.extract (row_lo + row.size) mem.size))
+  let row := row.setIfInBounds 0 (2 : UInt32)
+  let mem := ((mem.extract 0 row_lo) ++ row ++ (mem.extract (row_lo + row.size) mem.size))
+  let xh : UInt32 := (row.getD 2 (0 : UInt32))
+  let yh : UInt32 := (row.getD 3 (0 : UInt32))
+  let row := row.setIfInBounds child.toNat op
+  let mem := ((mem.extract 0 row_lo) ++ row ++ (mem.extract (row_lo + row.size) mem.size))
+  let row := row.setIfInBounds (child + (1 : UInt32)).toNat xh
+  let mem := ((mem.extract 0 row_lo) ++ row ++ (mem.extract (row_lo + row.size) mem.size))
+  let row := row.setIfInBounds (child + (2 : UInt32)).toNat yh
+  let mem := ((mem.extract 0 row_lo) ++ row ++ (mem.extract (row_lo + row.size) mem.size))
+  let row := row.setIfInBounds (child + (3 : UInt32)).toNat (0 : UInt32)
+  let mem := ((mem.extract 0 row_lo) ++ row ++ (mem.extract (row_lo + row.size) mem.size))
+  pure ((), mem)
+
 def load_bits.loop1 (l : Layout) (mem : Array UInt32) (t : UInt32) (source_width : UInt32) (w : UInt32) (out : Bits) (i : UInt32) : Nat → Option (Bits × UInt32)
   | 0 => none
   | fuel + 1 => do

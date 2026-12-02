@@ -14,14 +14,39 @@ on:
         default: 10m
   push:
     branches: [specification]
+    paths:
+      - 'scanner/**'
+      - 'layout/**'
+      - 'parser/**'
+      - 'ast/**'
+      - 'typechecker/**'
+      - 'borrowchecker/**'
+      - 'compiler/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/fuzz.yml'
   pull_request:
     branches: [specification]
+    paths:
+      - 'scanner/**'
+      - 'layout/**'
+      - 'parser/**'
+      - 'ast/**'
+      - 'typechecker/**'
+      - 'borrowchecker/**'
+      - 'compiler/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/fuzz.yml'
 # A started push run finishes and a newer push replaces a pending one; a PR
 # push supersedes the PR's earlier run (docs/notes/production-arm64-wasm-2026-11.md,
 # CI policy).
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
 
 jobs:
   fuzz:
@@ -39,8 +64,8 @@ jobs:
     env:
       FUZZTIME: ${{ github.event_name == 'schedule' && '20m' || github.event_name == 'workflow_dispatch' && inputs.fuzztime || '90s' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.27.1'
       - name: Fuzz ${{ matrix.target }} for ${{ env.FUZZTIME }}
@@ -51,7 +76,7 @@ jobs:
         run: go test ./${{ matrix.package }} -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime "$FUZZTIME" -parallel 4
       - name: Upload the failing input
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.target }}-failure
           path: ${{ matrix.package }}/testdata/fuzz/${{ matrix.target }}/

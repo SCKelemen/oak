@@ -3,10 +3,39 @@ on:
   schedule:
     - cron: '12 3 * * *'
   push:
-    paths-ignore: ['docs/notes/**/*.md']
     branches: [main, specification]
+    paths:
+      - 'examples/checkpoint/**'
+      - 'compiler/**'
+      - 'codegen/**'
+      - 'stdlib/**'
+      - 'wasm/**'
+      - 'asm/**'
+      - 'nativegen/**'
+      - 'machine/**'
+      - 'target/**'
+      - 'toolchain/**'
+      - '*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/checkpoint.yml'
   pull_request:
     branches: [main, specification]
+    paths:
+      - 'examples/checkpoint/**'
+      - 'compiler/**'
+      - 'codegen/**'
+      - 'stdlib/**'
+      - 'wasm/**'
+      - 'asm/**'
+      - 'nativegen/**'
+      - 'machine/**'
+      - 'target/**'
+      - 'toolchain/**'
+      - '*.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/checkpoint.yml'
   workflow_dispatch:
 
 permissions:
@@ -14,7 +43,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
 
 jobs:
   qualify:
@@ -25,14 +54,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Install the tested Wasmtime embedding
@@ -40,12 +69,12 @@ jobs:
           python -m venv "$RUNNER_TEMP/checkpoint-wasmtime"
           "$RUNNER_TEMP/checkpoint-wasmtime/bin/python" -m pip install wasmtime==51.0.0
           echo "CHECKPOINT_WASMTIME_PYTHON=$RUNNER_TEMP/checkpoint-wasmtime/bin/python" >> "$GITHUB_ENV"
-      - uses: mlugg/setup-zig@v2
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: '0.15.2'
       - name: Check out the upgrade baseline
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.base.sha || github.event.before }}
           path: previous-checkpoint
@@ -56,7 +85,7 @@ jobs:
           echo "CHECKPOINT_PREVIOUS=$RUNNER_TEMP/previous-checkpoint" >> "$GITHUB_ENV"
       - name: Build and qualify installed native and WASI archives
         run: sh examples/checkpoint/release.sh build/checkpoint/qualified
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: checkpoint-${{ matrix.os }}-${{ github.sha }}
           path: build/checkpoint/qualified/

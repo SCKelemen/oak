@@ -256,7 +256,8 @@ Rules:
   it is a `[]T`. The borrow checker has the binding borrow the literal's
   storage, so a literal that no one name owns (the value of a conditional,
   an element of another bare literal) is refused (`OAK-B0109`). `oak prove`
-  and the REPL evaluate such a binding, and the C lane lowers it as the
+  and the REPL evaluate such a binding as the array of its elements, which
+  nothing can write, and the C lane lowers it as the
   view context below does, with the storage in the enclosing block, or
   static at the top level (`90-backend.md` §6a). Whether the literal is
   rejected as the rule says, stays a view, or becomes an owned `[N]T` is
@@ -266,7 +267,14 @@ Rules:
   lifetime is the enclosing block (`90-backend.md` §12a), long enough for
   the call or initializer it appears in and no longer. Such a view cannot be
   returned or stored beyond that block — the borrow rules of
-  `50-borrowing.md` apply to it as to any view of a local.
+  `50-borrowing.md` apply to it as to any view of a local. The storage is
+  one: every copy of a span over the literal, an argument, a field of a
+  record, a second binding, selects the same elements, and a store through
+  one is read through the others. The interpreter, which `oak prove` and
+  the REPL run, evaluates the literal to storage of its own and the view
+  or span to a window on it, so it gives what the built program gives.
+  Each evaluation of the literal is new storage, as each pass of a loop
+  initializes the backend's array again.
 
 The variadic form of §3 is the other spelling of the same thing:
 `dims(28, 28)` and `dims([28, 28])` reach a `dims: (shape: ...u32)` or
@@ -421,6 +429,25 @@ binding declared inside a body is the foreign function for the rest of its
 block (`92-ffi.md` §2.3). A generic function does not hold a declaration
 yet (`OAK-T1007`, `20-types.md` §11.2). Whether the grammar keeps the form,
 beside a function literal bound to a local, is not settled.
+
+A function declared inside a body is its own function, generic or not. The
+rule of scope above is the whole of what its name means: inside its block
+the name is that function, and outside it the declaration changes nothing.
+Two bodies, or the two arms of a conditional, may each declare a function
+of one name, and a body may declare one under the name of a function of
+the package; each call is a call of the declaration its scope gives it,
+and an instance of a generic function is an instance of that declaration
+(`20-types.md` §11.2). A declaration under the name of a compiler builtin
+is the one its name calls in its scope, as it is for a function of the
+package, and one under the name of a primitive type is refused
+(`OAK-T1003`, `83-modules.md` §3.4).
+
+This hiding and the sentence "Oak has no shadowing" (`83-modules.md` §3.4
+and §7, `15-diagnostics.md` at `OAK-T1003`) disagree: a local or a
+parameter under the name of a function in scope is `OAK-T1003`, and a
+function declared in a body under that name hides it. Which of the two
+holds for a function declared in a body is **not settled**; every lane
+runs the hiding programs, so they keep running.
 
 A binding whose type is a function type with no parameter is written with
 parentheses, `z: (() -> u32) = f`: `z: () -> u32 = f` is the declaration of
