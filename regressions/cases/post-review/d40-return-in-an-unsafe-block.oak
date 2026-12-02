@@ -1,0 +1,28 @@
+// A return in an unsafe block leaves the function with its value
+// (docs/spec/10-syntax.md sections 2e and 10): `first` returns the first
+// byte of a C string from inside the block that borrows it, and the
+// program exits 104, the `h` of "hello". Found after the review, beside
+// the return in a bare block: every lane refused the function (`expected
+// return type u32, got ()`).
+// finding: library-language-requests-2026-11 D40
+// roadmap: A13
+// frontend: accept
+// build: exit 104
+// sanitize: clean
+strdup: (s: c.String): c.Ptr = c.extern("strdup")
+free: (p: c.Ptr): () = c.extern("free")
+
+first: (p: c.Ptr): u32 {
+  unsafe {
+    text: []u8 = c.borrow_string(p)
+    len(text) > u32(0) ? { return u32(text[0]) }
+  }
+  u32(0)
+}
+
+main: (): i32 {
+  p: c.Ptr = strdup(c.String("hello"))
+  h: u32 = first(p)
+  free(p)
+  i32_bits_u32(h)
+}
