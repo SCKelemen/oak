@@ -19,9 +19,12 @@ import (
 // with the intrinsics called on literals alone, those with an f32 argument
 // beside an f64, and theirs, 308 with the spans over a list literal that a
 // callee stores through, the functions declared in a body (generic, with a
-// record parameter, named like a builtin), and theirs. The directory may
-// grow; a battery smaller than this lost cases.
-const batteryFloor = 308
+// record parameter, named like a builtin), and theirs, 326 with the arm's
+// binders that have the name of a local or a parameter, and theirs, 356
+// with the names a body declares before or after a function that calls
+// them, by kind of name, and theirs. The directory may grow; a battery
+// smaller than this lost cases.
+const batteryFloor = 356
 
 // TestSoundnessFalseTheoremBattery is the B9 / G13 release gate: a corpus of
 // distinct false, trapping, non-inductive, and stateful theorems spanning

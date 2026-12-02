@@ -1,0 +1,20 @@
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). The body
+// declares a name that is also the spelling of an instance of a generic
+// function: `same_u32`, declared after the call of the generic function. The
+// source gives 1, which is what this claims; a reading that takes the name
+// above the declaration for the body's later declaration gives 101 and
+// refutes it.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/later-local-builtin/cells/instance--same_u32-declared-after-the-call-of-the-generic-function.oak
+same[T]: (x: T): T = x
+
+f: (): u32 {
+  use: (x: u32): u32 = same(x)
+  same_u32: (x: u32): u32 = x + u32(100)
+  use(u32(1))
+}
+
+means: theorem () { f() == u32(1) }
