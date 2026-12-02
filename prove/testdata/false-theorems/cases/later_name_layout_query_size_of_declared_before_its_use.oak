@@ -1,0 +1,15 @@
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). The body
+// declares a name that is also a layout query: `size_of`, declared before
+// its use. The source gives 103; this claims 4, which is what a reading that
+// takes the name below the declaration for the builtin gives.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/later-local-builtin/cells/layout-query--size_of-declared-before-its-use--false.oak
+f: (): u32 {
+  size_of: (n: u32): u32 = n + u32(100)
+  use: (n: u32): u32 = size_of(n)
+  use(u32(3))
+}
+
+means_the_other: theorem () { f() == u32(4) }
