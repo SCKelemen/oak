@@ -168,9 +168,7 @@ func TestProveNaNObservationProbes(t *testing.T) {
 	}
 	for _, site := range nanObservationSites {
 		for _, carrier := range nanObservationCarriers {
-			// One underscore joins the parts: a source cannot write two
-			// (docs/spec/83-modules.md section 7).
-			name := site.name + "_" + carrier.name
+			name := site.name + "__" + carrier.name
 			fmt.Fprintf(&src, "%s: theorem (k: u8) { keep() && %s }\n", name, strings.ReplaceAll(site.claim, "$V", carrier.value))
 			open = append(open, name)
 		}

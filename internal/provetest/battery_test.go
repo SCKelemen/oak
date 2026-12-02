@@ -58,30 +58,6 @@ func TestParseCaseDefaults(t *testing.T) {
 	}
 }
 
-// A false case that the front end rejects has no row under the Go ladder.
-// A mode that reads the file by another way still owes its row the
-// statuses of a false theorem, and a true twin is never rejected.
-func TestParseCaseReadsARejectedCase(t *testing.T) {
-	const source = "// A false theorem named as a generated obligation would be.\n// theorem: p\n// go: rejected\n// detail: OAK-M0108\n// unrewritten: same\np: theorem (x: u8) { x == u8(0) }\np__base: theorem () { true }\n"
-	c, err := ParseCase("spoofed", []byte(source))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Go != Rejected || c.Detail != "OAK-M0108" || !c.Unrewritten || !slices.Equal(c.Modes, []string{Refuted, Open}) {
-		t.Fatalf("rejected: %+v", c)
-	}
-	if c.Allows(Rejected) || c.Allows(Decided) || c.Allows(Proved) {
-		t.Fatalf("modes %v allow the wrong statuses", c.Modes)
-	}
-	if c, err := ParseCase("spoofed", []byte(strings.Replace(source, "// unrewritten: same\n", "// modes: open\n", 1))); err != nil || c.Go != Rejected || !slices.Equal(c.Modes, []string{Open}) {
-		t.Fatalf("a rejected case whose row may only be open: %+v, %v", c, err)
-	}
-	twin := strings.Replace(source, "// go: rejected", "// claim: true\n// go: rejected", 1)
-	if _, err := ParseCase("spoofed_true", []byte(twin)); err == nil || !strings.Contains(err.Error(), "is decided or open") {
-		t.Fatalf("got %v, want a rejected true twin refused", err)
-	}
-}
-
 // A true twin says that its claim is true, is named for it, and may be
 // decided, proved or open: never refuted.
 func TestParseCaseReadsATrueTwin(t *testing.T) {

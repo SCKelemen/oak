@@ -448,9 +448,9 @@ signed_rem_takes_dividend_sign               file     refuted
 signed_rem_takes_dividend_sign               package  refuted
 signed_rem_takes_dividend_sign_i32           file     refuted
 signed_rem_takes_dividend_sign_i32           package  refuted
-spoofed_base_step_false_theorem              file     rejected
+spoofed_base_step_false_theorem              file     refuted
 spoofed_base_step_false_theorem              package  rejected
-spoofed_guard_pair_name                      file     rejected
+spoofed_guard_pair_name                      file     refuted
 spoofed_guard_pair_name                      package  rejected
 state_measured_constant                      file     open
 state_measured_constant                      package  open

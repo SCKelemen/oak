@@ -113,17 +113,10 @@ const bytes = new Uint8Array(e.memory.buffer);
 bytes.set([0xc2,0x80,0xff],base);
 if (e.valid(base,2)!==1 || e.valid(base,3)!==0) throw Error("implicit validator");
 `)
-	// A bare source has no stdlib binding, and cannot make one: the
-	// validator's internal name is a spelling no source may write
-	// (docs/spec/83-modules.md section 7), in a file that compiles alone as
-	// in a package.
-	_, err := New().WithSource("bare.oak", body).EmitWasm().Get()
+	// A bare source that happens to define a similar symbol has no stdlib binding.
+	_, err := New().WithSource("bare.oak", "utf8__valid: (v: []u8): Bool = true\n"+body).EmitWasm().Get()
 	if err == nil || !strings.Contains(err.Error(), "requires the standard library utf8 package") {
 		t.Fatalf("unbound validation builtin: %v", err)
-	}
-	_, err = New().WithSource("bare.oak", "utf8__valid: (v: []u8): Bool = true\n"+body).EmitWasm().Get()
-	if err == nil || !strings.Contains(err.Error(), CodeReservedIdentifier) {
-		t.Fatalf("a source that spells the validator's internal name: %v, want %s", err, CodeReservedIdentifier)
 	}
 }
 

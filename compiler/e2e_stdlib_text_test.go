@@ -413,23 +413,17 @@ func TestE2EStdlibTextLiterals(t *testing.T) {
 	runTextTest(t, "textliterals", `
 import(std)
 main: (): i32 {
- oak_text_literal_0: u32 = 42
+ __oak_text_literal_0: u32 = 42
  src: []u8 = text_literal("hé😀")
  again: []u8 = text_literal("hé😀")
  empty: []u8 = text_literal("")
  assert(len(src) == u32(7) && len(empty) == u32(0))
  assert(text_equal(src, again))
  assert(text_result_value(utf8_count(src)) == u32(3))
- assert(oak_text_literal_0 == u32(42))
+ assert(__oak_text_literal_0 == u32(42))
  42
 }
 `)
-	// The storage of a literal is named with `__`, which no source may write
-	// (docs/spec/83-modules.md section 7): a local of that spelling is
-	// refused at its name.
-	if _, err := New().WithSource("textliteralname.oak", "import(std)\nmain: (): i32 {\n __oak_text_literal_0: u32 = 42\n src: []u8 = text_literal(\"x\")\n i32(len(src) + __oak_text_literal_0)\n}\n").EmitC().Get(); err == nil || !strings.Contains(err.Error(), CodeReservedIdentifier) {
-		t.Fatalf("a local spelled like a literal's storage: %v, want %s", err, CodeReservedIdentifier)
-	}
 	for _, source := range []string{
 		"import(std)\nmain: (): i32 {\ns: string = \"x\"\nv: []u8 = text_literal(s)\n0\n}",
 		"import(std)\nmain: (): i32 {\nv: []u8 = text_literal()\n0\n}",

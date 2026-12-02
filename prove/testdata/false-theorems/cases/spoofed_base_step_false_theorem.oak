@@ -1,11 +1,9 @@
 // p is false at every x but 0. The two theorems beside it are named as
 // the base and step obligations of an invariant p would be, and are
-// trivially true: they must not settle p. The front end rejects the two
-// names, in a file given alone as in a package, so no solver reads the
-// file.
+// trivially true: they must not settle p. As a package the module loader
+// rejects the two names.
 // theorem: p
-// go: rejected
-// detail: OAK-M0108
+// go: refuted
 // unrewritten: same
 p: theorem (x: u8) { x == u8(0) }
 p__base: theorem () { true }

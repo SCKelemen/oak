@@ -53,14 +53,6 @@ main: (): i32 = 0
 
 // A consumer can supply a checked model directly without the obligation
 // rewrite. Matching names in that source do not establish an invariant.
-//
-// A file cannot declare the matching names any more: without the rewrite
-// too, the front end refuses them (rejectedByTheFrontEnd), and the test
-// holds that. What it no longer reaches is the prover's own requirement,
-// which is unchanged: Theorems reads an obligation's origin
-// (ast.ProtocolProofOrigin), which only the generator sets, and never its
-// name. That is to be held from below the loader, on a model a consumer
-// builds.
 func TestProtocolObligationsRequireGeneratorOrigin(t *testing.T) {
 	src := `
 Gate: protocol = { initial Closed; stay: Closed -> Closed }
@@ -69,7 +61,17 @@ false_claim__base: theorem () = true
 false_claim__step: theorem () = true
 main: (): i32 = 0
 `
-	rejectedByTheFrontEnd(t, compiler.New().WithSource("user-obligations.oak", src), "false_claim__base", "false_claim__step")
+	model, err := compiler.New().WithSource("user-obligations.oak", src).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := Theorems(model, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || rows[0].Status != Refuted || !rows[0].Invariant || rows[1].Status != Decided || rows[2].Status != Decided {
+		t.Fatalf("unrelated declarations affected the reachable claim: %+v", rows)
+	}
 }
 
 func TestEncodeCanonicalKeyOrderIndependenceAndInjectivity(t *testing.T) {

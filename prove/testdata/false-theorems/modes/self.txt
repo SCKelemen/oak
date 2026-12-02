@@ -231,8 +231,8 @@ signed_div_rounds_toward_zero                file     refuted
 signed_rem_by_constant_negative              file     refuted
 signed_rem_takes_dividend_sign               file     refuted
 signed_rem_takes_dividend_sign_i32           file     refuted
-spoofed_base_step_false_theorem              file     rejected
-spoofed_guard_pair_name                      file     rejected
+spoofed_base_step_false_theorem              file     refuted
+spoofed_guard_pair_name                      file     refuted
 state_measured_constant                      file     open
 state_mutable_global                         file     open
 state_read_global                            file     open
