@@ -2943,6 +2943,34 @@ widen it: the lane's own 32-bit index guard is the lowering's to decline
 `compiler.TestE2ENativeLongArrayIsNotVerified` holds the three verdicts
 and the longest array still read; the programs are judged and not run.
 
+**Span read allowance and the trap walk's charge (2026-12-02;
+`asm/effects.go`, `spanReadWorkLimit`; `asm/trap_domain.go`,
+`verifyTrapDomain`, `oakTrapsCovered`, `sourceTrapProof.onPath`).** Two
+costs of the verifier had no bound, and both are now allowances that fail
+closed. A read of a span through a write log builds one conditional for
+each store it cannot rule out, so a body that reads a span n times behind
+n unresolved stores builds n^2 terms, each of which stays reachable: the
+prover's `ap_cert_refused` shard held 1.6 GB of them before any decision
+began and the process passed 6.5 GB. The span readers of one verification
+(the Oak side's and the machine side's together) now build at most
+2,097,152 conditionals; past that they return the entry memory and
+`Verify` answers trusted — "the reads of span memory exceeded the
+verifier's allowance" — whatever was concluded from the terms built after
+the stop, a disagreement no more than a proof. The library's largest
+verification builds 24,006 and its largest proof 304. The second cost:
+the syntactic walk that proves a trapping end on its path was charged
+outside loops not at all, and inside them only for its first reading of
+the path, while it respells every fact of the path over a memo of its
+own. `le_intern_consts` walked for more than twenty minutes there. The
+walk outside loops now has the loop obligations' allowance
+(`trapWorkLimit`, one per function and direction), and each fact's
+respelling is charged to it. Past the allowance the walk does not prove
+the end, which is then left to the decisions that follow it; it can lose a
+proof and cannot make one. With both, the solver shards 19, 20 and 24
+(killed above 6.5 GB) and 26 (thirty minutes without an answer) complete
+in 248 s, 502 s, 625 s and 85 s, and the library's census is unchanged.
+`asm.TestSpanReadAllowanceFailsClosed` holds the first.
+
 **Labels and call targets (2026-12-01; `nativegen/nativegen.go`,
 `newLabel`; `asm/check.go` and `asm/rv64_check.go`, `enterLabel`).** A
 body's labels and the symbols it calls or transfers to share one name

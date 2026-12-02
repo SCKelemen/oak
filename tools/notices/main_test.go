@@ -457,11 +457,28 @@ func TestUnicodeData(t *testing.T) {
 }
 
 // The math source ships in oak, and the committed Lean module is a
-// translation of those same routines. Check the entire notices in both.
+// translation of those same routines. Check the entire notices in both, and
+// confirm stdlib/notices holds no unlisted notice files that tools/notices
+// would silently omit from release archives.
 func TestMathSourceNotices(t *testing.T) {
 	root := repository(t)
+	wantFiles := []string{"fdlibm.txt", "musl-math.txt"}
+	entries, err := os.ReadDir(filepath.Join(root, "stdlib", "notices"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotFiles []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			gotFiles = append(gotFiles, entry.Name())
+		}
+	}
+	sort.Strings(gotFiles)
+	if !reflect.DeepEqual(gotFiles, wantFiles) {
+		t.Fatalf("stdlib/notices holds %v, want %v (add any new notice file to tools/notices)", gotFiles, wantFiles)
+	}
 	var notices []string
-	for _, name := range []string{"fdlibm.txt", "musl-math.txt"} {
+	for _, name := range wantFiles {
 		text, err := os.ReadFile(filepath.Join(root, "stdlib", "notices", name))
 		if err != nil {
 			t.Fatal(err)

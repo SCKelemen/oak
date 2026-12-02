@@ -863,7 +863,10 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	// the whole exceeded the diagrams (protocol_line_done's seven guarded
 	// pushes trap on 14 ends).
 	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
-	proofContext := sourceTrapProof{source: oakTrap}
+	// The walk is charged to one allowance for the function, as the loop
+	// obligations' is (trapWork): past it an end is not proven on its
+	// path and is left to the decisions below, which have budgets.
+	proofContext := sourceTrapProof{source: oakTrap, work: &trapWork{limit: trapWorkLimit}}
 	for k, end := range trapDisjuncts(bad) {
 		// An end's condition is a premise: the machine's path to its trap
 		// implies an Oak trap. The implication decider (the loop prover's)
@@ -926,7 +929,7 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (string, bool) {
 	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
 	never := machineTrap.kind == termConst && machineTrap.value&1 == 0
-	proof := sourceTrapProof{source: machineTrap, splitDisjunctions: true}
+	proof := sourceTrapProof{source: machineTrap, splitDisjunctions: true, work: &trapWork{limit: trapWorkLimit}}
 	missed := notTerm(machineTrap)
 	for k, trap := range source.traps {
 		trap = truncate(trap, 1)
@@ -1696,6 +1699,9 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 			if inner.kind != termBinary || inner.op != "or" || !booleanValued(inner, boolean) {
 				continue
 			}
+			if !p.work.charge(inner) {
+				return false
+			}
 			facts[i] = respell(canonicalMemo(notTerm(truncate(inner.left, 1)), cmemo, cbool))
 			facts = append(facts, respell(canonicalMemo(notTerm(truncate(inner.right, 1)), cmemo, cbool)))
 			i-- // the replacement may itself be a negated disjunction
@@ -1709,6 +1715,13 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 		others := make([]*term, 0, len(facts)-1)
 		others = append(others, facts[:i]...)
 		others = append(others, facts[i+1:]...)
+		// Each fact is respelled over a memo of its own, so the walk costs
+		// the facts' nodes once for every fact: charged, where a path of
+		// many facts over one large term (le_intern_consts) walked for
+		// twenty minutes on the allowance of its first reading alone.
+		if !p.work.charge(facts[i]) {
+			return false
+		}
 		facts[i] = respell(canonicalMemo(truncate(newTrapFacts(others).settle(facts[i]), 1), cmemo, cbool))
 	}
 	facts = conjunctsOf(conjoinAll(facts))

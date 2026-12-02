@@ -44,6 +44,7 @@ package codegen
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -572,6 +573,43 @@ func reservedSymbol(name string) bool {
 // fixed prefix.
 func cSymbol(packageName, name string) string {
 	return cSymbolAt(packageName, name, 0)
+}
+
+// programName is the name the emitter writes a function's C names from: the
+// program's spelling of a function declared under a builtin's name
+// (ast.BuiltinShadowName) and the spelling of an instance of a generic
+// function (ast.InstanceName), each of which is compiled under a name no
+// program can write, and any other name as it is. cSymbolAt names the
+// function's own symbol from it, and the engine of a tail cycle its
+// states (emitTrampolineGroup).
+func programName(name string) string {
+	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
+		return user
+	}
+	if spelling, isInstance := ast.InstanceNamed(name); isInstance {
+		return spelling
+	}
+	return name
+}
+
+// inProgramOrder returns the members of a tail cycle in the order of the
+// names the program gave them (programName), which are the names its
+// engine and its states are made from. The analysis lists them by the
+// names the compiler has (discipline.TrampolineGroups), and a member
+// under a name no program can write would come before every other: the
+// text of a cycle is a function of the program's names, and a function
+// does not move in it when the compiler renames it. Two members the
+// program spells alike keep the order of the compiler's names.
+func inProgramOrder(members []string) []string {
+	ordered := append([]string(nil), members...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		left, right := programName(ordered[i]), programName(ordered[j])
+		if left != right {
+			return left < right
+		}
+		return ordered[i] < ordered[j]
+	})
+	return ordered
 }
 
 // cSymbolAt is cSymbol's spelling moved `further` steps along the escape:
