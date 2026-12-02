@@ -519,10 +519,12 @@ func CompilerKnownLibrary(name string) bool {
 // a member of a compiler-known library (ast.CallLibrary): the name before
 // the dot of its callee is the library's where the call stands, and no
 // binding's. Every place of the checker that reads a callee as a library's
-// asks the scope first and then says so here, so that no later stage has
-// to ask the spelling again, which cannot tell `arm64.rev32(x)` from a
-// method of a local `arm64` (docs/spec/92-ffi.md section 2,
-// docs/spec/10-syntax.md section 13).
+// says so here, once it has asked the scope, or where the form is the
+// library's by its place (the definition of an extern binding, the
+// initializer of a target constant, the bracketed signature of a message
+// send). No later stage then has to ask the spelling again, which cannot
+// tell `arm64.rev32(x)` from a method of a local `arm64`
+// (docs/spec/92-ffi.md section 2, docs/spec/10-syntax.md section 13).
 func markLibraryCall(call *ast.InvocationExpression) {
 	if call != nil {
 		call.CheckedBinding = ast.CallLibrary
