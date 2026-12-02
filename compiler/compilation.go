@@ -1220,6 +1220,7 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
+		generator.SetUtf8Validator(utf8Validator(lowered.Model.Tree.Modules))
 		generator.SetSourceText(lowered.Model.Tree.Source.Text)
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
