@@ -1,0 +1,24 @@
+// A package declares a name once, and a file given alone is the root
+// package of one file (docs/spec/83-modules.md section 2): a type
+// declared twice in it is refused by every command, as it is in a
+// directory. Found after the review, by the twin of a reviewer's program
+// that splits its file in two: the file alone passed `oak vet`, the
+// checker and `oak prove` read the second declaration and decided that
+// main returns 1, and the C emitter laid the record out by the first, so
+// the built program stored 300 in one byte and exited 0. The road map had
+// the acceptance (A13, TS-10) and not the wrong value.
+// finding: library-language-requests-2026-11 D39
+// roadmap: A13, B4
+// probe: fixes/probes/batch8/type-twice/alone/type_twice.oak
+// frontend: reject OAK-M0103
+P: type = struct { x: u8 }
+P: type = struct { x: u32 }
+
+wide: (v: u32): u32 {
+  p := P { x: v }
+  p.x / u32(256)
+}
+
+main: (): i32 = i32_bits_u32(wide(u32(300)))
+
+gives: theorem () { main() == i32(1) }
