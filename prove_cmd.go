@@ -28,7 +28,7 @@ type proveOptions struct {
 	solverModule                           string
 	lean, leanBinary, solver, cnf, cross   string
 	synthesize, candidates                 string
-	certify, replay, replayTrace           string
+	certify, replay, replayTrace, require  string
 	check, witness, synthesisJSON, jsonOut bool
 	explore, deadlock                      bool
 	cases, conflicts, synthesisRounds      int
@@ -50,7 +50,7 @@ const proveTimeoutStatus = 124
 func newProveCommand() *clix.Command {
 	cmd := clix.NewCommand("prove")
 	cmd.Short = "discharge the package's theorems: decided, proved by Lean, refuted, or open"
-	cmd.Usage = "oak prove [--json] [--explore [--max-states N] [--deadlock] [--replay-trace PATH]] [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [--certify NAME [--replay evidence.json]] [dir|file.oak]"
+	cmd.Usage = "oak prove [--json] [--require none|certificate] [--explore [--max-states N] [--deadlock] [--replay-trace PATH]] [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [--certify NAME [--replay evidence.json]] [dir|file.oak]"
 	cmd.Long = "The exit status is 0 when every theorem is decided, 1 when one is refuted or open, 2 on usage or compilation errors, 124 when --timeout expires first."
 	var o proveOptions
 	var target string
@@ -66,6 +66,7 @@ func newProveCommand() *clix.Command {
 	}
 	str(&o.certify, "certify", "", "emit replayable JSON evidence for this theorem in a self-contained source file")
 	str(&o.replay, "replay", "", "with --certify, check this evidence file against the named theorem")
+	str(&o.require, "require", "none", "require independently verified proof evidence for every decided row: none or certificate (default none)")
 	str(&o.lean, "lean", "", "write the Lean projection of the theorems here")
 	boolean(&o.check, "check", "run Lean on the projection (--lean) and report the statements it proves")
 	str(&o.leanBinary, "lean-binary", "lean", "the Lean executable --check runs (default lean)")
@@ -147,6 +148,12 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "oak prove: invalid --cross value %q; want go or none\n", *cross)
 		return 2
 	}
+	switch o.require {
+	case "", "none", "certificate":
+	default:
+		fmt.Fprintf(stderr, "oak prove: invalid --require value %q; want none or certificate\n", o.require)
+		return 2
+	}
 	if *check && *leanOut == "" {
 		fmt.Fprintln(stderr, "usage: oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [dir|file.oak]")
 		return 2
@@ -192,6 +199,10 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 	if *solver == "self" {
 		if o.jsonOut {
 			fmt.Fprintln(stderr, "oak prove: --json is not supported with --solver self")
+			return 2
+		}
+		if o.require == "certificate" {
+			fmt.Fprintln(stderr, "oak prove: --require certificate is not supported with --solver self")
 			return 2
 		}
 		// The prover written in Oak (prove/solver/shell.oak): the file to
@@ -390,11 +401,15 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 	}
 	prove.AttachLocations(results, model)
+	certFail := applyCertificatePolicy(model, results, o, stderr)
 	exit := 0
 	for _, r := range results {
 		if !r.Advisory && r.Status != prove.Decided && r.Status != prove.Proved {
 			exit = 1
 		}
+	}
+	if certFail {
+		exit = 1
 	}
 	if o.jsonOut {
 		encoded, err := prove.FormatJSON(results)

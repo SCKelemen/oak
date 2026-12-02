@@ -1,0 +1,157 @@
+// The endian laws (spec/lean/Oak/Stdlib/EndianLaws.lean) as native Oak
+// theorems over stdlib/endian.oak itself: full-width u16/u32/u64 little- and
+// big-endian round trips, byte-order swap involutions, byte placement, and
+// non-wrapping out-of-bounds failure atomicity.
+package main
+import("endian")
+import("bits")
+
+write_ok: (r: Result[u32, endian.Error], want: u32): Bool = r ? | .Ok(n) => n == want | .Err(e) => false
+write_too_small: (r: Result[u32, endian.Error]): Bool = r ? | .Ok(n) => false | .Err(e) => (e ? | .BufferTooSmall => true)
+read_u16_ok: (r: Result[u16, endian.Error], want: u16): Bool = r ? | .Ok(v) => v == want | .Err(e) => false
+read_u32_ok: (r: Result[u32, endian.Error], want: u32): Bool = r ? | .Ok(v) => v == want | .Err(e) => false
+read_u64_ok: (r: Result[u64, endian.Error], want: u64): Bool = r ? | .Ok(v) => v == want | .Err(e) => false
+read_u16_err: (r: Result[u16, endian.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => true
+read_u32_err: (r: Result[u32, endian.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => true
+read_u64_err: (r: Result[u64, endian.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => true
+
+// ---- Full-width round trips (little- and big-endian) ------------------------
+
+roundtrip_u16_le: theorem (v: u16) {
+  buf: [2]u8
+  w: Result[u32, endian.Error] = endian.write_u16_le(span(&buf), u32(0), v)
+  r: Result[u16, endian.Error] = endian.read_u16_le(view(&buf), u32(0))
+  write_ok(w, u32(2)) && read_u16_ok(r, v)
+}
+
+roundtrip_u16_be: theorem (v: u16) {
+  buf: [2]u8
+  w: Result[u32, endian.Error] = endian.write_u16_be(span(&buf), u32(0), v)
+  r: Result[u16, endian.Error] = endian.read_u16_be(view(&buf), u32(0))
+  write_ok(w, u32(2)) && read_u16_ok(r, v)
+}
+
+roundtrip_u32_le: theorem (v: u32) {
+  buf: [4]u8
+  w: Result[u32, endian.Error] = endian.write_u32_le(span(&buf), u32(0), v)
+  r: Result[u32, endian.Error] = endian.read_u32_le(view(&buf), u32(0))
+  write_ok(w, u32(4)) && read_u32_ok(r, v)
+}
+
+roundtrip_u32_be: theorem (v: u32) {
+  buf: [4]u8
+  w: Result[u32, endian.Error] = endian.write_u32_be(span(&buf), u32(0), v)
+  r: Result[u32, endian.Error] = endian.read_u32_be(view(&buf), u32(0))
+  write_ok(w, u32(4)) && read_u32_ok(r, v)
+}
+
+roundtrip_u64_le: theorem (v: u64) {
+  buf: [8]u8
+  w: Result[u32, endian.Error] = endian.write_u64_le(span(&buf), u32(0), v)
+  r: Result[u64, endian.Error] = endian.read_u64_le(view(&buf), u32(0))
+  write_ok(w, u32(8)) && read_u64_ok(r, v)
+}
+
+roundtrip_u64_be: theorem (v: u64) {
+  buf: [8]u8
+  w: Result[u32, endian.Error] = endian.write_u64_be(span(&buf), u32(0), v)
+  r: Result[u64, endian.Error] = endian.read_u64_be(view(&buf), u32(0))
+  write_ok(w, u32(8)) && read_u64_ok(r, v)
+}
+
+// Round trip at a nonzero offset preserves neighboring guard bytes.
+roundtrip_u32_le_offset_preserves_neighbors: theorem (v: u32, pre: u8, post: u8) {
+  buf: [6]u8 = [6]u8{ pre, u8(0), u8(0), u8(0), u8(0), post }
+  w: Result[u32, endian.Error] = endian.write_u32_le(span(&buf), u32(1), v)
+  r: Result[u32, endian.Error] = endian.read_u32_le(view(&buf), u32(1))
+  write_ok(w, u32(4)) && read_u32_ok(r, v) && buf[0] == pre && buf[5] == post
+}
+
+// ---- Byte-order swap involutions and cross-endian duality -------------------
+
+le_write_be_read_u16_is_reverse: theorem (v: u16) {
+  buf: [2]u8
+  w: Result[u32, endian.Error] = endian.write_u16_le(span(&buf), u32(0), v)
+  r: Result[u16, endian.Error] = endian.read_u16_be(view(&buf), u32(0))
+  write_ok(w, u32(2)) && read_u16_ok(r, bits.reverse_bytes_u16(v))
+}
+
+be_write_le_read_u16_is_reverse: theorem (v: u16) {
+  buf: [2]u8
+  w: Result[u32, endian.Error] = endian.write_u16_be(span(&buf), u32(0), v)
+  r: Result[u16, endian.Error] = endian.read_u16_le(view(&buf), u32(0))
+  write_ok(w, u32(2)) && read_u16_ok(r, bits.reverse_bytes_u16(v))
+}
+
+le_write_be_read_u32_is_reverse: theorem (v: u32) {
+  buf: [4]u8
+  w: Result[u32, endian.Error] = endian.write_u32_le(span(&buf), u32(0), v)
+  r: Result[u32, endian.Error] = endian.read_u32_be(view(&buf), u32(0))
+  write_ok(w, u32(4)) && read_u32_ok(r, bits.reverse_bytes_u32(v))
+}
+
+be_write_le_read_u32_is_reverse: theorem (v: u32) {
+  buf: [4]u8
+  w: Result[u32, endian.Error] = endian.write_u32_be(span(&buf), u32(0), v)
+  r: Result[u32, endian.Error] = endian.read_u32_le(view(&buf), u32(0))
+  write_ok(w, u32(4)) && read_u32_ok(r, bits.reverse_bytes_u32(v))
+}
+
+le_write_be_read_u64_is_reverse: theorem (v: u64) {
+  buf: [8]u8
+  w: Result[u32, endian.Error] = endian.write_u64_le(span(&buf), u32(0), v)
+  r: Result[u64, endian.Error] = endian.read_u64_be(view(&buf), u32(0))
+  write_ok(w, u32(8)) && read_u64_ok(r, bits.reverse_bytes_u64(v))
+}
+
+be_write_le_read_u64_is_reverse: theorem (v: u64) {
+  buf: [8]u8
+  w: Result[u32, endian.Error] = endian.write_u64_be(span(&buf), u32(0), v)
+  r: Result[u64, endian.Error] = endian.read_u64_le(view(&buf), u32(0))
+  write_ok(w, u32(8)) && read_u64_ok(r, bits.reverse_bytes_u64(v))
+}
+
+// Concrete byte-order anchors matching EndianLaws.lean.
+byte_order_anchors: theorem () {
+  b16: [2]u8 = [2]u8{ u8(52), u8(18) }
+  b32: [4]u8 = [4]u8{ u8(18), u8(52), u8(86), u8(120) }
+  read_u16_ok(endian.read_u16_le(view(&b16), u32(0)), u16(4660)) &&
+    read_u16_ok(endian.read_u16_be(view(&b16), u32(0)), u16(13330)) &&
+    read_u32_ok(endian.read_u32_be(view(&b32), u32(0)), u32(305419896))
+}
+
+// ---- Out-of-bounds safety, wrap-free offset checks, and failure atomicity ---
+
+write_u16_le_oob_atomic: theorem (b0: u8, b1: u8, offset: u32, v: u16) {
+  buf: [2]u8 = [2]u8{ b0, b1 }
+  w: Result[u32, endian.Error] = endian.write_u16_le(span(&buf), offset, v)
+  offset == u32(0) || (write_too_small(w) && buf[0] == b0 && buf[1] == b1)
+}
+
+write_u32_be_oob_atomic: theorem (b0: u8, b1: u8, b2: u8, b3: u8, offset: u32, v: u32) {
+  buf: [4]u8 = [4]u8{ b0, b1, b2, b3 }
+  w: Result[u32, endian.Error] = endian.write_u32_be(span(&buf), offset, v)
+  offset == u32(0) || (write_too_small(w) && buf[0] == b0 && buf[1] == b1 && buf[2] == b2 && buf[3] == b3)
+}
+
+write_u64_le_oob_atomic: theorem (seed: u8, offset: u32, v: u64) {
+  buf: [8]u8 = [8]u8{ seed, seed, seed, seed, seed, seed, seed, seed }
+  w: Result[u32, endian.Error] = endian.write_u64_le(span(&buf), offset, v)
+  offset == u32(0) || (write_too_small(w) && buf[0] == seed && buf[7] == seed)
+}
+
+read_oob_rejects_wrapping_offsets: theorem (offset: u32) {
+  b2: [2]u8
+  b4: [4]u8
+  b8: [8]u8
+  offset == u32(0) || (
+    read_u16_err(endian.read_u16_le(view(&b2), offset)) &&
+    read_u16_err(endian.read_u16_be(view(&b2), offset)) &&
+    read_u32_err(endian.read_u32_le(view(&b4), offset)) &&
+    read_u32_err(endian.read_u32_be(view(&b4), offset)) &&
+    read_u64_err(endian.read_u64_le(view(&b8), offset)) &&
+    read_u64_err(endian.read_u64_be(view(&b8), offset))
+  )
+}
+
+main: (): i32 = 0

@@ -183,7 +183,8 @@ is refuted or open, `2` on usage or compilation errors, and `124` when
 | `--solver <mode>` | `oak` | Decider backend: `oak` (Go ladder + Oak solver in `prove/solver`), `self` (frontend-checked source, decisions in Oak), `wasm` (Oak bit-level solver under WASI), `go` (Go ladder only), or `sat` (Go ladder + external SAT solver LRAT certificate verified in Go and Oak) |
 | `--solver-module <file>` | beside `oak` | Path to `solver.wasm` for `--solver wasm` |
 | `--cross <go\|none>` | `go` | With `--solver oak\|self\|wasm`, cross-check decisions against Go (`go`) or skip (`none`) |
-| `--json` | `false` | Emit structured JSON proof verdicts (with source spans, verdict, solver rung, and evidence) |
+| `--json` | `false` | Emit structured JSON proof verdicts (with source spans, verdict, evidence class, and certification status) |
+| `--require <none\|certificate>` | `none` | Require an independently verified proof certificate for every decided row (`none` or `certificate`; exits `1` on uncertified rows) |
 | `--cases <N>` | `65536` | Largest parameter domain enumerated exhaustively |
 | `--conflicts <N>` | `0` | Conflict limit on the SAT certificate rung (`0` = max(200,000, 100/clause)) |
 | `--timeout <dur>` | none | Wall-clock deadline (e.g. `30s`, `5m`); exits `124` on expiry and terminates child solvers |

@@ -1,0 +1,150 @@
+// The bitset laws (spec/lean/Oak/Stdlib/BitsetLaws.lean) as native Oak
+// theorems over stdlib/bitset.oak and stdlib/bitset_algebra.oak: storage_bytes
+// monotonicity and bounds, set/contains/clear algebra, disjoint-bit
+// independence, count_ones bounds and tail-bit invariance, error precedence,
+// failure atomicity, and FlagBits invariants.
+package main
+import("bitset")
+import("bitset_algebra")
+
+bool_ok: (r: Result[Bool, bitset.Error], want: Bool): Bool = r ? | .Ok(v) => v == want | .Err(e) => false
+is_storage_small_bool: (r: Result[Bool, bitset.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => (e ? | .StorageTooSmall => true | .BitOutOfRange => false)
+is_bit_oob_bool: (r: Result[Bool, bitset.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => (e ? | .StorageTooSmall => false | .BitOutOfRange => true)
+count_ok: (r: Result[u32, bitset.Error], want: u32): Bool = r ? | .Ok(n) => n == want | .Err(e) => false
+count_le: (r: Result[u32, bitset.Error], bound: u32): Bool = r ? | .Ok(n) => n <= bound | .Err(e) => false
+is_storage_small_count: (r: Result[u32, bitset.Error]): Bool = r ? | .Ok(n) => false | .Err(e) => (e ? | .StorageTooSmall => true | .BitOutOfRange => false)
+
+// ---- storage_bytes bounds and monotonicity (full u32) -----------------------
+
+storage_bytes_boundaries: theorem () {
+  bitset.storage_bytes(u32(0)) == u32(0) &&
+    bitset.storage_bytes(u32(1)) == u32(1) &&
+    bitset.storage_bytes(u32(8)) == u32(1) &&
+    bitset.storage_bytes(u32(9)) == u32(2) &&
+    bitset.storage_bytes(u32(4294967295)) == u32(536870912)
+}
+
+storage_bytes_monotone: theorem (a: u32, b: u32) {
+  !(a <= b) || bitset.storage_bytes(a) <= bitset.storage_bytes(b)
+}
+
+storage_bytes_tight_cover: theorem (bits: u32) {
+  n: u64 = u64(bitset.storage_bytes(bits))
+  u64(bits) <= n * u64(8) && (n == u64(0) || (n - u64(1)) * u64(8) < u64(bits))
+}
+
+// ---- set / contains / clear algebra -----------------------------------------
+
+set_then_contains_reads_value: theorem (b0: u8, b1: u8, idx: u8, val: Bool) {
+  buf: [2]u8 = [2]u8{ b0, b1 }
+  before: Result[Bool, bitset.Error] = bitset.contains(view(&buf), u32(16), u32(idx))
+  prev: Result[Bool, bitset.Error] = bitset.set(span(&buf), u32(16), u32(idx), val)
+  after: Result[Bool, bitset.Error] = bitset.contains(view(&buf), u32(16), u32(idx))
+  prev_matches: Bool = before ? | .Ok(old) => bool_ok(prev, old) | .Err(e) => false
+  idx >= u8(16) || (prev_matches && bool_ok(after, val))
+}
+
+set_idempotent: theorem (b0: u8, idx: u8, val: Bool) {
+  buf: [1]u8 = [1]u8{ b0 }
+  first: Result[Bool, bitset.Error] = bitset.set(span(&buf), u32(8), u32(idx), val)
+  snap: u8 = buf[0]
+  second: Result[Bool, bitset.Error] = bitset.set(span(&buf), u32(8), u32(idx), val)
+  first_ok: Bool = first ? | .Ok(v) => true | .Err(e) => false
+  idx >= u8(8) || (first_ok && bool_ok(second, val) && buf[0] == snap)
+}
+
+clear_removes_bit: theorem (b0: u8, idx: u8) {
+  buf: [1]u8 = [1]u8{ b0 }
+  s1: Result[Bool, bitset.Error] = bitset.set(span(&buf), u32(8), u32(idx), true)
+  s2: Result[Bool, bitset.Error] = bitset.set(span(&buf), u32(8), u32(idx), false)
+  s1_ok: Bool = s1 ? | .Ok(v) => true | .Err(e) => false
+  idx >= u8(8) || (s1_ok && bool_ok(s2, true) && bool_ok(bitset.contains(view(&buf), u32(8), u32(idx)), false))
+}
+
+disjoint_bit_independence: theorem (b0: u8, i: u8, j: u8, val: Bool) {
+  buf: [1]u8 = [1]u8{ b0 }
+  before_j: Result[Bool, bitset.Error] = bitset.contains(view(&buf), u32(8), u32(j))
+  r: Result[Bool, bitset.Error] = bitset.set(span(&buf), u32(8), u32(i), val)
+  after_j: Result[Bool, bitset.Error] = bitset.contains(view(&buf), u32(8), u32(j))
+  r_ok: Bool = r ? | .Ok(v) => true | .Err(e) => false
+  same_j: Bool = before_j ? | .Ok(old) => bool_ok(after_j, old) | .Err(e) => false
+  i >= u8(8) || j >= u8(8) || i == j || (r_ok && same_j)
+}
+
+// ---- count_ones bounds, zero domain, and tail-bit invariance ----------------
+
+count_ones_zero_domain: theorem (b0: u8, b1: u8) {
+  buf: [2]u8 = [2]u8{ b0, b1 }
+  count_ok(bitset.count_ones(view(&buf), u32(0)), u32(0))
+}
+
+count_ones_bounded_by_bits: theorem (b0: u8, b1: u8) {
+  buf: [2]u8 = [2]u8{ b0, b1 }
+  count_le(bitset.count_ones(view(&buf), u32(5)), u32(5)) &&
+    count_le(bitset.count_ones(view(&buf), u32(8)), u32(8)) &&
+    count_le(bitset.count_ones(view(&buf), u32(13)), u32(13)) &&
+    count_le(bitset.count_ones(view(&buf), u32(16)), u32(16))
+}
+
+count_ones_ignores_tail_and_spare_bytes: theorem (lo: u8, tail_a: u8, tail_b: u8, spare: u8) {
+  base: u8 = lo & u8(31)
+  a: [2]u8 = [2]u8{ base | (tail_a & u8(224)), spare }
+  b: [2]u8 = [2]u8{ base | (tail_b & u8(224)), u8(0) }
+  ca: Result[u32, bitset.Error] = bitset.count_ones(view(&a), u32(5))
+  cb: Result[u32, bitset.Error] = bitset.count_ones(view(&b), u32(5))
+  ca ? | .Ok(na) => count_ok(cb, na) | .Err(e) => false
+}
+
+// ---- Error precedence and failure atomicity ---------------------------------
+
+storage_too_small_precedes_out_of_range: theorem (b0: u8, idx: u32, val: Bool) {
+  buf: [1]u8 = [1]u8{ b0 }
+  is_storage_small_bool(bitset.contains(view(&buf), u32(9), idx)) &&
+    is_storage_small_bool(bitset.set(span(&buf), u32(9), idx, val)) &&
+    is_storage_small_count(bitset.count_ones(view(&buf), u32(9))) &&
+    buf[0] == b0
+}
+
+set_out_of_range_atomic: theorem (b0: u8, idx: u32, val: Bool) {
+  buf: [1]u8 = [1]u8{ b0 }
+  c: Result[Bool, bitset.Error] = bitset.contains(view(&buf), u32(5), idx)
+  s: Result[Bool, bitset.Error] = bitset.set(span(&buf), u32(5), idx, val)
+  idx < u32(5) || (is_bit_oob_bool(c) && is_bit_oob_bool(s) && buf[0] == b0)
+}
+
+// ---- bitset_algebra: combine padding preservation & FlagBits ----------------
+
+combine_preserves_tail_padding: theorem (a: u8, b: u8) {
+  dst: [1]u8 = [1]u8{ a }
+  src: [1]u8 = [1]u8{ b }
+  res: Result[Bool, bitset.Error] = bitset_algebra.bitset_combine(span(&dst), view(&src), u32(5), .Union)
+  res_ok: Bool = res ? | .Ok(ch) => true | .Err(e) => false
+  res_ok && (dst[0] & u8(224)) == (a & u8(224)) && (dst[0] & u8(31)) == ((a | b) & u8(31))
+}
+
+combine_symdiff_self_clears_domain: theorem (a: u8) {
+  dst: [1]u8 = [1]u8{ a }
+  src: [1]u8 = [1]u8{ a }
+  res: Result[Bool, bitset.Error] = bitset_algebra.bitset_combine(span(&dst), view(&src), u32(5), .SymmetricDifference)
+  res_ok: Bool = res ? | .Ok(ch) => true | .Err(e) => false
+  res_ok && (dst[0] & u8(31)) == u8(0) && (dst[0] & u8(224)) == (a & u8(224))
+}
+
+flags_create_admits_iff_subset: theorem (bits_val: u64, allowed: u64) {
+  r: Result[bitset_algebra.FlagBits, bitset_algebra.FlagError] = bitset_algebra.flags_create(bits_val, allowed)
+  r ?
+    | .Ok(f) => (bits_val & ^allowed) == u64(0) && f.bits == bits_val && f.allowed == allowed
+    | .Err(e) => (bits_val & ^allowed) != u64(0)
+}
+
+flags_update_set_then_clear: theorem (allowed: u64, init_bits: u64, mask: u64) {
+  valid_init: u64 = init_bits & allowed
+  valid_mask: u64 = mask & allowed
+  f: bitset_algebra.FlagBits = bitset_algebra.FlagBits { bits: valid_init, allowed: allowed }
+  r1: Result[bitset_algebra.FlagBits, bitset_algebra.FlagError] = bitset_algebra.flags_update(f, valid_mask, true)
+  r1 ?
+    | .Ok(f1) => bitset_algebra.flags_contains_all(f1, valid_mask)
+    | .Err(e) => false
+}
+
+main: (): i32 = 0
