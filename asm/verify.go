@@ -5544,8 +5544,8 @@ func step(instr Instruction, state *symbolicState) (string, bool) {
 
 // bindZeroTest records, on one side of a fork over a register's zero test
 // (`cbz`, `cbnz`, `beqz`, `bnez`), what that side knows of the register:
-// zero where the test says so, one where a one-bit value (a `cset`) is
-// nonzero. An `assert(a && b)` lowers to a `cset` tested twice — once to
+// for a one-bit value (a `cset`), zero where the test says so and one where
+// it is nonzero. An `assert(a && b)` lowers to a `cset` tested twice — once to
 // skip the second test, once for the trap — and without this the path
 // that skipped the second test forked on it again, a contradictory path
 // that summarized every loop after the assert a second time.
@@ -5568,11 +5568,19 @@ func bindZeroTest(instr Instruction, state *symbolicState, taken bool) {
 		return
 	}
 	width := widthOf(reg.Class)
+	if significantBits(value) != 1 {
+		// A wider value keeps its term on both edges. Bound to zero on
+		// one edge, the register holds two terms over the paths that
+		// follow, and whatever reads it after they meet reads a
+		// conditional over those paths where the Oak body reads one
+		// name: the length of a span behind `len(bytes) > 0`, read by
+		// every loop after it (stdlib/literals.oak, feed_prepared),
+		// took the coupling search past its work budget. The path
+		// condition still holds the test.
+		return
+	}
 	var known uint64
 	if taken != zeroWhenTaken {
-		if significantBits(value) != 1 {
-			return
-		}
 		known = 1
 	}
 	refined := constTerm(known, width)
