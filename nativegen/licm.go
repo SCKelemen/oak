@@ -2,6 +2,7 @@ package nativegen
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/SCKelemen/oak/asm"
@@ -109,12 +110,16 @@ func findGeneratorLoops(items []asm.Item) []invariantLoop {
 		}
 	}
 	// Innermost first: a shorter range inside a longer one is processed
-	// before the enclosing loop sees its hoisted code.
-	for i := 1; i < len(loops); i++ {
-		for j := i; j > 0 && loops[j].back-loops[j].header < loops[j-1].back-loops[j-1].header; j-- {
-			loops[j], loops[j-1] = loops[j-1], loops[j]
+	// before the enclosing loop sees its hoisted code. Loops of one length
+	// come in the order of their headers, not the map's: the passes hand
+	// registers out in this order, and the body's text and bytes follow.
+	sort.Slice(loops, func(i, j int) bool {
+		a, b := loops[i].back-loops[i].header, loops[j].back-loops[j].header
+		if a != b {
+			return a < b
 		}
-	}
+		return loops[i].header < loops[j].header
+	})
 	return loops
 }
 
