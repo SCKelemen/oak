@@ -1,0 +1,23 @@
+// A name in a generic function declared inside a body means what it
+// meant where the function is declared: `use[T]` stands above the body's
+// `pick[T]`, so it calls the package's, and `main` returns 42. The
+// instance of `use` was made at the call, below both, and called the
+// body's `pick[T]`, on every lane; the twin without the type parameter
+// called the package's.
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided run_calls_the_function_of_the_package
+pick[T]: (x: T, y: T): T = x
+
+run: (): u32 {
+  use[T]: (a: T, b: T): T = pick(a, b)
+  pick[T]: (x: T, y: T): T = y
+  use(u32(42), u32(2)) + pick(u32(1), u32(0))
+}
+
+run_calls_the_function_of_the_package: theorem () { run() == u32(42) }
+
+main: (): i32 = i32_bits_u32(run())

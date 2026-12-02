@@ -1,0 +1,27 @@
+// A function declared inside a body carries a region as a function of
+// the package does (docs/spec/50-borrowing.md section 8c): `same` returns
+// the view it was given, and `main` returns 42. Only the functions of the
+// package had their regions erased, so `R` stayed a type parameter that
+// no argument determines (`cannot infer type parameter R`, under the
+// fallback code), and the borrow checker read a function of a body by
+// name, as if it were the package's: without the parameter the same
+// function was refused where it is declared (`OAK-B0109`).
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided first_reads_through_the_view
+Rec: type = struct { n: u32 }
+
+first: (): u32 {
+  same[R]: (w: View[Rec, R]): View[Rec, R] = w
+  keep: (w: []Rec): []Rec = w
+  rs: [2]Rec = [Rec { n: 40 }, Rec { n: 2 }]
+  v: []Rec = view(&rs)
+  same(v)[0].n + keep(v)[1].n
+}
+
+first_reads_through_the_view: theorem () { first() == u32(42) }
+
+main: (): i32 = i32_bits_u32(first())
