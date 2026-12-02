@@ -1137,6 +1137,25 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-02: a return in a block statement, a statement that is a record
+
+`return e` leaves the function from anywhere in its body (`10-syntax.md`
+§2e), and a block statement is in the body. In a function that yields a
+value a return in one was refused, because the lowering left the block
+that held it a statement, whose value is `()`. For an unsafe block the
+lowering did more: it moved what follows the block into it, where the
+checker read it as unsafe code. A record literal that names no type and
+stands as a statement was written as C that does not compile. And the
+diagnostic of a body that ends without a value keeps its code and its
+words, and stands where the body ends.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T1101` | accepted | A `return` with a value in a bare block, an `order` block or an unsafe block of a function that yields a value: `function f: expected return type u32, got ()`, or `match arm: expected type u32, got ()` where the block stood in an arm. |
+| accepted | the code of the form, `OAK-F0107` for a foreign borrow | A form that is admitted only inside an unsafe block, written after an unsafe block that holds a return. The lowering had moved it into the block, and the program built and ran. |
+| accepted by `oak vet`, refused by the C compiler | accepted | A record literal that names no type, standing as a statement, `{ q: x }` on a line of its own. Its fields are evaluated in the order written (`10-syntax.md` §4c). |
+| `OAK-T1101` at the function's name, or at the opening of an arm | `OAK-T1101` where the body ends | A body, a function literal or an arm that yields `()` where a value is required. The diagnostic stands at the last statement, and at the block that a path leaves without a return. |
+
 ### 2026-12-01: a name means what is in scope where it is written
 
 A declaration of a package is in scope in the whole package

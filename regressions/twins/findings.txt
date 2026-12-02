@@ -150,15 +150,16 @@ declared (`OAK-T1002`). One of the two sentences is to give way, and that
 is the maintainer's; until then a twin whose declarations stand in another
 order is not put to the session.
 
-finding: record-literal-as-a-statement
+finding: record-type-as-a-statement
 by hand: `block-around-tail` puts no block where the braces would read as a record, so no twin has the form
-where: docs/spec/90-backend.md section 5b; docs/spec/115-tooling.md section 1, `oak vet`; docs/spec/10-syntax.md section 4c
-owner: the checker's gate for the values the compiled lanes do not represent
-A record literal without a type, standing as a statement, passes `oak vet`
-and stops in the C compiler:
+where: docs/spec/10-syntax.md section 4c; docs/spec/115-tooling.md section 1, `oak vet`
+owner: the type checker (the name of a type where a value stands)
+Braces that hold one declaration without an initializer read as a record
+whose field is the name of a type, which passes `oak vet` and stops in the
+C compiler:
     main: (): i32 {
       x: u32 = 42
-      { q: x }
+      { q: u32 }
       i32_bits_u32(x)
     }
     gives: theorem () { main() == i32(42) }
@@ -166,18 +167,19 @@ The lanes:
     oak vet                  exit 0
     oak prove                decides `gives`
     oak prove --solver go    decides `gives`
-    oak build                exit 1: the C compiler refuses `(void)( { .q = x } )`
+    oak build                exit 1: the C compiler refuses `(void)( oak_id_u32 )`
     oak repl                 says 42
 Section 4c: braces in statement position that read as record syntax are a
-record, which is how these are read. Section 5b of the backend chapter: an
-anonymous record value has no layout in the compiled lanes and is refused
-while types are checked (`OAK-T0901`), as `r := { q: x }` is. The tooling
-chapter: a program `oak vet` accepts is not one a build then refuses for a
-record the backend lacks. The same braces with a type before them
-(`P { q: x }` on a line of its own) build. Seen while the rule of section
-4c was read for `block-around-tail`: a block that holds one declaration
-without an initializer, `{ q: u32 }`, is such a record too, and is taken
-by `oak vet` and refused by the C compiler the same way.
+record, and these do: a name and a colon, and then the closing brace
+before any `=`. As a block they would declare `q`. The checker takes the
+name of a type where the value of a field stands, as it takes the name of
+a declared type where any value stands (`P` on a line of its own, `x :=
+P`), and no compiled lane has a value for it. The tooling chapter: a
+program `oak vet` accepts is not one a build then refuses. A record
+literal whose fields are values (`{ q: x }` on a line of its own) was
+written as C that does not compile and is evaluated for its fields on
+every lane now (docs/spec/10-syntax.md section 4c). Seen while the rule of
+section 4c was read for `block-around-tail`.
 
 finding: package-span-declared-later
 transformation: reverse-declarations
