@@ -44,14 +44,8 @@ const (
 	envLibraryMarkPrograms = "OAK_LIBRARY_MARK_PROGRAMS"
 )
 
-// libraryMarkCorpus is the regression corpus, from this directory, and
-// libraryMarkOwnCases the names of the cases written for the mark: the only
-// programs of the corpus that may hold a call through a binding that a
-// stage took for the library's by its spelling (libraryCallAudit.moved).
-const (
-	libraryMarkCorpus   = "../regressions/cases"
-	libraryMarkOwnCases = "post-review/d46-"
-)
+// libraryMarkCorpus is the regression corpus, from this directory.
+const libraryMarkCorpus = "../regressions/cases"
 
 // writtenAsLibraryCall destructures a call whose callee is written as a
 // member of something named like a compiler-known library, with a bracket
@@ -80,15 +74,6 @@ type libraryCallAudit struct {
 	// library counts the calls of the library, which carry the mark, and
 	// own the calls through a binding of the program, which carry none.
 	library, own int
-	// moved are the calls through a binding that a stage outside the
-	// native lane took for the library's while it read the spelling, so
-	// the calls whose reading moved when the stage asked the mark instead:
-	// a call the checker resolved to no method, which is a call through an
-	// element of a field (`c.borrow[0](x)` under a local `c`: the effect
-	// analysis, the C emitter and the borrow checker knew the bracketed
-	// forms of `c` by their shape), and a method `disown` of a binding
-	// named `c` (the borrow checker knew `c.disown(b)` by its shape).
-	moved []string
 	// unmarked are the calls of the library that carry no mark, and
 	// shadowed the calls that carry the mark and are no call of the
 	// library: the receiver is a binding of the program, or the callee is
@@ -112,7 +97,6 @@ func (a *libraryCallAudit) add(b *libraryCallAudit) {
 	a.library += b.library
 	a.own += b.own
 	a.untyped += b.untyped
-	a.moved = append(a.moved, b.moved...)
 	a.unmarked = append(a.unmarked, b.unmarked...)
 	a.shadowed = append(a.shadowed, b.shadowed...)
 	a.strangers = append(a.strangers, b.strangers...)
@@ -236,9 +220,6 @@ func libraryCallWalk(owner string, held map[string]bool, from func(*ast.Invocati
 				audit.written[callPlace(call)] = true
 			case bound:
 				audit.own++
-				if call.ResolvedMethod == "" || (library == "c" && member == "disown") {
-					audit.moved = append(audit.moved, describe(call))
-				}
 			default:
 				audit.unmarked = append(audit.unmarked, describe(call))
 				audit.written[callPlace(call)] = true
@@ -419,7 +400,7 @@ func TestLibraryMarkCorpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	started := time.Now()
-	programs, refused, library, own, moved, untyped := 0, 0, 0, 0, 0, 0
+	programs, refused, library, own, untyped := 0, 0, 0, 0, 0
 	for _, c := range cases {
 		if !c.Frontend.Accept {
 			continue
@@ -446,24 +427,14 @@ func TestLibraryMarkCorpus(t *testing.T) {
 				library += audit.library
 				own += audit.own
 				untyped += audit.untyped
-				// The effect analysis, the C emitter and the borrow checker
-				// read such a call as the library's until they asked the
-				// mark: a program that holds one means something else to
-				// them now. Only the cases written for that may.
-				for _, call := range audit.moved {
-					moved++
-					if !strings.HasPrefix(c.Name, libraryMarkOwnCases) {
-						t.Errorf("%s: a call through a binding is one a stage that read the spelling took for the library's: the stages that ask the mark read this program differently than they did: %s", c.Name, call)
-					}
-				}
 			}
 		}
 	}
 	if library == 0 {
 		t.Errorf("no program of %s calls a compiler-known library: the counts show nothing", libraryMarkCorpus)
 	}
-	t.Logf("%d programs of the corpus (%d of them not checked: a gate after the front end's refuses them), as `oak vet` reads them and as a build does: %d calls of a compiler-known library, each with the mark; %d calls through a binding of a library's name, none with it, %d of them calls a stage that read the spelling took for the library's, all in the cases under %s; %d calls in the declaration of a generic function left in a body, which no checker types, not judged; %s",
-		programs, refused, library, own, moved, libraryMarkOwnCases, untyped, time.Since(started).Round(time.Second))
+	t.Logf("%d programs of the corpus (%d of them not checked: a gate after the front end's refuses them), as `oak vet` reads them and as a build does: %d calls of a compiler-known library, each with the mark; %d calls through a binding of a library's name, none with it; %d calls in the declaration of a generic function left in a body, which no checker types, not judged; %s",
+		programs, refused, library, own, untyped, time.Since(started).Round(time.Second))
 }
 
 // libraryMarkLibrarySource is the program that imports the whole library,
@@ -648,9 +619,6 @@ func TestLibraryMarkWhereTheNativeLaneReads(t *testing.T) {
 		requireNoLibraryMarkFailure(t, "the library", audit)
 		if !asBuilt {
 			checked.add(audit)
-			for _, call := range audit.moved {
-				t.Errorf("the library: a call through a binding is one a stage that read the spelling took for the library's: the stages that ask the mark read the library differently than they did: %s", call)
-			}
 		}
 	}
 	// The library through the lane, in shards, so that no lowering holds

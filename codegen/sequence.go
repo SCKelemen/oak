@@ -806,7 +806,7 @@ func (cg *CodeGenerator) calleeOperand(call *ast.InvocationExpression) ast.Expre
 			}
 			return fn.Left
 		}
-		if libraryFormCall(call) {
+		if libraryFormCallee(fn) {
 			return nil
 		}
 	}

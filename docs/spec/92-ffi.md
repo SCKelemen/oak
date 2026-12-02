@@ -42,10 +42,11 @@ initializer of a target constant (§2.11), and the forms that carry a
 bracket (§2.7, §2.8, §2.12). A call through a binding carries no such
 record. A rewrite that copies a call copies the record, and one that
 writes a call of a library after the checker has run sets it where it
-writes the call. A stage after the checker asks the record and not the
-spelling of the receiver: the effect analysis and the C backend do. The
-native lane, its verifier and the provers still read the spelling
-(`docs/notes/library-language-requests-2026-11.md`, D46).
+writes the call. The record is what a stage after the checker is to ask
+in place of the spelling of the receiver; the stages still read the
+spelling (`docs/notes/library-language-requests-2026-11.md`, D46). The
+declaration of a generic function declared in a body stays in the body
+beside its instances and is never typed, so its calls carry no record.
 
 ### 2.1 Types
 

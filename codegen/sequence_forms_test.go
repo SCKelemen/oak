@@ -130,11 +130,7 @@ func libraryName(library, member string, bracketed bool) ast.Expression {
 // The callee of a library form is a name, with its bracket or without, for
 // every member of every compiler-known library: the pass asks for the
 // shape, not for a list, so a member that gains a bracket is covered the
-// day it is written. The form is the library's where the type checker
-// marked the call as one (ast.CallLibrary): a call of the same shape
-// without the mark goes through a binding of the program named like the
-// library, and its receiver, or the element it reads, is an operand. A
-// callee that is a value stays an operand.
+// day it is written. A callee that is a value stays an operand.
 func TestNameOfALibraryFormIsNoOperand(t *testing.T) {
 	cg := New("main", typechecker.New(object.NewEnvironment()))
 	arguments := []ast.Expression{&ast.Identifier{Value: "p"}, &ast.Identifier{Value: "n"}}
@@ -144,23 +140,12 @@ func TestNameOfALibraryFormIsNoOperand(t *testing.T) {
 		}
 		for _, member := range []string{"own", "borrow", "borrow_mut", "msg_send", "disown", "Size", "clz32", "a_member_to_come"} {
 			for _, bracketed := range []bool{false, true} {
-				call := &ast.InvocationExpression{Function: libraryName(library, member, bracketed), Arguments: arguments, CheckedBinding: ast.CallLibrary}
+				call := &ast.InvocationExpression{Function: libraryName(library, member, bracketed), Arguments: arguments}
 				if operand := cg.calleeOperand(call); operand != nil {
 					t.Errorf("the callee %s is taken for an operand: %s", call.Function.String(), operand.String())
 				}
 				if members := cg.groupOf(call); len(members) != 3 || members[0] != nil || members[1] != arguments[0] || members[2] != arguments[1] {
 					t.Errorf("the group of %s is not its arguments", call.String())
-				}
-				// The same callee where the checker found a binding of the
-				// library's name: the receiver of a method, or the element
-				// of a field, is evaluated.
-				own := &ast.InvocationExpression{Function: libraryName(library, member, bracketed), Arguments: arguments}
-				want := own.Function
-				if !bracketed {
-					want = own.Function.(*ast.IndexExpression).Left
-				}
-				if operand := cg.calleeOperand(own); operand != want {
-					t.Errorf("without the checker's mark the callee %s is a value of the program's, and its operand is %v, want %s", own.Function.String(), operand, want.String())
 				}
 			}
 		}

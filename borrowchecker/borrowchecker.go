@@ -1541,11 +1541,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		d.AddNote("the assumption is the binding author's, as for an extern prototype (docs/spec/92-ffi.md section 2.10); a NULL pointer traps at c.fn_at, and every call passes exactly the annotated argument types")
 		return
 	}
-	// The form is the one the type checker marked as the library's
-	// (ast.CallLibrary): a call through an element of a field named
-	// `borrow`, under a binding named `c`, is written the same way and
-	// borrows nothing foreign.
-	if member, _, isForeign := typechecker.ForeignBorrowCall(call); isForeign && call.CheckedBinding == ast.CallLibrary && targetVar != "" {
+	if member, _, isForeign := typechecker.ForeignBorrowCall(call); isForeign && targetVar != "" {
 		if member == "own" {
 			// An owned foreign buffer (docs/spec/92-ffi.md section 2.8):
 			// the binding is an owner, registered by its declaration; the
@@ -2311,13 +2307,6 @@ func custodyTransitionOperand(call *ast.InvocationExpression, env *typechecker.T
 }
 
 func foreignDisownOperand(call *ast.InvocationExpression) (string, bool) {
-	// `c.disown(b)` hands a buffer back where the type checker marked the
-	// call as the library's (ast.CallLibrary): under a binding named `c` it
-	// is a method of the binding's type or a function `disown`, and moves
-	// nothing.
-	if call.CheckedBinding != ast.CallLibrary {
-		return "", false
-	}
 	access, isAccess := call.Function.(*ast.IndexExpression)
 	if !isAccess || len(call.Arguments) != 1 {
 		return "", false

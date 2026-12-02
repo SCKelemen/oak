@@ -5098,11 +5098,8 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		}
 		// An inbound buffer borrow (docs/spec/92-ffi.md section 2.7) is
 		// spelled as an index over a library member, so it comes before the
-		// generic index-call paths. A call through an element of a field
-		// named `borrow`, under a binding named `c`, is spelled the same
-		// way: the form is the one the type checker marked as the library's
-		// (ast.CallLibrary).
-		if member, element, isForeign := typechecker.ForeignBorrowCall(e); isForeign && e.CheckedBinding == ast.CallLibrary && (len(e.Arguments) == 2 || (member == "borrow_string" && len(e.Arguments) == 1)) {
+		// generic index-call paths.
+		if member, element, isForeign := typechecker.ForeignBorrowCall(e); isForeign && (len(e.Arguments) == 2 || (member == "borrow_string" && len(e.Arguments) == 1)) {
 			cg.emitForeignBorrow(member, element, e, tc)
 			return
 		}
