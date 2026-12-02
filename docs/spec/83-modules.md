@@ -257,7 +257,17 @@ the meaning of the call:
   `len` alone is the binding. The floating-point intrinsics differ, by
   `20-types.md` §11.3.5: any binding of the name takes it, and `min(a, b)`
   under `min: f64` is a call of a value that is not a function
-  (`OAK-T1202`);
+  (`OAK-T1202`). The binding takes the name in its scope and nowhere
+  else (`10-syntax.md` §3): a function declared in a body above a `min`
+  of that body calls the intrinsic. Each stage that knows the intrinsics
+  asks its own scope for a binding, and the interpreter asks the scope a
+  call runs in, which holds what the body declares below the function
+  the call stands in. So a function declared in a body under an
+  intrinsic's name, and a local or the binder of an arm that holds a
+  function, take the internal name `0fn_<name>` from the declaration on,
+  as under any other builtin's name (below): above the declaration no
+  stage finds a binding of the spelling. A function of the package keeps
+  the name;
 - a field, a method, a variant, and a record or sum type are not called by
   their bare names and take a builtin's name freely;
 - a layout query is written with a type argument (`size_of[T]()`,

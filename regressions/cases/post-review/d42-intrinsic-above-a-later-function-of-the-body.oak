@@ -1,0 +1,32 @@
+// A declaration of a body is in scope from its statement to the end of
+// its block, and not before (docs/spec/10-syntax.md section 3): `use`
+// stands above the body's `min`, so the `min` it calls is the intrinsic,
+// `f` returns 1.0, and `main` returns 42. The checker and every build read
+// it so. The interpreter runs a function of a body in the scope it was
+// declared in, and asks that scope whether the program binds an
+// intrinsic's name: the body's later `min` was bound there and `use` ran
+// it. `oak prove` refuted the theorem that says 1.0 and decided the one
+// that says 3.0, with either solver, where the built program returns 1.0.
+// A session said 3.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/builtin-names/later_local_min.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_intrinsic
+// prove: refuted calls_the_later_function
+f: (): f64 {
+  use: (a: f64, b: f64): f64 = min(a, b)
+  min: (a: f64, b: f64): f64 = a + b
+  use(1.0, 2.0)
+}
+
+calls_the_intrinsic: theorem () { f() == 1.0 }
+
+calls_the_later_function: theorem () { f() == 3.0 }
+
+main: (): i32 {
+  f() == 1.0 ? 42 | 3
+}
