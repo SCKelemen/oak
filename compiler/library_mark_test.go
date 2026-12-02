@@ -28,8 +28,8 @@ import (
 // spelling. These tests hold the two things that makes safe:
 //
 //   - a call of the library carries the mark where a stage reads it: in
-//     the program the checker typed, in a body the native lane lowers and
-//     in the body its verifier judges the lowering against;
+//     the program the checker typed and in every body the native lane
+//     lowers, which is the body its verifier judges the lowering against;
 //   - a call through a binding of the program does not.
 //
 // They read the trees a compilation makes, from outside it: nothing here
@@ -484,38 +484,54 @@ func libraryMarkLibrarySource() (source string, packages int) {
 }
 
 // laneAudit is what the native lane was seen to read: the bodies it
-// lowers and the bodies its verifier judges a lowering against.
+// lowers, which are the bodies its verifier judges a lowering against.
 type laneAudit struct {
 	mu sync.Mutex
 	// from labels the program being lowered.
 	from string
 	// held are the library names the program declares at its top level.
 	held map[string]bool
-	// seen are the bodies already judged, by the address of the function
-	// and of the body: the lane lowers one function many times.
-	seen map[[2]uintptr]bool
-	// bodies and rewritten count the bodies judged: those the lane lowers,
-	// and the rewritten bodies it hands the verifier as its reference.
-	bodies, rewritten int
-	library, own      int
-	// rewrittenLibrary counts the calls of a library in the rewritten
-	// bodies, and laneWrote those of them a rewrite of the lane wrote: the
-	// vector rewrites of nativegen build `simd.load_…`, `simd.store_…` and
-	// the operations between them after the checker has run, and mark each
-	// where they write it.
-	rewrittenLibrary, laneWrote int
+	// seen are the functions already judged, by the address of the function
+	// and of its body, and texts by the function's name and its body's
+	// text: the lane lowers one function many times, each time from a copy
+	// of its own.
+	seen  map[[2]uintptr]bool
+	texts map[string]bool
+	// bodies counts the distinct bodies judged, typed those of them that
+	// are the declaration's own body as the checker typed it, and rewritten
+	// those the lane hands its verifier as the reference in place of the
+	// declaration's (asm.Function.Body).
+	bodies, typed, rewritten int
+	// library counts the calls of a library in those bodies, each with the
+	// mark, own the calls through a binding of a library's name, and
+	// afterChecker the calls of a library in the bodies the checker did not
+	// type that are no copy of a call of the declaration: the calls a pass
+	// wrote after the checker, which are the realization search's
+	// instruction expressions and the `simd.load_…`, `simd.store_…` and the
+	// operations between them that the lane's vector rewrites write.
+	library, own, afterChecker int
 	// unmarked and shadowed are the failures.
 	unmarked, shadowed []string
 }
 
+// The places a failure names for a call in a body the native lane lowers.
+const (
+	laneTyped   = "in a body the native lane lowers, as the checker typed it"
+	laneCopied  = "in a body the native lane lowers that the checker did not type, a copy of a call of the function's own body: the copy lost the mark"
+	laneWritten = "in a body the native lane lowers that the checker did not type, written after the checker by a rewrite of the lane (nativegen) or by the realization search (compiler/native_realize.go): the pass that writes a call of a library marks it where it writes it"
+)
+
 // observe judges one body the seam checker was asked about
-// (asm.ObserveChecked): the Oak function it was lowered from, which is the
-// declaration or a realization the search proposes, and the rewritten body
-// it carries for the verifier, when it carries one. It reads the function
-// and keeps nothing of it but addresses and text.
+// (asm.ObserveChecked): the Oak function the assembly was lowered from. It
+// is the declaration as the checker typed it, or a body the checker did
+// not type: a rewritten body, which is a copy of the declaration's with
+// what a rewrite of the lane wrote into it and which the lane hands the
+// verifier as its reference (asm.Function.Body), a realization the search
+// proposes, or the declaration kept beside a realization. It reads the
+// function and keeps nothing of it but addresses and text.
 func (l *laneAudit) observe(fn *asm.Function, _ bool) {
 	source := fn.Signature
-	if source == nil || source.Name == nil {
+	if source == nil || source.Name == nil || source.Body == nil {
 		return
 	}
 	l.mu.Lock()
@@ -526,73 +542,69 @@ func (l *laneAudit) observe(fn *asm.Function, _ bool) {
 		}
 		return 0
 	}
-	// The function in force under the body's name is the declaration, or
-	// the realization that stands for it: a body lowered from anything
-	// else is a realization the search proposes, or the declaration as
-	// written beside a realization.
-	producer, declaration := "in a body the native lane lowers, as the checker typed it", true
-	if inForce, known := fn.Callees[source.Name.Value]; known && inForce != source {
-		producer, declaration = "in a body the native lane lowers that is not the declaration in force: a realization the search wrote, or the declaration beside one (compiler/native_realize.go)", false
-	}
-	var lowered *libraryCallAudit
 	key := [2]uintptr{address(source), address(source.Body)}
-	if !l.seen[key] {
-		l.seen[key] = true
-		lowered = auditLibraryCallsOf(source, nil, l.held, func(*ast.InvocationExpression) string { return producer })
-		l.bodies++
-		l.library += lowered.library + len(lowered.shadowed)
-		l.own += lowered.own
-		for _, call := range lowered.unmarked {
-			l.unmarked = append(l.unmarked, l.from+": "+call)
-		}
-		// Whether a marked call stands under a binding of the library's
-		// name is asked of the program the checker typed, where the scope
-		// says what the call is. A realization is written for the library
-		// whatever its function's parameters are called, and says so with
-		// the mark.
-		if declaration {
-			for _, call := range lowered.shadowed {
-				l.shadowed = append(l.shadowed, l.from+": "+call)
-			}
-		}
-		for _, call := range lowered.strangers {
-			l.shadowed = append(l.shadowed, l.from+": "+call)
-		}
-	}
-	if fn.Body == nil {
-		return
-	}
-	key = [2]uintptr{address(source), address(fn.Body)}
 	if l.seen[key] {
 		return
 	}
 	l.seen[key] = true
-	if lowered == nil {
-		lowered = auditLibraryCallsOf(source, nil, l.held, func(*ast.InvocationExpression) string { return producer })
+	text := source.Name.Value + "\x00" + source.Body.String()
+	if l.texts[text] {
+		return
 	}
-	l.rewritten++
-	// A rewrite of the lane may put a call of the library under a binding
-	// of the caller's that has the library's name (the expansion of a
-	// helper into its caller): the call keeps its mark there, which is what
-	// says that it is the library's, so only the calls without the mark are
-	// judged in a rewritten body.
-	reference := auditLibraryCallsOf(source, fn.Body, l.held, func(call *ast.InvocationExpression) string {
-		if lowered.written[callPlace(call)] {
-			return "in the rewritten body the native lane hands its verifier, a copy of a call of the body as written: the copy lost the mark"
+	l.texts[text] = true
+	// The function in force under the body's name is the declaration, or
+	// the realization that stands for it. The body is the checker's when it
+	// is that function's own.
+	declared := fn.Callees[source.Name.Value]
+	typed := declared == nil || declared.Body == source.Body
+	var own map[string]bool
+	audit := auditLibraryCallsOf(source, nil, l.held, func(call *ast.InvocationExpression) string {
+		if typed {
+			return laneTyped
 		}
-		return "in the rewritten body the native lane hands its verifier, written by a rewrite of the lane (nativegen), which is to mark the call where it writes it"
+		if own == nil {
+			own = auditLibraryCallsOf(declared, nil, l.held, func(*ast.InvocationExpression) string { return "" }).written
+		}
+		if own[callPlace(call)] {
+			return laneCopied
+		}
+		return laneWritten
 	})
-	l.rewrittenLibrary += reference.library + len(reference.shadowed)
-	for place := range reference.written {
-		if !lowered.written[place] {
-			l.laneWrote++
-		}
+	l.bodies++
+	if typed {
+		l.typed++
 	}
-	for _, call := range reference.unmarked {
+	if fn.Body != nil {
+		l.rewritten++
+	}
+	l.library += audit.library + len(audit.shadowed)
+	l.own += audit.own
+	for _, call := range audit.unmarked {
 		l.unmarked = append(l.unmarked, l.from+": "+call)
 	}
-	for _, call := range reference.strangers {
+	for _, call := range audit.strangers {
 		l.shadowed = append(l.shadowed, l.from+": "+call)
+	}
+	if typed {
+		// Whether a marked call stands under a binding of the library's
+		// name is asked where the checker typed the body, since its scope
+		// is what says what the call is. A copy may put a marked call
+		// under a binding of the function it lands in, and a realization
+		// is written for the library whatever its function's parameters
+		// are called: the mark is what says the call is the library's
+		// there.
+		for _, call := range audit.shadowed {
+			l.shadowed = append(l.shadowed, l.from+": "+call)
+		}
+		return
+	}
+	if own == nil {
+		own = auditLibraryCallsOf(declared, nil, l.held, func(*ast.InvocationExpression) string { return "" }).written
+	}
+	for place := range audit.written {
+		if !own[place] {
+			l.afterChecker++
+		}
 	}
 }
 
@@ -612,11 +624,16 @@ var libraryMarkLaneSwitches = []string{
 // executable is lowered, and the verifier is not asked, so the lane's
 // search lowers every candidate and every realization it proposes and
 // keeps the plain lowering. It judges the calls where the lane and its
-// verifier read them: the checked program, every body the lane lowers
-// (a realization among them), and every rewritten body the lane hands the
-// verifier as its reference. The count of calls of a compiler-known
-// library without the mark is zero, and so is the count of marked calls
-// that are none.
+// verifier read them: the checked program, and every body the lane lowers,
+// which is the body its verifier judges the lowering against: a
+// declaration's body as the checker typed it, a rewritten copy of one with
+// the calls a rewrite of the lane wrote into it, a realization the search
+// proposes. The count of calls of a compiler-known library without the
+// mark is zero, and so is the count of marked calls that are none: a
+// marked call whose receiver is a binding, where the checker typed the
+// body, and a marked call of a member the library does not have. A failure
+// names the program, the function, the call and where the call comes from
+// (laneTyped, laneCopied, laneWritten).
 //
 // It takes minutes, so it runs on request:
 //
@@ -630,7 +647,7 @@ func TestLibraryMarkWhereTheNativeLaneReads(t *testing.T) {
 		t.Setenv(name, "")
 	}
 	t.Setenv("OAK_VERIFY_ONLY", "library mark: no function has this name")
-	lane := &laneAudit{seen: map[[2]uintptr]bool{}}
+	lane := &laneAudit{seen: map[[2]uintptr]bool{}, texts: map[string]bool{}}
 	defer asm.ObserveChecked(lane.observe)()
 	checked := &libraryCallAudit{}
 
@@ -694,7 +711,7 @@ func TestLibraryMarkWhereTheNativeLaneReads(t *testing.T) {
 			t.Fatal(err)
 		}
 		lane.mu.Lock()
-		lane.from, lane.held, lane.seen = c.Name, nil, map[[2]uintptr]bool{}
+		lane.from, lane.held, lane.seen, lane.texts = c.Name, nil, map[[2]uintptr]bool{}, map[string]bool{}
 		lane.mu.Unlock()
 		if tree, err := comp.Parse().Get(); err == nil {
 			lane.mu.Lock()
@@ -723,8 +740,11 @@ func TestLibraryMarkWhereTheNativeLaneReads(t *testing.T) {
 	t.Logf("the library, %d packages and the two modules in one program, checked as `oak vet` reads it and as a build does: %d calls of a compiler-known library, each with the mark, and %d through a binding of a library's name; %d bodies lowered in %s",
 		packages, checked.library, checked.own, libraryBodies, libraryTime.Round(time.Second))
 	t.Logf("the corpus: %d cases lowered and %d not (a gate after the front end's, or the lane, refuses them), %d bodies in %s", lowered, refused, lane.bodies-libraryBodies, corpusTime.Round(time.Second))
-	t.Logf("where the native lane reads: %d bodies it lowers, the realizations its search proposes among them, with %d calls of a compiler-known library, each with the mark, and %d calls through a binding; %d rewritten bodies it hands its verifier, with %d calls of a compiler-known library, each with the mark, %d of them written by a rewrite of the lane",
-		lane.bodies, lane.library, lane.own, lane.rewritten, lane.rewrittenLibrary, lane.laneWrote)
+	if lane.rewritten == 0 || lane.afterChecker == 0 {
+		t.Errorf("the observer saw %d bodies the lane hands its verifier in place of a declaration's and %d calls of a library written after the checker: the counts show nothing about the calls a pass writes", lane.rewritten, lane.afterChecker)
+	}
+	t.Logf("where the native lane reads: %d bodies it lowers (%d of them a declaration's body as the checker typed it, %d handed to the verifier as its reference in place of a declaration's), with %d calls of a compiler-known library, each with the mark, and %d calls through a binding; %d of the calls of a library were written after the checker, by the lane's rewrites and the realization search, and marked where they were written",
+		lane.bodies, lane.typed, lane.rewritten, lane.library, lane.own, lane.afterChecker)
 }
 
 // longestLibraryMarkArray is the largest number a source writes between
@@ -814,6 +834,83 @@ func TestRealizationUnderAParameterNamedLikeTheLibrary(t *testing.T) {
 	}
 }
 
+// libraryMarkMappedProgram holds a map the native lane vectorizes: the
+// lane lowers a copy of bump's body in which the loop runs a vector a trip
+// (nativegen/vector_map.go). The copy holds the body's call of arm64.rev32
+// and the calls of simd the rewrite wrote.
+const libraryMarkMappedProgram = `
+bump: (v: [*]u32, k: u32) -> () {
+  m: u32 = arm64.rev32(k)
+  n: u32 = len(v)
+  i: u32 = u32(0)
+  while i < n {
+    v[i] = (v[i] ^ m) + u32(1)
+    i = i + u32(1)
+  }
+}
+
+main: (): i32 {
+  a: [8]u32 = [1, 2, 3, 4, 5, 6, 7, 8]
+  bump(span(&a), u32(0))
+  a[0] == u32(2) && a[7] == u32(9) ? 42 | 1
+}
+`
+
+// libraryMarkMappedBump lowers libraryMarkMappedProgram and returns bump as
+// the lane lowered it, with the rewritten body it hands the verifier.
+func libraryMarkMappedBump(t *testing.T) *asm.Function {
+	t.Helper()
+	t.Setenv("OAKPROOFCACHE", t.TempDir())
+	t.Setenv("OAK_VERIFY_CACHE", "")
+	model, infos := lowerWithInfos(t, "mapped.oak", libraryMarkMappedProgram)
+	for _, fn := range model.AsmFunctions {
+		if fn.Name == "bump" && fn.Signature != nil && fn.Body != nil {
+			return fn
+		}
+	}
+	t.Fatalf("bump carries no rewritten body, so the test shows nothing:\n%s", infos)
+	return nil
+}
+
+// The audit of the native lane names where a call without the mark comes
+// from: a copy of a call of the function's own body that lost the mark, or
+// a call a pass wrote after the checker and did not mark. The body the
+// lane lowers for a vectorized map holds both kinds, each with the mark;
+// the marks are then cleared on it, as a pass that dropped them would
+// leave them.
+func TestTheLaneAuditNamesWhereAnUnmarkedCallComesFrom(t *testing.T) {
+	bump := libraryMarkMappedBump(t)
+	lane := &laneAudit{from: "mapped", seen: map[[2]uintptr]bool{}, texts: map[string]bool{}}
+	lane.observe(bump, true)
+	if len(lane.unmarked) != 0 || len(lane.shadowed) != 0 || lane.bodies != 1 || lane.typed != 0 || lane.rewritten != 1 || lane.afterChecker == 0 {
+		t.Fatalf("the body the lane lowers for bump: %d bodies, %d of them as the checker typed it, %d handed to the verifier, %d calls written after the checker, failures %v %v; want the one rewritten body, with calls the rewrite wrote and no failure", lane.bodies, lane.typed, lane.rewritten, lane.afterChecker, lane.unmarked, lane.shadowed)
+	}
+	walkSyntax(reflect.ValueOf(bump.Signature.Body), func(node any) bool {
+		if call, isCall := node.(*ast.InvocationExpression); isCall && call.CheckedBinding == ast.CallLibrary {
+			call.CheckedBinding = ast.CallUnresolved
+		}
+		return true
+	})
+	lane = &laneAudit{from: "mapped", seen: map[[2]uintptr]bool{}, texts: map[string]bool{}}
+	lane.observe(bump, true)
+	copied, written := 0, 0
+	for _, failure := range lane.unmarked {
+		switch {
+		case !strings.HasPrefix(failure, "mapped: bump: "):
+			t.Errorf("the failure does not name the program and the function: %s", failure)
+		case strings.Contains(failure, "arm64.rev32") && strings.HasSuffix(failure, laneCopied):
+			copied++
+		case strings.Contains(failure, "simd.") && strings.HasSuffix(failure, laneWritten):
+			written++
+		default:
+			t.Errorf("the failure does not say where the call comes from: %s", failure)
+		}
+	}
+	if copied != 1 || written == 0 {
+		t.Errorf("%d failures name a copy of the body's call and %d a call written after the checker, want 1 and the calls of simd; the failures: %v", copied, written, lane.unmarked)
+	}
+}
+
 // A call of the library that a rewrite copies carries the mark where it
 // lands, and one that a rewrite writes is marked where it is written. The
 // source inliner expands a helper before the program is checked, so the
@@ -846,39 +943,7 @@ main: (): i32 = twice(u32(41)) == u32(16777258) ? 42 | 1
 		}
 	})
 	t.Run("the native lane's rewrite", func(t *testing.T) {
-		t.Setenv("OAKPROOFCACHE", t.TempDir())
-		t.Setenv("OAK_VERIFY_CACHE", "")
-		// The map is vectorized: the lane lowers a copy of the body in
-		// which the loop runs a vector a trip (nativegen/vector_map.go).
-		// The copy holds the body's call of arm64.rev32 and the calls of
-		// simd the rewrite wrote.
-		const mapped = `
-bump: (v: [*]u32, k: u32) -> () {
-  m: u32 = arm64.rev32(k)
-  n: u32 = len(v)
-  i: u32 = u32(0)
-  while i < n {
-    v[i] = (v[i] ^ m) + u32(1)
-    i = i + u32(1)
-  }
-}
-
-main: (): i32 {
-  a: [8]u32 = [1, 2, 3, 4, 5, 6, 7, 8]
-  bump(span(&a), u32(0))
-  a[0] == u32(2) && a[7] == u32(9) ? 42 | 1
-}
-`
-		model, infos := lowerWithInfos(t, "mapped.oak", mapped)
-		var bump *asm.Function
-		for _, fn := range model.AsmFunctions {
-			if fn.Name == "bump" && fn.Signature != nil && fn.Body != nil {
-				bump = fn
-			}
-		}
-		if bump == nil {
-			t.Fatalf("bump carries no rewritten body, so the test shows nothing:\n%s", infos)
-		}
+		bump := libraryMarkMappedBump(t)
 		audit := auditLibraryCallsOf(bump.Signature, bump.Body, nil, func(*ast.InvocationExpression) string {
 			return "in the rewritten body the native lane hands its verifier"
 		})
