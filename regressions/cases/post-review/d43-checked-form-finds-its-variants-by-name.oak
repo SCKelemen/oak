@@ -1,0 +1,40 @@
+// A checked form is the variant `Ok` of the program's Result when the value
+// is in range and its variant `Err` when it is not, whichever of the two
+// the declaration lists first, and the `Err` holds the variant `Overflow`
+// of Overflow, whatever stands beside it. Found after the review, by the
+// audit of name tables: each lane chose the variants in its own way. The C
+// backend took the variant that holds the target for success and, of
+// Overflow, the first variant that holds nothing, so this program was built
+// with `Underflow` in its `Err`. The interpreter took the first variant of
+// Result for success, and both provers refuted that a value in range is
+// `Ok`: that half is another change's, and this case holds the compiled
+// lanes.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// probe: fixes/probes/batch8/name-tables/probes/well-known/result_err_first.oak
+// probe: fixes/probes/batch8/name-tables/probes/well-known/arith_err_first.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Overflow: type = | Underflow | Overflow
+
+Result[T, E]: type = Err: E | Ok: T
+
+// 1 for a value in range, 2 for Err(Overflow), 3 for Err(Underflow).
+narrowed: (x: u32): u32 = u8_checked_u32(x) ?
+  | .Ok(v) => u32(1)
+  | .Err(e) => (e ? | .Overflow => u32(2) | .Underflow => u32(3))
+
+added: (x: u8): u32 = u8_checked_add(x, u8(1)) ?
+  | .Ok(v) => u32(1)
+  | .Err(e) => (e ? | .Overflow => u32(2) | .Underflow => u32(3))
+
+from_float: (x: f64): u32 = u8_checked_f64(x) ?
+  | .Ok(v) => u32(1)
+  | .Err(e) => (e ? | .Overflow => u32(2) | .Underflow => u32(3))
+
+main: (): i32 {
+  in_range: Bool = narrowed(u32(5)) == u32(1) && added(u8(5)) == u32(1) && from_float(5.0) == u32(1)
+  out_of_range: Bool = narrowed(u32(300)) == u32(2) && added(u8(255)) == u32(2) && from_float(300.0) == u32(2)
+  in_range && out_of_range ? 42 | 1
+}
