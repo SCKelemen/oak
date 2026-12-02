@@ -709,7 +709,13 @@ declared in the body, a parameter. The emitted symbol is the flat
 spelling's, `oak_max_u32`, as it was, and a message names the instance as
 the source applies the template. An instance of a generic function
 declared inside a body, and one of a template of another package, have
-such a name already (`0in<n>_…`, `path__…`). The template
+such a name already (`0in<n>_…`, `path__…`). The spelling is made from
+the name the program gave the function: a generic function declared
+under a builtin's name, or with a body under a layout query's, is
+compiled under `0fn_<name>` (`83-modules.md` §3.4), and the instance of
+`len[T]` at `u32` is `0spec_len_u32` with the symbol `oak_len_u32`, so a
+function `len_u32` of the package, or another instance of that spelling,
+is told from it as from any other, by the rule below. The template
 and its ordered arguments identify an instance. A nominal refinement is a
 distinct argument from its base. If two instances share a flat spelling
 because a name contains an underscore, the compiler gives the second
