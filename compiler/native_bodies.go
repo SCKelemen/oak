@@ -453,7 +453,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// its spelling with another of the build they say its internal name
 	// beside the spelling (tellUnitApart), once they are all made: when
 	// the next function starts, and after the last.
-	printed := printedNames(namesOf(asWritten))
+	printed := printedNames(sortedFunctionNames(asWritten))
 	lineOf, since := "", 0
 	finishLines := func() {
 		if lineOf != "" {

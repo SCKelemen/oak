@@ -109,8 +109,8 @@ func printedReport(report *opt.Report, printed func(string) string) string {
 	return shown.String()
 }
 
-// namesOf are the names of the functions of a build, in order.
-func namesOf(functions map[string]*ast.FunctionStatement) []string {
+// sortedFunctionNames are the names of the functions of a build, in order.
+func sortedFunctionNames(functions map[string]*ast.FunctionStatement) []string {
 	names := make([]string, 0, len(functions))
 	for name := range functions {
 		names = append(names, name)
