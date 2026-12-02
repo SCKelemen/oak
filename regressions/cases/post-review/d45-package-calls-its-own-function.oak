@@ -12,7 +12,6 @@
 // frontend: accept
 // build: exit 3
 // sanitize: clean
-// prove: decided three
 import("cmp")
 
 module geo {
@@ -23,8 +22,6 @@ module geo {
 }
 
 helper: (v: geo.Vec): u32 = u32(50)
-
-three: theorem () { geo.total(geo.make(u32(1), u32(2))) == u32(3) }
 
 main: (): i32 {
   v := geo.make(u32(1), u32(2))

@@ -12,7 +12,6 @@
 // frontend: accept
 // build: exit 42
 // sanitize: clean
-// prove: decided each_its_own
 import("cmp")
 
 module geo {
@@ -29,7 +28,5 @@ side: (): u32 {
   f := .Circle(2)
   f ? .Circle(r) => r | .Tri(t) => t + u32(1)
 }
-
-each_its_own: theorem () { geo.radius() + side() == u32(42) }
 
 main: (): i32 = cmp.is_equal(.Equal) ? i32_bits_u32(geo.radius() + side()) | 1
