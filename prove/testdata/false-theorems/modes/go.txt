@@ -20,6 +20,10 @@ array_store_changes_element                  file     refuted
 array_store_changes_element                  package  refuted
 bound_off_by_one                             file     refuted
 bound_off_by_one                             package  refuted
+builtin_name_in_body                         file     refuted
+builtin_name_in_body                         package  refuted
+builtin_name_in_body_true                    file     decided
+builtin_name_in_body_true                    package  decided
 const_u64_compare                            file     refuted
 const_u64_compare                            package  refuted
 const_u64_divide                             file     refuted
@@ -454,6 +458,10 @@ quant_trapping_array_body                    file     open
 quant_trapping_array_body                    package  open
 record_equality_needs_every_field            file     refuted
 record_equality_needs_every_field            package  refuted
+record_function_in_two_bodies                file     refuted
+record_function_in_two_bodies                package  refuted
+record_function_in_two_bodies_true           file     decided
+record_function_in_two_bodies_true           package  decided
 record_swap_is_not_identity                  file     refuted
 record_swap_is_not_identity                  package  refuted
 recursion_factorial_wraps_to_zero            file     refuted

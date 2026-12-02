@@ -17,6 +17,8 @@
 array_param_sum_wraps                        file     refuted
 array_store_changes_element                  file     open
 bound_off_by_one                             file     refuted
+builtin_name_in_body                         file     open
+builtin_name_in_body_true                    file     open
 const_u64_compare                            file     refuted
 const_u64_divide                             file     refuted
 context_conditional_complement               file     refuted
@@ -234,6 +236,8 @@ quant_nested_false                           file     refuted
 quant_shallow_false                          file     refuted
 quant_trapping_array_body                    file     open
 record_equality_needs_every_field            file     refuted
+record_function_in_two_bodies                file     open
+record_function_in_two_bodies_true           file     open
 record_swap_is_not_identity                  file     refuted
 recursion_factorial_wraps_to_zero            file     open
 refine_construct_trap                        file     open
