@@ -1607,7 +1607,7 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
           // A declaration the parser skipped keeps its name from the
           // builtins below (raw_skipped); the Go serializer refuses a call
           // to a generic or otherwise unserializable function alike.
-          raw_skipped(rx, raw, name) ? { sr_fail(s, w, u32(202)) } | {
+          raw_skipped(rx, raw, name) ? { sr_fail(s, w, u32(203)) } | {
           (is_name(nm, u64(0x77656976), u64(0), u32(4)) || is_name(nm, u64(0x6E617073), u64(0), u32(4))) ? {
             // view(&local): an alias of an array symbol's leaves; span(&local)
             // the same alias, writable (word b = 1): the lowering writes

@@ -16,7 +16,7 @@ import (
 // (`--cross none`) refuted what the program makes true and decided its
 // negation. The raw table now carries the names the skipped declarations
 // claim, and the serializer (prove/solver/syntax.oak raw_skipped, reason
-// 202) and the Lean projection (reason 937) refuse a call to one, as the
+// 203) and the Lean projection (reason 937) refuse a call to one, as the
 // Go serializer refuses a call to a generic function. Each program runs
 // first: it is the program's function, not the builtin, that main calls.
 func TestOakSkippedDeclarationKeepsItsName(t *testing.T) {
@@ -57,8 +57,8 @@ func TestOakSkippedDeclarationKeepsItsName(t *testing.T) {
 			_, text := oak(t, "prove", "--solver", "self", "--cross", "none", "--lean", filepath.Join(dir, "Skipped.lean"), path)
 			got := rows(text)
 			for _, name := range []string{"holds", "fails"} {
-				if !strings.HasPrefix(got[name], "open ") || !strings.Contains(got[name], "(reason 202)") {
-					t.Errorf("--solver self: want %s open with reason 202, got %q in:\n%s", name, got[name], text)
+				if !strings.HasPrefix(got[name], "open ") || !strings.Contains(got[name], "(reason 203)") {
+					t.Errorf("--solver self: want %s open with reason 203, got %q in:\n%s", name, got[name], text)
 				}
 			}
 			if !strings.Contains(text, "not projected (first reason 937)") {
