@@ -319,7 +319,12 @@ root, as the rule below says, and in no other package: `abs(x)` in an
 imported package, the standard library's `math` among them, is the
 intrinsic, or a binding of that package. The same holds for a binding of
 the root spelled like a compiler-known library: `c.Int(x)` in an imported
-package is the library's.
+package is the library's. It holds for the spliced bootstrap library too
+(section 9), which is a package of its own beside the root: under a
+program's `is_nan`, of whatever form, the testing library's `is_nan(a)` is
+the intrinsic, and under a program's `c` its `c.UInt32(id)` is the
+library's. The program's declaration is the program's alone; it is never
+refused for what the library wrote, nor in the library's file.
 
 A variant named by its label alone, where no type is expected, names a
 variant of a sum type of the package that writes it, or of the prelude
@@ -824,10 +829,13 @@ the internal name `0fn_<name>` (section 3.4). The type checker, borrow
 checker, discipline analysis, lowering, and backend never see an import.
 A function or a binding of the root that is spelled like a floating-point
 intrinsic or like a compiler-known library (`c`, `arm64`, `simd`) takes
-the internal name too where another package writes the spelling: such a
-name steps aside for a binding wherever a stage finds one (`20-types.md`
-§11.3.5, `92-ffi.md` §2), and under its own name the root's would be
-found from every package.
+the internal name too where another package writes the spelling, or where
+the spliced bootstrap library calls the intrinsic or names a member of the
+library: such a name steps aside for a binding wherever a stage finds one
+(`20-types.md` §11.3.5, `92-ffi.md` §2), and under its own name the
+root's would be found from every package and from the library. A file
+compiled alone is the root of its program, and the rule is the same for
+it (`compiler/stdlib.go`).
 
 Because the root keeps its names, they are the one part of the flat program
 that another package's source could spell. So in every package but the
@@ -1023,6 +1031,15 @@ for the fluent byte builder of `buffer`). An identifier written in source
 text is never resolved through it: with `import("bytes")`, neither
 `range_fits` nor `bytes_range_fits` names anything in the importer
 (`OAK-M0117`, section 3.4). Only `import(std)` provides flat names.
+
+**What the spliced library names.** The spliced text is a package of its
+own for scope (section 7): it names its own declarations and the
+language's builtins, and never a declaration of the program. A float
+intrinsic it calls (`is_nan` in the testing library) and a compiler-known
+library it names a member of (`c` there, `simd` in the flat prelude) are
+the language's whatever the program declares under those names, as a
+function, a generic function or a binding (section 3.4); such a
+declaration reserves nothing and is no conflict.
 
 **What the core prelude reserves.** The core prelude is spliced unqualified
 into any program that loads a library package, so its declarations are in

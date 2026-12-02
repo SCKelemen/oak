@@ -2299,7 +2299,12 @@ func unqualifiedNamesOf(root *loadedPackage) map[string]bool {
 		if _, renamed := root.Renames[name]; renamed {
 			continue
 		}
-		if builtinTypeName(name) || typechecker.CompilerKnownLibrary(name) || typechecker.FloatIntrinsicName(name) {
+		// A member that stands under the internal spelling already is
+		// under no spelling a source writes.
+		if _, internal := ast.BuiltinShadowed(name); internal {
+			continue
+		}
+		if builtinTypeName(name) || stepsAside(name) {
 			continue
 		}
 		names[name] = true
