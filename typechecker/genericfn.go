@@ -802,11 +802,19 @@ func (tc *TypeChecker) valueSatisfiesContract(ident *ast.Identifier, name string
 // docs/spec/20-types.md section 11.2): nothing a program declares, and no
 // builtin, has it. A spelling that begins with a digit is the compiler's
 // already, the instance of a generic function declared in a body
-// (ast.LocalTemplateName), and one that holds `__` is a package member's
-// or a generated one, which no package can declare
-// (docs/spec/83-modules.md section 7).
+// (ast.LocalTemplateName). So is the spelling of an instance of another
+// package's function, which holds that package's `__`: no package can
+// declare such a name, and a single file that imports one is held to that
+// too (docs/spec/83-modules.md section 7). The generated spelling, which
+// an instance takes when a declaration owns its flat one, begins with
+// `__` and gets the name like the flat one: a single file that imports
+// nothing is not held to the reservation, and a function it declared in a
+// body under that spelling took the instance's call.
 func instanceSymbol(spelling string) string {
-	if spelling == "" || (spelling[0] >= '0' && spelling[0] <= '9') || strings.Contains(spelling, modules.Separator) {
+	if spelling == "" || (spelling[0] >= '0' && spelling[0] <= '9') {
+		return spelling
+	}
+	if strings.Contains(spelling, modules.Separator) && !strings.HasPrefix(spelling, modules.SpecializationPrefix) {
 		return spelling
 	}
 	return ast.InstanceName(spelling)

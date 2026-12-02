@@ -713,3 +713,67 @@ func TestAnInstanceKeepsItsSpellingInCAndInAMessage(t *testing.T) {
 		t.Errorf("the diagnostic does not name the instance as the source applies the template:\n%s", message)
 	}
 }
+
+// The binder the checker renames is renamed in its own scope and nowhere
+// else. A helper that calls the builtin is not spliced into a caller that
+// declares the builtin's name (inline.go), so the call it makes stays the
+// builtin's when the caller's binder, whose type the checker inferred,
+// takes the name for the rest of its scope: 3 and 99 here, and the
+// truncation of 300 beside the binder's function of 0.
+func TestAHelpersBuiltinIsNotTheCallersBinder(t *testing.T) {
+	for name, program := range map[string]struct {
+		want int
+		body string
+	}{
+		"a local with an inferred type": {102, `other: (x: [3]u8): u32 = u32(99)
+
+count: (v: [3]u8): u32 = len(v)
+
+f: (): u32 {
+  a: [3]u8 = [1, 2, 3]
+  len := other
+  count(a) + len(a)
+}
+`},
+		"the binder of an arm": {45, `Fn: type = None | Some: (u32) -> u32
+
+inc: (x: u32): u32 = x + u32(1)
+
+low: (x: u32): u32 = u32(u8_trunc_u32(x))
+
+g: (o: Fn): u32 = o ? .Some(u8_trunc_u32) => low(u32(300)) + u8_trunc_u32(u32(0)) | .None => u32(0)
+
+f: (): u32 = g(.Some(inc))
+`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cell := instanceCell{want: program.want, files: instanceProgram(program.want, program.body)}
+			interpreted, compiled := instanceOutcome(t, cell.compilation(t), true)
+			if want := fmt.Sprint(program.want); interpreted != want || compiled != want {
+				t.Errorf("the interpreter: %s, the C lane: %s, and the source gives %s\n%s", interpreted, compiled, want, cell.files["cell.oak"])
+			}
+		})
+	}
+}
+
+// An instance whose flat spelling a declaration of the package owns takes
+// a generated spelling, which holds `__` (typechecker/mono.go). No package
+// can declare such a name (OAK-M0108, docs/spec/83-modules.md section 7),
+// but a single file that imports nothing is not held to the reservation,
+// and a function it declared in a body under the generated spelling took
+// the instance's call: 51 for 1. The instance has a name of its own under
+// that spelling too.
+func TestAnInstanceUnderItsGeneratedSpellingIsNotTheBodysFunction(t *testing.T) {
+	cell := instanceCell{want: 1, files: instanceProgram(1, instanceSame+`same_u32: (x: u32): u32 = x + u32(100)
+
+f: (): u32 {
+  __oak_spec__same__u32__: (x: u32): u32 = x + u32(50)
+  same(u32(1))
+}
+`)}
+	interpreted, compiled := instanceOutcome(t, cell.compilation(t), true)
+	if interpreted != "1" || compiled != "1" {
+		t.Errorf("the interpreter: %s, the C lane: %s, and the call is of the instance, which gives 1\n%s", interpreted, compiled, cell.files["cell.oak"])
+	}
+}

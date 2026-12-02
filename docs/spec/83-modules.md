@@ -810,8 +810,9 @@ never spell — or capture — an internal name. `0fn_<name>` begins with a
 digit, which no identifier does, and has no `__`, so it is neither a user's
 name nor a package member's; so does `0in<n>_<name>`, the name the checker
 keeps a generic function declared inside a body under, and
-`0spec_<name>_<arguments>`, the name it keeps an instance of a generic
-function of the root package under (`20-types.md` §11.2). The suffix reservation likewise
+`0spec_<spelling>`, the name it keeps an instance of a generic function
+under where the instance's spelling holds no package's `__`
+(`20-types.md` §11.2). The suffix reservation likewise
 keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
 internal spelling.
