@@ -50,8 +50,9 @@ func proofEnvironment(model *compiler.SemanticModel) (*object.Environment, error
 				variable = codegen.VariableGlobalValues(model.Tree.Root)
 			}
 			_, target := typechecker.TargetConstantCall(decl.Value)
+			checked := model.TypeChecker.Env().CheckedDeclarationType(decl)
 			if variable[decl.Name.Value] || decl.Measured != nil || target || decl.Section != "" || decl.Threadgroup ||
-				typechecker.ContainsAtomicStorage(model.TypeChecker.Env().CheckedDeclarationType(decl)) {
+				typechecker.ContainsAtomicStorage(checked) || selectsStaticStorage(checked) {
 				problem := &object.Error{Message: fmt.Sprintf("package state %s is not quantified by the finite decider", decl.Name.Value)}
 				unavailable[problem] = true
 				env.Set(decl.Name.Value, problem)
@@ -82,6 +83,22 @@ func proofEnvironment(model *compiler.SemanticModel) (*object.Environment, error
 		}
 	}
 	return env, nil
+}
+
+// selectsStaticStorage reports a global that is a span. A span over a list
+// literal selects static storage of its own (docs/spec/90-backend.md
+// section 6a), and every function it is handed to may store through it:
+// no statement writes the global, so it is not a variable global, and yet
+// what a theorem reads through it is the state the calls before left. It
+// is package state as a global some statement assigns is. A span of a named
+// global is package state twice over: the borrow makes that global
+// variable, and the span's initializer reads it.
+//
+// A view is read-only, and a global aggregate that holds a borrow of a
+// literal is refused where borrows are checked (OAK-B0109).
+func selectsStaticStorage(checked typechecker.Type) bool {
+	array, isArray := checked.(*typechecker.ArrayType)
+	return isArray && array.IsSpan
 }
 
 // loadStatement evaluates one top-level statement of the package under the

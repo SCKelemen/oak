@@ -63,7 +63,7 @@ SR_POOL_WORDS: u32 = 32768
 SR_FRAMES: u32 = 4096
 SR_ACC: u32 = 16384
 SR_TSTACK: u32 = 128
-SR_FRAME_WORDS: u32 = 16
+SR_FRAME_WORDS: u32 = 18
 SR_TYPE_WORDS: u32 = 12
 SR_TS_WORDS: u32 = 8
 
@@ -935,6 +935,38 @@ sr_add_symbol: (s: Ser, w: [*]u32, f: u32, name: u32, typ: u32): u32 {
   n
 }
 
+// sr_bind_arm binds a match arm's binder (the match's frame at at). A
+// binder spelled like a symbol bound before the match, a local or a
+// parameter, shadows it in the arm alone: it takes a fresh symbol, and the
+// outer one is hidden until the arm ends (sr_unbind_arm), so a use after
+// the match reads the outer value again. It shared the outer symbol, so
+// `o ? .Some(x) => x | .None => 0` beside a local x overwrote the local.
+// Any other binder is sr_bind's. asm/syntax.go match binds the same way,
+// so the two tables agree.
+sr_bind_arm: (s: Ser, w: [*]u32, at: u32, f: u32, name: u32, typ: u32): u32 {
+  found: u32 = sr_find_symbol(s, w, f, name)
+  (found != NONE && found < w[at + u32(16)]) ? {
+    fresh: u32 = sr_add_symbol(s, w, f, name, typ)
+    sr_failed(s, w) ? { } | {
+      w[ssym_at(s, f, found)] = NONE
+      w[at + u32(17)] = found
+    }
+    fresh
+  } | { sr_bind(s, w, f, name, typ) }
+}
+
+// sr_unbind_arm ends the arm's shadowing (sr_bind_arm): the binder's
+// symbol hidden, the outer one's name back.
+sr_unbind_arm: (s: Ser, w: [*]u32, at: u32, f: u32): () {
+  outer: u32 = w[at + u32(17)]
+  binder: u32 = w[at + u32(14)]
+  (outer != NONE && binder != NONE) ? {
+    w[ssym_at(s, f, outer)] = w[ssym_at(s, f, binder)]
+    w[ssym_at(s, f, binder)] = NONE
+  } | { }
+  w[at + u32(17)] = NONE
+}
+
 // sr_bind is a match arm's binding: an existing symbol retyped, else new.
 sr_bind: (s: Ser, w: [*]u32, f: u32, name: u32, typ: u32): u32 {
   found: u32 = sr_find_symbol(s, w, f, name)
@@ -1105,6 +1137,10 @@ sr_push_match: (s: Ser, w: [*]u32, node: u32, f: u32, value: Bool, expected: u32
   w[at + u32(5)] = value ? { u32(1) } | { u32(0) }
   w[at + u32(7)] = NONE
   w[at + u32(15)] = expected
+  // The symbols bound before the match, and no binder shadowing one
+  // (sr_bind_arm).
+  w[at + u32(16)] = sf_word(s, w, f, u32(4))
+  w[at + u32(17)] = NONE
 }
 
 // Cond3 is a Bool conditional's arms (boolConditional in asm/verify.go).
@@ -1182,7 +1218,12 @@ float_intrinsic_code: (nm: Name16): u32 {
   is_name(nm, u64(0x74727173), u64(0), u32(4)) ? { FI_SQRT } | {
   is_name(nm, u64(0x616D66), u64(0), u32(3)) ? { FI_FMA } | {
   is_name(nm, u64(0x6D756E5F6E696D), u64(0), u32(7)) ? { FI_MIN_NUM } | {
-  is_name(nm, u64(0x6D756E5F78616D), u64(0), u32(7)) ? { FI_MAX_NUM } | { NONE } } } } } } } } } } } } }
+  is_name(nm, u64(0x6D756E5F78616D), u64(0), u32(7)) ? { FI_MAX_NUM } | {
+  is_name(nm, u64(0x726F6F6C66), u64(0), u32(5)) ? { FI_FLOOR } | {
+  is_name(nm, u64(0x6C696563), u64(0), u32(4)) ? { FI_CEIL } | {
+  is_name(nm, u64(0x636E757274), u64(0), u32(5)) ? { FI_TRUNC } | {
+  is_name(nm, u64(0x646E756F72), u64(0), u32(5)) ? { FI_ROUND } | {
+  is_name(nm, u64(0x76655F646E756F72), u64(0x6E65), u32(10)) ? { FI_ROUND_EVEN } | { NONE } } } } } } } } } } } } } } } } } }
 }
 
 // float_intrinsic_arity is a code's argument count (asm/syntax.go
@@ -1191,14 +1232,6 @@ float_intrinsic_arity: (code: u32): u32 {
   code == FI_FMA ? { u32(3) } | {
     (code == FI_COPYSIGN || code == FI_TOTAL_ORDER || code == FI_MIN || code == FI_MAX || code == FI_MIN_NUM || code == FI_MAX_NUM) ? { u32(2) } | { u32(1) }
   }
-}
-
-// other_float_intrinsic: a float intrinsic outside the lowering's subset
-// (typechecker.FloatIntrinsicName less the codes above: the rounding
-// intrinsics).
-other_float_intrinsic: (nm: Name16): Bool {
-  is_name(nm, u64(0x726F6F6C66), u64(0), u32(5)) || is_name(nm, u64(0x6C696563), u64(0), u32(4)) || is_name(nm, u64(0x636E757274), u64(0), u32(5)) ||
-  is_name(nm, u64(0x646E756F72), u64(0), u32(5)) || is_name(nm, u64(0x76655F646E756F72), u64(0x6E65), u32(10))
 }
 
 // conversion_primitive: a name of the conversion grammar's primitive set
@@ -1580,7 +1613,6 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
             w[at + u32(8)] = u32(0)
             w[at + u32(2)] = CP_FLOAT_FIRST
           } | {
-            other_float_intrinsic(nm) ? { sr_fail(s, w, u32(112)) } | {
             arith: Arith = arithmetic_form(rx, raw, name)
             arith.ok ? {
               // A saturating or trapping operation: both operands at the
@@ -1615,7 +1647,7 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
                   sr_push_typed(s, w, rl_item(rx, raw, args, u32(0)), f, source_t)
                 }
               }
-            } }
+            }
           } } } }
         }
       }
@@ -2306,7 +2338,8 @@ step_match_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
         w[at + u32(13)] = ret
         match_push_body(s, w, rx, raw, at, rl_item(rx, raw, arms, (i - u32(1)) * u32(2) + u32(1)))
       } | {
-        // The body: the arm's four words.
+        // The body: the arm's four words, the arm's shadowing ended.
+        sr_unbind_arm(s, w, at, f)
         acc_push(s, w, w[at + u32(12)])
         acc_push(s, w, w[at + u32(13)])
         acc_push(s, w, w[at + u32(14)])
@@ -2339,7 +2372,7 @@ step_match_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
                     is_underscore(rx, raw, rn_a(rx, raw, payload)) ? { } | {
                       ve: u32 = sr_variant_entry(s, w, st, vi)
                       pt: u32 = w[s.variants_at + ve * u32(4) + u32(1)]
-                      pt == NONE ? { sr_fail(s, w, u32(144)) } | { w[at + u32(14)] = sr_bind(s, w, f, rn_a(rx, raw, payload), pt) }
+                      pt == NONE ? { sr_fail(s, w, u32(144)) } | { w[at + u32(14)] = sr_bind_arm(s, w, at, f, rn_a(rx, raw, payload), pt) }
                     }
                   } | { sr_fail(s, w, u32(145)) }
                 }
@@ -2360,7 +2393,7 @@ step_match_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
           is_underscore(rx, raw, rn_a(rx, raw, pat)) ? { } | {
             !is_sum ? { sr_fail(s, w, u32(147)) } | {
               w[at + u32(12)] = PAT_BINDING
-              w[at + u32(14)] = sr_bind(s, w, f, rn_a(rx, raw, pat), st)
+              w[at + u32(14)] = sr_bind_arm(s, w, at, f, rn_a(rx, raw, pat), st)
             }
           }
           sr_failed(s, w) ? { } | { match_push_body(s, w, rx, raw, at, body) }

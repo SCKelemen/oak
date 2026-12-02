@@ -831,7 +831,10 @@ from the solver and the arithmetic used to split a record rank. Package state
 is an additional input to a theorem that accesses it (95-extraction.md §3).
 The finite interpreter enumerates explicit parameters and can read fixed
 globals. Access to mutable package storage or a host measurement leaves
-that evaluation open. The Lean statement takes the incoming package state
+that evaluation open. A top-level span over a list literal is mutable
+package storage, though no statement assigns the global: the literal is
+static storage (`90-backend.md` §6a), and every function the span is
+handed to may store through it. The Lean statement takes the incoming package state
 as parameters and checks the Boolean result of a state update. A theorem
 outside the lowering's subset keeps the interpreter. Direction
 (§6): the extent facts (`50-borrowing.md`) decide a linear fragment inside
@@ -1115,8 +1118,9 @@ forms of the checked arithmetic family below 64-bit products; conversions,
 the saturating row between integers among them; the scalar
 instruction functions; the total float operations, comparisons,
 classifiers, `total_order`, `min`, and `max`, and the operation terms —
-`+ - * /`, `sqrt`, `fma`, `min_num`/`max_num`, `f32(x)`/`f64(x)`, the
-`_round_`, `_trunc_`, and `_saturating_` rows — as uninterpreted values
+`+ - * /`, `sqrt`, `fma`, `min_num`/`max_num`, `floor`, `ceil`, `trunc`,
+`round`, `round_even`, `f32(x)`/`f64(x)`, the `_round_`, `_trunc_`, and
+`_saturating_` rows — as uninterpreted values
 the solver keys by operation and operand bits (kind 6 of the problem
 table), folded to their IEEE value over known operand bits exactly as the
 Go constructor folds them, and in a theorem with a fresh leaf for the

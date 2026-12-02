@@ -5,6 +5,8 @@
 *.test
 /.zig-cache/
 verify_golden
+/cmd/generate_golden/generate_golden
+/lib/net/native/liboaknet.a
 spec/lean/.lake/
 spec/lean/lake-manifest.json
 

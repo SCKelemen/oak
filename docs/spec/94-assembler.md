@@ -2884,6 +2884,44 @@ the key's walk of the syntax is taken once a function for the candidate
 search, and the Oak side's lookups are map reads. The gain is where the declined forms occur, which
 the differential and the tests above hold, not in the prelude.
 
+**A pattern binder that shadows a local (2026-12-01; `asm/verify.go`,
+`matchArms`, `selectMatch`).** A match arm's binder is in scope in its arm
+only. Where it has the name of a local of the enclosing body, the arm
+cannot read or write that local, so the local leaves the arm with the value
+it entered with. The verifier's reading of the Oak body took the state at
+the end of each arm with the binder still bound, and merged the payload
+into the outer local where the arms join: after `x: u32 = 1` and
+`o ? .Some(x) => x | .None => 0`, it read `x` as the payload on the `Some`
+path. That misreading refused correct machine code on the native lane
+("disagrees with its Oak body") and, through the same lowering, gave
+`oak prove` a wrong verdict in both directions on a theorem over such a
+body. The arm's outcome for the binder's name is now the outer local's
+value at the arm's entry, or nothing when there is no outer local.
+`compiler/e2e_native_binder_shadow_test.go` holds four bodies: a value
+match, a match whose other arm writes the local, a binder of another kind
+than the local, and two matches reusing the binder. The serializer for the
+Oak-side solver (`asm/syntax.go`, `bind`) binds by its own table and is not
+changed here.
+
+**Labels and call targets (2026-12-01; `nativegen/nativegen.go`,
+`newLabel`; `asm/check.go` and `asm/rv64_check.go`, `enterLabel`).** A
+body's labels and the symbols it calls or transfers to share one name
+space in the object, and the encoder resolves a name to a label of the
+body before a symbol (`asm/encode.go`). The seam checker and the verifier
+read `bl head_1` as a call of the function `head_1`. With a program
+function of that name and a generated label `head_1` in the caller, the
+encoder emitted a jump into the caller's own body: the build succeeded,
+every body was judged against the call, and the program did not return.
+Two rules close it. The generator never spells a label as a function of
+the program (it takes the next number). The seam checker refuses, on both
+architectures, a body with a label that has the name of an Oak-visible
+function other than the body itself, so a hand-written unit and any other
+producer of labels fail closed. Symbols outside the program's functions
+(the runtime's, data) are not covered by the first rule; the second covers
+the ones the checker is given as Oak-visible, and no others.
+`compiler/e2e_native_label_names_test.go` and the "label named as a
+function" row of `asm.TestCheckerRejections` hold the two rules.
+
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
 vector stores: a `str qN` (or `dN`) through a span base — indexed,
@@ -6115,6 +6153,24 @@ preserves NZCV. Both successors require a fresh flag producer before
 reusing facts from this comparison. The decoded-word theorem
 `Oak.AArch64ZeroBranch.checked_step` relates the target and fall-through
 PCs to the source condition for every input word and flag state.
+
+The verifier spells the two sides of such a guard alike (2026-12-02;
+`asm/verify.go`, `cmpTerm`, `unsignedOrderZeroTest`). The branch records
+its condition as the zero test, `x ne 0` or `x eq 0`; the Oak body's
+`x > 0` was lowered to the unsigned order `x hi 0`. Where a proof pairs
+the two sides by their spelling (the conditions selecting between a loop's
+memory and the entry's in the trap-domain obligations), the two did not
+meet, and a body proven before the direct branch was left as evidence
+("loop 1 body trap-domain obligation is not proven", `sat_heap_up`).
+`cmpTerm` now builds an unsigned order against a constant zero as the zero
+test it equals at every width: `x hi 0` and `0 lo x` as `x ne 0`,
+`x ls 0` and `0 hs x` as `x eq 0` (`positive_iff_nonzero` in
+`Oak.AArch64ZeroBranch`; `asm.TestUnsignedOrderAgainstZeroIsTheZeroTest`
+checks the identity on every 8-bit value). Signed orders, orders against
+another constant, and the flags of another operation keep their spelling.
+This repairs the spelling only: proofs the direct branch lost to a work
+budget (the literal stream's `feed_prepared` and
+`verify_first_neon_abi`) are not recovered by it.
 
 **Condition selection (2026-09-15, AArch64 lane).** Four selections in
 the lowering of conditions and compares, each the mechanical layer's

@@ -1,0 +1,37 @@
+// A span over a list literal whose elements are an instance of a generic
+// sum type selects one storage as any span over a literal does: the store
+// a function makes through the span it was handed is read through the
+// binding, and the program returns 9. The checker stamps the shape of its
+// context on a literal, and does not spell this element type, so the
+// literal reaches the interpreter without a shape (docs/spec/90-backend.md
+// section 6a). Found after the review, with D33: the interpreter kept the
+// literal as an array and copied it at the call, and `oak prove` decided
+// `copied` and refuted `stored`.
+// finding: library-language-requests-2026-11 D37
+// roadmap: B4
+// frontend: accept
+// build: exit 9
+// sanitize: clean
+// prove: decided stored
+// prove: refuted copied
+Opt[T]: type = Some: T | None
+
+put: (s: [*]Opt[u8]) {
+  s[1] = .Some(u8(9))
+}
+
+f: (): u8 {
+  x: Opt[u8] = .Some(u8(1))
+  y: Opt[u8] = .None
+  t: [*]Opt[u8] = [x, y]
+  put(t)
+  t[1] ? | .Some(v) => v | .None => u8(0)
+}
+
+copied: theorem () { f() == u8(0) }
+
+stored: theorem () { f() == u8(9) }
+
+main: (): i32 {
+  i32_bits_u32(u32(f()))
+}

@@ -2,6 +2,7 @@ package asm
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/bits"
 	"sort"
@@ -44,6 +45,10 @@ type Decision struct {
 	// the decision can be replayed by the Oak solver (ExportProblem).
 	Order string
 	Nodes int
+	// Witness is a witness pass's refuting input, by parameter name
+	// (witnessRefutation), so a caller can hold the refutation, which
+	// reads this lowering's terms, to an evaluation of the program.
+	Witness map[string]uint64
 }
 
 // loweredTheorem is a theorem in the decider's term language: the claim
@@ -762,7 +767,7 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 				return Decision{}, false
 			}
 			if fires, known := lowered.settled(trap, env, val); known && fires != 0 {
-				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats()))}, true
+				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, lowered.leafFormats())), Witness: maps.Clone(env)}, true
 			}
 		}
 		if claimHasApplication {
@@ -775,7 +780,7 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 			return Decision{}, false
 		}
 		if holds, known := lowered.settled(t, env, val); known && holds != 1 {
-			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats())}, true
+			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, lowered.leafFormats()), Witness: maps.Clone(env)}, true
 		}
 	}
 	return Decision{}, false

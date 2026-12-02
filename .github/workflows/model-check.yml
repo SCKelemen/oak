@@ -20,7 +20,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
 
 jobs:
   remap:
@@ -30,7 +30,7 @@ jobs:
       run:
         working-directory: spec/stateright
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install 1.91.1 --profile minimal --component rustfmt --component clippy
       - name: Fetch exactly the locked dependencies
@@ -43,7 +43,7 @@ jobs:
         run: cargo +1.91.1 test --locked --offline
       - name: Record completed searches and replayed counterexamples
         run: cargo +1.91.1 run --locked --offline --release > report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bounded-remap-model
           path: |

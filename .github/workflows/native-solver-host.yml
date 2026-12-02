@@ -34,8 +34,8 @@ jobs:
       cache-key: ${{ steps.build.outputs.cache-key }}
       warm: ${{ steps.bundle.outputs.warm }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
       - name: Build the test executable shared by all jobs on this host
@@ -51,7 +51,7 @@ jobs:
           echo "cache-key=native-verdict-v1-$HOST-${digest%% *}-$SOLVER_HASH" >> "$GITHUB_OUTPUT"
       - name: Restore verdicts from a previously qualified full build
         id: full
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/agreement/verdict
           key: ${{ steps.build.outputs.cache-key }}-all
@@ -68,7 +68,7 @@ jobs:
           fi
           tar -czf "$RUNNER_TEMP/solver-test.tgz" -C "$RUNNER_TEMP" "${files[@]}"
           echo "warm=$warm" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: solver-test-${{ inputs.runner }}
           path: ${{ runner.temp }}/solver-test.tgz
@@ -92,7 +92,7 @@ jobs:
     steps:
       - name: Restore this shard's completed or interrupted verification
         id: shard-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/shard/verdict
           key: ${{ needs.prepare.outputs.cache-key }}-32-${{ matrix.shard }}-complete
@@ -107,9 +107,9 @@ jobs:
             ready=true
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: steps.restored.outputs.ready != 'true'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: steps.restored.outputs.ready != 'true'
         with:
           name: solver-test-${{ inputs.runner }}
@@ -130,17 +130,17 @@ jobs:
           "$RUNNER_TEMP/oak.test" -test.v -test.run '^TestPrepareNativeSolver$' -test.timeout 330m
       - name: Save completed shard verdicts
         if: success() && steps.shard-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/shard/verdict
           key: ${{ steps.shard-cache.outputs.cache-primary-key }}
       - name: Preserve completed candidates after a shard failure
         if: failure() && steps.check.outcome == 'failure'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/shard/verdict
           key: ${{ needs.prepare.outputs.cache-key }}-32-${{ matrix.shard }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: solver-verdicts-${{ inputs.runner }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/shard/verdict/*.verdict
@@ -159,12 +159,12 @@ jobs:
       OAKCACHE: 'off'
       OAK_NATIVE_ONLY: ''
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: solver-test-${{ inputs.runner }}
           path: ${{ runner.temp }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         if: needs.prepare.outputs.warm != 'true'
         with:
           pattern: solver-verdicts-${{ inputs.runner }}-*
@@ -187,7 +187,7 @@ jobs:
           "$RUNNER_TEMP/oak.test" -test.v -test.run '^TestOakShellAgreesNative$' -test.timeout 45m
       - name: Save the verdicts from the qualified unrestricted build
         if: success() && needs.prepare.outputs.warm != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/agreement/verdict
           key: ${{ needs.prepare.outputs.cache-key }}-all
