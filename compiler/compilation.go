@@ -733,14 +733,17 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			moved = newMovedNames()
 			moved.unrepaired = comp.unrepairedNames
 		}
-		// A binder spelled like a function an operator is bound to is out
-		// of the operator's way before anything is typed
-		// (compiler/operators.go).
-		unhideOperatorFunctions(tree.Root, moved)
 		// Capturing literals in the one justified shape are specialized
 		// away before checking (compiler/closures.go); every other capture
 		// reaches the checker and its OAK-T0401.
 		specializeCapturingLiterals(tree.Root, moved)
+		// What that pass wrote is held to what it meant before the inliner
+		// can consume a call it misdirected (compiler/moved_names.go).
+		checkMovedNames(moved.touchedFunctions(), moved)
+		// A binder spelled like a function an operator is bound to is out
+		// of the operator's way before anything is typed
+		// (compiler/operators.go), where the literals now stand.
+		unhideOperatorFunctions(tree.Root, moved)
 		if comp.simulation {
 			if err := checkSimulation(tree.Root, comp.simulationBindings); err != nil {
 				return nil, err
@@ -886,7 +889,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// The last pass that writes a name has run, and every lane reads
 		// this tree: each name a pass wrote means what the pass meant, or
 		// the compiler stops here (compiler/moved_names.go).
-		checkMovedNames(tree.Root, moved)
+		checkMovedNames(packageFunctions(tree.Root), moved)
 
 		// Borrows inside packed records (compiler/packed_borrows.go): a view
 		// or span over an owned array that a packed record leaves unaligned

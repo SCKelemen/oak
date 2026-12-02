@@ -107,3 +107,48 @@ func TestReturnNearestCallableScopeAndExpressionBody(t *testing.T) {
 		t.Fatalf("global return: %v", p.Errors())
 	}
 }
+
+// The statements after a guard are threaded into the arm that falls
+// through, under its binder (docs/spec/10-syntax.md section 2e). A function
+// declared there reads its names through the scopes around it like any
+// other statement, so a name it takes from the package has a second
+// binding in the binder and the binder gives way: `use: (): u32 = k` after
+// `.Some(k) => { }` read the payload where the program reads the package's
+// `k`, the compiled lanes refused the capture and `oak prove` refuted a
+// true theorem.
+func TestReturnThreadsADeclaredFunctionUnderABinder(t *testing.T) {
+	const fn = "f: (o: Opt): u32 {\n  o ? .None => { return u32(0) } | .Some(k) => { }\n  use: (): u32 = k\n  use()\n}\n"
+	body, errs := parseFunctionBody(t, fn)
+	if len(errs) != 0 || body == nil {
+		t.Fatalf("parse: %v", errs)
+	}
+	text := body.String()
+	if hasReturn(t, body) || !strings.Contains(text, "use") {
+		t.Fatalf("the guard is not lowered with the rest of the body:\n%s", text)
+	}
+	if !strings.Contains(text, "return__binding_") {
+		t.Fatalf("the arm's binder keeps the spelling the declared function reads:\n%s", text)
+	}
+	if !strings.Contains(text, "= k") && !strings.Contains(text, "k }") && !strings.Contains(text, " k\n") {
+		t.Fatalf("the declared function no longer reads k:\n%s", text)
+	}
+
+	// A parameter of the declared function is a binding of its own: under
+	// a binder with its spelling it was "already declared in outer scope".
+	body, errs = parseFunctionBody(t, "f: (o: Opt): u32 {\n  o ? .None => { return u32(0) } | .Some(n) => { }\n  add: (n: u32): u32 = n + u32(1)\n  add(u32(50))\n}\n")
+	if len(errs) != 0 || body == nil {
+		t.Fatalf("parse: %v", errs)
+	}
+	if text := body.String(); !strings.Contains(text, "return__binding_") {
+		t.Fatalf("the binder and the parameter share a spelling in one scope:\n%s", text)
+	}
+
+	// With no second binding of the name nothing is renamed.
+	body, errs = parseFunctionBody(t, "f: (o: Opt): u32 {\n  o ? .None => { return u32(0) } | .Some(k) => { }\n  use: (): u32 = u32(7)\n  use()\n}\n")
+	if len(errs) != 0 || body == nil {
+		t.Fatalf("parse: %v", errs)
+	}
+	if text := body.String(); strings.Contains(text, "return__binding_") {
+		t.Fatalf("a binder nothing else is spelled like was renamed:\n%s", text)
+	}
+}

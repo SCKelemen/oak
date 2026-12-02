@@ -80,11 +80,21 @@ func specializeCapturingLiterals(program *ast.Program, moved *movedNames) {
 	}
 	functions := map[string]*ast.FunctionStatement{}
 	types := captureTypes{adts: map[string]*ast.ADTType{}}
+	// declared is the names a parameter of a function of the package may
+	// not take (OAK-T1003): its functions and its bindings.
+	declared := map[string]bool{}
 	for _, stmt := range program.Statements {
 		switch d := stmt.(type) {
 		case *ast.FunctionStatement:
 			if d.Name != nil {
 				functions[d.Name.Value] = d
+				if d.Receiver == nil {
+					declared[d.Name.Value] = true
+				}
+			}
+		case *ast.VariableDeclaration:
+			if d.Name != nil {
+				declared[d.Name.Value] = true
 			}
 		case *ast.ADTType:
 			if d.Name != nil {
@@ -104,7 +114,7 @@ func specializeCapturingLiterals(program *ast.Program, moved *movedNames) {
 		if len(candidates) == 0 {
 			continue
 		}
-		site := &literalSite{enclosing: enclosing, moved: moved, renamed: &renamed}
+		site := &literalSite{enclosing: enclosing, moved: moved, renamed: &renamed, declared: declared}
 		inlineBoundLiterals(site, candidates)
 		_ = transformSyntax(reflect.ValueOf(&enclosing.Body).Elem(), func(e ast.Expression) (ast.Expression, error) {
 			call, ok := e.(*ast.InvocationExpression)
@@ -573,6 +583,15 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 				read.binder = recorded
 			}
 			if read.capture {
+				// The call passes the value at the type the name is
+				// declared with as a parameter or a local of the function,
+				// so that declaration is what the literal must have read.
+				// The binder of an arm spelled like it has a type of its
+				// own: `.Some8(k)` over a u8, under a parameter `k: u32`,
+				// was passed as a u32 and `k + k` no longer wrapped.
+				if repairs && !site.captures(found) {
+					return nil, false
+				}
 				if _, seen := meant[id.Value]; !seen {
 					meant[id.Value] = read.binder
 				}
@@ -595,6 +614,17 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 		}
 		for _, declared := range moving {
 			site.hoist(declared)
+		}
+		// A parameter of a literal may be spelled like a declaration of
+		// the package, and a parameter of a function of the package may
+		// not (OAK-T1003): the lifted function would be refused for a name
+		// the program wrote where it may.
+		for _, position := range positions {
+			for _, param := range literals[position].Parameters {
+				if param != nil && param.Name != nil && site.declared[param.Name.Value] {
+					site.rename(param, "__clos")
+				}
+			}
 		}
 	}
 
@@ -632,6 +662,7 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 			Body:       &ast.BlockExpression{Token: literal.Token, Block: literal.Body},
 		}
 		spec.added = append(spec.added, lifted)
+		site.moved.touch(lifted)
 		// In the lifted function a capture is the parameter of its name,
 		// and every other name the literal read is the package's, a
 		// function that moved there with it included.
@@ -668,6 +699,7 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 		args = append(args, written)
 	}
 	call.Arguments = args
+	site.moved.touch(site.enclosing)
 	return spec.added, true
 }
 
@@ -689,6 +721,20 @@ type literalSite struct {
 	// plain is whether the body's functions can stand in the package:
 	// 0 not yet asked, 1 yes, -1 no.
 	plain int
+	// declared is the names the package declares.
+	declared map[string]bool
+}
+
+// captures reports whether a binder is one whose value a call can pass
+// under its declared type: a parameter of the function, or a local.
+func (site *literalSite) captures(binder any) bool {
+	switch b := binder.(type) {
+	case *ast.VariableDeclaration:
+		return true
+	case *ast.FunctionParameter:
+		return slices.Contains(site.enclosing.Parameters, b)
+	}
+	return false
 }
 
 // scope returns the scope an expression of the body stands in.
@@ -739,6 +785,7 @@ func (site *literalSite) carry(decl *ast.VariableDeclaration, lit *ast.FunctionL
 					site.moved.record(passClosures, id, names.found[i])
 				}
 			}
+			site.moved.touch(site.enclosing)
 			return true
 		}
 		for _, binder := range hiding {

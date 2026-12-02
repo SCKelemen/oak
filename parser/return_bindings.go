@@ -161,10 +161,11 @@ func (rb *returnBindings) statement(s *returnScope, stmt ast.Statement) {
 		rb.block(s, x.Consequence)
 		rb.statement(s, x.Alternative)
 	case *ast.FunctionStatement:
-		// A function declared in the body (docs/spec/10-syntax.md section
-		// 3): its name is a binding of the block from its statement on and
-		// in its own body, and the names its body reads are read through
-		// the scopes around it like any other. Left unread, a name it took
+		// A function declared in the body: its name is a binding of the
+		// block from its statement on and in its own body, its parameters
+		// are bindings of that body, and the names the body reads are read
+		// through the scopes around it like any other
+		// (docs/spec/10-syntax.md section 3). Left unread, a name it took
 		// from the package was not seen to have a second binding in an
 		// arm's binder, the binder kept its spelling, and the function,
 		// threaded into the arm with the rest of the block, read the

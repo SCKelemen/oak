@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,6 +54,11 @@ type movedNames struct {
 	// owned maps a declaration a pass put into a body to the pass: only
 	// the identifiers of means may resolve to it.
 	owned map[any]string
+	// touched are the functions of the package the capturing-literal pass
+	// wrote names into. They are checked when that pass is done, before
+	// the inliner runs: an expansion consumes the call it replaces, and a
+	// name that found the wrong function would be gone with it.
+	touched []*ast.FunctionStatement
 	// unrepaired names the passes a test runs without their repair, to
 	// show what the check stops (moved_names_test.go). Empty in every
 	// compilation a command makes.
@@ -97,6 +103,13 @@ func (m *movedNames) record(pass string, id *ast.Identifier, binder any) {
 func (m *movedNames) own(pass string, binder any) {
 	if m != nil && binder != nil {
 		m.owned[binder] = pass
+	}
+}
+
+// touch notes that a pass wrote names into a function of the package.
+func (m *movedNames) touch(fn *ast.FunctionStatement) {
+	if m != nil && fn != nil {
+		m.touched = append(m.touched, fn)
 	}
 }
 
@@ -176,12 +189,12 @@ func describeBinder(binder any) string {
 	return fmt.Sprintf("%T", binder)
 }
 
-// failures resolves every body of program and returns one line for each
-// recorded identifier that finds another binder than the one recorded, and
-// for each identifier no pass wrote that finds a declaration a pass put
-// into its body.
-func (m *movedNames) failures(program *ast.Program) []string {
-	if m == nil || program == nil || len(m.means)+len(m.owned) == 0 {
+// failures resolves the bodies of the given functions of the package and
+// returns one line for each recorded identifier that finds another binder
+// than the one recorded, and for each identifier no pass wrote that finds
+// a declaration a pass put into its body.
+func (m *movedNames) failures(functions []*ast.FunctionStatement) []string {
+	if m == nil || len(m.means)+len(m.owned) == 0 {
 		return nil
 	}
 	var failures []string
@@ -206,14 +219,31 @@ func (m *movedNames) failures(program *ast.Program) []string {
 				id.Value, id.Token.Line, id.Token.Column, owner, describeBinder(found), pass))
 		}
 	}}
-	for _, stmt := range program.Statements {
-		if fn, isFunction := stmt.(*ast.FunctionStatement); isFunction && fn.Body != nil && fn.Name != nil {
+	for _, fn := range functions {
+		if fn != nil && fn.Body != nil && fn.Name != nil {
 			owner = ast.SourceSpelling(fn.Name.Value)
 			walk.function(fn, nil)
 		}
 	}
+	// A record literal holds each value twice (name_scopes.go), and a
+	// function can be touched twice.
 	sort.Strings(failures)
-	return failures
+	return slices.Compact(failures)
+}
+
+// packageFunctions returns the functions a program declares at the top
+// level.
+func packageFunctions(program *ast.Program) []*ast.FunctionStatement {
+	if program == nil {
+		return nil
+	}
+	var functions []*ast.FunctionStatement
+	for _, stmt := range program.Statements {
+		if fn, isFunction := stmt.(*ast.FunctionStatement); isFunction {
+			functions = append(functions, fn)
+		}
+	}
+	return functions
 }
 
 // checkMovedNames stops the compilation when a name a pass wrote does not
@@ -221,16 +251,28 @@ func (m *movedNames) failures(program *ast.Program) []string {
 // something other than the program as written, without a diagnostic. It is
 // the compiler that is wrong, so the failure is an internal error
 // (docs/spec/15-diagnostics.md section 13.1), never a diagnostic against
-// the program.
-func checkMovedNames(program *ast.Program, m *movedNames) {
+// the program. It is called twice: on the functions the capturing-literal
+// pass wrote into, when that pass is done, and on the whole program after
+// the last pass that writes a name.
+func checkMovedNames(functions []*ast.FunctionStatement, m *movedNames) {
 	outer := ice.Enter(ice.Elaborate)
-	if failures := m.failures(program); len(failures) != 0 {
+	if failures := m.failures(functions); len(failures) != 0 {
 		if len(failures) > 8 {
 			failures = append(failures[:8], fmt.Sprintf("and %d more", len(failures)-8))
 		}
 		panic("a rewrite of the compiler changed what a name means: " + strings.Join(failures, "; "))
 	}
 	ice.Resume(outer)
+}
+
+// touchedFunctions returns the functions touched since it was last asked.
+func (m *movedNames) touchedFunctions() []*ast.FunctionStatement {
+	if m == nil {
+		return nil
+	}
+	touched := m.touched
+	m.touched = nil
+	return touched
 }
 
 // bodyNames is the names of one body as the scope finds them, in the

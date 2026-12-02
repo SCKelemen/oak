@@ -719,7 +719,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	for _, p := range fn.Parameters {
 		params[p.Name.Value] = true
 	}
-	collectDeclaredScope(bodyVal, cand.declared, cand.types, false)
+	collectDeclaredScope(bodyVal, cand.declared, cand.types, nil)
 	for name := range cand.declared {
 		if params[name] {
 			return nil // a parameter redeclared: not a shape the checker accepts anyway
@@ -790,9 +790,7 @@ func inlinableBodyWithScalarLocals(v reflect.Value) bool {
 	ok := true
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
-		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern, *ast.ADTType:
-			// A type declared in the body would be declared in every
-			// caller under the name the program gave it.
+		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern:
 			ok = false
 			return false
 		case *ast.BlockStatement:
@@ -813,6 +811,14 @@ func inlinableBodyWithScalarLocals(v reflect.Value) bool {
 
 type callerScope struct {
 	declared map[string]bool
+	// functions is the names of the functions the caller declares in its
+	// body (docs/spec/10-syntax.md section 3) and of its type and constant
+	// parameters. Each is in scope where its spelling no longer finds the
+	// package's, so a helper that reads such a name is not spliced into
+	// this caller (docs/spec/90-backend.md section 17). They are kept
+	// apart from declared, which says where a name is a value the caller
+	// holds.
+	functions map[string]bool
 	// types is the declared type of every name the caller binds, by name
 	// (collectDeclaredTypes). A name it holds without a type is one the
 	// inliner cannot type by name: a pattern binding, or a name that
@@ -1353,7 +1359,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		return expansion{}, false
 	}
 	for name := range cand.free {
-		if scope.declared[name] {
+		if scope.declared[name] || scope.functions[name] {
 			return expansion{}, false
 		}
 	}
@@ -1534,7 +1540,7 @@ func (in *inliner) splicedNames(cand *inlineCandidate, body *ast.BlockExpression
 		if renames {
 			to := prefix + "l_" + fn.Name.Value
 			spell(fn.Name, to)
-			caller.declared[to] = true
+			caller.functions[to] = true
 		}
 		if in.moved != nil {
 			declared = append(declared, fn)
@@ -1676,10 +1682,16 @@ func walkSyntax(v reflect.Value, visit func(node any) bool) {
 	}
 }
 
+// collectCallerScope gathers what a caller declares. functions is false
+// only where a test runs the pass as it was (moved_names.go).
 func collectCallerScope(fn *ast.FunctionStatement, functions bool) *callerScope {
 	inlineCallerScopesBuilt.Add(1)
-	scope := &callerScope{declared: map[string]bool{}, types: map[string]ast.Expression{}}
-	collectDeclaredScope(reflect.ValueOf(fn), scope.declared, scope.types, functions)
+	scope := &callerScope{declared: map[string]bool{}, types: map[string]ast.Expression{}, functions: map[string]bool{}}
+	var declared map[string]bool
+	if functions {
+		declared = scope.functions
+	}
+	collectDeclaredScope(reflect.ValueOf(fn), scope.declared, scope.types, declared)
 	return scope
 }
 
@@ -1699,16 +1711,12 @@ func collectCallerScope(fn *ast.FunctionStatement, functions bool) *callerScope 
 // collectDeclaredNames gathers every name a syntax tree binds: parameters,
 // local declarations, pattern bindings, and function-literal arguments.
 func collectDeclaredNames(v reflect.Value, into map[string]bool) {
-	collectDeclaredScope(v, into, nil, false)
+	collectDeclaredScope(v, into, nil, nil)
 }
 
-// functions reports that a function declared in a body is a name the body
-// binds too, with no type: a caller that declares one cannot host a helper
-// that reads the name (docs/spec/10-syntax.md section 3: the function is
-// in scope from its statement to the end of its block, where the spelling
-// no longer finds the package's). The inliner asks for a caller's scope
-// with them, but where a test runs the pass as it was (moved_names.go).
-func collectDeclaredScope(v reflect.Value, declared map[string]bool, types map[string]ast.Expression, functions bool) {
+// functions, when not nil, takes the names of the functions declared in
+// the body, which are no values the body holds and are not in declared.
+func collectDeclaredScope(v reflect.Value, declared map[string]bool, types map[string]ast.Expression, functions map[string]bool) {
 	var root *ast.FunctionStatement
 	if v.Kind() == reflect.Pointer && !v.IsNil() {
 		root, _ = v.Interface().(*ast.FunctionStatement)
@@ -1734,8 +1742,14 @@ func collectDeclaredScope(v reflect.Value, declared map[string]bool, types map[s
 			collectDeclaredScope(reflect.ValueOf(n.Body), declared, types, functions)
 			return false
 		case *ast.FunctionStatement:
-			if functions && n != root && n.Receiver == nil {
-				declare(n.Name, nil)
+			if functions != nil && n != root && n.Receiver == nil && n.Name != nil {
+				functions[n.Name.Value] = true
+			}
+		case *ast.TypeParameter:
+			// A type or constant parameter is a name of the body too, and
+			// may be spelled like a binding of the package.
+			if functions != nil && n.Name != nil {
+				functions[n.Name.Value] = true
 			}
 		case *ast.FunctionParameter:
 			if n.Variadic {
