@@ -25,7 +25,9 @@ package pkgreach
 // calls it by uniform call syntax (docs/spec/10-syntax.md section 13). The
 // label of such a call is left as it is written where the declaration
 // takes the root's internal spelling, and it names what an identifier of
-// its spelling names at the call: the program's function.
+// its spelling names at the call: the program's function. A label that
+// was looked up as it is written did not find it, and the call was
+// refused for a function the program declares.
 //
 // The testing library is most often imported by a test file of a package
 // whose own file declares the name, so each of its rows has that program
@@ -104,22 +106,18 @@ func SplicedNames() []SplicedName {
 	}
 }
 
-// uniformLeft is Program.Left of a program whose function gave its
-// spelling up and is called by uniform call syntax.
-const uniformLeft = "refused with OAK-T0000 (no method or function of the label's spelling): the label of a uniform call is looked up as it is written, until the call asks what an identifier of that spelling means in the root (D43)"
-
 // spliced builds the cells of the rows: for each name, each kind of
 // declaration and each way to give the program to a command, the program
 // with the true theorem and its twin with the false one.
 func spliced() []Cell {
 	var cells []Cell
 	for _, row := range SplicedNames() {
-		for _, declared := range []struct{ kind, decl, own, left string }{
-			{"a function", row.function, row.ownFunction, ""},
-			{"a generic function", row.generic, row.ownGeneric, ""},
-			{"a binding", row.binding, row.ownBinding, ""},
-			{"a function it calls by uniform call syntax", lines(row.function, row.through), row.ownThroughFunction, uniformLeft},
-			{"a generic function it calls by uniform call syntax", lines(row.generic, row.through), row.ownThroughGeneric, uniformLeft},
+		for _, declared := range []struct{ kind, decl, own string }{
+			{"a function", row.function, row.ownFunction},
+			{"a generic function", row.generic, row.ownGeneric},
+			{"a binding", row.binding, row.ownBinding},
+			{"a function it calls by uniform call syntax", lines(row.function, row.through), row.ownThroughFunction},
+			{"a generic function it calls by uniform call syntax", lines(row.generic, row.through), row.ownThroughGeneric},
 		} {
 			for _, alone := range []bool{true, false} {
 				program := func(role, theorem, statement string, holds bool) Program {
@@ -134,7 +132,7 @@ func spliced() []Cell {
 					if !alone {
 						files = module(files)
 					}
-					return Program{Role: role, Files: files, Alone: alone, Builds: true, Value: 42, Theorem: theorem, Holds: holds, HostLinked: row.Import == "testing", Left: declared.left}
+					return Program{Role: role, Files: files, Alone: alone, Builds: true, Value: 42, Theorem: theorem, Holds: holds, HostLinked: row.Import == "testing"}
 				}
 				where := "in a directory"
 				if alone {

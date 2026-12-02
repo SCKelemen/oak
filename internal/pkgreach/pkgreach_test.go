@@ -1,6 +1,7 @@
 package pkgreach
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,7 +66,7 @@ func TestCellsAreWellFormed(t *testing.T) {
 			}
 		}
 	}
-	if len(names) < 90 || programs < 180 {
+	if len(names) < 112 || programs < 220 {
 		t.Errorf("%d cells and %d programs: the table lost some", len(names), programs)
 	}
 	// Every row of the spliced library's names has its twenty programs:
@@ -113,7 +114,7 @@ func TestWriteDirectories(t *testing.T) {
 			}
 			want := "refused"
 			if program.Builds {
-				want = "builds 42"
+				want = fmt.Sprintf("builds %d", program.Value)
 			}
 			if program.Code != "" {
 				want += " " + program.Code

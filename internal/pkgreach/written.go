@@ -39,7 +39,34 @@ func written() []Cell {
 	private := packageFile("geo", "hidden: (): u32 = 42", "pub zero: (): u32 = 0")
 	zero := "pub zero: (): u32 = 0"
 
+	// The programs the finding was first shown with. A package holds a
+	// record and adds its fields, through a function it calls by its name
+	// and by uniform call syntax (docs/spec/10-syntax.md section 13), and
+	// the root declares a function of that name that gives 50.
+	vecs := []string{"pub Vec: type = struct { x: u32, y: u32 }", "pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }"}
+	sum := "norm1: (v: Vec): u32 = v.x + v.y"
+	fifty := "norm1: (v: geo.Vec): u32 = u32(50)"
+	threeOf := "answer: theorem () { geo.total(geo.make(u32(1), u32(2))) == u32(3) }"
+	mainOfTotal := block("main: (): i32", "v := geo.make(u32(1), u32(2))", "i32_bits_u32(geo.total(v))")
+	adds := func(root []string, geo ...string) map[string]string {
+		return two(rootFile(importGeo, append(root, threeOf, mainOfTotal)...), packageFile("geo", append(append([]string{}, vecs...), geo...)...))
+	}
+
 	cells := []Cell{
+		{Kind: "function", Position: "callee, in the programs the finding was shown with", Programs: []Program{
+			{Role: "reach", Code: "OAK-T1001", Files: adds([]string{fifty}, "pub total: (v: Vec): u32 = norm1(v)")},
+			{Role: "own", Builds: true, Value: 3, Files: adds([]string{fifty}, sum, "pub total: (v: Vec): u32 = norm1(v)")},
+			{Role: "absent", Files: adds(nil, "pub total: (v: Vec): u32 = norm1(v)")},
+		}},
+		// The label of a uniform call names what an identifier of its
+		// spelling names in the package of the call: the package's own
+		// function, private or not, and never the root's.
+		{Kind: "function", Position: "callee of a uniform call, in the programs the finding was shown with", Programs: []Program{
+			{Role: "reach", Code: "OAK-T0000", Files: adds([]string{fifty}, "pub total: (v: Vec): u32 = v.norm1()")},
+			{Role: "own", Builds: true, Value: 3, Files: adds([]string{fifty}, sum, "pub total: (v: Vec): u32 = v.norm1()")},
+			{Role: "absent", Files: adds(nil, "pub total: (v: Vec): u32 = v.norm1()")},
+		}},
+
 		// The function an operator is bound to is a function of its package
 		// like any other; the operator itself is found through the type of
 		// its operands, and goes with the type wherever a value of it goes
@@ -174,7 +201,7 @@ func written() []Cell {
 		// (docs/spec/10-syntax.md section 13): the root's function, under
 		// the spelling the root gave it.
 		{Kind: "function spelled like a float intrinsic", Position: "the root's uniform call of it, where another package calls the intrinsic", Programs: []Program{
-			{Role: "control", Builds: true, Value: 42, Left: uniformLeft, Files: two(
+			{Role: "control", Builds: true, Value: 42, Files: two(
 				rootFile(importGeo, "abs: (x: f64): f64 = 7.0", "through: (x: f64): f64 = x.abs()",
 					"answer: theorem () { geo.run() == u32(42) && through(1.0) == 7.0 }", "main: (): i32 = (through(1.0) == 7.0) ? i32_bits_u32(geo.run()) | 1"),
 				packageFile("geo", run+"(abs(-42.0) == 42.0) ? 42 | 1"))},

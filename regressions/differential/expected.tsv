@@ -202,9 +202,11 @@ cases/post-review/d43-uniform-call-is-the-packages-own-function.oak	built	42	e3b
 cases/post-review/d43-uniform-call-of-a-function-named-like-a-builtin.oak	built	42	e3b0c44298
 cases/post-review/d43-uniform-call-of-a-private-function-of-its-package.oak	built	42	e3b0c44298
 cases/post-review/d45-false-theorem-about-a-library-call-is-not-settled.oak	built	42	e3b0c44298
+cases/post-review/d45-false-theorem-about-a-uniform-call-is-not-settled.oak	built	42	e3b0c44298
 cases/post-review/d45-library-call-of-an-intrinsic-is-the-intrinsic.oak	built	42	e3b0c44298
 cases/post-review/d45-package-calls-its-own-function.oak	built	3	e3b0c44298
 cases/post-review/d45-package-does-not-name-its-importers-function.oak	refused-oak	-	-
+cases/post-review/d45-uniform-call-of-a-name-the-library-takes.oak	built	42	e3b0c44298
 cases/post-review/d45-variant-label-does-not-name-a-private-sum.oak	refused-oak	-	-
 cases/post-review/d45-variant-label-names-its-own-packages-sum.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
