@@ -281,3 +281,22 @@ In the afternoon of 2026-12-02:
   instruction with a `proven` verdict (a verified miscompile, and a
   privileged instruction from ordinary source); a form admitted only
   inside `unsafe` is admitted after an unsafe block that returns early.
+
+In the late afternoon of 2026-12-02:
+
+- **`language-types.md`, `backends-c.md`**: the passes that move a
+  name, instance symbols and the package reach landed (#1299, #1306,
+  #1307): 23 of the 29 classes of the road map's first section are
+  closed.
+- **`backends-native.md`**: the validator's verdict kind could follow
+  the scheduler (repair written); the seam checker's stale state was
+  counted (common in generated code, never met its guard there).
+- **`model-checking.md`, `instruction-models.md`, `prover.md`,
+  `replace-lean.md`**: five direct pushes moved workstreams B, C, D
+  and E without a gate; one of their certificate checkers certifies
+  false claims.
+- **Not in any inventory, found since**: the tip is red on eleven
+  tests since a direct push that refuses arrays of more than 2^32 - 1
+  elements against `90-backend.md` §6d (Q67) and lets a fluent call
+  build without its package's import (Q68); the disk of the one
+  machine filled and stopped the gate for six minutes.

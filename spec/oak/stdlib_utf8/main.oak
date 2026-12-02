@@ -1,0 +1,179 @@
+// The UTF-8 and Unicode scalar laws (spec/lean/Oak/Stdlib/Utf8Laws.lean and
+// StringsUtf8Laws.lean) as native Oak theorems over stdlib/utf8.oak and
+// stdlib/strings.oak: full-u32 scalar classification, surrogate exclusion,
+// UTF-8/UTF-16/UTF-32 width and encode/decode round trips, leading-byte
+// error rejection, failure atomicity, and ASCII case folding.
+package main
+import("utf8")
+import("strings")
+
+enc_ok: (r: Result[u32, strings.TextError], want: u32): Bool = r ? | .Ok(n) => n == want | .Err(e) => false
+enc_invalid_scalar: (r: Result[u32, strings.TextError]): Bool = r ?
+  | .Ok(n) => false
+  | .Err(e) => (e ? | .InvalidScalar => true | _ => false)
+enc_too_small: (r: Result[u32, strings.TextError]): Bool = r ?
+  | .Ok(n) => false
+  | .Err(e) => (e ? | .DestinationTooSmall => true | _ => false)
+dec_ok: (r: Result[strings.TextScalar, strings.TextError], want_val: u32, want_next: u32): Bool = r ?
+  | .Ok(s) => s.value == want_val && s.next == want_next
+  | .Err(e) => false
+dec_invalid_enc: (r: Result[strings.TextScalar, strings.TextError]): Bool = r ?
+  | .Ok(s) => false
+  | .Err(e) => (e ? | .InvalidEncoding => true | _ => false)
+dec_oob: (r: Result[strings.TextScalar, strings.TextError]): Bool = r ?
+  | .Ok(s) => false
+  | .Err(e) => (e ? | .OutOfBounds => true | _ => false)
+dec_empty: (r: Result[strings.TextScalar, strings.TextError]): Bool = r ?
+  | .Ok(s) => false
+  | .Err(e) => (e ? | .Empty => true | _ => false)
+
+// ---- Full-u32 Unicode scalar classification ---------------------------------
+
+is_scalar_surrogate_excluded: theorem (v: u32) {
+  !(v >= u32(0xD800) && v <= u32(0xDFFF)) || !utf8.is_scalar(v)
+}
+
+is_scalar_above_max_excluded: theorem (v: u32) {
+  !(v > u32(0x10FFFF)) || !utf8.is_scalar(v)
+}
+
+is_scalar_ascii_valid: theorem (v: u32) {
+  !(v < u32(0x80)) || utf8.is_scalar(v)
+}
+
+is_scalar_bmp_non_surrogate_valid: theorem (v: u32) {
+  !(v <= u32(0xFFFF) && (v < u32(0xD800) || v > u32(0xDFFF))) || utf8.is_scalar(v)
+}
+
+is_scalar_supplementary_valid: theorem (v: u32) {
+  !(v >= u32(0x10000) && v <= u32(0x10FFFF)) || utf8.is_scalar(v)
+}
+
+is_scalar_agrees_with_strings: theorem (v: u32) {
+  utf8.is_scalar(v) == strings.unicode_is_scalar(v)
+}
+
+// ---- Full-u32 UTF-8 scalar width classification -----------------------------
+
+scalar_width_bounds: theorem (v: u32) {
+  w: u32 = utf8.scalar_width(v)
+  w >= u32(1) && w <= u32(4)
+}
+
+scalar_width_one_iff: theorem (v: u32) {
+  (utf8.scalar_width(v) == u32(1)) == (v < u32(0x80))
+}
+
+scalar_width_two_iff: theorem (v: u32) {
+  (utf8.scalar_width(v) == u32(2)) == (v >= u32(0x80) && v < u32(0x800))
+}
+
+scalar_width_three_iff: theorem (v: u32) {
+  (utf8.scalar_width(v) == u32(3)) == (v >= u32(0x800) && v < u32(0x10000))
+}
+
+scalar_width_four_iff: theorem (v: u32) {
+  (utf8.scalar_width(v) == u32(4)) == (v >= u32(0x10000))
+}
+
+scalar_width_monotone: theorem (a: u32, b: u32) {
+  !(a <= b) || utf8.scalar_width(a) <= utf8.scalar_width(b)
+}
+
+scalar_width_agrees_with_strings: theorem (v: u32) {
+  utf8.scalar_width(v) == strings.utf8_width(v)
+}
+
+// ---- Full-u32 UTF-8, UTF-16, and UTF-32 encode/decode round trips -----------
+
+utf8_encode_decode_roundtrip_all_scalars: theorem (v: u32) {
+  utf8.is_scalar(v) ? {
+    buf: [4]u8
+    w: u32 = utf8.scalar_width(v)
+    enc: Result[u32, strings.TextError] = strings.utf8_encode(span(&buf), u32(0), v)
+    dec: Result[strings.TextScalar, strings.TextError] = strings.utf8_decode(view(&buf), u32(0))
+    enc_ok(enc, w) && dec_ok(dec, v, w)
+  } | true
+}
+
+utf8_encode_rejects_non_scalar_atomic: theorem (v: u32, b0: u8, b1: u8) {
+  !utf8.is_scalar(v) ? {
+    buf: [4]u8 = [4]u8{ b0, b1, u8(0), u8(0) }
+    enc: Result[u32, strings.TextError] = strings.utf8_encode(span(&buf), u32(0), v)
+    enc_invalid_scalar(enc) && buf[0] == b0 && buf[1] == b1
+  } | true
+}
+
+utf8_encode_short_buffer_atomic: theorem (v: u32, keep: u8) {
+  utf8.is_scalar(v) && utf8.scalar_width(v) > u32(1) ? {
+    buf: [1]u8 = [1]u8{ keep }
+    enc: Result[u32, strings.TextError] = strings.utf8_encode(span(&buf), u32(0), v)
+    enc_too_small(enc) && buf[0] == keep
+  } | true
+}
+
+utf16_encode_decode_roundtrip_all_scalars: theorem (v: u32) {
+  utf8.is_scalar(v) ? {
+    buf: [2]u16
+    w: u32 = strings.utf16_width(v)
+    enc: Result[u32, strings.TextError] = strings.utf16_encode(span(&buf), u32(0), v)
+    dec: Result[strings.TextScalar, strings.TextError] = strings.utf16_decode(view(&buf), u32(0))
+    enc_ok(enc, w) && dec_ok(dec, v, w)
+  } | true
+}
+
+utf32_encode_decode_roundtrip_all_scalars: theorem (v: u32) {
+  utf8.is_scalar(v) ? {
+    buf: [1]u32
+    enc: Result[u32, strings.TextError] = strings.utf32_encode(span(&buf), u32(0), v)
+    dec: Result[strings.TextScalar, strings.TextError] = strings.utf32_decode(view(&buf), u32(0))
+    enc_ok(enc, u32(1)) && dec_ok(dec, v, u32(1))
+  } | true
+}
+
+// ---- UTF-8 leading-byte classification and Table 3-7 error rejections -------
+
+utf8_decode_single_byte_iff_ascii: theorem (b: u8) {
+  buf: [1]u8 = [1]u8{ b }
+  dec: Result[strings.TextScalar, strings.TextError] = strings.utf8_decode(view(&buf), u32(0))
+  b < u8(0x80) ? dec_ok(dec, u32(b), u32(1)) | dec_invalid_enc(dec)
+}
+
+utf8_decode_overlong_two_rejected: theorem (b0: u8, b1: u8) {
+  b0 == u8(0xC0) || b0 == u8(0xC1) ? {
+    buf: [2]u8 = [2]u8{ b0, b1 }
+    dec_invalid_enc(strings.utf8_decode(view(&buf), u32(0)))
+  } | true
+}
+
+utf8_decode_surrogate_three_rejected: theorem (b1: u8, b2: u8) {
+  b1 >= u8(0xA0) && b1 <= u8(0xBF) ? {
+    buf: [3]u8 = [3]u8{ u8(0xED), b1, b2 }
+    dec_invalid_enc(strings.utf8_decode(view(&buf), u32(0)))
+  } | true
+}
+
+utf8_decode_above_max_four_rejected: theorem (b1: u8, b2: u8, b3: u8) {
+  b1 >= u8(0x90) && b1 <= u8(0xBF) ? {
+    buf: [4]u8 = [4]u8{ u8(0xF4), b1, b2, b3 }
+    dec_invalid_enc(strings.utf8_decode(view(&buf), u32(0)))
+  } | true
+}
+
+utf8_decode_offset_bounds: theorem (b: u8, off: u32) {
+  buf: [1]u8 = [1]u8{ b }
+  r: Result[strings.TextScalar, strings.TextError] = strings.utf8_decode(view(&buf), off)
+  off > u32(1) ? dec_oob(r) | off == u32(1) ? dec_empty(r) | true
+}
+
+// ---- ASCII case folding laws ------------------------------------------------
+
+ascii_lower_upper_idempotent_and_non_alpha_fixed: theorem (b: u8) {
+  lo: u8 = strings.ascii_lower(b)
+  up: u8 = strings.ascii_upper(b)
+  strings.ascii_lower(lo) == lo &&
+    strings.ascii_upper(up) == up &&
+    (b < u8(65) || (b > u8(90) && b < u8(97)) || b > u8(122) ? (lo == b && up == b) | true)
+}
+
+main: (): i32 = 0
