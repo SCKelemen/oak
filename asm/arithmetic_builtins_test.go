@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math/big"
 	"math/rand"
-	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -68,9 +67,9 @@ func TestArithmeticBuiltinsMatchTheirContract(t *testing.T) {
 		width, signed, _ := contractBits(&ast.Identifier{Value: typ})
 		least, most := typeRange(width, signed)
 		for _, kind := range []string{"add", "sub", "mul"} {
-			if kind == "mul" && width > 32 {
-				continue // refused: TestWideProductIsRefused
-			}
+			// A 64-bit product's overflow comes from its operands' 32-bit
+			// halves in a theorem (wideProductOverflow): checked here as the
+			// narrower products are, against the exact product.
 			for _, op := range []string{"saturating", "trapping"} {
 				name := fmt.Sprintf("%s_%s_%s", typ, op, kind)
 				lowered := lowerTheoremRootFixture(t, fmt.Sprintf("law: (a, b, r: %s) -> Bool = %s(a, b) == r\n", typ, name))
@@ -158,21 +157,6 @@ func TestSaturatingIntegerConversionsMatchTheirContract(t *testing.T) {
 			if got := lowered.claim.eval(inputs) & 1; got != 0 {
 				t.Fatalf("%s(%v): the lowered value is also %v", name, x, exactValue(inputs["r"], n, signed))
 			}
-		}
-	}
-}
-
-// A 64-bit product's overflow needs its high half, which no term models:
-// the forms are refused with that reason, never lowered as the wrapped
-// product.
-func TestWideProductIsRefused(t *testing.T) {
-	for _, name := range []string{"u64_saturating_mul", "i64_saturating_mul", "u64_trapping_mul", "i64_trapping_mul"} {
-		typ := name[:3]
-		sig, functions := parseTheoremRootProgram(t, fmt.Sprintf("law: (a, b, r: %s) -> Bool = %s(a, b) == r\n", typ, name), "law")
-		if _, undecided := lowerTheorem(sig, functions, nil, Declarations{}); undecided == nil {
-			t.Errorf("%s was lowered", name)
-		} else if want := "high half is not modeled"; !strings.Contains(undecided.Message, want) {
-			t.Errorf("%s: refused with %q, want a reason naming the product's %s", name, undecided.Message, want)
 		}
 	}
 }
