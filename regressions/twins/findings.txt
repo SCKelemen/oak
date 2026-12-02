@@ -30,38 +30,6 @@ says nothing of an inferred one. Either the checker is to do the same for
 an inferred binding, or the specification is to say that one is in scope
 from its declaration on; until one of the two, the twin differs.
 
-finding: return-in-bare-block
-transformation: block-around-tail
-gave: refused-oak OAK-T1101
-gave: refused-session OAK-T1101
-where: docs/spec/10-syntax.md sections 2e and 4c
-owner: the parser's lowering of returns (parser/return.go)
-A `return` with a value that stands in a bare block is refused:
-    pick: (c: Bool): u32 {
-      {
-        c ? { return u32(1) }
-      }
-      u32(2)
-    }
-    main: (): i32 = i32_bits_u32(pick(true) * u32(10) + pick(false))
-    gives: theorem () { main() == i32(12) }
-Every lane says `function pick: expected return type u32, got ()`
-(`OAK-T1101`), since the checker says it:
-    oak vet                  exit 1
-    oak prove                exit 2
-    oak prove --solver go    exit 2
-    oak build                exit 1
-    oak repl                 does not take `pick`
-Without the inner braces `oak vet` accepts the program, both provers
-decide the theorem, the built program exits 12 and the session says 12.
-Section 2e: `return e` leaves the function with the value `e` from
-anywhere in its body. Section 4c: a brace block in statement position is a
-scope of its own, and nothing else. A `return` without a value in the same
-place is accepted and leaves the function: a unit function with the guard
-in a bare block skips what follows the block, on every lane. The twin is
-of a guard clause in the arm of a conditional that is the value of a
-record field.
-
 finding: session-body-by-indentation
 transformation: while-by-indentation
 lane: session
