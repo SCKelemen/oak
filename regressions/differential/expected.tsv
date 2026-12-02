@@ -184,6 +184,16 @@ cases/post-review/d38-interface-declared-below-its-use.oak	built	42	e3b0c44298
 cases/post-review/d38-member-label-is-no-capture.oak	built	42	e3b0c44298
 cases/post-review/d38-recursion-through-a-name-declared-later.oak	refused-oak	-	-
 cases/post-review/d38-region-function-declared-in-a-body.oak	built	42	e3b0c44298
+cases/post-review/d42-function-of-a-body-under-a-refinement.oak	refused-oak	-	-
+cases/post-review/d42-function-spelled-like-a-layout-query.oak	built	42	e3b0c44298
+cases/post-review/d42-inferred-binding-called-by-its-name-twin.oak	built	42	e3b0c44298
+cases/post-review/d42-inferred-binding-called-by-its-name.oak	built	42	e3b0c44298
+cases/post-review/d42-instance-beside-a-function-of-the-body-twin.oak	built	42	e3b0c44298
+cases/post-review/d42-instance-beside-a-function-of-the-body.oak	built	42	e3b0c44298
+cases/post-review/d42-instance-beside-a-parameter.oak	built	7	e3b0c44298
+cases/post-review/d42-instance-spelled-like-a-conversion-twin.oak	built	7	e3b0c44298
+cases/post-review/d42-instance-spelled-like-a-conversion.oak	built	7	e3b0c44298
+cases/post-review/d42-recursion-through-a-function-spelled-like-a-query.oak	refused-oak	-	-
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
