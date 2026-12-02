@@ -478,7 +478,9 @@ page. The AArch64 lane lowers a body whose frame is at most 4,080 bytes and
 the RV64 lane one of at most 2,032 (§16, `94-assembler.md` §9). A body with
 a larger frame is left to the C backend, where it is compiled under the
 flag as any other, and `--link oak`, which has no C backend, refuses the
-program (`<function> stayed with the C backend`).
+program (`<function> stayed with the C backend`). A local that is larger
+than the frame by itself is declined before the lane lowers it
+(`94-assembler.md` §9, "Bounds on what is laid out").
 
 **What a user sees** when a frame does not fit is the fault and nothing of
 Oak's. On darwin/arm64, where it was run, the program is ended by
@@ -650,6 +652,24 @@ A backend can select tag width from the number/representation constraints of con
 Payload defaults/metadata are not automatically discriminant values.
 
 A compact enum-like representation is valid only when constructor payload semantics allow it and the representation mapping is injective over observable constructor values.
+
+**A type declared as its own name.** `Overflow: type = Overflow` is one
+variant that holds a value of the type, so it has no tag and payload of a
+finite size, and the C backend wrote the declaration as a typedef of the
+type to itself, which the C compiler refused after `oak vet` had accepted
+the program. A compilation that lowers for the code generator (emitted C,
+a native build, an object, an executable) refuses the declaration with
+`OAK-T0902`, after type checking and before any backend runs, in the
+`layout` phase with the other types a compiled lane cannot lay out (§6b).
+`oak vet` applies the restriction too (`115-tooling.md` §2). A check that
+generates no code keeps the declaration, as it did: the checker lets the
+spelling through for every command, a session and `oak prove` run a
+program that declares it, and a checked form makes an `Err` of it without
+naming the variant (`20-types.md` §11.1). No lane can write a value of it:
+`.Overflow` asks for a payload (`OAK-T1402`). The type whose one value is
+`Overflow` is written `Overflow: type = | Overflow`; whether the form
+without the bar is that type or a type that stores itself is not settled
+(`40-records.md` §13a).
 
 ## 5a. Match shapes the code generator does not lower yet
 
@@ -1065,7 +1085,10 @@ compiler counts the elements of an initializer in 32 bits: for
 elements requires explicit braces`, while 4294967297 built. An array with
 a dimension of 2^32 or more elements therefore takes the empty braces that
 a zero-length array already took, which zero every member whatever the
-count (`codegen/arrays.go`, `zeroArrayInitializer`).
+count (`codegen/arrays.go`, `zeroArrayInitializer`). The native lane does
+none of this itself: it counts an array in 32 bits, and a function that
+names an array of 2^32 or more elements is left to the C backend
+(`94-assembler.md` §9, "Bounds on what is laid out").
 
 **What they cannot do** is hold its length. The four expressions below
 used to build, with the count modulo 2^32 where the length belongs: for
@@ -1610,6 +1633,27 @@ positions of the program are walked in source order, for the header as
 for the C file. The names are a function of the program, and the two
 agree.
 
+**Trampoline names.** The engine of a tail cycle (`85-discipline.md` §2)
+is named after its members, spelled as parts and joined:
+`oak_tramp_ping_pong`, with the type of its states,
+`oak_tramp_ping_pong_state`, and a state for each member,
+`oak_tramp_ping_pong_ping`. That join is not injective either. The cycle
+of `a_b` and `c` and the cycle of `a` and `b_c` are one name, and a member
+spelled `state` names a state as the type is named. So the names of an
+engine are assigned per translation unit, as a container's are
+(`codegen/codegen.go`, `trampolineNames`):
+
+- the first cycle to need a name keeps the joined spelling, so a unit
+  without such a pair is named as it always was;
+- a cycle one of whose names is in use takes all of them behind a `0`,
+  then `00`, and so on: `oak_tramp_0a_b_c`, with the states
+  `oak_tramp_0a_b_c_a` and `oak_tramp_0a_b_c_b_c`;
+- the type of the states of a cycle with a member spelled `state` is
+  `…_0state`.
+
+The cycles are named in the order the analysis finds them, which the
+program fixes, so the names are a function of the program.
+
 **Names that are not Oak identifiers** pass through both mappings
 unchanged. The elaborator's package-qualified names, the encoded names of
 specializations and the compiler's temporaries contain `__`
@@ -1650,12 +1694,13 @@ translation unit:
   global `close` in a program whose host shims include `<unistd.h>`, a
   global named like an intrinsic of `<arm_neon.h>`. Which programs these
   are depends on the target's libc;
-- names the emitter composes from two declarations (a trampoline
-  `oak_tramp_<a>_<b>`, a layout assertion `oak_layout_off_<T>_<field>`,
-  the constructor of a variant `tag_V` beside the tag of a variant `V`):
-  the compositions are not injective, and spelling their parts one by one
-  does not make them so (a field `U0000e9_x` of a record `A` beside a
-  field `x` of a record `Aé`);
+- names the emitter composes from two declarations (a layout assertion
+  `oak_layout_off_<T>_<field>`, the constructor of a variant `tag_V`
+  beside the tag of a variant `V`): the compositions are not injective,
+  and spelling their parts one by one does not make them so (a field
+  `U0000e9_x` of a record `A` beside a field `x` of a record `Aé`). The
+  names of a trampoline are composed the same way and are assigned
+  ("Trampoline names" above);
 - the statics of the `oak test` harness (`oak_test_report`, …), which
   share the unit in a test build;
 - an identifier containing `__` that the single-file loader lets through

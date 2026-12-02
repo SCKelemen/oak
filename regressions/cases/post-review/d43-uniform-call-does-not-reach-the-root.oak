@@ -1,0 +1,23 @@
+// Inside a package, `recv.f(args)` with no function `f` in the package is
+// an error, whatever the root package declares: a package does not see the
+// package that imports it. Found after the review, with the case beside
+// it: the label found the root's `norm1`, `oak vet` accepted, and every
+// build returned 50, so what the package meant depended on its importer.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// probe: fixes/probes/batch8/package-reach/none
+// frontend: reject
+import("cmp")
+
+module geo {
+  pub Vec: type = struct { x: u32, y: u32 }
+  pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }
+  pub total: (v: Vec): u32 = v.norm1()
+}
+
+norm1: (v: geo.Vec): u32 = u32(50)
+
+main: (): i32 {
+  v := geo.make(u32(1), u32(2))
+  cmp.is_equal(.Equal) ? i32_bits_u32(geo.total(v)) | 1
+}

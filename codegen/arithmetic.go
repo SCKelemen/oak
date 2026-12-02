@@ -133,42 +133,47 @@ func (cg *CodeGenerator) arithmeticHelperSource(oakName string) string {
 
 // checkedResultShape resolves the program's Result[target, Overflow]
 // instantiation and Overflow declaration to the C names a checked helper
-// constructs with: the Result typedef, its Ok and Err constructors (the
-// variants carrying the target and Overflow payloads), and Overflow's
-// payload-less constructor. Anything else is unshaped and the caller fails
+// constructs with: the Result typedef, its constructors `Ok` and `Err`, and
+// the constructor `Overflow` of Overflow. The variants are found by name,
+// in the Result the checker resolved, as on every lane
+// (docs/spec/20-types.md section 11.1): the emitter once took the variant
+// that holds the target for success and the one that holds Overflow for
+// failure, whatever they were called, where the interpreter took the first
+// and the second. The checker refuses a checked form whose Result or
+// Overflow lacks one of the names (OAK-T1107), so anything else here is a
+// tree no checker held to that: it is unshaped, and the caller fails
 // closed.
 func (cg *CodeGenerator) checkedResultShape(target string) (resultC, okName, errName, overflowC, overflowCtor string, ok bool) {
 	resultName := cg.checkedResultName(target)
 	resultADT, hasResult := cg.adtTypes[resultName]
 	overflowADT, hasOverflow := cg.adtTypes["Overflow"]
-	if !hasResult || !hasOverflow || len(overflowADT.Variants) == 0 {
+	if !hasResult || !hasOverflow {
 		return "", "", "", "", "", false
 	}
-	for _, variant := range resultADT.Variants {
-		if variant.Payload == nil {
-			continue
+	// holds reports the type a variant of the name holds, and whether the
+	// sum type declares the variant: "" for one that holds nothing.
+	holds := func(sum *ast.ADTType, name string) (payload string, declared bool) {
+		for _, variant := range sum.Variants {
+			if variant == nil || variant.Name == nil || variant.Name.Value != name {
+				continue
+			}
+			if variant.Payload == nil {
+				return "", true
+			}
+			if held, isIdent := variant.Payload.(*ast.Identifier); isIdent {
+				return held.Value, true
+			}
+			return variant.Payload.String(), true
 		}
-		payload, isIdent := variant.Payload.(*ast.Identifier)
-		if !isIdent {
-			continue
-		}
-		if payload.Value == target {
-			okName = variant.Name.Value
-		}
-		if payload.Value == "Overflow" {
-			errName = variant.Name.Value
-		}
+		return "", false
 	}
-	for _, variant := range overflowADT.Variants {
-		if variant.Payload == nil {
-			overflowCtor = variant.Name.Value
-			break
-		}
-	}
-	if okName == "" || errName == "" || overflowCtor == "" {
+	value, hasOk := holds(resultADT, "Ok")
+	cause, hasErr := holds(resultADT, "Err")
+	nothing, hasVariant := holds(overflowADT, "Overflow")
+	if !hasOk || !hasErr || !hasVariant || value != target || cause != "Overflow" || nothing != "" {
 		return "", "", "", "", "", false
 	}
-	return cg.cTypeName(resultName), okName, errName, cg.cTypeName("Overflow"), overflowCtor, true
+	return cg.cTypeName(resultName), "Ok", "Err", cg.cTypeName("Overflow"), "Overflow", true
 }
 
 // checkedResultName is the name the checker gave the program's

@@ -63,7 +63,5 @@ func (tc *TypeChecker) checkArithmeticFunction(funcName string, args []ast.Expre
 	if op == "saturating" || op == "trapping" {
 		return primType
 	}
-	overflowType := &ADTType{Name: "Overflow"}
-	tc.recordADTInstantiation("Result", []Type{primType, overflowType})
-	return &GenericType{Name: "Result", TypeArgs: []Type{primType, overflowType}}
+	return tc.checkedFormType(call, funcName, primType)
 }
