@@ -627,7 +627,9 @@ and laws clauses, at most once. Each slot names a feature of the closed
 catalog — `sve`, `sve2`, `crc` (FEAT_CRC32), `sha2` (FEAT_SHA256) on
 AArch64; `rvv` (RISC-V V) — and a top-level function of the **identical
 signature** (parameter types and return type), which is not itself
-dispatched. A feature appears at most once. A slot whose feature belongs
+dispatched. Neither the function nor a realization is generic
+(`OAK-T1008`, `20-types.md` §11.2): a specialization selects no
+realization. A feature appears at most once. A slot whose feature belongs
 to another architecture is inert on this target: not compiled, not
 consulted.
 

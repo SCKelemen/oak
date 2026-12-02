@@ -1,0 +1,5 @@
+scale[T]: (gid: u32, out: [*]T): () (kernel) = {
+  gid < len(out) ? { out[gid] = out[gid] }
+}
+
+main: (): i32 = 0
