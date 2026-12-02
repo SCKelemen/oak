@@ -1,0 +1,28 @@
+// A type declared as its own name is one variant that holds a value of the
+// type, which no compiled lane lays out: a compilation that generates code
+// refuses the declaration. What the form is has not been settled, and a
+// command that generates no code keeps a program that declares it, so the
+// theorems are decided. Found after the review, by the audit of name
+// tables: `oak vet` accepted the program and the C compiler stopped on a
+// typedef of the type to itself (`must use 'struct' tag to refer to type
+// 'oak_Overflow'`). The type whose one value is Overflow is written
+// `Overflow: type = | Overflow`.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/incidental/self_alias_overflow.oak
+// frontend: reject OAK-T0902
+// prove: decided in_range_is_ok
+// prove: decided out_of_range_is_err
+Overflow: type = Overflow
+
+Result[T, E]: type = Ok: T | Err: E
+
+f: (x: u32): u32 = u8_checked_u32(x) ? .Ok(v) => u32(1) | .Err(e) => u32(2)
+
+in_range_is_ok: theorem () { f(u32(5)) == u32(1) }
+
+out_of_range_is_err: theorem () { f(u32(300)) == u32(2) }
+
+main: (): i32 {
+  i32_bits_u32(f(u32(5)) * u32(10) + f(u32(300)))
+}

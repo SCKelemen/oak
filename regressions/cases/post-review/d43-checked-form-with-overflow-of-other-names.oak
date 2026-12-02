@@ -1,0 +1,19 @@
+// The `Err` of a checked form holds the variant `Overflow` of the type the
+// program calls Overflow, found by name, and a form is refused where that
+// type has no such variant. Found after the review, by the audit of name
+// tables: `oak vet` accepted the program, the C backend made the `Err` of
+// `Plain`, the first variant that holds nothing, and the interpreter of
+// `Detail`, the first variant, without the payload it holds.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// probe: fixes/probes/batch8/name-tables/probes/well-known/overflow_payload_first.oak
+// frontend: reject OAK-T1107
+Overflow: type = Detail: u32 | Plain
+
+Result[T, E]: type = Ok: T | Err: E
+
+f: (x: u32): u32 = u8_checked_u32(x) ? .Ok(v) => u32(1) | .Err(e) => (e ? .Detail(d) => u32(2) | .Plain => u32(3))
+
+main: (): i32 {
+  i32_bits_u32(f(u32(5)) * u32(10) + f(u32(300)))
+}

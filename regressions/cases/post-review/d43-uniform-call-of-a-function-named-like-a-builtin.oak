@@ -1,0 +1,38 @@
+// `recv.f(args)` is a call of the function an identifier `f` names at the
+// call, and a function of the program may have the name of a builtin: with
+// `len` declared for `Vec`, `v.len()` is `len(v)`. Found after the review,
+// by the audit of name tables: the compiler knows such a function under a
+// spelling of its own wherever an identifier names it, and looked the
+// label of a uniform call up as it is written, so the call was refused
+// (`no method or function len for Vec`) on every lane. The same for a
+// function declared in a body and for a parameter that holds a function.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// probe: fixes/probes/batch8/name-tables/probes/methods/ufcs_builtin_named.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided forty_two
+Vec: type = struct { x: u32, y: u32 }
+
+len: (v: Vec): u32 = v.x + v.y
+
+doubled: (v: Vec): u32 = v.x + v.x
+
+// A parameter that holds a function, under a builtin's name.
+apply: (v: Vec, min: (Vec) -> u32): u32 = v.min()
+
+f: (): u32 {
+  v := Vec { x: 1, y: 2 }
+  // The package's function.
+  a: u32 = v.len()
+  // A function declared in the body hides it from here on.
+  len: (w: Vec): u32 = w.x * w.y + u32(5)
+  a * u32(10) + v.len() + apply(v, doubled) + u32(3)
+}
+
+forty_two: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

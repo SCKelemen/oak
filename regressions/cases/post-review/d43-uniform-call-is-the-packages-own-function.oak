@@ -1,0 +1,31 @@
+// Inside a package, `recv.f(args)` is the package's function `f`, and a
+// function of that name in the root package, which the package does not
+// import, takes no part: `geo.total` is 3 and the root's `norm1` is 50.
+// Found after the review, while the lookup of a uniform call was read:
+// the label was looked up as it is written in the one scope the checker
+// has, where the root's functions stand under their own names and a
+// package's under names of the package. The call in `geo` found the
+// root's function, `oak vet` accepted, both provers refuted that
+// `geo.total` is 3, and every build returned 50.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// probe: fixes/probes/batch8/package-reach/own
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+import("cmp")
+
+module geo {
+  pub Vec: type = struct { x: u32, y: u32 }
+  pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }
+  norm1: (v: Vec): u32 = v.x + v.y
+  pub total: (v: Vec): u32 = v.norm1()
+}
+
+norm1: (v: geo.Vec): u32 = u32(50)
+
+main: (): i32 {
+  v := geo.make(u32(1), u32(2))
+  // 3 from the package, 50 from the root, less 11.
+  cmp.is_equal(.Equal) ? i32_bits_u32(geo.total(v) + v.norm1() - u32(11)) | 1
+}
