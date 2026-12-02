@@ -1,0 +1,12 @@
+// A checked form in a program that declares no Result and no Overflow is
+// refused where it stands. Found after the review: a form whose value was
+// matched was refused at the pattern (`ADT type Result not found`), and one
+// whose value was discarded, as here, passed `oak vet` and stopped in the
+// C compiler on the emitter's marker.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22, A13
+// frontend: reject OAK-T1107
+main: (): i32 {
+  _ = u8_checked_u32(u32(5))
+  0
+}

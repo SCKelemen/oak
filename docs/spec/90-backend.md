@@ -726,7 +726,7 @@ copied or matched. Every position that has a type of its own is unaffected:
 an annotated binding, a parameter, a result, a field, an element and an
 assignment hand that type to the constructor.
 
-Four forms are held in the same way. A command that generates no code
+Five forms are held in the same way. A command that generates no code
 runs each, as it did, and what the language says of each is not settled:
 
 | What is written | Code | What the compiled lanes lack |
@@ -735,6 +735,7 @@ runs each, as it did, and what the language says of each is not settled:
 | A function literal that reads a binding of the function around it which holds a function value: `g := fn(): (u32) -> u32 = f`, with `f` a parameter | `OAK-T0401` | The same: the function lifted from the literal named a local of another function. A literal that reads a binding which holds no function is refused for every command (`60-effects-allocation.md` §11). |
 | A method named in brackets after a value of a sum type that declares it: `s[weight](x)` | `OAK-T1104` | The call. A name in brackets is an index, and a sum type has no elements; the reading of the name as a method, which a session and `oak prove` keep, was never lowered. Whether it is a form is not settled (`10-syntax.md` §13). |
 | A store into a value that has no name: the root of the store's place is a call, a conditional, a match, a block or a literal, and no step from it to the stored element or field selects through a span. `(flag ? a \| b)[i] = v`, `pick(a)[i] = v`, `make().n = v` | `OAK-T1106` | A binding for the store to reach: the value is held in a temporary, so the store would be made in a copy (§8). A session and `oak prove` store into the array a conditional selects, and into a copy of what a call returns. Whether the store is an error, a store into a copy, or a store into the place an arm names is not settled. |
+| A type declared as its own name: `Overflow: type = Overflow` | `OAK-T0902` | A layout: the declaration is one variant that holds a value of the type, and the C backend wrote it as a typedef of the type to itself. A session and `oak prove` keep a program that declares it, and a checked form makes an `Err` of it without naming the variant. No lane can write a value of it: `.Overflow` asks for a payload (`OAK-T1402`). The type whose one value is `Overflow` is written `Overflow: type = \| Overflow`; whether the form without the bar is that type or a type that stores itself is not settled (`40-records.md` §13a). |
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check

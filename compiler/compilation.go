@@ -752,6 +752,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if tree.Modules != nil {
 				tc.SetModuleContext(tree.Modules.OpaqueTypes, tree.Modules.Packages)
 				tc.SetPackageExports(tree.Modules.Exports)
+				tc.SetPackageRenames(tree.Modules.Renames, tree.Modules.RootPackage)
 				tc.SetSealedOpaque(tree.Modules.SealedOpaque)
 				tc.SetAbstractTypes(tree.Modules.Abstract)
 			}

@@ -570,6 +570,11 @@ type TypeChecker struct {
 	// may stand in (docs/spec/92-ffi.md section 2.8.5).
 	custodyInitializer ast.Expression
 	operatorCalls      map[tokenKey]string
+	// packageRenames is what an unqualified name means in each loaded
+	// package where elaboration renamed it, and rootPackage the path of the
+	// root package, for uniform call syntax (SetPackageRenames).
+	packageRenames map[string]map[string]string
+	rootPackage    string
 	// packageExports is every loaded package's member table, for uniform
 	// call syntax (docs/spec/10-syntax.md section 13).
 	packageExports          map[string]modules.Exports
@@ -4044,7 +4049,7 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 	}
 
 	if targetFloat || sourceFloat {
-		return tc.checkFloatConversion(funcName, targetType, operation, sourceType, args[0])
+		return tc.checkFloatConversion(funcName, targetType, operation, sourceType, args[0], call)
 	}
 	if operation == "round" {
 		tc.addCodedError(args[0], CodeConversion, "%s: round converts to a floating-point type; integers narrow with trunc, saturating, or checked", funcName)
@@ -4082,23 +4087,9 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 
 	// Return type depends on operation
 	if operation == "checked" {
-		// Checked operations return Result[target, Overflow]
-		// Create target type
-		targetPrimType := &PrimitiveType{Name: targetType}
-
-		// Create Overflow error type (ADT type)
-		overflowType := &ADTType{Name: "Overflow"}
-
-		// The backend monomorphizes this instantiation like any other
-		// (typechecker/mono.go); usable once the program declares
-		// Result[T, E] and Overflow.
-		tc.recordADTInstantiation("Result", []Type{targetPrimType, overflowType})
-
-		// Return Result[target, Overflow]
-		return &GenericType{
-			Name:     "Result",
-			TypeArgs: []Type{targetPrimType, overflowType},
-		}
+		// Checked operations return Result[target, Overflow], of the
+		// program's Result and Overflow (checked_forms.go).
+		return tc.checkedFormType(call, funcName, &PrimitiveType{Name: targetType})
 	}
 
 	// Trunc and saturating return the target type directly
@@ -4291,7 +4282,7 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 			return nil
 		}
 	}
-	callee, found := tc.uniformCallee(recvType, member.Value)
+	callee, found := tc.uniformCallee(recvType, member)
 	if !found {
 		tc.addError(member, "no method or function %s for %s: uniform call syntax needs a function %s visible here or exported by the package declaring %s (docs/spec/10-syntax.md section 13)", member.Value, recvType, member.Value, recvType)
 		return nil
@@ -4344,13 +4335,15 @@ func (tc *TypeChecker) checkBracketedMethodCall(expr *ast.InvocationExpression, 
 	return result, true
 }
 
-// uniformCallee names the function recv.name(...) calls: name itself when
-// a binding of that name is visible at the call site (the receiver's own
-// package, selective and open imports, the prelude), else the exported
-// function name of the package that declares the receiver's named type,
-// under its internal name. Unexported functions of other packages are not
-// reachable: the same `pub` boundary as a qualified call.
-func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) {
+// uniformCallee names the function recv.name(...) calls: the function an
+// identifier of the label's spelling names at the call (the function's own
+// binders, the enclosing package's functions, a selective or an open
+// import, the prelude), else the exported function name of the package
+// that declares the receiver's named type, under its internal name.
+// Unexported functions of other packages are not reachable: the same `pub`
+// boundary as a qualified call.
+func (tc *TypeChecker) uniformCallee(recvType Type, member *ast.Identifier) (string, bool) {
+	name := member.Value
 	// A generic function whose signature applies a generic type to its own
 	// parameters (get[T]: (b: Box[T]): T) has no type to bind before it is
 	// instantiated: it is visible as a template.
@@ -4361,8 +4354,14 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 		_, isTemplate := tc.templateInScope(callee)
 		return isTemplate
 	}
-	if visible(name) {
-		return name, true
+	site := tc.packageOf(member.Token)
+	if _, elaborated := tc.packageRenames[tc.rootPackage]; site == "" && elaborated {
+		// Syntax that carries no package in a program of packages is the
+		// compiler's own, written for the root.
+		site = tc.rootPackage
+	}
+	if callee := tc.labelSpelling(site, name, visible); visible(callee) && tc.namedIn(site, callee, name) {
+		return callee, true
 	}
 	typeName := ""
 	switch t := recvType.(type) {
@@ -4383,8 +4382,8 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 	if !mangled {
 		return "", false
 	}
-	member, declared := tc.packageExports[path][name]
-	if !declared || !member.Exported || member.Kind != modules.KindValue {
+	exported, declared := tc.packageExports[path][name]
+	if !declared || !exported.Exported || exported.Kind != modules.KindValue {
 		return "", false
 	}
 	internal := modules.Mangle(path, name)
@@ -4392,6 +4391,78 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 		return "", false
 	}
 	return internal, true
+}
+
+// labelSpelling is the spelling an identifier `name` has at the call being
+// checked, in the package site (packageOf). Elaboration gives a
+// package's members, the names its imports bind and a callable spelled
+// like a builtin an internal name wherever an identifier names them, and
+// leaves a member label as it is written, because a label may be a field,
+// a method or a variant (compiler/modules.go, compiler/builtin_shadow.go).
+// A label that is the callee of a uniform call is a function's name, so it
+// takes the spelling an identifier would have taken: looked up as it is
+// written, `v.len()` did not find the root's `len`, nor `v.norm1()` a
+// function its own package keeps private, and found a function of the
+// root from inside any other package.
+func (tc *TypeChecker) labelSpelling(site, name string, visible func(string) bool) string {
+	// A callable binder of the body spelled like a builtin: a parameter or
+	// a local of function type, a function declared in the body.
+	shadow := ast.BuiltinShadowName(name)
+	if tc.boundInBody(shadow) {
+		return shadow
+	}
+	if renames, elaborated := tc.packageRenames[site]; elaborated {
+		if internal, renamed := renames[name]; renamed {
+			return internal
+		}
+		return name
+	}
+	// No table for the package. A program that was not elaborated as
+	// packages is a file compiled alone, whose tokens carry no package,
+	// and its functions spelled like a builtin carry the internal spelling
+	// all the same; a member of any other package has the internal name of
+	// its package.
+	if site == "" {
+		if _, bound := tc.env.Get(shadow); bound {
+			return shadow
+		}
+		return name
+	}
+	if internal := modules.Mangle(site, name); visible(internal) {
+		return internal
+	}
+	return name
+}
+
+// namedIn reports whether callee, the spelling labelSpelling gave the label
+// name, is a name of the package site. The members of the root keep their
+// spellings in the one scope the checker has, and the root is no package
+// that another one imports: its function is not what a label of another
+// package names.
+func (tc *TypeChecker) namedIn(site, callee, name string) bool {
+	if site == "" || site == tc.rootPackage || callee != name || tc.boundInBody(name) {
+		return true
+	}
+	_, ofRoot := tc.packageExports[tc.rootPackage][name]
+	return !ofRoot
+}
+
+// boundInBody reports whether a scope inside the package's binds name at
+// the place the checker is at: a parameter, a local, a binder, or a
+// function declared in the body, generic or not.
+func (tc *TypeChecker) boundInBody(name string) bool {
+	if tc.globalEnv == nil {
+		return false
+	}
+	for env := tc.env; env != nil && env != tc.globalEnv; env = env.outer {
+		if _, bound := env.store[name]; bound {
+			return true
+		}
+		if _, template := tc.localTemplates[env][name]; template {
+			return true
+		}
+	}
+	return false
 }
 
 func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName string, args []ast.Expression) Type {
