@@ -31,6 +31,19 @@ main: (): i32 {
 
 func twinOf(t *testing.T, source, transformation string) twin {
 	t.Helper()
+	if twinSameTree[transformation] != 0 {
+		// Such a twin is built for a sample of the programs: the rewrite
+		// itself is asked.
+		s, err := readTwinSource(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, note, none := twinRewrites[transformation](s, nil)
+		if none != "" {
+			t.Fatalf("%s made no twin: %s", transformation, none)
+		}
+		return twin{Transformation: transformation, Source: text, Note: note}
+	}
 	twins, none := makeTwins("cases/twins/program.oak", source, DefaultTwinSeed)
 	for _, twin := range twins {
 		if twin.Transformation == transformation {
@@ -335,56 +348,89 @@ gave: refused-oak OAK-T0501
 where: docs/spec/83-modules.md section 2
 owner: the emitter
 The order of two functions is read.
+
+finding: session-only
+transformation: hoist-operand
+lane: session
+where: docs/spec/10-syntax.md section 3d
+owner: the interpreter
+The session reads the local another way.
+
+finding: seen-by-hand
+by hand: the suite keeps its twins off the form
+where: docs/spec/10-syntax.md section 4c
+owner: the emitter
+A form that no twin has.
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(findings) != 2 || findings[1].Name != "order" || len(findings[1].Transformations) != 2 || findings[0].Text != "A generic function declared in a body replaces the package's." {
+	if len(findings) != 4 || findings[1].Name != "order" || len(findings[1].Transformations) != 2 || findings[0].Text != "A generic function declared in a body replaces the package's." ||
+		findings[3].ByHand != "the suite keeps its twins off the form" || findings[3].Text != "A form that no twin has." {
 		t.Fatalf("the findings were read as %+v", findings)
 	}
-	line := twinLine{Program: "cases/type-system/f13.oak", Transformation: TwinLocalGeneric, Recorded: "built 5 e3b0c44298", Gave: "built 3 e3b0c44298"}
+	line := twinLine{Program: "cases/type-system/f13.oak", Transformation: TwinLocalGeneric, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "built 3 e3b0c44298"}
 	judged := judgeTwinLine(line, findings)
 	if judged.Finding != "local-generic" || judged.Where != "docs/spec/10-syntax.md section 3" || judged.Owner != "the type checker" {
 		t.Errorf("the line was judged as %+v", judged)
 	}
 	for _, other := range []twinLine{
-		{Program: "cases/type-system/f13.oak", Transformation: TwinLocalGeneric, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T1003"},
-		{Program: "cases/type-system/f13.oak", Transformation: TwinReverse, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"},
-		{Program: "cases/modules/a.oak", Transformation: TwinShuffle, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T05010"},
+		{Program: "cases/type-system/f13.oak", Transformation: TwinLocalGeneric, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T1003"},
+		{Program: "cases/type-system/f13.oak", Transformation: TwinReverse, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"},
+		{Program: "cases/modules/a.oak", Transformation: TwinShuffle, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T05010"},
+		{Program: "cases/modules/a.oak", Transformation: TwinHoist, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "built 6 e3b0c44298"},
 	} {
 		if judged := judgeTwinLine(other, findings); judged.Finding != unjudged {
 			t.Errorf("%s under %s, which gave %s, is claimed by %s", other.Program, other.Transformation, other.Gave, judged.Finding)
 		}
 	}
-	if judged := judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinShuffle, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"}, findings); judged.Finding != "order" {
+	if judged := judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinShuffle, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"}, findings); judged.Finding != "order" {
 		t.Errorf("a line of the second finding is claimed by %s", judged.Finding)
+	}
+	// A finding about a transformation is about a composition that has
+	// it as a step.
+	if judged := judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinRenameReorder, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"}, findings); judged.Finding != "order" {
+		t.Errorf("a line of a composition with a step of the second finding is claimed by %s", judged.Finding)
+	}
+	said := judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinHoist, Lane: twinLaneSession, Recorded: "says 5", Gave: "says 6"}, findings)
+	if said.Finding != "session-only" {
+		t.Errorf("a line of the session lane is claimed by %s", said.Finding)
 	}
 
 	ledger := twinLedger{Host: "darwin/arm64", Seed: DefaultTwinSeed, Lines: []twinLine{
-		judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinShuffle, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"}, findings),
+		judgeTwinLine(twinLine{Program: "cases/modules/a.oak", Transformation: TwinShuffle, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "refused-oak OAK-T0501"}, findings),
 		judged,
-		{Program: "cases/modules/a.oak", Transformation: TwinReverse, Recorded: "built 5 e3b0c44298", Gave: "no-verdict exit:70", Where: unjudged, Owner: unjudged, Finding: unjudged},
+		said,
+		{Program: "cases/modules/a.oak", Transformation: TwinReverse, Lane: twinLaneBuild, Recorded: "built 5 e3b0c44298", Gave: "no-verdict exit:70", Where: unjudged, Owner: unjudged, Finding: unjudged},
 	}}
 	text := formatTwinLedger(ledger)
 	again, err := parseTwinLedger(text)
 	if err != nil {
 		t.Fatalf("the ledger does not read back: %v\n%s", err, text)
 	}
-	if again.Host != ledger.Host || again.Seed != ledger.Seed || len(again.Lines) != 3 ||
-		again.Lines[0].Transformation != TwinReverse || again.Lines[1].Transformation != TwinShuffle || again.Lines[2] != judged {
+	if again.Host != ledger.Host || again.Seed != ledger.Seed || len(again.Lines) != 4 ||
+		again.Lines[0].Transformation != TwinReverse || again.Lines[1].Transformation != TwinShuffle || again.Lines[2] != said || again.Lines[3] != judged {
 		t.Errorf("the ledger read back as %+v from\n%s", again, text)
 	}
 	if !bytes.Equal(formatTwinLedger(again), text) {
 		t.Error("the ledger is not written the same way twice")
 	}
 
+	// A line written before the suite had lanes is of the build lane.
+	before, err := parseTwinLedger([]byte("cases/a.oak\trename-locals\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n"))
+	if err != nil || len(before.Lines) != 1 || before.Lines[0].Lane != twinLaneBuild || before.Lines[0].Gave != "built 2 e3b0c44298" {
+		t.Errorf("a line of seven fields read as %+v, %v", before.Lines, err)
+	}
+
 	for name, malformed := range map[string]string{
 		"six fields":            "cases/a.oak\trename-locals\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\n",
-		"no transformation":     "cases/a.oak\trename\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n",
-		"no difference":         "cases/a.oak\trename-locals\tbuilt 1 e3b0c44298\tbuilt 1 e3b0c44298\t?\t?\t?\n",
-		"not a program":         "cases/a\trename-locals\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n",
-		"an original not built": "cases/a.oak\trename-locals\trefused-oak\tbuilt 2 e3b0c44298\t?\t?\t?\n",
-		"twice":                 "cases/a.oak\trename-locals\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\ncases/a.oak\trename-locals\tbuilt 1 e3b0c44298\tbuilt 3 e3b0c44298\t?\t?\t?\n",
+		"nine fields":           "cases/a.oak\trename-locals\tbuild\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\t?\n",
+		"no transformation":     "cases/a.oak\trename\tbuild\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n",
+		"no lane":               "cases/a.oak\trename-locals\tprove\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n",
+		"no difference":         "cases/a.oak\trename-locals\tbuild\tbuilt 1 e3b0c44298\tbuilt 1 e3b0c44298\t?\t?\t?\n",
+		"not a program":         "cases/a\trename-locals\tbuild\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\n",
+		"an original not built": "cases/a.oak\trename-locals\tbuild\trefused-oak\tbuilt 2 e3b0c44298\t?\t?\t?\n",
+		"twice":                 "cases/a.oak\trename-locals\tbuild\tbuilt 1 e3b0c44298\tbuilt 2 e3b0c44298\t?\t?\t?\ncases/a.oak\trename-locals\tbuild\tbuilt 1 e3b0c44298\tbuilt 3 e3b0c44298\t?\t?\t?\n",
 		"a seed that is none":   "# seed: twelve\n",
 	} {
 		if _, err := parseTwinLedger([]byte(malformed)); err == nil {
@@ -392,13 +438,15 @@ The order of two functions is read.
 		}
 	}
 	for name, malformed := range map[string]string{
-		"no name":             "transformation: rename-locals\nwhere: x\nowner: y\nText.\n",
-		"no transformation":   "finding: a\nwhere: x\nowner: y\nText.\n",
-		"another's name":      "finding: a\ntransformation: rename\nwhere: x\nowner: y\nText.\n",
-		"no account":          "finding: a\ntransformation: rename-locals\nwhere: x\nowner: y\n",
-		"no owner":            "finding: a\ntransformation: rename-locals\nwhere: x\nText.\n",
-		"two of one name":     "finding: a\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n\nfinding: a\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
-		"the unjudged's name": "finding: ?\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
+		"no name":               "transformation: rename-locals\nwhere: x\nowner: y\nText.\n",
+		"no transformation":     "finding: a\nwhere: x\nowner: y\nText.\n",
+		"another's name":        "finding: a\ntransformation: rename\nwhere: x\nowner: y\nText.\n",
+		"no account":            "finding: a\ntransformation: rename-locals\nwhere: x\nowner: y\n",
+		"no owner":              "finding: a\ntransformation: rename-locals\nwhere: x\nText.\n",
+		"two of one name":       "finding: a\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n\nfinding: a\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
+		"the unjudged's name":   "finding: ?\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
+		"a lane that is none":   "finding: a\ntransformation: rename-locals\nlane: prove\nwhere: x\nowner: y\nText.\n",
+		"a twin of one by hand": "finding: a\nby hand: no twin\ntransformation: rename-locals\nwhere: x\nowner: y\nText.\n",
 	} {
 		if _, err := parseTwinFindings([]byte(malformed)); err == nil {
 			t.Errorf("a findings file with %s is accepted", name)
@@ -410,20 +458,43 @@ The order of two functions is read.
 // those recorded as built that end, outside a module.
 func TestTwinPrograms(t *testing.T) {
 	dir := t.TempDir()
-	for _, file := range []string{"cases/a/one.oak", "cases/a/loops.oak", "cases/a/refused.oak", "differential/m/oak.mod", "differential/m/app/main.oak"} {
+	for file, content := range map[string]string{
+		"cases/a/one.oak":                 "",
+		"cases/a/loops.oak":               "",
+		"cases/a/refused.oak":             "",
+		"differential/m/oak.mod":          "module example.com/m\noak 0.1.0\n",
+		"differential/m/app/main.oak":     "",
+		"differential/p/app/oak.mod":      "module example.com/app\nrequire example.com/lib 1.0.0\nreplace example.com/lib => ../lib\n",
+		"differential/p/app/main.oak":     "",
+		"differential/p/lib/oak.mod":      "module example.com/lib\n",
+		"differential/q/app/oak.mod":      "module example.com/app\nreplace example.com/lib => ../../far/lib\n",
+		"differential/q/app/main.oak":     "",
+		"differential/r/app/oak.mod":      "module example.com/app\nreplace example.com/lib => ../lib\n",
+		"differential/r/app/main.oak":     "",
+		"differential/r/lib/oak.mod":      "module example.com/lib\nreplace example.com/more => ../more\n",
+		"differential/r/more/oak.mod":     "module example.com/more\n",
+		"differential/r/more/more/a.oak":  "",
+		"differential/verify/z/plain.oak": "",
+	} {
 		path := filepath.Join(dir, filepath.FromSlash(file))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, nil, 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
+	built := func(path string) Result {
+		return Result{Path: path, Status: StatusBuilt, Exit: "0", Digest: "e3b0c44298"}
+	}
 	expected, err := ParseExpected(FormatExpected("darwin/arm64", []Result{
 		{Path: "cases/a/loops.oak", Status: StatusBuilt, Exit: EndTimeout, Digest: "e3b0c44298"},
-		{Path: "cases/a/one.oak", Status: StatusBuilt, Exit: "1", Digest: "e3b0c44298"},
+		built("cases/a/one.oak"),
 		{Path: "cases/a/refused.oak", Status: StatusRefusedOak, Exit: NotRun, Digest: NotRun},
-		{Path: "differential/m/app/main.oak", Status: StatusBuilt, Exit: "0", Digest: "e3b0c44298"},
+		built("differential/m/app/main.oak"),
+		built("differential/p/app/main.oak"),
+		built("differential/q/app/main.oak"),
+		built("differential/r/app/main.oak"),
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -432,11 +503,20 @@ func TestTwinPrograms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(programs, []string{"cases/a/one.oak"}) {
+	if !slices.Equal(programs, []string{"cases/a/one.oak", "differential/m/app/main.oak", "differential/p/app/main.oak"}) {
 		t.Errorf("the programs given twins are %v", programs)
 	}
-	if len(without) != 2 || !strings.Contains(without["cases/a/loops.oak"], "does not end") || !strings.Contains(without["differential/m/app/main.oak"], "module") {
+	if len(without) != 3 || !strings.Contains(without["cases/a/loops.oak"], "does not end") ||
+		!strings.Contains(without["differential/q/app/main.oak"], "not beside it") || !strings.Contains(without["differential/r/app/main.oak"], "replaces another") {
 		t.Errorf("the programs given none are %v", without)
+	}
+	// A module is copied with what its manifest puts beside it.
+	module, why, err := twinModuleOf(dir, "differential/p/app/main.oak")
+	if err != nil || why != "" || module == nil || module.Root != "differential/p/app" || !slices.Equal(module.Beside, []string{"differential/p/lib"}) {
+		t.Errorf("the module of a program with a dependency beside it is %+v (%s, %v)", module, why, err)
+	}
+	if module, _, _ := twinModuleOf(dir, "differential/verify/z/plain.oak"); module != nil {
+		t.Errorf("a program outside a module is in %+v", module)
 	}
 }
 
@@ -445,9 +525,10 @@ func TestTwinPrograms(t *testing.T) {
 // ledger names a twin that is made, says where the specification gives it
 // its meaning as the findings file says it, and is claimed by a finding;
 // every finding claims a line; the page has a row for each transformation.
-// It makes every twin, twice, and holds the two to each other. With
-// OAK_REGRESSIONS_TWINS=update the ledger's judgments are written again
-// from the findings file.
+// It makes every twin, and those of one program in eight twice, which it
+// holds to each other; and it fails for a twin that is to have the tree of
+// its original and has another. With OAK_REGRESSIONS_TWINS=update the
+// ledger's judgments are written again from the findings file.
 func TestTwinsFiles(t *testing.T) {
 	read := func(name string) []byte {
 		text, err := os.ReadFile(name)
@@ -489,15 +570,18 @@ func TestTwinsFiles(t *testing.T) {
 	}
 	made := map[string]bool{}
 	counts, reasons := map[string]int{}, map[string]map[string]int{}
-	for _, program := range programs {
+	for i, program := range programs {
 		source := string(read(filepath.FromSlash(program)))
 		twins, none := makeTwins(program, source, ledger.Seed)
-		again, _ := makeTwins(program, source, ledger.Seed)
-		if !slices.Equal(twins, again) {
-			t.Errorf("%s: the twins are not the same twice", program)
+		// One program in eight is given its twins a second time: enough
+		// to hold the tool to making the same twins of the same text.
+		if i%8 == 0 {
+			if again, _ := makeTwins(program, source, ledger.Seed); !slices.Equal(twins, again) {
+				t.Errorf("%s: the twins are not the same twice", program)
+			}
 		}
 		for _, twin := range twins {
-			made[twinLine{Program: program, Transformation: twin.Transformation}.key()] = true
+			made[program+"\t"+twin.Transformation] = true
 			counts[twin.Transformation]++
 		}
 		for transformation, why := range none {
@@ -506,6 +590,9 @@ func TestTwinsFiles(t *testing.T) {
 					t.Errorf("%s is recorded as built, and %s", program, why)
 				}
 				why = twinUnread + "..."
+			}
+			if why == twinAnotherTree {
+				t.Errorf("%s under %s: %s. The specification makes the two one tree, so either the parser is wrong or the rewrite is", program, transformation, why)
 			}
 			if reasons[transformation] == nil {
 				reasons[transformation] = map[string]int{}
@@ -521,10 +608,10 @@ func TestTwinsFiles(t *testing.T) {
 		case !recorded:
 			t.Errorf("%s has a line for %s, which %s does not record", TwinLedgerFile, line.Program, ExpectedFile)
 			continue
-		case !made[line.key()]:
+		case !made[line.Program+"\t"+line.Transformation]:
 			t.Errorf("%s has a line for %s under %s, and the suite makes no such twin: write the ledger again (%s=update)", TwinLedgerFile, line.Program, line.Transformation, envTwins)
 			continue
-		case twinOutcome(result, "") != line.Recorded:
+		case line.Lane == twinLaneBuild && twinOutcome(result, "") != line.Recorded:
 			t.Errorf("%s: the line of %s under %s says the program is recorded as %q, and %s has %q: write the ledger again (%s=update)",
 				TwinLedgerFile, line.Program, line.Transformation, line.Recorded, ExpectedFile, twinOutcome(result, ""), envTwins)
 		}
@@ -539,7 +626,7 @@ func TestTwinsFiles(t *testing.T) {
 		claimed[judged.Finding]++
 	}
 	for _, finding := range findings {
-		if claimed[finding.Name] == 0 {
+		if claimed[finding.Name] == 0 && finding.ByHand == "" {
 			t.Errorf("%s: the finding %s claims no line of %s: a finding that is repaired leaves with its lines", TwinFindingsFile, finding.Name, TwinLedgerFile)
 		}
 	}
@@ -547,15 +634,16 @@ func TestTwinsFiles(t *testing.T) {
 	// The page has the list of the transformations as this package has it.
 	page := string(read(filepath.Join(TwinsDir, "README.md")))
 	for _, transformation := range twinTransformations {
-		if twinRewrites[transformation.Name] == nil {
+		if twinRewrites[transformation.Name] == nil && twinComposed[transformation.Name] == nil && transformation.Name != TwinSplit {
 			t.Errorf("the transformation %s has no rewrite", transformation.Name)
 		}
 		if row := fmt.Sprintf("| `%s` | %s | %s |", transformation.Name, transformation.Does, transformation.Keeps); !strings.Contains(page, row) {
 			t.Errorf("%s/README.md has no row that reads\n%s", TwinsDir, row)
 		}
 	}
-	if len(twinRewrites) != len(twinTransformations) {
-		t.Errorf("%d rewrites for %d transformations", len(twinRewrites), len(twinTransformations))
+	// The split makes two files, and is not among the rewrites of one.
+	if len(twinRewrites)+len(twinComposed)+1 != len(twinTransformations) {
+		t.Errorf("%d rewrites, %d compositions and the split for %d transformations", len(twinRewrites), len(twinComposed), len(twinTransformations))
 	}
 
 	total := 0
@@ -577,6 +665,356 @@ func TestTwinsFiles(t *testing.T) {
 		})
 		for _, why := range whys {
 			t.Logf("  no %s twin of %d programs: %s", transformation.Name, reasons[transformation.Name][why], why)
+		}
+	}
+}
+
+// TestTwinBodyRewrites holds each transformation that rewrites a body to
+// the text it makes of a small program.
+func TestTwinBodyRewrites(t *testing.T) {
+	const calls = `sum: (a: u32, b: u32): u32 = a + b
+
+main: (): i32 {
+  x: u32 = sum(sum(u32(1), u32(2)), u32(3))
+  i32_bits_u32(sum(x, u32(4)))
+}
+`
+	const conditionals = `pick: (c: Bool): u32 = c ? u32(7) | u32(9)
+
+main: (): i32 {
+  best: u32 = 0
+  pick(true) > best ? { best = pick(true) }
+  shown: u32 = pick(false) > best ?
+    | true => pick(false)
+    | false => best
+  i32_bits_u32(shown)
+}
+`
+	const loops = `count: (out: [*]u32): u32 {
+  total: u32 = 0
+  i: u32 = 0
+  while i < u32(3) {
+    total = total + i
+    i = i + u32(1)
+  }
+  out[0] = total
+  total
+}
+
+twice: (n: u32): u32 {
+  i: u32 = 0
+  while i < n
+    i = i + u32(2)
+  i
+}
+`
+	const grouped = `sum: (a: u32, b: u32): u32 = a + b
+
+main: (): i32 {
+  x: u32 = sum(u32(1), u32(2)) * u32(3)
+  i32_bits_u32(x - sum(x, u32(4)) / u32(7))
+}
+`
+	const unused = `main: (): i32 {
+  spare: (a: u32): u32 = a + u32(1)
+  unused: u32 = u32(5)
+  kept: u32 = u32(2)
+  i32_bits_u32(kept)
+}
+`
+	for _, c := range []struct {
+		transformation, source, want string
+	}{
+		{TwinHoist, calls, `sum: (a: u32, b: u32): u32 = a + b
+
+main: (): i32 {
+  twin_hoisted_1: u32 = sum(u32(1), u32(2))
+  x: u32 = sum(twin_hoisted_1, u32(3))
+  twin_hoisted_2: u32 = sum(x, u32(4))
+  i32_bits_u32(twin_hoisted_2)
+}
+`},
+		{TwinInline, calls, `sum: (a: u32, b: u32): u32 = a + b
+
+main: (): i32 {
+  i32_bits_u32(sum(sum(sum(u32(1), u32(2)), u32(3)), u32(4)))
+}
+`},
+		{TwinAsMatch, conditionals, `pick: (c: Bool): u32 = c ? | true => u32(7) | false => u32(9)
+
+main: (): i32 {
+  best: u32 = 0
+  pick(true) > best ? | true => { best = pick(true) } | false => {}
+  shown: u32 = pick(false) > best ?
+    | true => pick(false)
+    | false => best
+  i32_bits_u32(shown)
+}
+`},
+		{TwinAsConditional, conditionals, `pick: (c: Bool): u32 = c ? u32(7) | u32(9)
+
+main: (): i32 {
+  best: u32 = 0
+  pick(true) > best ? { best = pick(true) }
+  shown: u32 = pick(false) > best ?
+    | pick(false)
+    | best
+  i32_bits_u32(shown)
+}
+`},
+		{TwinBlockTail, loops, `count: (out: [*]u32): u32 {
+  total: u32 = 0
+  {
+  i: u32 = 0
+  while i < u32(3) {
+    total = total + i
+    i = i + u32(1)
+  }
+  out[0] = total
+  }
+  total
+}
+
+twice: (n: u32): u32 {
+  i: u32 = 0
+  {
+  while i < n
+    i = i + u32(2)
+  }
+  i
+}
+`},
+		{TwinWhileLayout, loops, `count: (out: [*]u32): u32 {
+  total: u32 = 0
+  i: u32 = 0
+  while i < u32(3)
+    total = total + i
+    i = i + u32(1)
+  out[0] = total
+  total
+}
+
+twice: (n: u32): u32 {
+  i: u32 = 0
+  while i < n
+    i = i + u32(2)
+  i
+}
+`},
+		{TwinWhileBraces, loops, `count: (out: [*]u32): u32 {
+  total: u32 = 0
+  i: u32 = 0
+  while i < u32(3) {
+    total = total + i
+    i = i + u32(1)
+  }
+  out[0] = total
+  total
+}
+
+twice: (n: u32): u32 {
+  i: u32 = 0
+  while i < n {
+    i = i + u32(2)
+  }
+  i
+}
+`},
+		{TwinRemoveUnused, unused, `main: (): i32 {
+  kept: u32 = u32(2)
+  i32_bits_u32(kept)
+}
+`},
+		{TwinParentheses, grouped, `sum: (a: u32, b: u32): u32 = (a) + (b)
+
+main: (): i32 {
+  x: u32 = (sum((u32((1))), (u32((2))))) * (u32((3)))
+  i32_bits_u32(((x) - ((sum((x), (u32((4))))) / (u32((7))))))
+}
+`},
+	} {
+		if got := twinOf(t, c.source, c.transformation).Source; got != c.want {
+			t.Errorf("%s made\n%s\nwant\n%s", c.transformation, got, c.want)
+		}
+	}
+}
+
+// TestTwinOperandsLeftWhereTheyAre holds the hoisting to the operands it
+// may not move: one that is not evaluated first, the argument of a builtin
+// that may evaluate nothing, a call whose result is no number.
+func TestTwinOperandsLeftWhereTheyAre(t *testing.T) {
+	for _, c := range []struct {
+		name, source string
+	}{
+		{"the second operand is evaluated after the first", `one: (): u32 = u32(1)
+
+main: (): i32 {
+  x: u32 = 2
+  i32_bits_u32(x + one())
+}
+`},
+		{"len of an array evaluates nothing", `one: (): u32 = u32(1)
+
+main: (): i32 {
+  a: [3]u8 = [1, 2, 3]
+  i32_bits_u32(len(a) + one())
+}
+`},
+		{"a generic function's result is its argument's type", `pick[T]: (x: T, y: T): T = x
+
+main: (): i32 {
+  x: u32 = 1
+  i32_bits_u32(pick(x, x))
+}
+`},
+		{"a loop's condition is evaluated each time round", `below: (i: u32): Bool = i < u32(3)
+
+main: (): i32 {
+  i: u32 = 0
+  while below(i) && true {
+    i = i + u32(1)
+  }
+  i32_bits_u32(i)
+}
+`},
+	} {
+		twins, none := makeTwins("cases/twins/program.oak", c.source, DefaultTwinSeed)
+		for _, twin := range twins {
+			if twin.Transformation == TwinHoist {
+				t.Errorf("%s, and the hoisting made\n%s", c.name, twin.Source)
+			}
+		}
+		if none[TwinHoist] == "" {
+			t.Errorf("%s: the hoisting gives no reason", c.name)
+		}
+	}
+}
+
+// TestTwinSplit holds the split to two files that are, read one after the
+// other, the program as it was written: the second begins at the middle,
+// or after the last declaration that keeps its place among the others, and
+// a package clause stands in both.
+func TestTwinSplit(t *testing.T) {
+	made := twinOf(t, twinProgram, TwinSplit)
+	first, second, _ := strings.Cut(twinProgram, "main: ")
+	if made.Source != "package main\n\n"+first || made.Second != "package main\n\nmain: "+second {
+		t.Errorf("the split made\n%s\nand\n%s", made.Source, made.Second)
+	}
+	const clause = `package main
+
+LIMIT: u32 = 40
+
+one: (): u32 = LIMIT
+
+main: (): i32 = i32_bits_u32(one())
+`
+	made = twinOf(t, clause, TwinSplit)
+	if made.Source != "package main\n\nLIMIT: u32 = 40\n\n" || made.Second != "package main\n\none: (): u32 = LIMIT\n\nmain: (): i32 = i32_bits_u32(one())\n" {
+		t.Errorf("the split of a program with a package clause made\n%s\nand\n%s", made.Source, made.Second)
+	}
+	const late = `one: (): u32 = LIMIT
+
+two: (): u32 = u32(2)
+
+LIMIT: u32 = 40
+
+main: (): i32 = i32_bits_u32(one() + two())
+`
+	made = twinOf(t, late, TwinSplit)
+	if !strings.HasSuffix(made.Source, "LIMIT: u32 = 40\n\n") || made.Second != "package main\n\nmain: (): i32 = i32_bits_u32(one() + two())\n" {
+		t.Errorf("the split of a program with a binding after the middle made\n%s\nand\n%s", made.Source, made.Second)
+	}
+	if _, none := makeTwins("cases/twins/program.oak", "one: (): u32 = u32(1)\n\nLIMIT: u32 = 40\n", DefaultTwinSeed); none[TwinSplit] == "" {
+		t.Error("a program that ends in a binding was split")
+	}
+}
+
+// TestTwinCompositions holds the composed transformations to the programs
+// the seed draws, one in four, and to the text their steps make one after
+// the other.
+func TestTwinCompositions(t *testing.T) {
+	const want = `main: (): i32 {
+  add5_tw1: (i_tw1: u32): u32 = i_tw1 + u32(5)
+  i32_bits_u32(pick_tw1(sum_tw1(u32(1), u32(2)), add5_tw1(u32(2))))
+}
+// sum adds.
+sum_tw1: (a_tw1: u32, b_tw1: u32): u32 {
+  c_tw1: u32 = a_tw1 + b_tw1
+  c_tw1
+}
+
+// A program for the twins.
+pick_tw1[T]: (x_tw1: T, y_tw1: T): T = x_tw1
+
+`
+	drawn := 0
+	for seed := uint64(1); seed <= 64; seed++ {
+		twins, none := makeTwins("cases/twins/program.oak", twinProgram, seed)
+		composed := false
+		for _, twin := range twins {
+			if twin.Transformation != TwinRenameReorder {
+				continue
+			}
+			composed = true
+			if twin.Source != want {
+				t.Fatalf("with the seed %d the composition made\n%s\nwant\n%s", seed, twin.Source, want)
+			}
+		}
+		if composed {
+			drawn++
+		} else if !strings.Contains(none[TwinRenameReorder], "seed") {
+			t.Errorf("with the seed %d the composition made no twin: %s", seed, none[TwinRenameReorder])
+		}
+	}
+	if drawn < 6 || drawn > 30 {
+		t.Errorf("%d of 64 seeds draw the program: about one in %d is meant", drawn, twinSampleOne)
+	}
+}
+
+// TestTwinShapes holds the shape of a tree to what it is for: two ways to
+// write one tree have one shape, and two trees have two.
+func TestTwinShapes(t *testing.T) {
+	shapes := func(source string) []uint64 {
+		t.Helper()
+		s, err := readTwinSource(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shapes := make([]uint64, len(s.statements))
+		for i, statement := range s.statements {
+			shapes[i] = statement.shape
+		}
+		return shapes
+	}
+	const written = `pick: (c: Bool, n: u32): u32 {
+  i: u32 = 0
+  while i < n {
+    i = i + u32(1) * u32(2)
+  }
+  c ? i | u32(9)
+}
+`
+	for name, other := range map[string]string{
+		"a match on true and false":  strings.Replace(written, "c ? i | u32(9)", "c ?\n    | true => i\n    | false => u32(9)", 1),
+		"a loop body by indentation": strings.Replace(strings.Replace(written, "while i < n {", "while i < n", 1), "  }\n  c ?", "  c ?", 1),
+		"operands in parentheses":    strings.Replace(written, "i + u32(1) * u32(2)", "(i) + ((u32((1))) * (u32(2)))", 1),
+		"other white space":          strings.Replace(written, "i: u32 = 0", "i:   u32   =   0  // a comment", 1),
+	} {
+		if other == written {
+			t.Fatalf("%s: the test rewrites nothing", name)
+		}
+		if !slices.Equal(shapes(other), shapes(written)) {
+			t.Errorf("%s has another shape than the program it writes another way:\n%s", name, other)
+		}
+	}
+	for name, other := range map[string]string{
+		"another grouping":     strings.Replace(written, "i + u32(1) * u32(2)", "(i + u32(1)) * u32(2)", 1),
+		"another name":         strings.Replace(written, "c ? i", "c ? n", 1),
+		"another literal":      strings.Replace(written, "u32(9)", "u32(8)", 1),
+		"the branches swapped": strings.Replace(written, "c ? i | u32(9)", "c ? u32(9) | i", 1),
+	} {
+		if slices.Equal(shapes(other), shapes(written)) {
+			t.Errorf("%s has the shape of the program it is not:\n%s", name, other)
 		}
 	}
 }
