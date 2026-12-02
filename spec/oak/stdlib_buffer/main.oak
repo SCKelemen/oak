@@ -1,0 +1,132 @@
+// The buffer laws (spec/lean/Oak/Stdlib/BufferLaws.lean) as native Oak
+// theorems over stdlib/buffer.oak: cursor accounting, FIFO append/peek/read
+// round trips, consume auto-reset, compact preservation, failure atomicity,
+// and sticky Builder semantics.
+package main
+import("buffer")
+
+ok_count: (r: Result[u32, buffer.Error], want: u32): Bool = r ? | .Ok(n) => n == want | .Err(e) => false
+is_full: (r: Result[u32, buffer.Error]): Bool = r ? | .Ok(n) => false | .Err(e) => (e ? | .Full => true | .InsufficientData => false)
+is_insufficient: (r: Result[u32, buffer.Error]): Bool = r ? | .Ok(n) => false | .Err(e) => (e ? | .Full => false | .InsufficientData => true)
+
+// ---- Cursor live_len + tail_space accounting (full u32) ---------------------
+
+cursor_accounting: theorem (start: u32, end: u32, capacity: u32) {
+  start <= end && end <= capacity ? {
+    c: [1]buffer.Cursor
+    c[0].start = start
+    c[0].end = end
+    live: u32 = buffer.live_len(span(&c), capacity)
+    tail: u32 = buffer.tail_space(span(&c), capacity)
+    start + live + tail == capacity && live == end - start && tail == capacity - end
+  } | true
+}
+
+reset_zeroes_cursor: theorem (start: u32, end: u32) {
+  c: [1]buffer.Cursor
+  c[0].start = start
+  c[0].end = end
+  buffer.reset(span(&c))
+  c[0].start == u32(0) && c[0].end == u32(0)
+}
+
+// ---- Append, peek_into, read_into, consume, and compact ---------------------
+
+append_read_fifo_roundtrip: theorem (a: u8, b: u8) {
+  c: [1]buffer.Cursor
+  store: [4]u8
+  src: [2]u8 = [2]u8{ a, b }
+  out: [2]u8
+  w: Result[u32, buffer.Error] = buffer.append(span(&c), span(&store), view(&src))
+  r: Result[u32, buffer.Error] = buffer.read_into(span(&c), view(&store), span(&out))
+  ok_count(w, u32(2)) && ok_count(r, u32(2)) &&
+    out[0] == a && out[1] == b &&
+    c[0].start == u32(0) && c[0].end == u32(0)
+}
+
+peek_into_does_not_consume: theorem (a: u8, b: u8) {
+  c: [1]buffer.Cursor
+  store: [4]u8
+  src: [2]u8 = [2]u8{ a, b }
+  out: [2]u8
+  w: Result[u32, buffer.Error] = buffer.append(span(&c), span(&store), view(&src))
+  p: Result[u32, buffer.Error] = buffer.peek_into(span(&c), view(&store), span(&out))
+  ok_count(w, u32(2)) && ok_count(p, u32(2)) &&
+    out[0] == a && out[1] == b &&
+    c[0].start == u32(0) && c[0].end == u32(2)
+}
+
+compact_reclaims_prefix: theorem (a: u8, b: u8, c_byte: u8) {
+  cur: [1]buffer.Cursor
+  store: [4]u8
+  src: [3]u8 = [3]u8{ a, b, c_byte }
+  w: Result[u32, buffer.Error] = buffer.append(span(&cur), span(&store), view(&src))
+  con: Result[u32, buffer.Error] = buffer.consume(span(&cur), u32(4), u32(1))
+  kept: u32 = buffer.compact(span(&cur), span(&store))
+  ok_count(w, u32(3)) && ok_count(con, u32(1)) &&
+    kept == u32(2) && cur[0].start == u32(0) && cur[0].end == u32(2) &&
+    store[0] == b && store[1] == c_byte
+}
+
+// ---- Failure atomicity ------------------------------------------------------
+
+append_full_atomic: theorem (s0: u8, s1: u8, x: u8) {
+  cur: [1]buffer.Cursor
+  cur[0].start = u32(0)
+  cur[0].end = u32(2)
+  store: [2]u8 = [2]u8{ s0, s1 }
+  extra: [1]u8 = [1]u8{ x }
+  r: Result[u32, buffer.Error] = buffer.append(span(&cur), span(&store), view(&extra))
+  is_full(r) && cur[0].start == u32(0) && cur[0].end == u32(2) && store[0] == s0 && store[1] == s1
+}
+
+peek_short_atomic: theorem (d0: u8, d1: u8, s0: u8) {
+  cur: [1]buffer.Cursor
+  cur[0].start = u32(0)
+  cur[0].end = u32(1)
+  store: [2]u8 = [2]u8{ s0, u8(0) }
+  dst: [2]u8 = [2]u8{ d0, d1 }
+  r: Result[u32, buffer.Error] = buffer.peek_into(span(&cur), view(&store), span(&dst))
+  is_insufficient(r) && cur[0].start == u32(0) && cur[0].end == u32(1) && dst[0] == d0 && dst[1] == d1
+}
+
+consume_short_atomic: theorem (count: u32) {
+  cur: [1]buffer.Cursor
+  cur[0].start = u32(1)
+  cur[0].end = u32(2)
+  r: Result[u32, buffer.Error] = buffer.consume(span(&cur), u32(4), count)
+  count <= u32(1) || (is_insufficient(r) && cur[0].start == u32(1) && cur[0].end == u32(2))
+}
+
+// ---- Builder: round-trip, sticky failure, and finish ------------------------
+
+builder_append_roundtrip: theorem (a: u8, b: u8) {
+  store: [2]u8
+  st: buffer.Builder = buffer.builder()
+  st = buffer.append_byte(st, span(&store), a)
+  st = buffer.append_byte(st, span(&store), b)
+  fin: Result[u32, buffer.Error] = buffer.finish(st)
+  !st.failed && st.length == u32(2) && ok_count(fin, u32(2)) && store[0] == a && store[1] == b
+}
+
+builder_overflow_sticky_and_preserves_prefix: theorem (a: u8, b: u8, c_byte: u8) {
+  store: [2]u8
+  st: buffer.Builder = buffer.builder()
+  st = buffer.append_byte(st, span(&store), a)
+  st = buffer.append_byte(st, span(&store), b)
+  // Overflow fails and leaves prefix intact.
+  st = buffer.append_byte(st, span(&store), c_byte)
+  // Subsequent append stays sticky failed and leaves storage unchanged.
+  extra: [1]u8 = [1]u8{ c_byte }
+  st = buffer.append_bytes(st, span(&store), view(&extra))
+  fin: Result[u32, buffer.Error] = buffer.finish(st)
+  st.failed && st.length == u32(2) && is_full(fin) && store[0] == a && store[1] == b
+}
+
+builder_finish_iff_not_failed: theorem (length: u32, failed: Bool) {
+  st: buffer.Builder = buffer.Builder { length: length, failed: failed }
+  fin: Result[u32, buffer.Error] = buffer.finish(st)
+  failed ? is_full(fin) | ok_count(fin, length)
+}
+
+main: (): i32 = 0

@@ -31,11 +31,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -13711,31 +13709,15 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// order, and a body that is small under some order is decided in that
 	// order's time.
 	blasters := equalityBlasters(names, params, asmTerm, oakTerm)
-	var stop atomic.Bool
-	type attempt struct {
-		verdict  Verdict
-		exceeded bool
+	// The verdict is that of the smallest deciding diagram, whichever
+	// order finished first (raceSmallest): a mismatch names one
+	// counterexample for one body.
+	decideUnder := func(_ int, bl *blaster) (Verdict, bool) {
+		verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
+		return verdict, !exceeded
 	}
-	results := make(chan attempt, len(blasters))
-	// A racer that panics, here or under the escalated budget below, answers
-	// as an order that did not decide, and its panic continues on this
-	// goroutine when the function returns, where a command reports it
-	// (internal/ice).
-	var crash ice.Relay
-	defer crash.Rethrow()
-	for _, bl := range blasters {
-		bl.bdd.stop = &stop
-		go func(bl *blaster) {
-			defer crash.Catch(func() { results <- attempt{exceeded: true} })
-			verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
-			results <- attempt{verdict, exceeded}
-		}(bl)
-	}
-	for range blasters {
-		if a := <-results; !a.exceeded {
-			stop.Store(true)
-			return a.verdict
-		}
+	if verdict, _, decided := raceSmallest(blasters, 0, decideUnder); decided {
+		return verdict
 	}
 	// Past the budget under every order: a case split on the largest
 	// branch, each case decided with the branches it settles pruned
@@ -13757,32 +13739,15 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// count share processors without deciding sooner, and each holds a
 	// diagram of up to the escalated budget: six orders at sixteen million
 	// nodes held fifteen gigabytes and swapped a 7 GB host for an hour. An
-	// order waiting for a processor starts unless another has decided.
+	// order waiting for a processor still runs, to the size of the smallest
+	// diagram that has decided (raceSmallest).
 	if budget := escalatedNodeBudget(); budget > 0 && termSize(asmTerm, map[*term]int{})+termSize(oakTerm, map[*term]int{}) <= escalationTermNodes {
-		var stopEscalated atomic.Bool
 		escalated := equalityBlasters(names, params, asmTerm, oakTerm)
-		escalatedResults := make(chan attempt, len(escalated))
-		processors := make(chan struct{}, runtime.GOMAXPROCS(0))
 		for _, bl := range escalated {
-			go func(bl *blaster) {
-				defer crash.Catch(func() { escalatedResults <- attempt{exceeded: true} })
-				processors <- struct{}{}
-				defer func() { <-processors }()
-				if stopEscalated.Load() {
-					escalatedResults <- attempt{exceeded: true}
-					return
-				}
-				bl.withBudget(budget)
-				bl.bdd.stop = &stopEscalated
-				verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
-				escalatedResults <- attempt{verdict, exceeded}
-			}(bl)
+			bl.withBudget(budget)
 		}
-		for range escalated {
-			if a := <-escalatedResults; !a.exceeded {
-				stopEscalated.Store(true)
-				return a.verdict
-			}
+		if verdict, _, decided := raceSmallest(escalated, runtime.GOMAXPROCS(0), decideUnder); decided {
+			return verdict
 		}
 	}
 	if abstractCalls {
@@ -13927,11 +13892,16 @@ func blastEqual(bl *blaster, fn *Function, names []string, asmTerm, oakTerm, dom
 		}
 		return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (bit %d differs): asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), i, asmTerm.eval(env), oakTerm.eval(env), asmTerm, oakTerm)}, false
 	}
-	order := ""
-	if bl.grouped {
-		order = ", " + bl.label
+	// The verdict's text does not name the variable order or its diagram's
+	// size: the orders run together and the first to decide stops the
+	// others, so which order that is, and how many nodes it had built,
+	// follow the scheduler and not the body. One body has one text
+	// (docs/spec/94-assembler.md, "One body, one verdict text"); the order
+	// and the count are a trace line.
+	if os.Getenv("OAK_VERIFY_TRACE") != "" || os.Getenv("OAK_NATIVE_TIMING") != "" {
+		fmt.Fprintf(os.Stderr, "verify %s: the bit level decided under the order %q in %d BDD nodes\n", fn.Name, bl.label, len(bl.bdd.nodes))
 	}
-	return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level (%d-bit result, %d BDD nodes%s)%s", fn.Name, width, len(bl.bdd.nodes), order, note)}, false
+	return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level (%d-bit result)%s", fn.Name, width, note)}, false
 }
 
 // collectParams gathers every parameter name a term mentions. Widths come
@@ -14107,10 +14077,14 @@ func (x *pathExecutor) spanRegionAt(state *symbolicState, addr int64) (frameSpan
 }
 
 // verifyOnlyNames reports name among OAK_VERIFY_ONLY's comma-separated
-// unit names (one solver build verifies several bodies under trace).
+// unit names (one solver build verifies several bodies under trace). An
+// entry names a unit by its internal name or by the spelling a verdict
+// line prints (ast.SourceSpelling): the spelling selects every unit that
+// prints it, the internal name exactly one.
 func verifyOnlyNames(only, name string) bool {
+	spelled := ast.SourceSpelling(name)
 	for _, each := range strings.Split(only, ",") {
-		if strings.TrimSpace(each) == name {
+		if each = strings.TrimSpace(each); each == name || each == spelled {
 			return true
 		}
 	}

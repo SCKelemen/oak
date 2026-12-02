@@ -1,0 +1,27 @@
+// A call through a function parameter is a call of the name that finds
+// the parameter: after `apply` declares a function `g` of its own, `g(x)`
+// calls that function, and the program exits 112. Reading the
+// capturing-literal pass for the names it writes, on 2026-12-02, found
+// every lane giving 22: the pass clones `apply` for the call that passes a
+// capturing literal and turns each call through the parameter into a call
+// of the lifted literal, and it took every call spelled `g` for one.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// frontend: accept
+// build: exit 112
+// sanitize: clean
+// native: exit 112
+// prove: decided calls_each
+apply: (g: (u32) -> u32, x: u32): u32 {
+  r: u32 = g(x)
+  g: (y: u32): u32 = y + u32(100)
+  r + g(x)
+}
+
+f: (k: u32): u32 = apply(fn(v: u32): u32 = v + k, u32(1))
+
+calls_each: theorem () { f(u32(10)) == u32(112) }
+
+main: (): i32 {
+  i32_bits_u32(f(u32(10)))
+}

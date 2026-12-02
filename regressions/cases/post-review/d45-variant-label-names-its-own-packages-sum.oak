@@ -1,0 +1,32 @@
+// A variant named by its label alone, where no type is expected, names a
+// variant of a sum type of the package that writes it
+// (docs/spec/30-adts-patterns.md section 2, docs/spec/83-modules.md
+// section 3.4). The package `geo` and the root package each declare a sum
+// type with a variant `Circle`, and each `.Circle` finds its own: the
+// program returns 40 + 2. Found after the review: the checker searched
+// the sum types of the whole program, so the second declaration made the
+// label ambiguous in both packages, and where only the root declared one,
+// the package's label found the root's.
+// finding: library-language-requests-2026-11 D45
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+import("cmp")
+
+module geo {
+  Shape: type = Circle: u32 | Square: u32
+  pub radius: (): u32 {
+    s := .Circle(40)
+    s ? .Circle(r) => r | .Square(side) => side + u32(1)
+  }
+}
+
+Fig: type = Circle: u32 | Tri: u32
+
+side: (): u32 {
+  f := .Circle(2)
+  f ? .Circle(r) => r | .Tri(t) => t + u32(1)
+}
+
+main: (): i32 = cmp.is_equal(.Equal) ? i32_bits_u32(geo.radius() + side()) | 1

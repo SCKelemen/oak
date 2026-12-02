@@ -1,0 +1,29 @@
+// A parameter may be spelled like anything the program does not declare:
+// `same_u32` is a `u32`, `same(same_u32)` is a call of the generic
+// function at `u32`, and `main` returns 7. The instance of `same` at
+// `u32` was compiled under its flat spelling, `same_u32`, so the
+// rewritten call was a call of the parameter, and the program was refused:
+// "attempting to call non-function type: u32" (OAK-T1202), with a local
+// of that name as with a parameter.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/instance-names/param_named_instance.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// native: exit 7
+// prove: decided calls_the_generic
+same[T]: (x: T): T = x
+
+f: (same_u32: u32): u32 = same(same_u32)
+
+g: (): u32 {
+  same_u8: u8 = 0
+  u32(same(same_u8))
+}
+
+calls_the_generic: theorem () { f(u32(7)) + g() == u32(7) }
+
+main: (): i32 {
+  i32_bits_u32(f(u32(7)) + g())
+}

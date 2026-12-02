@@ -1,0 +1,28 @@
+// The twin of d41-lifted-literal-calls-a-declared-function: the same
+// program with the function of the body spelled `bump`, a name the
+// package does not have. It exits 7. Before the repair no lane built it:
+// the lifted literal named a function of another body, and the checker
+// reported `undefined variable: bump` in the code the compiler had made.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrite-passes/closure_lift_local_fn.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// native: exit 7
+// prove: decided calls_the_bodys
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+helper: (x: u32): u32 = x + u32(100)
+
+f: (): u32 {
+  k: u32 = 5
+  bump: (x: u32): u32 = x + u32(1)
+  apply(fn(v: u32): u32 = bump(v) + k, u32(1))
+}
+
+calls_the_bodys: theorem () { f() == u32(7) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

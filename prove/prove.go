@@ -78,6 +78,11 @@ type Result struct {
 	// exists to exercise one of them asserts it, so a change that moves
 	// the family to another path fails the test instead of passing on it.
 	Exhaustive ExhaustivePath
+	// EvidenceClass classifies the proof evidence behind Status.
+	EvidenceClass EvidenceClass `json:"evidence_class,omitempty"`
+	// Certified reports whether a standalone certificate was independently
+	// verified by VerifyCertificate for this row.
+	Certified bool `json:"certified,omitempty"`
 	// Source location of the theorem or property declaration (1-based line and UTF-16 column).
 	File      string `json:"file,omitempty"`
 	Line      int    `json:"line,omitempty"`
@@ -217,6 +222,7 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 		results[i].Invariant = candidates[results[i].Name] != nil
 	}
 	results = append(results, protocolLiveness(model, env, cases)...)
+	PopulateEvidenceClasses(results)
 	attachLocations(results, model, functions)
 	return results, nil
 }
@@ -782,10 +788,10 @@ func bitLevel(deferred bool, tc *typechecker.TypeChecker, decls asm.Declarations
 	// would only spend their node budgets on it. `x * y == x * y` over u64
 	// exceeded every one.
 	if decision, ok := asm.WordLevelDecision(stated, callees, guards, decls); ok {
-		return Result{Name: open.Name, Status: Decided, Detail: decision.Message}
+		return Result{Name: open.Name, Status: Decided, Detail: decision.Message, EvidenceClass: EvidenceWordNormalForm}
 	}
 	if decision, ok := wordLevelU128Decision(stated, callees, guards, decls); ok {
-		return Result{Name: open.Name, Status: Decided, Detail: decision.Message}
+		return Result{Name: open.Name, Status: Decided, Detail: decision.Message, EvidenceClass: EvidenceWordNormalForm}
 	}
 	// The source goes to the parser, serializer, and lowering written in
 	// Oak, which run the witness pass themselves; the Go decider's witness
@@ -886,8 +892,10 @@ func ResolvePending(results []Result, verdicts map[string]SolverVerdict, goDecid
 			}
 		}
 		settled.copyLocationFrom(r)
+		settled.EvidenceClass = ClassifyEvidence(settled)
 		results[i] = settled
 	}
+	PopulateEvidenceClasses(results)
 	return results
 }
 

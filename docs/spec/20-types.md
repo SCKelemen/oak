@@ -736,7 +736,26 @@ operation illegal for the concrete type fails at that instantiation
 Specializations are appended to the program and templates removed BEFORE
 the borrow checker, discipline analysis, lowering, and codegen run: every
 safety gate sees only ordinary functions and runs on every instantiation.
-Call sites are rewritten to the mangled name (`oak_max_u32`). The template
+Call sites are rewritten to a call of the instance by name. The checker
+and every stage after it find what a callee means by looking its spelling
+up where the call stands: among the builtins, which are told from a
+function by the spelling, and in the scopes around the call. So the name
+the instance of a function is declared and called under is one no program
+can write and no builtin has, `0spec_max_u32` (`83-modules.md` §7). Under
+its flat spelling the instance was whatever else that spelling found
+where the call stood: a conversion (`u8_trunc[T]` at `u32` is
+`u8_trunc_u32`, and the C backend emitted the conversion), a function
+declared in the body, a parameter. The emitted symbol is the flat
+spelling's, `oak_max_u32`, as it was, and a message names the instance as
+the source applies the template. An instance of a generic function
+declared inside a body, and one of a template of another package, have
+such a name already (`0in<n>_…`, `path__…`). The spelling is made from
+the name the program gave the function: a generic function declared
+under a builtin's name, or with a body under a layout query's, is
+compiled under `0fn_<name>` (`83-modules.md` §3.4), and the instance of
+`len[T]` at `u32` is `0spec_len_u32` with the symbol `oak_len_u32`, so a
+function `len_u32` of the package, or another instance of that spelling,
+is told from it as from any other, by the rule below. The template
 and its ordered arguments identify an instance. A nominal refinement is a
 distinct argument from its base. If two instances share a flat spelling
 because a name contains an underscore, the compiler gives the second
@@ -813,11 +832,16 @@ the call: a length computed from const parameters that is no length there
 (`[N-4]T` at `N = 2`), a `Buffer` as a type argument.
 
 What a template declares about itself beyond its signature, its body and
-its effect clauses is not settled for its specializations. A `(kernel)`
-marker (`56-kernels.md`), a `dispatch` clause (`93-simd.md` §6) and a
-`laws` clause (`10-syntax.md` §14a) are accepted on a generic function,
-and a specialization is an ordinary function without them: it is not a
-kernel for the Metal emitter, and it selects no realization. A
+its effect clauses is not settled for its specializations, and is refused
+on a generic function (`OAK-T1008`): a `(kernel)` marker (`56-kernels.md`
+§1), a `dispatch` clause (`93-simd.md` §6) and a `laws` clause
+(`10-syntax.md` §14a). A generic function is not a realization that a
+`dispatch` clause names either. A specialization is an ordinary function:
+it is not a kernel for the Metal emitter, it selects no realization and
+it carries no law, so a marker on the template would be dropped where the
+function is used. The function is written at its concrete types instead.
+Region parameters are not type parameters (`50-borrowing.md` §8c), and a
+kernel, a dispatched function and a function with laws keep theirs. A
 specialization is never part of its package's exported surface
 (`92-ffi.md` §2.9).
 
@@ -1455,7 +1479,10 @@ arithmetic drops any nominal distinction. A base value becomes refined only
 through the checked construction `Name(v)`: the value is returned if `pred`
 holds and the program traps otherwise, the same trap as a failed
 `assert`. Nothing else produces a refined value, so a binding of a refined
-type carries `pred` as a fact wherever it is in scope.
+type carries `pred` as a fact wherever it is in scope. The construction is
+a call of the type's name in every scope the type is in: a function
+declared in a body may not take the name (`OAK-T1003`, `83-modules.md`
+§3.4).
 
 Two rules keep that sentence true of every expression. An operator reads a
 refined operand at its base and yields a base value: `s + s`, `s % n`,

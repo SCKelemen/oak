@@ -668,6 +668,32 @@ ordinary rejection.
 `compiler/e2e_closures_test.go` runs the accepted shape in both
 realizations and the rejections.
 
+What the specialization moves keeps its meaning (`90-backend.md` §17). A
+capture is read from the parameter or local that gives it its type: a
+literal that reads the binder of an arm, of a quantifier or of another
+literal under the name of a parameter is outside the shape, like a capture
+of any binder (`OAK-T0401`). Every other name the literal reads from the
+function around it must be one the lifted function can read in the
+package. A function declared in the body that itself reads nothing of the
+body but such functions, and names no type declared there, moves to the
+package with the literal, under a spelling of the compiler's; a literal
+that reads anything else of the body (a binder beside its captures, an
+unannotated local) reaches `OAK-T0401`.
+A literal bound to a local moves to its use only if every name it reads
+finds there what it found at the binding, and the one mention is of that
+local; a binder in between that is spelled like one of those names (an
+arm's, a quantifier's, another literal's, a function declared there) is
+given a spelling of the compiler's first. The callee, the functions it
+forwards its parameter to and the calls through that parameter are found
+by scope as well: a literal passed, or forwarded, to a function declared
+in a body is outside the shape whatever the package declares under that
+function's name, and in the callee a name spelled like the parameter
+under a declaration of the callee's own is not a call through it. Two
+limits remain, both refusals under `OAK-T0401`: a literal that stands in a lifted literal is
+not specialized again, and which names a literal captures is read from
+their spelling, so a literal that reads a parameter `j` and binds a `j` of
+its own in an arm is not taken to capture it.
+
 The specialization is made from the declarations as they are written,
 before any generic function is instantiated. In a generic function it
 reads a capture of a parameter or local whose type names no type parameter

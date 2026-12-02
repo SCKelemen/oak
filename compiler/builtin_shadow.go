@@ -6,6 +6,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -66,13 +67,114 @@ func builtinShadowRename(stmt ast.Statement) string {
 
 // calledLikeBuiltin reports whether some stage would read a plain call of
 // this name as a builtin, so that a callable of the name takes the internal
-// spelling. bodied is a function with an Oak body. The layout queries are
-// written with a type argument (`size_of[T]()`), and a plain call of a
-// function with a body was always that function in every stage; the C
-// backend still takes a plain call of an extern binding, or of a binding of
-// function type, spelled like one for the query.
+// spelling. bodied is a function of the package with an Oak body. The
+// layout queries are written with a type argument (`size_of[T]()`), which
+// a call of a function is not, so such a function and the query each keep
+// their form: the function takes the internal spelling by a walk of its
+// own, which leaves the queries alone (shadowLayoutNamedFunctions), and
+// not with the names that take a builtin's name whole.
 func calledLikeBuiltin(name string, bodied bool) bool {
 	return typechecker.CallBuiltinName(name) || (!bodied && typechecker.LayoutQueryName(name))
+}
+
+// layoutNamedFunction reports a function of a package, with an Oak body,
+// that is spelled like a layout query.
+func layoutNamedFunction(stmt ast.Statement) (string, bool) {
+	fn, isFunction := stmt.(*ast.FunctionStatement)
+	if !isFunction || fn.Name == nil || fn.Receiver != nil || fn.Body == nil || fn.ExternSymbol != "" {
+		return "", false
+	}
+	return fn.Name.Value, typechecker.LayoutQueryName(fn.Name.Value)
+}
+
+// shadowLayoutNamedFunctions renames the functions of the root package
+// that have a body and are spelled like a layout query, `size_of`,
+// `align_of` or `offset_of`: the declaration and every use of the name in
+// the files given, which are the files of the root, except the callee of a
+// query, the name before a type argument in `size_of[T]()`.
+//
+// The checker read a plain call of such a function as the function, and
+// two stages after it read the callee's spelling: the C backend wrote the
+// marker of a query nobody recorded, which the C compiler refused, and the
+// discipline analysis left the call out of the call graph, so a function
+// that called itself through the name passed `oak vet`. Under the internal
+// spelling every stage has a function, and the query keeps its name
+// (docs/spec/83-modules.md section 3.4).
+//
+// It returns the names it renamed, each with its internal name. The label
+// of a uniform call, `v.size_of()`, is no identifier and keeps its
+// spelling here as everywhere; the checker finds the function a label
+// names through that table in a program of packages
+// (typechecker.TypeChecker.SetPackageRenames), and in a file compiled
+// alone by asking the scope for the internal name.
+func shadowLayoutNamedFunctions(files []*ast.Program) map[string]string {
+	renames := map[string]string{}
+	for _, file := range files {
+		if file == nil {
+			continue
+		}
+		for _, stmt := range file.Statements {
+			if name, layoutNamed := layoutNamedFunction(stmt); layoutNamed {
+				renames[name] = ast.BuiltinShadowName(name)
+			}
+		}
+	}
+	if len(renames) == 0 {
+		return nil
+	}
+	for _, file := range files {
+		if file == nil {
+			continue
+		}
+		// The callees of the queries first: a query is a call whose callee
+		// is the name applied to a type argument.
+		queries := map[*ast.Identifier]bool{}
+		finder := &syntaxVisitor{
+			expr: func(slot reflect.Value) {
+				call, isCall := slot.Interface().(*ast.InvocationExpression)
+				if !isCall {
+					return
+				}
+				applied, isApplied := call.Function.(*ast.IndexExpression)
+				if !isApplied || applied.Dot {
+					return
+				}
+				if callee, named := applied.Left.(*ast.Identifier); named {
+					queries[callee] = true
+				}
+			},
+		}
+		finder.walk(reflect.ValueOf(file), false)
+		visitor := &syntaxVisitor{
+			ident: func(id *ast.Identifier, label bool) {
+				if label || queries[id] {
+					return
+				}
+				if internal, renamed := renames[id.Value]; renamed {
+					id.Value = internal
+				}
+			},
+			tag: renamedRealization(renames),
+		}
+		visitor.walk(reflect.ValueOf(file), false)
+	}
+	return renames
+}
+
+// renamedRealization is the part of a rename that is no identifier: a
+// dispatch slot names its realization as a string
+// (docs/spec/93-simd.md section 6), and the slot follows the function it
+// names. The visitor hands a field tag's namespace over the same way, with
+// the token it was written at; a tag names no function and is left.
+func renamedRealization(renames map[string]string) func(name *string, at *token.Token) {
+	return func(name *string, at *token.Token) {
+		if at != nil {
+			return
+		}
+		if internal, renamed := renames[*name]; renamed {
+			*name = internal
+		}
+	}
 }
 
 // holdsFunction reports whether a binding of this annotation and
@@ -165,6 +267,19 @@ func shadowCallableBinders(root *ast.Program) {
 // took a plain call of one spelled like a layout query for the query, body
 // or not, and wrote a marker, so the name is taken whatever the function's
 // body.
+//
+// A floating-point intrinsic is no builtin of that kind: it steps aside
+// for a binding of the program, and each stage that knows it asks its own
+// scope whether there is one (typechecker/call_builtins.go). The checker
+// and the backends ask where the call stands. The interpreter asks the
+// scope the call runs in, which holds what the body declared later too:
+// `use`, declared above a `min` of the body, ran that `min` there, where
+// every build ran the intrinsic, and `oak prove` decided a theorem the
+// built program contradicts. So a function declared in a body under an
+// intrinsic's name takes the internal spelling as well, from its
+// declaration on: above it the name is the intrinsic's for every stage,
+// and below it no stage has a binding of that spelling to ask about. A
+// function of the package under such a name keeps its spelling.
 func shadowFunctionsDeclaredInBodies(value reflect.Value) {
 	switch value.Kind() {
 	case reflect.Pointer, reflect.Interface:
@@ -174,7 +289,10 @@ func shadowFunctionsDeclaredInBodies(value reflect.Value) {
 		if block, isBlock := value.Interface().(*ast.BlockStatement); isBlock {
 			for i, stmt := range block.Statements {
 				declared, isFunction := stmt.(*ast.FunctionStatement)
-				if !isFunction || declared.Name == nil || declared.Receiver != nil || !calledLikeBuiltin(declared.Name.Value, false) {
+				if !isFunction || declared.Name == nil || declared.Receiver != nil {
+					continue
+				}
+				if !calledLikeBuiltin(declared.Name.Value, false) && !typechecker.FloatIntrinsicName(declared.Name.Value) {
 					continue
 				}
 				name, internal := declared.Name.Value, ast.BuiltinShadowName(declared.Name.Value)
@@ -292,6 +410,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 	}
 	diags = append(diags, constructorNamesInBodies(root)...)
 	shadowCallableBinders(root)
+	shadowLayoutNamedFunctions([]*ast.Program{root})
 	if len(renames) == 0 {
 		return diags
 	}
@@ -304,6 +423,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 				id.Value = internal
 			}
 		},
+		tag: renamedRealization(renames),
 	}
 	visitor.walk(reflect.ValueOf(root), false)
 	return diags

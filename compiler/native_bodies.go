@@ -36,7 +36,7 @@ import (
 // are reported), and its Oak body stays as the portable realization. A
 // function outside the backend's subset is left to the C backend, with the
 // reason reported as information.
-func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName string) nativeLowering {
+func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName, validator string) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
 	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}}
 	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
@@ -140,6 +140,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		NoSIMD:          comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchArm64,
 		Tables:          tables,
 		PackedStackArgs: comp.options.Target.OS == target.OSDarwin,
+		// The function is_valid_utf8 reaches is named by the build
+		// (compiler/runtime_helpers.go), as it is for the C and Wasm lanes.
+		Utf8Validator: validator,
 	}
 	baseLane.Globals = globals
 	baseLane.Aggregates = aggregates
@@ -202,6 +205,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		name           string
 		fallbackReason string
 		jobIndex       int // -1 when handled without candidate search
+		// unselected is set for a function OAK_NATIVE_ONLY left out, whose
+		// line says both of its names (nameBesideSpelling).
+		unselected bool
 	}
 	var items []nativeBodyItem
 	var jobs []nativeBodyJob
@@ -242,7 +248,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// native-against-C disagreement bisects to one function.
 		if selected != nil && !selected(fn.Name.Value) {
 			reason := fmt.Sprintf("OAK_NATIVE_ONLY names other functions; this one is %s", fn.Name.Value)
-			items = append(items, nativeBodyItem{name: fn.Name.Value, fallbackReason: reason, jobIndex: -1})
+			items = append(items, nativeBodyItem{name: fn.Name.Value, fallbackReason: reason, jobIndex: -1, unselected: true})
 			continue
 		}
 		// A read of a constant top-level scalar (the OS pilot's N1:
@@ -445,9 +451,27 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	}
 	// Phase 3 (sequential, in exact declaration order): merge remarks,
 	// diagnostics, AST flags, verdicts, and lowered functions deterministically.
+	//
+	// The lines of one function stand together. Where the function shares
+	// its spelling with another of the build they say its internal name
+	// beside the spelling (tellUnitApart), once they are all made: when
+	// the next function starts, and after the last.
+	printed := printedNames(sortedFunctionNames(asWritten))
+	lineOf, since := "", 0
+	finishLines := func() {
+		if lineOf != "" {
+			tellUnitApart(diagnostics[since:], lineOf, printed)
+		}
+	}
 	for _, item := range items {
+		finishLines()
+		lineOf, since = item.name, len(diagnostics)
 		if item.jobIndex < 0 {
-			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", item.name, item.fallbackReason)))
+			line := diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", item.name, item.fallbackReason))
+			if item.unselected {
+				nameBesideSpelling(line, item.name)
+			}
+			diagnostics = append(diagnostics, line)
 			result.Fallbacks[item.name] = item.fallbackReason
 			continue
 		}
@@ -559,6 +583,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		}
 		lowered = append(lowered, asmFn)
 	}
+	finishLines()
 	// A native function calls a vector-contract callee at its native entry,
 	// so the callee must be native too; a caller whose callee stayed on the
 	// C backend is demoted, and demotion cascades to a fixpoint.
@@ -571,6 +596,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			for _, callee := range nativegen.VectorCallees(fn, functions) {
 				if target := functions[callee]; target != nil && !target.NativeBacked {
 					diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (it passes vectors to %s, which the C backend realizes)", fn.Name.Value, callee)))
+					tellUnitApart(diagnostics[len(diagnostics)-1:], fn.Name.Value, printed)
 					result.Fallbacks[fn.Name.Value] = fmt.Sprintf("it passes vectors to %s, which the C backend realizes", callee)
 					delete(result.Verdicts, fn.Name.Value)
 					demoted = true
@@ -601,23 +627,25 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// The call graph's reading of the verdicts: a trusted body whose reason
 	// names a callee inherits the callee's verdict, so the callee whose own
 	// reason names none is the fix that unlocks its callers; and the
-	// functions no entry point reaches (nativegen/callgraph.go).
+	// functions no entry point reaches (nativegen/callgraph.go). Each line
+	// lists functions, and names one that shares its spelling with another
+	// of the build with its internal name beside the spelling (listLine).
 	symbolNames := map[string]string{}
 	for name, fn := range functions {
 		symbolNames[nativegen.NativeSymbol(fn)] = name
 	}
 	for _, root := range nativegen.VerdictRoots(result.Verdicts, symbolNames) {
-		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: call graph: %s keeps %d caller(s) trusted through its verdict (%s): %s", root.Name, len(root.Blocked), root.Reason, strings.Join(root.Blocked, ", "))))
+		diagnostics = append(diagnostics, listLine(fmt.Sprintf("native backend: call graph: %s keeps %d caller(s) trusted through its verdict (%s): %s", root.Name, len(root.Blocked), root.Reason, strings.Join(root.Blocked, ", ")), printed))
 	}
 	if len(result.Unreachable) > 0 {
 		// An executable build's report: the count, not the names — under
 		// a standard-library import they are most of the library.
 		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: call graph: %d function(s) main does not reach were not lowered (the C backend keeps them; the Oak linker's image holds none)", len(result.Unreachable))))
 	} else if unreachable := graph.Unreachable(); len(unreachable) > 0 {
-		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: call graph: %d function(s) no entry point reaches after helper expansion: %s", len(unreachable), strings.Join(unreachable, ", "))))
+		diagnostics = append(diagnostics, listLine(fmt.Sprintf("native backend: call graph: %d function(s) no entry point reaches after helper expansion: %s", len(unreachable), strings.Join(unreachable, ", ")), printed))
 	}
 	if comp.options.OptReport || os.Getenv("OAK_OPT_REPORT") != "" {
-		fmt.Fprint(os.Stderr, report.String())
+		fmt.Fprint(os.Stderr, printedReport(report, printed))
 	}
 	result.Report = report
 	result.Functions, result.Data, result.Diagnostics = lowered, data, diagnostics
@@ -1409,9 +1437,28 @@ func describeRewrites(sites []nativegen.RewriteSite) string {
 	return strings.Join(parts, "; ")
 }
 
-// A names list accepts both source and assembly spellings. A zero-based
-// shard hashes just the source spelling so each function has one owner,
-// including functions generated during specialization.
+// nativeBodySelection reads OAK_NATIVE_ONLY, a debugging switch: the
+// functions it names are lowered natively and the rest stay with the C
+// backend. An empty value selects every function, and the result is nil.
+//
+// A list of names selects a function by either of the two names its unit
+// has: the name the function is compiled under, which is the unit's own
+// and the key of the lane's tables, or the name the program wrote, which is
+// what the log prints (ast.SourceSpelling). The two differ for an instance
+// of a generic function (`0spec_pick_u32`, `pick_u32`), for an instance of
+// one a body declares (`0in0_pick_u32`) and for a function declared under
+// a builtin's or a layout query's name (`0fn_offset_of`). A spelling that
+// several units have, the instances of generic functions that two bodies
+// declare under one name, selects each of them, and the internal name
+// selects the one; the line for a function the switch left out says both
+// (nameBesideSpelling). The assembly spelling of a dotted name is taken as
+// it was (nativeUnitName).
+//
+// shard:I/N selects the functions whose name hashes to I of N, counted
+// from zero, so that the shards partition a program and each function has
+// one owner, the ones made during specialization included. The name that
+// is hashed is the one the function is compiled under: the shard a
+// function falls in does not change with how a message prints it.
 func nativeBodySelection(raw string) (func(string) bool, error) {
 	if raw == "" {
 		return nil, nil
@@ -1435,7 +1482,9 @@ func nativeBodySelection(raw string) (func(string) bool, error) {
 			only[name] = true
 		}
 	}
-	return func(name string) bool { return only[name] || only[nativeUnitName(name)] }, nil
+	return func(name string) bool {
+		return only[name] || only[nativeUnitName(name)] || only[ast.SourceSpelling(name)]
+	}, nil
 }
 
 // nativeUnitName spells a source function name as its native unit is

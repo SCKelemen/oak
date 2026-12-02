@@ -305,7 +305,13 @@ find: (v: [*]u32, want: u32): u32 {
   the block's value: `c ? { return e } | {}; rest; tail` is
   `c ? { e } | { rest; tail }` (the `try` lowering's move, §2d). A guard
   clause therefore costs one branch, no flag. Statements after a return in
-  its own block are unreachable and dropped.
+  its own block are unreachable and dropped. The rest of the block keeps
+  what its names mean under the arm it now stands in: a binder of that arm
+  spelled like a name the rest reads or declares takes a spelling of the
+  lowering's first, and a function declared in the rest is read like any
+  other statement, its own name, its parameters and the names its body
+  reads (`90-backend.md` §17). After `o ? .None => { return 0 } | .Some(k)
+  => { }`, a declared `use: (): u32 = k` reads the package's `k`.
 - Expression operands evaluate in source order. If an operand returns, the
   function exits with its value. Earlier operand effects are visible and
   later operands are skipped. This applies to calls, aggregate elements and
@@ -358,10 +364,10 @@ one, is a diagnostic at the `return`; a value returned from inside a loop
 or an unsafe block of a function literal without a return annotation needs
 the annotation (the cell needs a type; a guard clause does not). A `return`
 that breaks one of these rules is `OAK-P1011`. Type errors surface
-through the ordinary checker on the lowered form. The names
-The lowering chooses fresh names for its temporaries. In single-file
-programs these spellings keep their source meaning. Package sources follow
-the identifier rules in `83-modules.md`.
+through the ordinary checker on the lowered form.
+The lowering chooses fresh names for its temporaries. They contain `__`,
+which no source may write, in a file given alone or in a package
+(`83-modules.md` §7, `OAK-M0108`), so no binding of the program meets one.
 
 ## 3. Functions
 
@@ -483,8 +489,9 @@ the package; each call is a call of the declaration its scope gives it,
 and an instance of a generic function is an instance of that declaration
 (`20-types.md` §11.2). A declaration under the name of a compiler builtin
 is the one its name calls in its scope, as it is for a function of the
-package, and one under the name of a primitive type is refused
-(`OAK-T1003`, `83-modules.md` §3.4).
+package, and one under the name of a primitive type or of a refinement,
+each constructed by a call of its name, is refused (`OAK-T1003`,
+`83-modules.md` §3.4).
 
 This hiding and the sentence "Oak has no shadowing" (`83-modules.md` §3.4
 and §7, `15-diagnostics.md` at `OAK-T1003`) disagree: a local or a
@@ -1243,6 +1250,14 @@ Lowering: the checker records the callee of each bound infix expression,
 and an elaboration pass after type checking rewrites it into the ordinary
 invocation, so the borrow checker, discipline, lowering, both backends,
 and the interpreter never see an operator (`compiler/operators.go`). The
+bound function is the package's, whatever a body binds under its name:
+`a + b` under a function `add` declared in the body, or under a binder
+`add` of an arm, a quantifier or a literal, is the package's `add(a, b)`,
+since the operator names the function and the function's spelling is not
+written where the operator stands. A binder of a body that is spelled like
+a bound function and has that operator in its scope is given a spelling
+of the compiler's before the program is checked (`90-backend.md` §17), so
+neither the checker nor the rewrite finds it. The
 declared operator properties of `docs/notes/ml-feedback-2026-09.md` item
 7.3 (`associative`, `commutative`, `neutral`) are a later refinement over
 these bindings and are not part of this section.
@@ -1280,6 +1295,10 @@ operator (`55-parallelism.md` section 4). Without a declared law, the
 grouping a program names is the grouping computed — floating-point `+`
 declares nothing, so `reduce.tree` over floats yields the same bits on every
 target.
+
+A generic function declares no law (`OAK-T1008`, `20-types.md` §11.2): a
+specialization is an ordinary function and would not carry it. The law is
+declared on a function written at the type.
 
 **The consumer.** A block declares the order once with `order tree { }`,
 `order left { }`, or `order bounded { }` for the `reduce.reduce` calls

@@ -84,6 +84,9 @@ type CodeGenerator struct {
 	// launchCounter numbers the recorded test launches of a program, so
 	// their temporaries never collide (codegen/launch.go).
 	launchCounter int
+	// utf8Validator is the standard library's UTF-8 validator under its
+	// internal name, when the build carries it (SetUtf8Validator).
+	utf8Validator string
 	// mutatedGlobals names the top-level bindings some statement writes,
 	// borrows, or addresses; the others may be C constants (globals.go).
 	mutatedGlobals map[string]bool
@@ -241,6 +244,11 @@ type CodeGenerator struct {
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
 	emittingBodies bool
+	// fnTypes maps a canonical C function-pointer declarator (with empty
+	// declarator name) to its emitted file-scope typedef name (`oak_0fn_<n>`),
+	// used when a function type stands inside a container ([]fn, [*]fn, [N]fn)
+	// or as a function's return type.
+	fnTypes map[string]string
 	// libraryGlobals names the root package's top-level bindings spelled
 	// like a file-scope declaration of the C library; every variable of
 	// the unit with such a name is escaped (codegen/identifiers.go,
@@ -444,6 +452,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		if !cg.declaresEvery(group) {
 			continue
 		}
+		group = inProgramOrder(group)
 		engine, states := trampolineNames(group, trampolineTaken)
 		cg.trampolineGroups[engine] = group
 		cg.trampolineStates[engine] = states
@@ -1091,13 +1100,14 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// (codegen/arrays.go) rather than inside the union.
 	for _, variant := range adt.Variants {
 		if variant.Payload != nil {
-			cg.parsePayloadType(variant.Payload)
 			// A function-typed payload names its operands in the member's
 			// declarator: one defined further down is named ahead of it
 			// (codegen/forward.go).
 			if fn, isFn := variant.Payload.(*ast.FunctionTypeExpression); isFn {
 				cg.declareFunctionOperands(fn)
+				continue
 			}
+			cg.parsePayloadType(variant.Payload)
 		}
 	}
 
@@ -3407,7 +3417,9 @@ var runtimeBuiltins = map[string]string{
 // either (compiler/modules.go reachesUtf8Builtin), and the helper is a call
 // to the compiled utf8.valid — the vector program Oak.Utf8Blocks.program_valid
 // proves decides Oak.Utf8Validity.Valid (docs/spec/70-strings.md section 8,
-// 93-simd.md section 1.5). A bare source build has no packages, so it keeps
+// 93-simd.md section 1.5). The build names that function (SetUtf8Validator):
+// it is not looked up by its spelling, which a function of the program can
+// have. A bare source build has no packages, so it keeps
 // the C transliteration of the well-formed sequences of Oak.Utf8Validity (the
 // third projection of one fact, after the Lean model and the Go ingestion
 // validator). Bounds checks use u64 arithmetic so no view length can wrap
@@ -3415,18 +3427,18 @@ var runtimeBuiltins = map[string]string{
 func (cg *CodeGenerator) emitUtf8Helper(program *ast.Program) {
 	viewType := cg.emitViewType("u8")
 	cg.write("/* bounds-checked owned-array indexing: out-of-range traps, never UB */\nstatic inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }\n#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])\n/* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */\nstatic inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }\n\n/* checked shifts: a count reaching the operand width traps, never UB\n   (docs/spec/10-syntax.md section 3b); constant counts fold the check away */\n#define OAK_SHIFT_HELPERS(T, W) \\\n  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \\\n  static inline T oak_shr_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v >> n); }\nOAK_SHIFT_HELPERS(u8, 8u) OAK_SHIFT_HELPERS(u16, 16u) OAK_SHIFT_HELPERS(u32, 32u) OAK_SHIFT_HELPERS(u64, 64u)\n\n/* total fixed-width arithmetic (docs/spec/20-types.md section 11.1, 90-backend.md\n   section 7): results wrap mod 2^N, computed in unsigned space so no C\n   promotion overflows; signed results come back through a union pun (defined\n   since C99 TC3). Division by zero traps; MIN / -1 wraps. Never UB. */\n#define OAK_ARITH_U(T) \\\n  static inline T oak_add_##T(T a, T b) { return (T)((u64)a + (u64)b); } \\\n  static inline T oak_sub_##T(T a, T b) { return (T)((u64)a - (u64)b); } \\\n  static inline T oak_neg_##T(T a) { return (T)(0u - (u64)a); } \\\n  static inline T oak_mul_##T(T a, T b) { return (T)((u64)a * (u64)b); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } return (T)(a % b); }\n#define OAK_ARITH_I(T, U, MIN) \\\n  static inline T oak_pun_##T(U bits) { union { U from; T to; } pun; pun.from = bits; return pun.to; } \\\n  static inline T oak_add_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a + (u64)(U)b)); } \\\n  static inline T oak_sub_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a - (u64)(U)b)); } \\\n  static inline T oak_neg_##T(T a) { return oak_pun_##T((U)(0u - (u64)(U)a)); } \\\n  static inline T oak_mul_##T(T a, T b) { return oak_pun_##T((U)((u64)(U)a * (u64)(U)b)); } \\\n  static inline T oak_div_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (a == MIN && b == -1) { return a; } return (T)(a / b); } \\\n  static inline T oak_rem_##T(T a, T b) { if (b == 0) { __builtin_trap(); } if (b == -1) { return 0; } return (T)(a % b); }\nOAK_ARITH_U(u8) OAK_ARITH_U(u16) OAK_ARITH_U(u32) OAK_ARITH_U(u64)\nOAK_ARITH_I(i8, u8, INT8_MIN) OAK_ARITH_I(i16, u16, INT16_MIN) OAK_ARITH_I(i32, u32, INT32_MIN) OAK_ARITH_I(i64, u64, INT64_MIN)\n#if defined(__SIZEOF_INT128__)\n/* u128: unsigned __int128 arithmetic is defined mod 2^128 by C itself; the\n   helpers keep the one shape (division by zero traps, shifts checked) */\nOAK_SHIFT_HELPERS(u128, 128u)\nstatic inline u128 oak_add_u128(u128 a, u128 b) { return a + b; }\nstatic inline u128 oak_sub_u128(u128 a, u128 b) { return a - b; }\nstatic inline u128 oak_neg_u128(u128 a) { return (u128)0 - a; }\nstatic inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }\nstatic inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }\nstatic inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }\n#endif\n/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */\n#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)\n\n/* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */\n")
-	if programDefinesFunction(program, "utf8__valid") {
+	if validator := cg.utf8Validator; validator != "" && programDefinesFunction(program, validator) {
 		cg.write("/* is_valid_utf8: lowered to the standard library's vector validator utf8.valid\n   (stdlib/utf8.oak), which Oak.Utf8Blocks.program_valid proves decides Oak.Utf8Validity.Valid */\n")
 		// The validator is declared here, ahead of the forward declarations,
 		// with the linkage its definition has (linkage).
 		storage := "OAK_PRIVATE "
 		for _, stmt := range program.Statements {
-			if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil && fn.Name.Value == "utf8__valid" && cg.externalLinkage(fn) {
+			if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil && fn.Name.Value == validator && cg.externalLinkage(fn) {
 				storage = ""
 			}
 		}
-		cg.write(fmt.Sprintf("%sBool %s( %s bytes );\n", storage, cg.cFunctionName("utf8__valid"), viewType))
-		cg.write(fmt.Sprintf("static inline Bool oak_is_valid_utf8(%s v) { return %s( v ); }\n\n", viewType, cg.cFunctionName("utf8__valid")))
+		cg.write(fmt.Sprintf("%sBool %s( %s bytes );\n", storage, cg.cFunctionName(validator), viewType))
+		cg.write(fmt.Sprintf("static inline Bool oak_is_valid_utf8(%s v) { return %s( v ); }\n\n", viewType, cg.cFunctionName(validator)))
 		return
 	}
 	cg.write(fmt.Sprintf("static Bool oak_is_valid_utf8(%s v) {\n", viewType))
@@ -3920,16 +3932,22 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 // engine and stateType are the names trampolineNames chose for the group.
 func (cg *CodeGenerator) emitTrampolineGroup(engine, stateType string, members []string, tc *typechecker.TypeChecker) {
 	// The members are parts of the names of the engine's states, and are
-	// spelled as parts (cSpelling).
+	// spelled as parts (cSpelling), each by the name its own C symbol is
+	// made from (programName), as trampolineNames spelled them for the
+	// engine: the states of `ping[T]` and `pong[T]` at `u32` end in
+	// `ping_u32` and `pong_u32`, whatever the compiler calls the two
+	// instances. named are those names, for the comment above the engine.
 	spelled := make(map[string]string, len(members))
-	for _, member := range members {
-		spelled[member] = cSpelling(member)
+	named := make([]string, len(members))
+	for i, member := range members {
+		named[i] = programName(member)
+		spelled[member] = cSpelling(named[i])
 	}
 	first := cg.programFunctions[members[0]]
 	returnType := cg.resultCType(first.ReturnType)
 	slots := !cg.sharedParameterNames(members)
 
-	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(members, ", ")))
+	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(named, ", ")))
 	cg.write("typedef enum {\n")
 	for i, member := range members {
 		separator := ","
@@ -4037,7 +4055,11 @@ func (cg *CodeGenerator) emitTrampolineGroup(engine, stateType string, members [
 // spelled as parts and joined by `_`, and the type is the engine and
 // `_state`, so the cycle of `ping` and `pong` has `oak_tramp_ping_pong`,
 // `oak_tramp_ping_pong_state` and the states `oak_tramp_ping_pong_ping` and
-// `oak_tramp_ping_pong_pong`.
+// `oak_tramp_ping_pong_pong`. A member is spelled by the name its own C
+// symbol is made from (programName), and the members come in the order of
+// those names (inProgramOrder): the engine of `ping[T]` and `pong[T]` at
+// `u32` is `oak_tramp_ping_u32_pong_u32`, whatever the compiler calls the
+// two instances.
 //
 // Joining is not injective: the cycles {`a_b`, `c`} and {`a`, `b_c`} join
 // to one name, and a member spelled `state` names a state as the type is
@@ -4051,7 +4073,7 @@ func trampolineNames(members []string, taken map[string]bool) (engine, stateType
 	parts := make([]string, len(members))
 	isPart := make(map[string]bool, len(members))
 	for i, member := range members {
-		parts[i] = cSpelling(member)
+		parts[i] = cSpelling(programName(member))
 		isPart[parts[i]] = true
 	}
 	states := "state"
@@ -4115,7 +4137,7 @@ func (cg *CodeGenerator) emitTailParamAliases(params []*ast.FunctionParameter, b
 		if !shadowed[i] || param == nil || param.Name == nil {
 			continue
 		}
-		if cg.parseTypeExpression(param.Type) == "void" {
+		if _, isFn := param.Type.(*ast.FunctionTypeExpression); !isFn && cg.parseTypeExpression(param.Type) == "void" {
 			continue
 		}
 		ptrName := fmt.Sprintf("__oak_tail_param_%d", i)
@@ -5793,6 +5815,13 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 		}
 	}
 
+	// Function pointer types in value/container positions ([]fn, [*]fn,
+	// [N]fn, Buffer[fn], or a function return type) take a file-scope typedef
+	// so container structs and helpers never fall through to `void`.
+	if fn, ok := expr.(*ast.FunctionTypeExpression); ok {
+		return cg.functionTypeName(fn)
+	}
+
 	// Handle record types: { field: Type, ... }
 	if _, ok := expr.(*ast.RecordLiteral); ok {
 		// This is a record type definition
@@ -5802,6 +5831,30 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	}
 
 	return "void"
+}
+
+// functionTypeName returns a file-scope C typedef name for a function type,
+// emitting `typedef <ret> (*oak_0fn_<n>)(<params>);` the first time that
+// signature is needed. Direct function parameters, locals, fields, and union
+// payloads continue using cFunctionPointer directly.
+func (cg *CodeGenerator) functionTypeName(fn *ast.FunctionTypeExpression) string {
+	cg.declareFunctionOperands(fn)
+	sig := cg.cFunctionPointer(fn, "")
+	if name, ok := cg.fnTypes[sig]; ok {
+		return name
+	}
+	if cg.emittingBodies {
+		return "OAK_UNSUPPORTED_FUNCTION_TYPE_POSITION"
+	}
+	if cg.fnTypes == nil {
+		cg.fnTypes = make(map[string]string)
+	}
+	name := fmt.Sprintf("oak_0fn_%d", len(cg.fnTypes))
+	cg.fnTypes[sig] = name
+	cg.types[name] = true
+	defer cg.headerItem()()
+	cg.write(fmt.Sprintf("typedef %s;\n\n", cg.cFunctionPointer(fn, name)))
+	return name
 }
 
 // elementAtHelper names the checked element-pointer helper of a view or
@@ -7127,6 +7180,18 @@ func (cg *CodeGenerator) inferLocalType(value ast.Expression) (string, bool) {
 // typedef alias of its underlying C type after the types.
 func (cg *CodeGenerator) SetAbstractAliases(aliases map[string]string) {
 	cg.abstractAliases = aliases
+}
+
+// SetUtf8Validator names the function the runtime helper behind
+// is_valid_utf8 and str_from_utf8 calls: the standard library's utf8.valid
+// under its internal name, in a build whose loader took the library's
+// `utf8` package in (docs/spec/70-strings.md section 8). Whoever builds the
+// program says so, because only the loader knows which package a function
+// came from. Without it the helper is the C transliteration, and a function
+// of the program that is merely spelled like the internal name stays the
+// program's own: the emitter never finds the validator by its spelling.
+func (cg *CodeGenerator) SetUtf8Validator(name string) {
+	cg.utf8Validator = name
 }
 
 func (cg *CodeGenerator) emitAbstractAliases() {

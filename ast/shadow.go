@@ -1,8 +1,11 @@
 package ast
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/SCKelemen/oak/token"
 )
 
 // A function the root package declares under the name of a compiler builtin
@@ -25,6 +28,28 @@ func BuiltinShadowName(name string) string { return builtinShadowPrefix + name }
 func BuiltinShadowed(internal string) (name string, shadowed bool) {
 	name, shadowed = strings.CutPrefix(internal, builtinShadowPrefix)
 	return name, shadowed && name != ""
+}
+
+// An instance of a generic function (docs/spec/20-types.md section 11.2).
+// The checker rewrites a call of the generic function to a call of the
+// instance by name, and every stage looks that name up where the call
+// stands: among the builtins, which are told from a function by the
+// spelling of the callee, and in the scopes around the call. So the
+// compiler knows the instance under a name no program can write, and no
+// builtin has: it begins with a digit and has no `__`. The rest of it is
+// the spelling the instance has in C and in a message, `same_u32` for
+// `same` at `u32` (typechecker/genericfn.go).
+const instancePrefix = "0spec_"
+
+// InstanceName is the name the compiler knows an instance of a generic
+// function under, given the instance's spelling.
+func InstanceName(spelling string) string { return instancePrefix + spelling }
+
+// InstanceNamed returns the spelling of an instance that carries the
+// compiler's name for one, and whether it carries one.
+func InstanceNamed(internal string) (spelling string, isInstance bool) {
+	spelling, isInstance = strings.CutPrefix(internal, instancePrefix)
+	return spelling, isInstance && spelling != ""
 }
 
 // A generic function declared inside a body (docs/spec/20-types.md section
@@ -62,9 +87,9 @@ func localTemplateSpelled(text string) int {
 // SourceSpelling writes text the way the program spelled it: each internal
 // spelling of BuiltinShadowName is replaced by the function's own name, so
 // a diagnostic about `assert` says assert, and so is each spelling of
-// LocalTemplateName.
+// LocalTemplateName and of InstanceName.
 func SourceSpelling(text string) string {
-	if !strings.Contains(text, builtinShadowPrefix) && !strings.Contains(text, localTemplatePrefix) {
+	if !strings.Contains(text, builtinShadowPrefix) && !strings.Contains(text, localTemplatePrefix) && !strings.Contains(text, instancePrefix) {
 		return text
 	}
 	var out strings.Builder
@@ -76,6 +101,10 @@ func SourceSpelling(text string) string {
 		if start {
 			if strings.HasPrefix(text[at:], builtinShadowPrefix) {
 				at += len(builtinShadowPrefix)
+				continue
+			}
+			if strings.HasPrefix(text[at:], instancePrefix) {
+				at += len(instancePrefix)
 				continue
 			}
 			if skip := localTemplateSpelled(text[at:]); skip > 0 {
@@ -92,4 +121,88 @@ func SourceSpelling(text string) string {
 
 func isWordByte(c byte) bool {
 	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// RenameUses gives every identifier under root that is spelled from the
+// spelling to, except a member label, which names nothing in scope: the
+// name after a dot, the name of a variant, of a field accessor, of a
+// method of an interface, and of a method (a function with a receiver).
+// Binders are identifiers like any other, so a declaration under root that
+// takes the name again is renamed with its uses and keeps its own scope.
+// It is the walk the elaborator renames a declaration's uses with
+// (compiler/builtin_shadow.go), for a stage that learns later that a name
+// has to change: the checker, of a binding whose type it inferred
+// (typechecker/called_binders.go).
+func RenameUses(root any, from, to string) {
+	if root == nil || from == to {
+		return
+	}
+	renameUses(reflect.ValueOf(root), from, to, false)
+}
+
+var (
+	tokenReflectType             = reflect.TypeOf(token.Token{})
+	indexExpressionReflectType   = reflect.TypeOf(IndexExpression{})
+	variantExpressionReflectType = reflect.TypeOf(VariantExpression{})
+	variantPatternReflectType    = reflect.TypeOf(VariantPattern{})
+	adtVariantReflectType        = reflect.TypeOf(ADTVariant{})
+	interfaceMethodReflectType   = reflect.TypeOf(InterfaceMethod{})
+	fieldAccessorReflectType     = reflect.TypeOf(FieldAccessorExpression{})
+	functionStatementReflectType = reflect.TypeOf(FunctionStatement{})
+)
+
+// labelField reports whether the field of that name of a node holds a
+// member label.
+func labelField(node reflect.Value, field string) bool {
+	switch node.Type() {
+	case indexExpressionReflectType:
+		return field == "Index" && node.FieldByName("Dot").Bool()
+	case variantExpressionReflectType, variantPatternReflectType:
+		return field == "Variant"
+	case adtVariantReflectType, interfaceMethodReflectType:
+		return field == "Name"
+	case fieldAccessorReflectType:
+		return field == "Field"
+	case functionStatementReflectType:
+		return field == "Name" && !node.FieldByName("Receiver").IsNil()
+	}
+	return false
+}
+
+func renameUses(v reflect.Value, from, to string, label bool) {
+	switch v.Kind() {
+	case reflect.Interface:
+		if !v.IsNil() {
+			renameUses(v.Elem(), from, to, label)
+		}
+	case reflect.Pointer:
+		if v.IsNil() {
+			return
+		}
+		if id, isIdentifier := v.Interface().(*Identifier); isIdentifier {
+			if !label && id.Value == from {
+				id.Value = to
+			}
+			return
+		}
+		renameUses(v.Elem(), from, to, label)
+	case reflect.Struct:
+		typ := v.Type()
+		if typ == tokenReflectType {
+			return
+		}
+		for i := 0; i < typ.NumField(); i++ {
+			if field := typ.Field(i); field.IsExported() {
+				renameUses(v.Field(i), from, to, label || labelField(v, field.Name))
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			renameUses(v.Index(i), from, to, label)
+		}
+	case reflect.Map:
+		for entries := v.MapRange(); entries.Next(); {
+			renameUses(entries.Value(), from, to, label)
+		}
+	}
 }

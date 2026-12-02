@@ -1,0 +1,142 @@
+// The bytes laws (spec/lean/Oak/Stdlib/BytesLaws.lean, BytesOrderLaws.lean)
+// as native Oak theorems over stdlib/bytes.oak: wrap-free range_fits, equal
+// equivalence relation, copy_into/copy_at/move_within round-trip and failure
+// atomicity, fill uniformity, find/find_last bounds, and lexicographic order.
+package main
+import("bytes")
+import("cmp")
+
+copy_ok: (r: Result[u32, bytes.CopyError], want: u32): Bool = r ? | .Ok(n) => n == want | .Err(e) => false
+copy_too_small: (r: Result[u32, bytes.CopyError]): Bool = r ? | .Ok(n) => false | .Err(e) => true
+range_ok: (r: Result[u32, bytes.RangeError], want: u32): Bool = r ? | .Ok(n) => n == want | .Err(e) => false
+range_oob: (r: Result[u32, bytes.RangeError]): Bool = r ? | .Ok(n) => false | .Err(e) => true
+
+// ---- range_fits: exact wrap-free natural-number semantics (full u32) --------
+
+range_fits_exact_u64: theorem (length: u32, offset: u32, width: u32) {
+  bytes.range_fits(length, offset, width) == (u64(offset) + u64(width) <= u64(length))
+}
+
+range_fits_offset_past_end: theorem (length: u32, offset: u32, width: u32) {
+  !(offset > length) || !bytes.range_fits(length, offset, width)
+}
+
+range_fits_empty_at_end: theorem (length: u32) {
+  bytes.range_fits(length, length, u32(0))
+}
+
+// ---- equal: reflexivity, symmetry, and length mismatch ----------------------
+
+equal_reflexive: theorem (a: u8, b: u8) {
+  xs: [2]u8 = [2]u8{ a, b }
+  bytes.equal(view(&xs), view(&xs))
+}
+
+equal_symmetric: theorem (a: u8, b: u8, c: u8, d: u8) {
+  xs: [2]u8 = [2]u8{ a, b }
+  ys: [2]u8 = [2]u8{ c, d }
+  bytes.equal(view(&xs), view(&ys)) == bytes.equal(view(&ys), view(&xs))
+}
+
+equal_length_mismatch: theorem (a: u8, b: u8) {
+  xs: [1]u8 = [1]u8{ a }
+  ys: [2]u8 = [2]u8{ a, b }
+  !bytes.equal(view(&xs), view(&ys))
+}
+
+// ---- copy_into, copy_at, fill, and failure atomicity ------------------------
+
+copy_into_roundtrip: theorem (a: u8, b: u8) {
+  src: [2]u8 = [2]u8{ a, b }
+  dst: [2]u8
+  r: Result[u32, bytes.CopyError] = bytes.copy_into(span(&dst), view(&src))
+  copy_ok(r, u32(2)) && bytes.equal(view(&dst), view(&src))
+}
+
+copy_short_atomic: theorem (d0: u8, s0: u8) {
+  src: [2]u8 = [2]u8{ s0, s0 ^ u8(170) }
+  dst: [1]u8 = [1]u8{ d0 }
+  r: Result[u32, bytes.CopyError] = bytes.copy_into(span(&dst), view(&src))
+  copy_too_small(r) && dst[0] == d0
+}
+
+copy_at_preserves_surroundings: theorem (pre: u8, post: u8, x: u8, y: u8) {
+  dst: [4]u8 = [4]u8{ pre, u8(0), u8(0), post }
+  src: [2]u8 = [2]u8{ x, y }
+  r: Result[u32, bytes.RangeError] = bytes.copy_at(span(&dst), u32(1), view(&src))
+  range_ok(r, u32(2)) && dst[0] == pre && dst[1] == x && dst[2] == y && dst[3] == post
+}
+
+copy_at_oob_atomic: theorem (d0: u8, d1: u8, offset: u32, s0: u8) {
+  dst: [2]u8 = [2]u8{ d0, d1 }
+  src: [1]u8 = [1]u8{ s0 }
+  r: Result[u32, bytes.RangeError] = bytes.copy_at(span(&dst), offset, view(&src))
+  offset < u32(2) || (range_oob(r) && dst[0] == d0 && dst[1] == d1)
+}
+
+fill_uniform: theorem (v: u8) {
+  buf: [4]u8
+  bytes.fill(span(&buf), v)
+  buf[0] == v && buf[1] == v && buf[2] == v && buf[3] == v
+}
+
+// ---- move_within overlapping forward & backward -----------------------------
+
+move_within_overlap_backward: theorem (a: u8, b: u8, c: u8) {
+  buf: [4]u8 = [4]u8{ a, b, c, u8(0) }
+  r: Result[u32, bytes.RangeError] = bytes.move_within(span(&buf), u32(1), u32(0), u32(3))
+  range_ok(r, u32(3)) && buf[0] == a && buf[1] == a && buf[2] == b && buf[3] == c
+}
+
+move_within_overlap_forward: theorem (a: u8, b: u8, c: u8) {
+  buf: [4]u8 = [4]u8{ u8(0), a, b, c }
+  r: Result[u32, bytes.RangeError] = bytes.move_within(span(&buf), u32(0), u32(1), u32(3))
+  range_ok(r, u32(3)) && buf[0] == a && buf[1] == b && buf[2] == c && buf[3] == c
+}
+
+move_within_oob_atomic: theorem (a: u8, b: u8, dst_off: u32) {
+  buf: [2]u8 = [2]u8{ a, b }
+  r: Result[u32, bytes.RangeError] = bytes.move_within(span(&buf), dst_off, u32(0), u32(1))
+  dst_off <= u32(1) || (range_oob(r) && buf[0] == a && buf[1] == b)
+}
+
+// ---- find, find_last, has_prefix, has_suffix --------------------------------
+
+find_and_find_last_sound: theorem (a: u8, b: u8, needle: u8) {
+  buf: [2]u8 = [2]u8{ a, b }
+  first: Option[u32] = bytes.find(view(&buf), needle)
+  last: Option[u32] = bytes.find_last(view(&buf), needle)
+  first_ok: Bool = first ?
+    | .Some(i) => i < u32(2) && buf[i] == needle && (i == u32(0) || buf[0] != needle)
+    | .None => a != needle && b != needle
+  last_ok: Bool = last ?
+    | .Some(j) => j < u32(2) && buf[j] == needle && (j == u32(1) || buf[1] != needle)
+    | .None => a != needle && b != needle
+  first_ok && last_ok
+}
+
+prefix_and_suffix_match: theorem (a: u8, b: u8) {
+  buf: [2]u8 = [2]u8{ a, b }
+  p: [1]u8 = [1]u8{ a }
+  s: [1]u8 = [1]u8{ b }
+  bytes.has_prefix(view(&buf), view(&p)) &&
+    bytes.has_suffix(view(&buf), view(&s)) &&
+    bytes.match_at(view(&buf), view(&s), u32(1))
+}
+
+// ---- order: reflexivity, converse, and consistency with equal ---------------
+
+order_reflexive: theorem (a: u8, b: u8) {
+  xs: [2]u8 = [2]u8{ a, b }
+  cmp.is_equal(bytes.order(view(&xs), view(&xs)))
+}
+
+order_converse_and_equal_consistent: theorem (a: u8, b: u8, c: u8, d: u8) {
+  xs: [2]u8 = [2]u8{ a, b }
+  ys: [2]u8 = [2]u8{ c, d }
+  o1: Ordering = bytes.order(view(&xs), view(&ys))
+  o2: Ordering = bytes.order(view(&ys), view(&xs))
+  cmp.sign(o1) == -cmp.sign(o2) && cmp.is_equal(o1) == bytes.equal(view(&xs), view(&ys))
+}
+
+main: (): i32 = 0

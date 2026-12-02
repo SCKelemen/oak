@@ -1,0 +1,36 @@
+// A local of function type is called by its name like a function, and is
+// what a call of the name means in its scope, however its type was found
+// (docs/spec/83-modules.md section 3.4): `len` holds `other`, `len(a)`
+// calls it, and `main` returns 42. A binder that writes a function type
+// was given a name of its own before the program was checked. One whose
+// type is inferred kept its name, and the checker and every stage after
+// it took the call for the builtin: every lane returned 3, the length of
+// `a`, and `oak prove` refuted the theorem that says 42. The binder of an
+// arm whose payload is a function was read the same way.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/builtin-names/inferred_local_fn.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_local
+Fn: type = None | Some: (u32) -> u32
+
+other: (x: [3]u8): u32 = u32(40)
+
+inc: (x: u32): u32 = x + u32(1)
+
+g: (o: Fn): u32 = o ? .Some(u8_trunc_u32) => u32(u8_trunc_u32(u32(257))) | .None => u32(0)
+
+f: (): u32 {
+  a: [3]u8 = [1, 2, 3]
+  len := other
+  len(a) + g(.Some(inc)) - u32(256)
+}
+
+calls_the_local: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

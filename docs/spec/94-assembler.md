@@ -2530,7 +2530,10 @@ The optimization search's other forms of the two (hoisted, rotated,
 reallocated) stay evidence or trusted, and are not the form emitted. A
 diagnostic switch, `OAK_VERIFY_ONLY=<function>`, verifies one function
 and trusts the rest without a look (its verdicts are never cached), so
-a module's one function is a fifteen-second probe under the trace.
+a module's one function is a fifteen-second probe under the trace. The
+switch takes a unit's internal name or the spelling its verdict line
+prints (since 2026-12-02; `asm.TestVerifyOnlyTakesTheSpelling`): the
+spelling selects every unit that prints it.
 
 **The floating-point forms (2026-09-14).** `spec/sail/arm_primitives.sail`
 gains Arm's execute bodies for `fadd`/`faddp`, `fsub`, `fmul`, `fmla`/
@@ -2971,6 +2974,47 @@ proof and cannot make one. With both, the solver shards 19, 20 and 24
 in 248 s, 502 s, 625 s and 85 s, and the library's census is unchanged.
 `asm.TestSpanReadAllowanceFailsClosed` holds the first.
 
+**One body, one verdict text (2026-12-02; `asm/race.go`
+`raceSmallest`, `asm/loops.go` `impliesEqualDepth`, `asm/verify.go`
+`blastEqual`, `asm/bdd.go`).** The
+verifier's verdict for a body, its kind and its text, is a function of
+the body and the compiler, not of the scheduler. The bit level runs
+several variable orders over the same terms at once, and two things
+followed the order that happened to finish first.
+
+The first was the text of a proof: it named the winning order and the
+size of its diagram. The proven text of the bit level now says the
+width of the result and nothing of the order; the order and the node
+count are a trace line under `OAK_VERIFY_TRACE` or `OAK_NATIVE_TIMING`.
+
+The second was the kind. Inside a loop proof every implication is
+charged to the proof's node budget, and a later implication is not tried
+once the budget is spent. The charge was the largest diagram among the
+orders at the moment the first one decided, which is as far as the
+scheduler had let the others run: one implication left a proof 159
+different budgets in 200 runs, so a body could be proven in one build
+and witness-checked in the next, and the store it named as unproven
+moved. The orders now share a ceiling in place of a stop flag. An order
+that decides lowers the ceiling to its own node count; an order that
+would decide in fewer nodes never reaches it and runs on; one that needs
+more stops there. The implication's answer and its charge are those of
+the smallest deciding diagram, the earlier order on a tie. Undecided, no
+order lowers the ceiling, each runs to its own budget, and the charge is
+the largest diagram, as before. The cost is that an order past the
+winner's size is stopped at that size and not at once.
+
+The three races of the verifier go through one function
+(`asm/race.go`, `raceSmallest`): the implications of a loop proof, the
+equality of a straight-line body, and that equality again under the
+escalated budget, where an order waiting for a processor still runs, to
+the size of the smallest diagram that has decided. So a mismatch names
+one counterexample for one body, that of the smallest deciding diagram.
+
+Not covered: the prover's own decisions (`asm/theorem.go`) keep their
+race, their order and their node count.
+`TestBitLevelVerdictTextIsOneText` and
+`TestImplicationChargeDoesNotFollowTheScheduler` hold the two.
+
 **Labels and call targets (2026-12-01; `nativegen/nativegen.go`,
 `newLabel`; `asm/check.go` and `asm/rv64_check.go`, `enterLabel`).** A
 body's labels and the symbols it calls or transfers to share one name
@@ -2989,6 +3033,24 @@ producer of labels fail closed. Symbols outside the program's functions
 the ones the checker is given as Oak-visible, and no others.
 `compiler/e2e_native_label_names_test.go` and the "label named as a
 function" row of `asm.TestCheckerRejections` hold the two rules.
+
+**The body's own name (2026-12-02; `asm/check.go`, `enterLabel` and
+`call`).** The exception for the body itself had two faults. A function
+that shares a builtin's spelling is `0fn_<name>` inside the compiler
+(`ast.BuiltinShadowName`) while its unit's labels are spelled as the
+program wrote them, so a unit named `offset_of` or `len` was refused a
+label that a unit named `plain_of` was allowed: the exception now
+compares the label with the function's own spelling too, on both
+architectures. And with the exception taken, `bl f` in the body of `f`
+beside a label `f` was admitted as the recursive call and read as one by
+the verifier, while the encoder linked into the middle of the body. The
+AArch64 checker now refuses a `bl` whose target is a label of the body,
+whatever its name (the row "bl to a label with the function's name"). A
+`b` to such a label is the jump on every reader. The RV64 checker admits
+a call to a label as a call that releases every caller-saved register,
+and RV64 units are checked and trusted, not proven, so no verdict rests
+on the reading there. `asm.TestALabelMayCarryItsOwnFunctionsSpelling`
+holds the first half.
 
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
@@ -3576,6 +3638,22 @@ written through, an empty subslice at the end, a local view copied from a
 parameter, and a subslice past the end trapping in both realizations.
 Array literals now store element by element (a long literal no longer
 exhausts the scratch registers).
+
+**A derived span's name (2026-12-02; `asm/rv64_check.go`, `deriveSpan`
+and `retireRaw`).** The RV64 checker names a span by its length register,
+and the name outlives the register's value: a derived span is named by
+its count register. Two subslices that took their counts through one
+register shared the name, so with `a = subslice(v, start, n)` and
+`b = subslice(v, start, m)` both counted in `s2`, the guard `1 < m`
+admitted a read of `a[1]`, whatever `n` was. Only a hand-written body is
+known to reach it; the generator was not searched for one. When a count
+register that named an earlier span and was written since is to name
+another, the earlier span and every fact under the name (its normalized
+copies, aliases, guards, scaled indices, remainders) are dropped first:
+the read through `a` is refused and the read through `b` is admitted
+(`asm.TestRV64CheckDerivedSpanNameIsNotReused`, which failed before the
+change). RV64 units are checked and trusted, not proven, so this was an
+unsound admission of the checker and no verdict.
 **Tenth increment — tagged unions and `match`.** A monomorphic ADT
 (`Shape: type = | Circle: i32 | Square: i32 | Empty`) is the synthetic
 record `semir.TaggedUnionLayout` places: the `u32` tag at offset 0 (its
@@ -4294,6 +4372,28 @@ whole root package runs on a busy host. Pinned:
 arguments on the stack of mixed widths — `u16`, `u32`, `u64`, a `Bool` —
 summarized into a unit caller proven in its span and into a caller
 proven in its result and its span; the C backend the oracle).
+
+**The primary length register.** Each span fact names one of its length
+registers as the primary: a slack guard `sub wT, wL, #K` is recorded
+against it, and messages print it. The primary is always a register of
+the span's set. When a write drops the primary from the set, every fact
+of that span, the base's and each copy's, moves its primary to the lowest
+register left, or to none. The set is shared by a base and its copies, so
+the register is already gone from it when the second of those facts is
+reached; the primary is settled for that fact all the same
+(`spanFact.dropLen`). Before this rule the second fact kept the written
+register as its primary, and which fact came second followed the order
+of a map. Two faults followed. A slack guard read through the stale fact
+was recorded against the written register, and where that register then
+held another span's length the checker admitted that span's lanes under
+a guard over the first span's length: an access outside the span,
+admitted on about half the checks of one body. And the states arriving
+at a label differed from pass to pass in the primary alone, so the label
+fixpoint reached its cap on some checks of a body and not on others, and
+the conservative pass then refused a body the fixpoint admits; the native
+lane's search lowered a different set of candidates from one build to the
+next. `TestCheckerSlackGuardNamesALengthRegister` checks one such body
+400 times and requires the refusal every time.
 
 **The linear normal form sees through a covering mask.** A mask of low
 ones that covers every bit its operand can have set is the identity to

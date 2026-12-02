@@ -358,6 +358,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments, which is a restriction of the compiled lanes; or a generic function named as a value where no position gives it a function type, which no lane has an instance for. | `90-backend.md` §5b, `30-adts-patterns.md` §2, `20-types.md` §11.2 |
 | `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
 | `OAK-T1007` | `typechecker.CodeNotSpecialized` | A generic function has no specialization for a call, for a reason that is specialization's and not the function's: the same function written at the type is not refused for it. The declaration or the body holds something the copy of a specialization does not carry (a function declared inside the body, a binding with the name of a type parameter, a function literal's capture of a binding declared with a type parameter, a type parameter where the syntax holds a type by one name and the argument is an application), or the call gives a type argument no specialization is named by (an array, a view, a span, a function type, a record shape no declaration names). | `20-types.md` §11.2 |
+| `OAK-T1008` | `typechecker.CodeMarkerOnGeneric` | A generic function declares what no specialization carries: a `(kernel)` marker, a `dispatch` clause or a `laws` clause. Or a `dispatch` clause names a generic function as a realization. | `20-types.md` §11.2, `56-kernels.md` §1, `93-simd.md` §6, `10-syntax.md` §14a |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
@@ -1138,6 +1139,23 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-02: a generic function declares no kernel, no dispatch and no laws
+
+A `(kernel)` marker, a `dispatch` clause and a `laws` clause were accepted
+on a generic function and dropped: a specialization is an ordinary
+function, so `oak build --metal` said that the program declares no
+kernels, the C held no dispatch table, and no backend had the law. The
+three are refused where the function is declared (`20-types.md` §11.2).
+The refusal landed earlier the same day without a code and printed the
+fallback until this change.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, then `OAK-T0000` | `OAK-T1008` | A `(kernel)` marker on a function that declares a type or const parameter. Region parameters are not counted. |
+| accepted, then `OAK-T0000` | `OAK-T1008` | A `laws` clause on a generic function. |
+| accepted, then `OAK-T0000` | `OAK-T1008` | A `dispatch` clause on a generic function. |
+| accepted where the two signatures were spelled alike, then `OAK-T0000` | `OAK-T1008` | A `dispatch` clause that names a generic function as a realization. |
 
 ### 2026-12-02: a checked form finds its variants by name
 

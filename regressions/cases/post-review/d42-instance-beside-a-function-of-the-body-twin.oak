@@ -1,0 +1,22 @@
+// The twin of d42-instance-beside-a-function-of-the-body: the same
+// program with the body's function spelled `other`. It returns 42, as it
+// did on every lane before.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_generic
+same[T]: (x: T): T = x
+
+f: (): u32 {
+  other: (x: u32): u32 = x + u32(100)
+  same(u32(42))
+}
+
+calls_the_generic: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

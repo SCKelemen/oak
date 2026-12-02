@@ -1,0 +1,29 @@
+// The twin of d42-inferred-binding-called-by-its-name: the same program
+// with the local spelled `count` and the arm's binder spelled `step`,
+// names no builtin has. It returns 42, as it did on every lane before.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_local
+Fn: type = None | Some: (u32) -> u32
+
+other: (x: [3]u8): u32 = u32(40)
+
+inc: (x: u32): u32 = x + u32(1)
+
+g: (o: Fn): u32 = o ? .Some(step) => u32(step(u32(257))) | .None => u32(0)
+
+f: (): u32 {
+  a: [3]u8 = [1, 2, 3]
+  count := other
+  count(a) + g(.Some(inc)) - u32(256)
+}
+
+calls_the_local: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

@@ -7,7 +7,6 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/codegen"
-	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/optir"
 	"github.com/SCKelemen/oak/typechecker"
@@ -38,9 +37,7 @@ func wasmDeclarations(model *SemanticModel) (optIRProfile, []*ast.FunctionStatem
 	}
 	var mutated map[string]bool
 	profile.linearStorage = needsLinearStorage(model)
-	if info := model.Tree.Modules; info != nil && info.StandardLibrary["utf8"] {
-		profile.utf8Validator = modules.Mangle("utf8", "valid")
-	}
+	profile.utf8Validator = utf8Validator(model.Tree.Modules)
 	if profile.linearStorage {
 		mutated = codegen.VariableGlobalValues(root)
 	} else {
