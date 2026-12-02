@@ -198,6 +198,10 @@ is refuted or open, `2` on usage or compilation errors, and `124` when
 | `--candidates <file>` | none | JSON array of candidate predicate strings for `--synthesize` or `--certify` |
 | `--synthesis-rounds <N>` | `0` | Candidate-pruning rounds (`0` = candidate count + 1) |
 | `--synthesis-json` | `false` | With `--synthesize`, emit structured evidence and candidate feedback |
+| `--explore` | `false` | Explore declared protocols with the compiled packed-state explorer (`prove/explore`) for safety invariants, deadlocks, and liveness |
+| `--max-states <N>` | `1000000` | With `--explore`, deterministic reachable-state budget (`0` = default); fails closed as `open` when exceeded |
+| `--deadlock` | `false` | With `--explore`, check for reachable deadlock states |
+| `--replay-trace <path>` | none | With `--explore`, write verified counterexample trace JSON and `testrunner`-compatible replay artifact(s) to this file or directory |
 
 ### `oak protocol`
 
