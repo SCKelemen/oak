@@ -918,6 +918,32 @@ keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
 internal spelling.
 
+The rule is one rule for every program. A file given alone is held to it
+by every command, as the files of a directory and the inputs of a session
+are, and so are the files `oak test` joins. The identifiers are read as
+the file wrote them: before a `return` is lowered (`10-syntax.md` §2e), and
+before a command adds the declarations it generates, whose names are the
+compiler's to spell (the obligations of `oak prove`, `125-verification.md`
+§2a). A declaration of the program is therefore never taken for a generated
+one, by its name, in any lane.
+
+**A file `oak` wrote.** One kind of file is written by `oak` itself and
+given to the compiler alone: the witness driver of the prover written in
+Oak (`125-verification.md` §4), which holds the text of a program and,
+after it, the obligations generated for that program, under the names the
+compiler gives such declarations. `oak build --generated` is the door for
+that file, and it is internal: the tools of the compiler pass it for a file
+they wrote, and a program has no use for it. The door opens for the
+sequence `__` and for nothing else. The file is still held to one
+declaration of a name (section 2), to the place of its imports (section
+3.2), to the native ABI suffixes, and to every check after these; the
+option takes one file and builds it through C. It gives a name no meaning
+of the compiler's: a backend that lowers a builtin to a function of the
+standard library is told which function that is by the build, from the
+packages the loader took in, and does not find it by a spelling
+(`70-strings.md` §8), so a function of such a file that is spelled like an
+internal name is the file's own.
+
 **Scope is per package.** The flattened program is an implementation device,
 not a scoping rule. The names legal inside a package — its locals,
 parameters, and receivers — are determined by that package's own

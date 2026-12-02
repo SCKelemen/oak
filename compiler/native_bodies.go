@@ -36,7 +36,7 @@ import (
 // are reported), and its Oak body stays as the portable realization. A
 // function outside the backend's subset is left to the C backend, with the
 // reason reported as information.
-func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName string) nativeLowering {
+func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName, validator string) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
 	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}}
 	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
@@ -140,6 +140,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		NoSIMD:          comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchArm64,
 		Tables:          tables,
 		PackedStackArgs: comp.options.Target.OS == target.OSDarwin,
+		// The function is_valid_utf8 reaches is named by the build
+		// (compiler/runtime_helpers.go), as it is for the C and Wasm lanes.
+		Utf8Validator: validator,
 	}
 	baseLane.Globals = globals
 	baseLane.Aggregates = aggregates

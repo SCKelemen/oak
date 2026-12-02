@@ -34,6 +34,9 @@ type buildOptions struct {
 	// cpuGiven and optGiven report --cpu and --opt on the command line, as
 	// opposed to OAKCPU and OAKOPT, which a core/wasm32 build ignores.
 	cpuGiven, optGiven bool
+	// generated is --generated: the one input is a file oak itself wrote
+	// (docs/spec/83-modules.md section 7, compiler/reserved_names.go).
+	generated bool
 }
 
 // newBuildCommand returns `oak build` (docs/spec/115-tooling.md).
@@ -98,6 +101,7 @@ func newBuildCommand() *clix.Command {
 		Default: "c",
 		Value:   &o.link,
 	})
+	boolean(&o.generated, "generated", "internal: the input is one file that oak itself wrote, such as the witness driver of oak prove, so its identifiers may contain the reserved sequence __; not for a program (docs/spec/83-modules.md section 7)")
 	boolean(&o.verified, "verified", "hold the build to the verified native profile: every body lowered natively with a proven verdict, none witnessed, trusted, or left to C; the refusal lists what holds the program back (implies --link oak; docs/spec/94-assembler.md section 9)")
 	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories, source files, or patterns (default .)", Value: &packages})
 	cmd.Run = func(ctx *clix.Context) error {
@@ -204,6 +208,11 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
 		return 1
 	}
+	if o.generated {
+		if code := checkGenerated(stderr, o, targets); code != 0 {
+			return code
+		}
+	}
 	if len(targets) > 1 && (o.output != "" || o.header != "" || o.lean != "" || o.metal != "") {
 		fmt.Fprintln(stderr, "oak build: --output, --header, --lean, and --metal apply to a single package")
 		return 2
@@ -260,6 +269,29 @@ func packageDeclaresEntry(comp compiler.Compilation, entry string) (bool, error)
 	return false, nil
 }
 
+// checkGenerated holds --generated to what it is for: one file, which oak
+// wrote, built through C. The option lets that file's identifiers contain
+// the reserved sequence and nothing else (docs/spec/83-modules.md section
+// 7). The native lane is left out because it still finds the standard
+// library's validator by its spelling (nativegen, calleeName), which a
+// function of such a file could have; the C lane is told the function by
+// the build.
+func checkGenerated(stderr io.Writer, o buildOptions, targets []string) int {
+	if len(targets) != 1 {
+		fmt.Fprintln(stderr, "oak build: --generated takes one file, the one oak wrote")
+		return 2
+	}
+	if info, err := os.Stat(targets[0]); err == nil && info.IsDir() {
+		fmt.Fprintf(stderr, "oak build: --generated takes one file, the one oak wrote, and %s is a directory\n", targets[0])
+		return 2
+	}
+	if o.native {
+		fmt.Fprintln(stderr, "oak build: --generated builds through C; it does not go with --native, --link oak or --verified")
+		return 2
+	}
+	return 0
+}
+
 // buildOne builds a single package or file. o.asm is already resolved for
 // the target; asmGiven reports whether --asm named it, fromPattern that no
 // argument named the package itself: a pattern reached it.
@@ -268,7 +300,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	// relocatable object on the C link route, verify the recorded source
 	// files, directories, manifests, link inputs, and environment before
 	// touching the compiler front end or C compiler.
-	feEligible := !tgt.CoreWasm() && o.link == "c" && !o.native && !o.verified && !o.verifyFresh && !o.optReport && !o.emitC && !strings.HasSuffix(o.output, ".c") && o.header == "" && o.lean == "" && o.metal == "" && !(o.debug && tgt.OS == target.OSDarwin)
+	feEligible := !o.generated && !tgt.CoreWasm() && o.link == "c" && !o.native && !o.verified && !o.verifyFresh && !o.optReport && !o.emitC && !strings.HasSuffix(o.output, ".c") && o.header == "" && o.lean == "" && o.metal == "" && !(o.debug && tgt.OS == target.OSDarwin)
 	var feState frontendLookupState
 	if feEligible {
 		prelimObjectOutput := false
@@ -337,6 +369,12 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	if err != nil {
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
 		return 1
+	}
+	if o.generated {
+		// The file is not read from the build cache either, above: a
+		// recorded build of it would let the same bytes through without
+		// the option.
+		comp = comp.WithGeneratedSource()
 	}
 	// A build that succeeds says which tail calls it left as calls
 	// (buildReports; docs/spec/85-discipline.md section 2).

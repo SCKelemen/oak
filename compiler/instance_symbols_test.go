@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -849,12 +850,13 @@ f: (): u32 = g(.Some(inc))
 }
 
 // An instance whose flat spelling a declaration of the package owns takes
-// a generated spelling, which holds `__` (typechecker/mono.go). No package
-// can declare such a name (OAK-M0108, docs/spec/83-modules.md section 7),
-// but a single file that imports nothing is not held to the reservation,
-// and a function it declared in a body under the generated spelling took
-// the instance's call: 51 for 1. The instance has a name of its own under
-// that spelling too.
+// a generated spelling, which holds `__` (typechecker/mono.go). No program
+// can declare such a name: a package, and a file given alone, are held to
+// the reservation (OAK-M0108, docs/spec/83-modules.md section 7). A file
+// oak itself wrote is not (compiler/reserved_names.go), and in a single
+// file a function declared in a body under the generated spelling took the
+// instance's call: 51 for 1. The instance has a name of its own under that
+// spelling too.
 func TestAnInstanceUnderItsGeneratedSpellingIsNotTheBodysFunction(t *testing.T) {
 	cell := instanceCell{want: 1, files: instanceProgram(1, instanceSame+`same_u32: (x: u32): u32 = x + u32(100)
 
@@ -863,8 +865,18 @@ f: (): u32 {
   same(u32(1))
 }
 `)}
-	interpreted, compiled := instanceOutcome(t, cell.compilation(t), true)
+	if interpreted, compiled := instanceOutcome(t, cell.compilation(t), true); interpreted != "refused OAK-M0108" || compiled != "refused OAK-M0108" {
+		t.Errorf("given alone: the interpreter: %s, the C lane: %s, and the file declares a reserved name, which is OAK-M0108\n%s", interpreted, compiled, cell.files["cell.oak"])
+	}
+	generated := cell.compilation(t).WithGeneratedSource()
+	interpreted, compiled := instanceOutcome(t, generated, true)
 	if interpreted != "1" || compiled != "1" {
-		t.Errorf("the interpreter: %s, the C lane: %s, and the call is of the instance, which gives 1\n%s", interpreted, compiled, cell.files["cell.oak"])
+		t.Errorf("as a file oak wrote: the interpreter: %s, the C lane: %s, and the call is of the instance, which gives 1\n%s", interpreted, compiled, cell.files["cell.oak"])
+	}
+	if !hostAsmArch(target.Host()) {
+		return
+	}
+	if _, exit, abnormal := buildAndRunFrom(t, "generated_instance", generated.WithNativeBodies().WithNativeAsm().WithEntryReachable()); abnormal || exit != 1 {
+		t.Errorf("as a file oak wrote, the native lane: the built program exits %d (abnormal %v), want 1", exit, abnormal)
 	}
 }

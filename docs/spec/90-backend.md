@@ -1735,9 +1735,7 @@ translation unit:
   names of a trampoline are composed the same way and are assigned
   ("Trampoline names" above);
 - the statics of the `oak test` harness (`oak_test_report`, …), which
-  share the unit in a test build;
-- an identifier containing `__` that the single-file loader lets through
-  (`83-modules.md` §7 reserves it; the package loaders enforce that).
+  share the unit in a test build.
 
 ## 12. Small helpers
 

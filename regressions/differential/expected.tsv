@@ -184,9 +184,11 @@ cases/post-review/d38-interface-declared-below-its-use.oak	built	42	e3b0c44298
 cases/post-review/d38-member-label-is-no-capture.oak	built	42	e3b0c44298
 cases/post-review/d38-recursion-through-a-name-declared-later.oak	refused-oak	-	-
 cases/post-review/d38-region-function-declared-in-a-body.oak	built	42	e3b0c44298
+cases/post-review/d39-reserved-name-in-a-file.oak	refused-oak	-	-
 cases/post-review/d39-type-declared-once.oak	built	1	e3b0c44298
 cases/post-review/d39-type-declared-twice-in-a-file.oak	refused-oak	-	-
 cases/post-review/d39-type-declared-twice-with-other-fields.oak	refused-oak	-	-
+cases/post-review/d39-unreserved-name-in-a-file.oak	built	1	e3b0c44298
 cases/post-review/d41-bound-literal-under-an-arms-binder-twin.oak	built	11	e3b0c44298
 cases/post-review/d41-bound-literal-under-an-arms-binder.oak	built	11	e3b0c44298
 cases/post-review/d41-callee-declares-a-function-like-its-parameter-twin.oak	built	112	e3b0c44298

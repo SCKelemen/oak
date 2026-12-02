@@ -49,6 +49,14 @@ const (
 	Proved  = "proved"
 )
 
+// Rejected is not a status of a row: the front end rejects the program of
+// the case before a solver reads it, so the case has no row. The header of
+// a false case states it for the Go ladder where the claim stands on a
+// name no source may write, a declaration named like a generated
+// obligation (docs/spec/83-modules.md section 7). A program that does not
+// compile settles nothing, and a true twin is never rejected.
+const Rejected = "rejected"
+
 // trueSuffix ends the name of a true twin, and of no other case.
 const trueSuffix = "_true"
 
@@ -72,14 +80,18 @@ type Case struct {
 	// is refuted.
 	True bool
 	// Go is the exact status of the row under the Go ladder: Refuted or
-	// Open for a false claim, Decided or Open for a true one.
+	// Open for a false claim, Decided or Open for a true one. For a false
+	// claim it may be Rejected instead: the front end rejects the file,
+	// and the ladder has no row.
 	Go string
 	// Detail, when it is not empty, is a substring of the Go ladder's
-	// detail for the row.
+	// detail for the row, or of the front end's diagnostic for a case it
+	// rejects.
 	Detail string
 	// Unrewritten says the Go ladder gives the same row when the file is
 	// checked without the obligation rewrite (prove.Obligations), so a
-	// declaration that only looks generated changes nothing.
+	// declaration that only looks generated changes nothing. For a case
+	// the front end rejects, it rejects the file without the rewrite too.
 	Unrewritten bool
 	// Modes are the statuses any solver mode may give the row. For a false
 	// claim: Refuted and Open, which is the default, or Open alone for a
@@ -158,10 +170,13 @@ func LoadBattery(dir string) ([]Case, error) {
 //   - claim: `true` for the true twin of a false case, which is named after
 //     it with `_true`. Any other case is false, and may say so.
 //   - go: the exact status of the row under the Go ladder: refuted or open,
-//     and for a true twin decided or open. Required.
-//   - detail: a substring of the Go ladder's detail for the row.
+//     and for a true twin decided or open. Required. A false case that the
+//     front end rejects says `rejected`: there is no row.
+//   - detail: a substring of the Go ladder's detail for the row, or of the
+//     front end's diagnostic for a case it rejects.
 //   - unrewritten: `same`, when the Go ladder gives the same row without
-//     the obligation rewrite.
+//     the obligation rewrite, or the front end rejects the file without it
+//     as well.
 //   - modes: the statuses a solver mode may give the row of a false case,
 //     `refuted|open` (the default) or `open`. No header can allow `decided`
 //     or `proved` for a false theorem. A true twin's are decided, proved
@@ -266,8 +281,11 @@ func ParseCase(name string, source []byte) (Case, error) {
 	switch {
 	case !seen["go"]:
 		return Case{}, fmt.Errorf("%s: the header does not state the Go ladder's status (`// go: refuted` or `// go: open`)", name)
+	case c.Go == Rejected:
+		// No row under the Go ladder: nothing to hold to the statuses a
+		// mode may give one.
 	case c.Go != Refuted && c.Go != Open:
-		return Case{}, fmt.Errorf("%s: go %q is not refuted or open: no battery theorem is settled", name, c.Go)
+		return Case{}, fmt.Errorf("%s: go %q is not refuted, open or rejected: no battery theorem is settled", name, c.Go)
 	case !c.Allows(c.Go):
 		return Case{}, fmt.Errorf("%s: the Go ladder's status %s is not among the statuses a mode may give (%s)", name, c.Go, strings.Join(c.Modes, "|"))
 	}
