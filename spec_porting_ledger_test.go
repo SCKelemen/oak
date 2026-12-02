@@ -240,6 +240,9 @@ func TestSpecPortingLedgerNewStdlibSuitesAllDecided(t *testing.T) {
 		"spec/oak/stdlib_bitset",
 		"spec/oak/stdlib_bytes",
 		"spec/oak/stdlib_buffer",
+		"spec/oak/stdlib_utf8",
+		"spec/oak/stdlib_array_list",
+		"spec/oak/stdlib_hash",
 	}
 	totalDecided := 0
 	for _, dir := range newSuites {
@@ -270,7 +273,7 @@ func TestSpecPortingLedgerNewStdlibSuitesAllDecided(t *testing.T) {
 			}
 		})
 	}
-	if totalDecided < 60 {
-		t.Fatalf("expected >=60 decided theorems across new stdlib suites, got %d", totalDecided)
+	if totalDecided < 120 {
+		t.Fatalf("expected >=120 decided theorems across new stdlib suites, got %d", totalDecided)
 	}
 }
