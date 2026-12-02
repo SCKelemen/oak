@@ -93,11 +93,10 @@ func layoutNamedFunction(stmt ast.Statement) (string, bool) {
 // query, the name before a type argument in `size_of[T]()`.
 //
 // The checker read a plain call of such a function as the function, and
-// several stages after it read the callee's spelling: the C backend wrote
-// the marker of a query nobody recorded, which the C compiler refused, the
-// discipline analysis and the borrow checker left the call out of what
-// they follow, and the interpreter answered the query. A function that
-// called itself through the name passed `oak vet`. Under the internal
+// two stages after it read the callee's spelling: the C backend wrote the
+// marker of a query nobody recorded, which the C compiler refused, and the
+// discipline analysis left the call out of the call graph, so a function
+// that called itself through the name passed `oak vet`. Under the internal
 // spelling every stage has a function, and the query keeps its name
 // (docs/spec/83-modules.md section 3.4).
 func shadowLayoutNamedFunctions(files []*ast.Program) {
