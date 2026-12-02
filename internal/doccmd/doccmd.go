@@ -119,7 +119,7 @@ func document(stdout, stderr io.Writer, packageName string, args []string) int {
 		name = nonDir[len(nonDir)-1]
 	}
 
-	snapshots, err := loadModuleSnapshots(dir, packageName)
+	packages, err := loadModuleSnapshots(dir, packageName)
 	if err != nil {
 		// If the user ran `oak doc <stdlib-pkg>` inside a directory without
 		// a matching module (or broken module), fall back to stdlib if named.
@@ -130,7 +130,7 @@ func document(stdout, stderr io.Writer, packageName string, args []string) int {
 		return 1
 	}
 
-	shown := printSnapshots(stdout, snapshots, name)
+	shown := printSnapshots(stdout, packages, name)
 	if shown == 0 {
 		// Inside a module that doesn't export `name`, `oak doc bytes` still
 		// documents the standard library package `bytes`.
@@ -187,7 +187,12 @@ func modulePackage(dir, qualifier string) (string, bool) {
 	return match, matches == 1
 }
 
-func loadModuleSnapshots(dir, packageName string) ([]packageapi.Snapshot, error) {
+type documentedPackage struct {
+	snapshot packageapi.Snapshot
+	docs     map[string][]string
+}
+
+func loadModuleSnapshots(dir, packageName string) ([]documentedPackage, error) {
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -207,7 +212,9 @@ func loadModuleSnapshots(dir, packageName string) ([]packageapi.Snapshot, error)
 		if err != nil {
 			return nil, err
 		}
-		return []packageapi.Snapshot{one}, nil
+		docsByPkg := map[string]map[string][]string{}
+		collectDirDocs(packageName, targetDir, docsByPkg)
+		return []documentedPackage{{snapshot: one, docs: docsByPkg[packageName]}}, nil
 	}
 
 	// If dir is a subdirectory inside a module (no oak.mod directly in dir),
@@ -231,60 +238,387 @@ func loadModuleSnapshots(dir, packageName string) ([]packageapi.Snapshot, error)
 		if err != nil {
 			return nil, err
 		}
-		var snapshots []packageapi.Snapshot
+		docsByPkg := map[string]map[string][]string{}
+		for _, path := range matched {
+			collectDirDocs(path, packages[path], docsByPkg)
+		}
+		out := make([]documentedPackage, 0, len(matched))
 		for _, path := range matched {
 			if snap, ok := module.Packages[path]; ok {
-				snapshots = append(snapshots, snap)
+				out = append(out, documentedPackage{snapshot: snap, docs: docsByPkg[path]})
 			}
 		}
-		return snapshots, nil
+		return out, nil
 	}
 
 	module, err := compiler.ModuleAPISnapshot(dir, "0.0.0")
 	if err != nil {
 		return nil, err
 	}
+	docsByPkg := map[string]map[string][]string{}
+	if _, packages, pkgErr := compiler.ModulePackages(dir); pkgErr == nil {
+		for pkgPath, pkgDir := range packages {
+			collectDirDocs(pkgPath, pkgDir, docsByPkg)
+		}
+	}
 	paths := make([]string, 0, len(module.Packages))
 	for path := range module.Packages {
 		paths = append(paths, path)
 	}
 	sort.Strings(paths)
-	snapshots := make([]packageapi.Snapshot, 0, len(paths))
+	out := make([]documentedPackage, 0, len(paths))
 	for _, path := range paths {
-		snapshots = append(snapshots, module.Packages[path])
+		out = append(out, documentedPackage{snapshot: module.Packages[path], docs: docsByPkg[path]})
 	}
-	return snapshots, nil
+	return out, nil
 }
 
-func printSnapshots(stdout io.Writer, snapshots []packageapi.Snapshot, name string) int {
+func printSnapshots(stdout io.Writer, packages []documentedPackage, name string) int {
 	shown := 0
-	for _, snapshot := range snapshots {
-		names := make([]string, 0, len(snapshot.Exports))
+	for _, pkg := range packages {
+		snapshot := pkg.snapshot
+		lawsByOwner, attachedLaws := collectSnapshotLaws(snapshot.Exports)
+
+		type entry struct {
+			key       string
+			demangled string
+		}
+		var entries []entry
 		for exported := range snapshot.Exports {
-			if name == "" || exported == name || strings.HasSuffix(exported, "::"+name) {
-				names = append(names, exported)
+			if attachedLaws[exported] && name != exported {
+				continue
+			}
+			demangled := modules.DemangleText(exported)
+			if name == "" || exported == name || demangled == name || strings.HasSuffix(exported, "::"+name) || strings.HasSuffix(demangled, "::"+name) {
+				entries = append(entries, entry{key: exported, demangled: demangled})
 			}
 		}
-		if len(names) == 0 {
+		if len(entries) == 0 {
 			continue
 		}
-		sort.Strings(names)
-		fmt.Fprintf(stdout, "package %s\n", snapshot.Package)
-		for _, exported := range names {
-			export := snapshot.Exports[exported]
-			switch export.Kind {
-			case "function", "method", "value":
-				fmt.Fprintf(stdout, "    pub %s: %s\n", exported, export.Type)
-			case "opaque type":
-				fmt.Fprintf(stdout, "    pub(opaque) %s: type\n", exported)
-			default:
-				fmt.Fprintf(stdout, "    pub %s: type = %s\n", exported, export.Type)
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].demangled != entries[j].demangled {
+				return entries[i].demangled < entries[j].demangled
 			}
+			return entries[i].key < entries[j].key
+		})
+		fmt.Fprintf(stdout, "package %s\n", snapshot.Package)
+		for _, e := range entries {
+			for _, comment := range lookupDoc(pkg.docs, e.key, e.demangled) {
+				fmt.Fprintf(stdout, "    %s\n", comment)
+			}
+			export := snapshot.Exports[e.key]
+			fmt.Fprintf(stdout, "    %s\n", formatSnapshotExport(e.key, export, lawsByOwner[e.key]))
 			shown++
 		}
 		fmt.Fprintln(stdout)
 	}
 	return shown
+}
+
+func collectSnapshotLaws(exports map[string]packageapi.Export) (map[string][]string, map[string]bool) {
+	lawsByOwner := map[string][]string{}
+	attached := map[string]bool{}
+	for exported, export := range exports {
+		if export.Kind != "law" {
+			continue
+		}
+		idx := strings.LastIndex(exported, "::law::")
+		if idx <= 0 {
+			continue
+		}
+		owner := exported[:idx]
+		if _, hasOwner := exports[owner]; !hasOwner {
+			continue
+		}
+		clause := extractLawClause(export.Type)
+		if clause == "" {
+			clause = exported[idx+len("::law::"):]
+		}
+		lawsByOwner[owner] = append(lawsByOwner[owner], modules.DemangleText(clause))
+		attached[exported] = true
+	}
+	for owner := range lawsByOwner {
+		sort.Strings(lawsByOwner[owner])
+	}
+	return lawsByOwner, attached
+}
+
+func extractLawClause(exportType string) string {
+	rest, ok := strings.CutPrefix(exportType, "law(")
+	if !ok {
+		return ""
+	}
+	depth := 1
+	for i := 0; i < len(rest); i++ {
+		switch rest[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return rest[:i]
+			}
+		}
+	}
+	return ""
+}
+
+func formatSnapshotExport(exported string, export packageapi.Export, laws []string) string {
+	name := modules.DemangleText(exported)
+	typ := modules.DemangleText(export.Type)
+	switch export.Kind {
+	case "function", "method":
+		var b strings.Builder
+		fmt.Fprintf(&b, "pub %s: %s", name, typ)
+		if export.Effects != "" {
+			b.WriteByte(' ')
+			b.WriteString(formatEffectClause(modules.DemangleText(export.Effects)))
+		}
+		if export.Forbids != "" {
+			b.WriteByte(' ')
+			b.WriteString(formatEffectClause(modules.DemangleText(export.Forbids)))
+		}
+		if len(laws) > 0 {
+			b.WriteString(" laws { ")
+			b.WriteString(strings.Join(laws, ", "))
+			b.WriteString(" }")
+		}
+		return b.String()
+	case "value", "theorem", "protocol", "interface", "law":
+		return fmt.Sprintf("pub %s: %s", name, typ)
+	case "tag":
+		if typ == "opaque" {
+			return fmt.Sprintf("pub(opaque) %s: tag", name)
+		}
+		return fmt.Sprintf("pub %s: %s", name, typ)
+	case "opaque type":
+		return fmt.Sprintf("pub(opaque) %s: type", name)
+	case "alias":
+		return formatAliasExport(name, typ)
+	default:
+		return fmt.Sprintf("pub %s: type = %s", name, typ)
+	}
+}
+
+func formatEffectClause(raw string) string {
+	open := strings.IndexByte(raw, '{')
+	close := strings.LastIndexByte(raw, '}')
+	if open < 0 || close <= open {
+		return raw
+	}
+	keyword := strings.TrimSpace(raw[:open])
+	body := strings.TrimSpace(raw[open+1 : close])
+	if body == "" {
+		return keyword + " { }"
+	}
+	parts := strings.Split(body, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return keyword + " { " + strings.Join(parts, ", ") + " }"
+}
+
+func formatAliasExport(name, rawType string) string {
+	rest, ok := strings.CutPrefix(rawType, "alias")
+	if !ok {
+		return fmt.Sprintf("pub %s: type = %s", name, rawType)
+	}
+	params := ""
+	if strings.HasPrefix(rest, "[") {
+		depth := 0
+		end := -1
+		for i := 0; i < len(rest); i++ {
+			switch rest[i] {
+			case '[':
+				depth++
+			case ']':
+				depth--
+				if depth == 0 {
+					end = i
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end > 0 {
+			params = rest[:end+1]
+			rest = rest[end+1:]
+		}
+	}
+	if strings.HasPrefix(rest, "(") && strings.HasSuffix(rest, ")") {
+		body := rest[1 : len(rest)-1]
+		return fmt.Sprintf("pub %s%s: type = %s", name, params, body)
+	}
+	return fmt.Sprintf("pub %s: type = %s", name, rawType)
+}
+
+func collectDirDocs(pkgPath, pkgDir string, out map[string]map[string][]string) {
+	if pkgDir == "" {
+		return
+	}
+	entries, err := os.ReadDir(pkgDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".oak") || strings.HasSuffix(name, "_test.oak") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(pkgDir, name))
+		if err != nil {
+			continue
+		}
+		src := string(data)
+		p := parser.New(scanner.New(src))
+		prog := p.ParseProgram()
+		if prog == nil {
+			continue
+		}
+		lines := strings.Split(src, "\n")
+		aliases := collectImportAliases(prog.Statements)
+		collectStatementDocs(pkgPath, prog.Statements, lines, aliases, out)
+	}
+}
+
+func collectImportAliases(stmts []ast.Statement) map[string]string {
+	aliases := map[string]string{}
+	for _, stmt := range stmts {
+		imp, ok := stmt.(*ast.ImportStatement)
+		if !ok || imp.Path == nil || imp.Path.Value == "" {
+			continue
+		}
+		path := imp.Path.Value
+		alias := path[strings.LastIndexByte(path, '/')+1:]
+		if imp.Alias != nil && imp.Alias.Value != "" {
+			alias = imp.Alias.Value
+		}
+		aliases[alias] = path
+	}
+	return aliases
+}
+
+func collectStatementDocs(pkgPath string, stmts []ast.Statement, lines []string, aliases map[string]string, out map[string]map[string][]string) {
+	record := func(path, name string, comments []string) {
+		if len(comments) == 0 || name == "" {
+			return
+		}
+		if out[path] == nil {
+			out[path] = map[string][]string{}
+		}
+		if _, exists := out[path][name]; !exists {
+			out[path][name] = comments
+		}
+	}
+	for _, stmt := range stmts {
+		switch d := stmt.(type) {
+		case *ast.ModuleDeclaration:
+			if d.Name != nil && d.Body != nil {
+				nestedAliases := map[string]string{}
+				for k, v := range aliases {
+					nestedAliases[k] = v
+				}
+				for k, v := range collectImportAliases(d.Body.Statements) {
+					nestedAliases[k] = v
+				}
+				collectStatementDocs(pkgPath+"/"+d.Name.Value, d.Body.Statements, lines, nestedAliases, out)
+			}
+		case *ast.FunctionStatement:
+			if d.Name == nil || !d.Exported {
+				continue
+			}
+			comments := docCommentsAbove(lines, declStartLine(d.Token, d.Name))
+			if len(comments) == 0 {
+				continue
+			}
+			if d.Receiver != nil && d.Receiver.Type != nil {
+				recv := receiverDocKey(d.Receiver.Type)
+				record(pkgPath, recv+"::"+d.Name.Value, comments)
+				if dot := strings.IndexByte(recv, '.'); dot > 0 {
+					if fullPath, ok := aliases[recv[:dot]]; ok {
+						record(pkgPath, fullPath+recv[dot:]+"::"+d.Name.Value, comments)
+					}
+				}
+				continue
+			}
+			record(pkgPath, d.Name.Value, comments)
+		case *ast.ADTType:
+			if d.Name == nil || !d.Exported {
+				continue
+			}
+			record(pkgPath, d.Name.Value, docCommentsAbove(lines, declStartLine(d.Token, d.Name)))
+		case *ast.InterfaceType:
+			if d.Name == nil || !d.Exported {
+				continue
+			}
+			record(pkgPath, d.Name.Value, docCommentsAbove(lines, declStartLine(d.Token, d.Name)))
+		case *ast.TagDeclaration:
+			if d.Name == nil || !d.Exported {
+				continue
+			}
+			record(pkgPath, d.Name.Value, docCommentsAbove(lines, declStartLine(d.Token, d.Name)))
+		case *ast.ProtocolDeclaration:
+			if d.Name == nil || !d.Exported {
+				continue
+			}
+			record(pkgPath, d.Name.Value, docCommentsAbove(lines, declStartLine(d.Token, d.Name)))
+		case *ast.VariableDeclaration:
+			if d.Name == nil || !d.Exported {
+				continue
+			}
+			record(pkgPath, d.Name.Value, docCommentsAbove(lines, declStartLine(d.Token, d.Name)))
+		}
+	}
+}
+
+func declStartLine(tok token.Token, name *ast.Identifier) int {
+	line := tok.Line
+	if name != nil && name.Token.Line > 0 && (line <= 0 || name.Token.Line < line) {
+		line = name.Token.Line
+	}
+	return line
+}
+
+func receiverDocKey(expr ast.Expression) string {
+	switch e := expr.(type) {
+	case *ast.IndexExpression:
+		if e.Dot {
+			return receiverDocKey(e.Left) + "." + receiverDocKey(e.Index)
+		}
+	}
+	return strings.ReplaceAll(expr.String(), " ", "")
+}
+
+func lookupDoc(docs map[string][]string, exported, demangled string) []string {
+	if len(docs) == 0 {
+		return nil
+	}
+	if c := docs[exported]; len(c) > 0 {
+		return c
+	}
+	if demangled != exported {
+		if c := docs[demangled]; len(c) > 0 {
+			return c
+		}
+	}
+	norm := strings.ReplaceAll(demangled, " ", "")
+	if c := docs[norm]; len(c) > 0 {
+		return c
+	}
+	if sep := strings.Index(norm, "::"); sep > 0 {
+		recv := norm[:sep]
+		if slash := strings.LastIndexByte(recv, '/'); slash >= 0 {
+			if c := docs[recv[slash+1:]+norm[sep:]]; len(c) > 0 {
+				return c
+			}
+		}
+	}
+	return nil
 }
 
 type stdlibDecl struct {
@@ -319,12 +653,12 @@ func documentStdlib(stdout, stderr io.Writer, pkgName, filter string) int {
 			}
 			name := d.Name.Value
 			if d.Receiver != nil && d.Receiver.Type != nil {
-				name = d.Receiver.Type.String() + "::" + name
+				name = receiverDocKey(d.Receiver.Type) + "::" + name
 			}
 			decls = append(decls, stdlibDecl{
 				name: name,
 				line: formatFuncSignature(d),
-				doc:  docCommentsAbove(lines, d.Token.Line),
+				doc:  docCommentsAbove(lines, declStartLine(d.Token, d.Name)),
 			})
 		case *ast.ADTType:
 			if d.Name == nil || !d.Exported {
@@ -334,7 +668,7 @@ func documentStdlib(stdout, stderr io.Writer, pkgName, filter string) int {
 			decls = append(decls, stdlibDecl{
 				name: d.Name.Value,
 				line: sig,
-				doc:  docCommentsAbove(lines, d.Token.Line),
+				doc:  docCommentsAbove(lines, declStartLine(d.Token, d.Name)),
 			})
 		case *ast.InterfaceType:
 			if d.Name == nil || !d.Exported {
@@ -343,7 +677,20 @@ func documentStdlib(stdout, stderr io.Writer, pkgName, filter string) int {
 			decls = append(decls, stdlibDecl{
 				name: d.Name.Value,
 				line: fmt.Sprintf("pub %s: interface", d.Name.Value),
-				doc:  docCommentsAbove(lines, d.Token.Line),
+				doc:  docCommentsAbove(lines, declStartLine(d.Token, d.Name)),
+			})
+		case *ast.TagDeclaration:
+			if d.Name == nil || !d.Exported {
+				continue
+			}
+			sig := fmt.Sprintf("pub %s: tag", d.Name.Value)
+			if d.Opaque {
+				sig = fmt.Sprintf("pub(opaque) %s: tag", d.Name.Value)
+			}
+			decls = append(decls, stdlibDecl{
+				name: d.Name.Value,
+				line: sig,
+				doc:  docCommentsAbove(lines, declStartLine(d.Token, d.Name)),
 			})
 		case *ast.VariableDeclaration:
 			if d.Name == nil || !d.Exported {
@@ -353,10 +700,13 @@ func documentStdlib(stdout, stderr io.Writer, pkgName, filter string) int {
 			if d.Type != nil {
 				typeText = d.Type.String()
 			}
+			if d.Measured != nil {
+				typeText += fmt.Sprintf(" (measured: %d, %d)", d.Measured.Lo, d.Measured.Hi)
+			}
 			decls = append(decls, stdlibDecl{
 				name: d.Name.Value,
 				line: fmt.Sprintf("pub %s: %s", d.Name.Value, typeText),
-				doc:  docCommentsAbove(lines, d.Token.Line),
+				doc:  docCommentsAbove(lines, declStartLine(d.Token, d.Name)),
 			})
 		case *ast.ProtocolDeclaration:
 			if d.Name == nil || !d.Exported {
@@ -365,7 +715,7 @@ func documentStdlib(stdout, stderr io.Writer, pkgName, filter string) int {
 			decls = append(decls, stdlibDecl{
 				name: d.Name.Value,
 				line: fmt.Sprintf("pub %s: protocol", d.Name.Value),
-				doc:  docCommentsAbove(lines, d.Token.Line),
+				doc:  docCommentsAbove(lines, declStartLine(d.Token, d.Name)),
 			})
 		}
 	}
@@ -420,8 +770,26 @@ func docCommentsAbove(lines []string, declLine int) []string {
 func formatFuncSignature(fn *ast.FunctionStatement) string {
 	var b strings.Builder
 	b.WriteString("pub ")
+	if fn.Theorem {
+		b.WriteString(fn.Name.Value)
+		b.WriteString(": theorem (")
+		for i, param := range fn.Parameters {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			if param.Name != nil {
+				b.WriteString(param.Name.Value)
+				b.WriteString(": ")
+			}
+			if param.Type != nil {
+				b.WriteString(param.Type.String())
+			}
+		}
+		b.WriteByte(')')
+		return b.String()
+	}
 	if fn.Receiver != nil && fn.Receiver.Type != nil {
-		b.WriteString(fn.Receiver.Type.String())
+		b.WriteString(receiverDocKey(fn.Receiver.Type))
 		b.WriteString("::")
 	}
 	b.WriteString(fn.Name.Value)
@@ -458,14 +826,18 @@ func formatFuncSignature(fn *ast.FunctionStatement) string {
 		b.WriteString("()")
 	}
 	if fn.EffectsDeclared {
-		b.WriteString(" effects { ")
-		for i, e := range fn.Effects {
-			if i > 0 {
-				b.WriteString(", ")
+		if len(fn.Effects) == 0 {
+			b.WriteString(" effects { }")
+		} else {
+			b.WriteString(" effects { ")
+			for i, e := range fn.Effects {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(e.Namespace + "." + e.Name)
 			}
-			b.WriteString(e.Namespace + "." + e.Name)
+			b.WriteString(" }")
 		}
-		b.WriteString(" }")
 	}
 	if len(fn.Forbids) > 0 {
 		b.WriteString(" forbids { ")
@@ -474,6 +846,16 @@ func formatFuncSignature(fn *ast.FunctionStatement) string {
 				b.WriteString(", ")
 			}
 			b.WriteString(e.Namespace + "." + e.Name)
+		}
+		b.WriteString(" }")
+	}
+	if len(fn.Laws) > 0 {
+		b.WriteString(" laws { ")
+		for i, law := range fn.Laws {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(law.String())
 		}
 		b.WriteString(" }")
 	}
@@ -503,12 +885,23 @@ func formatADTSignature(d *ast.ADTType) string {
 		return b.String()
 	}
 	b.WriteString(": type = ")
-	if len(d.Variants) == 1 && d.Variants[0] != nil && d.Variants[0].Literal != nil {
-		if rec, ok := d.Variants[0].Literal.(*ast.RecordLiteral); ok {
-			if rec.Token.TokenKind == token.STRUCT {
-				b.WriteString("struct { ... }")
-			} else {
-				b.WriteString("{ ... }")
+	if len(d.Variants) == 1 && d.Variants[0] != nil {
+		v := d.Variants[0]
+		if v.Literal != nil {
+			if rec, ok := v.Literal.(*ast.RecordLiteral); ok {
+				if rec.Token.TokenKind == token.STRUCT {
+					b.WriteString("struct { ... }")
+				} else {
+					b.WriteString("{ ... }")
+				}
+				return b.String()
+			}
+		}
+		if v.Name != nil && d.Name != nil && v.Name.Value == d.Name.Value && v.Payload != nil && v.Literal == nil {
+			b.WriteString(v.Payload.String())
+			if d.Refinement != nil {
+				b.WriteString(" where ")
+				b.WriteString(d.Refinement.String())
 			}
 			return b.String()
 		}

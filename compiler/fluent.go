@@ -41,8 +41,7 @@ func lowerStdlibFluent(program *ast.Program, names libraryNames) error {
 		if !ok || !stdlibFluentMethods[name.Value] {
 			return expr, nil
 		}
-		pkg, _ := name.Token.Origin()
-		target, err := names.resolveFluent(pkg, member.Left, name.Value)
+		target, err := names.resolve(name.Value)
 		if err != nil {
 			return nil, sugarImportError(name, fmt.Sprintf("fluent call .%s: %v", name.Value, err))
 		}

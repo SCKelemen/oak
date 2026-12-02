@@ -211,10 +211,6 @@ type ModuleInfo struct {
 	// PreludeCore requests the core prelude (std.oak) because a standard
 	// library package was imported; `import(std)` requests the full one.
 	PreludeCore bool
-	// BootstrapStd lists each loaded package path that directly declared
-	// `import(std)` so library sugar resolves fluent builder calls to flat
-	// prelude declarations in those packages even alongside qualified imports.
-	BootstrapStd map[string]bool
 	// AsmUnits are the asm units of imported standard library packages,
 	// their function names already rewritten to the packages' internal
 	// names, ready for the stitching pass (docs/spec/94-assembler.md).
@@ -3158,13 +3154,7 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		cachedModules = append(cachedModules, cm)
 	}
 	sort.Slice(cachedModules, func(i, j int) bool { return cachedModules[i].Dir < cachedModules[j].Dir })
-	bootstrapStd := map[string]bool{}
-	for _, path := range order {
-		if l.packages[path].Bootstrap["std"] != nil {
-			bootstrapStd[path] = true
-		}
-	}
-	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, Renames: renames, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, BootstrapStd: bootstrapStd, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
+	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, Renames: renames, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
 	return &SyntaxTree{
 		Source:  SourceText{Path: root.Dir},
 		File:    root.Files[0].File,
