@@ -1,0 +1,23 @@
+// A function of a tail cycle may be named `state`. Found after the review:
+// a state of the cycle's engine is named after its member and the type of
+// the states ends in `_state`, so the member's state and the type were one
+// C name, and a program `oak vet` accepted stopped in the C compiler
+// (`redefinition of 'oak_tramp_other_state_state' as different kind of
+// symbol`).
+// finding: library-language-requests-2026-11 D43
+// roadmap: A13, A22
+// frontend: accept
+// build: exit 21
+// sanitize: clean
+// prove: decided twenty_one
+state: (n: u32): u32 = n == u32(0) ? u32(1) | other(n - u32(1))
+
+other: (n: u32): u32 = n == u32(0) ? u32(2) | state(n - u32(1))
+
+f: (): u32 = state(u32(3)) * u32(10) + other(u32(3))
+
+twenty_one: theorem () { f() == u32(21) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

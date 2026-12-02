@@ -1,0 +1,450 @@
+// Machine-checked laws of the AArch64 (ARMv8-A A64) instruction model,
+// discharged directly by `oak prove`.
+package arm64
+
+// ---- Helper: count how many of the 27 class predicates match a 32-bit word --
+
+b1: (p: Bool): u8 = p ? u8(1) | u8(0)
+
+pub class_match_count: (word: u32): u8 =
+  b1(is_add_sub_reg(word))
+    + b1(is_add_sub_ext(word))
+    + b1(is_logical_reg(word))
+    + b1(is_dp2src(word))
+    + b1(is_dp1src(word))
+    + b1(is_dp3src(word))
+    + b1(is_add_sub_imm(word))
+    + b1(is_logical_imm(word))
+    + b1(is_move_wide(word))
+    + b1(is_bitfield(word))
+    + b1(is_extract(word))
+    + b1(is_cond_sel(word))
+    + b1(is_cond_cmp(word))
+    + b1(is_pcrel(word))
+    + b1(is_branch_imm(word))
+    + b1(is_branch_cond(word))
+    + b1(is_compare_branch(word))
+    + b1(is_test_branch(word))
+    + b1(is_branch_reg(word))
+    + b1(is_exception(word))
+    + b1(is_nop(word))
+    + b1(is_barrier(word))
+    + b1(is_ls_uoff(word))
+    + b1(is_ls_imm9(word))
+    + b1(is_ls_reg(word))
+    + b1(is_ls_pair(word))
+    + b1(is_ls_excl(word))
+
+// ---- 1. Pairwise disjointness & opcode separation across all 27 classes -----
+
+// For EVERY 32-bit machine word (all 2^32 encodings), at most one of the
+// 27 instruction classes matches: all 351 class pairs are strictly disjoint.
+all_27_classes_pairwise_disjoint: theorem (word: u32) {
+  class_match_count(word) <= u8(1)
+}
+
+// Specific cross-class fixed-bit separation witnesses.
+encode_add_never_sub_and_movz: theorem (sf: u8, rd: u8, rn: u8, rm: u8, imm6: u8) {
+  s: u8 = sf & u8(1)
+  im: u8 = s == u8(1) ? (imm6 & u8(63)) | (imm6 & u8(31))
+  w: u32 = encode(insn_add(s, rd & u8(31), rn & u8(31), rm & u8(31), SHIFT_LSL, im))
+  is_add_sub_reg(w) && !is_logical_reg(w) && !is_move_wide(w) && !is_add_sub_imm(w) && ((w >> u32(30)) & u32(1)) == u32(0)
+}
+
+encode_movz_never_add_or_branch: theorem (sf: u8, rd: u8, imm16: u16, hw: u8) {
+  s: u8 = sf & u8(1)
+  h: u8 = s == u8(1) ? (hw & u8(3)) | (hw & u8(1))
+  w: u32 = encode(insn_movz(s, rd & u8(31), imm16, h))
+  is_move_wide(w) && !is_add_sub_imm(w) && !is_branch_imm(w) && !is_logical_imm(w)
+}
+
+encode_csel_never_ccmp_or_dp2: theorem (sf: u8, rd: u8, rn: u8, rm: u8, cond: u8) {
+  w: u32 = encode(insn_csel(sf & u8(1), rd & u8(31), rn & u8(31), rm & u8(31), cond & u8(15)))
+  is_cond_sel(w) && !is_cond_cmp(w) && !is_dp2src(w) && !is_dp1src(w)
+}
+
+// ---- 2. Encode-decode round-trip theorems for every instruction class -------
+
+roundtrip_add_sub_reg: theorem (sf: u8, op: u8, s: u8, shift: u8, rm: u8, imm6: u8, rn: u8, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  sh: u8 = shift & u8(3)
+  im: u8 = sf1 == u8(1) ? (imm6 & u8(63)) | (imm6 & u8(31))
+  ins: Insn = Insn.AddSubReg(AddSubRegOp {
+    sf: sf1, op: op & u8(1), s: s & u8(1), shift: sh,
+    rm: rm & u8(31), imm6: im, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  sh == u8(3) || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_add_sub_ext: theorem (sf: u8, op: u8, s: u8, rm: u8, option: u8, imm3: u8, rn: u8, rd: u8) {
+  im3: u8 = imm3 & u8(7)
+  ins: Insn = Insn.AddSubExt(AddSubExtOp {
+    sf: sf & u8(1), op: op & u8(1), s: s & u8(1),
+    rm: rm & u8(31), option: option & u8(7), imm3: im3, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  im3 > u8(4) || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_logical_reg: theorem (sf: u8, opc: u8, shift: u8, n: u8, rm: u8, imm6: u8, rn: u8, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  im: u8 = sf1 == u8(1) ? (imm6 & u8(63)) | (imm6 & u8(31))
+  ins: Insn = Insn.LogicalReg(LogicalRegOp {
+    sf: sf1, opc: opc & u8(3), shift: shift & u8(3), n: n & u8(1),
+    rm: rm & u8(31), imm6: im, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_dp2src: theorem (sf: u8, opcode: u8, rm: u8, rn: u8, rd: u8) {
+  opc: u8 = opcode & u8(63)
+  valid: Bool = opc == DP2_UDIV || opc == DP2_SDIV || (opc >= DP2_LSLV && opc <= DP2_RORV)
+  ins: Insn = Insn.Dp2Src(Dp2SrcOp {
+    sf: sf & u8(1), opcode: opc, rm: rm & u8(31), rn: rn & u8(31), rd: rd & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_dp1src: theorem (sf: u8, opcode: u8, rn: u8, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  opc: u8 = opcode & u8(63)
+  valid: Bool = opc <= DP1_CLS && !(sf1 == u8(0) && opc == DP1_REV64)
+  ins: Insn = Insn.Dp1Src(Dp1SrcOp {
+    sf: sf1, opcode: opc, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_dp3src: theorem (sf: u8, op31: u8, o0: u8, rm: u8, ra: u8, rn: u8, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  op3: u8 = op31 & u8(7)
+  o: u8 = o0 & u8(1)
+  a: u8 = ra & u8(31)
+  valid: Bool =
+    op3 == DP3_MADD_SUB
+      || ((op3 == DP3_SMADDL_SUBL || op3 == DP3_UMADDL_SUBL) && sf1 == u8(1))
+      || ((op3 == DP3_SMULH || op3 == DP3_UMULH) && sf1 == u8(1) && o == u8(0) && a == REG_XZR)
+  ins: Insn = Insn.Dp3Src(Dp3SrcOp {
+    sf: sf1, op31: op3, o0: o, rm: rm & u8(31), ra: a, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_add_sub_imm: theorem (sf: u8, op: u8, s: u8, sh: u8, imm12: u16, rn: u8, rd: u8) {
+  ins: Insn = Insn.AddSubImm(AddSubImmOp {
+    sf: sf & u8(1), op: op & u8(1), s: s & u8(1), sh: sh & u8(1),
+    imm12: imm12 & u16(0xFFF), rn: rn & u8(31), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_logical_imm: theorem (sf: u8, opc: u8, n: u8, immr: u8, imms: u8, rn: u8, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  n1: u8 = sf1 == u8(1) ? (n & u8(1)) | u8(0)
+  ins: Insn = Insn.LogicalImm(LogicalImmOp {
+    sf: sf1, opc: opc & u8(3), n: n1,
+    immr: immr & u8(63), imms: imms & u8(63), rn: rn & u8(31), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_move_wide: theorem (sf: u8, opc: u8, hw: u8, imm16: u16, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  o: u8 = opc & u8(3)
+  h: u8 = sf1 == u8(1) ? (hw & u8(3)) | (hw & u8(1))
+  ins: Insn = Insn.MoveWide(MoveWideOp {
+    sf: sf1, opc: o, hw: h, imm16: imm16, rd: rd & u8(31)
+  })
+  o == u8(1) || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_bitfield: theorem (sf: u8, opc: u8, immr: u8, imms: u8, rn: u8, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  o: u8 = opc & u8(3)
+  imask: u8 = sf1 == u8(1) ? u8(63) | u8(31)
+  ins: Insn = Insn.Bitfield(BitfieldOp {
+    sf: sf1, opc: o, immr: immr & imask, imms: imms & imask, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  o == u8(3) || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_extract: theorem (sf: u8, rm: u8, imms: u8, rn: u8, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  imask: u8 = sf1 == u8(1) ? u8(63) | u8(31)
+  ins: Insn = Insn.Extract(ExtractOp {
+    sf: sf1, rm: rm & u8(31), imms: imms & imask, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_cond_sel: theorem (sf: u8, op: u8, op2: u8, rm: u8, cond: u8, rn: u8, rd: u8) {
+  ins: Insn = Insn.CondSel(CondSelOp {
+    sf: sf & u8(1), op: op & u8(1), op2: op2 & u8(1),
+    rm: rm & u8(31), cond: cond & u8(15), rn: rn & u8(31), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_cond_cmp: theorem (sf: u8, op: u8, is_imm: u8, rm_imm5: u8, cond: u8, rn: u8, nzcv: u8) {
+  ins: Insn = Insn.CondCmp(CondCmpOp {
+    sf: sf & u8(1), op: op & u8(1), is_imm: is_imm & u8(1),
+    rm_imm5: rm_imm5 & u8(31), cond: cond & u8(15), rn: rn & u8(31), nzcv: nzcv & u8(15)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_pcrel: theorem (is_page: u8, imm21: u32, rd: u8) {
+  ins: Insn = Insn.PcRel(PcRelOp {
+    is_page: is_page & u8(1), imm21: imm21 & u32(0x1FFFFF), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_branch_imm: theorem (is_link: u8, imm26: u32) {
+  ins: Insn = Insn.BranchImm(BranchImmOp {
+    is_link: is_link & u8(1), imm26: imm26 & u32(0x03FFFFFF)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_branch_cond: theorem (imm19: u32, cond: u8) {
+  ins: Insn = Insn.BranchCond(BranchCondOp {
+    imm19: imm19 & u32(0x7FFFF), cond: cond & u8(15)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_compare_branch: theorem (sf: u8, is_nz: u8, imm19: u32, rt: u8) {
+  ins: Insn = Insn.CompareBranch(CompareBranchOp {
+    sf: sf & u8(1), is_nz: is_nz & u8(1), imm19: imm19 & u32(0x7FFFF), rt: rt & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_test_branch: theorem (is_nz: u8, bit_pos: u8, imm14: u16, rt: u8) {
+  ins: Insn = Insn.TestBranch(TestBranchOp {
+    is_nz: is_nz & u8(1), bit_pos: bit_pos & u8(63), imm14: imm14 & u16(0x3FFF), rt: rt & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_branch_reg: theorem (opc: u8, rn: u8) {
+  o: u8 = opc & u8(3)
+  ins: Insn = Insn.BranchReg(BranchRegOp { opc: o, rn: rn & u8(31) })
+  o == u8(3) || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_exception: theorem (is_brk: u8, imm16: u16) {
+  ins: Insn = Insn.Exception(ExceptionOp { is_brk: is_brk & u8(1), imm16: imm16 })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_nop_and_barrier: theorem (crm: u8) {
+  b_ins: Insn = Insn.Barrier(BarrierOp { crm: crm & u8(15) })
+  decode(encode(Insn.Nop)) == DecodeResult.Ok(Insn.Nop)
+    && decode(encode(b_ins)) == DecodeResult.Ok(b_ins)
+}
+
+roundtrip_ls_uoff: theorem (size: u8, opc: u8, imm12: u16, rn: u8, rt: u8) {
+  sz: u8 = size & u8(3)
+  o: u8 = opc & u8(3)
+  valid: Bool = sz <= u8(1) || (sz == u8(2) && o <= u8(2)) || (sz == u8(3) && o <= u8(1))
+  ins: Insn = Insn.LoadStoreUoff(LoadStoreUoffOp {
+    size: sz, opc: o, imm12: imm12 & u16(0xFFF), rn: rn & u8(31), rt: rt & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_ls_imm9: theorem (size: u8, opc: u8, mode: u8, imm9: u16, rn: u8, rt: u8) {
+  m: u8 = mode & u8(3)
+  valid: Bool = m == LS_MODE_UNSCALED || m == LS_MODE_POST || m == LS_MODE_PRE
+  ins: Insn = Insn.LoadStoreImm9(LoadStoreImm9Op {
+    size: size & u8(3), opc: opc & u8(1), mode: m, imm9: imm9 & u16(0x1FF), rn: rn & u8(31), rt: rt & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_ls_reg: theorem (size: u8, opc: u8, rm: u8, option: u8, scale: u8, rn: u8, rt: u8) {
+  opt: u8 = (option & u8(7)) | u8(2)
+  ins: Insn = Insn.LoadStoreReg(LoadStoreRegOp {
+    size: size & u8(3), opc: opc & u8(1), rm: rm & u8(31), option: opt,
+    scale: scale & u8(1), rn: rn & u8(31), rt: rt & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_ls_pair: theorem (sf: u8, is_load: u8, imm7: u8, rt2: u8, rn: u8, rt: u8) {
+  ins: Insn = Insn.LoadStorePair(LoadStorePairOp {
+    sf: sf & u8(1), is_load: is_load & u8(1), imm7: imm7 & u8(127),
+    rt2: rt2 & u8(31), rn: rn & u8(31), rt: rt & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_ls_excl: theorem (sf: u8, o2: u8, is_load: u8, o0: u8, rs: u8, rn: u8, rt: u8) {
+  b_o2: u8 = o2 & u8(1)
+  b_ld: u8 = is_load & u8(1)
+  b_o0: u8 = o0 & u8(1)
+  r_s: u8 = rs & u8(31)
+  valid: Bool =
+    (b_o2 == u8(0) && b_ld == u8(0))
+      || (b_o2 == u8(0) && b_ld == u8(1) && r_s == REG_XZR)
+      || (b_o2 == u8(1) && b_o0 == u8(1) && r_s == REG_XZR)
+  ins: Insn = Insn.LoadStoreExcl(LoadStoreExclOp {
+    sf: sf & u8(1), o2: b_o2, is_load: b_ld, o0: b_o0, rs: r_s, rn: rn & u8(31), rt: rt & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+// ---- 3. Condition-code, NZCV flag & register-file algebraic laws ------------
+
+cond_invert_law: theorem (c: u8, f: Flags) {
+  c >= u8(14) || cond_holds(c ^ u8(1), f) == !cond_holds(c, f)
+}
+
+cond_al_nv_always_true: theorem (f: Flags) {
+  cond_holds(COND_AL, f) && cond_holds(COND_NV, f)
+}
+
+flags_nzcv_roundtrip: theorem (nzcv: u8) {
+  flags_to_nzcv(flags_from_nzcv(nzcv)) == (nzcv & u8(15))
+}
+
+add_with_carry_64_sub_identities: theorem (a: u64, b: u64) {
+  r: AddResult64 = add_with_carry_64(a, ^b, u32(1))
+  r.value == a - b
+    && (r.flags.z == u32(1)) == (a == b)
+    && (r.flags.c == u32(1)) == (a >= b)
+    && cond_holds(COND_HI, r.flags) == (a > b)
+    && cond_holds(COND_LO, r.flags) == (a < b)
+    && cond_holds(COND_LT, r.flags) == (i64_bits_u64(a) < i64_bits_u64(b))
+    && cond_holds(COND_LE, r.flags) == (i64_bits_u64(a) <= i64_bits_u64(b))
+}
+
+add_with_carry_32_sub_identities: theorem (a: u32, b: u32) {
+  r: AddResult32 = add_with_carry_32(a, ^b, u32(1))
+  r.value == a - b
+    && (r.flags.z == u32(1)) == (a == b)
+    && (r.flags.c == u32(1)) == (a >= b)
+    && cond_holds(COND_HI, r.flags) == (a > b)
+    && cond_holds(COND_LO, r.flags) == (a < b)
+    && cond_holds(COND_LT, r.flags) == (i32_bits_u32(a) < i32_bits_u32(b))
+    && cond_holds(COND_LE, r.flags) == (i32_bits_u32(a) <= i32_bits_u32(b))
+}
+
+add_with_carry_64_add_identities: theorem (a: u64, b: u64) {
+  r: AddResult64 = add_with_carry_64(a, b, u32(0))
+  r.value == a + b
+    && (r.flags.z == u32(1)) == (a + b == u64(0))
+    && (r.flags.c == u32(1)) == (a + b < a)
+}
+
+regfile_xzr_laws: theorem (st: State, r: u8, v: u64) {
+  read_x(st, REG_XZR) == u64(0)
+    && read_x(write_x(st, REG_XZR, v), r) == read_x(st, r)
+}
+
+regfile_write_read_back: theorem (st: State, r: u8, v: u64) {
+  idx: u8 = r & u8(31)
+  idx == REG_XZR || read_x(write_x(st, idx, v), idx) == v
+}
+
+regfile_write_distinct_preserves: theorem (st: State, r1: u8, r2: u8, v: u64) {
+  i1: u8 = r1 & u8(31)
+  i2: u8 = r2 & u8(31)
+  i1 == i2 || read_x(write_x(st, i1, v), i2) == read_x(st, i2)
+}
+
+eval_rev_involutive: theorem (x64: u64, x32: u32) {
+  eval_rev64(eval_rev64(x64)) == x64
+    && eval_rev32(eval_rev32(x32)) == x32
+    && eval_rev32_64(eval_rev32_64(x64)) == x64
+    && eval_rev16_64(eval_rev16_64(x64)) == x64
+}
+
+eval_rbit_involutive: theorem (x64: u64, x32: u32) {
+  eval_rbit64(eval_rbit64(x64)) == x64
+    && eval_rbit32(eval_rbit32(x32)) == x32
+}
+
+eval_rorv_inverse: theorem (x64: u64, n64: u64, x32: u32, n32: u32) {
+  eval_rorv64(eval_rorv64(x64, n64), u64(0) - n64) == x64
+    && eval_rorv32(eval_rorv32(x32, n32), u32(0) - n32) == x32
+}
+
+eval_sxt_idempotent: theorem (x: u64) {
+  eval_sxtb64(eval_sxtb64(x)) == eval_sxtb64(x)
+    && eval_sxth64(eval_sxth64(x)) == eval_sxth64(x)
+    && eval_sxtw64(eval_sxtw64(x)) == eval_sxtw64(x)
+}
+
+eval_clz_bounds: theorem (x64: u64, x32: u32) {
+  eval_clz64(x64) <= u64(64)
+    && ((eval_clz64(x64) == u64(64)) == (x64 == u64(0)))
+    && eval_clz32(x32) <= u32(32)
+    && ((eval_clz32(x32) == u32(32)) == (x32 == u32(0)))
+}
+
+// ---- 4. Decoded-word semantic equivalence theorems (E4b in oak prove) -------
+
+// Literal encoded A64 max_u64(a, b):
+//   0xEB01001F = cmp  x0, x1        (subs xzr, x0, x1)
+//   0x9A818000 = csel x0, x0, x1, hi
+step_word_max_u64: theorem (a: u64, b: u64) {
+  s0: State = write_x(write_x(zero_state(), u8(0), a), u8(1), b)
+  s1: State = step_word_or_keep(s0, u32(0xEB01001F))
+  s2: State = step_word_or_keep(s1, u32(0x9A818000))
+  read_x(s2, u8(0)) == (a > b ? a | b) && s2.pc == u64(8)
+}
+
+// Literal encoded A64 abs_i64(x):
+//   0xF100001F = cmp   x0, #0       (subs xzr, x0, #0)
+//   0xDA80A400 = csneg x0, x0, x0, ge (alias: cneg x0, x0, lt)
+step_word_abs_i64: theorem (x: u64) {
+  s0: State = write_x(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, u32(0xF100001F))
+  s2: State = step_word_or_keep(s1, u32(0xDA80A400))
+  want: u64 = i64_bits_u64(x) < i64(0) ? (u64(0) - x) | x
+  read_x(s2, u8(0)) == want && s2.pc == u64(8)
+}
+
+// Literal encoded A64 4-instruction clamp_u32(v, lo, hi) for lo <= hi:
+//   0x6B01001F = cmp  w0, w1
+//   0x1A803020 = csel w0, w1, w0, lo
+//   0x6B02001F = cmp  w0, w2
+//   0x1A808040 = csel w0, w2, w0, hi
+step_word_clamp_u32: theorem (v: u32, lo: u32, hi: u32) {
+  s0: State = write_w(write_w(write_w(zero_state(), u8(0), v), u8(1), lo), u8(2), hi)
+  s1: State = step_word_or_keep(s0, u32(0x6B01001F))
+  s2: State = step_word_or_keep(s1, u32(0x1A803020))
+  s3: State = step_word_or_keep(s2, u32(0x6B02001F))
+  s4: State = step_word_or_keep(s3, u32(0x1A808040))
+  lo > hi || (read_w(s4, u8(0)) == (v < lo ? lo | (v > hi ? hi | v)) && s4.pc == u64(16))
+}
+
+// Literal encoded A64 4-instruction arithmetic/bitwise mix:
+//   0x8B010002 = add x2, x0, x1
+//   0xCB010003 = sub x3, x0, x1
+//   0xCA430C40 = eor x0, x2, x3, lsr #3
+//   0x91001C00 = add x0, x0, #7
+step_word_mix4_u64: theorem (a: u64, b: u64) {
+  s0: State = write_x(write_x(zero_state(), u8(0), a), u8(1), b)
+  s1: State = step_word_or_keep(s0, u32(0x8B010002))
+  s2: State = step_word_or_keep(s1, u32(0xCB010003))
+  s3: State = step_word_or_keep(s2, u32(0xCA430C40))
+  s4: State = step_word_or_keep(s3, u32(0x91001C00))
+  want: u64 = ((a + b) ^ ((a - b) >> u64(3))) + u64(7)
+  read_x(s4, u8(0)) == want && s4.pc == u64(16)
+}
+
+// Literal encoded A64 3-instruction SWAR popcount first step (UBFM + ANDI + SUB):
+//   0x53017C01 = lsr w1, w0, #1          (ubfm w1, w0, #1, #31)
+//   0x1200F021 = and w1, w1, #0x55555555 (logical bitmask immediate)
+//   0x4B010000 = sub w0, w0, w1
+step_word_popcount_step: theorem (x: u32) {
+  s0: State = write_w(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, u32(0x53017C01))
+  s2: State = step_word_or_keep(s1, u32(0x1200F021))
+  s3: State = step_word_or_keep(s2, u32(0x4B010000))
+  want: u32 = x - ((x >> u32(1)) & u32(0x55555555))
+  read_w(s3, u8(0)) == want && s3.pc == u64(12)
+}

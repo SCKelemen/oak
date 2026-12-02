@@ -780,6 +780,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if tree.Modules != nil {
 				tc.SetModuleContext(tree.Modules.OpaqueTypes, tree.Modules.Packages)
 				tc.SetPackageExports(tree.Modules.Exports)
+				tc.SetPackageRenames(tree.Modules.Renames, tree.Modules.RootPackage)
 				tc.SetSealedOpaque(tree.Modules.SealedOpaque)
 				tc.SetAbstractTypes(tree.Modules.Abstract)
 			}
@@ -938,8 +939,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// (compiler/array_lengths.go, docs/spec/90-backend.md section
 			// 6d): `len`, a view, a span or a slice of an array of more
 			// elements than a u32 counts was built with the count modulo
-			// 2^32.
-			layouts := append(checkTypeSizes(tree.Root, tc, comp.options.Target), checkRecordLayouts(tree.Root, tc)...)
+			// 2^32. And a type declared as its own name
+			// (compiler/self_named_types.go, docs/spec/90-backend.md
+			// section 5), which the C backend wrote as a typedef of the
+			// type to itself.
+			layouts := append(checkSelfNamedTypes(tree.Root), checkTypeSizes(tree.Root, tc, comp.options.Target)...)
+			layouts = append(layouts, checkRecordLayouts(tree.Root, tc)...)
 			layouts = append(layouts, checkArrayLengths(tree.Root, tc)...)
 			if err := comp.gate("layout", layouts, tree.Modules); err != nil {
 				return nil, err
@@ -1505,6 +1510,11 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 		case *ast.VariableDeclaration:
 			if d.Name != nil && nativeTables[d.Name.Value] {
 				continue
+			}
+			if reason, past := zeroTablePastBound(lowered.Root, d); past {
+				// The reason the C backend is needed, which no lane of
+				// this build can stand in for.
+				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", d.Name.Value, reason)
 			}
 			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", d.Name.Value)
 		}

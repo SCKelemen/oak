@@ -19,6 +19,7 @@ import (
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/prove"
+	"github.com/SCKelemen/oak/prove/explore"
 	oaktarget "github.com/SCKelemen/oak/target"
 )
 
@@ -27,9 +28,11 @@ type proveOptions struct {
 	solverModule                           string
 	lean, leanBinary, solver, cnf, cross   string
 	synthesize, candidates                 string
-	certify, replay                        string
+	certify, replay, replayTrace           string
 	check, witness, synthesisJSON, jsonOut bool
+	explore, deadlock                      bool
 	cases, conflicts, synthesisRounds      int
+	maxStates                              int
 
 	// timeout is --timeout: the limit on the whole command's running
 	// time, zero for none.
@@ -47,7 +50,7 @@ const proveTimeoutStatus = 124
 func newProveCommand() *clix.Command {
 	cmd := clix.NewCommand("prove")
 	cmd.Short = "discharge the package's theorems: decided, proved by Lean, refuted, or open"
-	cmd.Usage = "oak prove [--json] [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [--certify NAME [--replay evidence.json]] [dir|file.oak]"
+	cmd.Usage = "oak prove [--json] [--explore [--max-states N] [--deadlock] [--replay-trace PATH]] [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [--certify NAME [--replay evidence.json]] [dir|file.oak]"
 	cmd.Long = "The exit status is 0 when every theorem is decided, 1 when one is refuted or open, 2 on usage or compilation errors, 124 when --timeout expires first."
 	var o proveOptions
 	var target string
@@ -82,6 +85,10 @@ func newProveCommand() *clix.Command {
 	integer(&o.synthesisRounds, "synthesis-rounds", 0, "candidate-pruning rounds (0: candidate count plus one; not an execution bound)")
 	boolean(&o.synthesisJSON, "synthesis-json", "with --synthesize, print the structured evidence and candidate feedback")
 	boolean(&o.jsonOut, "json", "emit structured JSON proof verdicts to stdout")
+	boolean(&o.explore, "explore", "explore declared protocols with the compiled packed-state explorer")
+	integer(&o.maxStates, "max-states", explore.DefaultMaxStates, fmt.Sprintf("with --explore, maximum reachable states before failing closed as open (0: default %d)", explore.DefaultMaxStates))
+	boolean(&o.deadlock, "deadlock", "with --explore, check for reachable deadlock states")
+	str(&o.replayTrace, "replay-trace", "", "with --explore, write verified counterexample trace and testrunner replay artifact(s) to this file or directory")
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory or law file (default .)", Positional: true},
 		Value:       &target,
@@ -149,6 +156,21 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		target = "."
 	}
 	target = filepath.Clean(target)
+	if o.maxStates < 0 {
+		fmt.Fprintf(stderr, "oak prove: invalid --max-states value %d; must be non-negative\n", o.maxStates)
+		return 2
+	}
+	if !o.explore && (o.deadlock || o.replayTrace != "" || o.maxStates != explore.DefaultMaxStates) {
+		fmt.Fprintln(stderr, "oak prove: --max-states, --deadlock, and --replay-trace require --explore")
+		return 2
+	}
+	if o.explore {
+		if o.certify != "" || o.replay != "" || *synthesize != "" || *candidates != "" || *synthesisRounds != 0 || *synthesisJSON || *leanOut != "" || *check || *witness || *cnfDir != "" || o.solverModule != "" || *solver != "oak" || *cross != "go" {
+			fmt.Fprintln(stderr, "usage: oak prove --explore [--max-states N] [--deadlock] [--replay-trace PATH] [--json] [--timeout DUR] [dir|file.oak]")
+			return 2
+		}
+		return exploreProveCommand(o, target, stdout, stderr)
+	}
 	if o.certify != "" || o.replay != "" {
 		if o.certify == "" || !given || (*solver != "oak" && *solver != "sat") || *cross != "go" || *synthesize != "" || *witness || *leanOut != "" || *cnfDir != "" || *synthesisJSON || o.jsonOut || *synthesisRounds < 0 || (o.replay != "" && (*candidates != "" || *synthesisRounds != 0)) || *cases < 0 || *conflicts < 0 {
 			fmt.Fprintln(stderr, "usage: oak prove --certify theorem [--replay evidence.json] [--cases N] file.oak")

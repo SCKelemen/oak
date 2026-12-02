@@ -1,0 +1,345 @@
+// Pure, total AArch64 (ARMv8-A A64) 32-bit instruction decoder.
+// Every class's fixed-bit mask is pairwise disjoint (proven in laws.oak).
+package arm64
+
+// ---- Field extraction helpers -----------------------------------------------
+
+bit_u8: (word: u32, pos: u32): u8 = u8_trunc_u32((word >> pos) & u32(1))
+bits2_u8: (word: u32, pos: u32): u8 = u8_trunc_u32((word >> pos) & u32(3))
+bits3_u8: (word: u32, pos: u32): u8 = u8_trunc_u32((word >> pos) & u32(7))
+bits4_u8: (word: u32, pos: u32): u8 = u8_trunc_u32((word >> pos) & u32(15))
+bits5_u8: (word: u32, pos: u32): u8 = u8_trunc_u32((word >> pos) & u32(31))
+bits6_u8: (word: u32, pos: u32): u8 = u8_trunc_u32((word >> pos) & u32(63))
+
+// ---- Per-class match predicates (exposed for disjointness theorems) ---------
+
+pub is_add_sub_reg: (word: u32): Bool {
+  (word & u32(0x1F200000)) == u32(0x0B000000)
+    && bits2_u8(word, u32(22)) < u8(3)
+    && (bit_u8(word, u32(31)) == u8(1) || bit_u8(word, u32(15)) == u8(0))
+}
+
+pub is_add_sub_ext: (word: u32): Bool =
+  (word & u32(0x1FE00000)) == u32(0x0B200000) && bits3_u8(word, u32(10)) <= u8(4)
+
+pub is_logical_reg: (word: u32): Bool =
+  (word & u32(0x1F000000)) == u32(0x0A000000)
+    && (bit_u8(word, u32(31)) == u8(1) || bit_u8(word, u32(15)) == u8(0))
+
+pub is_dp2src: (word: u32): Bool {
+  opc: u8 = bits6_u8(word, u32(10))
+  (word & u32(0x7FE00000)) == u32(0x1AC00000)
+    && (opc == DP2_UDIV || opc == DP2_SDIV || (opc >= DP2_LSLV && opc <= DP2_RORV))
+}
+
+pub is_dp1src: (word: u32): Bool {
+  sf: u8 = bit_u8(word, u32(31))
+  opc: u8 = bits6_u8(word, u32(10))
+  (word & u32(0x7FFF0000)) == u32(0x5AC00000)
+    && opc <= DP1_CLS
+    && !(sf == u8(0) && opc == DP1_REV64)
+}
+
+pub is_dp3src: (word: u32): Bool {
+  sf: u8 = bit_u8(word, u32(31))
+  op31: u8 = bits3_u8(word, u32(21))
+  o0: u8 = bit_u8(word, u32(15))
+  ra: u8 = bits5_u8(word, u32(10))
+  (word & u32(0x7F000000)) == u32(0x1B000000)
+    && (op31 == DP3_MADD_SUB
+      || ((op31 == DP3_SMADDL_SUBL || op31 == DP3_UMADDL_SUBL) && sf == u8(1))
+      || ((op31 == DP3_SMULH || op31 == DP3_UMULH) && sf == u8(1) && o0 == u8(0) && ra == REG_XZR))
+}
+
+pub is_add_sub_imm: (word: u32): Bool =
+  (word & u32(0x1F800000)) == u32(0x11000000)
+
+pub is_logical_imm: (word: u32): Bool =
+  (word & u32(0x1F800000)) == u32(0x12000000)
+    && !(bit_u8(word, u32(31)) == u8(0) && bit_u8(word, u32(22)) == u8(1))
+
+pub is_move_wide: (word: u32): Bool {
+  sf: u8 = bit_u8(word, u32(31))
+  opc: u8 = bits2_u8(word, u32(29))
+  hw: u8 = bits2_u8(word, u32(21))
+  (word & u32(0x1F800000)) == u32(0x12800000)
+    && opc != u8(1)
+    && (sf == u8(1) || hw < u8(2))
+}
+
+pub is_bitfield: (word: u32): Bool {
+  sf: u8 = bit_u8(word, u32(31))
+  opc: u8 = bits2_u8(word, u32(29))
+  n_bit: u8 = bit_u8(word, u32(22))
+  immr: u8 = bits6_u8(word, u32(16))
+  imms: u8 = bits6_u8(word, u32(10))
+  (word & u32(0x1F800000)) == u32(0x13000000)
+    && opc < u8(3)
+    && n_bit == sf
+    && (sf == u8(1) || (immr < u8(32) && imms < u8(32)))
+}
+
+pub is_extract: (word: u32): Bool {
+  sf: u8 = bit_u8(word, u32(31))
+  n_bit: u8 = bit_u8(word, u32(22))
+  imms: u8 = bits6_u8(word, u32(10))
+  (word & u32(0x7FA00000)) == u32(0x13800000)
+    && n_bit == sf
+    && (sf == u8(1) || imms < u8(32))
+}
+
+pub is_cond_sel: (word: u32): Bool =
+  (word & u32(0x3FE00800)) == u32(0x1A800000)
+
+pub is_cond_cmp: (word: u32): Bool =
+  (word & u32(0x3FE00410)) == u32(0x3A400000)
+
+pub is_pcrel: (word: u32): Bool =
+  (word & u32(0x1F000000)) == u32(0x10000000)
+
+pub is_branch_imm: (word: u32): Bool =
+  (word & u32(0x7C000000)) == u32(0x14000000)
+
+pub is_branch_cond: (word: u32): Bool =
+  (word & u32(0xFF000010)) == u32(0x54000000)
+
+pub is_compare_branch: (word: u32): Bool =
+  (word & u32(0x7E000000)) == u32(0x34000000)
+
+pub is_test_branch: (word: u32): Bool =
+  (word & u32(0x7E000000)) == u32(0x36000000)
+
+pub is_branch_reg: (word: u32): Bool =
+  (word & u32(0xFF9FFC1F)) == u32(0xD61F0000) && bits2_u8(word, u32(21)) < u8(3)
+
+pub is_exception: (word: u32): Bool =
+  (word & u32(0xFFE0001F)) == u32(0xD4000001)
+    || (word & u32(0xFFE0001F)) == u32(0xD4200000)
+
+pub is_nop: (word: u32): Bool = word == u32(0xD503201F)
+
+pub is_barrier: (word: u32): Bool = (word & u32(0xFFFFF0FF)) == u32(0xD50330BF)
+
+pub is_ls_uoff: (word: u32): Bool {
+  size: u8 = bits2_u8(word, u32(30))
+  opc: u8 = bits2_u8(word, u32(22))
+  (word & u32(0x3F000000)) == u32(0x39000000)
+    && (size <= u8(1) || (size == u8(2) && opc <= u8(2)) || (size == u8(3) && opc <= u8(1)))
+}
+
+pub is_ls_imm9: (word: u32): Bool {
+  mode: u8 = bits2_u8(word, u32(10))
+  (word & u32(0x3FA00000)) == u32(0x38000000)
+    && (mode == LS_MODE_UNSCALED || mode == LS_MODE_POST || mode == LS_MODE_PRE)
+}
+
+pub is_ls_reg: (word: u32): Bool =
+  (word & u32(0x3FA04C00)) == u32(0x38204800)
+
+pub is_ls_pair: (word: u32): Bool =
+  (word & u32(0x7F800000)) == u32(0x29000000)
+
+pub is_ls_excl: (word: u32): Bool {
+  o2: u8 = bit_u8(word, u32(23))
+  is_load: u8 = bit_u8(word, u32(22))
+  rs: u8 = bits5_u8(word, u32(16))
+  o0: u8 = bit_u8(word, u32(15))
+  (word & u32(0xBF207C00)) == u32(0x88007C00)
+    && ((o2 == u8(0) && is_load == u8(0))
+      || (o2 == u8(0) && is_load == u8(1) && rs == REG_XZR)
+      || (o2 == u8(1) && o0 == u8(1) && rs == REG_XZR))
+}
+
+// ---- Unified total decoder --------------------------------------------------
+
+pub decode: (word: u32): DecodeResult {
+  is_add_sub_reg(word) ? DecodeResult.Ok(Insn.AddSubReg(AddSubRegOp {
+    sf: bit_u8(word, u32(31)),
+    op: bit_u8(word, u32(30)),
+    s: bit_u8(word, u32(29)),
+    shift: bits2_u8(word, u32(22)),
+    rm: bits5_u8(word, u32(16)),
+    imm6: bits6_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_add_sub_ext(word) ? DecodeResult.Ok(Insn.AddSubExt(AddSubExtOp {
+    sf: bit_u8(word, u32(31)),
+    op: bit_u8(word, u32(30)),
+    s: bit_u8(word, u32(29)),
+    rm: bits5_u8(word, u32(16)),
+    option: bits3_u8(word, u32(13)),
+    imm3: bits3_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_logical_reg(word) ? DecodeResult.Ok(Insn.LogicalReg(LogicalRegOp {
+    sf: bit_u8(word, u32(31)),
+    opc: bits2_u8(word, u32(29)),
+    shift: bits2_u8(word, u32(22)),
+    n: bit_u8(word, u32(21)),
+    rm: bits5_u8(word, u32(16)),
+    imm6: bits6_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_dp2src(word) ? DecodeResult.Ok(Insn.Dp2Src(Dp2SrcOp {
+    sf: bit_u8(word, u32(31)),
+    opcode: bits6_u8(word, u32(10)),
+    rm: bits5_u8(word, u32(16)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_dp1src(word) ? DecodeResult.Ok(Insn.Dp1Src(Dp1SrcOp {
+    sf: bit_u8(word, u32(31)),
+    opcode: bits6_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_dp3src(word) ? DecodeResult.Ok(Insn.Dp3Src(Dp3SrcOp {
+    sf: bit_u8(word, u32(31)),
+    op31: bits3_u8(word, u32(21)),
+    o0: bit_u8(word, u32(15)),
+    rm: bits5_u8(word, u32(16)),
+    ra: bits5_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_add_sub_imm(word) ? DecodeResult.Ok(Insn.AddSubImm(AddSubImmOp {
+    sf: bit_u8(word, u32(31)),
+    op: bit_u8(word, u32(30)),
+    s: bit_u8(word, u32(29)),
+    sh: bit_u8(word, u32(22)),
+    imm12: u16_trunc_u32((word >> u32(10)) & u32(0xFFF)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_logical_imm(word) ? DecodeResult.Ok(Insn.LogicalImm(LogicalImmOp {
+    sf: bit_u8(word, u32(31)),
+    opc: bits2_u8(word, u32(29)),
+    n: bit_u8(word, u32(22)),
+    immr: bits6_u8(word, u32(16)),
+    imms: bits6_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_move_wide(word) ? DecodeResult.Ok(Insn.MoveWide(MoveWideOp {
+    sf: bit_u8(word, u32(31)),
+    opc: bits2_u8(word, u32(29)),
+    hw: bits2_u8(word, u32(21)),
+    imm16: u16_trunc_u32((word >> u32(5)) & u32(0xFFFF)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_bitfield(word) ? DecodeResult.Ok(Insn.Bitfield(BitfieldOp {
+    sf: bit_u8(word, u32(31)),
+    opc: bits2_u8(word, u32(29)),
+    immr: bits6_u8(word, u32(16)),
+    imms: bits6_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_extract(word) ? DecodeResult.Ok(Insn.Extract(ExtractOp {
+    sf: bit_u8(word, u32(31)),
+    rm: bits5_u8(word, u32(16)),
+    imms: bits6_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_cond_sel(word) ? DecodeResult.Ok(Insn.CondSel(CondSelOp {
+    sf: bit_u8(word, u32(31)),
+    op: bit_u8(word, u32(30)),
+    op2: bit_u8(word, u32(10)),
+    rm: bits5_u8(word, u32(16)),
+    cond: bits4_u8(word, u32(12)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_cond_cmp(word) ? DecodeResult.Ok(Insn.CondCmp(CondCmpOp {
+    sf: bit_u8(word, u32(31)),
+    op: bit_u8(word, u32(30)),
+    is_imm: bit_u8(word, u32(11)),
+    rm_imm5: bits5_u8(word, u32(16)),
+    cond: bits4_u8(word, u32(12)),
+    rn: bits5_u8(word, u32(5)),
+    nzcv: bits4_u8(word, u32(0))
+  })) |
+  is_pcrel(word) ? DecodeResult.Ok(Insn.PcRel(PcRelOp {
+    is_page: bit_u8(word, u32(31)),
+    imm21: (((word >> u32(5)) & u32(0x7FFFF)) << u32(2)) | ((word >> u32(29)) & u32(3)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_branch_imm(word) ? DecodeResult.Ok(Insn.BranchImm(BranchImmOp {
+    is_link: bit_u8(word, u32(31)),
+    imm26: word & u32(0x03FFFFFF)
+  })) |
+  is_branch_cond(word) ? DecodeResult.Ok(Insn.BranchCond(BranchCondOp {
+    imm19: (word >> u32(5)) & u32(0x7FFFF),
+    cond: bits4_u8(word, u32(0))
+  })) |
+  is_compare_branch(word) ? DecodeResult.Ok(Insn.CompareBranch(CompareBranchOp {
+    sf: bit_u8(word, u32(31)),
+    is_nz: bit_u8(word, u32(24)),
+    imm19: (word >> u32(5)) & u32(0x7FFFF),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_test_branch(word) ? DecodeResult.Ok(Insn.TestBranch(TestBranchOp {
+    is_nz: bit_u8(word, u32(24)),
+    bit_pos: (bit_u8(word, u32(31)) << u8(5)) | bits5_u8(word, u32(19)),
+    imm14: u16_trunc_u32((word >> u32(5)) & u32(0x3FFF)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_branch_reg(word) ? DecodeResult.Ok(Insn.BranchReg(BranchRegOp {
+    opc: bits2_u8(word, u32(21)),
+    rn: bits5_u8(word, u32(5))
+  })) |
+  is_exception(word) ? DecodeResult.Ok(Insn.Exception(ExceptionOp {
+    is_brk: bit_u8(word, u32(21)),
+    imm16: u16_trunc_u32((word >> u32(5)) & u32(0xFFFF))
+  })) |
+  is_nop(word) ? DecodeResult.Ok(Insn.Nop) |
+  is_barrier(word) ? DecodeResult.Ok(Insn.Barrier(BarrierOp {
+    crm: bits4_u8(word, u32(8))
+  })) |
+  is_ls_uoff(word) ? DecodeResult.Ok(Insn.LoadStoreUoff(LoadStoreUoffOp {
+    size: bits2_u8(word, u32(30)),
+    opc: bits2_u8(word, u32(22)),
+    imm12: u16_trunc_u32((word >> u32(10)) & u32(0xFFF)),
+    rn: bits5_u8(word, u32(5)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_ls_imm9(word) ? DecodeResult.Ok(Insn.LoadStoreImm9(LoadStoreImm9Op {
+    size: bits2_u8(word, u32(30)),
+    opc: bit_u8(word, u32(22)),
+    mode: bits2_u8(word, u32(10)),
+    imm9: u16_trunc_u32((word >> u32(12)) & u32(0x1FF)),
+    rn: bits5_u8(word, u32(5)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_ls_reg(word) ? DecodeResult.Ok(Insn.LoadStoreReg(LoadStoreRegOp {
+    size: bits2_u8(word, u32(30)),
+    opc: bit_u8(word, u32(22)),
+    rm: bits5_u8(word, u32(16)),
+    option: bits3_u8(word, u32(13)),
+    scale: bit_u8(word, u32(12)),
+    rn: bits5_u8(word, u32(5)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_ls_pair(word) ? DecodeResult.Ok(Insn.LoadStorePair(LoadStorePairOp {
+    sf: bit_u8(word, u32(31)),
+    is_load: bit_u8(word, u32(22)),
+    imm7: u8_trunc_u32((word >> u32(15)) & u32(127)),
+    rt2: bits5_u8(word, u32(10)),
+    rn: bits5_u8(word, u32(5)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_ls_excl(word) ? DecodeResult.Ok(Insn.LoadStoreExcl(LoadStoreExclOp {
+    sf: bit_u8(word, u32(30)),
+    o2: bit_u8(word, u32(23)),
+    is_load: bit_u8(word, u32(22)),
+    o0: bit_u8(word, u32(15)),
+    rs: bits5_u8(word, u32(16)),
+    rn: bits5_u8(word, u32(5)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  DecodeResult.Unknown
+}

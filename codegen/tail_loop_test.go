@@ -145,6 +145,56 @@ odd(n: u32): Bool = n == u32(0) ? false | even(n - u32(1))
 	}
 }
 
+// Joining the members of a tail cycle with `_` is not injective, and a
+// state is named after its member: two cycles that join to one name, and a
+// member spelled like the suffix of the state type, defined one C name
+// twice. The first cycle to take a name keeps the spelling it always had;
+// a later one takes its names behind a `0`, and a state type whose name a
+// state has takes `state` behind one (docs/spec/90-backend.md, "C
+// identifier mangling").
+func TestTrampolineNamesAreNotShared(t *testing.T) {
+	taken := map[string]bool{}
+	for _, c := range []struct {
+		members        []string
+		engine, states string
+	}{
+		{[]string{"ping", "pong"}, "oak_tramp_ping_pong", "oak_tramp_ping_pong_state"},
+		{[]string{"a_b", "c"}, "oak_tramp_a_b_c", "oak_tramp_a_b_c_state"},
+		// The same join as the cycle before.
+		{[]string{"a", "b_c"}, "oak_tramp_0a_b_c", "oak_tramp_0a_b_c_state"},
+		// A member whose state would be the type of the states.
+		{[]string{"state", "other"}, "oak_tramp_state_other", "oak_tramp_state_other_0state"},
+		{[]string{"state", "0state"}, "oak_tramp_state_0state", "oak_tramp_state_0state_00state"},
+		// A state of this cycle, `oak_tramp_x_y_state`, is the type of the
+		// states of the cycle after it.
+		{[]string{"x_y", "state"}, "oak_tramp_x_y_state", "oak_tramp_x_y_state_0state"},
+		{[]string{"x", "y"}, "oak_tramp_0x_y", "oak_tramp_0x_y_state"},
+	} {
+		engine, states := trampolineNames(c.members, taken)
+		if engine != c.engine || states != c.states {
+			t.Errorf("the cycle %v is named %s with the states %s, want %s and %s", c.members, engine, states, c.engine, c.states)
+		}
+	}
+	// What the cycles define, each name once.
+	defined := map[string][]string{}
+	taken = map[string]bool{}
+	for _, members := range [][]string{{"a_b", "c"}, {"a", "b_c"}, {"a", "b", "c"}, {"state", "x"}, {"x_state", "y"}, {"x", "state_y"}} {
+		engine, states := trampolineNames(members, taken)
+		names := []string{engine, states}
+		for _, member := range members {
+			names = append(names, engine+"_"+member)
+		}
+		for _, name := range names {
+			defined[name] = append(defined[name], strings.Join(members, ","))
+		}
+	}
+	for name, cycles := range defined {
+		if len(cycles) != 1 {
+			t.Errorf("%s is defined %d times, by the cycles %v", name, len(cycles), cycles)
+		}
+	}
+}
+
 // A computed Boolean is evaluated once at a return-position conditional.
 func TestBooleanConditionProducesTailTrampoline(t *testing.T) {
 	output := generateC(t, `

@@ -1,0 +1,11 @@
+// A checked form is the variant `Ok` or the variant `Err` of the type the
+// program calls Result, found by name on every lane
+// (docs/spec/20-types.md section 11.1). This Result declares neither, so
+// the form has nothing to be made of. The C backend once took the variant
+// that holds the target for success and built the program, and the
+// interpreter took the first variant, which is the failure here.
+Overflow: type = | Overflow
+
+Result[T, E]: type = Bad: E | Good: T
+
+main: (): i32 = u8_checked_u32(u32(5)) ? .Good(v) => i32(v) | .Bad(e) => 1

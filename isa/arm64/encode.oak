@@ -1,0 +1,296 @@
+// Pure, total AArch64 (ARMv8-A A64) 32-bit instruction encoders.
+// Every bit layout follows the public ARMv8-A A64 architecture specification
+// and is cross-checked byte-for-byte against Oak's assembler in bridge_test.go.
+package arm64
+
+// ---- Per-class encoders -----------------------------------------------------
+
+pub encode_add_sub_reg: (op: AddSubRegOp): u32 {
+  sf: u32 = u32(op.sf & u8(1))
+  imm_mask: u8 = op.sf == u8(1) ? u8(63) | u8(31)
+  u32(0x0B000000)
+    | (sf << u32(31))
+    | (u32(op.op & u8(1)) << u32(30))
+    | (u32(op.s & u8(1)) << u32(29))
+    | (u32(op.shift & u8(3)) << u32(22))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.imm6 & imm_mask) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_add_sub_ext: (op: AddSubExtOp): u32 {
+  u32(0x0B200000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.op & u8(1)) << u32(30))
+    | (u32(op.s & u8(1)) << u32(29))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.option & u8(7)) << u32(13))
+    | (u32(op.imm3 & u8(7)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_logical_reg: (op: LogicalRegOp): u32 {
+  sf: u32 = u32(op.sf & u8(1))
+  imm_mask: u8 = op.sf == u8(1) ? u8(63) | u8(31)
+  u32(0x0A000000)
+    | (sf << u32(31))
+    | (u32(op.opc & u8(3)) << u32(29))
+    | (u32(op.shift & u8(3)) << u32(22))
+    | (u32(op.n & u8(1)) << u32(21))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.imm6 & imm_mask) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_dp2src: (op: Dp2SrcOp): u32 {
+  u32(0x1AC00000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.opcode & u8(63)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_dp1src: (op: Dp1SrcOp): u32 {
+  u32(0x5AC00000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.opcode & u8(63)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_dp3src: (op: Dp3SrcOp): u32 {
+  u32(0x1B000000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.op31 & u8(7)) << u32(21))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.o0 & u8(1)) << u32(15))
+    | (u32(op.ra & u8(31)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_add_sub_imm: (op: AddSubImmOp): u32 {
+  u32(0x11000000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.op & u8(1)) << u32(30))
+    | (u32(op.s & u8(1)) << u32(29))
+    | (u32(op.sh & u8(1)) << u32(22))
+    | (u32(op.imm12 & u16(0xFFF)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_logical_imm: (op: LogicalImmOp): u32 {
+  sf: u32 = u32(op.sf & u8(1))
+  n_bit: u32 = op.sf == u8(1) ? u32(op.n & u8(1)) | u32(0)
+  u32(0x12000000)
+    | (sf << u32(31))
+    | (u32(op.opc & u8(3)) << u32(29))
+    | (n_bit << u32(22))
+    | (u32(op.immr & u8(63)) << u32(16))
+    | (u32(op.imms & u8(63)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_move_wide: (op: MoveWideOp): u32 {
+  sf: u32 = u32(op.sf & u8(1))
+  hw_mask: u8 = op.sf == u8(1) ? u8(3) | u8(1)
+  u32(0x12800000)
+    | (sf << u32(31))
+    | (u32(op.opc & u8(3)) << u32(29))
+    | (u32(op.hw & hw_mask) << u32(21))
+    | (u32(op.imm16) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_bitfield: (op: BitfieldOp): u32 {
+  sf: u32 = u32(op.sf & u8(1))
+  imm_mask: u8 = op.sf == u8(1) ? u8(63) | u8(31)
+  u32(0x13000000)
+    | (sf << u32(31))
+    | (u32(op.opc & u8(3)) << u32(29))
+    | (sf << u32(22))
+    | (u32(op.immr & imm_mask) << u32(16))
+    | (u32(op.imms & imm_mask) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_extract: (op: ExtractOp): u32 {
+  sf: u32 = u32(op.sf & u8(1))
+  imm_mask: u8 = op.sf == u8(1) ? u8(63) | u8(31)
+  u32(0x13800000)
+    | (sf << u32(31))
+    | (sf << u32(22))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.imms & imm_mask) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_cond_sel: (op: CondSelOp): u32 {
+  u32(0x1A800000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.op & u8(1)) << u32(30))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.cond & u8(15)) << u32(12))
+    | (u32(op.op2 & u8(1)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_cond_cmp: (op: CondCmpOp): u32 {
+  u32(0x3A400000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.op & u8(1)) << u32(30))
+    | (u32(op.rm_imm5 & u8(31)) << u32(16))
+    | (u32(op.cond & u8(15)) << u32(12))
+    | (u32(op.is_imm & u8(1)) << u32(11))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.nzcv & u8(15))
+}
+
+pub encode_pcrel: (op: PcRelOp): u32 {
+  immlo: u32 = op.imm21 & u32(3)
+  immhi: u32 = (op.imm21 >> u32(2)) & u32(0x7FFFF)
+  u32(0x10000000)
+    | (u32(op.is_page & u8(1)) << u32(31))
+    | (immlo << u32(29))
+    | (immhi << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_branch_imm: (op: BranchImmOp): u32 {
+  u32(0x14000000)
+    | (u32(op.is_link & u8(1)) << u32(31))
+    | (op.imm26 & u32(0x03FFFFFF))
+}
+
+pub encode_branch_cond: (op: BranchCondOp): u32 {
+  u32(0x54000000)
+    | ((op.imm19 & u32(0x7FFFF)) << u32(5))
+    | u32(op.cond & u8(15))
+}
+
+pub encode_compare_branch: (op: CompareBranchOp): u32 {
+  u32(0x34000000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.is_nz & u8(1)) << u32(24))
+    | ((op.imm19 & u32(0x7FFFF)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+pub encode_test_branch: (op: TestBranchOp): u32 {
+  b5: u32 = u32((op.bit_pos >> u8(5)) & u8(1))
+  b40: u32 = u32(op.bit_pos & u8(31))
+  u32(0x36000000)
+    | (b5 << u32(31))
+    | (u32(op.is_nz & u8(1)) << u32(24))
+    | (b40 << u32(19))
+    | (u32(op.imm14 & u16(0x3FFF)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+pub encode_branch_reg: (op: BranchRegOp): u32 {
+  u32(0xD61F0000)
+    | (u32(op.opc & u8(3)) << u32(21))
+    | (u32(op.rn & u8(31)) << u32(5))
+}
+
+pub encode_exception: (op: ExceptionOp): u32 {
+  base: u32 = (op.is_brk & u8(1)) == u8(0) ? u32(0xD4000001) | u32(0xD4200000)
+  base | (u32(op.imm16) << u32(5))
+}
+
+pub encode_nop: (): u32 = u32(0xD503201F)
+
+pub encode_barrier: (op: BarrierOp): u32 =
+  u32(0xD50330BF) | (u32(op.crm & u8(15)) << u32(8))
+
+pub encode_ls_uoff: (op: LoadStoreUoffOp): u32 {
+  u32(0x39000000)
+    | (u32(op.size & u8(3)) << u32(30))
+    | (u32(op.opc & u8(3)) << u32(22))
+    | (u32(op.imm12 & u16(0xFFF)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+pub encode_ls_imm9: (op: LoadStoreImm9Op): u32 {
+  u32(0x38000000)
+    | (u32(op.size & u8(3)) << u32(30))
+    | (u32(op.opc & u8(1)) << u32(22))
+    | (u32(op.imm9 & u16(0x1FF)) << u32(12))
+    | (u32(op.mode & u8(3)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+pub encode_ls_reg: (op: LoadStoreRegOp): u32 {
+  u32(0x38200800)
+    | (u32(op.size & u8(3)) << u32(30))
+    | (u32(op.opc & u8(1)) << u32(22))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.option & u8(7)) << u32(13))
+    | (u32(op.scale & u8(1)) << u32(12))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+pub encode_ls_pair: (op: LoadStorePairOp): u32 {
+  u32(0x29000000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.is_load & u8(1)) << u32(22))
+    | (u32(op.imm7 & u8(127)) << u32(15))
+    | (u32(op.rt2 & u8(31)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+pub encode_ls_excl: (op: LoadStoreExclOp): u32 {
+  u32(0x88007C00)
+    | (u32(op.sf & u8(1)) << u32(30))
+    | (u32(op.o2 & u8(1)) << u32(23))
+    | (u32(op.is_load & u8(1)) << u32(22))
+    | (u32(op.rs & u8(31)) << u32(16))
+    | (u32(op.o0 & u8(1)) << u32(15))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+// ---- Unified total encoder --------------------------------------------------
+
+pub encode: (insn: Insn): u32 =
+  insn ?
+  | .AddSubReg(op) => encode_add_sub_reg(op)
+  | .AddSubExt(op) => encode_add_sub_ext(op)
+  | .LogicalReg(op) => encode_logical_reg(op)
+  | .Dp2Src(op) => encode_dp2src(op)
+  | .Dp1Src(op) => encode_dp1src(op)
+  | .Dp3Src(op) => encode_dp3src(op)
+  | .AddSubImm(op) => encode_add_sub_imm(op)
+  | .LogicalImm(op) => encode_logical_imm(op)
+  | .MoveWide(op) => encode_move_wide(op)
+  | .Bitfield(op) => encode_bitfield(op)
+  | .Extract(op) => encode_extract(op)
+  | .CondSel(op) => encode_cond_sel(op)
+  | .CondCmp(op) => encode_cond_cmp(op)
+  | .PcRel(op) => encode_pcrel(op)
+  | .BranchImm(op) => encode_branch_imm(op)
+  | .BranchCond(op) => encode_branch_cond(op)
+  | .CompareBranch(op) => encode_compare_branch(op)
+  | .TestBranch(op) => encode_test_branch(op)
+  | .BranchReg(op) => encode_branch_reg(op)
+  | .Exception(op) => encode_exception(op)
+  | .Nop => encode_nop()
+  | .Barrier(op) => encode_barrier(op)
+  | .LoadStoreUoff(op) => encode_ls_uoff(op)
+  | .LoadStoreImm9(op) => encode_ls_imm9(op)
+  | .LoadStoreReg(op) => encode_ls_reg(op)
+  | .LoadStorePair(op) => encode_ls_pair(op)
+  | .LoadStoreExcl(op) => encode_ls_excl(op)

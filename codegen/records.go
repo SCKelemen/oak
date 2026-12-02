@@ -273,13 +273,14 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 	// precede the record that embeds them.
 	fieldTypes := make([]string, len(recordLit.FieldOrder))
 	for i, field := range recordLit.FieldOrder {
-		fieldTypes[i] = cg.parseTypeExpression(field.Value)
 		// A function type names its operands in the member's declarator:
 		// one that is defined further down is named ahead of it
 		// (codegen/forward.go).
 		if fn, isFn := field.Value.(*ast.FunctionTypeExpression); isFn {
 			cg.declareFunctionOperands(fn)
+			continue
 		}
+		fieldTypes[i] = cg.parseTypeExpression(field.Value)
 	}
 
 	cg.write(cg.structOpening(cName))
