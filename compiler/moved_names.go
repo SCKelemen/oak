@@ -53,7 +53,10 @@ import (
 // like any other, and no pass wrote them there. Such a name is held to the
 // record of the name it is a copy of, which is the one with its spelling
 // at its place in the source: it must find the binder that name must find,
-// or the copy of that binder the instance holds.
+// or the copy of that binder the instance holds. An instance that is a
+// function of the program takes the place of its template at the top of
+// the package, where nothing stands around it: its names are read like
+// any function's, and held to no record.
 
 // movedNames is the record of one compilation: what the names the passes
 // wrote must mean.

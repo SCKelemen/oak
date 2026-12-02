@@ -2809,10 +2809,12 @@ wrote the names of the copy, and they are looked up where the instance
 stands like any other. Each is held to the record of the name it is a
 copy of, the one with its spelling at its place in the source: it must
 find the declaration that name must find, or the copy of it the instance
-holds. The check does not see a name the checker respells after the
+holds. An instance that is a function of the program stands where its
+template stood, at the top of the package, and takes its place there: its
+names are read like the names of any function, and none is held to a
+record. The check does not see a name the checker respells after the
 rewrites (a call of a generic function takes the name of its instance),
-an instance that is a function of the program, nor the tables a prover or
-the native lane builds for itself.
+nor the tables a prover or the native lane builds for itself.
 
 **Not settled: what a deferred statement names.** `10-syntax.md` §4b rule
 4 says the statement is evaluated when it runs, and that `defer` is a
