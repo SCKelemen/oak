@@ -312,9 +312,14 @@ func TestEmittedDepthBuildsAndRuns(t *testing.T) {
 	if err != nil {
 		t.Skip("no C compiler")
 	}
+	// Four programs at a time, whatever -parallel says: each is a compile
+	// of a few thousand lines and a run of the C compiler.
+	slots := make(chan struct{}, 4)
 	for _, test := range depthCases() {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
 			generated, err := compiler.New().WithSource(test.name+".oak", test.source).EmitC().Get()
 			if err != nil {
 				t.Fatalf("Oak compilation: %v", err)
