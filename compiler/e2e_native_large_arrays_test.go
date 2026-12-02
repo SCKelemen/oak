@@ -48,10 +48,13 @@ const (
 
 // What lowering a program whose arrays are past the bounds may cost. The
 // lane declines before it allocates or emits, so the cost is that of a
-// small program; without the bounds the first is four gigabytes and the
-// second is never reached.
+// small program: twelve mebibytes at the most in these tests, which is the
+// verifier's on the bodies that are lowered. Without the bounds the first
+// is four gigabytes and the second is never reached. The limit is half
+// the bound on zero tables, so a table laid out past that bound does not
+// pass for cheap.
 const (
-	declinedAllocation = 64 << 20
+	declinedAllocation = 32 << 20
 	declinedTime       = 30 * time.Second
 )
 
