@@ -52,6 +52,9 @@ type instanceCell struct {
 	// left is set for a program the compiler does not build yet although
 	// the source reads as want: the code it stops with.
 	left string
+	// buildLeft is set for a program that is checked and interpreted as
+	// the source reads, and that a build stops at: the code it stops with.
+	buildLeft string
 	// files is the program: one file, or the files of a module directory
 	// when it has an oak.mod.
 	files map[string]string
