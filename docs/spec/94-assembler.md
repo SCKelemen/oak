@@ -2903,6 +2903,28 @@ than the local, and two matches reusing the binder. The serializer for the
 Oak-side solver (`asm/syntax.go`, `bind`) binds by its own table and is not
 changed here.
 
+**A zero test binds one-bit values only (2026-12-02; `asm/verify.go`,
+`bindZeroTest`).** A fork over a register's zero test bound the register
+on each side whatever it held: zero on the zero edge of any value. For a
+`cset` that is the rule's purpose (above, "a fork over a register's zero
+test binds the register"). For a wider value it made the register two
+terms over the paths that follow — the value on one, the constant zero on
+the other — and whatever read it after the paths met read a conditional
+over them where the Oak body reads one name. The lowering's `cbz`/`cbnz`
+for an unsigned order against zero (`Oak.AArch64ZeroBranch.checked_step`)
+put `len(bytes) > 0` and `total > 0` of `stdlib/literals.oak`'s
+`feed_prepared` behind such forks, every loop after them read the span's
+length as that conditional, and the coupling search ran out of its
+valuation work: the unit fell from proven to trusted, and the verified
+profile refused the stream. The register is now bound only when its value
+is one bit wide. Leaving a register unbound is the sound direction: the
+value is the same value on that edge, and the path condition still holds
+the test. What is given up is the constant on the zero edge of a wider
+value; the library's census is unchanged by it.
+`asm.TestZeroBranchBindsOneBitValuesOnly` holds the rule, and
+`compiler.TestE2ENativeLiteralsVerdicts` and
+`compiler.TestE2EVerifiedLiteralStream` the proofs it restores.
+
 **Labels and call targets (2026-12-01; `nativegen/nativegen.go`,
 `newLabel`; `asm/check.go` and `asm/rv64_check.go`, `enterLabel`).** A
 body's labels and the symbols it calls or transfers to share one name
