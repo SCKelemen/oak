@@ -933,23 +933,31 @@ func (c *checker) boundsLen(f *spanFact, n int) bool {
 }
 
 // dropLen forgets that w register n holds the length (it was written); the
-// primary moves to any remaining copy.
+// primary moves to the lowest remaining copy. A base and its copies share
+// lenRegs, so the register may already be gone from the set when this fact
+// is reached: the primary is settled all the same, or it would go on naming
+// a register that holds something else, on whichever of the facts the walk
+// met second (docs/spec/94-assembler.md §9, "The primary length register").
 func (f *spanFact) dropLen(n int) {
-	if !f.lenRegs[n] {
-		return
-	}
-	delete(f.lenRegs, n)
 	// The proven minimum is a fact about the span's length, which no
 	// register write changes, so it is kept even when no register holds
 	// the length any more: an index fact re-keyed to the span
 	// (lenOfSpan) is still compared against it, and that comparison is
 	// what a slack guard needs to be exact.
-	if f.lenReg == n {
-		f.lenReg = -1
-		for reg := range f.lenRegs {
-			if f.lenReg < 0 || reg < f.lenReg {
-				f.lenReg = reg
-			}
+	delete(f.lenRegs, n)
+	f.settlePrimary()
+}
+
+// settlePrimary keeps the primary a register of lenRegs: where it is one
+// it stays, and otherwise it is the lowest of them, -1 for none.
+func (f *spanFact) settlePrimary() {
+	if f.lenRegs[f.lenReg] {
+		return
+	}
+	f.lenReg = -1
+	for reg := range f.lenRegs {
+		if f.lenReg < 0 || reg < f.lenReg {
+			f.lenReg = reg
 		}
 	}
 }
