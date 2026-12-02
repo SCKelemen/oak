@@ -349,6 +349,10 @@ variant_word: (sx: []u32, t: u32, i: u32, k: u32): u32 = sx[syn_variants_at(sx) 
 variant_tag: (sx: []u32, t: u32, i: u32): u32 = variant_word(sx, t, i, u32(0))
 variant_payload: (sx: []u32, t: u32, i: u32): u32 = variant_word(sx, t, i, u32(1))
 variant_offset: (sx: []u32, t: u32, i: u32): u32 = variant_word(sx, t, i, u32(2))
+// checked_overflow_tag: in a checked form's Result, the tag of the variant
+// Overflow of Err's payload, the program's Overflow, found by name; a
+// sum has no elem, and syntax.oak sr_checked_result writes it there.
+checked_overflow_tag: (sx: []u32, t: u32): u32 = type_elem(sx, t)
 is_float_type: (sx: []u32, t: u32): Bool = t != NONE && type_word(sx, t, u32(7)) != u32(0)
 
 node_word: (sx: []u32, n: u32, k: u32): u32 = sx[syn_nodes_at(sx) + n * SYN_NODE_WORDS + k]
@@ -1844,14 +1848,18 @@ step_arithmetic: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
 }
 
 // checked_result returns the Result of a checked form: Err (variant 1)
-// where overflow holds, else Ok (variant 0) of the value; Err's Overflow has
-// one variant, its tag 0 (syntax.oak sr_checked_result). The frame ends.
+// where overflow holds, else Ok (variant 0) of the value. Err's payload is
+// the program's Overflow at its variant Overflow, found by name
+// (checked_overflow_tag; syntax.oak sr_checked_result): the tag is the
+// payload's first leaf. It was left 0, the first variant, so an Overflow
+// declared with another variant first read as that one. The frame ends.
 checked_result: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, node: u32, overflow: u32, value: u32): () {
   typ: u32 = node_type(sx, node)
   block: u32 = zero_block(lw, w, b, sx, typ)
   block == NONE ? { } | {
     set_leaf(lw, w, block, u32(0), t_ite(lw, w, b, overflow, t_const(lw, w, b, variant_tag(sx, typ, u32(1)), u32(32)), t_const(lw, w, b, variant_tag(sx, typ, u32(0)), u32(32))))
     set_leaf(lw, w, block, variant_offset(sx, typ, u32(0)), value)
+    set_leaf(lw, w, block, variant_offset(sx, typ, u32(1)), t_const(lw, w, b, checked_overflow_tag(sx, typ), u32(32)))
     set_ret_agg(lw, w, typ, block)
   }
   pop_frame_l(lw, w)

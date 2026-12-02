@@ -482,35 +482,65 @@ SR_SYNTHETIC_KEY: u32 = 4294967040
 SR_KEY_OVERFLOW: u32 = 4294967041
 SR_KEY_CHECKED_RESULT: u32 = 4294967042
 
-// sr_checked_result: the Result[T, Overflow] a checked arithmetic form
-// yields (docs/spec/20-types.md section 11.1a), laid out as a declared sum
-// is (ts_sum): the tag, then Ok's payload T, then Err's payload Overflow,
-// itself a sum with one payload-free variant. The variants carry the
-// file's own spellings of Ok, Err, and Overflow, so a match on them
-// resolves; Ok is variant 0 and Err variant 1 (lower.oak step_arithmetic).
+// sr_checked_result: the Result[T, Overflow] a checked form yields
+// (docs/spec/20-types.md sections 11.1 and 11.1a), laid out as a declared
+// sum is (ts_sum): the tag, then Ok's payload T, then Err's payload, the
+// program's Overflow. The serializer has no type applications, so it makes
+// the Result itself; its variants carry the file's spellings of Ok and
+// Err, so a match on them resolves, and Ok is variant 0, Err variant 1
+// (lower.oak checked_result). Err's payload is the Overflow the file
+// declares, so the value passes where that type is named, and its variant
+// Overflow is found by name, as every lane finds it. That variant's tag is
+// the Result's elem word, which a sum does not otherwise use (lower.oak
+// checked_overflow_tag). Err's payload was always a one-variant sum of the
+// serializer's own, so a program whose Overflow lists another variant
+// first read Err(Overflow) as that variant. A file that declares no
+// Overflow takes it from an import (sr_imported_overflow). A declared
+// Overflow with no payload-free variant Overflow is refused (202).
 sr_checked_result: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, value: u32): u32 {
+  found: u32 = sr_find_type(s, w, TK_SUM, SR_KEY_CHECKED_RESULT, value)
+  (found != NONE || sr_failed(s, w)) ? { found } | {
+    name: u32 = raw_find_string(rx, raw, u64(0x776F6C667265764F), u64(0), u32(8))
+    declared: Bool = name != NONE && (raw_find_adt(rx, raw, name) != NONE || raw_find_record(rx, raw, name) != NONE)
+    overflow: u32 = declared ? { sr_type_of_name(s, w, rx, raw, name) } | { sr_imported_overflow(s, w, name) }
+    k: u32 = (overflow == NONE || sr_failed(s, w)) ? { NONE } | { sr_variant_index(s, w, overflow, name) }
+    entry: u32 = k == NONE ? { NONE } | { sr_variant_entry(s, w, overflow, k) }
+    (entry == NONE || w[s.variants_at + entry * u32(4) + u32(1)] != NONE) ? {
+      sr_fail(s, w, u32(202))
+      NONE
+    } | {
+      t: u32 = sr_alloc_type(s, w, TK_SUM, SR_KEY_CHECKED_RESULT, value, false)
+      sr_failed(s, w) ? { t } | {
+        ok_name: u32 = raw_find_string(rx, raw, u64(0x6B4F), u64(0), u32(2))
+        err_name: u32 = raw_find_string(rx, raw, u64(0x727245), u64(0), u32(3))
+        set_ty_word(s, w, t, u32(4), w[s.variants_at + entry * u32(4)])
+        sr_add_leaf(s, w, t, u32(32), u32(0), sst(s, w, ST_POOL), u32(0))
+        sr_add_variant(s, w, t, u32(0), value, ty_leaf_count(s, w, t), ok_name)
+        sr_copy_leaves(s, w, rx, raw, t, value, ok_name, u32(0))
+        sr_add_variant(s, w, t, u32(1), overflow, ty_leaf_count(s, w, t), err_name)
+        sr_copy_leaves(s, w, rx, raw, t, overflow, err_name, u32(1))
+        t
+      }
+    }
+  }
+}
+
+// sr_imported_overflow: the Overflow of a file that declares none, which
+// the checker admits only from an import; the shell reads the file alone.
+// The serializer makes it itself, as std declares it (stdlib/std.oak: one
+// payload-free variant, Overflow, tag 0); no other library declares one.
+// A type the file does not declare is refused wherever the file names it
+// (ts_name), so the tag never meets another package's layout.
+sr_imported_overflow: (s: Ser, w: [*]u32, name: u32): u32 {
   overflow: u32 = sr_find_type(s, w, TK_SUM, SR_KEY_OVERFLOW, u32(0))
   overflow == NONE ? {
     overflow = sr_alloc_type(s, w, TK_SUM, SR_KEY_OVERFLOW, u32(0), false)
     sr_failed(s, w) ? { } | {
       sr_add_leaf(s, w, overflow, u32(32), u32(0), sst(s, w, ST_POOL), u32(0))
-      sr_add_variant(s, w, overflow, u32(0), NONE, u32(1), raw_find_string(rx, raw, u64(0x776F6C667265764F), u64(0), u32(8)))
+      sr_add_variant(s, w, overflow, u32(0), NONE, u32(1), name)
     }
   } | { }
-  found: u32 = sr_find_type(s, w, TK_SUM, SR_KEY_CHECKED_RESULT, value)
-  (found != NONE || sr_failed(s, w)) ? { found } | {
-    t: u32 = sr_alloc_type(s, w, TK_SUM, SR_KEY_CHECKED_RESULT, value, false)
-    sr_failed(s, w) ? { t } | {
-      ok_name: u32 = raw_find_string(rx, raw, u64(0x6B4F), u64(0), u32(2))
-      err_name: u32 = raw_find_string(rx, raw, u64(0x727245), u64(0), u32(3))
-      sr_add_leaf(s, w, t, u32(32), u32(0), sst(s, w, ST_POOL), u32(0))
-      sr_add_variant(s, w, t, u32(0), value, ty_leaf_count(s, w, t), ok_name)
-      sr_copy_leaves(s, w, rx, raw, t, value, ok_name, u32(0))
-      sr_add_variant(s, w, t, u32(1), overflow, ty_leaf_count(s, w, t), err_name)
-      sr_copy_leaves(s, w, rx, raw, t, overflow, err_name, u32(1))
-      t
-    }
-  }
+  overflow
 }
 
 // sr_add_leaf appends a leaf (width, signedness) to a type, named by the
