@@ -295,3 +295,192 @@ func firstPublic(t *testing.T, library string) string {
 	}
 	return found[1]
 }
+
+// Cross-package type names in struct fields, sum payloads, aliases, and
+// function signatures are demangled in `oak doc` output rather than printed
+// in internal mangled form (cli-dx finding 8 / S9).
+func TestDemangledCrossPackageSignatures(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"oak.mod": "module example.org/cross\noak 0.1.0\n",
+		"base/base.oak": `package base
+
+// Shape is a transparent cross-package sum type.
+pub Shape: type = Dot | Line: i32
+
+// Handle is opaque outside base.
+pub(opaque) Handle: type = struct { id: u32 }
+
+// Box wraps a typed value.
+pub Box[T]: type = struct { value: T }
+`,
+		"api/api.oak": `package api
+
+import("example.org/cross/base")
+
+// Packet embeds cross-package types directly.
+pub Packet: type = struct { shape: base.Shape, handle: base.Handle, boxed: base.Box[u16] }
+
+// MaybeShape wraps a cross-package sum payload.
+pub MaybeShape: type = Empty | One: base.Shape
+
+// AliasShape aliases a cross-package type.
+pub AliasShape: type = base.Shape
+
+// measure inspects a cross-package Shape.
+pub measure: (s: base.Shape): i32 = s ? .Dot => 0 | .Line(n) => n
+`,
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	code, out, errs := doc("", root)
+	if code != 0 || errs != "" {
+		t.Fatalf("oak doc %s: exit %d\n%s%s", root, code, out, errs)
+	}
+	if strings.Contains(out, "__") || strings.Contains(out, "example_dorg_") {
+		t.Fatalf("oak doc leaked mangled cross-package identifier:\n%s", out)
+	}
+	for _, want := range []string{
+		"package example.org/cross/api",
+		"    // Packet embeds cross-package types directly.\n    pub Packet: type = record{boxed:example.org/cross/base.Box[u16],handle:example.org/cross/base.Handle,shape:example.org/cross/base.Shape}\n",
+		"    // MaybeShape wraps a cross-package sum payload.\n    pub MaybeShape: type = sum{Empty|One(example.org/cross/base.Shape)}\n",
+		"    // AliasShape aliases a cross-package type.\n    pub AliasShape: type = example.org/cross/base.Shape\n",
+		"    // measure inspects a cross-package Shape.\n    pub measure: fn(example.org/cross/base.Shape)->i32\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("oak doc output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// `oak doc` surfaces effects, forbids, laws, refinement `where` clauses,
+// `(measured: lo, hi)` constants, and leading `//` doc comments on local
+// packages without letting file headers or unrelated comments bleed onto
+// undocumented declarations.
+func TestModuleEffectsForbidsLawsRefinementsMeasuredAndDocComments(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"oak.mod": "module example.org/meta\noak 0.1.0\n",
+		"lib/lib.oak": `package lib
+
+// File header comment separated by a blank line must not attach to Slot.
+
+// Slot indexes one of eight fixed entries.
+// Valid values satisfy value < 8.
+pub Slot: type = u16 where value < u16(8)
+
+// TILE_SIZE is a measured tuning parameter.
+pub TILE_SIZE: u32 (measured: 16, 256) = u32(64)
+
+// emit_io declares an explicit host effect.
+pub emit_io: (n: u32): u32 effects { Os.Syscall } = n
+
+// pure_step asserts empty effects and forbids allocation.
+pub pure_step: (n: u32): u32 effects { } forbids { Memory.Allocate } = n + u32(1)
+
+// combine declares algebraic laws for regrouping.
+pub combine: (a: f32, b: f32): f32 laws { commutative, associative, identity(0.0) } = a + b
+
+// Device is a hardware port handle.
+pub Device: type = struct { port: u32 }
+
+// read returns the port without allocating.
+pub fn (d: Device) read() -> u32 forbids { Memory.Allocate } = d.port
+
+// Comment on a private helper must not attach to bare.
+helper: (): u32 = u32(1)
+pub bare: (): u32 = helper()
+`,
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	code, out, errs := doc("", root)
+	if code != 0 || errs != "" {
+		t.Fatalf("oak doc %s: exit %d\n%s%s", root, code, out, errs)
+	}
+	for _, want := range []string{
+		"    // Slot indexes one of eight fixed entries.\n    // Valid values satisfy value < 8.\n    pub Slot: type = u16 where (value < u16(8))\n",
+		"    // TILE_SIZE is a measured tuning parameter.\n    pub TILE_SIZE: u32 (measured: 16, 256)\n",
+		"    // emit_io declares an explicit host effect.\n    pub emit_io: fn(u32)->u32 effects { Os.Syscall }\n",
+		"    // pure_step asserts empty effects and forbids allocation.\n    pub pure_step: fn(u32)->u32 effects { } forbids { Memory.Allocate }\n",
+		"    // combine declares algebraic laws for regrouping.\n    pub combine: fn(f32,f32)->f32 laws { associative, commutative, identity(0.0) }\n",
+		"    // read returns the port without allocating.\n    pub Device::read: receiver[Device].fn()->u32 forbids { Memory.Allocate }\n",
+		"\n    pub bare: fn()->u32\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("oak doc output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "File header comment") {
+		t.Errorf("file header comment bled onto declaration:\n%s", out)
+	}
+	if strings.Contains(out, "Comment on a private helper") {
+		t.Errorf("private helper comment bled onto bare declaration:\n%s", out)
+	}
+	if strings.Contains(out, "::law::") {
+		t.Errorf("law metadata leaked as separate synthetic export:\n%s", out)
+	}
+
+	// Filtering one declaration still shows its doc comment and laws/clauses.
+	code, single, errs := doc("", root, "combine")
+	if code != 0 || errs != "" {
+		t.Fatalf("oak doc %s combine: exit %d\n%s%s", root, code, single, errs)
+	}
+	wantSingle := "package example.org/meta/lib\n    // combine declares algebraic laws for regrouping.\n    pub combine: fn(f32,f32)->f32 laws { associative, commutative, identity(0.0) }\n\n"
+	if single != wantSingle {
+		t.Errorf("oak doc filtered combine =\n%q\nwant\n%q", single, wantSingle)
+	}
+}
+
+// Standard library documentation also displays measured bounds, laws, alias
+// targets, and leading doc comments cleanly (`oak doc bytes`, `oak doc canon`,
+// `oak doc std`).
+func TestStandardLibraryMetadataAndComments(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	code, out, errs := doc("", "bytes", "equal")
+	if code != 0 || errs != "" {
+		t.Fatalf("oak doc bytes equal: exit %d\n%s%s", code, out, errs)
+	}
+	if !strings.Contains(out, "    // ") || !strings.Contains(out, "    pub equal: (left: []u8, right: []u8): Bool\n") {
+		t.Errorf("oak doc bytes equal missing comment or signature:\n%s", out)
+	}
+
+	code, out, errs = doc("", "canon", "TILE_GROUPS")
+	if code != 0 || errs != "" {
+		t.Fatalf("oak doc canon TILE_GROUPS: exit %d\n%s%s", code, out, errs)
+	}
+	if !strings.Contains(out, "    pub TILE_GROUPS: u32 (measured: 16, 1024)\n") {
+		t.Errorf("oak doc canon TILE_GROUPS missing measured range:\n%s", out)
+	}
+
+	code, out, errs = doc("", "canon", "plus")
+	if code != 0 || errs != "" {
+		t.Fatalf("oak doc canon plus: exit %d\n%s%s", code, out, errs)
+	}
+	if !strings.Contains(out, "    pub plus: (a: f32, b: f32): f32 laws { associative, commutative, identity(0.0) }\n") {
+		t.Errorf("oak doc canon plus missing laws clause:\n%s", out)
+	}
+
+	code, out, errs = doc("", "std", "Optional")
+	if code != 0 || errs != "" {
+		t.Fatalf("oak doc std Optional: exit %d\n%s%s", code, out, errs)
+	}
+	if !strings.Contains(out, "    pub Optional[T]: type = Option[T]\n") {
+		t.Errorf("oak doc std Optional malformed alias:\n%s", out)
+	}
+}

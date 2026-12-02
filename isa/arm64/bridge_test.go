@@ -15,6 +15,7 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/asm/census"
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/prove"
 	"github.com/SCKelemen/oak/target"
@@ -763,8 +764,85 @@ func TestISAArm64BridgeAgainstProductionVerifier(t *testing.T) {
 			t.Errorf("negative mutation %s: expected VerdictMismatch rejection, got err=%v", m.name, err)
 		}
 	}
-	t.Logf("E4a production verifier bridge: %d/%d scalar/bitwise/shift/mul/div/select/extend units VerdictProven (+ %d/%d negative mutations rejected as VerdictMismatch)",
-		len(units), len(units), len(mutations), len(mutations))
+
+	// Direct unguarded UDIV/SDIV edge-case verification (#1317: no cbz, no ovf branch!)
+	// via asm.Verify with step.oak's eval_{u,s}div{64,32} in fn.Callees!
+	spec, err := Model()
+	if err != nil {
+		t.Fatalf("Model(): %v", err)
+	}
+	divEdges := []struct {
+		name string
+		decl string
+		asm  string
+	}{
+		{"bridge_udiv64_div0", "bridge_udiv64_div0: (): u64 = eval_udiv64(u64(0x8000000000000000), u64(0))",
+			"bridge_udiv64_div0: () -> u64 = {\n  clobber x1\n  mov x0, #-9223372036854775808\n  mov x1, #0\n  udiv x0, x0, x1\n  ret\n}\n"},
+		{"bridge_udiv32_div0", "bridge_udiv32_div0: (): u32 = eval_udiv32(u32(0x80000000), u32(0))",
+			"bridge_udiv32_div0: () -> u32 = {\n  clobber x1\n  mov w0, #0x80000000\n  mov w1, #0\n  udiv w0, w0, w1\n  ret\n}\n"},
+		{"bridge_sdiv64_div0", "bridge_sdiv64_div0: (): u64 = eval_sdiv64(u64(0x8000000000000000), u64(0))",
+			"bridge_sdiv64_div0: () -> u64 = {\n  clobber x1\n  mov x0, #-9223372036854775808\n  mov x1, #0\n  sdiv x0, x0, x1\n  ret\n}\n"},
+		{"bridge_sdiv64_intmin_neg1", "bridge_sdiv64_intmin_neg1: (): u64 = eval_sdiv64(u64(0x8000000000000000), u64(0xFFFFFFFFFFFFFFFF))",
+			"bridge_sdiv64_intmin_neg1: () -> u64 = {\n  clobber x1\n  mov x0, #-9223372036854775808\n  mov x1, #-1\n  sdiv x0, x0, x1\n  ret\n}\n"},
+		{"bridge_sdiv32_div0", "bridge_sdiv32_div0: (): u32 = eval_sdiv32(u32(0x80000000), u32(0))",
+			"bridge_sdiv32_div0: () -> u32 = {\n  clobber x1\n  mov w0, #0x80000000\n  mov w1, #0\n  sdiv w0, w0, w1\n  ret\n}\n"},
+		{"bridge_sdiv32_intmin_neg1", "bridge_sdiv32_intmin_neg1: (): u32 = eval_sdiv32(u32(0x80000000), u32(0xFFFFFFFF))",
+			"bridge_sdiv32_intmin_neg1: () -> u32 = {\n  clobber x1\n  mov w0, #0x80000000\n  mov w1, #0xFFFFFFFF\n  sdiv w0, w0, w1\n  ret\n}\n"},
+	}
+	for _, de := range divEdges {
+		fn, _ := encodeAsmSnippet(t, de.asm)
+		fn.Callees = spec.Funcs
+		sig := parseE5OakSig(t, strings.Split(de.decl, " = ")[0])
+		tree, err := compiler.New().WithSource("de.oak", de.decl+"\n").Parse().Get()
+		if err != nil {
+			t.Fatalf("parse %s: %v", de.name, err)
+		}
+		sig.Body = tree.Root.Statements[0].(*ast.FunctionStatement).Body
+		v := asm.Verify(fn, sig, sig.Body)
+		if v.Kind != asm.VerdictProven {
+			t.Errorf("%s: verdict=%s (%s), want proven", de.name, v.Kind, v.Message)
+		}
+	}
+	// Negative mutations at b == 0 and INT_MIN / -1 MUST produce VerdictMismatch!
+	for _, dm := range []struct {
+		name string
+		old  string
+		mut  string
+		idx  int
+	}{
+		{
+			name: "eval_udiv64_div0_wrong",
+			old:  "pub eval_udiv64: (a: u64, b: u64): u64 = b == u64(0) ? u64(0) | a / b",
+			mut:  "pub eval_udiv64: (a: u64, b: u64): u64 = b == u64(0) ? u64(1) | a / b",
+			idx:  0,
+		},
+		{
+			name: "eval_sdiv64_intmin_neg1_wrong",
+			old:  "b == u64(0) ? u64(0) | (a == min64 && b == neg1 ? min64 | u64_bits_i64(i64_bits_u64(a) / i64_bits_u64(b)))",
+			mut:  "b == u64(0) ? u64(0) | (a == min64 && b == neg1 ? u64(0) | u64_bits_i64(i64_bits_u64(a) / i64_bits_u64(b)))",
+			idx:  3,
+		},
+	} {
+		mutSources := EmbeddedSources()
+		mutSources["step.oak"] = strings.Replace(mutSources["step.oak"], dm.old, dm.mut, 1)
+		mutSpec, err := ParseSpec(mutSources)
+		if err != nil {
+			t.Fatalf("ParseSpec(%s): %v", dm.name, err)
+		}
+		de := divEdges[dm.idx]
+		fn, _ := encodeAsmSnippet(t, de.asm)
+		fn.Callees = mutSpec.Funcs
+		tree, err := compiler.New().WithSource("de.oak", de.decl+"\n").Parse().Get()
+		if err != nil {
+			t.Fatalf("parse %s: %v", de.name, err)
+		}
+		sig := tree.Root.Statements[0].(*ast.FunctionStatement)
+		if v := asm.Verify(fn, sig, sig.Body); v.Kind != asm.VerdictMismatch {
+			t.Errorf("negative div mutation %s: got %s (%s), want VerdictMismatch", dm.name, v.Kind, v.Message)
+		}
+	}
+	t.Logf("E4a production verifier bridge: %d/%d scalar/bitwise/shift/mul/div/select/extend units + %d/%d direct unguarded UDIV/SDIV edge units VerdictProven (+ %d/%d negative mutations rejected as VerdictMismatch)",
+		len(units), len(units), len(divEdges), len(divEdges), len(mutations)+2, len(mutations)+2)
 }
 
 // ---- 4. E4b: Encoded machine bytes decoded & stepped by isa/arm64 -----------
@@ -1382,12 +1460,29 @@ func hwInputs() [][3]uint64 {
 		c := edges[(i*11+7)%len(edges)]
 		out = append(out, [3]uint64{a, b, c})
 	}
-	// Crucial signed division overflow & zero-divisor edge cases
+	// Crucial signed division overflow & zero-divisor edge cases (64-bit & 32-bit, #1317)
 	out = append(out,
-		[3]uint64{0x8000000000000000, 0xFFFFFFFFFFFFFFFF, 1},
-		[3]uint64{0x80000000, 0xFFFFFFFF, 0},
-		[3]uint64{0x123456789ABCDEF0, 0, 0xFEDCBA9876543210},
 		[3]uint64{0, 0, 0},
+		[3]uint64{1, 0, 0},
+		[3]uint64{0xFFFFFFFFFFFFFFFF, 0, 0},
+		[3]uint64{0x8000000000000000, 0, 0},
+		[3]uint64{0x7FFFFFFFFFFFFFFF, 0, 0},
+		[3]uint64{0x80000000, 0, 0},
+		[3]uint64{0x7FFFFFFF, 0, 0},
+		[3]uint64{0xFFFFFFFF, 0, 0},
+		[3]uint64{0x123456789ABCDEF0, 0, 0xFEDCBA9876543210},
+		[3]uint64{0x8000000000000000, 0xFFFFFFFFFFFFFFFF, 1},
+		[3]uint64{0x8000000000000000, 1, 0},
+		[3]uint64{0x8000000000000000, 2, 0},
+		[3]uint64{0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0},
+		[3]uint64{0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0},
+		[3]uint64{0, 0xFFFFFFFFFFFFFFFF, 0},
+		[3]uint64{0x80000000, 0xFFFFFFFF, 0},
+		[3]uint64{0x80000000, 1, 0},
+		[3]uint64{0x80000000, 2, 0},
+		[3]uint64{0x7FFFFFFF, 0xFFFFFFFF, 0},
+		[3]uint64{0xFFFFFFFF, 0xFFFFFFFF, 0},
+		[3]uint64{0, 0xFFFFFFFF, 0},
 	)
 	// Deterministic PRNG 64-bit random words
 	s := uint64(0x9E3779B97F4A7C15)

@@ -65,7 +65,7 @@ const (
 	// trap walk outside loops is charged (asm.spanReadWorkLimit,
 	// asm.trapWorkLimit). A verdict stored before may be a proof the
 	// allowances now leave undecided; none is read.
-	verdictCacheNamespace     = "verdict-cache-23-read-allowance"
+	verdictCacheNamespace     = "verdict-cache-25-one-text"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

@@ -1,0 +1,192 @@
+// The hash, CRC-32C, SHA-256, and BLAKE3 word-level laws
+// (spec/lean/Oak/Stdlib/HashLaws.lean, Sha256Laws.lean, Blake3AbsorbLaws.lean)
+// as native Oak theorems over stdlib/hash.oak and stdlib/bits.oak:
+// CRC-32C streaming concatenation, empty/zero vectors, GF(2) affine linearity,
+// bit-serial Castagnoli table agreement, RFC 3720 check vector, SHA-256
+// Ch/Maj/sigma0/sigma1/Sigma0/Sigma1 algebraic laws and short-output atomicity,
+// and BLAKE3 ARX quarter-round invertibility and order-8 message permutation.
+package main
+import("hash")
+import("bits")
+
+// ---- CRC-32C streaming & algebraic laws over stdlib/hash.oak ----------------
+
+crc32c_mask_involution: theorem (crc: u32) {
+  ((crc ^ u32(0xFFFFFFFF)) ^ u32(0xFFFFFFFF)) == crc
+}
+
+crc32c_empty_is_zero: theorem () {
+  buf: [1]u8
+  empty: []u8 = subslice(view(&buf), u32(0), u32(0))
+  hash.crc32c(empty) == u32(0)
+}
+
+crc32c_update_from_zero_matches_oneshot: theorem (b: u8) {
+  buf: [1]u8 = [1]u8{ b }
+  hash.crc32c_update(u32(0), view(&buf)) == hash.crc32c(view(&buf))
+}
+
+crc32c_append_1_1: theorem (a: u8, b: u8) {
+  p0: [1]u8 = [1]u8{ a }
+  p1: [1]u8 = [1]u8{ b }
+  both: [2]u8 = [2]u8{ a, b }
+  hash.crc32c_update(hash.crc32c(view(&p0)), view(&p1)) == hash.crc32c(view(&both))
+}
+
+crc32c_single_byte_affine_xor: theorem (a: u8, b: u8) {
+  za: [1]u8 = [1]u8{ u8(0) }
+  ba: [1]u8 = [1]u8{ a }
+  bb: [1]u8 = [1]u8{ b }
+  bx: [1]u8 = [1]u8{ a ^ b }
+  hash.crc32c(view(&bx)) == (hash.crc32c(view(&ba)) ^ hash.crc32c(view(&bb)) ^ hash.crc32c(view(&za)))
+}
+
+crc32c_bit_serial_byte: (b: u8): u32 {
+  s: u32 = u32(0xFFFFFFFF) ^ u32(b)
+  i: u32 = u32(0)
+  while i < u32(8) {
+    mask: u32 = u32(0) - (s & u32(1))
+    s = (s >> u32(1)) ^ (u32(0x82F63B78) & mask)
+    i = i + u32(1)
+  }
+  s ^ u32(0xFFFFFFFF)
+}
+
+crc32c_table_matches_bit_serial_polynomial: theorem (b: u8) {
+  buf: [1]u8 = [1]u8{ b }
+  hash.crc32c(view(&buf)) == crc32c_bit_serial_byte(b)
+}
+
+crc32c_rfc3720_check_vector: theorem () {
+  msg: [9]u8 = [9]u8{ u8(49), u8(50), u8(51), u8(52), u8(53), u8(54), u8(55), u8(56), u8(57) }
+  hash.crc32c(view(&msg)) == u32(0xE3069283)
+}
+
+// ---- SHA-256 pure word-level round functions & state laws -------------------
+
+sha_ch: (e: u32, f: u32, g: u32): u32 = (e & f) ^ ((^e) & g)
+sha_maj: (a: u32, b: u32, c: u32): u32 = (a & b) ^ (a & c) ^ (b & c)
+sha_sigma0: (x: u32): u32 = bits.rotate_right_u32(x, u32(7)) ^ bits.rotate_right_u32(x, u32(18)) ^ (x >> u32(3))
+sha_sigma1: (x: u32): u32 = bits.rotate_right_u32(x, u32(17)) ^ bits.rotate_right_u32(x, u32(19)) ^ (x >> u32(10))
+sha_big_sigma0: (x: u32): u32 = bits.rotate_right_u32(x, u32(2)) ^ bits.rotate_right_u32(x, u32(13)) ^ bits.rotate_right_u32(x, u32(22))
+sha_big_sigma1: (x: u32): u32 = bits.rotate_right_u32(x, u32(6)) ^ bits.rotate_right_u32(x, u32(11)) ^ bits.rotate_right_u32(x, u32(25))
+
+sha256_ch_laws: theorem (e: u32, f: u32, g: u32) {
+  sha_ch(u32(0), f, g) == g &&
+    sha_ch(u32(0xFFFFFFFF), f, g) == f &&
+    sha_ch(e, f, f) == f &&
+    sha_ch(^e, f, g) == sha_ch(e, g, f) &&
+    sha_ch(e, f, g) == ((e & (f ^ g)) ^ g)
+}
+
+sha256_maj_symmetry_and_forms: theorem (a: u32, b: u32, c: u32) {
+  m: u32 = sha_maj(a, b, c)
+  m == sha_maj(b, a, c) &&
+    m == sha_maj(a, c, b) &&
+    sha_maj(a, a, b) == a &&
+    m == ((a & b) | (c & (a | b)))
+}
+
+sha256_sigma0_xor_linear: theorem (x: u32, y: u32) {
+  sha_sigma0(x ^ y) == (sha_sigma0(x) ^ sha_sigma0(y))
+}
+
+sha256_sigma1_xor_linear: theorem (x: u32, y: u32) {
+  sha_sigma1(x ^ y) == (sha_sigma1(x) ^ sha_sigma1(y))
+}
+
+sha256_big_sigma0_xor_linear: theorem (x: u32, y: u32) {
+  sha_big_sigma0(x ^ y) == (sha_big_sigma0(x) ^ sha_big_sigma0(y))
+}
+
+sha256_big_sigma1_xor_linear: theorem (x: u32, y: u32) {
+  sha_big_sigma1(x ^ y) == (sha_big_sigma1(x) ^ sha_big_sigma1(y))
+}
+
+sha256_sigmas_preserve_zero: theorem () {
+  sha_sigma0(u32(0)) == u32(0) &&
+    sha_sigma1(u32(0)) == u32(0) &&
+    sha_big_sigma0(u32(0)) == u32(0) &&
+    sha_big_sigma1(u32(0)) == u32(0)
+}
+
+sha256_init_invariants: theorem () {
+  st: hash.Sha256State = hash.sha256_init()
+  st.h[0] == u32(0x6a09e667) && st.h[7] == u32(0x5be0cd19) &&
+    st.filled == u32(0) && st.total == u64(0)
+}
+
+sha256_final_short_output_atomic: theorem (keep: u8) {
+  st: hash.Sha256State = hash.sha256_init()
+  out: [16]u8 = [16]u8{
+    keep, u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0),
+    u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), keep
+  }
+  ok: Bool = hash.sha256_final(st, span(&out))
+  !ok && out[0] == keep && out[15] == keep
+}
+
+// ---- BLAKE3 ARX quarter-round invertibility & permutation laws --------------
+
+// The BLAKE3 quarter-round `g` composes four invertible ARX sub-steps:
+// modular addition `a' = a + b + m` and rotated-XOR `d' = rotr(d ^ a', r)`
+// for r in {16, 12, 8, 7}. Each step is proved a full-u32 bijection.
+blake3_arx_add_bijection: theorem (a: u32, b: u32, m: u32) {
+  a1: u32 = a + b + m
+  (a1 - b - m) == a && ((a - b - m) + b + m) == a
+}
+
+blake3_arx_rot_xor_bijection_16_12: theorem (d: u32, x: u32) {
+  f16: u32 = bits.rotate_right_u32(d ^ x, u32(16))
+  f12: u32 = bits.rotate_right_u32(d ^ x, u32(12))
+  (bits.rotate_left_u32(f16, u32(16)) ^ x) == d &&
+    (bits.rotate_left_u32(f12, u32(12)) ^ x) == d &&
+    bits.rotate_right_u32((bits.rotate_left_u32(d, u32(16)) ^ x) ^ x, u32(16)) == d &&
+    bits.rotate_right_u32((bits.rotate_left_u32(d, u32(12)) ^ x) ^ x, u32(12)) == d
+}
+
+blake3_arx_rot_xor_bijection_8_7: theorem (d: u32, x: u32) {
+  f8: u32 = bits.rotate_right_u32(d ^ x, u32(8))
+  f7: u32 = bits.rotate_right_u32(d ^ x, u32(7))
+  (bits.rotate_left_u32(f8, u32(8)) ^ x) == d &&
+    (bits.rotate_left_u32(f7, u32(7)) ^ x) == d &&
+    bits.rotate_right_u32((bits.rotate_left_u32(d, u32(8)) ^ x) ^ x, u32(8)) == d &&
+    bits.rotate_right_u32((bits.rotate_left_u32(d, u32(7)) ^ x) ^ x, u32(7)) == d
+}
+
+blake3_perm_idx: (i: u8): u8 {
+  p: [16]u8 = [16]u8{
+    u8(2), u8(6), u8(3), u8(10), u8(7), u8(0), u8(4), u8(13),
+    u8(1), u8(11), u8(12), u8(5), u8(9), u8(14), u8(15), u8(8)
+  }
+  i < u8(16) ? p[u32(i)] | i
+}
+
+// BLAKE3 message schedule permutation is bijective on 0..15.
+blake3_message_permutation_bijective: theorem (i: u8, j: u8) {
+  !(i < u8(16) && j < u8(16)) || (blake3_perm_idx(i) < u8(16) && (blake3_perm_idx(i) == blake3_perm_idx(j) ? i == j | true))
+}
+
+// BLAKE3 message schedule permutation decomposes into two disjoint 8-cycles: P^8 = id.
+blake3_message_permutation_order_eight: theorem (i: u8) {
+  i < u8(16) ? {
+    p1: u8 = blake3_perm_idx(i)
+    p2: u8 = blake3_perm_idx(p1)
+    p3: u8 = blake3_perm_idx(p2)
+    p4: u8 = blake3_perm_idx(p3)
+    p5: u8 = blake3_perm_idx(p4)
+    p6: u8 = blake3_perm_idx(p5)
+    p7: u8 = blake3_perm_idx(p6)
+    p8: u8 = blake3_perm_idx(p7)
+    p8 == i && p4 != i
+  } | true
+}
+
+blake3_init_invariants: theorem () {
+  st: hash.Blake3State = hash.blake3_init()
+  st.cv[0] == u32(0x6a09e667) && st.cv[7] == u32(0x5be0cd19) &&
+    st.block_len == u32(0) && st.blocks_compressed == u32(0) &&
+    st.chunk_counter == u64(0) && st.stack_len == u32(0)
+}
+
+main: (): i32 = 0
