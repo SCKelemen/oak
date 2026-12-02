@@ -1351,10 +1351,18 @@ const MaxInlineBytes = arm64MaxFrame
 // within the bound. One that would pass it stays the C backend's, which
 // holds a zero array in no bytes of the file, and a body that names it is
 // left to the C backend with it (docs/spec/94-assembler.md section 9,
-// "Bounds on what is laid out"). One mebibyte is twenty-two times the
-// largest table of the standard library (46,188 bytes), which is not a
-// zero table.
-const MaxTableBytes = 1 << 20
+// "Bounds on what is laid out").
+//
+// The bound is a limit of this layout and not of the language: a zero
+// table is written out in bytes, in the compiler and in the object. A
+// symbol of the zero-fill section, which takes no bytes of either, would
+// remove its reason. Until there is one the bound is 64 MiB, the largest
+// zero table measured to build: the compiler holds five bytes for each
+// byte of it, some 360 MB at the bound. Up to it every program is laid
+// out as it was, in every mode. Past it a build with a C backend leaves
+// the bodies that name the table to it, and a natively linked or verified
+// build, which has none, is refused with the array's size and the bound.
+const MaxTableBytes = 1 << 26
 
 // MaxArrayElements is the most elements of an array the lanes take: they
 // count an array in 32 bits. An index is checked in a 32-bit compare

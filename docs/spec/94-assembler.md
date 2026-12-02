@@ -8314,24 +8314,30 @@ does for any body outside the subset.
   A loop would lift the bound and is not here. It is new machine code: it
   needs a frame beyond 4,080 bytes to hold the local, and a verifier that
   reads a counted loop of stores as the zero value of the whole array.
-- **Zero tables** (`nativegen.MaxTableBytes`, 1,048,576 bytes for a
+- **Zero tables** (`nativegen.MaxTableBytes`, 67,108,864 bytes for a
   program). A table is built whole in the compiler and carried whole by
   the object, whether or not a lowered body reads it. A table whose
   elements are written out is as large as the source that spells it. A
   zero table, one with no initializer or an empty one, is not: its length
-  is one number. So the zero tables of a program are laid out in the order
-  they are declared while their bytes together stay within the bound. One
-  that would pass it is not laid out: nothing is allocated for it, the
-  object does not carry it, and a body that names it is left to the C
-  backend with the reason (`the zero table big of 16777216 bytes (the
-  lane lays out at most 1048576 bytes of zero tables)`). The C backend
-  keeps the array, in no bytes of the file. A program linked by the Oak
-  assembler has no C backend and is refused with the same reason. The
-  bound is twenty-two times the largest table of the standard library. At
-  the bound a build holds some 5 MB more than it does without the tables;
-  where there was no bound it held five bytes for each byte of an array,
-  four gigabytes for `big: [4294967296]u8` in a program whose `main` is
-  `42`.
+  is one number, and `big: [4294967296]u8` held four gigabytes in the
+  compiler for a program whose `main` is `42`. So the zero tables of a
+  program are laid out in the order they are declared while their bytes
+  together stay within the bound. The bound is a limit of this layout and
+  not of the language: a zero table is written out in bytes. A symbol of
+  the zero-fill section, which takes no bytes of the compiler or of the
+  file, would remove its reason, and is not here. Until then the bound is
+  64 MiB, the largest zero table measured to build: the compiler holds
+  five bytes for each byte of it, some 360 MB at the bound. Up to the
+  bound a program is laid out as it was, in every mode: a zero table of 2
+  MiB that `main` reads is proven and exits 42 under `--native`, under
+  `--link oak` and under `--verified`. Past it a zero table is not laid
+  out: nothing is allocated for it, the object does not carry it, and a
+  body that names it is left to the C backend with the reason (`the zero
+  table big of 67108865 bytes (the lane lays out at most 67108864 bytes
+  of zero tables)`). The C backend keeps the array, in no bytes of the
+  file. A program linked by the Oak assembler, or held to the verified
+  profile, has no C backend and is refused with the array's size and the
+  bound.
 - **The count of an array** (`nativegen.MaxArrayElements`, 4,294,967,295
   elements). The lanes count an array in 32 bits: an index is compared in
   32 bits against the length as a 32-bit constant, and an index of more

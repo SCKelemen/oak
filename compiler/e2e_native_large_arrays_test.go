@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -283,8 +284,11 @@ func TestNativeLargeTableIsNotLaidOut(t *testing.T) {
 
 // The bound is on the zero tables of a program together, in the order
 // they are declared: three of half the bound each, and the first two are
-// laid out. The body that reads the third is left to the C backend, and
-// the bodies that read the first two are lowered and proven.
+// laid out, which is the whole of the bound. The body that reads the third
+// is left to the C backend, and the bodies that read the first two are
+// lowered and proven. Each reads its table's first element: the lane
+// reaches a constant offset below 2^24 inside a table, which is less than
+// these tables are long.
 func TestNativeZeroTablesShareTheBound(t *testing.T) {
 	requireArm64Host(t)
 	half := int64(nativegen.MaxTableBytes / 2)
@@ -292,14 +296,13 @@ func TestNativeZeroTablesShareTheBound(t *testing.T) {
 second: [%[1]d]u8
 third: [%[1]d]u8
 
-one: (): u8 = first[%[2]d]
-two: (): u8 = second[%[2]d]
-three: (): u8 = third[%[2]d]
+one: (): u8 = first[0]
+two: (): u8 = second[0]
+three: (): u8 = third[0]
 
 main: (): i32 = (one() == u8(0) && two() == u8(0) && three() == u8(0)) ? 42 | 1
-`, half, half-1)
-	model, allocated, took := lowerLargeArrays(t, "tables", source)
-	declinedCheaply(t, "three zero tables", allocated, took)
+`, half)
+	model, _, _ := lowerLargeArrays(t, "tables", source)
 	laid := int64(0)
 	for _, table := range model.NativeData {
 		laid += int64(len(table.Bytes))
@@ -325,27 +328,31 @@ main: (): i32 = (one() == u8(0) && two() == u8(0) && three() == u8(0)) ? 42 | 1
 	}
 }
 
-// At the bound a zero table is laid out, and the body that reads it is
-// lowered natively and proven: the last element of a table of exactly
-// nativegen.MaxTableBytes bytes, of bytes and of words. A table whose
-// elements are written out is laid out past the bound too: the source
-// that spells it is its bound.
+// At the bound a zero table of words is laid out as one of bytes is
+// (TestNativeZeroTableInEveryMode), and a table whose elements are
+// written out does not count against the bound: declared before a zero
+// table of exactly nativegen.MaxTableBytes bytes, it leaves that table
+// laid out, and the body that reads both is lowered and proven. The source
+// that spells a written-out table is its bound.
 func TestNativeTableAtTheBoundIsLaidOutAndProven(t *testing.T) {
 	requireArm64Host(t)
-	words := nativegen.MaxTableBytes/8 + 1
+	bound := int64(nativegen.MaxTableBytes)
 	for _, c := range []struct {
 		name, source string
+		tables       int
 		bytes        int64
 	}{
-		{"bytes", fmt.Sprintf("big: [%d]u8\n\nmain: (): i32 = big[%d] == u8(0) ? 42 | 1\n", nativegen.MaxTableBytes, nativegen.MaxTableBytes-1), nativegen.MaxTableBytes},
-		{"words", fmt.Sprintf("big: [%d]u64\n\nmain: (): i32 = big[%d] == u64(0) ? 42 | 1\n", nativegen.MaxTableBytes/8, nativegen.MaxTableBytes/8-1), nativegen.MaxTableBytes},
-		{"a literal past the bound", fmt.Sprintf("big: [%d]u64 = %s\n\nmain: (): i32 = big[%d] == u64(%d) ? 42 | 1\n", words, literalOf("u64", words), words-1, (words-1)%250+1), int64(words) * 8},
+		{"words", fmt.Sprintf("big: [%d]u64\n\nmain: (): i32 = big[0] == u64(0) ? 42 | 1\n", bound/8), 1, bound},
+		{"a written-out table beside it", fmt.Sprintf("lit: [4]u8 = [4]u8{1, 2, 3, 4}\nbig: [%d]u8\n\nmain: (): i32 = (lit[3] == u8(4) && big[0] == u8(0)) ? 42 | 1\n", bound), 2, bound + 4},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			source := c.source
-			model, _, _ := lowerLargeArrays(t, "table", source)
-			if len(model.NativeData) != 1 || int64(len(model.NativeData[0].Bytes)) != c.bytes {
-				t.Fatalf("the object carries %d tables, want one of %d bytes", len(model.NativeData), c.bytes)
+			model, _, _ := lowerLargeArrays(t, "table", c.source)
+			carried := int64(0)
+			for _, table := range model.NativeData {
+				carried += int64(len(table.Bytes))
+			}
+			if len(model.NativeData) != c.tables || carried != c.bytes {
+				t.Fatalf("the object carries %d tables of %d bytes together, want %d of %d bytes", len(model.NativeData), carried, c.tables, c.bytes)
 			}
 			verdict, lowered := model.NativeVerdicts["main"]
 			if !lowered {
@@ -354,8 +361,124 @@ func TestNativeTableAtTheBoundIsLaidOutAndProven(t *testing.T) {
 			if verdict.Kind != asm.VerdictProven {
 				t.Errorf("main: want proven, got %s: %s", verdict.Kind, verdict.Message)
 			}
-			if code, abnormal := runNativeLane(t, "table", source); abnormal || code != 42 {
+			if code, abnormal := runNativeLane(t, "table", c.source); abnormal || code != 42 {
 				t.Errorf("the program exits with %d (abnormal exit: %v), want 42", code, abnormal)
+			}
+		})
+	}
+}
+
+// zeroTable is a program whose `main` reads one byte of a top-level array
+// of n bytes that nothing writes and that has no initializer.
+func zeroTable(n, index int64) string {
+	return fmt.Sprintf("big: [%d]u8\n\nmain: (): i32 = big[%d] == u8(0) ? 42 | 1\n", n, index)
+}
+
+// runLinkedByOak runs an executable the Oak assembler linked for this
+// host, a Mach-O on darwin and a static ELF on Linux, and returns its exit
+// status.
+func runLinkedByOak(t *testing.T, name string, image []byte) (int, bool) {
+	t.Helper()
+	switch runtime.GOOS {
+	case "darwin":
+		return runOakMachO(t, name, image)
+	case "linux":
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, image, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, code, abnormal := runE2EBinary(t, path)
+		return code, abnormal
+	}
+	t.Skipf("the Oak assembler links no executable for %s", runtime.GOOS)
+	return 0, false
+}
+
+// Up to nativegen.MaxTableBytes a zero table is laid out as it always was,
+// in every mode: with a C backend (`--native`), linked by the Oak
+// assembler (`--link oak`) and under the verified profile (`--verified`),
+// `main` is lowered and proven and the program exits 42. The bound is a
+// limit of the layout, which writes a zero table out in bytes, and not of
+// the language; it is the largest zero table measured to build. One byte
+// past it the table is not laid out and nothing is allocated for it: the
+// build with a C backend leaves `main` to it and the program still exits
+// 42, and the two builds that have none are refused with the array's size
+// and the bound.
+//
+// The smallest program reads its table's last byte. The two at the bound
+// read the first: the lane reaches a constant offset below 2^24 inside a
+// table and leaves a farther one to the C backend, whatever the bound.
+func TestNativeZeroTableInEveryMode(t *testing.T) {
+	requireArm64Host(t)
+	for _, c := range []struct {
+		name         string
+		bytes, index int64
+	}{
+		{"2 MiB", 2 << 20, 2<<20 - 1},
+		{"at the bound", nativegen.MaxTableBytes, 0},
+		{"one byte past the bound", nativegen.MaxTableBytes + 1, 0},
+	} {
+		source := zeroTable(c.bytes, c.index)
+		laid := c.bytes <= nativegen.MaxTableBytes
+		t.Run(c.name, func(t *testing.T) {
+			t.Run("native", func(t *testing.T) {
+				model, allocated, took := lowerLargeArrays(t, "table", source)
+				verdict, lowered := model.NativeVerdicts["main"]
+				if laid {
+					if len(model.NativeData) != 1 || int64(len(model.NativeData[0].Bytes)) != c.bytes {
+						t.Fatalf("the object carries %d tables, want one of %d bytes", len(model.NativeData), c.bytes)
+					}
+					if !lowered {
+						t.Fatalf("main was not lowered natively: %s", model.NativeFallbacks["main"])
+					}
+					if verdict.Kind != asm.VerdictProven {
+						t.Errorf("main: want proven, got %s: %s", verdict.Kind, verdict.Message)
+					}
+				} else {
+					declinedCheaply(t, c.name, allocated, took)
+					for _, table := range model.NativeData {
+						t.Errorf("the object carries %s, %d bytes: a zero table past the bound is not laid out", table.Name, len(table.Bytes))
+					}
+					if lowered {
+						t.Errorf("main was lowered natively (%s), want it left to the C backend", verdict.Kind)
+					}
+					if got, want := model.NativeFallbacks["main"], tableReason("big", c.bytes); got != want {
+						t.Errorf("main is left to the C backend with\n  %q, want\n  %q", got, want)
+					}
+				}
+				if code, abnormal := runNativeLane(t, "table", source); abnormal || code != 42 {
+					t.Errorf("the program exits with %d (abnormal exit: %v), want 42", code, abnormal)
+				}
+			})
+			for _, mode := range []struct {
+				name     string
+				verified bool
+			}{{"link oak", false}, {"verified", true}} {
+				t.Run(mode.name, func(t *testing.T) {
+					comp := New().WithSource("table.oak", source)
+					want := fmt.Sprintf("the global big is %d bytes of zeros that nothing writes, and the native lane lays out at most %d bytes of zero tables", c.bytes, nativegen.MaxTableBytes)
+					if mode.verified {
+						comp = comp.WithVerifiedProfile()
+						want = "left to the C backend: " + tableReason("big", c.bytes) + " (1): main"
+					}
+					var before, after runtime.MemStats
+					runtime.ReadMemStats(&before)
+					image, err := comp.EmitExecutable().Get()
+					runtime.ReadMemStats(&after)
+					if laid {
+						if err != nil {
+							t.Fatalf("a zero table within the bound must build: %v", err)
+						}
+						if code, abnormal := runLinkedByOak(t, "table", image); abnormal || code != 42 {
+							t.Errorf("the program exits with %d (abnormal exit: %v), want 42", code, abnormal)
+						}
+						return
+					}
+					declinedCheaply(t, c.name, after.TotalAlloc-before.TotalAlloc, 0)
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Errorf("the build answers\n  %v\nwant a refusal that says\n  %s", err, want)
+					}
+				})
 			}
 		})
 	}
