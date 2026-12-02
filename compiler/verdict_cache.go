@@ -45,7 +45,12 @@ const (
 	// equals (asm.cmpTerm), which the branch the lowering selects for it
 	// records. A verdict stored before may be evidence where the two
 	// sides now meet; none is read.
-	verdictCacheNamespace     = "verdict-cache-19-zero-order"
+	//
+	// 20: a pattern binder that shadows a local is the binder inside its
+	// arm only (asm.selectMatch). A verdict stored before judged machine
+	// code against a body read with the payload left in the outer local;
+	// none is read.
+	verdictCacheNamespace     = "verdict-cache-20-arm-binder"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
