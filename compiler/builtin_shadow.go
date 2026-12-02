@@ -6,6 +6,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -146,8 +147,25 @@ func shadowLayoutNamedFunctions(files []*ast.Program) {
 					id.Value = internal
 				}
 			},
+			tag: renamedRealization(renames),
 		}
 		visitor.walk(reflect.ValueOf(file), false)
+	}
+}
+
+// renamedRealization is the part of a rename that is no identifier: a
+// dispatch slot names its realization as a string
+// (docs/spec/93-simd.md section 6), and the slot follows the function it
+// names. The visitor hands a field tag's namespace over the same way, with
+// the token it was written at; a tag names no function and is left.
+func renamedRealization(renames map[string]string) func(name *string, at *token.Token) {
+	return func(name *string, at *token.Token) {
+		if at != nil {
+			return
+		}
+		if internal, renamed := renames[*name]; renamed {
+			*name = internal
+		}
 	}
 }
 
@@ -381,6 +399,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 				id.Value = internal
 			}
 		},
+		tag: renamedRealization(renames),
 	}
 	visitor.walk(reflect.ValueOf(root), false)
 	return diags
