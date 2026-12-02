@@ -46,9 +46,10 @@ what was lowered, the forms that are `emitted-only` with the bodies they
 were seen in, and the forms only one target has. The third writes the
 lists. The lists are never edited by hand.
 
-The census does not run the verifier and builds no solver. It takes
-seven to eight minutes for the two targets, 35 minutes of processor time,
-and holds 1.7 GB at its peak, which is why it runs on request.
+The census does not run the verifier and builds no solver. For the two
+targets it takes seven to eleven minutes, by how busy the host is, 35 to
+40 minutes of processor time, and up to 1.9 GB at its peak, which is why
+it runs on request.
 
 ## What is lowered, and where the forms are read
 
