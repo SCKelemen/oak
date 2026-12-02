@@ -467,3 +467,50 @@ func TestRecordLiteralStatementEvaluatesItsFields(t *testing.T) {
 		t.Fatalf("a division by zero in a field must trap")
 	}
 }
+
+// A name, a parameter list and a result are the declaration of a function,
+// and an empty list followed by `->` is one: `z: () -> u32 = seven` declares
+// a function z whose body is not a u32, and the binding of that type is
+// written with parentheses (docs/spec/10-syntax.md section 3). The grammar
+// has both readings of those words, so the mismatch says how the binding is
+// written; which reading the form is to have is the specification's to say.
+func TestFunctionValueBodyOfAFunctionWithNoParameterNamesTheBinding(t *testing.T) {
+	const seven = "seven: (): u32 = u32(7)\n"
+	cases := []struct {
+		name    string
+		program string
+		help    bool
+	}{
+		{"in a body", seven + "main: (): i32 {\n  z: () -> u32 = seven\n  i32_bits_u32(z())\n}\n", true},
+		{"at package level", seven + "z: () -> u32 = seven\nmain: (): i32 = i32_bits_u32(z())\n", true},
+		{"with the result after a colon", seven + "main: (): i32 {\n  z: (): u32 = seven\n  i32_bits_u32(z())\n}\n", true},
+		{"a body of another type", "main: (): i32 {\n  z: () -> u32 = true\n  i32_bits_u32(z())\n}\n", false},
+		{"a function of another result", seven + "main: (): i32 {\n  z: () -> u8 = seven\n  i32(z())\n}\n", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := New().WithSource("binding.oak", c.program).Check().Get()
+			var rejected *DiagnosticError
+			if !errors.As(err, &rejected) {
+				t.Fatalf("want a diagnostic rejection, got %v", err)
+			}
+			for _, d := range rejected.Diagnostics {
+				if string(d.Code) != "OAK-T1101" || !strings.Contains(d.Message, "function z: expected return type") {
+					continue
+				}
+				helped := false
+				for _, advice := range d.Advice {
+					if strings.Contains(advice.Message, "`z: (() -> u32) = ...`") {
+						helped = true
+					}
+				}
+				if helped != c.help {
+					t.Fatalf("the mismatch names the binding = %v, want %v: %v", helped, c.help, d.Advice)
+				}
+				return
+			}
+			t.Fatalf("no mismatch for z among: %v", err)
+		})
+	}
+	statementFormLanes(t, "a binding in parentheses", seven+"main: (): i32 {\n  z: (() -> u32) = seven\n  i32_bits_u32(z())\n}\n", 7)
+}

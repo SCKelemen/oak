@@ -495,7 +495,9 @@ runs the hiding programs, so they keep running.
 
 A binding whose type is a function type with no parameter is written with
 parentheses, `z: (() -> u32) = f`: `z: () -> u32 = f` is the declaration of
-a function `z`, as a name, a parameter list and a result always are.
+a function `z`, as a name, a parameter list and a result always are. Its
+body `f` is a function and no `u32`, so it is refused (`OAK-T1101`), and
+the diagnostic says how the binding is written.
 
 ### Variadic trailing parameters
 

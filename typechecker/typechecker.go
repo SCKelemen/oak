@@ -6110,6 +6110,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			// drop[u8], not by its symbol (docs/spec/15-diagnostics.md
 			// section 4).
 			tc.addCodedError(whereValueEnds(stmt.Body, bodyType, stmt), CodeTypeMismatch, "function %s: expected return type %s, got %s", tc.SourceSpellingOfName(stmt.Name.Value), returnType, bodyType)
+			tc.helpFunctionTypeBinding(stmt, bodyType, returnType)
 		}
 	} else if !tc.alignmentAssignable(bodyType, returnType) {
 		// The declared fact on a returned view or span is a claim about
