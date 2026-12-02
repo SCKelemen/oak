@@ -107,14 +107,14 @@ var specializedDeclarationFields = map[string]string{
 	"NativeBacked":    "set by the native backend, after checking",
 	"Exported":        "an instance is not part of its package's exported surface (docs/spec/92-ffi.md section 2.9)",
 	"Opaque":          "as Exported",
-	"Kernel":          "a generic kernel is refused",
+	"Kernel":          "a generic kernel is refused (OAK-T1008)",
 	"Operator":        "a generic operator is refused",
 	"ExportSymbol":    "export of a generic template is refused (OAK-F0109)",
 	"Effects":         "rebuilt",
 	"EffectsDeclared": "carried",
 	"Forbids":         "rebuilt",
-	"Laws":            "laws on a generic function are refused",
-	"Dispatch":        "dispatch on a generic function is refused",
+	"Laws":            "laws on a generic function are refused (OAK-T1008)",
+	"Dispatch":        "dispatch on a generic function is refused (OAK-T1008)",
 	"Lowering":        "set by the protocol projection only",
 }
 

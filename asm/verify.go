@@ -14077,10 +14077,14 @@ func (x *pathExecutor) spanRegionAt(state *symbolicState, addr int64) (frameSpan
 }
 
 // verifyOnlyNames reports name among OAK_VERIFY_ONLY's comma-separated
-// unit names (one solver build verifies several bodies under trace).
+// unit names (one solver build verifies several bodies under trace). An
+// entry names a unit by its internal name or by the spelling a verdict
+// line prints (ast.SourceSpelling): the spelling selects every unit that
+// prints it, the internal name exactly one.
 func verifyOnlyNames(only, name string) bool {
+	spelled := ast.SourceSpelling(name)
 	for _, each := range strings.Split(only, ",") {
-		if strings.TrimSpace(each) == name {
+		if each = strings.TrimSpace(each); each == name || each == spelled {
 			return true
 		}
 	}
