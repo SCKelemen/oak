@@ -26,7 +26,11 @@ func invocationsOf(program *ast.Program) []*ast.InvocationExpression {
 	var walk func(reflect.Value)
 	walk = func(v reflect.Value) {
 		switch v.Kind() {
-		case reflect.Interface, reflect.Pointer:
+		case reflect.Interface:
+			if !v.IsNil() {
+				walk(v.Elem())
+			}
+		case reflect.Pointer:
 			if v.IsNil() {
 				return
 			}

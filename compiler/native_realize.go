@@ -182,9 +182,8 @@ func (s *realizationSearch) realizeOne(fn *ast.FunctionStatement, current map[st
 // markRealizationCalls marks the calls of the arm64 instruction functions
 // in a realization as calls of the library (ast.CallLibrary). A realization
 // is written by the search and parsed here, and the checker never types it:
-// its calls carry no mark, and a stage that asks the mark (as the effect
-// analysis and the C emitter do, and as the native lane's readers are to)
-// would not know them. The search writes `arm64.` for the library and for
+// its calls carry no mark, and a stage that asks the mark would not know
+// them. The search writes `arm64.` for the library and for
 // nothing else (nativegen.RealizationTemplates), whatever the function's
 // parameters are called: under a parameter named `arm64` the realization
 // `arm64.cnt32(arm64)` is still the instruction of the parameter. So the

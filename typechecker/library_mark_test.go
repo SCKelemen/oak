@@ -214,7 +214,7 @@ f: (x: u32): u32 {
 Slot: type = | Has: Arm | Empty
 f: (x: u32): u32 {
   y: u32 = arm64.rev32(arm64.rev32(x))
-  s: Slot = Slot.Has(Arm.Big)
+  s: Slot = .Has(Arm.Big)
   s ?
     | .Has(arm64) => arm64.rev32(y)
     | .Empty => arm64.rev32(y)
