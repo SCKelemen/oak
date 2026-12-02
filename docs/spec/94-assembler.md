@@ -2971,8 +2971,9 @@ proof and cannot make one. With both, the solver shards 19, 20 and 24
 in 248 s, 502 s, 625 s and 85 s, and the library's census is unchanged.
 `asm.TestSpanReadAllowanceFailsClosed` holds the first.
 
-**One body, one verdict text (2026-12-02; `asm/loops.go`
-`impliesEqualDepth`, `asm/verify.go` `blastEqual`, `asm/bdd.go`).** The
+**One body, one verdict text (2026-12-02; `asm/race.go`
+`raceSmallest`, `asm/loops.go` `impliesEqualDepth`, `asm/verify.go`
+`blastEqual`, `asm/bdd.go`).** The
 verifier's verdict for a body, its kind and its text, is a function of
 the body and the compiler, not of the scheduler. The bit level runs
 several variable orders over the same terms at once, and two things
@@ -2999,9 +3000,15 @@ order lowers the ceiling, each runs to its own budget, and the charge is
 the largest diagram, as before. The cost is that an order past the
 winner's size is stopped at that size and not at once.
 
-Not covered: a mismatch's text still names the counterexample of
-whichever order found one first, and the prover's own decisions
-(`asm/theorem.go`) keep their order and node count.
+The three races of the verifier go through one function
+(`asm/race.go`, `raceSmallest`): the implications of a loop proof, the
+equality of a straight-line body, and that equality again under the
+escalated budget, where an order waiting for a processor still runs, to
+the size of the smallest diagram that has decided. So a mismatch names
+one counterexample for one body, that of the smallest deciding diagram.
+
+Not covered: the prover's own decisions (`asm/theorem.go`) keep their
+race, their order and their node count.
 `TestBitLevelVerdictTextIsOneText` and
 `TestImplicationChargeDoesNotFollowTheScheduler` hold the two.
 

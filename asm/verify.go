@@ -31,11 +31,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -13711,31 +13709,15 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// order, and a body that is small under some order is decided in that
 	// order's time.
 	blasters := equalityBlasters(names, params, asmTerm, oakTerm)
-	var stop atomic.Bool
-	type attempt struct {
-		verdict  Verdict
-		exceeded bool
+	// The verdict is that of the smallest deciding diagram, whichever
+	// order finished first (raceSmallest): a mismatch names one
+	// counterexample for one body.
+	decideUnder := func(_ int, bl *blaster) (Verdict, bool) {
+		verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
+		return verdict, !exceeded
 	}
-	results := make(chan attempt, len(blasters))
-	// A racer that panics, here or under the escalated budget below, answers
-	// as an order that did not decide, and its panic continues on this
-	// goroutine when the function returns, where a command reports it
-	// (internal/ice).
-	var crash ice.Relay
-	defer crash.Rethrow()
-	for _, bl := range blasters {
-		bl.bdd.stop = &stop
-		go func(bl *blaster) {
-			defer crash.Catch(func() { results <- attempt{exceeded: true} })
-			verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
-			results <- attempt{verdict, exceeded}
-		}(bl)
-	}
-	for range blasters {
-		if a := <-results; !a.exceeded {
-			stop.Store(true)
-			return a.verdict
-		}
+	if verdict, _, decided := raceSmallest(blasters, 0, decideUnder); decided {
+		return verdict
 	}
 	// Past the budget under every order: a case split on the largest
 	// branch, each case decided with the branches it settles pruned
@@ -13757,32 +13739,15 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// count share processors without deciding sooner, and each holds a
 	// diagram of up to the escalated budget: six orders at sixteen million
 	// nodes held fifteen gigabytes and swapped a 7 GB host for an hour. An
-	// order waiting for a processor starts unless another has decided.
+	// order waiting for a processor still runs, to the size of the smallest
+	// diagram that has decided (raceSmallest).
 	if budget := escalatedNodeBudget(); budget > 0 && termSize(asmTerm, map[*term]int{})+termSize(oakTerm, map[*term]int{}) <= escalationTermNodes {
-		var stopEscalated atomic.Bool
 		escalated := equalityBlasters(names, params, asmTerm, oakTerm)
-		escalatedResults := make(chan attempt, len(escalated))
-		processors := make(chan struct{}, runtime.GOMAXPROCS(0))
 		for _, bl := range escalated {
-			go func(bl *blaster) {
-				defer crash.Catch(func() { escalatedResults <- attempt{exceeded: true} })
-				processors <- struct{}{}
-				defer func() { <-processors }()
-				if stopEscalated.Load() {
-					escalatedResults <- attempt{exceeded: true}
-					return
-				}
-				bl.withBudget(budget)
-				bl.bdd.stop = &stopEscalated
-				verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
-				escalatedResults <- attempt{verdict, exceeded}
-			}(bl)
+			bl.withBudget(budget)
 		}
-		for range escalated {
-			if a := <-escalatedResults; !a.exceeded {
-				stopEscalated.Store(true)
-				return a.verdict
-			}
+		if verdict, _, decided := raceSmallest(escalated, runtime.GOMAXPROCS(0), decideUnder); decided {
+			return verdict
 		}
 	}
 	if abstractCalls {
