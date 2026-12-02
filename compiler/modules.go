@@ -1758,6 +1758,16 @@ func declarationsOf(file *packageFile) []ast.Statement {
 // collectDeclarations builds the export table and the rename map.
 func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 	seen := map[string]string{}
+	if pkg.IsRoot {
+		// A function of the root with a body, spelled like a layout query,
+		// takes its internal name in every file of the root, and the
+		// queries keep theirs (compiler/builtin_shadow.go).
+		roots := make([]*ast.Program, 0, len(pkg.Files))
+		for _, file := range pkg.Files {
+			roots = append(roots, file.Root)
+		}
+		shadowLayoutNamedFunctions(roots)
+	}
 	for _, file := range pkg.Files {
 		// A parameter or a local of function type spelled like a builtin is
 		// what a call of the name means in its function, in any package

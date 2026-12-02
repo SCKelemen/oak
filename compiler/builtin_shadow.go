@@ -66,13 +66,90 @@ func builtinShadowRename(stmt ast.Statement) string {
 
 // calledLikeBuiltin reports whether some stage would read a plain call of
 // this name as a builtin, so that a callable of the name takes the internal
-// spelling. bodied is a function with an Oak body. The layout queries are
-// written with a type argument (`size_of[T]()`), and a plain call of a
-// function with a body was always that function in every stage; the C
-// backend still takes a plain call of an extern binding, or of a binding of
-// function type, spelled like one for the query.
+// spelling. bodied is a function of the package with an Oak body. The
+// layout queries are written with a type argument (`size_of[T]()`), which
+// a call of a function is not, so such a function and the query each keep
+// their form: the function takes the internal spelling by a walk of its
+// own, which leaves the queries alone (shadowLayoutNamedFunctions), and
+// not with the names that take a builtin's name whole.
 func calledLikeBuiltin(name string, bodied bool) bool {
 	return typechecker.CallBuiltinName(name) || (!bodied && typechecker.LayoutQueryName(name))
+}
+
+// layoutNamedFunction reports a function of a package, with an Oak body,
+// that is spelled like a layout query.
+func layoutNamedFunction(stmt ast.Statement) (string, bool) {
+	fn, isFunction := stmt.(*ast.FunctionStatement)
+	if !isFunction || fn.Name == nil || fn.Receiver != nil || fn.Body == nil || fn.ExternSymbol != "" {
+		return "", false
+	}
+	return fn.Name.Value, typechecker.LayoutQueryName(fn.Name.Value)
+}
+
+// shadowLayoutNamedFunctions renames the functions of the root package
+// that have a body and are spelled like a layout query, `size_of`,
+// `align_of` or `offset_of`: the declaration and every use of the name in
+// the files given, which are the files of the root, except the callee of a
+// query, the name before a type argument in `size_of[T]()`.
+//
+// The checker read a plain call of such a function as the function, and
+// several stages after it read the callee's spelling: the C backend wrote
+// the marker of a query nobody recorded, which the C compiler refused, the
+// discipline analysis and the borrow checker left the call out of what
+// they follow, and the interpreter answered the query. A function that
+// called itself through the name passed `oak vet`. Under the internal
+// spelling every stage has a function, and the query keeps its name
+// (docs/spec/83-modules.md section 3.4).
+func shadowLayoutNamedFunctions(files []*ast.Program) {
+	renames := map[string]string{}
+	for _, file := range files {
+		if file == nil {
+			continue
+		}
+		for _, stmt := range file.Statements {
+			if name, layoutNamed := layoutNamedFunction(stmt); layoutNamed {
+				renames[name] = ast.BuiltinShadowName(name)
+			}
+		}
+	}
+	if len(renames) == 0 {
+		return
+	}
+	for _, file := range files {
+		if file == nil {
+			continue
+		}
+		// The callees of the queries first: a query is a call whose callee
+		// is the name applied to a type argument.
+		queries := map[*ast.Identifier]bool{}
+		finder := &syntaxVisitor{
+			expr: func(slot reflect.Value) {
+				call, isCall := slot.Interface().(*ast.InvocationExpression)
+				if !isCall {
+					return
+				}
+				applied, isApplied := call.Function.(*ast.IndexExpression)
+				if !isApplied || applied.Dot {
+					return
+				}
+				if callee, named := applied.Left.(*ast.Identifier); named {
+					queries[callee] = true
+				}
+			},
+		}
+		finder.walk(reflect.ValueOf(file), false)
+		visitor := &syntaxVisitor{
+			ident: func(id *ast.Identifier, label bool) {
+				if label || queries[id] {
+					return
+				}
+				if internal, renamed := renames[id.Value]; renamed {
+					id.Value = internal
+				}
+			},
+		}
+		visitor.walk(reflect.ValueOf(file), false)
+	}
 }
 
 // holdsFunction reports whether a binding of this annotation and
@@ -292,6 +369,7 @@ func shadowBuiltinFunctions(root *ast.Program) []*diagnostic.Diagnostic {
 	}
 	diags = append(diags, constructorNamesInBodies(root)...)
 	shadowCallableBinders(root)
+	shadowLayoutNamedFunctions([]*ast.Program{root})
 	if len(renames) == 0 {
 		return diags
 	}
