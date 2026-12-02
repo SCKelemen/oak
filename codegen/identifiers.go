@@ -458,6 +458,11 @@ func cIdent(name string) string {
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
 		name = user
 	}
+	// An instance of a generic function is the value its spelling names
+	// (ast.InstanceName).
+	if spelling, isInstance := ast.InstanceNamed(name); isInstance {
+		name = spelling
+	}
 	// A name the spelling changed is held to the reserved spellings like
 	// any other, whoever made it up: the spelling of a name that begins
 	// with a character outside ASCII begins with an underscore.
@@ -579,6 +584,12 @@ func cSymbolAt(packageName, name string, further int) string {
 	// program's spelling gives.
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
 		name = user
+	}
+	// An instance of a generic function is compiled under a name no
+	// program can write (ast.InstanceName); its C name is the one its
+	// spelling gives, `oak_same_u32` for `same` at `u32`.
+	if spelling, isInstance := ast.InstanceNamed(name); isInstance {
+		name = spelling
 	}
 	// What is reserved is judged on the spelling (cSpelling). A name the
 	// spelling changed is held to it whoever made the name up, as in
