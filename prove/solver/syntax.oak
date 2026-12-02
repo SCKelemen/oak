@@ -227,7 +227,9 @@ Raw: type = struct {
   protos_at: u32,
   nprotos: u32,
   globals: u32,
-  nglobals: u32
+  nglobals: u32,
+  skipped_at: u32,
+  nskipped: u32
 }
 
 raw_layout: (rx: []u32): Raw {
@@ -253,6 +255,10 @@ raw_layout: (rx: []u32): Raw {
   // global declarations among them: a list (tree.oak PS_GLOBALS).
   globals: u32 = rx[u32(13)]
   nglobals: u32 = rx[u32(14)]
+  // The names of the declarations the parser skipped follow the protocols
+  // (tree.oak px_write_table).
+  skipped_at: u32 = protos_at + nprotos * u32(20)
+  nskipped: u32 = rx[u32(15)]
   Raw {
     strings_at: strings_at,
     pool_at: pool_at,
@@ -272,7 +278,9 @@ raw_layout: (rx: []u32): Raw {
     protos_at: protos_at,
     nprotos: nprotos,
     globals: globals,
-    nglobals: nglobals
+    nglobals: nglobals,
+    skipped_at: skipped_at,
+    nskipped: nskipped
   }
 }
 
@@ -339,6 +347,24 @@ raw_find_function: (rx: []u32, raw: Raw, name: u32): u32 {
   }
   found
 }
+
+// raw_skipped: whether a top-level declaration the parser skipped
+// (tree.oak px_recover) has this name. The program declares it, outside
+// the subset: a call to it is refused, never taken for the builtin of
+// that spelling (a generic `is_nan[T]` is not the float intrinsic).
+raw_skipped: (rx: []u32, raw: Raw, name: u32): Bool {
+  found: Bool = false
+  i: u32 = 0
+  while i < raw.nskipped && !found {
+    found = rx[raw.skipped_at + i] == name
+    i = i + u32(1)
+  }
+  found
+}
+
+// raw_declared: whether the program declares a function of this name,
+// parsed or skipped; a builtin's spelling means the builtin only when not.
+raw_declared: (rx: []u32, raw: Raw, name: u32): Bool = raw_find_function(rx, raw, name) != NONE || raw_skipped(rx, raw, name)
 
 raw_find_record: (rx: []u32, raw: Raw, name: u32): u32 {
   found: u32 = NONE
@@ -1578,6 +1604,10 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
         } | {
           nm: Name16 = rs_name(rx, raw, name)
           fcode: u32 = float_intrinsic_code(nm)
+          // A declaration the parser skipped keeps its name from the
+          // builtins below (raw_skipped); the Go serializer refuses a call
+          // to a generic or otherwise unserializable function alike.
+          raw_skipped(rx, raw, name) ? { sr_fail(s, w, u32(202)) } | {
           (is_name(nm, u64(0x77656976), u64(0), u32(4)) || is_name(nm, u64(0x6E617073), u64(0), u32(4))) ? {
             // view(&local): an alias of an array symbol's leaves; span(&local)
             // the same alias, writable (word b = 1): the lowering writes
@@ -1648,7 +1678,7 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
                 }
               }
             }
-          } } } }
+          } } } } }
         }
       }
     }
@@ -2204,7 +2234,7 @@ step_block_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
             e: u32 = rn_a(rx, raw, stmt)
             is_match: Bool = e != NONE && rn_kind(rx, raw, e) == RAW_MATCH
             // assert(c): a trap obligation, not a value.
-            is_assert: Bool = e != NONE && rn_kind(rx, raw, e) == RAW_CALL && rn_c(rx, raw, e) == u32(1) && rn_kind(rx, raw, rn_a(rx, raw, e)) == RAW_IDENT && is_name(rs_name(rx, raw, rn_a(rx, raw, rn_a(rx, raw, e))), u64(0x747265737361), u64(0), u32(6)) && raw_find_function(rx, raw, rn_a(rx, raw, rn_a(rx, raw, e))) == NONE
+            is_assert: Bool = e != NONE && rn_kind(rx, raw, e) == RAW_CALL && rn_c(rx, raw, e) == u32(1) && rn_kind(rx, raw, rn_a(rx, raw, e)) == RAW_IDENT && is_name(rs_name(rx, raw, rn_a(rx, raw, rn_a(rx, raw, e))), u64(0x747265737361), u64(0), u32(6)) && !raw_declared(rx, raw, rn_a(rx, raw, rn_a(rx, raw, e)))
             is_assert ? {
               w[at + u32(8)] = BS_ASSERT
               sr_push_typed(s, w, rl_item(rx, raw, rn_b(rx, raw, e), u32(0)), f, sr_bool_type(s, w))

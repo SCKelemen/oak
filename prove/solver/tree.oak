@@ -24,6 +24,12 @@
 // each: name, tag, payload type), the nodes (8 words each: kind, a, b, c,
 // d, value low, value high), and the lists. Every function of the file is
 // in the table; the driver writes the theorem's index into the header.
+// After the protocols come the names of the top-level declarations the
+// parser skipped (px_recover; header word 15 their count): such a
+// declaration still claims its name, and the serializer refuses a call to
+// it rather than take a builtin of the same spelling (syntax.oak
+// raw_skipped), as the Go serializer refuses a call to a generic function
+// (asm/syntax.go function).
 package main
 
 // Token kinds (token/token.go's, renumbered).
@@ -296,7 +302,7 @@ par_layout_for: (n: u32): Par {
     skips_at: skips_at,
     laws_at: laws_at,
     total: state_at + PX_STATE_WORDS,
-    out_total: RAW_HEADER + cap_strings * u32(2) + cap_pool + cap_types * u32(4) + cap_funcs * u32(8) + cap_params * u32(4) + cap_records * u32(4) + cap_fields * u32(4) + cap_adts * u32(4) + cap_variants * u32(4) + cap_nodes * u32(8) + cap_lists + PX_PROTOS * PROTO_WORDS,
+    out_total: RAW_HEADER + cap_strings * u32(2) + cap_pool + cap_types * u32(4) + cap_funcs * u32(8) + cap_params * u32(4) + cap_records * u32(4) + cap_fields * u32(4) + cap_adts * u32(4) + cap_variants * u32(4) + cap_nodes * u32(8) + cap_lists + PX_PROTOS * PROTO_WORDS + cap_skips,
     cap_tokens: cap_tokens,
     cap_strings: cap_strings,
     cap_pool: cap_pool,
@@ -983,8 +989,9 @@ ppool_push: (p: Par, w: [*]u32, b: u32): () {
   }
 }
 
-// px_intern interns the source bytes [start, start + n): one id per text.
-px_intern: (p: Par, w: [*]u32, src: []u32, start: u32, n: u32): u32 {
+// px_find_string: the id of the interned string with the source bytes
+// [start, start + n), or NONE.
+px_find_string: (p: Par, w: [*]u32, src: []u32, start: u32, n: u32): u32 {
   count: u32 = pst(p, w, PS_NSTRINGS)
   found: u32 = NONE
   i: u32 = 0
@@ -1001,6 +1008,13 @@ px_intern: (p: Par, w: [*]u32, src: []u32, start: u32, n: u32): u32 {
     } | { }
     i = i + u32(1)
   }
+  found
+}
+
+// px_intern interns the source bytes [start, start + n): one id per text.
+px_intern: (p: Par, w: [*]u32, src: []u32, start: u32, n: u32): u32 {
+  count: u32 = pst(p, w, PS_NSTRINGS)
+  found: u32 = px_find_string(p, w, src, start, n)
   found == NONE ? {
     count >= p.cap_strings ? { px_fail(p, w, u32(257)) } | {
       at: u32 = p.strings_at + count * u32(2)
@@ -2806,7 +2820,9 @@ step_quant_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
 // declaration built, and goes on at the next declaration, a token at the
 // start of a line. Only the theorems that need what was skipped stay
 // outside: a theorem skipped itself is reported with its reason, and one
-// that calls or names a skipped declaration is refused by the serializer.
+// that calls or names a skipped declaration is refused by the serializer,
+// which reads the names the skips claim from the table (px_write_table),
+// a builtin of the same spelling included (syntax.oak raw_skipped).
 
 // The state words a top-level statement may advance, which px_recover
 // restores: the accumulator, the tables of what a declaration adds, and
@@ -2906,8 +2922,17 @@ px_copy: (w: [*]u32, from_at: u32, out: [*]u32, to_at: u32, n: u32): u32 {
   to_at + n
 }
 
+// skip_name: the name the i-th skipped declaration claims, the interned
+// string of its first token when that is an identifier (`is_nan[T]: ...`
+// claims is_nan), else NONE. A name no parsed node interned is the name of
+// no call or identifier, and is NONE too.
+skip_name: (p: Par, w: [*]u32, src: []u32, i: u32): u32 {
+  t: u32 = parse_skip_token(p, w, i)
+  tok_kind(p, w, t) == T_IDENT ? { px_find_string(p, w, src, tok_start(p, w, t), tok_len(p, w, t)) } | { NONE }
+}
+
 // px_write_table writes the raw table into out from out_at: the word count.
-px_write_table: (p: Par, w: [*]u32, out: [*]u32, out_at: u32): u32 {
+px_write_table: (p: Par, w: [*]u32, src: []u32, out: [*]u32, out_at: u32): u32 {
   nstrings: u32 = pst(p, w, PS_NSTRINGS)
   npool: u32 = (pst(p, w, PS_POOL) + u32(3)) / u32(4)
   ntypes: u32 = pst(p, w, PS_NTYPES)
@@ -2934,7 +2959,9 @@ px_write_table: (p: Par, w: [*]u32, out: [*]u32, out_at: u32): u32 {
   out[out_at + u32(12)] = pst(p, w, PS_NPROTOS)
   out[out_at + u32(13)] = pst(p, w, PS_GLOBALS)
   out[out_at + u32(14)] = pst(p, w, PS_NGLOBALS)
-  k: u32 = 15
+  nskips: u32 = pst(p, w, PS_NSKIPS)
+  out[out_at + u32(15)] = nskips
+  k: u32 = 16
   while k < RAW_HEADER {
     out[out_at + k] = u32(0)
     k = k + u32(1)
@@ -2954,7 +2981,13 @@ px_write_table: (p: Par, w: [*]u32, out: [*]u32, out_at: u32): u32 {
   // The protocols section (docs/spec/125-verification.md section 2a):
   // per protocol PROTO_WORDS words, after the lists.
   at = px_copy(w, p.protos_at, out, at, pst(p, w, PS_NPROTOS) * PROTO_WORDS)
-  at - out_at
+  // The names the skipped declarations claim, one word each.
+  i: u32 = 0
+  while i < nskips {
+    out[at + i] = skip_name(p, w, src, i)
+    i = i + u32(1)
+  }
+  at + nskips - out_at
 }
 
 // adt_has_variant: whether a declared sum type (by name) has the variant.
@@ -3031,7 +3064,7 @@ lower_qualified_variants: (p: Par, w: [*]u32): () {
 
 // px_table_words: the raw table's size in words, before it is written.
 px_table_words: (p: Par, w: [*]u32): u32 {
-  RAW_HEADER + pst(p, w, PS_NSTRINGS) * u32(2) + (pst(p, w, PS_POOL) + u32(3)) / u32(4) + pst(p, w, PS_NTYPES) * u32(4) + pst(p, w, PS_NFUNCS) * u32(8) + pst(p, w, PS_NPARAMS) * u32(4) + pst(p, w, PS_NRECORDS) * u32(4) + pst(p, w, PS_NFIELDS) * u32(4) + pst(p, w, PS_NADTS) * u32(4) + pst(p, w, PS_NVARIANTS) * u32(4) + pst(p, w, PS_NNODES) * u32(8) + pst(p, w, PS_NLISTS) + pst(p, w, PS_NPROTOS) * PROTO_WORDS
+  RAW_HEADER + pst(p, w, PS_NSTRINGS) * u32(2) + (pst(p, w, PS_POOL) + u32(3)) / u32(4) + pst(p, w, PS_NTYPES) * u32(4) + pst(p, w, PS_NFUNCS) * u32(8) + pst(p, w, PS_NPARAMS) * u32(4) + pst(p, w, PS_NRECORDS) * u32(4) + pst(p, w, PS_NFIELDS) * u32(4) + pst(p, w, PS_NADTS) * u32(4) + pst(p, w, PS_NVARIANTS) * u32(4) + pst(p, w, PS_NNODES) * u32(8) + pst(p, w, PS_NLISTS) + pst(p, w, PS_NPROTOS) * PROTO_WORDS + pst(p, w, PS_NSKIPS)
 }
 
 // parse_source lexes and parses a source file (n bytes, four per word)
@@ -3051,7 +3084,7 @@ parse_source: (p: Par, w: [*]u32, src: []u32, n: u32, out: [*]u32, out_at: u32, 
   }
   px_failed(p, w) ? { } | { lower_qualified_variants(p, w) }
   (!px_failed(p, w) && px_table_words(p, w) > out_cap) ? { px_fail(p, w, u32(298)) } | { }
-  px_failed(p, w) ? { u32(0) } | { px_write_table(p, w, out, out_at) }
+  px_failed(p, w) ? { u32(0) } | { px_write_table(p, w, src, out, out_at) }
 }
 
 parse_reason: (p: Par, w: [*]u32): u32 = pst(p, w, PS_FAILED)
