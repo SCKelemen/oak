@@ -109,3 +109,76 @@ main: (): i32 {
 		}
 	}
 }
+
+// The serializer written in Oak read `arm64.<member>(x)` as the arm64
+// instruction by the library's spelling alone (prove/solver/syntax.oak
+// instruction_code). A binding of the name shadows the library
+// (docs/spec/92-ffi.md section 2): over a local or a parameter `arm64` of
+// a record type, `arm64.rev32(x)` calls the program's rev32 by uniform
+// call syntax. `--solver self` and the default ladder's enumeration in Oak
+// refuted the claim and decided what the instruction would give. The
+// serializer now refuses such a call (reason 110, a call through a
+// member), and the Go ladder, which reads the call the checker rewrote,
+// decides the claim and refutes its twin.
+func TestOakLibraryNameBoundByTheProgram(t *testing.T) {
+	for _, test := range []struct{ name, src string }{
+		{"local", `Arm: type = struct { v: u32 }
+
+rev32: (a: Arm, x: u32): u32 = x + u32(1)
+
+f: (x: u32): u32 {
+  arm64: Arm = Arm { v: 0 }
+  arm64.rev32(x)
+}
+
+holds: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+fails: theorem () { f(u32(1)) == u32(16777216) }
+
+main: (): i32 = i32_bits_u32(f(u32(41)))
+`},
+		{"parameter", `Arm: type = struct { v: u32 }
+
+clz32: (a: Arm, x: u32): u32 = x + a.v
+
+f: (arm64: Arm, x: u32): u32 = arm64.clz32(x)
+
+holds: theorem (x: u8) { f(Arm { v: 2 }, u32(x)) == u32(x) + u32(2) }
+fails: theorem () { f(Arm { v: 2 }, u32(1)) == u32(31) }
+
+main: (): i32 = i32_bits_u32(f(Arm { v: 2 }, u32(40)))
+`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "bound.oak")
+			if err := os.WriteFile(path, []byte(test.src), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if code, out := oak(t, "run", path); code != 42 {
+				t.Fatalf("the program exits %d, not 42 (its own function):\n%s", code, out)
+			}
+			rows := func(text string) map[string]string {
+				lines := map[string]string{}
+				for _, line := range strings.Split(text, "\n") {
+					if fields := strings.Fields(line); len(fields) >= 2 && strings.HasSuffix(fields[1], ":") && fields[0] != "oak" {
+						lines[strings.TrimSuffix(fields[1], ":")] = line
+					}
+				}
+				return lines
+			}
+			_, text := oak(t, "prove", "--solver", "self", "--cross", "none", path)
+			got := rows(text)
+			for _, name := range []string{"holds", "fails"} {
+				if !strings.HasPrefix(got[name], "open ") || !strings.Contains(got[name], "(reason 110)") {
+					t.Errorf("--solver self: want %s open with reason 110, got %q in:\n%s", name, got[name], text)
+				}
+			}
+			for _, mode := range [][]string{{"--cross", "none"}, nil} {
+				_, text := oak(t, append(append([]string{"prove"}, mode...), path)...)
+				got := rows(text)
+				if !strings.HasPrefix(got["holds"], "decided ") || !strings.HasPrefix(got["fails"], "refuted ") {
+					t.Errorf("%v: want holds decided and fails refuted, got %q and %q in:\n%s", mode, got["holds"], got["fails"], text)
+				}
+			}
+		})
+	}
+}

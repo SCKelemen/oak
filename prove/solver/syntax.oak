@@ -1576,12 +1576,34 @@ step_quant_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u3
   }
 }
 
+// sr_program_binds: whether the program binds the name where function f
+// is serialized: a local, a parameter or a binder of f, a global
+// declaration, or a function, parsed or skipped (raw_declared). A binding
+// shadows a library of the same spelling (docs/spec/92-ffi.md section 2;
+// typechecker checkLibraryInvocation): over a local `arm64: Arm`,
+// `arm64.rev32(x)` calls the program's rev32, by uniform call syntax or as
+// Arm's method, not the instruction.
+sr_program_binds: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, f: u32, name: u32): Bool {
+  global: Bool = false
+  i: u32 = 0
+  while i < raw.nglobals && !global {
+    g: u32 = rl_item(rx, raw, raw.globals, i)
+    global = rn_kind(rx, raw, g) == RAW_VARDECL && rn_a(rx, raw, g) == name
+    i = i + u32(1)
+  }
+  global || sr_find_symbol(s, w, f, name) != NONE || raw_declared(rx, raw, name)
+}
+
 step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32, phase: u32): () {
   fnode: u32 = rn_a(rx, raw, node)
   args: u32 = rn_b(rx, raw, node)
   nargs: u32 = rn_c(rx, raw, node)
   phase == u32(0) ? {
-    instr: u32 = instruction_code(rx, raw, fnode, nargs)
+    // `arm64.<member>(x)` is the instruction only where the program binds
+    // no `arm64` (sr_program_binds); otherwise it is a call through a
+    // member, which the serializer does not take (reason 110 below).
+    named: u32 = instruction_code(rx, raw, fnode, nargs)
+    instr: u32 = (named != NONE && sr_program_binds(s, w, rx, raw, f, rn_a(rx, raw, rn_a(rx, raw, fnode)))) ? { NONE } | { named }
     instr != NONE ? {
       w[at + u32(5)] = instr % u32(65536)
       w[at + u32(6)] = instr / u32(65536)
