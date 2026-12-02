@@ -2,6 +2,7 @@ package regressions
 
 import (
 	"fmt"
+	"hash"
 	"hash/fnv"
 	"math/rand/v2"
 	"reflect"
@@ -32,6 +33,9 @@ type twin struct {
 	// Source is the twin's text and Note what was rewritten, for the
 	// message of a difference.
 	Source, Note string
+	// Second is the text of a second file, for a twin that is two files
+	// of one package.
+	Second string
 }
 
 // twinRewrites are the rewrites of the transformations, by name. Each
@@ -49,6 +53,15 @@ var twinRewrites = map[string]func(s *twinSource, draw *rand.Rand) (text, note, 
 	TwinLocalFunction: func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.unusedInBody(false) },
 	TwinLocalGeneric:  func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.unusedInBody(true) },
 	TwinPackageUnused: func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.unusedInPackage() },
+	TwinHoist:         func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinHoist) },
+	TwinInline:        func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinInline) },
+	TwinAsMatch:       func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinAsMatch) },
+	TwinAsConditional: func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinAsConditional) },
+	TwinBlockTail:     func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinBlockTail) },
+	TwinWhileLayout:   func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinWhileLayout) },
+	TwinWhileBraces:   func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinWhileBraces) },
+	TwinRemoveUnused:  func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinRemoveUnused) },
+	TwinParentheses:   func(s *twinSource, _ *rand.Rand) (string, string, string) { return s.edited(TwinParentheses) },
 }
 
 // makeTwins rewrites the source of a program by each transformation that
@@ -69,22 +82,67 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 	path.Write([]byte(program))
 	made := map[string]string{}
 	for _, transformation := range twinTransformations {
-		text, note, why := twinRewrites[transformation.Name](s, rand.New(rand.NewPCG(seed, path.Sum64())))
+		var text, second, note, why string
+		switch steps := twinComposed[transformation.Name]; {
+		case steps != nil:
+			text, note, why = twinCompose(transformation.Name, source, steps, seed, path.Sum64())
+		case transformation.Name == TwinSplit:
+			text, second, note, why = s.split()
+		default:
+			text, note, why = twinRewrites[transformation.Name](s, rand.New(rand.NewPCG(seed, path.Sum64())))
+		}
 		switch {
 		case why != "":
 		case text == source:
 			why = "the rewrite is the program as it stands"
-		case made[text] != "":
-			why = "the same text as its twin under " + made[text]
+		case twinSameTree[transformation.Name] > 1 && !twinDrawn(seed, path.Sum64(), transformation.Name):
+			why = fmt.Sprintf("it has the tree of its original, and is built for one program in %d", twinSameTree[transformation.Name])
+		case made[text+"\x00"+second] != "":
+			why = "the same text as its twin under " + made[text+"\x00"+second]
 		}
 		if why != "" {
 			none[transformation.Name] = why
 			continue
 		}
-		made[text] = transformation.Name
-		twins = append(twins, twin{Transformation: transformation.Name, Source: text, Note: note})
+		made[text+"\x00"+second] = transformation.Name
+		twins = append(twins, twin{Transformation: transformation.Name, Source: text, Note: note, Second: second})
 	}
 	return twins, none
+}
+
+// twinDrawn reports whether the seed draws a program, by the hash of its
+// path, for a transformation that is applied to a sample: one program in
+// twinSampleOne, and other programs for another transformation.
+func twinDrawn(seed, path uint64, transformation string) bool {
+	name := fnv.New64a()
+	name.Write([]byte(transformation))
+	return rand.New(rand.NewPCG(seed^name.Sum64(), path)).IntN(twinSampleOne) == 0
+}
+
+// twinCompose applies transformations one after the other, each to what
+// the one before made, for the programs the seed draws.
+func twinCompose(name, source string, steps []string, seed, path uint64) (text, note, none string) {
+	if !twinDrawn(seed, path, name) {
+		return "", "", fmt.Sprintf("not among the programs the seed draws for it, one in %d", twinSampleOne)
+	}
+	text = source
+	var notes []string
+	for _, step := range steps {
+		s, err := readTwinSource(text)
+		if err != nil {
+			return "", "", err.Error()
+		}
+		next, said, why := twinRewrites[step](s, rand.New(rand.NewPCG(seed, path)))
+		if why != "" || next == text {
+			continue
+		}
+		text = next
+		notes = append(notes, step+": "+said)
+	}
+	if len(notes) < 2 {
+		return "", "", "fewer than two of its transformations apply to the program"
+	}
+	return text, strings.Join(notes, "\n"), ""
 }
 
 // twinUnread starts the reason of a program the suite could not read at
@@ -114,6 +172,23 @@ type twinSource struct {
 	// imports says that the program imports a package.
 	imports bool
 	visited map[twinVisited]bool
+
+	// What the transformations that rewrite bodies read (twins_body_test.go).
+	// blocks, matches and whiles are the blocks, the matches and the loops
+	// of the bodies, in the order of the source: they are read while the
+	// tree is as it was written, and not after.
+	blocks  []*ast.BlockStatement
+	matches []*ast.MatchExpression
+	whiles  []*ast.WhileStatement
+	// bodies are the bodies of the functions of the package.
+	bodies []ast.Expression
+	// declared counts the functions and bindings of the package under a
+	// name, of every kind, and scalars holds the result of a function of
+	// the package when it is a number or a Bool.
+	declared map[string]int
+	scalars  map[string]string
+	// plans are the edits of those transformations, by name.
+	plans map[string]*twinPlan
 }
 
 // twinVisited is a node of the tree the walk has been at.
@@ -148,8 +223,13 @@ type twinStatement struct {
 	// label names it in a note, and printed is its tree as the tree prints
 	// it, with what the rendering leaves out.
 	label, printed string
+	// shape is its tree by what the nodes are and hold, and by nothing of
+	// how they were spelled (twinShape).
+	shape uint64
 	// line is the line of its first token, 1-based.
 	line int
+	// clause marks the package clause.
+	clause bool
 	// pinned marks a package clause and an import, which stay where they
 	// are. ordered marks a declaration that keeps its place among the
 	// others so marked: a binding, whose initializer may read a constant
@@ -224,6 +304,7 @@ func readTwinSource(text string) (s *twinSource, err error) {
 	s = &twinSource{
 		text: text, at: map[int]int{}, names: map[string]*twinName{}, spelled: map[int]string{},
 		types: map[string]bool{}, visited: map[twinVisited]bool{},
+		declared: map[string]int{}, scalars: map[string]string{}, plans: map[string]*twinPlan{},
 	}
 	for tokens := scanner.New(text); ; {
 		tok := tokens.NextToken()
@@ -306,12 +387,14 @@ func (s *twinSource) name(spelling string) *twinName {
 // look reads the tree of the program as it was written.
 func (s *twinSource) look(program *ast.Program) {
 	for _, statement := range program.Statements {
-		entry := twinStatement{label: twinLabel(statement), printed: twinPrinted(statement)}
+		entry := twinStatement{label: twinLabel(statement), printed: twinPrinted(statement), shape: twinShape(statement)}
 		if first, found := twinFirstToken(reflect.ValueOf(statement)); found {
 			entry.line = first.Line
 		}
 		switch statement.(type) {
-		case *ast.PackageStatement, *ast.ImportStatement:
+		case *ast.PackageStatement:
+			entry.pinned, entry.clause = true, true
+		case *ast.ImportStatement:
 			entry.pinned = true
 		case *ast.FunctionStatement, *ast.ADTType, *ast.InterfaceType:
 		default:
@@ -323,6 +406,7 @@ func (s *twinSource) look(program *ast.Program) {
 	for i, statement := range program.Statements {
 		s.visit(reflect.ValueOf(statement), nil, "", twinWalk{scope: root, statement: i})
 	}
+	s.plan()
 }
 
 // twinLabel names a declaration: by its name when it has one.
@@ -352,6 +436,81 @@ func twinPrinted(statement ast.Statement) string {
 	return printed + ": " + statement.String()
 }
 
+// twinShape renders a node of the tree by what its nodes are and what they
+// hold: the names, the operators and the values of the literals, in the
+// order of the fields, and nothing of where a node stands or which tokens
+// spelled it. Two ways to write one tree have one shape: a block in braces
+// and by indentation, a conditional with positional branches and with the
+// patterns `true` and `false` (the tree prints those two differently, a
+// Boolean by the token it was read from). The shape is given as a hash.
+func twinShape(node any) uint64 {
+	shape := fnv.New64a()
+	twinShapeOf(reflect.ValueOf(node), shape, map[twinVisited]bool{})
+	return shape.Sum64()
+}
+
+func twinShapeOf(v reflect.Value, shape hash.Hash64, visited map[twinVisited]bool) {
+	switch v.Kind() {
+	case reflect.Interface:
+		if v.IsNil() {
+			shape.Write([]byte("-"))
+			return
+		}
+		twinShapeOf(v.Elem(), shape, visited)
+	case reflect.Pointer:
+		at := twinVisited{v.Pointer(), v.Type()}
+		if v.IsNil() || visited[at] {
+			shape.Write([]byte("-"))
+			return
+		}
+		visited[at] = true
+		twinShapeOf(v.Elem(), shape, visited)
+	case reflect.Struct:
+		node := v.Type()
+		if node == twinTokenType || node.PkgPath() != twinASTPackage {
+			return
+		}
+		fmt.Fprintf(shape, "%s(", node.Name())
+		for i := range v.NumField() {
+			field := node.Field(i)
+			// Cache and NotType are the interpreter's, written while a
+			// program runs.
+			if !field.IsExported() || field.Name == "Cache" || field.Name == "NotType" {
+				continue
+			}
+			fmt.Fprintf(shape, "%s:", field.Name)
+			twinShapeOf(v.Field(i), shape, visited)
+			shape.Write([]byte(" "))
+		}
+		shape.Write([]byte(")"))
+	case reflect.Slice, reflect.Array:
+		if v.Type().Elem() == twinTokenType {
+			return
+		}
+		shape.Write([]byte("["))
+		for i := range v.Len() {
+			twinShapeOf(v.Index(i), shape, visited)
+			shape.Write([]byte(","))
+		}
+		shape.Write([]byte("]"))
+	case reflect.Map:
+		for _, key := range twinKeys(v) {
+			fmt.Fprintf(shape, "%v=", key)
+			twinShapeOf(v.MapIndex(key), shape, visited)
+		}
+	case reflect.String:
+		fmt.Fprintf(shape, "%q", v.String())
+	case reflect.Bool:
+		fmt.Fprintf(shape, "%t", v.Bool())
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		fmt.Fprintf(shape, "%d", v.Int())
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		fmt.Fprintf(shape, "%d", v.Uint())
+	case reflect.Float32, reflect.Float64:
+		fmt.Fprintf(shape, "%g", v.Float())
+	}
+}
+
 // twinWalk is where in the tree the walk stands.
 type twinWalk struct {
 	// inBody: inside a function. inModule: inside a nested module, whose
@@ -359,6 +518,9 @@ type twinWalk struct {
 	// function. opaque names a construct whose names are not rewritten.
 	inBody, inModule, generic bool
 	opaque                    string
+	// theorem: inside a theorem, whose body `oak prove` reads and the
+	// transformations of bodies leave as it is written.
+	theorem bool
 	// scope holds what the bodies around have declared so far.
 	scope *twinScope
 	// statement is the place of the declaration of the package the walk
@@ -429,9 +591,22 @@ func (s *twinSource) visit(v reflect.Value, holder reflect.Type, field string, w
 			return
 		}
 		s.declaration(node, &walk)
-		switch node.(type) {
-		case *ast.FunctionStatement, *ast.FunctionLiteral, *ast.MatchArm, *ast.QuantifierExpression, *ast.BlockStatement:
+		switch n := node.(type) {
+		case *ast.FunctionStatement, *ast.FunctionLiteral, *ast.MatchArm, *ast.QuantifierExpression:
 			walk.scope = &twinScope{outer: walk.scope}
+		case *ast.BlockStatement:
+			walk.scope = &twinScope{outer: walk.scope}
+			if walk.inBody && !walk.theorem {
+				s.blocks = append(s.blocks, n)
+			}
+		case *ast.MatchExpression:
+			if walk.inBody && !walk.theorem {
+				s.matches = append(s.matches, n)
+			}
+		case *ast.WhileStatement:
+			if walk.inBody && !walk.theorem {
+				s.whiles = append(s.whiles, n)
+			}
 		}
 		s.visit(v.Elem(), holder, field, walk)
 	case reflect.Struct:
@@ -522,6 +697,9 @@ func (s *twinSource) declaration(node any, walk *twinWalk) {
 		if n.Name == nil {
 			return
 		}
+		if !walk.inBody && !walk.inModule && walk.opaque == "" {
+			s.declared[n.Name.Value]++
+		}
 		name := s.name(n.Name.Value)
 		switch {
 		case walk.opaque != "":
@@ -537,6 +715,15 @@ func (s *twinSource) declaration(node any, walk *twinWalk) {
 			name.inPackage++
 		}
 	case *ast.FunctionStatement:
+		if !walk.inBody && walk.opaque == "" && n.Body != nil && !n.Theorem {
+			s.bodies = append(s.bodies, n.Body)
+		}
+		if n.Name != nil && !walk.inBody && !walk.inModule && walk.opaque == "" && n.Receiver == nil {
+			s.declared[n.Name.Value]++
+			if result, named := n.ReturnType.(*ast.Identifier); named && (twinNumbers[result.Value] || result.Value == "Bool") {
+				s.scalars[n.Name.Value] = result.Value
+			}
+		}
 		if n.Name != nil {
 			name := s.name(n.Name.Value)
 			plain := n.Receiver == nil && !n.Theorem && n.ExternSymbol == "" && !n.AsmBacked && !n.NativeBacked &&
@@ -569,6 +756,7 @@ func (s *twinSource) declaration(node any, walk *twinWalk) {
 			}
 		}
 		walk.generic = walk.generic || len(n.TypeParams) > 0
+		walk.theorem = walk.theorem || n.Theorem
 		walk.inBody = true
 	}
 }
@@ -1115,4 +1303,67 @@ func (s *twinSource) append(added string, declarations int) (text, none string) 
 		return "", "the program with the declarations added does not read back as its declarations and the new ones"
 	}
 	return text, ""
+}
+
+// split cuts the program in two files of one package. Files are a storage
+// spelling of a package, not a semantic boundary: all package-level
+// declarations of all files share one package scope
+// (docs/spec/83-modules.md section 2), and an import serves every file
+// (section 3.3). The second file holds the declarations from the middle
+// on, in the order they had, so the two files read one after the other are
+// the program as it was written. They are functions, types and interfaces:
+// the cut moves down past the last declaration that keeps its place among
+// the others, since what the specification says of a binding's order it
+// says of one file (docs/spec/60-effects-allocation.md section 10a). Both
+// files begin with the package clause: the program's own, or `package
+// main`, which a file of the root package without a clause is.
+func (s *twinSource) split() (first, second, note, none string) {
+	before, segments, none := s.segments()
+	if none != "" {
+		return "", "", "", none
+	}
+	cut := (len(s.statements) + 1) / 2
+	// A file of the root package that has no clause is `package main`
+	// (section 2): the two files say so, each at its top.
+	clause, written := "package main\n\n", false
+	for i, statement := range s.statements {
+		if (statement.pinned || statement.ordered) && i >= cut {
+			cut = i + 1
+		}
+		if statement.clause {
+			if strings.ContainsAny(statement.label, "[ ") || i != 0 {
+				return "", "", "", "a package clause the suite does not copy"
+			}
+			clause, written = "package "+statement.label+"\n\n", true
+		}
+	}
+	if cut < 1 || cut >= len(s.statements) {
+		return "", "", "", "no cut leaves functions, types and interfaces alone for a second file"
+	}
+	first = before + strings.Join(segments[:cut], "")
+	if !written {
+		first = clause + first
+	}
+	second = clause + strings.Join(segments[cut:], "")
+
+	// The two files read back as the declarations of the program, in order.
+	was := s.printed()
+	one, err := twinReread(first)
+	if err != nil {
+		return "", "", "", "the first file does not read back: " + err.Error()
+	}
+	two, err := twinReread(second)
+	if err != nil {
+		return "", "", "", "the second file does not read back: " + err.Error()
+	}
+	if !written && len(one) > 0 {
+		one = one[1:]
+	}
+	if len(two) > 0 {
+		two = two[1:]
+	}
+	if !slices.Equal(slices.Concat(one, two), was) {
+		return "", "", "", "the two files do not read back as the declarations of the program"
+	}
+	return first, second, fmt.Sprintf("in a second file: the declarations from %s on", s.statements[cut].label), ""
 }
