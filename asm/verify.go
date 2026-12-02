@@ -13927,11 +13927,16 @@ func blastEqual(bl *blaster, fn *Function, names []string, asmTerm, oakTerm, dom
 		}
 		return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (bit %d differs): asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), i, asmTerm.eval(env), oakTerm.eval(env), asmTerm, oakTerm)}, false
 	}
-	order := ""
-	if bl.grouped {
-		order = ", " + bl.label
+	// The verdict's text does not name the variable order or its diagram's
+	// size: the orders run together and the first to decide stops the
+	// others, so which order that is, and how many nodes it had built,
+	// follow the scheduler and not the body. One body has one text
+	// (docs/spec/94-assembler.md, "One body, one verdict text"); the order
+	// and the count are a trace line.
+	if os.Getenv("OAK_VERIFY_TRACE") != "" || os.Getenv("OAK_NATIVE_TIMING") != "" {
+		fmt.Fprintf(os.Stderr, "verify %s: the bit level decided under the order %q in %d BDD nodes\n", fn.Name, bl.label, len(bl.bdd.nodes))
 	}
-	return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level (%d-bit result, %d BDD nodes%s)%s", fn.Name, width, len(bl.bdd.nodes), order, note)}, false
+	return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body at the bit level (%d-bit result)%s", fn.Name, width, note)}, false
 }
 
 // collectParams gathers every parameter name a term mentions. Widths come

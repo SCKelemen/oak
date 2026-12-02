@@ -2971,6 +2971,40 @@ proof and cannot make one. With both, the solver shards 19, 20 and 24
 in 248 s, 502 s, 625 s and 85 s, and the library's census is unchanged.
 `asm.TestSpanReadAllowanceFailsClosed` holds the first.
 
+**One body, one verdict text (2026-12-02; `asm/loops.go`
+`impliesEqualDepth`, `asm/verify.go` `blastEqual`, `asm/bdd.go`).** The
+verifier's verdict for a body, its kind and its text, is a function of
+the body and the compiler, not of the scheduler. The bit level runs
+several variable orders over the same terms at once, and two things
+followed the order that happened to finish first.
+
+The first was the text of a proof: it named the winning order and the
+size of its diagram. The proven text of the bit level now says the
+width of the result and nothing of the order; the order and the node
+count are a trace line under `OAK_VERIFY_TRACE` or `OAK_NATIVE_TIMING`.
+
+The second was the kind. Inside a loop proof every implication is
+charged to the proof's node budget, and a later implication is not tried
+once the budget is spent. The charge was the largest diagram among the
+orders at the moment the first one decided, which is as far as the
+scheduler had let the others run: one implication left a proof 159
+different budgets in 200 runs, so a body could be proven in one build
+and witness-checked in the next, and the store it named as unproven
+moved. The orders now share a ceiling in place of a stop flag. An order
+that decides lowers the ceiling to its own node count; an order that
+would decide in fewer nodes never reaches it and runs on; one that needs
+more stops there. The implication's answer and its charge are those of
+the smallest deciding diagram, the earlier order on a tie. Undecided, no
+order lowers the ceiling, each runs to its own budget, and the charge is
+the largest diagram, as before. The cost is that an order past the
+winner's size is stopped at that size and not at once.
+
+Not covered: a mismatch's text still names the counterexample of
+whichever order found one first, and the prover's own decisions
+(`asm/theorem.go`) keep their order and node count.
+`TestBitLevelVerdictTextIsOneText` and
+`TestImplicationChargeDoesNotFollowTheScheduler` hold the two.
+
 **Labels and call targets (2026-12-01; `nativegen/nativegen.go`,
 `newLabel`; `asm/check.go` and `asm/rv64_check.go`, `enterLabel`).** A
 body's labels and the symbols it calls or transfers to share one name

@@ -25,6 +25,7 @@ package asm
 import (
 	"fmt"
 	"io"
+	"math"
 	"math/bits"
 	"os"
 	"reflect"
@@ -7087,15 +7088,31 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 	if cb := componentBlaster(names, widths, premise, a, b); cb != nil && !verifyOff("components") {
 		blasters = append(blasters, cb)
 	}
-	var stop atomic.Bool
-	type attempt struct{ holds, decided bool }
+	// The orders run together, and what the implication answers and what
+	// it costs the proof must not follow the scheduler: the proof's budget
+	// decides whether a later implication is tried at all, so a charge
+	// that moved with the scheduler made one body proven in one build and
+	// witness-checked in the next (docs/spec/94-assembler.md, "One body,
+	// one verdict text"). An order that decides lowers the shared ceiling
+	// to its own node count. An order that would decide in fewer nodes
+	// never reaches the ceiling and runs on; one that needs more stops
+	// there. The implication's answer and its charge are those of the
+	// smallest deciding diagram, the earlier order on a tie, whichever
+	// order ran first.
+	var ceiling atomic.Int64
+	ceiling.Store(math.MaxInt64)
+	type attempt struct {
+		order          int
+		holds, decided bool
+		nodes          int
+	}
 	results := make(chan attempt, len(blasters))
 	// A racer that panics answers as an order that did not decide, and its
 	// panic continues on this goroutine once every racer has answered, where
 	// a command reports it (internal/ice).
 	var crash ice.Relay
-	for _, bl := range blasters {
-		bl.bdd.stop = &stop
+	for order, bl := range blasters {
+		bl.bdd.ceiling = &ceiling
 		if budget != nil {
 			// One implication spends no more than the proof has left: the
 			// shared budget bounds the diagrams as they grow, not only the
@@ -7108,29 +7125,42 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 				bl.bdd.budget = budget.remaining
 			}
 		}
-		go func(bl *blaster) {
-			defer crash.Catch(func() { results <- attempt{} })
+		go func(order int, bl *blaster) {
+			defer crash.Catch(func() { results <- attempt{order: order} })
 			holds, decided := impliesEqualUnder(bl, premise, a, b, width)
-			results <- attempt{holds, decided}
-		}(bl)
+			nodes := len(bl.bdd.nodes)
+			if decided {
+				for {
+					held := ceiling.Load()
+					if int64(nodes) >= held || ceiling.CompareAndSwap(held, int64(nodes)) {
+						break
+					}
+				}
+			}
+			results <- attempt{order, holds, decided, nodes}
+		}(order, bl)
 	}
 	holds, decided = false, false
+	best := attempt{}
 	for range blasters {
-		// The first order to finish decides; the rest stop at their next
-		// node, and every racer has returned before its diagram is read.
-		if r := <-results; r.decided && !decided {
-			holds, decided = r.holds, true
-			stop.Store(true)
+		// Every racer has returned before its diagram is read.
+		r := <-results
+		if r.decided && (!decided || r.nodes < best.nodes || (r.nodes == best.nodes && r.order < best.order)) {
+			best, holds, decided = r, r.holds, true
 		}
 	}
 	crash.Rethrow()
 	if budget != nil {
-		// The decision cost the proof its largest diagram: undecided ones
-		// near the per-decision budget exhaust the proof's in a few tries.
-		spent := 0
-		for _, bl := range blasters {
-			if n := len(bl.bdd.nodes); n > spent {
-				spent = n
+		// The decision cost the proof its smallest deciding diagram, or,
+		// undecided, its largest: undecided ones near the per-decision
+		// budget exhaust the proof's in a few tries. Undecided, no order
+		// lowered the ceiling, so each ran to its own end.
+		spent := best.nodes
+		if !decided {
+			for _, bl := range blasters {
+				if n := len(bl.bdd.nodes); n > spent {
+					spent = n
+				}
 			}
 		}
 		budget.remaining -= spent
