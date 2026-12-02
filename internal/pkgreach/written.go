@@ -229,11 +229,11 @@ func written() []Cell {
 				packageFile("geo", cAbs, run+"u32_bits_i32(i32(c_abs(c.Int(-42))))"))},
 		}},
 
-		// The symbol the checker gives an instance of the root's generic
-		// function is a name of the flat program too.
+		// An instance of the root's generic function stands in the flat
+		// program under a name no source can write (docs/spec/20-types.md
+		// section 11.2): the spelling of its symbol names nothing.
 		{Kind: "instance of a generic function of the root", Position: "callee, by its symbol", Programs: []Program{
 			{Role: "reach",
-				Left: "builds and gives 42: an instance's symbol can be written, and is found once the root has made the instance",
 				Files: two(
 					rootFile(importGeo, "pick[T]: (a: T, b: u32): u32 = b + u32(40)", "first: (): u32 = pick(u32(1), u32(0))", "main: (): i32 = i32_bits_u32(geo.late(u8(1)) + first() - u32(40))"),
 					packageFile("geo", "pub late[T]: (x: T): u32 = pick_u32(u32(1), u32(2))"))},
