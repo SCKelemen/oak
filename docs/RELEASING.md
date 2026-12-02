@@ -44,7 +44,11 @@ gh workflow run release.yml --ref specification
 
 Leave the tag input empty. The run uploads both archives and their checksums
 as workflow artifacts. Each ARM64 host extracts its archive into a temporary
-directory and uses that compiler to build and run the standard-library ring
+directory, checks the CLI surfaces (`oak version`, `oak list std`,
+`oak doc bytes`, `oak prove --json`, `oak lsp --help`, `oak help environment`,
+`oak help exit-codes`, and that `oak build --verified` refuses an unproven body
+even when a tampered `.verdict` cache entry claims it was proven), and uses that
+compiler to build and run the standard-library ring
 example with the C backend, native backend, Oak linker, and WASI target. It
 also executes a Core Wasm loop and runs Oak's own solver on all nine rows of
 the Quantum example. Each host uses the extracted compiler to prove a theorem with the bundled
