@@ -1,0 +1,33 @@
+// A function a helper declares in its body is the helper's alone: `f`
+// calls the package's `pick` after it has called the helper, and the
+// program exits 21. The audit of the compiler's name tables on 2026-12-01
+// found the built program exiting 22 on the C lane and the native lane,
+// where `oak prove` decided the theorem that says 21: the inliner spliced
+// the helper's body into `f` with its `pick` under that name, and the call
+// of `pick` after it found the helper's.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrite-passes/inline_splices_local_fn.oak
+// frontend: accept
+// build: exit 21
+// sanitize: clean
+// native: exit 21
+// prove: decided twenty_one
+pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  pick(u32(1), u32(2))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+
+twenty_one: theorem () { f() == u32(21) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

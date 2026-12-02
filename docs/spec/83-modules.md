@@ -726,7 +726,13 @@ rule sees it as the type's own package, and a distinct position per node, so
 position-keyed records never alias. This is the same mechanism as tag-driven
 codec derivation (`71-codecs.md`), generalized: Haskell's `deriving` and
 Rust's `#[derive]` without a new syntax axis. Generated helper names carry
-the reserved `__`, so they cannot collide with user identifiers.
+the reserved `__`, so they cannot collide with user identifiers. A helper's
+own parameters and locals (`a`, `b`, `v`, `dst`, `h`, `ok`) are plain
+names, and a helper is a function of the package, where a parameter may
+not be spelled like a declaration in scope (`OAK-T1003`): one that the
+program declares a function or a binding under takes the reserved
+`__drv_<name>`, so that `v: u32 = 7` beside a `derive.hash` is the program
+it reads as (`90-backend.md` §17).
 ### 6.7 Generic packages
 
 A package may declare parameters after its name and is then a template that

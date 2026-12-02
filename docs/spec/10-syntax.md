@@ -305,7 +305,13 @@ find: (v: [*]u32, want: u32): u32 {
   the block's value: `c ? { return e } | {}; rest; tail` is
   `c ? { e } | { rest; tail }` (the `try` lowering's move, §2d). A guard
   clause therefore costs one branch, no flag. Statements after a return in
-  its own block are unreachable and dropped.
+  its own block are unreachable and dropped. The rest of the block keeps
+  what its names mean under the arm it now stands in: a binder of that arm
+  spelled like a name the rest reads or declares takes a spelling of the
+  lowering's first, and a function declared in the rest is read like any
+  other statement, its own name, its parameters and the names its body
+  reads (`90-backend.md` §17). After `o ? .None => { return 0 } | .Some(k)
+  => { }`, a declared `use: (): u32 = k` reads the package's `k`.
 - Expression operands evaluate in source order. If an operand returns, the
   function exits with its value. Earlier operand effects are visible and
   later operands are skipped. This applies to calls, aggregate elements and
@@ -1211,6 +1217,14 @@ Lowering: the checker records the callee of each bound infix expression,
 and an elaboration pass after type checking rewrites it into the ordinary
 invocation, so the borrow checker, discipline, lowering, both backends,
 and the interpreter never see an operator (`compiler/operators.go`). The
+bound function is the package's, whatever a body binds under its name:
+`a + b` under a function `add` declared in the body, or under a binder
+`add` of an arm, a quantifier or a literal, is the package's `add(a, b)`,
+since the operator names the function and the function's spelling is not
+written where the operator stands. A binder of a body that is spelled like
+a bound function and has that operator in its scope is given a spelling
+of the compiler's before the program is checked (`90-backend.md` §17), so
+neither the checker nor the rewrite finds it. The
 declared operator properties of `docs/notes/ml-feedback-2026-09.md` item
 7.3 (`associative`, `commutative`, `neutral`) are a later refinement over
 these bindings and are not part of this section.

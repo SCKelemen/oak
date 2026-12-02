@@ -1192,7 +1192,7 @@ func boundaryProgram(t *testing.T, source string, tamper func(*ast.Program)) (*t
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, seams := inlineHelpers(tree.Root, nil, func(*ast.InvocationExpression, string) bool { return true })
+	_, seams := inlineHelpers(tree.Root, nil, func(*ast.InvocationExpression, string) bool { return true }, nil)
 	if len(seams) == 0 {
 		t.Fatalf("nothing was inlined\n%s", source)
 	}
@@ -1336,7 +1336,7 @@ main: (): i32 = 0
 	if in.candidates["double"] == nil {
 		t.Fatal("double is no candidate")
 	}
-	scope := collectCallerScope(caller)
+	scope := collectCallerScope(caller, true)
 	scope.types["y"] = double.Parameters[0].Type // the mistake: y is a u32
 	in.inlineBlock(caller.Body.(*ast.BlockExpression).Block, scope, resultUse(caller))
 	tc := typechecker.NewWithPlatformSizes(object.NewEnvironment(), 64, 64)

@@ -28,8 +28,8 @@ const (
 // elaboration. The resulting tree is subsequently typechecked like any other
 // program, and the typed boundaries of the calls it inlined (the seams) are
 // then held to the declared types (inlineSeamFailures).
-func optimizeBeforeSpecialization(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) (OptimizationReport, []inlineSeam) {
-	decisions, seams := inlineHelpers(program, protocols, allows)
+func optimizeBeforeSpecialization(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool, moved *movedNames) (OptimizationReport, []inlineSeam) {
+	decisions, seams := inlineHelpers(program, protocols, allows, moved)
 	return optimizationReport(decisions), seams
 }
 
