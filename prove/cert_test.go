@@ -1062,11 +1062,14 @@ main: (): i32 = 0
 					t.Fatalf("check %s: %v, want a diagnostic of the front end that contains %q", tc.Name, err, tc.Detail)
 				}
 				comp = comp.WithGeneratedSource()
-				// A case that is rejected for something other than a reserved name (a type declared
-				// twice, a value of another type in a field) is rejected as a file oak wrote as well,
-				// with the diagnostic its header names. It has no model either way, so there is no
-				// theorem to certify, and the sweep counts it apart.
-				if _, err := comp.Check().Get(); tc.Detail != "" && errors.As(err, &diagnostics) && strings.Contains(err.Error(), tc.Detail) {
+				// A case is rejected for something other than a reserved name where its header names
+				// another code than compiler.CodeReservedIdentifier: a type declared twice, a value of
+				// another type in a field. Such a case is rejected as a file oak wrote as well, with
+				// the diagnostic its header names. It has no model either way, so there is no
+				// theorem to certify, and the sweep counts it apart. A case whose header names the
+				// reserved identifier's code is never counted apart: generated source lifts that
+				// refusal, so the case has a model there, and the sweep fails below if it has none.
+				if _, err := comp.Check().Get(); tc.Detail != "" && tc.Detail != compiler.CodeReservedIdentifier && errors.As(err, &diagnostics) && strings.Contains(err.Error(), tc.Detail) {
 					withoutModel++
 					continue
 				}
@@ -1083,7 +1086,7 @@ main: (): i32 = 0
 		if falseChecked < 150 {
 			t.Fatalf("expected >=150 false battery cases checked, got %d", falseChecked)
 		}
-		t.Logf("%d false cases swept; %d more are rejected by the front end as generated source too and have no model", falseChecked, withoutModel)
+		t.Logf("%d false cases swept; %d more are rejected for something other than a reserved name, as generated source too, and have no model", falseChecked, withoutModel)
 	})
 
 	// Positive verification: true ring, polynomial, bitwise, widening, and helper laws across u32/u64/u128/i32/i64.

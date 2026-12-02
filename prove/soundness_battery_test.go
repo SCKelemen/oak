@@ -55,14 +55,17 @@ const batteryFloor = 477
 // the false claim and refutes the true one, and the twin holds the second.
 //
 // A case whose header says `go: rejected` stands in a program the language
-// refuses: one with a name no source may write, such as a declaration named
-// like a generated obligation (docs/spec/83-modules.md section 7), one that
-// declares a type twice, one that lets a value into a field of another
-// type. The front end rejects the file, with the rewrite and, where the
-// header says `unrewritten: same`, without it, so the ladder has no model
-// to read and no row to report: the claim is settled by nothing. The
-// checks of the prover that a declaration named like an obligation would
-// meet behind the front end are not reached from a file.
+// refuses. The battery has five kinds: a name no source may write, such as
+// a declaration named like a generated obligation or like a name of the
+// compiler's (docs/spec/83-modules.md section 7); a type declared twice; a
+// value let into a field of another type; a function declared in a body
+// under a refinement's name; and a literal whose capture is outside the
+// shape the compiler specializes. The front end rejects the file, with the
+// rewrite and, where the header says `unrewritten: same`, without it, so
+// the ladder has no model to read and no row to report: the claim is
+// settled by nothing. The checks of the prover that a declaration named
+// like an obligation would meet behind the front end are not reached from
+// a file.
 func TestSoundnessFalseTheoremBattery(t *testing.T) {
 	cases, err := provetest.LoadBattery(filepath.Join("..", filepath.FromSlash(provetest.BatteryDir)))
 	if err != nil {
