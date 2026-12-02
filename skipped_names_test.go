@@ -74,3 +74,38 @@ func TestOakSkippedDeclarationKeepsItsName(t *testing.T) {
 		})
 	}
 }
+
+// The Lean projection in Oak (prove/solver/lean.oak step_call_l) took
+// `len`, `is_valid_utf8`, `view`, `span` and the conversions for the
+// builtins before it looked for the program's function of the name, so a
+// program's own `len` was projected as the array's size. The serializer
+// and the Go extractor call the program's function (the Go extractor reads
+// the checked tree, where compiler/builtin_shadow.go renamed it); the
+// projection now agrees with the Go extractor byte for byte.
+func TestOakLeanProjectionCallsTheProgramsFunction(t *testing.T) {
+	const src = `len: (x: [1]u8): u32 = u32(7)
+is_valid_utf8: (x: [1]u8): Bool = false
+
+holds_len: theorem (a: [1]u8) { len(a) == u32(7) }
+holds_utf8: theorem (a: [1]u8) { !is_valid_utf8(a) }
+
+main: (): i32 {
+  a: [1]u8 = [u8(0)]
+  (len(a) == u32(7) && !is_valid_utf8(a)) ? { 42 } | { 1 }
+}
+`
+	dir := t.TempDir()
+	path := filepath.Join(dir, "own.oak")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := oak(t, "run", path); code != 42 {
+		t.Fatalf("the program exits %d, not 42 (its own len and is_valid_utf8):\n%s", code, out)
+	}
+	_, text := oak(t, "prove", "--solver", "self", "--cross", "go", "--lean", filepath.Join(dir, "Own.lean"), path)
+	for _, want := range []string{"decided   holds_len:", "decided   holds_utf8:", "the Lean projection agrees with the Go extractor"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("want %q in:\n%s", want, text)
+		}
+	}
+}

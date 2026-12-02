@@ -2611,33 +2611,37 @@ step_call_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
       user: u32 = raw_find_function(rx, raw, name)
       arg0: u32 = nargs > u32(0) ? { rl_item(rx, raw, args, u32(0)) } | { NONE }
       ew[at + u32(9)] = name
-      // A declaration the parser skipped keeps its name from the builtins
-      // below (syntax.oak raw_skipped): a generic `is_nan[T]` is no float
-      // intrinsic.
+      // The program's function of the name is called, as the serializer
+      // reads it (syntax.oak step_call_x): a builtin's spelling is the
+      // builtin only where the program declares nothing of that name. A
+      // declaration the parser skipped keeps its name as well
+      // (syntax.oak raw_skipped): a generic `is_nan[T]` is no float
+      // intrinsic. The Go extractor reads the checked tree, where the
+      // compiler renamed such a function (compiler/builtin_shadow.go).
       (user == NONE && raw_skipped(rx, raw, name)) ? { le_fail(le, ew, u32(937)) } | {
-      (is_name(nm, u64(0x657479625F727473), u64(0x73), u32(9)) || is_name(nm, u64(0x6D6F72665F727473), u64(0x386674755F), u32(13)) || is_name(nm, u64(0x73615F77656976), u64(0x0), u32(7)) || is_name(nm, u64(0x73615F6E617073), u64(0x0), u32(7)) || is_name(nm, u64(0x6563696C73627573), u64(0x0), u32(8))) ? { le_fail(le, ew, u32(931)) } | {
-      is_name(nm, u64(0x6E656C), u64(0x0), u32(3)) ? {
+      (user == NONE && (is_name(nm, u64(0x657479625F727473), u64(0x73), u32(9)) || is_name(nm, u64(0x6D6F72665F727473), u64(0x386674755F), u32(13)) || is_name(nm, u64(0x73615F77656976), u64(0x0), u32(7)) || is_name(nm, u64(0x73615F6E617073), u64(0x0), u32(7)) || is_name(nm, u64(0x6563696C73627573), u64(0x0), u32(8)))) ? { le_fail(le, ew, u32(931)) } | {
+      (user == NONE && is_name(nm, u64(0x6E656C), u64(0x0), u32(3))) ? {
         nargs != u32(1) ? { le_fail(le, ew, u32(932)) } | {
           ew[at + u32(4)] = CM_LEN
           ew[at + u32(2)] = u32(1)
           lx_push_expr(le, ew, arg0, NONE)
         }
       } | {
-      is_name(nm, u64(0x64696C61765F7369), u64(0x386674755F), u32(13)) ? {
+      (user == NONE && is_name(nm, u64(0x64696C61765F7369), u64(0x386674755F), u32(13))) ? {
         nargs != u32(1) ? { le_fail(le, ew, u32(932)) } | {
           ew[at + u32(4)] = CM_UTF8
           ew[at + u32(2)] = u32(1)
           lx_push_expr(le, ew, arg0, NONE)
         }
       } | {
-      (is_name(nm, u64(0x77656976), u64(0x0), u32(4)) || is_name(nm, u64(0x6E617073), u64(0x0), u32(4))) ? {
+      (user == NONE && (is_name(nm, u64(0x77656976), u64(0x0), u32(4)) || is_name(nm, u64(0x6E617073), u64(0x0), u32(4)))) ? {
         ok: Bool = nargs == u32(1) && rn_kind(rx, raw, arg0) == RAW_PREFIX && is_name(rs_name(rx, raw, rn_a(rx, raw, arg0)), u64(0x26), u64(0x0), u32(1)) && rn_kind(rx, raw, rn_b(rx, raw, arg0)) == RAW_IDENT
         !ok ? { le_fail(le, ew, u32(933)) } | {
           owner: u32 = rn_a(rx, raw, rn_b(rx, raw, arg0))
           scope_lookup(le, ew, rx, raw, owner) == NONE ? { le_fail(le, ew, u32(934)) } | { lx_deliver_expr(le, ew, rx, raw, node, ident(le, ew, rx, raw, owner), want) }
         }
       } | {
-      (is_name(nm, u64(0x323366), u64(0x0), u32(3)) || is_name(nm, u64(0x343666), u64(0x0), u32(3))) ? {
+      (user == NONE && (is_name(nm, u64(0x323366), u64(0x0), u32(3)) || is_name(nm, u64(0x343666), u64(0x0), u32(3)))) ? {
         nargs != u32(1) ? { le_fail(le, ew, u32(932)) } | {
           target: u32 = lc(le, ew, is_name(nm, u64(0x323366), u64(0x0), u32(3)) ? { LC_FLOAT32 } | { LC_FLOAT })
           ew[at + u32(5)] = target
@@ -2647,7 +2651,7 @@ step_call_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
           lx_push_expr(le, ew, arg0, target)
         }
       } | {
-      (primitive_lean(le, ew, nm) != NONE && lean_int_width(le, ew, primitive_lean(le, ew, nm)).ok) ? {
+      (user == NONE && primitive_lean(le, ew, nm) != NONE && lean_int_width(le, ew, primitive_lean(le, ew, nm)).ok) ? {
         nargs != u32(1) ? { le_fail(le, ew, u32(932)) } | {
           target: u32 = primitive_lean(le, ew, nm)
           rn_kind(rx, raw, arg0) == RAW_INTLIT ? { lx_deliver_expr(le, ew, rx, raw, node, literal_term(le, ew, node_value(rx, raw, arg0), target), want) } | {
@@ -2661,7 +2665,7 @@ step_call_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
         }
       } | {
         cp: ConvParts = conversion_parts(le, ew, rx, raw, name)
-        cp.ok ? {
+        (user == NONE && cp.ok) ? {
           (str_is(le, ew, cp.target, u64(0x6C6F6F42), u64(0x0), u32(4)) || str_is(le, ew, cp.source, u64(0x6C6F6F42), u64(0x0), u32(4)) || str_is(le, ew, cp.target, u64(0x74696E55), u64(0x0), u32(4)) || str_is(le, ew, cp.source, u64(0x74696E55), u64(0x0), u32(4))) ? { le_fail(le, ew, u32(962)) } | {
             nargs != u32(1) ? { le_fail(le, ew, u32(932)) } | {
               ew[at + u32(5)] = cp.target
