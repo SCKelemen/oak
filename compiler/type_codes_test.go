@@ -42,6 +42,7 @@ func TestCoreTypeCodes(t *testing.T) {
 		{"OAK-T1105", "main: (): i32 {\n  big: i64 = 70000\n  small: u32 = u32(big)\n  0\n}\n", 3, 20, "cannot widen i64 to u32"},
 		{"OAK-T1105", "main: (): i32 {\n  small: u8 = u8_trunc_u8(u8(1))\n  0\n}\n", 2, 29, "invalid narrowing: cannot narrow u8 to u8"},
 		{"OAK-T1106", "main: (): i32 {\n  flag: Bool = true\n  a: [2]u8 = [1, 2]\n  b: [2]u8 = [3, 4]\n  (flag ? a | b)[0] = u8(9)\n  i32(a[0])\n}\n", 5, 21, "this store reaches no binding"},
+		{"OAK-T1107", "Overflow: type = | Overflow\nResult[T, E]: type = Bad: E | Good: T\nmain: (): i32 = u8_checked_u32(u32(5)) ? .Good(v) => i32(v) | .Bad(e) => 1\n", 3, 31, "has no variant Ok: it declares Bad and Good"},
 		{"OAK-T1201", "f: (a: i32): i32 = a\nmain: (): i32 = f(1, 2)\n", 2, 18, "expects 1 arguments, got 2"},
 		{"OAK-T1202", "main: (): i32 {\n  x: i32 = 1\n  x(2)\n}\n", 3, 4, "call non-function type: i32"},
 		{"OAK-T1301", "P: type = { x: i32 }\nmain: (): i32 {\n  p: P = P{ x: 1 }\n  p.y\n}\n", 4, 4, "field y not found"},

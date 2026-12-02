@@ -363,6 +363,16 @@ func isUnitSingletonVariant(decl *ast.ADTType, v *ast.ADTVariant) bool {
 	return ok && id.Value == decl.Name.Value
 }
 
+// DeclaredAsItself reports whether decl is the spelling `X: type = X`: the
+// one declaration that names itself by value and that the check above lets
+// through (isUnitSingletonVariant). The checker's verdict on it is the
+// same for every command; the compilation asks for the lanes that lay a
+// type out, which have no layout for it (compiler/self_named_types.go,
+// docs/spec/90-backend.md section 5).
+func DeclaredAsItself(decl *ast.ADTType) bool {
+	return decl != nil && len(decl.Variants) == 1 && isUnitSingletonVariant(decl, decl.Variants[0])
+}
+
 func isIndirectTypeSyntax(e *ast.IndexExpression) bool {
 	if e.Left == nil {
 		return true // legacy []T

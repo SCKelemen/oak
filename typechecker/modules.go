@@ -63,6 +63,17 @@ func (tc *TypeChecker) SetPackageExports(exports map[string]modules.Exports) {
 	tc.packageExports = exports
 }
 
+// SetPackageRenames hands the checker what an unqualified name means in
+// each loaded package where elaboration gave it an internal name (path ->
+// name -> internal name), and the path of the root package. Uniform call
+// syntax consults both: the label of recv.f(args) is
+// not renamed where it stands, and it names the function an identifier f
+// would name at the call (docs/spec/10-syntax.md section 13).
+func (tc *TypeChecker) SetPackageRenames(renames map[string]map[string]string, root string) {
+	tc.packageRenames = renames
+	tc.rootPackage = root
+}
+
 // AddPackagePaths registers further package identities that tokens may be
 // stamped with — the spliced bootstrap prelude (`std`) in particular, which
 // is not a loaded package but is not the root package either

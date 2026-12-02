@@ -140,3 +140,119 @@ main: (): i32 {
 		t.Fatalf("a Bool result bound to u32 should be rejected")
 	}
 }
+
+// The label of recv.f(args) names the function an identifier f names at
+// the call (docs/spec/10-syntax.md section 13). Elaboration gives a
+// function spelled like a builtin, a member of a package and a name an
+// import binds an internal name at every identifier, and leaves a member
+// label as it is written, so the label was looked up under a spelling no
+// function has: the root's `len` and a package's private function were
+// `no method or function` on every lane. Each program exits 42, compiled
+// and interpreted.
+func TestE2EUniformCallNamesWhatAnIdentifierNames(t *testing.T) {
+	const vec = "Vec: type = struct { x: u32, y: u32 }\n"
+	const fortyTwo = "main: (): i32 = f() == u32(42) ? 42 | 1\n"
+	for name, src := range map[string]string{
+		"a function of the root named like a builtin": vec + "len: (v: Vec): u32 = v.x + v.y\n" +
+			"f: (): u32 {\n  v := Vec { x: 40, y: 2 }\n  v.len()\n}\n" + fortyTwo,
+		"a parameter of function type named like a builtin": vec + "sum: (v: Vec): u32 = v.x + v.y\n" +
+			"apply: (v: Vec, len: (Vec) -> u32): u32 = v.len()\n" +
+			"f: (): u32 {\n  v := Vec { x: 40, y: 2 }\n  apply(v, sum)\n}\n" + fortyTwo,
+		"a function declared in a body, named like a builtin": vec +
+			"f: (): u32 {\n  len: (w: Vec): u32 = w.x + w.y\n  v := Vec { x: 40, y: 2 }\n  v.len()\n}\n" + fortyTwo,
+		// The call above the declaration is the root's function, and the
+		// one below it the body's (section 3).
+		"a function declared in a body that hides the root's": vec + "len: (v: Vec): u32 = v.x + v.y\n" +
+			"f: (): u32 {\n  v := Vec { x: 1, y: 2 }\n  a: u32 = v.len()\n  len: (w: Vec): u32 = w.x * w.y + u32(10)\n  a * u32(10) + v.len()\n}\n" + fortyTwo,
+		// The same, with ordinary names: what it always did.
+		"a function declared in a body that hides the root's, by another name": vec + "norm1: (v: Vec): u32 = v.x + v.y\n" +
+			"f: (): u32 {\n  v := Vec { x: 1, y: 2 }\n  a: u32 = v.norm1()\n  norm1: (w: Vec): u32 = w.x * w.y + u32(10)\n  a * u32(10) + v.norm1()\n}\n" + fortyTwo,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if code, abnormal := buildAndRun(t, "uniform_names", src); abnormal || code != 42 {
+				t.Fatalf("compiled exit = (%d, abnormal=%v), want 42", code, abnormal)
+			}
+			if got := interpretChecked(t, src); got != 42 {
+				t.Fatalf("interpreter main() = %d, want 42", got)
+			}
+		})
+	}
+}
+
+// Inside a package, recv.f(args) is the package's function f: its own,
+// exported or not, whatever the receiver's type is, and never a function
+// of the root package, which no package imports. The label was looked up
+// as it is written in the one scope the checker has, where the root's
+// functions stand under their own names: a package could not call its
+// private function this way, and where the root declared a function of
+// the name, the call in the package took the root's. `geo.total` returned
+// 50 where the source says 3, on every lane, after `oak vet` had accepted
+// the program.
+func TestE2EUniformCallInsideAPackage(t *testing.T) {
+	const geo = "package geo\npub Vec: type = struct { x: u32, y: u32 }\npub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }\n"
+	module := func(geoRest, main string) string {
+		return writeModule(t, map[string]string{
+			"oak.mod":     "module example.com/ufcs\noak 0.1.0\n",
+			"geo/geo.oak": geo + geoRest,
+			"main.oak":    "package main\nimport(\"example.com/ufcs/geo\")\n" + main,
+		})
+	}
+	for name, c := range map[string]struct {
+		geo, main string
+		exit      int
+	}{
+		"a private function of the package": {
+			"norm1: (v: Vec): u32 = v.x + v.y\npub total: (v: Vec): u32 = v.norm1() + u32(39)\n",
+			"main: (): i32 {\n  v := geo.make(u32(1), u32(2))\n  i32_bits_u32(geo.total(v))\n}\n", 42},
+		"a private function on a number": {
+			"double: (x: u32): u32 = x * u32(2)\npub quad: (x: u32): u32 = x.double().double()\n",
+			"main: (): i32 = i32_bits_u32(geo.quad(u32(10)) + u32(2))\n", 42},
+		"a function of the package named like a builtin": {
+			"pub len: (v: Vec): u32 = v.x + v.y\npub total: (v: Vec): u32 = v.len() + u32(4)\n",
+			"main: (): i32 {\n  v := geo.make(u32(1), u32(2))\n  i32_bits_u32(geo.total(v) * u32(5) + v.len() + u32(4))\n}\n", 42},
+		// The root declares a function of the name the package calls: the
+		// package's is 3, the root's 50.
+		"the package's function beside the root's": {
+			"norm1: (v: Vec): u32 = v.x + v.y\npub total: (v: Vec): u32 = v.norm1()\n",
+			"norm1: (v: geo.Vec): u32 = u32(50)\nmain: (): i32 {\n  v := geo.make(u32(1), u32(2))\n  i32_bits_u32(geo.total(v) + v.norm1() - u32(11))\n}\n", 42},
+		// The control: the same package with a plain call.
+		"the package's function beside the root's, called plainly": {
+			"norm1: (v: Vec): u32 = v.x + v.y\npub total: (v: Vec): u32 = norm1(v)\n",
+			"norm1: (v: geo.Vec): u32 = u32(50)\nmain: (): i32 {\n  v := geo.make(u32(1), u32(2))\n  i32_bits_u32(geo.total(v) + norm1(v) - u32(11))\n}\n", 42},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := module(c.geo, c.main)
+			_, code, abnormal := buildAndRunFrom(t, "ufcs_package", New().WithPackageDir(root))
+			if abnormal || code != c.exit {
+				t.Fatalf("compiled exit = (%d, abnormal=%v), want %d", code, abnormal, c.exit)
+			}
+			if got := interpretCheckedCompilation(t, New().WithPackageDir(root)); got != int64(c.exit) {
+				t.Fatalf("interpreter main() = %d, want %d", got, c.exit)
+			}
+		})
+	}
+	// What a package does not declare is not found in the root: a package
+	// does not see its importer, and the root's function named like a
+	// builtin is the root's alone.
+	for name, c := range map[string]struct{ geo, main, want string }{
+		"a function only the root declares": {
+			"pub total: (v: Vec): u32 = v.norm1()\n",
+			"norm1: (v: geo.Vec): u32 = u32(50)\nmain: (): i32 = i32_bits_u32(geo.total(geo.make(u32(1), u32(2))))\n",
+			"no method or function norm1"},
+		"a function named like a builtin that only the root declares": {
+			"pub total: (v: Vec): u32 = v.len()\n",
+			"len: (v: geo.Vec): u32 = v.x + v.y\nmain: (): i32 = i32_bits_u32(geo.total(geo.make(u32(1), u32(2))))\n",
+			"no method or function len"},
+		"a private function of another package": {
+			"norm1: (v: Vec): u32 = v.x + v.y\npub total: (v: Vec): u32 = v.norm1()\n",
+			"main: (): i32 = i32_bits_u32(geo.make(u32(1), u32(2)).norm1())\n",
+			"no method or function norm1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := New().WithPackageDir(module(c.geo, c.main)).Check().Get()
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("error = %v, want mention of %q", err, c.want)
+			}
+		})
+	}
+}
