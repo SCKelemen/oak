@@ -1067,7 +1067,10 @@ compiler counts the elements of an initializer in 32 bits: for
 elements requires explicit braces`, while 4294967297 built. An array with
 a dimension of 2^32 or more elements therefore takes the empty braces that
 a zero-length array already took, which zero every member whatever the
-count (`codegen/arrays.go`, `zeroArrayInitializer`).
+count (`codegen/arrays.go`, `zeroArrayInitializer`). The native lane does
+none of this itself: it counts an array in 32 bits, and a function that
+names an array of 2^32 or more elements is left to the C backend
+(`94-assembler.md` §9, "Bounds on what is laid out").
 
 **What they cannot do** is hold its length. The four expressions below
 used to build, with the count modulo 2^32 where the length belongs: for

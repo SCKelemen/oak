@@ -341,6 +341,9 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 		if p.Variadic {
 			return nil, unsupported("variadic parameter %s", p.Name.Value)
 		}
+		if err := g.paramBound(p); err != nil {
+			return nil, err
+		}
 		var place asm.ArgPlace
 		if _, isInt := g.argClassOf(p.Type); isInt {
 			place = intPlaces[intIndex]
@@ -2939,8 +2942,9 @@ func (g *rvGenerator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem sca
 		g.usedFloat = true
 	}
 	size := int64(elem.bits / 8)
-	// Before anything is reserved or emitted for it (MaxInlineBytes).
-	if err := g.localBound(s.Name.Value, length, size); err != nil {
+	// Before anything is reserved or emitted for it (MaxInlineBytes,
+	// MaxArrayElements).
+	if err := g.arrayBound(s.Name.Value, length, size); err != nil {
 		return err
 	}
 	if s.Value == nil {
@@ -3569,6 +3573,9 @@ func (g *rvGenerator) placeOf(expr ast.Expression) (place, error) {
 			return place{arr: arr}, nil
 		}
 		if gl, isTable := g.tables[e.Value]; isTable {
+			if err := countBound(e.Value, gl.Length); err != nil {
+				return place{}, err
+			}
 			if !gl.LaidOut() {
 				return place{}, largeTable(e.Value, gl)
 			}

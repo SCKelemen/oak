@@ -888,6 +888,9 @@ func (g *generator) resolvePlace(expr ast.Expression, whole bool) (place, error)
 			return place{arr: arr}, nil
 		}
 		if gl, isTable := g.tables[e.Value]; isTable {
+			if err := countBound(e.Value, gl.Length); err != nil {
+				return place{}, err
+			}
 			if !gl.LaidOut() {
 				return place{}, largeTable(e.Value, gl)
 			}
@@ -1039,6 +1042,11 @@ func (g *generator) globalAggregatePlace(name string, decl *ast.VariableDeclarat
 	}
 	elem, elemLayout, length, err := g.arrayTypeOf(decl.Type)
 	if err != nil {
+		return place{}, err
+	}
+	// Before its address is taken: every guard below it would compare
+	// against the length in 32 bits (MaxArrayElements).
+	if err := countBound(name, length); err != nil {
 		return place{}, err
 	}
 	size := length * int64(elem.bits/8)
@@ -1305,18 +1313,23 @@ func (g *generator) taggedUnion(name string) (*ast.ADTType, bool) {
 const arm64MaxFrame = 4080
 
 // MaxInlineBytes is the most storage of one object the lanes fill or copy
-// in place: the zero value of a local, or a copy of an array or a record.
-// They do it with straight-line code, a store for every eight or sixteen
-// bytes, so the work of lowering, of every pass over the body and of the
-// verifier is linear in the object, and no bound on it stood between a
-// declaration and that work: `a: [4294967297]u8` asked for 268 million
-// instructions before the frame was measured and found too large
+// in place: the zero value of a local, a copy of an array or a record, or
+// a result written to the caller's area. They do it with straight-line
+// code, a store for every eight or sixteen bytes, so the work of lowering
+// and of every pass over the body grows with the object, and no bound on
+// it stood between a declaration and that work: `a: [4294967297]u8` asked
+// for 268 million instructions before the frame was measured and found
+// too large, and a function that returns 65,536 bytes, which no frame
+// holds, was not lowered after thirty seconds and seven gigabytes
 // (docs/spec/94-assembler.md section 9, "Bounds on what is laid out").
 //
 // The bound is the largest frame. A local past it is left to the C backend
-// whatever is emitted for it, so declining it first loses no body; and a
-// copy between places outside the frame (a global, a caller's memory) is
-// held to the same number, 255 pairs of instructions at the most.
+// whatever is emitted for it, so declining it first loses no body, and the
+// same holds of a copy into the frame. A result, and a copy between places
+// outside the frame (a global, a caller's memory), are held to the same
+// number, 255 pairs of instructions at the most. Those were lowered
+// before, at a cost that grew with the square of the size: 1.4 s for a
+// result of 4,080 bytes and 5.3 s for one of 8,192.
 //
 // A loop that fills or copies would lift the bound, and is new machine
 // code: the lane has no frame larger than this to put such a local in, and
@@ -1342,6 +1355,46 @@ const MaxInlineBytes = arm64MaxFrame
 // largest table of the standard library (46,188 bytes), which is not a
 // zero table.
 const MaxTableBytes = 1 << 20
+
+// MaxArrayElements is the most elements of an array the lanes take: they
+// count an array in 32 bits. An index is checked in a 32-bit compare
+// against the length as a 32-bit constant, and an index of more bits traps
+// when a high one is set, so a length past the count was taken modulo
+// 2^32: on `big: [4294967297]u8` the lane trapped for `big[last]` with
+// `last: u64 = 4294967296`, an element the specification and the C backend
+// store and read (docs/spec/90-backend.md section 6d). An array of more
+// elements, as a global, a local or a parameter, leaves the function that
+// names it to the C backend where the array is resolved
+// (docs/spec/94-assembler.md section 9, "Bounds on what is laid out").
+// This is the lanes' limit and not a repair of the count: they are not
+// widened to count in 64 bits.
+const MaxArrayElements = math.MaxUint32
+
+// countBound declines an array of more than MaxArrayElements elements.
+func countBound(name string, length int64) error {
+	if length <= MaxArrayElements {
+		return nil
+	}
+	return unsupported("the array %s of %d elements: the lane counts an array in 32 bits", name, length)
+}
+
+// arrayBound declines a local array before anything is reserved or emitted
+// for it: for its count (MaxArrayElements), then as any local (localBound).
+func (g *generator) arrayBound(name string, length, size int64) error {
+	if err := countBound(name, length); err != nil {
+		return err
+	}
+	return g.localBound(name, length, size)
+}
+
+// paramBound declines a parameter that is an array of more than
+// MaxArrayElements elements, before the body is lowered.
+func (g *generator) paramBound(p *ast.FunctionParameter) error {
+	if _, _, length, err := g.arrayTypeOf(p.Type); err == nil {
+		return countBound(p.Name.Value, length)
+	}
+	return nil
+}
 
 // inlineBound declines an object the lane would fill or copy in place when
 // it is past MaxInlineBytes: count elements of size bytes each, compared
@@ -2720,6 +2773,9 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	for _, p := range fn.Parameters {
 		if p.Variadic {
 			return nil, 0, 0, unsupported("variadic parameter %s", p.Name.Value)
+		}
+		if err := g.paramBound(p); err != nil {
+			return nil, 0, 0, err
 		}
 		if s, ok := scalarOf(p.Type); ok {
 			if s.isFloat || s.isVec {
@@ -5042,8 +5098,9 @@ func (g *generator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem scala
 		g.usedFloat = true
 	}
 	// Before anything is reserved or emitted for it: every path below
-	// writes the whole array (MaxInlineBytes).
-	if err := g.localBound(s.Name.Value, length, int64(elem.bits/8)); err != nil {
+	// writes the whole array (MaxInlineBytes), and counts it in 32 bits
+	// (MaxArrayElements).
+	if err := g.arrayBound(s.Name.Value, length, int64(elem.bits/8)); err != nil {
 		return err
 	}
 	_, fromIdent := s.Value.(*ast.Identifier)
@@ -5823,7 +5880,7 @@ func (g *generator) recordsMentionFloat(fn *ast.FunctionStatement) bool {
 // lowerRecordArrayDeclaration lowers `pool: [N]Rec` (zero-filled, as the C
 // backend's `{0}`) or `pool: [N]Rec = [r0, …]` (each element copied in).
 func (g *generator) lowerRecordArrayDeclaration(s *ast.VariableDeclaration, elemLayout *recordLayout, length int64) error {
-	if err := g.localBound(s.Name.Value, length, elemLayout.size); err != nil {
+	if err := g.arrayBound(s.Name.Value, length, elemLayout.size); err != nil {
 		return err
 	}
 	if elemLayout.hasFloat {
