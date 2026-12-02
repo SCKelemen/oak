@@ -413,6 +413,42 @@ f: (k: u32, o: Opt): u32 {
 
 f: (k: u32): u32 = apply(fn(v: u32): u32 = v + k, u32(1)) + v
 `},
+		// The callee is cloned for the call, and a call through its
+		// function parameter becomes a call of the lifted literal: the
+		// calls that find the parameter, not the ones spelled like it.
+		{pass: "closure-lift", name: "a function the callee declares, spelled like its parameter", want: 112, call: "f(u32(10))", body: `apply: (g: (u32) -> u32, x: u32): u32 {
+  r: u32 = g(x)
+  g: (y: u32): u32 = y + u32(100)
+  r + g(x)
+}
+
+f: (k: u32): u32 = apply(fn(v: u32): u32 = v + k, u32(1))
+`},
+		{pass: "closure-lift", name: "the binder of an arm of the callee, spelled like its parameter", want: 111, call: "f(u32(10))", body: movedOpt + `apply: (g: (u32) -> u32, o: Opt): u32 {
+  r: u32 = g(u32(1))
+  o ? .Some(g) => r + g | .None => r
+}
+
+f: (k: u32): u32 = apply(fn(v: u32): u32 = v + k, .Some(u32(100)))
+`},
+		// The shape is a literal passed to a function of the package
+		// (docs/spec/60-effects-allocation.md section 11). One passed to a
+		// function declared in a body, or forwarded to one, is outside it,
+		// whatever the package declares under that name.
+		{pass: "closure-lift", name: "a function declared in the body, spelled like the callee", refuses: "OAK-T0401", call: "f(u32(10))", body: movedApply + `f: (k: u32): u32 {
+  apply: (g: (u32) -> u32, x: u32): u32 = g(x) + u32(100)
+  apply(fn(v: u32): u32 = v + k, u32(1))
+}
+`},
+		{pass: "closure-lift", name: "a function the callee declares, spelled like the one it forwards to", refuses: "OAK-T0401", call: "f(u32(10))", body: `inner: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+outer: (g: (u32) -> u32, x: u32): u32 {
+  inner: (h: (u32) -> u32, y: u32): u32 = h(y) + u32(100)
+  inner(g, x)
+}
+
+f: (k: u32): u32 = outer(fn(v: u32): u32 = v + k, u32(1))
+`},
 		// The pass reads which names a literal captures by their spelling:
 		// a name the literal binds anywhere is no capture of it, here the
 		// parameter j it reads before an arm of its own binds a j.

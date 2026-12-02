@@ -568,6 +568,13 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 	var called []*ast.FunctionStatement
 	repairs := site.moved.repairs(passClosures)
 	at := site.scope(call)
+	// The callee is a function of the package (the shape has no other):
+	// under a function the body declares with its name, the call is of
+	// that function, and is not to be turned into a call of a clone of the
+	// package's.
+	if repairs && at.find(calleeIdent.Value) != nil {
+		return nil, false
+	}
 	for _, position := range positions {
 		names := namesOf(literals[position], at)
 		for i, id := range names.uses {
@@ -968,6 +975,16 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 	clone := cloneSyntax(reflect.ValueOf(callee)).Interface().(*ast.FunctionStatement)
 	clone.Name = s.ident(cloneName)
 	clone.Exported, clone.Opaque = false, false
+	// A call through one of the parameters is a name that finds that
+	// parameter, not one that is spelled like it: under a function the
+	// callee declares with the parameter's name, `g(x)` calls that
+	// function (docs/spec/90-backend.md section 17).
+	replaced := map[any]bool{}
+	for position := range mapping {
+		replaced[clone.Parameters[position]] = true
+	}
+	found := bodyBinders(clone)
+	means := func(id *ast.Identifier) bool { return replaced[found[id]] }
 	params := make([]*ast.FunctionParameter, 0, len(clone.Parameters)+len(s.captures))
 	for i, p := range clone.Parameters {
 		if _, dropped := mapping[i]; !dropped {
@@ -984,7 +1001,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 		if !isHead {
 			return e, nil
 		}
-		if litName, direct := byName[head.Value]; direct {
+		if litName, direct := byName[head.Value]; direct && means(head) {
 			inner.Function = s.ident(litName)
 			for _, name := range s.captures {
 				inner.Arguments = append(inner.Arguments, s.ident(forwardedCapture(name)))
@@ -996,7 +1013,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 		// captures instead.
 		forwarded := map[int]string{}
 		for i, arg := range inner.Arguments {
-			if id, ok := arg.(*ast.Identifier); ok {
+			if id, ok := arg.(*ast.Identifier); ok && means(id) {
 				if litName, isParam := byName[id.Value]; isParam {
 					forwarded[i] = litName
 				}
@@ -1006,7 +1023,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 			return e, nil
 		}
 		target := s.functions[head.Value]
-		if target == nil {
+		if target == nil || found[head] != nil {
 			return e, nil
 		}
 		inner.Function = s.ident(s.cloneOf(target, forwarded))
@@ -1049,25 +1066,30 @@ func parameterFlowsIntoCalls(callee *ast.FunctionStatement, position int, functi
 		return true
 	}
 	visiting[key] = true
-	name := param.Name.Value
+	// The mentions are the names that find the parameter, by scope: one
+	// spelled like it under a binder of the body is no mention of it. And
+	// a forward is to a function of the package: a name the body binds, a
+	// function it declares under the name of one, is not that function.
+	found := bodyBinders(callee)
+	means := func(id *ast.Identifier) bool { return found[id] == any(param) }
 	mentions, accounted := 0, 0
 	ok := true
 	body := callee.Body
 	_ = transformSyntax(reflect.ValueOf(&body).Elem(), func(e ast.Expression) (ast.Expression, error) {
 		switch x := e.(type) {
 		case *ast.Identifier:
-			if x.Value == name {
+			if means(x) {
 				mentions++
 			}
 		case *ast.InvocationExpression:
-			if head, isHead := x.Function.(*ast.Identifier); isHead && head.Value == name {
+			if head, isHead := x.Function.(*ast.Identifier); isHead && means(head) {
 				accounted++
 				return e, nil
 			}
 			forwards := 0
 			forwardAt := -1
 			for i, arg := range x.Arguments {
-				if id, isIdent := arg.(*ast.Identifier); isIdent && id.Value == name {
+				if id, isIdent := arg.(*ast.Identifier); isIdent && means(id) {
 					forwards++
 					forwardAt = i
 				}
@@ -1076,7 +1098,7 @@ func parameterFlowsIntoCalls(callee *ast.FunctionStatement, position int, functi
 				return e, nil
 			}
 			var target *ast.FunctionStatement
-			if head, isHead := x.Function.(*ast.Identifier); isHead {
+			if head, isHead := x.Function.(*ast.Identifier); isHead && found[head] == nil {
 				target = functions[head.Value]
 			}
 			if forwards != 1 || target == nil || len(target.Parameters) != len(x.Arguments) ||
@@ -1089,6 +1111,20 @@ func parameterFlowsIntoCalls(callee *ast.FunctionStatement, position int, functi
 		return e, nil
 	})
 	return ok && mentions > 0 && mentions == accounted
+}
+
+// bodyBinders resolves a function of the package and returns, for each name
+// of its body that a declaration of the body binds, that declaration. A
+// name it does not hold is the package's.
+func bodyBinders(fn *ast.FunctionStatement) map[*ast.Identifier]any {
+	found := map[*ast.Identifier]any{}
+	walk := nameWalk{use: func(id *ast.Identifier, scope *nameScope, callee bool) {
+		if binder := scope.find(id.Value); binder != nil {
+			found[id] = binder
+		}
+	}}
+	walk.function(fn, nil)
+	return found
 }
 
 // literalCaptures returns the candidate names the literal reads without
