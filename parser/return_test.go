@@ -126,10 +126,10 @@ func TestReturnThreadsADeclaredFunctionUnderABinder(t *testing.T) {
 	if hasReturn(t, body) || !strings.Contains(text, "use") {
 		t.Fatalf("the guard is not lowered with the rest of the body:\n%s", text)
 	}
-	if !strings.Contains(text, "return__binding_") {
+	if !strings.Contains(text, ".Some(return__binding_") || strings.Contains(text, ".Some(k)") {
 		t.Fatalf("the arm's binder keeps the spelling the declared function reads:\n%s", text)
 	}
-	if !strings.Contains(text, "= k") && !strings.Contains(text, "k }") && !strings.Contains(text, " k\n") {
+	if !strings.Contains(text, "fn use() -> u32 k") {
 		t.Fatalf("the declared function no longer reads k:\n%s", text)
 	}
 

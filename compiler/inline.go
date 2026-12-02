@@ -812,12 +812,12 @@ func inlinableBodyWithScalarLocals(v reflect.Value) bool {
 type callerScope struct {
 	declared map[string]bool
 	// functions is the names of the functions the caller declares in its
-	// body (docs/spec/10-syntax.md section 3) and of its type and constant
-	// parameters. Each is in scope where its spelling no longer finds the
-	// package's, so a helper that reads such a name is not spliced into
-	// this caller (docs/spec/90-backend.md section 17). They are kept
-	// apart from declared, which says where a name is a value the caller
-	// holds.
+	// body (docs/spec/10-syntax.md section 3). Each is in scope from its
+	// statement to the end of its block, where its spelling no longer
+	// finds the package's, so a helper that reads such a name is not
+	// spliced into this caller (docs/spec/90-backend.md section 17). They
+	// are kept apart from declared, which says where a name is a value the
+	// caller holds.
 	functions map[string]bool
 	// types is the declared type of every name the caller binds, by name
 	// (collectDeclaredTypes). A name it holds without a type is one the
@@ -1743,12 +1743,6 @@ func collectDeclaredScope(v reflect.Value, declared map[string]bool, types map[s
 			return false
 		case *ast.FunctionStatement:
 			if functions != nil && n != root && n.Receiver == nil && n.Name != nil {
-				functions[n.Name.Value] = true
-			}
-		case *ast.TypeParameter:
-			// A type or constant parameter is a name of the body too, and
-			// may be spelled like a binding of the package.
-			if functions != nil && n.Name != nil {
 				functions[n.Name.Value] = true
 			}
 		case *ast.FunctionParameter:

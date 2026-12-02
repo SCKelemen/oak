@@ -660,9 +660,10 @@ literal under the name of a parameter is outside the shape, like a capture
 of any binder (`OAK-T0401`). Every other name the literal reads from the
 function around it must be one the lifted function can read in the
 package. A function declared in the body that itself reads nothing of the
-body but such functions moves to the package with the literal, under a
-spelling of the compiler's; a literal that reads anything else of the body
-(a binder beside its captures, an unannotated local) reaches `OAK-T0401`.
+body but such functions, and names no type declared there, moves to the
+package with the literal, under a spelling of the compiler's; a literal
+that reads anything else of the body (a binder beside its captures, an
+unannotated local) reaches `OAK-T0401`.
 A literal bound to a local moves to its use only if every name it reads
 finds there what it found at the binding, and the one mention is of that
 local; a binder in between that is spelled like one of those names (an

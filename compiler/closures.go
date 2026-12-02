@@ -718,9 +718,9 @@ type literalSite struct {
 	// package with a lifted literal; they leave the body when it has been
 	// walked.
 	hoisted []*ast.FunctionStatement
-	// plain is whether the body's functions can stand in the package:
-	// 0 not yet asked, 1 yes, -1 no.
-	plain int
+	// types is the names of the types the body declares, which a function
+	// of the package cannot name; nil until it is asked for.
+	types map[string]bool
 	// declared is the names the package declares.
 	declared map[string]bool
 }
@@ -806,26 +806,36 @@ func (site *literalSite) rename(binder any, stem string) {
 // package, and adds it to moving with the functions of the body it calls
 // in turn: it reads nothing of the body but itself and such functions
 // (docs/spec/60-effects-allocation.md section 11: what a declared function
-// may read on every lane), it is a plain function, and neither it nor the
-// body can name a type the package does not have. at is a scope the
-// function is visible in.
+// may read on every lane), it is a plain function, and it names no type
+// the body declares. at is a scope the function is visible in.
 func (site *literalSite) closed(fn *ast.FunctionStatement, at *nameScope, moving *[]*ast.FunctionStatement) bool {
 	if slices.Contains(site.hoisted, fn) || slices.Contains(*moving, fn) {
 		return true
 	}
-	if site.plain == 0 {
-		site.plain = 1
-		if len(site.enclosing.TypeParams) != 0 {
-			site.plain = -1
-		}
+	if site.types == nil {
+		site.types = map[string]bool{}
 		walkStatements(site.enclosing.Body, func(s ast.Statement) {
-			if _, declaresType := s.(*ast.ADTType); declaresType {
-				site.plain = -1
+			if declared, declaresType := s.(*ast.ADTType); declaresType && declared.Name != nil {
+				site.types[declared.Name.Value] = true
 			}
 		})
 	}
-	if site.plain < 0 || !specializable(fn) || fn.Operator != "" || fn.ExportSymbol != "" || len(fn.Dispatch) != 0 {
+	// A generic function holds no declaration yet (OAK-T1007), and is not
+	// to hold one by losing it here.
+	if len(site.enclosing.TypeParams) != 0 || !specializable(fn) || fn.Operator != "" || fn.ExportSymbol != "" || len(fn.Dispatch) != 0 {
 		return false
+	}
+	if len(site.types) != 0 {
+		named := false
+		walkSyntax(reflect.ValueOf(fn), func(node any) bool {
+			if id, isName := node.(*ast.Identifier); isName && site.types[id.Value] {
+				named = true
+			}
+			return !named
+		})
+		if named {
+			return false
+		}
 	}
 	var declared *nameScope
 	for scope := at; scope != nil; scope = scope.parent {

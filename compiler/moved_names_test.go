@@ -300,16 +300,13 @@ f: (k: u32): u32 {
   apply(g, u32(1))
 }
 `},
-		{pass: "closure-move", name: "a deferred statement after the local", want: 111, call: "h()", body: movedApply + `acc: u32 = 0
-
-f: (k: u32): u32 {
-  g := fn(v: u32): u32 = v + k
-  defer acc = acc + u32(100)
-  apply(g, u32(1))
-}
-
-h: (): u32 {
-  r: u32 = f(u32(10))
+		{pass: "closure-move", name: "a deferred statement after the local", want: 111, call: "f(u32(10), true)", body: movedApply + `f: (k: u32, c: Bool): u32 {
+  acc: u32 = 0
+  r: u32 = c ? {
+    g := fn(v: u32): u32 = v + k
+    defer acc = acc + u32(100)
+    apply(g, u32(1))
+  } | { u32(0) }
   r + acc
 }
 `},
