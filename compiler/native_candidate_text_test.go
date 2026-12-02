@@ -16,18 +16,33 @@ import (
 // callee-saved registers had `clobber …, x19, x20` in one lowering and
 // `…, x20, x19` in another. The case is lowered several times in one
 // process with every candidate dumped, the verifier asked about no
-// function, and every candidate seen must have had one text each time it
-// was seen.
+// function, and every text of a candidate must be its text in every pass.
 func TestNativeCandidatesLowerToOneText(t *testing.T) {
 	source, err := os.ReadFile("../regressions/cases/types-as-proofs/f01-bound-plus-one-wraps.oak")
 	if err != nil {
 		t.Fatal(err)
 	}
+	candidatesLowerToOneText(t, string(source), "", "reallocate", 20)
+}
+
+// The same of a library function with two loops of one length:
+// hoist-invariants listed them in map order (nativegen/licm.go,
+// findGeneratorLoops) and handed its registers out in that order, so the
+// hoisted values of the two loops swapped registers from one lowering to
+// the next — instructions, not a declaration.
+func TestNativeHoistedCandidatesLowerToOneText(t *testing.T) {
+	candidatesLowerToOneText(t, crossDispatchProgram, "hash__sha256_ufinal", "hoist-invariants", 4)
+}
+
+func candidatesLowerToOneText(t *testing.T, source, only, pass string, least int) {
+	if only != "" {
+		t.Setenv("OAK_NATIVE_ONLY", only)
+	}
 	t.Setenv("OAK_VERIFY_ONLY", "candidate text: no function has this name")
 	t.Setenv("OAK_VERIFY_CACHE", "0")
 	t.Setenv("OAKCACHE", "off")
 	t.Setenv("OAK_NATIVE_DUMP", "candidates")
-	const passes = 8
+	const passes = 12
 	texts := map[string]map[string][]int{}
 	dir := t.TempDir()
 	for pass := 0; pass < passes; pass++ {
@@ -37,7 +52,7 @@ func TestNativeCandidatesLowerToOneText(t *testing.T) {
 		}
 		saved := os.Stderr
 		os.Stderr = dump
-		_, buildErr := New().WithSource("f01.oak", string(source)).WithNativeBodies().WithNativeAsm().Check().Get()
+		_, buildErr := programOf(t, source).WithNativeBodies().WithNativeAsm().Check().Get()
 		os.Stderr = saved
 		dump.Close()
 		if buildErr != nil {
@@ -52,27 +67,42 @@ func TestNativeCandidatesLowerToOneText(t *testing.T) {
 				continue
 			}
 			header, body, _ := strings.Cut(block, "\n")
+			// The body ends at its closing brace: what else the lane writes
+			// (a refused form, dumped whole) may follow it.
+			if end := strings.Index(body, "\n}\n"); end >= 0 {
+				body = body[:end+3]
+			}
 			if texts[header] == nil {
 				texts[header] = map[string][]int{}
 			}
 			texts[header][body] = append(texts[header][body], pass)
 		}
 	}
-	if len(texts) < 20 {
+	if len(texts) < least {
 		t.Fatalf("only %d candidates were dumped: the case no longer exercises the search", len(texts))
 	}
 	reallocated := 0
 	var differing []string
 	for header, variants := range texts {
-		if strings.Contains(header, "reallocate") {
+		if strings.Contains(header, pass) {
 			reallocated++
 		}
-		if len(variants) > 1 {
-			differing = append(differing, header)
+		// A candidate lowered again in one search (a refused form, lowered
+		// with its guards kept) has a text for each lowering; each must be
+		// the text of that lowering in every pass.
+		for _, in := range variants {
+			seen := map[int]bool{}
+			for _, pass := range in {
+				seen[pass] = true
+			}
+			if len(seen) != passes {
+				differing = append(differing, header)
+				break
+			}
 		}
 	}
 	if reallocated == 0 {
-		t.Fatalf("no reallocated candidate among %d: the case no longer exercises slot promotion", len(texts))
+		t.Fatalf("no %s candidate among %d: the case no longer exercises the pass", pass, len(texts))
 	}
 	sort.Strings(differing)
 	for i, header := range differing {
@@ -83,6 +113,10 @@ func TestNativeCandidatesLowerToOneText(t *testing.T) {
 		for body := range texts[header] {
 			bodies = append(bodies, body)
 		}
+		if len(bodies) < 2 {
+			t.Logf("candidate %s was not lowered in every pass", header)
+			continue
+		}
 		a, b := strings.Split(bodies[0], "\n"), strings.Split(bodies[1], "\n")
 		for line := 0; line < len(a) && line < len(b); line++ {
 			if a[line] != b[line] {
@@ -92,6 +126,6 @@ func TestNativeCandidatesLowerToOneText(t *testing.T) {
 		}
 	}
 	if len(differing) != 0 {
-		t.Errorf("%d of %d candidates lowered to more than one text in %d passes", len(differing), len(texts), passes)
+		t.Errorf("%d of %d candidates did not lower to the same text in each of %d passes", len(differing), len(texts), passes)
 	}
 }
