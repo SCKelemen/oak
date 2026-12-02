@@ -329,7 +329,20 @@ func unqualifiedTypeDiagnostics(tree *SyntaxTree) []*diagnostic.Diagnostic {
 	var diags []*diagnostic.Diagnostic
 	visitor := &syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
 		name := id.Value
-		if label || id.Token.Synthetic || declared[name] || builtinTypeName(name) || modules.Reserved(name) || strings.Contains(name, ".") {
+		// A name of a package that is spelled like a member of the root
+		// carries an internal spelling (compiler/modules.go, elaborate),
+		// which nothing declares: the root's declaration is no declaration
+		// of it, and what an import exports is looked up, and named, under
+		// the spelling the source has.
+		written := id
+		if source, internal := ast.BuiltinShadowed(name); internal && !declared[name] {
+			spelled := *id
+			spelled.Value = source
+			written, name = &spelled, source
+		} else if declared[name] {
+			return
+		}
+		if label || id.Token.Synthetic || builtinTypeName(name) || modules.Reserved(name) || strings.Contains(name, ".") {
 			return
 		}
 		pkg, file := diagnostic.NodeOrigin(id)
@@ -347,7 +360,9 @@ func unqualifiedTypeDiagnostics(tree *SyntaxTree) []*diagnostic.Diagnostic {
 			bound = boundNames(tree.Root)
 			custody = custodyStates(tree.Root)
 		}
-		if parameters[name] || bound[name] || custody[id] {
+		// A binder is renamed with its uses, so the spelling the tree
+		// has is the one a parameter or a local of the name carries.
+		if parameters[id.Value] || bound[id.Value] || custody[id] {
 			return
 		}
 		key := site{pkg: pkg, file: file, rng: diagnostic.NodeToRange(id), name: name}
@@ -355,7 +370,7 @@ func unqualifiedTypeDiagnostics(tree *SyntaxTree) []*diagnostic.Diagnostic {
 			return
 		}
 		seen[key] = true
-		diags = append(diags, build(id, suggestions))
+		diags = append(diags, build(written, suggestions))
 	}}
 	typeSlots(reflect.ValueOf(tree.Root), func(slot reflect.Value) { visitor.walk(slot, false) })
 	sort.SliceStable(diags, func(i, j int) bool {
@@ -408,12 +423,22 @@ func explainUnqualifiedNames(tree *SyntaxTree, diags []*diagnostic.Diagnostic) {
 		if id == nil {
 			continue
 		}
-		if suggestions := importedSpellings(tree.Modules, d.Package, id.Value, nil); len(suggestions) != 0 {
-			*d = *unqualifiedMemberDiagnostic(id, suggestions)
+		// An identifier of a package that is spelled like a member of the
+		// root carries an internal spelling (compiler/modules.go,
+		// elaborate): what an import exports is looked up, and named,
+		// under the spelling the source has.
+		written := id
+		if name, internal := ast.BuiltinShadowed(id.Value); internal {
+			source := *id
+			source.Value = name
+			written = &source
+		}
+		if suggestions := importedSpellings(tree.Modules, d.Package, written.Value, nil); len(suggestions) != 0 {
+			*d = *unqualifiedMemberDiagnostic(written, suggestions)
 			continue
 		}
-		if suggestions := importableSpellings(tree.Modules, d.Package, id.Value, nil); len(suggestions) != 0 {
-			d.AddHelp(importableAdvice(id.Value, suggestions))
+		if suggestions := importableSpellings(tree.Modules, d.Package, written.Value, nil); len(suggestions) != 0 {
+			d.AddHelp(importableAdvice(written.Value, suggestions))
 		}
 	}
 }

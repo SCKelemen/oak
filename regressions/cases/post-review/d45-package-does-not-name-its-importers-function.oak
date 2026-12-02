@@ -1,0 +1,26 @@
+// A package names what it declares, what it imports, the spliced standard
+// library and the builtins, and nothing of the package that imports it
+// (docs/spec/83-modules.md section 3.4). The package `geo` calls `helper`,
+// which it does not declare; the root package does. Found after the
+// review: the name was left as it was written, met the root's `helper` in
+// the one scope the checker has, and the program built and returned 50, so
+// what a package meant was up to the program that imported it. The name
+// is unbound in `geo`.
+// finding: library-language-requests-2026-11 D45
+// roadmap: A22
+// probe: fixes/probes/batch8/package-reach/leak
+// frontend: reject OAK-T1001
+import("cmp")
+
+module geo {
+  pub Vec: type = struct { x: u32, y: u32 }
+  pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }
+  pub total: (v: Vec): u32 = helper(v)
+}
+
+helper: (v: geo.Vec): u32 = u32(50)
+
+main: (): i32 {
+  v := geo.make(u32(1), u32(2))
+  cmp.is_equal(.Equal) ? i32_bits_u32(geo.total(v)) | 1
+}

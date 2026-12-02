@@ -50,10 +50,18 @@ func variantExpressionIn(node any) *ast.VariantExpression {
 // accepted (docs/spec/30-adts-patterns.md sections 1a and 2), with or
 // without a symbol. Two constructors have no symbol: one of an
 // instantiation whose argument nothing names, an anonymous shape
-// (`Opt[{ a: u8 }]`), and a shorthand the checker resolved with no expected
-// type, as the only sum type that has the variant. Both used to report
-// nothing, and the interpreter then looked the variant's name up among the
-// sum types, where `Gate.Some` beside `Opt.Some` left it without an answer.
+// (`Opt[{ a: u8 }]`), and a shorthand of a generic sum type that the
+// checker resolved with no expected type, as the only sum type that has
+// the variant, which is a value of the declaration with no argument given.
+// Both used to report nothing, and the interpreter then looked the
+// variant's name up among the sum types, where `Gate.Some` beside
+// `Opt.Some` left it without an answer.
+//
+// A shorthand resolved with no expected type to a sum type without
+// parameters has the symbol that type is, as it has under an expected
+// type: the label finds the sum types of its own package
+// (labelNamesSum), and a backend that searched the whole program for the
+// variant's name found a second one in another package.
 //
 // An array, a view, a span and a function type have no name either, and an
 // instantiation at one had no symbol until its argument was spelled
@@ -75,6 +83,10 @@ second: (): Two = .Shared
 inferred: (): Color {
   shade := .Green
   shade
+}
+bare: (x: u8): u8 {
+  empty := .None
+  x
 }
 `
 	program := parseProgram(source)
@@ -99,7 +111,8 @@ inferred: (): Color {
 		"gate":     {"Gate", ""},
 		"first":    {"One", ""},
 		"second":   {"Two", ""},
-		"inferred": {"", "Color"},
+		"inferred": {"Color", ""},
+		"bare":     {"", "Opt"},
 	}
 	seen := 0
 	for _, stmt := range program.Statements {
