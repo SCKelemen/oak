@@ -478,7 +478,9 @@ page. The AArch64 lane lowers a body whose frame is at most 4,080 bytes and
 the RV64 lane one of at most 2,032 (§16, `94-assembler.md` §9). A body with
 a larger frame is left to the C backend, where it is compiled under the
 flag as any other, and `--link oak`, which has no C backend, refuses the
-program (`<function> stayed with the C backend`).
+program (`<function> stayed with the C backend`). A local that is larger
+than the frame by itself is declined before the lane lowers it
+(`94-assembler.md` §9, "Bounds on what is laid out").
 
 **What a user sees** when a frame does not fit is the fault and nothing of
 Oak's. On darwin/arm64, where it was run, the program is ended by
@@ -1095,7 +1097,10 @@ compiler counts the elements of an initializer in 32 bits: for
 elements requires explicit braces`, while 4294967297 built. An array with
 a dimension of 2^32 or more elements therefore takes the empty braces that
 a zero-length array already took, which zero every member whatever the
-count (`codegen/arrays.go`, `zeroArrayInitializer`).
+count (`codegen/arrays.go`, `zeroArrayInitializer`). The native lane does
+none of this itself: it counts an array in 32 bits, and a function that
+names an array of 2^32 or more elements is left to the C backend
+(`94-assembler.md` §9, "Bounds on what is laid out").
 
 **What they cannot do** is hold its length. The four expressions below
 used to build, with the count modulo 2^32 where the length belongs: for
