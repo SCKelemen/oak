@@ -1559,6 +1559,19 @@ is the one of the name the program wrote: `len` is `oak_len` and `assert`
 is `oak_0_assert`. A binding of function type that carries the spelling is
 emitted as the value name the program wrote.
 
+An instance of a generic function is compiled under `0spec_<spelling>`
+(`83-modules.md` §7), and its symbol is the spelling's in the same way:
+`max[T]` at `u32` is `oak_max_u32`. Where such a function is a part of a
+composed name, a member of a tail cycle in `oak_tramp_<a>_<b>`, the part is
+made from the name the symbol is made from, and the members stand in the
+order of those names: the engine of `ping[T]` and `pong[T]` at `u32` is
+`oak_tramp_ping_u32_pong_u32`, and the names of a cycle do not change when
+the compiler takes one of its members under an internal spelling. The
+native lanes key their tables by the name a function is compiled under,
+and what they print is the name the program wrote: a line of the native
+log, a refusal of the native link and the optimization report name
+`max_u32` and `len`, never `0spec_max_u32` or `0fn_len`.
+
 A function's symbol depends on its package and its name and on nothing
 else: the native lanes and the test runner name a function without having
 emitted the unit. A **type** is placed per translation unit, because a sum
