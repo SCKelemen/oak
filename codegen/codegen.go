@@ -241,6 +241,11 @@ type CodeGenerator struct {
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
 	emittingBodies bool
+	// fnTypes maps a canonical C function-pointer declarator (with empty
+	// declarator name) to its emitted file-scope typedef name (`oak_0fn_<n>`),
+	// used when a function type stands inside a container ([]fn, [*]fn, [N]fn)
+	// or as a function's return type.
+	fnTypes map[string]string
 	// libraryGlobals names the root package's top-level bindings spelled
 	// like a file-scope declaration of the C library; every variable of
 	// the unit with such a name is escaped (codegen/identifiers.go,
@@ -444,6 +449,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		if !cg.declaresEvery(group) {
 			continue
 		}
+		group = inProgramOrder(group)
 		engine, states := trampolineNames(group, trampolineTaken)
 		cg.trampolineGroups[engine] = group
 		cg.trampolineStates[engine] = states
@@ -1091,13 +1097,14 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// (codegen/arrays.go) rather than inside the union.
 	for _, variant := range adt.Variants {
 		if variant.Payload != nil {
-			cg.parsePayloadType(variant.Payload)
 			// A function-typed payload names its operands in the member's
 			// declarator: one defined further down is named ahead of it
 			// (codegen/forward.go).
 			if fn, isFn := variant.Payload.(*ast.FunctionTypeExpression); isFn {
 				cg.declareFunctionOperands(fn)
+				continue
 			}
+			cg.parsePayloadType(variant.Payload)
 		}
 	}
 
@@ -3920,16 +3927,22 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 // engine and stateType are the names trampolineNames chose for the group.
 func (cg *CodeGenerator) emitTrampolineGroup(engine, stateType string, members []string, tc *typechecker.TypeChecker) {
 	// The members are parts of the names of the engine's states, and are
-	// spelled as parts (cSpelling).
+	// spelled as parts (cSpelling), each by the name its own C symbol is
+	// made from (programName), as trampolineNames spelled them for the
+	// engine: the states of `ping[T]` and `pong[T]` at `u32` end in
+	// `ping_u32` and `pong_u32`, whatever the compiler calls the two
+	// instances. named are those names, for the comment above the engine.
 	spelled := make(map[string]string, len(members))
-	for _, member := range members {
-		spelled[member] = cSpelling(member)
+	named := make([]string, len(members))
+	for i, member := range members {
+		named[i] = programName(member)
+		spelled[member] = cSpelling(named[i])
 	}
 	first := cg.programFunctions[members[0]]
 	returnType := cg.resultCType(first.ReturnType)
 	slots := !cg.sharedParameterNames(members)
 
-	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(members, ", ")))
+	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(named, ", ")))
 	cg.write("typedef enum {\n")
 	for i, member := range members {
 		separator := ","
@@ -4037,7 +4050,11 @@ func (cg *CodeGenerator) emitTrampolineGroup(engine, stateType string, members [
 // spelled as parts and joined by `_`, and the type is the engine and
 // `_state`, so the cycle of `ping` and `pong` has `oak_tramp_ping_pong`,
 // `oak_tramp_ping_pong_state` and the states `oak_tramp_ping_pong_ping` and
-// `oak_tramp_ping_pong_pong`.
+// `oak_tramp_ping_pong_pong`. A member is spelled by the name its own C
+// symbol is made from (programName), and the members come in the order of
+// those names (inProgramOrder): the engine of `ping[T]` and `pong[T]` at
+// `u32` is `oak_tramp_ping_u32_pong_u32`, whatever the compiler calls the
+// two instances.
 //
 // Joining is not injective: the cycles {`a_b`, `c`} and {`a`, `b_c`} join
 // to one name, and a member spelled `state` names a state as the type is
@@ -4051,7 +4068,7 @@ func trampolineNames(members []string, taken map[string]bool) (engine, stateType
 	parts := make([]string, len(members))
 	isPart := make(map[string]bool, len(members))
 	for i, member := range members {
-		parts[i] = cSpelling(member)
+		parts[i] = cSpelling(programName(member))
 		isPart[parts[i]] = true
 	}
 	states := "state"
@@ -4115,7 +4132,7 @@ func (cg *CodeGenerator) emitTailParamAliases(params []*ast.FunctionParameter, b
 		if !shadowed[i] || param == nil || param.Name == nil {
 			continue
 		}
-		if cg.parseTypeExpression(param.Type) == "void" {
+		if _, isFn := param.Type.(*ast.FunctionTypeExpression); !isFn && cg.parseTypeExpression(param.Type) == "void" {
 			continue
 		}
 		ptrName := fmt.Sprintf("__oak_tail_param_%d", i)
@@ -5788,6 +5805,13 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 		}
 	}
 
+	// Function pointer types in value/container positions ([]fn, [*]fn,
+	// [N]fn, Buffer[fn], or a function return type) take a file-scope typedef
+	// so container structs and helpers never fall through to `void`.
+	if fn, ok := expr.(*ast.FunctionTypeExpression); ok {
+		return cg.functionTypeName(fn)
+	}
+
 	// Handle record types: { field: Type, ... }
 	if _, ok := expr.(*ast.RecordLiteral); ok {
 		// This is a record type definition
@@ -5797,6 +5821,30 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	}
 
 	return "void"
+}
+
+// functionTypeName returns a file-scope C typedef name for a function type,
+// emitting `typedef <ret> (*oak_0fn_<n>)(<params>);` the first time that
+// signature is needed. Direct function parameters, locals, fields, and union
+// payloads continue using cFunctionPointer directly.
+func (cg *CodeGenerator) functionTypeName(fn *ast.FunctionTypeExpression) string {
+	cg.declareFunctionOperands(fn)
+	sig := cg.cFunctionPointer(fn, "")
+	if name, ok := cg.fnTypes[sig]; ok {
+		return name
+	}
+	if cg.emittingBodies {
+		return "OAK_UNSUPPORTED_FUNCTION_TYPE_POSITION"
+	}
+	if cg.fnTypes == nil {
+		cg.fnTypes = make(map[string]string)
+	}
+	name := fmt.Sprintf("oak_0fn_%d", len(cg.fnTypes))
+	cg.fnTypes[sig] = name
+	cg.types[name] = true
+	defer cg.headerItem()()
+	cg.write(fmt.Sprintf("typedef %s;\n\n", cg.cFunctionPointer(fn, name)))
+	return name
 }
 
 // elementAtHelper names the checked element-pointer helper of a view or

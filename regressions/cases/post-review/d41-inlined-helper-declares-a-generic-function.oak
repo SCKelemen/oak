@@ -1,0 +1,40 @@
+// A generic function a helper declares names what is in scope where it
+// is declared: `use[T]` calls the helper's `pick`, `f` calls the
+// package's after it has called the helper, and the program exits 21. An
+// instance of `use` is a function of the body its template stands in, the
+// checker's copy of the template placed after it, so once the helper is
+// spliced into `f` the copy holds a name the inliner wrote. Two things
+// went wrong with it. The inliner left the helper's `pick` under that
+// name, and the call of `pick` after it found the helper's: the built
+// program exited 22, where `oak prove` decided the theorem that says 21.
+// And the check that holds every name a rewrite wrote to what it meant
+// read the copy as a name of the program that finds a function the
+// inliner put there, and stopped the build with an internal error where
+// `oak vet` accepted the program.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/known/generic_calls_local_plain.oak
+// frontend: accept
+// build: exit 21
+// sanitize: clean
+// native: exit 21
+// prove: decided twenty_one
+pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  use[T]: (a: T): u32 = pick(u32(1), u32(2))
+  use(u8(0))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+
+twenty_one: theorem () { f() == u32(21) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

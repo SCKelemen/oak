@@ -1,0 +1,30 @@
+// The twin of d41-inlined-helper-declares-a-generic-function: the same
+// program with the helper's function spelled `second`, a name nothing
+// else has. A name of a body spelled another way is the same program, and
+// it exits 21.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A3, A13
+// frontend: accept
+// build: exit 21
+// sanitize: clean
+// native: exit 21
+// prove: decided twenty_one
+pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  second: (x: u32, y: u32): u32 = y
+  use[T]: (a: T): u32 = second(u32(1), u32(2))
+  use(u8(0))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+
+twenty_one: theorem () { f() == u32(21) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

@@ -1,0 +1,22 @@
+// The twin of d42-instance-of-a-function-under-a-builtins-name: the same
+// program with the generic function spelled `count`, which no builtin is
+// spelled like. Its instance at `u32` beside a function `count_u32` took
+// the generated spelling already, and `main` returned 42 on every lane.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided two_functions
+count[T]: (x: T, n: u32): u32 = n + u32(1)
+
+count_u32: (x: u32, n: u32): u32 = n + u32(2)
+
+f: (): u32 = count(u32(5), u32(30)) + count_u32(u32(5), u32(9))
+
+two_functions: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

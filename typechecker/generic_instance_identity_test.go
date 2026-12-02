@@ -124,7 +124,7 @@ main: (): i32 { p: Box[u8]; a: Box[u8] = keep(p); b: Box[u8] = keep[Box[u8]](p);
 		t.Fatalf("unexpected errors:\n%s", strings.Join(errors, "\n"))
 	}
 	instances := tc.InstantiatedFunctions()
-	if len(instances) != 1 || instances[0].Name.Value != "keep_Box_u8" {
+	if len(instances) != 1 || instances[0].Name.Value != ast.InstanceName("keep_Box_u8") {
 		t.Fatalf("want the one specialization keep_Box_u8, got %d", len(instances))
 	}
 	instance := tc.recordInstantiationCache["Box_u8"]

@@ -1,0 +1,27 @@
+// A function declared in a body is its own function, whatever its name:
+// `same_u32` here is never called, `same(u32(42))` is a call of the
+// generic function at `u32`, and `main` returns 42. The instance of
+// `same` at `u32` was compiled under its flat spelling, `same_u32`, and
+// the rewritten call found the function of the body by that spelling:
+// every lane returned 142, and `oak prove` refuted the theorem that says
+// 42.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/instance-names/local_fn_named_instance.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_generic
+same[T]: (x: T): T = x
+
+f: (): u32 {
+  same_u32: (x: u32): u32 = x + u32(100)
+  same(u32(42))
+}
+
+calls_the_generic: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

@@ -617,7 +617,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: call graph: %d function(s) no entry point reaches after helper expansion: %s", len(unreachable), strings.Join(unreachable, ", "))))
 	}
 	if comp.options.OptReport || os.Getenv("OAK_OPT_REPORT") != "" {
-		fmt.Fprint(os.Stderr, report.String())
+		// Printed as the report of the model has it (optimizationReport):
+		// each function under the name the program gave it.
+		fmt.Fprint(os.Stderr, ast.SourceSpelling(report.String()))
 	}
 	result.Report = report
 	result.Functions, result.Data, result.Diagnostics = lowered, data, diagnostics

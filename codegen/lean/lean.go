@@ -2929,6 +2929,11 @@ func ident(name string) string {
 	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
 		name = user
 	}
+	// An instance of a generic function is extracted under its spelling,
+	// as it was before it had a name of its own (ast.InstanceName).
+	if spelling, isInstance := ast.InstanceNamed(name); isInstance {
+		name = spelling
+	}
 	if leanReserved[name] {
 		return name + "_"
 	}

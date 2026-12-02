@@ -1,0 +1,28 @@
+// A function of the file that is spelled like a float intrinsic gives the
+// name up to the spliced library that calls the intrinsic
+// (docs/spec/83-modules.md sections 3.4 and 7), and it is still what the
+// name means in the file: called by its name, and called by uniform call
+// syntax, whose label names what an identifier of its spelling names at
+// the call (docs/spec/10-syntax.md section 13). So `through` is the
+// file's function, the library's distance of 1.0 and 2.0 is not 0, the
+// theorem is decided and the program returns 42. Found after the review:
+// the library's `is_nan(a)` was the file's function, and the file was
+// refused in the library's file; and a label looked up as it is written
+// did not find a function that stands under the spelling the compiler
+// gives it, so `x.is_nan()` was refused for a function the file declares.
+// finding: library-language-requests-2026-11 D45
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided the_files
+import(testing)
+
+is_nan: (x: f64): Bool = true
+
+through: (x: f64): Bool = x.is_nan()
+
+the_files: theorem () { through(0.5) && is_nan(0.5) && test_ulp_distance_f64(1.0, 2.0) != u64(0) }
+
+main: (): i32 = (through(0.5) && is_nan(0.5) && test_ulp_distance_f64(1.0, 1.0) == u64(0) && test_ulp_distance_f64(1.0, 2.0) != u64(0)) ? 42 | 1

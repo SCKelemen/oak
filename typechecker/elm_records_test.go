@@ -85,7 +85,9 @@ main: (): i32 {
 	seen := map[string]bool{}
 	for _, statement := range program.Statements {
 		if fn, ok := statement.(*ast.FunctionStatement); ok && fn.Name != nil {
-			seen[fn.Name.Value] = true
+			// An instance is named by its spelling behind a prefix no
+			// program writes (ast.InstanceName).
+			seen[ast.SourceSpelling(fn.Name.Value)] = true
 			for _, parameter := range fn.Parameters {
 				if record, open := parameter.Type.(*ast.RecordLiteral); open && record.Extension != nil {
 					t.Fatalf("downstream function %s retained open-row ABI", fn.Name.Value)

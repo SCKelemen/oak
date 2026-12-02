@@ -1,0 +1,26 @@
+// What the spliced bootstrap library takes from the language is the
+// language's, whatever the program declares under the name
+// (docs/spec/83-modules.md sections 3.4 and 9): the testing library's
+// `test_ulp_distance_f64` calls the intrinsic `is_nan`, and this file
+// declares an `is_nan` of its own, which is what the name means in the
+// file and nowhere else. The distance of 1.0 and 2.0 is not 0, the
+// theorem that says so is decided, and the program returns 42. Found
+// after the review: a float intrinsic steps aside for a binding of its
+// name wherever a stage finds one, the library stands in the one program
+// beside the file, and the library's call was the file's function, so the
+// distance was 0 in the built program and both provers refuted `far`.
+// finding: library-language-requests-2026-11 D45
+// roadmap: A22
+// probe: fixes/probes/batch8/package-reach/prelude
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided far
+import(testing)
+
+is_nan[T]: (x: T): Bool = true
+
+far: theorem () { test_ulp_distance_f64(1.0, 2.0) != u64(0) }
+
+main: (): i32 = (is_nan(0.5) && test_ulp_distance_f64(1.0, 1.0) == u64(0) && test_ulp_distance_f64(1.0, 2.0) != u64(0)) ? 42 | 1
