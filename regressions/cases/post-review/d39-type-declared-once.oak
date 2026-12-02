@@ -1,0 +1,20 @@
+// The twin of the case beside this one, with the one declaration the
+// program means: a record whose field holds 300 gives 300 / 256, the
+// built program returns 1, and `oak prove` decides that it does. Refusing
+// a type declared twice must not refuse this.
+// finding: library-language-requests-2026-11 D39
+// roadmap: A13, B4
+// frontend: accept
+// build: exit 1
+// sanitize: clean
+// prove: decided gives
+P: type = struct { x: u32 }
+
+wide: (v: u32): u32 {
+  p := P { x: v }
+  p.x / u32(256)
+}
+
+main: (): i32 = i32_bits_u32(wide(u32(300)))
+
+gives: theorem () { main() == i32(1) }
