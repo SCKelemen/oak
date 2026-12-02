@@ -1469,6 +1469,11 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 			if d.Name != nil && nativeTables[d.Name.Value] {
 				continue
 			}
+			if reason, past := zeroTablePastBound(lowered.Root, d); past {
+				// The reason the C backend is needed, which no lane of
+				// this build can stand in for.
+				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", d.Name.Value, reason)
+			}
 			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", d.Name.Value)
 		}
 	}

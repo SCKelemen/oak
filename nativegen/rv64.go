@@ -2939,6 +2939,10 @@ func (g *rvGenerator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem sca
 		g.usedFloat = true
 	}
 	size := int64(elem.bits / 8)
+	// Before anything is reserved or emitted for it (MaxInlineBytes).
+	if err := inlineBound("the local "+s.Name.Value, length, size); err != nil {
+		return err
+	}
 	if s.Value == nil {
 		arr := g.declareArray(s.Name.Value, elem, length)
 		words := (length*size + 7) / 8
@@ -3565,6 +3569,9 @@ func (g *rvGenerator) placeOf(expr ast.Expression) (place, error) {
 			return place{arr: arr}, nil
 		}
 		if gl, isTable := g.tables[e.Value]; isTable {
+			if !gl.LaidOut() {
+				return place{}, largeTable(e.Value, gl)
+			}
 			// A constant table: its address in a scratch register (la), a
 			// read-only array at offset 0 from it.
 			r, err := g.alloc(scalars["u64"])
@@ -3661,6 +3668,9 @@ func (g *rvGenerator) copyBytes(dst, src loc, size int64) error {
 	if dst.inReg || src.inReg {
 		return unsupported("a copy through a register-addressed place")
 	}
+	if err := inlineBound("a copy", size, 1); err != nil {
+		return err
+	}
 	tmp, err := g.alloc(scalars["u64"])
 	if err != nil {
 		return err
@@ -3692,6 +3702,10 @@ func (g *rvGenerator) copyRecord(dst, src *recordLocal) error {
 func (g *rvGenerator) lowerRecordDeclaration(s *ast.VariableDeclaration, typeName string) error {
 	layout, err := g.layoutOf(typeName)
 	if err != nil {
+		return err
+	}
+	// Zeroed or filled whole, so declined first (MaxInlineBytes).
+	if err := inlineBound("the local "+s.Name.Value, layout.size, 1); err != nil {
 		return err
 	}
 	if s.Value == nil {
@@ -3844,6 +3858,9 @@ func (g *rvGenerator) copyIn(dst *recordLocal, base int) []asm.Item {
 // copyOut copies a record local into the memory a register addresses (the
 // caller's result area), the same way.
 func (g *rvGenerator) copyOut(base int, src *recordLocal) error {
+	if err := inlineBound("a result", src.layout.size, 1); err != nil {
+		return err
+	}
 	tmp, err := g.alloc(scalars["u64"])
 	if err != nil {
 		return err

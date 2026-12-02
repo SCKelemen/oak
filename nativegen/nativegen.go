@@ -888,6 +888,9 @@ func (g *generator) resolvePlace(expr ast.Expression, whole bool) (place, error)
 			return place{arr: arr}, nil
 		}
 		if gl, isTable := g.tables[e.Value]; isTable {
+			if !gl.LaidOut() {
+				return place{}, largeTable(e.Value, gl)
+			}
 			// A constant table: its address in a scratch register (adrl),
 			// a read-only array at offset 0 from it.
 			r, err := g.alloc(scalars["u64"])
@@ -1217,6 +1220,9 @@ func accessPair(bytes int64) (load, store string) {
 // register, in the widest aligned units then a narrowing tail — exactly the
 // bytes of the value, never a neighbor's.
 func (g *generator) copyBytes(dst, src loc, size int64) error {
+	if err := inlineBound("a copy", size, 1); err != nil {
+		return err
+	}
 	tmp, err := g.alloc(scalars["u64"])
 	if err != nil {
 		return err
@@ -1289,6 +1295,67 @@ func (g *generator) taggedUnion(name string) (*ast.ADTType, bool) {
 		}
 	}
 	return decl, decl != nil
+}
+
+// arm64MaxFrame is the largest frame the AArch64 lane lowers
+// (docs/spec/90-backend.md section 2c): the frame is made by one `sub sp,
+// sp, #imm`, whose immediate is twelve bits, and is a multiple of sixteen
+// bytes. A body with a larger frame is left to the C backend. The RV64
+// lane's is rvMaxFrame.
+const arm64MaxFrame = 4080
+
+// MaxInlineBytes is the most storage of one object the lanes fill or copy
+// in place: the zero value of a local, or a copy of an array or a record.
+// They do it with straight-line code, a store for every eight or sixteen
+// bytes, so the work of lowering, of every pass over the body and of the
+// verifier is linear in the object, and no bound on it stood between a
+// declaration and that work: `a: [4294967297]u8` asked for 268 million
+// instructions before the frame was measured and found too large
+// (docs/spec/94-assembler.md section 9, "Bounds on what is laid out").
+//
+// The bound is the largest frame. A local past it is left to the C backend
+// whatever is emitted for it, so declining it first loses no body; and a
+// copy between places outside the frame (a global, a caller's memory) is
+// held to the same number, 255 pairs of instructions at the most.
+//
+// A loop that fills or copies would lift the bound, and is new machine
+// code: the lane has no frame larger than this to put such a local in, and
+// the verifier would have to read a counted loop of stores as the zero
+// value of the whole array. Until both exist the function is left to the C
+// backend, whose compiler has both.
+const MaxInlineBytes = arm64MaxFrame
+
+// MaxTableBytes is the most bytes of a zero table the native lane lays out
+// (GlobalArrayOf): a top-level array nothing writes that has no
+// initializer, or an empty one. A table is built in memory whole, byte for
+// byte, before any body is lowered and whether or not a body reads it, and
+// is then held again by the object that carries it. A table whose elements
+// are written out is bounded by the source that holds them. A zero table
+// is not, its length being one number: `big: [4294967296]u8` cost four
+// gigabytes for a program whose `main` is `42`. Past the bound the array
+// stays the C backend's, which holds a zero array in no bytes of the file,
+// and a body that names it is left to the C backend with it
+// (docs/spec/94-assembler.md section 9, "Bounds on what is laid out").
+// One mebibyte is twenty-two times the largest table of the standard
+// library (46,188 bytes), which is not a zero table.
+const MaxTableBytes = 1 << 20
+
+// inlineBound declines an object the lane would fill or copy in place when
+// it is past MaxInlineBytes: count elements of size bytes each, compared
+// without the product, which a type of 2^60 bytes overflows.
+func inlineBound(what string, count, size int64) error {
+	if size <= 0 || count <= MaxInlineBytes/size {
+		return nil
+	}
+	return unsupported("%s of %s bytes (the lane fills or copies at most %d bytes in place)", what, byteCount(count, size), MaxInlineBytes)
+}
+
+// byteCount spells count times size, or says that the product does not fit.
+func byteCount(count, size int64) string {
+	if size > 0 && count > math.MaxInt64/size {
+		return "more than 2^63"
+	}
+	return strconv.FormatInt(count*size, 10)
 }
 
 // Unsupported reports why a function is left to the C backend.
@@ -1879,11 +1946,22 @@ func globalStorageBits(typ scalar) int {
 // name, and its length. A body addresses it with `adrl` (AArch64) or `la`
 // (RV64) and reads guarded elements through the address, read-only
 // (docs/spec/94-assembler.md §9, constant tables).
+//
+// A zero table past MaxTableBytes is not laid out: it has no symbol and no
+// bytes, and a body that names it is left to the C backend, which keeps
+// the array.
 type GlobalArray struct {
 	Symbol string
 	Elem   string
 	Length int64
 }
+
+// LaidOut reports a table the object carries: one whose elements are
+// written out, or a zero table within MaxTableBytes.
+func (gl GlobalArray) LaidOut() bool { return gl.Symbol != "" }
+
+// Bytes spells the table's size, for the reason a body is declined with.
+func (gl GlobalArray) Bytes() string { return byteCount(gl.Length, gl.ElemSize()) }
 
 // ElemSize is the width of one element in bytes (the table's alignment).
 func (gl GlobalArray) ElemSize() int64 {
@@ -1893,29 +1971,62 @@ func (gl GlobalArray) ElemSize() int64 {
 	return 1
 }
 
-// GlobalArrayOf reads a top-level declaration as a constant table: an
-// owned array `[N]T` of fixed-width integers or floats. Float literals round
-// directly to the element width. An empty literal denotes an all-zero table.
-// The object stores little-endian bytes at data_<name> with the same symbol
-// prefix as its functions. The caller checks that the array is immutable.
-func GlobalArrayOf(decl *ast.VariableDeclaration) (GlobalArray, []byte, bool) {
+// TableShape reads a top-level declaration as a constant table without
+// building it: an owned array `[N]T` of fixed-width integers or floats,
+// with no initializer or with a literal one. The table has its symbol when
+// its literal writes every element out, or when it is a zero table within
+// MaxTableBytes; a zero table past the bound has none (GlobalArray).
+// Nothing is allocated: the length is compared before any byte of the
+// table exists, and without the product, which a type of 2^60 bytes
+// overflows. The caller checks that the array is immutable.
+func TableShape(decl *ast.VariableDeclaration) (GlobalArray, bool) {
 	if decl == nil || decl.Name == nil || decl.Type == nil {
-		return GlobalArray{}, nil, false
+		return GlobalArray{}, false
 	}
 	elem, length, isArray := arrayOf(decl.Type)
 	if !isArray || elem.isVec || elem.bits < 8 || elem.bits > 64 {
-		return GlobalArray{}, nil, false
+		return GlobalArray{}, false
 	}
-	width := int64(elem.bits / 8)
-	bytes := make([]byte, length*width)
+	// written: the literal has an element for each of the table's, so the
+	// table is no larger than the source that spells it.
+	written := false
 	if decl.Value != nil {
 		literal, isLiteral := decl.Value.(*ast.ArrayLiteral)
 		if !isLiteral {
-			return GlobalArray{}, nil, false
+			return GlobalArray{}, false
 		}
 		if len(literal.Elements) != 0 && int64(len(literal.Elements)) != length {
-			return GlobalArray{}, nil, false
+			return GlobalArray{}, false
 		}
+		written = len(literal.Elements) != 0
+	}
+	table := GlobalArray{Elem: elem.name, Length: length}
+	if written || length <= MaxTableBytes/int64(elem.bits/8) {
+		table.Symbol = "data_" + decl.Name.Value
+	}
+	return table, true
+}
+
+// GlobalArrayOf reads a top-level declaration as a constant table
+// (TableShape) and builds its bytes. Float literals round directly to the
+// element width. An empty literal denotes an all-zero table. The object
+// stores little-endian bytes at data_<name> with the same symbol prefix as
+// its functions. The caller checks that the array is immutable.
+//
+// A zero table past MaxTableBytes is returned without bytes and without a
+// symbol: the bound is checked before the bytes are made.
+func GlobalArrayOf(decl *ast.VariableDeclaration) (GlobalArray, []byte, bool) {
+	table, isTable := TableShape(decl)
+	if !isTable {
+		return GlobalArray{}, nil, false
+	}
+	if !table.LaidOut() {
+		return table, nil, true
+	}
+	elem := scalars[table.Elem]
+	width := table.ElemSize()
+	bytes := make([]byte, table.Length*width)
+	if literal, isLiteral := decl.Value.(*ast.ArrayLiteral); isLiteral {
 		for i, element := range literal.Elements {
 			bits, ok := tableElementBits(element, elem)
 			if !ok {
@@ -1926,7 +2037,13 @@ func GlobalArrayOf(decl *ast.VariableDeclaration) (GlobalArray, []byte, bool) {
 			}
 		}
 	}
-	return GlobalArray{Symbol: "data_" + decl.Name.Value, Elem: elem.name, Length: length}, bytes, true
+	return table, bytes, true
+}
+
+// largeTable is the reason a body that names a zero table past
+// MaxTableBytes is left to the C backend.
+func largeTable(name string, gl GlobalArray) error {
+	return unsupported("the zero table %s of %s bytes (the lane lays out a zero table of at most %d bytes)", name, gl.Bytes(), MaxTableBytes)
 }
 
 func tableElementBits(operand ast.Expression, elem scalar) (uint64, bool) {
@@ -1967,6 +2084,11 @@ func tableElementBits(operand ast.Expression, elem scalar) (uint64, bool) {
 func tableSizes(tables map[string]GlobalArray) map[string]asm.Table {
 	out := map[string]asm.Table{}
 	for _, gl := range tables {
+		if !gl.LaidOut() {
+			// A zero table past MaxTableBytes: no symbol, and no body
+			// addresses it.
+			continue
+		}
 		if elem, ok := scalars[gl.Elem]; ok {
 			out[gl.Symbol] = asm.Table{Size: gl.Length * int64(elem.bits/8), Elem: int64(elem.bits / 8), Signed: elem.signed}
 		}
@@ -2797,7 +2919,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	// The frame: [x29, x30] when the body calls, then the slots, rounded to
 	// 16 bytes; sp moves once at entry and once before ret.
 	frame := g.frameSize()
-	if frame > 4080 {
+	if frame > arm64MaxFrame {
 		return nil, 0, 0, unsupported("a frame of %d bytes", frame)
 	}
 	out := &asm.Function{Name: NativeSymbol(fn), Signature: fn, Line: fn.Token.Line, Arch: asm.ArchArm64, Fallback: true, Records: records, ADTs: adts, System: g.system, Tables: tableSizes(g.tables)}
@@ -3219,6 +3341,9 @@ func (g *generator) copyIn(dst *recordLocal, base int) []asm.Item {
 // copyOut copies a record local into the memory a register addresses (the
 // caller's result area), the same way.
 func (g *generator) copyOut(base int, src *recordLocal) error {
+	if err := inlineBound("a result", src.layout.size, 1); err != nil {
+		return err
+	}
 	tmp, err := g.alloc(scalars["u64"])
 	if err != nil {
 		return err
@@ -4881,6 +5006,11 @@ func (g *generator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem scala
 	if elem.isFloat {
 		g.usedFloat = true
 	}
+	// Before anything is reserved or emitted for it: every path below
+	// writes the whole array (MaxInlineBytes).
+	if err := inlineBound("the local "+s.Name.Value, length, int64(elem.bits/8)); err != nil {
+		return err
+	}
 	_, fromIdent := s.Value.(*ast.Identifier)
 	replaceable := !elem.isVec && !elem.isBool && g.scalarArrayReplaceable(s.Name.Value, elem, length)
 	if _, isLiteral := s.Value.(*ast.ArrayLiteral); s.Value != nil && !isLiteral && !(fromIdent && replaceable) {
@@ -5392,6 +5522,11 @@ func (g *generator) lowerRecordDeclarationInto(s *ast.VariableDeclaration, typeN
 	if err != nil {
 		return err
 	}
+	// A record with an array field can be as large as an array
+	// (MaxInlineBytes): zeroed or filled whole, so declined first.
+	if err := inlineBound("the local "+s.Name.Value, layout.size, 1); err != nil {
+		return err
+	}
 	if s.Value == nil {
 		// Value-less storage is zero (docs/spec/90-backend.md §6: the C
 		// emitter's `{0}`, the interpreter's zero value): the slots are
@@ -5653,6 +5788,9 @@ func (g *generator) recordsMentionFloat(fn *ast.FunctionStatement) bool {
 // lowerRecordArrayDeclaration lowers `pool: [N]Rec` (zero-filled, as the C
 // backend's `{0}`) or `pool: [N]Rec = [r0, …]` (each element copied in).
 func (g *generator) lowerRecordArrayDeclaration(s *ast.VariableDeclaration, elemLayout *recordLayout, length int64) error {
+	if err := inlineBound("the local "+s.Name.Value, length, elemLayout.size); err != nil {
+		return err
+	}
 	if elemLayout.hasFloat {
 		g.usedFloat = true
 	}

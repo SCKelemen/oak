@@ -478,7 +478,9 @@ page. The AArch64 lane lowers a body whose frame is at most 4,080 bytes and
 the RV64 lane one of at most 2,032 (§16, `94-assembler.md` §9). A body with
 a larger frame is left to the C backend, where it is compiled under the
 flag as any other, and `--link oak`, which has no C backend, refuses the
-program (`<function> stayed with the C backend`).
+program (`<function> stayed with the C backend`). A local that is larger
+than the frame by itself is declined before the lane lowers it
+(`94-assembler.md` §9, "Bounds on what is laid out").
 
 **What a user sees** when a frame does not fit is the fault and nothing of
 Oak's. On darwin/arm64, where it was run, the program is ended by

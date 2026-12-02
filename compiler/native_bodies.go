@@ -834,6 +834,11 @@ type nativeLowering struct {
 // in its read-only data section (docs/spec/94-assembler.md §9, constant
 // tables). The C backend keeps its own `static const` copy for the bodies
 // it realizes; the two never alias, both being constant.
+//
+// A zero table (no initializer, or an empty one) of more than
+// nativegen.MaxTableBytes is in the map without a symbol and without
+// bytes: nothing is allocated for it, the object does not carry it, and a
+// body that names it is left to the C backend.
 func nativeGlobalArrays(root *ast.Program) (map[string]nativegen.GlobalArray, []asm.DataSymbol) {
 	if root == nil {
 		return nil, nil
@@ -846,6 +851,17 @@ func nativeGlobalArrays(root *ast.Program) (map[string]nativegen.GlobalArray, []
 		if !isDecl || decl.Name == nil || decl.Section != "" || mutated[decl.Name.Value] {
 			continue
 		}
+		// The shape first: a zero table past nativegen.MaxTableBytes is
+		// named, so that a body that reads it is left to the C backend
+		// with the reason, and nothing is allocated for it here or below.
+		shape, isTable := nativegen.TableShape(decl)
+		if !isTable {
+			continue
+		}
+		if !shape.LaidOut() {
+			tables[decl.Name.Value] = shape
+			continue
+		}
 		table, bytes, ok := nativegen.GlobalArrayOf(decl)
 		if !ok {
 			continue
@@ -854,6 +870,21 @@ func nativeGlobalArrays(root *ast.Program) (map[string]nativegen.GlobalArray, []
 		data = append(data, asm.DataSymbol{Name: table.Symbol, Bytes: bytes, Align: table.ElemSize()})
 	}
 	return tables, data
+}
+
+// zeroTablePastBound says of a top-level declaration that it is a zero
+// table the native lane does not lay out, and why: an array nothing writes
+// that has no initializer, past nativegen.MaxTableBytes
+// (docs/spec/94-assembler.md §9, "Bounds on what is laid out").
+func zeroTablePastBound(root *ast.Program, decl *ast.VariableDeclaration) (reason string, past bool) {
+	if decl == nil || decl.Name == nil {
+		return "", false
+	}
+	shape, isArray := nativegen.TableShape(decl)
+	if !isArray || shape.LaidOut() || mutatedTables(root)[decl.Name.Value] {
+		return "", false
+	}
+	return fmt.Sprintf("%s bytes of zeros that nothing writes, and the native lane lays out a zero table of at most %d bytes (docs/spec/94-assembler.md §9)", shape.Bytes(), nativegen.MaxTableBytes), true
 }
 
 // mutatedTables names every top-level identifier some statement may write:

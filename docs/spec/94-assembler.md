@@ -8238,6 +8238,50 @@ being read-only. With `--native --emit-c`, the inline assembly addresses the C a
 itself. The generator retains arrays referenced by a table-address
 instruction even when compiled C has no use for them. On AArch64 it
 spells the page and low-offset relocations for the platform assembler.
+
+**Bounds on what is laid out (2026-12-02).** The lane's work on an array
+is linear in the array where it writes the whole of it, and two such
+places had no bound. Each has one now, a named constant of `nativegen`
+that is checked before anything is allocated or emitted. Past it the lane
+declines: the function, or the table, is the C backend's, and the build
+goes on as it does for any body outside the subset.
+
+- **Filling and copying in place** (`nativegen.MaxInlineBytes`, 4,080
+  bytes, the largest AArch64 frame). The zero value of a local and a copy
+  of an array or a record are straight-line code: a store, or a load and a
+  store, for every eight or sixteen bytes. A local of more bytes than the
+  bound, and a copy of more, leave their function to the C backend with
+  the reason (`the local a of 4294967297 bytes (the lane fills or copies
+  at most 4080 bytes in place)`) before any of the object is lowered. No
+  body is lost by it. A local past the bound does not fit a frame the lane
+  lowers (`90-backend.md` §2c), so its function was left to the C backend
+  already, but only after the lane had emitted the stores: 268 million of
+  them for `a: [4294967297]u8`, which did not finish. A loop would lift
+  the bound and is not here. It is new machine code: it needs a frame
+  beyond 4,080 bytes to hold the local, and a verifier that reads a
+  counted loop of stores as the zero value of the whole array.
+- **Zero tables** (`nativegen.MaxTableBytes`, 1,048,576 bytes). A table
+  is built whole in the compiler and carried whole by the object, whether
+  or not a lowered body reads it. A table whose elements are written out
+  is as large as the source that spells it. A zero table, one with no
+  initializer or an empty one, is not: its length is one number. A zero
+  table past the bound is not laid out: nothing is allocated for it, the
+  object does not carry it, and a body that names it is left to the C
+  backend with the reason (`the zero table big of 4294967296 bytes (the
+  lane lays out a zero table of at most 1048576 bytes)`). The C backend
+  keeps the array, in no bytes of the file. A program linked by the Oak
+  assembler has no C backend and is refused with the same reason. The
+  bound is twenty-two times the largest table of the standard library. At
+  the bound a build holds some 5 MB more than it does without the table;
+  where there was no bound it held five bytes for each byte of the array,
+  four gigabytes for `big: [4294967296]u8` in a program whose `main` is
+  `42`.
+
+A function declined for either bound is reported as any other that stays
+with the C backend, and `--verified` refuses the program with the same
+reason. Pinned by `compiler/e2e_native_large_arrays_test.go`, and by the
+corpus cases `post-review/d25-slice-of-a-long-array-that-fits` and
+`post-review/d25-long-array-is-zeroed`, which state a native result.
 The verifier reads a table as the span its Oak name
 denotes (below, "Table reads"). A constant scalar global is
 folded into every body that reads it, so a natively linked program admits
