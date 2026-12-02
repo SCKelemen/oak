@@ -146,6 +146,9 @@ func instanceHolderCells() []instanceCell {
 	refused := func(group, name, code, body string) instanceCell {
 		return instanceCell{group: group, name: name, refuses: code, files: instanceRefused(body), lanes: true, built: true}
 	}
+	left := func(group, name string, want int, code, body string) instanceCell {
+		return instanceCell{group: group, name: name, want: want, left: code, files: instanceProgram(want, body), lanes: true, built: true}
+	}
 	cells := []instanceCell{
 		// A function instance, against what a body or the package holds
 		// under its symbol.
@@ -181,6 +184,32 @@ f: (): u32 {
 g: (same_u32: (u32) -> u32): u32 = same(u32(1)) + same_u32(u32(0)) - u32(100)
 
 f: (): u32 = g(other)
+`),
+		// The spelling is a conversion's as well: a binder that holds a
+		// function takes the internal name of a function declared under a
+		// builtin's name, and the instance has a name of its own.
+		cell("function instance", "a parameter that holds a function, spelled like a conversion", 9, `u8_trunc[T]: (x: T): u32 = u32(7)
+
+inc: (x: u32): u32 = x + u32(1)
+
+g: (u8_trunc_u32: (u32) -> u32): u32 = u8_trunc(u32(300)) + u8_trunc_u32(u32(1))
+
+f: (): u32 = g(inc)
+`),
+		cell("function instance", "a local with an inferred type that holds a function, spelled like a conversion", 9, `u8_trunc[T]: (x: T): u32 = u32(7)
+
+inc: (x: u32): u32 = x + u32(1)
+
+f: (): u32 {
+  u8_trunc_u32 := inc
+  u8_trunc(u32(300)) + u8_trunc_u32(u32(1))
+}
+`),
+		cell("function instance", "a function of the package, spelled like a conversion", 108, `u8_trunc[T]: (x: T): u32 = u32(7)
+
+u8_trunc_u32: (x: u32): u32 = x + u32(100)
+
+f: (): u32 = u8_trunc(u32(1)) + u8_trunc_u32(u32(1))
 `),
 		cell("function instance", "the binder of an arm", 50, "Opt: type = None | Some: u32\n\n"+instanceSame+`g: (o: Opt): u32 = o ? .Some(same_u32) => same(same_u32) | .None => u32(0)
 
@@ -404,7 +433,11 @@ f: (): u32 {
   u32(b.v) + Box_u8
 }
 `),
-		cell("type instance", "a generic refinement and a function declared in a body", 5, `Below[N: u32]: type = u32 where value < N
+		// An instance of a generic refinement is a declaration of the
+		// package under its symbol (docs/spec/20-types.md section 12.1),
+		// which a body cannot then declare anything under: these two are
+		// refused, and the source reads as 5.
+		left("type instance", "a generic refinement and a function declared in a body", 5, "OAK-T1003", `Below[N: u32]: type = u32 where value < N
 
 f: (): u32 {
   Below_10: (x: u32): u32 = x + u32(100)
@@ -412,7 +445,7 @@ f: (): u32 {
   u32(s)
 }
 `),
-		cell("type instance", "a generic refinement and a local that holds a function", 5, `Below[N: u32]: type = u32 where value < N
+		left("type instance", "a generic refinement and a local that holds a function", 5, "OAK-T1003", `Below[N: u32]: type = u32 where value < N
 
 other: (x: u32): u32 = x + u32(100)
 
@@ -447,6 +480,16 @@ f: (): u32 {
 			"oak.mod":     manifest,
 			"geo/geo.oak": geo,
 			"main.oak":    "package main\n\n{ same_u32 } := import(\"example.com/instances/geo\")\n\n" + instanceSame + "f: (): u32 = same(u32(1)) + same_u32(u32(1))\n" + fmt.Sprintf(tail, 102),
+		}},
+		instanceCell{group: "layout query", name: "a function with a body in a package's second file", want: 8, lanes: true, built: true, files: map[string]string{
+			"oak.mod":  manifest,
+			"size.oak": "package main\n\nsize_of: (n: u32): u32 = n + u32(1)\n",
+			"main.oak": "package main\n\nf: (): u32 = size_of(u32(3)) + size_of[u32]()\n" + fmt.Sprintf(tail, 8),
+		}},
+		instanceCell{group: "function binding", name: "a local with an inferred type, in a package's second file", want: 99, lanes: true, built: true, files: map[string]string{
+			"oak.mod":   manifest,
+			"other.oak": "package main\n\nother: (x: [3]u8): u32 = u32(99)\n",
+			"main.oak":  "package main\n\nf: (): u32 {\n  a: [3]u8 = [1, 2, 3]\n  len := other\n  len(a)\n}\n" + fmt.Sprintf(tail, 99),
 		}},
 		instanceCell{group: "function instance", name: "a function declared in a body of a package's second file", want: 1, lanes: true, built: true, files: map[string]string{
 			"oak.mod":  manifest,

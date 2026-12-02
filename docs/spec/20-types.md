@@ -696,7 +696,20 @@ operation illegal for the concrete type fails at that instantiation
 Specializations are appended to the program and templates removed BEFORE
 the borrow checker, discipline analysis, lowering, and codegen run: every
 safety gate sees only ordinary functions and runs on every instantiation.
-Call sites are rewritten to the mangled name (`oak_max_u32`). The template
+Call sites are rewritten to a call of the instance by name. The checker
+and every stage after it find what a callee means by looking its spelling
+up where the call stands: among the builtins, which are told from a
+function by the spelling, and in the scopes around the call. So the name
+the instance of a function is declared and called under is one no program
+can write and no builtin has, `0spec_max_u32` (`83-modules.md` §7). Under
+its flat spelling the instance was whatever else that spelling found
+where the call stood: a conversion (`u8_trunc[T]` at `u32` is
+`u8_trunc_u32`, and the C backend emitted the conversion), a function
+declared in the body, a parameter. The emitted symbol is the flat
+spelling's, `oak_max_u32`, as it was, and a message names the instance as
+the source applies the template. An instance of a generic function
+declared inside a body, and one of a template of another package, have
+such a name already (`0in<n>_…`, `path__…`). The template
 and its ordered arguments identify an instance. A nominal refinement is a
 distinct argument from its base. If two instances share a flat spelling
 because a name contains an underscore, the compiler gives the second

@@ -240,7 +240,9 @@ the meaning of the call:
 - a top-level binding, a parameter or a local **of function type** is
   called by its name like a function, and is what a call of the name means
   in its scope: in `apply: (len: (u32) -> u32, x: u32): u32 = len(x)` the
-  call is of the parameter;
+  call is of the parameter. So is the binder of an arm whose payload is a
+  function, and it makes no difference how the type was found: after
+  `len := other`, with `other` a function, `len(a)` calls `other`;
 - a binding that holds no function is never called, so it does not take
   the call: after `len: u32 = len(v)`, `len(w)` is still the builtin and
   `len` alone is the binding. The floating-point intrinsics differ, by
@@ -273,6 +275,17 @@ declared and never called, and before the declaration and after the block
 `len` is the builtin. A layout query's name is taken for
 it whether or not the function has a body. A function declared in a body
 under the name of a primitive type is `OAK-T1003`, as one of a package is.
+The elaborator reads the syntax, so it knows a binding that writes a
+function type or is initialized with a literal. A local whose type is
+inferred and the binder of an arm are functions only to the checker,
+which gives the binder the internal name where it learns the type, and
+with it every use of the name in the binder's scope, before it reads that
+scope: the statements after the local in its block, and the body of the
+arm. A function of the root with a body that is spelled like a layout
+query takes the internal name as well, in its declaration and at every
+use but one: the callee of a query, the name before a type argument in
+`size_of[T]()`, keeps its spelling. Every stage then has a function where
+the program calls one and a query where it asks one.
 A diagnostic, the C symbol (`90-backend.md`, "C identifier mangling"), an
 API snapshot and the Lean extraction name the function as the program
 does.
@@ -790,8 +803,9 @@ internal package name contains `__` (`mangle_reserved`), so user code can
 never spell — or capture — an internal name. `0fn_<name>` begins with a
 digit, which no identifier does, and has no `__`, so it is neither a user's
 name nor a package member's; so does `0in<n>_<name>`, the name the checker
-keeps a generic function declared inside a body under (`20-types.md`
-§11.2). The suffix reservation likewise
+keeps a generic function declared inside a body under, and
+`0spec_<name>_<arguments>`, the name it keeps an instance of a generic
+function of the root package under (`20-types.md` §11.2). The suffix reservation likewise
 keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
 internal spelling.
