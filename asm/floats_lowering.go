@@ -93,7 +93,7 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 			}
 		}
 	case *ast.InvocationExpression:
-		if member, isSimd := simdMember(e.Function); isSimd {
+		if member, isSimd := simdMember(e); isSimd {
 			// extract/reduce_add over a float vector yield its lane type.
 			return simdFloatScalarWidth(member)
 		}

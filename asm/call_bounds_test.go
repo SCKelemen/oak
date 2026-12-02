@@ -3,6 +3,7 @@ package asm
 import (
 	"testing"
 
+	"github.com/SCKelemen/oak/asm/asmtest"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/parser"
@@ -22,6 +23,7 @@ vector: () -> simd.U8x16 = simd.splat_u8x16(u8(31))
 	if errs := p.Errors(); len(errs) != 0 {
 		t.Fatal(errs)
 	}
+	asmtest.MarkLibraryCalls(program) // parsed, not checked: the test stands in for the checker
 	callees := map[string]*ast.FunctionStatement{}
 	records := map[string]*ast.RecordLiteral{}
 	for _, stmt := range program.Statements {

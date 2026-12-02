@@ -65,7 +65,12 @@ const (
 	// trap walk outside loops is charged (asm.spanReadWorkLimit,
 	// asm.trapWorkLimit). A verdict stored before may be a proof the
 	// allowances now leave undecided; none is read.
-	verdictCacheNamespace     = "verdict-cache-25-one-text"
+	//
+	// 26: the verifier reads a call as a library's only by the checker's
+	// record (ast.CallLibrary). A verdict stored before may be a proof of
+	// a method called through a binding read as the library's instruction;
+	// none is read. (24 is taken by a branch that has not landed.)
+	verdictCacheNamespace     = "verdict-cache-26-library-mark"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

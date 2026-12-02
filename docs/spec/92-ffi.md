@@ -47,6 +47,8 @@ in place of the spelling of the receiver; the stages still read the
 spelling (`docs/notes/library-language-requests-2026-11.md`, D46). The
 declaration of a generic function declared in a body stays in the body
 beside its instances and is never typed, so its calls carry no record.
+The native lane and its verifier ask the record and never the spelling
+(`94-assembler.md` §9, "A library call is the checker's fact").
 
 ### 2.1 Types
 

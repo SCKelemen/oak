@@ -1149,7 +1149,7 @@ func (g *rvGenerator) effect(expr ast.Expression) error {
 	if !isCall {
 		return unsupported("an expression statement that is not a call")
 	}
-	if member, isSimd := simdCallee(call.Function); isSimd {
+	if member, isSimd := simdCallee(call); isSimd {
 		r, err := g.rvSimdOp(member, call.Arguments)
 		if err != nil {
 			return err
@@ -1590,7 +1590,7 @@ func (g *rvGenerator) expr(expr ast.Expression, hint *scalar) (int, error) {
 	case *ast.IndexExpression:
 		return g.element(e)
 	case *ast.InvocationExpression:
-		if member, isSimd := simdCallee(e.Function); isSimd {
+		if member, isSimd := simdCallee(e); isSimd {
 			return g.rvSimdOp(member, e.Arguments)
 		}
 		ident, isIdent := e.Function.(*ast.Identifier)

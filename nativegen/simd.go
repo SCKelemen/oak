@@ -119,18 +119,10 @@ func vecTypeOf(expr ast.Expression) (scalar, bool) {
 	return s, ok
 }
 
-// simdCallee reads `simd.member` in callee position.
-func simdCallee(fn ast.Expression) (member string, ok bool) {
-	access, isAccess := fn.(*ast.IndexExpression)
-	if !isAccess {
-		return "", false
-	}
-	base, isIdent := access.Left.(*ast.Identifier)
-	memberIdent, isMember := access.Index.(*ast.Identifier)
-	if !isIdent || !isMember || base.Value != "simd" {
-		return "", false
-	}
-	return memberIdent.Value, true
+// simdCallee reads a call of `simd.member`: one the checker (or the lane's
+// own rewrite) marked as the library's, not one that is only spelled so.
+func simdCallee(call *ast.InvocationExpression) (member string, ok bool) {
+	return call.LibraryMember("simd")
 }
 
 // simdOpParts splits "tbl_u8x16" into the op and its shape; the scalar

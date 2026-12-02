@@ -465,7 +465,7 @@ func readOnlyArgumentCall(call *ast.InvocationExpression) bool {
 	if named {
 		return isConversion(id.Value) || id.Value == "len" || spanExpression(call)
 	}
-	if member, isSIMD := simdCallee(call.Function); isSIMD {
+	if member, isSIMD := simdCallee(call); isSIMD {
 		op, shape, known := simdOpParts(member)
 		return known && shape.admitsOp(op) && op != "store"
 	}
