@@ -479,6 +479,16 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
 		case *ast.ADTType:
+			// A package declares a type once, and the front end refuses a
+			// program that declares one twice (docs/spec/83-modules.md
+			// section 2, OAK-M0103). A tree that holds two declarations of
+			// one name all the same is refused here and not laid out: the
+			// definition below is written once for a name, which was the
+			// first declaration's, where the checker types by the last.
+			if first, declared := cg.adtTypes[s.Name.Value]; declared && first != s {
+				cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: the type %s is declared twice (first at %d:%d), and the C backend lays out one declaration of a name",
+					s.Name.Token.Line, s.Name.Token.Column, s.Name.Value, first.Name.Token.Line, first.Name.Token.Column))
+			}
 			cg.adtTypes[s.Name.Value] = s
 		}
 	}

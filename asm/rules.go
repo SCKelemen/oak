@@ -80,7 +80,15 @@ var Rules = [ruleCount]Rule{
 var ruleRuns sync.Map // goroutine number (uint64) -> *ruleRun
 
 // ruleRun is one verification's record, written only by its goroutine.
-type ruleRun struct{ bits uint32 }
+type ruleRun struct {
+	bits uint32
+	// spanReadWork counts the conditionals this verification's span
+	// readers have built (spanReader.memoryAt), and spanReadExhausted is
+	// set once the count passes spanReadWorkLimit: the readers then build
+	// nothing more, and Verify gives no verdict but trusted.
+	spanReadWork      int64
+	spanReadExhausted bool
+}
 
 // goroutineNumber reads the calling goroutine's number from the first line
 // of its stack trace, "goroutine N [running]:".
