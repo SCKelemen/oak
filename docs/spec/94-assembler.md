@@ -8343,7 +8343,10 @@ does for any body outside the subset.
   lanes and not a repair of the count: they are not widened to count in 64
   bits. Before it the length was taken modulo 2^32, and `big[last]` with
   `last: u64 = 4294967296` trapped on a `[4294967297]u8` where the C
-  backend stores and reads the element.
+  backend stores and reads the element. The verifier has the same limit
+  on its side and reads no such array ("Arrays the verifier does not
+  count", above), so a body that reached it with one would be trusted and
+  not proven; with this bound no lowered body names one.
 
 A function declined for any of these is reported as any other that stays
 with the C backend, and `--verified` refuses the program with the same
