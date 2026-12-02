@@ -152,6 +152,27 @@ func TestNativeLocalAtTheBoundIsTheFramesToDecide(t *testing.T) {
 	}
 }
 
+// A function of many locals, each under the bound, is declined at the
+// first declaration that finds the frame's slots already past the lane's
+// frame: the sum is bounded as each local is. Without it every local was
+// filled, 250 instructions each, before the frame was measured.
+func TestNativeManyLocalsAreDeclinedAtTheFrame(t *testing.T) {
+	requireArm64Host(t)
+	var source strings.Builder
+	source.WriteString("main: (): i32 {\n")
+	for i := 0; i < 600; i++ {
+		fmt.Fprintf(&source, "  a%d: [%d]u8\n", i, largestProvenLocal)
+	}
+	source.WriteString("  a0[0] == u8(0) ? 42 | 1\n}\n")
+	model, allocated, took := lowerLargeArrays(t, "locals", source.String())
+	declinedCheaply(t, "600 locals", allocated, took)
+	// Two locals fit the slots' count before the third declaration looks.
+	want := fmt.Sprintf("a frame of more than %d bytes before the local a2", nativegen.MaxInlineBytes)
+	if got := model.NativeFallbacks["main"]; got != want {
+		t.Errorf("main is left to the C backend with\n  %q, want\n  %q", got, want)
+	}
+}
+
 // Just under the bound a local is still lowered natively and proven: the
 // largest array a frame of this function holds, zeroed in place and read.
 func TestNativeLocalUnderTheBoundIsLoweredAndProven(t *testing.T) {

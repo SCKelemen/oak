@@ -118,10 +118,13 @@ func TestE2ENativeExternFlushLargeChunkProven(t *testing.T) {
 	if !strings.Contains(joined, "asm unit emit: proven equal to its Oak body at the bit level — 2 data-dependent loops coupled inductively") {
 		t.Errorf("emit must be proven with flush's chunk as a span memory; diagnostics:\n%s", joined)
 	}
-	// flush itself has a 4192-byte frame, past the native backend's own
-	// limit: the C backend keeps it, as it keeps the prover's write_flush.
-	if !strings.Contains(joined, "flush left to the C backend (a frame of 4192 bytes)") {
-		t.Errorf("flush's frame is past the native backend's limit and must be left to the C backend; diagnostics:\n%s", joined)
+	// flush's chunk is 4,096 bytes: past what the native backend fills in
+	// place, which is its largest frame (nativegen.MaxInlineBytes), so the
+	// local is declined before it is zeroed and the C backend keeps flush,
+	// as it keeps the prover's write_flush. Until the bound the reason was
+	// the frame's, 4,192 bytes, found after the zeroing was emitted.
+	if !strings.Contains(joined, "flush left to the C backend (the local chunk of 4096 bytes (the lane fills or copies at most 4080 bytes in place))") {
+		t.Errorf("flush's chunk is past what the native backend fills in place and must leave flush to the C backend; diagnostics:\n%s", joined)
 	}
 }
 

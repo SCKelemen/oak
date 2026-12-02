@@ -1350,6 +1350,27 @@ func inlineBound(what string, count, size int64) error {
 	return unsupported("%s of %s bytes (the lane fills or copies at most %d bytes in place)", what, byteCount(count, size), MaxInlineBytes)
 }
 
+// localBound declines a local before anything is reserved or emitted for
+// it: one whose storage is past MaxInlineBytes by itself, and any local of
+// a function whose slots are already past the lane's largest frame. The
+// second keeps the sum bounded as the first keeps each: a function of many
+// locals under the bound was left to the C backend for its frame only
+// after every one of them had been filled. Neither loses a body, since the
+// frame is at least its slots and a frame past the lane's is declined.
+func (g *generator) localBound(name string, count, size int64) error {
+	if err := inlineBound("the local "+name, count, size); err != nil {
+		return err
+	}
+	frame := int64(arm64MaxFrame)
+	if g.rvLane {
+		frame = rvMaxFrame
+	}
+	if 8*g.nslots > frame {
+		return unsupported("a frame of more than %d bytes before the local %s", frame, name)
+	}
+	return nil
+}
+
 // byteCount spells count times size, or says that the product does not fit.
 func byteCount(count, size int64) string {
 	if size > 0 && count > math.MaxInt64/size {
@@ -5008,7 +5029,7 @@ func (g *generator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem scala
 	}
 	// Before anything is reserved or emitted for it: every path below
 	// writes the whole array (MaxInlineBytes).
-	if err := inlineBound("the local "+s.Name.Value, length, int64(elem.bits/8)); err != nil {
+	if err := g.localBound(s.Name.Value, length, int64(elem.bits/8)); err != nil {
 		return err
 	}
 	_, fromIdent := s.Value.(*ast.Identifier)
@@ -5524,7 +5545,7 @@ func (g *generator) lowerRecordDeclarationInto(s *ast.VariableDeclaration, typeN
 	}
 	// A record with an array field can be as large as an array
 	// (MaxInlineBytes): zeroed or filled whole, so declined first.
-	if err := inlineBound("the local "+s.Name.Value, layout.size, 1); err != nil {
+	if err := g.localBound(s.Name.Value, layout.size, 1); err != nil {
 		return err
 	}
 	if s.Value == nil {
@@ -5788,7 +5809,7 @@ func (g *generator) recordsMentionFloat(fn *ast.FunctionStatement) bool {
 // lowerRecordArrayDeclaration lowers `pool: [N]Rec` (zero-filled, as the C
 // backend's `{0}`) or `pool: [N]Rec = [r0, …]` (each element copied in).
 func (g *generator) lowerRecordArrayDeclaration(s *ast.VariableDeclaration, elemLayout *recordLayout, length int64) error {
-	if err := inlineBound("the local "+s.Name.Value, length, elemLayout.size); err != nil {
+	if err := g.localBound(s.Name.Value, length, elemLayout.size); err != nil {
 		return err
 	}
 	if elemLayout.hasFloat {

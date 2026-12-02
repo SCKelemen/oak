@@ -2940,7 +2940,7 @@ func (g *rvGenerator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem sca
 	}
 	size := int64(elem.bits / 8)
 	// Before anything is reserved or emitted for it (MaxInlineBytes).
-	if err := inlineBound("the local "+s.Name.Value, length, size); err != nil {
+	if err := g.localBound(s.Name.Value, length, size); err != nil {
 		return err
 	}
 	if s.Value == nil {
@@ -3705,7 +3705,7 @@ func (g *rvGenerator) lowerRecordDeclaration(s *ast.VariableDeclaration, typeNam
 		return err
 	}
 	// Zeroed or filled whole, so declined first (MaxInlineBytes).
-	if err := inlineBound("the local "+s.Name.Value, layout.size, 1); err != nil {
+	if err := g.localBound(s.Name.Value, layout.size, 1); err != nil {
 		return err
 	}
 	if s.Value == nil {
