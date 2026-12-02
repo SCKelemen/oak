@@ -169,6 +169,16 @@ func written() []Cell {
 				rootFile(importGeo, "abs: (x: f64): f64 = 7.0", "answer: theorem () { geo.run() == u32(42) && abs(1.0) == 7.0 }", "main: (): i32 = (abs(1.0) == 7.0) ? i32_bits_u32(geo.run()) | 1"),
 				packageFile("geo", run+"(abs(-42.0) == 42.0) ? 42 | 1"))},
 		}},
+		// The label of a uniform call is left as it is written, and names
+		// what an identifier of its spelling names at the call
+		// (docs/spec/10-syntax.md section 13): the root's function, under
+		// the spelling the root gave it.
+		{Kind: "function spelled like a float intrinsic", Position: "the root's uniform call of it, where another package calls the intrinsic", Programs: []Program{
+			{Role: "control", Builds: true, Value: 42, Left: uniformLeft, Files: two(
+				rootFile(importGeo, "abs: (x: f64): f64 = 7.0", "through: (x: f64): f64 = x.abs()",
+					"answer: theorem () { geo.run() == u32(42) && through(1.0) == 7.0 }", "main: (): i32 = (through(1.0) == 7.0) ? i32_bits_u32(geo.run()) | 1"),
+				packageFile("geo", run+"(abs(-42.0) == 42.0) ? 42 | 1"))},
+		}},
 		{Kind: "function spelled like a float intrinsic", Position: "the intrinsic's call in a standard library package", Programs: []Program{
 			{Role: "control", Builds: true, Value: 42, Files: module(map[string]string{
 				"main.oak": rootFile(`import("math")`, "abs: (x: f64): f64 = 0.0",

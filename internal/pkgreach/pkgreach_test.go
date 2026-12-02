@@ -68,11 +68,12 @@ func TestCellsAreWellFormed(t *testing.T) {
 	if len(names) < 90 || programs < 180 {
 		t.Errorf("%d cells and %d programs: the table lost some", len(names), programs)
 	}
-	// Every row of the spliced library's names has its twelve programs:
-	// three kinds of declaration, a file alone and a directory, a true
-	// theorem and a false one.
-	if rows, cells := len(SplicedNames()), len(spliced()); cells != rows*6 {
-		t.Errorf("%d rows of spliced names and %d cells, want six cells a row", rows, cells)
+	// Every row of the spliced library's names has its twenty programs:
+	// three kinds of declaration and a function of either kind called by
+	// uniform call syntax, a file alone and a directory, a true theorem
+	// and a false one.
+	if rows, cells := len(SplicedNames()), len(spliced()); cells != rows*10 {
+		t.Errorf("%d rows of spliced names and %d cells, want ten cells a row", rows, cells)
 	}
 }
 

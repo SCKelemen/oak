@@ -20,6 +20,12 @@ package pkgreach
 // one. Every program builds and gives 42: its own declaration is what its
 // own name means, and the library's function gives what it gives where the
 // program declares nothing.
+//
+// A function is declared twice more, with a function of the program that
+// calls it by uniform call syntax (docs/spec/10-syntax.md section 13). The
+// label of such a call is left as it is written where the declaration
+// takes the root's internal spelling, and it names what an identifier of
+// its spelling names at the call: the program's function.
 
 // SplicedName is one name the spliced library takes from the language.
 type SplicedName struct {
@@ -34,6 +40,11 @@ type SplicedName struct {
 	function, ownFunction string
 	generic, ownGeneric   string
 	binding, ownBinding   string
+	// through is a function of the program that calls the program's
+	// function by uniform call syntax, and each ownThrough is true exactly
+	// when that call is of the program's declaration.
+	through                               string
+	ownThroughFunction, ownThroughGeneric string
 	// extra is what else the program declares to reach the library's
 	// function; holds is true of that function and fails is false; right
 	// is true when the function gives what it gives without the
@@ -55,6 +66,8 @@ func SplicedNames() []SplicedName {
 			function: "is_nan: (x: f64): Bool = true", ownFunction: "is_nan(0.5)",
 			generic: "is_nan[T]: (x: T): Bool = true", ownGeneric: "is_nan(0.5)",
 			binding: "is_nan: Bool = true", ownBinding: "is_nan",
+			through:            "through: (x: f64): Bool = x.is_nan()",
+			ownThroughFunction: "through(0.5)", ownThroughGeneric: "through(0.5)",
 			holds: "test_ulp_distance_f64(1.0, 2.0) != u64(0)",
 			fails: "test_ulp_distance_f64(1.0, 2.0) == u64(0)",
 			right: "test_ulp_distance_f64(1.0, 1.0) == u64(0) && test_ulp_distance_f64(1.0, 2.0) != u64(0)",
@@ -64,6 +77,8 @@ func SplicedNames() []SplicedName {
 			function: "c: (x: u32): u32 = x + u32(1)", ownFunction: "c(u32(1)) == u32(2)",
 			generic: "c[T]: (x: T): T = x", ownGeneric: "c(u32(2)) == u32(2)",
 			binding: "c: u32 = 2", ownBinding: "c == u32(2)",
+			through:            "through: (x: u32): u32 = x.c()",
+			ownThroughFunction: "through(u32(1)) == u32(2)", ownThroughGeneric: "through(u32(2)) == u32(2)",
 			extra: block("checked: (ok: Bool): u32", "test_check(ok, u32(1))", "u32(42)"),
 			holds: "checked(true) == u32(42)",
 			fails: "checked(true) == u32(41)",
@@ -74,6 +89,8 @@ func SplicedNames() []SplicedName {
 			function: "simd: (x: u32): u32 = x + u32(1)", ownFunction: "simd(u32(1)) == u32(2)",
 			generic: "simd[T]: (x: T): T = x", ownGeneric: "simd(u32(2)) == u32(2)",
 			binding: "simd: u32 = 2", ownBinding: "simd == u32(2)",
+			through:            "through: (x: u32): u32 = x.simd()",
+			ownThroughFunction: "through(u32(1)) == u32(2)", ownThroughGeneric: "through(u32(2)) == u32(2)",
 			extra: block("same: (): Bool", "a: [16]u8 = "+sixteen, "b: [16]u8 = "+sixteen, "bytes_equal(view(&a), view(&b))"),
 			holds: "same()",
 			fails: "!same()",
@@ -82,16 +99,22 @@ func SplicedNames() []SplicedName {
 	}
 }
 
+// uniformLeft is Program.Left of a program whose function gave its
+// spelling up and is called by uniform call syntax.
+const uniformLeft = "refused with OAK-T0000 (no method or function of the label's spelling): the label of a uniform call is looked up as it is written, until the call asks what an identifier of that spelling means in the root (D43)"
+
 // spliced builds the cells of the rows: for each name, each kind of
 // declaration and each way to give the program to a command, the program
 // with the true theorem and its twin with the false one.
 func spliced() []Cell {
 	var cells []Cell
 	for _, row := range SplicedNames() {
-		for _, declared := range []struct{ kind, decl, own string }{
-			{"a function", row.function, row.ownFunction},
-			{"a generic function", row.generic, row.ownGeneric},
-			{"a binding", row.binding, row.ownBinding},
+		for _, declared := range []struct{ kind, decl, own, left string }{
+			{"a function", row.function, row.ownFunction, ""},
+			{"a generic function", row.generic, row.ownGeneric, ""},
+			{"a binding", row.binding, row.ownBinding, ""},
+			{"a function it calls by uniform call syntax", lines(row.function, row.through), row.ownThroughFunction, uniformLeft},
+			{"a generic function it calls by uniform call syntax", lines(row.generic, row.through), row.ownThroughGeneric, uniformLeft},
 		} {
 			for _, alone := range []bool{true, false} {
 				program := func(role, theorem, statement string, holds bool) Program {
@@ -106,7 +129,7 @@ func spliced() []Cell {
 					if !alone {
 						files = module(files)
 					}
-					return Program{Role: role, Files: files, Alone: alone, Builds: true, Value: 42, Theorem: theorem, Holds: holds, HostLinked: row.Import == "testing"}
+					return Program{Role: role, Files: files, Alone: alone, Builds: true, Value: 42, Theorem: theorem, Holds: holds, HostLinked: row.Import == "testing", Left: declared.left}
 				}
 				where := "in a directory"
 				if alone {
