@@ -88,10 +88,10 @@ main: (): i32 = 0
 		}
 	})
 	t.Run("go lowering", func(t *testing.T) {
-		// The Go lowering binds the binder over the local too (asm/verify.go
-		// bindLocal), and its word-level rung decides overwrites_the_local
-		// in --solver go and before the Oak side in the default mode.
-		t.Skip("until asm/verify.go bindLocal scopes an arm's binder (the native-validation session's fix)")
+		// The Go lowering keeps an arm's binder out of the outer locals too
+		// (asm/verify.go selectMatch), and its word-level rung decides
+		// these rows in --solver go and before the Oak side in the default
+		// mode.
 		for _, mode := range [][]string{nil, {"--solver", "go"}} {
 			got, text := rows(t, mode)
 			for name, status := range want {

@@ -4574,6 +4574,11 @@ func (g *generator) newLabel(hint string) string {
 	for {
 		g.labels++
 		name := fmt.Sprintf("%s_%d", hint, g.labels)
+		// A generated label must not be a name a call or a tail transfer
+		// can target: the encoder resolves a label of the body first.
+		if _, function := g.functions[name]; function {
+			continue
+		}
 		if !slices.Contains(g.recursiveGroup, name) {
 			return name
 		}
