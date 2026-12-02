@@ -235,6 +235,9 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 	libraryProgram := compiler.New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source}).WithImportsBeforeUse().WithTarget(tgt).WithNativeBodies()
 	k.from = "the library"
 	asked := 0
+	// left are the functions the lane leaves to the C backend, each with
+	// the lane's reason: they have no forms.
+	left := map[string]string{}
 	for shard := range libraryShards {
 		t.Setenv("OAK_NATIVE_ONLY", fmt.Sprintf("shard:%d/%d", shard, libraryShards))
 		model, err := libraryProgram.Check().Get()
@@ -242,10 +245,17 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 			t.Fatalf("%s: the program that imports the whole library was not lowered (shard %d of %d), so the census has no forms for it: %s", name, shard, libraryShards, said(err))
 		}
 		asked = len(functionNames(model.Tree.Root))
+		for function, reason := range model.NativeFallbacks {
+			// A function of another shard is said to be named by no
+			// OAK_NATIVE_ONLY: that is the shard, not the lane.
+			if !strings.HasPrefix(reason, "OAK_NATIVE_ONLY") {
+				left[function] = reason
+			}
+		}
 	}
 	t.Setenv("OAK_NATIVE_ONLY", "")
 	library := time.Since(started)
-	libraryBodies, libraryFunctions := k.bodies, len(k.functions)
+	libraryBodies := k.bodies
 	var slow []string
 
 	// The corpus: each program the front end is to accept, lowered as an
@@ -300,9 +310,12 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 		k.see(start)
 		stub = k.instructions - before
 	}
-	t.Logf("%s: the library, %d packages and the two modules in one program, %d functions with a body of their own, %d of them lowered, %d bodies in %s; the corpus, %d cases, %d of the %d the front end accepts lowered, %d not, and %d not tried for an array of more than %d elements, %d bodies in %s; the start stub, %d instructions; the seam checker refused %d bodies, which are not counted",
-		name, packages, asked, libraryFunctions, libraryBodies, library.Round(time.Second),
+	t.Logf("%s: the library, %d packages and the two modules in one program, %d functions with a body of their own, %d of them left to the C backend, %d bodies in %s; the corpus, %d cases, %d of the %d the front end accepts lowered, %d not, and %d not tried for an array of more than %d elements, %d bodies in %s; the start stub, %d instructions; the seam checker refused %d bodies, which are not counted",
+		name, packages, asked, len(left), libraryBodies, library.Round(time.Second),
 		len(cases), accepted, tried, len(refusedCases), len(long), longArray, k.bodies-libraryBodies-min(stub, 1), corpus.Round(time.Second), stub, k.refused)
+	if len(left) != 0 {
+		t.Logf("%s: why the lane leaves functions of the library to the C backend, the commonest reasons first:\n  %s", name, strings.Join(reasons(left), "\n  "))
+	}
 	if len(slow) != 0 {
 		t.Logf("%s: the programs that took more than %s: %s", name, slowProgram, strings.Join(slow, "; "))
 	}
@@ -318,6 +331,51 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 		t.Errorf("%s: the lane emits the condition %s, which the validator does not read (asm.verifiableConditions): %s. A form with a condition is listed as one form, so this instruction is not modeled although its form may say so; it is a finding for the owner of the validator", name, code, where)
 	}
 	return k
+}
+
+// reasons groups the functions the lane left to the C backend by the
+// lane's reason, the commonest first, each with one function it was given
+// for, and at most shown of them.
+func reasons(left map[string]string) []string {
+	type group struct {
+		reason, example string
+		count           int
+	}
+	groups := map[string]*group{}
+	for function, reason := range left {
+		// A reason may name the function or a line of it: the part before
+		// that is what the functions share.
+		kind, _, _ := strings.Cut(reason, ":")
+		kind, _, _ = strings.Cut(kind, " (")
+		g := groups[kind]
+		if g == nil {
+			g = &group{reason: kind, example: function}
+			groups[kind] = g
+		}
+		g.count++
+		if function < g.example {
+			g.example = function
+		}
+	}
+	sorted := make([]*group, 0, len(groups))
+	for _, g := range groups {
+		sorted = append(sorted, g)
+	}
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].count != sorted[j].count {
+			return sorted[i].count > sorted[j].count
+		}
+		return sorted[i].reason < sorted[j].reason
+	})
+	var lines []string
+	for i, g := range sorted {
+		if i == shown {
+			lines = append(lines, fmt.Sprintf("and %d more reasons", len(sorted)-shown))
+			break
+		}
+		lines = append(lines, fmt.Sprintf("%d: %s (%s)", g.count, g.reason, g.example))
+	}
+	return lines
 }
 
 // listFile is the file of a target's list.
