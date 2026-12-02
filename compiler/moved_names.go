@@ -387,15 +387,25 @@ func packageFunctions(program *ast.Program) []*ast.FunctionStatement {
 // the program. It is called twice: on the functions the capturing-literal
 // pass wrote into, when that pass is done, and on the whole program after
 // the last pass that writes a name.
+//
+// The check is no stage of the pipeline. It reads the tree the rewrites
+// left and changes nothing, so it enters no phase while it reads: the
+// phases a compilation enters are the ones its stages enter
+// (TestPipelineEntersItsPhases). A failure is a defect of a rewrite, and
+// is reported under elaboration, the rewrites between parsing and
+// checking, whichever stage the pipeline has reached when the check runs:
+// that is type checking for `oak vet` and optimization for a build, and
+// neither of them wrote the name. The message says which rewrite did.
 func checkMovedNames(functions []*ast.FunctionStatement, m *movedNames) {
-	outer := ice.Enter(ice.Elaborate)
-	if failures := m.failures(functions); len(failures) != 0 {
-		if len(failures) > 8 {
-			failures = append(failures[:8], fmt.Sprintf("and %d more", len(failures)-8))
-		}
-		panic("a rewrite of the compiler changed what a name means: " + strings.Join(failures, "; "))
+	failures := m.failures(functions)
+	if len(failures) == 0 {
+		return
 	}
-	ice.Resume(outer)
+	if len(failures) > 8 {
+		failures = append(failures[:8], fmt.Sprintf("and %d more", len(failures)-8))
+	}
+	ice.Enter(ice.Elaborate)
+	panic("a rewrite of the compiler changed what a name means: " + strings.Join(failures, "; "))
 }
 
 // touchedFunctions returns the functions touched since it was last asked.

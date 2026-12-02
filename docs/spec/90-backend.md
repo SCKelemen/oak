@@ -2795,8 +2795,12 @@ the scope finds. A difference is an internal error (`OAK-I0001` in
 elaboration, `15-diagnostics.md` §13.1) that names the identifier, the
 rewrite, what the name finds and what it meant: the program the lanes
 would have built says something other than the source, and nothing else
-would report it. The record is kept, and the check run, by a compilation
-held to what the code generator lowers (§5a): `oak vet` and every build.
+would report it. The check is no stage: it reads the tree and enters no
+phase, and its failure is reported under elaboration, the rewrites,
+whichever stage the compilation has reached when it runs (type checking
+for `oak vet`, optimization for a build). The record is kept, and the
+check run, by a compilation held to what the code generator lowers
+(§5a): `oak vet` and every build.
 A session and `oak prove` run the same rewrites and keep no record. The
 record is a table of the compilation, keyed by the identifier; a syntax
 node carries nothing for it.

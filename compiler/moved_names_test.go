@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/ice"
 )
 
 // A rewrite that writes a name, or moves syntax that holds one, keeps what
@@ -1028,9 +1029,18 @@ func TestMovedNameCheckStopsWhatAPassBreaks(t *testing.T) {
 				}{"`oak vet`", func() { _, _ = comp.WithCodegenChecks().Check().Get() }})
 			}
 			for _, lane := range lanes {
+				// The internal error is reported under elaboration, the
+				// rewrites, whichever stage the check runs in: type
+				// checking for `oak vet`, optimization for a build.
+				before := ice.Current()
 				message := panicOf(lane.run)
+				reported := ice.Current()
+				ice.Resume(before)
 				if !strings.Contains(message, "a rewrite of the compiler changed what a name means") {
 					t.Fatalf("%s without the repair of %s is not stopped: %q\n%s", lane.name, row.unrepaired, message, source)
+				}
+				if reported != ice.Elaborate {
+					t.Errorf("%s: the internal error is reported under %v, want %v", lane.name, reported, ice.Elaborate)
 				}
 				for _, text := range row.finds {
 					if !strings.Contains(message, text) {
