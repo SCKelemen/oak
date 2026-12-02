@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/object"
@@ -472,6 +473,37 @@ f: (): u32 {
   u32(s) + Below_10(u32(0))
 }
 `),
+		// A generic function the compiler has under an internal name: one
+		// declared under a builtin's name, or with a body under a layout
+		// query's. Its instance is spelled from the name the program gave
+		// the function, and what else has that spelling keeps it: under
+		// the internal name the instance was `0fn_len_u32`, nothing asked
+		// whether that was free, and the two functions had one symbol in C.
+		cell("renamed template", "a function of the package under the spelling of the instance", 42, `len[T]: (x: T, n: u32): u32 = n + u32(1)
+
+len_u32: (x: u32, n: u32): u32 = n + u32(2)
+
+f: (): u32 = len(u32(5), u32(30)) + len_u32(u32(5), u32(9))
+`),
+		cell("renamed template", "an instance of another function under the spelling of the instance", 42, `b_c: type = u32 where value < 1000
+c: type = u32 where value < 1000
+
+len[T]: (x: T, n: u32): u32 = n + u32(1)
+
+len_b[T]: (x: T, n: u32): u32 = n + u32(2)
+
+f: (): u32 = len(b_c(u32(5)), u32(30)) + len_b(c(u32(5)), u32(9))
+`),
+		cell("renamed template", "a layout query's name, and a function under the spelling of the instance", 42, `size_of[T]: (x: T, n: u32): u32 = n + u32(1)
+
+size_of_u32: (x: u32, n: u32): u32 = n + u32(2)
+
+f: (): u32 = size_of(u32(5), u32(30)) + size_of_u32(u32(5), u32(9))
+`),
+		cell("renamed template", "two instances of one function", 42, `len[T]: (x: T, n: u32): u32 = n + u32(1)
+
+f: (): u32 = len(u32(5), u32(30)) + len(u64(5), u32(10))
+`),
 	}
 	// A member of an imported package: the importer names it under the
 	// alias, or binds it by a selective import.
@@ -527,6 +559,9 @@ func instanceOutcome(t *testing.T, comp Compilation, built bool) (interpreted, c
 	if err != nil {
 		return refusal(err), refusal(err)
 	}
+	if alike := printedAlike(model); alike != "" {
+		t.Errorf("%s", alike)
+	}
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(model.TypeChecker)
 	interpreted = "no value"
@@ -569,6 +604,37 @@ func instanceOutcome(t *testing.T, comp Compilation, built bool) (interpreted, c
 		return interpreted, "does not run"
 	}
 	return interpreted, "0"
+}
+
+// printedAlike reports two functions of a checked program that have one
+// name where the compiler prints a function: the spelling its internal
+// name is made from (ast.SourceSpelling), which is also what the function's
+// C symbol is made from (codegen.CFunctionName). Two functions that shared
+// it would be one symbol in C and one line in a message, so no program of
+// the table has two.
+func printedAlike(model *SemanticModel) string {
+	printed := map[string]string{}
+	note := func(name string) string {
+		spelled := ast.SourceSpelling(name)
+		if other, taken := printed[spelled]; taken && other != name {
+			return fmt.Sprintf("%s and %s are two functions, and both are printed as %s", other, name, spelled)
+		}
+		printed[spelled] = name
+		return ""
+	}
+	for _, stmt := range model.Tree.Root.Statements {
+		if fn, isFunction := stmt.(*ast.FunctionStatement); isFunction && fn.Name != nil && fn.Receiver == nil && len(fn.TypeParams) == 0 {
+			if alike := note(fn.Name.Value); alike != "" {
+				return alike
+			}
+		}
+	}
+	for _, fn := range model.TypeChecker.InstantiatedFunctions() {
+		if alike := note(fn.Name.Value); alike != "" {
+			return alike
+		}
+	}
+	return ""
 }
 
 // instanceCellFile is the name a cell is written under for the lanes a

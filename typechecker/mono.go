@@ -67,7 +67,15 @@ func (inst Instantiation) chooseName(short string, known map[string]Instantiatio
 		return name, found
 	}
 
-	name = modules.Specialization(inst.ADT, inst.Args)
+	// The generated spelling is made from the name the program gave the
+	// declaration, as the short one is (instantiateFunctionTemplate): of a
+	// function declared under a builtin's name it holds `len`, not the
+	// internal `0fn_len`, which a message would print as it stands.
+	declaration := inst.ADT
+	if user, shadowed := ast.BuiltinShadowed(declaration); shadowed {
+		declaration = user
+	}
+	name = modules.Specialization(declaration, inst.Args)
 	previous, found = known[name]
 	if found && (previous.ADT != inst.ADT || !slices.Equal(previous.Args, inst.Args)) {
 		return "", false

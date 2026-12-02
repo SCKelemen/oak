@@ -863,7 +863,19 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		atoms = append(atoms, atom)
 	}
 	inst := Instantiation{ADT: template.Name.Value, Args: atoms}
+	// The short spelling is made from the name the program gave the
+	// template. A function declared under a builtin's name, or with a body
+	// under a layout query's, is compiled under an internal name
+	// (ast.BuiltinShadowName), and an instance spelled from that name,
+	// `0fn_len_u32`, was the compiler's own already: nothing asked whether
+	// its spelling was free. So `len[T]` at `u32` beside a function
+	// `len_u32` of the package, or beside the instance of `len_b[T]` at a
+	// type `c`, had that function's symbol in C and its name in a message
+	// (two definitions of `oak_len_u32`, which the C compiler refused).
 	short := inst.MangledName()
+	if user, shadowed := ast.BuiltinShadowed(short); shadowed {
+		short = user
+	}
 	// A source declaration that owns the short spelling (law_idem_u64 beside
 	// law_idem[T] at u64) leaves this instantiation the generated spelling,
 	// as a type specialization takes it (chooseName). A function the root
