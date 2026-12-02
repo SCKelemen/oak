@@ -436,6 +436,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		if !cg.declaresEvery(group) {
 			continue
 		}
+		group = inProgramOrder(group)
 		key := strings.Join(group, "_")
 		cg.trampolineGroups[key] = group
 		for _, member := range group {
