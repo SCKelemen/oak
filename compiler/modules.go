@@ -1757,7 +1757,7 @@ func declarationsOf(file *packageFile) []ast.Statement {
 
 // collectDeclarations builds the export table and the rename map.
 func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
-	seen := map[string]string{}
+	seen := declaredNames{}
 	if pkg.IsRoot {
 		// A function of the root with a body, spelled like a layout query,
 		// takes its internal name in every file of the root, and the
@@ -1781,11 +1781,12 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 			if name == "" {
 				continue
 			}
-			if prior, dup := seen[name]; dup && kind != modules.KindValue {
-				l.reportAt(CodePackageClause, file.Path, stmt, "%s redeclared (first in %s)", name, prior)
+			// A name of the package is declared once
+			// (compiler/redeclaration.go).
+			if prior, redeclared := seen.declare(name, kind, file.Path); redeclared {
+				l.diagnostics = append(l.diagnostics, redeclaration(stmt, file.Path, name, prior))
 				continue
 			}
-			seen[name] = file.Path
 			pkg.Exports[name] = modules.Member{Name: name, Kind: kind, Exported: exported, Opaque: opaque}
 			if renamable && !pkg.IsRoot {
 				pkg.Renames[name] = modules.Mangle(pkg.Path, name)
