@@ -902,8 +902,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// (compiler/array_lengths.go, docs/spec/90-backend.md section
 			// 6d): `len`, a view, a span or a slice of an array of more
 			// elements than a u32 counts was built with the count modulo
-			// 2^32.
-			layouts := append(checkTypeSizes(tree.Root, tc, comp.options.Target), checkRecordLayouts(tree.Root, tc)...)
+			// 2^32. And a type declared as its own name
+			// (compiler/self_named_types.go, docs/spec/90-backend.md
+			// section 5), which the C backend wrote as a typedef of the
+			// type to itself.
+			layouts := append(checkSelfNamedTypes(tree.Root), checkTypeSizes(tree.Root, tc, comp.options.Target)...)
+			layouts = append(layouts, checkRecordLayouts(tree.Root, tc)...)
 			layouts = append(layouts, checkArrayLengths(tree.Root, tc)...)
 			if err := comp.gate("layout", layouts, tree.Modules); err != nil {
 				return nil, err

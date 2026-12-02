@@ -112,9 +112,9 @@ func TestCheckedResultWithoutItsNamesIsRefused(t *testing.T) {
 // through, a check that generates no code keeps the program, and the C
 // backend wrote the declaration as a typedef of the type to itself, which
 // the C compiler refused after `oak vet` had accepted the program. A
-// compilation held to the code generator refuses the declaration
-// (OAK-T0902, docs/spec/90-backend.md section 5b), and what the form is
-// stays unsettled.
+// compilation held to the code generator refuses the declaration with the
+// other types it cannot lay out (OAK-T0902, docs/spec/90-backend.md
+// section 5), and what the form is stays unsettled.
 func TestSelfAliasIsRefusedWhereCodeIsGenerated(t *testing.T) {
 	const source = "Overflow: type = Overflow\nResult[T, E]: type = Ok: T | Err: E\n" +
 		"f: (x: u32): u32 = u8_checked_u32(x) ? .Ok(v) => u32(1) | .Err(e) => u32(2)\n" +
@@ -136,8 +136,8 @@ func TestSelfAliasIsRefusedWhereCodeIsGenerated(t *testing.T) {
 		if !errors.As(err, &rejected) {
 			t.Fatalf("%s: want a diagnostic rejection, got %v", lane, err)
 		}
-		if rejected.Phase != valueTypesPhase {
-			t.Errorf("%s: the phase is %q, want %q: the program is Oak, and no compiled lane lays the type out", lane, rejected.Phase, valueTypesPhase)
+		if rejected.Phase != "layout" {
+			t.Errorf("%s: the phase is %q, want layout: the checker keeps the program, and no compiled lane lays the type out", lane, rejected.Phase)
 		}
 		if len(rejected.Diagnostics) != 1 {
 			t.Fatalf("%s: want the one refusal, got:\n%v", lane, err)

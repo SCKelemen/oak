@@ -1,11 +1,9 @@
 package typechecker
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/diagnostic"
 )
 
 const (
@@ -341,50 +339,6 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 			reported[name] = true
 		}
 	}
-	for _, adt := range order {
-		if !reported[adt.Name.Value] {
-			tc.checkTypeDeclaredAsItself(adt)
-		}
-	}
-}
-
-// checkTypeDeclaredAsItself refuses `X: type = X` for the compiled lanes.
-//
-// The declaration is one variant named X whose payload is the type X, a
-// type that stores itself, and the check above lets exactly this spelling
-// through (isUnitSingletonVariant). What it is has not been settled, and
-// what the lanes do with it decides what is refused where:
-//
-//   - No lane can write a value of it: `.X` asks for a payload of the type
-//     (OAK-T1402). The type whose one value is X is written `X: type = | X`.
-//   - The interpreter holds the declaration, and a checked form makes an
-//     `Err` of it without naming the variant, so `oak prove` decides
-//     theorems of a program that declares `Overflow: type = Overflow` and
-//     the REPL runs it. A check that generates nothing keeps the
-//     declaration.
-//   - The C backend wrote the declaration as a typedef of the type to
-//     itself, which the C compiler refused (`must use 'struct' tag to
-//     refer to type 'oak_Overflow'`) after `oak vet` had accepted the
-//     program. A compilation held to the code generator refuses the
-//     declaration, as the type that stores itself which it is for them
-//     (docs/spec/40-records.md section 13a, docs/spec/90-backend.md
-//     section 5b).
-func (tc *TypeChecker) checkTypeDeclaredAsItself(decl *ast.ADTType) {
-	if !tc.CompiledLaneChecks() || decl == nil || decl.Name == nil || len(decl.Variants) != 1 || !isUnitSingletonVariant(decl, decl.Variants[0]) {
-		return
-	}
-	name := decl.Name.Value
-	title := fmt.Sprintf("type %s is declared as itself: its one variant holds a value of %s, so the type has no finite size and no compiled lane lays it out; whether the form is the type with the one value %s is not settled (docs/spec/40-records.md section 13a, docs/spec/90-backend.md section 5b)",
-		name, name, name)
-	d := diagnostic.NewDiagnosticFromNodeWithCode(decl.Name, "typechecker", CodeRecursiveValueType, title)
-	for _, earlier := range tc.Diagnostics() {
-		if earlier.Code == CodeRecursiveValueType && earlier.Range == d.Range && earlier.Title == d.Title {
-			return
-		}
-	}
-	d.AddHelp(fmt.Sprintf("the type whose one value is %s is written with a bar: `%s: type = | %s`", name, name, name))
-	tc.noteCompiledLaneRefusal(d)
-	tc.diagnostics.AddDiagnostic(d)
 }
 
 func isIndirectGenericName(name string) bool {
@@ -407,6 +361,16 @@ func isUnitSingletonVariant(decl *ast.ADTType, v *ast.ADTVariant) bool {
 	}
 	id, ok := v.Payload.(*ast.Identifier)
 	return ok && id.Value == decl.Name.Value
+}
+
+// DeclaredAsItself reports whether decl is the spelling `X: type = X`: the
+// one declaration that names itself by value and that the check above lets
+// through (isUnitSingletonVariant). The checker's verdict on it is the
+// same for every command; the compilation asks for the lanes that lay a
+// type out, which have no layout for it (compiler/self_named_types.go,
+// docs/spec/90-backend.md section 5).
+func DeclaredAsItself(decl *ast.ADTType) bool {
+	return decl != nil && len(decl.Variants) == 1 && isUnitSingletonVariant(decl, decl.Variants[0])
 }
 
 func isIndirectTypeSyntax(e *ast.IndexExpression) bool {

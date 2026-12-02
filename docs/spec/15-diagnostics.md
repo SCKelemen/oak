@@ -71,7 +71,7 @@ argument, a return, an array element). They are asserted by
 
 | Code | Condition |
 | --- | --- |
-| `OAK-T0902` | A type stores itself by value, directly or through the types it stores, and so has no finite size (`40-records.md` §13a). For the compiled lanes: a type declared as its own name, `X: type = X`, which a command that generates no code keeps (`90-backend.md` §5b). |
+| `OAK-T0902` | A type stores itself by value, directly or through the types it stores, and so has no finite size (`40-records.md` §13a). For the compiled lanes: a type declared as its own name, `X: type = X`, which a command that generates no code keeps (`90-backend.md` §5). |
 | `OAK-T1001` | A name has no binding in scope. |
 | `OAK-T1002` | A type position names no type. |
 | `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). |
@@ -350,7 +350,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0701` | `typechecker.CodeGuardWrap` | Unsigned arithmetic inside an ordering comparison wraps before the guard sees it; information, never a rejection. | `85-discipline.md` §6a |
 | `OAK-T0801` | `typechecker.CodeCallableInitializer` | Storage that holds a function value has no initializer; there is no callable zero value. | `60-effects-allocation.md` §10a |
 | `OAK-T0901` | `typechecker.CodeNotValueType` | A type that has no runtime representation is written as the type of a value. | `20-types.md` §3.2, `90-backend.md` §5b |
-| `OAK-T0902` | `typechecker.CodeRecursiveValueType` | A type stores itself by value, directly or through the types it stores, and so has no finite size. For the compiled lanes: a type declared as its own name (`90-backend.md` §5b). | `40-records.md` §13a |
+| `OAK-T0902` | `typechecker.CodeRecursiveValueType` | A type stores itself by value, directly or through the types it stores, and so has no finite size. For the compiled lanes: a type declared as its own name (`90-backend.md` §5). | `40-records.md` §13a |
 | `OAK-T1001` | `typechecker.CodeUndefinedName` | A name has no binding in scope. | §2 |
 | `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
 | `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
@@ -1144,17 +1144,18 @@ here, newest first (section 2.2, item 5).
 A checked conversion and a checked arithmetic function give a value of the
 program's `Result`, and each lane chose the variant in its own way: by
 position, by what the variant holds, by name. With `Err` declared before
-`Ok` the built program said `Ok` where `oak prove` said `Err`. Every lane
-finds `Ok`, `Err` and `Overflow` by name now (`20-types.md` §11.1), and a
-form whose types lack them is refused where it stands. Beside it, a type
-declared as its own name passed `oak vet` and stopped in the C compiler; it
-is a restriction of the compiled lanes (`90-backend.md` §5b).
+`Ok` the built program said `Ok` where `oak prove` said `Err`. The rule is
+one for every lane: `Ok`, `Err` and `Overflow` are found by name
+(`20-types.md` §11.1), and a form whose types lack them is refused where
+it stands. Beside it, a type declared as its own name passed `oak vet` and
+stopped in the C compiler; it is a restriction of the compiled lanes,
+reported with the types they cannot lay out (`90-backend.md` §5).
 
 | Was | Is | Condition |
 | --- | --- | --- |
 | accepted | `OAK-T1107` | A checked form in a program whose `Result` has no variant `Ok` or `Err` (`Result[T, E]: type = Bad: E \| Good: T`), whose `Ok` or `Err` holds the other type parameter, or whose `Overflow` has no variant `Overflow` or one with a payload. The C backend took the variants by what they hold and built the program, the interpreter took them by position, and the Wasm lane refused it. |
 | accepted, or `OAK-T1002` at a pattern | `OAK-T1107` | A checked form in a program that declares no `Result` or no `Overflow`. A form whose value was matched was `ADT type Result not found` at the pattern; one whose value was discarded passed `oak vet` and stopped in the C compiler on a marker. |
-| accepted | `OAK-T0902`, for the compiled lanes | A type declared as its own name, `Overflow: type = Overflow`. The C compiler stopped on a typedef of the type to itself. A session and `oak prove` keep a program that declares it, as they did; what the form is, is not settled. |
+| accepted | `OAK-T0902`, for the compiled lanes, in the `layout` phase | A type declared as its own name, `Overflow: type = Overflow`. The C compiler stopped on a typedef of the type to itself. The checker, a session and `oak prove` keep a program that declares it, as they did; what the form is, is not settled. |
 
 ### 2026-12-01: codes for the fallback diagnostics programs meet most
 

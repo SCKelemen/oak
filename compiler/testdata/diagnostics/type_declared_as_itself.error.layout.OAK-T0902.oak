@@ -2,9 +2,9 @@
 // type. What the form is has not been settled (docs/spec/40-records.md
 // section 13a): the checker lets it through, and the interpreter keeps a
 // program that declares it. No compiled lane lays it out, so a compilation
-// that generates code refuses the declaration
-// (docs/spec/90-backend.md section 5b). The type whose one value is
-// Overflow is written `Overflow: type = | Overflow`.
+// that generates code refuses the declaration, with the other types it
+// cannot lay out (docs/spec/90-backend.md section 5). The type whose one
+// value is Overflow is written `Overflow: type = | Overflow`.
 Overflow: type = Overflow
 
 main: (): i32 = 0

@@ -764,7 +764,7 @@ type declared as another that is declared as the first. One declaration
 is left: a type declared as its own name, `X: type = X`, is one variant
 that holds an `X`. The checker lets it through, no lane can write a value
 of it, and the compiled lanes refuse it as the type that stores itself
-(`90-backend.md` §5b). What the form is, is not settled; the type whose
+(`90-backend.md` §5). What the form is, is not settled; the type whose
 one value is `X` is written with a bar, `X: type = | X`.
 
 What may be done with a value that holds a view or a span is the borrow
