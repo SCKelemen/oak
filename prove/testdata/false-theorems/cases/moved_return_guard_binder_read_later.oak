@@ -1,11 +1,11 @@
-// The binder of an arm is in scope in the arm only (docs/spec/10-syntax.md
-// section 4c), so the `k` that `use` reads, after the guard, is the
+// The binder of an arm is in scope in the arm only (docs/spec/90-backend.md
+// section 17), so the `k` that `use` reads, after the guard, is the
 // package's binding, 7, and `f(.Some(50))` is 7. The lowering of an early
 // return moves the statements after the guard into the arm that falls
-// through (section 2e of that chapter), under its binder `k`, and keeps
-// what their names mean (docs/spec/90-backend.md section 17). A lowering
-// that moves them as they are spelled has `use` read the payload, and gives
-// 50, which is what this claims.
+// through (docs/spec/10-syntax.md section 2e), under its binder `k`, and
+// keeps what their names mean. A lowering that moves them as they are
+// spelled has `use` read the payload, and gives 50, which is what this
+// claims.
 // theorem: means_the_other
 // go: refuted
 // probe: fixes/probes/batch8/moved-names/cells/return--a-function-declared-after-the-guard-reads-the-name.oak
