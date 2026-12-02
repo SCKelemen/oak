@@ -612,13 +612,20 @@ not there to find:
 - `Result` does not take two type parameters, has no variant `Ok` or no
   variant `Err`, or its `Ok` does not hold the first type parameter or its
   `Err` the second;
-- `Overflow` has no variant `Overflow`, or that variant holds a payload.
+- `Overflow` has no variant `Overflow`, or that variant holds a payload
+  (the one spelling `Overflow: type = Overflow` aside, which is not
+  settled: `90-backend.md` §5).
 
 Variants beside these take nothing away. Whether a program may declare
 `Result` and `Overflow` itself, or only import them, is not settled
 (`docs/notes/v1-roadmap-2026-11.md`, Q65); the rule is about the names in
 the type the checker resolved, wherever that type is declared, so it holds
-under either answer.
+under either answer. In a program of several packages that type is the
+root package's or the library's, for a checked form in any package. A
+`Result` that another package declares for itself is not what a form in
+that package gives, and the form is refused there when the program has no
+other; whether it should give the package's own is part of the same
+question.
 
 The same totality rule governs the arithmetic operators. `+`, `-`, and `*`
 on a fixed-width type wrap mod `2^N` in that width at the expression itself

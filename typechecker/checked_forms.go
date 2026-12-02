@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/object"
 )
 
@@ -34,10 +35,19 @@ import (
 // the form, and returns nil, when the program's Result or Overflow lacks
 // what the form is made of.
 func (tc *TypeChecker) checkedFormType(call ast.Node, form string, target *PrimitiveType) Type {
-	if lacks := tc.checkedResultLacks(); lacks != "" {
+	site, own := tc.checkedFormSite(call)
+	if lacks := tc.checkedResultLacks(site != ""); lacks != "" {
 		d := tc.addTypeDiagnostic(call, CodeCheckedResult, fmt.Sprintf("[type error] %s gives Result[%s, Overflow], `Ok` of a value in range and `Err(Overflow)` of one that is not, and %s",
 			form, target.Name, lacks))
 		d.AddNote("a checked form is made of the variants `Ok` and `Err` of the type the program calls Result and of the variant `Overflow` of the type it calls Overflow, found by name on every lane (docs/spec/20-types.md section 11.1)")
+		if len(own) != 0 {
+			is := "is"
+			if len(own) > 1 {
+				is = "are"
+			}
+			d.AddNote(fmt.Sprintf("package %s has a type %s of its own, which %s not what a checked form gives: in every package the form gives the Result and the Overflow of the root package or of the library (docs/spec/20-types.md section 11.1)",
+				site, strings.Join(own, " and a type "), is))
+		}
 		d.AddHelp("`import(std)` declares both; a program that declares them writes `Result[T, E]: type = Ok: T | Err: E` and `Overflow: type = | Overflow`")
 		return nil
 	}
@@ -55,11 +65,23 @@ func (tc *TypeChecker) checkedFormType(call ast.Node, form string, target *Primi
 // variant `Overflow` that holds nothing. Other variants beside them take
 // nothing away. Whether a program may declare the two names at all is not
 // settled, and is not decided here.
-func (tc *TypeChecker) checkedResultLacks() string {
+//
+// The two types are the ones the checker's one scope has under the names:
+// in a program of packages, the root package's or the library's. inPackage
+// says the form stands in another package, where "this program declares
+// none" would be said of a package that may declare one of its own
+// (checkedFormSite).
+func (tc *TypeChecker) checkedResultLacks(inPackage bool) string {
+	none := func(name string) string {
+		if inPackage {
+			return "neither the root package nor the library declares a sum type " + name
+		}
+		return "this program declares no sum type " + name
+	}
 	result, declared := tc.adtTypes["Result"]
 	switch {
 	case !declared:
-		return "this program declares no sum type Result"
+		return none("Result")
 	case len(result.TypeParams) != 2:
 		return fmt.Sprintf("the type this program calls Result takes %s, not the two of Result[T, E]", countOf(len(result.TypeParams), "type parameter"))
 	}
@@ -79,7 +101,7 @@ func (tc *TypeChecker) checkedResultLacks() string {
 	overflow, declared := tc.adtTypes["Overflow"]
 	switch {
 	case !declared:
-		return "this program declares no sum type Overflow"
+		return none("Overflow")
 	case len(overflow.TypeParams) != 0:
 		return fmt.Sprintf("the type this program calls Overflow takes %s", countOf(len(overflow.TypeParams), "type parameter"))
 	}
@@ -94,6 +116,34 @@ func (tc *TypeChecker) checkedResultLacks() string {
 		return fmt.Sprintf("the variant Overflow of the type this program calls Overflow holds %s, and `Err(Overflow)` has nothing to give it", variant.Payload)
 	}
 	return ""
+}
+
+// checkedFormSite is the package a checked form stands in when that is a
+// package of the program other than the root, or "", and the names among
+// Result and Overflow that the package binds to a sum type of its own, by
+// a declaration or an import.
+//
+// The checker has one scope, in which a member of another package has an
+// internal name (compiler/modules.go), so the Result of a checked form is
+// the root package's or the library's wherever the form stands, as it was.
+// Whether a form in a package that declares a Result of its own should
+// give that one belongs to the open question of who may declare the two
+// names; until it is settled the form means what it meant, and its
+// refusal says which type it looked for.
+func (tc *TypeChecker) checkedFormSite(call ast.Node) (site string, own []string) {
+	site, _ = diagnostic.NodeOrigin(call)
+	renames, elaborated := tc.packageRenames[site]
+	if !elaborated || site == tc.rootPackage {
+		return "", nil
+	}
+	for _, name := range []string{"Result", "Overflow"} {
+		if internal, bound := renames[name]; bound {
+			if _, isSum := tc.adtTypes[internal]; isSum {
+				own = append(own, name)
+			}
+		}
+	}
+	return site, own
 }
 
 // variantNamed is the variant of a sum type declared under name, or nil.

@@ -32,6 +32,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -50,8 +51,14 @@ func checkSelfNamedTypes(root *ast.Program) []*diagnostic.Diagnostic {
 		name := decl.Name.Value
 		diag := diagnostic.NewDiagnosticFromNodeWithCode(decl.Name, "compiler", typechecker.CodeRecursiveValueType,
 			fmt.Sprintf("type %s is declared as itself: its one variant holds a value of %s, so the type has no finite size and no compiled lane lays it out", name, name))
-		diag.AddNote(fmt.Sprintf("a command that generates no code keeps the declaration; whether the form is the type with the one value %s is not settled (docs/spec/40-records.md section 13a, docs/spec/90-backend.md section 5)", name))
-		diag.AddHelp(fmt.Sprintf("the type whose one value is %s is written with a bar: `%s: type = | %s`", name, name, name))
+		// The declaration is spelled as its file writes it: a member of a
+		// package that is not the root has an internal name here.
+		written := name
+		if _, member, mangled := modules.Demangle(name); mangled {
+			written = member
+		}
+		diag.AddNote(fmt.Sprintf("a command that generates no code keeps the declaration; whether the form is the type with the one value %s is not settled (docs/spec/40-records.md section 13a, docs/spec/90-backend.md section 5)", written))
+		diag.AddHelp(fmt.Sprintf("the type whose one value is %s is written with a bar: `%s: type = | %s`", written, written, written))
 		diagnostics = append(diagnostics, diag)
 	}
 	return diagnostics
