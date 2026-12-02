@@ -84,6 +84,9 @@ type returnLowering struct {
 	usesCell              bool
 	usesFlag              bool
 	returnTok             token.Token
+	// savesUnsafe is set while the returns of an unsafe block outside any
+	// loop are saved to the function's cell (return_blocks.go).
+	savesUnsafe bool
 }
 
 // lowerReturns rewrites every `return` in a function body. annotated is
@@ -366,7 +369,11 @@ func (lr *returnLowering) saveReturn(ret *ast.ReturnStatement) []ast.Statement {
 		}
 		if ret.Value != nil {
 			if lr.returnType == nil {
-				lr.p.addCodedErrorAtToken(&ret.Token, CodeReturnRule, "a return with a value inside a loop needs the function's return type annotated")
+				where := "a loop"
+				if lr.savesUnsafe {
+					where = "an unsafe block"
+				}
+				lr.p.addCodedErrorAtToken(&ret.Token, CodeReturnRule, "a return with a value inside "+where+" needs the function's return type annotated")
 			}
 			lr.usesCell = true
 			out = append(out, &ast.AssignmentStatement{Token: ret.Token, Name: lr.ident(returnCell, ret.Token), Value: ret.Value})
@@ -455,6 +462,29 @@ func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Stat
 			}
 			relayout(kept)
 			return
+		case *ast.UnsafeBlock:
+			if !statementReturns(stmt, false) {
+				continue
+			}
+			// What follows an unsafe block is not unsafe and stays outside
+			// it, so an unsafe block never reaches nestInStatement: the
+			// block saves its returns, and the statement placed after it,
+			// the next of this loop, leaves the function (return_blocks.go).
+			exit := lr.leaveUnsafe(s, owned)
+			statements := make([]ast.Statement, 0, len(block.Statements)+1)
+			statements = append(statements, block.Statements[:i+1]...)
+			statements = append(statements, exit)
+			block.Statements = append(statements, block.Statements[i+1:]...)
+			end++
+			if block.DeferredFrom > 0 {
+				block.DeferredFrom++
+			}
+			for j, at := range block.DeferredAt {
+				if at > i {
+					block.DeferredAt[j]++
+				}
+			}
+			deferred = block.Statements[end:]
 		default:
 			if !statementReturns(stmt, false) {
 				continue
@@ -465,7 +495,11 @@ func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Stat
 			}
 			rest = append(rest, k...)
 			lr.nestInStatement(stmt, rest, owned)
-			relayout(append([]ast.Statement{}, block.Statements[:i+1]...))
+			// A bare block that held a return is now the value of this
+			// block (return_blocks.go).
+			kept := append([]ast.Statement{}, block.Statements[:i+1]...)
+			kept[i] = lr.blockValue(stmt)
+			relayout(kept)
 			return
 		}
 	}
@@ -500,9 +534,7 @@ func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement,
 	}
 	switch s := stmt.(type) {
 	case *ast.BlockStatement:
-		lr.nestBlock(s, k, owned)
-	case *ast.UnsafeBlock:
-		lr.nestBlock(s.Body, k, owned)
+		lr.nestBlock(s, lr.blockContinuation(s, k), owned)
 	case *ast.IfStatement:
 		yes := k
 		if s.Alternative != nil && len(k) > 0 {

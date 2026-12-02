@@ -1,0 +1,31 @@
+// Braces in statement position that read as record syntax are a record
+// (docs/spec/10-syntax.md section 4c), and a statement that is an
+// expression is evaluated and its value dropped: the fields of the literal
+// are evaluated in the order written (section 3d), so `main` marks 1, 2
+// and then 7, and the program exits 127. Found after the review, by hand
+// while the twins were written: `oak vet` accepted the program, `oak
+// prove` decided the theorem, and the C compiler refused the literal,
+// written as an initializer list with nothing to initialize (`(void)( {
+// .q = x } )`).
+// finding: library-language-requests-2026-11 D40
+// roadmap: A13
+// probe: fixes/probes/batch8/twins-second/record_literal_statement.oak
+// frontend: accept
+// build: exit 127
+// sanitize: clean
+// prove: decided fields_in_order
+mark: (t: [*]u32, digit: u32): u32 {
+  t[0] = t[0] * u32(10) + digit
+  digit
+}
+
+run: (): u32 {
+  t: [1]u32 = [u32(0)]
+  { q: mark(span(&t), u32(1)), r: mark(span(&t), u32(2)) }
+  mark(span(&t), u32(7))
+  t[0]
+}
+
+fields_in_order: theorem () { run() == u32(127) }
+
+main: (): i32 = i32_bits_u32(run())
