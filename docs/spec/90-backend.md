@@ -1593,7 +1593,27 @@ the compiler takes one of its members under an internal spelling. The
 native lanes key their tables by the name a function is compiled under,
 and what they print is the name the program wrote: a line of the native
 log, a refusal of the native link and the optimization report name
-`max_u32` and `len`, never `0spec_max_u32` or `0fn_len`.
+`max_u32` and `len`.
+
+Two functions of a build may have one spelling. The instances of generic
+functions that two bodies declare under one name are functions of their
+bodies' own, `0in0_pick_u32` and `0in1_pick_u32`, and both are spelled
+`pick_u32`; so is the package's instance of that spelling beside one of
+them. The lines of the native log about such a unit, the lines of the
+call graph that list functions, the refusal of the verified profile, the
+refusals of the native link and the optimization report the lane prints
+name it with the name it is compiled under beside the spelling,
+`asm unit pick_u32 (0in0_pick_u32): proven`, and any other function by
+its spelling alone.
+
+`OAK_NATIVE_ONLY`, the debugging switch that names the functions the
+native backend lowers, takes either name of a function. A spelling that
+several functions have selects each of them, and the internal name the
+one. The line of the log for a function the switch leaves out says both
+names where they differ: "this one is pick_u32, internal name
+0in0_pick_u32". Its form `shard:I/N` hashes the name a function is
+compiled under, so the shard of a function does not depend on how it is
+printed.
 
 A function's symbol depends on its package and its name and on nothing
 else: the native lanes and the test runner name a function without having
