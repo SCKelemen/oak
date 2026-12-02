@@ -77,6 +77,7 @@ func chainOf(typ, op string, n int) string {
 func depthCases() []depthCase {
 	const row = 2000    // terms of a chain: 1,000 built before, 2,000 did not
 	const guards = 3000 // early returns: 2,000 built before, 3,000 did not
+	const arms = 5000   // arms of one match: 2,000 built before, 5,000 did not
 	const limit = 1000  // nesting: under the parser's 1,024 levels
 	pow3 := uint64(1)
 	for i := 0; i < row; i++ {
@@ -195,14 +196,16 @@ func depthCases() []depthCase {
 			repeat(200, func(i int) string { return fmt.Sprintf("  r%d: R%d = R%d { f: r%d }\n", 199-i, 199-i, 199-i, 200-i) }) +
 			"  f(r0) == u32(7) ? 0 | 1\n}\n"},
 
+		// 5,000 arms: as a chain of conditional operators, or of `else if`,
+		// that many ended the C compiler, and 2,000 did not.
 		{name: "match_of_many_arms_as_an_operand", want: depthBuilds, source: "pick: (x: u32): u32 {\n  y: u32 = x ?\n" +
-			repeat(row, func(i int) string { return fmt.Sprintf("    | %d => u32(%d)\n", i, i+1) }) +
+			repeat(arms, func(i int) string { return fmt.Sprintf("    | %d => u32(%d)\n", i, i+1) }) +
 			"    | _ => u32(0)\n  y + u32(1)\n}\n" +
-			mainOf(fmt.Sprintf("pick(u32(%d)) == u32(%d) && pick(u32(%d)) == u32(1) && pick(u32(0)) == u32(2) ? 0 | 1", row-1, row+1, row))},
+			mainOf(fmt.Sprintf("pick(u32(%d)) == u32(%d) && pick(u32(%d)) == u32(1) && pick(u32(0)) == u32(2) ? 0 | 1", arms-1, arms+1, arms))},
 		// An arm that changes what the match inspects: the arms after it do
 		// not run, however the arms are emitted.
 		{name: "match_of_many_arms_selects_one", want: depthBuilds, source: "main: (): i32 {\n  x: u32 = u32(5)\n  hits: u32 = u32(0)\n  x ?\n" +
-			repeat(row, func(i int) string { return fmt.Sprintf("    | %d => { x = u32(%d); hits = hits + u32(1) }\n", i, i+1) }) +
+			repeat(arms, func(i int) string { return fmt.Sprintf("    | %d => { x = u32(%d); hits = hits + u32(1) }\n", i, i+1) }) +
 			"    | _ => { hits = hits + u32(100) }\n  x == u32(6) && hits == u32(1) ? 0 | 1\n}\n"},
 		{name: "match_of_many_variants", want: depthBuilds, source: "T: type =\n" + repeat(row, func(i int) string { return fmt.Sprintf("  | V%d\n", i) }) +
 			"\npick: (t: T): u32 {\n  y: u32 = u32(0)\n  t ?\n" + repeat(row, func(i int) string { return fmt.Sprintf("    | .V%d => { y = u32(%d) }\n", i, i+1) }) +
