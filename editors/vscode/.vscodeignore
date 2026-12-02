@@ -1,5 +1,7 @@
 .vscode/**
 .vscode-test/**
+test/**
+scripts/**
 **/*.vsix
-node_modules/**
+node_modules/.cache/**
 .DS_Store
