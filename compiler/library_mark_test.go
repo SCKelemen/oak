@@ -749,3 +749,58 @@ func TestRealizationUnderAParameterNamedLikeTheLibrary(t *testing.T) {
 		t.Errorf("%d marked and %d unmarked calls, want 1 and 1", marked, unmarked)
 	}
 }
+
+// A call of the library that a rewrite copies carries the mark where it
+// lands. The source inliner expands a helper before the program is
+// checked, so the checker types the copy in the caller; the native lane
+// expands a helper after it, by a copy of the checked body, which keeps
+// what the checker wrote.
+func TestACopiedLibraryCallCarriesTheMark(t *testing.T) {
+	const source = `
+flip: (x: u32): u32 = arm64.rev32(x) + u32(1)
+
+twice: (x: u32): u32 = flip(flip(x))
+
+main: (): i32 = twice(u32(41)) == u32(16777258) ? 42 | 1
+`
+	t.Run("the source inliner", func(t *testing.T) {
+		model, err := libraryMarkModel(New().WithSource("copied.oak", source), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(model.Optimizations.Remarks) == 0 {
+			t.Fatal("the source inliner expanded nothing, so the test shows nothing")
+		}
+		audit := auditLibraryCalls(model.Tree.Root, model.TypeChecker.InstantiatedFunction)
+		requireNoLibraryMarkFailure(t, "as a build reads it", audit)
+		// The helper's own call, and a copy for each call of the helper
+		// that was expanded.
+		if audit.library < 2 {
+			t.Errorf("%d calls of the library in the expanded program, want the helper's and its copies", audit.library)
+		}
+	})
+	t.Run("the native lane's expansion", func(t *testing.T) {
+		t.Setenv("OAKPROOFCACHE", t.TempDir())
+		t.Setenv("OAK_VERIFY_CACHE", "")
+		model, infos := lowerWithInfos(t, "copied.oak", source)
+		rewritten := 0
+		for _, fn := range model.AsmFunctions {
+			if fn.Body == nil || fn.Signature == nil {
+				continue
+			}
+			audit := auditLibraryCallsOf(fn.Signature, fn.Body, nil, func(*ast.InvocationExpression) string {
+				return "in the rewritten body the native lane hands its verifier"
+			})
+			if audit.library == 0 {
+				continue
+			}
+			rewritten++
+			for _, call := range audit.unmarked {
+				t.Errorf("%s: a copy of a call of the library lost its mark: %s", fn.Name, call)
+			}
+		}
+		if rewritten == 0 {
+			t.Fatalf("no lowered body carries a rewritten body with a call of the library, so the test shows nothing:\n%s", infos)
+		}
+	})
+}
