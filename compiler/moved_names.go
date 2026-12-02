@@ -44,6 +44,16 @@ import (
 // scope finds. A difference is the compiler's mistake, and the program it
 // would have built computes something the source does not say: the build
 // stops with an internal error at the identifier.
+//
+// The checker copies syntax as well. An instance of a generic function
+// that reads the body it is declared in is a function of that body: a
+// copy of the template, placed after it in its block once the program is
+// checked (typechecker/local_instances.go, docs/spec/20-types.md section
+// 11.2). The names of the copy are looked up where the instance stands,
+// like any other, and no pass wrote them there. Such a name is held to the
+// record of the name it is a copy of, which is the one with its spelling
+// at its place in the source: it must find the binder that name must find,
+// or the copy of that binder the instance holds.
 
 // movedNames is the record of one compilation: what the names the passes
 // wrote must mean.
@@ -63,6 +73,9 @@ type movedNames struct {
 	// show what the check stops (moved_names_test.go). Empty in every
 	// compilation a command makes.
 	unrepaired map[string]bool
+	// instance reports a function the checker made of a generic one, once
+	// the program is checked (instancesOf); nil before.
+	instance func(*ast.FunctionStatement) bool
 }
 
 // movedName is what one written identifier must mean.
@@ -111,6 +124,47 @@ func (m *movedNames) touch(fn *ast.FunctionStatement) {
 	if m != nil && fn != nil {
 		m.touched = append(m.touched, fn)
 	}
+}
+
+// instancesOf tells the record which functions of a checked program are
+// the checker's copies of a template.
+func (m *movedNames) instancesOf(instance func(*ast.FunctionStatement) bool) {
+	if m != nil {
+		m.instance = instance
+	}
+}
+
+// namePlace is what a copy of an identifier keeps of it: the place the
+// source has it at, and its spelling.
+type namePlace struct {
+	pkg, file    string
+	line, column int
+	name         string
+}
+
+// placeOf is the place of an identifier that stands in the instances
+// named, innermost last. A specialization stamps its symbol on each token
+// of its copy, after the package and the file the token is of
+// (token.Token.Origin), and leaves the rest. A token of the root package
+// of a single source names neither, so its copy holds the symbol alone,
+// where a package would stand: that copy is of the root package as well.
+func placeOf(id *ast.Identifier, instances []string) namePlace {
+	pkg, file := id.Token.Origin()
+	if file == "" && pkg != "" && slices.Contains(instances, pkg) {
+		pkg = ""
+	}
+	return namePlace{pkg: pkg, file: file, line: id.Token.Line, column: id.Token.Column, name: id.Value}
+}
+
+// copiedBinder reports whether found, a binder in the instances named, is
+// the copy they hold of binder: a declaration of the same kind with its
+// name at the same place.
+func copiedBinder(found, binder any, instances []string) bool {
+	if found == nil || binder == nil || reflect.TypeOf(found) != reflect.TypeOf(binder) {
+		return false
+	}
+	copied, original := binderName(found), binderName(binder)
+	return copied != nil && original != nil && placeOf(copied, instances) == placeOf(original, instances)
 }
 
 // meant returns the binder recorded for id.
@@ -217,14 +271,33 @@ func describeBinder(binder any) string {
 
 // failures resolves the bodies of the given functions of the package and
 // returns one line for each recorded identifier that finds another binder
-// than the one recorded, and for each identifier no pass wrote that finds
-// a declaration a pass put into its body.
+// than the one recorded, for each copy of one in an instance that finds
+// neither that binder nor its copy, and for each identifier no pass wrote
+// that finds a declaration a pass put into its body.
 func (m *movedNames) failures(functions []*ast.FunctionStatement) []string {
 	if m == nil || len(m.means)+len(m.owned) == 0 {
 		return nil
 	}
 	var failures []string
 	var owner string
+	// originals are the records by the place and the spelling of their
+	// identifiers, made when the walk first stands in an instance.
+	var originals map[namePlace][]movedName
+	// instances are the symbols of the instances the walk stands in,
+	// innermost last.
+	var instances []string
+	originalsOf := func(id *ast.Identifier) []movedName {
+		if originals == nil {
+			originals = make(map[namePlace][]movedName, len(m.means))
+			for original, recorded := range m.means {
+				if original.Value == recorded.name {
+					place := placeOf(original, nil)
+					originals[place] = append(originals[place], recorded)
+				}
+			}
+		}
+		return originals[placeOf(id, instances)]
+	}
 	walk := nameWalk{use: func(id *ast.Identifier, scope *nameScope, callee bool) {
 		if callee && spelledLikeBuiltin(id.Value) {
 			return
@@ -237,6 +310,26 @@ func (m *movedNames) failures(functions []*ast.FunctionStatement) []string {
 			}
 			return
 		}
+		if len(instances) != 0 {
+			// The checker's copy of a name a pass wrote.
+			if copiedFrom := originalsOf(id); len(copiedFrom) != 0 {
+				var passes, meant []string
+				for _, recorded := range copiedFrom {
+					if found == recorded.binder || copiedBinder(found, recorded.binder, instances) {
+						return
+					}
+					passes = append(passes, recorded.pass)
+					meant = append(meant, describeBinder(recorded.binder))
+				}
+				// Two expansions of one helper record a name of the
+				// package at one place, each for its own copy.
+				sort.Strings(passes)
+				sort.Strings(meant)
+				failures = append(failures, fmt.Sprintf("%s at %d:%d in %s, the copy in an instance of a name written by %s, finds %s and meant %s",
+					id.Value, id.Token.Line, id.Token.Column, owner, strings.Join(slices.Compact(passes), " or "), describeBinder(found), strings.Join(slices.Compact(meant), " or ")))
+				return
+			}
+		}
 		if found == nil {
 			return
 		}
@@ -245,6 +338,17 @@ func (m *movedNames) failures(functions []*ast.FunctionStatement) []string {
 				id.Value, id.Token.Line, id.Token.Column, owner, describeBinder(found), pass))
 		}
 	}}
+	if m.instance != nil {
+		walk.within = func(fn *ast.FunctionStatement, body func()) {
+			if !m.instance(fn) {
+				body()
+				return
+			}
+			instances = append(instances, fn.Name.Value)
+			body()
+			instances = instances[:len(instances)-1]
+		}
+	}
 	for _, fn := range functions {
 		if fn != nil && fn.Body != nil && fn.Name != nil {
 			owner = ast.SourceSpelling(fn.Name.Value)

@@ -888,7 +888,10 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		}
 		// The last pass that writes a name has run, and every lane reads
 		// this tree: each name a pass wrote means what the pass meant, or
-		// the compiler stops here (compiler/moved_names.go).
+		// the compiler stops here (compiler/moved_names.go). The checker
+		// has put its copies of the generic functions declared in bodies
+		// beside them, and their names are held to the same record.
+		moved.instancesOf(tc.InstantiatedFunction)
 		checkMovedNames(packageFunctions(tree.Root), moved)
 
 		// Borrows inside packed records (compiler/packed_borrows.go): a view

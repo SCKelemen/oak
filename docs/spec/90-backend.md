@@ -2802,9 +2802,16 @@ record is a table of the compilation, keyed by the identifier; a syntax
 node carries nothing for it.
 
 The check sees the names the three rewrites wrote, in the tree every lane
-shares. It does not see a name the checker respells after them (a call of
-a generic function takes the name of its instance, `20-types.md` §11.2),
-the bodies the checker makes for instances, nor the tables a prover or
+shares. An instance of a generic function that reads the body it is
+declared in is a function of that body: the checker's copy of the
+template, placed after it in its block (`20-types.md` §11.2). No rewrite
+wrote the names of the copy, and they are looked up where the instance
+stands like any other. Each is held to the record of the name it is a
+copy of, the one with its spelling at its place in the source: it must
+find the declaration that name must find, or the copy of it the instance
+holds. The check does not see a name the checker respells after the
+rewrites (a call of a generic function takes the name of its instance),
+an instance that is a function of the program, nor the tables a prover or
 the native lane builds for itself.
 
 **Not settled: what a deferred statement names.** `10-syntax.md` §4b rule

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -233,6 +234,159 @@ g: (): Option[u32] {
 f: (): u32 = g() ? .Some(v) => v | .None => u32(0)
 `},
 
+		// A generic function the helper declares. An instance of one that
+		// reads the body it is declared in is a function of that body: the
+		// checker's copy of the template, placed after it in the block the
+		// helper was spliced into (typechecker/local_instances.go). The
+		// names of the copy are held to the records of the template's.
+		{pass: "inline", name: "a generic function the helper declares calls a function it declares", want: 21, body: `pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  use[T]: (a: T): u32 = pick(u32(1), u32(2))
+  use(u8(0))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+`},
+		{pass: "inline", name: "a generic function the helper declares, spliced twice", want: 89, body: `pub pick: (x: u32, y: u32): u32 = x
+
+inner: (n: u32): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  use[T]: (a: T): u32 = pick(u32(1), u32(3))
+  use(u8(0)) + n
+}
+
+f: (): u32 {
+  a: u32 = inner(u32(2))
+  b: u32 = inner(u32(4))
+  c: u32 = pick(u32(4), u32(9))
+  a * u32(10) + b * u32(5) + c
+}
+`},
+		{pass: "inline", name: "a generic function the helper declares, called at two types", want: 122, body: `pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  use[T]: (a: T): u32 = pick(u32(1), u32(2))
+  use(u8(0)) * u32(10) + use(u16(0))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a + b * u32(100)
+}
+`},
+		{pass: "inline", name: "a generic function the helper declares calls a generic function it declares", want: 21, body: `pub pick[T]: (x: T, y: u32): u32 = u32(1)
+
+inner: (): u32 {
+  pick[T]: (x: T, y: u32): u32 = y
+  use[T]: (a: T): u32 = pick(a, u32(2))
+  use(u8(0))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u8(1), u32(2))
+  a * u32(10) + b
+}
+`},
+		{pass: "inline", name: "a generic function the helper declares calls another, which calls a function it declares", want: 21, body: `pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  low[T]: (a: T): u32 = pick(u32(1), u32(2))
+  use[T]: (a: T): u32 = low(a)
+  use(u8(0))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+`},
+		// The generic function stands above the helper's pick, so it names
+		// the package's, and its instance is a function of the program.
+		{pass: "inline", name: "a generic function the helper declares above the function it names", want: 121, body: `pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  use[T]: (a: T): u32 = pick(u32(1), u32(2))
+  pick: (x: u32, y: u32): u32 = y
+  use(u8(0)) * u32(10) + pick(u32(1), u32(2))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+`},
+		// A function with a constraint is checked where it is declared and
+		// again in each instance (docs/spec/20-types.md section 11.2).
+		{pass: "inline", name: "a constrained generic function the helper declares calls a function it declares", want: 21, body: `XY: type = { x: u32, y: u32 }
+
+P: type = struct { x: u32, y: u32, tag: u32 }
+
+pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  use[T: XY]: (a: T): u32 = pick(u32(1), u32(2))
+  p: P = P { x: 3, y: 4, tag: 7 }
+  use(p)
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+`},
+		{pass: "inline", name: "a generic function of a helper that a helper calls", want: 21, body: `pub pick: (x: u32, y: u32): u32 = x
+
+deep: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  use[T]: (a: T): u32 = pick(u32(1), u32(2))
+  use(u8(0))
+}
+
+inner: (): u32 {
+  v: u32 = deep()
+  v
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+`},
+		// The helper is spliced into the template, and the instance holds
+		// copies of the function the helper declares and of its names.
+		{pass: "inline", name: "a helper spliced into a generic function of the caller's body", want: 21, body: `pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  pick(u32(1), u32(2))
+}
+
+f: (): u32 {
+  one: (): u32 = u32(1)
+  use[T]: (a: T): u32 {
+    v: u32 = inner()
+    w: u32 = pick(u32(1), u32(2))
+    v * u32(10) + w * one()
+  }
+  use(u8(0))
+}
+`},
+
 		// The capturing-literal pass (closures.go): a literal bound to a
 		// local moves to its one use.
 		{pass: "closure-move", name: "the binder of an arm", want: 11, call: "f(u32(10), .Some(u32(50)))", body: movedOpt + movedApply + `f: (k: u32, o: Opt): u32 {
@@ -360,6 +514,14 @@ f: (): u32 {
 		// A declared function that reads a local of the function around it
 		// has no environment on a compiled lane
 		// (docs/spec/60-effects-allocation.md section 11).
+		{pass: "closure-lift", name: "a function declared in the body, under a generic function of the body", want: 7, body: movedApply + `helper: (x: u32): u32 = x + u32(100)
+
+f: (): u32 {
+  helper: (x: u32): u32 = x + u32(1)
+  use[T]: (a: T): u32 = apply(fn(v: u32): u32 = helper(v), u32(6))
+  use(u8(0))
+}
+`},
 		{pass: "closure-lift", name: "a function declared in the body that reads a local", refuses: "OAK-T0401", body: movedApply + `helper: (x: u32): u32 = x + u32(100)
 
 f: (): u32 {
@@ -484,6 +646,18 @@ f: (k: u32): u32 = outer(fn(v: u32): u32 = v + k, u32(1))
   r := p + q
   plus: (a: V, b: V): V = V { x: 100 }
   r.x
+}
+`},
+		{pass: "operator", name: "a function declared in the body, under a generic function of the body", want: 103, body: movedPlus + `f: (): u32 {
+  plus: (a: V, b: V): V = V { x: 100 }
+  use[T]: (a: T): u32 {
+    p := V { x: 1 }
+    q := V { x: 2 }
+    r := p + q
+    s := plus(p, q)
+    r.x + s.x
+  }
+  use(u8(0))
 }
 `},
 		{pass: "operator", name: "the binder of an arm", want: 13, call: "f(.Some(u32(10)))", body: movedOpt + movedPlus + `f: (o: Opt): u32 {
@@ -936,6 +1110,100 @@ func TestMovedNameCheckReadsACopiedDeferredStatement(t *testing.T) {
 	}
 	if stale := names.failures(packageFunctions(tree.Root)); len(stale) != 0 {
 		t.Fatalf("the record still holds the tree it was copied from: %v", stale)
+	}
+}
+
+// The names of an instance are the checker's copies of the names of its
+// template (typechecker/local_instances.go), and the check holds each to
+// the record of the name it is a copy of. The test records, as the source
+// inliner does for a helper it splices, that the `pick` the template calls
+// means the function its body declares, which only that name may find.
+// The copy in the instance finds that function too, and is no name the
+// program wrote. Read without the checker's word on which functions are
+// instances, the copy is such a name: that is the internal error a build
+// stopped with when an instance first became a function of a body. And a
+// copy that finds another binder than its original must find is the
+// compiler's mistake, as the original is.
+func TestMovedNameCheckHoldsTheNamesOfAnInstance(t *testing.T) {
+	const source = `pick: (x: u32, y: u32): u32 = x
+
+f: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  other: (x: u32, y: u32): u32 = x + y
+  use[T]: (a: T): u32 = pick(u32(1), u32(2))
+  use(u8(0))
+}
+
+main: (): i32 = i32_bits_u32(f())
+`
+	model, err := New().WithSource("cell.oak", source).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checker := model.TypeChecker
+	functions := packageFunctions(model.Tree.Root)
+	var declared, other *ast.FunctionStatement
+	var original, copied *ast.Identifier
+	walkSyntax(reflect.ValueOf(functions), func(node any) bool {
+		inner, isFunction := node.(*ast.FunctionStatement)
+		if !isFunction || inner.Name == nil {
+			return true
+		}
+		switch ast.SourceSpelling(inner.Name.Value) {
+		case "f", "main":
+		case "pick":
+			if inner.Token.Line == 4 {
+				declared = inner
+			}
+		case "other":
+			other = inner
+		default:
+			// The template and its instance.
+			walkSyntax(reflect.ValueOf(inner.Body), func(part any) bool {
+				if id, isName := part.(*ast.Identifier); isName && id.Value == "pick" {
+					if checker.InstantiatedFunction(inner) {
+						copied = id
+					} else {
+						original = id
+					}
+				}
+				return true
+			})
+		}
+		return true
+	})
+	if declared == nil || other == nil || original == nil || copied == nil {
+		t.Fatalf("the checked program does not hold the two functions of the body (%t, %t), the name in the template (%t) and its copy in an instance (%t)\n%s",
+			declared != nil, other != nil, original != nil, copied != nil, source)
+	}
+	failuresWith := func(meant *ast.FunctionStatement, instances bool) []string {
+		names := newMovedNames()
+		names.record(passInline, original, meant)
+		names.own(passInline, declared)
+		if instances {
+			names.instancesOf(checker.InstantiatedFunction)
+		}
+		return names.failures(functions)
+	}
+	if failures := failuresWith(declared, true); len(failures) != 0 {
+		t.Fatalf("the copy of a recorded name fails where it finds what its original must find: %v", failures)
+	}
+	failures := failuresWith(declared, false)
+	if len(failures) != 1 || !strings.Contains(failures[0], "pick at 6:25 in f finds the function declared in the body at 4:3, which the source inliner put there") {
+		t.Fatalf("read as a name the program wrote, the copy is not stopped: %v", failures)
+	}
+	t.Log(failures[0])
+	failures = failuresWith(other, true)
+	if len(failures) != 2 {
+		t.Fatalf("want the original and its copy stopped, got %v", failures)
+	}
+	for _, text := range []string{
+		"pick at 6:25 in f, written by the source inliner, finds the function declared in the body at 4:3 and meant the function declared in the body at 5:3",
+		"pick at 6:25 in f, the copy in an instance of a name written by the source inliner, finds the function declared in the body at 4:3 and meant the function declared in the body at 5:3",
+	} {
+		if !slices.Contains(failures, text) {
+			t.Errorf("the check does not say %q:\n%s", text, strings.Join(failures, "\n"))
+		}
 	}
 }
 

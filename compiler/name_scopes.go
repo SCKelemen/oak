@@ -88,6 +88,9 @@ type nameWalk struct {
 	at func(expr ast.Expression, scope *nameScope)
 	// bound, when set, is told every binder as it comes into scope.
 	bound func(binder any)
+	// within, when set, is given every function declared in a body, with
+	// the walk of it: the function is walked when within calls body.
+	within func(fn *ast.FunctionStatement, body func())
 }
 
 // function walks a function: one of the package with scope nil, or one
@@ -167,14 +170,17 @@ func (w *nameWalk) statement(stmt ast.Statement, scope *nameScope) *nameScope {
 	case *ast.DeferStatement:
 		w.statement(s.Body, scope)
 	case *ast.FunctionStatement:
-		if s.Receiver != nil {
+		after := scope
+		if s.Receiver == nil {
 			// A method is reached through its receiver: its name binds
 			// nothing in the body that declares it.
-			w.function(s, scope)
-			return scope
+			after = w.declare(scope, s.Name, s, true)
 		}
-		after := w.declare(scope, s.Name, s, true)
-		w.function(s, after)
+		if w.within != nil {
+			w.within(s, func() { w.function(s, after) })
+		} else {
+			w.function(s, after)
+		}
 		return after
 	case *ast.BreakStatement, *ast.ADTType, *ast.ImportStatement:
 	default:
