@@ -156,6 +156,9 @@ it, which is a construction `T { ... }` and a literal whose field is read
 directly. `OAK-T0901` names the component that is refused and what to write
 instead. A value of the second table leaves the expression it is in typed
 as the language types it, so the restriction is the only error it causes.
+A record literal that names no type and stands as a statement is not held
+to the second table: its value is dropped, and the compiled lanes evaluate
+its fields and lay nothing out (`90-backend.md` §5b, `10-syntax.md` §4c).
 
 A type argument is in a value position when the generic declaration writes
 its parameter in a field or a payload: directly, as an element, in a

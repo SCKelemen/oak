@@ -709,6 +709,18 @@ record as a phantom type argument, the expression written alone.
 `20-types.md` §3.2 lists the same values beside the rule, with what the
 language has left undecided about each.
 
+One anonymous record is not among them: a literal that names no type and
+stands as a statement (`10-syntax.md` §4c). Its value is dropped, and a
+value that is dropped is not laid out. The C backend emits the statement
+as the statements of its fields, one for each in the order written
+(`codegen/record_statements.go`), so the fields are evaluated as §15
+requires and the literal itself is never written; the native lanes leave
+a body that holds one to the C backend. Before this the literal was
+written as an initializer list with nothing to initialize, `(void)( { .q =
+x } )`, and a program `oak vet` had accepted stopped in the C compiler. A
+field of such a literal that is read (`{ a: 1 }.a`) is still the second
+kind of the row above.
+
 Three more restrictions are held in the same way. They are about the
 arguments of a generic declaration, of which the C backend emits each
 instantiation (§4, §5) and never the template:
