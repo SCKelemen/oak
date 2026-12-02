@@ -163,18 +163,29 @@ spin:
 	return "", fmt.Errorf("executable: no start stub for %s/%s", o.OS, o.Arch)
 }
 
-// encodeStart assembles the start stub of a target into an encoded
-// function named _start.
-func encodeStart(o ExecutableOptions) (EncodedFunction, error) {
+// StartFunction is the start stub of a target as the function the encoder
+// is given: the stub's `.oakasm` text, parsed. The instruction census
+// (asm/census/README.md) reads the stub's forms from it; darwin has no
+// stub.
+func StartFunction(o ExecutableOptions) (*Function, error) {
 	text, err := startStub(o)
 	if err != nil {
-		return EncodedFunction{}, err
+		return nil, err
 	}
 	unit, errs := ParseUnit("_start."+o.Arch+".oakasm", text)
 	if len(errs) != 0 || unit == nil || len(unit.Functions) != 1 {
-		return EncodedFunction{}, fmt.Errorf("executable: the start stub does not parse: %v", errs)
+		return nil, fmt.Errorf("executable: the start stub does not parse: %v", errs)
 	}
-	fn := unit.Functions[0]
+	return unit.Functions[0], nil
+}
+
+// encodeStart assembles the start stub of a target into an encoded
+// function named _start.
+func encodeStart(o ExecutableOptions) (EncodedFunction, error) {
+	fn, err := StartFunction(o)
+	if err != nil {
+		return EncodedFunction{}, err
+	}
 	code, relocs, err := EncodeFunction(fn)
 	if err != nil {
 		return EncodedFunction{}, fmt.Errorf("executable: the start stub does not encode: %v", err)
