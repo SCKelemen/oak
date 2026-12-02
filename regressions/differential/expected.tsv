@@ -174,9 +174,11 @@ cases/post-review/d36-record-function-declared-in-two-bodies.oak	built	42	e3b0c4
 cases/post-review/d37-span-global-over-a-literal-is-package-state.oak	built	5	e3b0c44298
 cases/post-review/d37-span-over-a-literal-is-one-storage.oak	built	9	e3b0c44298
 cases/post-review/d37-span-over-a-literal-of-a-generic-sum.oak	built	9	e3b0c44298
+cases/post-review/d39-reserved-name-in-a-file.oak	refused-oak	-	-
 cases/post-review/d39-type-declared-once.oak	built	1	e3b0c44298
 cases/post-review/d39-type-declared-twice-in-a-file.oak	refused-oak	-	-
 cases/post-review/d39-type-declared-twice-with-other-fields.oak	refused-oak	-	-
+cases/post-review/d39-unreserved-name-in-a-file.oak	built	1	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
