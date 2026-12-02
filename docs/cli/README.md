@@ -83,6 +83,7 @@ package directly requires it to declare `main` (or `--entry`).
 | `--lines` | `false` | Emit `#line` directives so C diagnostics point at Oak source |
 | `--debug` | `false` | Emit DWARF debug info (`-g` + absolute `#line`, `.dSYM` on macOS; implies `--lines`) |
 | `--sanitize[=list]` | off | Enable sanitizers: bare enables `address,undefined`; accepts comma-separated `address`, `undefined`, `thread`, `memory`, `leak`, `hwaddress`, and `elision` (retains compiler-elided checks) |
+| `--generated` | `false` | Internal: the one input file is a file `oak` itself wrote (the prover's witness driver), so its identifiers may contain the reserved sequence `__`; builds through C; not for a program (`docs/spec/83-modules.md` section 7) |
 
 ### `oak run`
 
