@@ -1069,7 +1069,14 @@ func (c *CrossCheck) Decision(name, order string) (Result, bool) {
 
 // Witness runs the Go decider's witness pass on the named theorem: the
 // refutation when one of the fixed inputs falsifies the claim or fires a
-// trap obligation.
+// trap obligation. The pass reads the Go lowering's terms, and the default
+// mode takes its refutation where the Oak lowering declines a theorem
+// (ResolvePending), with no other check. So where the interpreter can
+// evaluate the theorem at the refuting input (atInput), the refutation is
+// held to it: an evaluation that finds the claim true there makes the
+// theorem open, with both readings, as an Oak verdict the Go interpreter
+// disagrees with is (prove_cmd.go). A binder that shared the symbol of the
+// local it shadows gave the Go lowering such a refutation.
 func (c *CrossCheck) Witness(name string) (Result, bool) {
 	stated, callees, guards, decls, reason, err := c.inputs(name)
 	if err != nil || reason != "" {
@@ -1082,7 +1089,96 @@ func (c *CrossCheck) Witness(name string) (Result, bool) {
 		}
 		return Result{}, false
 	}
+	if held, evaluated := c.atInput(name, decision.Witness); evaluated && held.Status == Decided {
+		return Result{Name: name, Status: Open, Detail: fmt.Sprintf("the Go interpreter disagrees with the Go witness pass: the Go lowering gives %s, and the interpreter finds the claim true there", decision.Message)}, true
+	}
 	return Result{Name: name, Status: Refuted, Detail: decision.Message}, true
+}
+
+// atInput evaluates the named theorem with the interpreter at one input,
+// by parameter name as a witness pass reports it (asm.Decision.Witness),
+// every NaN considered as the exhaustive rung considers it: false when a
+// parameter is not an integer or a Bool, the input does not name it, or
+// the evaluation fails.
+func (c *CrossCheck) atInput(name string, input map[string]uint64) (Result, bool) {
+	if !c.checked() {
+		return Result{}, false
+	}
+	space, err := c.domains()
+	if err != nil {
+		return Result{}, false
+	}
+	functions, decls, err := c.program()
+	if err != nil {
+		return Result{}, false
+	}
+	theorem := functions[name]
+	if theorem == nil || !theorem.Theorem {
+		return Result{}, false
+	}
+	fn, found := space.env.Get(name)
+	if !found {
+		return Result{}, false
+	}
+	domains := make([]domain, 0, len(theorem.Parameters))
+	for _, param := range theorem.Parameters {
+		bits, named := input[param.Name.Value]
+		if !named {
+			return Result{}, false
+		}
+		value, scalar := scalarObject(space.tc.ParseTypeExpression(param.Type), bits)
+		if !scalar {
+			return Result{}, false
+		}
+		domains = append(domains, domain{name: param.Name.Value, values: []object.Object{value}})
+	}
+	r, failed := enumerate(name, fn, domains, 1, nanRungFor(c.model.TypeChecker, decls, theorem, functions))
+	if failed {
+		return Result{}, false
+	}
+	return r, true
+}
+
+// scalarObject is the interpreter's value of a parameter's bits, as
+// scalarCase reads one back: an integer of its type, a signed one
+// sign-extended, or a Bool. A refined type's membership is the domain's
+// to decide, and is not taken here.
+func scalarObject(typ typechecker.Type, bits uint64) (object.Object, bool) {
+	switch t := typ.(type) {
+	case *typechecker.BoolType:
+		return evaluator.Bool(bits&1 == 1), true
+	case *typechecker.PrimitiveType:
+		if t.Refinement != "" {
+			return nil, false
+		}
+		width, signed := 0, false
+		switch t.Name {
+		case "u8", "byte":
+			width = 8
+		case "u16":
+			width = 16
+		case "u32":
+			width = 32
+		case "u64":
+			width = 64
+		case "i8":
+			width, signed = 8, true
+		case "i16":
+			width, signed = 16, true
+		case "i32":
+			width, signed = 32, true
+		case "i64":
+			width, signed = 64, true
+		default:
+			return nil, false
+		}
+		shift := uint(64 - width)
+		if signed {
+			return &object.Integer{Value: int64(bits<<shift) >> shift}, true
+		}
+		return &object.Integer{Value: int64(bits << shift >> shift)}, true
+	}
+	return nil, false
 }
 
 // Enumeration runs the Go interpreter's exhaustive rung on the named

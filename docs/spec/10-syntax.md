@@ -256,7 +256,8 @@ Rules:
   it is a `[]T`. The borrow checker has the binding borrow the literal's
   storage, so a literal that no one name owns (the value of a conditional,
   an element of another bare literal) is refused (`OAK-B0109`). `oak prove`
-  and the REPL evaluate such a binding, and the C lane lowers it as the
+  and the REPL evaluate such a binding as the array of its elements, which
+  nothing can write, and the C lane lowers it as the
   view context below does, with the storage in the enclosing block, or
   static at the top level (`90-backend.md` §6a). Whether the literal is
   rejected as the rule says, stays a view, or becomes an owned `[N]T` is
@@ -266,7 +267,14 @@ Rules:
   lifetime is the enclosing block (`90-backend.md` §12a), long enough for
   the call or initializer it appears in and no longer. Such a view cannot be
   returned or stored beyond that block — the borrow rules of
-  `50-borrowing.md` apply to it as to any view of a local.
+  `50-borrowing.md` apply to it as to any view of a local. The storage is
+  one: every copy of a span over the literal, an argument, a field of a
+  record, a second binding, selects the same elements, and a store through
+  one is read through the others. The interpreter, which `oak prove` and
+  the REPL run, evaluates the literal to storage of its own and the view
+  or span to a window on it, so it gives what the built program gives.
+  Each evaluation of the literal is new storage, as each pass of a loop
+  initializes the backend's array again.
 
 The variadic form of §3 is the other spelling of the same thing:
 `dims(28, 28)` and `dims([28, 28])` reach a `dims: (shape: ...u32)` or

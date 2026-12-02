@@ -234,3 +234,27 @@ record the backend lacks. The same braces with a type before them
 4c was read for `block-around-tail`: a block that holds one declaration
 without an initializer, `{ q: u32 }`, is such a record too, and is taken
 by `oak vet` and refused by the C compiler the same way.
+
+finding: package-span-declared-later
+transformation: reverse-declarations
+transformation: shuffle-declarations
+gave: refused-oak OAK-B0109
+where: docs/spec/83-modules.md section 2
+owner: the borrow checker (the backing owner of a span of the package)
+A span of the package (`BUF: [*]u8 = [1, 2, 3]`, and as much
+`BUF: [*]u8 = span(&ARR)` over a named array) that a function hands on
+is known to the borrow checker only when the span is declared above
+that function. Below it, `oak vet` and `oak build` refuse the function:
+`cannot establish the backing owner of this view or span`, at the
+argument. With the span declared first the program builds and returns
+5. Section 2 gives every declaration of a package one scope, wherever
+it stands in the file, so the two orders are one program; the order
+that docs/spec/60-effects-allocation.md section 10a makes part of a
+program is that of an initializer and the constant it reads, not that
+of a function and a binding. The refusal is older than the corpus case
+that shows it (cases/post-review/d37-span-global-over-a-literal-is-
+package-state.oak, the first program of the list with a span of the
+package handed to a function): a compiler from before that case gives
+the same two results for the two orders. Nothing is built wrongly; a
+program that is refused in one order of its declarations and built in
+another is the finding.
