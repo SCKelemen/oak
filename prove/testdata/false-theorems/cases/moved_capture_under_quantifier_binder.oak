@@ -1,0 +1,21 @@
+// A rewrite of the compiler keeps what a name means: where it lands an
+// identifier, the spelling finds the declaration it found in the source
+// (docs/spec/90-backend.md section 17). The literal bound to `g` reads `k`,
+// the parameter of `f`, and is moved to its one use
+// (docs/spec/60-effects-allocation.md section 11), which stands under a
+// quantifier whose binder is `k` too. `apply(g, 1)` is 1 + 10 whatever the
+// binder is, so the quantifier holds and `f(10)` is 1. A move that leaves
+// the literal as it is spelled has it read the binder, under which 1 + k is
+// 11 at one value only, and gives 0, which is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/moved-names/cells/closure-move--the-binder-of-a-quantifier.oak
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+f: (k: u32): u32 {
+  g := fn(v: u32): u32 = v + k
+  all: Bool = forall (k: u8) { apply(g, u32(1)) == u32(11) }
+  all ? u32(1) | u32(0)
+}
+
+means_the_other: theorem () { f(u32(10)) == u32(0) }

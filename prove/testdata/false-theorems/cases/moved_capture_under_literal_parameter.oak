@@ -1,0 +1,21 @@
+// A literal that stands in a lifted literal is not specialized again
+// (docs/spec/60-effects-allocation.md section 11): the literal bound to
+// `g` reads `k`, the parameter of `f`, and its one use stands in a literal
+// whose own parameter is `k`, so the program is refused, and no solver
+// reads the file. The source says 11 + 2, 13. A pass that moves the bound
+// literal to its use as it is spelled has it read the other literal's
+// parameter (docs/spec/90-backend.md section 17), and gives 3 + 2, 5,
+// which is what this claims.
+// theorem: means_the_other
+// go: rejected
+// detail: OAK-T0401
+// unrewritten: same
+// probe: fixes/probes/batch8/moved-names/cells/closure-move--a-parameter-of-a-literal.oak
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+f: (k: u32): u32 {
+  g := fn(v: u32): u32 = v + k
+  apply(fn(k: u32): u32 = apply(g, u32(1)) + k, u32(2))
+}
+
+means_the_other: theorem () { f(u32(10)) == u32(5) }

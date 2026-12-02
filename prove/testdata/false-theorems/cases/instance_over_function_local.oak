@@ -1,0 +1,21 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `same[T]` at `u32` returns its argument, 1, though a local of the
+// body that holds the function `other` has the instance's flat spelling,
+// `same_u32`; the call of the local gives 100, and `f()` is 1 + 100 - 100,
+// 1. A reading that calls the instance by that spelling where the call
+// stands calls the local twice, and gives 101, which is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/instance-symbols/cells/function-instance--a-local-that-holds-a-function.oak
+same[T]: (x: T): T = x
+
+other: (x: u32): u32 = x + u32(100)
+
+f: (): u32 {
+  same_u32: (u32) -> u32 = other
+  same(u32(1)) + same_u32(u32(0)) - u32(100)
+}
+
+means_the_other: theorem () { f() == u32(101) }

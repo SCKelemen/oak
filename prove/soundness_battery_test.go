@@ -23,9 +23,13 @@ import (
 // record parameter, named like a builtin), and theirs, 326 with the arm's
 // binders that have the name of a local or a parameter, and theirs, 356
 // with the names a body declares before or after a function that calls
-// them, by kind of name, and theirs. The directory may grow; a battery
-// smaller than this lost cases.
-const batteryFloor = 356
+// them, by kind of name, and theirs, 477 with the names a rewrite moves,
+// the instances of a generic function beside what their spelling names,
+// the binders a call names, the float intrinsics above a later declaration
+// of the body, the library's intrinsic beside a declaration of the
+// program, and theirs, and five programs the front end refuses. The
+// directory may grow; a battery smaller than this lost cases.
+const batteryFloor = 477
 
 // TestSoundnessFalseTheoremBattery is the B9 / G13 release gate: a corpus of
 // distinct false, trapping, non-inductive, and stateful theorems spanning
@@ -50,13 +54,18 @@ const batteryFloor = 356
 // NEVER be reported Refuted. A defect that computes a wrong value settles
 // the false claim and refutes the true one, and the twin holds the second.
 //
-// A case whose header says `go: rejected` stands on a name no source may
-// write, a declaration named like a generated obligation
-// (docs/spec/83-modules.md section 7). The front end rejects the file, with
-// the rewrite and, where the header says `unrewritten: same`, without it,
-// so the ladder has no model to read and no row to report: the claim is
-// settled by nothing. The checks of the prover that such a declaration
-// would meet behind the front end are not reached from a file.
+// A case whose header says `go: rejected` stands in a program the language
+// refuses. The battery has five kinds: a name no source may write, such as
+// a declaration named like a generated obligation or like a name of the
+// compiler's (docs/spec/83-modules.md section 7); a type declared twice; a
+// value let into a field of another type; a function declared in a body
+// under a refinement's name; and a literal whose capture is outside the
+// shape the compiler specializes. The front end rejects the file, with the
+// rewrite and, where the header says `unrewritten: same`, without it, so
+// the ladder has no model to read and no row to report: the claim is
+// settled by nothing. The checks of the prover that a declaration named
+// like an obligation would meet behind the front end are not reached from
+// a file.
 func TestSoundnessFalseTheoremBattery(t *testing.T) {
 	cases, err := provetest.LoadBattery(filepath.Join("..", filepath.FromSlash(provetest.BatteryDir)))
 	if err != nil {

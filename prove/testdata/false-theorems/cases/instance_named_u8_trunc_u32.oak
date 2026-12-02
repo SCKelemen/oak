@@ -1,0 +1,15 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `u8_trunc[T]` at `u32` gives 7, as its body says, though
+// `u8_trunc_u32` is also the spelling of a builtin conversion. A reading
+// that takes the instance's call for the conversion converts the argument,
+// and gives 1, which is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/instance-symbols/cells/builtin-conversion--u8_trunc_u32.oak
+u8_trunc[T]: (x: T): u32 = u32(7)
+
+f: (): u32 = u8_trunc(u32(1))
+
+means_the_other: theorem () { f() == u32(1) }
