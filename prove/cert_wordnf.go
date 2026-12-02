@@ -231,6 +231,32 @@ func (p *wordPoly) bitNot() *wordPoly {
 	return p.neg().sub(constWordPoly(p.width, big.NewInt(1)))
 }
 
+// splitMonomial splits a monomial key into its atoms. A compound atom
+// (shr, cast, xor, and, or) names the canonical form of its operands, which
+// holds "*" itself, so only a "*" outside every parenthesis separates atoms.
+// Splitting at every "*" made a product's key the multiset of the pieces of
+// its atoms, and two different products of compound atoms could share one
+// key: ((a*3)^1)*((b*5)^1) and ((b*3)^1)*((a*5)^1) both became
+// "a)*b)*xor_8(0x1,0x3*xor_8(0x1,0x5", so their difference read as zero.
+func splitMonomial(m string) []string {
+	var atoms []string
+	depth, start := 0, 0
+	for i := 0; i < len(m); i++ {
+		switch m[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case '*':
+			if depth == 0 {
+				atoms = append(atoms, m[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(atoms, m[start:])
+}
+
 func multiplyMonomials(a, b string) string {
 	if a == "" {
 		return b
@@ -238,8 +264,8 @@ func multiplyMonomials(a, b string) string {
 	if b == "" {
 		return a
 	}
-	pa := strings.Split(a, "*")
-	pb := strings.Split(b, "*")
+	pa := splitMonomial(a)
+	pb := splitMonomial(b)
 	all := make([]string, 0, len(pa)+len(pb))
 	all = append(all, pa...)
 	all = append(all, pb...)
@@ -323,6 +349,9 @@ type wordNFContext struct {
 	functions map[string]*ast.FunctionStatement
 	constants map[string]int64
 	constU128 map[string]*big.Int
+	// constBits is each package constant's declared bit width, the one
+	// width it is read at.
+	constBits map[string]int
 	params    map[string]int // param name -> bit width
 	locals    map[string]*wordNFVal
 	subst     map[string]*wordNFVal // equality hypotheses x -> val
@@ -345,6 +374,42 @@ func intTypeWidth(name string) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// signedIntType reports whether name is a signed fixed-width integer type.
+func signedIntType(name string) bool {
+	switch name {
+	case "i8", "i16", "i32", "i64":
+		return true
+	}
+	return false
+}
+
+// unrefinedIntWidth is the width of the fixed-width integer type that typ
+// names, when it names one with no refinement.
+func unrefinedIntWidth(tc *typechecker.TypeChecker, typ ast.Expression) (int, bool) {
+	if typ == nil {
+		return 0, false
+	}
+	pt, ok := tc.ParseTypeExpression(typ).(*typechecker.PrimitiveType)
+	if !ok || pt.Refinement != "" {
+		return 0, false
+	}
+	return intTypeWidth(pt.Name)
+}
+
+// constantWidth is the width a package constant is declared at: its type's,
+// or, with no type written, the conversion its value is spelled with.
+func constantWidth(tc *typechecker.TypeChecker, vd *ast.VariableDeclaration) (int, bool) {
+	if vd.Type != nil {
+		return unrefinedIntWidth(tc, vd.Type)
+	}
+	if call, ok := vd.Value.(*ast.InvocationExpression); ok && len(call.Arguments) == 1 {
+		if id, ok := call.Function.(*ast.Identifier); ok {
+			return intTypeWidth(id.Value)
+		}
+	}
+	return 0, false
 }
 
 func normalizeWordNFTheorem(model *compiler.SemanticModel, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) ([]WordNFClaim, error) {
@@ -370,20 +435,32 @@ func normalizeWordNFTheorem(model *compiler.SemanticModel, theorem *ast.Function
 		functions: functions,
 		constants: map[string]int64{},
 		constU128: map[string]*big.Int{},
+		constBits: map[string]int{},
 		params:    params,
 		locals:    map[string]*wordNFVal{},
 		subst:     map[string]*wordNFVal{},
 	}
 
-	// Collect immutable scalar constants declared at package scope.
+	// Collect immutable scalar constants declared at package scope, each
+	// with the width it is declared at, the only width it is read at: a
+	// comparison promotes its narrower side (`20-types.md` §11.1), so in
+	// x - x == K with x: u8 and K: u32 = 256 the constant is 256, not the 0
+	// that 256 reads as at 8 bits.
 	for _, stmt := range model.Tree.Root.Statements {
 		vd, ok := stmt.(*ast.VariableDeclaration)
 		if !ok || vd.Name == nil || vd.Value == nil {
 			continue
 		}
-		if c, ok := parseStaticIntExpr(vd.Value); ok {
-			ctx.constU128[vd.Name.Value] = c
+		c, ok := parseStaticIntExpr(vd.Value)
+		if !ok {
+			continue
 		}
+		w, ok := constantWidth(model.TypeChecker, vd)
+		if !ok {
+			continue
+		}
+		ctx.constU128[vd.Name.Value] = c
+		ctx.constBits[vd.Name.Value] = w
 	}
 
 	// Unwrap leading block locals before the final Boolean claim expression.
@@ -577,7 +654,7 @@ func polyMentionsAtom(p *wordPoly, atom string) bool {
 		if m == "" {
 			continue
 		}
-		for _, factor := range strings.Split(m, "*") {
+		for _, factor := range splitMonomial(m) {
 			if factor == atom || strings.Contains(factor, atom) {
 				return true
 			}
@@ -724,6 +801,9 @@ func (c *wordNFContext) evalValue(expr ast.Expression, width int) (*wordNFVal, e
 			return &wordNFVal{width: width, poly: atomWordPoly(width, e.Value)}, nil
 		}
 		if cv, ok := c.constU128[e.Value]; ok {
+			if cw := c.constBits[e.Value]; cw != width {
+				return nil, fmt.Errorf("word-normal-form: width mismatch for constant %s (%d vs %d)", e.Value, cw, width)
+			}
 			return &wordNFVal{width: width, poly: constWordPoly(width, cv)}, nil
 		}
 		return nil, fmt.Errorf("word-normal-form: unsupported identifier %q (mutable state or unknown symbol)", e.Value)
@@ -857,6 +937,18 @@ func (c *wordNFContext) evalValue(expr ast.Expression, width int) (*wordNFVal, e
 			if argW == castW {
 				return c.evalValue(e.Arguments[0], castW)
 			}
+			// A widening to a signed type extends a signed operand's sign
+			// from the operand's own width (i64(i16(-1)) is -1) and an
+			// unsigned operand's with zeros (i64(u32(4294967295)) is
+			// 4294967295), but the operand's canonical form records neither
+			// its width nor its signedness (each operand above prints as
+			// all ones), so an atom over the form alone would equate
+			// different values. A widening to an unsigned type has an
+			// unsigned operand (`20-types.md` §11.1) and extends it with
+			// zeros, which the form's value determines.
+			if argW != 0 && argW < castW && signedIntType(id.Value) {
+				return nil, fmt.Errorf("word-normal-form: widening %s to the signed %s is not modeled", e.Arguments[0].String(), id.Value)
+			}
 			// Truncating or widening casts between different widths are handled
 			// conservatively as canonical atoms over the normalized argument.
 			if argW != 0 {
@@ -877,6 +969,13 @@ func (c *wordNFContext) evalValue(expr ast.Expression, width int) (*wordNFVal, e
 		if callee != nil && callee.Body != nil && !callee.Theorem && len(callee.Parameters) == len(e.Arguments) {
 			if c.depth >= wordNFMaxInlineDepth {
 				return nil, fmt.Errorf("word-normal-form: inline depth limit exceeded at %s", id.Value)
+			}
+			// The body is read at the width the callee returns or not at
+			// all: a comparison promotes its narrower side, so in
+			// x - x == big() with x: u8 and big: (): u32 = 256 the call is
+			// 256, not the 0 that the body's 256 reads as at 8 bits.
+			if rw, ok := unrefinedIntWidth(c.tc, callee.ReturnType); !ok || rw != width {
+				return nil, fmt.Errorf("word-normal-form: callee %s does not return a %d-bit integer", id.Value, width)
 			}
 			argVals := make([]*wordNFVal, len(e.Arguments))
 			for i, arg := range e.Arguments {
@@ -899,6 +998,7 @@ func (c *wordNFContext) evalValue(expr ast.Expression, width int) (*wordNFVal, e
 				functions: c.functions,
 				constants: c.constants,
 				constU128: c.constU128,
+				constBits: c.constBits,
 				params:    map[string]int{},
 				locals:    map[string]*wordNFVal{},
 				subst:     map[string]*wordNFVal{},
