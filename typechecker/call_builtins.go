@@ -113,7 +113,10 @@ func (tc *TypeChecker) noteBuiltinNamedCallee(expr *ast.InvocationExpression) {
 		return
 	}
 	name, shadowed := ast.BuiltinShadowed(callee.Value)
-	if !shadowed {
+	// The spelling is also that of a name of another package that is
+	// spelled like a member of the root (ast.OutOfPackageName): there is
+	// no builtin to tell the reader of.
+	if !shadowed || !(CallBuiltinName(name) || LayoutQueryName(name)) {
 		return
 	}
 	reported := tc.Diagnostics()

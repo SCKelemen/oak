@@ -1,0 +1,33 @@
+// A package's own declaration is what its names mean, whatever the
+// package that imports it declares under the same name
+// (docs/spec/83-modules.md section 3.4): `geo` declares the `helper` it
+// calls and the root package declares another, and `geo.total` gives what
+// geo's gives, 3. It is the twin of
+// d45-package-does-not-name-its-importers-function, found after the
+// review, where `geo` declared none and the program returned the root's
+// 50.
+// finding: library-language-requests-2026-11 D45
+// roadmap: A22
+// probe: fixes/probes/batch8/package-reach/plain
+// frontend: accept
+// build: exit 3
+// sanitize: clean
+// prove: decided three
+import("cmp")
+
+module geo {
+  pub Vec: type = struct { x: u32, y: u32 }
+  pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }
+  helper: (v: Vec): u32 = v.x + v.y
+  pub total: (v: Vec): u32 = helper(v)
+}
+
+helper: (v: geo.Vec): u32 = u32(50)
+
+three: theorem () { geo.total(geo.make(u32(1), u32(2))) == u32(3) }
+
+main: (): i32 {
+  v := geo.make(u32(1), u32(2))
+  // 3 from the package, 50 from the root, less 50.
+  cmp.is_equal(.Equal) ? i32_bits_u32(geo.total(v) + helper(v) - u32(50)) | 1
+}

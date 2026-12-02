@@ -174,6 +174,10 @@ cases/post-review/d36-record-function-declared-in-two-bodies.oak	built	42	e3b0c4
 cases/post-review/d37-span-global-over-a-literal-is-package-state.oak	built	5	e3b0c44298
 cases/post-review/d37-span-over-a-literal-is-one-storage.oak	built	9	e3b0c44298
 cases/post-review/d37-span-over-a-literal-of-a-generic-sum.oak	built	9	e3b0c44298
+cases/post-review/d45-package-calls-its-own-function.oak	built	3	e3b0c44298
+cases/post-review/d45-package-does-not-name-its-importers-function.oak	refused-oak	-	-
+cases/post-review/d45-variant-label-does-not-name-a-private-sum.oak	refused-oak	-	-
+cases/post-review/d45-variant-label-names-its-own-packages-sum.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298

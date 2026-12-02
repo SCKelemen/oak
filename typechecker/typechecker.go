@@ -4888,6 +4888,9 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		adtTypeName = name
 	} else {
 		for name, adtDef := range tc.adtTypes {
+			if !tc.labelNamesSum(name, expr.Token) {
+				continue
+			}
 			for _, variant := range adtDef.Variants {
 				if variant.Name == expr.Variant.Value {
 					if adtTypeName != "" && adtTypeName != name {
@@ -4937,6 +4940,14 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 			return nil
 		}
 		refinedExpected = resultSubstitution.Apply(expected)
+	} else if expr.TypeName == nil && len(adtDef.TypeParams) == 0 {
+		// A sum type without parameters is the one instantiation it has,
+		// and a label that found it without an expected type has it for
+		// every realization: a backend that looked the variant's name up
+		// among the sum types of the whole program found two where
+		// another package declares a variant of that name
+		// (docs/spec/30-adts-patterns.md section 2, labelNamesSum).
+		tc.recordVariantResolution(expr, adtTypeName, nil)
 	}
 
 	if expr.Payload != nil {
