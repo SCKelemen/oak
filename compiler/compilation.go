@@ -938,7 +938,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// (nativegen): on a target without a lane every body stays with
 			// the C backend.
 			ice.Enter(ice.NativeLower)
-			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName())
+			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName(), utf8Validator(tree.Modules))
 			if err := comp.gate("native", native.Diagnostics, tree.Modules); err != nil {
 				return nil, err
 			}
