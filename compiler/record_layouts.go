@@ -41,16 +41,15 @@ const CodeRecordLayout = "OAK-R0305"
 // that has a field without a placement. A record that only holds such a
 // record by value, in a field or in the payload of a tagged union field, is
 // not reported beside it: the cause is the inner record, and placing that
-// one places both.
+// one places both. It also refuses uninstantiable generic sum types so
+// `oak vet` and `oak build` agree before any backend runs.
 func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	if root == nil || tc == nil {
 		return nil
 	}
 	model := newLayoutModel(root, tc)
-	if len(model.recordOrder) == 0 {
-		return nil
-	}
 	var diagnostics []*diagnostic.Diagnostic
+	reportedRecordFields := map[string]map[string]bool{}
 	for _, name := range model.recordOrder {
 		_, err := model.named(name)
 		if err == nil {
@@ -92,9 +91,215 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 				break
 			}
 		}
+		if field != nil {
+			if reportedRecordFields[name] == nil {
+				reportedRecordFields[name] = map[string]bool{}
+			}
+			reportedRecordFields[name][field.Name] = true
+		}
 		// An instantiation is reported as the source applies its template,
 		// `Ring[u8, 0]`, at the template's field.
 		diagnostics = append(diagnostics, recordLayoutDiagnostic(record, field, own.Error(), field != nil && own.cause != nil))
+	}
+	diagnostics = append(diagnostics, checkGenericSumInstantiations(root, tc, model, reportedRecordFields)...)
+	return diagnostics
+}
+
+// checkGenericSumInstantiations rejects concrete applications of generic sum
+// templates that have no monomorphized instantiation on the compiled lanes
+// (such as `Opt[[4]u8]`, `Option[[]u8]`, or `Option[(i32) -> i32]`). The
+// interpreter and `oak prove` evaluate such sums without monomorphizing them;
+// compiled lanes (`oak vet`, `oak build`) require a named, mangleable concrete
+// type argument so code generation never falls through to `void` /
+// `OAK_UNRESOLVED_VARIANT`.
+func checkGenericSumInstantiations(root *ast.Program, tc *typechecker.TypeChecker, model *layoutModel, reportedRecordFields map[string]map[string]bool) []*diagnostic.Diagnostic {
+	sumTemplates := map[string]*ast.ADTType{}
+	for _, stmt := range root.Statements {
+		adt, isADT := stmt.(*ast.ADTType)
+		if !isADT || adt.Name == nil || len(adt.TypeParams) == 0 || adt.Refinement != nil {
+			continue
+		}
+		if _, isRecord := recordShape(adt); isRecord {
+			continue
+		}
+		sumTemplates[adt.Name.Value] = adt
+	}
+	if len(sumTemplates) == 0 {
+		return nil
+	}
+
+	reported := map[typeSizeSite]bool{}
+	var diagnostics []*diagnostic.Diagnostic
+	instance := ""
+	within := func(name string) {
+		instance = ""
+		if spelled := model.spelling(name); spelled != name {
+			instance = " in " + spelled
+		}
+	}
+	report := func(at token.Token, spelled string) {
+		title := fmt.Sprintf("generic sum %s%s cannot be instantiated for code generation: type arguments must be named concrete types", spelled, instance)
+		diag := diagnostic.NewDiagnosticFromTokenWithCode(&at, "compiler", CodeRecordLayout, title)
+		diag.Package, diag.File = at.Origin()
+		site := typeSizeSite{pkg: diag.Package, file: diag.File, at: diag.Range, title: diag.Title}
+		if reported[site] {
+			return
+		}
+		reported[site] = true
+		diag.AddNote("compiled lanes monomorphize each concrete instantiation of a generic sum type and cannot yet mangle array, view, span, or function type arguments")
+		diag.AddHelp("wrap the array, view, span, or function type in a declared struct and pass that struct as the type argument")
+		diagnostics = append(diagnostics, diag)
+	}
+
+	var checkType func(typeExpr ast.Expression, declared token.Token)
+	checkType = func(typeExpr ast.Expression, declared token.Token) {
+		if typeExpr == nil {
+			return
+		}
+		switch written := typeExpr.(type) {
+		case *ast.FunctionTypeExpression:
+			for _, parameter := range written.Parameters {
+				checkType(parameter, declared)
+			}
+			checkType(written.Return, declared)
+		case *ast.IndexExpression:
+			if written.Dot {
+				return
+			}
+			if element, isBuffer := bufferElement(written); isBuffer {
+				checkType(element, declared)
+				return
+			}
+			if written.TypeForm == ast.IndexArrayType {
+				checkType(written.Left, declared)
+				return
+			}
+			if marker, isIdent := written.Index.(*ast.Identifier); isIdent && (marker.Value == "" || marker.Value == "*") {
+				checkType(written.Left, declared)
+				return
+			}
+			if _, isFixed := written.Index.(*ast.IntegerLiteral); isFixed {
+				if name, args, ok := flattenGenericApplication(written); !ok || sumTemplates[name] == nil || len(args) != len(sumTemplates[name].TypeParams) {
+					checkType(written.Left, declared)
+					return
+				}
+			}
+			if name, args, ok := flattenGenericApplication(written); ok && len(args) > 0 {
+				if template := sumTemplates[name]; template != nil && len(args) == len(template.TypeParams) {
+					if _, instantiated := tc.ADTApplicationName(written); !instantiated {
+						at := declared
+						if own, positioned := ast.ExpressionToken(typeExpr); at.Line <= 0 && positioned {
+							at = own
+						}
+						report(at, model.typeSpelling(written))
+						return
+					}
+				}
+				for _, arg := range args {
+					checkType(arg, declared)
+				}
+			}
+		}
+	}
+
+	var checkCheckedType func(typ typechecker.Type, declared token.Token)
+	checkCheckedType = func(typ typechecker.Type, declared token.Token) {
+		switch t := typ.(type) {
+		case *typechecker.GenericType:
+			if template := sumTemplates[t.Name]; template != nil && len(t.TypeArgs) == len(template.TypeParams) {
+				if _, instantiated := tc.ADTInstantiationName(t.Name, t.TypeArgs); !instantiated {
+					report(declared, tc.SourceSpelling(t))
+					return
+				}
+			}
+			for _, arg := range t.TypeArgs {
+				checkCheckedType(arg, declared)
+			}
+		case *typechecker.ArrayType:
+			checkCheckedType(t.ElementType, declared)
+		case *typechecker.FunctionType:
+			for _, parameter := range t.Parameters {
+				checkCheckedType(parameter, declared)
+			}
+			checkCheckedType(t.ReturnType, declared)
+		case *typechecker.BufferType:
+			checkCheckedType(t.Element, declared)
+		}
+	}
+
+	for _, name := range model.recordOrder {
+		record := model.records[name]
+		within(name)
+		for i := range record.FieldOrder {
+			field := &record.FieldOrder[i]
+			if reportedRecordFields[name][field.Name] {
+				continue
+			}
+			checkType(field.Value, field.Token)
+		}
+	}
+	for _, name := range model.unionOrder {
+		union := model.unions[name]
+		within(name)
+		for _, variant := range union.Variants {
+			if variant == nil || variant.Payload == nil || unitPayload(variant.Payload) {
+				continue
+			}
+			at := union.Token
+			if variant.Name != nil {
+				at = variant.Name.Token
+			}
+			checkType(variant.Payload, at)
+		}
+	}
+	for _, statement := range root.Statements {
+		switch declaration := statement.(type) {
+		case *ast.ADTType:
+			continue
+		case *ast.FunctionStatement:
+			if len(declaration.TypeParams) != 0 {
+				continue
+			}
+		}
+		instance = ""
+		if function, isFunction := statement.(*ast.FunctionStatement); isFunction && function.Name != nil {
+			if _, specialized := tc.FunctionInstantiation(function.Name.Value); specialized {
+				instance = " in " + model.spelling(function.Name.Value)
+			}
+		}
+		walkNodes(statement, func(node ast.Node) {
+			switch declaration := node.(type) {
+			case *ast.VariableDeclaration:
+				at := declaration.Token
+				if declaration.Name != nil {
+					at = declaration.Name.Token
+				}
+				if declaration.Type != nil {
+					checkType(declaration.Type, at)
+					return
+				}
+				if env := tc.Env(); env != nil {
+					checkCheckedType(env.CheckedDeclarationType(declaration), at)
+				}
+			case *ast.FunctionStatement:
+				if declaration.Receiver != nil {
+					checkType(declaration.Receiver.Type, declaration.Receiver.Token)
+				}
+				for _, parameter := range declaration.Parameters {
+					if parameter != nil {
+						checkType(parameter.Type, parameter.Token)
+					}
+				}
+				checkType(declaration.ReturnType, declaration.Token)
+			case *ast.FunctionLiteral:
+				for _, parameter := range declaration.Parameters {
+					if parameter != nil {
+						checkType(parameter.Type, parameter.Token)
+					}
+				}
+				checkType(declaration.ReturnType, declaration.Token)
+			}
+		})
 	}
 	return diagnostics
 }

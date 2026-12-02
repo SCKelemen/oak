@@ -79,6 +79,42 @@ func (tc *TypeChecker) checkRefinementType(stmt *ast.ADTType) {
 	tc.env.SetType(stmt.Name.Value, &PrimitiveType{Name: base.Name, Refinement: stmt.Name.Value})
 }
 
+// refusesRefinementName reports a function declared inside a body under
+// the name of a refinement, and whether it did.
+//
+// A base value becomes refined only through the checked construction
+// `Name(v)` (docs/spec/20-types.md section 12): the construction is a call
+// of the type's name, in every scope the type is in, as `u8(x)` is the
+// construction of a primitive type. A function declared inside a body
+// hides a function of the package with its name
+// (docs/spec/10-syntax.md section 3), and nothing lets it hide a type: an
+// unqualified name means one declaration, by existence and never by
+// precedence (docs/spec/83-modules.md section 3.4). So the declaration is
+// refused, as one under the name of a primitive type is
+// (compiler/builtin_shadow.go). It was accepted and never called: a call
+// of the name is read as the construction before any scope is asked
+// (checkInvocationExpression), so `Small(v)` beside a function `Small`
+// declared in the body checked `v` against the predicate and returned it.
+func (tc *TypeChecker) refusesRefinementName(stmt *ast.FunctionStatement) bool {
+	if stmt == nil || stmt.Name == nil || stmt.Receiver != nil || !tc.insideBody() || tc.refinements[stmt.Name.Value] == nil {
+		return false
+	}
+	name := ast.SourceSpelling(stmt.Name.Value)
+	if applied := tc.SourceSpellingOfName(stmt.Name.Value); applied != stmt.Name.Value {
+		// The name of an instance of a generic refinement, which the
+		// program writes as an application (section 12.1): the instance is
+		// a declaration of the package under that name, and the name is
+		// not free for the body.
+		tc.addCodedError(stmt.Name, CodeRedeclared, "%s is the name the refinement %s is compiled under, and a call of it is that refinement's checked construction; a function may not take the name", name, applied)
+	} else {
+		tc.addCodedError(stmt.Name, CodeRedeclared, "%s names a refinement type, and %s(v) is its checked construction wherever the type is in scope; a function may not take the name (Oak does not allow shadowing)", name, name)
+	}
+	if reported := tc.Diagnostics(); len(reported) != 0 {
+		reported[len(reported)-1].AddHelp("give the function another name; a method, a field or a variant may be spelled like the type")
+	}
+	return true
+}
+
 // checkRefinementConstruction types `Name(v)` for a refinement Name: the
 // argument at the base type, the result refined, the call recorded for
 // the backend's guard. Nil when name is not a refinement.

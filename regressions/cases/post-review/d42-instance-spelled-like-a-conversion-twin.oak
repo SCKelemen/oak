@@ -1,0 +1,21 @@
+// The twin of d42-instance-spelled-like-a-conversion: the same program
+// with the generic function spelled `low_byte`, whose instance no builtin
+// is spelled like. A function under another name is the same program, and
+// it returns 7, as it did on every lane when the audit of 2026-12-01 ran
+// it.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// native: exit 7
+// prove: decided calls_the_generic
+low_byte[T]: (x: T): u8 = u8(7)
+
+f: (): u32 = u32(low_byte(u32(300)))
+
+calls_the_generic: theorem () { f() == u32(7) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

@@ -1,0 +1,5 @@
+fast: (x: u32): u32 = x
+
+work[T]: (x: T): T dispatch { sve: fast } = x
+
+main: (): i32 = i32_bits_u32(work[u32](u32(0)))

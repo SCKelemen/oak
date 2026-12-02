@@ -132,22 +132,26 @@ entries, and the freeze keeps its questions in the register of §6.
 What to do, and in which order, is §5.
 
 **Since the inventory.** Everything above is the state at `98c4b0fb3`.
-By `b028aeaa`, in the morning of 2026-12-02, with a row in §8 for each
-change that landed:
+By `aa2fba73`, in the night of 2026-12-02, with a row in §8 for
+each change that landed:
 
 - **Wrong verdicts and wrong values were found in twenty-five classes
-  on 2026-12-01 and in two more on 2026-12-02. Thirteen are closed.
-  Fourteen are open: nine have their repair in the gate, two have half
-  of it there, one waits for its gate, one is closed for the shape
-  first found and open for another, and one is a decision (Q66).** Not
-  one was in the review's battery or in any test of the tree. Nine were
-  found by comparing two implementations of the language on boundary or
-  generated inputs, two by running what two changes had listed as left
-  over, one by a rewritten twin of a program, thirteen by reading the
-  compiler for one mistake after it had been seen three times (two
-  parts of the compiler each keep a table from a name to a declaration,
-  and the two disagree), and the last two by the tables of generated
-  programs that the repairs of those were asked to make.
+  on 2026-12-01 and in five more on 2026-12-02. Twenty-five are
+  closed. Five are open: three wait on the owner's word for branches of
+  the prover session (the interpreter's half of one class and the
+  whole repair of two, one of them a verified miscompile that can emit
+  a privileged instruction from ordinary source; for that one a second
+  repair is written that needs no word and waits for its gate); one,
+  found last, has a repair written that waits for its gate; and one is
+  a decision (Q66).** Not one was in the review's battery or in any
+  test of the tree. Nine were found by comparing two implementations of
+  the language on boundary or generated inputs, two by running what two
+  changes had listed as left over, one by a rewritten twin of a
+  program, thirteen by reading the compiler for one mistake after it
+  had been seen three times (two parts of the compiler each keep a
+  table from a name to a declaration, and the two disagree), three by
+  the tables of generated programs that the repairs of those were asked
+  to make, and two by probes that followed from those repairs.
   - An integer converted to `f32` was rounded twice in the interpreter
     and in both provers: a false theorem was `decided` on the default
     path, and a global's initializer was emitted with the wrong constant
@@ -215,46 +219,54 @@ change that landed:
     Found by a twin that splits a file in two. A file given alone is
     held to that rule on every command now (closed, #1289).
   - **Thirteen more, found by an audit of every table that maps a name
-    to a declaration. One is closed, one is closed for the shape first
-    found, ten have a repair written and one is a decision.** An
+    to a declaration. Eleven are closed, one waits for its other half
+    and one is a decision.** An
     identifier carries no resolution: each part of the compiler looks
     the spelling up again, in a table of its own, or a pass writes or
     moves a name and it is looked up again where it lands. Eleven of
     the audit's programs were run again by the fix effort when it was
     made, and eighteen with the compiler of the stack that is in the
     gate: fourteen give what their source says, two are refused by a
-    rule the specification states, and two are as they were, the
-    deferred statement and the later function below.
+    rule the specification states, and two were as they were, the
+    deferred statement and the later function below. The later
+    function is closed since (#1315).
     *The built program is right and the verdict wrong, on the default
     path*: an arm's binder with the name of a local, where a true
     theorem was refuted and a false one decided and the native lane
     refused the right program (closed by the prover session and the
     native-validation session, #1292 and #1296); the program's own
     `Result` with `Err` declared first (the emitter and the checker
-    take `Ok`, `Err` and `Overflow` by name in #1305, which is in the
-    gate; the interpreter's half is on the prover session's branch, and
-    fifteen programs stay wrong in the interpreter's lanes until it
-    lands); a function declared in a body after its use (closed for a
-    plain name, #1285; **under the name of a float intrinsic it is
-    still wrong on the tip: with a `min` declared in a body after the
-    function that calls `min`, `oak prove` decides a false theorem and
-    refutes the true one, and every built lane is right**; the
-    interpreter's intrinsic steps aside for whatever the body has bound
-    by the time the call runs; a follow-up is in work).
+    take `Ok`, `Err` and `Overflow` by name since #1305; the
+    interpreter's half is on a branch of the prover session that waits
+    for the owner's word, and fifteen programs stay wrong in the
+    interpreter's lanes until it lands); a function declared in a body after its use (closed for a
+    plain name, #1285, and under the name of a float intrinsic,
+    #1315: with a `min` declared in a body after the function that
+    calls `min`, `oak prove` decided a false theorem and refuted the
+    true one while every built lane was right, because the
+    interpreter's intrinsic stepped aside for whatever the body had
+    bound by the time the call ran. A function of a body under an
+    intrinsic's name takes its internal name before the body is read:
+    38 generated programs that had both verdicts wrong on the default
+    path are right).
     *The built program is wrong*: a helper that declares a function is
     inlined, and the caller's later call finds the helper's (22 for 21
-    on the C and native lanes, where `oak prove` says 21; #1299, in the
-    gate); a file given alone that declares `utf8__valid` replaces the
-    runtime's validator (0 for 1; #1302, written, which reserves `__`
-    in a file given alone); an instance of a generic function whose
-    symbol is a builtin's spelling (44 for 7 on the C lane; #1306, in
-    the gate, which gives an instance a name no source can spell).
+    on the C and native lanes, where `oak prove` says 21; closed,
+    #1299); a file given alone that declares `utf8__valid` replaces the
+    runtime's validator (0 for 1; closed, #1302, which reserves `__`
+    in a file given alone as it is in a package, and gives the code the
+    compiler writes a door of its own, `--generated`); an instance of
+    a generic function whose
+    symbol is a builtin's spelling (44 for 7 on the C lane; closed,
+    #1306, which gives an instance a name no source can spell).
     *Every lane agrees on a value the source does not give*: a function
     of a body named like an instance (101 for 1), an inferred binding
     named like a builtin, and a function named like a refinement, which
-    is refused now (#1306); an operator's function hidden by a function
-    of the body (100 for 3), a lifted literal and a moved literal
-    (#1299); and a deferred statement copied before a `break` under a
+    is refused now (closed, #1306); an operator's function hidden by a
+    function of the body (100 for 3), a lifted literal and a moved
+    literal (closed, #1299: a pass that writes or moves a name keeps
+    what it meant, and a check after the last pass fails closed when a
+    scope finds another declaration); and a deferred statement copied before a `break` under a
     binder of the name it reads, which is a decision (Q66). And one
     native program did not return, a function named like a generated
     label (closed by the native-validation session, #1297). The audit's
@@ -270,30 +282,99 @@ change that landed:
     `math.exp(0.5) > 1.6` is false in the built program and refuted by
     both provers. Every lane agrees, so no comparison shows it. Of 49
     such reaches in a generated table the tip lets 40 pass `oak vet`.
-    The method-style call is repaired in #1305 (in the gate) and the
-    rest in #1307 (written: a package never names a declaration of the
-    package that imports it). One shape is left and in work: the
-    testing library, which is spliced into a file given alone and is no
-    package, calls the program's `is_nan` where the program declares
-    one.
+    The method-style call is repaired (#1305), and so is the rest
+    (closed, #1307): a package never names a declaration of the
+    package that imports it, and what a spliced library file takes from
+    the language is not the program's declaration of that name (with a
+    generic `is_nan` of the program's, the testing library's own check
+    was wrong on every lane, in a file given alone and in a
+    directory).
   - **Found on 2026-12-02: the checker let a `u64` into a `u8` field.**
     A record field's value was looked up by its spelling as a type
     before it was read as a binding. With a parameter `u8: u64` and
     `P: type = struct { x: u8 }`, `P { x: u8 }` passed `oak vet`, and
     the C lane, the native lane and `oak run` gave 44 for 300; with the
     parameter under any other name the program is refused
-    (`OAK-T1101`). The provers say `open`. Repaired in #1305 (in the
+    (`OAK-T1101`). The provers say `open`. Closed (#1305).
+  - **Found on 2026-12-02: the prover written in Oak takes a name of
+    the program for a builtin.** Its parser skips a top-level
+    declaration outside its subset, and its serializer looks a call up
+    among the parsed functions and then falls through to the builtin
+    tables. With `is_nan[T]: (x: T): Bool = true` and nothing else in
+    the file, the built program calls the function;
+    `oak prove --cross none` and `--solver self --cross none` refute
+    the true `is_nan(0.5)` and decide the false twin, and the default
+    mode says `open`. The same holds for a skipped declaration spelled
+    like `len`, `view`, `span`, a conversion or `assert`, and for a
+    program's own binding named `arm64` with a function named like an
+    instruction. Found by the agent that repaired the package reach and
+    by a probe the prover session proposed; run by the fix effort.
+    Repaired on a branch of the prover session, which waits for the
+    owner's word.
+  - **Found on 2026-12-02: a verified miscompile, and a privileged
+    instruction from ordinary source.** A sum type's method named like
+    a member of a compiler-known library, called on a binding named
+    like the library: `fn (a: Arm) rev32(x: u32) -> u32 { x + u32(1) }`
+    and `arm64.rev32(x)` where `arm64` is a local of type `Arm`. The
+    checker rewrites a method-style call on a record into a plain call
+    and leaves a sum type's method call dotted with its resolution set;
+    five readers written in Go, four in the validator and one in the
+    native lowering, then match `arm64.<member>` by spelling alone. On
+    the tip `oak build --native` realizes the caller as the instruction
+    with a `proven` verdict and the program gives 1 for 42; **every
+    prover mode, the default included, refutes the true theorem and
+    decides a false one**; and a method named like a barrier or a
+    system-register write is emitted as that instruction (one case ends
+    in an illegal instruction). The C lane is right. Found by the
+    prover session from a probe of the fix effort's, run by the fix
+    effort and reproduced by the native-validation session. Repaired on
+    the same branch of the prover session (a resolved method is never a
+    library call), accepted by the owner of the native lane, with the
+    library's count of verdicts and the instruction-form census
+    unchanged; it waits for the owner's word. What ends the kind is the
+    first piece of row A22: the checker records on a call that it is a
+    library call, and every reader requires the mark. **The mark is
+    written** (#1322, waiting for its gate): in every tree a lane reads
+    a call carries it exactly when a checker typed it as a member of a
+    compiler-known library, or when a pass wrote it after the checker
+    as a call of the library; where the native lane reads there are
+    1,549 library calls in 3,998 lowered bodies, none without the mark
+    and none marked through a binding, and no cell of 177 generated
+    programs changes on any lane (its agent's runs). **The native
+    lane's seven readers that require it are written too**, by the
+    native-validation session on top of it. Over that table of 132
+    programs the tip has a wrong value on the native lane in 15, a
+    false theorem decided in 2 on the default path and in 11 with the
+    Oak prover alone; with the prover session's branch none is wrong,
+    and with the native lane's readers the 15 give 42 (each session's
+    own run).
+  - **Found on 2026-12-02: the effect analysis reads a spelling.** A
+    function with `forbids { Memory.Allocate }` that calls
+    `c.borrow[0](x)`, where `c` is a local record whose field `borrow`
+    holds functions and the one called declares
+    `effects { Memory.Allocate }`, passes `oak vet`. With the local
+    named `t` the same program is refused (`OAK-E0103`: the effects of
+    a call through a value are not known). `effects { }` and a field
+    named `borrow_mut` the same. The analysis took the spelling for
+    the library's form and charged nothing. Found by the agent that
+    wrote the checker's mark, in the table of programs it was asked to
+    make; run by the fix effort on the tip. The same reading by
+    spelling stopped that call with two arguments in the C compiler,
+    refused a method named `disown` that moves nothing, and left the
+    order of two calls to the C compiler. Repaired where the readers
+    outside the native lane ask the mark (#1324, waiting for its
     gate).
 
   On the default path of `oak prove` a false theorem was `decided` in
-  the first class, the tenth, the twelfth and the binder's, and still
-  is in two of the audit's (the program's own `Result`; the later
-  function under an intrinsic's name); a true one was `refuted` in the
-  fifth, the tenth and the binder's, and still is in those two and in
-  the class of 2026-12-02 that reaches an imported package, where the
-  built program is wrong with the verdict; and in the ninth a claim
-  that the specification leaves open was settled. In the other classes
-  that reach the prover its two engines disagreed and it said `open`.
+  the first class, the tenth, the twelfth, the binder's and the later
+  function's, and still is in two: the program's own `Result` and the
+  sum type's method named like an instruction. A true one was
+  `refuted` in the fifth, the tenth, the binder's, the later
+  function's and the class that reaches an imported package, where the
+  built program was wrong with the verdict, and still is in those two;
+  and in the ninth a claim that the specification leaves open was
+  settled. In the other classes that reach the prover its two
+  engines disagreed and it said `open`.
 - **What holds them now**, each in the tree: a suite that evaluates
   every builtin scalar operation at boundary inputs on ten lanes
   (#1259), at every combination of argument types the checker accepts
@@ -304,9 +385,12 @@ change that landed:
   (#1256, scalar expressions), and one of the prover written in Oak
   against the interpreter over the same generated bodies (#1275, the
   prover session's: 388,780 rows, none settled wrongly); the battery of
-  false theorems in every solver mode, 308 cases with true twins that
-  may never be refuted (#1216, #1222, #1233, #1268, #1294), which a
-  release now depends on (#1217); and twins (#1274): 593 of the differential's
+  false theorems in every solver mode, 356 cases with true twins that
+  may never be refuted (#1216, #1222, #1233, #1268, #1294, #1311),
+  which a release now depends on (#1217; since #1302 it holds a case
+  whose right outcome is a refusal, and has two; the twelfth class and
+  the classes closed since #1311 are not in it yet); and twins
+  (#1274): 593 of the differential's
   programs, each held to copies rewritten in ways the language says
   keep their meaning (2,276 copies, by seven rewritings). The twins are
   the check for a mistake that every lane shares, which no comparison
@@ -314,16 +398,17 @@ change that landed:
   round were the eleventh class and agree since #1269, and a twin that
   splits a file in two found the twelfth. The second round landed
   (#1291): twelve more rewritings and the session as a second lane,
-  3,823 twins of 610 programs. Its ledger has 37 lines on the tip.
-  Four are on the build lane: a package binding with an inferred type
-  read from above it, which is refused (Q62); a `return` in a bare
-  block, which is refused; and a span of the package declared below
-  the function that hands it on, twice, which the borrow checker
-  refuses. Thirty-three are on the session lane, which reads a body
+  3,823 twins of 610 programs, and 4,288 of 669 on the tip. Its ledger
+  has 35 lines on the tip. Three are on the build lane: a package
+  binding with an inferred type read from above it, which is refused
+  (Q62), and a span of the package declared below the function that
+  hands it on, twice, which the borrow checker refuses. A `return` in
+  a bare block was the fourth and is accepted since #1312. Thirty-two
+  are on the session lane, which reads a body
   written by indentation and a branch on its own line otherwise than a
   file is read (the decisions are listed in #1291). What no rewriting
   reaches, twins cannot find: the audit's thirteen were found by
-  reading, and the two classes of 2026-12-02 by tables of generated
+  reading, and three classes of 2026-12-02 by tables of generated
   programs around a repair.
 - No way for safe code to reach undefined behavior is known on the
   default build (#1200), and on the native lane `proven` needs the
@@ -348,7 +433,28 @@ change that landed:
   the long steps (it takes three minutes, and it stopped a stack of
   three changes ten minutes into its gate: one of them had added
   fourteen cases without recording their lines), and the census of
-  instruction forms (#1298) is a step of its own.
+  instruction forms (#1298) is a step of its own. **The disk filled at
+  14:21** (164 MB free; the cache of another project's build tool grew
+  by 30 GiB in the day): the gate was stopped in its whole-package
+  step, three sessions freed their scratch, and it was resumed for the
+  52 tests that had no result or had met the full disk and for the
+  steps that had not started. The whole `compiler`
+  package runs second since noon: on one stack it failed five tests
+  that no branch's own filtered run had reached, seventy minutes into
+  the gate. The gate's bottleneck is the disk of the one machine,
+  between 1.4 and 5 GiB free all day: one chain waited 33 minutes for
+  it, and a landing check lost an object of the shared build cache to
+  the trimming that keeps the disk from filling. It fell to 268 MiB at
+  18:06, with three agents waiting since 16:12 to compile, one of them
+  with 2,400 lines no compiler had seen. That evening the owner cleared
+  caches and the sessions removed the worktrees that were done (174 to
+  25): 77 GiB are free, and the disk is not the bottleneck now. The
+  chain of that evening held six changes at once: 1,334 programs in
+  the differential, 2,435 tests of the `compiler` package and 436 of
+  the root, 4,288 twins, 688 programs on linux/arm64. It stopped
+  after a minute on its first start: a merge of the tip that an agent
+  had made by text, without a build, left one package with a function
+  declared twice. A merge that was not built is not a head.
 - Programs that passed `oak vet` and failed in the C compiler: function
   values (#1228: 151 of 434 generated programs did, none does),
   identifiers outside ASCII (#1223), and a conditional, a match or a
@@ -394,11 +500,16 @@ change that landed:
   a call chain of 2^25 paths in 0.26 s where it took six minutes). The
   verified native build of the whole solver still does not finish
   here: run alone on the tip, it was stopped at five minutes and
-  8.4 GiB. That session runs it in shards, and reads the memory as bit-level
-  decisions and not the trap rule: of shards 16 to 29 on `0a31c3f7`,
-  ten pass, three stop above 6.5 GB and one runs out of time, none on
-  a wrong verdict (its report). An allowance on the conditionals that
-  span reads build is in work there; with it two of the three pass.
+  8.4 GiB. That session runs it in shards: of shards 16 to 29 on `0a31c3f7`,
+  ten passed, three stopped above 6.5 GB and one ran out of time, none
+  on a wrong verdict (its report). Its heap profile put the memory in
+  conditional terms built by span reads (2.1 GB of 4.5) and in diagram
+  tables, and the time in the trap rule's walk outside loops, which
+  had no charge. An allowance on the first and a charge for the second
+  landed (#1313; both fail closed: an exhausted run is `trusted`, never
+  `proven`), with which those four shards complete (85 to 625 s, 4.0
+  to 5.6 GB); all 32 shards are running on the result. The two limits
+  are measured, not calibrated.
   The same session landed, in the morning of 2026-12-02: an arm's
   binder kept out of the outer locals in the lowering of an Oak body
   (#1296) and generated labels kept apart from call targets (#1297),
@@ -408,7 +519,40 @@ change that landed:
   wrote the census) and loops of one length listed in map order
   (#1301); and the verifier no longer reads an array's count modulo
   2^32: an array of more than 4,294,967,295 elements is not declared
-  to it, and a body that names one is trusted, never proven (#1304).
+  to it, and a body that names one is trusted, never proven (#1304;
+  a test of its own hands the verifier such a body directly, #1310).
+  **On 2026-12-02 it found and repaired a soundness bug in the AArch64
+  seam checker** (#1314): a span base and its copy share their length
+  registers and each kept its own primary, and after a write a stale
+  primary could let a guard over one span's length admit a vector load
+  through another span. Its hand-built body was admitted on 184 of 400
+  checks before the repair and on none after. No generated body is
+  known to reach it (by its reading no lowering puts such a guard
+  between an argument move and its call; a count from an instrumented
+  build is owed). The same defect made the checker's fixpoint differ
+  from pass to pass, which is why the search's set of candidates
+  varied between runs, a finding of the agent that wrote the census.
+  Counted afterwards with the old code put back: over everything the
+  census lowers the stale state arose 78,427 times and never met such
+  a guard. It also found that **a loop proof's verdict kind could
+  follow the scheduler**: the proof's node budget was charged by
+  whichever variable order had run furthest when the first decided, so
+  one body could be `proven` in one build and witness-checked in the
+  next (sound either way; closed, #1319). The same race is in the
+  prover's decisions, where it moves a decision's text and a
+  refutation's counterexample; the prover session's repair is written
+  on #1319's function and waits on the owner's word with its four
+  branches. In the evening it closed **a hole in its own rule for
+  labels** (#1321: a hand-written unit `f` with a label `f:` and a
+  `bl f` passed the checker as the recursive call while the encoder
+  emitted a branch into the body; hand-written units only) and **a
+  hole in the RV64 checker** (#1323: a derived span was named by its
+  count register, so with two subslices counted through one register
+  a guard on the second admitted a read of the first; a hand-written
+  body only, the generator was not searched, and RV64 units are
+  trusted and not proven, so it was an unsound admission and no false
+  verdict; no RV64 program was run for it, the machine has no
+  emulator for one).
 - From the prover session: the prover written in Oak has no token or row
   limit (#1209, #1232), a word-level rung (#1218) and states laws
   (#1224); the default mode's cross-check is set up once, so 2,000
@@ -422,31 +566,88 @@ change that landed:
   every other lane. Both serializers scope an arm's binder to its arm,
   and the default mode holds a refutation of the Go witness pass to
   the interpreter (#1292).
-- Landed in the morning of 2026-12-02 by the fix effort: generic
-  functions declared anywhere (#1285), the twins' second round
-  (#1291), two classes in the battery (#1294), a file given alone held
-  to the loader's rule for a type declared twice (#1289), and the
-  census of the instruction forms the native lane emits (#1298), which
-  is the first step of workstream E (§4 E). In the gate, as one stack:
-  the passes that move a name (#1299), the lookups the emitter, the
-  checker and the interpreter did for themselves (#1305) and instance
-  symbols (#1306). Written and waiting: `__` reserved in a file given
-  alone, with a door for the code the compiler generates (#1302); what
-  a call in an imported package reaches (#1307); the interpreter's
-  half of the well-known types (the prover session's branch). In work:
-  the testing library spliced into a file given alone; a function
-  declared later in a body under an intrinsic's name; bounds on what
-  the native lane does for a long array (its lowering is linear in an
-  array's length: lowered natively, one case of the corpus with a long
-  array did not finish in three minutes and another held 4.1 GB, found
-  by the agent that wrote the census; and it counts an array in 32
-  bits, so that by the machine code an index of 2^32 traps where the C
-  lane reads the element). Written up and not started: four statement
-  forms the front end reads wrongly (`return e` inside a bare block is
-  refused; an anonymous record literal as a statement stops in the C
-  compiler); emitted C that stays inside the C compiler's limits. Not
-  assigned: a type declared inside a body; a span of the package
-  declared below its user.
+- Landed on 2026-12-02 by the fix effort: generic functions declared
+  anywhere (#1285), the twins' second round (#1291), two rounds of the
+  battery (#1294, #1311), a file given alone held to the loader's rule
+  for a type declared twice (#1289), the census of the instruction
+  forms the native lane emits (#1298), which is the first step of
+  workstream E (§4 E), the lookups the emitter, the checker and the
+  interpreter did for themselves (#1305), bounds on what the native
+  lane does for a large array (#1309), the passes that move a name
+  (#1299), instance symbols (#1306), what a call in an imported
+  package reaches (#1307), a function declared later in a body under
+  an intrinsic's name (#1315), `__` reserved in a file given alone,
+  with a door for the code the compiler generates (#1302), three
+  statement forms (#1312: a `return` in a bare block, an anonymous
+  record literal as a statement, and a hole in `unsafe`: a form
+  admitted only inside an unsafe block was admitted after one that
+  returns early), the selection switches and messages of the native
+  lane, which since #1306 could print two units of one build under one
+  name (#1318), and a code for the refusals that answer Q31 (#1320).
+  Written and waiting for the next gate: the checker's mark for
+  library calls (#1322, row A22), the readers outside the native lane
+  that ask it (#1324), and the native lane's readers. In work: emitted
+  C that stays inside the C compiler's limits. Waiting on the owner's
+  word: four branches of the prover session, with the interpreter's
+  half of the well-known types and the repair of the two classes found
+  before the last, and its side of the order race (below). Not
+  assigned: a type declared inside a body, a declared type's name where
+  a value stands, a record type as a statement and a field accessor
+  that no position types (each passes `oak vet` and stops in the C
+  compiler); a span of the package declared below its user; a value
+  local named like a float intrinsic and declared after its use, which
+  `oak vet` accepts and every build refuses under an internal name; a
+  generic function declared in a body and never instantiated, whose
+  declaration no checker types and whose calls the effect analysis
+  charges to the function around it; the battery's pairs for the
+  classes closed since #1311.
+- **The tip was red on eleven tests from 13:15 on 2026-12-02 into the
+  evening, by a direct push, and is green again** (`a3dff203`, under
+  the owner's name, through no gate). It refused a fixed array of more
+  than 4,294,967,295 elements at check time (`OAK-R0306`), where
+  `90-backend.md` §6d says the compiled lanes lay such an array out
+  and refuse only its length; it let a fluent builder call build under
+  `import(std)` beside a qualified import, where one diagnostic of the
+  modules phase was held; and it added four diagnostics without a
+  code. This note asked two questions about it (Q67, Q68) at 16:08.
+  **At 16:33 the owner's side restored both rules** (`0dd6df20`,
+  naming the two questions): the specification stands. The four
+  diagnostics were its answer to Q31, the one this note had
+  recommended: a `(kernel)` marker, a `dispatch` clause and a `laws`
+  clause are refused on a generic function. They have a code since
+  #1320 (`OAK-T1008`), and the specification, which still said
+  "accepted", says refused. Every one of the eleven tests, the two
+  corpus cases, the differential's lines and the Linux programs pass
+  in the gate of that evening, on a stack that holds the tip. One line
+  of the lane matrix is the base's own and is classified: a double
+  free through two externs is a trap on darwin and passes under the
+  WASI C library.
+- **Five direct pushes on 2026-12-02 moved four workstreams (eight
+  landed that day), and none passed a gate**: a compiled explorer of protocol projections
+  with `oak prove --explore` (D); an instruction model in Oak,
+  `isa/arm64`, taken by its message to all of the census, with a
+  bridge suite against the production verifier (E); evidence classes,
+  certificate checkers and `oak prove --require certificate`, with a
+  ledger of the Lean suites to port (B, C). What the sessions that own
+  those parts found by reading, within the hour: **the
+  word-normal-form certificate checker certifies theorems the ladder
+  refutes** (it verifies a certificate by normalizing the theorem
+  again, and three defects let that prove false claims; seven refuted
+  laws came back certified true; closed by the owner's side the same
+  afternoon, `5c7d40cd`, a rewrite on which the prover session ran
+  its seven laws and four true twins: all seven refused, all four
+  certified, and its own repair withdrawn); the bridge of `isa/arm64`
+  proves the model equal to the
+  verifier's own instruction semantics, so it shows that the two
+  agree and not that either matches the hardware, and its `udiv` and
+  `sdiv` units branch around a zero divisor and around INT_MIN / -1,
+  so the verifier's value for those inputs was never compared (closed
+  by its account, `cc78f7a9`: compared on hardware, in the verifier's
+  units and in a verifier of encoded bytes that became an interface of
+  the package). **Three of the day's eleven direct pushes answered what
+  this note had named within the hour.** So an open item here says
+  what exactly is left of it, and a push's claim is run before this
+  note repeats it.
 - Decisions that the changes of 2026-12-02 list in their pull requests
   and §6 does not hold yet: whether functions of one body may name
   each other whatever their order (#1285 refuses three shapes that
@@ -461,7 +662,14 @@ change that landed:
   that only another package imports (#1307); seven about what a
   session reads (#1291); and five about the census (#1298: its scope,
   the rounding instructions and `mrs`, where it runs, when a form
-  without a model fails, the long-array rule).
+  without a model fails, the long-array rule); whether an anonymous
+  record literal as a statement is a program or is refused on the
+  compiled lanes, as `90-backend.md` §5b reads (#1312); whether a
+  refinement's instance and a root function spelled like a library
+  take an internal name always (#1306, #1307); and the two cost limits
+  of the verifier (#1313). Q67 and Q68 entered the register at 16:08
+  on 2026-12-02 and were answered by the owner's side at 16:33; Q31
+  was answered by the same day's pushes (above).
 - The prover session intends to own certificates for diagram verdicts
   (B10), the first step of the longest chain, if the owner agrees (Q45),
   and has proposed a design
@@ -712,7 +920,7 @@ Two rows are added to the table above by this inventory:
 | --- | --- | --- | --- |
 | A21 | The reviewers' nine real programs in the tree as a suite, built and tested on every lane with the corpus. One of them broke on 2026-11-29 and nothing noticed. | `dogfood-systems` §6; inventory N3 | M |
 | A20 | The medium and low probes re-run on a schedule, not only the critical and high rows. A finding that was medium because something else was broken becomes critical when that is fixed: `borrowing-ownership` F11 did. | inventory, 2026-12-01 | S each run |
-| A22 | One resolution. Every use of a name carries the declaration the checker resolved it to; the passes that write or move a name carry it along; no later stage looks a spelling up in a table of its own. Until then, a check after the last such pass that fails closed when what a scope finds is not what the pass meant, and a file given alone goes through every check of the loader. Measured on 2026-12-02 by the repair of the passes (#1299): an identity fits in the padding of `ast.Identifier` (176 bytes, 172 used); resolving every body of `./prove/solver` once is 5 to 7 ms of 1.6 s; the cost is about 2,200 lookups by spelling in 135 files outside `asm/` and a dozen routines that copy syntax. | Not in the review: the audit of name tables of 2026-12-01 (thirteen classes of wrong verdict and wrong value, and two more of the same family found on 2026-12-02; tables indexed by a spelling at 635 sites in `typechecker`, 658 in `compiler`, 376 in `codegen`, 928 in `asm`, 460 in `nativegen`) | L |
+| A22 | One resolution. Every use of a name carries the declaration the checker resolved it to; the passes that write or move a name carry it along; no later stage looks a spelling up in a table of its own. Until then, a check after the last such pass that fails closed when what a scope finds is not what the pass meant, and a file given alone goes through every check of the loader. Measured on 2026-12-02 by the repair of the passes (#1299): an identity fits in the padding of `ast.Identifier` (176 bytes, 172 used); resolving every body of `./prove/solver` once is 5 to 7 ms of 1.6 s; the cost is about 2,200 lookups by spelling in 135 files outside `asm/` and a dozen routines that copy syntax. Its first piece is agreed (2026-12-02, after a verified miscompile through a binding named like a library): the checker records on a call that it is a library call, the passes that copy or rewrite a call carry the mark, and the readers of the validator and of the native lowering require it; the checker and the passes are the fix effort's, the readers the native-validation session's. | Not in the review: the audit of name tables of 2026-12-01 (thirteen classes of wrong verdict and wrong value, and two more of the same family found on 2026-12-02; tables indexed by a spelling at 635 sites in `typechecker`, 658 in `compiler`, 376 in `codegen`, 928 in `asm`, 460 in `nativegen`) | L |
 
 Nobody is on: the lane differential as a job, the three generators (TS-16,
 APR-5, AR-14), host facilities under `--link oak`, the bounds on hostile
@@ -878,7 +1086,18 @@ entries, 2 are done, 8 done in part, 17 open and 10 wait on a decision.
 5. The TLA+ export settled, and the Oak explorer taking payload steps;
    then Java leaves CI.
 
-Nobody is on any of it.
+Nobody was on any of it on 2026-12-01. On 2026-12-02 a compiled explorer
+landed by direct push (`6f9744aa`, `prove/explore`, 6,500 lines). By its
+commit message: states packed in fixed-width words with full-word
+equality, a breadth-first search with parent links for shortest traces,
+a state budget that fails closed, deadlock, reachability and invariant
+checks, a fair-cycle search with weak, strong and per-payload fairness,
+a versioned trace format with an independent replay verifier, and
+two-phase commit, single-decree Paxos and Raft leader election as
+benchmarks. That is rows D1, D2, D5 and D6 in part. It passed no gate,
+and the fix effort has not run it: which of the explorers in the tree it
+replaces, and how its verdicts are held to the others, are the first
+decision of the list above.
 
 ### E. Native instruction-set models: replacing Sail (G17)
 
@@ -1245,7 +1464,7 @@ replaces both with counts on every commit.
 Decisions only the owner can make, with the review's recommendation.
 Q19 to Q37 came out of the fixes: each is a place where a fix stopped short
 because the answer is a rule of the language. Q38 to Q47 came out of the
-inventory of 2026-12-01, and Q48 to Q66 out of the fixes and the
+inventory of 2026-12-01, and Q48 to Q68 out of the fixes and the
 findings of the same day and the next. Their recommendations are the fix effort's and the inventories',
 not the review's.
 
@@ -1284,7 +1503,7 @@ Free to ratify in the first sitting, because the change is on the tip and
 the review recommended it: Q2 and the register's GR14, I8, I10, I11, O2,
 O7, ED10, ED11, PS27, PS28, PS29, PS34 and the five of N14.
 
-**Five sittings** hold every open row: (1) the surface, orders 1 to 3, with Q55, Q56, Q60, Q62, Q64, Q65 and Q66; (2)
+**Five sittings** hold every open row: (1) the surface, orders 1 to 3, with Q55, Q56, Q60, Q62, Q64, Q65 and Q66 (Q31, Q67 and Q68 are answered); (2)
 the promise, order 4, with Q10, Q12 to Q15, Q17, Q18, Q44, Q51, Q53, Q54, Q57, Q58 and Q61; (3)
 resources, effects and run time, order 5, with Q24, Q25, Q42, Q49 and
 Q50; (4)
@@ -1326,7 +1545,7 @@ Q43, Q48 and Q59.
 | Q28 | Import rules for a single file. Since #1101 a file that a command compiles on its own is held to the rules a package directory already had: an unused package import is `OAK-M0107` and an `import(std)` after a declaration is `OAK-M0111`. Both built and ran before. Not settled and written so in `83-modules.md` and `110-testing.md`: an `import(std)` none of whose names is used, and the joined source of `oak test`, where a late import inside one file is accepted. | Keep one rule for a file however it is given. Leave an unused `import(std)` alone until the prelude is a package (S1), and hold each file of a test package to the rule once `oak test` parses files one by one. |
 | Q29 | The largest type. Since #1104 a type the compiled lanes lay out is refused over the target's limit (`OAK-R0306`): 4294967295 bytes on a 32-bit target, 2^60 - 1 on a 64-bit one, which is what clang lays out. A record field and the layout builtins are still held to 4294967295 bytes on every target, so a 64-bit target has two bounds. Separately, nothing says an array length is a `u32`: `[4294967296]u8` passes `oak vet` and fails in the C compiler as a global or a local. | Keep the target's limit, and make the layout model count in the target's size type so that a 64-bit target has one bound. Say in `20-types.md` that a length is a `u32` and refuse a longer literal in the checker. One limit of 4294967295 bytes everywhere is simpler; on darwin no global of 2 GiB or more loads once it exists, and Linux was not measured. |
 | Q30 | Whether `oak vet` lists the standard library's own warnings and infos for a user's program. A five-line program that begins `import(std)` gets 265 lines, all about the library; in the review's probe programs 163,901 of 166,270 lines are the library's. Since #1108 each names its file, so the choice is one comparison. | List what the packages named on the command line produce. Count the library's in one line ("237 recorded assumptions in the standard library"), with a flag to list them; the strict profile still rejects on them. |
-| Q31 | Markers on a generic function. `(kernel)`, a `dispatch` clause and a `laws` clause are accepted on a generic function and not carried to its specializations: `oak build --metal` says the program declares no kernels, and the C has no dispatch table. #1102 kept that as it was. | Refuse the three on a generic function until each specialization can carry them. A marker that is accepted and ignored is the worst of the three outcomes. |
+| Q31 | **Answered on 2026-12-02 by the owner's side: the three are refused (`a3dff203`), with the code `OAK-T1008` and the specification's text since #1320.** Markers on a generic function. `(kernel)`, a `dispatch` clause and a `laws` clause are accepted on a generic function and not carried to its specializations: `oak build --metal` says the program declares no kernels, and the C has no dispatch table. #1102 kept that as it was. | Refuse the three on a generic function until each specialization can carry them. A marker that is accepted and ignored is the worst of the three outcomes. |
 | Q32 | Type arguments that nothing gives. Since #1107 `x := Option.None` is refused where code is generated (`OAK-T1005`) and still run by `oak prove` and the REPL; a const parameter on a sum type (`Slot[N: u32]`) is refused there too, and `Slot[8]` everywhere (`OAK-T1006`); a sum type whose payload is a view with a region (`Msg[R]`) is left as it was, and its view variant cannot be built on any lane. | Require the annotation for every command: `x: Option[u8] = .None` works on all of them. Refuse a const parameter and a region on a sum type for every command until sums have instances as records do. |
 | Q33 | Cross targets, from #1095: who owns processor names (zig's spellings and RISC-V ISA strings today); which driver is tried first when clang lacks the target's backend; whether a hosted RISC-V build states `-march` and `-mabi` on every driver; the float ABI of a freestanding RISC-V processor with D or V (zig's lp64d is followed, and the companion object says lp64). | State the ISA and the ABI for every driver so that no build rests on a toolchain's default, lp64d where the processor has D, with the companion object following. Processor names are R5. |
 | Q34 | The build cache and the compiler behind it, from #1100: `OAK_CC_ENV`, a new variable that names more variables for the key when `OAK_CC` is a wrapper; a compiler replaced behind macOS's `/usr/bin/cc` launcher is still served from the cache, because a cache hit starts no compiler; `PATH` and the locale are not in the key. | Keep `OAK_CC_ENV`. Resolve the launcher's target without starting it and key on that file. Leave `PATH` and the locale out: they would defeat the cache. |
@@ -1362,6 +1581,8 @@ Q43, Q48 and Q59.
 | Q64 | The sign of the NaN that an implicit widening yields, from the value differential (#1276). `20-types.md` §11.3.3 leaves it open. Every lane keeps the sign of the operand, and a program can observe it (`copysign`, `total_order`). 63 rows of the value differential therefore have no specified result, and every prover mode is held to leaving a claim about that sign `open`. | State what every lane does: the sign is kept. A result that every implementation gives and no rule states is one that programs come to depend on. |
 | Q65 | The well-known types, from the audit of name tables. A program may declare its own `Result[T, E]`, `Overflow`, `Option` or `Ordering`, and a checked conversion then yields the program's. The checker finds the type by its spelling; the interpreter took `Result`'s first variant for success, the C emitter the variant whose payload has the result's type, the Wasm and native lanes and the prover written in Oak the variants named `Ok` and `Err`. With `Err` declared first `oak prove` refuted a true theorem and decided a false one. The sessions agreed on the rule that three lanes had: `Ok` and `Err` by name in the `Result` the checker resolved, and a checked form whose `Result` lacks them is refused (in work). Whether a program may declare these names at all is not decided. | Reserve them: a checked form means the library's `Result`, and a program's own type takes another name. Until then keep the rule by name. |
 | Q66 | What a deferred statement's names mean when it runs early, from the audit of name tables. `10-syntax.md` §4b rule 4 says a deferred statement is evaluated when it runs, not when it is written: "`defer close(h)` closes whatever `h` names at the block's end". Rule 3 says a `break` runs the pending deferred statements of every block it leaves, and the compiler copies the statement to where the `break` stands. When the `break` stands in an arm whose binder has a name the statement reads, the copy reads the binder: with a local `h` of 1, `defer acc = acc + h`, and a `break` inside an arm `.Some(h)` matched against 50, every lane adds 50. Read by scope, the statement names the block's `h` and the program gives 1. The change that repaired the other passes that move a name (#1299) left this one as it is. | Read by scope: the names of a deferred statement mean what they mean in the block that holds the `defer`, wherever the statement runs, and only their values are read late. A cleanup that an inner binder can capture changes its meaning without a word; the copy is to be made so that it cannot be, as the other passes do now. |
+| Q67 | **Answered on 2026-12-02 by the owner's side: the specification stands (`0dd6df20`), and the tests that hold it pass again.** The longest fixed array. `90-backend.md` §6d says the compiled lanes lay out, zero, index and copy an array of more than 4,294,967,295 elements, and refuse only what has no place for its length (`len`, a view, a span: `OAK-R0307`); cases D25 of the corpus hold that, and the native lane and its verifier leave such an array to the C backend (#1304, #1309). A direct push of 2026-12-02 (`a3dff203`) refuses the array itself at check time (`OAK-R0306`) and changed neither the section nor the cases, so eleven tests are red on the tip, two corpus cases among their causes. The owner of the native lane reads the limit as consistent with what the verifier and the lane hold already. | Take the limit: one rule for every lane is simpler than a length the C lane alone can use. Then §6d gets the sentence, the two cases and the tests are recorded as refusals, and the count bounds of the native lane stay as a second line. If not, the refusal comes out. Either way by a change that passes the gate. |
+| Q68 | **Answered on 2026-12-02 by the owner's side: it is not; the call names its package's import (`0dd6df20`), and the test that holds it passes again.** Whether `import(std)` is enough for a fluent builder call beside qualified imports. Until 2026-12-02 a program with `import(std)` and `import("host")` that wrote `text_builder().append_text(…)` without `import("strings")` got one diagnostic of the modules phase that named the import to add, and a test held it. The same direct push resolves such a call to the flat standard declaration, so the program builds and the test is red. | Decide with the rule for sugar over the library (Q26 to Q28): if the flat names of `import(std)` are in scope for a fluent call, say so in `83-modules.md` and turn the test; if a fluent call needs its package's import, restore the diagnostic. |
 
 ## 7. Risks
 
@@ -1664,3 +1885,19 @@ of this note gives the counts.
 | A, G10 | Not in the review (the twelfth class of 2026-12-01): a type declared twice in a file given alone was checked and proved with the second declaration and built with the first | A file given alone is held to the loader's rule: a type, an interface or a tag schema declared under a name the package has already declared is `OAK-M0103` on every command, and the emitter refuses two declarations of one type. The twins' ledger loses the line that recorded it. Open in its pull request: a nested module in a file given alone is `OAK-T0000` and builds as a directory; an operator bound twice and a variant named twice have the fallback code. | #1289 | the fix effort's chain on the tip plus it and #1298; rechecked on the tip it landed on |
 | E, G17, row N1 | ISA-05's scope: nobody knew the set of instruction forms the native lane emits | `asm/census`: two lists, a test that holds them to the compiler (on request: seven to eleven minutes and up to 1.9 GB), default tests that hold their form and the validator column, and two read-only hooks in `asm` that no build sets. 260 forms of 88 mnemonics for darwin/arm64, 261 of 89 for linux/arm64; one form without a model (`svc #imm`); 39 mnemonics the emit sites can build that no list holds, six of them without a case in the validator. Its agent found a cause of one body having more than one text (#1300) and that the lane's lowering is linear in an array's length (in work). Five decisions are listed in the pull request. | #1298 | the fix effort's chain on the tip plus #1289 and it; the census itself on the tip it landed on |
 | NV, G11 | From the native-validation session, by its commits and reports | The guard of an unsigned order against zero spelled as the zero test the lowering selects (#1295). An arm's binder kept out of the outer locals in the lowering of an Oak body (#1296) and generated labels kept apart from call targets (#1297): its halves of the audit's first and seventh findings, run again by the fix effort on `0a31c3f7`. Registers that a promotion takes declared in register order (#1300) and loops of one length listed in header order (#1301), so that one body has one text. A zero-tested register bound only when its value is one bit wide (#1303): the two literals tests pass again. An array of more than 4,294,967,295 elements is not declared to the verifier, and a body that names one is trusted (#1304). | #1295 to #1297, #1300, #1301, #1303, #1304 | by its reports; the fix effort's chain and rechecks ran the whole `compiler` package and the named tests on the tips that hold them |
+| A, G10 | Not in the review (the 27th class, and halves of the 26th and of the audit's `Result`): lookups that the emitter, the checker and the interpreter did by spelling | `Ok`, `Err` and `Overflow` by name in the C emitter, and `OAK-T1107` for a checked form whose types lack the names or are not declared; a record field's value read as the binding it names (a `u64` parameter called `u8` entered a `u8` field and every build lane gave 44 for 300: refused now); a package's method-style call finds its own function (50 for 3 before); a trampoline's C name per translation unit; a type declared as its own name refused where code is generated. Fifteen programs stay wrong in the interpreter's lanes until the prover session's half lands. Four decisions in the pull request. | #1305 | the fix effort's chain on the tip plus it and #1309 (differential, whole `compiler`, whole root, every package, census, values, twins, sweeps, linux/arm64, Wasm lanes); rechecked on the tip it landed on |
+| N, G11 | Not in the review: the native lane's work for a large array had no bound (a local of 2^32 + 1 bytes was zeroed in a loop written out in time linear in its length; a global of 2^32 bytes was laid out as a table of 4.1 GB), and it counted an array in 32 bits | Three bounds in the lowering: 4,080 bytes filled or copied in place, 64 MiB of zero tables in a program together (the same in every mode, by the decision of the lane's owner: a smaller bound refused, under the verified profile, programs that were proven), 4,294,967,295 elements. A function past one is left to the C backend with the reason and is not proven. 300 generated programs: 188 finished before, all after; no cell that finished before changes lane or verdict. Open: a zero table in no bytes (the lane owner's, later); a constant offset inside a table reaches below 2^24 bytes. | #1309 | the same chain; the three modes at 2 MiB, at the bound and one byte over run by the fix effort on the tip plus it; rechecked on the tip it landed on |
+| B9, G13 | The battery did not hold the audit's binder class or a name declared later in a body | Nine pairs for an arm's binder (each fails with the compiler before #1292, and still in some mode before #1296) and fifteen for a name declared before or after its use in a body. 356 cases. A case whose right outcome is a refusal cannot be held; the pull request says what it would take. | #1311 | the battery in every solver mode as the release step runs it, on the tip plus it: 3,311 runs, none failing |
+| NV, G11 | From the native-validation session, by its commits and reports | A test that hands the verifier a body over a long array directly (#1310). An allowance on the conditionals that span reads build and a charge for the trap walk outside loops, both failing closed (#1313): four solver shards that stopped above 6.5 GB or ran out of time complete. **A soundness bug in the seam checker repaired (#1314)**: a stale primary length register could let a guard over one span admit a vector load through another; no generated body is known to reach it. | #1310, #1313, #1314 | by its reports (whole `compiler` on each branch, the instruction-form lists unchanged); the fix effort's rechecks ran `./asm` and its named tests on the tips that hold them |
+| A, R, T | Landed on 2026-12-02 by direct push; none passed the fix effort's gate before it landed | Release qualification and the editor extension (`138aaf42`). The lane matrix compares standard output, traps and the C lanes at other optimization levels and under sanitizers (`2f7679a5`: a part of row A18). Array, function-list and generic-marker leaks of gate G12 and fluent library imports (`a3dff203`), which changes how the library's fluent calls are lowered, beside a change of the loader that is in the gate (compatible, by the reading of that change's agent). A compiled explorer of protocol projections (`6f9744aa`, `prove/explore`: workstream D's engine, traces and benchmarks, by its message). | direct pushes | by their titles; the chain that stands on them is the first whole run of each |
+| A, G10 | Not in the review (four of the audit's classes): a pass of the compiler wrote or moved a name and it meant another declaration where it landed | The inliner, the closure pass, the operator rewrite and the bound-literal move keep what a name meant, by a name no source can spell or by not moving across a binder; a check after the last pass fails closed (`OAK-I0001`) when a scope finds another declaration than the pass meant, shown to stop each of four programs with its repair taken out. Emitted C of the Oak solver and of the nine programs is byte for byte the tip's. Left as a decision: a deferred statement copied before a `break` (Q66). | #1299 | the fix effort's chain on the tip plus it, #1306 and #1307 (differential, whole `compiler`, whole root, every package, census, values, twins, sweeps, linux/arm64, Wasm lanes; red only where the tip is); rechecked on the tip it landed on |
+| A, G10 | Not in the review (four more of the audit's classes): an instance of a generic function was named by a spelling a program can write | A function instance is `0spec_` plus its spelling, in every table; the C symbol and the diagnostics keep the spelling. A function declared in a body under a refinement's name is refused. Three programs that passed `oak vet`, were decided and stopped in the C compiler build (two functions with one C symbol; a method-style call of a function spelled like a layout query). Open: two units of one build can print under one name in the native lane's log and three messages, since #1285 for the log (follow-up written); a refinement's instance keeps a spelling a program can write (a decision). | #1306 | the same chain; the whole `compiler` package on the branch in parts before it; rechecked on the tip it landed on with `./prove`, `./isa/arm64`, `./asm`, `./nativegen` whole |
+| A, G10 | Not in the review (the 26th class): a call in an imported package reached the program's own function | In every package but the root, an identifier spelled like a member of the root that the package neither declares nor imports names nothing; a root function spelled like a float intrinsic or a compiler-known library gives the name up where another package or a spliced library file writes it. 220 generated programs: reaches that pass `oak vet` 41 to 1, programs that must build right 54 to 66, the spliced library's names right 0 to 60. Open in its pull request: a label alone no longer finds an exported sum type of an imported package (a decision); a protocol's generated names stand in the flat program whichever package declares it. | #1307 | the same chain; rechecked on the tip it landed on |
+| B, C, D, E | Landed on 2026-12-02 between 13:17 and 15:37 by direct push; none passed the fix effort's gate before it landed | `prove/explore` and `oak prove --explore` (`6f9744aa`, `8c193b8a`). `isa/arm64` (`79274668`, `24c9ee9f`). Evidence classes, certificate checkers, `--require certificate` and a porting ledger of the Lean suites (`2ec78e8a`). Found by the owning sessions by reading: the word-normal-form certificate checker certifies false claims (repair on a branch of the prover session); the instruction model's bridge never compares division at a zero divisor or at INT_MIN / -1. | direct pushes | by their titles and those readings; the fix effort's landing checks ran `./prove`, `./prove/explore`, `./isa/arm64` and their root tests on the tips that hold them, and they pass |
+| A, G12 | Q31, and the tip's red `diagnostic` package: the refusals of a `(kernel)` marker, a `dispatch` clause and a `laws` clause on a generic function, and of a generic realization, had no code, and the specification said the three were accepted | The four take `OAK-T1008`; `20-types.md` §11.2 and the sections that define each say refused; four cases in the diagnostics corpus. The type checker prints its fallback at 280 sites again. | #1320 | `./diagnostic`, `./typechecker`, the corpus and code tests of `./compiler` and six documentation tests on the tip; the same in the chain below |
+| A, G10 | Not in the review (the audit's later function, the shape #1285 left): a function declared later in a body under a float intrinsic's name was what an earlier call meant in the interpreter, so `oak prove` decided a false theorem on the default path | A function of a body under an intrinsic's name takes its internal name before the body is read. 91 programs in its test; 38 generated programs that had both verdicts wrong are right. The stale cell of #1307's table for an instance's symbol is held. | #1315 | the fix effort's chain on the tip plus it, #1318, #1302, #1312, #1320 and the native lane's #1321 (differential, whole `compiler`, whole root, every package, census, values, twins with the session lane, sweeps, linux/arm64, Wasm lanes); rechecked on the tip it landed on |
+| A, E | A follow-up of #1306: the native lane's selection switches and three messages named a unit by one of its two names, and two units of one spelling printed under one name | A switch takes the internal name or the spelling; the log, the call graph and the verified profile's refusal say the internal name beside the spelling where two units share it. The shards of the library are the same lists. | #1318 | the same chain; rechecked on the tip it landed on. The chain's first start stopped at the build: the tip had been merged into the branch by text, and the package then declared one function twice |
+| A, G10, G12 | Not in the review (the audit's `utf8__valid`): a file given alone could declare a name that holds `__` and replace a name of the compiler's | A name that holds `__` is reserved in a file given alone as in a package (`OAK-M0108`); a file the compiler writes and builds passes `--generated`. The battery holds a refusal. Two subtests of a direct push's certificate test that declared such names are turned, to the prover session's conditions. | #1302 | the same chain; `./codegen`, `./prove`, `./nativegen`, `./typechecker`, 37 tests of `./compiler` and 17 of the root on the tip it landed on |
+| A, G12 | Three statement forms (found after the review): a `return` with a value in a bare block was refused on every lane; an anonymous record literal as a statement passed `oak vet` and stopped in the C compiler; a form admitted only in `unsafe` was admitted after an unsafe block that returns early | A `return` in a block statement leaves the function; a record literal as a statement is evaluated for its fields on every lane; a return does not widen an unsafe block. One twin agrees with its original and left the ledger with its finding. | #1312 | the same chain, with the twins step run again after its ledger lines were taken out by the suite's update command; its tree on the tip differs from the tree the chain ran in six files, each landed and rechecked before it |
+| B, C, E | Landed on 2026-12-02 between 16:33 and 16:54 by direct push, each answering what this note had named | The two rules of Q67 and Q68 restored, and `oak doc` (`0dd6df20`). The word-normal-form certificate checker rewritten, with a test of 63 adversarial cases and a sweep of the battery, and 67 library theorems under `spec/oak/` (`5c7d40cd`). The division's special inputs in `isa/arm64`, a verifier of encoded bytes and a guard that every form of the census has a decoding, an encoding and a meaning (`cc78f7a9`). | direct pushes | the chain above ran every test that had been red on the tip, and `./prove`, `./prove/explore` and `./isa/arm64` whole: they pass. The prover session ran its seven false laws and four true twins on the rewritten checker |
+| E | Landed by the native-validation session on 2026-12-02 (reported by it; the fix effort's chain carried the second) | A loop proof's verdict no longer follows the scheduler (#1319). A `bl` whose target is a label of the body is refused; a label may carry its own function's name as written; `OAK_VERIFY_ONLY` takes either name (#1321). The RV64 checker retires a derived span's name on reuse (#1323). | #1319, #1321, #1323 | by its own runs; #1321 also by the chain above, with the census unchanged on both targets |

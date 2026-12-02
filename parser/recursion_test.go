@@ -41,6 +41,7 @@ var treeWalks = map[string]string{
 	"returnBindings.block":                    "resolves the names of the function body, as deep as the body",
 	"returnBindings.pattern":                  "follows the payloads of one pattern",
 	"blockReturns":                            "looks for a return in the function body, as deep as the body",
+	"blockAlwaysReturns":                      "looks for a return on every path of one block, as deep as the block",
 	"flattenReturnTails":                      "splices the tail blocks of the lowered body, as deep as the body",
 	"visitReturnBlocks":                       "visits the blocks of one expression, as deep as the expression",
 	"insertBeforeBreaks":                      "places deferred statements before the breaks of one block, as deep as the block",

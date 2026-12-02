@@ -37,18 +37,21 @@ type JSONReport struct {
 
 // JSONSummary counts verdicts by status.
 type JSONSummary struct {
-	Total   int `json:"total"`
-	Decided int `json:"decided"`
-	Proved  int `json:"proved,omitempty"`
-	Refuted int `json:"refuted"`
-	Open    int `json:"open"`
-	Pending int `json:"pending,omitempty"`
+	Total     int `json:"total"`
+	Decided   int `json:"decided"`
+	Proved    int `json:"proved,omitempty"`
+	Refuted   int `json:"refuted"`
+	Open      int `json:"open"`
+	Pending   int `json:"pending,omitempty"`
+	Certified int `json:"certified,omitempty"`
 }
 
 // JSONVerdict is the machine-readable representation of one Result.
 type JSONVerdict struct {
 	Name           string            `json:"name"`
 	Status         Status            `json:"status"`
+	EvidenceClass  EvidenceClass     `json:"evidence_class"`
+	Certified      bool              `json:"certified"`
 	Detail         string            `json:"detail,omitempty"`
 	File           string            `json:"file,omitempty"`
 	Line           int               `json:"line,omitempty"`
@@ -77,19 +80,21 @@ func (r *Result) copyLocationFrom(src Result) {
 // parsing any counterexample bindings when refuted.
 func VerdictJSON(r Result) JSONVerdict {
 	v := JSONVerdict{
-		Name:      r.Name,
-		Status:    r.Status,
-		Detail:    r.Detail,
-		File:      r.File,
-		Line:      r.Line,
-		Column:    r.Column,
-		EndLine:   r.EndLine,
-		EndColumn: r.EndColumn,
-		Order:     r.Order,
-		Nodes:     r.Nodes,
-		Advisory:  r.Advisory,
-		Invariant: r.Invariant,
-		Trace:     r.Trace,
+		Name:          r.Name,
+		Status:        r.Status,
+		EvidenceClass: ClassifyEvidence(r),
+		Certified:     r.Certified,
+		Detail:        r.Detail,
+		File:          r.File,
+		Line:          r.Line,
+		Column:        r.Column,
+		EndLine:       r.EndLine,
+		EndColumn:     r.EndColumn,
+		Order:         r.Order,
+		Nodes:         r.Nodes,
+		Advisory:      r.Advisory,
+		Invariant:     r.Invariant,
+		Trace:         r.Trace,
 	}
 	if r.Status == Refuted {
 		v.Counterexample = ParseCounterexample(r.Detail)
@@ -104,6 +109,9 @@ func BuildJSONReport(results []Result) JSONReport {
 	for _, r := range results {
 		verdicts = append(verdicts, VerdictJSON(r))
 		summary.Total++
+		if r.Certified {
+			summary.Certified++
+		}
 		switch r.Status {
 		case Decided:
 			summary.Decided++
@@ -678,6 +686,7 @@ func proveWithContext(ctx context.Context, model *compiler.SemanticModel, cases 
 		}
 	}
 
+	PopulateEvidenceClasses(results)
 	attachLocations(results, model, functions)
 	return results, nil
 }
@@ -686,16 +695,18 @@ func cancelledResults(theorems []*ast.FunctionStatement, livenessNames []string,
 	results := make([]Result, 0, len(theorems)+len(livenessNames))
 	for _, thm := range theorems {
 		results = append(results, Result{
-			Name:      thm.Name.Value,
-			Status:    Open,
-			Invariant: candidates[thm.Name.Value] != nil,
-			Detail:    reason,
+			Name:          thm.Name.Value,
+			Status:        Open,
+			EvidenceClass: EvidenceNone,
+			Invariant:     candidates[thm.Name.Value] != nil,
+			Detail:        reason,
 		})
 	}
 	results = summarizeExclusivity(results, functions)
 	for _, name := range livenessNames {
-		results = append(results, Result{Name: name, Status: Open, Detail: reason})
+		results = append(results, Result{Name: name, Status: Open, EvidenceClass: EvidenceNone, Detail: reason})
 	}
+	PopulateEvidenceClasses(results)
 	attachLocations(results, model, functions)
 	return results
 }

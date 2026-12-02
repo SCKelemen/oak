@@ -33,11 +33,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/internal/ice"
 )
 
 // loopShape is a recognized asm loop: a header label, an exit test (`cmp`
@@ -7087,15 +7085,14 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 	if cb := componentBlaster(names, widths, premise, a, b); cb != nil && !verifyOff("components") {
 		blasters = append(blasters, cb)
 	}
-	var stop atomic.Bool
-	type attempt struct{ holds, decided bool }
-	results := make(chan attempt, len(blasters))
-	// A racer that panics answers as an order that did not decide, and its
-	// panic continues on this goroutine once every racer has answered, where
-	// a command reports it (internal/ice).
-	var crash ice.Relay
+	// The orders run together, and what the implication answers and what
+	// it costs the proof must not follow the scheduler: the proof's budget
+	// decides whether a later implication is tried at all, so a charge
+	// that moved with the scheduler made one body proven in one build and
+	// witness-checked in the next (docs/spec/94-assembler.md, "One body,
+	// one verdict text"). The answer and the charge are those of the
+	// smallest deciding diagram (raceSmallest).
 	for _, bl := range blasters {
-		bl.bdd.stop = &stop
 		if budget != nil {
 			// One implication spends no more than the proof has left: the
 			// shared budget bounds the diagrams as they grow, not only the
@@ -7108,29 +7105,24 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 				bl.bdd.budget = budget.remaining
 			}
 		}
-		go func(bl *blaster) {
-			defer crash.Catch(func() { results <- attempt{} })
-			holds, decided := impliesEqualUnder(bl, premise, a, b, width)
-			results <- attempt{holds, decided}
-		}(bl)
 	}
-	holds, decided = false, false
-	for range blasters {
-		// The first order to finish decides; the rest stop at their next
-		// node, and every racer has returned before its diagram is read.
-		if r := <-results; r.decided && !decided {
-			holds, decided = r.holds, true
-			stop.Store(true)
-		}
+	holds, smallest, decided := raceSmallest(blasters, 0, func(_ int, bl *blaster) (bool, bool) {
+		return impliesEqualUnder(bl, premise, a, b, width)
+	})
+	if !decided {
+		holds = false
 	}
-	crash.Rethrow()
 	if budget != nil {
-		// The decision cost the proof its largest diagram: undecided ones
-		// near the per-decision budget exhaust the proof's in a few tries.
-		spent := 0
-		for _, bl := range blasters {
-			if n := len(bl.bdd.nodes); n > spent {
-				spent = n
+		// The decision cost the proof its smallest deciding diagram, or,
+		// undecided, its largest: undecided ones near the per-decision
+		// budget exhaust the proof's in a few tries. Undecided, no order
+		// lowered the ceiling, so each ran to its own end.
+		spent := smallest
+		if !decided {
+			for _, bl := range blasters {
+				if n := len(bl.bdd.nodes); n > spent {
+					spent = n
+				}
 			}
 		}
 		budget.remaining -= spent

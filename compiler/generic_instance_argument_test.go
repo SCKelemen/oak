@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/object"
@@ -421,7 +422,9 @@ main: (): i32 {
 	}
 	var names []string
 	for _, instance := range model.TypeChecker.InstantiatedFunctions() {
-		names = append(names, instance.Name.Value)
+		// An instance is named by its spelling behind a prefix no program
+		// writes (ast.InstanceName).
+		names = append(names, ast.SourceSpelling(instance.Name.Value))
 	}
 	if got := strings.Join(names, " "); got != "keep_Box_u8 again_Box_u8" {
 		t.Fatalf("specializations %q, want keep_Box_u8 and again_Box_u8, each once", got)

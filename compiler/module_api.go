@@ -86,7 +86,7 @@ func ModuleAPISnapshot(moduleDir, version string) (packageapi.ModuleSnapshot, er
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		comp := New().WithPackageName(path).WithPackageDir(packages[path])
+		comp := New().WithPackageName(path).WithPackageDir(packages[path]).WithCodegenChecks()
 		model, err := comp.SemanticModel().Get()
 		if err != nil {
 			return packageapi.ModuleSnapshot{}, fmt.Errorf("package %s: %w", path, err)

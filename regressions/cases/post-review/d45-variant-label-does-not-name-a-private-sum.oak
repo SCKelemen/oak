@@ -1,0 +1,20 @@
+// A label alone does not name a variant of a sum type that another
+// package keeps private (docs/spec/83-modules.md sections 3.4 and 6.1):
+// the package `geo` declares `Fig` without `pub`, and the root package
+// can neither construct nor match one. Found after the review:
+// `f := .Circle(42)` in the root found `Fig` among the sum types of the
+// whole program, and the program built and returned 42.
+// finding: library-language-requests-2026-11 D45
+// roadmap: A22
+// frontend: reject
+import("cmp")
+
+module geo {
+  Fig: type = Circle: u32 | Tri: u32
+  pub zero: (): u32 = 0
+}
+
+main: (): i32 {
+  f := .Circle(42)
+  cmp.is_equal(.Equal) ? i32_bits_u32((f ? .Circle(r) => r | .Tri(t) => t) + geo.zero()) | 1
+}

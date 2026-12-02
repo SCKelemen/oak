@@ -259,3 +259,69 @@ In the morning of 2026-12-02:
   name is found by the interpreter, so that `oak prove` decides a
   false theorem; the native lane's lowering is linear in an array's
   length, and it counts an array in 32 bits.
+
+In the afternoon of 2026-12-02:
+
+- **`language-types.md`, `backends-c.md`**: the lookups the emitter,
+  the checker and the interpreter did by spelling landed (#1305: the
+  27th class of the road map's first section is closed, and half of
+  the 26th). The passes that move a name, instance symbols and the
+  package reach are in the gate as one stack (#1299, #1306, #1307).
+- **`backends-native.md`**: the native lane's work for a large array
+  is bounded (#1309). The validator's cost bounds landed (#1313), and
+  a soundness bug in the seam checker was found and repaired by the
+  native-validation session (#1314).
+- **`prover.md`**: the battery is at 356 cases (#1311). Four branches
+  of the prover session wait for the owner's word.
+- **Not in any inventory, found since**: the prover written in Oak
+  takes a declaration its parser skipped, or a binding named `arm64`,
+  for a builtin, so that without the cross-check a false theorem is
+  decided; a sum type's method named like an instruction, called on a
+  binding named like the library, is realized natively as the
+  instruction with a `proven` verdict (a verified miscompile, and a
+  privileged instruction from ordinary source); a form admitted only
+  inside `unsafe` is admitted after an unsafe block that returns early.
+
+In the late afternoon of 2026-12-02:
+
+- **`language-types.md`, `backends-c.md`**: the passes that move a
+  name, instance symbols and the package reach landed (#1299, #1306,
+  #1307): 23 of the 29 classes of the road map's first section are
+  closed.
+- **`backends-native.md`**: the validator's verdict kind could follow
+  the scheduler (repair written); the seam checker's stale state was
+  counted (common in generated code, never met its guard there).
+- **`model-checking.md`, `instruction-models.md`, `prover.md`,
+  `replace-lean.md`**: five direct pushes moved workstreams B, C, D
+  and E without a gate; one of their certificate checkers certifies
+  false claims.
+- **Not in any inventory, found since**: the tip is red on eleven
+  tests since a direct push that refuses arrays of more than 2^32 - 1
+  elements against `90-backend.md` §6d (Q67) and lets a fluent call
+  build without its package's import (Q68); the disk of the one
+  machine filled and stopped the gate for six minutes.
+
+In the night of 2026-12-02:
+
+- **`language-types.md`, `backends-c.md`**: the later function under
+  an intrinsic's name, `__` in a file given alone and three statement
+  forms landed (#1315, #1302, #1312): 25 of the 30 classes of the road
+  map's first section are closed. The thirtieth was found that day:
+  the effect analysis took a program's own call through a field named
+  like a library form for the library's and charged nothing, so a
+  function that forbids allocation passed `oak vet` (repair written,
+  #1324).
+- **`backends-native.md`**: the verdict's race is closed (#1319); a
+  hole in the label rule and one in the RV64 checker were found and
+  closed by the session that owns the lane (#1321, #1323); the
+  checker's mark for library calls is written (#1322) with the native
+  lane's readers on top, which is the repair of the verified
+  miscompile by the positive fact.
+- **`prover.md`, `replace-lean.md`, `instruction-models.md`**: three
+  direct pushes answered what the road map had named within the hour
+  (the certificate checker rewritten, the division's special inputs
+  compared, two rules restored).
+- **Decisions**: Q31, Q67 and Q68 are answered.
+- **Not in any inventory**: the tip is green again; the disk of the
+  one machine has room again (77 GiB) after the owner cleared caches
+  and 149 finished worktrees were removed.

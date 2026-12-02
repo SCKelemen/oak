@@ -340,7 +340,7 @@ main: (): i32 {
 	}
 	specialized := false
 	for _, fn := range checker.InstantiatedFunctions() {
-		if fn.Name != nil && fn.Name.Value == "keep_Opt_arr_u8_2" {
+		if fn.Name != nil && fn.Name.Value == ast.InstanceName("keep_Opt_arr_u8_2") {
 			specialized = true
 			if got := fn.Parameters[0].Type.String(); got != "Opt[[2]u8]" {
 				t.Errorf("the parameter of keep_Opt_arr_u8_2 is %s, want Opt[[2]u8]", got)

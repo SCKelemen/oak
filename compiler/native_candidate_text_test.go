@@ -34,6 +34,16 @@ func TestNativeHoistedCandidatesLowerToOneText(t *testing.T) {
 	candidatesLowerToOneText(t, crossDispatchProgram, "hash__sha256_ufinal", "hoist-invariants", 4)
 }
 
+// The same of a library function that parks a span across a call: the
+// seam checker's answer for one body changed from one check to the next
+// (asm/check.go, spanFact.dropLen: a copied base kept a written register as
+// its primary length register, on whichever fact a map walk met second), so
+// the search lowered a different set of candidates in each build.
+func TestNativeCheckedCandidatesLowerToOneText(t *testing.T) {
+	const program = "package main\n\nimport(\"encoding\")\n\nmain: (): i32 {\n  out: [16]u8\n  dst: [*]u8 = span(&out)\n  encoding.encoding_value(encoding.percent_encode(dst, text_literal(\"a b/c\"), text_literal(\"\"))) == u32(9) ? 0 | 1\n}\n"
+	candidatesLowerToOneText(t, program, "encoding__percent_uencode", "reallocate", 20)
+}
+
 func candidatesLowerToOneText(t *testing.T, source, only, pass string, least int) {
 	if only != "" {
 		t.Setenv("OAK_NATIVE_ONLY", only)

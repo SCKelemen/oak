@@ -131,8 +131,11 @@ Bad: type = struct { a(json: { omit: true }): u32 }
 f: (x: Bad, out: [*]u8): Result[u32, JsonError] = encode[Bad, Json](x, out)`, "only name is supported"},
 		{`f: (out: [*]u8): Result[u32, JsonError] = encode[u32, MsgPack](u32(1), out)`, "Json or Binary format"},
 		{`f: (): u32 = from[u32](u32(1))`, "immediately consumed"},
+		// The name of a generated codec is one no source may write
+		// (docs/spec/83-modules.md section 7): the declaration is refused
+		// at its name, before a codec is generated beside it.
 		{`__oak_json_encode_u32: (): u32 = u32(0)
-f: (out: [*]u8): Result[u32, JsonError] = encode[u32, Json](u32(1), out)`, "conflicts"},
+f: (out: [*]u8): Result[u32, JsonError] = encode[u32, Json](u32(1), out)`, CodeReservedIdentifier},
 	} {
 		_, err := New().WithSource("bad_codec.oak", "import(std)\n"+fixture.source).EmitC().Get()
 		if err == nil || !strings.Contains(err.Error(), fixture.message) {

@@ -1,0 +1,31 @@
+// An operator is the function of the package it is bound to under a
+// binder of that name as well: `p + q` is `plus(p, q)` in an arm whose
+// binder is `plus`, and the program exits 13. The audit of the compiler's
+// name tables on 2026-12-01 found every lane refusing it, `operator +:
+// plus is not a two-parameter function`: the checker looked the bound
+// function up by its name where the operator stood and found the binder.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/operators/operator_hidden_by_binder.oak
+// frontend: accept
+// build: exit 13
+// sanitize: clean
+// prove: decided adds_under_the_binder
+Opt: type = None | Some: u32
+
+V: type = struct { x: u32 }
+
+operator(+) plus: (a: V, b: V): V = V { x: a.x + b.x }
+
+f: (o: Opt): u32 {
+  p := V { x: 1 }
+  q := V { x: 2 }
+  o ? .Some(plus) => { r := p + q
+    r.x + plus } | .None => u32(0)
+}
+
+adds_under_the_binder: theorem () { f(.Some(u32(10))) == u32(13) }
+
+main: (): i32 {
+  i32_bits_u32(f(.Some(u32(10))))
+}
