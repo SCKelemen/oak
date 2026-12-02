@@ -1,0 +1,18 @@
+// A function declared inside a body is its own function, and outside its
+// block the declaration changes nothing (docs/spec/10-syntax.md section
+// 3): the call is to the package's `pick`, which gives its first argument,
+// 1. A checker that keeps the generic functions of a unit by the name the
+// program wrote calls the one declared in `unused`, which nothing calls,
+// gets 2, and refutes this.
+// theorem: calls_the_packages
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/local-generics/not_called.oak
+pick[T]: (x: T, y: T): T = x
+
+unused: (): u32 {
+  pick[T]: (x: T, y: T): T = y
+  u32(0)
+}
+
+calls_the_packages: theorem () { pick(u32(1), u32(2)) == u32(1) }

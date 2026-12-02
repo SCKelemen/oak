@@ -2,8 +2,8 @@
 // (docs/spec/20-types.md section 11.3.2), so an intrinsic called on
 // literals alone is a call at f64, where 0x1p-130 is a normal number. At
 // f32 the number is subnormal, and a lowering that reads the call there
-// refutes this. The lexer written in Oak reads this literal; it declines
-// the decimal one of float_is_normal_tiny_literal.
+// refutes this. The literal is hexadecimal; float_is_normal_tiny_literal
+// has a decimal one.
 // theorem: tiny_hex_is_normal
 // claim: true
 // go: decided

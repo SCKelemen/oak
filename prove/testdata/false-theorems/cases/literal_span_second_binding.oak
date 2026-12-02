@@ -1,0 +1,19 @@
+// A second binding of a span over a list literal selects the same storage
+// (docs/spec/10-syntax.md section 2c): the store a callee makes through the
+// second is read through the first, and the built program gives 9. An
+// interpreter that copies the literal at the second binding reads 2, which
+// is what this claims.
+// theorem: wrong
+// go: refuted
+put: (s: [*]u8) {
+  s[1] = u8(9)
+}
+f: (): u8 {
+  t: [*]u8 = [1, 2, 3]
+  true ? {
+    u: [*]u8 = t
+    put(u)
+  }
+  t[1]
+}
+wrong: theorem () { f() == u8(2) }
