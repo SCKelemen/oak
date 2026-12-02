@@ -219,6 +219,9 @@ cases/post-review/d42-instance-of-a-function-under-a-builtins-name-twin.oak	buil
 cases/post-review/d42-instance-of-a-function-under-a-builtins-name.oak	built	42	e3b0c44298
 cases/post-review/d42-instance-spelled-like-a-conversion-twin.oak	built	7	e3b0c44298
 cases/post-review/d42-instance-spelled-like-a-conversion.oak	built	7	e3b0c44298
+cases/post-review/d42-intrinsic-above-a-later-function-of-the-body-twin.oak	built	42	e3b0c44298
+cases/post-review/d42-intrinsic-above-a-later-function-of-the-body.oak	built	42	e3b0c44298
+cases/post-review/d42-intrinsic-above-a-later-local-that-holds-a-function.oak	built	42	e3b0c44298
 cases/post-review/d42-recursion-through-a-function-spelled-like-a-query.oak	refused-oak	-	-
 cases/post-review/d43-checked-form-finds-its-variants-by-name.oak	built	42	e3b0c44298
 cases/post-review/d43-checked-form-with-overflow-of-other-names.oak	refused-oak	-	-

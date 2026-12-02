@@ -1330,6 +1330,14 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // (docs/spec/20-types.md section 11.2).
 const CodeNotSpecialized = "OAK-T1007"
 
+// CodeMarkerOnGeneric refuses what a generic function declares about
+// itself beyond its signature, its body and its effect clauses: a
+// `(kernel)` marker, a `dispatch` clause and a `laws` clause, and a
+// generic function named as a realization. No specialization carries any
+// of them, so a template that held one was accepted and the marker was
+// dropped (docs/spec/20-types.md section 11.2).
+const CodeMarkerOnGeneric = "OAK-T1008"
+
 // specialization is one copy in the making: what stands for each type
 // parameter, what the copy has to know about the function it copies, and
 // the first thing it could not carry over.

@@ -2530,7 +2530,10 @@ The optimization search's other forms of the two (hoisted, rotated,
 reallocated) stay evidence or trusted, and are not the form emitted. A
 diagnostic switch, `OAK_VERIFY_ONLY=<function>`, verifies one function
 and trusts the rest without a look (its verdicts are never cached), so
-a module's one function is a fifteen-second probe under the trace.
+a module's one function is a fifteen-second probe under the trace. The
+switch takes a unit's internal name or the spelling its verdict line
+prints (since 2026-12-02; `asm.TestVerifyOnlyTakesTheSpelling`): the
+spelling selects every unit that prints it.
 
 **The floating-point forms (2026-09-14).** `spec/sail/arm_primitives.sail`
 gains Arm's execute bodies for `fadd`/`faddp`, `fsub`, `fmul`, `fmla`/
@@ -3030,6 +3033,24 @@ producer of labels fail closed. Symbols outside the program's functions
 the ones the checker is given as Oak-visible, and no others.
 `compiler/e2e_native_label_names_test.go` and the "label named as a
 function" row of `asm.TestCheckerRejections` hold the two rules.
+
+**The body's own name (2026-12-02; `asm/check.go`, `enterLabel` and
+`call`).** The exception for the body itself had two faults. A function
+that shares a builtin's spelling is `0fn_<name>` inside the compiler
+(`ast.BuiltinShadowName`) while its unit's labels are spelled as the
+program wrote them, so a unit named `offset_of` or `len` was refused a
+label that a unit named `plain_of` was allowed: the exception now
+compares the label with the function's own spelling too, on both
+architectures. And with the exception taken, `bl f` in the body of `f`
+beside a label `f` was admitted as the recursive call and read as one by
+the verifier, while the encoder linked into the middle of the body. The
+AArch64 checker now refuses a `bl` whose target is a label of the body,
+whatever its name (the row "bl to a label with the function's name"). A
+`b` to such a label is the jump on every reader. The RV64 checker admits
+a call to a label as a call that releases every caller-saved register,
+and RV64 units are checked and trusted, not proven, so no verdict rests
+on the reading there. `asm.TestALabelMayCarryItsOwnFunctionsSpelling`
+holds the first half.
 
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
@@ -3617,6 +3638,22 @@ written through, an empty subslice at the end, a local view copied from a
 parameter, and a subslice past the end trapping in both realizations.
 Array literals now store element by element (a long literal no longer
 exhausts the scratch registers).
+
+**A derived span's name (2026-12-02; `asm/rv64_check.go`, `deriveSpan`
+and `retireRaw`).** The RV64 checker names a span by its length register,
+and the name outlives the register's value: a derived span is named by
+its count register. Two subslices that took their counts through one
+register shared the name, so with `a = subslice(v, start, n)` and
+`b = subslice(v, start, m)` both counted in `s2`, the guard `1 < m`
+admitted a read of `a[1]`, whatever `n` was. Only a hand-written body is
+known to reach it; the generator was not searched for one. When a count
+register that named an earlier span and was written since is to name
+another, the earlier span and every fact under the name (its normalized
+copies, aliases, guards, scaled indices, remainders) are dropped first:
+the read through `a` is refused and the read through `b` is admitted
+(`asm.TestRV64CheckDerivedSpanNameIsNotReused`, which failed before the
+change). RV64 units are checked and trusted, not proven, so this was an
+unsound admission of the checker and no verdict.
 **Tenth increment — tagged unions and `match`.** A monomorphic ADT
 (`Shape: type = | Circle: i32 | Square: i32 | Empty`) is the synthetic
 record `semir.TaggedUnionLayout` places: the `u32` tag at offset 0 (its

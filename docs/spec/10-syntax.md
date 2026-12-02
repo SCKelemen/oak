@@ -1264,6 +1264,10 @@ grouping a program names is the grouping computed — floating-point `+`
 declares nothing, so `reduce.tree` over floats yields the same bits on every
 target.
 
+A generic function declares no law (`OAK-T1008`, `20-types.md` §11.2): a
+specialization is an ordinary function and would not carry it. The law is
+declared on a function written at the type.
+
 **The consumer.** A block declares the order once with `order tree { }`,
 `order left { }`, or `order bounded { }` for the `reduce.reduce` calls
 inside it (`55-parallelism.md` §4). Inside `order bounded` a
