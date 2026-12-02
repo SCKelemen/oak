@@ -86,9 +86,10 @@ var sequenceEffectNodes atomic.Uint64
 // So a level is counted for what it costs the compiler that reads the
 // least, a plain parenthesis as one, and 128 of them are an eighth of
 // what that compiler reads in a function that nests nothing, and a quarter
-// of what it reads under the deepest statements. No source of this
-// repository has an expression half as deep, so its emitted C holds no
-// such temporary.
+// of what it reads under the deepest statements. The deepest expression of
+// the prover's solver (prove/solver), 24 conditionals each in the second
+// branch of the one before, measures 96, so the C emitted for the solver
+// holds no such temporary.
 const maxOperandDepth = 128
 
 // operandLevels is the number of levels the emitted form of a node puts

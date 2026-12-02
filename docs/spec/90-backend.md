@@ -2427,10 +2427,14 @@ allows, the two clangs read 128 nested casts and not 200. So a level
 counts for what it costs the compiler that reads the least (a parenthesis
 as one, a cast or a unary operator as more, a checked index as eight), and
 128 levels are an eighth of what that compiler reads in a function that
-nests nothing and a quarter of what it reads under the deepest blocks. No
-source of this repository has an expression half as deep, and none nests
-64 arms, so the C emitted for it holds no such temporary and no arm after
-its guards.
+nests nothing and a quarter of what it reads under the deepest blocks.
+GNU gcc 16.2 has no limit on brackets and reads 20,000 of each nested
+form (10,000 casts) before it ends on a signal. The deepest expression of
+the prover's solver (`prove/solver`), 24 conditionals each in the second
+branch of the one before, measures 96 levels, and no function of it nests
+64 arms or matches 256, so the C emitted for the solver holds no such
+temporary, no arm after its guards and no arm set apart: it differs from
+what it was by the conditionals in return position alone.
 
 **None of this is a rule of the language.** The values, the traps and the
 order of evaluation are those of §15 and of `10-syntax.md` §3d, whatever
