@@ -1,0 +1,30 @@
+// A function declared after a guard reads the names its own place in the
+// source gives it: `use` reads the package's `k`, not the binder of the
+// arm that fell through, and the program exits 7. The audit of the
+// compiler's name tables on 2026-12-01 found `oak prove` refuting the
+// theorem with 50, and `oak vet` and every build refusing the program,
+// `function use captures [k]`: the lowering of `return` moved the rest of
+// the block into the arm, under its binder, without having read the
+// function for the names it uses.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrites/return_thread_local_fn.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// prove: decided reads_the_packages
+Opt: type = None | Some: u32
+
+k: u32 = 7
+
+f: (o: Opt): u32 {
+  o ? .None => { return u32(0) } | .Some(k) => { }
+  use: (): u32 = k
+  use()
+}
+
+reads_the_packages: theorem () { f(.Some(u32(50))) == u32(7) }
+
+main: (): i32 {
+  i32_bits_u32(f(.Some(u32(50))))
+}

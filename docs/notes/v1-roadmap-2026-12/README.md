@@ -259,3 +259,25 @@ In the morning of 2026-12-02:
   name is found by the interpreter, so that `oak prove` decides a
   false theorem; the native lane's lowering is linear in an array's
   length, and it counts an array in 32 bits.
+
+In the afternoon of 2026-12-02:
+
+- **`language-types.md`, `backends-c.md`**: the lookups the emitter,
+  the checker and the interpreter did by spelling landed (#1305: the
+  27th class of the road map's first section is closed, and half of
+  the 26th). The passes that move a name, instance symbols and the
+  package reach are in the gate as one stack (#1299, #1306, #1307).
+- **`backends-native.md`**: the native lane's work for a large array
+  is bounded (#1309). The validator's cost bounds landed (#1313), and
+  a soundness bug in the seam checker was found and repaired by the
+  native-validation session (#1314).
+- **`prover.md`**: the battery is at 356 cases (#1311). Four branches
+  of the prover session wait for the owner's word.
+- **Not in any inventory, found since**: the prover written in Oak
+  takes a declaration its parser skipped, or a binding named `arm64`,
+  for a builtin, so that without the cross-check a false theorem is
+  decided; a sum type's method named like an instruction, called on a
+  binding named like the library, is realized natively as the
+  instruction with a `proven` verdict (a verified miscompile, and a
+  privileged instruction from ordinary source); a form admitted only
+  inside `unsafe` is admitted after an unsafe block that returns early.

@@ -21,7 +21,7 @@ import (
 // (docs/spec/83-modules.md section 6); visibility is never inferred from
 // spelling (docs/spec/82-package-semver.md section 5).
 func (comp Compilation) APISnapshot(version string) Stage[packageapi.Snapshot] {
-	return comp.Check().Then(func(model *SemanticModel) (packageapi.Snapshot, error) {
+	return comp.WithCodegenChecks().Check().Then(func(model *SemanticModel) (packageapi.Snapshot, error) {
 		if _, err := packageapi.ParseVersion(version); err != nil {
 			return packageapi.Snapshot{}, err
 		}
@@ -1400,13 +1400,6 @@ func (r *apiLayoutResolver) ptrBytes() uint32 {
 	return 8
 }
 
-func (r *apiLayoutResolver) intBytes() uint32 {
-	if r.options.IntSize == 32 {
-		return 4
-	}
-	return 8
-}
-
 func (r *apiLayoutResolver) fatPointerLayout(firstField string) (semir.Representation, bool, error) {
 	ptr := r.ptrBytes()
 	layout, err := semir.NaturalRecordLayout([]semir.RecordFieldRepresentation{
@@ -1552,17 +1545,8 @@ func (r *apiLayoutResolver) typeRepresentation(name string, expression ast.Expre
 		return semir.RecordFieldRepresentation{Name: name, Size: layout.Size, Alignment: layout.Alignment}, true, nil
 	}
 	if indexed, ok := expression.(*ast.IndexExpression); ok {
-		if base, isIdent := indexed.Left.(*ast.Identifier); isIdent {
-			switch base.Value {
-			case "Atomic":
-				return r.typeRepresentation(name, indexed.Index)
-			case "Str":
-				layout, placed, err := r.fatPointerLayout("data")
-				if err != nil || !placed {
-					return semir.RecordFieldRepresentation{}, placed, err
-				}
-				return semir.RecordFieldRepresentation{Name: name, Size: layout.Size, Alignment: layout.Alignment}, true, nil
-			}
+		if base, isIdent := indexed.Left.(*ast.Identifier); isIdent && base.Value == "Atomic" {
+			return r.typeRepresentation(name, indexed.Index)
 		}
 		// Views []T, spans [*]T, and Buffer[T] / Buffer[T, S] share the {base, len} struct.
 		marker, isMarker := indexed.Index.(*ast.Identifier)
@@ -1594,7 +1578,7 @@ func (r *apiLayoutResolver) typeRepresentation(name string, expression ast.Expre
 		}
 		// Fixed-length owned array [N]T.
 		if indexed.TypeForm != ast.IndexGenericType {
-			if length, fixed := indexed.Index.(*ast.IntegerLiteral); fixed && length.Value >= 0 {
+			if length, fixed := indexed.Index.(*ast.IntegerLiteral); fixed && !length.Wide && length.Value > 0 && uint64(length.Value) <= uint64(^uint32(0)) {
 				element, ok, err := r.typeRepresentation(name, indexed.Left)
 				if err != nil || !ok {
 					return semir.RecordFieldRepresentation{}, ok, err
@@ -1612,26 +1596,7 @@ func (r *apiLayoutResolver) typeRepresentation(name string, expression ast.Expre
 	if !ok {
 		return semir.RecordFieldRepresentation{}, false, nil
 	}
-	if identifier.Value == "string" {
-		layout, placed, err := r.fatPointerLayout("data")
-		if err != nil || !placed {
-			return semir.RecordFieldRepresentation{}, placed, err
-		}
-		return semir.RecordFieldRepresentation{Name: name, Size: layout.Size, Alignment: layout.Alignment}, true, nil
-	}
 	if rep, exists := semir.FieldRepresentations[identifier.Value]; exists {
-		rep.Name = name
-		return rep, true, nil
-	}
-	switch identifier.Value {
-	case "int", "uint":
-		w := r.intBytes()
-		return semir.RecordFieldRepresentation{Name: name, Size: w, Alignment: w}, true, nil
-	case "ptr", "uptr":
-		w := r.ptrBytes()
-		return semir.RecordFieldRepresentation{Name: name, Size: w, Alignment: w}, true, nil
-	}
-	if rep, exists := cFieldRepresentation(identifier.Value, r.ptrBytes()); exists {
 		rep.Name = name
 		return rep, true, nil
 	}
@@ -1647,28 +1612,6 @@ func (r *apiLayoutResolver) typeRepresentation(name string, expression ast.Expre
 		}
 	}
 	return semir.RecordFieldRepresentation{}, false, nil
-}
-
-// cFieldRepresentation returns the C ABI size and natural alignment of a c.*
-// boundary type on the ILP32/LP64 target model (docs/spec/92-ffi.md §2.1, §2.4).
-func cFieldRepresentation(typeName string, ptrBytes uint32) (semir.RecordFieldRepresentation, bool) {
-	if !strings.HasPrefix(typeName, "c.") {
-		return semir.RecordFieldRepresentation{}, false
-	}
-	switch strings.TrimPrefix(typeName, "c.") {
-	case "Char", "Bool", "Int8", "UInt8":
-		return semir.RecordFieldRepresentation{Size: 1, Alignment: 1}, true
-	case "Int16", "UInt16":
-		return semir.RecordFieldRepresentation{Size: 2, Alignment: 2}, true
-	case "Int32", "UInt32", "Int", "UInt", "Float":
-		return semir.RecordFieldRepresentation{Size: 4, Alignment: 4}, true
-	case "Int64", "UInt64", "Double":
-		return semir.RecordFieldRepresentation{Size: 8, Alignment: 8}, true
-	case "Long", "ULong", "Size", "Ptr", "String":
-		return semir.RecordFieldRepresentation{Size: ptrBytes, Alignment: ptrBytes}, true
-	default:
-		return semir.RecordFieldRepresentation{}, false
-	}
 }
 
 func (r *apiLayoutResolver) placeGenericApplication(application *ast.IndexExpression) (semir.Representation, bool, error) {

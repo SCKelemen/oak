@@ -1819,7 +1819,13 @@ protocol's via callable (the resource analysis admits a state's
 construction only inside its transition, `112-protocols.md` section 5a).
 The reserved names keep arguments and locals apart — `__inl<N>_arg<i>` for
 a copied argument, `__inl<N>_l_<name>` for a renamed local — so a helper's
-local named `a1` never meets the temporary of its second argument.
+local named `a1` never meets the temporary of its second argument. A
+function the helper declares (`10-syntax.md` §3) takes `__inl<N>_l_<name>`
+as well, with the names of the copy that mean it and no others: the block
+it lands in is the caller's, and under the helper's spelling the caller's
+later calls of a function of the package with that name would find it
+(§17). A helper that reads a name the caller declares anywhere, a function
+declared in the caller's body included, keeps its call.
 
 A helper's body need not end in an expression. A unit helper that ends in
 a statement — an assignment, a declaration, an element write, a nested
@@ -2799,3 +2805,91 @@ The `--verified` profile is the end-to-end mode: every body natively
 lowered with a proven verdict, every layer-A rewrite applied decided or
 law-backed — the layer applies nothing else, and reports the sites it
 left as written — nothing left to C.
+
+## 17. Names a rewrite moves
+
+An identifier carries no resolution. The checker, the interpreter and each
+backend find what a name means by looking its spelling up where the
+identifier stands (`10-syntax.md` §3): a parameter over the body, a local
+from the statement after its declaration to the end of its block, a
+function declared in a body from its statement and in its own body, the
+binder of an arm in the arm, the binder of a quantifier and the parameter
+of a literal in their bodies, and the package's name everywhere else. A
+rewrite that writes a name, or moves syntax that holds one, has therefore
+changed the program unless the spelling finds, where the name lands, the
+declaration it found where the name was resolved.
+
+**The rule.** A rewrite keeps what a name means. It may give the
+declaration it moves, or one that stands in the way, a spelling no program
+can write (one that holds `__` or begins with a digit, `83-modules.md`
+§7), together with every name that means that declaration; or it leaves
+alone what it cannot move unchanged. It never moves a name to where its
+spelling finds another declaration, and never puts a declaration where a
+name of the program finds it. A binder is renamed out of the way only if
+the language lets it be spelled like a name in scope: the binder of an arm
+or of a quantifier, a parameter of a literal, a function declared in a
+body. A local or a parameter in the way is a declaration the checker
+refuses (`OAK-T1003`), and renaming it would build a program the language
+does not have.
+
+| Rewrite | What it writes or moves | How the names keep their meaning |
+| --- | --- | --- |
+| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings. A function the helper declares takes `__inl<N>_l_<name>`, with the names of the copy that mean it by scope: one of that spelling that stands before the declaration is the package's. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. |
+| The capturing-literal pass, a bound literal (`60-effects-allocation.md` §11) | The literal, from the local it is bound to, to its one use. | Every name the literal reads from the body must find at the use what it found at the binding. A binder in the way takes `__clos<n>_<name>`; a local in the way leaves the literal where it is. The one mention must be of that local, by scope. |
+| The capturing-literal pass, the lift | The literal, to a function of the package; the captured names, as arguments of the call. | A capture must be read from the parameter or the local that gives it its type. Every other name must be the package's, or a function declared in the body that reads nothing of the body but functions like itself: it moves to the package with the literal, as `0clos_fn_<n>_<name>`. A parameter of the literal that the package declares a function or a binding under takes `__clos<n>_<name>`. A literal that reads anything else stays, for `OAK-T0401`. The callee, and a function it forwards its parameter to, are functions of the package by scope: a call of a function the body declares under such a name is that function's, and stays. In the callee's clone the calls that find the function parameter become calls of the lifted literal, and one spelled like it under a declaration of the callee's own does not. |
+| The operator rewrite (`10-syntax.md` §14) | The name of the function an operator is bound to, where the operator stood. | A binder with that spelling and the operator in its scope takes `__opfn<n>_<name>` before the program is checked, so the checker and the rewrite find the package's function. |
+| The return lowering (`10-syntax.md` §2e) | The statements after a guard, into the arm that falls through. | A binding whose spelling another binding of the body shares takes `return__binding_<n>`. A function declared in those statements is read like any other: its name and its parameters are bindings, and the names its body reads are uses. |
+| Derivation (`83-modules.md` §6.6) | The parameters and locals of a generated helper, into the package. | One that the program declares a function or a binding under takes `__drv_<name>`. |
+| Deferred statements (`10-syntax.md` §4b) | The statement, to the end of its block and before each `break` that leaves the block. | Not held to the rule; see below. |
+
+**The check.** The rule does not rest on the rewrites being right. The
+capturing-literal pass, the inliner and the operator rewrite record, for
+each identifier they write or move, the declaration of the body it must
+find where it now stands, or that it is the package's; and for each
+function they put into a body, that only the names moved with it may find
+it. After the last of them, and before any analysis or backend reads the
+tree, the compiler resolves every body again and holds each record to what
+the scope finds. A difference is an internal error (`OAK-I0001` in
+elaboration, `15-diagnostics.md` §13.1) that names the identifier, the
+rewrite, what the name finds and what it meant: the program the lanes
+would have built says something other than the source, and nothing else
+would report it. The check is no stage: it reads the tree and enters no
+phase, and its failure is reported under elaboration, the rewrites,
+whichever stage the compilation has reached when it runs (type checking
+for `oak vet`, optimization for a build). The record is kept, and the
+check run, by a compilation held to what the code generator lowers
+(§5a): `oak vet` and every build.
+A session and `oak prove` run the same rewrites and keep no record. The
+record is a table of the compilation, keyed by the identifier; a syntax
+node carries nothing for it.
+
+The check sees the names the three rewrites wrote, in the tree every lane
+shares. An instance of a generic function that reads the body it is
+declared in is a function of that body: the checker's copy of the
+template, placed after it in its block (`20-types.md` §11.2). No rewrite
+wrote the names of the copy, and they are looked up where the instance
+stands like any other. Each is held to the record of the name it is a
+copy of, the one with its spelling at its place in the source: it must
+find the declaration that name must find, or the copy of it the instance
+holds. An instance that is a function of the program stands where its
+template stood, at the top of the package, and takes its place there: its
+names are read like the names of any function, and none is held to a
+record. The check does not see a name the checker respells after the
+rewrites (a call of a generic function takes the name of its instance),
+nor the tables a prover or the native lane builds for itself.
+
+**Not settled: what a deferred statement names.** `10-syntax.md` §4b rule
+4 says the statement is evaluated when it runs, and that `defer` is a
+reordering every later phase sees. So the statement's names are looked up
+where it stands after the reordering: at the end of its block, and, for
+each `break` that leaves the block, before that `break`. Every lane agrees,
+since every lane reads the reordered tree. At the end of the block this is
+the rule as written: `defer acc = acc + pick()` before a `pick` declared
+later in the block calls that `pick`. Before a `break` it lets a binder
+that the block itself cannot see decide what the statement reads: with a
+local `h: u32 = 1`, `defer acc = acc + h` and `o ? .Some(h) => { break }`,
+the copy under the arm adds the payload, and the copy at the end of the
+block adds 1. Whether a deferred statement names what its names mean
+where it runs, wherever that is, or what they mean in the block it was
+written in, is open; `compiler/moved_names_test.go` holds the lanes to
+what they do.

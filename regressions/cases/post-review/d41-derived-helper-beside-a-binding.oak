@@ -1,0 +1,30 @@
+// A program may name a binding `v` beside a derived hash: the helper the
+// compiler generates for `derive.hash` has a parameter of its own, which
+// is not the program's to avoid, and the program exits 7. The audit of the
+// compiler's name tables on 2026-12-01 found every lane refusing it,
+// `parameter 'v' already declared in outer scope ... in the code the
+// compiler generated`: the helper is a function of the package and its
+// parameter was spelled `v`.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrite-passes/derive_param_name.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// prove: decided hashes_and_reads
+v: u32 = 7
+
+P: type = struct { x: u8 }
+
+hash_p: (p: P): u64 = derive.hash
+
+f: (): u32 {
+  p := P { x: 1 }
+  hash_p(p) == hash_p(p) ? v | u32(0)
+}
+
+hashes_and_reads: theorem () { f() == u32(7) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

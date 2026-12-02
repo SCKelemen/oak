@@ -1,0 +1,30 @@
+// The twin of d41-inlined-helper-declares-a-function: the same program
+// with the helper's function spelled `second`, a name nothing else has.
+// A name of a body spelled another way is the same program, and it exits
+// 21, as it did on every lane when the audit of 2026-12-01 ran it.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrite-passes/inline_splices_local_fn_control.oak
+// frontend: accept
+// build: exit 21
+// sanitize: clean
+// native: exit 21
+// prove: decided twenty_one
+pub pick: (x: u32, y: u32): u32 = x
+
+inner: (): u32 {
+  second: (x: u32, y: u32): u32 = y
+  second(u32(1), u32(2))
+}
+
+f: (): u32 {
+  a: u32 = inner()
+  b: u32 = pick(u32(1), u32(2))
+  a * u32(10) + b
+}
+
+twenty_one: theorem () { f() == u32(21) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}
