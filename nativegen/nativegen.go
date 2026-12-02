@@ -6127,7 +6127,7 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		}
 		return sp.elem, nil
 	case *ast.InvocationExpression:
-		if member, isSimd := simdCallee(e.Function); isSimd {
+		if member, isSimd := simdCallee(e); isSimd {
 			return g.simdResultType(member, e.Arguments)
 		}
 		if member, isLibrary := libraryMember(e); isLibrary {
@@ -6579,7 +6579,7 @@ func (g *generator) effect(expr ast.Expression) error {
 	if !isCall {
 		return unsupported("an expression statement that is not a call")
 	}
-	if member, isSimd := simdCallee(call.Function); isSimd {
+	if member, isSimd := simdCallee(call); isSimd {
 		r, err := g.simdOp(member, call.Arguments)
 		if err != nil {
 			return err
@@ -7150,7 +7150,7 @@ func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 	case *ast.IndexExpression:
 		return g.element(e)
 	case *ast.InvocationExpression:
-		if member, isSimd := simdCallee(e.Function); isSimd {
+		if member, isSimd := simdCallee(e); isSimd {
 			r, err := g.simdOp(member, e.Arguments)
 			if err != nil {
 				return 0, err
@@ -8432,7 +8432,7 @@ func mentionsFloat(fn *ast.FunctionStatement) bool {
 				found = true
 			}
 		case *ast.InvocationExpression:
-			if _, isSimd := simdCallee(e.Function); isSimd {
+			if _, isSimd := simdCallee(e); isSimd {
 				found = true
 			}
 			if ident, ok := e.Function.(*ast.Identifier); ok && (strings.Contains(ident.Value, "f32") || strings.Contains(ident.Value, "f64") || typechecker.FloatIntrinsicName(ident.Value)) {
@@ -9399,7 +9399,7 @@ func mentionsCall(body ast.Node) bool {
 			if _, isLibrary := libraryMember(call); isLibrary {
 				return // an instruction function is an instruction, not a call
 			}
-			if _, isSimd := simdCallee(call.Function); isSimd {
+			if _, isSimd := simdCallee(call); isSimd {
 				return // a vector operation is an instruction too
 			}
 			if ident, ok := call.Function.(*ast.Identifier); ok {
@@ -10906,9 +10906,15 @@ func Describe(fn *asm.Function) string {
 // names, through the assembler's own parser, so the spelling the checker
 // and encoder see is the units' — and the seam checker's system capability
 // judges every register access as it judges a unit's.
+//
+// A method the checker resolved is the program's, even through a binding
+// spelled arm64 (a binding shadows the library, docs/spec/92-ffi.md section
+// 2): read by the spelling alone, a sum type's method rev32 called on a
+// local arm64 was realized as the instruction, and the verifier, reading the
+// Oak body the same way, proved it.
 func libraryMember(call *ast.InvocationExpression) (string, bool) {
 	access, isAccess := call.Function.(*ast.IndexExpression)
-	if !isAccess || !access.Dot {
+	if !isAccess || !access.Dot || call.ResolvedMethod != "" {
 		return "", false
 	}
 	base, isIdent := access.Left.(*ast.Identifier)

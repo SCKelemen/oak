@@ -69,7 +69,7 @@ func (g *generator) horizontalReduction(stmts []ast.Statement) (horizontalCombin
 	if !ok || len(store.Arguments) != 3 {
 		return no, false
 	}
-	member, ok := simdCallee(store.Function)
+	member, ok := simdCallee(store)
 	if !ok || member != memberName || !isHorizontalZero(store.Arguments[1]) {
 		return no, false
 	}

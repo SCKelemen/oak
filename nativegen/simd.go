@@ -119,10 +119,12 @@ func vecTypeOf(expr ast.Expression) (scalar, bool) {
 	return s, ok
 }
 
-// simdCallee reads `simd.member` in callee position.
-func simdCallee(fn ast.Expression) (member string, ok bool) {
-	access, isAccess := fn.(*ast.IndexExpression)
-	if !isAccess {
+// simdCallee reads `simd.member` in callee position. A method the checker
+// resolved is the program's, even through a binding spelled simd (a binding
+// shadows the library, docs/spec/92-ffi.md section 2; libraryMember).
+func simdCallee(call *ast.InvocationExpression) (member string, ok bool) {
+	access, isAccess := call.Function.(*ast.IndexExpression)
+	if !isAccess || call.ResolvedMethod != "" {
 		return "", false
 	}
 	base, isIdent := access.Left.(*ast.Identifier)
