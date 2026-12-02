@@ -71,3 +71,58 @@ main: (): i32 = f(u32(41)) == u32(42) ? 42 | 1
 		}
 	}
 }
+
+// The element called through a field is evaluated before the argument of
+// the call, whatever the field and the binding are named: the emitted C
+// holds it in a temporary, since C leaves the order of a callee and its
+// arguments open (codegen/sequence.go). Under the local `c`,
+// `c.own[i()](a())` was read by its spelling as the form `c.own[T]`, whose
+// name is no operand, so the element was left in the call and the order of
+// `i()` and `a()` was the C compiler's to choose.
+func TestTheElementOfAFieldNamedLikeACFormIsEvaluatedFirst(t *testing.T) {
+	const program = `
+tick: (log: [*]u32, mark: u32): u32 {
+  log[0] = log[0] * u32(10) + mark
+  mark
+}
+
+one: (x: u32): u32 = x + u32(1)
+
+two: (x: u32): u32 = x + u32(2)
+
+Table: type = struct { own: [2](u32) -> u32, n: u32 }
+
+main: (): i32 {
+  log: [1]u32
+  NAME: Table = Table { own: [one, two], n: u32(2) }
+  got: u32 = NAME.own[tick(span(&log), u32(1)) - u32(1)](tick(span(&log), u32(2)))
+  got != u32(3) ? 2 | (log[0] == u32(12) ? 42 | 3)
+}
+`
+	for _, name := range []string{"t", "c"} {
+		source := strings.ReplaceAll(program, "NAME", name)
+		emitted, err := New().WithSource("order.oak", source).EmitC().Get()
+		if err != nil {
+			t.Errorf("%s.own[i()](a()): %v", name, err)
+			continue
+		}
+		if element := "(*oak__seq_0)(u32) = " + name + ".own.v["; !strings.Contains(emitted, element) || !strings.Contains(emitted, "oak__seq_0( oak__seq_1 )") {
+			t.Errorf("%s.own[i()](a()): the element is not held in a temporary before the argument is evaluated; the lines of the emitted C that name the field:\n%s", name, emittedLinesWith(emitted, name+".own"))
+		}
+		if code, abnormal := buildAndRun(t, "order_"+name, source); abnormal || code != 42 {
+			t.Errorf("%s.own[i()](a()): exit=(%d,%v), want 42", name, code, abnormal)
+		}
+	}
+}
+
+// emittedLinesWith are the lines of an emitted text that hold a word, for a
+// failure's message.
+func emittedLinesWith(text, word string) string {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, word) {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
