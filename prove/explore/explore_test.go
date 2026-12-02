@@ -1022,6 +1022,83 @@ func TestVerifyTraceRejectsTampering(t *testing.T) {
 	}
 }
 
+func TestToTestRunnerArtifactAndWriteRoundTrip(t *testing.T) {
+	src := twoPhaseCommitSource(3, true)
+	model, err := compiler.New().WithSource("tpc3_art.oak", src).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := Explore(model, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cons, ok := res.SafetyByName("consistency")
+	if !ok || cons.Trace == nil {
+		t.Fatal("missing safety trace")
+	}
+
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "sub", "consistency.replay.json")
+	art, err := WriteTestRunnerReplayArtifact(outPath, cons.Trace)
+	if err != nil {
+		t.Fatalf("WriteTestRunnerReplayArtifact: %v", err)
+	}
+	if art.Version != TestRunnerArtifactVersion || art.Engine != TestRunnerEngineVersion || art.InputFormat != ReplayCommandFormat {
+		t.Fatalf("unexpected artifact header: %+v", art)
+	}
+	if art.Test != "PropertyTwoPhase_consistency" || art.Kind != "property" {
+		t.Fatalf("unexpected test identity: %+v", art)
+	}
+	if len(art.Build) != 64 || len(art.Input) != 12*len(cons.Trace.Stem) || art.MaxBytes < len(art.Input) {
+		t.Fatalf("unexpected artifact payload: build_len=%d input_len=%d max_bytes=%d", len(art.Build), len(art.Input), art.MaxBytes)
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("expected written file at %s: %v", outPath, err)
+	}
+
+	// Custom options override defaults cleanly.
+	customBuild := strings.Repeat("ab", 32)
+	custom, err := cons.Trace.ToTestRunnerArtifact(TestRunnerArtifactOptions{
+		TestName:     "PropertyCustomTwoPhase",
+		Build:        customBuild,
+		Signature:    "invariant:9001",
+		TimeoutNanos: 5_000_000_000,
+		Seed:         42,
+	})
+	if err != nil {
+		t.Fatalf("custom ToTestRunnerArtifact: %v", err)
+	}
+	if custom.Test != "PropertyCustomTwoPhase" || custom.Build != customBuild || custom.Signature != "invariant:9001" || custom.TimeoutNanos != 5_000_000_000 || custom.Seed != 42 {
+		t.Fatalf("custom fields not preserved: %+v", custom)
+	}
+
+	// Depth-0 (0 commands) trace produces non-nil empty Input slice and valid artifact.
+	zeroTrace := &ExploreTrace{
+		SchemaVersion: TraceSchemaVersion,
+		Protocol:      "InitFail",
+		Property:      "inv",
+		Kind:          PropertySafety,
+		Verdict:       VerdictRefuted,
+	}
+	zeroArt, err := zeroTrace.ToTestRunnerArtifact()
+	if err != nil || zeroArt.Input == nil || len(zeroArt.Input) != 0 {
+		t.Fatalf("depth-0 artifact: art=%+v err=%v", zeroArt, err)
+	}
+
+	// Reject invalid test names, bad build hex, and >256 commands.
+	if _, err := cons.Trace.ToTestRunnerArtifact(TestRunnerArtifactOptions{TestName: "BadName"}); err == nil {
+		t.Errorf("expected invalid test name rejection")
+	}
+	if _, err := cons.Trace.ToTestRunnerArtifact(TestRunnerArtifactOptions{Build: "not-hex"}); err == nil {
+		t.Errorf("expected invalid build fingerprint rejection")
+	}
+	tooLong := *cons.Trace
+	tooLong.Commands = make([]ReplayCommand, TestRunnerCommandLimit+1)
+	if _, err := tooLong.ToTestRunnerArtifact(); err == nil {
+		t.Errorf("expected >%d commands rejection", TestRunnerCommandLimit)
+	}
+}
+
 // TestFairCycleAgainstBruteForce (MC-21) differentially tests our iterative
 // Tarjan SCC + Emerson-Lei fair-cycle search and lasso reconstruction against
 // an independent brute-force subset checker across 2,000 random directed graphs

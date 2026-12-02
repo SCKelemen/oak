@@ -15,6 +15,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
@@ -219,6 +220,7 @@ type CompiledExplorer struct {
 	cSource         string
 	workDir         string
 	ownWorkDir      bool
+	removeScratch   func()
 	binPath         string
 	compileDuration time.Duration
 }
@@ -237,9 +239,14 @@ func (ce *CompiledExplorer) Close() error {
 	if ce == nil || !ce.ownWorkDir || ce.workDir == "" {
 		return nil
 	}
-	err := os.RemoveAll(ce.workDir)
+	dir := ce.workDir
 	ce.workDir = ""
-	return err
+	if ce.removeScratch != nil {
+		ce.removeScratch()
+		ce.removeScratch = nil
+		return nil
+	}
+	return os.RemoveAll(dir)
 }
 
 // ExploreSource parses, checks, compiles, and explores an Oak protocol source.
@@ -294,8 +301,14 @@ func Compile(model *compiler.SemanticModel, opts Options) (*CompiledExplorer, er
 	}
 
 	var comp compiler.Compilation
-	if model.Tree.Modules != nil && model.Tree.Modules.RootPackage != "" {
-		comp = compiler.New().WithPackageDir(model.Tree.Modules.RootPackage)
+	if model.Tree.Modules != nil && model.Tree.Source.Path != "" {
+		comp = compiler.New().WithPackageDir(model.Tree.Source.Path)
+		for _, sd := range model.Tree.Modules.SourceDirs {
+			if sd.Path == model.Tree.Source.Path && sd.IncludeTests {
+				comp = comp.WithTestFiles(true)
+				break
+			}
+		}
 	} else {
 		path := model.Tree.Source.Path
 		if path == "" {
@@ -310,18 +323,21 @@ func Compile(model *compiler.SemanticModel, opts Options) (*CompiledExplorer, er
 
 	workDir := opts.WorkDir
 	ownWorkDir := false
+	var removeScratch func()
 	if workDir == "" {
 		workDir, err = os.MkdirTemp("", "oak-explore-*")
 		if err != nil {
 			return nil, fmt.Errorf("explore: create temp dir: %w", err)
 		}
 		ownWorkDir = true
+		removeScratch = childproc.Scratch(workDir)
 	} else if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return nil, fmt.Errorf("explore: create work dir %s: %w", workDir, err)
 	}
 	cleanupOnErr := func() {
-		if ownWorkDir {
-			_ = os.RemoveAll(workDir)
+		if removeScratch != nil {
+			removeScratch()
+			removeScratch = nil
 		}
 	}
 
@@ -344,9 +360,12 @@ func Compile(model *compiler.SemanticModel, opts Options) (*CompiledExplorer, er
 	ccArgs := append([]string{}, ccPrefixArgs...)
 	ccArgs = append(ccArgs, "-std=c99", optFlag, "-ffp-contract=off", "-Wno-parentheses-equality", "-o", binPath, cPath, "-lm")
 	cmd := exec.Command(ccPath, ccArgs...)
-	if combined, err := cmd.CombinedOutput(); err != nil {
+	var combined bytes.Buffer
+	cmd.Stdout = &combined
+	cmd.Stderr = &combined
+	if err := childproc.Run(cmd); err != nil {
 		cleanupOnErr()
-		return nil, fmt.Errorf("explore: C compilation failed (%s): %w\n%s", ccPath, err, string(combined))
+		return nil, fmt.Errorf("explore: C compilation failed (%s): %w\n%s", ccPath, err, combined.String())
 	}
 
 	return &CompiledExplorer{
@@ -358,6 +377,7 @@ func Compile(model *compiler.SemanticModel, opts Options) (*CompiledExplorer, er
 		cSource:         cCode,
 		workDir:         workDir,
 		ownWorkDir:      ownWorkDir,
+		removeScratch:   removeScratch,
 		binPath:         binPath,
 		compileDuration: time.Since(start),
 	}, nil
@@ -597,9 +617,12 @@ func (ce *CompiledExplorer) Run(ctx context.Context) (*Result, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err := childproc.Run(cmd)
 	elapsed := time.Since(runStart)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("explore: running compiled explorer for %s cancelled: %w", ce.plan.Spec.Name, ctx.Err())
+		}
 		return nil, fmt.Errorf("explore: running compiled explorer for %s failed: %w\nstderr: %s", ce.plan.Spec.Name, err, stderr.String())
 	}
 

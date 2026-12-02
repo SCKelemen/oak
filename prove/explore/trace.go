@@ -1,9 +1,13 @@
 package explore
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -19,6 +23,17 @@ const TraceSchemaVersion = 1
 // ReplayCommandFormat matches testrunner's typed-command binary encoding
 // (`testrunner/commands.go`), enabling direct replay through compiled lanes.
 const ReplayCommandFormat = "commands-v1-u32x3le"
+
+// TestRunner replay artifact schema constants matching `testrunner/engine.go`,
+// `testrunner/commands.go`, and `testrunner/native.go`.
+const (
+	TestRunnerArtifactVersion     = 1
+	TestRunnerEngineVersion       = "oak-test-v1-splitmix64-choice-bytes"
+	TestRunnerCommandLimit        = 256
+	TestRunnerMaxInputBytes       = 1 << 20
+	DefaultTestRunnerTimeoutNanos = int64(2_000_000_000)
+	DefaultTestRunnerMaxBytes     = 256
+)
 
 // ReplayCommand is the 12-byte (u32x3 little-endian) typed command carrier
 // matching testrunner.Command and derive.test_encode.
@@ -136,10 +151,13 @@ func ParseExploreTrace(data []byte) (*ExploreTrace, error) {
 // `commands-v1-u32x3le` binary format (12 bytes per command).
 func (t *ExploreTrace) EncodeCommands() []byte {
 	cmds := t.Commands
-	if len(cmds) == 0 && len(t.Stem) > 0 {
-		cmds = make([]ReplayCommand, len(t.Stem))
-		for i, s := range t.Stem {
-			cmds[i] = s.Command
+	if len(cmds) == 0 && (len(t.Stem) > 0 || len(t.Cycle) > 0) {
+		cmds = make([]ReplayCommand, 0, len(t.Stem)+len(t.Cycle))
+		for _, s := range t.Stem {
+			cmds = append(cmds, s.Command)
+		}
+		for _, s := range t.Cycle {
+			cmds = append(cmds, s.Command)
 		}
 	}
 	out := make([]byte, 12*len(cmds))
@@ -149,6 +167,264 @@ func (t *ExploreTrace) EncodeCommands() []byte {
 		binary.LittleEndian.PutUint32(out[i*12+8:], c.Value)
 	}
 	return out
+}
+
+// FormatStepSummary renders a concise, deterministic step-by-step summary of
+// the trace's stem (and cycle, when present) suitable for CLI diagnostics.
+func (t *ExploreTrace) FormatStepSummary() string {
+	if t == nil {
+		return ""
+	}
+	formatStep := func(s ActionStep) string {
+		if s.Payload != "" {
+			return fmt.Sprintf("%s(%s)", s.StepName, s.Payload)
+		}
+		return s.StepName
+	}
+	stemParts := make([]string, len(t.Stem))
+	for i, s := range t.Stem {
+		stemParts[i] = formatStep(s)
+	}
+	stemText := strings.Join(stemParts, " -> ")
+	if t.Kind != PropertyLiveness {
+		if stemText == "" {
+			return "<initial state>"
+		}
+		return stemText
+	}
+	if stemText == "" {
+		stemText = "<initial>"
+	}
+	if len(t.Cycle) == 0 {
+		return fmt.Sprintf("stem=[%s], cycle=[stutter]", stemText)
+	}
+	cycleParts := make([]string, len(t.Cycle))
+	for i, s := range t.Cycle {
+		cycleParts[i] = formatStep(s)
+	}
+	return fmt.Sprintf("stem=[%s], cycle=[%s]", stemText, strings.Join(cycleParts, " -> "))
+}
+
+// WriteExploreTrace writes trace as deterministic indented JSON to path,
+// creating parent directories as needed.
+func WriteExploreTrace(path string, trace *ExploreTrace) error {
+	if trace == nil {
+		return fmt.Errorf("explore: nil trace")
+	}
+	encoded, err := trace.MarshalIndentedJSON()
+	if err != nil {
+		return fmt.Errorf("explore: marshal trace: %w", err)
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("explore: create trace directory %s: %w", dir, err)
+		}
+	}
+	if err := os.WriteFile(path, encoded, 0o644); err != nil {
+		return fmt.Errorf("explore: write trace %s: %w", path, err)
+	}
+	return nil
+}
+
+// TestRunnerArtifactOptions configures optional metadata when converting an
+// ExploreTrace into a testrunner-compatible replay artifact.
+type TestRunnerArtifactOptions struct {
+	// TestName overrides the default `Property<Protocol>_<Property>` test name.
+	// Must be a valid testrunner property test identifier (`Property[A-Z_][A-Za-z0-9_]*`).
+	TestName string
+	// Build overrides the default deterministic 64-hex SHA-256 fingerprint.
+	Build string
+	// Signature overrides the default failure signature (`protocol:<proto>:<kind>:<prop>`).
+	Signature string
+	// TimeoutNanos overrides DefaultTestRunnerTimeoutNanos when > 0.
+	TimeoutNanos int64
+	// MaxBytes sets max_bytes (raised to at least max(256, len(Input))).
+	MaxBytes int
+	// Seed records the replay artifact seed metadata (default 1 when 0).
+	Seed uint64
+}
+
+// TestRunnerReplayArtifact matches `testrunner.Artifact` (`testrunner/engine.go`)
+// JSON field-for-field so emitted replay artifacts validate strictly under
+// `json.Decoder.DisallowUnknownFields` and replay cleanly in `oak test`.
+type TestRunnerReplayArtifact struct {
+	InputFormat     string `json:"input_format,omitempty"`
+	TimeoutNanos    int64  `json:"timeout_nanos"`
+	Version         int    `json:"version"`
+	Engine          string `json:"engine"`
+	Test            string `json:"test"`
+	Kind            string `json:"kind"`
+	Build           string `json:"build"`
+	Seed            uint64 `json:"seed"`
+	Attempt         int    `json:"attempt"`
+	MaxBytes        int    `json:"max_bytes"`
+	Sanitize        bool   `json:"sanitize"`
+	Sanitizers      string `json:"sanitizers,omitempty"`
+	Signature       string `json:"signature"`
+	Row             string `json:"row,omitempty"`
+	Input           []byte `json:"input"`
+	HarnessMaxBytes int    `json:"harness_max_bytes,omitempty"`
+}
+
+// MarshalIndentedJSON serializes the testrunner replay artifact as
+// deterministic indented JSON ending with a newline.
+func (a *TestRunnerReplayArtifact) MarshalIndentedJSON() ([]byte, error) {
+	b, err := json.MarshalIndent(a, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// DefaultTestRunnerTestName derives a canonical valid testrunner property test
+// identifier (`Property<Protocol>_<Property>`) from a protocol and property name.
+func DefaultTestRunnerTestName(protocol, property string) string {
+	proto := sanitizeCIdent(protocol)
+	prop := sanitizeCIdent(property)
+	if proto == "" {
+		proto = "Protocol"
+	} else {
+		proto = strings.ToUpper(proto[:1]) + proto[1:]
+	}
+	if prop == "" {
+		return "Property" + proto
+	}
+	return "Property" + proto + "_" + prop
+}
+
+func sanitizeCIdent(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return strings.Trim(b.String(), "_")
+}
+
+func isValidPropertyTestName(name string) bool {
+	if !strings.HasPrefix(name, "Property") || len(name) <= len("Property") {
+		return false
+	}
+	next := name[len("Property")]
+	if next != '_' && (next < 'A' || next > 'Z') {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// ToTestRunnerArtifact converts trace into a testrunner-compatible replay
+// artifact encoding its command sequence in `commands-v1-u32x3le`.
+func (t *ExploreTrace) ToTestRunnerArtifact(opts ...TestRunnerArtifactOptions) (*TestRunnerReplayArtifact, error) {
+	if t == nil {
+		return nil, fmt.Errorf("explore: nil trace")
+	}
+	var o TestRunnerArtifactOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+
+	input := t.EncodeCommands()
+	if len(input)%12 != 0 {
+		return nil, fmt.Errorf("explore: encoded command buffer length %d is not a multiple of 12", len(input))
+	}
+	if nCmds := len(input) / 12; nCmds > TestRunnerCommandLimit {
+		return nil, fmt.Errorf("explore: trace has %d commands, exceeding testrunner command limit %d", nCmds, TestRunnerCommandLimit)
+	}
+
+	testName := o.TestName
+	if testName == "" {
+		testName = DefaultTestRunnerTestName(t.Protocol, t.Property)
+	}
+	if !isValidPropertyTestName(testName) {
+		return nil, fmt.Errorf("explore: invalid testrunner property test name %q (must match Property[A-Z_][A-Za-z0-9_]*)", testName)
+	}
+
+	build := o.Build
+	if build == "" {
+		sum := sha256.Sum256([]byte("oak-explore-replay-v1\n" + t.Protocol + "\n" + string(t.Kind) + "\n" + t.Property + "\n" + t.StateDigest))
+		build = hex.EncodeToString(sum[:])
+	} else {
+		if len(build) != 64 {
+			return nil, fmt.Errorf("explore: invalid build fingerprint length %d (want 64 hex chars)", len(build))
+		}
+		if _, err := hex.DecodeString(build); err != nil {
+			return nil, fmt.Errorf("explore: invalid build fingerprint: %w", err)
+		}
+	}
+
+	sig := o.Signature
+	if sig == "" {
+		sig = fmt.Sprintf("protocol:%s:%s:%s", t.Protocol, t.Kind, t.Property)
+	}
+
+	timeoutNanos := o.TimeoutNanos
+	if timeoutNanos <= 0 {
+		timeoutNanos = DefaultTestRunnerTimeoutNanos
+	}
+
+	seed := o.Seed
+	if seed == 0 {
+		seed = 1
+	}
+
+	maxBytes := o.MaxBytes
+	if maxBytes < DefaultTestRunnerMaxBytes {
+		maxBytes = DefaultTestRunnerMaxBytes
+	}
+	if len(input) > maxBytes {
+		maxBytes = len(input)
+	}
+	if maxBytes > TestRunnerMaxInputBytes {
+		return nil, fmt.Errorf("explore: artifact max_bytes %d exceeds limit %d", maxBytes, TestRunnerMaxInputBytes)
+	}
+
+	return &TestRunnerReplayArtifact{
+		InputFormat:  ReplayCommandFormat,
+		TimeoutNanos: timeoutNanos,
+		Version:      TestRunnerArtifactVersion,
+		Engine:       TestRunnerEngineVersion,
+		Test:         testName,
+		Kind:         "property",
+		Build:        build,
+		Seed:         seed,
+		Attempt:      0,
+		MaxBytes:     maxBytes,
+		Sanitize:     false,
+		Signature:    sig,
+		Input:        input,
+	}, nil
+}
+
+// WriteTestRunnerReplayArtifact converts trace into a testrunner-compatible
+// replay artifact and writes it as deterministic indented JSON to path.
+func WriteTestRunnerReplayArtifact(path string, trace *ExploreTrace, opts ...TestRunnerArtifactOptions) (*TestRunnerReplayArtifact, error) {
+	art, err := trace.ToTestRunnerArtifact(opts...)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := art.MarshalIndentedJSON()
+	if err != nil {
+		return nil, fmt.Errorf("explore: marshal testrunner replay artifact: %w", err)
+	}
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("explore: create replay artifact directory %s: %w", dir, err)
+		}
+	}
+	if err := os.WriteFile(path, encoded, 0o644); err != nil {
+		return nil, fmt.Errorf("explore: write replay artifact %s: %w", path, err)
+	}
+	return art, nil
 }
 
 // DecodeCommands decodes a `commands-v1-u32x3le` binary buffer into ReplayCommands.

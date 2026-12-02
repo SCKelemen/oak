@@ -1,0 +1,25 @@
+// A layout query is written with a type argument, which a call of a
+// function is not, so a function `size_of` with a body and the query each
+// keep their form (docs/spec/83-modules.md section 3.4): `size_of(u32(37))`
+// calls the function, `size_of[u32]()` is 4, and `main` returns 42. The
+// checker read the plain call as the function. The C backend read the
+// callee's spelling and wrote the marker of a query nobody recorded, which
+// the C compiler refused, and the discipline analysis left the call out
+// of the call graph.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrite-passes/discipline_size_of.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_function
+size_of: (n: u32): u32 = n + u32(1)
+
+f: (): u32 = size_of(u32(37)) + size_of[u32]()
+
+calls_the_function: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

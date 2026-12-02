@@ -223,7 +223,10 @@ unqualified identifier in a package means, in this order of *existence* and
 never of precedence (Oak has no shadowing): a local binding or parameter, a
 declaration of the package itself, a name bound by a selective or open
 import, a name of the core prelude when the build splices it (section 9), or
-a compiler builtin. Consequently:
+a compiler builtin. It means nothing else. In particular **a package never
+names a declaration of the package that imports it**, nor of any package it
+does not import: what a package means is the same in every program that
+imports it. Consequently:
 
 - a package may declare, or bind locally, a name that an imported package
   also exports; the two never meet, because the import's is spelled
@@ -249,7 +252,9 @@ the meaning of the call:
 - a top-level binding, a parameter or a local **of function type** is
   called by its name like a function, and is what a call of the name means
   in its scope: in `apply: (len: (u32) -> u32, x: u32): u32 = len(x)` the
-  call is of the parameter;
+  call is of the parameter. So is the binder of an arm whose payload is a
+  function, and it makes no difference how the type was found: after
+  `len := other`, with `other` a function, `len(a)` calls `other`;
 - a binding that holds no function is never called, so it does not take
   the call: after `len: u32 = len(v)`, `len(w)` is still the builtin and
   `len` alone is the binding. The floating-point intrinsics differ, by
@@ -267,7 +272,13 @@ the meaning of the call:
   the storage formats, `int`, `uint`, `ptr`, `uptr`, `byte`, `rune`,
   `string`) are types in scope in every package, and `u8(x)` constructs
   one. A function may not take such a name: the declaration is `OAK-T1003`,
-  in any package.
+  in any package;
+- a refinement is constructed by a call of its name as well, `Small(v)`
+  (`20-types.md` §12), wherever the type is in scope. A function declared
+  in a body hides a function of the package with its name and nothing
+  else (`10-syntax.md` §3), so one under the name of a refinement is
+  `OAK-T1003`: it was accepted and never called, since the construction is
+  read before any scope is asked.
 
 Every stage after the elaborator tells a builtin from a function by the
 spelling of the callee. So the elaborator gives a function of the root
@@ -282,17 +293,74 @@ declared and never called, and before the declaration and after the block
 `len` is the builtin. A layout query's name is taken for
 it whether or not the function has a body. A function declared in a body
 under the name of a primitive type is `OAK-T1003`, as one of a package is.
+The elaborator reads the syntax, so it knows a binding that writes a
+function type or is initialized with a literal. A local whose type is
+inferred and the binder of an arm are functions only to the checker,
+which gives the binder the internal name where it learns the type, and
+with it every use of the name in the binder's scope, before it reads that
+scope: the statements after the local in its block, and the body of the
+arm. A function of the root with a body that is spelled like a layout
+query takes the internal name as well, in its declaration and at every
+use but one: the callee of a query, the name before a type argument in
+`size_of[T]()`, keeps its spelling. Every stage then has a function where
+the program calls one and a query where it asks one.
 A diagnostic, the C symbol (`90-backend.md`, "C identifier mangling"), an
 API snapshot and the Lean extraction name the function as the program
 does.
 
+**A name that only the importing package declares is unbound.** The
+members of the build's root keep the names the program gave them in the
+flat program every later stage reads (section 7), and no other package may
+meet them there. A function, a generic function, a binding, a type, an
+interface, a record shape, a tag schema, a theorem or a foreign function
+that the root declares, and a package names without declaring or importing
+it, is what the same name is where nobody declares it: `OAK-T1001` where a
+value or a callee is named, `OAK-T1002` where a type is, `OAK-T0101` in a
+constraint, and each at the name, in the package's file, under the
+spelling the source has. The position does not matter (a callee, a value,
+an assignment, a borrow, a static initializer, a type, a field's type, a
+type argument, a layout query, a pattern, a constraint, a field's tag),
+nor where the name stands (a body, a generic function, a function declared
+in a body, a theorem). The same holds for the declarations a `*_test.oak`
+file gives the root in a test build (section 2), for a nested module of the
+root, which is a package like any other (section 3.5), for an instance of a
+generic package, whose arguments name what the importer named and whose
+own text names nothing of the importer, and for a standard library
+package. What a package binds itself under such a spelling is its own: a
+parameter, a local, a type parameter, a pattern's binder or a function
+declared in a body may be spelled like a member of the root, as section 7
+says of any local. Where the root holds a binding that is no function
+under the name of a builtin (below), a call of the name in another package
+is the builtin's, and the name read as a value there is unbound. A
+function or a binding of the root that is spelled like a floating-point
+intrinsic (`abs`, `min`, `floor`, ...) takes the intrinsic's name in the
+root, as the rule below says, and in no other package: `abs(x)` in an
+imported package, the standard library's `math` among them, is the
+intrinsic, or a binding of that package. The same holds for a binding of
+the root spelled like a compiler-known library: `c.Int(x)` in an imported
+package is the library's. It holds for the spliced bootstrap library too
+(section 9), which is a package of its own beside the root: under a
+program's `is_nan`, of whatever form, the testing library's `is_nan(a)` is
+the intrinsic, and under a program's `c` its `c.UInt32(id)` is the
+library's. The program's declaration is the program's alone; it is never
+refused for what the library wrote, nor in the library's file.
+
+A variant named by its label alone, where no type is expected, names a
+variant of a sum type of the package that writes it, or of the prelude
+(`30-adts-patterns.md` §2): never of the importing package's, and never of
+a sum type another package keeps private. A sum type of another package is
+reached through the import, as `alias.Type.Variant` or through the type
+its position expects. Uniform call syntax follows the same rule for the
+label after the dot (`10-syntax.md` §13).
+
 An unqualified use of a name that only an imported package declares is
 rejected with `OAK-M0117`, which names the package and the spelling to
 write (`range_fits` → `bytes.range_fits`, or `b.range_fits` under the alias
-`b`). When the name is exported only by a standard library package the
-package does not import, the unbound-name diagnostic names the import to
-add. The diagnostic is advice about an unbound name, never a resolution: it
-is produced only where the name has no meaning.
+`b`), whether or not the root declares a name of that spelling too. When
+the name is exported only by a standard library package the package does
+not import, the unbound-name diagnostic names the import to add. The
+diagnostic is advice about an unbound name, never a resolution: it is
+produced only where the name has no meaning.
 
 `alias.Type.Variant(payload)` and `alias.Type.Variant` construct variants of
 an imported ADT exactly like the unqualified `Type.Variant(payload)` form:
@@ -726,7 +794,13 @@ rule sees it as the type's own package, and a distinct position per node, so
 position-keyed records never alias. This is the same mechanism as tag-driven
 codec derivation (`71-codecs.md`), generalized: Haskell's `deriving` and
 Rust's `#[derive]` without a new syntax axis. Generated helper names carry
-the reserved `__`, so they cannot collide with user identifiers.
+the reserved `__`, so they cannot collide with user identifiers. A helper's
+own parameters and locals (`a`, `b`, `v`, `dst`, `h`, `ok`) are plain
+names, and a helper is a function of the package, where a parameter may
+not be spelled like a declaration in scope (`OAK-T1003`): one that the
+program declares a function or a binding under takes the reserved
+`__drv_<name>`, so that `v: u32 = 7` beside a `derive.hash` is the program
+it reads as (`90-backend.md` §17).
 ### 6.7 Generic packages
 
 A package may declare parameters after its name and is then a template that
@@ -778,6 +852,33 @@ qualified reference in importers to that name; the root package keeps its
 source names, except a function spelled like a compiler builtin, which takes
 the internal name `0fn_<name>` (section 3.4). The type checker, borrow
 checker, discipline analysis, lowering, and backend never see an import.
+A function or a binding of the root that is spelled like a floating-point
+intrinsic or like a compiler-known library (`c`, `arm64`, `simd`) takes
+the internal name too where another package writes the spelling, or where
+the spliced bootstrap library calls the intrinsic or names a member of the
+library: such a name steps aside for a binding wherever a stage finds one
+(`20-types.md` §11.3.5, `92-ffi.md` §2), and under its own name the
+root's would be found from every package and from the library. A file
+compiled alone is the root of its program, and the rule is the same for
+it (`compiler/stdlib.go`).
+
+Because the root keeps its names, they are the one part of the flat program
+that another package's source could spell. So in every package but the
+root, an identifier that is spelled like a member of the root, and that the
+package neither declares nor binds through an import, takes the form
+`0fn_<name>` as well, binders and uses alike, the way a member is renamed:
+it then names what its own function binds under the spelling, and nothing
+where nothing does, which is the unbound name of section 3.4. This does
+not touch the root's declarations, and a package that writes no such
+spelling is elaborated as before; a diagnostic and the emitted C spell the
+name as the source does. Three kinds of identifier keep their spelling, because
+they name nothing in scope: the callee of a call the language defines
+(`len(v)`, a layout query `size_of[T]()`), the field an
+`offset_of[T](field)` query names, and the custody state of an owned
+buffer (`92-ffi.md` §2.8.5). So does the name of a builtin type or a
+compiler-known library, which means the language's in every package, and
+the name of a floating-point intrinsic; where the root declares a
+function or a binding under one of the last two, the root gives it up.
 
 The internal name of declaration `name` in package `path` is
 
@@ -799,8 +900,10 @@ internal package name contains `__` (`mangle_reserved`), so user code can
 never spell — or capture — an internal name. `0fn_<name>` begins with a
 digit, which no identifier does, and has no `__`, so it is neither a user's
 name nor a package member's; so does `0in<n>_<name>`, the name the checker
-keeps a generic function declared inside a body under (`20-types.md`
-§11.2). The suffix reservation likewise
+keeps a generic function declared inside a body under, and
+`0spec_<spelling>`, the name it keeps an instance of a generic function
+under where the instance's spelling holds no package's `__`
+(`20-types.md` §11.2). The suffix reservation likewise
 keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
 internal spelling.
@@ -813,7 +916,9 @@ root. Concretely, the no-shadowing rule (`20-types.md`, "Oak does not allow
 shadowing") is checked against the **declaring package's** scope: a local in
 package `view` may be named `rank` even though the root package exports
 `rank`, and a local inside the standard prelude may be named `maximum` even
-though the program that imports the prelude declares `maximum`. The root
+though the program that imports the prelude declares `maximum`. A use of
+`rank` in `view` that `view` does not bind is an unbound name, and not the
+root's `rank` (section 3.4). The root
 package keeps the whole rule, because everything visible to the root — its
 own declarations and the prelude's unqualified exports — is unqualified
 there. Imported packages' renamed declarations can never collide with a
@@ -953,6 +1058,15 @@ for the fluent byte builder of `buffer`). An identifier written in source
 text is never resolved through it: with `import("bytes")`, neither
 `range_fits` nor `bytes_range_fits` names anything in the importer
 (`OAK-M0117`, section 3.4). Only `import(std)` provides flat names.
+
+**What the spliced library names.** The spliced text is a package of its
+own for scope (section 7): it names its own declarations and the
+language's builtins, and never a declaration of the program. A float
+intrinsic it calls (`is_nan` in the testing library) and a compiler-known
+library it names a member of (`c` there, `simd` in the flat prelude) are
+the language's whatever the program declares under those names, as a
+function, a generic function or a binding (section 3.4); such a
+declaration reserves nothing and is no conflict.
 
 **What the core prelude reserves.** The core prelude is spliced unqualified
 into any program that loads a library package, so its declarations are in

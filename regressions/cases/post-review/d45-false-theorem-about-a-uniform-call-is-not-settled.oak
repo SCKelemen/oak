@@ -1,0 +1,20 @@
+// The twin of d45-uniform-call-of-a-name-the-library-takes with a false
+// theorem: `x.is_nan()` is the file's function, which is true of every
+// number, so `the_intrinsics` is never settled. Found after the review,
+// with its twin: a prover that took the label for the intrinsic would
+// decide it.
+// finding: library-language-requests-2026-11 D45
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: refuted|open the_intrinsics
+import(testing)
+
+is_nan: (x: f64): Bool = true
+
+through: (x: f64): Bool = x.is_nan()
+
+the_intrinsics: theorem () { !through(0.5) && test_ulp_distance_f64(1.0, 2.0) != u64(0) }
+
+main: (): i32 = (through(0.5) && is_nan(0.5) && test_ulp_distance_f64(1.0, 1.0) == u64(0) && test_ulp_distance_f64(1.0, 2.0) != u64(0)) ? 42 | 1

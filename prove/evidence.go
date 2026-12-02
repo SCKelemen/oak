@@ -304,7 +304,7 @@ func ProduceEvidence(source compiler.SourceText, property string, options Synthe
 }
 
 func ReplayEvidence(source compiler.SourceText, property string, e Evidence, cases int, oak EvidenceLRATChecker) (Result, error) {
-	r := Result{Name: property, Status: Open}
+	r := Result{Name: property, Status: Open, EvidenceClass: EvidenceNone}
 	if e.Version < 1 || e.Version > currentEvidenceVersion || e.SourceSHA256 != digest(source.Text) || e.Property != property {
 		return r, fmt.Errorf("evidence does not match the source and requested theorem")
 	}
@@ -341,6 +341,7 @@ func ReplayEvidence(source compiler.SourceText, property string, e Evidence, cas
 				return r, err
 			}
 			r.Status, r.Detail = Refuted, "replayed violation at "+state
+			r.EvidenceClass, r.Certified = EvidenceCounterexample, true
 			return r, nil
 		}
 		if e.Trace != nil {
@@ -350,6 +351,7 @@ func ReplayEvidence(source compiler.SourceText, property string, e Evidence, cas
 			return r, err
 		}
 		r.Status, r.Detail = Decided, fmt.Sprintf("checked closure of %d reachable states", len(e.Tree)+1)
+		r.EvidenceClass, r.Certified = EvidenceReachableClosure, true
 		return r, nil
 	default:
 		return r, fmt.Errorf("unknown evidence kind %q", e.Kind)
@@ -373,10 +375,17 @@ func ReplayEvidence(source compiler.SourceText, property string, e Evidence, cas
 				return r, err
 			}
 			r.Status, r.Detail = Refuted, "replayed source counterexample "+witness
+			r.EvidenceClass, r.Certified = EvidenceCounterexample, true
 			return r, nil
 		}
 	}
 	r.Status, r.Detail = Decided, fmt.Sprintf("checked %s proof (%d obligations)", e.Kind, len(formulas))
+	if e.Kind == "induction" {
+		r.EvidenceClass = EvidenceInduction
+	} else {
+		r.EvidenceClass = EvidenceLRATCertificate
+	}
+	r.Certified = true
 	return r, nil
 }
 

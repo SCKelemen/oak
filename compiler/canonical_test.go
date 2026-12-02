@@ -33,7 +33,9 @@ main: (): i32 {
 	var specialized *ast.FunctionStatement
 	for _, statement := range model.Tree.Root.Statements {
 		function, ok := statement.(*ast.FunctionStatement)
-		if ok && function.Name != nil && strings.HasPrefix(function.Name.Value, "canonical_") {
+		// An instance is named by its spelling behind a prefix no program
+		// writes (ast.InstanceName).
+		if ok && function.Name != nil && strings.HasPrefix(ast.SourceSpelling(function.Name.Value), "canonical_") {
 			specialized = function
 			break
 		}
@@ -48,7 +50,8 @@ main: (): i32 {
 
 	found := false
 	for _, remark := range model.Optimizations.Remarks {
-		if remark.Transform != OptimizationCanonicalBool || remark.Function != specialized.Name.Value {
+		// A remark names the function as a message does, by its spelling.
+		if remark.Transform != OptimizationCanonicalBool || remark.Function != ast.SourceSpelling(specialized.Name.Value) {
 			continue
 		}
 		found = true
@@ -57,7 +60,7 @@ main: (): i32 {
 		}
 	}
 	if !found {
-		t.Fatalf("no canonicalization remark for %s: %+v", specialized.Name.Value, model.Optimizations.Remarks)
+		t.Fatalf("no canonicalization remark for %s: %+v", ast.SourceSpelling(specialized.Name.Value), model.Optimizations.Remarks)
 	}
 }
 

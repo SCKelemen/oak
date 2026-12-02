@@ -1,5 +1,7 @@
 package typechecker
 
+import "github.com/SCKelemen/oak/ast"
+
 // FunctionInstantiation reports the template a specialized function was
 // instantiated from and its argument atoms, by the function's symbol
 // (`f1_u64` is f1 at u64; an argument that is an instance of a generic
@@ -15,4 +17,13 @@ func (tc *TypeChecker) FunctionInstantiation(symbol string) (Instantiation, bool
 	}
 	inst, known := tc.specializationNames[symbol]
 	return inst, known
+}
+
+// InstantiatedFunction reports whether fn is the declaration the checker
+// made for a specialization of a generic function: a function of the
+// program, or one of the body its template is declared in
+// (local_instances.go). Its syntax is a copy of the template's, and each
+// token of it holds the place of the token it was copied from.
+func (tc *TypeChecker) InstantiatedFunction(fn *ast.FunctionStatement) bool {
+	return fn != nil && fn.Name != nil && tc.functionInstantiations[fn.Name.Value] == fn
 }

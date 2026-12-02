@@ -60,17 +60,41 @@ var closureScalarTypes = map[string]bool{
 // specializeCapturingLiterals rewrites every call in the program that fits
 // the shape above. It appends the lifted literals and specialized callees
 // to the program; the counter keeps their names distinct and deterministic.
-func specializeCapturingLiterals(program *ast.Program) {
+//
+// What the pass moves keeps its meaning (moved_names.go,
+// docs/spec/90-backend.md section 17). A literal bound to a local moves to
+// its use only when every name it reads finds there what it found at the
+// binding: in `o ? .Some(k) => apply(g, 1)` the literal `g` that read the
+// parameter `k` would read the arm's binder, so the binder takes a
+// spelling of the compiler's first. A literal is lifted only when every
+// name it reads from the body around it is a capture the call passes, or
+// a function declared in that body which reads nothing of the body
+// itself: the lifted function stands in the package, where a binder or a
+// local of the body is out of scope and the spelling finds a declaration
+// of the package or none, and such a function moves to the package with
+// the literal that calls it. A literal that fails either stays where it
+// is, for the checker's OAK-T0401.
+func specializeCapturingLiterals(program *ast.Program, moved *movedNames) {
 	if program == nil {
 		return
 	}
 	functions := map[string]*ast.FunctionStatement{}
 	types := captureTypes{adts: map[string]*ast.ADTType{}}
+	// declared is the names a parameter of a function of the package may
+	// not take (OAK-T1003): its functions and its bindings.
+	declared := map[string]bool{}
 	for _, stmt := range program.Statements {
 		switch d := stmt.(type) {
 		case *ast.FunctionStatement:
 			if d.Name != nil {
 				functions[d.Name.Value] = d
+				if d.Receiver == nil {
+					declared[d.Name.Value] = true
+				}
+			}
+		case *ast.VariableDeclaration:
+			if d.Name != nil {
+				declared[d.Name.Value] = true
 			}
 		case *ast.ADTType:
 			if d.Name != nil {
@@ -80,6 +104,7 @@ func specializeCapturingLiterals(program *ast.Program) {
 	}
 	var added []ast.Statement
 	counter := 0
+	renamed := 0
 	for _, stmt := range program.Statements {
 		enclosing, ok := stmt.(*ast.FunctionStatement)
 		if !ok || enclosing.Body == nil || enclosing.ExternSymbol != "" {
@@ -89,18 +114,26 @@ func specializeCapturingLiterals(program *ast.Program) {
 		if len(candidates) == 0 {
 			continue
 		}
-		inlineBoundLiterals(enclosing, candidates)
+		site := &literalSite{enclosing: enclosing, moved: moved, renamed: &renamed, declared: declared}
+		inlineBoundLiterals(site, candidates)
 		_ = transformSyntax(reflect.ValueOf(&enclosing.Body).Elem(), func(e ast.Expression) (ast.Expression, error) {
 			call, ok := e.(*ast.InvocationExpression)
 			if !ok {
 				return e, nil
 			}
-			if clones, ok := specializeCall(call, functions, candidates, counter); ok {
+			if clones, ok := specializeCall(call, functions, candidates, counter, site); ok {
 				added = append(added, clones...)
 				counter++
 			}
 			return call, nil
 		})
+		// A function of the body that a lifted literal calls is a function
+		// of the package from here on, under the spelling the pass gave it
+		// and every name that meant it.
+		for _, fn := range site.hoisted {
+			removeStatement(enclosing.Body, fn)
+			added = append(added, fn)
+		}
 	}
 	program.Statements = append(program.Statements, added...)
 }
@@ -332,7 +365,8 @@ func (ct captureTypes) enclosingCaptures(fn *ast.FunctionStatement) map[string]a
 // the function, so the value captured at the call is the value that was in
 // scope at the binding. A local that fails a condition is left alone and
 // the checker's OAK-T0401 names its captures at the binding.
-func inlineBoundLiterals(fn *ast.FunctionStatement, candidates map[string]ast.Expression) {
+func inlineBoundLiterals(site *literalSite, candidates map[string]ast.Expression) {
+	fn := site.enclosing
 	var bound []*ast.VariableDeclaration
 	walkStatements(fn.Body, func(s ast.Statement) {
 		decl, ok := s.(*ast.VariableDeclaration)
@@ -359,7 +393,7 @@ func inlineBoundLiterals(fn *ast.FunctionStatement, candidates map[string]ast.Ex
 			continue
 		}
 		mentions, asArgument := 0, 0
-		var site *ast.InvocationExpression
+		var call *ast.InvocationExpression
 		position := -1
 		_ = transformSyntax(reflect.ValueOf(&fn.Body).Elem(), func(e ast.Expression) (ast.Expression, error) {
 			switch x := e.(type) {
@@ -371,7 +405,7 @@ func inlineBoundLiterals(fn *ast.FunctionStatement, candidates map[string]ast.Ex
 				for i, arg := range x.Arguments {
 					if id, ok := arg.(*ast.Identifier); ok && id.Value == name {
 						asArgument++
-						site, position = x, i
+						call, position = x, i
 					}
 				}
 			}
@@ -380,11 +414,18 @@ func inlineBoundLiterals(fn *ast.FunctionStatement, candidates map[string]ast.Ex
 		// The declaration's own name is not visited (VariableDeclaration.Name
 		// is an *Identifier field, not an Expression), so the count is the
 		// uses alone.
-		if mentions != 1 || asArgument != 1 || site == nil {
+		if mentions != 1 || asArgument != 1 || call == nil {
 			continue
 		}
-		site.Arguments[position] = lit
+		// The literal reads its names where it is bound, and the one
+		// mention must be of this local: a name is a use of the declaration
+		// its scope finds, not of the one that shares its spelling.
+		if !site.carry(decl, lit, call.Arguments[position]) {
+			continue
+		}
+		call.Arguments[position] = lit
 		removeStatement(fn.Body, decl)
+		site.scopes = nil
 	}
 }
 
@@ -400,9 +441,22 @@ func removeStatement(node ast.Node, target ast.Statement) {
 			}
 			if block, ok := v.Interface().(*ast.BlockStatement); ok {
 				kept := block.Statements[:0]
-				for _, s := range block.Statements {
+				for i, s := range block.Statements {
 					if s != target {
 						kept = append(kept, s)
+						continue
+					}
+					// The block counts its statements where a deferred one
+					// was written and where the deferred ones begin
+					// (ast.BlockStatement); both are counts of what is left.
+					at := len(kept)
+					if i < block.DeferredFrom {
+						block.DeferredFrom--
+					}
+					for j, registered := range block.DeferredAt {
+						if registered > at {
+							block.DeferredAt[j]--
+						}
 					}
 				}
 				block.Statements = kept
@@ -458,7 +512,7 @@ func walkStatements(node ast.Node, visit func(ast.Statement)) {
 // append to the program. Several capturing literals in one call are
 // specialized together: each is lifted, the captures are the union, and
 // the callee's clone drops every literal-bearing parameter.
-func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.FunctionStatement, candidates map[string]ast.Expression, counter int) ([]ast.Statement, bool) {
+func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.FunctionStatement, candidates map[string]ast.Expression, counter int, site *literalSite) ([]ast.Statement, bool) {
 	calleeIdent, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent {
 		return nil, false
@@ -494,17 +548,99 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 	if len(literals) == 0 {
 		return nil, false
 	}
+	positions := make([]int, 0, len(literals))
+	for position := range literals {
+		positions = append(positions, position)
+	}
+	sort.Ints(positions)
+
+	// What each literal reads from the body around it, as the scope finds
+	// it where the literal stands (and, for a literal that was bound to a
+	// local, as it was found where the literal was written). A capture is
+	// passed by the call. Any other name is read by the lifted function in
+	// the package, so it must be the package's there too: a binder of the
+	// body under that spelling, an arm's, a quantifier's, another
+	// literal's, a local that is no capture, would be left behind and the
+	// spelling would find a declaration of the package or none. A function
+	// declared in the body goes with the literal when it can.
+	free := map[int][]readName{}
+	meant := map[string]any{}
+	var called []*ast.FunctionStatement
+	repairs := site.moved.repairs(passClosures)
+	at := site.scope(call)
+	// The callee is a function of the package (the shape has no other):
+	// under a function the body declares with its name, the call is of
+	// that function, and is not to be turned into a call of a clone of the
+	// package's.
+	if repairs && at.find(calleeIdent.Value) != nil {
+		return nil, false
+	}
+	for _, position := range positions {
+		names := namesOf(literals[position], at)
+		for i, id := range names.uses {
+			found := names.found[i]
+			if names.inside[found] {
+				continue
+			}
+			if _, typeParameter := found.(*ast.TypeParameter); typeParameter {
+				continue // a specialization of the function has it
+			}
+			read := readName{id: id, binder: found, capture: slices.Contains(literalNames[position], id.Value)}
+			if recorded, wasMoved := site.moved.meant(id); wasMoved {
+				read.binder = recorded
+			}
+			if read.capture {
+				// The call passes the value at the type the name is
+				// declared with as a parameter or a local of the function,
+				// so that declaration is what the literal must have read.
+				// The binder of an arm spelled like it has a type of its
+				// own: `.Some8(k)` over a u8, under a parameter `k: u32`,
+				// was passed as a u32 and `k + k` no longer wrapped.
+				if repairs && !site.captures(found) {
+					return nil, false
+				}
+				if _, seen := meant[id.Value]; !seen {
+					meant[id.Value] = read.binder
+				}
+			} else if declared, isFunction := found.(*ast.FunctionStatement); isFunction {
+				if !slices.Contains(called, declared) {
+					called = append(called, declared)
+				}
+			} else if found != nil && repairs {
+				return nil, false
+			}
+			free[position] = append(free[position], read)
+		}
+	}
+	var moving []*ast.FunctionStatement
+	if repairs {
+		for _, declared := range called {
+			if !site.closed(declared, at, &moving) {
+				return nil, false
+			}
+		}
+		for _, declared := range moving {
+			site.hoist(declared)
+		}
+		// A parameter of a literal may be spelled like a declaration of
+		// the package, and a parameter of a function of the package may
+		// not (OAK-T1003): the lifted function would be refused for a name
+		// the program wrote where it may.
+		for _, position := range positions {
+			for _, param := range literals[position].Parameters {
+				if param != nil && param.Name != nil && site.declared[param.Name.Value] {
+					site.rename(param, "__clos")
+				}
+			}
+		}
+	}
+
 	captures := make([]string, 0, len(captureSet))
 	for name := range captureSet {
 		captures = append(captures, name)
 	}
 	sort.Strings(captures)
 
-	positions := make([]int, 0, len(literals))
-	for position := range literals {
-		positions = append(positions, position)
-	}
-	sort.Ints(positions)
 	spec := &specialization{
 		functions:  functions,
 		candidates: candidates,
@@ -524,14 +660,32 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 			litName = fmt.Sprintf("0clos_lit_%d_%d", counter, n)
 		}
 		mapping[position] = litName
-		spec.added = append(spec.added, &ast.FunctionStatement{
+		lifted := &ast.FunctionStatement{
 			Token:      literal.Token,
 			EndToken:   literal.Token,
 			Name:       spec.ident(litName),
 			Parameters: append(append([]*ast.FunctionParameter{}, literal.Parameters...), spec.captureParams(literalNames[position])...),
 			ReturnType: literal.ReturnType,
 			Body:       &ast.BlockExpression{Token: literal.Token, Block: literal.Body},
-		})
+		}
+		spec.added = append(spec.added, lifted)
+		site.moved.touch(lifted)
+		// In the lifted function a capture is the parameter of its name,
+		// and every other name the literal read is the package's, a
+		// function that moved there with it included.
+		for _, read := range free[position] {
+			binder := read.binder
+			if read.capture {
+				for _, param := range lifted.Parameters[len(literal.Parameters):] {
+					if param.Name.Value == read.id.Value {
+						binder = param
+					}
+				}
+			} else if declared, isFunction := binder.(*ast.FunctionStatement); isFunction && slices.Contains(site.hoisted, declared) {
+				binder = nil
+			}
+			site.moved.record(passClosures, read.id, binder)
+		}
 	}
 
 	cloneName := spec.cloneOf(callee, mapping)
@@ -545,10 +699,199 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 		}
 	}
 	for _, name := range captures {
-		args = append(args, spec.ident(name))
+		// The captured value is read at the call, under the name the
+		// literal read it by.
+		written := spec.ident(name)
+		site.moved.record(passClosures, written, meant[name])
+		args = append(args, written)
 	}
 	call.Arguments = args
+	site.moved.touch(site.enclosing)
 	return spec.added, true
+}
+
+// literalSite is the function a call with a capturing literal stands in.
+type literalSite struct {
+	enclosing *ast.FunctionStatement
+	moved     *movedNames
+	// scopes is the scope each expression of the body stands in, resolved
+	// when the first capturing literal is met (a function with none pays
+	// nothing) and again after the pass has changed what the body binds.
+	scopes map[ast.Expression]*nameScope
+	// renamed counts, across the program, the binders the pass has given a
+	// spelling of its own.
+	renamed *int
+	// hoisted are the functions declared in this body that go to the
+	// package with a lifted literal; they leave the body when it has been
+	// walked.
+	hoisted []*ast.FunctionStatement
+	// types is the names of the types the body declares, which a function
+	// of the package cannot name; nil until it is asked for.
+	types map[string]bool
+	// declared is the names the package declares.
+	declared map[string]bool
+}
+
+// captures reports whether a binder is one whose value a call can pass
+// under its declared type: a parameter of the function, or a local.
+func (site *literalSite) captures(binder any) bool {
+	switch b := binder.(type) {
+	case *ast.VariableDeclaration:
+		return true
+	case *ast.FunctionParameter:
+		return slices.Contains(site.enclosing.Parameters, b)
+	}
+	return false
+}
+
+// scope returns the scope an expression of the body stands in.
+func (site *literalSite) scope(e ast.Expression) *nameScope {
+	if site.scopes == nil {
+		site.scopes = scopesOf(site.enclosing)
+	}
+	return site.scopes[e]
+}
+
+// carry reports whether the literal a local is bound to may stand where
+// the local is passed, and makes it so where it can. Every name the
+// literal reads from the body must find at the argument the binder it
+// found at the binding. A binder that stands in the way and may be spelled
+// like a name already in scope (the binder of an arm or of a quantifier, a
+// parameter of another literal, a function declared in between) takes a
+// spelling of the compiler's, with the names that mean it, and is in the
+// way no more. Anything else in the way is a declaration the checker
+// refuses, and the literal stays for the checker to refuse with it.
+func (site *literalSite) carry(decl *ast.VariableDeclaration, lit *ast.FunctionLiteral, argument ast.Expression) bool {
+	repairs := site.moved.repairs(passClosures)
+	for round := 0; round < 64; round++ {
+		landing := site.scope(argument)
+		if repairs && landing.find(decl.Name.Value) != any(decl) {
+			return false
+		}
+		names := namesOf(lit, site.scope(lit))
+		var hiding []any
+		for i, id := range names.uses {
+			found := names.found[i]
+			if names.inside[found] || !repairs {
+				continue
+			}
+			there := landing.entry(id.Value)
+			switch {
+			case there == nil && found == nil, there != nil && there.binder == found:
+			case there != nil && there.hides:
+				if !slices.Contains(hiding, there.binder) {
+					hiding = append(hiding, there.binder)
+				}
+			default:
+				return false
+			}
+		}
+		if len(hiding) == 0 {
+			for i, id := range names.uses {
+				if !names.inside[names.found[i]] {
+					site.moved.record(passClosures, id, names.found[i])
+				}
+			}
+			site.moved.touch(site.enclosing)
+			return true
+		}
+		for _, binder := range hiding {
+			site.rename(binder, "__clos")
+		}
+	}
+	return false
+}
+
+// rename gives a binder of the body a spelling of the compiler's.
+func (site *literalSite) rename(binder any, stem string) {
+	*site.renamed++
+	renameBinder(site.enclosing, binder, fmt.Sprintf("%s%d_", stem, *site.renamed))
+	site.scopes = nil
+}
+
+// closed reports whether a function declared in the body can stand in the
+// package, and adds it to moving with the functions of the body it calls
+// in turn: it reads nothing of the body but itself and such functions
+// (docs/spec/60-effects-allocation.md section 11: what a declared function
+// may read on every lane), it is a plain function, and it names no type
+// the body declares. at is a scope the function is visible in.
+func (site *literalSite) closed(fn *ast.FunctionStatement, at *nameScope, moving *[]*ast.FunctionStatement) bool {
+	if slices.Contains(site.hoisted, fn) || slices.Contains(*moving, fn) {
+		return true
+	}
+	if site.types == nil {
+		site.types = map[string]bool{}
+		walkStatements(site.enclosing.Body, func(s ast.Statement) {
+			if declared, declaresType := s.(*ast.ADTType); declaresType && declared.Name != nil {
+				site.types[declared.Name.Value] = true
+			}
+		})
+	}
+	// A generic function holds no declaration yet (OAK-T1007), and is not
+	// to hold one by losing it here.
+	if len(site.enclosing.TypeParams) != 0 || !specializable(fn) || fn.Operator != "" || fn.ExportSymbol != "" || len(fn.Dispatch) != 0 {
+		return false
+	}
+	if len(site.types) != 0 {
+		named := false
+		walkSyntax(reflect.ValueOf(fn), func(node any) bool {
+			if id, isName := node.(*ast.Identifier); isName && site.types[id.Value] {
+				named = true
+			}
+			return !named
+		})
+		if named {
+			return false
+		}
+	}
+	var declared *nameScope
+	for scope := at; scope != nil; scope = scope.parent {
+		if scope.binder == any(fn) {
+			declared = scope
+			break
+		}
+	}
+	if declared == nil {
+		return false
+	}
+	*moving = append(*moving, fn)
+	closed := true
+	inside := map[any]bool{}
+	walk := nameWalk{
+		use: func(id *ast.Identifier, scope *nameScope, callee bool) {
+			found := scope.find(id.Value)
+			if found == nil || inside[found] || !closed {
+				return
+			}
+			if other, isFunction := found.(*ast.FunctionStatement); isFunction && site.closed(other, scope, moving) {
+				return
+			}
+			closed = false
+		},
+		bound: func(binder any) { inside[binder] = true },
+	}
+	walk.function(fn, declared)
+	return closed
+}
+
+// hoist names a function of the body for the package: it and every name
+// that means it take a spelling no program writes, and the function leaves
+// the body when the body has been walked.
+func (site *literalSite) hoist(fn *ast.FunctionStatement) {
+	if slices.Contains(site.hoisted, fn) {
+		return
+	}
+	site.rename(fn, "0clos_fn_")
+	site.hoisted = append(site.hoisted, fn)
+}
+
+// readName is one name a literal reads from the body around it.
+type readName struct {
+	id *ast.Identifier
+	// binder is what the name meant where the literal was written; nil for
+	// a name of the package.
+	binder  any
+	capture bool
 }
 
 // specializable reports whether a callee may be cloned: a top-level Oak
@@ -632,6 +975,16 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 	clone := cloneSyntax(reflect.ValueOf(callee)).Interface().(*ast.FunctionStatement)
 	clone.Name = s.ident(cloneName)
 	clone.Exported, clone.Opaque = false, false
+	// A call through one of the parameters is a name that finds that
+	// parameter, not one that is spelled like it: under a function the
+	// callee declares with the parameter's name, `g(x)` calls that
+	// function (docs/spec/90-backend.md section 17).
+	replaced := map[any]bool{}
+	for position := range mapping {
+		replaced[clone.Parameters[position]] = true
+	}
+	found := bodyBinders(clone)
+	means := func(id *ast.Identifier) bool { return replaced[found[id]] }
 	params := make([]*ast.FunctionParameter, 0, len(clone.Parameters)+len(s.captures))
 	for i, p := range clone.Parameters {
 		if _, dropped := mapping[i]; !dropped {
@@ -648,7 +1001,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 		if !isHead {
 			return e, nil
 		}
-		if litName, direct := byName[head.Value]; direct {
+		if litName, direct := byName[head.Value]; direct && means(head) {
 			inner.Function = s.ident(litName)
 			for _, name := range s.captures {
 				inner.Arguments = append(inner.Arguments, s.ident(forwardedCapture(name)))
@@ -660,7 +1013,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 		// captures instead.
 		forwarded := map[int]string{}
 		for i, arg := range inner.Arguments {
-			if id, ok := arg.(*ast.Identifier); ok {
+			if id, ok := arg.(*ast.Identifier); ok && means(id) {
 				if litName, isParam := byName[id.Value]; isParam {
 					forwarded[i] = litName
 				}
@@ -670,7 +1023,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 			return e, nil
 		}
 		target := s.functions[head.Value]
-		if target == nil {
+		if target == nil || found[head] != nil {
 			return e, nil
 		}
 		inner.Function = s.ident(s.cloneOf(target, forwarded))
@@ -713,25 +1066,30 @@ func parameterFlowsIntoCalls(callee *ast.FunctionStatement, position int, functi
 		return true
 	}
 	visiting[key] = true
-	name := param.Name.Value
+	// The mentions are the names that find the parameter, by scope: one
+	// spelled like it under a binder of the body is no mention of it. And
+	// a forward is to a function of the package: a name the body binds, a
+	// function it declares under the name of one, is not that function.
+	found := bodyBinders(callee)
+	means := func(id *ast.Identifier) bool { return found[id] == any(param) }
 	mentions, accounted := 0, 0
 	ok := true
 	body := callee.Body
 	_ = transformSyntax(reflect.ValueOf(&body).Elem(), func(e ast.Expression) (ast.Expression, error) {
 		switch x := e.(type) {
 		case *ast.Identifier:
-			if x.Value == name {
+			if means(x) {
 				mentions++
 			}
 		case *ast.InvocationExpression:
-			if head, isHead := x.Function.(*ast.Identifier); isHead && head.Value == name {
+			if head, isHead := x.Function.(*ast.Identifier); isHead && means(head) {
 				accounted++
 				return e, nil
 			}
 			forwards := 0
 			forwardAt := -1
 			for i, arg := range x.Arguments {
-				if id, isIdent := arg.(*ast.Identifier); isIdent && id.Value == name {
+				if id, isIdent := arg.(*ast.Identifier); isIdent && means(id) {
 					forwards++
 					forwardAt = i
 				}
@@ -740,7 +1098,7 @@ func parameterFlowsIntoCalls(callee *ast.FunctionStatement, position int, functi
 				return e, nil
 			}
 			var target *ast.FunctionStatement
-			if head, isHead := x.Function.(*ast.Identifier); isHead {
+			if head, isHead := x.Function.(*ast.Identifier); isHead && found[head] == nil {
 				target = functions[head.Value]
 			}
 			if forwards != 1 || target == nil || len(target.Parameters) != len(x.Arguments) ||
@@ -753,6 +1111,20 @@ func parameterFlowsIntoCalls(callee *ast.FunctionStatement, position int, functi
 		return e, nil
 	})
 	return ok && mentions > 0 && mentions == accounted
+}
+
+// bodyBinders resolves a function of the package and returns, for each name
+// of its body that a declaration of the body binds, that declaration. A
+// name it does not hold is the package's.
+func bodyBinders(fn *ast.FunctionStatement) map[*ast.Identifier]any {
+	found := map[*ast.Identifier]any{}
+	walk := nameWalk{use: func(id *ast.Identifier, scope *nameScope, callee bool) {
+		if binder := scope.find(id.Value); binder != nil {
+			found[id] = binder
+		}
+	}}
+	walk.function(fn, nil)
+	return found
 }
 
 // literalCaptures returns the candidate names the literal reads without
