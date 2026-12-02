@@ -1159,6 +1159,10 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	tc.kernels = map[string]bool{}
 	for _, stmt := range program.Statements {
 		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Kernel && fn.Name != nil {
+			if len(fn.TypeParams) > 0 {
+				tc.addError(fn.Name, "kernel %s cannot declare type or const parameters; declare it at concrete types (region parameters are allowed)", fn.Name.Value)
+				continue
+			}
 			tc.kernels[fn.Name.Value] = true
 		}
 	}
@@ -1381,6 +1385,10 @@ func (tc *TypeChecker) recordOperatorLaws(fn *ast.FunctionStatement, typeName st
 	who := fn.Name.Value
 	if fn.Operator != "" {
 		who = fmt.Sprintf("operator(%s) %s", fn.Operator, fn.Name.Value)
+	}
+	if len(fn.TypeParams) > 0 {
+		tc.addError(fn.Name, "%s: laws clauses are not supported on generic functions; declare laws on a concrete function", who)
+		return
 	}
 	sameParams := len(fn.Parameters) == 2 && fn.Parameters[0] != nil && fn.Parameters[1] != nil &&
 		fn.Parameters[0].Type != nil && fn.Parameters[1].Type != nil &&
@@ -7049,14 +7057,17 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 			if arrayType, ok := expected.(*ArrayType); ok {
 				// [] is syntactic sugar for []Type{} - set the type on the AST node
 				// Create the type expression for []Type
-				elementTypeIdent := &ast.Identifier{
-					Token: expr.Token,
-					Value: arrayType.ElementType.String(),
+				elementTypeExpr := declarationAnnotation(arrayType.ElementType, expr.Token)
+				if elementTypeExpr == nil {
+					elementTypeExpr = &ast.Identifier{
+						Token: expr.Token,
+						Value: arrayType.ElementType.String(),
+					}
 				}
 				// Create IndexExpression for []Type (empty index means slice)
 				sliceTypeExpr := &ast.IndexExpression{
 					TypeForm: ast.IndexArrayType, Token: expr.Token,
-					Left:  elementTypeIdent,
+					Left:  elementTypeExpr,
 					Index: &ast.Identifier{Token: expr.Token, Value: ""}, // empty string = slice
 				}
 				expr.Type = sliceTypeExpr
@@ -8223,6 +8234,10 @@ func (tc *TypeChecker) checkDispatchClauses(program *ast.Program) {
 		if len(fn.Dispatch) == 0 {
 			continue
 		}
+		if len(fn.TypeParams) > 0 {
+			tc.addError(fn.Name, "dispatch: %s cannot be generic; target dispatch requires a concrete function", fn.Name.Value)
+			continue
+		}
 		for _, slot := range fn.Dispatch {
 			if slot.Realization != fn.Name.Value {
 				tc.dispatchRealizations[slot.Realization] = true
@@ -8251,6 +8266,10 @@ func (tc *TypeChecker) checkDispatchClauses(program *ast.Program) {
 			realization, isFn := functions[slot.Realization]
 			if !isFn {
 				tc.addError(fn.Name, "dispatch: %s is not a top-level function of this package", slot.Realization)
+				continue
+			}
+			if len(realization.TypeParams) > 0 {
+				tc.addError(fn.Name, "dispatch: realization %s cannot be generic", slot.Realization)
 				continue
 			}
 			if len(realization.Dispatch) != 0 {

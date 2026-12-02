@@ -241,6 +241,11 @@ type CodeGenerator struct {
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
 	emittingBodies bool
+	// fnTypes maps a canonical C function-pointer declarator (with empty
+	// declarator name) to its emitted file-scope typedef name (`oak_0fn_<n>`),
+	// used when a function type stands inside a container ([]fn, [*]fn, [N]fn)
+	// or as a function's return type.
+	fnTypes map[string]string
 	// libraryGlobals names the root package's top-level bindings spelled
 	// like a file-scope declaration of the C library; every variable of
 	// the unit with such a name is escaped (codegen/identifiers.go,
@@ -1091,13 +1096,14 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// (codegen/arrays.go) rather than inside the union.
 	for _, variant := range adt.Variants {
 		if variant.Payload != nil {
-			cg.parsePayloadType(variant.Payload)
 			// A function-typed payload names its operands in the member's
 			// declarator: one defined further down is named ahead of it
 			// (codegen/forward.go).
 			if fn, isFn := variant.Payload.(*ast.FunctionTypeExpression); isFn {
 				cg.declareFunctionOperands(fn)
+				continue
 			}
+			cg.parsePayloadType(variant.Payload)
 		}
 	}
 
@@ -4115,7 +4121,7 @@ func (cg *CodeGenerator) emitTailParamAliases(params []*ast.FunctionParameter, b
 		if !shadowed[i] || param == nil || param.Name == nil {
 			continue
 		}
-		if cg.parseTypeExpression(param.Type) == "void" {
+		if _, isFn := param.Type.(*ast.FunctionTypeExpression); !isFn && cg.parseTypeExpression(param.Type) == "void" {
 			continue
 		}
 		ptrName := fmt.Sprintf("__oak_tail_param_%d", i)
@@ -5788,6 +5794,13 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 		}
 	}
 
+	// Function pointer types in value/container positions ([]fn, [*]fn,
+	// [N]fn, Buffer[fn], or a function return type) take a file-scope typedef
+	// so container structs and helpers never fall through to `void`.
+	if fn, ok := expr.(*ast.FunctionTypeExpression); ok {
+		return cg.functionTypeName(fn)
+	}
+
 	// Handle record types: { field: Type, ... }
 	if _, ok := expr.(*ast.RecordLiteral); ok {
 		// This is a record type definition
@@ -5797,6 +5810,30 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	}
 
 	return "void"
+}
+
+// functionTypeName returns a file-scope C typedef name for a function type,
+// emitting `typedef <ret> (*oak_0fn_<n>)(<params>);` the first time that
+// signature is needed. Direct function parameters, locals, fields, and union
+// payloads continue using cFunctionPointer directly.
+func (cg *CodeGenerator) functionTypeName(fn *ast.FunctionTypeExpression) string {
+	cg.declareFunctionOperands(fn)
+	sig := cg.cFunctionPointer(fn, "")
+	if name, ok := cg.fnTypes[sig]; ok {
+		return name
+	}
+	if cg.emittingBodies {
+		return "OAK_UNSUPPORTED_FUNCTION_TYPE_POSITION"
+	}
+	if cg.fnTypes == nil {
+		cg.fnTypes = make(map[string]string)
+	}
+	name := fmt.Sprintf("oak_0fn_%d", len(cg.fnTypes))
+	cg.fnTypes[sig] = name
+	cg.types[name] = true
+	defer cg.headerItem()()
+	cg.write(fmt.Sprintf("typedef %s;\n\n", cg.cFunctionPointer(fn, name)))
+	return name
 }
 
 // elementAtHelper names the checked element-pointer helper of a view or
