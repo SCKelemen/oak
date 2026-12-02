@@ -18,6 +18,10 @@ type borrowTypeInfo struct {
 	expressions  map[ast.Expression]Type
 	declarations map[*ast.VariableDeclaration]Type
 	simdCalls    map[*ast.InvocationExpression]string
+	// localFunctions holds the checked signature of each function declared
+	// inside a body, by its declaration: its name is its body's
+	// (docs/spec/10-syntax.md section 3).
+	localFunctions map[*ast.FunctionStatement]*FunctionType
 	// regions is the erased region structure of functions and records
 	// (typechecker/regions.go), read by the borrow checker.
 	regions *regionInfo
@@ -50,6 +54,17 @@ func (e *TypeEnvironment) borrowMetadata() *borrowTypeInfo {
 func (e *TypeEnvironment) CheckedExpressionType(expr ast.Expression) Type {
 	if info := e.borrowMetadata(); info != nil {
 		return info.expressions[expr]
+	}
+	return nil
+}
+
+// CheckedLocalFunction returns the signature the checker gave a function
+// declared inside a body, and nil for any other declaration: a function of
+// the package is read by its name, and a template has no signature of its
+// own.
+func (e *TypeEnvironment) CheckedLocalFunction(stmt *ast.FunctionStatement) *FunctionType {
+	if info := e.borrowMetadata(); info != nil {
+		return info.localFunctions[stmt]
 	}
 	return nil
 }

@@ -106,7 +106,17 @@ func (bc *BorrowChecker) isDirectDeclaredCall(call *ast.InvocationExpression) (s
 		return "", false
 	}
 	name := ident.Value
-	if !bc.declaredFunctions[name] || bc.isLocalBinding(name) || bc.returnBindings[ident] != nil {
+	if bc.isLocalBinding(name) || bc.returnBindings[ident] != nil {
+		return "", false
+	}
+	// A function declared inside a body is a declared function while its
+	// name is in scope (borrowchecker/local_functions.go). The type
+	// checker resolves its call to a binding of the body, as it does a
+	// call through a function value.
+	if bc.localFunction(name) != nil {
+		return name, true
+	}
+	if !bc.declaredFunctions[name] {
 		return "", false
 	}
 	if call.CheckedBinding == ast.CallValue && name != bc.currentFunction {
@@ -124,19 +134,29 @@ func (bc *BorrowChecker) isDirectDeclaredCallName(call *ast.InvocationExpression
 // signature: the declared one when it has region parameters, else the
 // elided one. Only statically declared functions carry region contracts;
 // indirect calls through function values must use callRegionSignature.
-func declaredRegionSignatureFor(name string, env *typechecker.TypeEnvironment) (*typechecker.FunctionType, typechecker.RegionSignature, bool) {
+//
+// The name is read where the checker is: a function declared inside a body
+// has the contract of its own declaration, written or elided, and hides a
+// function of the package with the same name
+// (borrowchecker/local_functions.go).
+func (bc *BorrowChecker) declaredRegionSignatureFor(name string, env *typechecker.TypeEnvironment) (*typechecker.FunctionType, typechecker.RegionSignature, bool) {
 	fn := functionType(name, env)
+	sig, declared := env.RegionSignature(name)
+	if local := bc.localFunction(name); local != nil {
+		fn = local.signature
+		sig, declared = env.LocalRegionSignature(local.declaration)
+	}
 	if fn == nil {
 		return nil, typechecker.RegionSignature{}, false
 	}
-	if sig, declared := env.RegionSignature(name); declared {
+	if declared {
 		return fn, sig, true
 	}
 	idx, ok := regionCandidate(fn)
 	if !ok {
 		return fn, typechecker.RegionSignature{}, false
 	}
-	sig := typechecker.RegionSignature{Regions: []string{elidedRegion}, Params: make([]string, len(fn.Parameters)), Return: elidedRegion}
+	sig = typechecker.RegionSignature{Regions: []string{elidedRegion}, Params: make([]string, len(fn.Parameters)), Return: elidedRegion}
 	sig.Params[idx] = elidedRegion
 	return fn, sig, true
 }
@@ -150,7 +170,7 @@ func (bc *BorrowChecker) callRegionSignature(call *ast.InvocationExpression, env
 	if !ok {
 		return "", nil, typechecker.RegionSignature{}, false
 	}
-	fn, sig, has := declaredRegionSignatureFor(name, env)
+	fn, sig, has := bc.declaredRegionSignatureFor(name, env)
 	if !has {
 		return "", fn, typechecker.RegionSignature{}, false
 	}
@@ -161,17 +181,28 @@ func (bc *BorrowChecker) callRegionSignature(call *ast.InvocationExpression, env
 // function as a first-class callable value: function types erase region
 // parameters (docs/spec/50-borrowing.md section 8c).
 func (bc *BorrowChecker) checkRegionFunctionValue(ident *ast.Identifier, env *typechecker.TypeEnvironment) {
-	if ident == nil || bc.isLocalBinding(ident.Value) || !bc.declaredFunctions[ident.Value] {
+	if ident == nil || bc.isLocalBinding(ident.Value) {
 		return
 	}
-	if _, declared := env.RegionSignature(ident.Value); !declared {
-		return
+	// A function declared inside a body with a region parameter is held
+	// to this as one of the package is.
+	if local := bc.localFunction(ident.Value); local != nil {
+		if _, declared := env.LocalRegionSignature(local.declaration); !declared {
+			return
+		}
+	} else {
+		if !bc.declaredFunctions[ident.Value] {
+			return
+		}
+		if _, declared := env.RegionSignature(ident.Value); !declared {
+			return
+		}
 	}
 	if typ := env.CheckedExpressionType(ident); typ != nil {
 		if _, isFn := typ.(*typechecker.FunctionType); !isFn {
 			return
 		}
-	} else if functionType(ident.Value, env) == nil {
+	} else if bc.calledFunctionType(ident.Value, env) == nil {
 		return
 	}
 	d := bc.reportBorrow(ident, CodeReturnedBorrowRegion,
@@ -214,11 +245,11 @@ type regionContract struct {
 
 // paramRegions reports the region each parameter of a declared function
 // carries (empty when the function has no region structure).
-func paramRegions(stmt *ast.FunctionStatement, env *typechecker.TypeEnvironment) []string {
+func (bc *BorrowChecker) paramRegions(stmt *ast.FunctionStatement, env *typechecker.TypeEnvironment) []string {
 	if stmt == nil || stmt.Name == nil {
 		return nil
 	}
-	_, sig, ok := declaredRegionSignatureFor(typechecker.CallableBindingName(stmt), env)
+	_, sig, ok := bc.declaredRegionSignatureFor(typechecker.CallableBindingName(stmt), env)
 	if !ok {
 		return nil
 	}
@@ -234,7 +265,7 @@ func (bc *BorrowChecker) returnContractFor(stmt *ast.FunctionStatement, env *typ
 	if stmt == nil || stmt.Name == nil {
 		return nil
 	}
-	fn, sig, ok := declaredRegionSignatureFor(typechecker.CallableBindingName(stmt), env)
+	fn, sig, ok := bc.declaredRegionSignatureFor(typechecker.CallableBindingName(stmt), env)
 	if ok && sig.FieldSensitive {
 		return bc.multipleRegionContract(stmt, fn, sig, env)
 	}

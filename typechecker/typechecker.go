@@ -732,8 +732,11 @@ type TypeChecker struct {
 	// fix a generic function's own type parameters (resolveTemplateBarriers).
 	templateBarriers map[string]GeneralizationBarrier
 	// externFunctions names the extern bindings (docs/spec/92-ffi.md section 2.3),
-	// whose calls may carry boundary spans (section 2.5).
+	// whose calls may carry boundary spans (section 2.5), and
+	// externBindings holds the binding each declares: a name is an extern
+	// binding where that binding is the one in scope (externInScope).
 	externFunctions        map[string]bool
+	externBindings         map[*TypeScheme]bool
 	layoutQueries          map[tokenKey]LayoutQuery
 	checkingSpecialization bool
 	instantiationDepth     int
@@ -757,6 +760,27 @@ type TypeChecker struct {
 	// was declared in, by that template.
 	localTemplateDecls  map[*ast.FunctionStatement]*ast.FunctionStatement
 	localTemplateScopes map[*ast.FunctionStatement]*TypeEnvironment
+	// What the checker keeps about a template declared inside a body
+	// beside its scope (typechecker/local_instances.go), by that template:
+	// its place in the order the declarations are met, its declaration in
+	// the body, the bindings of the bodies around it that it reads, as
+	// they stood where it is declared, and whether its instances are
+	// functions of the body for that.
+	localTemplateOrder      map[*ast.FunctionStatement]int
+	localTemplateStatements map[*ast.FunctionStatement]*ast.FunctionStatement
+	localTemplateReads      map[*ast.FunctionStatement]map[string]*TypeScheme
+	boundTemplates          map[*ast.FunctionStatement]bool
+	// localTemplateCallees holds, by the same template, the generic
+	// functions with a constraint that it names among those declared
+	// inside bodies, itself included: each is called by its name, which
+	// the scope of an instance holds (instanceScope).
+	localTemplateCallees map[*ast.FunctionStatement]map[string]*ast.FunctionStatement
+	// localInstances are the instances that are functions of a body, by
+	// the declaration of their template, until the program is checked and
+	// they are placed after it; boundInstanceScopes is the scope each was
+	// checked in, by its name.
+	localInstances      map[*ast.FunctionStatement][]*ast.FunctionStatement
+	boundInstanceScopes map[string]*TypeEnvironment
 	// templateNames holds every name a template of the unit was declared
 	// with, in the package or in a body.
 	templateNames map[string]bool
@@ -765,6 +789,10 @@ type TypeChecker struct {
 	// of the package: the names of templates in an instance's body are
 	// read there (templateInScope).
 	specializationScope *TypeEnvironment
+	// specializationOrder is that template's place in the order the
+	// declarations inside bodies are met: a template declared after it is
+	// not in scope in its instance.
+	specializationOrder int
 	// valueConflict is set while the name of a generic function is typed
 	// as a value: a type parameter two positions bind to two types is
 	// written here and not reported as an argument's
@@ -1110,6 +1138,18 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	// The global scope is the closure of top-level declarations; template
 	// instantiations check against it, never a caller's local scope.
 	tc.globalEnv = tc.env
+	// An interface is declared before any function is checked, as a type
+	// is: a package has one scope (docs/spec/83-modules.md section 2), so
+	// a constraint names an interface declared below the function that
+	// carries it, and a call above both is held to it. An interface was
+	// declared where its declaration was checked: the function above it
+	// named an unknown requirement (OAK-T0101), and the call above it a
+	// requirement that was not found.
+	for _, stmt := range program.Statements {
+		if declared, isInterface := stmt.(*ast.InterfaceType); isInterface {
+			tc.checkStatement(declared)
+		}
+	}
 	tc.resetScalarGlobalWriteAuthority()
 	tc.kernels = map[string]bool{}
 	for _, stmt := range program.Statements {
@@ -1140,7 +1180,15 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 				}
 				tc.recordOperatorLaws(fn, operand)
 			}
-			if len(fn.TypeParams) > 0 && fn.Receiver == nil && !typeParamsConstrained(fn.TypeParams) {
+			// Every generic function of the package is a template before
+			// any body is checked: a package has one scope
+			// (docs/spec/83-modules.md section 2), so a call above the
+			// declaration is a call of an instance as one below it is.
+			// A function with a constraint was recorded only where its
+			// declaration is checked, so a call above it passed the
+			// contract, was left as it was written, and reached the C
+			// compiler as a call of an undeclared function.
+			if len(fn.TypeParams) > 0 && fn.Receiver == nil && fn.Name != nil {
 				if tc.functionTemplates == nil {
 					tc.functionTemplates = make(map[string]*ast.FunctionStatement)
 				}
@@ -1172,7 +1220,7 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	}
 	for _, stmt := range program.Statements {
 		switch stmt.(type) {
-		case *ast.ADTType, *ast.TagDeclaration:
+		case *ast.ADTType, *ast.TagDeclaration, *ast.InterfaceType:
 			continue
 		}
 		// Top-level bindings are static storage: constant initializers only
@@ -1212,6 +1260,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 		}
 		program.Statements = kept
 	}
+	// An instance that is a function of a body joins the body
+	// (typechecker/local_instances.go).
+	tc.placeLocalInstances(program)
 	// Refinements specialized on demand while checking join the program
 	// (typechecker/refinement_templates.go).
 	tc.appendLateRefinementInstances(program)
@@ -3358,7 +3409,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// the parameter position it starts at; effectiveArgs counts positions.
 	isExtern := false
 	if funcIdent, ok := expr.Function.(*ast.Identifier); ok {
-		isExtern = tc.externFunctions[funcIdent.Value]
+		isExtern = tc.externInScope(funcIdent.Value)
 	}
 	if foreignFn != nil {
 		isExtern = true
@@ -5836,11 +5887,22 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		return
 	}
 
+	// A function declared inside a body has its region parameters erased
+	// here, where one of the package has them erased before any
+	// declaration is checked (typechecker/regions.go).
+	if tc.insideBody() {
+		tc.eraseLocalFunctionRegions(stmt)
+	}
+
 	// An extensible-record parameter describes a family of concrete ABIs,
 	// not one layout. Register a representation template and check each
 	// concrete call-site specialization through the ordinary safety gates.
 	if stmt.Receiver == nil && hasOpenRowParameters(stmt) {
 		tc.registerRowFunctionTemplate(stmt)
+		// A template declared inside a body may not read a binding of the
+		// function around it, where code is generated: as the function it
+		// is at a type (typechecker/closures.go).
+		tc.checkLocalFunctionCaptures(stmt)
 		return
 	}
 
@@ -5870,6 +5932,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// monomorphization is the recorded next step.
 	if len(stmt.TypeParams) > 0 && stmt.Receiver == nil && !typeParamsConstrained(stmt.TypeParams) {
 		tc.registerFunctionTemplate(stmt)
+		tc.checkLocalFunctionCaptures(stmt)
 		return
 	}
 	// A CONSTRAINED generic function keeps the contract path below — its
@@ -6103,6 +6166,16 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		// what follows it there, not a value the body holds
 		// (typechecker/closures.go).
 		tc.noteDeclaredFunction(funcScheme)
+		// Its signature is kept by its declaration for the borrow
+		// checker, which reads a function of the package by name. A
+		// template checked against its contract has none: its instances
+		// are the functions.
+		if info := tc.env.borrowMetadata(); info != nil && stmt.Receiver == nil && len(stmt.TypeParams) == 0 {
+			if info.localFunctions == nil {
+				info.localFunctions = make(map[*ast.FunctionStatement]*FunctionType)
+			}
+			info.localFunctions[stmt] = funcType
+		}
 	}
 }
 
