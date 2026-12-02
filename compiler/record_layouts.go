@@ -25,7 +25,6 @@ package compiler
 import (
 	"errors"
 	"fmt"
-	"math"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
@@ -42,15 +41,14 @@ const CodeRecordLayout = "OAK-R0305"
 // that has a field without a placement. A record that only holds such a
 // record by value, in a field or in the payload of a tagged union field, is
 // not reported beside it: the cause is the inner record, and placing that
-// one places both. It also enforces the u32 fixed-array length bound and
-// refuses uninstantiable generic sum types so `oak vet` and `oak build`
-// agree before any backend runs.
+// one places both. It also refuses uninstantiable generic sum types so
+// `oak vet` and `oak build` agree before any backend runs.
 func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	if root == nil || tc == nil {
 		return nil
 	}
 	model := newLayoutModel(root, tc)
-	diagnostics := checkFixedArrayLengths(root, tc, model)
+	var diagnostics []*diagnostic.Diagnostic
 	reportedRecordFields := map[string]map[string]bool{}
 	for _, name := range model.recordOrder {
 		_, err := model.named(name)
@@ -93,10 +91,6 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 				break
 			}
 		}
-		if field != nil && hasOversizeArrayLength(field.Value, model) {
-			// Reported under OAK-R0306 by checkFixedArrayLengths.
-			continue
-		}
 		if field != nil {
 			if reportedRecordFields[name] == nil {
 				reportedRecordFields[name] = map[string]bool{}
@@ -108,183 +102,6 @@ func checkRecordLayouts(root *ast.Program, tc *typechecker.TypeChecker) []*diagn
 		diagnostics = append(diagnostics, recordLayoutDiagnostic(record, field, own.Error(), field != nil && own.cause != nil))
 	}
 	diagnostics = append(diagnostics, checkGenericSumInstantiations(root, tc, model, reportedRecordFields)...)
-	return diagnostics
-}
-
-// hasOversizeArrayLength reports whether typeExpr contains a fixed-array
-// dimension whose length literal exceeds math.MaxUint32 (and is not already
-// covered by the target byte-size limit in checkTypeSizes).
-func hasOversizeArrayLength(typeExpr ast.Expression, model *layoutModel) bool {
-	if typeExpr == nil || model.oversize(typeExpr) != nil {
-		return false
-	}
-	switch written := typeExpr.(type) {
-	case *ast.FunctionTypeExpression:
-		for _, parameter := range written.Parameters {
-			if hasOversizeArrayLength(parameter, model) {
-				return true
-			}
-		}
-		return hasOversizeArrayLength(written.Return, model)
-	case *ast.IndexExpression:
-		if written.Dot {
-			return false
-		}
-		if element, isBuffer := bufferElement(written); isBuffer {
-			return hasOversizeArrayLength(element, model)
-		}
-		if model.tc != nil {
-			if _, isApplication := model.tc.ADTApplicationName(written); isApplication {
-				return false
-			}
-		}
-		if length, isFixed := written.Index.(*ast.IntegerLiteral); isFixed && arrayLength(length) > math.MaxUint32 {
-			return true
-		}
-		return hasOversizeArrayLength(written.Left, model)
-	}
-	return false
-}
-
-// checkFixedArrayLengths rejects fixed-array types `[N]T` whose element count
-// literal exceeds math.MaxUint32 (2^32 - 1), matching the u32 length of views,
-// spans, and const-folded extents so `[4294967296]u8` is refused by `oak vet`
-// and `oak build` alike before reaching the C compiler. Types that already
-// exceed the target byte-size limit (OAK-R0306 in checkTypeSizes) are skipped
-// so each declaration receives a single diagnostic.
-func checkFixedArrayLengths(root *ast.Program, tc *typechecker.TypeChecker, model *layoutModel) []*diagnostic.Diagnostic {
-	reported := map[typeSizeSite]bool{}
-	var diagnostics []*diagnostic.Diagnostic
-	instance := ""
-	within := func(name string) {
-		instance = ""
-		if spelled := model.spelling(name); spelled != name {
-			instance = " in " + spelled
-		}
-	}
-	report := func(at token.Token, written *ast.IndexExpression, count uint64) {
-		title := fmt.Sprintf("the array type %s%s has length %d, which exceeds the maximum fixed-array length %d (2^32 - 1)",
-			model.typeSpelling(written), instance, count, uint64(math.MaxUint32))
-		diag := diagnostic.NewDiagnosticFromTokenWithCode(&at, "compiler", CodeTypeSize, title)
-		diag.Package, diag.File = at.Origin()
-		site := typeSizeSite{pkg: diag.Package, file: diag.File, at: diag.Range, title: diag.Title}
-		if reported[site] {
-			return
-		}
-		reported[site] = true
-		diag.AddNote("fixed-array lengths must fit in u32 (at most 2^32 - 1 elements): views, spans, and C aggregate initializers count array lengths in 32 bits")
-		diagnostics = append(diagnostics, diag)
-	}
-	var checkType func(typeExpr ast.Expression, declared token.Token)
-	checkType = func(typeExpr ast.Expression, declared token.Token) {
-		if typeExpr == nil || model.oversize(typeExpr) != nil {
-			return
-		}
-		switch written := typeExpr.(type) {
-		case *ast.FunctionTypeExpression:
-			for _, parameter := range written.Parameters {
-				checkType(parameter, declared)
-			}
-			checkType(written.Return, declared)
-		case *ast.IndexExpression:
-			if written.Dot {
-				return
-			}
-			if element, isBuffer := bufferElement(written); isBuffer {
-				checkType(element, declared)
-				return
-			}
-			if tc != nil {
-				if _, isApplication := tc.ADTApplicationName(written); isApplication {
-					return
-				}
-			}
-			if length, isFixed := written.Index.(*ast.IntegerLiteral); isFixed {
-				if count := arrayLength(length); count > math.MaxUint32 {
-					at := declared
-					if own, positioned := ast.ExpressionToken(typeExpr); at.Line <= 0 && positioned {
-						at = own
-					}
-					report(at, written, count)
-					return
-				}
-			}
-			checkType(written.Left, declared)
-		}
-	}
-	for _, name := range model.recordOrder {
-		record := model.records[name]
-		within(name)
-		for i := range record.FieldOrder {
-			field := &record.FieldOrder[i]
-			checkType(field.Value, field.Token)
-		}
-	}
-	for _, name := range model.unionOrder {
-		union := model.unions[name]
-		within(name)
-		for _, variant := range union.Variants {
-			if variant == nil || variant.Payload == nil || unitPayload(variant.Payload) {
-				continue
-			}
-			at := union.Token
-			if variant.Name != nil {
-				at = variant.Name.Token
-			}
-			checkType(variant.Payload, at)
-		}
-	}
-	for _, statement := range root.Statements {
-		switch declaration := statement.(type) {
-		case *ast.ADTType:
-			continue
-		case *ast.FunctionStatement:
-			if len(declaration.TypeParams) != 0 {
-				continue
-			}
-		}
-		instance = ""
-		if function, isFunction := statement.(*ast.FunctionStatement); isFunction && function.Name != nil {
-			if _, specialized := tc.FunctionInstantiation(function.Name.Value); specialized {
-				instance = " in " + model.spelling(function.Name.Value)
-			}
-		}
-		walkNodes(statement, func(node ast.Node) {
-			switch declaration := node.(type) {
-			case *ast.VariableDeclaration:
-				at := declaration.Token
-				if declaration.Name != nil {
-					at = declaration.Name.Token
-				}
-				if declaration.Type != nil {
-					checkType(declaration.Type, at)
-					return
-				}
-				if env := tc.Env(); env != nil {
-					if inferred, ok := checkedTypeSyntax(env.CheckedDeclarationType(declaration)); ok {
-						checkType(inferred, at)
-					}
-				}
-			case *ast.FunctionStatement:
-				if declaration.Receiver != nil {
-					checkType(declaration.Receiver.Type, declaration.Receiver.Token)
-				}
-				for _, parameter := range declaration.Parameters {
-					if parameter != nil {
-						checkType(parameter.Type, parameter.Token)
-					}
-				}
-				checkType(declaration.ReturnType, declaration.Token)
-			case *ast.FunctionLiteral:
-				for _, parameter := range declaration.Parameters {
-					if parameter != nil {
-						checkType(parameter.Type, parameter.Token)
-					}
-				}
-				checkType(declaration.ReturnType, declaration.Token)
-			}
-		})
-	}
 	return diagnostics
 }
 

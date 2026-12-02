@@ -19,6 +19,11 @@ import (
 // indirect calls and initializers of dependent globals. Independent theorems
 // can share this environment without mutating its root.
 func proofEnvironment(model *compiler.SemanticModel) (*object.Environment, error) {
+	env, _, err := proofEnvironmentTracked(model)
+	return env, err
+}
+
+func proofEnvironmentTracked(model *compiler.SemanticModel) (*object.Environment, map[*object.Error]bool, error) {
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(model.TypeChecker)
 	// An initializer's operation may yield a NaN, and which is the
@@ -79,10 +84,10 @@ func proofEnvironment(model *compiler.SemanticModel) (*object.Environment, error
 				env.Set(name, problem)
 				continue
 			}
-			return nil, errors.New(problem.Message)
+			return nil, nil, errors.New(problem.Message)
 		}
 	}
-	return env, nil
+	return env, unavailable, nil
 }
 
 // selectsStaticStorage reports a global that is a span. A span over a list

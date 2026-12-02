@@ -186,6 +186,13 @@ type bdd struct {
 	// stop, when set, ends this diagram as if its budget were exceeded:
 	// another variable order over the same terms has already decided.
 	stop *atomic.Bool
+	// ceiling, when set, ends this diagram as if its budget were exceeded
+	// once it holds that many nodes. The orders of one implication share
+	// it: an order that decides lowers it to its own node count, so an
+	// order that would decide in fewer nodes runs on and one that needs
+	// more stops, and the smallest deciding diagram is the same whichever
+	// order the scheduler ran first (impliesEqualDepth).
+	ceiling *atomic.Int64
 }
 
 const (
@@ -224,7 +231,7 @@ func (b *bdd) mk(variable, low, high int) int {
 		return found<<1 ^ flip
 	}
 	id := len(b.nodes)
-	if id >= b.budget || (b.stop != nil && b.stop.Load()) {
+	if id >= b.budget || (b.stop != nil && b.stop.Load()) || (b.ceiling != nil && int64(id) >= b.ceiling.Load()) {
 		b.exceeded = true
 		return bddFalse
 	}

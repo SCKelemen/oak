@@ -1004,7 +1004,7 @@ func EmitCounterexampleCertificate(model *compiler.SemanticModel, r Result, opts
 	if theorem == nil || !theorem.Theorem {
 		return Certificate{}, fmt.Errorf("counterexample: unknown theorem %q", r.Name)
 	}
-	env, err := proofEnvironment(model)
+	env, unavailable, err := proofEnvironmentTracked(model)
 	if err != nil {
 		return Certificate{}, err
 	}
@@ -1059,6 +1059,9 @@ func EmitCounterexampleCertificate(model *compiler.SemanticModel, r Result, opts
 		}
 		ce.Trap = false
 	case *object.Error:
+		if !isGenuineRuntimeTrapError(v, unavailable) {
+			return Certificate{}, fmt.Errorf("counterexample: error %q for %s is not a runtime trap", v.Message, r.Name)
+		}
 		ce.Trap = true
 		ce.TrapMessage = v.Message
 	default:
@@ -1176,7 +1179,11 @@ func EmitInductionCertificate(model *compiler.SemanticModel, name string, opts C
 	if err != nil {
 		return Certificate{}, err
 	}
-	if functions[baseName] == nil || functions[stepName] == nil {
+	baseFn := functions[baseName]
+	stepFn := functions[stepName]
+	if baseFn == nil || stepFn == nil || !baseFn.Theorem || !stepFn.Theorem ||
+		baseFn.ProtocolProof == nil || baseFn.ProtocolProof.Invariant != name ||
+		stepFn.ProtocolProof == nil || stepFn.ProtocolProof.Invariant != name {
 		return Certificate{}, fmt.Errorf("induction: missing generated base/step obligations for %s", name)
 	}
 

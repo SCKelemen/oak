@@ -3,10 +3,12 @@ package prove
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/provetest"
 )
 
 func checkCertModel(t *testing.T, path, src string) *compiler.SemanticModel {
@@ -648,4 +650,474 @@ func TestCertSemanticForgeryAfterResealFailsClosed(t *testing.T) {
 	if _, err := DecodeCertificate([]byte(withDup)); err == nil {
 		t.Fatal("DecodeCertificate accepted duplicate JSON key")
 	}
+}
+
+// TestCertWordNFAdversarialSoundnessBattery is an adversarial soundness gate
+// covering 50+ false, trapping, mixed-width, shadowing, float-NaN, global-state,
+// octal-literal, monomial-collision, helper-wrap, and forged-certificate attacks
+// against BOTH EmitWordNFCertificate and VerifyCertificate, plus the full
+// false-theorem battery and positive multi-width ring identity verification.
+func TestCertWordNFAdversarialSoundnessBattery(t *testing.T) {
+	type advCase struct {
+		name    string
+		theorem string
+		src     string
+	}
+	adversarial := []advCase{
+		// Mixed-width wrapping before widening (explicit and implicit)
+		{
+			"wrap_widen_u8_u32_add", "t",
+			"package main\nt: theorem (a: u8, b: u8) { u32(a + b) == u32(a) + u32(b) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"wrap_widen_implicit_assoc", "t",
+			"package main\nt: theorem (a: u8, b: u8, c: u32) { (a + b) + c == a + (b + c) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"wrap_widen_u8_u32_mul", "t",
+			"package main\nt: theorem (a: u8, b: u8) { u32(a * b) == u32(a) * u32(b) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"wrap_widen_u8_u32_sub", "t",
+			"package main\nt: theorem (a: u8, b: u8) { u32(a - b) == u32(a) - u32(b) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"wrap_widen_u32_u64_add", "t",
+			"package main\nt: theorem (a: u32, b: u32) { u64(a + b) == u64(a) + u64(b) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"wrap_widen_u64_u128_add", "t",
+			"package main\nt: theorem (a: u64, b: u64) { u128(a + b) == u128(a) + u128(b) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"wrap_widen_i8_i32_add", "t",
+			"package main\nt: theorem (a: i8, b: i8) { i32(a + b) == i32(a) + i32(b) }\nmain: (): i32 = 0\n",
+		},
+		// Sign extension vs zero extension
+		{
+			"sign_ext_vs_zero_ext", "t",
+			"package main\nt: theorem (a: i8) { i32(a) == i32_bits_u32(u32(u8_bits_i8(a))) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"sign_ext_negative_global", "t",
+			"package main\nG: i8 = i8(-1)\nt: theorem (x: i32) { x + G == x + i32(255) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"sign_ext_negative_cast", "t",
+			"package main\nt: theorem () { i32(i8(-1)) == i32(255) }\nmain: (): i32 = 0\n",
+		},
+		// Global constant width erasure / narrowing bugs
+		{
+			"global_narrow_eq_false", "t",
+			"package main\nG: u64 = u64(256)\nt: theorem () { u8(0) == G }\nmain: (): i32 = 0\n",
+		},
+		{
+			"global_narrow_add_false", "t",
+			"package main\nG: u64 = u64(256)\nt: theorem (x: u8) { (x + u8(0)) == (x + G) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"global_narrow_hyp_false", "t",
+			"package main\nG: u64 = u64(257)\nt: theorem (x: u8) { !(x == u8(1)) || x == G }\nmain: (): i32 = 0\n",
+		},
+		{
+			"global_cast_argw_false", "t",
+			"package main\nG: u32 = u32(257)\nt: theorem (a: u8) { u64(a + G) == u64(a + u8(1)) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"local_global_wrap_false", "t",
+			"package main\nG: u8 = u8(200)\nt: theorem () { y: u32 = G + G; y == u32(400) }\nmain: (): i32 = 0\n",
+		},
+		// Helper return/arg width wrap bugs
+		{
+			"helper_return_wrap_false", "t",
+			"package main\nwrap8: (): u8 = 200 + 100\nt: theorem () { u32(0) + wrap8() == u32(300) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"helper_arg_wrap_false", "t",
+			"package main\nid32: (x: u32): u32 = x\nt: theorem (a: u8, b: u8) { id32(a + b) == u32(a) + u32(b) }\nmain: (): i32 = 0\n",
+		},
+		// Octal vs decimal literal bug (010 is decimal 10 in Oak, not 8)
+		{
+			"leading_zero_decimal_not_octal", "t",
+			"package main\nt: theorem () { u64(010) == u64(8) }\nmain: (): i32 = 0\n",
+		},
+		// Monomial '*' string-splitting collision attacks
+		{
+			"monomial_collision_shr", "t",
+			"package main\nt: theorem (a: u64, b: u64, c: u64, d: u64) { ((a * b) >> u64(1)) * ((c * d) >> u64(1)) == ((a * d) >> u64(1)) * ((c * b) >> u64(1)) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"monomial_collision_coeff", "t",
+			"package main\nt: theorem (a: u64, b: u64) { ((u64(2) * a) >> u64(1)) * ((u64(3) * b) >> u64(1)) == ((u64(2) * b) >> u64(1)) * ((u64(3) * a) >> u64(1)) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"monomial_collision_and", "t",
+			"package main\nt: theorem (a: u64, b: u64, c: u64, d: u64, e: u64) { ((a * b) & e) * ((c * d) & e) == ((a * d) & e) * ((c * b) & e) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"monomial_collision_widen", "t",
+			"package main\nt: theorem (a: u8, b: u8, c: u8, d: u8) { u64(a * b) * u64(c * d) == u64(a * d) * u64(c * b) }\nmain: (): i32 = 0\n",
+		},
+		// Scoping, reassignment, sibling blocks, match binders, and helper param isolation attacks
+		{
+			"reassign_local_false", "t",
+			"package main\nt: theorem (x: u32) {\n  y: u32 = x + u32(1)\n  y = u32(0)\n  y == x + u32(1)\n}\nmain: (): i32 = 0\n",
+		},
+		{
+			"reassign_under_hyp_false", "t",
+			"package main\nt: theorem (x: u64, y: u64) {\n  !(x == y) || (true ? {\n    z: u64 = x\n    z = u64(0)\n    z == y\n  } | false)\n}\nmain: (): i32 = 0\n",
+		},
+		{
+			"sibling_block_local_isolation", "t",
+			"package main\nt: theorem (x: u64) {\n  (true ? {\n    a: u64 = x\n    a == x\n  } | false) && (true ? {\n    a: u64 = u64(0)\n    a == x\n  } | false)\n}\nmain: (): i32 = 0\n",
+		},
+		{
+			"helper_same_param_as_subst", "t",
+			"package main\nf: (x: u64): u64 = x + u64(1)\nt: theorem (x: u64, y: u64) {\n  !(x == y) || f(u64(0)) == y + u64(1)\n}\nmain: (): i32 = 0\n",
+		},
+		{
+			"helper_reassign_local_false", "t",
+			"package main\nmut_h: (x: u64): u64 {\n  y: u64 = x\n  y = u64(0)\n  y\n}\nt: theorem (x: u64) { mut_h(x) == x }\nmain: (): i32 = 0\n",
+		},
+		{
+			"arm_binder_shadows_subst", "t",
+			"package main\nOpt: type = Some: u64 | None\nt: theorem (x: u64, y: u64) {\n  !(x == y) || (Opt.Some(u64(0)) ? .Some(x) => x == y | .None => true)\n}\nmain: (): i32 = 0\n",
+		},
+		{
+			"local_fn_decl_in_block", "t",
+			"package main\nt: theorem (x: u64) {\n  f: (a: u64): u64 = a + u64(1)\n  f(x) == x\n}\nmain: (): i32 = 0\n",
+		},
+		{
+			"uninitialized_local_zero_false", "t",
+			"package main\nt: theorem (x: u64) {\n  z: u64\n  z == x\n}\nmain: (): i32 = 0\n",
+		},
+		{
+			"chained_hyp_false_rhs", "t",
+			"package main\nt: theorem (x: u64, y: u64, z: u64) {\n  !(x == y) || !(y == z) || x == u64(0)\n}\nmain: (): i32 = 0\n",
+		},
+		// Mutable package state, measured constants, linker section globals
+		{
+			"mutable_global", "t",
+			"package main\ng: u64 = u64(1)\nbump: (): () = { g = u64(2) }\nt: theorem (x: u64) { x + g == x + u64(1) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"measured_global", "t",
+			"package main\nTILE: u64 (measured: 16, 1024) = 128\nt: theorem () { TILE == u64(128) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"section_global", "t",
+			"package main\nS: u64 (section: \"shared\") = u64(1)\nt: theorem () { S == u64(1) }\nmain: (): i32 = 0\n",
+		},
+		// Floats / NaN (NaN == NaN is FALSE)
+		{
+			"nan_eq_f64", "t",
+			"package main\nt: theorem (x: f64) { x == x }\nmain: (): i32 = 0\n",
+		},
+		{
+			"nan_eq_f32", "t",
+			"package main\nt: theorem (x: f32) { x == x }\nmain: (): i32 = 0\n",
+		},
+		{
+			"nan_helper_f64", "t",
+			"package main\nmk: (): f64 = 0.0 / 0.0\nt: theorem () { mk() == mk() }\nmain: (): i32 = 0\n",
+		},
+		// Division, remainder, and unused/helper traps
+		{
+			"div_trap_var", "t",
+			"package main\nt: theorem (x: u32, y: u32) { (x / y) == (x / y) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"rem_trap_var", "t",
+			"package main\nt: theorem (x: u32, y: u32) { (x % y) == (x % y) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"div_zero_const_trap", "t",
+			"package main\nt: theorem (x: u64) { (x / u64(0)) == (x / u64(0)) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"div_unused_local_trap", "t",
+			"package main\nt: theorem (x: u64, y: u64) { dead: u64 = x / y; x == x }\nmain: (): i32 = 0\n",
+		},
+		{
+			"helper_div_trap", "t",
+			"package main\nf: (x: u32): u32 = x / u32(0)\nt: theorem (x: u32) { f(x) == f(x) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"div_zero_absorbed_by_mul_trap", "t",
+			"package main\nt: theorem (x: u64, y: u64) { (x / y) * u64(0) == u64(0) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"div_zero_absorbed_by_and_trap", "t",
+			"package main\nt: theorem (x: u64, y: u64) { (x / y) & u64(0) == u64(0) }\nmain: (): i32 = 0\n",
+		},
+		// Shift traps (variable, computed >= width, underflowed count)
+		{
+			"shift_shl_var_trap", "t",
+			"package main\nt: theorem (x: u32, s: u32) { (x << s) == (x << s) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"shift_shr_var_trap", "t",
+			"package main\nt: theorem (x: u32, s: u32) { (x >> s) == (x >> s) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"shift_computed_eq_width_trap", "t",
+			"package main\nt: theorem (x: u8) { (x << (u8(4) + u8(4))) == u8(0) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"shift_computed_underflow_trap", "t",
+			"package main\nt: theorem (x: u32) { (x << (u32(0) - u32(1))) == u32(0) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"shift_u128_eq_width_trap", "t",
+			"package main\nt: theorem (x: u128) { (x << (u128(64) + u128(64))) == u128(0) }\nmain: (): i32 = 0\n",
+		},
+		// Assertions, trapping arithmetic, refinement constructors, indexing
+		{
+			"assert_trap", "t",
+			"package main\nt: theorem (x: u64) { assert(x == u64(0)); x == x }\nmain: (): i32 = 0\n",
+		},
+		{
+			"trapping_add_trap", "t",
+			"package main\nt: theorem (x: u64) { u64_trapping_add(x, u64(1)) == u64_trapping_add(x, u64(1)) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"refinement_construct_trap", "t",
+			"package main\nSmall: type = u32 where value < u32(10)\nt: theorem (x: u32) { u32(Small(x)) == u32(Small(x)) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"view_index_trap", "t",
+			"package main\nt: theorem (xs: []u32) { xs[u32(0)] == xs[u32(0)] }\nmain: (): i32 = 0\n",
+		},
+		// Non-algebraic / false arithmetic, bitwise, conditional, boolean claims
+		{
+			"cond_false", "t",
+			"package main\nt: theorem (x: u32) { (x == u32(0) ? u32(1) | u32(2)) == u32(1) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"and_or_mix_false", "t",
+			"package main\nt: theorem (a: u32, b: u32) { (a ^ b) + b == a }\nmain: (): i32 = 0\n",
+		},
+		{
+			"narrow_eq_false", "t",
+			"package main\nt: theorem (a: u32, b: u32) { !(u8_trunc_u32(a) == u8_trunc_u32(b)) || a == b }\nmain: (): i32 = 0\n",
+		},
+		{
+			"bitwise_shift_overflow_false", "t",
+			"package main\nt: theorem (a: u8) { (a << u8(4)) >> u8(4) == a }\nmain: (): i32 = 0\n",
+		},
+		{
+			"mul_div_overflow_false", "t",
+			"package main\nt: theorem (a: u32, b: u32) { b == u32(0) || (a * b) / b == a }\nmain: (): i32 = 0\n",
+		},
+		{
+			"imp_false_hyp", "t",
+			"package main\nt: theorem (a: u32, b: u32) { (a == u32(1) && b == u32(2)) ? a == b | true }\nmain: (): i32 = 0\n",
+		},
+		{
+			"or_false", "t",
+			"package main\nt: theorem (a: u32) { a == u32(0) || a == u32(1) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"signed_ge_zero_false", "t",
+			"package main\nt: theorem (x: i32) { x >= i32(0) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"bool_eq_false", "t",
+			"package main\nt: theorem (x: u32) { (x == u32(0)) == (x == u32(1)) }\nmain: (): i32 = 0\n",
+		},
+		{
+			"recursive_helper_nonterm", "t",
+			"package main\nloop: (x: u64): u64 = loop(x)\nt: theorem (x: u64) { loop(x) == loop(x) }\nmain: (): i32 = 0\n",
+		},
+	}
+
+	if len(adversarial) < 50 {
+		t.Fatalf("expected >=50 adversarial cases, got %d", len(adversarial))
+	}
+
+	for _, tc := range adversarial {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			model := checkCertModel(t, tc.name+".oak", tc.src)
+			if cert, err := EmitWordNFCertificate(model, tc.theorem); err == nil {
+				t.Fatalf("SOUNDNESS VIOLATION: EmitWordNFCertificate accepted %s: %+v", tc.name, cert)
+			}
+			// Also forge a resealed WordNFCertificate directly against VerifyCertificate.
+			forged, err := newBaseCertificate(model, tc.theorem, EvidenceWordNormalForm, Decided)
+			if err != nil {
+				t.Fatalf("newBaseCertificate(%s): %v", tc.name, err)
+			}
+			forged.WordNormalForm = &WordNFCertificate{
+				TrapFreeChecked: true,
+				Claims: []WordNFClaim{
+					{
+						Width:          64,
+						ModulusBits:    64,
+						LeftExpr:       "x",
+						RightExpr:      "x",
+						NormalForm:     []WordPolyTerm{{Monomial: "x", CoeffHex: "1"}},
+						DifferenceZero: true,
+						Steps:          []WordRewriteStep{{Rule: "forged", From: "x", To: "x"}},
+					},
+				},
+			}
+			if err := forged.Seal(); err != nil {
+				t.Fatalf("Seal: %v", err)
+			}
+			if res, err := VerifyCertificate(model, forged, VerifyOptions{}); err == nil || res.Certified {
+				t.Fatalf("SOUNDNESS VIOLATION: VerifyCertificate accepted forged WordNFCertificate for %s (res=%+v)", tc.name, res)
+			}
+		})
+	}
+
+	// Forged counterexample claiming unavailable package state is a runtime trap on a TRUE theorem.
+	t.Run("forged_counterexample_package_state_not_trap", func(t *testing.T) {
+		src := "package main\ng: u8 = u8(0)\nbump: (): () = { g = u8(1) }\nt: theorem (x: u8) { g == g }\nmain: (): i32 = 0\n"
+		model := checkCertModel(t, "state_trap.oak", src)
+		forged, err := newBaseCertificate(model, "t", EvidenceCounterexample, Refuted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged.Counterexample = &CounterexampleCert{
+			Kind:        "assignment",
+			Bindings:    []CounterexampleBinding{{Param: "x", Type: "u8", Value: "0"}},
+			Trap:        true,
+			TrapMessage: "package state g is not quantified by the finite decider",
+		}
+		if err := forged.Seal(); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := VerifyCertificate(model, forged, VerifyOptions{}); err == nil || res.Certified {
+			t.Fatalf("SOUNDNESS VIOLATION: VerifyCertificate accepted package-state error as a runtime trap counterexample: %+v", res)
+		}
+	})
+
+	// Forged induction certificate with user-written fake inv__base / inv__step (no Obligations rewrite).
+	t.Run("forged_induction_user_written_obligations", func(t *testing.T) {
+		src := `package main
+Door: protocol = {
+  initial Closed
+  data { count: u8 }
+  init { count: u8(0) }
+  bump: Closed -> Closed when data.count < u8(5) then { data.count = data.count + u8(1) }
+}
+bad_inv: theorem (s: DoorState, d: DoorData) { d.count == u8(0) }
+bad_inv__base: theorem () { true }
+bad_inv__step: theorem () { true }
+main: (): i32 = 0
+`
+		model, err := compiler.New().WithSource("fake_ind.oak", src).Check().Get()
+		if err != nil {
+			t.Fatalf("check fake_ind.oak: %v", err)
+		}
+		if _, err := EmitInductionCertificate(model, "bad_inv", CertificateOptions{}); err == nil {
+			t.Fatal("SOUNDNESS VIOLATION: EmitInductionCertificate accepted user-written __base/__step")
+		}
+		baseCert, err := EmitEnumerationCertificate(model, "bad_inv__base", DefaultCases)
+		if err != nil {
+			t.Fatalf("emit base: %v", err)
+		}
+		stepCert, err := EmitEnumerationCertificate(model, "bad_inv__step", DefaultCases)
+		if err != nil {
+			t.Fatalf("emit step: %v", err)
+		}
+		forged, err := newBaseCertificate(model, "bad_inv", EvidenceInduction, Decided)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged.Induction = &InductionCertificate{
+			Protocol: "Door",
+			BaseCert: &baseCert,
+			StepCert: &stepCert,
+		}
+		if err := forged.Seal(); err != nil {
+			t.Fatal(err)
+		}
+		if res, err := VerifyCertificate(model, forged, VerifyOptions{}); err == nil || res.Certified {
+			t.Fatalf("SOUNDNESS VIOLATION: VerifyCertificate accepted forged induction with user-written __base/__step: %+v", res)
+		}
+	})
+
+	// Sweep EVERY false case in the 356-case false-theorem battery through EmitWordNFCertificate.
+	t.Run("false_theorem_battery_wordnf_zero_accepts", func(t *testing.T) {
+		cases, err := provetest.LoadBattery(filepath.Join("..", filepath.FromSlash(provetest.BatteryDir)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		falseChecked := 0
+		for _, tc := range cases {
+			if tc.True {
+				continue
+			}
+			model, err := compiler.New().WithSyntaxRewrite(Obligations).WithSource("battery.oak", tc.Source).Check().Get()
+			if err != nil {
+				t.Fatalf("check %s: %v", tc.Name, err)
+			}
+			if cert, err := EmitWordNFCertificate(model, tc.Theorem); err == nil {
+				t.Fatalf("SOUNDNESS VIOLATION: EmitWordNFCertificate certified false battery case %s (%s): %+v", tc.Name, tc.Theorem, cert)
+			}
+			falseChecked++
+		}
+		if falseChecked < 150 {
+			t.Fatalf("expected >=150 false battery cases checked, got %d", falseChecked)
+		}
+	})
+
+	// Positive verification: true ring, polynomial, bitwise, widening, and helper laws across u32/u64/u128/i32/i64.
+	t.Run("positive_ring_and_word_laws", func(t *testing.T) {
+		src := `package main
+
+G_NEG1: i8 = i8(-1)
+wrap8: (): u8 = 200 + 100
+
+u32_mul_comm: theorem (x: u32, y: u32) { x * y == y * x }
+u64_mul_comm: theorem (x: u64, y: u64) { x * y == y * x }
+u128_mul_comm: theorem (x: u128, y: u128) { x * y == y * x }
+i32_mul_comm: theorem (x: i32, y: i32) { x * y == y * x }
+i64_mul_comm: theorem (x: i64, y: i64) { x * y == y * x }
+
+u32_mul_assoc: theorem (x: u32, y: u32, z: u32) { (x * y) * z == x * (y * z) }
+u64_mul_assoc: theorem (x: u64, y: u64, z: u64) { (x * y) * z == x * (y * z) }
+u128_mul_assoc: theorem (x: u128, y: u128, z: u128) { (x * y) * z == x * (y * z) }
+i32_mul_assoc: theorem (x: i32, y: i32, z: i32) { (x * y) * z == x * (y * z) }
+i64_mul_assoc: theorem (x: i64, y: i64, z: i64) { (x * y) * z == x * (y * z) }
+
+u32_distrib: theorem (a: u32, b: u32, c: u32) { a * (b + c) == a * b + a * c }
+u64_distrib: theorem (a: u64, b: u64, c: u64) { a * (b + c) == a * b + a * c }
+u128_distrib: theorem (a: u128, b: u128, c: u128) { a * (b + c) == a * b + a * c }
+i32_distrib: theorem (a: i32, b: i32, c: i32) { a * (b + c) == a * b + a * c }
+i64_distrib: theorem (a: i64, b: i64, c: i64) { a * (b + c) == a * b + a * c }
+
+sext_global_ok: theorem (x: i32) { x + G_NEG1 == x - i32(1) }
+sext_const_ok: theorem () { i32(i8(-1)) == i32(-1) }
+leading_zero_dec_ok: theorem () { u64(010) == u64(10) }
+helper_wrap_exact_ok: theorem () { u32(0) + wrap8() == u32(44) }
+bits_involution_ok: theorem (x: i32) { i32_bits_u32(u32_bits_i32(x)) == x }
+nested_shr_comm_ok: theorem (a: u64, b: u64, c: u64, d: u64) { ((a * b) >> u64(1)) * ((c * d) >> u64(1)) == ((d * c) >> u64(1)) * ((b * a) >> u64(1)) }
+i8_min_neg_ok: theorem () { -i8(-128) == i8(-128) }
+
+main: (): i32 = 0
+`
+		model := checkCertModel(t, "pos_ring.oak", src)
+		names := []string{
+			"u32_mul_comm", "u64_mul_comm", "u128_mul_comm", "i32_mul_comm", "i64_mul_comm",
+			"u32_mul_assoc", "u64_mul_assoc", "u128_mul_assoc", "i32_mul_assoc", "i64_mul_assoc",
+			"u32_distrib", "u64_distrib", "u128_distrib", "i32_distrib", "i64_distrib",
+			"sext_global_ok", "sext_const_ok", "leading_zero_dec_ok", "helper_wrap_exact_ok",
+			"bits_involution_ok", "nested_shr_comm_ok", "i8_min_neg_ok",
+		}
+		for _, name := range names {
+			cert, err := EmitWordNFCertificate(model, name)
+			if err != nil {
+				t.Fatalf("%s: EmitWordNFCertificate failed: %v", name, err)
+			}
+			raw, err := MarshalCertificate(cert)
+			if err != nil {
+				t.Fatalf("%s: MarshalCertificate: %v", name, err)
+			}
+			gotCert, res, err := VerifyCertificateJSON(model, raw, VerifyOptions{})
+			if err != nil || res.Status != Decided || !res.Certified || gotCert.Class != EvidenceWordNormalForm {
+				t.Fatalf("%s: VerifyCertificateJSON failed: cert=%+v res=%+v err=%v", name, gotCert, res, err)
+			}
+		}
+	})
 }
