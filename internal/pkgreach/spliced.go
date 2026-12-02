@@ -26,6 +26,11 @@ package pkgreach
 // label of such a call is left as it is written where the declaration
 // takes the root's internal spelling, and it names what an identifier of
 // its spelling names at the call: the program's function.
+//
+// The testing library is most often imported by a test file of a package
+// whose own file declares the name, so each of its rows has that program
+// too, as a test build: `oak test` refused it in the library's file, and
+// a package with a top-level `c` could not be tested.
 
 // SplicedName is one name the spliced library takes from the language.
 type SplicedName struct {
@@ -144,6 +149,31 @@ func spliced() []Cell {
 					},
 				})
 			}
+		}
+		if row.Import != "testing" {
+			continue
+		}
+		// The package's own file declares the name and a test file of
+		// the package imports the library: the test build is the program
+		// that splices it.
+		for _, declared := range []struct{ kind, decl, own string }{
+			{"a function", row.function, row.ownFunction},
+			{"a generic function", row.generic, row.ownGeneric},
+			{"a binding", row.binding, row.ownBinding},
+		} {
+			cells = append(cells, Cell{
+				Kind:     row.Name + ", which the spliced " + row.Import + " library takes from the language",
+				Position: "declared by the package's file as " + declared.kind + ", where a test file imports the library",
+				Programs: []Program{{Role: "control", Tests: true, Builds: true, Value: 42, Files: module(map[string]string{
+					"main.oak": rootFile("",
+						declared.decl,
+						"answer: theorem () { "+declared.own+" }",
+						"main: (): i32 = ("+declared.own+") ? 42 | 1"),
+					"main_test.oak": rootFile("import("+row.Import+")",
+						row.extra,
+						block("TestOwn: (): ()", "test_check("+declared.own+", u32(1001))", "test_check("+row.right+", u32(1002))")),
+				})}},
+			})
 		}
 	}
 	return cells

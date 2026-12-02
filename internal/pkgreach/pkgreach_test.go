@@ -71,9 +71,17 @@ func TestCellsAreWellFormed(t *testing.T) {
 	// Every row of the spliced library's names has its twenty programs:
 	// three kinds of declaration and a function of either kind called by
 	// uniform call syntax, a file alone and a directory, a true theorem
-	// and a false one.
-	if rows, cells := len(SplicedNames()), len(spliced()); cells != rows*10 {
-		t.Errorf("%d rows of spliced names and %d cells, want ten cells a row", rows, cells)
+	// and a false one. A row of the testing library has three more, the
+	// test builds of a package whose own file declares the name.
+	want := 0
+	for _, row := range SplicedNames() {
+		want += 10
+		if row.Import == "testing" {
+			want += 3
+		}
+	}
+	if cells := len(spliced()); cells != want {
+		t.Errorf("%d rows of spliced names and %d cells, want %d", len(SplicedNames()), cells, want)
 	}
 }
 
