@@ -50,7 +50,12 @@ const (
 	// arm only (asm.selectMatch). A verdict stored before judged machine
 	// code against a body read with the payload left in the outer local;
 	// none is read.
-	verdictCacheNamespace     = "verdict-cache-20-arm-binder"
+	//
+	// 21: a fork over a register's zero test binds the register only
+	// when its value is one bit wide (asm.bindZeroTest). A verdict stored
+	// before may be evidence or a budget refusal where the paths now
+	// read one term; none is read.
+	verdictCacheNamespace     = "verdict-cache-21-zero-test-bind"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
