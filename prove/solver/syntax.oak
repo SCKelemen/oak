@@ -1802,8 +1802,17 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
       // step_arithmetic, ARITH_CONV).
       w[at + u32(14)] != u32(0) ? { sr_deliver(s, w, sr_emit(s, w, SYN_ARITH, width, signed, op, NONE, ARITH_CONV, ARITH_CHECKED, sr_checked_result(s, w, rx, raw, typ))) } | {
       // The saturating row between integers clamps (asm/syntax.go
-      // synSatConv); the trunc and bits rows are contract changes.
-      w[at + u32(13)] != u32(0) ? { sr_deliver(s, w, sr_emit(s, w, SYN_SATCONV, width, signed, op, u32(0), u32(0), u32(0), typ)) } | {
+      // synSatConv); the trunc and bits rows are contract changes. An
+      // integer literal it clamps is of the named source type
+      // (i8_saturating_i64(300)), as the checker types it; alone it has no
+      // width, and the clamp is taken at the operand's (lower.oak
+      // step_saturating_conv, reason 58). It is that type's conversion of
+      // the literal, as asm/syntax.go writes it; the source type was
+      // allocated before the operand.
+      w[at + u32(13)] != u32(0) ? {
+        sat_op: u32 = (lit && source_t != NONE && !ty_float(s, w, source_t)) ? { sr_emit(s, w, SYN_CONV, ty_word(s, w, source_t, u32(7)), ty_word(s, w, source_t, u32(8)), op, u32(0), u32(0), u32(0), source_t) } | { op }
+        sr_deliver(s, w, sr_emit(s, w, SYN_SATCONV, width, signed, sat_op, u32(0), u32(0), u32(0), typ))
+      } | {
         sr_deliver(s, w, sr_emit(s, w, SYN_CONV, width, signed, op, u32(0), u32(0), u32(0), typ))
       }
       }

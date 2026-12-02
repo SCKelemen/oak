@@ -935,6 +935,7 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 				case op == "saturating" && !floatSource && !floatTarget:
 					target = t
 					saturating = true
+					namedSource = src
 				case op == "trunc":
 					target = t
 				}
@@ -995,6 +996,20 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 			return w.node(synFloatConv, uint32(width), signedWord, operand, floatTargetWord, 0, 0, resultType), "", true
 		}
 		if saturating {
+			// An integer literal it clamps is of the named source type
+			// (i8_saturating_i64(300)), as the checker types it; alone it
+			// has no width, and lower.oak step_saturating_conv takes the
+			// clamp at the operand's (reason 58). It is that type's
+			// conversion of the literal, as syntax.oak writes it.
+			if integerLiteralOperand(e.Arguments[0]) {
+				if sw, ss, known := contractBits(&ast.Identifier{Value: namedSource}); known {
+					ssWord := uint32(0)
+					if ss {
+						ssWord = 1
+					}
+					operand = w.node(synConv, uint32(sw), ssWord, operand, 0, 0, 0, w.scalarType(sw, ss))
+				}
+			}
 			return w.node(synSatConv, uint32(width), signedWord, operand, 0, 0, 0, resultType), "", true
 		}
 		return w.node(synConv, uint32(width), signedWord, operand, 0, 0, 0, resultType), "", true
