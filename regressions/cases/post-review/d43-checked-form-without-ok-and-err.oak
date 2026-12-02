@@ -1,0 +1,21 @@
+// A checked form is made of the variants `Ok` and `Err` of the type the
+// program calls Result, found by name, and a Result that declares neither
+// gives the form nothing to be made of: it is refused where it stands.
+// Found after the review, by the audit of name tables: `oak vet` accepted
+// the program, the C backend took `Good` for success because it holds the
+// target, and the interpreter took `Bad` because it is declared first, so
+// the built program said a value in range is `Good` and both provers
+// refuted it.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// probe: fixes/probes/batch8/name-tables/probes/well-known/result_other_names.oak
+// frontend: reject OAK-T1107
+Overflow: type = | Overflow
+
+Result[T, E]: type = Bad: E | Good: T
+
+f: (x: u32): u32 = u8_checked_u32(x) ? .Good(v) => u32(1) | .Bad(e) => u32(2)
+
+main: (): i32 {
+  i32_bits_u32(f(u32(5)) * u32(10) + f(u32(300)))
+}

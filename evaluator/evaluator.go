@@ -814,8 +814,8 @@ func builtinFunctions() map[string]object.BuiltinFunction {
 
 // evalPrimitiveConstructor evaluates primitive type constructors like u32(x), u64(y)
 // These are widening conversions that are total and non-failing
-// fieldTypeNames are the identifiers a record field position reads as a
-// type annotation rather than a value.
+// fieldTypeNames are the names of types that the fields of a record type
+// hold where the type is evaluated as it stands (evalRecordLiteral).
 var fieldTypeNames = map[string]bool{
 	"i8": true, "i16": true, "i32": true, "i64": true,
 	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
@@ -2048,15 +2048,17 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 	// map's order: a side-effecting field expression must see the effects
 	// of the fields written before it.
 	for fieldName, fieldExpr := range rl.FieldValues {
-		// Check if this looks like a type definition context
-		// In type definitions, field expressions are type annotations (identifiers like u8, i32)
-		// In value contexts, field expressions are values
-		// If the field expression is an identifier that's a primitive type name, skip evaluation
-		if ident, ok := fieldExpr.(*ast.Identifier); ok {
-			if fieldTypeNames[ident.Value] {
-				// This is a type annotation in a type definition context
-				// Don't evaluate it as a value - just skip it
-				// The type definition is handled by evalADTType()
+		// A field's value is evaluated whatever it is spelled like: a
+		// parameter, a local or the binder of a match arm may have the
+		// name of a primitive type (docs/spec/83-modules.md section 3.4),
+		// and `P { x: u8 }` then holds its value, as the checker types it
+		// (typechecker.checkRecordLiteral). An identifier spelled like a
+		// primitive type that no binding of the scope holds is left out,
+		// as it was: the field of a record type that is evaluated where
+		// it stands, an operand of a composition
+		// (`Wide: type = Narrow & { z: u32 }`, evalADTType), names a type.
+		if ident, ok := fieldExpr.(*ast.Identifier); ok && fieldTypeNames[ident.Value] {
+			if _, bound := env.Get(ident.Value); !bound {
 				continue
 			}
 		}

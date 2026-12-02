@@ -130,6 +130,12 @@ func TestTypeChecker_NarrowingFunction_Saturating(t *testing.T) {
 	}
 }
 
+// checkedFormTypes declares the two types a checked form gives a value of.
+// A program that uses one declares them (docs/spec/20-types.md section
+// 11.1), and a checked form in a program that does not is refused where it
+// stands (OAK-T1107).
+const checkedFormTypes = "Result[T, E]: type = Ok: T | Err: E\nOverflow: type = | Overflow\n"
+
 func TestTypeChecker_NarrowingFunction_Checked(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -138,12 +144,12 @@ func TestTypeChecker_NarrowingFunction_Checked(t *testing.T) {
 	}{
 		{
 			name:     "u32 to u8 checked returns Result",
-			input:    "x: u32 = 100; res := u8_checked_u32(x)",
+			input:    checkedFormTypes + "x: u32 = 100; res := u8_checked_u32(x)",
 			hasError: false,
 		},
 		{
 			name:     "u64 to u16 checked",
-			input:    "x: u64 = 50000; res := u16_checked_u64(x)",
+			input:    checkedFormTypes + "x: u64 = 50000; res := u16_checked_u64(x)",
 			hasError: false,
 		},
 	}

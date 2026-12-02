@@ -1,0 +1,31 @@
+// Inside a package, `recv.f(args)` reaches the package's own function `f`,
+// exported or not, and whatever the receiver's type is. Found after the
+// review, by the audit of name tables: a package's members have names of
+// their package wherever an identifier names them, the label of a uniform
+// call was looked up as it is written, and the lookup that followed asked
+// for an exported function of the package that declares the receiver's
+// type. So a package could not call its private function this way (`no
+// method or function norm1`), nor any function of its own on a number.
+// The package is a module block so that the case is one file; the import
+// makes the file a package build.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// probe: fixes/probes/batch8/name-tables/probes/packages/ufcs_private
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+import("cmp")
+
+module geo {
+  pub Vec: type = struct { x: u32, y: u32 }
+  pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }
+  norm1: (v: Vec): u32 = v.x + v.y
+  double: (x: u32): u32 = x * u32(2)
+  // 3 doubled twice, and 30 more: 42.
+  pub total: (v: Vec): u32 = v.norm1().double().double() + u32(30)
+}
+
+main: (): i32 {
+  v := geo.make(u32(1), u32(2))
+  cmp.is_equal(.Equal) ? i32_bits_u32(geo.total(v)) | 1
+}
