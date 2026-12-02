@@ -392,11 +392,14 @@ keep: (): Bool = u128(1) == u128(1)
 				result = "held(" + op.expr + ").x"
 			}
 			body := guard + "(" + strings.ReplaceAll(claim.body, "$R", result) + ")"
-			wide := fmt.Sprintf("%s__%s", op.name, claim.name)
+			// A name is its parts joined by one underscore: a source cannot
+			// write two (docs/spec/83-modules.md section 7). The count of
+			// verdicts below fails when two theorems share a name.
+			wide := fmt.Sprintf("%s_%s", op.name, claim.name)
 			fmt.Fprintf(&src, "%s: theorem (p: u32) {\n  x: f32 = f32_bits_u32(p)\n  %s\n}\n\n", wide, body)
 			families = append(families, family{name: wide})
 			for _, base := range bases {
-				name := fmt.Sprintf("%s__%s__%s", op.name, claim.name, base.name)
+				name := fmt.Sprintf("%s_%s_%s", op.name, claim.name, base.name)
 				fmt.Fprintf(&src, "%s: theorem (q: u8) {\n  x: f32 = f32_bits_u32(u32(%d) | u32(q))\n  %s\n}\n\n", name, base.bits, body)
 				families = append(families, family{name: name, narrow: true, base: base.bits})
 			}
@@ -430,7 +433,7 @@ keep: (): Bool = u128(1) == u128(1)
 	var refutations []string
 	for _, m := range counterexample.FindAllStringSubmatch(out, -1) {
 		kind := "u32"
-		if strings.Count(m[1], "__") == 2 {
+		if narrowNames[m[1]] {
 			kind = "u8"
 		}
 		refutations = append(refutations, fmt.Sprintf("%s(%s(%s))", m[1], kind, m[2]))
@@ -590,10 +593,10 @@ keep: (): Bool = u128(1) == u128(1)
 const (
 	// nanPathSentinel is decided on the lowered path and open on the
 	// tracked one: sNaN * 1.0 over a quiet operand yields a quiet NaN.
-	nanPathSentinel = "mul_one__nan_is_quiet__quiet"
+	nanPathSentinel = "mul_one_nan_is_quiet_quiet"
 	// nanPathWideSentinel is decided at the bit level when a lowering
 	// takes the family, and open when none does.
-	nanPathWideSentinel = "mul_one__two_applications_same"
+	nanPathWideSentinel = "mul_one_two_applications_same"
 
 	exhaustiveDecided = "all 256 cases"
 	exhaustiveDepends = "an operation yields a NaN and the claim depends on which"

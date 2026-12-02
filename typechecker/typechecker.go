@@ -3042,7 +3042,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 			if returnType.Equals(declaredReturn) && !tc.alignmentAssignable(returnType, declaredReturn) {
 				tc.addError(fn, "function literal: returns %s, but the body yields %s: a declaration may not claim more than the borrow gives", declaredReturn, returnType)
 			} else {
-				tc.addCodedError(fn, CodeTypeMismatch, "function literal: expected return type %s, got %s", declaredReturn, returnType)
+				tc.addCodedError(whereValueEnds(&ast.BlockExpression{Token: fn.Body.Token, Block: fn.Body}, returnType, fn), CodeTypeMismatch, "function literal: expected return type %s, got %s", declaredReturn, returnType)
 			}
 			if !lanesAlone {
 				return nil
@@ -4845,7 +4845,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			// Unreachable or error - use never type
 			armType = &NeverType{}
 		} else if expected != nil && !tc.isAssignable(armType, expected) {
-			tc.addCodedError(arm.Body, CodeTypeMismatch, "match arm: expected type %s, got %s", expected, armType)
+			tc.addCodedError(whereValueEnds(arm.Body, armType, arm.Body), CodeTypeMismatch, "match arm: expected type %s, got %s", expected, armType)
 		}
 		armTypes = append(armTypes, armType)
 
@@ -6251,7 +6251,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			// A specialization is named as the source applies its template,
 			// drop[u8], not by its symbol (docs/spec/15-diagnostics.md
 			// section 4).
-			tc.addCodedError(stmt, CodeTypeMismatch, "function %s: expected return type %s, got %s", tc.SourceSpellingOfName(stmt.Name.Value), returnType, bodyType)
+			tc.addCodedError(whereValueEnds(stmt.Body, bodyType, stmt), CodeTypeMismatch, "function %s: expected return type %s, got %s", tc.SourceSpellingOfName(stmt.Name.Value), returnType, bodyType)
+			tc.helpFunctionTypeBinding(stmt, bodyType, returnType)
 		}
 	} else if !tc.alignmentAssignable(bodyType, returnType) {
 		// The declared fact on a returned view or span is a claim about

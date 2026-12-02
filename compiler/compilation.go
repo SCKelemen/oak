@@ -181,6 +181,10 @@ type Compilation struct {
 	// is several files joined (compiler/import_rules.go).
 	importsBeforeUse bool
 	joinedFiles      bool
+	// generatedSource says the single source is a file oak itself wrote,
+	// whose identifiers may contain the reserved sequence
+	// (compiler/reserved_names.go).
+	generatedSource bool
 	// unrepairedNames names the passes a test runs without their repair
 	// (compiler/moved_names.go). Never set by a command.
 	unrepairedNames map[string]bool
@@ -591,7 +595,11 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		file := text.File(1)
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
-		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
+		// The identifiers the file spells are read before a return is
+		// lowered, as the loader reads a package's (parseSource): check
+		// holds a file that compiles alone to the reserved spellings
+		// (compiler/reserved_names.go).
+		root, original := parseWithSourceNameChecks(p, text.Text, text.Path, !comp.generatedSource)
 		if !comp.topLevelStatements {
 			p.RejectTopLevelStatements(root)
 		}
@@ -635,12 +643,17 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// asked here of the one file (compiler/redeclaration.go). The
 			// files `oak test` joins are one package too. The file is also
 			// held to the place of its imports as each file of a package is
-			// (section 3.2, compiler/import_rules.go). Both rules are read
-			// off the file as written, before a driver's rewrites add to it.
+			// (section 3.2, compiler/import_rules.go), and to the reserved
+			// spellings: no identifier of the source contains `__` or ends
+			// in a native ABI suffix (section 7, compiler/reserved_names.go).
+			// The rules are read off the file as written, before a driver's
+			// rewrites add to it: the names a rewrite generates are the
+			// compiler's to spell.
 			issues := redeclarationDiagnostics(tree.Root, tree.Source.Path)
 			if !comp.joinedFiles {
 				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
 			}
+			issues = append(issues, comp.reservedNames(tree)...)
 			if err := comp.gate("modules", issues, nil); err != nil {
 				return nil, err
 			}
@@ -959,7 +972,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// (nativegen): on a target without a lane every body stays with
 			// the C backend.
 			ice.Enter(ice.NativeLower)
-			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName())
+			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName(), utf8Validator(tree.Modules))
 			if err := comp.gate("native", native.Diagnostics, tree.Modules); err != nil {
 				return nil, err
 			}
@@ -1241,6 +1254,7 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
+		generator.SetUtf8Validator(utf8Validator(lowered.Model.Tree.Modules))
 		generator.SetSourceText(lowered.Model.Tree.Source.Text)
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
@@ -1363,13 +1377,34 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 	if !comp.options.VerifiedProfile {
 		return nil
 	}
+	// The verdicts are kept by the names the bodies have in the lowered
+	// program, and the refusal is no diagnostic, which spells every name
+	// the way the program wrote it where it is made: the refusal names
+	// its bodies itself, each by its spelling, an instance of a generic
+	// function and a function declared under a builtin's name among them,
+	// and with the internal name beside it where another function of the
+	// build has the spelling (printedNames). The functions of the build
+	// are those of the lowered program and the bodies the lane has in its
+	// tables: the ones it lowered, the ones it left, and the ones it did
+	// not lower because main does not reach them.
+	bodies := functionsOf(lowered.Root)
+	for name := range lowered.Model.NativeVerdicts {
+		bodies = append(bodies, name)
+	}
+	for name := range lowered.Model.NativeFallbacks {
+		bodies = append(bodies, name)
+	}
+	for name := range lowered.Model.NativeUnreachable {
+		bodies = append(bodies, name)
+	}
+	printed := printedNames(bodies)
 	held := map[string][]string{}
 	total := 0
 	for name, verdict := range lowered.Model.NativeVerdicts {
 		if verdict.Kind == asm.VerdictProven && len(verdict.SystemEffects) == 0 {
 			continue
 		}
-		held[verdictReason(verdict)] = append(held[verdictReason(verdict)], name)
+		held[verdictReason(verdict)] = append(held[verdictReason(verdict)], printed(name))
 		total++
 	}
 	// A proven verdict is relative to the callees its summaries took at
@@ -1378,12 +1413,12 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 	// each such body rests on.
 	for name, callee := range provenRestingOnUnproven(lowered.Model.NativeVerdicts) {
 		key := "proven, resting on a callee that is not proven"
-		held[key] = append(held[key], name+" (via "+callee+")")
+		held[key] = append(held[key], printed(name)+" (via "+printed(callee)+")")
 		total++
 	}
 	for name, reason := range lowered.Model.NativeFallbacks {
 		key := "left to the C backend: " + reason
-		held[key] = append(held[key], name)
+		held[key] = append(held[key], printed(name))
 		total++
 	}
 	if total == 0 {
@@ -1399,19 +1434,12 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 		}
 		return reasons[i] < reasons[j]
 	})
-	// The verdicts are kept by the names the bodies have in the lowered
-	// program, and the refusal is no diagnostic, which spells every name
-	// the way the program wrote it where it is made: the refusal spells
-	// its bodies the same way (ast.SourceSpelling), an instance of a
-	// generic function and a function declared under a builtin's name
-	// among them, and lists them in the order of those names.
+	// The bodies of a reason stand in the order of the names they are
+	// printed under, and the reason is spelled as a diagnostic would be.
 	var out strings.Builder
 	fmt.Fprintf(&out, "verified profile: %d bodies are not proven (docs/spec/94-assembler.md §9):", total)
 	for _, reason := range reasons {
 		names := held[reason]
-		for i, name := range names {
-			names[i] = ast.SourceSpelling(name)
-		}
 		sort.Strings(names)
 		fmt.Fprintf(&out, "\n  %s (%d): %s", ast.SourceSpelling(reason), len(names), strings.Join(names, ", "))
 	}
@@ -1485,6 +1513,10 @@ func verdictReason(verdict asm.Verdict) string {
 func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) error {
 	var left []string
 	hasEntry := false
+	// A refusal names a function as the program does, as a diagnostic
+	// would, and with the internal name beside the spelling where another
+	// function of the program has it (printedNames).
+	printed := printedNames(functionsOf(lowered.Root))
 	// A constant table lives in the object's read-only data
 	// (SemanticModel.NativeData); a constant scalar is folded into every
 	// body that reads it (constantGlobals). Neither needs the C backend.
@@ -1510,13 +1542,11 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 				// symbol, which the linker refuses.
 				continue
 			}
-			// A refusal names a declaration as the program does, as a
-			// diagnostic would (ast.SourceSpelling).
 			if d.Body != nil && !d.NativeBacked && !d.AsmBacked && d.ExternSymbol == "" {
-				left = append(left, ast.SourceSpelling(d.Name.Value))
+				left = append(left, printed(d.Name.Value))
 			}
 			if d.ExternSymbol != "" {
-				return fmt.Errorf("link: %s is an extern binding to %s; a natively linked program has no C to provide it", ast.SourceSpelling(d.Name.Value), d.ExternSymbol)
+				return fmt.Errorf("link: %s is an extern binding to %s; a natively linked program has no C to provide it", printed(d.Name.Value), d.ExternSymbol)
 			}
 		case *ast.VariableDeclaration:
 			if d.Name != nil && nativeTables[d.Name.Value] {

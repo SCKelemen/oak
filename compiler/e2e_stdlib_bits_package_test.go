@@ -718,7 +718,9 @@ func TestE2EStdlibBitsPackageNative(t *testing.T) {
 	if _, err := native.Check().Get(); err != nil {
 		t.Fatalf("check: %v\n%s", err, strings.Join(infos, "\n"))
 	}
-	verdict := regexp.MustCompile(`asm unit bits__(\w+): (.*)`)
+	// A unit that shares its spelling with another of the build has its
+	// internal name in parentheses after the spelling.
+	verdict := regexp.MustCompile(`asm unit bits__(\w+)(?: \(\w+\))?: (.*)`)
 	proven := map[string]bool{}
 	for _, info := range infos {
 		match := verdict.FindStringSubmatch(info)

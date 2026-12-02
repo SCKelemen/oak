@@ -1,6 +1,8 @@
-// A false theorem named as the obligation of a guard pair would be. As a
-// package the module loader rejects the name.
+// A false theorem named as the obligation of a guard pair would be. The
+// front end rejects the name, in a file given alone as in a package, so
+// no solver reads the file.
 // theorem: q__exclusive__M__step__From__1__2
-// go: refuted
+// go: rejected
+// detail: OAK-M0108
 // probe: prove-engine/bat/n_excl.oak
 q__exclusive__M__step__From__1__2: theorem (v: u8) { v + u8(1) > v }

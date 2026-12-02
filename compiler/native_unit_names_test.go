@@ -3,6 +3,7 @@ package compiler
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -58,20 +59,20 @@ func unitsAndLog(t *testing.T, comp Compilation) (units []string, log []string, 
 
 // unitsOfLog returns the names the log gives the units it has a verdict
 // for, each with the number of its lines: what stands between `asm unit `
-// and the colon.
+// and the colon, which is the unit's spelling, and where another unit of
+// the build has the spelling the internal name beside it in parentheses
+// (tellUnitApart).
 func unitsOfLog(log []string) map[string]int {
 	named := map[string]int{}
 	for _, line := range log {
-		_, rest, isUnit := strings.Cut(line, "asm unit ")
-		if !isUnit {
-			continue
-		}
-		if name, _, found := strings.Cut(rest, ":"); found && !strings.ContainsAny(name, " \t") {
-			named[name]++
+		if match := unitOfLine.FindStringSubmatch(line); match != nil {
+			named[match[1]]++
 		}
 	}
 	return named
 }
+
+var unitOfLine = regexp.MustCompile(`asm unit ([^ :()]+(?: \([^ :()]+\))?):`)
 
 // internalName reports whether a text shows a name of the compiler's own.
 func internalName(text string) bool {

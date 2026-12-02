@@ -36,9 +36,12 @@ var namesOutsideASCII = []string{
 	"\U0001d4b3", // beyond the basic plane
 	// A sum type's variant begins with a capital of ASCII.
 	"Café", "Café", "A‍B", "Größe", "Zλ", "Xａ",
-	// ASCII names that read like a spelling.
+	// ASCII names that read like a spelling. `x__U0000e9` stood here until
+	// a name that holds `__` was reserved in a file given alone as it is in
+	// a package (docs/spec/83-modules.md section 7, OAK-M0108): the
+	// language took it away, and no source declares it beside `x_é`.
 	"caf_U0000e9", "cafe_U000301", "a_U00200db", "U0003bb", "_U0003bb", "x_U00005fU0000e9",
-	"Caf_U0000e9", "Cafe_U000301", "x__U0000e9",
+	"Caf_U0000e9", "Cafe_U000301",
 }
 
 // TestNamesOutsideASCIIBuildAndRun declares every name of namesOutsideASCII

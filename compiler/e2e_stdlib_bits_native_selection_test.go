@@ -516,7 +516,9 @@ func TestE2EStdlibBitsPackageNativeDifferential(t *testing.T) {
 	if abnormal || code != 42 {
 		t.Fatalf("natively lowered differential program exited (%d, abnormal=%v)\n%s", code, abnormal, joined)
 	}
-	unit := regexp.MustCompile(`asm unit (\w+): (.*)`)
+	// A unit that shares its spelling with another of the build has its
+	// internal name in parentheses after the spelling.
+	unit := regexp.MustCompile(`asm unit (\w+)(?: \(\w+\))?: (.*)`)
 	lowered := 0
 	for _, info := range infos {
 		match := unit.FindStringSubmatch(info)

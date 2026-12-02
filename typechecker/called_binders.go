@@ -16,7 +16,9 @@ import "github.com/SCKelemen/oak/ast"
 // A local whose type is inferred (`len := other`), a local of an instance
 // whose annotation is a type parameter that the instance gives a function
 // type, and the binder of an arm whose payload is a function are functions
-// only to the checker.
+// only to the checker. A local or such a binder under the name of a
+// floating-point intrinsic is the checker's too, however its type is
+// written: the elaborator leaves the intrinsics' names alone.
 // Each kept its name, and the checker and every stage after it took a call
 // of the name for the builtin: after `len := other`, `len(a)` was the
 // length of `a` on every lane.
@@ -51,7 +53,12 @@ func (tc *TypeChecker) noteCalledBinder(name *ast.Identifier, typ Type) bool {
 	if _, isFunction := typ.(*FunctionType); !isFunction {
 		return false
 	}
-	if !CallBuiltinName(name.Value) && !LayoutQueryName(name.Value) {
+	// A floating-point intrinsic steps aside for a binding of the program,
+	// and the interpreter asks the scope a call runs in, which holds what
+	// the body declared below the function the call stands in. Under the
+	// internal name the binding is not there to be found from above
+	// (compiler/builtin_shadow.go, shadowFunctionsDeclaredInBodies).
+	if !CallBuiltinName(name.Value) && !LayoutQueryName(name.Value) && !FloatIntrinsicName(name.Value) {
 		return false
 	}
 	internal := ast.BuiltinShadowName(name.Value)

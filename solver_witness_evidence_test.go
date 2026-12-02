@@ -54,14 +54,19 @@ func TestSelfHostedWitnessEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A stand-in compiler reads the shell's argv by position, which is
+	// build -o BIN --generated --entry NAME SRC (witness_run in
+	// prove/solver/witness.oak). The one that rebuilds the driver checks the
+	// fourth word first, so a change of the argv fails here and writes nothing.
 	for _, scenario := range []struct {
 		name     string
 		count    int
 		compiler string
 		exit     int
 	}{
-		{"multiple failures", 260, `sed 's/^r256: theorem () = true/r256: theorem () = false/;s/^r259: theorem () = true/r259: theorem () = false/' "$6" > "$6.test.oak"
-exec "$(dirname "$0")/real-oak" build -o "$3" --entry "$5" "$6.test.oak"`, 1},
+		{"multiple failures", 260, `test "$4" = --generated
+sed 's/^r256: theorem () = true/r256: theorem () = false/;s/^r259: theorem () = true/r259: theorem () = false/' "$7" > "$7.test.oak"
+exec "$(dirname "$0")/real-oak" build -o "$3" --generated --entry "$6" "$7.test.oak"`, 1},
 		{"signaled child", 2, `printf '%s\n' '#!/bin/sh' 'kill -TERM $$' > "$3"
 chmod +x "$3"`, 2},
 		{"unassigned exit code", 2, `printf '%s\n' '#!/bin/sh' 'exit 17' > "$3"

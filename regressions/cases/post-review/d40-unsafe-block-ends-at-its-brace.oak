@@ -1,0 +1,28 @@
+// What follows an unsafe block is not unsafe code (docs/spec/10-syntax.md
+// section 10): `c.borrow_string`, which is admitted only inside one
+// (docs/spec/92-ffi.md section 2.7), is refused after a block that holds a
+// guard. Found after the review, in the lowering of returns: it threaded
+// the statements after an unsafe block into the block, where the checker
+// read them as unsafe code, so `oak vet` accepted this program and it
+// built and ran.
+// finding: library-language-requests-2026-11 D40
+// roadmap: A13
+// frontend: reject OAK-F0107
+strdup: (s: c.String): c.Ptr = c.extern("strdup")
+free: (p: c.Ptr): () = c.extern("free")
+
+tell: (log: [*]u32, p: c.Ptr, x: u32) {
+  unsafe {
+    x > u32(5) ? { return }
+  }
+  text: []u8 = c.borrow_string(p)
+  log[0] = len(text)
+}
+
+main: (): i32 {
+  log: [1]u32
+  p: c.Ptr = strdup(c.String("hello"))
+  tell(span(&log), p, u32(1))
+  free(p)
+  i32_bits_u32(log[0])
+}

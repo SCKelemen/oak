@@ -30,6 +30,10 @@ func TestModuleGeneratedReturnIdentifiers(t *testing.T) {
 	}
 }
 
+// A reserved spelling is refused by the name the source wrote, in a package
+// and in a file that compiles alone (docs/spec/83-modules.md section 7):
+// the lowering of the return beside it renames nothing the diagnostic
+// reads.
 func TestSourceReturnIdentifierReservations(t *testing.T) {
 	for _, name := range []string{"return__operand_1", "local_neon_abi"} {
 		choose := strings.ReplaceAll(indexedReturnWithShadow, "slot", name)
@@ -39,12 +43,6 @@ func TestSourceReturnIdentifierReservations(t *testing.T) {
 		} {
 			t.Run(mode+"/"+name, func(t *testing.T) {
 				_, err := comp.SemanticModel().Get()
-				if mode == "file" && name == "return__operand_1" {
-					if err != nil {
-						t.Fatalf("standalone file rejected a package-reserved spelling: %v", err)
-					}
-					return
-				}
 				var diagnostics *DiagnosticError
 				if !errors.As(err, &diagnostics) {
 					t.Fatalf("expected source reservation diagnostic, got %v", err)
@@ -66,24 +64,27 @@ func TestSourceReturnIdentifierReservations(t *testing.T) {
 	}
 }
 
+// A statement after a return is discarded by the lowering, and the names it
+// spells are read before that: a reserved one is refused in a file that
+// compiles alone as in a package, and a member label is no identifier of
+// the source in either.
 func TestUnreachableReturnSourceReservations(t *testing.T) {
 	for _, tc := range []struct {
 		name, tail string
-		file, pkg  bool
+		refused    bool
 	}{
-		{"double underscore", "bad__after: i32 = 1", false, true},
-		{"ABI suffix", "bad_rvv_abi: i32 = 1", true, true},
-		{"member label", "unused.bad__label", false, false},
+		{"double underscore", "bad__after: i32 = 1", true},
+		{"ABI suffix", "bad_rvv_abi: i32 = 1", true},
+		{"member label", "unused.bad__label", false},
 	} {
 		source := "main: (): i32 { return 42; " + tc.tail + " }\n"
 		root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": "package main\n" + source})
 		for _, mode := range []struct {
 			name string
 			comp Compilation
-			want bool
 		}{
-			{"file", New().WithSource("main.oak", source), tc.file},
-			{"package", New().WithPackageDir(root), tc.pkg},
+			{"file", New().WithSource("main.oak", source)},
+			{"package", New().WithPackageDir(root)},
 		} {
 			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
 				if mode.name == "file" {
@@ -92,7 +93,7 @@ func TestUnreachableReturnSourceReservations(t *testing.T) {
 					}
 				}
 				_, err := mode.comp.SemanticModel().Get()
-				if !mode.want {
+				if !tc.refused {
 					if err != nil {
 						t.Fatal(err)
 					}
