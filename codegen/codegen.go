@@ -2275,7 +2275,21 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 	})
 }
 
+// maxChainedArms is the number of arms of one match that the emitted C
+// chains: an `else if` for each in a statement, a conditional operator for
+// each in an expression. A C compiler reads either chain by recursion, one
+// level for each link (docs/spec/90-backend.md section 15a), so a match
+// with more arms is emitted as statements that stand side by side
+// (emitMatchBranches), and is never one C expression (sequencer.sequence).
+const maxChainedArms = 256
+
 // emitMatchBranches selects one arm and supplies its lexical payload bindings.
+//
+// The arms are an `if` and an `else if` for each arm after it. A match of
+// more than maxChainedArms arms is not chained: each guarded arm is an `if`
+// of its own that ends in a jump past the last arm, so the arms stand side
+// by side however many there are, and a later guard is still evaluated only
+// when no arm before it matched.
 func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typechecker.TypeChecker, emitBody func(ast.Expression)) {
 	if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
 		sequenced := *match
@@ -2305,13 +2319,27 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 	}
 	match = cg.prepareADTMatch(match, tc)
 	guarded := false
+	// join is the label after the last arm of a match whose arms are not
+	// chained.
+	join := ""
+	if len(match.Arms) > maxChainedArms {
+		join = fmt.Sprintf("oak__join_%d", cg.seqCounter)
+		cg.seqCounter++
+		defer func() { cg.write(fmt.Sprintf("%s: ;\n", join)) }()
+	}
 	emitGuard := func() {
-		if guarded {
+		if guarded && join == "" {
 			cg.write("  else if ( ")
 		} else {
 			cg.write("  if ( ")
 		}
 		guarded = true
+	}
+	endArm := func() {
+		if join != "" {
+			cg.write(fmt.Sprintf("    goto %s;\n", join))
+		}
+		cg.write("  }\n")
 	}
 	for _, arm := range match.Arms {
 		switch pattern := arm.Pattern.(type) {
@@ -2322,7 +2350,7 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 			cg.indentLevel++
 			emitBody(arm.Body)
 			cg.indentLevel--
-			cg.write("  }\n")
+			endArm()
 			continue
 		case *ast.VariantPattern:
 			info := cg.localContainerOf(match.Scrutinee)
@@ -2364,13 +2392,13 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 			emitBody(arm.Body)
 			cg.indentLevel--
 			restorePayload()
-			cg.write("  }\n")
+			endArm()
 			continue
 		}
 		// A fallback executes only when no preceding arm matched. A
 		// catch-all that names the scrutinee declares it in its own block.
 		block := guarded || catchAllName(arm.Pattern) != ""
-		if guarded {
+		if guarded && join == "" {
 			cg.write("  else {\n")
 		} else if block {
 			cg.write("  {\n")
@@ -2392,7 +2420,9 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 	// makes the C data flow total (a binding assigned in every arm is
 	// assigned on every path the C compiler can see, so -Wall stays clean)
 	// and turns the impossible fallthrough into a fail-stop, never UB.
-	if guarded {
+	if guarded && join != "" {
+		cg.write("  __builtin_trap(); /* unreachable: exhaustive match */\n")
+	} else if guarded {
 		cg.write("  else { __builtin_trap(); /* unreachable: exhaustive match */ }\n")
 	}
 }

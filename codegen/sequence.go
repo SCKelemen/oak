@@ -1013,7 +1013,7 @@ func (s *sequencer) computeNeedsSequencing(expr ast.Expression) bool {
 			return s.needsSequencing(e.Left) || s.needsSequencing(e.Right)
 		}
 	case *ast.MatchExpression:
-		if !s.cg.scalarMatch(e) || s.cg.captureMatchScrutinee(e) || s.needsSequencing(e.Scrutinee) {
+		if !s.cg.scalarMatch(e) || len(e.Arms) > maxChainedArms || s.cg.captureMatchScrutinee(e) || s.needsSequencing(e.Scrutinee) {
 			return true
 		}
 		for _, arm := range e.Arms {
@@ -1268,7 +1268,10 @@ func (s *sequencer) sequence(expr ast.Expression) ast.Expression {
 		scrutinee := s.shallow(s.sequence(e.Scrutinee), e.Scrutinee)
 		rebuilt := *e
 		rebuilt.Scrutinee = scrutinee
-		if !cg.scalarMatch(e) {
+		// A match on a sum type has no C expression, and one of more arms
+		// than a C expression chains is not written as one
+		// (maxChainedArms).
+		if !cg.scalarMatch(e) || len(e.Arms) > maxChainedArms {
 			return cg.hoistStatementForm(&rebuilt, e, tc)
 		}
 		for _, arm := range e.Arms {

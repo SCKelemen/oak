@@ -2351,6 +2351,16 @@ and bounds the depth of what it emits (`codegen/codegen.go`,
   ( !( o.tag == Some ) ) { __builtin_trap(); }`, then the binding and the
   arm, at the depth of the guards. An arm whose binding repeats a name in
   scope keeps its block, as does one that is not the last.
+- **Arms of one match.** The arms of a match in statement position are an
+  `if` and an `else if` for each arm after it, and those of a match over
+  literals that is an operand are a conditional operator for each. A C
+  compiler reads either chain by recursion, one level for each link. A
+  match of more than 256 arms (`maxChainedArms`) is not chained: each
+  guarded arm is an `if` of its own that ends in `goto oak__join_N;`, the
+  label stands after the last arm, and as an operand the match takes its
+  statement form. A later guard is evaluated only when no arm before it
+  matched, as in the chain. In return position each arm leaves and the
+  arms were side by side already.
 - **Operands.** One C expression nests at most 128 levels
   (`maxOperandDepth`), counted as the parentheses, argument lists,
   subscripts, casts and conditional operators that the emitted forms put
