@@ -46,16 +46,18 @@ func TestE2ENativeConstantExpressionsFold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compilation failed: %v\n%s", err, strings.Join(infos, "\n"))
 	}
-	// A unit is named as its Oak declaration is in the elaborated program
-	// (nativegen.NativeSymbol), and a function of the root spelled like a
-	// layout query has an internal name there (compiler/builtin_shadow.go):
-	// the units are read by the names the program gave the functions.
 	units := map[string]*asm.Function{}
 	for _, fn := range model.AsmFunctions {
-		units[ast.SourceSpelling(fn.Name)] = fn
+		units[fn.Name] = fn
 	}
 	joined := strings.Join(infos, "\n")
-	for _, name := range []string{"offset_of", "frame_of"} {
+	// A unit has the name its function has in the lowered program, which is
+	// the one name every table of the native lane is keyed by
+	// (nativegen.NativeSymbol). A function of the root with a body, spelled
+	// like a layout query, has the internal name of a function declared
+	// under a builtin's name there (compiler/builtin_shadow.go), and is
+	// found by it.
+	for _, name := range []string{ast.BuiltinShadowName("offset_of"), "frame_of"} {
 		if units[name] == nil {
 			t.Fatalf("%s was not lowered natively:\n%s", name, joined)
 		}
@@ -78,7 +80,8 @@ func TestE2ENativeConstantExpressionsFold(t *testing.T) {
 		if ands != 1 || others != 0 {
 			t.Fatalf("%s: one and with an immediate mask and nothing building it; got %d ands, %d mask-building instructions", name, ands, others)
 		}
-		if !strings.Contains(joined, "asm unit "+name+": proven") {
+		// The log is a diagnostic, and names the unit as the program does.
+		if !strings.Contains(joined, "asm unit "+ast.SourceSpelling(name)+": proven") {
 			t.Fatalf("%s must stay proven:\n%s", name, joined)
 		}
 	}
