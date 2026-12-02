@@ -1,0 +1,24 @@
+// A span over a list literal declared in the body of a loop is new storage
+// on each pass (docs/spec/10-syntax.md section 2c): each pass stores 9
+// through a callee, adds the stored element and the first to the total, and
+// the store it makes to the first element afterwards is gone on the next
+// pass. Three passes give 30. An interpreter that copies the literal at the
+// call adds 2 and 1 on each pass and reads 9, which is what this claims.
+// theorem: wrong
+// go: refuted
+put: (s: [*]u8) {
+  s[1] = u8(9)
+}
+f: (): u8 {
+  total: u8 = 0
+  i: u32 = 0
+  while i < u32(3) {
+    t: [*]u8 = [1, 2, 3]
+    put(t)
+    total = total + t[1] + t[0]
+    t[0] = u8(7)
+    i = i + u32(1)
+  }
+  total
+}
+wrong: theorem () { f() == u8(9) }

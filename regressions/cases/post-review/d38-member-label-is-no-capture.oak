@@ -1,0 +1,25 @@
+// The name after a dot is the label of a member: a function declared
+// inside a body that reads `p.x` reads no binding `x` of the function
+// around it, and `main` returns 42. The capture analysis read the label
+// as a name: beside a local `x` the function was refused where code is
+// generated (`OAK-T0401`, "captures [x]"), and a function literal was
+// refused by every command.
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided sum_reads_the_fields
+P: type = struct { x: u32, y: u32 }
+
+sum: (): u32 {
+  x: u32 = 1
+  get: (p: P): u32 = p.x + p.y
+  twice: (P) -> u32 = fn(p: P): u32 = p.x + p.x
+  q: P = P { x: 10, y: 22 }
+  get(q) + twice(q) / u32(2) + x - x
+}
+
+sum_reads_the_fields: theorem () { sum() == u32(42) }
+
+main: (): i32 = i32_bits_u32(sum())

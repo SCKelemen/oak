@@ -86,25 +86,17 @@ func (tc *TypeChecker) checkClosureCaptures(fn *ast.FunctionLiteral) {
 // body (each a code pointer), and a package-level binding, which is static
 // storage. A literal is refused the last one on every lane
 // (literalCaptures).
+//
+// A generic function declared inside a body is held to it where it is
+// declared, as the function written at a type is, whether or not anything
+// calls it: its instances are functions of the body then
+// (typechecker/local_instances.go), and each would be refused for the
+// same capture. The name of a type parameter is the function's own.
 func (tc *TypeChecker) checkLocalFunctionCaptures(stmt *ast.FunctionStatement) {
-	if stmt == nil || stmt.Name == nil || stmt.Body == nil || !tc.insideBody() || !tc.CompiledLaneChecks() {
+	if stmt == nil || stmt.Name == nil || stmt.Body == nil || !tc.insideBody() || !tc.CompiledLaneChecks() || tc.checkingSpecialization {
 		return
 	}
-	binders := []*ast.Identifier{stmt.Name}
-	if stmt.Receiver != nil && stmt.Receiver.Name != nil {
-		binders = append(binders, stmt.Receiver.Name)
-	}
-	for _, parameter := range stmt.Parameters {
-		if parameter != nil && parameter.Name != nil {
-			binders = append(binders, parameter.Name)
-		}
-	}
-	body, isBlock := stmt.Body.(*ast.BlockExpression)
-	block := &ast.BlockStatement{Statements: []ast.Statement{&ast.ExpressionStatement{Expression: stmt.Body}}}
-	if isBlock && body.Block != nil {
-		block = body.Block
-	}
-	captures := tc.closureCaptures(&ast.FunctionLiteral{Arguments: binders, Body: block}, tc.enclosingBinding)
+	captures := tc.closureCaptures(functionAsLiteral(stmt), tc.enclosingBinding)
 	if len(captures) == 0 {
 		return
 	}
@@ -222,7 +214,14 @@ func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral, captured func(na
 			walkExpr(e.Right, locals)
 		case *ast.IndexExpression:
 			walkExpr(e.Left, locals)
-			walkExpr(e.Index, locals)
+			// The name after a dot is the label of a member, and reads no
+			// binding of that spelling: `p.x` beside a local `x` was a
+			// capture of `x`. Where the dotted form is called the name
+			// may be a function in scope (docs/spec/10-syntax.md section
+			// 13), and the case of a call reads it.
+			if _, label := e.Index.(*ast.Identifier); !e.Dot || !label {
+				walkExpr(e.Index, locals)
+			}
 		case *ast.SliceExpression:
 			walkExpr(e.Seq, locals)
 			if e.Low != nil {
@@ -237,6 +236,11 @@ func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral, captured func(na
 			callee, named := e.Function.(*ast.Identifier)
 			if !named || tc.refinements[callee.Value] == nil {
 				walkExpr(e.Function, locals)
+			}
+			if dotted, isDotted := e.Function.(*ast.IndexExpression); isDotted && dotted.Dot {
+				if called, isName := dotted.Index.(*ast.Identifier); isName {
+					noteUse(called.Value, locals)
+				}
 			}
 			for _, arg := range e.Arguments {
 				walkExpr(arg, locals)

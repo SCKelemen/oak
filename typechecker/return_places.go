@@ -111,7 +111,7 @@ func (tc *TypeChecker) returnRecordContext(field *ast.ReturnFieldContext) Type {
 	fn, ok := scheme.Type.(*FunctionType)
 	// A foreign boundary span occupies two physical parameters. Only ordinary
 	// Oak calls have a direct source-argument to parameter mapping here.
-	if !ok || tc.externFunctions[field.Binding.Value] || len(fn.Parameters) == 0 {
+	if !ok || tc.externInScope(field.Binding.Value) || len(fn.Parameters) == 0 {
 		return nil
 	}
 	index := field.Parameter - 1

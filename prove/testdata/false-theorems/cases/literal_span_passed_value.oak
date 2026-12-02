@@ -1,0 +1,16 @@
+// A span over a list literal selects storage of the literal's own
+// (docs/spec/10-syntax.md section 2c): the value `put` stores through the
+// span it was handed is the one read through the binding, for every value.
+// An interpreter that copies the literal at the call reads 2 whatever was
+// stored, which is what this claims.
+// theorem: wrong
+// go: refuted
+put: (s: [*]u8, v: u8) {
+  s[1] = v
+}
+f: (x: u8): u8 {
+  t: [*]u8 = [1, 2, 3]
+  put(t, x)
+  t[1]
+}
+wrong: theorem (x: u8) { f(x) == u8(2) }

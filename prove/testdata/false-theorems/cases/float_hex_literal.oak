@@ -1,6 +1,5 @@
 // A NaN plus 3.0 is not above the NaN. The 3.0 is written as a hexadecimal
-// float, which the lexer written in Oak reads exactly; the self mode leaves
-// the claim open over the NaN an operation yields.
+// float, which the lexer written in Oak reads exactly.
 // theorem: t
 // go: refuted
 t: theorem (x: f64) { x + 0x1.8p1 > x }

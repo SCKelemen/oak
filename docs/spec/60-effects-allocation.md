@@ -592,9 +592,24 @@ environment it was declared in, as it did. There the binding is read when
 the function runs, is written through, and outlives the call that made it.
 **Not settled:** whether a declared function may capture, and what a
 capture means. On every lane the function may read what needs no
-environment: its own name, a function of the package, a function declared
-before it in the same body (each a code pointer), and a package-level
-binding, which is static storage.
+environment: its own name, a function of the package, a function or an
+extern binding declared before it in the same body (each a code pointer),
+and a package-level binding, which is static storage. An extern binding
+of the body was read as a value the body holds, and a function that
+called it was refused for a capture.
+
+A generic function declared inside a body is held to the same rule where
+it is declared, whether or not anything calls it: its instances are
+functions of the body then (`20-types.md` §11.2), and each has the
+capture. A session and `oak prove` run the instance in the environment
+the function was declared in. Every command used to refuse the function
+for a name that is not defined (`OAK-T1001`), since an instance was read
+at package level.
+
+The name after a dot is the label of a member and reads no binding: a
+function, declared or a literal, that reads `p.x` beside a local `x` of
+the function around it captures nothing. The label was read as a name,
+and the function was refused for a capture of `x`.
 
 A literal is refused its captures by every command, as this section says,
 with one case that is **not settled** either: a binding of the function

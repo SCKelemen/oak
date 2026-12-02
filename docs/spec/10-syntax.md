@@ -427,14 +427,40 @@ a pattern, is refused where code is generated (`OAK-T0401`,
 `60-effects-allocation.md` §11), and a session and `oak prove` run it in
 the environment it was declared in. Whether a declared function may
 capture is not settled. On every lane it may read what needs no
-environment: its own name, a function of the package, a function declared
-before it in the same body, a package-level binding. A generic function
-declared inside a body is a template like one of the package, and its
-instances are functions of the program (`20-types.md` §11.2); an extern
+environment: its own name, a function of the package, a function or an
+extern binding declared before it in the same body, a package-level
+binding. A generic function declared inside a body is a template like one
+of the package, and its instances are functions of the program, or of the
+body where the function reads its body (`20-types.md` §11.2); an extern
 binding declared inside a body is the foreign function for the rest of its
 block (`92-ffi.md` §2.3). A generic function does not hold a declaration
 yet (`OAK-T1007`, `20-types.md` §11.2). Whether the grammar keeps the form,
 beside a function literal bound to a local, is not settled.
+
+A name in the body of a function declared inside a body means what it
+meant where the function is declared: a declaration of the body that
+stands before the function, and else the package's. What the body declares
+after the function is not in scope in it, whenever the function is called:
+
+```oak
+pick: (x: u32, y: u32): u32 = x
+
+run: (): u32 {
+  use: (a: u32, b: u32): u32 = pick(a, b)   // the package's pick
+  pick: (x: u32, y: u32): u32 = y
+  use(u32(1), u32(2))                       // 1
+}
+```
+
+Without the package's `pick`, `use` names nothing (`OAK-T1001`). The rule
+is one rule for a function, a generic function, an extern binding and a
+binding, and for the function that names them, generic or not: a generic
+function is read when an instance of it is made, and the instance names
+what the function named where it stands (`20-types.md` §11.2). The
+interpreter bound a later declaration in the scope the earlier function
+was declared in, which that function reads when it runs, so a session and
+`oak prove` ran `use` above with the body's `pick` where the checker and
+every build had read the package's.
 
 A function declared inside a body is its own function, generic or not. The
 rule of scope above is the whole of what its name means: inside its block
