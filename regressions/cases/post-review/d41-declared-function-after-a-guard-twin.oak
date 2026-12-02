@@ -1,0 +1,25 @@
+// The twin of d41-declared-function-after-a-guard: the same program with
+// the arm's binder spelled `j`. It exits 7, as it did on every lane before
+// the repair.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrites/return_thread_local_fn.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// prove: decided reads_the_packages
+Opt: type = None | Some: u32
+
+k: u32 = 7
+
+f: (o: Opt): u32 {
+  o ? .None => { return u32(0) } | .Some(j) => { }
+  use: (): u32 = k
+  use()
+}
+
+reads_the_packages: theorem () { f(.Some(u32(50))) == u32(7) }
+
+main: (): i32 {
+  i32_bits_u32(f(.Some(u32(50))))
+}

@@ -118,7 +118,7 @@ func TestInlineOnlyRequestsSourceValidationForProposedSplices(t *testing.T) {
 			checks := 0
 			factory := func() *typechecker.TypeChecker { return typechecker.New(object.NewEnvironment()) }
 			checkTypes := func(tc *typechecker.TypeChecker, root *ast.Program) { checks++; tc.CheckProgram(root) }
-			_, checked, err := comp.inlineCheckedCalls(tree, factory, checkTypes)
+			_, checked, err := comp.inlineCheckedCalls(tree, factory, checkTypes, nil)
 			if err != nil || checks != test.checks || (checked.unchanged != nil) != test.unchanged {
 				t.Fatalf("source checks = %d, reusable model = %t, error = %v", checks, checked.unchanged != nil, err)
 			}

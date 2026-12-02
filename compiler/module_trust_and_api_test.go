@@ -134,8 +134,8 @@ func TestPublicAPISnapshotAdmitsPrivateOpaqueAndFloatStructs(t *testing.T) {
 	}
 	src := `package p
 
-Hidden: type = struct { label: string, ratio: f64 }
-pub(opaque) Handle: type = struct { label: string, id: u32 }
+Hidden: type = struct { label: []u8, ratio: f64 }
+pub(opaque) Handle: type = struct { label: []u8, id: u32 }
 pub Vec2: type = struct { x: f64, y: f32 }
 pub count: (): u32 = u32(1)
 `

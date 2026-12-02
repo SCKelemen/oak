@@ -90,6 +90,13 @@ type inlineCandidate struct {
 	mayWriteCaller bool
 	// types is the declared type of each local the body introduces.
 	types map[string]ast.Expression
+	// names is what the scope finds for each name of the body, resolved
+	// when the helper is first expanded (moved_names.go). recorded counts
+	// the names of the body that are the package's, and functions is
+	// whether the body declares a function: 0 not yet asked, 1 yes, -1 no.
+	names     *bodyNames
+	recorded  int
+	functions int
 	// valued: the body ends in an expression, which takes a call's place.
 	// A body that ends in a statement (an assignment, a declaration, an
 	// element write, a nested block, a discard) is a unit helper's in a
@@ -121,6 +128,9 @@ type inliner struct {
 	applied     map[inlineEdge]int
 	// seams are the typed boundaries of the calls inlined so far.
 	seams []inlineSeam
+	// moved records what the names of the spliced bodies must mean in the
+	// callers (moved_names.go).
+	moved *movedNames
 }
 
 // inlineSeam is one typed boundary of an inlined call (docs/spec/90-backend.md
@@ -286,11 +296,11 @@ type inlineEdge struct {
 // protocols are the program's protocol declarations (compiler/protocols.go
 // lowers them out of the tree before this pass and keeps them beside it,
 // Protocols(tree)); their via callables stay calls.
-func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) (decisions []OptimizationDecision, seams []inlineSeam) {
+func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool, moved *movedNames) (decisions []OptimizationDecision, seams []inlineSeam) {
 	if program == nil {
 		return nil, nil
 	}
-	in := &inliner{allows: allows, functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}}
+	in := &inliner{moved: moved, allows: allows, functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}}
 	for _, stmt := range program.Statements {
 		switch decl := stmt.(type) {
 		case *ast.ADTType:
@@ -410,7 +420,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 				continue
 			}
 			fnBefore := in.rewrites
-			scope := collectCallerScope(fn)
+			scope := collectCallerScope(fn, in.moved.repairs(passInline))
 			in.inlineBlock(body.Block, scope, resultUse(fn))
 			if wrapped {
 				unchanged := len(body.Block.Statements) == 1
@@ -601,6 +611,12 @@ func (in *inliner) accept(call *ast.InvocationExpression, cand *inlineCandidate,
 		seam.callee, seam.caller, seam.at = cand.fn, in.caller, call.Token
 		in.seams = append(in.seams, seam)
 	}
+	for _, name := range x.names {
+		in.moved.record(passInline, name.id, name.binder)
+	}
+	for _, declared := range x.declared {
+		in.moved.own(passInline, declared)
+	}
 	return true
 }
 
@@ -703,7 +719,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	for _, p := range fn.Parameters {
 		params[p.Name.Value] = true
 	}
-	collectDeclaredScope(bodyVal, cand.declared, cand.types)
+	collectDeclaredScope(bodyVal, cand.declared, cand.types, nil)
 	for name := range cand.declared {
 		if params[name] {
 			return nil // a parameter redeclared: not a shape the checker accepts anyway
@@ -795,6 +811,14 @@ func inlinableBodyWithScalarLocals(v reflect.Value) bool {
 
 type callerScope struct {
 	declared map[string]bool
+	// functions is the names of the functions the caller declares in its
+	// body (docs/spec/10-syntax.md section 3). Each is in scope from its
+	// statement to the end of its block, where its spelling no longer
+	// finds the package's, so a helper that reads such a name is not
+	// spliced into this caller (docs/spec/90-backend.md section 17). They
+	// are kept apart from declared, which says where a name is a value the
+	// caller holds.
+	functions map[string]bool
 	// types is the declared type of every name the caller binds, by name
 	// (collectDeclaredTypes). A name it holds without a type is one the
 	// inliner cannot type by name: a pattern binding, or a name that
@@ -1304,6 +1328,19 @@ type expansion struct {
 	// seams are the parameter boundaries: what stands for each parameter
 	// in the statements and the tail.
 	seams []inlineSeam
+	// names are the identifiers of the spliced body that must find what
+	// they found in the helper, and declared the functions the body
+	// declares, which only its own names may find (moved_names.go).
+	names    []spliced
+	declared []any
+}
+
+// spliced is one name of a helper's body in a copy of it, and the binder
+// of the copy it must find where the copy lands; nil for a name of the
+// package.
+type spliced struct {
+	id     *ast.Identifier
+	binder any
 }
 
 // expand produces the statements standing in for call and the callee's
@@ -1322,7 +1359,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		return expansion{}, false
 	}
 	for name := range cand.free {
-		if scope.declared[name] {
+		if scope.declared[name] || scope.functions[name] {
 			return expansion{}, false
 		}
 	}
@@ -1390,6 +1427,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		}
 	}
 	body := cloneExpression(cand.body).(*ast.BlockExpression)
+	x.names, x.declared = in.splicedNames(cand, body, prefix, scope)
 	stampSemanticContext(reflect.ValueOf(body), context)
 	renameBindings(reflect.ValueOf(body), rename, prefix, func(use *ast.Identifier, from, to string) {
 		// Every use of a parameter a name stands for is a use of that
@@ -1418,6 +1456,97 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	x.stmts, x.tail = stmts, tail
 	return x, true
+}
+
+// splicedNames settles what the names of a copy of the helper's body mean
+// in a caller (docs/spec/90-backend.md section 17), and lists what the
+// copy has to answer for.
+//
+// A function the body declares is in scope from its statement to the end
+// of its block, and the block it lands in is the caller's: under the name
+// the helper gave it, the caller's own later calls of a function of the
+// package with that name would find it. So the copy of the function, and
+// each name of the copy that means it, takes a spelling of this expansion,
+// as the helper's locals do. Only those names: one spelled the same that
+// stands before the declaration is the package's, and stays.
+//
+// The list is each name the body does not bind, which is the package's
+// and must still be where the copy lands, and each function the body
+// declares with the names that mean it. The helper's parameters and
+// locals are not listed: the expansion gives each a spelling no program
+// can write.
+func (in *inliner) splicedNames(cand *inlineCandidate, body *ast.BlockExpression, prefix string, caller *callerScope) (names []spliced, declared []any) {
+	if cand.functions == 0 {
+		cand.functions = -1
+		walkSyntax(reflect.ValueOf(cand.body), func(node any) bool {
+			if fn, isFunction := node.(*ast.FunctionStatement); isFunction && fn.Receiver == nil {
+				cand.functions = 1
+			}
+			return cand.functions < 0
+		})
+	}
+	renames := cand.functions > 0 && in.moved.repairs(passInline)
+	if in.moved == nil && !renames {
+		return nil, nil
+	}
+	var scope *nameScope
+	for _, param := range cand.fn.Parameters {
+		scope = scope.bind(param.Name, param, false)
+	}
+	if cand.names == nil {
+		cand.names = namesOf(cand.body, scope)
+		for i, found := range cand.names.found {
+			if found == nil && !(cand.names.callee[i] && spelledLikeBuiltin(cand.names.uses[i].Value)) {
+				cand.recorded++
+			}
+		}
+	}
+	if cand.recorded == 0 && cand.functions < 0 {
+		return nil, nil
+	}
+	// The copy is read in the order the body was: its i-th name is the
+	// copy of the body's i-th name, and its binders likewise.
+	copied := namesOf(body, scope)
+	if len(copied.uses) != len(cand.names.uses) || len(copied.binders) != len(cand.names.binders) {
+		panic("the source inliner: a copy of " + cand.fn.Name.Value + " does not have the names of its body")
+	}
+	copyOf := map[any]*ast.FunctionStatement{}
+	for i, binder := range cand.names.binders {
+		if _, isFunction := binder.(*ast.FunctionStatement); isFunction {
+			copyOf[binder] = copied.binders[i].(*ast.FunctionStatement)
+		}
+	}
+	spell := func(id *ast.Identifier, to string) {
+		id.Value, id.Token.Literal = to, to
+	}
+	for i, found := range cand.names.found {
+		use := copied.uses[i]
+		if fn, local := copyOf[found]; local {
+			if renames {
+				spell(use, prefix+"l_"+cand.names.uses[i].Value)
+			}
+			if in.moved != nil {
+				names = append(names, spliced{id: use, binder: fn})
+			}
+		} else if found == nil && in.moved != nil && !(cand.names.callee[i] && spelledLikeBuiltin(use.Value)) {
+			names = append(names, spliced{id: use})
+		}
+	}
+	for _, binder := range cand.names.binders {
+		fn, isFunction := copyOf[binder]
+		if !isFunction {
+			continue
+		}
+		if renames {
+			to := prefix + "l_" + fn.Name.Value
+			spell(fn.Name, to)
+			caller.functions[to] = true
+		}
+		if in.moved != nil {
+			declared = append(declared, fn)
+		}
+	}
+	return names, declared
 }
 
 // containsBlock reports whether an expression holds a block anywhere — a
@@ -1553,10 +1682,16 @@ func walkSyntax(v reflect.Value, visit func(node any) bool) {
 	}
 }
 
-func collectCallerScope(fn *ast.FunctionStatement) *callerScope {
+// collectCallerScope gathers what a caller declares. functions is false
+// only where a test runs the pass as it was (moved_names.go).
+func collectCallerScope(fn *ast.FunctionStatement, functions bool) *callerScope {
 	inlineCallerScopesBuilt.Add(1)
-	scope := &callerScope{declared: map[string]bool{}, types: map[string]ast.Expression{}}
-	collectDeclaredScope(reflect.ValueOf(fn), scope.declared, scope.types)
+	scope := &callerScope{declared: map[string]bool{}, types: map[string]ast.Expression{}, functions: map[string]bool{}}
+	var declared map[string]bool
+	if functions {
+		declared = scope.functions
+	}
+	collectDeclaredScope(reflect.ValueOf(fn), scope.declared, scope.types, declared)
 	return scope
 }
 
@@ -1576,10 +1711,16 @@ func collectCallerScope(fn *ast.FunctionStatement) *callerScope {
 // collectDeclaredNames gathers every name a syntax tree binds: parameters,
 // local declarations, pattern bindings, and function-literal arguments.
 func collectDeclaredNames(v reflect.Value, into map[string]bool) {
-	collectDeclaredScope(v, into, nil)
+	collectDeclaredScope(v, into, nil, nil)
 }
 
-func collectDeclaredScope(v reflect.Value, declared map[string]bool, types map[string]ast.Expression) {
+// functions, when not nil, takes the names of the functions declared in
+// the body, which are no values the body holds and are not in declared.
+func collectDeclaredScope(v reflect.Value, declared map[string]bool, types map[string]ast.Expression, functions map[string]bool) {
+	var root *ast.FunctionStatement
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		root, _ = v.Interface().(*ast.FunctionStatement)
+	}
 	declare := func(name *ast.Identifier, typ ast.Expression) {
 		if name == nil {
 			return
@@ -1598,8 +1739,12 @@ func collectDeclaredScope(v reflect.Value, declared map[string]bool, types map[s
 		switch n := node.(type) {
 		case *ast.QuantifierExpression:
 			// Quantifier binders exist only inside this body.
-			collectDeclaredScope(reflect.ValueOf(n.Body), declared, types)
+			collectDeclaredScope(reflect.ValueOf(n.Body), declared, types, functions)
 			return false
+		case *ast.FunctionStatement:
+			if functions != nil && n != root && n.Receiver == nil && n.Name != nil {
+				functions[n.Name.Value] = true
+			}
 		case *ast.FunctionParameter:
 			if n.Variadic {
 				declare(n.Name, nil)
