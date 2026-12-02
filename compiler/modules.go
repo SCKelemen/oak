@@ -2333,9 +2333,12 @@ func unqualifiedNamesOf(root *loadedPackage) map[string]bool {
 // what the name means everywhere in the root, as for any function spelled
 // like a builtin (docs/spec/83-modules.md section 3.4), and it is in
 // nobody else's way. A root whose name no other package writes keeps it.
-// The spliced bootstrap library is no package of the loader, and a file
-// compiled alone has no loader: yieldLanguageNames does the same for it
-// where the library is spliced (compiler/stdlib.go).
+// The spliced bootstrap library is the other text beside the root in the
+// flat program, and the root gives the name up to it as well, where the
+// library calls the intrinsic or names a member of the library
+// (languageNamesUsed). A file compiled alone has no loader:
+// yieldLanguageNames does the same for it where the library is spliced
+// (compiler/stdlib.go).
 func (l *moduleLoader) freeLanguageNames(root *loadedPackage) {
 	if root == nil {
 		return
@@ -2372,6 +2375,35 @@ func (l *moduleLoader) freeLanguageNames(root *loadedPackage) {
 			}}).walk(reflect.ValueOf(file.Root), false)
 		}
 	}
+	// The bootstrap library is spliced into the program after elaboration
+	// (loadStandardLibrary), and what it takes from the language is read
+	// off its text here, so that the root's table of renames holds the
+	// name like any other the root gives up.
+	if library := l.splicedLibrary(); library != nil {
+		for name := range languageNamesUsed(library, func(name string) bool { return held[name] }) {
+			root.Renames[name] = ast.BuiltinShadowName(name)
+		}
+	}
+}
+
+// splicedLibrary parses the bootstrap text the program of this build
+// splices (loadStandardLibrary), or returns nil where it splices none. A
+// text that does not parse is the splice's to report.
+func (l *moduleLoader) splicedLibrary() *ast.Program {
+	imported, testing := false, false
+	for _, pkg := range l.packages {
+		imported = imported || pkg.Bootstrap["std"] != nil
+		testing = testing || pkg.Bootstrap["testing"] != nil
+	}
+	prelude, spliced := splicedPrelude(imported, testing, l.preludeCore)
+	if !spliced {
+		return nil
+	}
+	library, err := New().WithSource(splicedLibraryFile, stdlib.Spliced(prelude, testing).Text()).Parse().Get()
+	if err != nil {
+		return nil
+	}
+	return library.Root
 }
 
 // stepsAside reports a name of the language that steps aside for a

@@ -52,16 +52,9 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		}
 	}
 	coreOnly := !imported && tree.Modules != nil && tree.Modules.PreludeCore
-	if !imported && !testingImported && !coreOnly {
+	prelude, spliced := splicedPrelude(imported, testingImported, coreOnly)
+	if !spliced {
 		return nil
-	}
-	prelude := stdlib.SpliceNone
-	if imported {
-		prelude = stdlib.SpliceFull
-	} else if coreOnly {
-		// Standard library packages build on the core prelude (std.oak)
-		// unqualified (docs/spec/83-modules.md section 9).
-		prelude = stdlib.SpliceCore
 	}
 	// The spliced text is parsed as one file, and it knows which library
 	// file each of its lines came from: a diagnostic inside it is placed in
@@ -145,6 +138,22 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	return nil
 }
 
+// splicedPrelude says which prelude a program splices: the flat one where
+// a package imports std, else the core one (std.oak) where the program
+// loads a library package, which builds on it unqualified
+// (docs/spec/83-modules.md section 9), else none; and whether the program
+// splices anything, the testing library included. The module loader asks
+// the same question before the splice (moduleLoader.splicedLibrary).
+func splicedPrelude(imported, testing, core bool) (prelude string, spliced bool) {
+	prelude = stdlib.SpliceNone
+	if imported {
+		prelude = stdlib.SpliceFull
+	} else if core {
+		prelude = stdlib.SpliceCore
+	}
+	return prelude, imported || testing || core
+}
+
 // yieldLanguageNames gives a function or a binding of the root package
 // that is spelled like a float intrinsic or like a compiler-known library
 // the root's internal spelling (ast.BuiltinShadowName), in its declaration
@@ -171,6 +180,11 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 // call, and the name before a dot. The library's own binders are its own
 // (a parameter `max`, a local `c`), and it reads no declaration of the
 // program. A program whose name the spliced text does not use keeps it.
+//
+// The root of a package build has given the name up when its packages
+// were elaborated, where the loader keeps the root's renames
+// (moduleLoader.freeLanguageNames); this is the same rule for a file
+// compiled alone, which is the root of its program and has no loader.
 func yieldLanguageNames(tree *SyntaxTree, library *ast.Program, user []ast.Statement) {
 	ofRoot := func(node ast.Node) bool {
 		if tree.Modules == nil {
