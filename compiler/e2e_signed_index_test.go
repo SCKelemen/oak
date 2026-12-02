@@ -56,4 +56,3 @@ func TestSignedRefinementNeedsALowerBoundToLoseItsCheck(t *testing.T) {
 		t.Fatalf("a refinement bounded on both sides keeps its elision:\n%s", c)
 	}
 }
-

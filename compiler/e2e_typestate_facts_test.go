@@ -50,10 +50,10 @@ func TestE2ETypestateFactIndices(t *testing.T) {
 func TestE2ETypestateFactIndicesRejected(t *testing.T) {
 	cases := map[string][2]string{
 		"evicting an unsealed handle is a type error": {strings.Replace(factsProgram, "  gone: Segment[Evicted, Sealed] = evict(sealed)\n", "  gone: Segment[Evicted, Sealed] = evict(p)\n", 1), "Segment[Published, Sealed]"},
-		"a marker outside the fact's set":              {strings.Replace(factsProgram, "seal: (s: Segment[Published, Open]): Segment[Published, Sealed]", "seal: (s: Segment[Published, Open]): Segment[Published, Shut]", 1), "for fact F, which is one of Open | Sealed"},
-		"a missing fact index":                         {strings.Replace(factsProgram, "evict: (s: Segment[Published, Sealed]): Segment[Evicted, Sealed]", "evict: (s: Segment[Published]): Segment[Evicted, Sealed]", 1), "with 0 fact indices; the protocol declares 1"},
-		"a type-variable state":                        {strings.Replace(factsProgram, "seal: (s: Segment[Published, Open]): Segment[Published, Sealed]", "seal[S]: (s: Segment[S, Open]): Segment[Published, Sealed]", 1), "type variable"},
-		"forging a state outside its transition":       {factsProgram + "\nforge: (): Segment[Evicted, Sealed] = Segment { id: u32(0), generation: u32(0) }\n", "OAK-B0121"},
+		"a marker outside the fact's set":             {strings.Replace(factsProgram, "seal: (s: Segment[Published, Open]): Segment[Published, Sealed]", "seal: (s: Segment[Published, Open]): Segment[Published, Shut]", 1), "for fact F, which is one of Open | Sealed"},
+		"a missing fact index":                        {strings.Replace(factsProgram, "evict: (s: Segment[Published, Sealed]): Segment[Evicted, Sealed]", "evict: (s: Segment[Published]): Segment[Evicted, Sealed]", 1), "with 0 fact indices; the protocol declares 1"},
+		"a type-variable state":                       {strings.Replace(factsProgram, "seal: (s: Segment[Published, Open]): Segment[Published, Sealed]", "seal[S]: (s: Segment[S, Open]): Segment[Published, Sealed]", 1), "type variable"},
+		"forging a state outside its transition":      {factsProgram + "\nforge: (): Segment[Evicted, Sealed] = Segment { id: u32(0), generation: u32(0) }\n", "OAK-B0121"},
 	}
 	for name, c := range cases {
 		_, err := New().WithSource("facts.oak", c[0]).Check().Get()
