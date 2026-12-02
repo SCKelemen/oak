@@ -92,8 +92,17 @@ y: Option[i32] = .None
 
 The shorthand is accepted only when the expected ADT is uniquely determined.
 The checker determines it: from the expected type, or, where the context
-gives none, as the one sum type that has a variant of that name. It is the
-single authority for that choice in every realization (§1a). The interpreter
+gives none, as the one sum type that has a variant of that name among
+those the label can name without a qualifier: the sum types of the package
+that writes it, and the prelude's (`83-modules.md` §3.4). A sum type of
+another package is not among them, whether that package imports this one,
+is imported by it, or keeps the type private: it is named as
+`alias.Type.Variant`, or through the type the position expects. So a
+variant of the same name in another package neither is the one a label
+finds nor makes the label ambiguous. The checker is the
+single authority for that choice in every realization (§1a): a sum type
+without parameters that a label found is recorded as the constructor's
+instantiation, so no backend looks the name up again. The interpreter
 behind `oak prove` and the REPL builds the shorthand as a value of the
 declaration the checker resolved; for a checked program it does not look the
 variant's name up among the sum types, where a second type with a variant of

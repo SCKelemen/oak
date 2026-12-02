@@ -570,6 +570,11 @@ type TypeChecker struct {
 	// may stand in (docs/spec/92-ffi.md section 2.8.5).
 	custodyInitializer ast.Expression
 	operatorCalls      map[tokenKey]string
+	// packageRenames is what an unqualified name means in each loaded
+	// package where elaboration renamed it, and rootPackage the path of the
+	// root package, for uniform call syntax (SetPackageRenames).
+	packageRenames map[string]map[string]string
+	rootPackage    string
 	// packageExports is every loaded package's member table, for uniform
 	// call syntax (docs/spec/10-syntax.md section 13).
 	packageExports          map[string]modules.Exports
@@ -822,6 +827,12 @@ type TypeChecker struct {
 	asmBackedFunctions       map[string]bool
 	functionTemplates        map[string]*ast.FunctionStatement
 	functionInstantiations   map[string]*ast.FunctionStatement
+	// calledBinders are the binders of function type the checker has given
+	// an internal name and whose scope is still to be renamed, and
+	// statementInBlock the statement of a block that is being read
+	// (called_binders.go).
+	calledBinders    []calledBinder
+	statementInBlock ast.Statement
 	// All emitted type and function specializations share the symbol table.
 	specializationNames        map[string]Instantiation
 	specializationReserved     map[string]bool
@@ -1154,6 +1165,10 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	tc.kernels = map[string]bool{}
 	for _, stmt := range program.Statements {
 		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Kernel && fn.Name != nil {
+			if len(fn.TypeParams) > 0 {
+				tc.addError(fn.Name, "kernel %s cannot declare type or const parameters; declare it at concrete types (region parameters are allowed)", fn.Name.Value)
+				continue
+			}
 			tc.kernels[fn.Name.Value] = true
 		}
 	}
@@ -1376,6 +1391,10 @@ func (tc *TypeChecker) recordOperatorLaws(fn *ast.FunctionStatement, typeName st
 	who := fn.Name.Value
 	if fn.Operator != "" {
 		who = fmt.Sprintf("operator(%s) %s", fn.Operator, fn.Name.Value)
+	}
+	if len(fn.TypeParams) > 0 {
+		tc.addError(fn.Name, "%s: laws clauses are not supported on generic functions; declare laws on a concrete function", who)
+		return
 	}
 	sameParams := len(fn.Parameters) == 2 && fn.Parameters[0] != nil && fn.Parameters[1] != nil &&
 		fn.Parameters[0].Type != nil && fn.Parameters[1].Type != nil &&
@@ -4095,7 +4114,7 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 	}
 
 	if targetFloat || sourceFloat {
-		return tc.checkFloatConversion(funcName, targetType, operation, sourceType, args[0])
+		return tc.checkFloatConversion(funcName, targetType, operation, sourceType, args[0], call)
 	}
 	if operation == "round" {
 		tc.addCodedError(args[0], CodeConversion, "%s: round converts to a floating-point type; integers narrow with trunc, saturating, or checked", funcName)
@@ -4133,23 +4152,9 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 
 	// Return type depends on operation
 	if operation == "checked" {
-		// Checked operations return Result[target, Overflow]
-		// Create target type
-		targetPrimType := &PrimitiveType{Name: targetType}
-
-		// Create Overflow error type (ADT type)
-		overflowType := &ADTType{Name: "Overflow"}
-
-		// The backend monomorphizes this instantiation like any other
-		// (typechecker/mono.go); usable once the program declares
-		// Result[T, E] and Overflow.
-		tc.recordADTInstantiation("Result", []Type{targetPrimType, overflowType})
-
-		// Return Result[target, Overflow]
-		return &GenericType{
-			Name:     "Result",
-			TypeArgs: []Type{targetPrimType, overflowType},
-		}
+		// Checked operations return Result[target, Overflow], of the
+		// program's Result and Overflow (checked_forms.go).
+		return tc.checkedFormType(call, funcName, &PrimitiveType{Name: targetType})
 	}
 
 	// Trunc and saturating return the target type directly
@@ -4342,7 +4347,7 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 			return nil
 		}
 	}
-	callee, found := tc.uniformCallee(recvType, member.Value)
+	callee, found := tc.uniformCallee(recvType, member)
 	if !found {
 		tc.addError(member, "no method or function %s for %s: uniform call syntax needs a function %s visible here or exported by the package declaring %s (docs/spec/10-syntax.md section 13)", member.Value, recvType, member.Value, recvType)
 		return nil
@@ -4395,13 +4400,15 @@ func (tc *TypeChecker) checkBracketedMethodCall(expr *ast.InvocationExpression, 
 	return result, true
 }
 
-// uniformCallee names the function recv.name(...) calls: name itself when
-// a binding of that name is visible at the call site (the receiver's own
-// package, selective and open imports, the prelude), else the exported
-// function name of the package that declares the receiver's named type,
-// under its internal name. Unexported functions of other packages are not
-// reachable: the same `pub` boundary as a qualified call.
-func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) {
+// uniformCallee names the function recv.name(...) calls: the function an
+// identifier of the label's spelling names at the call (the function's own
+// binders, the enclosing package's functions, a selective or an open
+// import, the prelude), else the exported function name of the package
+// that declares the receiver's named type, under its internal name.
+// Unexported functions of other packages are not reachable: the same `pub`
+// boundary as a qualified call.
+func (tc *TypeChecker) uniformCallee(recvType Type, member *ast.Identifier) (string, bool) {
+	name := member.Value
 	// A generic function whose signature applies a generic type to its own
 	// parameters (get[T]: (b: Box[T]): T) has no type to bind before it is
 	// instantiated: it is visible as a template.
@@ -4412,8 +4419,14 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 		_, isTemplate := tc.templateInScope(callee)
 		return isTemplate
 	}
-	if visible(name) {
-		return name, true
+	site := tc.packageOf(member.Token)
+	if _, elaborated := tc.packageRenames[tc.rootPackage]; site == "" && elaborated {
+		// Syntax that carries no package in a program of packages is the
+		// compiler's own, written for the root.
+		site = tc.rootPackage
+	}
+	if callee := tc.labelSpelling(site, name, visible); visible(callee) && tc.namedIn(site, callee, name) {
+		return callee, true
 	}
 	typeName := ""
 	switch t := recvType.(type) {
@@ -4434,8 +4447,8 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 	if !mangled {
 		return "", false
 	}
-	member, declared := tc.packageExports[path][name]
-	if !declared || !member.Exported || member.Kind != modules.KindValue {
+	exported, declared := tc.packageExports[path][name]
+	if !declared || !exported.Exported || exported.Kind != modules.KindValue {
 		return "", false
 	}
 	internal := modules.Mangle(path, name)
@@ -4443,6 +4456,78 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 		return "", false
 	}
 	return internal, true
+}
+
+// labelSpelling is the spelling an identifier `name` has at the call being
+// checked, in the package site (packageOf). Elaboration gives a
+// package's members, the names its imports bind and a callable spelled
+// like a builtin an internal name wherever an identifier names them, and
+// leaves a member label as it is written, because a label may be a field,
+// a method or a variant (compiler/modules.go, compiler/builtin_shadow.go).
+// A label that is the callee of a uniform call is a function's name, so it
+// takes the spelling an identifier would have taken: looked up as it is
+// written, `v.len()` did not find the root's `len`, nor `v.norm1()` a
+// function its own package keeps private, and found a function of the
+// root from inside any other package.
+func (tc *TypeChecker) labelSpelling(site, name string, visible func(string) bool) string {
+	// A callable binder of the body spelled like a builtin: a parameter or
+	// a local of function type, a function declared in the body.
+	shadow := ast.BuiltinShadowName(name)
+	if tc.boundInBody(shadow) {
+		return shadow
+	}
+	if renames, elaborated := tc.packageRenames[site]; elaborated {
+		if internal, renamed := renames[name]; renamed {
+			return internal
+		}
+		return name
+	}
+	// No table for the package. A program that was not elaborated as
+	// packages is a file compiled alone, whose tokens carry no package,
+	// and its functions spelled like a builtin carry the internal spelling
+	// all the same; a member of any other package has the internal name of
+	// its package.
+	if site == "" {
+		if _, bound := tc.env.Get(shadow); bound {
+			return shadow
+		}
+		return name
+	}
+	if internal := modules.Mangle(site, name); visible(internal) {
+		return internal
+	}
+	return name
+}
+
+// namedIn reports whether callee, the spelling labelSpelling gave the label
+// name, is a name of the package site. The members of the root keep their
+// spellings in the one scope the checker has, and the root is no package
+// that another one imports: its function is not what a label of another
+// package names.
+func (tc *TypeChecker) namedIn(site, callee, name string) bool {
+	if site == "" || site == tc.rootPackage || callee != name || tc.boundInBody(name) {
+		return true
+	}
+	_, ofRoot := tc.packageExports[tc.rootPackage][name]
+	return !ofRoot
+}
+
+// boundInBody reports whether a scope inside the package's binds name at
+// the place the checker is at: a parameter, a local, a binder, or a
+// function declared in the body, generic or not.
+func (tc *TypeChecker) boundInBody(name string) bool {
+	if tc.globalEnv == nil {
+		return false
+	}
+	for env := tc.env; env != nil && env != tc.globalEnv; env = env.outer {
+		if _, bound := env.store[name]; bound {
+			return true
+		}
+		if _, template := tc.localTemplates[env][name]; template {
+			return true
+		}
+	}
+	return false
 }
 
 func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName string, args []ast.Expression) Type {
@@ -4697,7 +4782,13 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		tc.env = armEnv
 
 		// Type check pattern and get narrowed type
+		noted := len(tc.calledBinders)
 		patternType := tc.checkPattern(arm.Pattern, scrutineeType)
+		// A binder the pattern declares under a builtin's name for a
+		// payload that is a function is the arm's to call
+		// (called_binders.go): the body takes the binder's internal name
+		// before it is read.
+		tc.renameCalledBinders(noted, arm.Body)
 		if patternType == nil {
 			tc.env = oldEnv
 			continue
@@ -4831,6 +4922,9 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 				return nil
 			}
 		}
+		// The binder of a payload that is a function is called by its
+		// name in the arm (called_binders.go).
+		tc.noteCalledBinder(p.Name, expectedType)
 		tc.env.SetType(p.Name.Value, expectedType)
 		return expectedType
 	case *ast.LiteralPattern:
@@ -4939,6 +5033,9 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		adtTypeName = name
 	} else {
 		for name, adtDef := range tc.adtTypes {
+			if !tc.labelNamesSum(name, expr.Token) {
+				continue
+			}
 			for _, variant := range adtDef.Variants {
 				if variant.Name == expr.Variant.Value {
 					if adtTypeName != "" && adtTypeName != name {
@@ -4988,6 +5085,14 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 			return nil
 		}
 		refinedExpected = resultSubstitution.Apply(expected)
+	} else if expr.TypeName == nil && len(adtDef.TypeParams) == 0 {
+		// A sum type without parameters is the one instantiation it has,
+		// and a label that found it without an expected type has it for
+		// every realization: a backend that looked the variant's name up
+		// among the sum types of the whole program found two where
+		// another package declares a variant of that name
+		// (docs/spec/30-adts-patterns.md section 2, labelNamesSum).
+		tc.recordVariantResolution(expr, adtTypeName, nil)
 	}
 
 	if expr.Payload != nil {
@@ -5103,7 +5208,20 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 				"f32": true, "f64": true, "f16": true, "bf16": true, "f8e4m3": true, "f8e5m2": true,
 				"string": true, "Bool": true, "byte": true, "()": true,
 			}
-			if primitiveTypes[ident.Value] {
+			// A binding of that name in scope is what the identifier
+			// means (docs/spec/83-modules.md section 3.4: a local
+			// binding or a parameter before anything else): a
+			// parameter, a local or the binder of a match arm may be
+			// spelled like a primitive type, and the field holds its
+			// value, at its type. Read as the type the spelling names,
+			// `P { x: u8 }` with a parameter `u8: u64` gave a field of
+			// type u8 a u64 with no conversion written, which the C
+			// backend truncated and the interpreter keeps whole
+			// (evaluator.evalRecordLiteral evaluates the binding), and
+			// a binding spelled `i32` was refused for a field of its
+			// own type. An identifier that no binding has keeps the
+			// reading it had.
+			if _, bound := tc.env.Get(ident.Value); primitiveTypes[ident.Value] && !bound {
 				// This is a type annotation, not a value - parse as type
 				fieldType := tc.parseTypeExpression(fieldExpr)
 				if fieldType != nil {
@@ -5469,6 +5587,10 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			tc.addError(stmt.Type, "variable %s: invalid type annotation", stmt.Name.Value)
 			return
 		}
+		// A local of function type is called by its name, also where
+		// only the checker reads the annotation as one: a type parameter
+		// that an instance gives a function type (called_binders.go).
+		tc.noteCalledLocal(stmt, varType)
 		declared = varType
 		if stmt.Value == nil {
 			if tc.zeroContainsNever(varType) {
@@ -5629,6 +5751,9 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				// instantiation on a compiled lane
 				// (inferred_arguments.go).
 				tc.requireDeterminedArguments(stmt.Name, "variable "+stmt.Name.Value, inferredType, stmt)
+				// A local that holds a function is called by its name,
+				// however its type was found (called_binders.go).
+				tc.noteCalledLocal(stmt, inferredType)
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
@@ -5873,6 +5998,13 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// Check for nil function name
 	if stmt.Name == nil {
 		tc.addError(stmt, "function statement: missing function name")
+		return
+	}
+
+	// A refinement is constructed by a call of its name wherever the type
+	// is in scope, so a function declared inside a body does not take the
+	// name (refinements.go).
+	if tc.refusesRefinementName(stmt) {
 		return
 	}
 
@@ -6589,7 +6721,7 @@ func (tc *TypeChecker) checkBlockStatement(block *ast.BlockStatement) {
 		// A statement that calls a program function may have a global
 		// index written under it: the facts over globals die first.
 		tc.killGlobalIndexFacts(stmt)
-		tc.checkStatement(stmt)
+		tc.checkStatementOfBlock(block, i)
 		tc.killFactsAfterStatement(stmt)
 		if decl, isDecl := stmt.(*ast.VariableDeclaration); isDecl {
 			tc.enterDeclarationFacts(decl, block.Statements[i+1:])
@@ -6670,7 +6802,7 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 		// fact across `smash()`, which set the index past the span: the
 		// store after it was emitted unchecked.
 		tc.killGlobalIndexFacts(block.Statements[i])
-		tc.checkStatement(block.Statements[i])
+		tc.checkStatementOfBlock(block, i)
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
 			tc.enterDeclarationFacts(decl, block.Statements[i+1:])
@@ -6721,7 +6853,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	defer tc.popExtentFacts(mark)
 	checkAsStatement := func(i int) {
 		tc.killGlobalIndexFacts(block.Statements[i])
-		tc.checkStatement(block.Statements[i])
+		tc.checkStatementOfBlock(block, i)
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
 			tc.enterDeclarationFacts(decl, block.Statements[i+1:])
@@ -6965,14 +7097,17 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 			if arrayType, ok := expected.(*ArrayType); ok {
 				// [] is syntactic sugar for []Type{} - set the type on the AST node
 				// Create the type expression for []Type
-				elementTypeIdent := &ast.Identifier{
-					Token: expr.Token,
-					Value: arrayType.ElementType.String(),
+				elementTypeExpr := declarationAnnotation(arrayType.ElementType, expr.Token)
+				if elementTypeExpr == nil {
+					elementTypeExpr = &ast.Identifier{
+						Token: expr.Token,
+						Value: arrayType.ElementType.String(),
+					}
 				}
 				// Create IndexExpression for []Type (empty index means slice)
 				sliceTypeExpr := &ast.IndexExpression{
 					TypeForm: ast.IndexArrayType, Token: expr.Token,
-					Left:  elementTypeIdent,
+					Left:  elementTypeExpr,
 					Index: &ast.Identifier{Token: expr.Token, Value: ""}, // empty string = slice
 				}
 				expr.Type = sliceTypeExpr
@@ -8139,6 +8274,10 @@ func (tc *TypeChecker) checkDispatchClauses(program *ast.Program) {
 		if len(fn.Dispatch) == 0 {
 			continue
 		}
+		if len(fn.TypeParams) > 0 {
+			tc.addError(fn.Name, "dispatch: %s cannot be generic; target dispatch requires a concrete function", fn.Name.Value)
+			continue
+		}
 		for _, slot := range fn.Dispatch {
 			if slot.Realization != fn.Name.Value {
 				tc.dispatchRealizations[slot.Realization] = true
@@ -8167,6 +8306,10 @@ func (tc *TypeChecker) checkDispatchClauses(program *ast.Program) {
 			realization, isFn := functions[slot.Realization]
 			if !isFn {
 				tc.addError(fn.Name, "dispatch: %s is not a top-level function of this package", slot.Realization)
+				continue
+			}
+			if len(realization.TypeParams) > 0 {
+				tc.addError(fn.Name, "dispatch: realization %s cannot be generic", slot.Realization)
 				continue
 			}
 			if len(realization.Dispatch) != 0 {

@@ -1,0 +1,14 @@
+// A function that calls itself consumes a frame at each turn, whatever
+// its name (OAK-D0101, docs/spec/85-discipline.md). The discipline
+// analysis left a call of a function spelled like a layout query out of
+// the call graph, so this recursion passed `oak vet`, where the same
+// function under another name is refused.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrite-passes/discipline_size_of.oak
+// frontend: reject OAK-D0101
+size_of: (n: u32): u32 = n == u32(0) ? u32(0) | u32(1) + size_of(n - u32(1))
+
+main: (): i32 {
+  i32_bits_u32(size_of(u32(3)))
+}

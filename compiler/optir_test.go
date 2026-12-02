@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/optir"
 )
 
@@ -176,7 +177,9 @@ main: (): i32 = i32_bits_u32(increment(u32(41), u8(0)))
 	}
 	seen := false
 	for _, function := range module.Functions {
-		if strings.HasPrefix(function.Name, "increment_") {
+		// The instance is named by its spelling behind a prefix no program
+		// writes (ast.InstanceName).
+		if strings.HasPrefix(ast.SourceSpelling(function.Name), "increment_") {
 			seen = true
 			if len(function.Structured.Parameters) != 2 || function.Structured.Parameters[0].Type != "u32" || function.Structured.Parameters[1].Type != "u8" {
 				t.Fatalf("specialized parameters = %#v", function.Structured.Parameters)

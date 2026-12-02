@@ -11,15 +11,15 @@ import (
 var statementCaseToken = regexp.MustCompile(`case token\.([A-Z_]+):`)
 
 var syntaxStatementWitnesses = map[string]string{
-	"PACKAGE": "packages/package.parse.oak",
-	"IMPORT": "packages/import.parse.oak",
-	"TYPE": "adts/type_keyword_legacy.parse.oak",
+	"PACKAGE":   "packages/package.parse.oak",
+	"IMPORT":    "packages/import.parse.oak",
+	"TYPE":      "adts/type_keyword_legacy.parse.oak",
 	"INTERFACE": "interfaces/keyword_legacy.parse.oak",
-	"FN": "functions/fn_form.exit42.oak",
-	"WHILE": "functions/variadic.exit42.oak",
-	"UNSAFE": "unsafe/block.check.oak",
-	"IDENT": "declarations/typed.exit42.oak",
-	"SEMI": "declarations/semicolon_block.exit42.oak",
+	"FN":        "functions/fn_form.exit42.oak",
+	"WHILE":     "functions/variadic.exit42.oak",
+	"UNSAFE":    "unsafe/block.check.oak",
+	"IDENT":     "declarations/typed.exit42.oak",
+	"SEMI":      "declarations/semicolon_block.exit42.oak",
 }
 
 func TestEveryStatementEntryPointHasCorpusEvidence(t *testing.T) {
@@ -51,7 +51,7 @@ func TestEveryStatementEntryPointHasCorpusEvidence(t *testing.T) {
 		}
 	}
 	for _, special := range []struct {
-		token string
+		token  string
 		needle string
 	}{
 		{"SEMI", "p.currentTokenIs(token.SEMI)"},

@@ -63,6 +63,17 @@ func (tc *TypeChecker) SetPackageExports(exports map[string]modules.Exports) {
 	tc.packageExports = exports
 }
 
+// SetPackageRenames hands the checker what an unqualified name means in
+// each loaded package where elaboration gave it an internal name (path ->
+// name -> internal name), and the path of the root package. Uniform call
+// syntax consults both: the label of recv.f(args) is
+// not renamed where it stands, and it names the function an identifier f
+// would name at the call (docs/spec/10-syntax.md section 13).
+func (tc *TypeChecker) SetPackageRenames(renames map[string]map[string]string, root string) {
+	tc.packageRenames = renames
+	tc.rootPackage = root
+}
+
 // AddPackagePaths registers further package identities that tokens may be
 // stamped with — the spliced bootstrap prelude (`std`) in particular, which
 // is not a loaded package but is not the root package either
@@ -199,6 +210,50 @@ func (tc *TypeChecker) packageOf(tok token.Token) string {
 		return context
 	}
 	return ""
+}
+
+// splicedPrelude is the package the spliced bootstrap library is stamped
+// with (compiler/stdlib.go, AddPackagePaths): its declarations are in
+// scope unqualified in every package of the program
+// (docs/spec/83-modules.md section 9).
+const splicedPrelude = "std"
+
+// labelNamesSum reports whether a variant's label, written at tok where no
+// type is expected, may name the sum type typeName
+// (docs/spec/30-adts-patterns.md section 2): a sum type of the package
+// that writes the label, or one of the prelude's.
+//
+// A label is not renamed by the elaborator, because it may be a field, a
+// method or a variant, and the checker holds the sum types of the whole
+// program in one table. Searched by a variant's name alone, the table gave
+// a package the sum type of the program that imports it, and gave any
+// package a sum type another package keeps private; and a second sum type
+// with a variant of that name, declared anywhere in the program, made the
+// label ambiguous in a package that knew only its own. The types of
+// another package are named through the import, as `alias.Type.Variant`
+// or by the type the position expects (docs/spec/83-modules.md section
+// 3.4).
+//
+// Syntax the compiler wrote carries no package and is read as before, as
+// is a type the program's packages do not declare. A variant pattern on a
+// number or a string, which names a variant by its literal tag
+// (checkPattern), still searches every sum type: no program reaches that
+// search today.
+func (tc *TypeChecker) labelNamesSum(typeName string, tok token.Token) bool {
+	using := tc.packageOf(tok)
+	if using == "" && tok.SemanticContext == "" {
+		return true
+	}
+	// The fresh abstract type of a sealed import shares the declaration
+	// of the type it seals, and no source constructs one (section 6.3).
+	if _, abstract := tc.abstractTypes[typeName]; abstract {
+		return false
+	}
+	owner, declared := tc.typeOwners[typeName]
+	if !declared && tc.adtInstantiations[typeName] {
+		owner, declared = tc.typeOwners[tc.specializationNames[typeName].ADT]
+	}
+	return !declared || owner == using || owner == splicedPrelude
 }
 
 // opaqueOwner reports the declaring package of an opaque type, looking

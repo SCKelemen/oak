@@ -275,12 +275,6 @@ func TestAPISnapshotPublicStructABIFieldTypes(t *testing.T) {
 		wantILP32 string
 	}{
 		{
-			name:      "string",
-			source:    "pub S: type = struct { f: string, n: u32 }",
-			wantLP64:  "size=24;align=8;packed=false;declared-align=0;f@0:16;n@16:4",
-			wantILP32: "size=12;align=4;packed=false;declared-align=0;f@0:8;n@8:4",
-		},
-		{
 			name:      "f64",
 			source:    "pub S: type = struct { f: f64, n: u32 }",
 			wantLP64:  "size=16;align=8;packed=false;declared-align=0;f@0:8;n@8:4",
@@ -299,34 +293,10 @@ func TestAPISnapshotPublicStructABIFieldTypes(t *testing.T) {
 			wantILP32: "size=12;align=4;packed=false;declared-align=0;f@0:8;n@8:4",
 		},
 		{
-			name:      "c.Ptr",
-			source:    "pub S: type = struct { f: c.Ptr, n: u32 }",
-			wantLP64:  "size=16;align=8;packed=false;declared-align=0;f@0:8;n@8:4",
-			wantILP32: "size=8;align=4;packed=false;declared-align=0;f@0:4;n@4:4",
-		},
-		{
-			name:      "c.Size",
-			source:    "pub S: type = struct { f: c.Size, n: u32 }",
-			wantLP64:  "size=16;align=8;packed=false;declared-align=0;f@0:8;n@8:4",
-			wantILP32: "size=8;align=4;packed=false;declared-align=0;f@0:4;n@4:4",
-		},
-		{
-			name:      "c.Int",
-			source:    "pub S: type = struct { f: c.Int, n: u32 }",
-			wantLP64:  "size=8;align=4;packed=false;declared-align=0;f@0:4;n@4:4",
-			wantILP32: "size=8;align=4;packed=false;declared-align=0;f@0:4;n@4:4",
-		},
-		{
-			name:      "c.UInt64 and c.Char and c.Bool and c.Float and c.Double",
-			source:    "pub S: type = struct { a: c.Char, b: c.Bool, c: c.Float, d: c.Double, e: c.UInt64 }",
-			wantLP64:  "size=24;align=8;packed=false;declared-align=0;a@0:1;b@1:1;c@4:4;d@8:8;e@16:8",
-			wantILP32: "size=24;align=8;packed=false;declared-align=0;a@0:1;b@1:1;c@4:4;d@8:8;e@16:8",
-		},
-		{
-			name:      "c.Long and c.String and Buffer[u8]",
-			source:    "pub S: type = struct { a: c.Long, b: c.String, c: Buffer[u8], n: u32 }",
-			wantLP64:  "size=40;align=8;packed=false;declared-align=0;a@0:8;b@8:8;c@16:16;n@32:4",
-			wantILP32: "size=20;align=4;packed=false;declared-align=0;a@0:4;b@4:4;c@8:8;n@16:4",
+			name:      "Buffer[u8]",
+			source:    "pub S: type = struct { c: Buffer[u8], n: u32 }",
+			wantLP64:  "size=24;align=8;packed=false;declared-align=0;c@0:16;n@16:4",
+			wantILP32: "size=12;align=4;packed=false;declared-align=0;c@0:8;n@8:4",
 		},
 		{
 			name:      "function pointer",
@@ -357,12 +327,6 @@ func TestAPISnapshotPublicStructABIFieldTypes(t *testing.T) {
 			source:    "import(std)\npub S: type = struct { f: Option[u32], n: u32 }",
 			wantLP64:  "size=12;align=4;packed=false;declared-align=0;f@0:8;n@8:4",
 			wantILP32: "size=12;align=4;packed=false;declared-align=0;f@0:8;n@8:4",
-		},
-		{
-			name:      "Option[string]",
-			source:    "import(std)\npub S: type = struct { f: Option[string], n: u32 }",
-			wantLP64:  "size=32;align=8;packed=false;declared-align=0;f@0:24;n@24:4",
-			wantILP32: "size=16;align=4;packed=false;declared-align=0;f@0:12;n@12:4",
 		},
 		{
 			name:      "Result[u64, u8]",
@@ -425,6 +389,25 @@ func TestAPISnapshotPublicStructABIFieldTypes(t *testing.T) {
 		})
 	}
 
+	// Records rejected by `oak vet` with OAK-R0305 must also be rejected by
+	// APISnapshot rather than fabricating an ABI the backends cannot build.
+	for _, unplaceable := range []struct {
+		name   string
+		source string
+	}{
+		{"string", "pub S: type = struct { f: string, n: u32 }"},
+		{"Option[string]", "import(std)\npub S: type = struct { f: Option[string], n: u32 }"},
+		{"c.Ptr", "pub S: type = struct { f: c.Ptr, n: u32 }"},
+		{"c.Int", "pub S: type = struct { f: c.Int, n: u32 }"},
+	} {
+		t.Run("rejects/"+unplaceable.name, func(t *testing.T) {
+			_, err := New().WithPackageName("example.org/f1/p").WithSource("p.oak", unplaceable.source).APISnapshot("1.0.0").Get()
+			if err == nil || !strings.Contains(err.Error(), CodeRecordLayout) {
+				t.Fatalf("APISnapshot(%s) = %v, want %s", unplaceable.name, err, CodeRecordLayout)
+			}
+		})
+	}
+
 	// Cross-package struct, opaque struct, sum, and generic struct fields in ModuleAPISnapshot.
 	modDir := writeModule(t, map[string]string{
 		"oak.mod": "module example.org/f1mod\noak 0.1.0\nversion 1.0.0\n",
@@ -438,7 +421,7 @@ pub Box[T]: type = struct { value: T }
 
 import("example.org/f1mod/base")
 
-pub Packet: type = struct { ip: base.IP, kind: base.Kind, boxed: base.Box[u16], label: string }
+pub Packet: type = struct { ip: base.IP, kind: base.Kind, boxed: base.Box[u16], label: []u8 }
 `,
 	})
 	modSnap, err := ModuleAPISnapshot(modDir, "1.0.0")
@@ -659,7 +642,7 @@ func TestModuleAPISnapshotCombinedDeterminismAndSealedRefinement(t *testing.T) {
 pub Slot: type = u16 where value < u16(8)
 pub pick: (i: Slot): u16 = u16(i) + u16(1)
 pub wire: tag = { name: string }
-pub Info: type = struct { label: string, slot: Slot, cb: (u32) -> u32 effects { } }
+pub Info: type = struct { label: []u8, slot: Slot, cb: (u32) -> u32 effects { } }
 pub Irq: protocol = {
   initial Idle
   data { count: u8 }
@@ -773,7 +756,7 @@ module inner {
   pub Slot: type = u16 where value < u16(8)
   pub pick: (i: Slot): u16 = u16(i) + u16(1)
   pub wire: tag = { name: string }
-  pub Info: type = struct { label: string, slot: Slot }
+  pub Info: type = struct { label: []u8, slot: Slot }
   pub small: theorem (x: u8) { x + u8(0) == x }
   pub step: (n: u32): u32 = noisy(n) + u32(1)
   noisy: (n: u32): u32 effects { Os.Syscall } = n

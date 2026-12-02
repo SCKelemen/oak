@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -780,6 +781,45 @@ func (tc *TypeChecker) valueSatisfiesContract(ident *ast.Identifier, name string
 	return true
 }
 
+// instanceSymbol is the name an instance of a generic function is declared
+// and called under, given the spelling chosen for it (chooseName).
+//
+// A call of a generic function is rewritten to a call of its instance by
+// name, and the checker and every stage after it find what a name means by
+// looking it up where it stands: among the builtins, which are told from a
+// function by the spelling of the callee, and in the scopes around the
+// call. Under its flat spelling an instance was whatever else that
+// spelling found there. `u8_trunc[T]` at `u32` is `u8_trunc_u32`, a
+// conversion: the C backend emitted the conversion and the program
+// returned its argument truncated. `same[T]` at `u32` beside a function
+// `same_u32` declared in the body called that function, on every lane,
+// and beside a parameter of that name was a call of a value that is no
+// function (OAK-T1202). The free-name test asks the package only, and a
+// builtin, a function of a body, a parameter, a local and a binder are not
+// the package's.
+//
+// So the name is one no program can write (ast.InstanceName,
+// docs/spec/20-types.md section 11.2): nothing a program declares, and no
+// builtin, has it. A spelling that begins with a digit is the compiler's
+// already, the instance of a generic function declared in a body
+// (ast.LocalTemplateName). So is the spelling of an instance of another
+// package's function, which holds that package's `__`: no package can
+// declare such a name, and a single file that imports one is held to that
+// too (docs/spec/83-modules.md section 7). The generated spelling, which
+// an instance takes when a declaration owns its flat one, begins with
+// `__` and gets the name like the flat one: a single file that imports
+// nothing is not held to the reservation, and a function it declared in a
+// body under that spelling took the instance's call.
+func instanceSymbol(spelling string) string {
+	if spelling == "" || (spelling[0] >= '0' && spelling[0] <= '9') {
+		return spelling
+	}
+	if strings.Contains(spelling, modules.Separator) && !strings.HasPrefix(spelling, modules.SpecializationPrefix) {
+		return spelling
+	}
+	return ast.InstanceName(spelling)
+}
+
 // instantiateFunctionTemplate builds (or reuses) one specialization. The
 // cache is registered before the body is checked, so recursive generic
 // functions terminate.
@@ -823,16 +863,38 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		atoms = append(atoms, atom)
 	}
 	inst := Instantiation{ADT: template.Name.Value, Args: atoms}
+	// The short spelling is made from the name the program gave the
+	// template. A function declared under a builtin's name, or with a body
+	// under a layout query's, is compiled under an internal name
+	// (ast.BuiltinShadowName), and an instance spelled from that name,
+	// `0fn_len_u32`, was the compiler's own already: nothing asked whether
+	// its spelling was free. So `len[T]` at `u32` beside a function
+	// `len_u32` of the package, or beside the instance of `len_b[T]` at a
+	// type `c`, had that function's symbol in C and its name in a message
+	// (two definitions of `oak_len_u32`, which the C compiler refused).
 	short := inst.MangledName()
+	if user, shadowed := ast.BuiltinShadowed(short); shadowed {
+		short = user
+	}
 	// A source declaration that owns the short spelling (law_idem_u64 beside
 	// law_idem[T] at u64) leaves this instantiation the generated spelling,
-	// as a type specialization takes it (chooseName).
+	// as a type specialization takes it (chooseName). A function the root
+	// declares under a builtin's name owns it too: it is declared under an
+	// internal name, and its C symbol is the one its spelling gives
+	// (compiler/builtin_shadow.go).
 	_, reserved := tc.specializationReserved[short]
-	mangled, allocated := inst.chooseName(short, tc.specializationNames, reserved)
-	if mangled == "" {
+	if !reserved {
+		_, reserved = tc.specializationReserved[ast.BuiltinShadowName(short)]
+	}
+	spelling, allocated := inst.chooseName(short, tc.specializationNames, reserved)
+	if spelling == "" {
 		tc.reportNotSpecialized(template, notSpecialized{at: call, what: fmt.Sprintf("another specialization has both of the names this one could take, %s and its generated spelling", short)})
 		return "", false
 	}
+	// The spelling is the instance's in C and in a message. The name the
+	// program is checked, lowered and run under is one no source can
+	// write (instanceSymbol).
+	mangled := instanceSymbol(spelling)
 	if tc.functionInstantiations[mangled] != nil {
 		tc.nameInstanceHere(mangled)
 		return mangled, true
@@ -845,12 +907,14 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		tc.addError(template, "generic instantiation limit (%d) exceeded while instantiating %s", maxFunctionInstantiations, template.Name.Value)
 		return "", false
 	}
-	// The mangled name must be free: a user declaration spelled like an
+	// The spelling must be free: a user declaration spelled like an
 	// instantiation (identity_i32) would silently merge with it in C.
 	if tc.globalEnv != nil {
-		if _, taken := tc.globalEnv.Get(mangled); taken {
-			tc.reportNotSpecialized(template, notSpecialized{at: call, what: fmt.Sprintf("the specialization would be named %s, and the program declares that name", mangled), help: "rename the declaration"})
-			return "", false
+		for _, name := range []string{spelling, mangled} {
+			if _, taken := tc.globalEnv.Get(name); taken {
+				tc.reportNotSpecialized(template, notSpecialized{at: call, what: fmt.Sprintf("the specialization would be named %s, and the program declares that name", spelling), help: "rename the declaration"})
+				return "", false
+			}
 		}
 	}
 
@@ -903,6 +967,13 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	}
 	tc.functionInstantiations[mangled] = specialized
 	if !allocated {
+		tc.registerSpecialization(spelling, inst)
+	}
+	if mangled != spelling {
+		// The instance is known by its name as well as by its spelling:
+		// a message about the function says which instance it is
+		// (FunctionInstantiation, SourceSpellingOfName).
+		inst.symbol = mangled
 		tc.registerSpecialization(mangled, inst)
 	}
 	// The specialized declaration is an ordinary function checked in the

@@ -9,9 +9,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/stdlib"
+	"github.com/SCKelemen/oak/typechecker"
 	"github.com/SCKelemen/oak/util"
 )
 
@@ -50,16 +52,9 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		}
 	}
 	coreOnly := !imported && tree.Modules != nil && tree.Modules.PreludeCore
-	if !imported && !testingImported && !coreOnly {
+	prelude, spliced := splicedPrelude(imported, testingImported, coreOnly)
+	if !spliced {
 		return nil
-	}
-	prelude := stdlib.SpliceNone
-	if imported {
-		prelude = stdlib.SpliceFull
-	} else if coreOnly {
-		// Standard library packages build on the core prelude (std.oak)
-		// unqualified (docs/spec/83-modules.md section 9).
-		prelude = stdlib.SpliceCore
 	}
 	// The spliced text is parsed as one file, and it knows which library
 	// file each of its lines came from: a diagnostic inside it is placed in
@@ -115,6 +110,7 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 			return libraryExportConflict(stmt, name)
 		}
 	}
+	yieldLanguageNames(tree, lib.Root, user)
 	tree.Root.Statements = append(declarations, user...)
 	if imported || coreOnly {
 		templates := make(map[string]bool)
@@ -140,6 +136,128 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		tree.Prelude = "core"
 	}
 	return nil
+}
+
+// splicedPrelude says which prelude a program splices: the flat one where
+// a package imports std, else the core one (std.oak) where the program
+// loads a library package, which builds on it unqualified
+// (docs/spec/83-modules.md section 9), else none; and whether the program
+// splices anything, the testing library included. The module loader asks
+// the same question before the splice (moduleLoader.splicedLibrary).
+func splicedPrelude(imported, testing, core bool) (prelude string, spliced bool) {
+	prelude = stdlib.SpliceNone
+	if imported {
+		prelude = stdlib.SpliceFull
+	} else if core {
+		prelude = stdlib.SpliceCore
+	}
+	return prelude, imported || testing || core
+}
+
+// yieldLanguageNames gives a function or a binding of the root package
+// that is spelled like a float intrinsic or like a compiler-known library
+// the root's internal spelling (ast.BuiltinShadowName), in its declaration
+// and at every use in the root, where the spliced library calls the
+// intrinsic or names a member of the library.
+//
+// The spliced library is a package of its own for scope
+// (docs/spec/83-modules.md section 7), and it stands in the flat program
+// beside the root, whose declarations keep the names the program gave
+// them. A float intrinsic and a library's name step aside for a binding of
+// their spelling at each stage that knows them, by the spelling, so what
+// the library wrote for the language's was the program's: under
+// `import(testing)` a program's `is_nan[T]: (x: T): Bool = true` was what
+// test_ulp_distance_f64 called, which then gave 0 for 1.0 and 2.0, in the
+// built program and for both provers; one that did not fit the library's
+// call was refused in the library's file, and so was every test file that
+// declared a top-level `c`, at the library's `c.UInt32(id)`. The root
+// gives the name up, as it does where another package writes it
+// (moduleLoader.freeLanguageNames): the declaration is still what the name
+// means everywhere in the root, and the library's is the language's
+// (section 3.4).
+//
+// Only what the library takes from the language counts: the callee of a
+// call, and the name before a dot. The library's own binders are its own
+// (a parameter `max`, a local `c`), and it reads no declaration of the
+// program. A program whose name the spliced text does not use keeps it.
+//
+// The root of a package build has given the name up when its packages
+// were elaborated, where the loader keeps the root's renames
+// (moduleLoader.freeLanguageNames); this is the same rule for a file
+// compiled alone, which is the root of its program and has no loader.
+func yieldLanguageNames(tree *SyntaxTree, library *ast.Program, user []ast.Statement) {
+	ofRoot := func(node ast.Node) bool {
+		if tree.Modules == nil {
+			// A file compiled alone is the root package.
+			return true
+		}
+		pkg, _ := diagnostic.NodeOrigin(node)
+		return pkg == tree.Modules.RootPackage
+	}
+	held := map[string]bool{}
+	for _, stmt := range user {
+		var name *ast.Identifier
+		switch decl := stmt.(type) {
+		case *ast.FunctionStatement:
+			if decl.Receiver == nil {
+				name = decl.Name
+			}
+		case *ast.VariableDeclaration:
+			name = decl.Name
+		}
+		if name != nil && stepsAside(name.Value) && ofRoot(name) {
+			held[name.Value] = true
+		}
+	}
+	if len(held) == 0 {
+		return
+	}
+	used := languageNamesUsed(library, func(name string) bool { return held[name] })
+	if len(used) == 0 {
+		return
+	}
+	rename := &syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+		if !label && used[id.Value] {
+			id.Value = ast.BuiltinShadowName(id.Value)
+		}
+	}}
+	for _, stmt := range user {
+		if ofRoot(stmt) {
+			rename.walk(reflect.ValueOf(stmt), false)
+		}
+	}
+}
+
+// languageNamesUsed lists the names among held that the syntax takes from
+// the language: a float intrinsic it calls, and a compiler-known library
+// it names a member of (`c.UInt32(id)`, `c.Fn[...]`).
+func languageNamesUsed(syntax *ast.Program, held func(name string) bool) map[string]bool {
+	used := map[string]bool{}
+	library := func(name string) {
+		if typechecker.CompilerKnownLibrary(name) && held(name) {
+			used[name] = true
+		}
+	}
+	(&syntaxVisitor{
+		expr: func(slot reflect.Value) {
+			switch node := slot.Interface().(type) {
+			case *ast.InvocationExpression:
+				if callee, _ := calleeHead(node); callee != nil && typechecker.FloatIntrinsicName(callee.Value) && held(callee.Value) {
+					used[callee.Value] = true
+				}
+			case *ast.IndexExpression:
+				if base, isName := node.Left.(*ast.Identifier); isName && base != nil && node.Dot {
+					library(base.Value)
+				}
+			}
+		},
+		ident: func(id *ast.Identifier, label bool) {
+			if name, _, qualified := splitDotted(id.Value); qualified && !label {
+				library(name)
+			}
+		},
+	}).walk(reflect.ValueOf(syntax), false)
+	return used
 }
 
 // Resolve the core type spelling while type annotations, constructor
@@ -225,10 +343,16 @@ func resolvePreludeOptional(stmt ast.Statement, templates map[string]bool) {
 // program wrote is never rewritten to a package member: it means what the
 // program's own scope, the core prelude, and the compiler's builtins say.
 func lowerLibrarySugar(tree *SyntaxTree) error {
-	names := libraryNames{}
+	names := libraryNames{
+		flatPrelude: tree.Prelude == "full",
+		sourcePath:  tree.Source.Path,
+	}
 	if tree.Modules != nil {
 		names.internal = tree.Modules.LibraryNames
 		names.packages = tree.Modules.PreludeCore
+		names.bootstrapStd = tree.Modules.BootstrapStd
+		names.pkgImports = tree.Modules.Imports
+		names.rootPackage = tree.Modules.RootPackage
 	}
 	if tree.Prelude != "full" && !names.packages {
 		// No library in scope: the sugar's entry points are ordinary
@@ -258,8 +382,13 @@ func lowerLibrarySugar(tree *SyntaxTree) error {
 // compatibility spellings. Without library packages (the flat prelude)
 // resolution is the identity.
 type libraryNames struct {
-	internal map[string]string
-	packages bool
+	internal     map[string]string
+	packages     bool
+	flatPrelude  bool
+	bootstrapStd map[string]bool
+	pkgImports   map[string][]string
+	rootPackage  string
+	sourcePath   string
 }
 
 // resolve maps a flat library name. It fails when the name belongs to a
@@ -275,6 +404,56 @@ func (n libraryNames) resolve(flat string) (string, error) {
 		return "", fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", flat, owner, owner)
 	}
 	return flat, nil
+}
+
+// resolveFluent maps a fluent builder method name in pkg. When import(std) is
+// in scope for pkg, flat std declarations take precedence even if the package
+// also imports qualified packages such as import("host"). When pkg also
+// directly imports the owning stdlib package and the receiver originates from
+// that package, the qualified package's internal name is selected.
+func (n libraryNames) resolveFluent(pkg string, receiver ast.Expression, flat string) (string, error) {
+	if !n.packages {
+		return flat, nil
+	}
+	if pkg == "" {
+		pkg = n.rootPackage
+	}
+	if n.flatPrelude && (len(n.bootstrapStd) == 0 || n.bootstrapStd[pkg]) {
+		if owner, isLibrary := sugarOwner(flat); isLibrary && n.directlyImported(pkg, owner) {
+			if internal, loaded := n.internal[flat]; loaded && exprUsesPackage(receiver, owner) {
+				return internal, nil
+			}
+		}
+		return flat, nil
+	}
+	return n.resolve(flat)
+}
+
+func (n libraryNames) directlyImported(pkg, target string) bool {
+	for _, imp := range n.pkgImports[pkg] {
+		if imp == target {
+			return true
+		}
+	}
+	return false
+}
+
+// exprUsesPackage reports whether expr references an elaborated member of
+// package path (whose mangled prefix is `<path>__`).
+func exprUsesPackage(expr ast.Expression, path string) bool {
+	prefix := modules.Mangle(path, "")
+	found := false
+	walkSyntax(reflect.ValueOf(expr), func(node any) bool {
+		if found {
+			return false
+		}
+		if id, ok := node.(*ast.Identifier); ok && strings.HasPrefix(id.Value, prefix) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 // apply resolves the flat library names of compiler-generated syntax (derived

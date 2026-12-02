@@ -134,6 +134,40 @@ type spanReader struct {
 	record   bool
 	loads    []spanLoad
 	overflow bool
+	// run is the verification the reader works for, found on its first
+	// read (runKnown): its allowance for the conditionals the readers
+	// build is charged here (spanReadWorkLimit).
+	run      *ruleRun
+	runKnown bool
+}
+
+// spanReadWorkLimit bounds the conditionals the span readers of one
+// verification build. A read through a write log costs one conditional
+// for each store it cannot rule out, so a body that reads a span n times
+// behind n unresolved stores builds n^2 of them, each a term that stays
+// reachable: the prover's own `ap_cert_refused` held 1.6 GB of them
+// before any decision began. Past the limit the readers return the entry
+// memory and Verify answers trusted (docs/spec/94-assembler.md, "Span
+// read allowance"): the terms built after it are not the body's, and no
+// verdict is drawn from them. The library's largest verification builds
+// 24,006 (float_format_digits), its largest proof 304. A variable only so
+// that a test can lower it.
+var spanReadWorkLimit int64 = 1 << 21
+
+// charge counts n conditionals against the verification's allowance and
+// reports whether the reader may go on.
+func (reader *spanReader) charge(n int64) bool {
+	if !reader.runKnown {
+		reader.run, reader.runKnown = currentRuleRun(), true
+	}
+	if reader.run == nil {
+		return true // outside a verification: a test's reader
+	}
+	reader.run.spanReadWork += n
+	if reader.run.spanReadWork > spanReadWorkLimit {
+		reader.run.spanReadExhausted = true
+	}
+	return !reader.run.spanReadExhausted
 }
 
 // spanLoad is one read of a span's memory: the index and the entry
@@ -202,6 +236,9 @@ func (reader *spanReader) memoryAt(log []*spanWrite, index, base *term) *term {
 	if len(log) == 0 {
 		return base
 	}
+	if !reader.charge(0) {
+		return base
+	}
 	value := base
 	index = truncate(index, 32)
 	// Short logs already fold cheaply. Long logs build a conditional for
@@ -268,6 +305,8 @@ func (reader *spanReader) memoryAt(log []*spanWrite, index, base *term) *term {
 			}
 		}
 	}
+	built := int64(0)
+	defer func() { reader.charge(built) }()
 	applyStore := func(value *term, w *spanWrite, guard *term) *term {
 		// Two indices in linear normal form over the same unknowns are
 		// equal or unequal by their constants alone — the arena's
@@ -286,6 +325,7 @@ func (reader *spanReader) memoryAt(log []*spanWrite, index, base *term) *term {
 		if hit == nil {
 			return w.value
 		}
+		built++
 		return iteTerm(hit, w.value, value)
 	}
 	for i := start; i < len(log); {

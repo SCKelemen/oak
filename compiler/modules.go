@@ -191,6 +191,14 @@ type ModuleInfo struct {
 	// functions of a receiver type's declaring package
 	// (docs/spec/10-syntax.md section 13).
 	Exports map[string]modules.Exports
+	// Renames maps every loaded package path to the internal names
+	// elaboration gave unqualified names in it: a member of
+	// a package that is not the root, a name a selective or an open import
+	// binds, and a callable of the root that is spelled like a builtin. A
+	// member label is left as it is written, so uniform call syntax asks
+	// here what an identifier of the label's spelling means in the package
+	// of the call (docs/spec/10-syntax.md section 13).
+	Renames map[string]map[string]string
 	// Obligations are the sealed-import member types the type checker must
 	// verify after checking the program.
 	Obligations []typechecker.SignatureObligation
@@ -203,6 +211,10 @@ type ModuleInfo struct {
 	// PreludeCore requests the core prelude (std.oak) because a standard
 	// library package was imported; `import(std)` requests the full one.
 	PreludeCore bool
+	// BootstrapStd lists each loaded package path that directly declared
+	// `import(std)` so library sugar resolves fluent builder calls to flat
+	// prelude declarations in those packages even alongside qualified imports.
+	BootstrapStd map[string]bool
 	// AsmUnits are the asm units of imported standard library packages,
 	// their function names already rewritten to the packages' internal
 	// names, ready for the stitching pass (docs/spec/94-assembler.md).
@@ -390,6 +402,12 @@ type loadedPackage struct {
 	Edges   []string                  // imported package paths
 	Exports modules.Exports
 	Renames map[string]string
+	// LayoutNamed are the functions of the root with a body that are
+	// spelled like a layout query, each with its internal name. They are
+	// renamed by a walk of their own, which leaves the queries their
+	// spelling (shadowLayoutNamedFunctions), and are not in Renames, which
+	// the elaborator applies to every identifier.
+	LayoutNamed map[string]string
 	// TemplatePath is the generic package's import path when this package
 	// is an instantiation (Path carries the arguments after '@').
 	TemplatePath string
@@ -398,7 +416,13 @@ type loadedPackage struct {
 	// pendingParams are instantiation constraints awaiting the instance's
 	// rename table (finishPackage).
 	pendingParams []typechecker.ParameterObligation
-	Bootstrap     map[string]*ast.ImportStatement
+	// arguments are the names the arguments of a generic package's
+	// instantiation are spelled with, once resolved in the importer
+	// (instantiate). They stand in the instance where its parameters did,
+	// and name what the importer named: when the importer is the root, a
+	// declaration of the root (elaborate).
+	arguments map[string]bool
+	Bootstrap map[string]*ast.ImportStatement
 	// statements after elaboration, in source order across files
 	Statements []ast.Statement
 }
@@ -451,7 +475,12 @@ type moduleLoader struct {
 	// so the realization's shim links (collectLinks).
 	realizations map[string]string
 	// nested are the packages declared by nested-module blocks.
-	nested      []string
+	nested []string
+	// rootNames are the spellings the members of the root package stand
+	// under in the one scope the checker has: the root keeps its source
+	// names (merge), so these are the names another package could meet
+	// (orderAndElaborate, elaborate).
+	rootNames   map[string]bool
 	comp        Compilation
 	cache       string
 	root        *moduleRoot
@@ -941,6 +970,10 @@ func (l *moduleLoader) orderAndElaborate(rootPkg *loadedPackage) (*SyntaxTree, b
 		d.AddNote("packages form a directed acyclic graph; move the shared declarations into a package both sides import")
 		return nil, false
 	}
+	// What the root declares is known before any package is elaborated:
+	// no other package names it (elaborate).
+	l.rootNames = unqualifiedNamesOf(rootPkg)
+	l.freeLanguageNames(rootPkg)
 	// Elaborate dependencies first so their exports are known to importers.
 	for _, path := range order {
 		l.elaborate(l.packages[path])
@@ -1758,6 +1791,16 @@ func declarationsOf(file *packageFile) []ast.Statement {
 // collectDeclarations builds the export table and the rename map.
 func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 	seen := declaredNames{}
+	if pkg.IsRoot {
+		// A function of the root with a body, spelled like a layout query,
+		// takes its internal name in every file of the root, and the
+		// queries keep theirs (compiler/builtin_shadow.go).
+		roots := make([]*ast.Program, 0, len(pkg.Files))
+		for _, file := range pkg.Files {
+			roots = append(roots, file.Root)
+		}
+		pkg.LayoutNamed = shadowLayoutNamedFunctions(roots)
+	}
 	for _, file := range pkg.Files {
 		// A parameter or a local of function type spelled like a builtin is
 		// what a call of the name means in its function, in any package
@@ -2085,13 +2128,46 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		internal := l.resolveMember(pkg, nil, binding, name, binding.Statement)
 		pkg.Renames[name] = internal
 	}
+	// What the root declares and this package binds no meaning for: no
+	// identifier of the package names it (section 3.4).
+	var outside *outOfPackage
+	if !pkg.IsRoot {
+		outside = &outOfPackage{names: map[string]bool{}, kept: map[*ast.Identifier]bool{}}
+		for name := range l.rootNames {
+			if _, bound := pkg.Renames[name]; !bound && !pkg.arguments[name] {
+				outside.names[name] = true
+			}
+		}
+	}
 	for _, file := range pkg.Files {
 		visitor := &syntaxVisitor{
 			expr: func(slot reflect.Value) {
+				if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
+					outside.note(expr)
+				}
 				switch node := slot.Interface().(type) {
 				case *ast.InvocationExpression:
 					if replacement := l.rewriteSealedCall(pkg, file, node); replacement != nil {
 						slot.Set(reflect.ValueOf(ast.Expression(replacement)))
+						return
+					}
+					// A fluent builder call (.append_text, .finish_text,
+					// .append_bytes, .append_byte, .append_json_string,
+					// .finish_json) resolves to the owning stdlib package in
+					// lowerLibrarySugar; record the import as used so
+					// OAK-M0107 does not falsely reject it.
+					if member, isMember := node.Function.(*ast.IndexExpression); isMember && member.Dot {
+						if base, isAlias := member.Left.(*ast.Identifier); !isAlias || pkg.Imports[base.Value] == nil {
+							if name, isIdent := member.Index.(*ast.Identifier); isIdent && stdlibFluentMethods[name.Value] {
+								if owner, isLibrary := sugarOwner(name.Value); isLibrary {
+									for _, binding := range pkg.Imports {
+										if binding.Path == owner {
+											binding.Used = true
+										}
+									}
+								}
+							}
+						}
 					}
 				case *ast.IndexExpression:
 					if !node.Dot {
@@ -2144,6 +2220,8 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				}
 				if internal, renamed := pkg.Renames[id.Value]; renamed {
 					id.Value = internal
+				} else {
+					outside.rename(id)
 				}
 			},
 			tag: func(name *string, at *token.Token) {
@@ -2167,6 +2245,10 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				}
 				if internal, renamed := pkg.Renames[*name]; renamed {
 					*name = internal
+				} else if outside != nil && outside.names[*name] {
+					// A tag schema, or the realization of a dispatch
+					// slot, that only the root declares.
+					*name = outOfPackageName(*name)
 				}
 			},
 		}
@@ -2203,6 +2285,260 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 			pkg.Statements = append(pkg.Statements, stmt)
 		}
 	}
+}
+
+// A package never names a declaration of the package that imports it
+// (docs/spec/83-modules.md section 3.4).
+//
+// The program the checker reads is one flat tree with one scope (section
+// 7). The members of every package but the root stand in it under internal
+// names, which no source spells; the members of the root keep the names
+// the program gave them, because every stage after this one, and every
+// tool, knows the root's declarations by those names. An identifier of
+// another package that its own package did not bind was therefore left as
+// it was written, and met the root's declaration of that spelling: a
+// dependency called the function, read and wrote the binding, and named
+// the type, the interface and the tag schema of the program that imported
+// it, and what it meant depended on which program that was.
+//
+// So where a package that is not the root writes the spelling of one of
+// the root's members, the identifier takes outOfPackageName, binders and
+// uses alike, exactly as the elaborator renames a package's own members:
+// what the package binds under the spelling (a parameter, a local, a type
+// parameter) is what its uses name, and where it binds nothing they name
+// nothing, which the checker reports as it reports any unbound name, at
+// the identifier and under the spelling the source has. It is the rename
+// the root's functions spelled like a builtin take, for the same reason:
+// the name means what its own scope declares and not what the flat
+// program holds under that spelling. This changes nothing of the root, nor
+// of a package that writes no such spelling.
+//
+// A nested module of the root is a package like any other (section 3.5),
+// and so is a standard library package and an instance of a generic
+// package. An instance holds the arguments of its import where its
+// parameters stood, spelled as the importer resolved them: those name the
+// importer's declarations, the root's when the root imports it.
+
+// outOfPackageName is the spelling an identifier of a package other than
+// the root takes where it is spelled like a member of the root: the
+// internal spelling of a root function declared under a builtin's name
+// (ast.BuiltinShadowName). No source can write it, a function of the root
+// that carries it is never among the names so given, and every stage
+// after this one spells it back as the program does: a diagnostic, the
+// emitted C, an API snapshot, the Lean extraction.
+func outOfPackageName(name string) string { return ast.BuiltinShadowName(name) }
+
+// unqualifiedNamesOf lists the spellings the members of the root stand
+// under in the flat program: every member the root does not rename itself
+// (a function spelled like a builtin, compiler/builtin_shadow.go). A name
+// that means something in every package without a declaration is not
+// among them: a builtin type, a type constructor, a compiler-known
+// library. A package that writes `View` or `c` means the language's, and
+// is left to mean it. Nor is the name of a float intrinsic. Where the
+// root declares a function or a binding under a name of the last two
+// kinds, it is the root that gives the name up (freeLanguageNames).
+func unqualifiedNamesOf(root *loadedPackage) map[string]bool {
+	names := map[string]bool{}
+	if root == nil {
+		return names
+	}
+	for name := range root.Exports {
+		if _, renamed := root.Renames[name]; renamed {
+			continue
+		}
+		// A member that stands under the internal spelling already is
+		// under no spelling a source writes.
+		if _, internal := ast.BuiltinShadowed(name); internal {
+			continue
+		}
+		if builtinTypeName(name) || stepsAside(name) {
+			continue
+		}
+		names[name] = true
+	}
+	return names
+}
+
+// freeLanguageNames gives a function or a binding of the root that is
+// spelled like a float intrinsic or like a compiler-known library the
+// root's internal spelling (ast.BuiltinShadowName), in its declaration and
+// at every use in the root, where another package writes the spelling.
+//
+// A float intrinsic steps aside for a binding of its name at each stage
+// that knows it (docs/spec/20-types.md section 11.3.5), and so does a
+// library's name in an expression (docs/spec/92-ffi.md section 2); each
+// stage asks by the spelling, in the one scope the flat program has. So a
+// root that declared `abs` took `abs(x)` in every package it imported:
+// the standard library's `math` computed with the program's function, and
+// `math.exp(0.5)` was 1.5 under `abs: (x: f64): f64 = 0.0`. A root that
+// declared `c` took `c.Int(x)` from every package the same way. A
+// package's identifier of the spelling cannot be renamed instead, as a
+// root member's other spellings are (elaborate): whether it is the
+// language's or a binding the function holds is the function's scope to
+// say, and a call left as written beside a binder renamed would lose the
+// binder. Under the internal spelling the root's declaration is still
+// what the name means everywhere in the root, as for any function spelled
+// like a builtin (docs/spec/83-modules.md section 3.4), and it is in
+// nobody else's way. A root whose name no other package writes keeps it.
+// The spliced bootstrap library is the other text beside the root in the
+// flat program, and the root gives the name up to it as well, where the
+// library calls the intrinsic or names a member of the library
+// (languageNamesUsed). A file compiled alone has no loader:
+// yieldLanguageNames does the same for it where the library is spliced
+// (compiler/stdlib.go).
+func (l *moduleLoader) freeLanguageNames(root *loadedPackage) {
+	if root == nil {
+		return
+	}
+	held := map[string]bool{}
+	for name, member := range root.Exports {
+		if _, renamed := root.Renames[name]; !renamed && member.Kind == modules.KindValue && stepsAside(name) {
+			held[name] = true
+		}
+	}
+	if len(held) == 0 {
+		return
+	}
+	for _, pkg := range l.packages {
+		if pkg == root || pkg.IsRoot {
+			continue
+		}
+		for _, file := range pkg.Files {
+			// Every identifier of the spelling counts, a binder of the
+			// package's own too: a package may read the name as a value,
+			// and which it is takes a scope to tell. So does the name
+			// before a dot (`c.Fn[...]` in a type).
+			(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+				if label {
+					return
+				}
+				name := id.Value
+				if library, _, qualified := splitDotted(name); qualified {
+					name = library
+				}
+				if held[name] {
+					root.Renames[name] = ast.BuiltinShadowName(name)
+				}
+			}}).walk(reflect.ValueOf(file.Root), false)
+		}
+	}
+	// The bootstrap library is spliced into the program after elaboration
+	// (loadStandardLibrary), and what it takes from the language is read
+	// off its text here, so that the root's table of renames holds the
+	// name like any other the root gives up.
+	if library := l.splicedLibrary(); library != nil {
+		for name := range languageNamesUsed(library, func(name string) bool { return held[name] }) {
+			root.Renames[name] = ast.BuiltinShadowName(name)
+		}
+	}
+}
+
+// splicedLibrary parses the bootstrap text the program of this build
+// splices (loadStandardLibrary), or returns nil where it splices none. A
+// text that does not parse is the splice's to report.
+func (l *moduleLoader) splicedLibrary() *ast.Program {
+	imported, testing := false, false
+	for _, pkg := range l.packages {
+		imported = imported || pkg.Bootstrap["std"] != nil
+		testing = testing || pkg.Bootstrap["testing"] != nil
+	}
+	prelude, spliced := splicedPrelude(imported, testing, l.preludeCore)
+	if !spliced {
+		return nil
+	}
+	library, err := New().WithSource(splicedLibraryFile, stdlib.Spliced(prelude, testing).Text()).Parse().Get()
+	if err != nil {
+		return nil
+	}
+	return library.Root
+}
+
+// stepsAside reports a name of the language that steps aside for a
+// binding of its spelling wherever a stage finds one: a float intrinsic
+// (docs/spec/20-types.md section 11.3.5), and a compiler-known library in
+// an expression (docs/spec/92-ffi.md section 2).
+func stepsAside(name string) bool {
+	return typechecker.FloatIntrinsicName(name) || typechecker.CompilerKnownLibrary(name)
+}
+
+// calleeHead is the name a call is made by, and whether type arguments
+// stand between the name and the call: `len` in len(v), `size_of` in
+// size_of[T]().
+func calleeHead(call *ast.InvocationExpression) (callee *ast.Identifier, applied bool) {
+	if call == nil {
+		return nil, false
+	}
+	head := call.Function
+	for {
+		application, isApplication := head.(*ast.IndexExpression)
+		if !isApplication || application == nil || application.Dot {
+			break
+		}
+		head, applied = application.Left, true
+	}
+	callee, _ = head.(*ast.Identifier)
+	return callee, applied
+}
+
+// calledWithoutDeclaration reports a call that is the language's in every
+// package, whatever the root declares under the callee's name: a builtin
+// called by its name, and a layout query, which is written with a type
+// argument (applied: `size_of[T]()`). A binding of the root that holds no
+// function keeps such a name (compiler/builtin_shadow.go), and so does a
+// function with a body that is spelled like a layout query.
+func calledWithoutDeclaration(name string, applied bool) bool {
+	return typechecker.CallBuiltinName(name) || (applied && typechecker.LayoutQueryName(name))
+}
+
+// outOfPackage collects, for a package that is not the root, the
+// identifiers that are spelled like a member of the root and are no
+// reference to anything in scope, so that elaborate leaves them as they
+// are written: the callee of a call the language defines, the field an
+// offset_of query names, and the custody state of an owned buffer, which
+// is a marker and never a declaration (typechecker.BufferCustodyState).
+type outOfPackage struct {
+	// names are the root's spellings this package does not bind itself.
+	names map[string]bool
+	// kept are the identifiers that keep their spelling.
+	kept map[*ast.Identifier]bool
+}
+
+// note reads one expression before the walk reaches the identifiers
+// inside it.
+func (o *outOfPackage) note(expr ast.Expression) {
+	if o == nil || len(o.names) == 0 {
+		return
+	}
+	if state := typechecker.BufferCustodyState(expr); state != nil {
+		o.kept[state] = true
+	}
+	call, isCall := expr.(*ast.InvocationExpression)
+	if !isCall || call == nil {
+		return
+	}
+	callee, applied := calleeHead(call)
+	if callee == nil {
+		return
+	}
+	if calledWithoutDeclaration(callee.Value, applied) {
+		o.kept[callee] = true
+	}
+	// offset_of[T](field): the argument is a field's label.
+	if applied && callee.Value == "offset_of" && len(call.Arguments) == 1 {
+		if field, isField := call.Arguments[0].(*ast.Identifier); isField && field != nil {
+			o.kept[field] = true
+		}
+	}
+}
+
+// rename gives an identifier that names a member of the root its
+// spelling out of the root, and reports whether it did.
+func (o *outOfPackage) rename(id *ast.Identifier) bool {
+	if o == nil || id == nil || !o.names[id.Value] || o.kept[id] {
+		return false
+	}
+	id.Value = outOfPackageName(id.Value)
+	return true
 }
 
 // isSignatureShape reports whether a declaration is a record shape with an
@@ -2779,8 +3115,22 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		}
 	}
 	exports := map[string]modules.Exports{}
+	renames := map[string]map[string]string{}
 	for path, pkg := range l.packages {
 		exports[path] = pkg.Exports
+		renames[path] = pkg.Renames
+		if len(pkg.LayoutNamed) != 0 {
+			// What a label of that spelling names is the function, as for
+			// a callable spelled like a builtin: the checker is told both.
+			known := make(map[string]string, len(pkg.Renames)+len(pkg.LayoutNamed))
+			for name, internal := range pkg.Renames {
+				known[name] = internal
+			}
+			for name, internal := range pkg.LayoutNamed {
+				known[name] = internal
+			}
+			renames[path] = known
+		}
 	}
 	links := l.collectLinks(moduleOf)
 	sourceFiles := make([]string, 0, len(l.sourceFiles))
@@ -2808,7 +3158,13 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		cachedModules = append(cachedModules, cm)
 	}
 	sort.Slice(cachedModules, func(i, j int) bool { return cachedModules[i].Dir < cachedModules[j].Dir })
-	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
+	bootstrapStd := map[string]bool{}
+	for _, path := range order {
+		if l.packages[path].Bootstrap["std"] != nil {
+			bootstrapStd[path] = true
+		}
+	}
+	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, Renames: renames, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, BootstrapStd: bootstrapStd, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
 	return &SyntaxTree{
 		Source:  SourceText{Path: root.Dir},
 		File:    root.Files[0].File,
@@ -3104,8 +3460,15 @@ func (l *moduleLoader) instantiate(pkg *loadedPackage, arguments []ast.Expressio
 	// importer's own elaboration would produce so the instance and its
 	// importer agree on every name.
 	resolved := map[string]ast.Expression{}
+	pkg.arguments = map[string]bool{}
 	for name, argument := range bindings {
 		resolved[name] = l.resolvedArgument(importer, argument)
+		// The instance names what its arguments name (elaborate).
+		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
+			if !label {
+				pkg.arguments[id.Value] = true
+			}
+		}}).walk(reflect.ValueOf(resolved[name]), false)
 	}
 	// Declared parameter contracts are checked at the import site by the
 	// type checker, against the resolved argument (section 6.7).

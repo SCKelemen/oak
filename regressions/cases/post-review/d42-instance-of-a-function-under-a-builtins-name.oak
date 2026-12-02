@@ -1,0 +1,28 @@
+// A generic function declared under a builtin's name, `len[T]`, beside a
+// function of the package spelled as its instance at `u32` is spelled,
+// `len_u32`. They are two functions: `main` returns 31 + 11. The compiler
+// has a function declared under a builtin's name under an internal name,
+// and spelled the instance from that name, so nothing asked whether the
+// instance's spelling was free: both functions had the symbol
+// `oak_len_u32` in C, which the C compiler refused, and one name in the
+// native log. Found on 2026-12-02 while the names of native units were
+// checked for the review of the instance names.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/instance-symbols/more/renamed_template_beside_a_function.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided two_functions
+len[T]: (x: T, n: u32): u32 = n + u32(1)
+
+len_u32: (x: u32, n: u32): u32 = n + u32(2)
+
+f: (): u32 = len(u32(5), u32(30)) + len_u32(u32(5), u32(9))
+
+two_functions: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

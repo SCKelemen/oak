@@ -205,7 +205,7 @@ main: (): i32 {
 	instances := map[string]bool{}
 	for _, fn := range checker.InstantiatedFunctions() {
 		if fn.Name != nil {
-			instances[fn.Name.Value] = true
+			instances[ast.SourceSpelling(fn.Name.Value)] = true
 		}
 	}
 	if !instances["same_u32"] || !instances["same_Bool"] || len(instances) != 2 {
@@ -229,7 +229,7 @@ main: (): i32 {
 	body := block.Block.Statements
 	for i, want := range []string{"same_u32", "same_Bool"} {
 		value, isName := body[i].(*ast.VariableDeclaration).Value.(*ast.Identifier)
-		if !isName || value.Value != want {
+		if !isName || value.Value != ast.InstanceName(want) {
 			t.Errorf("binding %d is initialized with %v, want the name %s", i, body[i].(*ast.VariableDeclaration).Value, want)
 		}
 	}
@@ -376,7 +376,7 @@ main: (): i32 {
 	instances := map[string]bool{}
 	for _, fn := range checker.InstantiatedFunctions() {
 		if fn.Name != nil {
-			instances[fn.Name.Value] = true
+			instances[ast.SourceSpelling(fn.Name.Value)] = true
 		}
 	}
 	if !instances["sum_xy_Point"] || !instances["get_P"] || len(instances) != 2 {
@@ -401,7 +401,7 @@ main: (): i32 = i32_bits_u32(apply(same, u32(10)) + twice(u32(10), same) + both(
 	instances := map[string]bool{}
 	for _, fn := range checker.InstantiatedFunctions() {
 		if fn.Name != nil {
-			instances[fn.Name.Value] = true
+			instances[ast.SourceSpelling(fn.Name.Value)] = true
 		}
 	}
 	for _, want := range []string{"same_u32", "same_u8", "apply_u32", "twice_u32", "both_u32_u8"} {

@@ -165,8 +165,11 @@ type CodeGenerator struct {
 	bitsGatesEmitted bool
 	// Trampoline lowering state (docs/spec/85-discipline.md): mutual tail
 	// cycles merge into one state-machine engine so the cycle runs in one
-	// frame. trampolineMember maps a member to its group key; tailGroup maps
-	// members to their state tags while an engine body is being emitted.
+	// frame. trampolineMember maps a member to its group's engine, which
+	// names the group: trampolineGroups has the engine's members and
+	// trampolineStates the type of its states (trampolineNames). tailGroup
+	// maps members to their state tags while an engine body is being
+	// emitted.
 	programFunctions map[string]*ast.FunctionStatement
 	// Processor-feature dispatch (docs/spec/93-simd.md section 6):
 	// dispatchSlots maps a dispatched function to its clause,
@@ -180,6 +183,7 @@ type CodeGenerator struct {
 	featureMode        string
 	trampolineMember   map[string]string
 	trampolineGroups   map[string][]string
+	trampolineStates   map[string]string
 	trampolineEmitted  map[string]bool
 	tailGroup          map[string]string
 	tailGroupParams    []*ast.FunctionParameter
@@ -240,6 +244,11 @@ type CodeGenerator struct {
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
 	emittingBodies bool
+	// fnTypes maps a canonical C function-pointer declarator (with empty
+	// declarator name) to its emitted file-scope typedef name (`oak_0fn_<n>`),
+	// used when a function type stands inside a container ([]fn, [*]fn, [N]fn)
+	// or as a function's return type.
+	fnTypes map[string]string
 	// libraryGlobals names the root package's top-level bindings spelled
 	// like a file-scope declaration of the C library; every variable of
 	// the unit with such a name is escaped (codegen/identifiers.go,
@@ -426,6 +435,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	}
 	cg.trampolineMember = make(map[string]string)
 	cg.trampolineGroups = make(map[string][]string)
+	cg.trampolineStates = make(map[string]string)
 	cg.trampolineEmitted = make(map[string]bool)
 	// The cycles to merge are the ones the compile pipeline's gate accepted
 	// without a record (SetTailGroups), so what the gate does not record
@@ -435,14 +445,19 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	if !cg.tailGroupsGiven {
 		groups = discipline.TrampolineGroups(program, tc)
 	}
+	// The names of the engines, in the order of the groups: each group
+	// takes names no group before it took.
+	trampolineTaken := make(map[string]bool)
 	for _, group := range groups {
 		if !cg.declaresEvery(group) {
 			continue
 		}
-		key := strings.Join(group, "_")
-		cg.trampolineGroups[key] = group
+		group = inProgramOrder(group)
+		engine, states := trampolineNames(group, trampolineTaken)
+		cg.trampolineGroups[engine] = group
+		cg.trampolineStates[engine] = states
 		for _, member := range group {
-			cg.trampolineMember[member] = key
+			cg.trampolineMember[member] = engine
 		}
 	}
 
@@ -1085,13 +1100,14 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// (codegen/arrays.go) rather than inside the union.
 	for _, variant := range adt.Variants {
 		if variant.Payload != nil {
-			cg.parsePayloadType(variant.Payload)
 			// A function-typed payload names its operands in the member's
 			// declarator: one defined further down is named ahead of it
 			// (codegen/forward.go).
 			if fn, isFn := variant.Payload.(*ast.FunctionTypeExpression); isFn {
 				cg.declareFunctionOperands(fn)
+				continue
 			}
+			cg.parsePayloadType(variant.Payload)
 		}
 	}
 
@@ -1429,10 +1445,10 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		return
 	}
 	stats.CFunctions.Add(1)
-	if key, isMember := cg.trampolineMember[fn.Name.Value]; fn.Receiver == nil && isMember {
-		if !cg.trampolineEmitted[key] {
-			cg.trampolineEmitted[key] = true
-			cg.emitTrampolineGroup(cg.trampolineGroups[key], tc)
+	if engine, isMember := cg.trampolineMember[fn.Name.Value]; fn.Receiver == nil && isMember {
+		if !cg.trampolineEmitted[engine] {
+			cg.trampolineEmitted[engine] = true
+			cg.emitTrampolineGroup(engine, cg.trampolineStates[engine], cg.trampolineGroups[engine], tc)
 		}
 		return
 	}
@@ -3912,22 +3928,26 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 // member's; a tail call between members rebinds the slots. No Oak binding
 // can hide a slot (`__` is the compiler's), so the slots need none of the
 // pointer aliases a shadowed parameter does.
-func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.TypeChecker) {
-	// The members are parts of the engine's name and of its states, and
-	// are spelled as parts (cSpelling).
+//
+// engine and stateType are the names trampolineNames chose for the group.
+func (cg *CodeGenerator) emitTrampolineGroup(engine, stateType string, members []string, tc *typechecker.TypeChecker) {
+	// The members are parts of the names of the engine's states, and are
+	// spelled as parts (cSpelling), each by the name its own C symbol is
+	// made from (programName), as trampolineNames spelled them for the
+	// engine: the states of `ping[T]` and `pong[T]` at `u32` end in
+	// `ping_u32` and `pong_u32`, whatever the compiler calls the two
+	// instances. named are those names, for the comment above the engine.
 	spelled := make(map[string]string, len(members))
-	parts := make([]string, len(members))
+	named := make([]string, len(members))
 	for i, member := range members {
-		parts[i] = cSpelling(member)
-		spelled[member] = parts[i]
+		named[i] = programName(member)
+		spelled[member] = cSpelling(named[i])
 	}
-	engine := "oak_tramp_" + strings.Join(parts, "_")
-	stateType := engine + "_state"
 	first := cg.programFunctions[members[0]]
 	returnType := cg.resultCType(first.ReturnType)
 	slots := !cg.sharedParameterNames(members)
 
-	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(members, ", ")))
+	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(named, ", ")))
 	cg.write("typedef enum {\n")
 	for i, member := range members {
 		separator := ","
@@ -4029,6 +4049,58 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	}
 }
 
+// trampolineNames chooses the C names one tail cycle defines: its engine,
+// from which the state of a member is named (engine, `_`, the member), and
+// the type of its states. The engine is `oak_tramp_` and the members,
+// spelled as parts and joined by `_`, and the type is the engine and
+// `_state`, so the cycle of `ping` and `pong` has `oak_tramp_ping_pong`,
+// `oak_tramp_ping_pong_state` and the states `oak_tramp_ping_pong_ping` and
+// `oak_tramp_ping_pong_pong`. A member is spelled by the name its own C
+// symbol is made from (programName), and the members come in the order of
+// those names (inProgramOrder): the engine of `ping[T]` and `pong[T]` at
+// `u32` is `oak_tramp_ping_u32_pong_u32`, whatever the compiler calls the
+// two instances.
+//
+// Joining is not injective: the cycles {`a_b`, `c`} and {`a`, `b_c`} join
+// to one name, and a member spelled `state` names a state as the type is
+// named. taken holds the names the groups before this one defined. A group
+// whose names are not all free takes them behind a `0`, then `00`, and so
+// on (`oak_tramp_0a_b_c`), and a type whose name is a state's takes its
+// `state` behind zeros the same way. The names of a program are a
+// function of the program: the groups come in the order the analysis
+// gives them (docs/spec/90-backend.md, "C identifier mangling").
+func trampolineNames(members []string, taken map[string]bool) (engine, stateType string) {
+	parts := make([]string, len(members))
+	isPart := make(map[string]bool, len(members))
+	for i, member := range members {
+		parts[i] = cSpelling(programName(member))
+		isPart[parts[i]] = true
+	}
+	states := "state"
+	for isPart[states] {
+		states = "0" + states
+	}
+	joined := strings.Join(parts, "_")
+	for escape := ""; ; escape += "0" {
+		engine = "oak_tramp_" + escape + joined
+		stateType = engine + "_" + states
+		names := []string{engine, stateType}
+		for _, part := range parts {
+			names = append(names, engine+"_"+part)
+		}
+		free := true
+		for _, name := range names {
+			free = free && !taken[name]
+		}
+		if free {
+			for _, name := range names {
+				taken[name] = true
+			}
+			return engine, stateType
+		}
+	}
+}
+
 // tailSlot names the engine's slot for the parameters at position i.
 func tailSlot(i int) string {
 	return fmt.Sprintf("__oak_slot_%d", i)
@@ -4065,7 +4137,7 @@ func (cg *CodeGenerator) emitTailParamAliases(params []*ast.FunctionParameter, b
 		if !shadowed[i] || param == nil || param.Name == nil {
 			continue
 		}
-		if cg.parseTypeExpression(param.Type) == "void" {
+		if _, isFn := param.Type.(*ast.FunctionTypeExpression); !isFn && cg.parseTypeExpression(param.Type) == "void" {
 			continue
 		}
 		ptrName := fmt.Sprintf("__oak_tail_param_%d", i)
@@ -5738,6 +5810,13 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 		}
 	}
 
+	// Function pointer types in value/container positions ([]fn, [*]fn,
+	// [N]fn, Buffer[fn], or a function return type) take a file-scope typedef
+	// so container structs and helpers never fall through to `void`.
+	if fn, ok := expr.(*ast.FunctionTypeExpression); ok {
+		return cg.functionTypeName(fn)
+	}
+
 	// Handle record types: { field: Type, ... }
 	if _, ok := expr.(*ast.RecordLiteral); ok {
 		// This is a record type definition
@@ -5747,6 +5826,30 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	}
 
 	return "void"
+}
+
+// functionTypeName returns a file-scope C typedef name for a function type,
+// emitting `typedef <ret> (*oak_0fn_<n>)(<params>);` the first time that
+// signature is needed. Direct function parameters, locals, fields, and union
+// payloads continue using cFunctionPointer directly.
+func (cg *CodeGenerator) functionTypeName(fn *ast.FunctionTypeExpression) string {
+	cg.declareFunctionOperands(fn)
+	sig := cg.cFunctionPointer(fn, "")
+	if name, ok := cg.fnTypes[sig]; ok {
+		return name
+	}
+	if cg.emittingBodies {
+		return "OAK_UNSUPPORTED_FUNCTION_TYPE_POSITION"
+	}
+	if cg.fnTypes == nil {
+		cg.fnTypes = make(map[string]string)
+	}
+	name := fmt.Sprintf("oak_0fn_%d", len(cg.fnTypes))
+	cg.fnTypes[sig] = name
+	cg.types[name] = true
+	defer cg.headerItem()()
+	cg.write(fmt.Sprintf("typedef %s;\n\n", cg.cFunctionPointer(fn, name)))
+	return name
 }
 
 // elementAtHelper names the checked element-pointer helper of a view or

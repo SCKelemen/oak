@@ -5,6 +5,15 @@ const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 
 let client;
+let clientWatchers = [];
+
+function disposeWatchers(watchers) {
+  for (const watcher of watchers) {
+    if (watcher && typeof watcher.dispose === "function") {
+      watcher.dispose();
+    }
+  }
+}
 
 function buildClient() {
   const config = vscode.workspace.getConfiguration("oak");
@@ -13,48 +22,66 @@ function buildClient() {
     command,
     args: ["lsp", "--stdio"],
   };
+  const watchers = [
+    vscode.workspace.createFileSystemWatcher("**/*.{oak,oakasm}"),
+    vscode.workspace.createFileSystemWatcher("**/oak.mod"),
+  ];
   const clientOptions = {
     documentSelector: [{ scheme: "file", language: "oak" }],
     synchronize: {
-      fileEvents: [
-        vscode.workspace.createFileSystemWatcher("**/*.{oak,oakasm}"),
-        vscode.workspace.createFileSystemWatcher("**/oak.mod"),
-      ],
+      fileEvents: watchers,
     },
   };
-  return new LanguageClient("oak", "Oak language server", serverOptions, clientOptions);
+  return {
+    client: new LanguageClient("oak", "Oak language server", serverOptions, clientOptions),
+    watchers,
+  };
+}
+
+function stopRunningClient() {
+  const running = client;
+  const watchers = clientWatchers;
+  client = undefined;
+  clientWatchers = [];
+  disposeWatchers(watchers);
+  if (!running) {
+    return undefined;
+  }
+  return running.stop();
 }
 
 async function startClient() {
   if (!vscode.workspace.isTrusted) {
     return;
   }
-  client = buildClient();
+  const built = buildClient();
+  client = built.client;
+  clientWatchers = built.watchers;
   try {
-    await client.start();
+    await built.client.start();
   } catch (err) {
+    if (client === built.client) {
+      client = undefined;
+      clientWatchers = [];
+    }
+    disposeWatchers(built.watchers);
     vscode.window.showErrorMessage(`Oak language server failed to start: ${err && err.message ? err.message : err}`);
   }
 }
 
 async function restartClient() {
-  if (client) {
-    const old = client;
-    client = undefined;
-    try {
-      await old.stop();
-    } catch (_) {}
-  }
+  try {
+    await stopRunningClient();
+  } catch (_) {}
   await startClient();
 }
 
 function activate(context) {
   context.subscriptions.push({
     dispose() {
-      if (client) {
-        const running = client;
-        client = undefined;
-        running.stop().catch(() => {});
+      const stopping = stopRunningClient();
+      if (stopping && typeof stopping.catch === "function") {
+        stopping.catch(() => {});
       }
     },
   });
@@ -88,12 +115,7 @@ function activate(context) {
 }
 
 function deactivate() {
-  if (!client) {
-    return undefined;
-  }
-  const running = client;
-  client = undefined;
-  return running.stop();
+  return stopRunningClient();
 }
 
 module.exports = { activate, deactivate };

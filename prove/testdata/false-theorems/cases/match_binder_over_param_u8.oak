@@ -1,0 +1,18 @@
+// An arm of a match is a scope of its own, and its binder is in scope in
+// the arm only (docs/spec/10-syntax.md section 4c,
+// docs/spec/94-assembler.md section 8): a binder with the name of a
+// parameter leaves the parameter as it was, so after the match `x` is
+// still the argument and `f(x, .Some(v))` is x * 10 + v for each of the
+// 65536 pairs, as a u8. A reading that binds the binder to the parameter's
+// own symbol has the payload overwrite it, and gives v * 10 + v, which is
+// what this claims.
+// theorem: overwrites_the_parameter
+// go: refuted
+Opt: type = None | Some: u8
+
+f: (x: u8, o: Opt): u8 {
+  y: u8 = o ? .Some(x) => x | .None => u8(0)
+  x * u8(10) + y
+}
+
+overwrites_the_parameter: theorem (x: u8, v: u8) { f(x, .Some(v)) == v * u8(10) + v }

@@ -1,0 +1,822 @@
+// Bit-precise NEON 128-bit vector semantics and scalar IEEE-754 floating-point
+// semantics for Oak's native ARMv8-A A64 instruction model (`isa/arm64`).
+package arm64
+
+// ---- Lane extraction and packing helpers (total, trap-free) -----------------
+
+lane_u8: (w: u64, idx: u64): u8 = u8_trunc_u64((w >> (idx * u64(8))) & u64(0xFF))
+lane_u16: (w: u64, idx: u64): u16 = u16_trunc_u64((w >> (idx * u64(16))) & u64(0xFFFF))
+lane_u32: (w: u64, idx: u64): u32 = u32_trunc_u64((w >> (idx * u64(32))) & u64(0xFFFFFFFF))
+
+pack_u8x8: (x0: u8, x1: u8, x2: u8, x3: u8, x4: u8, x5: u8, x6: u8, x7: u8): u64 =
+  u64(x0)
+    | (u64(x1) << u64(8))
+    | (u64(x2) << u64(16))
+    | (u64(x3) << u64(24))
+    | (u64(x4) << u64(32))
+    | (u64(x5) << u64(40))
+    | (u64(x6) << u64(48))
+    | (u64(x7) << u64(56))
+
+pack_u16x4: (h0: u16, h1: u16, h2: u16, h3: u16): u64 =
+  u64(h0)
+    | (u64(h1) << u64(16))
+    | (u64(h2) << u64(32))
+    | (u64(h3) << u64(48))
+
+pack_u32x2: (s0: u32, s1: u32): u64 =
+  u64(s0) | (u64(s1) << u64(32))
+
+// ---- Population count (scalar & SWAR byte-parallel NEON CNT) ----------------
+
+pub eval_cnt8: (x: u8): u8 {
+  p1: u8 = x - ((x >> u8(1)) & u8(0x55))
+  p2: u8 = (p1 & u8(0x33)) + ((p1 >> u8(2)) & u8(0x33))
+  (p2 + (p2 >> u8(4))) & u8(0x0F)
+}
+
+pub eval_cnt32: (x: u32): u32 {
+  p1: u32 = x - ((x >> u32(1)) & u32(0x55555555))
+  p2: u32 = (p1 & u32(0x33333333)) + ((p1 >> u32(2)) & u32(0x33333333))
+  p3: u32 = (p2 + (p2 >> u32(4))) & u32(0x0F0F0F0F)
+  (p3 * u32(0x01010101)) >> u32(24)
+}
+
+pub eval_cnt64: (x: u64): u64 {
+  p1: u64 = x - ((x >> u64(1)) & u64(0x5555555555555555))
+  p2: u64 = (p1 & u64(0x3333333333333333)) + ((p1 >> u64(2)) & u64(0x3333333333333333))
+  p3: u64 = (p2 + (p2 >> u64(4))) & u64(0x0F0F0F0F0F0F0F0F)
+  (p3 * u64(0x0101010101010101)) >> u64(56)
+}
+
+// SWAR bytewise population count over 8 independent bytes in a 64-bit half.
+pub swar_cnt_bytes64: (x: u64): u64 {
+  p1: u64 = x - ((x >> u64(1)) & u64(0x5555555555555555))
+  p2: u64 = (p1 & u64(0x3333333333333333)) + ((p1 >> u64(2)) & u64(0x3333333333333333))
+  (p2 + (p2 >> u64(4))) & u64(0x0F0F0F0F0F0F0F0F)
+}
+
+// ---- Per-lane scalar primitives (8, 16, 32, 64 bits) ------------------------
+
+lane_bin_u8: (a: u8, b: u8, u: u8, opc: u8): u8 {
+  opc == SIMD3_ADD_SUB ? (u == u8(1) ? (a - b) | (a + b)) |
+  opc == SIMD3_CMEQ ? (a == b ? u8(0xFF) | u8(0)) |
+  opc == SIMD3_UMIN ? (a < b ? a | b) |
+  opc == SIMD3_UMAX ? (a > b ? a | b) |
+  opc == SIMD3_UQSUB ? (a > b ? (a - b) | u8(0)) |
+  {
+    s: u8 = a + b
+    s < a ? u8(0xFF) | s
+  }
+}
+
+lane_bin_u16: (a: u16, b: u16, u: u8, opc: u8): u16 {
+  opc == SIMD3_ADD_SUB ? (u == u8(1) ? (a - b) | (a + b)) |
+  opc == SIMD3_CMEQ ? (a == b ? u16(0xFFFF) | u16(0)) |
+  opc == SIMD3_UMIN ? (a < b ? a | b) |
+  opc == SIMD3_UMAX ? (a > b ? a | b) |
+  opc == SIMD3_UQSUB ? (a > b ? (a - b) | u16(0)) |
+  {
+    s: u16 = a + b
+    s < a ? u16(0xFFFF) | s
+  }
+}
+
+lane_bin_u32: (a: u32, b: u32, u: u8, opc: u8): u32 {
+  opc == SIMD3_ADD_SUB ? (u == u8(1) ? (a - b) | (a + b)) |
+  opc == SIMD3_CMEQ ? (a == b ? u32(0xFFFFFFFF) | u32(0)) |
+  opc == SIMD3_UMIN ? (a < b ? a | b) |
+  opc == SIMD3_UMAX ? (a > b ? a | b) |
+  opc == SIMD3_UQSUB ? (a > b ? (a - b) | u32(0)) |
+  {
+    s: u32 = a + b
+    s < a ? u32(0xFFFFFFFF) | s
+  }
+}
+
+lane_bin_u64: (a: u64, b: u64, u: u8, opc: u8): u64 {
+  opc == SIMD3_ADD_SUB ? (u == u8(1) ? (a - b) | (a + b)) |
+  opc == SIMD3_CMEQ ? (a == b ? u64(0xFFFFFFFFFFFFFFFF) | u64(0)) |
+  opc == SIMD3_UQSUB ? (a > b ? (a - b) | u64(0)) |
+  {
+    s: u64 = a + b
+    s < a ? u64(0xFFFFFFFFFFFFFFFF) | s
+  }
+}
+
+half_bin_u8: (a: u64, b: u64, u: u8, opc: u8): u64 =
+  pack_u8x8(
+    lane_bin_u8(lane_u8(a, u64(0)), lane_u8(b, u64(0)), u, opc),
+    lane_bin_u8(lane_u8(a, u64(1)), lane_u8(b, u64(1)), u, opc),
+    lane_bin_u8(lane_u8(a, u64(2)), lane_u8(b, u64(2)), u, opc),
+    lane_bin_u8(lane_u8(a, u64(3)), lane_u8(b, u64(3)), u, opc),
+    lane_bin_u8(lane_u8(a, u64(4)), lane_u8(b, u64(4)), u, opc),
+    lane_bin_u8(lane_u8(a, u64(5)), lane_u8(b, u64(5)), u, opc),
+    lane_bin_u8(lane_u8(a, u64(6)), lane_u8(b, u64(6)), u, opc),
+    lane_bin_u8(lane_u8(a, u64(7)), lane_u8(b, u64(7)), u, opc)
+  )
+
+half_bin_u16: (a: u64, b: u64, u: u8, opc: u8): u64 =
+  pack_u16x4(
+    lane_bin_u16(lane_u16(a, u64(0)), lane_u16(b, u64(0)), u, opc),
+    lane_bin_u16(lane_u16(a, u64(1)), lane_u16(b, u64(1)), u, opc),
+    lane_bin_u16(lane_u16(a, u64(2)), lane_u16(b, u64(2)), u, opc),
+    lane_bin_u16(lane_u16(a, u64(3)), lane_u16(b, u64(3)), u, opc)
+  )
+
+half_bin_u32: (a: u64, b: u64, u: u8, opc: u8): u64 =
+  pack_u32x2(
+    lane_bin_u32(lane_u32(a, u64(0)), lane_u32(b, u64(0)), u, opc),
+    lane_bin_u32(lane_u32(a, u64(1)), lane_u32(b, u64(1)), u, opc)
+  )
+
+// ---- Direct pure NEON vector value functions --------------------------------
+
+pub eval_vec_add2d: (a: Vec128, b: Vec128): Vec128 =
+  Vec128 { lo: a.lo + b.lo, hi: a.hi + b.hi }
+
+pub eval_vec_and: (a: Vec128, b: Vec128): Vec128 =
+  Vec128 { lo: a.lo & b.lo, hi: a.hi & b.hi }
+
+pub eval_vec_orr: (a: Vec128, b: Vec128): Vec128 =
+  Vec128 { lo: a.lo | b.lo, hi: a.hi | b.hi }
+
+pub eval_vec_eor: (a: Vec128, b: Vec128): Vec128 =
+  Vec128 { lo: a.lo ^ b.lo, hi: a.hi ^ b.hi }
+
+pub eval_vec_cmeq16b: (a: Vec128, b: Vec128): Vec128 =
+  Vec128 {
+    lo: half_bin_u8(a.lo, b.lo, u8(1), SIMD3_CMEQ),
+    hi: half_bin_u8(a.hi, b.hi, u8(1), SIMD3_CMEQ)
+  }
+
+pub eval_vec_umin16b: (a: Vec128, b: Vec128): Vec128 =
+  Vec128 {
+    lo: half_bin_u8(a.lo, b.lo, u8(1), SIMD3_UMIN),
+    hi: half_bin_u8(a.hi, b.hi, u8(1), SIMD3_UMIN)
+  }
+
+pub eval_vec_umax16b: (a: Vec128, b: Vec128): Vec128 =
+  Vec128 {
+    lo: half_bin_u8(a.lo, b.lo, u8(1), SIMD3_UMAX),
+    hi: half_bin_u8(a.hi, b.hi, u8(1), SIMD3_UMAX)
+  }
+
+pub eval_vec_uqsub16b: (a: Vec128, b: Vec128): Vec128 =
+  Vec128 {
+    lo: half_bin_u8(a.lo, b.lo, u8(1), SIMD3_UQSUB),
+    hi: half_bin_u8(a.hi, b.hi, u8(1), SIMD3_UQSUB)
+  }
+
+pub eval_vec_cnt8b: (a: Vec128): Vec128 =
+  Vec128 { lo: swar_cnt_bytes64(a.lo), hi: u64(0) }
+
+pub eval_vec_cnt16b: (a: Vec128): Vec128 =
+  Vec128 { lo: swar_cnt_bytes64(a.lo), hi: swar_cnt_bytes64(a.hi) }
+
+pub eval_vec_addp2d: (a: Vec128): u64 = a.lo + a.hi
+
+sum_u8x8: (w: u64): u32 {
+  s0: u32 = u32(lane_u8(w, u64(0))) + u32(lane_u8(w, u64(1)))
+  s1: u32 = u32(lane_u8(w, u64(2))) + u32(lane_u8(w, u64(3)))
+  s2: u32 = u32(lane_u8(w, u64(4))) + u32(lane_u8(w, u64(5)))
+  s3: u32 = u32(lane_u8(w, u64(6))) + u32(lane_u8(w, u64(7)))
+  (s0 + s1) + (s2 + s3)
+}
+
+pub eval_vec_addv8b: (a: Vec128): u8 = u8_trunc_u32(sum_u8x8(a.lo) & u32(0xFF))
+
+pub eval_vec_addv16b: (a: Vec128): u8 = u8_trunc_u32((sum_u8x8(a.lo) + sum_u8x8(a.hi)) & u32(0xFF))
+
+pub eval_vec_uaddlv16b: (a: Vec128): u32 = sum_u8x8(a.lo) + sum_u8x8(a.hi)
+
+max_u8: (a: u8, b: u8): u8 = a > b ? a | b
+min_u8: (a: u8, b: u8): u8 = a < b ? a | b
+max_u16: (a: u16, b: u16): u16 = a > b ? a | b
+min_u16: (a: u16, b: u16): u16 = a < b ? a | b
+max_u32: (a: u32, b: u32): u32 = a > b ? a | b
+min_u32: (a: u32, b: u32): u32 = a < b ? a | b
+
+max_u8x8: (w: u64): u8 {
+  m0: u8 = max_u8(lane_u8(w, u64(0)), lane_u8(w, u64(1)))
+  m1: u8 = max_u8(lane_u8(w, u64(2)), lane_u8(w, u64(3)))
+  m2: u8 = max_u8(lane_u8(w, u64(4)), lane_u8(w, u64(5)))
+  m3: u8 = max_u8(lane_u8(w, u64(6)), lane_u8(w, u64(7)))
+  max_u8(max_u8(m0, m1), max_u8(m2, m3))
+}
+
+min_u8x8: (w: u64): u8 {
+  m0: u8 = min_u8(lane_u8(w, u64(0)), lane_u8(w, u64(1)))
+  m1: u8 = min_u8(lane_u8(w, u64(2)), lane_u8(w, u64(3)))
+  m2: u8 = min_u8(lane_u8(w, u64(4)), lane_u8(w, u64(5)))
+  m3: u8 = min_u8(lane_u8(w, u64(6)), lane_u8(w, u64(7)))
+  min_u8(min_u8(m0, m1), min_u8(m2, m3))
+}
+
+pub eval_vec_umaxv8b: (a: Vec128): u8 = max_u8x8(a.lo)
+pub eval_vec_umaxv16b: (a: Vec128): u8 = max_u8(max_u8x8(a.lo), max_u8x8(a.hi))
+pub eval_vec_uminv8b: (a: Vec128): u8 = min_u8x8(a.lo)
+pub eval_vec_uminv16b: (a: Vec128): u8 = min_u8(min_u8x8(a.lo), min_u8x8(a.hi))
+
+pub eval_vec_dup16b: (x: u32): Vec128 {
+  rep: u64 = u64(x & u32(0xFF)) * u64(0x0101010101010101)
+  Vec128 { lo: rep, hi: rep }
+}
+
+pub eval_vec_dup4s: (x: u32): Vec128 {
+  rep: u64 = u64(x) | (u64(x) << u64(32))
+  Vec128 { lo: rep, hi: rep }
+}
+
+pub eval_vec_dup2d: (x: u64): Vec128 = Vec128 { lo: x, hi: x }
+
+pub eval_vec_movi16b: (imm8: u8): Vec128 {
+  rep: u64 = u64(imm8) * u64(0x0101010101010101)
+  Vec128 { lo: rep, hi: rep }
+}
+
+pub eval_vec_umov_b: (v: Vec128, idx: u8): u32 {
+  k: u8 = idx & u8(15)
+  b: u8 = k < u8(8)
+    ? lane_u8(v.lo, u64(k))
+    | lane_u8(v.hi, u64(k - u8(8)))
+  u32(b)
+}
+
+pub eval_vec_umov_d: (v: Vec128, idx: u8): u64 =
+  (idx & u8(1)) == u8(0) ? v.lo | v.hi
+
+pub eval_vec_ext16b: (n: Vec128, m: Vec128, idx: u8): Vec128 {
+  k: u8 = idx & u8(15)
+  k == u8(0) ? n |
+  k == u8(8) ? Vec128 { lo: n.hi, hi: m.lo } |
+  k < u8(8) ? {
+    sh: u64 = u64(k) * u64(8)
+    rsh: u64 = u64(64) - sh
+    Vec128 {
+      lo: (n.lo >> sh) | (n.hi << rsh),
+      hi: (n.hi >> sh) | (m.lo << rsh)
+    }
+  } | {
+    sh: u64 = u64(k - u8(8)) * u64(8)
+    rsh: u64 = u64(64) - sh
+    Vec128 {
+      lo: (n.hi >> sh) | (m.lo << rsh),
+      hi: (m.lo >> sh) | (m.hi << rsh)
+    }
+  }
+}
+
+pub eval_vec_ext8b: (n: Vec128, m: Vec128, idx: u8): Vec128 {
+  k: u8 = idx & u8(7)
+  k == u8(0) ? Vec128 { lo: n.lo, hi: u64(0) } | {
+    sh: u64 = u64(k) * u64(8)
+    rsh: u64 = u64(64) - sh
+    Vec128 { lo: (n.lo >> sh) | (m.lo << rsh), hi: u64(0) }
+  }
+}
+
+pub tbl_lookup_byte: (tbl: Vec128, idx: u8): u8 {
+  idx >= u8(16) ? u8(0) | (
+    idx < u8(8)
+      ? u8_trunc_u64((tbl.lo >> (u64(idx) * u64(8))) & u64(0xFF))
+      | u8_trunc_u64((tbl.hi >> (u64(idx - u8(8)) * u64(8))) & u64(0xFF))
+  )
+}
+
+tbl_half: (tbl: Vec128, idx_w: u64): u64 =
+  pack_u8x8(
+    tbl_lookup_byte(tbl, lane_u8(idx_w, u64(0))),
+    tbl_lookup_byte(tbl, lane_u8(idx_w, u64(1))),
+    tbl_lookup_byte(tbl, lane_u8(idx_w, u64(2))),
+    tbl_lookup_byte(tbl, lane_u8(idx_w, u64(3))),
+    tbl_lookup_byte(tbl, lane_u8(idx_w, u64(4))),
+    tbl_lookup_byte(tbl, lane_u8(idx_w, u64(5))),
+    tbl_lookup_byte(tbl, lane_u8(idx_w, u64(6))),
+    tbl_lookup_byte(tbl, lane_u8(idx_w, u64(7)))
+  )
+
+pub eval_vec_tbl16b: (tbl: Vec128, idx_v: Vec128): Vec128 =
+  Vec128 { lo: tbl_half(tbl, idx_v.lo), hi: tbl_half(tbl, idx_v.hi) }
+
+pub eval_vec_tbl8b: (tbl: Vec128, idx_v: Vec128): Vec128 =
+  Vec128 { lo: tbl_half(tbl, idx_v.lo), hi: u64(0) }
+
+// Per-lane shifts (total, trap-free for full A64 shift range 1..esize right, 0..esize-1 left).
+pub eval_ushr_u8: (x: u8, sh: u8): u8 = sh >= u8(8) ? u8(0) | (x >> sh)
+
+pub eval_sshr_u8: (x: u8, sh: u8): u8 {
+  m: u8 = u8(0) - (x >> u8(7))
+  sh >= u8(8) ? m | (((x ^ m) >> sh) ^ m)
+}
+
+eval_shl_u8: (x: u8, sh: u8): u8 = sh >= u8(8) ? u8(0) | (x << sh)
+
+eval_ushr_u16: (x: u16, sh: u8): u16 = sh >= u8(16) ? u16(0) | (x >> u16(sh))
+
+eval_sshr_u16: (x: u16, sh: u8): u16 {
+  m: u16 = u16(0) - (x >> u16(15))
+  sh >= u8(16) ? m | (((x ^ m) >> u16(sh)) ^ m)
+}
+
+eval_shl_u16: (x: u16, sh: u8): u16 = sh >= u8(16) ? u16(0) | (x << u16(sh))
+
+eval_ushr_u32: (x: u32, sh: u8): u32 = sh >= u8(32) ? u32(0) | (x >> u32(sh))
+
+eval_sshr_u32: (x: u32, sh: u8): u32 {
+  m: u32 = u32(0) - (x >> u32(31))
+  sh >= u8(32) ? m | (((x ^ m) >> u32(sh)) ^ m)
+}
+
+eval_shl_u32: (x: u32, sh: u8): u32 = sh >= u8(32) ? u32(0) | (x << u32(sh))
+
+eval_ushr_u64: (x: u64, sh: u8): u64 = sh >= u8(64) ? u64(0) | (x >> u64(sh))
+
+eval_sshr_u64: (x: u64, sh: u8): u64 {
+  m: u64 = u64(0) - (x >> u64(63))
+  sh >= u8(64) ? m | (((x ^ m) >> u64(sh)) ^ m)
+}
+
+eval_shl_u64: (x: u64, sh: u8): u64 = sh >= u8(64) ? u64(0) | (x << u64(sh))
+
+half_ushr_u8: (w: u64, sh: u8): u64 =
+  pack_u8x8(
+    eval_ushr_u8(lane_u8(w, u64(0)), sh), eval_ushr_u8(lane_u8(w, u64(1)), sh),
+    eval_ushr_u8(lane_u8(w, u64(2)), sh), eval_ushr_u8(lane_u8(w, u64(3)), sh),
+    eval_ushr_u8(lane_u8(w, u64(4)), sh), eval_ushr_u8(lane_u8(w, u64(5)), sh),
+    eval_ushr_u8(lane_u8(w, u64(6)), sh), eval_ushr_u8(lane_u8(w, u64(7)), sh)
+  )
+
+half_sshr_u8: (w: u64, sh: u8): u64 =
+  pack_u8x8(
+    eval_sshr_u8(lane_u8(w, u64(0)), sh), eval_sshr_u8(lane_u8(w, u64(1)), sh),
+    eval_sshr_u8(lane_u8(w, u64(2)), sh), eval_sshr_u8(lane_u8(w, u64(3)), sh),
+    eval_sshr_u8(lane_u8(w, u64(4)), sh), eval_sshr_u8(lane_u8(w, u64(5)), sh),
+    eval_sshr_u8(lane_u8(w, u64(6)), sh), eval_sshr_u8(lane_u8(w, u64(7)), sh)
+  )
+
+half_shl_u8: (w: u64, sh: u8): u64 =
+  pack_u8x8(
+    eval_shl_u8(lane_u8(w, u64(0)), sh), eval_shl_u8(lane_u8(w, u64(1)), sh),
+    eval_shl_u8(lane_u8(w, u64(2)), sh), eval_shl_u8(lane_u8(w, u64(3)), sh),
+    eval_shl_u8(lane_u8(w, u64(4)), sh), eval_shl_u8(lane_u8(w, u64(5)), sh),
+    eval_shl_u8(lane_u8(w, u64(6)), sh), eval_shl_u8(lane_u8(w, u64(7)), sh)
+  )
+
+pub eval_vec_ushr16b: (v: Vec128, sh: u8): Vec128 =
+  Vec128 { lo: half_ushr_u8(v.lo, sh), hi: half_ushr_u8(v.hi, sh) }
+
+pub eval_vec_sshr16b: (v: Vec128, sh: u8): Vec128 =
+  Vec128 { lo: half_sshr_u8(v.lo, sh), hi: half_sshr_u8(v.hi, sh) }
+
+// ---- Scalar IEEE-754 Floating-Point value functions -------------------------
+
+pub eval_fmov32: (a: u32): u32 = a
+pub eval_fmov64: (a: u64): u64 = a
+pub eval_fabs32: (a: u32): u32 = a & u32(0x7FFFFFFF)
+pub eval_fabs64: (a: u64): u64 = a & u64(0x7FFFFFFFFFFFFFFF)
+pub eval_fneg32: (a: u32): u32 = a ^ u32(0x80000000)
+pub eval_fneg64: (a: u64): u64 = a ^ u64(0x8000000000000000)
+
+pub eval_fadd32: (a: u32, b: u32): u32 = u32_bits_f32(f32_bits_u32(a) + f32_bits_u32(b))
+pub eval_fadd64: (a: u64, b: u64): u64 = u64_bits_f64(f64_bits_u64(a) + f64_bits_u64(b))
+pub eval_fsub32: (a: u32, b: u32): u32 = u32_bits_f32(f32_bits_u32(a) - f32_bits_u32(b))
+pub eval_fsub64: (a: u64, b: u64): u64 = u64_bits_f64(f64_bits_u64(a) - f64_bits_u64(b))
+pub eval_fmul32: (a: u32, b: u32): u32 = u32_bits_f32(f32_bits_u32(a) * f32_bits_u32(b))
+pub eval_fmul64: (a: u64, b: u64): u64 = u64_bits_f64(f64_bits_u64(a) * f64_bits_u64(b))
+pub eval_fdiv32: (a: u32, b: u32): u32 = u32_bits_f32(f32_bits_u32(a) / f32_bits_u32(b))
+pub eval_fdiv64: (a: u64, b: u64): u64 = u64_bits_f64(f64_bits_u64(a) / f64_bits_u64(b))
+pub eval_fsqrt32: (a: u32): u32 = u32_bits_f32(sqrt(f32_bits_u32(a)))
+pub eval_fsqrt64: (a: u64): u64 = u64_bits_f64(sqrt(f64_bits_u64(a)))
+
+pub eval_fcvt_s_to_d: (a: u32): u64 = u64_bits_f64(f64(f32_bits_u32(a)))
+pub eval_fcvt_d_to_s: (a: u64): u32 = u32_bits_f32(f32_round_f64(f64_bits_u64(a)))
+
+pub eval_ucvtf_w_to_s: (x: u32): u32 = u32_bits_f32(f32_round_u32(x))
+pub eval_ucvtf_x_to_s: (x: u64): u32 = u32_bits_f32(f32_round_u64(x))
+pub eval_ucvtf_w_to_d: (x: u32): u64 = u64_bits_f64(f64_round_u32(x))
+pub eval_ucvtf_x_to_d: (x: u64): u64 = u64_bits_f64(f64_round_u64(x))
+
+pub eval_scvtf_w_to_s: (x: u32): u32 = u32_bits_f32(f32_round_i32(i32_bits_u32(x)))
+pub eval_scvtf_x_to_s: (x: u64): u32 = u32_bits_f32(f32_round_i64(i64_bits_u64(x)))
+pub eval_scvtf_w_to_d: (x: u32): u64 = u64_bits_f64(f64_round_i32(i32_bits_u32(x)))
+pub eval_scvtf_x_to_d: (x: u64): u64 = u64_bits_f64(f64_round_i64(i64_bits_u64(x)))
+
+pub eval_fcvtzs_s_to_w: (a: u32): u32 = u32_bits_i32(i32_saturating_f32(f32_bits_u32(a)))
+pub eval_fcvtzs_s_to_x: (a: u32): u64 = u64_bits_i64(i64_saturating_f32(f32_bits_u32(a)))
+pub eval_fcvtzs_d_to_w: (a: u64): u32 = u32_bits_i32(i32_saturating_f64(f64_bits_u64(a)))
+pub eval_fcvtzs_d_to_x: (a: u64): u64 = u64_bits_i64(i64_saturating_f64(f64_bits_u64(a)))
+
+pub eval_fcvtzu_s_to_w: (a: u32): u32 = u32_saturating_f32(f32_bits_u32(a))
+pub eval_fcvtzu_s_to_x: (a: u32): u64 = u64_saturating_f32(f32_bits_u32(a))
+pub eval_fcvtzu_d_to_w: (a: u64): u32 = u32_saturating_f64(f64_bits_u64(a))
+pub eval_fcvtzu_d_to_x: (a: u64): u64 = u64_saturating_f64(f64_bits_u64(a))
+
+// Bit-exact IEEE-754 FCMP -> ARMv8-A NZCV flags:
+//   unordered (any NaN): 0011 (N=0, Z=0, C=1, V=1)
+//   equal (+0 == -0)   : 0110 (N=0, Z=1, C=1, V=0)
+//   less               : 1000 (N=1, Z=0, C=0, V=0)
+//   greater            : 0010 (N=0, Z=0, C=1, V=0)
+pub eval_fcmp32: (a: u32, b: u32): Flags {
+  mag_a: u32 = a & u32(0x7FFFFFFF)
+  mag_b: u32 = b & u32(0x7FFFFFFF)
+  nan: Bool = mag_a > u32(0x7F800000) || mag_b > u32(0x7F800000)
+  both_zero: Bool = (mag_a | mag_b) == u32(0)
+  ka: u32 = (a >> u32(31)) == u32(1) ? ^a | (a ^ u32(0x80000000))
+  kb: u32 = (b >> u32(31)) == u32(1) ? ^b | (b ^ u32(0x80000000))
+  nan ? Flags { n: u32(0), z: u32(0), c: u32(1), v: u32(1) } |
+  (both_zero || a == b) ? Flags { n: u32(0), z: u32(1), c: u32(1), v: u32(0) } |
+  ka < kb ? Flags { n: u32(1), z: u32(0), c: u32(0), v: u32(0) } |
+  Flags { n: u32(0), z: u32(0), c: u32(1), v: u32(0) }
+}
+
+pub eval_fcmp64: (a: u64, b: u64): Flags {
+  mag_a: u64 = a & u64(0x7FFFFFFFFFFFFFFF)
+  mag_b: u64 = b & u64(0x7FFFFFFFFFFFFFFF)
+  nan: Bool = mag_a > u64(0x7FF0000000000000) || mag_b > u64(0x7FF0000000000000)
+  both_zero: Bool = (mag_a | mag_b) == u64(0)
+  ka: u64 = (a >> u64(63)) == u64(1) ? ^a | (a ^ u64(0x8000000000000000))
+  kb: u64 = (b >> u64(63)) == u64(1) ? ^b | (b ^ u64(0x8000000000000000))
+  nan ? Flags { n: u32(0), z: u32(0), c: u32(1), v: u32(1) } |
+  (both_zero || a == b) ? Flags { n: u32(0), z: u32(1), c: u32(1), v: u32(0) } |
+  ka < kb ? Flags { n: u32(1), z: u32(0), c: u32(0), v: u32(0) } |
+  Flags { n: u32(0), z: u32(0), c: u32(1), v: u32(0) }
+}
+
+// ---- Architectural state transitions for all 13 computational FP/NEON classes
+
+step_simd_three_same: (st: State, op: SimdThreeSameOp): State {
+  a: Vec128 = read_v(st, op.rn)
+  b: Vec128 = read_v(st, op.rm)
+  res: Vec128 =
+    op.opcode == SIMD3_BITWISE ? {
+      lo: u64 =
+        op.u == u8(1) ? (a.lo ^ b.lo) |
+        op.size == u8(0) ? (a.lo & b.lo) |
+        op.size == u8(1) ? (a.lo & ^b.lo) |
+        op.size == u8(2) ? (a.lo | b.lo) |
+        (a.lo | ^b.lo)
+      hi_val: u64 =
+        op.u == u8(1) ? (a.hi ^ b.hi) |
+        op.size == u8(0) ? (a.hi & b.hi) |
+        op.size == u8(1) ? (a.hi & ^b.hi) |
+        op.size == u8(2) ? (a.hi | b.hi) |
+        (a.hi | ^b.hi)
+      Vec128 { lo: lo, hi: op.q == u8(1) ? hi_val | u64(0) }
+    } |
+    op.size == SIMD_SZ_B ? Vec128 {
+      lo: half_bin_u8(a.lo, b.lo, op.u, op.opcode),
+      hi: op.q == u8(1) ? half_bin_u8(a.hi, b.hi, op.u, op.opcode) | u64(0)
+    } |
+    op.size == SIMD_SZ_H ? Vec128 {
+      lo: half_bin_u16(a.lo, b.lo, op.u, op.opcode),
+      hi: op.q == u8(1) ? half_bin_u16(a.hi, b.hi, op.u, op.opcode) | u64(0)
+    } |
+    op.size == SIMD_SZ_S ? Vec128 {
+      lo: half_bin_u32(a.lo, b.lo, op.u, op.opcode),
+      hi: op.q == u8(1) ? half_bin_u32(a.hi, b.hi, op.u, op.opcode) | u64(0)
+    } |
+    Vec128 {
+      lo: lane_bin_u64(a.lo, b.lo, op.u, op.opcode),
+      hi: lane_bin_u64(a.hi, b.hi, op.u, op.opcode)
+    }
+  next: State = write_v(st, op.rd, res)
+  next.pc = st.pc + u64(4)
+  next
+}
+
+step_simd_two_misc: (st: State, op: SimdTwoMiscOp): State {
+  a: Vec128 = read_v(st, op.rn)
+  res: Vec128 = op.q == u8(1) ? eval_vec_cnt16b(a) | eval_vec_cnt8b(a)
+  next: State = write_v(st, op.rd, res)
+  next.pc = st.pc + u64(4)
+  next
+}
+
+step_simd_pairwise: (st: State, op: SimdPairwiseOp): State {
+  a: Vec128 = read_v(st, op.rn)
+  next: State = write_d(st, op.rd, eval_vec_addp2d(a))
+  next.pc = st.pc + u64(4)
+  next
+}
+
+step_simd_across: (st: State, op: SimdAcrossOp): State {
+  a: Vec128 = read_v(st, op.rn)
+  val: u64 =
+    op.size == SIMD_SZ_B ? {
+      op.opcode == SIMDA_ADDV ? u64(op.q == u8(1) ? eval_vec_addv16b(a) | eval_vec_addv8b(a)) |
+      op.opcode == SIMDA_UMAXV ? u64(op.q == u8(1) ? eval_vec_umaxv16b(a) | eval_vec_umaxv8b(a)) |
+      op.opcode == SIMDA_UMINV ? u64(op.q == u8(1) ? eval_vec_uminv16b(a) | eval_vec_uminv8b(a)) |
+      u64(op.q == u8(1) ? eval_vec_uaddlv16b(a) | sum_u8x8(a.lo))
+    } |
+    op.size == SIMD_SZ_H ? {
+      h0: u16 = lane_u16(a.lo, u64(0))
+      h1: u16 = lane_u16(a.lo, u64(1))
+      h2: u16 = lane_u16(a.lo, u64(2))
+      h3: u16 = lane_u16(a.lo, u64(3))
+      h4: u16 = lane_u16(a.hi, u64(0))
+      h5: u16 = lane_u16(a.hi, u64(1))
+      h6: u16 = lane_u16(a.hi, u64(2))
+      h7: u16 = lane_u16(a.hi, u64(3))
+      op.opcode == SIMDA_ADDV ? {
+        s_lo: u16 = (h0 + h1) + (h2 + h3)
+        s_hi: u16 = (h4 + h5) + (h6 + h7)
+        u64(op.q == u8(1) ? (s_lo + s_hi) | s_lo)
+      } |
+      op.opcode == SIMDA_UMAXV ? {
+        m_lo: u16 = max_u16(max_u16(h0, h1), max_u16(h2, h3))
+        m_hi: u16 = max_u16(max_u16(h4, h5), max_u16(h6, h7))
+        u64(op.q == u8(1) ? max_u16(m_lo, m_hi) | m_lo)
+      } |
+      op.opcode == SIMDA_UMINV ? {
+        m_lo: u16 = min_u16(min_u16(h0, h1), min_u16(h2, h3))
+        m_hi: u16 = min_u16(min_u16(h4, h5), min_u16(h6, h7))
+        u64(op.q == u8(1) ? min_u16(m_lo, m_hi) | m_lo)
+      } | {
+        w_lo: u32 = u32(h0) + u32(h1) + u32(h2) + u32(h3)
+        w_hi: u32 = u32(h4) + u32(h5) + u32(h6) + u32(h7)
+        u64(op.q == u8(1) ? (w_lo + w_hi) | w_lo)
+      }
+    } | {
+      s0: u32 = lane_u32(a.lo, u64(0))
+      s1: u32 = lane_u32(a.lo, u64(1))
+      s2: u32 = lane_u32(a.hi, u64(0))
+      s3: u32 = lane_u32(a.hi, u64(1))
+      op.opcode == SIMDA_ADDV ? u64((s0 + s1) + (s2 + s3)) |
+      op.opcode == SIMDA_UMAXV ? u64(max_u32(max_u32(s0, s1), max_u32(s2, s3))) |
+      op.opcode == SIMDA_UMINV ? u64(min_u32(min_u32(s0, s1), min_u32(s2, s3))) |
+      (u64(s0) + u64(s1) + u64(s2) + u64(s3))
+    }
+  next: State = write_d(st, op.rd, val)
+  next.pc = st.pc + u64(4)
+  next
+}
+
+step_simd_copy: (st: State, op: SimdCopyOp): State {
+  op.imm4 == SIMDCOPY_DUP_GEN ? {
+    src: u64 = read_x(st, op.rn)
+    lo: u64 =
+      (op.imm5 & u8(1)) == u8(1) ? ((src & u64(0xFF)) * u64(0x0101010101010101)) |
+      (op.imm5 & u8(3)) == u8(2) ? ((src & u64(0xFFFF)) * u64(0x0001000100010001)) |
+      (op.imm5 & u8(7)) == u8(4) ? ((src & u64(0xFFFFFFFF)) | ((src & u64(0xFFFFFFFF)) << u64(32))) |
+      src
+    res: Vec128 = Vec128 { lo: lo, hi: op.q == u8(1) ? lo | u64(0) }
+    next: State = write_v(st, op.rd, res)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    v: Vec128 = read_v(st, op.rn)
+    op.imm4 == SIMDCOPY_UMOV ? {
+      val: u64 =
+        (op.imm5 & u8(1)) == u8(1) ? u64(eval_vec_umov_b(v, op.imm5 >> u8(1))) |
+        (op.imm5 & u8(3)) == u8(2) ? {
+          k: u8 = (op.imm5 >> u8(2)) & u8(7)
+          u64(k < u8(4) ? lane_u16(v.lo, u64(k)) | lane_u16(v.hi, u64(k - u8(4))))
+        } |
+        (op.imm5 & u8(7)) == u8(4) ? {
+          k: u8 = (op.imm5 >> u8(3)) & u8(3)
+          u64(k < u8(2) ? lane_u32(v.lo, u64(k)) | lane_u32(v.hi, u64(k - u8(2))))
+        } |
+        eval_vec_umov_d(v, op.imm5 >> u8(4))
+      next: State = op.q == u8(1) ? write_x(st, op.rd, val) | write_w(st, op.rd, u32_trunc_u64(val))
+      next.pc = st.pc + u64(4)
+      next
+    } | {
+      raw: u64 =
+        (op.imm5 & u8(1)) == u8(1) ? sxt_8_64(u64(eval_vec_umov_b(v, op.imm5 >> u8(1)))) |
+        (op.imm5 & u8(3)) == u8(2) ? {
+          k: u8 = (op.imm5 >> u8(2)) & u8(7)
+          sxt_16_64(u64(k < u8(4) ? lane_u16(v.lo, u64(k)) | lane_u16(v.hi, u64(k - u8(4)))))
+        } | {
+          k: u8 = (op.imm5 >> u8(3)) & u8(3)
+          sxt_32_64(u64(k < u8(2) ? lane_u32(v.lo, u64(k)) | lane_u32(v.hi, u64(k - u8(2)))))
+        }
+      next: State = op.q == u8(1) ? write_x(st, op.rd, raw) | write_w(st, op.rd, u32_trunc_u64(raw))
+      next.pc = st.pc + u64(4)
+      next
+    }
+  }
+}
+
+step_simd_ext: (st: State, op: SimdExtOp): State {
+  n: Vec128 = read_v(st, op.rn)
+  m: Vec128 = read_v(st, op.rm)
+  res: Vec128 = op.q == u8(1) ? eval_vec_ext16b(n, m, op.imm4) | eval_vec_ext8b(n, m, op.imm4)
+  next: State = write_v(st, op.rd, res)
+  next.pc = st.pc + u64(4)
+  next
+}
+
+step_simd_tbl: (st: State, op: SimdTblOp): State {
+  tbl: Vec128 = read_v(st, op.rn)
+  idx_v: Vec128 = read_v(st, op.rm)
+  res: Vec128 = op.q == u8(1) ? eval_vec_tbl16b(tbl, idx_v) | eval_vec_tbl8b(tbl, idx_v)
+  next: State = write_v(st, op.rd, res)
+  next.pc = st.pc + u64(4)
+  next
+}
+
+expand_byte_mask64: (imm8: u8): u64 {
+  m0: u8 = (imm8 & u8(1)) != u8(0) ? u8(0xFF) | u8(0)
+  m1: u8 = (imm8 & u8(2)) != u8(0) ? u8(0xFF) | u8(0)
+  m2: u8 = (imm8 & u8(4)) != u8(0) ? u8(0xFF) | u8(0)
+  m3: u8 = (imm8 & u8(8)) != u8(0) ? u8(0xFF) | u8(0)
+  m4: u8 = (imm8 & u8(16)) != u8(0) ? u8(0xFF) | u8(0)
+  m5: u8 = (imm8 & u8(32)) != u8(0) ? u8(0xFF) | u8(0)
+  m6: u8 = (imm8 & u8(64)) != u8(0) ? u8(0xFF) | u8(0)
+  m7: u8 = (imm8 & u8(128)) != u8(0) ? u8(0xFF) | u8(0)
+  pack_u8x8(m0, m1, m2, m3, m4, m5, m6, m7)
+}
+
+step_simd_mod_imm: (st: State, op: SimdModImmOp): State {
+  lo: u64 =
+    op.cmode == u8(14) ? (
+      op.op == u8(1) ? expand_byte_mask64(op.imm8) | (u64(op.imm8) * u64(0x0101010101010101))
+    ) |
+    (op.cmode & u8(9)) == u8(0) ? {
+      sh: u64 = u64((op.cmode >> u8(1)) & u8(3)) * u64(8)
+      w32: u64 = u64(op.imm8) << sh
+      w32 | (w32 << u64(32))
+    } |
+    (op.cmode & u8(13)) == u8(8) ? {
+      sh: u64 = u64((op.cmode >> u8(1)) & u8(1)) * u64(8)
+      h16: u64 = u64(op.imm8) << sh
+      h16 * u64(0x0001000100010001)
+    } | {
+      w32: u64 = op.cmode == u8(12)
+        ? ((u64(op.imm8) << u64(8)) | u64(0xFF))
+        | ((u64(op.imm8) << u64(16)) | u64(0xFFFF))
+      w32 | (w32 << u64(32))
+    }
+  res: Vec128 = Vec128 { lo: lo, hi: op.q == u8(1) ? lo | u64(0) }
+  next: State = write_v(st, op.rd, res)
+  next.pc = st.pc + u64(4)
+  next
+}
+
+step_simd_shift_imm: (st: State, op: SimdShiftImmOp): State {
+  a: Vec128 = read_v(st, op.rn)
+  code: u8 = (op.immh << u8(3)) | op.immb
+  is_shl: Bool = op.opcode == SIMDSH_SHL
+  res: Vec128 =
+    op.immh == u8(1) ? {
+      sh: u8 = is_shl ? op.immb | (u8(16) - code)
+      lo: u64 = is_shl ? half_shl_u8(a.lo, sh) | (op.u == u8(1) ? half_ushr_u8(a.lo, sh) | half_sshr_u8(a.lo, sh))
+      hi: u64 = op.q == u8(1)
+        ? (is_shl ? half_shl_u8(a.hi, sh) | (op.u == u8(1) ? half_ushr_u8(a.hi, sh) | half_sshr_u8(a.hi, sh)))
+        | u64(0)
+      Vec128 { lo: lo, hi: hi }
+    } |
+    op.immh < u8(4) ? {
+      sh: u8 = is_shl ? (code - u8(16)) | (u8(32) - code)
+      lo: u64 = pack_u16x4(
+        is_shl ? eval_shl_u16(lane_u16(a.lo, u64(0)), sh) | (op.u == u8(1) ? eval_ushr_u16(lane_u16(a.lo, u64(0)), sh) | eval_sshr_u16(lane_u16(a.lo, u64(0)), sh)),
+        is_shl ? eval_shl_u16(lane_u16(a.lo, u64(1)), sh) | (op.u == u8(1) ? eval_ushr_u16(lane_u16(a.lo, u64(1)), sh) | eval_sshr_u16(lane_u16(a.lo, u64(1)), sh)),
+        is_shl ? eval_shl_u16(lane_u16(a.lo, u64(2)), sh) | (op.u == u8(1) ? eval_ushr_u16(lane_u16(a.lo, u64(2)), sh) | eval_sshr_u16(lane_u16(a.lo, u64(2)), sh)),
+        is_shl ? eval_shl_u16(lane_u16(a.lo, u64(3)), sh) | (op.u == u8(1) ? eval_ushr_u16(lane_u16(a.lo, u64(3)), sh) | eval_sshr_u16(lane_u16(a.lo, u64(3)), sh))
+      )
+      hi: u64 = op.q == u8(1) ? pack_u16x4(
+        is_shl ? eval_shl_u16(lane_u16(a.hi, u64(0)), sh) | (op.u == u8(1) ? eval_ushr_u16(lane_u16(a.hi, u64(0)), sh) | eval_sshr_u16(lane_u16(a.hi, u64(0)), sh)),
+        is_shl ? eval_shl_u16(lane_u16(a.hi, u64(1)), sh) | (op.u == u8(1) ? eval_ushr_u16(lane_u16(a.hi, u64(1)), sh) | eval_sshr_u16(lane_u16(a.hi, u64(1)), sh)),
+        is_shl ? eval_shl_u16(lane_u16(a.hi, u64(2)), sh) | (op.u == u8(1) ? eval_ushr_u16(lane_u16(a.hi, u64(2)), sh) | eval_sshr_u16(lane_u16(a.hi, u64(2)), sh)),
+        is_shl ? eval_shl_u16(lane_u16(a.hi, u64(3)), sh) | (op.u == u8(1) ? eval_ushr_u16(lane_u16(a.hi, u64(3)), sh) | eval_sshr_u16(lane_u16(a.hi, u64(3)), sh))
+      ) | u64(0)
+      Vec128 { lo: lo, hi: hi }
+    } |
+    op.immh < u8(8) ? {
+      sh: u8 = is_shl ? (code - u8(32)) | (u8(64) - code)
+      lo: u64 = pack_u32x2(
+        is_shl ? eval_shl_u32(lane_u32(a.lo, u64(0)), sh) | (op.u == u8(1) ? eval_ushr_u32(lane_u32(a.lo, u64(0)), sh) | eval_sshr_u32(lane_u32(a.lo, u64(0)), sh)),
+        is_shl ? eval_shl_u32(lane_u32(a.lo, u64(1)), sh) | (op.u == u8(1) ? eval_ushr_u32(lane_u32(a.lo, u64(1)), sh) | eval_sshr_u32(lane_u32(a.lo, u64(1)), sh))
+      )
+      hi: u64 = op.q == u8(1) ? pack_u32x2(
+        is_shl ? eval_shl_u32(lane_u32(a.hi, u64(0)), sh) | (op.u == u8(1) ? eval_ushr_u32(lane_u32(a.hi, u64(0)), sh) | eval_sshr_u32(lane_u32(a.hi, u64(0)), sh)),
+        is_shl ? eval_shl_u32(lane_u32(a.hi, u64(1)), sh) | (op.u == u8(1) ? eval_ushr_u32(lane_u32(a.hi, u64(1)), sh) | eval_sshr_u32(lane_u32(a.hi, u64(1)), sh))
+      ) | u64(0)
+      Vec128 { lo: lo, hi: hi }
+    } | {
+      sh: u8 = is_shl ? (code - u8(64)) | (u8(128) - code)
+      Vec128 {
+        lo: is_shl ? eval_shl_u64(a.lo, sh) | (op.u == u8(1) ? eval_ushr_u64(a.lo, sh) | eval_sshr_u64(a.lo, sh)),
+        hi: is_shl ? eval_shl_u64(a.hi, sh) | (op.u == u8(1) ? eval_ushr_u64(a.hi, sh) | eval_sshr_u64(a.hi, sh))
+      }
+    }
+  next: State = write_v(st, op.rd, res)
+  next.pc = st.pc + u64(4)
+  next
+}
+
+step_fp_1src: (st: State, op: Fp1SrcOp): State {
+  op.opcode == FP1_FCVT_D ? {
+    next: State = write_d(st, op.rd, eval_fcvt_s_to_d(read_s(st, op.rn)))
+    next.pc = st.pc + u64(4)
+    next
+  } |
+  op.opcode == FP1_FCVT_S ? {
+    next: State = write_s(st, op.rd, eval_fcvt_d_to_s(read_d(st, op.rn)))
+    next.pc = st.pc + u64(4)
+    next
+  } |
+  op.ftype == FP_TYPE_D ? {
+    a: u64 = read_d(st, op.rn)
+    val: u64 =
+      op.opcode == FP1_FMOV ? eval_fmov64(a) |
+      op.opcode == FP1_FABS ? eval_fabs64(a) |
+      op.opcode == FP1_FNEG ? eval_fneg64(a) |
+      eval_fsqrt64(a)
+    next: State = write_d(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    a: u32 = read_s(st, op.rn)
+    val: u32 =
+      op.opcode == FP1_FMOV ? eval_fmov32(a) |
+      op.opcode == FP1_FABS ? eval_fabs32(a) |
+      op.opcode == FP1_FNEG ? eval_fneg32(a) |
+      eval_fsqrt32(a)
+    next: State = write_s(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_fp_2src: (st: State, op: Fp2SrcOp): State {
+  op.ftype == FP_TYPE_D ? {
+    a: u64 = read_d(st, op.rn)
+    b: u64 = read_d(st, op.rm)
+    val: u64 =
+      op.opcode == FP2_FMUL ? eval_fmul64(a, b) |
+      op.opcode == FP2_FDIV ? eval_fdiv64(a, b) |
+      op.opcode == FP2_FADD ? eval_fadd64(a, b) |
+      eval_fsub64(a, b)
+    next: State = write_d(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    a: u32 = read_s(st, op.rn)
+    b: u32 = read_s(st, op.rm)
+    val: u32 =
+      op.opcode == FP2_FMUL ? eval_fmul32(a, b) |
+      op.opcode == FP2_FDIV ? eval_fdiv32(a, b) |
+      op.opcode == FP2_FADD ? eval_fadd32(a, b) |
+      eval_fsub32(a, b)
+    next: State = write_s(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_fp_cmp: (st: State, op: FpCmpOp): State {
+  new_flags: Flags =
+    op.ftype == FP_TYPE_D
+      ? eval_fcmp64(read_d(st, op.rn), op.is_zero == u8(1) ? u64(0) | read_d(st, op.rm))
+      | eval_fcmp32(read_s(st, op.rn), op.is_zero == u8(1) ? u32(0) | read_s(st, op.rm))
+  next: State = st
+  next.flags = new_flags
+  next.pc = st.pc + u64(4)
+  next
+}
+
+step_fp_int_conv: (st: State, op: FpIntConvOp): State {
+  op.opcode == FPCONV_FMOV_TO_GP ? {
+    next: State = op.sf == u8(1)
+      ? write_x(st, op.rd, read_d(st, op.rn))
+      | write_w(st, op.rd, read_s(st, op.rn))
+    next.pc = st.pc + u64(4)
+    next
+  } |
+  op.opcode == FPCONV_FMOV_TO_FP ? {
+    next: State = op.sf == u8(1)
+      ? write_d(st, op.rd, read_x(st, op.rn))
+      | write_s(st, op.rd, read_w(st, op.rn))
+    next.pc = st.pc + u64(4)
+    next
+  } |
+  op.opcode == FPCONV_UCVTF ? {
+    next: State = op.ftype == FP_TYPE_D
+      ? write_d(st, op.rd, op.sf == u8(1) ? eval_ucvtf_x_to_d(read_x(st, op.rn)) | eval_ucvtf_w_to_d(read_w(st, op.rn)))
+      | write_s(st, op.rd, op.sf == u8(1) ? eval_ucvtf_x_to_s(read_x(st, op.rn)) | eval_ucvtf_w_to_s(read_w(st, op.rn)))
+    next.pc = st.pc + u64(4)
+    next
+  } |
+  op.opcode == FPCONV_SCVTF ? {
+    next: State = op.ftype == FP_TYPE_D
+      ? write_d(st, op.rd, op.sf == u8(1) ? eval_scvtf_x_to_d(read_x(st, op.rn)) | eval_scvtf_w_to_d(read_w(st, op.rn)))
+      | write_s(st, op.rd, op.sf == u8(1) ? eval_scvtf_x_to_s(read_x(st, op.rn)) | eval_scvtf_w_to_s(read_w(st, op.rn)))
+    next.pc = st.pc + u64(4)
+    next
+  } |
+  op.opcode == FPCONV_FCVTZS ? {
+    next: State = op.sf == u8(1)
+      ? write_x(st, op.rd, op.ftype == FP_TYPE_D ? eval_fcvtzs_d_to_x(read_d(st, op.rn)) | eval_fcvtzs_s_to_x(read_s(st, op.rn)))
+      | write_w(st, op.rd, op.ftype == FP_TYPE_D ? eval_fcvtzs_d_to_w(read_d(st, op.rn)) | eval_fcvtzs_s_to_w(read_s(st, op.rn)))
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    next: State = op.sf == u8(1)
+      ? write_x(st, op.rd, op.ftype == FP_TYPE_D ? eval_fcvtzu_d_to_x(read_d(st, op.rn)) | eval_fcvtzu_s_to_x(read_s(st, op.rn)))
+      | write_w(st, op.rd, op.ftype == FP_TYPE_D ? eval_fcvtzu_d_to_w(read_d(st, op.rn)) | eval_fcvtzu_s_to_w(read_s(st, op.rn)))
+    next.pc = st.pc + u64(4)
+    next
+  }
+}

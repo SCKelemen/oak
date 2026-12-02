@@ -3,6 +3,8 @@ package typechecker
 import (
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/ast"
 )
 
 // What a generic body may hold, at the checker (genericfn.go; the compiled
@@ -29,7 +31,7 @@ func TestSpecializationHoldsItsLiteralAndItsQuantifier(t *testing.T) {
 	}
 	bodies := map[string]string{}
 	for _, instance := range tc.InstantiatedFunctions() {
-		bodies[instance.Name.Value] = instance.Body.String()
+		bodies[ast.SourceSpelling(instance.Name.Value)] = instance.Body.String()
 	}
 	if body := bodies["dbl_u8"]; !strings.Contains(body, "fn(n: u8): u8") || strings.Contains(body, "T") {
 		t.Errorf("the literal of dbl[u8] is %q, want its parameter and result at u8", body)
