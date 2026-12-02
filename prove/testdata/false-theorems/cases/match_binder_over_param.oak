@@ -1,0 +1,18 @@
+// An arm of a match is a scope of its own, and its binder is in scope in
+// the arm only (docs/spec/10-syntax.md section 4c,
+// docs/spec/94-assembler.md section 8): a binder with the name of a
+// parameter leaves the parameter as it was, so after the match `x` is
+// still the argument, 1, and `f(1, .Some(2))` is 12. A reading that binds
+// the binder to the parameter's own symbol has the payload overwrite it,
+// and gives 22, which is what this claims.
+// theorem: twenty_two
+// go: refuted
+// probe: fixes/probes/batch8/name-tables/probes/oak-serializer/binder_shadows_param.oak
+Opt: type = None | Some: u32
+
+f: (x: u32, o: Opt): u32 {
+  y: u32 = o ? .Some(x) => x | .None => u32(0)
+  x * u32(10) + y
+}
+
+twenty_two: theorem () { f(u32(1), .Some(u32(2))) == u32(22) }
