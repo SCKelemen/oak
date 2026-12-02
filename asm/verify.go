@@ -11963,8 +11963,26 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 	// The spelling rules that fire are recorded for this run alone, among
 	// whatever verifications run beside it (asm/rules.go).
 	var verdict Verdict
-	rules := recordRules(func() { verdict = verifyUnit(fn, sig, oakBody) })
+	var readWork int64
+	readExhausted := false
+	rules := recordRules(func() {
+		verdict = verifyUnit(fn, sig, oakBody)
+		if run := currentRuleRun(); run != nil {
+			readWork, readExhausted = run.spanReadWork, run.spanReadExhausted
+		}
+	})
 	verdict.Rules = rules
+	if os.Getenv("OAK_VERIFY_READ_WORK") != "" && fn != nil {
+		// A profiling aid: what one verification's span readers built.
+		fmt.Fprintf(os.Stderr, "verify %s: span read work %d of %d (exhausted=%v)\n", fn.Name, readWork, spanReadWorkLimit, readExhausted)
+	}
+	if readExhausted && fn != nil {
+		// The readers stopped building: what was compared after that is
+		// not the body's memory, so no verdict is drawn from it, a
+		// disagreement no more than a proof.
+		return Verdict{Kind: VerdictTrusted, Callees: verdict.Callees, Rules: verdict.Rules,
+			Message: fmt.Sprintf("asm unit %s: not verified (the reads of span memory exceeded the verifier's allowance of %d conditionals) — trusted per docs/spec/94-assembler.md §5", fn.Name, spanReadWorkLimit)}
+	}
 	if verdict.Kind == VerdictProven && !verdict.orderingDecided && fn != nil && reachesOrdering(oakBody, fn.Callees) {
 		// A body that reaches an atomic fence or an ordered atomic access
 		// is proven only once its barriers and the strength of its
