@@ -110,27 +110,43 @@ main: (): i32 = i32_bits_u32(f())
 // is_valid_utf8 reaches the program's function on every lane, and the
 // library's validator is reached by its own name.
 func TestE2ENativeCallsAProgramsOwnIsValidUtf8(t *testing.T) {
-	root := writeModule(t, map[string]string{
-		"oak.mod": helloManifest,
-		"dep/dep.oak": `package dep
+	const dependency = `package dep
 
 pub is_valid_utf8: (v: []u8): Bool = false
 
 pub through: (is_valid_utf8: ([]u8) -> Bool, v: []u8): Bool = is_valid_utf8(v)
-`,
-		"main.oak": `package main
+`
+	// Each program also calls utf8.valid, so that the build carries the
+	// library's validator, and returns 100: the calls of the program's
+	// name give 0 and the library's validator 1.
+	for _, tc := range []struct {
+		name, program string
+		bodies        []string
+	}{
+		{"a function of the root package", `package main
 
 import("utf8")
-import("example.com/hello/dep")
 
 is_valid_utf8: (v: []u8): Bool = false
-
-no: (v: []u8): Bool = false
 
 by_function: (): u32 {
   a: [1]u8 = [65]
   is_valid_utf8(view(&a)) ? u32(1) | u32(0)
 }
+
+library: (): u32 {
+  a: [1]u8 = [65]
+  utf8.valid(view(&a)) ? u32(1) | u32(0)
+}
+
+main: (): i32 = i32_bits_u32(by_function() + library() * u32(100))
+`, []string{"by_function"}},
+		{"a parameter, a local and another package's member", `package main
+
+import("utf8")
+import("example.com/hello/dep")
+
+no: (v: []u8): Bool = false
 
 by_parameter: (is_valid_utf8: ([]u8) -> Bool): u32 {
   a: [1]u8 = [65]
@@ -158,31 +174,36 @@ library: (): u32 {
   utf8.valid(view(&a)) ? u32(1) | u32(0)
 }
 
-main: (): i32 = i32_bits_u32(by_function() + by_parameter(no) + by_local() + by_member() + by_dependency() + library() * u32(100))
-`,
-	})
-	packaged := New().WithPackageDir(root)
-	if got := interpretCheckedCompilation(t, packaged); got != 100 {
-		t.Fatalf("the interpreter returned %d, want 100: each call of the name is the program's, and utf8.valid the library's", got)
-	}
-	if exit, abnormal := buildPackageAndRun(t, packaged); abnormal || exit != 100 {
-		t.Errorf("the C lane: the built program exits %d (abnormal %v), want 100", exit, abnormal)
-	}
-	for _, arch := range []string{target.ArchArm64, target.ArchRiscv64} {
-		// No body that calls the program's name reaches the library's
-		// validator: what the lane says of each never names it.
-		for _, line := range strings.Split(nativeNotes(t, packaged, target.Target{OS: target.OSLinux, Arch: arch}), "\n") {
-			for _, body := range []string{"by_function", "by_parameter", "by_local", "by_member", "by_dependency"} {
-				if (strings.Contains(line, " "+body+" ") || strings.Contains(line, " "+body+":")) && strings.Contains(line, "utf8__valid") {
-					t.Errorf("linux/%s: %s reaches the library's validator: %s", arch, body, line)
+main: (): i32 = i32_bits_u32(by_parameter(no) + by_local() + by_member() + by_dependency() + library() * u32(100))
+`, []string{"by_parameter", "by_local", "by_member", "by_dependency"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeModule(t, map[string]string{"oak.mod": helloManifest, "dep/dep.oak": dependency, "main.oak": tc.program})
+			packaged := New().WithPackageDir(root)
+			if got := interpretCheckedCompilation(t, packaged); got != 100 {
+				t.Fatalf("the interpreter returned %d, want 100: each call of the name is the program's, and utf8.valid the library's", got)
+			}
+			if exit, abnormal := buildPackageAndRun(t, packaged); abnormal || exit != 100 {
+				t.Errorf("the C lane: the built program exits %d (abnormal %v), want 100", exit, abnormal)
+			}
+			for _, arch := range []string{target.ArchArm64, target.ArchRiscv64} {
+				// No body that calls the program's name reaches the
+				// library's validator: what the lane says of each never
+				// names it.
+				for _, line := range strings.Split(nativeNotes(t, packaged, target.Target{OS: target.OSLinux, Arch: arch}), "\n") {
+					for _, body := range tc.bodies {
+						if (strings.Contains(line, " "+body+" ") || strings.Contains(line, " "+body+":")) && strings.Contains(line, "utf8__valid") {
+							t.Errorf("linux/%s: %s reaches the library's validator: %s", arch, body, line)
+						}
+					}
 				}
 			}
-		}
-	}
-	if !hostAsmArch(target.Host()) {
-		return
-	}
-	if _, exit, abnormal := buildAndRunFrom(t, "own_is_valid_utf8", packaged.WithNativeBodies().WithNativeAsm().WithEntryReachable()); abnormal || exit != 100 {
-		t.Errorf("the native lane: the built program exits %d (abnormal %v), want 100", exit, abnormal)
+			if !hostAsmArch(target.Host()) {
+				return
+			}
+			if _, exit, abnormal := buildAndRunFrom(t, "own_is_valid_utf8", packaged.WithNativeBodies().WithNativeAsm().WithEntryReachable()); abnormal || exit != 100 {
+				t.Errorf("the native lane: the built program exits %d (abnormal %v), want 100", exit, abnormal)
+			}
+		})
 	}
 }
