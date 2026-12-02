@@ -827,6 +827,12 @@ type TypeChecker struct {
 	asmBackedFunctions       map[string]bool
 	functionTemplates        map[string]*ast.FunctionStatement
 	functionInstantiations   map[string]*ast.FunctionStatement
+	// calledBinders are the binders of function type the checker has given
+	// an internal name and whose scope is still to be renamed, and
+	// statementInBlock the statement of a block that is being read
+	// (called_binders.go).
+	calledBinders    []calledBinder
+	statementInBlock ast.Statement
 	// All emitted type and function specializations share the symbol table.
 	specializationNames        map[string]Instantiation
 	specializationReserved     map[string]bool
@@ -1159,6 +1165,10 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	tc.kernels = map[string]bool{}
 	for _, stmt := range program.Statements {
 		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Kernel && fn.Name != nil {
+			if len(fn.TypeParams) > 0 {
+				tc.addError(fn.Name, "kernel %s cannot declare type or const parameters; declare it at concrete types (region parameters are allowed)", fn.Name.Value)
+				continue
+			}
 			tc.kernels[fn.Name.Value] = true
 		}
 	}
@@ -1381,6 +1391,10 @@ func (tc *TypeChecker) recordOperatorLaws(fn *ast.FunctionStatement, typeName st
 	who := fn.Name.Value
 	if fn.Operator != "" {
 		who = fmt.Sprintf("operator(%s) %s", fn.Operator, fn.Name.Value)
+	}
+	if len(fn.TypeParams) > 0 {
+		tc.addError(fn.Name, "%s: laws clauses are not supported on generic functions; declare laws on a concrete function", who)
+		return
 	}
 	sameParams := len(fn.Parameters) == 2 && fn.Parameters[0] != nil && fn.Parameters[1] != nil &&
 		fn.Parameters[0].Type != nil && fn.Parameters[1].Type != nil &&
@@ -4768,7 +4782,13 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		tc.env = armEnv
 
 		// Type check pattern and get narrowed type
+		noted := len(tc.calledBinders)
 		patternType := tc.checkPattern(arm.Pattern, scrutineeType)
+		// A binder the pattern declares under a builtin's name for a
+		// payload that is a function is the arm's to call
+		// (called_binders.go): the body takes the binder's internal name
+		// before it is read.
+		tc.renameCalledBinders(noted, arm.Body)
 		if patternType == nil {
 			tc.env = oldEnv
 			continue
@@ -4902,6 +4922,9 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 				return nil
 			}
 		}
+		// The binder of a payload that is a function is called by its
+		// name in the arm (called_binders.go).
+		tc.noteCalledBinder(p.Name, expectedType)
 		tc.env.SetType(p.Name.Value, expectedType)
 		return expectedType
 	case *ast.LiteralPattern:
@@ -5564,6 +5587,10 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			tc.addError(stmt.Type, "variable %s: invalid type annotation", stmt.Name.Value)
 			return
 		}
+		// A local of function type is called by its name, also where
+		// only the checker reads the annotation as one: a type parameter
+		// that an instance gives a function type (called_binders.go).
+		tc.noteCalledLocal(stmt, varType)
 		declared = varType
 		if stmt.Value == nil {
 			if tc.zeroContainsNever(varType) {
@@ -5724,6 +5751,9 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				// instantiation on a compiled lane
 				// (inferred_arguments.go).
 				tc.requireDeterminedArguments(stmt.Name, "variable "+stmt.Name.Value, inferredType, stmt)
+				// A local that holds a function is called by its name,
+				// however its type was found (called_binders.go).
+				tc.noteCalledLocal(stmt, inferredType)
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
@@ -5968,6 +5998,13 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// Check for nil function name
 	if stmt.Name == nil {
 		tc.addError(stmt, "function statement: missing function name")
+		return
+	}
+
+	// A refinement is constructed by a call of its name wherever the type
+	// is in scope, so a function declared inside a body does not take the
+	// name (refinements.go).
+	if tc.refusesRefinementName(stmt) {
 		return
 	}
 
@@ -6684,7 +6721,7 @@ func (tc *TypeChecker) checkBlockStatement(block *ast.BlockStatement) {
 		// A statement that calls a program function may have a global
 		// index written under it: the facts over globals die first.
 		tc.killGlobalIndexFacts(stmt)
-		tc.checkStatement(stmt)
+		tc.checkStatementOfBlock(block, i)
 		tc.killFactsAfterStatement(stmt)
 		if decl, isDecl := stmt.(*ast.VariableDeclaration); isDecl {
 			tc.enterDeclarationFacts(decl, block.Statements[i+1:])
@@ -6765,7 +6802,7 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 		// fact across `smash()`, which set the index past the span: the
 		// store after it was emitted unchecked.
 		tc.killGlobalIndexFacts(block.Statements[i])
-		tc.checkStatement(block.Statements[i])
+		tc.checkStatementOfBlock(block, i)
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
 			tc.enterDeclarationFacts(decl, block.Statements[i+1:])
@@ -6816,7 +6853,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	defer tc.popExtentFacts(mark)
 	checkAsStatement := func(i int) {
 		tc.killGlobalIndexFacts(block.Statements[i])
-		tc.checkStatement(block.Statements[i])
+		tc.checkStatementOfBlock(block, i)
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
 			tc.enterDeclarationFacts(decl, block.Statements[i+1:])
@@ -7060,14 +7097,17 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 			if arrayType, ok := expected.(*ArrayType); ok {
 				// [] is syntactic sugar for []Type{} - set the type on the AST node
 				// Create the type expression for []Type
-				elementTypeIdent := &ast.Identifier{
-					Token: expr.Token,
-					Value: arrayType.ElementType.String(),
+				elementTypeExpr := declarationAnnotation(arrayType.ElementType, expr.Token)
+				if elementTypeExpr == nil {
+					elementTypeExpr = &ast.Identifier{
+						Token: expr.Token,
+						Value: arrayType.ElementType.String(),
+					}
 				}
 				// Create IndexExpression for []Type (empty index means slice)
 				sliceTypeExpr := &ast.IndexExpression{
 					TypeForm: ast.IndexArrayType, Token: expr.Token,
-					Left:  elementTypeIdent,
+					Left:  elementTypeExpr,
 					Index: &ast.Identifier{Token: expr.Token, Value: ""}, // empty string = slice
 				}
 				expr.Type = sliceTypeExpr
@@ -8234,6 +8274,10 @@ func (tc *TypeChecker) checkDispatchClauses(program *ast.Program) {
 		if len(fn.Dispatch) == 0 {
 			continue
 		}
+		if len(fn.TypeParams) > 0 {
+			tc.addError(fn.Name, "dispatch: %s cannot be generic; target dispatch requires a concrete function", fn.Name.Value)
+			continue
+		}
 		for _, slot := range fn.Dispatch {
 			if slot.Realization != fn.Name.Value {
 				tc.dispatchRealizations[slot.Realization] = true
@@ -8262,6 +8306,10 @@ func (tc *TypeChecker) checkDispatchClauses(program *ast.Program) {
 			realization, isFn := functions[slot.Realization]
 			if !isFn {
 				tc.addError(fn.Name, "dispatch: %s is not a top-level function of this package", slot.Realization)
+				continue
+			}
+			if len(realization.TypeParams) > 0 {
+				tc.addError(fn.Name, "dispatch: realization %s cannot be generic", slot.Realization)
 				continue
 			}
 			if len(realization.Dispatch) != 0 {

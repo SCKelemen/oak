@@ -181,6 +181,9 @@ type Compilation struct {
 	// is several files joined (compiler/import_rules.go).
 	importsBeforeUse bool
 	joinedFiles      bool
+	// unrepairedNames names the passes a test runs without their repair
+	// (compiler/moved_names.go). Never set by a command.
+	unrepairedNames map[string]bool
 	// codegenChecks holds the program to what the code generator lowers
 	// (compiler/match_lowering.go, compiler/value_types.go,
 	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
@@ -728,10 +731,27 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := lowerTry(tree.Root); err != nil {
 			return nil, err
 		}
+		// A pass that writes a name or moves syntax that holds one says
+		// what the name must mean where it lands, and the compilation holds
+		// the tree every lane shares to it (compiler/moved_names.go). The
+		// record is kept by a compilation held to what the code generator
+		// lowers, and by no other.
+		var moved *movedNames
+		if comp.codegenChecks {
+			moved = newMovedNames()
+			moved.unrepaired = comp.unrepairedNames
+		}
 		// Capturing literals in the one justified shape are specialized
 		// away before checking (compiler/closures.go); every other capture
 		// reaches the checker and its OAK-T0401.
-		specializeCapturingLiterals(tree.Root)
+		specializeCapturingLiterals(tree.Root, moved)
+		// What that pass wrote is held to what it meant before the inliner
+		// can consume a call it misdirected (compiler/moved_names.go).
+		checkMovedNames(moved.touchedFunctions(), moved)
+		// A binder spelled like a function an operator is bound to is out
+		// of the operator's way before anything is typed
+		// (compiler/operators.go), where the literals now stand.
+		unhideOperatorFunctions(tree.Root, moved)
 		if comp.simulation {
 			if err := checkSimulation(tree.Root, comp.simulationBindings); err != nil {
 				return nil, err
@@ -795,7 +815,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		var sourceCheck inlineSourceCheck
 		if comp.options.InlineHelpers {
 			ice.Enter(ice.Inline)
-			optimizations, sourceCheck, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes)
+			optimizations, sourceCheck, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes, moved)
 			if err != nil {
 				return nil, comp.entryPointFirst(err, tree, publicRoot)
 			}
@@ -805,6 +825,8 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		var typeDiagnostics []*diagnostic.Diagnostic
 		if sourceCheck.unchanged != nil {
 			tree.Root, tc = sourceCheck.unchanged.Tree.Root, sourceCheck.unchanged.TypeChecker
+			// The tree the lanes read is the copy the source check typed.
+			moved.follow(sourceCheck.copyOf)
 		} else {
 			tc = newTypeChecker()
 			watchInlineSeams(tc, sourceCheck.seams)
@@ -871,8 +893,15 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// the plain call it denotes, so the borrow checker, discipline,
 		// lowering, codegen, and the interpreter never see an operator.
 		if sourceCheck.unchanged == nil {
-			rewriteOperatorCalls(tree.Root, tc)
+			rewriteOperatorCalls(tree.Root, tc, moved)
 		}
+		// The last pass that writes a name has run, and every lane reads
+		// this tree: each name a pass wrote means what the pass meant, or
+		// the compiler stops here (compiler/moved_names.go). The checker
+		// has put its copies of the generic functions declared in bodies
+		// beside them, and their names are held to the same record.
+		moved.instancesOf(tc.InstantiatedFunction)
+		checkMovedNames(packageFunctions(tree.Root), moved)
 
 		// Borrows inside packed records (compiler/packed_borrows.go): a view
 		// or span over an owned array that a packed record leaves unaligned
@@ -1370,12 +1399,21 @@ func (comp Compilation) verifiedProfile(lowered *LoweredProgram) error {
 		}
 		return reasons[i] < reasons[j]
 	})
+	// The verdicts are kept by the names the bodies have in the lowered
+	// program, and the refusal is no diagnostic, which spells every name
+	// the way the program wrote it where it is made: the refusal spells
+	// its bodies the same way (ast.SourceSpelling), an instance of a
+	// generic function and a function declared under a builtin's name
+	// among them, and lists them in the order of those names.
 	var out strings.Builder
 	fmt.Fprintf(&out, "verified profile: %d bodies are not proven (docs/spec/94-assembler.md §9):", total)
 	for _, reason := range reasons {
 		names := held[reason]
+		for i, name := range names {
+			names[i] = ast.SourceSpelling(name)
+		}
 		sort.Strings(names)
-		fmt.Fprintf(&out, "\n  %s (%d): %s", reason, len(names), strings.Join(names, ", "))
+		fmt.Fprintf(&out, "\n  %s (%d): %s", ast.SourceSpelling(reason), len(names), strings.Join(names, ", "))
 	}
 	return errors.New(out.String())
 }
@@ -1472,11 +1510,13 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 				// symbol, which the linker refuses.
 				continue
 			}
+			// A refusal names a declaration as the program does, as a
+			// diagnostic would (ast.SourceSpelling).
 			if d.Body != nil && !d.NativeBacked && !d.AsmBacked && d.ExternSymbol == "" {
-				left = append(left, d.Name.Value)
+				left = append(left, ast.SourceSpelling(d.Name.Value))
 			}
 			if d.ExternSymbol != "" {
-				return fmt.Errorf("link: %s is an extern binding to %s; a natively linked program has no C to provide it", d.Name.Value, d.ExternSymbol)
+				return fmt.Errorf("link: %s is an extern binding to %s; a natively linked program has no C to provide it", ast.SourceSpelling(d.Name.Value), d.ExternSymbol)
 			}
 		case *ast.VariableDeclaration:
 			if d.Name != nil && nativeTables[d.Name.Value] {
@@ -1485,9 +1525,9 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 			if reason, past := zeroTablePastBound(lowered.Root, d); past {
 				// The reason the C backend is needed, which no lane of
 				// this build can stand in for.
-				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", d.Name.Value, reason)
+				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", ast.SourceSpelling(d.Name.Value), reason)
 			}
-			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", d.Name.Value)
+			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", ast.SourceSpelling(d.Name.Value))
 		}
 	}
 	if requireEntry && !hasEntry {

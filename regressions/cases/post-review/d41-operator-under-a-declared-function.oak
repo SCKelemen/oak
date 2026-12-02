@@ -1,0 +1,31 @@
+// An operator is the function of the package it is bound to: `p + q` is
+// the package's `plus` whatever the body declares under that name, and the
+// program exits 3. The audit of the compiler's name tables on 2026-12-01
+// found every lane giving 100: the checker and the rewrite of the operator
+// into a call both found the function by its name where the operator
+// stood, and found the one declared in `f`.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/operators/operator_hidden_by_local_fn.oak
+// frontend: accept
+// build: exit 3
+// sanitize: clean
+// native: exit 3
+// prove: decided adds
+V: type = struct { x: u32 }
+
+operator(+) plus: (a: V, b: V): V = V { x: a.x + b.x }
+
+f: (): u32 {
+  plus: (a: V, b: V): V = V { x: 100 }
+  p := V { x: 1 }
+  q := V { x: 2 }
+  r := p + q
+  r.x
+}
+
+adds: theorem () { f() == u32(3) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

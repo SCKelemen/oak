@@ -1442,4 +1442,3 @@ main: (): i32 {
 	}
 	d.run(t, "float_fast_stress_parse")
 }
-

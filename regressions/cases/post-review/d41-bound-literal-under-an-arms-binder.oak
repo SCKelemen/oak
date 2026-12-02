@@ -1,0 +1,28 @@
+// A literal bound to a local reads its names where it is written: `g`
+// adds the parameter `k`, whatever the arm that calls it binds, and the
+// program exits 11. The audit of the compiler's name tables on 2026-12-01
+// found every lane giving 51, `oak prove` and the Wasm lane with them: the
+// capturing-literal pass moved the literal to its one use, inside the arm,
+// where `k` is the arm's binder.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrite-passes/bound_literal_binder.oak
+// frontend: accept
+// build: exit 11
+// sanitize: clean
+// native: exit 11
+// prove: decided adds_the_parameter
+Opt: type = None | Some: u32
+
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+f: (k: u32, o: Opt): u32 {
+  g := fn(v: u32): u32 = v + k
+  o ? .Some(k) => apply(g, u32(1)) | .None => u32(0)
+}
+
+adds_the_parameter: theorem () { f(u32(10), .Some(u32(50))) == u32(11) }
+
+main: (): i32 {
+  i32_bits_u32(f(u32(10), .Some(u32(50))))
+}

@@ -343,10 +343,16 @@ func resolvePreludeOptional(stmt ast.Statement, templates map[string]bool) {
 // program wrote is never rewritten to a package member: it means what the
 // program's own scope, the core prelude, and the compiler's builtins say.
 func lowerLibrarySugar(tree *SyntaxTree) error {
-	names := libraryNames{}
+	names := libraryNames{
+		flatPrelude: tree.Prelude == "full",
+		sourcePath:  tree.Source.Path,
+	}
 	if tree.Modules != nil {
 		names.internal = tree.Modules.LibraryNames
 		names.packages = tree.Modules.PreludeCore
+		names.bootstrapStd = tree.Modules.BootstrapStd
+		names.pkgImports = tree.Modules.Imports
+		names.rootPackage = tree.Modules.RootPackage
 	}
 	if tree.Prelude != "full" && !names.packages {
 		// No library in scope: the sugar's entry points are ordinary
@@ -376,8 +382,13 @@ func lowerLibrarySugar(tree *SyntaxTree) error {
 // compatibility spellings. Without library packages (the flat prelude)
 // resolution is the identity.
 type libraryNames struct {
-	internal map[string]string
-	packages bool
+	internal     map[string]string
+	packages     bool
+	flatPrelude  bool
+	bootstrapStd map[string]bool
+	pkgImports   map[string][]string
+	rootPackage  string
+	sourcePath   string
 }
 
 // resolve maps a flat library name. It fails when the name belongs to a
@@ -393,6 +404,56 @@ func (n libraryNames) resolve(flat string) (string, error) {
 		return "", fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", flat, owner, owner)
 	}
 	return flat, nil
+}
+
+// resolveFluent maps a fluent builder method name in pkg. When import(std) is
+// in scope for pkg, flat std declarations take precedence even if the package
+// also imports qualified packages such as import("host"). When pkg also
+// directly imports the owning stdlib package and the receiver originates from
+// that package, the qualified package's internal name is selected.
+func (n libraryNames) resolveFluent(pkg string, receiver ast.Expression, flat string) (string, error) {
+	if !n.packages {
+		return flat, nil
+	}
+	if pkg == "" {
+		pkg = n.rootPackage
+	}
+	if n.flatPrelude && (len(n.bootstrapStd) == 0 || n.bootstrapStd[pkg]) {
+		if owner, isLibrary := sugarOwner(flat); isLibrary && n.directlyImported(pkg, owner) {
+			if internal, loaded := n.internal[flat]; loaded && exprUsesPackage(receiver, owner) {
+				return internal, nil
+			}
+		}
+		return flat, nil
+	}
+	return n.resolve(flat)
+}
+
+func (n libraryNames) directlyImported(pkg, target string) bool {
+	for _, imp := range n.pkgImports[pkg] {
+		if imp == target {
+			return true
+		}
+	}
+	return false
+}
+
+// exprUsesPackage reports whether expr references an elaborated member of
+// package path (whose mangled prefix is `<path>__`).
+func exprUsesPackage(expr ast.Expression, path string) bool {
+	prefix := modules.Mangle(path, "")
+	found := false
+	walkSyntax(reflect.ValueOf(expr), func(node any) bool {
+		if found {
+			return false
+		}
+		if id, ok := node.(*ast.Identifier); ok && strings.HasPrefix(id.Value, prefix) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 // apply resolves the flat library names of compiler-generated syntax (derived

@@ -1,0 +1,26 @@
+// The twin of d41-bound-literal-under-an-arms-binder: the same program
+// with the arm's binder spelled `j`. It exits 11, as it did before the
+// repair, since no binder stood between the literal and the parameter it
+// reads.
+// finding: library-language-requests-2026-11 D41
+// roadmap: A13
+// probe: fixes/probes/batch8/name-tables/probes/rewrite-passes/bound_literal_binder.oak
+// frontend: accept
+// build: exit 11
+// sanitize: clean
+// native: exit 11
+// prove: decided adds_the_parameter
+Opt: type = None | Some: u32
+
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+f: (k: u32, o: Opt): u32 {
+  g := fn(v: u32): u32 = v + k
+  o ? .Some(j) => apply(g, u32(1)) | .None => u32(0)
+}
+
+adds_the_parameter: theorem () { f(u32(10), .Some(u32(50))) == u32(11) }
+
+main: (): i32 {
+  i32_bits_u32(f(u32(10), .Some(u32(50))))
+}

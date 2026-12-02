@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	statusFeatureCount = 199
+	statusFeatureCount      = 199
 	statusFeatureStateFNV64 = uint64(0x8d6e40160e7e8fe3)
 )
 

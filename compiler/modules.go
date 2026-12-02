@@ -211,6 +211,10 @@ type ModuleInfo struct {
 	// PreludeCore requests the core prelude (std.oak) because a standard
 	// library package was imported; `import(std)` requests the full one.
 	PreludeCore bool
+	// BootstrapStd lists each loaded package path that directly declared
+	// `import(std)` so library sugar resolves fluent builder calls to flat
+	// prelude declarations in those packages even alongside qualified imports.
+	BootstrapStd map[string]bool
 	// AsmUnits are the asm units of imported standard library packages,
 	// their function names already rewritten to the packages' internal
 	// names, ready for the stitching pass (docs/spec/94-assembler.md).
@@ -398,6 +402,12 @@ type loadedPackage struct {
 	Edges   []string                  // imported package paths
 	Exports modules.Exports
 	Renames map[string]string
+	// LayoutNamed are the functions of the root with a body that are
+	// spelled like a layout query, each with its internal name. They are
+	// renamed by a walk of their own, which leaves the queries their
+	// spelling (shadowLayoutNamedFunctions), and are not in Renames, which
+	// the elaborator applies to every identifier.
+	LayoutNamed map[string]string
 	// TemplatePath is the generic package's import path when this package
 	// is an instantiation (Path carries the arguments after '@').
 	TemplatePath string
@@ -1781,6 +1791,16 @@ func declarationsOf(file *packageFile) []ast.Statement {
 // collectDeclarations builds the export table and the rename map.
 func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 	seen := declaredNames{}
+	if pkg.IsRoot {
+		// A function of the root with a body, spelled like a layout query,
+		// takes its internal name in every file of the root, and the
+		// queries keep theirs (compiler/builtin_shadow.go).
+		roots := make([]*ast.Program, 0, len(pkg.Files))
+		for _, file := range pkg.Files {
+			roots = append(roots, file.Root)
+		}
+		pkg.LayoutNamed = shadowLayoutNamedFunctions(roots)
+	}
 	for _, file := range pkg.Files {
 		// A parameter or a local of function type spelled like a builtin is
 		// what a call of the name means in its function, in any package
@@ -2129,6 +2149,25 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				case *ast.InvocationExpression:
 					if replacement := l.rewriteSealedCall(pkg, file, node); replacement != nil {
 						slot.Set(reflect.ValueOf(ast.Expression(replacement)))
+						return
+					}
+					// A fluent builder call (.append_text, .finish_text,
+					// .append_bytes, .append_byte, .append_json_string,
+					// .finish_json) resolves to the owning stdlib package in
+					// lowerLibrarySugar; record the import as used so
+					// OAK-M0107 does not falsely reject it.
+					if member, isMember := node.Function.(*ast.IndexExpression); isMember && member.Dot {
+						if base, isAlias := member.Left.(*ast.Identifier); !isAlias || pkg.Imports[base.Value] == nil {
+							if name, isIdent := member.Index.(*ast.Identifier); isIdent && stdlibFluentMethods[name.Value] {
+								if owner, isLibrary := sugarOwner(name.Value); isLibrary {
+									for _, binding := range pkg.Imports {
+										if binding.Path == owner {
+											binding.Used = true
+										}
+									}
+								}
+							}
+						}
 					}
 				case *ast.IndexExpression:
 					if !node.Dot {
@@ -3080,6 +3119,18 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 	for path, pkg := range l.packages {
 		exports[path] = pkg.Exports
 		renames[path] = pkg.Renames
+		if len(pkg.LayoutNamed) != 0 {
+			// What a label of that spelling names is the function, as for
+			// a callable spelled like a builtin: the checker is told both.
+			known := make(map[string]string, len(pkg.Renames)+len(pkg.LayoutNamed))
+			for name, internal := range pkg.Renames {
+				known[name] = internal
+			}
+			for name, internal := range pkg.LayoutNamed {
+				known[name] = internal
+			}
+			renames[path] = known
+		}
 	}
 	links := l.collectLinks(moduleOf)
 	sourceFiles := make([]string, 0, len(l.sourceFiles))
@@ -3107,7 +3158,13 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		cachedModules = append(cachedModules, cm)
 	}
 	sort.Slice(cachedModules, func(i, j int) bool { return cachedModules[i].Dir < cachedModules[j].Dir })
-	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, Renames: renames, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
+	bootstrapStd := map[string]bool{}
+	for _, path := range order {
+		if l.packages[path].Bootstrap["std"] != nil {
+			bootstrapStd[path] = true
+		}
+	}
+	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, Renames: renames, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, BootstrapStd: bootstrapStd, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
 	return &SyntaxTree{
 		Source:  SourceText{Path: root.Dir},
 		File:    root.Files[0].File,
