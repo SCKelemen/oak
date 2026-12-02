@@ -44,7 +44,11 @@ func Check(fn *Function, decl *ast.FunctionStatement, symbols map[string]bool) [
 // claims. Handwritten assembler continues to use Check and receives no such
 // authority.
 func CheckWithFacts(fn *Function, decl *ast.FunctionStatement, symbols map[string]bool, facts map[string]typechecker.IndexProof) []string {
-	return checkWithFacts(fn, decl, symbols, facts)
+	findings := checkWithFacts(fn, decl, symbols, facts)
+	if observe := checkObserver.Load(); observe != nil && fn != nil {
+		(*observe)(fn, len(findings) == 0)
+	}
+	return findings
 }
 
 func checkWithFacts(fn *Function, decl *ast.FunctionStatement, symbols map[string]bool, facts map[string]typechecker.IndexProof) []string {

@@ -276,7 +276,7 @@ cases is a small tree with one of these defects.
 | `OAK-K0104` | `compiler.CodeKernelIndependence` | A span access of a kernel cannot be proved disjoint across grid positions. | `56-kernels.md` §6 |
 | `OAK-M0101` | `compiler.CodeImportPathInvalid` | An import path is outside the grammar of import paths. | `83-modules.md` §3.1 |
 | `OAK-M0102` | `compiler.CodeImportUnresolvable` | An import path names no package the build can see. | `83-modules.md` §8 |
-| `OAK-M0103` | `compiler.CodePackageClause` | A package clause is missing, invalid, at odds with another file of the directory, or not the directory's import-path segment. | `83-modules.md` §2 |
+| `OAK-M0103` | `compiler.CodePackageClause` | A package clause is missing, invalid, at odds with another file of the directory, or not the directory's import-path segment; or a type, an interface or a tag schema is declared under a name the package has already declared, in a directory, a session or a file given alone. | `83-modules.md` §2 |
 | `OAK-M0104` | `compiler.CodeImportCycle` | The package graph has an import cycle. | `83-modules.md` §5 |
 | `OAK-M0105` | `compiler.CodeNoSuchMember` | `alias.name` where the package declares no such name. | `83-modules.md` §6.1 |
 | `OAK-M0106` | `compiler.CodeMemberNotExported` | `alias.name` where the declaration is not `pub`. | `83-modules.md` §6.1 |
