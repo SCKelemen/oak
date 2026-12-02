@@ -515,9 +515,27 @@ func CompilerKnownLibrary(name string) bool {
 	return compilerKnownLibraries[name]
 }
 
+// markLibraryCall records on a call that the checker typed it as a call of
+// a member of a compiler-known library (ast.CallLibrary): the name before
+// the dot of its callee is the library's where the call stands, and no
+// binding's. Every place of the checker that reads a callee as a library's
+// asks the scope first and then says so here, so that no later stage has
+// to ask the spelling again, which cannot tell `arm64.rev32(x)` from a
+// method of a local `arm64` (docs/spec/92-ffi.md section 2,
+// docs/spec/10-syntax.md section 13).
+func markLibraryCall(call *ast.InvocationExpression) {
+	if call != nil {
+		call.CheckedBinding = ast.CallLibrary
+	}
+}
+
 // checkLibraryInvocation types calls whose callee is a compiler-known
 // library member: c conversions, misplaced c.extern, and arm64 instruction
-// functions. Reports whether the call was such a library call.
+// functions. Reports whether the call was such a library call, and marks
+// the call as one (ast.CallLibrary) where the member is one the library
+// has: any member of `c`, and a member of the catalog of `arm64` or of
+// `simd`. A member the catalog lacks is refused here, and is no call of
+// the library for a stage that reads the tree all the same.
 func (tc *TypeChecker) checkLibraryInvocation(expr *ast.InvocationExpression) (Type, bool) {
 	library, member, ok := libraryAccess(expr.Function)
 	if !ok {
@@ -530,12 +548,19 @@ func (tc *TypeChecker) checkLibraryInvocation(expr *ast.InvocationExpression) (T
 	}
 	switch library {
 	case "c":
+		markLibraryCall(expr)
 		return tc.checkCLibraryCall(expr, member), true
 	case "arm64":
+		if _, known := arm64Intrinsics[member]; known {
+			markLibraryCall(expr)
+		}
 		tc.checkMmioConstruction(expr)
 		return tc.checkCatalogCall(expr, "arm64", member, arm64Intrinsics,
 			"the arm64 library has no instruction function arm64.%s"), true
 	case "simd":
+		if _, known := simdOps[member]; known {
+			markLibraryCall(expr)
+		}
 		typ := tc.checkCatalogCall(expr, "simd", member, simdOps,
 			"the simd library has no operation simd.%s")
 		if _, known := simdOps[member]; known {
@@ -757,6 +782,12 @@ func (tc *TypeChecker) checkAsmBoundary(stmt *ast.FunctionStatement) {
 }
 
 func (tc *TypeChecker) checkExternFunction(stmt *ast.FunctionStatement) {
+	// The definition `c.extern("symbol")` is the library's form by its place
+	// (the parser read it as the binding's definition) and is never checked
+	// as an expression: it is marked as the library's here (markLibraryCall).
+	if definition, isCall := stmt.Body.(*ast.InvocationExpression); isCall {
+		markLibraryCall(definition)
+	}
 	if !ValidCSymbol(stmt.ExternSymbol) {
 		d := tc.addTypeDiagnostic(stmt, CodeExternSymbolInvalid,
 			fmt.Sprintf("extern symbol %q is not a C identifier", stmt.ExternSymbol))
@@ -890,7 +921,9 @@ func (tc *TypeChecker) boundaryValue(typ Type) bool {
 // BoundarySpanArgument recognizes `c.span_of(v)` / `c.span_mut_of(s)` in
 // argument position (docs/spec/92-ffi.md section 2.5), returning the member
 // and the operand. A local binding named `c` shadows the library, exactly as
-// for every other library call.
+// for every other library call. The form is never checked as an expression
+// (checkLibraryInvocation), so this is where it is marked as the library's
+// (markLibraryCall), as the three argument forms below are.
 func (tc *TypeChecker) BoundarySpanArgument(arg ast.Expression) (member string, operand ast.Expression, ok bool) {
 	call, isCall := arg.(*ast.InvocationExpression)
 	if !isCall {
@@ -903,6 +936,7 @@ func (tc *TypeChecker) BoundarySpanArgument(arg ast.Expression) (member string, 
 	if _, bound := tc.env.Get("c"); bound {
 		return "", nil, false
 	}
+	markLibraryCall(call)
 	if len(call.Arguments) != 1 {
 		return member, nil, true
 	}
@@ -925,6 +959,7 @@ func (tc *TypeChecker) CStringArgument(arg ast.Expression) (operand ast.Expressi
 	if _, bound := tc.env.Get("c"); bound {
 		return nil, false
 	}
+	markLibraryCall(call)
 	if len(call.Arguments) != 1 {
 		return nil, true
 	}
@@ -999,6 +1034,7 @@ func (tc *TypeChecker) ArgvArgument(arg ast.Expression) (bytes, slots ast.Expres
 	if _, bound := tc.env.Get("c"); bound {
 		return nil, nil, false
 	}
+	markLibraryCall(call)
 	if len(call.Arguments) != 2 {
 		return nil, nil, true
 	}
@@ -1019,6 +1055,7 @@ func (tc *TypeChecker) OutArgument(arg ast.Expression) (operand ast.Expression, 
 	if _, bound := tc.env.Get("c"); bound {
 		return nil, false
 	}
+	markLibraryCall(call)
 	if len(call.Arguments) != 1 {
 		return nil, true
 	}

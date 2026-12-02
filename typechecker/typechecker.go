@@ -3096,6 +3096,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// arm64 instruction functions (docs/spec/92-ffi.md).
 	if member, element, isBorrow := foreignBorrowAccess(expr.Function); isBorrow {
 		if _, bound := tc.env.Get("c"); !bound {
+			markLibraryCall(expr)
 			return tc.checkForeignBorrow(expr, member, element)
 		}
 	}
@@ -3377,6 +3378,9 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// An Objective-C message send (docs/spec/92-ffi.md section 2.12):
 		// the callee is objc_msgSend under the bracketed signature with the
 		// receiver and selector prepended, checked below as an extern call.
+		// The bracket holds a signature, which no value is indexed by, so
+		// the callee is the library's form under any binding named `c`.
+		markLibraryCall(expr)
 		funcType = tc.checkMessageSendCallee(expr, signature)
 	} else {
 		// The name of the function called is not a value: a constrained
@@ -5627,6 +5631,10 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 		// (docs/spec/92-ffi.md section 2.11): its shape is checked here
 		// and its initializer is never checked as an expression.
 		if call, isTargetConstant := TargetConstantCall(stmt.Value); isTargetConstant {
+			// The initializer is the library's form by its place and is
+			// read by no scope: it is marked as the library's here
+			// (markLibraryCall).
+			markLibraryCall(call)
 			if tc.env != tc.globalEnv {
 				d := tc.addTypeDiagnostic(stmt, CodeTargetConstant,
 					fmt.Sprintf("target constant %s must be a top-level binding", stmt.Name.Value))

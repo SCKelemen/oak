@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -139,6 +140,7 @@ func (s *realizationSearch) realizeOne(fn *ast.FunctionStatement, current map[st
 		if !isFunction || shape.Body == nil {
 			continue
 		}
+		markRealizationCalls(shape.Body)
 		candidate := *fn
 		candidate.Body = shape.Body
 		lowered, err := nativegen.CompileFor(nativegen.PlainLane(s.lane), &candidate, current, s.records, s.adts, s.constants, s.tc)
@@ -175,6 +177,37 @@ func (s *realizationSearch) realizeOne(fn *ast.FunctionStatement, current map[st
 		return &nativeRealization{function: &candidate, spelling: template, evidence: evidence, rules: definition.WithRules(expression.Rules).Rules}
 	}
 	return nil
+}
+
+// markRealizationCalls marks the calls of the arm64 instruction functions
+// in a realization as calls of the library (ast.CallLibrary). A realization
+// is written by the search and parsed here, and the checker never types it:
+// its calls carry no mark, and a stage that asks the mark (as the effect
+// analysis and the C emitter do, and as the native lane's readers are to)
+// would not know them. The search writes `arm64.` for the library and for
+// nothing else (nativegen.RealizationTemplates), whatever the function's
+// parameters are called: under a parameter named `arm64` the realization
+// `arm64.cnt32(arm64)` is still the instruction of the parameter. So the
+// pass that wrote the calls says what it meant, and the name is not looked
+// up where the call lands. Only a member of the library's catalog is
+// marked, as the checker marks one (typechecker.KnownLibraryMember).
+func markRealizationCalls(body ast.Expression) {
+	walkSyntax(reflect.ValueOf(body), func(node any) bool {
+		call, isCall := node.(*ast.InvocationExpression)
+		if !isCall {
+			return true
+		}
+		access, isAccess := call.Function.(*ast.IndexExpression)
+		if !isAccess || !access.Dot {
+			return true
+		}
+		library, isName := access.Left.(*ast.Identifier)
+		member, isMember := access.Index.(*ast.Identifier)
+		if isName && isMember && library.Value == "arm64" && typechecker.KnownLibraryMember("arm64", member.Value) {
+			call.CheckedBinding = ast.CallLibrary
+		}
+		return true
+	})
 }
 
 // verify judges a lowered body against a function's body through the

@@ -1,0 +1,28 @@
+// A method of the program named like a member of the library that
+// performs a machine effect performs nothing of the machine's
+// (docs/spec/60-effects-allocation.md section 2): under the parameter
+// `arm64`, `arm64.isb()` is the method of the parameter's type, and
+// `effects { }` on `f` holds. `settle`, where the name is the library's,
+// performs the barrier. `main` returns 42. Found after the review, with
+// the method of a local named like the library (D46): the effect analysis
+// asked the spelling of the receiver of every dotted call the checker had
+// resolved to no method, and was right for this program only because the
+// checker leaves no other call dotted.
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/programs/arm64-isb-parameter-sum.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Arm: type = | Big | Little
+
+fn (a: Arm) isb() -> u32 { u32(1) }
+
+f: (arm64: Arm, x: u32): u32 effects { } = x + arm64.isb()
+
+settle: (x: u32): u32 {
+  arm64.isb()
+  x
+}
+
+main: (): i32 = f(Arm.Big, settle(u32(41))) == u32(42) ? 42 | 1

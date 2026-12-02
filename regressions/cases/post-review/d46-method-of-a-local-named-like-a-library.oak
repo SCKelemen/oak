@@ -1,0 +1,29 @@
+// A library's name steps aside for a binding of its spelling
+// (docs/spec/92-ffi.md section 2): under the local `arm64`, of a sum type
+// that declares a method `rev32`, `arm64.rev32(y)` is the method, which
+// adds 1. Above the local's declaration the name is still the library's,
+// and `arm64.rev32(arm64.rev32(x))` is the instruction function twice,
+// which gives `x` back. `main` returns 42. Found after the review: the
+// type checker knew which call was which and did not write it down, so
+// every later stage decided again from the spelling of the receiver. The
+// C backend asked for the method the checker had recorded and built 42;
+// `oak build --native` lowered the method as the instruction, printed
+// that `f` was proven equal to `arm64.rev32(x)`, and the program gave 1.
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/programs/arm64-rev32-local-sum.oak
+// probe: fixes/probes/batch8/own-arm64/sum_method_wide_parameter.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Arm: type = | Big | Little
+
+fn (a: Arm) rev32(x: u32) -> u32 { x + u32(1) }
+
+f: (x: u32): u32 {
+  y: u32 = arm64.rev32(arm64.rev32(x))
+  arm64: Arm = Arm.Big
+  arm64.rev32(y)
+}
+
+main: (): i32 = f(u32(41)) == u32(42) ? 42 | 1
