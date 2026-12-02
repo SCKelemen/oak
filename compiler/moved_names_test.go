@@ -863,6 +863,7 @@ func TestMovedNameCheckStopsWhatAPassBreaks(t *testing.T) {
 						t.Errorf("%s: the internal error does not say %q:\n%s", lane.name, text, message)
 					}
 				}
+				t.Logf("%s: %s", lane.name, message)
 			}
 			// A command that generates no code keeps no record and pays
 			// nothing for the check; it reads the tree as the pass left it.
@@ -917,6 +918,26 @@ func TestMovedNameCheckReadsACopiedDeferredStatement(t *testing.T) {
 		!strings.Contains(failures[0], "written by the deferred-statement rewrite, finds the arm's binder at") ||
 		!strings.Contains(failures[0], "meant the local declared at") {
 		t.Fatalf("the check does not find the arm's binder under the copy: %v", failures)
+	}
+	t.Log(failures[0])
+
+	// The record follows a copy of the tree: a compilation that inlines
+	// nothing reads the copy its source check typed
+	// (compiler/inline_validation.go).
+	copies := map[any]reflect.Value{}
+	clone := cloneSyntaxGraph(reflect.ValueOf(tree.Root), copies).Interface().(*ast.Program)
+	names.follow(func(node any) (any, bool) {
+		twin, found := copies[node]
+		if !found {
+			return nil, false
+		}
+		return twin.Interface(), true
+	})
+	if after := names.failures(packageFunctions(clone)); len(after) != 1 || after[0] != failures[0] {
+		t.Fatalf("the record does not follow the copy of the tree: %v", after)
+	}
+	if stale := names.failures(packageFunctions(tree.Root)); len(stale) != 0 {
+		t.Fatalf("the record still holds the tree it was copied from: %v", stale)
 	}
 }
 
