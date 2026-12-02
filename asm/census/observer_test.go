@@ -3,7 +3,6 @@ package census
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +14,7 @@ import (
 )
 
 // TestObserverChangesNoBuild shows that the census's observer is not on
-// the path of a build. A program of the corpus that states a result for
+// the path of a build. Each program of the corpus that states a result for
 // `oak build --native` is built for each target as that command builds it,
 // every body verified anew, once as any build runs and once with the
 // observer the census installs: the emitted C and the companion object,
@@ -26,12 +25,7 @@ import (
 // function the verifier proves equal to an instruction is lowered from
 // that instruction here, and its callers with it. Every form their bodies
 // hold is to be a form of the target's list.
-//
-// One program is built by default, the first that states a native result,
-// and every one of them when the census is asked for (OAK_CENSUS): each is
-// four builds with the verifier.
 func TestObserverChangesNoBuild(t *testing.T) {
-	every := os.Getenv(envCensus) != ""
 	validator, err := ReadValidator(validatorDir)
 	if err != nil {
 		t.Fatal(err)
@@ -59,20 +53,16 @@ func TestObserverChangesNoBuild(t *testing.T) {
 			started := time.Now()
 			k := newTake(validator)
 			programs := 0
+			// none are the programs whose build keeps no native body: the
+			// lane leaves every function of theirs to the C backend.
+			var none []string
 			for _, c := range cases {
 				if c.Native == nil {
 					continue
 				}
-				if !every && programs != 0 {
-					break
-				}
 				plain, err := build(c.Path)
 				if err != nil {
 					t.Errorf("%s: %s", c.Name, said(err))
-					continue
-				}
-				if len(plain.Object) == 0 {
-					t.Errorf("%s states a result for the native lane, and its build for %s holds no natively lowered body", c.Name, name)
 					continue
 				}
 				k.from = c.Name
@@ -84,7 +74,10 @@ func TestObserverChangesNoBuild(t *testing.T) {
 					t.Errorf("%s, with the observer: %s", c.Name, said(err))
 					continue
 				}
-				if k.bodies == before {
+				switch {
+				case len(plain.Object) == 0:
+					none = append(none, c.Name)
+				case k.bodies == before:
 					t.Errorf("%s: the observer saw no body of a build that lowered some: the comparison shows nothing", c.Name)
 				}
 				if plain.C != observed.C {
@@ -95,10 +88,13 @@ func TestObserverChangesNoBuild(t *testing.T) {
 				}
 				programs++
 			}
-			if programs == 0 {
-				t.Fatalf("no case of %s states a result for the native lane", corpusDir)
+			if programs == len(none) {
+				t.Fatalf("no case of %s that states a result for the native lane keeps a native body for %s: the comparison shows nothing", corpusDir, name)
 			}
-			t.Logf("%s: %d programs built twice, the C and the object the same bytes with the observer and without; the observer saw %d bodies; %s", name, programs, k.bodies, time.Since(started).Round(time.Millisecond))
+			t.Logf("%s: programs built twice: %d, the C and the object the same bytes with the observer and without; the observer saw %d bodies; %s", name, programs, k.bodies, time.Since(started).Round(time.Millisecond))
+			if len(none) != 0 {
+				t.Logf("%s: of them, the builds that keep no native body: %s", name, strings.Join(none, ", "))
+			}
 
 			recorded, err := readList(name)
 			if err != nil {

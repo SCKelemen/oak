@@ -25,7 +25,6 @@ and nothing models it.
 go test ./asm/census
 OAK_CENSUS=1 go test ./asm/census -run '^TestCensus$' -count=1 -timeout 30m
 OAK_CENSUS=update go test ./asm/census -run '^TestCensus$' -count=1 -timeout 30m
-OAK_CENSUS=1 go test ./asm/census -run '^TestObserverChangesNoBuild$' -count=1
 ```
 
 The first is part of `go test ./...` and does not take the census.
@@ -34,10 +33,10 @@ formed, sorted, each form once) and that their validator column says what
 the validator's sources say today; `TestValidatorStages` holds the reading
 of those sources; `TestForms` and `TestLists` hold the definition of a
 form and the format of a list; `TestLeftOut` holds the cases this file
-says the census leaves out. `TestObserverChangesNoBuild` builds one
-program of the corpus that states a result for `oak build --native`, with
-the verifier, and holds two things: the build is the same bytes with the
-census's observer installed, and every form of that build is a form of
+says the census leaves out. `TestObserverChangesNoBuild` builds the
+programs of the corpus that state a result for `oak build --native`, with
+the verifier, and holds two things: each build is the same bytes with the
+census's observer installed, and every form of those builds is a form of
 the lists. Together they take DEFAULT.
 
 The second takes the census and fails when the forms of a target are not
@@ -45,9 +44,7 @@ its list: it names the forms added, the forms removed, and the forms the
 validator takes or models otherwise. With `-v` it logs, for each target,
 what was lowered, the forms that are `emitted-only` with the bodies they
 were seen in, and the forms only one target has. The third writes the
-lists. The lists are never edited by hand. The fourth builds every program
-of the corpus that states a native result, twice for each target, and
-holds the same two things for all of them; it takes OBSERVER.
+lists. The lists are never edited by hand.
 
 The census does not run the verifier and builds no solver. It takes
 TIME and holds MEMORY at its peak, which is why it runs on request.
