@@ -8256,24 +8256,30 @@ goes on as it does for any body outside the subset.
   body is lost by it. A local past the bound does not fit a frame the lane
   lowers (`90-backend.md` §2c), so its function was left to the C backend
   already, but only after the lane had emitted the stores: 268 million of
-  them for `a: [4294967297]u8`, which did not finish. A loop would lift
-  the bound and is not here. It is new machine code: it needs a frame
-  beyond 4,080 bytes to hold the local, and a verifier that reads a
-  counted loop of stores as the zero value of the whole array.
-- **Zero tables** (`nativegen.MaxTableBytes`, 1,048,576 bytes). A table
-  is built whole in the compiler and carried whole by the object, whether
-  or not a lowered body reads it. A table whose elements are written out
-  is as large as the source that spells it. A zero table, one with no
-  initializer or an empty one, is not: its length is one number. A zero
-  table past the bound is not laid out: nothing is allocated for it, the
+  them for `a: [4294967297]u8`, which did not finish. The sum is bounded
+  as each local is: a declaration is declined when the slots of its
+  function are already past the lane's frame (`a frame of more than 4080
+  bytes before the local a2`), so a function of many locals under the
+  bound is not filled local by local before its frame is found too large.
+  A loop would lift the bound and is not here. It is new machine code: it
+  needs a frame beyond 4,080 bytes to hold the local, and a verifier that
+  reads a counted loop of stores as the zero value of the whole array.
+- **Zero tables** (`nativegen.MaxTableBytes`, 1,048,576 bytes for a
+  program). A table is built whole in the compiler and carried whole by
+  the object, whether or not a lowered body reads it. A table whose
+  elements are written out is as large as the source that spells it. A
+  zero table, one with no initializer or an empty one, is not: its length
+  is one number. So the zero tables of a program are laid out in the order
+  they are declared while their bytes together stay within the bound. One
+  that would pass it is not laid out: nothing is allocated for it, the
   object does not carry it, and a body that names it is left to the C
   backend with the reason (`the zero table big of 4294967296 bytes (the
-  lane lays out a zero table of at most 1048576 bytes)`). The C backend
+  lane lays out at most 1048576 bytes of zero tables)`). The C backend
   keeps the array, in no bytes of the file. A program linked by the Oak
   assembler has no C backend and is refused with the same reason. The
   bound is twenty-two times the largest table of the standard library. At
-  the bound a build holds some 5 MB more than it does without the table;
-  where there was no bound it held five bytes for each byte of the array,
+  the bound a build holds some 5 MB more than it does without the tables;
+  where there was no bound it held five bytes for each byte of an array,
   four gigabytes for `big: [4294967296]u8` in a program whose `main` is
   `42`.
 

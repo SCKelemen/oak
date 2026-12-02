@@ -22,8 +22,9 @@ import (
 // byte, before any body was lowered: `big: [4294967296]u8` cost four
 // gigabytes for a program whose `main` is `42`. Both programs are in the
 // corpus, which built them on the C lane only. A table whose elements are
-// written out is as large as its literal and has no bound; a zero table,
-// whose length is one number of the source, has one.
+// written out is as large as its literal and has no bound; the zero
+// tables of a program, each of them one number of the source, have one
+// together.
 //
 // The lane now declines first: the function, or the table, is the C
 // backend's, with a reason, and the program builds under `--native` and
@@ -52,7 +53,7 @@ func inlineReason(what string, bytes int64) string {
 }
 
 func tableReason(name string, bytes int64) string {
-	return fmt.Sprintf("the zero table %s of %d bytes (the lane lays out a zero table of at most %d bytes)", name, bytes, nativegen.MaxTableBytes)
+	return fmt.Sprintf("the zero table %s of %d bytes (the lane lays out at most %d bytes of zero tables)", name, bytes, nativegen.MaxTableBytes)
 }
 
 // lowerLargeArrays lowers every function of a program on the native lane,
@@ -263,6 +264,50 @@ func TestNativeLargeTableIsNotLaidOut(t *testing.T) {
 	}
 }
 
+// The bound is on the zero tables of a program together, in the order
+// they are declared: three of half the bound each, and the first two are
+// laid out. The body that reads the third is left to the C backend, and
+// the bodies that read the first two are lowered and proven.
+func TestNativeZeroTablesShareTheBound(t *testing.T) {
+	requireArm64Host(t)
+	half := int64(nativegen.MaxTableBytes / 2)
+	source := fmt.Sprintf(`first: [%[1]d]u8
+second: [%[1]d]u8
+third: [%[1]d]u8
+
+one: (): u8 = first[%[2]d]
+two: (): u8 = second[%[2]d]
+three: (): u8 = third[%[2]d]
+
+main: (): i32 = (one() == u8(0) && two() == u8(0) && three() == u8(0)) ? 42 | 1
+`, half, half-1)
+	model, allocated, took := lowerLargeArrays(t, "tables", source)
+	declinedCheaply(t, "three zero tables", allocated, took)
+	laid := int64(0)
+	for _, table := range model.NativeData {
+		laid += int64(len(table.Bytes))
+	}
+	if len(model.NativeData) != 2 || laid != nativegen.MaxTableBytes {
+		t.Errorf("the object carries %d tables of %d bytes together, want the first two, %d bytes", len(model.NativeData), laid, nativegen.MaxTableBytes)
+	}
+	for _, function := range []string{"one", "two"} {
+		verdict, lowered := model.NativeVerdicts[function]
+		if !lowered {
+			t.Errorf("%s was not lowered natively: %s", function, model.NativeFallbacks[function])
+			continue
+		}
+		if verdict.Kind != asm.VerdictProven {
+			t.Errorf("%s: want proven, got %s: %s", function, verdict.Kind, verdict.Message)
+		}
+	}
+	if got, want := model.NativeFallbacks["three"], tableReason("third", half); got != want {
+		t.Errorf("three is left to the C backend with\n  %q, want\n  %q", got, want)
+	}
+	if code, abnormal := runNativeLane(t, "tables", source); abnormal || code != 42 {
+		t.Errorf("the program exits with %d (abnormal exit: %v), want 42", code, abnormal)
+	}
+}
+
 // At the bound a zero table is laid out, and the body that reads it is
 // lowered natively and proven: the last element of a table of exactly
 // nativegen.MaxTableBytes bytes, of bytes and of words. A table whose
@@ -353,7 +398,7 @@ func TestNativeLinkRefusesAZeroTablePastTheBound(t *testing.T) {
 	_, err := New().WithSource("linked.oak", corpusSource(t, corpusLongGlobal)).EmitExecutable().Get()
 	runtime.ReadMemStats(&after)
 	declinedCheaply(t, "the corpus's long global, linked natively", after.TotalAlloc-before.TotalAlloc, 0)
-	want := fmt.Sprintf("the global big is 4294967296 bytes of zeros that nothing writes, and the native lane lays out a zero table of at most %d bytes", nativegen.MaxTableBytes)
+	want := fmt.Sprintf("the global big is 4294967296 bytes of zeros that nothing writes, and the native lane lays out at most %d bytes of zero tables", nativegen.MaxTableBytes)
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("the natively linked build answers\n  %v\nwant a refusal that says\n  %s", err, want)
 	}

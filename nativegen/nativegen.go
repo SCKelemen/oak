@@ -1325,19 +1325,22 @@ const arm64MaxFrame = 4080
 // backend, whose compiler has both.
 const MaxInlineBytes = arm64MaxFrame
 
-// MaxTableBytes is the most bytes of a zero table the native lane lays out
-// (GlobalArrayOf): a top-level array nothing writes that has no
-// initializer, or an empty one. A table is built in memory whole, byte for
-// byte, before any body is lowered and whether or not a body reads it, and
-// is then held again by the object that carries it. A table whose elements
-// are written out is bounded by the source that holds them. A zero table
-// is not, its length being one number: `big: [4294967296]u8` cost four
-// gigabytes for a program whose `main` is `42`. Past the bound the array
-// stays the C backend's, which holds a zero array in no bytes of the file,
-// and a body that names it is left to the C backend with it
-// (docs/spec/94-assembler.md section 9, "Bounds on what is laid out").
-// One mebibyte is twenty-two times the largest table of the standard
-// library (46,188 bytes), which is not a zero table.
+// MaxTableBytes is the most bytes of zero tables the native lane lays out
+// for one program (GlobalArrayOf, compiler.nativeGlobalArrays): the
+// top-level arrays nothing writes that have no initializer, or an empty
+// one. A table is built in memory whole, byte for byte, before any body is
+// lowered and whether or not a body reads it, and is then held again by
+// the object that carries it. A table whose elements are written out is
+// bounded by the source that holds them. A zero table is not, its length
+// being one number: `big: [4294967296]u8` cost four gigabytes for a
+// program whose `main` is `42`. So the zero tables of a program are laid
+// out in the order they are declared while their bytes together stay
+// within the bound. One that would pass it stays the C backend's, which
+// holds a zero array in no bytes of the file, and a body that names it is
+// left to the C backend with it (docs/spec/94-assembler.md section 9,
+// "Bounds on what is laid out"). One mebibyte is twenty-two times the
+// largest table of the standard library (46,188 bytes), which is not a
+// zero table.
 const MaxTableBytes = 1 << 20
 
 // inlineBound declines an object the lane would fill or copy in place when
@@ -1975,11 +1978,20 @@ type GlobalArray struct {
 	Symbol string
 	Elem   string
 	Length int64
+	// Zero marks a table with no element written out: all of it is zero,
+	// and its bytes count against MaxTableBytes.
+	Zero bool
 }
 
 // LaidOut reports a table the object carries: one whose elements are
 // written out, or a zero table within MaxTableBytes.
 func (gl GlobalArray) LaidOut() bool { return gl.Symbol != "" }
+
+// Declined is the table as one that is not laid out.
+func (gl GlobalArray) Declined() GlobalArray {
+	gl.Symbol = ""
+	return gl
+}
 
 // Bytes spells the table's size, for the reason a body is declined with.
 func (gl GlobalArray) Bytes() string { return byteCount(gl.Length, gl.ElemSize()) }
@@ -1996,10 +2008,12 @@ func (gl GlobalArray) ElemSize() int64 {
 // building it: an owned array `[N]T` of fixed-width integers or floats,
 // with no initializer or with a literal one. The table has its symbol when
 // its literal writes every element out, or when it is a zero table within
-// MaxTableBytes; a zero table past the bound has none (GlobalArray).
-// Nothing is allocated: the length is compared before any byte of the
-// table exists, and without the product, which a type of 2^60 bytes
-// overflows. The caller checks that the array is immutable.
+// MaxTableBytes by itself; a zero table past the bound has none
+// (GlobalArray). Nothing is allocated: the length is compared before any
+// byte of the table exists, and without the product, which a type of 2^60
+// bytes overflows. The caller checks that the array is immutable, and
+// holds the zero tables of a program to the bound together
+// (compiler.nativeGlobalArrays).
 func TableShape(decl *ast.VariableDeclaration) (GlobalArray, bool) {
 	if decl == nil || decl.Name == nil || decl.Type == nil {
 		return GlobalArray{}, false
@@ -2021,7 +2035,7 @@ func TableShape(decl *ast.VariableDeclaration) (GlobalArray, bool) {
 		}
 		written = len(literal.Elements) != 0
 	}
-	table := GlobalArray{Elem: elem.name, Length: length}
+	table := GlobalArray{Elem: elem.name, Length: length, Zero: !written}
 	if written || length <= MaxTableBytes/int64(elem.bits/8) {
 		table.Symbol = "data_" + decl.Name.Value
 	}
@@ -2064,7 +2078,7 @@ func GlobalArrayOf(decl *ast.VariableDeclaration) (GlobalArray, []byte, bool) {
 // largeTable is the reason a body that names a zero table past
 // MaxTableBytes is left to the C backend.
 func largeTable(name string, gl GlobalArray) error {
-	return unsupported("the zero table %s of %s bytes (the lane lays out a zero table of at most %d bytes)", name, gl.Bytes(), MaxTableBytes)
+	return unsupported("the zero table %s of %s bytes (the lane lays out at most %d bytes of zero tables)", name, gl.Bytes(), MaxTableBytes)
 }
 
 func tableElementBits(operand ast.Expression, elem scalar) (uint64, bool) {
