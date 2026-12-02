@@ -1,0 +1,926 @@
+// Pure, total AArch64 (ARMv8-A A64) instruction semantics:
+//   1. Direct pure scalar value functions (`eval_*`) suitable for both `oak prove`
+//      and Oak's production native verifier (`asm.Verify` / E4a).
+//   2. Full architectural state step (`step_scalar`) and encoded-word step
+//      (`step_word` = decode + step_scalar, realizing E4b).
+package arm64
+
+// ---- 64-bit scalar value functions ------------------------------------------
+
+pub eval_add64: (a: u64, b: u64): u64 = a + b
+pub eval_sub64: (a: u64, b: u64): u64 = a - b
+pub eval_neg64: (b: u64): u64 = u64(0) - b
+pub eval_adds64: (a: u64, b: u64): AddResult64 = add_with_carry_64(a, b, u32(0))
+pub eval_subs64: (a: u64, b: u64): AddResult64 = add_with_carry_64(a, ^b, u32(1))
+
+pub eval_and64: (a: u64, b: u64): u64 = a & b
+pub eval_bic64: (a: u64, b: u64): u64 = a & ^b
+pub eval_orr64: (a: u64, b: u64): u64 = a | b
+pub eval_orn64: (a: u64, b: u64): u64 = a | ^b
+pub eval_mvn64: (b: u64): u64 = ^b
+pub eval_eor64: (a: u64, b: u64): u64 = a ^ b
+pub eval_eon64: (a: u64, b: u64): u64 = a ^ ^b
+
+pub eval_lslv64: (a: u64, b: u64): u64 = a << (b & u64(63))
+pub eval_lsrv64: (a: u64, b: u64): u64 = a >> (b & u64(63))
+
+pub eval_asrv64: (a: u64, b: u64): u64 {
+  k: u64 = b & u64(63)
+  m: u64 = u64(0) - (a >> u64(63))
+  ((a ^ m) >> k) ^ m
+}
+
+pub eval_rorv64: (a: u64, b: u64): u64 {
+  k: u64 = b & u64(63)
+  (a >> k) | (a << ((u64(64) - k) & u64(63)))
+}
+
+pub eval_mul64: (a: u64, b: u64): u64 = a * b
+pub eval_madd64: (rn: u64, rm: u64, ra: u64): u64 = ra + rn * rm
+pub eval_msub64: (rn: u64, rm: u64, ra: u64): u64 = ra - rn * rm
+pub eval_mneg64: (rn: u64, rm: u64): u64 = u64(0) - rn * rm
+pub eval_umaddl64: (rn: u32, rm: u32, ra: u64): u64 = ra + u64(rn) * u64(rm)
+pub eval_smaddl64: (rn: u32, rm: u32, ra: u64): u64 =
+  ra + u64_bits_i64(i64(i32_bits_u32(rn))) * u64_bits_i64(i64(i32_bits_u32(rm)))
+
+pub eval_udiv64: (a: u64, b: u64): u64 = b == u64(0) ? u64(0) | a / b
+
+pub eval_sdiv64: (a: u64, b: u64): u64 {
+  min64: u64 = u64(0x8000000000000000)
+  neg1: u64 = u64(0xFFFFFFFFFFFFFFFF)
+  b == u64(0) ? u64(0) | (a == min64 && b == neg1 ? min64 | u64_bits_i64(i64_bits_u64(a) / i64_bits_u64(b)))
+}
+
+// Schoolbook 32-bit half high product (matches asm/high_product.go).
+pub eval_umulh64: (a: u64, b: u64): u64 {
+  a_low: u64 = a & u64(0xFFFFFFFF)
+  a_high: u64 = a >> u64(32)
+  b_low: u64 = b & u64(0xFFFFFFFF)
+  b_high: u64 = b >> u64(32)
+  low_low: u64 = a_low * b_low
+  middle: u64 = a_high * b_low + (low_low >> u64(32))
+  cross: u64 = (middle & u64(0xFFFFFFFF)) + a_low * b_high
+  a_high * b_high + (middle >> u64(32)) + (cross >> u64(32))
+}
+
+pub eval_smulh64: (a: u64, b: u64): u64 {
+  a_low: u64 = a & u64(0xFFFFFFFF)
+  a_high: u64 = a >> u64(32)
+  b_low: u64 = b & u64(0xFFFFFFFF)
+  b_high: u64 = b >> u64(32)
+  low_low: u64 = a_low * b_low
+  middle: u64 = a_high * b_low + (low_low >> u64(32))
+  cross: u64 = (middle & u64(0xFFFFFFFF)) + a_low * b_high
+  hi: u64 = a_high * b_high + (middle >> u64(32)) + (cross >> u64(32))
+  adj_a: u64 = (a >> u64(63)) == u64(1) ? b | u64(0)
+  adj_b: u64 = (b >> u64(63)) == u64(1) ? a | u64(0)
+  hi - adj_a - adj_b
+}
+
+pub eval_rev64: (x: u64): u64 {
+  octets: u64 = ((x >> u64(8)) & u64(0x00FF00FF00FF00FF)) | ((x & u64(0x00FF00FF00FF00FF)) << u64(8))
+  pairs: u64 = ((octets >> u64(16)) & u64(0x0000FFFF0000FFFF)) | ((octets & u64(0x0000FFFF0000FFFF)) << u64(16))
+  (pairs >> u64(32)) | (pairs << u64(32))
+}
+
+pub eval_rev32_64: (x: u64): u64 {
+  octets: u64 = ((x >> u64(8)) & u64(0x00FF00FF00FF00FF)) | ((x & u64(0x00FF00FF00FF00FF)) << u64(8))
+  ((octets >> u64(16)) & u64(0x0000FFFF0000FFFF)) | ((octets & u64(0x0000FFFF0000FFFF)) << u64(16))
+}
+
+pub eval_rev16_64: (x: u64): u64 =
+  ((x >> u64(8)) & u64(0x00FF00FF00FF00FF)) | ((x & u64(0x00FF00FF00FF00FF)) << u64(8))
+
+pub eval_rbit64: (x: u64): u64 {
+  ones: u64 = ((x >> u64(1)) & u64(0x5555555555555555)) | ((x & u64(0x5555555555555555)) << u64(1))
+  pairs: u64 = ((ones >> u64(2)) & u64(0x3333333333333333)) | ((ones & u64(0x3333333333333333)) << u64(2))
+  nibbles: u64 = ((pairs >> u64(4)) & u64(0x0F0F0F0F0F0F0F0F)) | ((pairs & u64(0x0F0F0F0F0F0F0F0F)) << u64(4))
+  octets: u64 = ((nibbles >> u64(8)) & u64(0x00FF00FF00FF00FF)) | ((nibbles & u64(0x00FF00FF00FF00FF)) << u64(8))
+  swapped: u64 = ((octets >> u64(16)) & u64(0x0000FFFF0000FFFF)) | ((octets & u64(0x0000FFFF0000FFFF)) << u64(16))
+  (swapped >> u64(32)) | (swapped << u64(32))
+}
+
+pub eval_clz64: (x: u64): u64 {
+  ones: u64 = ((x >> u64(1)) & u64(0x5555555555555555)) | ((x & u64(0x5555555555555555)) << u64(1))
+  pairs: u64 = ((ones >> u64(2)) & u64(0x3333333333333333)) | ((ones & u64(0x3333333333333333)) << u64(2))
+  nibbles: u64 = ((pairs >> u64(4)) & u64(0x0F0F0F0F0F0F0F0F)) | ((pairs & u64(0x0F0F0F0F0F0F0F0F)) << u64(4))
+  octets: u64 = ((nibbles >> u64(8)) & u64(0x00FF00FF00FF00FF)) | ((nibbles & u64(0x00FF00FF00FF00FF)) << u64(8))
+  swapped: u64 = ((octets >> u64(16)) & u64(0x0000FFFF0000FFFF)) | ((octets & u64(0x0000FFFF0000FFFF)) << u64(16))
+  r: u64 = (swapped >> u64(32)) | (swapped << u64(32))
+  tz: u64 = ^r & (r - u64(1))
+  p1: u64 = tz - ((tz >> u64(1)) & u64(0x5555555555555555))
+  p2: u64 = (p1 & u64(0x3333333333333333)) + ((p1 >> u64(2)) & u64(0x3333333333333333))
+  p3: u64 = (p2 + (p2 >> u64(4))) & u64(0x0F0F0F0F0F0F0F0F)
+  (p3 * u64(0x0101010101010101)) >> u64(56)
+}
+
+pub eval_cls64: (x: u64): u64 {
+  m: u64 = u64(0) - (x >> u64(63))
+  s: u64 = ((x ^ m) >> u64(1)) ^ m
+  y: u64 = x ^ s
+  ones: u64 = ((y >> u64(1)) & u64(0x5555555555555555)) | ((y & u64(0x5555555555555555)) << u64(1))
+  pairs: u64 = ((ones >> u64(2)) & u64(0x3333333333333333)) | ((ones & u64(0x3333333333333333)) << u64(2))
+  nibbles: u64 = ((pairs >> u64(4)) & u64(0x0F0F0F0F0F0F0F0F)) | ((pairs & u64(0x0F0F0F0F0F0F0F0F)) << u64(4))
+  octets: u64 = ((nibbles >> u64(8)) & u64(0x00FF00FF00FF00FF)) | ((nibbles & u64(0x00FF00FF00FF00FF)) << u64(8))
+  swapped: u64 = ((octets >> u64(16)) & u64(0x0000FFFF0000FFFF)) | ((octets & u64(0x0000FFFF0000FFFF)) << u64(16))
+  r: u64 = (swapped >> u64(32)) | (swapped << u64(32))
+  tz: u64 = ^r & (r - u64(1))
+  p1: u64 = tz - ((tz >> u64(1)) & u64(0x5555555555555555))
+  p2: u64 = (p1 & u64(0x3333333333333333)) + ((p1 >> u64(2)) & u64(0x3333333333333333))
+  p3: u64 = (p2 + (p2 >> u64(4))) & u64(0x0F0F0F0F0F0F0F0F)
+  ((p3 * u64(0x0101010101010101)) >> u64(56)) - u64(1)
+}
+
+pub eval_csel64: (a: u64, b: u64, take: Bool): u64 = take ? a | b
+pub eval_csinc64: (a: u64, b: u64, take: Bool): u64 = take ? a | (b + u64(1))
+pub eval_csinv64: (a: u64, b: u64, take: Bool): u64 = take ? a | ^b
+pub eval_csneg64: (a: u64, b: u64, take: Bool): u64 = take ? a | (u64(0) - b)
+
+pub eval_sxtb64: (x: u64): u64 = ((x & u64(0xFF)) ^ u64(0x80)) - u64(0x80)
+pub eval_sxth64: (x: u64): u64 = ((x & u64(0xFFFF)) ^ u64(0x8000)) - u64(0x8000)
+pub eval_sxtw64: (x: u64): u64 = ((x & u64(0xFFFFFFFF)) ^ u64(0x80000000)) - u64(0x80000000)
+pub eval_uxtb64: (x: u64): u64 = x & u64(0xFF)
+pub eval_uxth64: (x: u64): u64 = x & u64(0xFFFF)
+
+pub eval_movz64: (imm16: u16, hw: u8): u64 = u64(imm16) << (u64(hw & u8(3)) * u64(16))
+pub eval_movn64: (imm16: u16, hw: u8): u64 = ^(u64(imm16) << (u64(hw & u8(3)) * u64(16)))
+pub eval_movk64: (cur: u64, imm16: u16, hw: u8): u64 {
+  sh: u64 = u64(hw & u8(3)) * u64(16)
+  (cur & ^(u64(0xFFFF) << sh)) | (u64(imm16) << sh)
+}
+
+pub eval_extr64: (rn: u64, rm: u64, lsb: u8): u64 {
+  k: u64 = u64(lsb & u8(63))
+  k == u64(0) ? rm | ((rm >> k) | (rn << (u64(64) - k)))
+}
+
+// ---- 32-bit scalar value functions ------------------------------------------
+
+pub eval_add32: (a: u32, b: u32): u32 = a + b
+pub eval_sub32: (a: u32, b: u32): u32 = a - b
+pub eval_neg32: (b: u32): u32 = u32(0) - b
+pub eval_adds32: (a: u32, b: u32): AddResult32 = add_with_carry_32(a, b, u32(0))
+pub eval_subs32: (a: u32, b: u32): AddResult32 = add_with_carry_32(a, ^b, u32(1))
+
+pub eval_and32: (a: u32, b: u32): u32 = a & b
+pub eval_bic32: (a: u32, b: u32): u32 = a & ^b
+pub eval_orr32: (a: u32, b: u32): u32 = a | b
+pub eval_orn32: (a: u32, b: u32): u32 = a | ^b
+pub eval_mvn32: (b: u32): u32 = ^b
+pub eval_eor32: (a: u32, b: u32): u32 = a ^ b
+pub eval_eon32: (a: u32, b: u32): u32 = a ^ ^b
+
+pub eval_lslv32: (a: u32, b: u32): u32 = a << (b & u32(31))
+pub eval_lsrv32: (a: u32, b: u32): u32 = a >> (b & u32(31))
+
+pub eval_asrv32: (a: u32, b: u32): u32 {
+  k: u32 = b & u32(31)
+  m: u32 = u32(0) - (a >> u32(31))
+  ((a ^ m) >> k) ^ m
+}
+
+pub eval_rorv32: (a: u32, b: u32): u32 {
+  k: u32 = b & u32(31)
+  (a >> k) | (a << ((u32(32) - k) & u32(31)))
+}
+
+pub eval_mul32: (a: u32, b: u32): u32 = a * b
+pub eval_madd32: (rn: u32, rm: u32, ra: u32): u32 = ra + rn * rm
+pub eval_msub32: (rn: u32, rm: u32, ra: u32): u32 = ra - rn * rm
+pub eval_mneg32: (rn: u32, rm: u32): u32 = u32(0) - rn * rm
+
+pub eval_udiv32: (a: u32, b: u32): u32 = b == u32(0) ? u32(0) | a / b
+
+pub eval_sdiv32: (a: u32, b: u32): u32 {
+  min32: u32 = u32(0x80000000)
+  neg1: u32 = u32(0xFFFFFFFF)
+  b == u32(0) ? u32(0) | (a == min32 && b == neg1 ? min32 | u32_bits_i32(i32_bits_u32(a) / i32_bits_u32(b)))
+}
+
+pub eval_rev32: (x: u32): u32 =
+  (x << u32(24)) | ((x << u32(8)) & u32(0x00FF0000)) | ((x >> u32(8)) & u32(0x0000FF00)) | (x >> u32(24))
+
+pub eval_rev16_32: (x: u32): u32 =
+  ((x >> u32(8)) & u32(0x00FF00FF)) | ((x & u32(0x00FF00FF)) << u32(8))
+
+pub eval_rbit32: (x: u32): u32 {
+  ones: u32 = ((x >> u32(1)) & u32(0x55555555)) | ((x & u32(0x55555555)) << u32(1))
+  pairs: u32 = ((ones >> u32(2)) & u32(0x33333333)) | ((ones & u32(0x33333333)) << u32(2))
+  nibbles: u32 = ((pairs >> u32(4)) & u32(0x0F0F0F0F)) | ((pairs & u32(0x0F0F0F0F)) << u32(4))
+  (nibbles << u32(24)) | ((nibbles << u32(8)) & u32(0x00FF0000)) | ((nibbles >> u32(8)) & u32(0x0000FF00)) | (nibbles >> u32(24))
+}
+
+pub eval_clz32: (x: u32): u32 {
+  ones: u32 = ((x >> u32(1)) & u32(0x55555555)) | ((x & u32(0x55555555)) << u32(1))
+  pairs: u32 = ((ones >> u32(2)) & u32(0x33333333)) | ((ones & u32(0x33333333)) << u32(2))
+  nibbles: u32 = ((pairs >> u32(4)) & u32(0x0F0F0F0F)) | ((pairs & u32(0x0F0F0F0F)) << u32(4))
+  r: u32 = (nibbles << u32(24)) | ((nibbles << u32(8)) & u32(0x00FF0000)) | ((nibbles >> u32(8)) & u32(0x0000FF00)) | (nibbles >> u32(24))
+  tz: u32 = ^r & (r - u32(1))
+  p1: u32 = tz - ((tz >> u32(1)) & u32(0x55555555))
+  p2: u32 = (p1 & u32(0x33333333)) + ((p1 >> u32(2)) & u32(0x33333333))
+  p3: u32 = (p2 + (p2 >> u32(4))) & u32(0x0F0F0F0F)
+  (p3 * u32(0x01010101)) >> u32(24)
+}
+
+pub eval_cls32: (x: u32): u32 {
+  m: u32 = u32(0) - (x >> u32(31))
+  s: u32 = ((x ^ m) >> u32(1)) ^ m
+  y: u32 = x ^ s
+  ones: u32 = ((y >> u32(1)) & u32(0x55555555)) | ((y & u32(0x55555555)) << u32(1))
+  pairs: u32 = ((ones >> u32(2)) & u32(0x33333333)) | ((ones & u32(0x33333333)) << u32(2))
+  nibbles: u32 = ((pairs >> u32(4)) & u32(0x0F0F0F0F)) | ((pairs & u32(0x0F0F0F0F)) << u32(4))
+  r: u32 = (nibbles << u32(24)) | ((nibbles << u32(8)) & u32(0x00FF0000)) | ((nibbles >> u32(8)) & u32(0x0000FF00)) | (nibbles >> u32(24))
+  tz: u32 = ^r & (r - u32(1))
+  p1: u32 = tz - ((tz >> u32(1)) & u32(0x55555555))
+  p2: u32 = (p1 & u32(0x33333333)) + ((p1 >> u32(2)) & u32(0x33333333))
+  p3: u32 = (p2 + (p2 >> u32(4))) & u32(0x0F0F0F0F)
+  ((p3 * u32(0x01010101)) >> u32(24)) - u32(1)
+}
+
+pub eval_csel32: (a: u32, b: u32, take: Bool): u32 = take ? a | b
+pub eval_csinc32: (a: u32, b: u32, take: Bool): u32 = take ? a | (b + u32(1))
+pub eval_csinv32: (a: u32, b: u32, take: Bool): u32 = take ? a | ^b
+pub eval_csneg32: (a: u32, b: u32, take: Bool): u32 = take ? a | (u32(0) - b)
+
+pub eval_sxtb32: (x: u32): u32 = ((x & u32(0xFF)) ^ u32(0x80)) - u32(0x80)
+pub eval_sxth32: (x: u32): u32 = ((x & u32(0xFFFF)) ^ u32(0x8000)) - u32(0x8000)
+pub eval_uxtb32: (x: u32): u32 = x & u32(0xFF)
+pub eval_uxth32: (x: u32): u32 = x & u32(0xFFFF)
+
+pub eval_movz32: (imm16: u16, hw: u8): u32 = u32(imm16) << (u32(hw & u8(1)) * u32(16))
+pub eval_movn32: (imm16: u16, hw: u8): u32 = ^(u32(imm16) << (u32(hw & u8(1)) * u32(16)))
+pub eval_movk32: (cur: u32, imm16: u16, hw: u8): u32 {
+  sh: u32 = u32(hw & u8(1)) * u32(16)
+  (cur & ^(u32(0xFFFF) << sh)) | (u32(imm16) << sh)
+}
+
+pub eval_extr32: (rn: u32, rm: u32, lsb: u8): u32 {
+  k: u32 = u32(lsb & u8(31))
+  k == u32(0) ? rm | ((rm >> k) | (rn << (u32(32) - k)))
+}
+
+// ---- Control-flow & PC-relative helpers -------------------------------------
+
+pub eval_b_cond: (pc: u64, imm19: u32, cond: u8, f: Flags): u64 =
+  cond_holds(cond, f) ? (pc + (sxt_19_64(u64(imm19)) << u64(2))) | (pc + u64(4))
+
+pub eval_cbz: (pc: u64, val: u64, sf: u8, imm19: u32): u64 {
+  v: u64 = sf == u8(1) ? val | (val & u64(0xFFFFFFFF))
+  v == u64(0) ? (pc + (sxt_19_64(u64(imm19)) << u64(2))) | (pc + u64(4))
+}
+
+pub eval_cbnz: (pc: u64, val: u64, sf: u8, imm19: u32): u64 {
+  v: u64 = sf == u8(1) ? val | (val & u64(0xFFFFFFFF))
+  v != u64(0) ? (pc + (sxt_19_64(u64(imm19)) << u64(2))) | (pc + u64(4))
+}
+
+pub eval_tbz: (pc: u64, val: u64, bit_pos: u8, imm14: u16): u64 {
+  bit: u64 = (val >> u64(bit_pos & u8(63))) & u64(1)
+  bit == u64(0) ? (pc + (sxt_14_64(u64(imm14)) << u64(2))) | (pc + u64(4))
+}
+
+pub eval_tbnz: (pc: u64, val: u64, bit_pos: u8, imm14: u16): u64 {
+  bit: u64 = (val >> u64(bit_pos & u8(63))) & u64(1)
+  bit != u64(0) ? (pc + (sxt_14_64(u64(imm14)) << u64(2))) | (pc + u64(4))
+}
+
+pub eval_adr: (pc: u64, imm21: u32): u64 = pc + sxt_21_64(u64(imm21))
+
+pub eval_adrp: (pc: u64, imm21: u32): u64 =
+  (pc & ^u64(0xFFF)) + (sxt_21_64(u64(imm21)) << u64(12))
+
+// ---- Bitmask immediate & bitfield helpers -----------------------------------
+
+// ARMv8-A DecodeBitMasks(N, imms, immr) for logical immediate instructions.
+pub decode_bitmask: (sf: u8, n: u8, immr: u8, imms: u8): u64 {
+  raw: u64 =
+    n == u8(1) ? {
+      s: u64 = u64(imms & u8(63))
+      r: u64 = u64(immr & u8(63))
+      s == u64(63) ? u64(0) | {
+        w: u64 = (u64(1) << (s + u64(1))) - u64(1)
+        eval_rorv64(w, r)
+      }
+    } |
+    (imms & u8(32)) == u8(0) ? {
+      s: u32 = u32(imms & u8(31))
+      r: u32 = u32(immr & u8(31))
+      s == u32(31) ? u64(0) | {
+        w: u32 = (u32(1) << (s + u32(1))) - u32(1)
+        rot: u64 = u64(eval_rorv32(w, r))
+        rot | (rot << u64(32))
+      }
+    } |
+    (imms & u8(16)) == u8(0) ? {
+      s: u64 = u64(imms & u8(15))
+      r: u64 = u64(immr & u8(15))
+      s == u64(15) ? u64(0) | {
+        w: u64 = (u64(1) << (s + u64(1))) - u64(1)
+        rot: u64 = r == u64(0) ? w | (((w >> r) | (w << (u64(16) - r))) & u64(0xFFFF))
+        rot * u64(0x0001000100010001)
+      }
+    } |
+    (imms & u8(8)) == u8(0) ? {
+      s: u64 = u64(imms & u8(7))
+      r: u64 = u64(immr & u8(7))
+      s == u64(7) ? u64(0) | {
+        w: u64 = (u64(1) << (s + u64(1))) - u64(1)
+        rot: u64 = r == u64(0) ? w | (((w >> r) | (w << (u64(8) - r))) & u64(0xFF))
+        rot * u64(0x0101010101010101)
+      }
+    } |
+    (imms & u8(4)) == u8(0) ? {
+      s: u64 = u64(imms & u8(3))
+      r: u64 = u64(immr & u8(3))
+      s == u64(3) ? u64(0) | {
+        w: u64 = (u64(1) << (s + u64(1))) - u64(1)
+        rot: u64 = r == u64(0) ? w | (((w >> r) | (w << (u64(4) - r))) & u64(0xF))
+        rot * u64(0x1111111111111111)
+      }
+    } |
+    (imms & u8(2)) == u8(0) ? {
+      s: u64 = u64(imms & u8(1))
+      r: u64 = u64(immr & u8(1))
+      s == u64(1) ? u64(0) | {
+        rot: u64 = r == u64(0) ? u64(1) | u64(2)
+        rot * u64(0x5555555555555555)
+      }
+    } |
+    u64(0)
+  sf == u8(1) ? raw | (raw & u64(0xFFFFFFFF))
+}
+
+eval_ubfm64: (src: u64, immr: u8, imms: u8): u64 {
+  r: u64 = u64(immr & u8(63))
+  s: u64 = u64(imms & u8(63))
+  s >= r ? {
+    width: u64 = s - r + u64(1)
+    wmask: u64 = width == u64(64) ? ^u64(0) | ((u64(1) << width) - u64(1))
+    (src >> r) & wmask
+  } | {
+    lshift: u64 = u64(64) - r
+    width: u64 = s + u64(1)
+    wmask: u64 = (u64(1) << width) - u64(1)
+    (src & wmask) << lshift
+  }
+}
+
+eval_ubfm32: (src: u32, immr: u8, imms: u8): u32 {
+  r: u32 = u32(immr & u8(31))
+  s: u32 = u32(imms & u8(31))
+  s >= r ? {
+    width: u32 = s - r + u32(1)
+    wmask: u32 = width == u32(32) ? ^u32(0) | ((u32(1) << width) - u32(1))
+    (src >> r) & wmask
+  } | {
+    lshift: u32 = u32(32) - r
+    width: u32 = s + u32(1)
+    wmask: u32 = (u32(1) << width) - u32(1)
+    (src & wmask) << lshift
+  }
+}
+
+eval_sbfm64: (src: u64, immr: u8, imms: u8): u64 {
+  r: u64 = u64(immr & u8(63))
+  s: u64 = u64(imms & u8(63))
+  s >= r ? {
+    width: u64 = s - r + u64(1)
+    ext: u64 = src >> r
+    width == u64(64) ? ext | {
+      sbit: u64 = u64(1) << (width - u64(1))
+      wmask: u64 = (u64(1) << width) - u64(1)
+      ((ext & wmask) ^ sbit) - sbit
+    }
+  } | {
+    lshift: u64 = u64(64) - r
+    width: u64 = s + u64(1)
+    sbit: u64 = u64(1) << (width - u64(1))
+    wmask: u64 = (u64(1) << width) - u64(1)
+    (((src & wmask) ^ sbit) - sbit) << lshift
+  }
+}
+
+eval_sbfm32: (src: u32, immr: u8, imms: u8): u32 {
+  r: u32 = u32(immr & u8(31))
+  s: u32 = u32(imms & u8(31))
+  s >= r ? {
+    width: u32 = s - r + u32(1)
+    ext: u32 = src >> r
+    width == u32(32) ? ext | {
+      sbit: u32 = u32(1) << (width - u32(1))
+      wmask: u32 = (u32(1) << width) - u32(1)
+      ((ext & wmask) ^ sbit) - sbit
+    }
+  } | {
+    lshift: u32 = u32(32) - r
+    width: u32 = s + u32(1)
+    sbit: u32 = u32(1) << (width - u32(1))
+    wmask: u32 = (u32(1) << width) - u32(1)
+    (((src & wmask) ^ sbit) - sbit) << lshift
+  }
+}
+
+eval_bfm64: (dst: u64, src: u64, immr: u8, imms: u8): u64 {
+  r: u64 = u64(immr & u8(63))
+  s: u64 = u64(imms & u8(63))
+  s >= r ? {
+    width: u64 = s - r + u64(1)
+    wmask: u64 = width == u64(64) ? ^u64(0) | ((u64(1) << width) - u64(1))
+    (dst & ^wmask) | ((src >> r) & wmask)
+  } | {
+    lshift: u64 = u64(64) - r
+    width: u64 = s + u64(1)
+    wmask: u64 = (u64(1) << width) - u64(1)
+    dmask: u64 = wmask << lshift
+    (dst & ^dmask) | ((src & wmask) << lshift)
+  }
+}
+
+eval_bfm32: (dst: u32, src: u32, immr: u8, imms: u8): u32 {
+  r: u32 = u32(immr & u8(31))
+  s: u32 = u32(imms & u8(31))
+  s >= r ? {
+    width: u32 = s - r + u32(1)
+    wmask: u32 = width == u32(32) ? ^u32(0) | ((u32(1) << width) - u32(1))
+    (dst & ^wmask) | ((src >> r) & wmask)
+  } | {
+    lshift: u32 = u32(32) - r
+    width: u32 = s + u32(1)
+    wmask: u32 = (u32(1) << width) - u32(1)
+    dmask: u32 = wmask << lshift
+    (dst & ^dmask) | ((src & wmask) << lshift)
+  }
+}
+
+// ---- Shift & extend operand helpers -----------------------------------------
+
+shift_reg64: (val: u64, shift: u8, imm6: u8): u64 {
+  k: u64 = u64(imm6 & u8(63))
+  shift == SHIFT_LSL ? (val << k) |
+  shift == SHIFT_LSR ? (val >> k) |
+  shift == SHIFT_ASR ? eval_asrv64(val, k) |
+  eval_rorv64(val, k)
+}
+
+shift_reg32: (val: u32, shift: u8, imm6: u8): u32 {
+  k: u32 = u32(imm6 & u8(31))
+  shift == SHIFT_LSL ? (val << k) |
+  shift == SHIFT_LSR ? (val >> k) |
+  shift == SHIFT_ASR ? eval_asrv32(val, k) |
+  eval_rorv32(val, k)
+}
+
+extend_reg64: (val: u64, option: u8, imm3: u8): u64 {
+  base: u64 =
+    option == EXT_UXTB ? uxt_8_64(val) |
+    option == EXT_UXTH ? uxt_16_64(val) |
+    option == EXT_UXTW ? uxt_32_64(val) |
+    option == EXT_UXTX ? val |
+    option == EXT_SXTB ? sxt_8_64(val) |
+    option == EXT_SXTH ? sxt_16_64(val) |
+    option == EXT_SXTW ? sxt_32_64(val) |
+    val
+  base << u64(imm3 & u8(7))
+}
+
+extend_reg32: (val: u32, option: u8, imm3: u8): u32 {
+  base: u32 =
+    option == EXT_UXTB ? uxt_8_32(val) |
+    option == EXT_UXTH ? uxt_16_32(val) |
+    option == EXT_SXTB ? sxt_8_32(val) |
+    option == EXT_SXTH ? sxt_16_32(val) |
+    val
+  base << u32(imm3 & u8(7))
+}
+
+// Effective memory address computation for load/store instructions.
+pub effective_addr: (st: State, insn: Insn): u64 =
+  insn ?
+  | .LoadStoreUoff(op) => read_x_sp(st, op.rn) + (u64(op.imm12) << u64(op.size & u8(3)))
+  | .LoadStoreImm9(op) => {
+      op.mode == LS_MODE_POST ? read_x_sp(st, op.rn) | (read_x_sp(st, op.rn) + sxt_9_64(u64(op.imm9)))
+    }
+  | .LoadStoreReg(op) => {
+      sh: u8 = op.scale == u8(1) ? (op.size & u8(3)) | u8(0)
+      read_x_sp(st, op.rn) + extend_reg64(read_x(st, op.rm), op.option, sh)
+    }
+  | .LoadStorePair(op) => {
+      sh: u64 = op.sf == u8(1) ? u64(3) | u64(2)
+      read_x_sp(st, op.rn) + (sxt_7_64(u64(op.imm7)) << sh)
+    }
+  | .LoadStoreExcl(op) => read_x_sp(st, op.rn)
+  | _ => u64(0)
+
+// ---- Per-class state transitions --------------------------------------------
+
+step_add_sub_reg: (st: State, op: AddSubRegOp): State {
+  op.sf == u8(1) ? {
+    lhs: u64 = read_x(st, op.rn)
+    rhs0: u64 = shift_reg64(read_x(st, op.rm), op.shift, op.imm6)
+    res: AddResult64 = op.op == OP_SUB ? add_with_carry_64(lhs, ^rhs0, u32(1)) | add_with_carry_64(lhs, rhs0, u32(0))
+    next: State = write_x(st, op.rd, res.value)
+    next.flags = op.s == u8(1) ? res.flags | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    lhs: u32 = read_w(st, op.rn)
+    rhs0: u32 = shift_reg32(read_w(st, op.rm), op.shift, op.imm6)
+    res: AddResult32 = op.op == OP_SUB ? add_with_carry_32(lhs, ^rhs0, u32(1)) | add_with_carry_32(lhs, rhs0, u32(0))
+    next: State = write_w(st, op.rd, res.value)
+    next.flags = op.s == u8(1) ? res.flags | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_add_sub_ext: (st: State, op: AddSubExtOp): State {
+  op.sf == u8(1) ? {
+    lhs: u64 = read_x_sp(st, op.rn)
+    rhs0: u64 = extend_reg64(read_x(st, op.rm), op.option, op.imm3)
+    res: AddResult64 = op.op == OP_SUB ? add_with_carry_64(lhs, ^rhs0, u32(1)) | add_with_carry_64(lhs, rhs0, u32(0))
+    next: State = op.s == u8(1) ? write_x(st, op.rd, res.value) | write_x_sp(st, op.rd, res.value)
+    next.flags = op.s == u8(1) ? res.flags | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    lhs: u32 = read_w_sp(st, op.rn)
+    rhs0: u32 = extend_reg32(read_w(st, op.rm), op.option, op.imm3)
+    res: AddResult32 = op.op == OP_SUB ? add_with_carry_32(lhs, ^rhs0, u32(1)) | add_with_carry_32(lhs, rhs0, u32(0))
+    next: State = op.s == u8(1) ? write_w(st, op.rd, res.value) | write_w_sp(st, op.rd, res.value)
+    next.flags = op.s == u8(1) ? res.flags | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_logical_reg: (st: State, op: LogicalRegOp): State {
+  op.sf == u8(1) ? {
+    lhs: u64 = read_x(st, op.rn)
+    shifted: u64 = shift_reg64(read_x(st, op.rm), op.shift, op.imm6)
+    rhs: u64 = op.n == u8(1) ? ^shifted | shifted
+    val: u64 =
+      op.opc == LOG_ORR ? (lhs | rhs) |
+      op.opc == LOG_EOR ? (lhs ^ rhs) |
+      (lhs & rhs)
+    next: State = write_x(st, op.rd, val)
+    next.flags = op.opc == LOG_ANDS ? Flags {
+      n: u32_trunc_u64(val >> u64(63)),
+      z: val == u64(0) ? u32(1) | u32(0),
+      c: u32(0),
+      v: u32(0)
+    } | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    lhs: u32 = read_w(st, op.rn)
+    shifted: u32 = shift_reg32(read_w(st, op.rm), op.shift, op.imm6)
+    rhs: u32 = op.n == u8(1) ? ^shifted | shifted
+    val: u32 =
+      op.opc == LOG_ORR ? (lhs | rhs) |
+      op.opc == LOG_EOR ? (lhs ^ rhs) |
+      (lhs & rhs)
+    next: State = write_w(st, op.rd, val)
+    next.flags = op.opc == LOG_ANDS ? Flags {
+      n: val >> u32(31),
+      z: val == u32(0) ? u32(1) | u32(0),
+      c: u32(0),
+      v: u32(0)
+    } | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_dp2src: (st: State, op: Dp2SrcOp): State {
+  op.sf == u8(1) ? {
+    a: u64 = read_x(st, op.rn)
+    b: u64 = read_x(st, op.rm)
+    val: u64 =
+      op.opcode == DP2_UDIV ? eval_udiv64(a, b) |
+      op.opcode == DP2_SDIV ? eval_sdiv64(a, b) |
+      op.opcode == DP2_LSLV ? eval_lslv64(a, b) |
+      op.opcode == DP2_LSRV ? eval_lsrv64(a, b) |
+      op.opcode == DP2_ASRV ? eval_asrv64(a, b) |
+      eval_rorv64(a, b)
+    next: State = write_x(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    a: u32 = read_w(st, op.rn)
+    b: u32 = read_w(st, op.rm)
+    val: u32 =
+      op.opcode == DP2_UDIV ? eval_udiv32(a, b) |
+      op.opcode == DP2_SDIV ? eval_sdiv32(a, b) |
+      op.opcode == DP2_LSLV ? eval_lslv32(a, b) |
+      op.opcode == DP2_LSRV ? eval_lsrv32(a, b) |
+      op.opcode == DP2_ASRV ? eval_asrv32(a, b) |
+      eval_rorv32(a, b)
+    next: State = write_w(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_dp1src: (st: State, op: Dp1SrcOp): State {
+  op.sf == u8(1) ? {
+    a: u64 = read_x(st, op.rn)
+    val: u64 =
+      op.opcode == DP1_RBIT ? eval_rbit64(a) |
+      op.opcode == DP1_REV16 ? eval_rev16_64(a) |
+      op.opcode == DP1_REV32 ? eval_rev32_64(a) |
+      op.opcode == DP1_REV64 ? eval_rev64(a) |
+      op.opcode == DP1_CLZ ? eval_clz64(a) |
+      eval_cls64(a)
+    next: State = write_x(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    a: u32 = read_w(st, op.rn)
+    val: u32 =
+      op.opcode == DP1_RBIT ? eval_rbit32(a) |
+      op.opcode == DP1_REV16 ? eval_rev16_32(a) |
+      op.opcode == DP1_REV32 ? eval_rev32(a) |
+      op.opcode == DP1_CLZ ? eval_clz32(a) |
+      eval_cls32(a)
+    next: State = write_w(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_dp3src: (st: State, op: Dp3SrcOp): State {
+  op.sf == u8(1) ? {
+    rn: u64 = read_x(st, op.rn)
+    rm: u64 = read_x(st, op.rm)
+    ra: u64 = read_x(st, op.ra)
+    val: u64 =
+      op.op31 == DP3_MADD_SUB ? (op.o0 == u8(1) ? eval_msub64(rn, rm, ra) | eval_madd64(rn, rm, ra)) |
+      op.op31 == DP3_SMADDL_SUBL ? {
+        prod: u64 = sxt_32_64(rn) * sxt_32_64(rm)
+        op.o0 == u8(1) ? (ra - prod) | (ra + prod)
+      } |
+      op.op31 == DP3_UMADDL_SUBL ? {
+        prod: u64 = uxt_32_64(rn) * uxt_32_64(rm)
+        op.o0 == u8(1) ? (ra - prod) | (ra + prod)
+      } |
+      op.op31 == DP3_SMULH ? eval_smulh64(rn, rm) |
+      eval_umulh64(rn, rm)
+    next: State = write_x(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    rn: u32 = read_w(st, op.rn)
+    rm: u32 = read_w(st, op.rm)
+    ra: u32 = read_w(st, op.ra)
+    val: u32 = op.o0 == u8(1) ? eval_msub32(rn, rm, ra) | eval_madd32(rn, rm, ra)
+    next: State = write_w(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_add_sub_imm: (st: State, op: AddSubImmOp): State {
+  op.sf == u8(1) ? {
+    lhs: u64 = read_x_sp(st, op.rn)
+    imm: u64 = op.sh == u8(1) ? (u64(op.imm12) << u64(12)) | u64(op.imm12)
+    res: AddResult64 = op.op == OP_SUB ? add_with_carry_64(lhs, ^imm, u32(1)) | add_with_carry_64(lhs, imm, u32(0))
+    next: State = op.s == u8(1) ? write_x(st, op.rd, res.value) | write_x_sp(st, op.rd, res.value)
+    next.flags = op.s == u8(1) ? res.flags | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    lhs: u32 = read_w_sp(st, op.rn)
+    imm: u32 = op.sh == u8(1) ? (u32(op.imm12) << u32(12)) | u32(op.imm12)
+    res: AddResult32 = op.op == OP_SUB ? add_with_carry_32(lhs, ^imm, u32(1)) | add_with_carry_32(lhs, imm, u32(0))
+    next: State = op.s == u8(1) ? write_w(st, op.rd, res.value) | write_w_sp(st, op.rd, res.value)
+    next.flags = op.s == u8(1) ? res.flags | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_logical_imm: (st: State, op: LogicalImmOp): State {
+  imm64: u64 = decode_bitmask(op.sf, op.n, op.immr, op.imms)
+  op.sf == u8(1) ? {
+    lhs: u64 = read_x(st, op.rn)
+    val: u64 =
+      op.opc == LOG_ORR ? (lhs | imm64) |
+      op.opc == LOG_EOR ? (lhs ^ imm64) |
+      (lhs & imm64)
+    next: State = op.opc == LOG_ANDS ? write_x(st, op.rd, val) | write_x_sp(st, op.rd, val)
+    next.flags = op.opc == LOG_ANDS ? Flags {
+      n: u32_trunc_u64(val >> u64(63)),
+      z: val == u64(0) ? u32(1) | u32(0),
+      c: u32(0),
+      v: u32(0)
+    } | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    lhs: u32 = read_w(st, op.rn)
+    imm32: u32 = u32_trunc_u64(imm64)
+    val: u32 =
+      op.opc == LOG_ORR ? (lhs | imm32) |
+      op.opc == LOG_EOR ? (lhs ^ imm32) |
+      (lhs & imm32)
+    next: State = op.opc == LOG_ANDS ? write_w(st, op.rd, val) | write_w_sp(st, op.rd, val)
+    next.flags = op.opc == LOG_ANDS ? Flags {
+      n: val >> u32(31),
+      z: val == u32(0) ? u32(1) | u32(0),
+      c: u32(0),
+      v: u32(0)
+    } | st.flags
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_move_wide: (st: State, op: MoveWideOp): State {
+  op.sf == u8(1) ? {
+    val: u64 =
+      op.opc == MOV_Z ? eval_movz64(op.imm16, op.hw) |
+      op.opc == MOV_N ? eval_movn64(op.imm16, op.hw) |
+      eval_movk64(read_x(st, op.rd), op.imm16, op.hw)
+    next: State = write_x(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    val: u32 =
+      op.opc == MOV_Z ? eval_movz32(op.imm16, op.hw) |
+      op.opc == MOV_N ? eval_movn32(op.imm16, op.hw) |
+      eval_movk32(read_w(st, op.rd), op.imm16, op.hw)
+    next: State = write_w(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_bitfield: (st: State, op: BitfieldOp): State {
+  op.sf == u8(1) ? {
+    src: u64 = read_x(st, op.rn)
+    val: u64 =
+      op.opc == BFM_U ? eval_ubfm64(src, op.immr, op.imms) |
+      op.opc == BFM_S ? eval_sbfm64(src, op.immr, op.imms) |
+      eval_bfm64(read_x(st, op.rd), src, op.immr, op.imms)
+    next: State = write_x(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    src: u32 = read_w(st, op.rn)
+    val: u32 =
+      op.opc == BFM_U ? eval_ubfm32(src, op.immr, op.imms) |
+      op.opc == BFM_S ? eval_sbfm32(src, op.immr, op.imms) |
+      eval_bfm32(read_w(st, op.rd), src, op.immr, op.imms)
+    next: State = write_w(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_extract: (st: State, op: ExtractOp): State {
+  op.sf == u8(1) ? {
+    next: State = write_x(st, op.rd, eval_extr64(read_x(st, op.rn), read_x(st, op.rm), op.imms))
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    next: State = write_w(st, op.rd, eval_extr32(read_w(st, op.rn), read_w(st, op.rm), op.imms))
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_cond_sel: (st: State, op: CondSelOp): State {
+  take: Bool = cond_holds(op.cond, st.flags)
+  op.sf == u8(1) ? {
+    a: u64 = read_x(st, op.rn)
+    b: u64 = read_x(st, op.rm)
+    val: u64 =
+      op.op == u8(0) ? (op.op2 == u8(0) ? eval_csel64(a, b, take) | eval_csinc64(a, b, take)) |
+      (op.op2 == u8(0) ? eval_csinv64(a, b, take) | eval_csneg64(a, b, take))
+    next: State = write_x(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  } | {
+    a: u32 = read_w(st, op.rn)
+    b: u32 = read_w(st, op.rm)
+    val: u32 =
+      op.op == u8(0) ? (op.op2 == u8(0) ? eval_csel32(a, b, take) | eval_csinc32(a, b, take)) |
+      (op.op2 == u8(0) ? eval_csinv32(a, b, take) | eval_csneg32(a, b, take))
+    next: State = write_w(st, op.rd, val)
+    next.pc = st.pc + u64(4)
+    next
+  }
+}
+
+step_cond_cmp: (st: State, op: CondCmpOp): State {
+  take: Bool = cond_holds(op.cond, st.flags)
+  new_flags: Flags = !take ? flags_from_nzcv(op.nzcv) | (
+    op.sf == u8(1) ? {
+      lhs: u64 = read_x(st, op.rn)
+      rhs: u64 = op.is_imm == u8(1) ? u64(op.rm_imm5) | read_x(st, op.rm_imm5)
+      op.op == u8(1) ? add_with_carry_64(lhs, ^rhs, u32(1)).flags | add_with_carry_64(lhs, rhs, u32(0)).flags
+    } | {
+      lhs: u32 = read_w(st, op.rn)
+      rhs: u32 = op.is_imm == u8(1) ? u32(op.rm_imm5) | read_w(st, op.rm_imm5)
+      op.op == u8(1) ? add_with_carry_32(lhs, ^rhs, u32(1)).flags | add_with_carry_32(lhs, rhs, u32(0)).flags
+    }
+  )
+  next: State = st
+  next.flags = new_flags
+  next.pc = st.pc + u64(4)
+  next
+}
+
+// ---- Unified architectural scalar step & encoded-word step (E4b) ------------
+
+pub step_scalar: (st: State, insn: Insn): State =
+  insn ?
+  | .AddSubReg(op) => step_add_sub_reg(st, op)
+  | .AddSubExt(op) => step_add_sub_ext(st, op)
+  | .LogicalReg(op) => step_logical_reg(st, op)
+  | .Dp2Src(op) => step_dp2src(st, op)
+  | .Dp1Src(op) => step_dp1src(st, op)
+  | .Dp3Src(op) => step_dp3src(st, op)
+  | .AddSubImm(op) => step_add_sub_imm(st, op)
+  | .LogicalImm(op) => step_logical_imm(st, op)
+  | .MoveWide(op) => step_move_wide(st, op)
+  | .Bitfield(op) => step_bitfield(st, op)
+  | .Extract(op) => step_extract(st, op)
+  | .CondSel(op) => step_cond_sel(st, op)
+  | .CondCmp(op) => step_cond_cmp(st, op)
+  | .PcRel(op) => {
+      val: u64 = op.is_page == u8(1) ? eval_adrp(st.pc, op.imm21) | eval_adr(st.pc, op.imm21)
+      next: State = write_x(st, op.rd, val)
+      next.pc = st.pc + u64(4)
+      next
+    }
+  | .BranchImm(op) => {
+      target: u64 = st.pc + (sxt_26_64(u64(op.imm26)) << u64(2))
+      next: State = op.is_link == u8(1) ? write_x(st, REG_LR, st.pc + u64(4)) | st
+      next.pc = target
+      next
+    }
+  | .BranchCond(op) => {
+      next: State = st
+      next.pc = eval_b_cond(st.pc, op.imm19, op.cond, st.flags)
+      next
+    }
+  | .CompareBranch(op) => {
+      next: State = st
+      next.pc = op.is_nz == u8(1)
+        ? eval_cbnz(st.pc, read_x(st, op.rt), op.sf, op.imm19)
+        | eval_cbz(st.pc, read_x(st, op.rt), op.sf, op.imm19)
+      next
+    }
+  | .TestBranch(op) => {
+      next: State = st
+      next.pc = op.is_nz == u8(1)
+        ? eval_tbnz(st.pc, read_x(st, op.rt), op.bit_pos, op.imm14)
+        | eval_tbz(st.pc, read_x(st, op.rt), op.bit_pos, op.imm14)
+      next
+    }
+  | .BranchReg(op) => {
+      target: u64 = read_x(st, op.rn)
+      next: State = op.opc == BREG_BLR ? write_x(st, REG_LR, st.pc + u64(4)) | st
+      next.pc = target
+      next
+    }
+  | .Exception(op) => {
+      next: State = st
+      next.pc = op.is_brk == u8(1) ? st.pc | (st.pc + u64(4))
+      next
+    }
+  | .Nop => {
+      next: State = st
+      next.pc = st.pc + u64(4)
+      next
+    }
+  | .Barrier(_) => {
+      next: State = st
+      next.pc = st.pc + u64(4)
+      next
+    }
+  | .LoadStoreImm9(op) => {
+      wb: Bool = op.mode == LS_MODE_POST || op.mode == LS_MODE_PRE
+      next: State = wb ? write_x_sp(st, op.rn, read_x_sp(st, op.rn) + sxt_9_64(u64(op.imm9))) | st
+      next.pc = st.pc + u64(4)
+      next
+    }
+  | _ => {
+      next: State = st
+      next.pc = st.pc + u64(4)
+      next
+    }
+
+// Encoded-word execution (E4b): decode a 32-bit machine word and step architectural state.
+pub step_word: (st: State, word: u32): StepResult =
+  decode(word) ?
+  | .Ok(insn) => StepResult.Ok(step_scalar(st, insn))
+  | .Unknown => StepResult.Unknown
+
+// Helper for straight-line encoded-word execution in theorems and harnesses:
+// advances state when word decodes, returns unchanged state on unknown word.
+pub step_word_or_keep: (st: State, word: u32): State =
+  step_word(st, word) ?
+  | .Ok(next) => next
+  | .Unknown => st

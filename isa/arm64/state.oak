@@ -1,0 +1,613 @@
+// Architectural user-level state, condition evaluation, bit-width helpers,
+// and the A64 instruction ADT for Oak's native ARMv8-A A64 instruction model.
+package arm64
+
+// ---- Architectural register & condition constants ---------------------------
+
+pub REG_LR: u8 = u8(30)
+pub REG_XZR: u8 = u8(31)
+pub REG_SP: u8 = u8(31)
+
+// A64 4-bit condition codes (cond[3:0]).
+pub COND_EQ: u8 = u8(0)
+pub COND_NE: u8 = u8(1)
+pub COND_CS: u8 = u8(2)
+pub COND_HS: u8 = u8(2)
+pub COND_CC: u8 = u8(3)
+pub COND_LO: u8 = u8(3)
+pub COND_MI: u8 = u8(4)
+pub COND_PL: u8 = u8(5)
+pub COND_VS: u8 = u8(6)
+pub COND_VC: u8 = u8(7)
+pub COND_HI: u8 = u8(8)
+pub COND_LS: u8 = u8(9)
+pub COND_GE: u8 = u8(10)
+pub COND_LT: u8 = u8(11)
+pub COND_GT: u8 = u8(12)
+pub COND_LE: u8 = u8(13)
+pub COND_AL: u8 = u8(14)
+pub COND_NV: u8 = u8(15)
+
+// Shift kinds (2-bit shift field).
+pub SHIFT_LSL: u8 = u8(0)
+pub SHIFT_LSR: u8 = u8(1)
+pub SHIFT_ASR: u8 = u8(2)
+pub SHIFT_ROR: u8 = u8(3)
+
+// Extend kinds (3-bit option field for extended register add/sub and reg-offset mem).
+pub EXT_UXTB: u8 = u8(0)
+pub EXT_UXTH: u8 = u8(1)
+pub EXT_UXTW: u8 = u8(2)
+pub EXT_UXTX: u8 = u8(3)
+pub EXT_SXTB: u8 = u8(4)
+pub EXT_SXTH: u8 = u8(5)
+pub EXT_SXTW: u8 = u8(6)
+pub EXT_SXTX: u8 = u8(7)
+
+// Data-processing opcode selectors.
+pub OP_ADD: u8 = u8(0)
+pub OP_SUB: u8 = u8(1)
+
+pub LOG_AND: u8 = u8(0)
+pub LOG_ORR: u8 = u8(1)
+pub LOG_EOR: u8 = u8(2)
+pub LOG_ANDS: u8 = u8(3)
+
+pub MOV_N: u8 = u8(0)
+pub MOV_Z: u8 = u8(2)
+pub MOV_K: u8 = u8(3)
+
+pub BFM_S: u8 = u8(0)
+pub BFM_B: u8 = u8(1)
+pub BFM_U: u8 = u8(2)
+
+pub DP2_UDIV: u8 = u8(2)
+pub DP2_SDIV: u8 = u8(3)
+pub DP2_LSLV: u8 = u8(8)
+pub DP2_LSRV: u8 = u8(9)
+pub DP2_ASRV: u8 = u8(10)
+pub DP2_RORV: u8 = u8(11)
+
+pub DP1_RBIT: u8 = u8(0)
+pub DP1_REV16: u8 = u8(1)
+pub DP1_REV32: u8 = u8(2)
+pub DP1_REV64: u8 = u8(3)
+pub DP1_CLZ: u8 = u8(4)
+pub DP1_CLS: u8 = u8(5)
+
+pub DP3_MADD_SUB: u8 = u8(0)
+pub DP3_SMADDL_SUBL: u8 = u8(1)
+pub DP3_SMULH: u8 = u8(2)
+pub DP3_UMADDL_SUBL: u8 = u8(5)
+pub DP3_UMULH: u8 = u8(6)
+
+pub BREG_BR: u8 = u8(0)
+pub BREG_BLR: u8 = u8(1)
+pub BREG_RET: u8 = u8(2)
+
+pub LS_SIZE_B: u8 = u8(0)
+pub LS_SIZE_H: u8 = u8(1)
+pub LS_SIZE_W: u8 = u8(2)
+pub LS_SIZE_X: u8 = u8(3)
+
+pub LS_OPC_STR: u8 = u8(0)
+pub LS_OPC_LDR: u8 = u8(1)
+pub LS_OPC_LDRS64: u8 = u8(2)
+pub LS_OPC_LDRS32: u8 = u8(3)
+
+pub LS_MODE_UNSCALED: u8 = u8(0)
+pub LS_MODE_POST: u8 = u8(1)
+pub LS_MODE_PRE: u8 = u8(3)
+
+// DMB barrier options (4-bit CRm).
+pub DMB_ISHLD: u8 = u8(9)
+pub DMB_ISHST: u8 = u8(10)
+pub DMB_ISH: u8 = u8(11)
+pub DMB_SY: u8 = u8(15)
+
+// ---- Architectural state types ----------------------------------------------
+
+// NZCV condition flags (each normalized to 0 or 1).
+pub Flags: type = struct { n: u32, z: u32, c: u32, v: u32 }
+
+// 4-bit A64 condition code (0..15).
+pub Cond: type = u8 where value < u8(16)
+
+// 5-bit general register index (0..30 = X0..X30, 31 = XZR or SP per instruction).
+pub Reg: type = u8 where value < u8(32)
+
+// User-level integer architectural state: X0..X30, SP, PC, NZCV.
+pub State: type = struct { x: [31]u64, sp: u64, pc: u64, flags: Flags }
+
+// Flag-producing addition/subtraction results.
+pub AddResult64: type = struct { value: u64, flags: Flags }
+pub AddResult32: type = struct { value: u32, flags: Flags }
+
+pub zero_flags: (): Flags = Flags { n: u32(0), z: u32(0), c: u32(0), v: u32(0) }
+
+pub zero_state: (): State {
+  regs: [31]u64
+  State { x: regs, sp: u64(0), pc: u64(0), flags: zero_flags() }
+}
+
+pub flags_from_nzcv: (nzcv: u8): Flags = Flags {
+  n: u32((nzcv >> u8(3)) & u8(1)),
+  z: u32((nzcv >> u8(2)) & u8(1)),
+  c: u32((nzcv >> u8(1)) & u8(1)),
+  v: u32(nzcv & u8(1))
+}
+
+pub flags_to_nzcv: (f: Flags): u8 {
+  n: u8 = f.n != u32(0) ? u8(8) | u8(0)
+  z: u8 = f.z != u32(0) ? u8(4) | u8(0)
+  c: u8 = f.c != u32(0) ? u8(2) | u8(0)
+  v: u8 = f.v != u32(0) ? u8(1) | u8(0)
+  n | z | c | v
+}
+
+// ARMv8-A ConditionHolds(cond[3:0]).
+// Condition 1111 (NV) evaluates to true (not inverted from AL).
+pub cond_holds: (cond: u8, f: Flags): Bool {
+  c4: u8 = cond & u8(15)
+  n: Bool = f.n != u32(0)
+  z: Bool = f.z != u32(0)
+  c: Bool = f.c != u32(0)
+  v: Bool = f.v != u32(0)
+  hi3: u8 = c4 >> u8(1)
+  base: Bool =
+    hi3 == u8(0) ? z |
+    hi3 == u8(1) ? c |
+    hi3 == u8(2) ? n |
+    hi3 == u8(3) ? v |
+    hi3 == u8(4) ? (c && !z) |
+    hi3 == u8(5) ? (n == v) |
+    hi3 == u8(6) ? (!z && (n == v)) |
+    true
+  invert: Bool = (c4 & u8(1)) == u8(1) && c4 != u8(15)
+  invert ? !base | base
+}
+
+// ---- AddWithCarry (64-bit & 32-bit) -----------------------------------------
+
+pub add_with_carry_64: (x: u64, y: u64, carry_in: u32): AddResult64 {
+  ci: u64 = (carry_in & u32(1)) != u32(0) ? u64(1) | u64(0)
+  partial: u64 = x + y
+  res: u64 = partial + ci
+  c_out: Bool = partial < x || res < ci
+  sx: u64 = x >> u64(63)
+  sy: u64 = y >> u64(63)
+  sr: u64 = res >> u64(63)
+  v_out: Bool = sx == sy && sr != sx
+  AddResult64 {
+    value: res,
+    flags: Flags {
+      n: u32_trunc_u64(sr),
+      z: res == u64(0) ? u32(1) | u32(0),
+      c: c_out ? u32(1) | u32(0),
+      v: v_out ? u32(1) | u32(0)
+    }
+  }
+}
+
+pub add_with_carry_32: (x: u32, y: u32, carry_in: u32): AddResult32 {
+  ci: u32 = (carry_in & u32(1)) != u32(0) ? u32(1) | u32(0)
+  partial: u32 = x + y
+  res: u32 = partial + ci
+  c_out: Bool = partial < x || res < ci
+  sx: u32 = x >> u32(31)
+  sy: u32 = y >> u32(31)
+  sr: u32 = res >> u32(31)
+  v_out: Bool = sx == sy && sr != sx
+  AddResult32 {
+    value: res,
+    flags: Flags {
+      n: sr,
+      z: res == u32(0) ? u32(1) | u32(0),
+      c: c_out ? u32(1) | u32(0),
+      v: v_out ? u32(1) | u32(0)
+    }
+  }
+}
+
+// ---- Sign-extension & zero-extension helpers --------------------------------
+
+pub uxt_8_64: (x: u64): u64 = x & u64(0xFF)
+pub uxt_16_64: (x: u64): u64 = x & u64(0xFFFF)
+pub uxt_32_64: (x: u64): u64 = x & u64(0xFFFFFFFF)
+
+pub uxt_8_32: (x: u32): u32 = x & u32(0xFF)
+pub uxt_16_32: (x: u32): u32 = x & u32(0xFFFF)
+
+pub sxt_7_64: (x: u64): u64 = ((x & u64(0x7F)) ^ u64(0x40)) - u64(0x40)
+pub sxt_8_64: (x: u64): u64 = ((x & u64(0xFF)) ^ u64(0x80)) - u64(0x80)
+pub sxt_9_64: (x: u64): u64 = ((x & u64(0x1FF)) ^ u64(0x100)) - u64(0x100)
+pub sxt_14_64: (x: u64): u64 = ((x & u64(0x3FFF)) ^ u64(0x2000)) - u64(0x2000)
+pub sxt_16_64: (x: u64): u64 = ((x & u64(0xFFFF)) ^ u64(0x8000)) - u64(0x8000)
+pub sxt_19_64: (x: u64): u64 = ((x & u64(0x7FFFF)) ^ u64(0x40000)) - u64(0x40000)
+pub sxt_21_64: (x: u64): u64 = ((x & u64(0x1FFFFF)) ^ u64(0x100000)) - u64(0x100000)
+pub sxt_26_64: (x: u64): u64 = ((x & u64(0x3FFFFFF)) ^ u64(0x2000000)) - u64(0x2000000)
+pub sxt_32_64: (x: u64): u64 = ((x & u64(0xFFFFFFFF)) ^ u64(0x80000000)) - u64(0x80000000)
+
+pub sxt_8_32: (x: u32): u32 = ((x & u32(0xFF)) ^ u32(0x80)) - u32(0x80)
+pub sxt_16_32: (x: u32): u32 = ((x & u32(0xFFFF)) ^ u32(0x8000)) - u32(0x8000)
+
+// ---- Register-file accessors (total, trap-free, branchless array write) -----
+
+pub read_x: (st: State, r: u8): u64 {
+  idx: u32 = u32(r & u8(31))
+  is_zr: Bool = idx == u32(31)
+  slot: u32 = is_zr ? u32(0) | idx
+  is_zr ? u64(0) | st.x[slot]
+}
+
+pub read_x_sp: (st: State, r: u8): u64 {
+  idx: u32 = u32(r & u8(31))
+  is_sp: Bool = idx == u32(31)
+  slot: u32 = is_sp ? u32(0) | idx
+  is_sp ? st.sp | st.x[slot]
+}
+
+pub read_w: (st: State, r: u8): u32 = u32_trunc_u64(read_x(st, r))
+
+pub read_w_sp: (st: State, r: u8): u32 = u32_trunc_u64(read_x_sp(st, r))
+
+pub write_x: (st: State, r: u8, val: u64): State {
+  idx: u32 = u32(r & u8(31))
+  is_zr: Bool = idx == u32(31)
+  slot: u32 = is_zr ? u32(0) | idx
+  next: State = st
+  next.x[slot] = is_zr ? st.x[u32(0)] | val
+  next
+}
+
+pub write_x_sp: (st: State, r: u8, val: u64): State {
+  idx: u32 = u32(r & u8(31))
+  is_sp: Bool = idx == u32(31)
+  slot: u32 = is_sp ? u32(0) | idx
+  next: State = st
+  next.x[slot] = is_sp ? st.x[u32(0)] | val
+  next.sp = is_sp ? val | st.sp
+  next
+}
+
+// Architectural A64 rule: writing a 32-bit W register zero-extends to 64 bits.
+pub write_w: (st: State, r: u8, val: u32): State = write_x(st, r, u64(val))
+
+pub write_w_sp: (st: State, r: u8, val: u32): State = write_x_sp(st, r, u64(val))
+
+// ---- A64 Instruction Payload Structs ----------------------------------------
+
+pub AddSubRegOp: type = struct { sf: u8, op: u8, s: u8, shift: u8, rm: u8, imm6: u8, rn: u8, rd: u8 }
+pub AddSubExtOp: type = struct { sf: u8, op: u8, s: u8, rm: u8, option: u8, imm3: u8, rn: u8, rd: u8 }
+pub LogicalRegOp: type = struct { sf: u8, opc: u8, shift: u8, n: u8, rm: u8, imm6: u8, rn: u8, rd: u8 }
+pub Dp2SrcOp: type = struct { sf: u8, opcode: u8, rm: u8, rn: u8, rd: u8 }
+pub Dp1SrcOp: type = struct { sf: u8, opcode: u8, rn: u8, rd: u8 }
+pub Dp3SrcOp: type = struct { sf: u8, op31: u8, o0: u8, rm: u8, ra: u8, rn: u8, rd: u8 }
+
+pub AddSubImmOp: type = struct { sf: u8, op: u8, s: u8, sh: u8, imm12: u16, rn: u8, rd: u8 }
+pub LogicalImmOp: type = struct { sf: u8, opc: u8, n: u8, immr: u8, imms: u8, rn: u8, rd: u8 }
+pub MoveWideOp: type = struct { sf: u8, opc: u8, hw: u8, imm16: u16, rd: u8 }
+pub BitfieldOp: type = struct { sf: u8, opc: u8, immr: u8, imms: u8, rn: u8, rd: u8 }
+pub ExtractOp: type = struct { sf: u8, rm: u8, imms: u8, rn: u8, rd: u8 }
+
+pub CondSelOp: type = struct { sf: u8, op: u8, op2: u8, rm: u8, cond: u8, rn: u8, rd: u8 }
+pub CondCmpOp: type = struct { sf: u8, op: u8, is_imm: u8, rm_imm5: u8, cond: u8, rn: u8, nzcv: u8 }
+
+pub PcRelOp: type = struct { is_page: u8, imm21: u32, rd: u8 }
+pub BranchImmOp: type = struct { is_link: u8, imm26: u32 }
+pub BranchCondOp: type = struct { imm19: u32, cond: u8 }
+pub CompareBranchOp: type = struct { sf: u8, is_nz: u8, imm19: u32, rt: u8 }
+pub TestBranchOp: type = struct { is_nz: u8, bit_pos: u8, imm14: u16, rt: u8 }
+pub BranchRegOp: type = struct { opc: u8, rn: u8 }
+pub ExceptionOp: type = struct { is_brk: u8, imm16: u16 }
+pub BarrierOp: type = struct { crm: u8 }
+
+pub LoadStoreUoffOp: type = struct { size: u8, opc: u8, imm12: u16, rn: u8, rt: u8 }
+pub LoadStoreImm9Op: type = struct { size: u8, opc: u8, mode: u8, imm9: u16, rn: u8, rt: u8 }
+pub LoadStoreRegOp: type = struct { size: u8, opc: u8, rm: u8, option: u8, scale: u8, rn: u8, rt: u8 }
+pub LoadStorePairOp: type = struct { sf: u8, is_load: u8, imm7: u8, rt2: u8, rn: u8, rt: u8 }
+pub LoadStoreExclOp: type = struct { sf: u8, o2: u8, is_load: u8, o0: u8, rs: u8, rn: u8, rt: u8 }
+
+// ---- Algebraic A64 Instruction ADT (27 pairwise-disjoint encoding classes) --
+
+pub Insn: type =
+  | AddSubReg: AddSubRegOp
+  | AddSubExt: AddSubExtOp
+  | LogicalReg: LogicalRegOp
+  | Dp2Src: Dp2SrcOp
+  | Dp1Src: Dp1SrcOp
+  | Dp3Src: Dp3SrcOp
+  | AddSubImm: AddSubImmOp
+  | LogicalImm: LogicalImmOp
+  | MoveWide: MoveWideOp
+  | Bitfield: BitfieldOp
+  | Extract: ExtractOp
+  | CondSel: CondSelOp
+  | CondCmp: CondCmpOp
+  | PcRel: PcRelOp
+  | BranchImm: BranchImmOp
+  | BranchCond: BranchCondOp
+  | CompareBranch: CompareBranchOp
+  | TestBranch: TestBranchOp
+  | BranchReg: BranchRegOp
+  | Exception: ExceptionOp
+  | Nop
+  | Barrier: BarrierOp
+  | LoadStoreUoff: LoadStoreUoffOp
+  | LoadStoreImm9: LoadStoreImm9Op
+  | LoadStoreReg: LoadStoreRegOp
+  | LoadStorePair: LoadStorePairOp
+  | LoadStoreExcl: LoadStoreExclOp
+
+pub DecodeResult: type =
+  | Ok: Insn
+  | Unknown
+
+pub StepResult: type =
+  | Ok: State
+  | Unknown
+
+// ---- Named instruction constructors (one per canonical A64 mnemonic) --------
+
+// Data-processing (register): ADD / ADDS / SUB / SUBS (shifted register)
+pub insn_add: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.AddSubReg(AddSubRegOp { sf: sf, op: OP_ADD, s: u8(0), shift: shift, rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_adds: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.AddSubReg(AddSubRegOp { sf: sf, op: OP_ADD, s: u8(1), shift: shift, rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_sub: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.AddSubReg(AddSubRegOp { sf: sf, op: OP_SUB, s: u8(0), shift: shift, rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_subs: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.AddSubReg(AddSubRegOp { sf: sf, op: OP_SUB, s: u8(1), shift: shift, rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+// Data-processing (register): ADD / ADDS / SUB / SUBS (extended register)
+pub insn_add_ext: (sf: u8, rd: u8, rn: u8, rm: u8, option: u8, imm3: u8): Insn =
+  Insn.AddSubExt(AddSubExtOp { sf: sf, op: OP_ADD, s: u8(0), rm: rm, option: option, imm3: imm3, rn: rn, rd: rd })
+
+pub insn_sub_ext: (sf: u8, rd: u8, rn: u8, rm: u8, option: u8, imm3: u8): Insn =
+  Insn.AddSubExt(AddSubExtOp { sf: sf, op: OP_SUB, s: u8(0), rm: rm, option: option, imm3: imm3, rn: rn, rd: rd })
+
+// Data-processing (register): logical shifted register
+pub insn_and: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.LogicalReg(LogicalRegOp { sf: sf, opc: LOG_AND, shift: shift, n: u8(0), rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_bic: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.LogicalReg(LogicalRegOp { sf: sf, opc: LOG_AND, shift: shift, n: u8(1), rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_orr: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.LogicalReg(LogicalRegOp { sf: sf, opc: LOG_ORR, shift: shift, n: u8(0), rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_orn: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.LogicalReg(LogicalRegOp { sf: sf, opc: LOG_ORR, shift: shift, n: u8(1), rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_eor: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.LogicalReg(LogicalRegOp { sf: sf, opc: LOG_EOR, shift: shift, n: u8(0), rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_eon: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.LogicalReg(LogicalRegOp { sf: sf, opc: LOG_EOR, shift: shift, n: u8(1), rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_ands: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.LogicalReg(LogicalRegOp { sf: sf, opc: LOG_ANDS, shift: shift, n: u8(0), rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+pub insn_bics: (sf: u8, rd: u8, rn: u8, rm: u8, shift: u8, imm6: u8): Insn =
+  Insn.LogicalReg(LogicalRegOp { sf: sf, opc: LOG_ANDS, shift: shift, n: u8(1), rm: rm, imm6: imm6, rn: rn, rd: rd })
+
+// Data-processing (2-source): shifts & divides
+pub insn_udiv: (sf: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Dp2Src(Dp2SrcOp { sf: sf, opcode: DP2_UDIV, rm: rm, rn: rn, rd: rd })
+
+pub insn_sdiv: (sf: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Dp2Src(Dp2SrcOp { sf: sf, opcode: DP2_SDIV, rm: rm, rn: rn, rd: rd })
+
+pub insn_lslv: (sf: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Dp2Src(Dp2SrcOp { sf: sf, opcode: DP2_LSLV, rm: rm, rn: rn, rd: rd })
+
+pub insn_lsrv: (sf: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Dp2Src(Dp2SrcOp { sf: sf, opcode: DP2_LSRV, rm: rm, rn: rn, rd: rd })
+
+pub insn_asrv: (sf: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Dp2Src(Dp2SrcOp { sf: sf, opcode: DP2_ASRV, rm: rm, rn: rn, rd: rd })
+
+pub insn_rorv: (sf: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Dp2Src(Dp2SrcOp { sf: sf, opcode: DP2_RORV, rm: rm, rn: rn, rd: rd })
+
+// Data-processing (1-source): RBIT / REV / REV32 / REV16 / CLZ / CLS
+pub insn_rbit: (sf: u8, rd: u8, rn: u8): Insn =
+  Insn.Dp1Src(Dp1SrcOp { sf: sf, opcode: DP1_RBIT, rn: rn, rd: rd })
+
+pub insn_rev16: (sf: u8, rd: u8, rn: u8): Insn =
+  Insn.Dp1Src(Dp1SrcOp { sf: sf, opcode: DP1_REV16, rn: rn, rd: rd })
+
+pub insn_rev32: (rd: u8, rn: u8): Insn =
+  Insn.Dp1Src(Dp1SrcOp { sf: u8(1), opcode: DP1_REV32, rn: rn, rd: rd })
+
+pub insn_rev: (sf: u8, rd: u8, rn: u8): Insn =
+  Insn.Dp1Src(Dp1SrcOp { sf: sf, opcode: sf == u8(1) ? DP1_REV64 | DP1_REV32, rn: rn, rd: rd })
+
+pub insn_clz: (sf: u8, rd: u8, rn: u8): Insn =
+  Insn.Dp1Src(Dp1SrcOp { sf: sf, opcode: DP1_CLZ, rn: rn, rd: rd })
+
+pub insn_cls: (sf: u8, rd: u8, rn: u8): Insn =
+  Insn.Dp1Src(Dp1SrcOp { sf: sf, opcode: DP1_CLS, rn: rn, rd: rd })
+
+// Data-processing (3-source): MADD / MSUB / MUL / MNEG / UMADDL / SMADDL / UMULH / SMULH
+pub insn_madd: (sf: u8, rd: u8, rn: u8, rm: u8, ra: u8): Insn =
+  Insn.Dp3Src(Dp3SrcOp { sf: sf, op31: DP3_MADD_SUB, o0: u8(0), rm: rm, ra: ra, rn: rn, rd: rd })
+
+pub insn_msub: (sf: u8, rd: u8, rn: u8, rm: u8, ra: u8): Insn =
+  Insn.Dp3Src(Dp3SrcOp { sf: sf, op31: DP3_MADD_SUB, o0: u8(1), rm: rm, ra: ra, rn: rn, rd: rd })
+
+pub insn_mul: (sf: u8, rd: u8, rn: u8, rm: u8): Insn =
+  insn_madd(sf, rd, rn, rm, REG_XZR)
+
+pub insn_mneg: (sf: u8, rd: u8, rn: u8, rm: u8): Insn =
+  insn_msub(sf, rd, rn, rm, REG_XZR)
+
+pub insn_umaddl: (rd: u8, rn: u8, rm: u8, ra: u8): Insn =
+  Insn.Dp3Src(Dp3SrcOp { sf: u8(1), op31: DP3_UMADDL_SUBL, o0: u8(0), rm: rm, ra: ra, rn: rn, rd: rd })
+
+pub insn_smaddl: (rd: u8, rn: u8, rm: u8, ra: u8): Insn =
+  Insn.Dp3Src(Dp3SrcOp { sf: u8(1), op31: DP3_SMADDL_SUBL, o0: u8(0), rm: rm, ra: ra, rn: rn, rd: rd })
+
+pub insn_umulh: (rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Dp3Src(Dp3SrcOp { sf: u8(1), op31: DP3_UMULH, o0: u8(0), rm: rm, ra: REG_XZR, rn: rn, rd: rd })
+
+pub insn_smulh: (rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Dp3Src(Dp3SrcOp { sf: u8(1), op31: DP3_SMULH, o0: u8(0), rm: rm, ra: REG_XZR, rn: rn, rd: rd })
+
+// Data-processing (immediate): ADDI / ADDSI / SUBI / SUBSI
+pub insn_addi: (sf: u8, rd: u8, rn: u8, imm12: u16, sh: u8): Insn =
+  Insn.AddSubImm(AddSubImmOp { sf: sf, op: OP_ADD, s: u8(0), sh: sh, imm12: imm12, rn: rn, rd: rd })
+
+pub insn_addsi: (sf: u8, rd: u8, rn: u8, imm12: u16, sh: u8): Insn =
+  Insn.AddSubImm(AddSubImmOp { sf: sf, op: OP_ADD, s: u8(1), sh: sh, imm12: imm12, rn: rn, rd: rd })
+
+pub insn_subi: (sf: u8, rd: u8, rn: u8, imm12: u16, sh: u8): Insn =
+  Insn.AddSubImm(AddSubImmOp { sf: sf, op: OP_SUB, s: u8(0), sh: sh, imm12: imm12, rn: rn, rd: rd })
+
+pub insn_subsi: (sf: u8, rd: u8, rn: u8, imm12: u16, sh: u8): Insn =
+  Insn.AddSubImm(AddSubImmOp { sf: sf, op: OP_SUB, s: u8(1), sh: sh, imm12: imm12, rn: rn, rd: rd })
+
+// Logical immediate: ANDI / ORRI / EORI / ANDSI
+pub insn_andi: (sf: u8, rd: u8, rn: u8, n: u8, immr: u8, imms: u8): Insn =
+  Insn.LogicalImm(LogicalImmOp { sf: sf, opc: LOG_AND, n: n, immr: immr, imms: imms, rn: rn, rd: rd })
+
+pub insn_orri: (sf: u8, rd: u8, rn: u8, n: u8, immr: u8, imms: u8): Insn =
+  Insn.LogicalImm(LogicalImmOp { sf: sf, opc: LOG_ORR, n: n, immr: immr, imms: imms, rn: rn, rd: rd })
+
+pub insn_eori: (sf: u8, rd: u8, rn: u8, n: u8, immr: u8, imms: u8): Insn =
+  Insn.LogicalImm(LogicalImmOp { sf: sf, opc: LOG_EOR, n: n, immr: immr, imms: imms, rn: rn, rd: rd })
+
+pub insn_andsi: (sf: u8, rd: u8, rn: u8, n: u8, immr: u8, imms: u8): Insn =
+  Insn.LogicalImm(LogicalImmOp { sf: sf, opc: LOG_ANDS, n: n, immr: immr, imms: imms, rn: rn, rd: rd })
+
+// Move wide: MOVZ / MOVN / MOVK
+pub insn_movz: (sf: u8, rd: u8, imm16: u16, hw: u8): Insn =
+  Insn.MoveWide(MoveWideOp { sf: sf, opc: MOV_Z, hw: hw, imm16: imm16, rd: rd })
+
+pub insn_movn: (sf: u8, rd: u8, imm16: u16, hw: u8): Insn =
+  Insn.MoveWide(MoveWideOp { sf: sf, opc: MOV_N, hw: hw, imm16: imm16, rd: rd })
+
+pub insn_movk: (sf: u8, rd: u8, imm16: u16, hw: u8): Insn =
+  Insn.MoveWide(MoveWideOp { sf: sf, opc: MOV_K, hw: hw, imm16: imm16, rd: rd })
+
+// Bitfield & Extract: SBFM / BFM / UBFM / EXTR
+pub insn_sbfm: (sf: u8, rd: u8, rn: u8, immr: u8, imms: u8): Insn =
+  Insn.Bitfield(BitfieldOp { sf: sf, opc: BFM_S, immr: immr, imms: imms, rn: rn, rd: rd })
+
+pub insn_bfm: (sf: u8, rd: u8, rn: u8, immr: u8, imms: u8): Insn =
+  Insn.Bitfield(BitfieldOp { sf: sf, opc: BFM_B, immr: immr, imms: imms, rn: rn, rd: rd })
+
+pub insn_ubfm: (sf: u8, rd: u8, rn: u8, immr: u8, imms: u8): Insn =
+  Insn.Bitfield(BitfieldOp { sf: sf, opc: BFM_U, immr: immr, imms: imms, rn: rn, rd: rd })
+
+pub insn_extr: (sf: u8, rd: u8, rn: u8, rm: u8, lsb: u8): Insn =
+  Insn.Extract(ExtractOp { sf: sf, rm: rm, imms: lsb, rn: rn, rd: rd })
+
+// Conditional select & compare: CSEL / CSINC / CSINV / CSNEG / CCMP / CCMN
+pub insn_csel: (sf: u8, rd: u8, rn: u8, rm: u8, cond: u8): Insn =
+  Insn.CondSel(CondSelOp { sf: sf, op: u8(0), op2: u8(0), rm: rm, cond: cond, rn: rn, rd: rd })
+
+pub insn_csinc: (sf: u8, rd: u8, rn: u8, rm: u8, cond: u8): Insn =
+  Insn.CondSel(CondSelOp { sf: sf, op: u8(0), op2: u8(1), rm: rm, cond: cond, rn: rn, rd: rd })
+
+pub insn_csinv: (sf: u8, rd: u8, rn: u8, rm: u8, cond: u8): Insn =
+  Insn.CondSel(CondSelOp { sf: sf, op: u8(1), op2: u8(0), rm: rm, cond: cond, rn: rn, rd: rd })
+
+pub insn_csneg: (sf: u8, rd: u8, rn: u8, rm: u8, cond: u8): Insn =
+  Insn.CondSel(CondSelOp { sf: sf, op: u8(1), op2: u8(1), rm: rm, cond: cond, rn: rn, rd: rd })
+
+pub insn_ccmp_reg: (sf: u8, rn: u8, rm: u8, nzcv: u8, cond: u8): Insn =
+  Insn.CondCmp(CondCmpOp { sf: sf, op: u8(1), is_imm: u8(0), rm_imm5: rm, cond: cond, rn: rn, nzcv: nzcv })
+
+pub insn_ccmn_reg: (sf: u8, rn: u8, rm: u8, nzcv: u8, cond: u8): Insn =
+  Insn.CondCmp(CondCmpOp { sf: sf, op: u8(0), is_imm: u8(0), rm_imm5: rm, cond: cond, rn: rn, nzcv: nzcv })
+
+pub insn_ccmp_imm: (sf: u8, rn: u8, imm5: u8, nzcv: u8, cond: u8): Insn =
+  Insn.CondCmp(CondCmpOp { sf: sf, op: u8(1), is_imm: u8(1), rm_imm5: imm5, cond: cond, rn: rn, nzcv: nzcv })
+
+pub insn_ccmn_imm: (sf: u8, rn: u8, imm5: u8, nzcv: u8, cond: u8): Insn =
+  Insn.CondCmp(CondCmpOp { sf: sf, op: u8(0), is_imm: u8(1), rm_imm5: imm5, cond: cond, rn: rn, nzcv: nzcv })
+
+// Branches, control & PC-relative addressing
+pub insn_adr: (rd: u8, imm21: u32): Insn =
+  Insn.PcRel(PcRelOp { is_page: u8(0), imm21: imm21, rd: rd })
+
+pub insn_adrp: (rd: u8, imm21: u32): Insn =
+  Insn.PcRel(PcRelOp { is_page: u8(1), imm21: imm21, rd: rd })
+
+pub insn_b: (imm26: u32): Insn =
+  Insn.BranchImm(BranchImmOp { is_link: u8(0), imm26: imm26 })
+
+pub insn_bl: (imm26: u32): Insn =
+  Insn.BranchImm(BranchImmOp { is_link: u8(1), imm26: imm26 })
+
+pub insn_b_cond: (imm19: u32, cond: u8): Insn =
+  Insn.BranchCond(BranchCondOp { imm19: imm19, cond: cond })
+
+pub insn_cbz: (sf: u8, rt: u8, imm19: u32): Insn =
+  Insn.CompareBranch(CompareBranchOp { sf: sf, is_nz: u8(0), imm19: imm19, rt: rt })
+
+pub insn_cbnz: (sf: u8, rt: u8, imm19: u32): Insn =
+  Insn.CompareBranch(CompareBranchOp { sf: sf, is_nz: u8(1), imm19: imm19, rt: rt })
+
+pub insn_tbz: (rt: u8, bit_pos: u8, imm14: u16): Insn =
+  Insn.TestBranch(TestBranchOp { is_nz: u8(0), bit_pos: bit_pos, imm14: imm14, rt: rt })
+
+pub insn_tbnz: (rt: u8, bit_pos: u8, imm14: u16): Insn =
+  Insn.TestBranch(TestBranchOp { is_nz: u8(1), bit_pos: bit_pos, imm14: imm14, rt: rt })
+
+pub insn_br: (rn: u8): Insn =
+  Insn.BranchReg(BranchRegOp { opc: BREG_BR, rn: rn })
+
+pub insn_blr: (rn: u8): Insn =
+  Insn.BranchReg(BranchRegOp { opc: BREG_BLR, rn: rn })
+
+pub insn_ret: (rn: u8): Insn =
+  Insn.BranchReg(BranchRegOp { opc: BREG_RET, rn: rn })
+
+pub insn_svc: (imm16: u16): Insn =
+  Insn.Exception(ExceptionOp { is_brk: u8(0), imm16: imm16 })
+
+pub insn_brk: (imm16: u16): Insn =
+  Insn.Exception(ExceptionOp { is_brk: u8(1), imm16: imm16 })
+
+pub insn_nop: (): Insn = Insn.Nop
+
+pub insn_dmb: (crm: u8): Insn = Insn.Barrier(BarrierOp { crm: crm })
+
+// Loads & stores (unsigned scaled offset, imm9, register offset, pair, ordered/exclusive)
+pub insn_ldr_uoff: (sf: u8, rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: sf == u8(1) ? LS_SIZE_X | LS_SIZE_W, opc: LS_OPC_LDR, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_str_uoff: (sf: u8, rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: sf == u8(1) ? LS_SIZE_X | LS_SIZE_W, opc: LS_OPC_STR, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_ldrb_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: LS_SIZE_B, opc: LS_OPC_LDR, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_strb_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: LS_SIZE_B, opc: LS_OPC_STR, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_ldrh_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: LS_SIZE_H, opc: LS_OPC_LDR, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_strh_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: LS_SIZE_H, opc: LS_OPC_STR, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_ldrsw_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: LS_SIZE_W, opc: LS_OPC_LDRS64, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_ldrsb_uoff: (sf: u8, rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: LS_SIZE_B, opc: sf == u8(1) ? LS_OPC_LDRS64 | LS_OPC_LDRS32, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_ldrsh_uoff: (sf: u8, rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreUoff(LoadStoreUoffOp { size: LS_SIZE_H, opc: sf == u8(1) ? LS_OPC_LDRS64 | LS_OPC_LDRS32, imm12: imm12, rn: rn, rt: rt })
+
+pub insn_stp: (sf: u8, rt: u8, rt2: u8, rn: u8, imm7: u8): Insn =
+  Insn.LoadStorePair(LoadStorePairOp { sf: sf, is_load: u8(0), imm7: imm7, rt2: rt2, rn: rn, rt: rt })
+
+pub insn_ldp: (sf: u8, rt: u8, rt2: u8, rn: u8, imm7: u8): Insn =
+  Insn.LoadStorePair(LoadStorePairOp { sf: sf, is_load: u8(1), imm7: imm7, rt2: rt2, rn: rn, rt: rt })
