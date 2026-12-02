@@ -3,6 +3,7 @@ package prove
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1005,7 +1006,10 @@ bad_inv__base: theorem () { true }
 bad_inv__step: theorem () { true }
 main: (): i32 = 0
 `
-		model, err := compiler.New().WithSource("fake_ind.oak", src).Check().Get()
+		if _, err := compiler.New().WithSource("fake_ind.oak", src).Check().Get(); err == nil || !strings.Contains(err.Error(), "OAK-M0108") {
+			t.Fatalf("check fake_ind.oak given alone: %v, want OAK-M0108 for the names it spells", err)
+		}
+		model, err := compiler.New().WithSource("fake_ind.oak", src).WithGeneratedSource().Check().Get()
 		if err != nil {
 			t.Fatalf("check fake_ind.oak: %v", err)
 		}
@@ -1048,7 +1052,18 @@ main: (): i32 = 0
 			if tc.True {
 				continue
 			}
-			model, err := compiler.New().WithSyntaxRewrite(Obligations).WithSource("battery.oak", tc.Source).Check().Get()
+			comp := compiler.New().WithSyntaxRewrite(Obligations).WithSource("battery.oak", tc.Source)
+			if tc.Go == provetest.Rejected {
+				// The front end rejects the case with the diagnostic its header names (as the rejected
+				// helper of TestSoundnessFalseTheoremBattery requires), so the sweep reaches it as a file
+				// oak itself wrote (compiler.WithGeneratedSource).
+				var diagnostics *compiler.DiagnosticError
+				if _, err := comp.Check().Get(); !errors.As(err, &diagnostics) || !strings.Contains(err.Error(), tc.Detail) {
+					t.Fatalf("check %s: %v, want a diagnostic of the front end that contains %q", tc.Name, err, tc.Detail)
+				}
+				comp = comp.WithGeneratedSource()
+			}
+			model, err := comp.Check().Get()
 			if err != nil {
 				t.Fatalf("check %s: %v", tc.Name, err)
 			}

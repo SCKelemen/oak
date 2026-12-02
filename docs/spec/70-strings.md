@@ -100,7 +100,11 @@ sixty-four-byte step, both ASCII shortcuts, the zero-padded tail — accepts
 exactly the byte lists that are `Oak.Utf8Validity.Valid`, the Table 3-7
 model this section's guarantees rest on. A program that reaches either
 spelling loads `utf8` implicitly (`compiler/modules.go`), and the runtime
-helper `oak_is_valid_utf8` is a call to the compiled validator. A bare
+helper `oak_is_valid_utf8` is a call to the compiled validator. The build
+names that function for the backend, from the loader's record of the
+library packages it took in: it is not found by its spelling, so a
+function that is merely spelled like the validator's internal name is
+never called in its place (`83-modules.md` §7). A bare
 source build has no packages and keeps the scalar C transliteration of
 the same brackets; the interpreter's builtin stays scalar as the
 reference the differential tests run against.

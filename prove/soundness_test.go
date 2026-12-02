@@ -1,6 +1,7 @@
 package prove
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -22,26 +23,61 @@ func proveWithObligations(t *testing.T, src string) map[string]Result {
 	return byName
 }
 
+// rejectedByTheFrontEnd holds a file that declares names spelled like
+// generated obligations to the front end's rejection: such a name contains
+// `__`, which no source may write, in a file that compiles alone as in a
+// package (docs/spec/83-modules.md section 7). Every name is refused where
+// the file declares it and nothing else is reported, so the prover is
+// handed no model of the file.
+func rejectedByTheFrontEnd(t *testing.T, comp compiler.Compilation, names ...string) {
+	t.Helper()
+	_, err := comp.Check().Get()
+	var rejected *compiler.DiagnosticError
+	if !errors.As(err, &rejected) {
+		t.Fatalf("check: %v, want the front end to reject the file", err)
+	}
+	for _, d := range rejected.Diagnostics {
+		if d.Code != compiler.CodeReservedIdentifier {
+			t.Errorf("rejected with %s (%s), want only %s", d.Code, d.Message, compiler.CodeReservedIdentifier)
+		}
+	}
+	for _, name := range names {
+		named := false
+		for _, d := range rejected.Diagnostics {
+			named = named || strings.Contains(d.Message, `"`+name+`"`)
+		}
+		if !named {
+			t.Errorf("no diagnostic names %s: %v", name, err)
+		}
+	}
+}
+
 // TestInvariantRowsComeOnlyFromGeneratedObligations checks that a theorem is
 // reported as an invariant only when it is one: the rows of user theorems
 // named `p__base` and `p__step` used to be folded into `p`, so a false `p`
 // read as decided (docs/spec/125-verification.md, protocol invariants).
+//
+// A file cannot declare those names any more: the front end refuses them
+// and the test holds that. What it no longer reaches is the prover's own
+// requirement, which is unchanged: a row is folded into an invariant only
+// for a declaration the generator made (ast.ProtocolProofOrigin), whatever
+// it is named. That is to be held from below the loader.
 func TestInvariantRowsComeOnlyFromGeneratedObligations(t *testing.T) {
-	got := proveWithObligations(t, "p: theorem (x: u8) { x == u8(0) }\n\np__base: theorem () { true }\n\np__step: theorem () { true }\n\nmain: (): i32 = 0\n")
-	if r := got["p"]; r.Status != Refuted || strings.Contains(r.Detail, "invariant") {
-		t.Fatalf("p = %s (%s), want refuted on its own statement", r.Status, r.Detail)
-	}
+	const src = "p: theorem (x: u8) { x == u8(0) }\n\np__base: theorem () { true }\n\np__step: theorem () { true }\n\nmain: (): i32 = 0\n"
+	rejectedByTheFrontEnd(t, compiler.New().WithSyntaxRewrite(Obligations).WithSource("theorems.oak", src), "p__base", "p__step")
 }
 
 // TestObligationNameTakenByAUserTheoremIsAnError checks the other half: a
 // user declaration that takes a generated obligation's name stops the run
 // instead of standing in for the obligation.
+//
+// The run stops at the front end now, which refuses the name before the
+// obligations are generated. What the test no longer reaches is the
+// generator's own error for a name that is taken (appendGeneratedTheorems),
+// which is unchanged and is to be held from below the loader.
 func TestObligationNameTakenByAUserTheoremIsAnError(t *testing.T) {
-	src := "Door: protocol = {\n  initial Shut\n  open: Shut -> Open\n  close: Open -> Shut\n}\n\nsane: theorem (s: DoorState) { true }\n\nsane__base: theorem () { true }\n\nmain: (): i32 = 0\n"
-	_, err := compiler.New().WithSyntaxRewrite(Obligations).WithSource("theorems.oak", src).Check().Get()
-	if err == nil {
-		t.Fatal("a user theorem named like a generated obligation must not check")
-	}
+	const src = "Door: protocol = {\n  initial Shut\n  open: Shut -> Open\n  close: Open -> Shut\n}\n\nsane: theorem (s: DoorState) { true }\n\nsane__base: theorem () { true }\n\nmain: (): i32 = 0\n"
+	rejectedByTheFrontEnd(t, compiler.New().WithSyntaxRewrite(Obligations).WithSource("theorems.oak", src), "sane__base")
 }
 
 // TestShiftCountTrapsAtTheOperandWidth checks the exhaustive rung against

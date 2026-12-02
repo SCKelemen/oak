@@ -1472,6 +1472,9 @@ type generator struct {
 	tc         *typechecker.TypeChecker
 	functions  map[string]*ast.FunctionStatement
 	result     *scalar
+	// utf8Validator is Lane.Utf8Validator: the function is_valid_utf8
+	// reaches, named by the build, or empty.
+	utf8Validator string
 
 	items  []asm.Item
 	slots  map[string]int64       // variable → frame offset (relative to the frame base after the prologue)
@@ -1956,6 +1959,12 @@ type Lane struct {
 	// Tables are the program's constant tables by Oak name (GlobalArrayOf):
 	// a body reads one through its data symbol's address.
 	Tables map[string]GlobalArray
+	// Utf8Validator is the standard library's UTF-8 validator under its
+	// internal name, when the build carries the library's package
+	// (docs/spec/70-strings.md section 8): the function a call of
+	// is_valid_utf8 reaches. The build names it; empty leaves such a call to
+	// the C backend (calleeName).
+	Utf8Validator string
 	// Vector marks a RISC-V processor with the vector extension (`--cpu
 	// ...+v`): the rv64 lane lowers the fixed simd vectors there
 	// (nativegen/rv64_simd.go) and leaves them to the C backend otherwise.
@@ -2239,7 +2248,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			// The ordinary lowering supplies only checked signature/ABI metadata.
 			// Its executable items are discarded by the selector.
 			var template *asm.Function
-			template, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, false, nil, false, false, false, false, false, lane.Tables, lane.PackedStackArgs, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+			template, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, false, nil, false, false, false, false, false, lane.Tables, lane.PackedStackArgs, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, lane.Utf8Validator)
 			if err == nil {
 				if factsOf(template).siblingJumps {
 					return nil, unsupported("the OptIR selector does not preserve recursive sibling jumps")
@@ -2266,7 +2275,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 				editFacts(out).optIRLowered = lane.OptIRChanges
 			}
 		} else {
-			out, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall)
+			out, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall, lane.Utf8Validator)
 		}
 		if err != nil {
 			return out, err
@@ -2349,7 +2358,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			// The ordinary lowering supplies only checked signature/ABI metadata.
 			// Its executable items are discarded by the selector.
 			var template *asm.Function
-			template, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, false, false, false, false, nil, false)
+			template, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, false, false, false, false, nil, false, lane.Utf8Validator)
 			if err == nil {
 				template.Callees = functions
 				if lane.OptIRMemory == nil {
@@ -2373,7 +2382,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 				editFacts(out).optIRLowered = lane.OptIRChanges
 			}
 		} else {
-			out, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, !lane.NoReductions, lane.UnrollFills, lane.VectorMaps, lane.ElideProven, lane.GuardLines, lane.Strength)
+			out, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, !lane.NoReductions, lane.UnrollFills, lane.VectorMaps, lane.ElideProven, lane.GuardLines, lane.Strength, lane.Utf8Validator)
 		}
 		if err != nil {
 			return nil, err
@@ -2450,7 +2459,7 @@ func (lane Lane) machineOptIRRegionGlobals() map[optir.RegionID]machine.OptIRReg
 // typed the program.
 func Compile(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
 	group := standaloneSiblingTargets(fn, functions)
-	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, "")
 	if err == nil {
 		err = checkSiblingCalls(out, group, functions)
 	}
@@ -2646,7 +2655,7 @@ func Rotated(fn *asm.Function) int { return factsOf(fn).rotatedOps }
 // pressured marks a lowering in which some scalar variable had to take a
 // caller-saved home or a frame slot: the second pass is worth its cost.
 
-func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, recursiveGroup []string, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, unroll bool, fills bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, vectorize bool, vmaps bool, vfolds bool, unrollMaps bool, unrollFolds bool, vlanes bool, constant bool, small bool) (*asm.Function, error) {
+func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, recursiveGroup []string, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, unroll bool, fills bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, vectorize bool, vmaps bool, vfolds bool, unrollMaps bool, unrollFolds bool, vlanes bool, constant bool, small bool, utf8Validator string) (*asm.Function, error) {
 	if fn.Body == nil || fn.ExternSymbol != "" || fn.Receiver != nil || len(fn.TypeParams) > 0 || fn.AsmBacked {
 		return nil, unsupported("not an ordinary function body")
 	}
@@ -2659,7 +2668,7 @@ func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, recursive
 		}
 		expanded := *fn
 		expanded.Body = stage.body
-		if out, err := compileArm64Body(&expanded, recursiveGroup, stage.scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects); err == nil {
+		if out, err := compileArm64Body(&expanded, recursiveGroup, stage.scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, utf8Validator); err == nil {
 			if stage.judged {
 				out.Body = stage.body
 			}
@@ -2678,7 +2687,7 @@ func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, recursive
 			fmt.Fprintf(os.Stderr, "// stage fallback in %s after %s: %v\n", fn.Name.Value, strings.Join(names, ", "), err)
 		}
 	}
-	return compileArm64Body(fn, recursiveGroup, nil, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects)
+	return compileArm64Body(fn, recursiveGroup, nil, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, utf8Validator)
 }
 
 // compileArm64Body lowers one function body as given — twice: the first
@@ -2689,8 +2698,8 @@ func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, recursive
 // in registers instead of frame slots. A second pass the lowering refuses
 // (it should not: a variable in a register needs no temporary a slot did)
 // leaves the first pass's code.
-func compileArm64Body(fn *ast.FunctionStatement, recursiveGroup []string, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool) (*asm.Function, error) {
-	first, peak, wanted, err := compileArm64Pass(fn, recursiveGroup, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, 0, 0, false)
+func compileArm64Body(fn *ast.FunctionStatement, recursiveGroup []string, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, utf8Validator string) (*asm.Function, error) {
+	first, peak, wanted, err := compileArm64Pass(fn, recursiveGroup, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, 0, 0, false, utf8Validator)
 	if err != nil {
 		return nil, err
 	}
@@ -2713,7 +2722,7 @@ func compileArm64Body(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	if spare == 0 && reserve == 0 && !tailLeaf {
 		return first, nil
 	}
-	second, _, _, err := compileArm64Pass(fn, recursiveGroup, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, spare, reserve, tailLeaf)
+	second, _, _, err := compileArm64Pass(fn, recursiveGroup, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, spare, reserve, tailLeaf, utf8Validator)
 	if err != nil || (tailLeaf && !onlySiblingJumps(second)) {
 		return first, nil
 	}
@@ -2724,8 +2733,9 @@ func compileArm64Body(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 // registers, from x15 down, serve as variable homes instead of
 // temporaries. It reports the peak number of integer scratch registers
 // live at once.
-func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, spare int, reserve int, tailLeaf bool) (*asm.Function, int, int, error) {
+func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, spare int, reserve int, tailLeaf bool, utf8Validator string) (*asm.Function, int, int, error) {
 	g := &generator{fn: fn, recursiveGroup: recursiveGroup, scalarEligibilityReference: scalarEligibilityReference, tc: tc, functions: functions, slots: map[string]int64{}, types: map[string]scalar{}, spans: map[string]span{}, arrays: map[string]*arrayLocal{}, recordDecls: records, adtDecls: adts, layouts: map[string]*recordLayout{}, records: map[string]*recordLocal{}, recordParams: map[string]*recordParam{}, regs: map[string]int{}, spill: map[int]int64{}, defined: map[int]bool{}, constants: constants, globals: globals, aggregates: aggregates, usedGlobals: map[string]asm.Global{}, tables: tables, line: fn.Token.Line, elide: elide, guardLines: guardLines, fillBlocks: map[string]fillBlockState{}, strength: strength, vectorHomes: vhomes, homesUsedV: map[int]bool{}, loopArrayHomesEnabled: arrayHomes, loopResultHomesEnabled: resultHomes, reuseFlags: reuse, flagsTo: map[string]string{}, packedStack: packed, bottomTest: rotate, fuseMultiplies: fuse, valueSelect: selects, stackParams: map[string]asm.ArgPlace{}, vecArgs: map[string]int{}}
+	g.utf8Validator = utf8Validator
 	// A span pair parked in callee-saved registers survives a call, and a
 	// result: the result leaves in x0 (and x1), where a span parameter's
 	// pair is bound, and the checker's span facts flow in text order — a
@@ -9618,11 +9628,15 @@ func statementConditional(match *ast.MatchExpression) (whenTrue, whenFalse ast.E
 // calleeName resolves the function a call names: `is_valid_utf8` is the
 // standard library's validator `utf8.valid` when a module build carries it
 // (docs/spec/70-strings.md section 8; the C backend makes the same call),
-// otherwise the name as spelled.
+// otherwise the name as spelled. Which function the validator is comes from
+// the build (Lane.Utf8Validator) and never from a spelling: a function of
+// the program that is spelled like the validator's internal name is the
+// program's own. Without a validator the builtin's name is no function of
+// the program, so the body that calls it is left to the C backend.
 func (g *generator) calleeName(ident *ast.Identifier) string {
-	if ident.Value == "is_valid_utf8" {
-		if _, has := g.functions["utf8__valid"]; has {
-			return "utf8__valid"
+	if ident.Value == "is_valid_utf8" && g.utf8Validator != "" {
+		if _, has := g.functions[g.utf8Validator]; has {
+			return g.utf8Validator
 		}
 	}
 	return ident.Value

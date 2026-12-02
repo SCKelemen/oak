@@ -340,6 +340,12 @@ func (lr *returnLowering) withReturnValue(value ast.Expression, normal func(ast.
 					return &result
 				case *ast.ReturnStatement:
 					return &result
+				case *ast.BlockStatement, *ast.UnsafeBlock:
+					// A block statement every path of which returns ends
+					// the operand as a return does (return_blocks.go).
+					if statementAlwaysReturns(tail) {
+						return &result
+					}
 				}
 				tail := append([]ast.Statement{normal(returnValueBlock(e.Token))}, block.Statements[end:]...)
 				block.Statements = append(block.Statements[:end:end], tail...)

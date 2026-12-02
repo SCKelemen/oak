@@ -181,6 +181,10 @@ type Compilation struct {
 	// is several files joined (compiler/import_rules.go).
 	importsBeforeUse bool
 	joinedFiles      bool
+	// generatedSource says the single source is a file oak itself wrote,
+	// whose identifiers may contain the reserved sequence
+	// (compiler/reserved_names.go).
+	generatedSource bool
 	// unrepairedNames names the passes a test runs without their repair
 	// (compiler/moved_names.go). Never set by a command.
 	unrepairedNames map[string]bool
@@ -591,7 +595,11 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		file := text.File(1)
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
-		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
+		// The identifiers the file spells are read before a return is
+		// lowered, as the loader reads a package's (parseSource): check
+		// holds a file that compiles alone to the reserved spellings
+		// (compiler/reserved_names.go).
+		root, original := parseWithSourceNameChecks(p, text.Text, text.Path, !comp.generatedSource)
 		if !comp.topLevelStatements {
 			p.RejectTopLevelStatements(root)
 		}
@@ -635,12 +643,17 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// asked here of the one file (compiler/redeclaration.go). The
 			// files `oak test` joins are one package too. The file is also
 			// held to the place of its imports as each file of a package is
-			// (section 3.2, compiler/import_rules.go). Both rules are read
-			// off the file as written, before a driver's rewrites add to it.
+			// (section 3.2, compiler/import_rules.go), and to the reserved
+			// spellings: no identifier of the source contains `__` or ends
+			// in a native ABI suffix (section 7, compiler/reserved_names.go).
+			// The rules are read off the file as written, before a driver's
+			// rewrites add to it: the names a rewrite generates are the
+			// compiler's to spell.
 			issues := redeclarationDiagnostics(tree.Root, tree.Source.Path)
 			if !comp.joinedFiles {
 				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
 			}
+			issues = append(issues, comp.reservedNames(tree)...)
 			if err := comp.gate("modules", issues, nil); err != nil {
 				return nil, err
 			}
@@ -959,7 +972,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// (nativegen): on a target without a lane every body stays with
 			// the C backend.
 			ice.Enter(ice.NativeLower)
-			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName())
+			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName(), utf8Validator(tree.Modules))
 			if err := comp.gate("native", native.Diagnostics, tree.Modules); err != nil {
 				return nil, err
 			}
@@ -1241,6 +1254,7 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
+		generator.SetUtf8Validator(utf8Validator(lowered.Model.Tree.Modules))
 		generator.SetSourceText(lowered.Model.Tree.Source.Text)
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
