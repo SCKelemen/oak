@@ -147,41 +147,6 @@ there. With both branches on the line of the condition, or as the arms
 and says 12. Section 3a: the conditional, the same with a leading `|` on
 each branch, and the match on `true` and `false` are the same match.
 
-finding: type-twice-in-a-file
-transformation: split-file
-gave: refused-oak OAK-M0103
-where: docs/spec/83-modules.md sections 2 and 8; docs/spec/115-tooling.md section 1, "A single file"
-owner: the front end of a file given alone (docs/notes/v1-roadmap-2026-11.md, A13 and T2)
-A file that declares two types under one name is taken when it is given
-alone, and its lanes do not read the same one of the two:
-    P: type = struct { x: u8 }
-    P: type = struct { x: u32 }
-    wide: (v: u32): u32 {
-      p := P { x: v }
-      p.x / u32(256)
-    }
-    main: (): i32 = i32_bits_u32(wide(u32(300)))
-    gives: theorem () { main() == i32(1) }
-The provers settle a theorem that the built program contradicts:
-    oak vet                  exit 0
-    oak prove                decides `gives`
-    oak prove --solver go    decides `gives`
-    oak build                builds, and the program exits 0
-    oak repl                 does not take the second `P` (`OAK-M0103`)
-The checker and the interpreter read the second declaration, wherever in
-the file `P` is used; the C that is emitted lays the record out by the
-first, and stores 300 as 44. When the two declarations name their fields
-differently the checker takes the second's and the C compiler refuses the
-program. The same file as the only file of a directory, and the same
-declarations in two files, are `P redeclared` (`OAK-M0103`), which is what
-section 8 gives a duplicate type declaration. Section 2 makes the files of
-a package a storage spelling, and the tooling chapter makes a single file
-a package of that one file, held to the rules the same file is held to in
-a directory. So the twin is right and its original is not:
-`h08_dup_type.oak` is in the result differential as built because it is,
-and the review wrote it to be refused (`EXPECT: reject`). Two functions
-and two bindings under one name are refused both ways (`OAK-T1003`).
-
 finding: session-name-declared-later
 by hand: a program the session does not take as it stands has no session to hold a twin to, and 26 of the 610 are left out of the lane for this
 where: docs/spec/83-modules.md sections 2 and 10
