@@ -60,7 +60,12 @@ const (
 	// counts in 32 bits (asm.maxVerifiedArrayLength). A verdict stored
 	// before may be a proof through the count read modulo 2^32; none is
 	// read.
-	verdictCacheNamespace     = "verdict-cache-22-array-count"
+	//
+	// 23: the span readers of one verification have an allowance, and the
+	// trap walk outside loops is charged (asm.spanReadWorkLimit,
+	// asm.trapWorkLimit). A verdict stored before may be a proof the
+	// allowances now leave undecided; none is read.
+	verdictCacheNamespace     = "verdict-cache-23-read-allowance"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

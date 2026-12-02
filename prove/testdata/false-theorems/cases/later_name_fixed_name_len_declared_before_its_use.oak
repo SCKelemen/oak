@@ -1,0 +1,16 @@
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). The body
+// declares a name that is also a builtin with a fixed name: `len`, declared
+// before its use. The source gives 99; this claims 3, which is what a
+// reading that takes the name below the declaration for the builtin gives.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/later-local-builtin/cells/fixed-name--len-declared-before-its-use--false.oak
+f: (): u32 {
+  len: (x: [3]u8): u32 = u32(99)
+  use: (x: [3]u8): u32 = len(x)
+  a: [3]u8 = [1, 2, 3]
+  use(a)
+}
+
+means_the_other: theorem () { f() == u32(3) }

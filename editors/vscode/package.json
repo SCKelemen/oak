@@ -95,6 +95,9 @@
     "vscode-languageclient": "^9.0.1"
   },
   "scripts": {
+    "verify": "node ./scripts/verify.js",
+    "test": "node --test ./test/*.test.js",
+    "prepackage": "npm run verify && npm test",
     "package": "vsce package"
   }
 }

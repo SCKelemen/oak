@@ -1,0 +1,18 @@
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). The body
+// declares a name that is also a function of the package: `pick`, declared
+// after its use. The source gives 1; this claims 2, which is what a reading
+// that takes the name above the declaration for the body's later declaration
+// gives.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/later-local-builtin/cells/function-of-the-package--pick-declared-after-its-use--false.oak
+pick: (x: u32, y: u32): u32 = x
+
+f: (): u32 {
+  use: (a: u32, b: u32): u32 = pick(a, b)
+  pick: (x: u32, y: u32): u32 = y
+  use(u32(1), u32(2))
+}
+
+means_the_other: theorem () { f() == u32(2) }

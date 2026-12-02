@@ -1,0 +1,18 @@
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). The body
+// declares a name that is also a floating-point intrinsic: `min`, a local
+// that holds a function declared before its use. The source gives 2, which
+// is what this claims; a reading that takes the name below the declaration
+// for the builtin gives 1 and refutes it.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/later-local-builtin/cells/float-intrinsic--min-a-local-that-holds-a-function-declared-before-its-use.oak
+stand_in: (a: f64, b: f64): f64 = 1000.0
+
+f: (): u32 {
+  min := stand_in
+  min(4.5, 2.0) == 1000.0 ? u32(2) | u32(1)
+}
+
+means: theorem () { f() == u32(2) }

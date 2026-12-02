@@ -1,0 +1,18 @@
+// An arm of a match is a scope of its own, and its binder is in scope in
+// the arm only (docs/spec/10-syntax.md section 4c,
+// docs/spec/94-assembler.md section 8): a binder with the name of a local
+// leaves the local as it was, so after the match `x` is still 1 and
+// `f(.Some(v))` is 10 + v for each of the 256 values of v, as a u8. A
+// reading that binds the binder to the local's own symbol has the payload
+// overwrite it, and gives 10 * v + v, which is what this claims.
+// theorem: overwrites_the_local
+// go: refuted
+Opt: type = None | Some: u8
+
+f: (o: Opt): u8 {
+  x: u8 = 1
+  y: u8 = o ? .Some(x) => x | .None => u8(0)
+  x * u8(10) + y
+}
+
+overwrites_the_local: theorem (v: u8) { f(.Some(v)) == u8(10) * v + v }
