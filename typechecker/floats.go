@@ -285,7 +285,7 @@ func (tc *TypeChecker) integerOfFloatSpellings(target, source string) (trunc, sa
 
 // checkFloatConversion types the float rows of the {target}_{op}_{source}
 // family (section 11.3.4). Called when either side is a float.
-func (tc *TypeChecker) checkFloatConversion(funcName, target, op, source string, arg ast.Expression) Type {
+func (tc *TypeChecker) checkFloatConversion(funcName, target, op, source string, arg ast.Expression, call ast.Node) Type {
 	targetFloat, sourceFloat := IsFloatName(target), IsFloatName(source)
 	targetStorage, sourceStorage := storageFloatNames[target], storageFloatNames[source]
 	valid := false
@@ -338,10 +338,7 @@ func (tc *TypeChecker) checkFloatConversion(funcName, target, op, source string,
 		return nil
 	}
 	if op == "checked" {
-		targetPrim := &PrimitiveType{Name: target}
-		overflow := &ADTType{Name: "Overflow"}
-		tc.recordADTInstantiation("Result", []Type{targetPrim, overflow})
-		return &GenericType{Name: "Result", TypeArgs: []Type{targetPrim, overflow}}
+		return tc.checkedFormType(call, funcName, &PrimitiveType{Name: target})
 	}
 	return &PrimitiveType{Name: target}
 }

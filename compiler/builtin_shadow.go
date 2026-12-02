@@ -100,7 +100,14 @@ func layoutNamedFunction(stmt ast.Statement) (string, bool) {
 // that called itself through the name passed `oak vet`. Under the internal
 // spelling every stage has a function, and the query keeps its name
 // (docs/spec/83-modules.md section 3.4).
-func shadowLayoutNamedFunctions(files []*ast.Program) {
+//
+// It returns the names it renamed, each with its internal name. The label
+// of a uniform call, `v.size_of()`, is no identifier and keeps its
+// spelling here as everywhere; the checker finds the function a label
+// names through that table in a program of packages
+// (typechecker.TypeChecker.SetPackageRenames), and in a file compiled
+// alone by asking the scope for the internal name.
+func shadowLayoutNamedFunctions(files []*ast.Program) map[string]string {
 	renames := map[string]string{}
 	for _, file := range files {
 		if file == nil {
@@ -113,7 +120,7 @@ func shadowLayoutNamedFunctions(files []*ast.Program) {
 		}
 	}
 	if len(renames) == 0 {
-		return
+		return nil
 	}
 	for _, file := range files {
 		if file == nil {
@@ -151,6 +158,7 @@ func shadowLayoutNamedFunctions(files []*ast.Program) {
 		}
 		visitor.walk(reflect.ValueOf(file), false)
 	}
+	return renames
 }
 
 // renamedRealization is the part of a rename that is no identifier: a
