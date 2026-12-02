@@ -187,6 +187,13 @@ cases/post-review/d38-region-function-declared-in-a-body.oak	built	42	e3b0c44298
 cases/post-review/d39-type-declared-once.oak	built	1	e3b0c44298
 cases/post-review/d39-type-declared-twice-in-a-file.oak	refused-oak	-	-
 cases/post-review/d39-type-declared-twice-with-other-fields.oak	refused-oak	-	-
+cases/post-review/d40-bare-block-is-no-value.oak	refused-oak	-	-
+cases/post-review/d40-function-type-binding-in-parentheses.oak	built	7	e3b0c44298
+cases/post-review/d40-name-empty-list-and-result-declare-a-function.oak	refused-oak	-	-
+cases/post-review/d40-record-literal-as-a-statement.oak	built	127	e3b0c44298
+cases/post-review/d40-return-in-a-bare-block.oak	built	45	e3b0c44298
+cases/post-review/d40-return-in-an-unsafe-block.oak	built	104	e3b0c44298
+cases/post-review/d40-unsafe-block-ends-at-its-brace.oak	refused-oak	-	-
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
