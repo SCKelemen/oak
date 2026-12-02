@@ -1048,7 +1048,7 @@ func (lo *oakLowering) readOnlyLoopHeader(expr ast.Expression) bool {
 		if call.ResolvedMethod != "" {
 			return false
 		}
-		if member, isSIMD := simdMember(call.Function); isSIMD {
+		if member, isSIMD := simdMember(call); isSIMD {
 			return readOnlyHeaderSIMD(member)
 		}
 		if _, _, instruction := instructionFunction(call); instruction {

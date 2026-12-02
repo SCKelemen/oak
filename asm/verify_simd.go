@@ -15,10 +15,12 @@ import (
 // instructions, asm/verify_vector.go), so a vector local, parameter, or
 // result is an aggregate of lane terms like any other array.
 
-// simdMember recognizes the callee `simd.<member>` of a call.
-func simdMember(fn ast.Expression) (string, bool) {
-	access, isAccess := fn.(*ast.IndexExpression)
-	if !isAccess || !access.Dot {
+// simdMember recognizes the callee `simd.<member>` of a call; a method the
+// checker resolved is the program's, even through a binding spelled simd
+// (libraryCall).
+func simdMember(call *ast.InvocationExpression) (string, bool) {
+	access, isAccess := call.Function.(*ast.IndexExpression)
+	if !isAccess || !access.Dot || !libraryCall(call) {
 		return "", false
 	}
 	library, isLibrary := access.Left.(*ast.Identifier)
@@ -405,7 +407,7 @@ func (lo *oakLowering) vectorLoad(source, index ast.Expression, shape typechecke
 // The bound is the checker's (the store is dominated by a length guard).
 // Reports whether the call was a vector store.
 func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, reason string, ok bool) {
-	member, isSimd := simdMember(call.Function)
+	member, isSimd := simdMember(call)
 	if !isSimd {
 		return false, "", false
 	}

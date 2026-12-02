@@ -273,7 +273,7 @@ func (lo *oakLowering) pureCallWithMemo(callee *ast.FunctionStatement, visiting 
 		if node.ResolvedMethod != "" {
 			return false
 		}
-		if member, simd := simdMember(node.Function); simd {
+		if member, simd := simdMember(node); simd {
 			_, scalar := simdScalarWidth(member)
 			return readOnlyHeaderSIMD(member) || !allowReadOnlyViews && scalar
 		}

@@ -273,7 +273,7 @@ func systemEffectMember(expr ast.Expression) (call *ast.InvocationExpression, me
 		return nil, "", false
 	}
 	access, isDot := call.Function.(*ast.IndexExpression)
-	if !isDot || !access.Dot {
+	if !isDot || !access.Dot || !libraryCall(call) {
 		return nil, "", false
 	}
 	library, isLibrary := access.Left.(*ast.Identifier)
