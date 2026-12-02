@@ -303,9 +303,7 @@ var shapes = []shape{
 		use:   block("pub run: (): u32", "p: P = P { x: 40, y: 2 }", "sum2(p)"),
 	},
 	{
-		// The interpreter does not load a program that declares an
-		// interface.
-		kind: "interface", position: "constraint", compiledOnly: true,
+		kind: "interface", position: "constraint",
 		decl: reader, other: otherRead,
 		extra: "Uart: type = | Port: u32 | Closed\nfn (u: Uart) read() -> i32 { 0 }\nkeep[T: Reader]: (v: T, k: u32): u32 = k + u32(2)",
 		use:   block("pub run: (): u32", "port: Uart = Uart.Closed", "keep(port, u32(40))"),

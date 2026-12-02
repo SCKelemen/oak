@@ -323,10 +323,11 @@ label after the dot (`10-syntax.md` §13).
 An unqualified use of a name that only an imported package declares is
 rejected with `OAK-M0117`, which names the package and the spelling to
 write (`range_fits` → `bytes.range_fits`, or `b.range_fits` under the alias
-`b`), whether or not the root declares a name of that spelling too. When the name is exported only by a standard library package the
-package does not import, the unbound-name diagnostic names the import to
-add. The diagnostic is advice about an unbound name, never a resolution: it
-is produced only where the name has no meaning.
+`b`), whether or not the root declares a name of that spelling too. When
+the name is exported only by a standard library package the package does
+not import, the unbound-name diagnostic names the import to add. The
+diagnostic is advice about an unbound name, never a resolution: it is
+produced only where the name has no meaning.
 
 `alias.Type.Variant(payload)` and `alias.Type.Variant` construct variants of
 an imported ADT exactly like the unqualified `Type.Variant(payload)` form:
@@ -825,10 +826,10 @@ root, an identifier that is spelled like a member of the root, and that the
 package neither declares nor binds through an import, takes the form
 `0fn_<name>` as well, binders and uses alike, the way a member is renamed:
 it then names what its own function binds under the spelling, and nothing
-where nothing does, which is the unbound name of section 3.4. The root's
-declarations are not touched, and a package that writes no such spelling
-is elaborated as before; a diagnostic and the emitted C spell the name as
-the source does. Three kinds of identifier keep their spelling, because
+where nothing does, which is the unbound name of section 3.4. This does
+not touch the root's declarations, and a package that writes no such
+spelling is elaborated as before; a diagnostic and the emitted C spell the
+name as the source does. Three kinds of identifier keep their spelling, because
 they name nothing in scope: the callee of a call the language defines
 (`len(v)`, a layout query `size_of[T]()`), the field an
 `offset_of[T](field)` query names, and the custody state of an owned

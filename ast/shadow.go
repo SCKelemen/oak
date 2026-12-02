@@ -20,17 +20,6 @@ const builtinShadowPrefix = "0fn_"
 // under the builtin name.
 func BuiltinShadowName(name string) string { return builtinShadowPrefix + name }
 
-// OutOfPackageName is the same spelling, given for the same reason to an
-// identifier of a package other than the root that is spelled like a
-// declaration of the root (docs/spec/83-modules.md section 3.4). The root's
-// declarations keep their names in the one scope the checker has, and no
-// other package names them: under this spelling the identifier names what
-// its own package binds (a parameter, a local, a type parameter), and
-// nothing where the package binds nothing (compiler/modules.go). A
-// function of the root that is spelled like a builtin already has the
-// spelling as its own, and is never among the names so given.
-func OutOfPackageName(name string) string { return builtinShadowPrefix + name }
-
 // BuiltinShadowed returns the name a program gave a function that carries
 // the internal spelling, and whether it carries one.
 func BuiltinShadowed(internal string) (name string, shadowed bool) {

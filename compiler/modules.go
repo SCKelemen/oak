@@ -2200,7 +2200,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				} else if outside != nil && outside.names[*name] {
 					// A tag schema, or the realization of a dispatch
 					// slot, that only the root declares.
-					*name = ast.OutOfPackageName(*name)
+					*name = outOfPackageName(*name)
 				}
 			},
 		}
@@ -2254,9 +2254,8 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 // it, and what it meant depended on which program that was.
 //
 // So where a package that is not the root writes the spelling of one of
-// the root's members, the identifier takes ast.OutOfPackageName, binders
-// and uses alike, exactly as the elaborator renames a package's own
-// members: what the package binds under the spelling (a parameter, a
+// the root's members, the identifier takes outOfPackageName, binders and
+// uses alike, exactly as the elaborator renames a package's own members: what the package binds under the spelling (a parameter, a
 // local, a type parameter) is what its uses name, and where it binds
 // nothing they name nothing, which the checker reports as it reports any
 // unbound name, at the identifier and under the spelling the source has.
@@ -2270,6 +2269,15 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 // package. An instance holds the arguments of its import where its
 // parameters stood, spelled as the importer resolved them: those name the
 // importer's declarations, the root's when the root imports it.
+
+// outOfPackageName is the spelling an identifier of a package other than
+// the root takes where it is spelled like a member of the root: the
+// internal spelling of a root function declared under a builtin's name
+// (ast.BuiltinShadowName). No source can write it, a function of the root
+// that carries it is never among the names so given, and every stage
+// after this one spells it back as the program does: a diagnostic, the
+// emitted C, an API snapshot, the Lean extraction.
+func outOfPackageName(name string) string { return ast.BuiltinShadowName(name) }
 
 // unqualifiedNamesOf lists the spellings the members of the root stand
 // under in the flat program: every member the root does not rename itself
@@ -2414,7 +2422,7 @@ func (o *outOfPackage) rename(id *ast.Identifier) bool {
 	if o == nil || id == nil || !o.names[id.Value] || o.kept[id] {
 		return false
 	}
-	id.Value = ast.OutOfPackageName(id.Value)
+	id.Value = outOfPackageName(id.Value)
 	return true
 }
 
