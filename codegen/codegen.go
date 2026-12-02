@@ -3909,11 +3909,16 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 // pointer aliases a shadowed parameter does.
 func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.TypeChecker) {
 	// The members are parts of the engine's name and of its states, and
-	// are spelled as parts (cSpelling).
+	// are spelled as parts (cSpelling), each by the name its own C symbol
+	// is made from (programName): the engine of `ping[T]` and `pong[T]` at
+	// `u32` is `oak_tramp_ping_u32_pong_u32`, whatever the compiler calls
+	// the two instances.
 	spelled := make(map[string]string, len(members))
 	parts := make([]string, len(members))
+	named := make([]string, len(members))
 	for i, member := range members {
-		parts[i] = cSpelling(member)
+		named[i] = programName(member)
+		parts[i] = cSpelling(named[i])
 		spelled[member] = parts[i]
 	}
 	engine := "oak_tramp_" + strings.Join(parts, "_")
@@ -3922,7 +3927,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	returnType := cg.resultCType(first.ReturnType)
 	slots := !cg.sharedParameterNames(members)
 
-	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(members, ", ")))
+	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(named, ", ")))
 	cg.write("typedef enum {\n")
 	for i, member := range members {
 		separator := ","

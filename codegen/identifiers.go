@@ -574,6 +574,23 @@ func cSymbol(packageName, name string) string {
 	return cSymbolAt(packageName, name, 0)
 }
 
+// programName is the name the emitter writes a function's C names from: the
+// program's spelling of a function declared under a builtin's name
+// (ast.BuiltinShadowName) and the spelling of an instance of a generic
+// function (ast.InstanceName), each of which is compiled under a name no
+// program can write, and any other name as it is. cSymbolAt names the
+// function's own symbol from it, and the engine of a tail cycle its
+// states (emitTrampolineGroup).
+func programName(name string) string {
+	if user, shadowed := ast.BuiltinShadowed(name); shadowed {
+		return user
+	}
+	if spelling, isInstance := ast.InstanceNamed(name); isInstance {
+		return spelling
+	}
+	return name
+}
+
 // cSymbolAt is cSymbol's spelling moved `further` steps along the escape:
 // oak_<name>, oak_0_<name>, oak_00_<name>, ... A function always takes
 // step zero. A type takes the first step at which neither its name nor a

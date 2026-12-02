@@ -33,7 +33,9 @@ main: (): i32 {
 	var specialized *ast.FunctionStatement
 	for _, statement := range model.Tree.Root.Statements {
 		function, ok := statement.(*ast.FunctionStatement)
-		if ok && function.Name != nil && strings.HasPrefix(function.Name.Value, "canonical_") {
+		// An instance is named by its spelling behind a prefix no program
+		// writes (ast.InstanceName).
+		if ok && function.Name != nil && strings.HasPrefix(ast.SourceSpelling(function.Name.Value), "canonical_") {
 			specialized = function
 			break
 		}

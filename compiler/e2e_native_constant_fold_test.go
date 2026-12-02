@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/target"
 )
@@ -45,9 +46,13 @@ func TestE2ENativeConstantExpressionsFold(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compilation failed: %v\n%s", err, strings.Join(infos, "\n"))
 	}
+	// A unit is named as its Oak declaration is in the elaborated program
+	// (nativegen.NativeSymbol), and a function of the root spelled like a
+	// layout query has an internal name there (compiler/builtin_shadow.go):
+	// the units are read by the names the program gave the functions.
 	units := map[string]*asm.Function{}
 	for _, fn := range model.AsmFunctions {
-		units[fn.Name] = fn
+		units[ast.SourceSpelling(fn.Name)] = fn
 	}
 	joined := strings.Join(infos, "\n")
 	for _, name := range []string{"offset_of", "frame_of"} {
