@@ -46,10 +46,12 @@ func (tc *TypeChecker) noteCalledBinder(name *ast.Identifier, typ Type) bool {
 	if name == nil || typ == nil || tc.env == nil || tc.env == tc.globalEnv {
 		return false
 	}
-	if !CallBuiltinName(name.Value) && !LayoutQueryName(name.Value) {
+	// The type first: few binders hold a function, and every binder has
+	// a name to read.
+	if _, isFunction := typ.(*FunctionType); !isFunction {
 		return false
 	}
-	if _, isFunction := typ.(*FunctionType); !isFunction {
+	if !CallBuiltinName(name.Value) && !LayoutQueryName(name.Value) {
 		return false
 	}
 	internal := ast.BuiltinShadowName(name.Value)

@@ -111,6 +111,13 @@ func instanceOfBuiltinName(name, prefix string) (source string, ok bool) {
 	return out.String(), true
 }
 
+// instanceLaneNames are builtin names whose program is written out for the
+// command-line lanes beside the first of each family: a truncation, a
+// saturating conversion and a reinterpretation. Each was typed as the
+// conversion where the instance's argument was the conversion's source,
+// and the program ran the conversion.
+var instanceLaneNames = map[string]bool{"u8_trunc_u32": true, "u16_saturating_u64": true, "u32_bits_i32": true}
+
 // instanceBuiltinCells is a program for every builtin name an instance can
 // be spelled like, by the checker's own lists (everyBuiltinName).
 func instanceBuiltinCells() []instanceCell {
@@ -128,7 +135,8 @@ func instanceBuiltinCells() []instanceCell {
 			if !ok {
 				continue
 			}
-			cells = append(cells, instanceCell{group: "builtin: " + family, name: name, want: 7, files: instanceProgram(7, source), lanes: first, built: first})
+			lanes := first || instanceLaneNames[name]
+			cells = append(cells, instanceCell{group: "builtin: " + family, name: name, want: 7, files: instanceProgram(7, source), lanes: lanes, built: lanes})
 			first = false
 		}
 	}
@@ -675,5 +683,33 @@ func TestInstanceSymbolProgramsAreTheirTwins(t *testing.T) {
 	// The lists are the checker's, so a family it adds is in the table.
 	if typechecker.CallBuiltinName("u8_trunc_u32") == false {
 		t.Fatal("the checker no longer reads u8_trunc_u32 as a conversion: the table's premise is gone")
+	}
+}
+
+// The name an instance has in C and in a message is its spelling, as it
+// was before the instance had a name of its own (docs/spec/20-types.md
+// section 11.2): the emitted function is `oak_same_u32`, and a diagnostic
+// in an instance names it as the source applies the template.
+func TestAnInstanceKeepsItsSpellingInCAndInAMessage(t *testing.T) {
+	code, err := New().WithSource("cell.oak", instanceSame+"u8_trunc[T]: (x: T): u32 = u32(7)\n\nmain: (): i32 = i32_bits_u32(same(u32(1)) + u8_trunc(u32(300)))\n").EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, symbol := range []string{"oak_same_u32(", "oak_u8_trunc_u32("} {
+		if !strings.Contains(code, symbol) {
+			t.Errorf("the emitted C has no %s", symbol)
+		}
+	}
+	if strings.Contains(code, "0spec") {
+		t.Errorf("the emitted C holds the name the compiler keeps an instance under")
+	}
+
+	const refused = "keep: (n: u32): u32 = n\n\ndrop[T]: (x: T, n: u32): () { keep(n) }\n\nmain: (): i32 {\n  drop[u8](u8(1), u32(2))\n  0\n}\n"
+	_, err = New().WithSource("cell.oak", refused).Check().Get()
+	if err == nil {
+		t.Fatalf("a generic function that drops a value is accepted\n%s", refused)
+	}
+	if message := err.Error(); !strings.Contains(message, "drop[u8]") || strings.Contains(message, "0spec") || strings.Contains(message, "drop_u8") {
+		t.Errorf("the diagnostic does not name the instance as the source applies the template:\n%s", message)
 	}
 }

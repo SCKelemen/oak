@@ -1428,7 +1428,10 @@ arithmetic drops any nominal distinction. A base value becomes refined only
 through the checked construction `Name(v)`: the value is returned if `pred`
 holds and the program traps otherwise, the same trap as a failed
 `assert`. Nothing else produces a refined value, so a binding of a refined
-type carries `pred` as a fact wherever it is in scope.
+type carries `pred` as a fact wherever it is in scope. The construction is
+a call of the type's name in every scope the type is in: a function
+declared in a body may not take the name (`OAK-T1003`, `83-modules.md`
+§3.4).
 
 Two rules keep that sentence true of every expression. An operator reads a
 refined operand at its base and yields a base value: `s + s`, `s % n`,

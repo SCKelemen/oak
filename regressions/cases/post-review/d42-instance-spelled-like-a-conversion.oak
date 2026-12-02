@@ -1,0 +1,26 @@
+// A call of a generic function is a call of its instance at the type:
+// `u8_trunc[T]` at `u32` returns 7 whatever it is given, and `main`
+// returns 7. The instance was compiled under its flat spelling,
+// `u8_trunc_u32`, which is the spelling of a conversion, and a stage
+// tells a builtin from a function by the spelling of the callee. The
+// audit of the compiler's name tables on 2026-12-01 found the C lane
+// emitting the conversion (44, 300 truncated to eight bits), `oak prove`
+// refuting the theorem that says 7 with either solver, and the native
+// lane refusing its own code against the interpreter.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/instance-names/instance_named_conversion.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// native: exit 7
+// prove: decided calls_the_generic
+u8_trunc[T]: (x: T): u8 = u8(7)
+
+f: (): u32 = u32(u8_trunc(u32(300)))
+
+calls_the_generic: theorem () { f() == u32(7) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

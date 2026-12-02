@@ -260,7 +260,13 @@ the meaning of the call:
   the storage formats, `int`, `uint`, `ptr`, `uptr`, `byte`, `rune`,
   `string`) are types in scope in every package, and `u8(x)` constructs
   one. A function may not take such a name: the declaration is `OAK-T1003`,
-  in any package.
+  in any package;
+- a refinement is constructed by a call of its name as well, `Small(v)`
+  (`20-types.md` §12), wherever the type is in scope. A function declared
+  in a body hides a function of the package with its name and nothing
+  else (`10-syntax.md` §3), so one under the name of a refinement is
+  `OAK-T1003`: it was accepted and never called, since the construction is
+  read before any scope is asked.
 
 Every stage after the elaborator tells a builtin from a function by the
 spelling of the callee. So the elaborator gives a function of the root
