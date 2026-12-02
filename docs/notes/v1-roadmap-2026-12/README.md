@@ -212,3 +212,50 @@ In the evening of 2026-12-01:
   declaration (the road map's Q62); `return e` inside a bare block of a
   function that yields a value is refused; a function with a region
   parameter declared in a body is refused, with the fallback code.
+
+In the night of 2026-12-01 to 2026-12-02:
+
+- **`prover.md`**: a span over an array literal is one storage in the
+  interpreter (#1277: the tenth class of the road map's first section
+  is closed); the parity rows moved again (#1287, #1288, #1290, #1292).
+- **`backends-native.md`**: three tests of the `compiler` package are
+  red on the tip since #1280, a change of the lowering that the
+  validator had not passed over. The native-validation session has a
+  repair for one and says the other two need the lowering changed.
+- **`instruction-models.md`, row N1**: taken up (the census of the
+  instruction forms the native lane emits).
+- **Not in any inventory, found since**: a type declared twice in a
+  file given alone is proved with the second declaration and built with
+  the first (the twelfth class; #1289, before its gate); thirteen more
+  classes from an audit of every table that maps a name to a
+  declaration, which the road map's first section lists and its row
+  A22 is to end; a span of the package declared below the function that
+  hands it on is refused by the borrow checker; an anonymous record
+  literal as a statement passes `oak vet` and stops in the C compiler;
+  a session parses an input without the layout pass.
+
+In the morning of 2026-12-02:
+
+- **`language-types.md`, `backends-c.md`**: the eleventh and the
+  twelfth class of the road map's first section are closed (#1285,
+  #1289). Three changes for ten of the audit's classes and for the two
+  found on this day are in the gate as one stack (#1299, #1305,
+  #1306); two more are written (#1302, #1307).
+- **`backends-native.md`**: the `compiler` package is green again on
+  the tip (#1295, #1303), and nothing was reverted. The
+  native-validation session's halves of two findings of the audit
+  landed (#1296, #1297), and two causes of one body having two texts
+  (#1300, #1301).
+- **`instruction-models.md`, row N1**: done (#1298). `asm/census`
+  holds 260 forms of 88 mnemonics for darwin/arm64 and 261 of 89 for
+  linux/arm64.
+- **`prover.md`**: the battery holds the tenth and the eleventh class
+  (#1294, 308 cases); the twins' second round landed (#1291).
+- **Not in any inventory, found since**: a call in an imported package
+  reaches the program's own function, the standard library's calls of
+  a float intrinsic included; a record field's value named like a
+  primitive type was typed by that spelling, so that a `u64` entered a
+  `u8` field; a function declared later in a body under an intrinsic's
+  name is found by the interpreter, so that `oak prove` decides a
+  false theorem; the native lane's lowering is linear in an array's
+  length, and it counts an array in 32 bits.

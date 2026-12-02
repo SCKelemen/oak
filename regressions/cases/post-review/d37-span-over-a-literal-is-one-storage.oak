@@ -1,0 +1,35 @@
+// A span over a list literal selects storage of the literal's own, and
+// every copy of the span selects the same elements: a store through the
+// span a function was handed is read through the binding
+// (docs/spec/10-syntax.md section 2c). The built program returns 9, and
+// `oak prove` decides that it does and refutes that the element is still
+// 2. Found after the review, with D33: the interpreter evaluated the
+// literal to an array, a value, and copied it at the call, so on the
+// default path `oak prove` decided `copied` and refuted `stored`, the
+// opposite of what the built program does. The Oak lowering declines the
+// program, and nothing cross-checked the verdict.
+// finding: library-language-requests-2026-11 D37
+// roadmap: B4
+// probe: fixes/probes/batch8/literal-span/passed.oak
+// frontend: accept
+// build: exit 9
+// sanitize: clean
+// prove: decided stored
+// prove: refuted copied
+put: (s: [*]u8) {
+  s[1] = u8(9)
+}
+
+f: (): u8 {
+  t: [*]u8 = [1, 2, 3]
+  put(t)
+  t[1]
+}
+
+copied: theorem () { f() == u8(2) }
+
+stored: theorem () { f() == u8(9) }
+
+main: (): i32 {
+  i32_bits_u32(u32(f()))
+}

@@ -4,11 +4,16 @@
 // from a literal bound and 7 at the end from bounds computed at run time.
 // The program exits 42 + 7 + 42. Found after the review, with the lengths
 // that are refused (d25-len-of-a-long-array): this case holds the refusal
-// to what does not fit.
+// to what does not fit. Its native line holds what was found after that
+// (D44): the native lane zeroed the local with one instruction for every
+// sixteen bytes, 268 million of them, before it measured the frame, and
+// `oak build --native` did not return. The lane now leaves `main` to the C
+// backend before it lowers the array, and the program is the C lane's.
 // finding: library-language-requests-2026-11 D25
 // roadmap: A13
 // frontend: accept
 // build: exit 91
+// native: exit 91
 main: (): i32 {
   a: [4294967297]u8
   last: u64 = 4294967296

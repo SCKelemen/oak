@@ -40,12 +40,13 @@ func (tc *TypeChecker) registerRowFunctionTemplate(fn *ast.FunctionStatement) {
 	// name with an extensible-record parameter.
 	name := fn.Name.Value
 	local := tc.insideBody()
+	order := len(tc.localTemplateDecls)
 	if local {
 		if known, registered := tc.localTemplateDecls[fn]; registered {
 			tc.bindLocalTemplate(fn.Name.Value, known)
 			return
 		}
-		name = ast.LocalTemplateName(len(tc.localTemplateDecls), fn.Name.Value)
+		name = ast.LocalTemplateName(order, fn.Name.Value)
 	}
 	if tc.rowFunctionTemplates[name] {
 		return
@@ -96,6 +97,7 @@ func (tc *TypeChecker) registerRowFunctionTemplate(fn *ast.FunctionStatement) {
 			tc.localTemplateScopes = make(map[*ast.FunctionStatement]*TypeEnvironment)
 		}
 		tc.localTemplateDecls[fn] = &template
+		tc.noteLocalTemplate(fn, &template, order)
 		tc.bindLocalTemplate(fn.Name.Value, &template)
 	}
 	tc.functionTemplates[name] = &template

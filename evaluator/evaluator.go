@@ -354,6 +354,14 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		// runtime existence at all.
 		return NULL
 
+	case *ast.InterfaceType:
+		// An interface is a constraint the checker holds a type argument
+		// to, and nothing at run time (docs/spec/20-types.md section 8).
+		// The declaration had no case here, so a session and `oak prove`
+		// stopped at a program that declares one ("unknown node type"),
+		// which every build runs.
+		return NULL
+
 	case *ast.WhileStatement:
 		return evalWhileStatement(node, env)
 
@@ -468,6 +476,19 @@ func evalBlockStatement(block *ast.BlockStatement, env *object.Environment, tail
 	}
 	var result object.Object = NULL
 	for i, statement := range block.Statements {
+		// A function declared under a name that is already in scope hides
+		// it from here to the end of the block, and not before
+		// (docs/spec/10-syntax.md section 3): the rest of the block runs
+		// in a scope of its own that holds the declaration. Bound in the
+		// block's scope, the name was the new function in every function
+		// the block had declared before it too, since each reads the
+		// scope it was declared in when it runs: `a` that calls `pick`,
+		// declared above a `pick` of the body, called that one where the
+		// checker and the backends had read the package's.
+		if hiding, hides := hidingScope(statement, env); hides {
+			env = hiding
+			defer object.ReleaseEnvironment(hiding)
+		}
 		result = eval(statement, env, i == trailing)
 		if isAbrupt(result) {
 			return result
@@ -481,6 +502,22 @@ func evalBlockStatement(block *ast.BlockStatement, env *object.Environment, tail
 		}
 	}
 	return result
+}
+
+// hidingScope opens the scope of a function declared inside a body under
+// a name that is in scope already, a function of the package or of a body
+// around it, and reports whether the statement is such a declaration. A
+// name that nothing holds yet is bound where the block is: no function
+// declared before it could name it.
+func hidingScope(statement ast.Statement, env *object.Environment) (*object.Environment, bool) {
+	fn, declares := statement.(*ast.FunctionStatement)
+	if !declares || fn.Name == nil || fn.Receiver != nil {
+		return nil, false
+	}
+	if _, visible := env.Get(fn.Name.Value); !visible {
+		return nil, false
+	}
+	return object.NewEnclosedEnvironment(env), true
 }
 
 func mapBooleans(val bool) *object.Boolean {
@@ -777,8 +814,8 @@ func builtinFunctions() map[string]object.BuiltinFunction {
 
 // evalPrimitiveConstructor evaluates primitive type constructors like u32(x), u64(y)
 // These are widening conversions that are total and non-failing
-// fieldTypeNames are the identifiers a record field position reads as a
-// type annotation rather than a value.
+// fieldTypeNames are the names of types that the fields of a record type
+// hold where the type is evaluated as it stands (evalRecordLiteral).
 var fieldTypeNames = map[string]bool{
 	"i8": true, "i16": true, "i32": true, "i64": true,
 	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
@@ -2011,15 +2048,17 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 	// map's order: a side-effecting field expression must see the effects
 	// of the fields written before it.
 	for fieldName, fieldExpr := range rl.FieldValues {
-		// Check if this looks like a type definition context
-		// In type definitions, field expressions are type annotations (identifiers like u8, i32)
-		// In value contexts, field expressions are values
-		// If the field expression is an identifier that's a primitive type name, skip evaluation
-		if ident, ok := fieldExpr.(*ast.Identifier); ok {
-			if fieldTypeNames[ident.Value] {
-				// This is a type annotation in a type definition context
-				// Don't evaluate it as a value - just skip it
-				// The type definition is handled by evalADTType()
+		// A field's value is evaluated whatever it is spelled like: a
+		// parameter, a local or the binder of a match arm may have the
+		// name of a primitive type (docs/spec/83-modules.md section 3.4),
+		// and `P { x: u8 }` then holds its value, as the checker types it
+		// (typechecker.checkRecordLiteral). An identifier spelled like a
+		// primitive type that no binding of the scope holds is left out,
+		// as it was: the field of a record type that is evaluated where
+		// it stands, an operand of a composition
+		// (`Wide: type = Narrow & { z: u32 }`, evalADTType), names a type.
+		if ident, ok := fieldExpr.(*ast.Identifier); ok && fieldTypeNames[ident.Value] {
+			if _, bound := env.Get(ident.Value); !bound {
 				continue
 			}
 		}
@@ -2234,6 +2273,16 @@ func evalIndexOf(ie *ast.IndexExpression, left object.Object, env *object.Enviro
 }
 
 // Evaluate array literal: [elem1, elem2, ...]
+//
+// A literal in an owned-array context is the array, a value. A literal in a
+// view or span context is storage of its own, and its value is the view or
+// span that selects all of it (docs/spec/10-syntax.md section 2c): a
+// backend declares an unnamed array for it and a window over that
+// (docs/spec/90-backend.md section 6a). So every copy of a span over a
+// literal, an argument, a field, a second binding, selects the same
+// elements, and a store through one is read through the others. Each
+// evaluation of the literal is new storage, as each pass of a loop
+// initializes the backend's array again.
 func evalArrayLiteral(al *ast.ArrayLiteral, env *object.Environment) object.Object {
 	elements := []object.Object{}
 
@@ -2245,7 +2294,43 @@ func evalArrayLiteral(al *ast.ArrayLiteral, env *object.Environment) object.Obje
 		elements = append(elements, copyValue(elem)) // nested aggregates are values
 	}
 
-	return &object.Array{Elements: elements}
+	storage := &object.Array{Elements: elements}
+	if writable, borrowed := literalBorrow(al, env); borrowed {
+		return &object.View{Array: storage, Start: 0, Len: len(elements), Writable: writable}
+	}
+	return storage
+}
+
+// literalBorrow reports whether a list literal is a view or a span of its
+// own storage, and whether it is the span, which is writable. The shape on
+// the literal says: `[]T{ ... }` as written, or the shape the checker
+// stamped on a literal its context typed (typechecker.checkArrayLiteral),
+// `[]T` for a view and `[*]T` for a span. A literal without a shape is one
+// the checker could not spell or one no context typed, and the checker
+// installed in the environment tells the two apart
+// (typechecker.ListLiteralBorrow); without a checker it is an array.
+func literalBorrow(al *ast.ArrayLiteral, env *object.Environment) (writable, borrowed bool) {
+	if al.Type == nil {
+		return env.ListLiteralBorrow(al)
+	}
+	shape, isShape := al.Type.(*ast.IndexExpression)
+	if !isShape || shape.TypeForm != ast.IndexArrayType {
+		return false, false
+	}
+	// The extent of a view is the empty name and that of a span is `*`,
+	// as the parser and the checker's stamp write them; any other is the
+	// length of an owned array, a number or a constant's name.
+	extent, named := shape.Index.(*ast.Identifier)
+	if !named {
+		return false, false
+	}
+	switch extent.Value {
+	case "":
+		return false, true
+	case "*":
+		return true, true
+	}
+	return false, false
 }
 
 // evalRawAccessor implements the raw() accessor for ADT values with literal tags

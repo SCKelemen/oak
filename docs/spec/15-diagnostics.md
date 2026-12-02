@@ -71,7 +71,7 @@ argument, a return, an array element). They are asserted by
 
 | Code | Condition |
 | --- | --- |
-| `OAK-T0902` | A type stores itself by value, directly or through the types it stores, and so has no finite size (`40-records.md` §13a). |
+| `OAK-T0902` | A type stores itself by value, directly or through the types it stores, and so has no finite size (`40-records.md` §13a). For the compiled lanes: a type declared as its own name, `X: type = X`, which a command that generates no code keeps (`90-backend.md` §5). |
 | `OAK-T1001` | A name has no binding in scope. |
 | `OAK-T1002` | A type position names no type. |
 | `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). |
@@ -82,6 +82,7 @@ argument, a return, an array element). They are asserted by
 | `OAK-T1104` | A value is indexed or sliced, or a field of it is named, read or assigned, and its type has neither elements nor fields. |
 | `OAK-T1105` | A conversion between numeric types is not one that its form performs: a constructor that would narrow or change signedness, a narrowing whose source is not wider, a reinterpretation at another width, a rounding that would widen (`20-types.md` §11.1, §11.3.4). |
 | `OAK-T1106` | For the compiled lanes: a store is made into a value that has no name. The root of its place is a call, a conditional, a match, a block or a literal, and no step from it to the stored element or field selects through a span, so the store reaches no binding (`90-backend.md` §5b). |
+| `OAK-T1107` | A checked conversion or a checked arithmetic function stands where the type the program calls `Result` lacks the variant `Ok` or `Err` that the form is made of, or the type it calls `Overflow` its variant `Overflow` (`20-types.md` §11.1). |
 | `OAK-T1201` | A call passes the wrong number of arguments. |
 | `OAK-T1202` | A call's callee is not a function. |
 | `OAK-T1301` | A field access or a record literal names a field the record lacks. |
@@ -276,7 +277,7 @@ cases is a small tree with one of these defects.
 | `OAK-K0104` | `compiler.CodeKernelIndependence` | A span access of a kernel cannot be proved disjoint across grid positions. | `56-kernels.md` §6 |
 | `OAK-M0101` | `compiler.CodeImportPathInvalid` | An import path is outside the grammar of import paths. | `83-modules.md` §3.1 |
 | `OAK-M0102` | `compiler.CodeImportUnresolvable` | An import path names no package the build can see. | `83-modules.md` §8 |
-| `OAK-M0103` | `compiler.CodePackageClause` | A package clause is missing, invalid, at odds with another file of the directory, or not the directory's import-path segment. | `83-modules.md` §2 |
+| `OAK-M0103` | `compiler.CodePackageClause` | A package clause is missing, invalid, at odds with another file of the directory, or not the directory's import-path segment; or a type, an interface or a tag schema is declared under a name the package has already declared, in a directory, a session or a file given alone. | `83-modules.md` §2 |
 | `OAK-M0104` | `compiler.CodeImportCycle` | The package graph has an import cycle. | `83-modules.md` §5 |
 | `OAK-M0105` | `compiler.CodeNoSuchMember` | `alias.name` where the package declares no such name. | `83-modules.md` §6.1 |
 | `OAK-M0106` | `compiler.CodeMemberNotExported` | `alias.name` where the declaration is not `pub`. | `83-modules.md` §6.1 |
@@ -349,7 +350,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0701` | `typechecker.CodeGuardWrap` | Unsigned arithmetic inside an ordering comparison wraps before the guard sees it; information, never a rejection. | `85-discipline.md` §6a |
 | `OAK-T0801` | `typechecker.CodeCallableInitializer` | Storage that holds a function value has no initializer; there is no callable zero value. | `60-effects-allocation.md` §10a |
 | `OAK-T0901` | `typechecker.CodeNotValueType` | A type that has no runtime representation is written as the type of a value. | `20-types.md` §3.2, `90-backend.md` §5b |
-| `OAK-T0902` | `typechecker.CodeRecursiveValueType` | A type stores itself by value, directly or through the types it stores, and so has no finite size. | `40-records.md` §13a |
+| `OAK-T0902` | `typechecker.CodeRecursiveValueType` | A type stores itself by value, directly or through the types it stores, and so has no finite size. For the compiled lanes: a type declared as its own name (`90-backend.md` §5). | `40-records.md` §13a |
 | `OAK-T1001` | `typechecker.CodeUndefinedName` | A name has no binding in scope. | §2 |
 | `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
 | `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
@@ -363,6 +364,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1104` | `typechecker.CodeNotIndexable` | A value is indexed or sliced, or a field of it is named, and its type has neither elements nor fields. For the compiled lanes: a method named in brackets after a value of a sum type (`90-backend.md` §5b). | §2 |
 | `OAK-T1105` | `typechecker.CodeConversion` | A conversion between numeric types is not one that its form performs. | §2, `20-types.md` §11.1, §11.3.4 |
 | `OAK-T1106` | `typechecker.CodeStoreIntoValue` | For the compiled lanes: a store whose place is not rooted in a name and crosses no span, so that it reaches no binding. | §2, `90-backend.md` §5b, §8 |
+| `OAK-T1107` | `typechecker.CodeCheckedResult` | A checked form stands where the type the program calls `Result` lacks the variant `Ok` or `Err`, or the type it calls `Overflow` its variant `Overflow`. | §2, `20-types.md` §11.1 |
 | `OAK-T1201` | `typechecker.CodeArgumentCount` | A call passes the wrong number of arguments. | §2 |
 | `OAK-T1202` | `typechecker.CodeNotCallable` | The callee of a call is not a function. | §2 |
 | `OAK-T1301` | `typechecker.CodeUnknownField` | A field access or a literal names a field the record lacks. | §2 |
@@ -1136,6 +1138,52 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-02: a checked form finds its variants by name
+
+A checked conversion and a checked arithmetic function give a value of the
+program's `Result`, and each lane chose the variant in its own way: by
+position, by what the variant holds, by name. With `Err` declared before
+`Ok` the built program said `Ok` where `oak prove` said `Err`. The rule is
+one for every lane: `Ok`, `Err` and `Overflow` are found by name
+(`20-types.md` §11.1), and a form whose types lack them is refused where
+it stands. Beside it, a type declared as its own name passed `oak vet` and
+stopped in the C compiler; it is a restriction of the compiled lanes,
+reported with the types they cannot lay out (`90-backend.md` §5). And the
+value of a record literal's field that is an identifier spelled like a
+primitive type is the binding of that name, at the binding's type
+(`83-modules.md` §3.4): the checker read it as the type.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-T1107` | A checked form in a program whose `Result` has no variant `Ok` or `Err` (`Result[T, E]: type = Bad: E \| Good: T`), whose `Ok` or `Err` holds the other type parameter, or whose `Overflow` has no variant `Overflow` or one with a payload. The C backend took the variants by what they hold and built the program, the interpreter took them by position, and the Wasm lane refused it. |
+| accepted, or `OAK-T1002` at a pattern | `OAK-T1107` | A checked form in a program that declares no `Result` or no `Overflow`. A form whose value was matched was `ADT type Result not found` at the pattern; one whose value was discarded passed `oak vet` and stopped in the C compiler on a marker. |
+| accepted | `OAK-T0902`, for the compiled lanes, in the `layout` phase | A type declared as its own name, `Overflow: type = Overflow`. The C compiler stopped on a typedef of the type to itself. The checker, a session and `oak prove` keep a program that declares it, as they did; what the form is, is not settled. |
+| accepted | `OAK-T1101` | A record literal's field whose value is a binding spelled like a primitive type, of a type the field does not take: `P { x: u8 }` with a parameter `u8: u64` and a field `x: u8`. The field was typed by the spelling, the built program kept the low eight bits of the value, and the interpreter left the field out. |
+| `OAK-T1101` | accepted | The same field with a binding spelled `i32` of the field's own type, which was `field x expects u32, got i32`. |
+
+### 2026-12-01: a name means what is in scope where it is written
+
+A declaration of a package is in scope in the whole package
+(`83-modules.md` §2), and a name in a function declared inside a body
+means what it meant where the function is declared (`10-syntax.md` §3),
+for a generic function as for one that is not (`20-types.md` §11.2). The
+programs below were refused, or accepted with another meaning; a call of
+a constrained generic function from above its declaration, which was
+accepted and stopped in the C compiler, builds and has no row.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0101`, `OAK-T0000` | accepted | An interface declared below a generic function that names it as a constraint (`OAK-T0101`), or below a call of that function (`constraint requirement ... not found`, under the fallback code). |
+| `OAK-T0000` | accepted | A function with a region parameter declared inside a body, `same[R]: (w: View[Rec, R]): View[Rec, R]` (`cannot infer type parameter R`, under the fallback code): the region is erased as it is at package level (`50-borrowing.md` §8c). |
+| `OAK-B0109` | accepted | A function declared inside a body that returns a borrow of its parameter, in a region its signature names or elides: it has the contract a function of the package has. |
+| `OAK-T1001` | `OAK-T0401`, for the compiled lanes | A generic function declared inside a body reads a binding of the function around it (`60-effects-allocation.md` §11). Every command refused it for an undefined name. A session and `oak prove` run it, as they run the function that is not generic. |
+| accepted | `OAK-T0401`, for the compiled lanes | The same function when nothing calls it: its body was not read. |
+| `OAK-T1001` | accepted | A generic function declared inside a body calls a function declared before it in that body. |
+| accepted | `OAK-T1001` | A generic function declared inside a body names a generic function that the body declares after it, where the package has none of that name. Its instance called the later declaration; the function that is not generic was refused as it is now. |
+| `OAK-T0401` | accepted | A function declared inside a body, or a function literal, reads a member `p.x` beside a binding `x` of the function around it: the label after a dot reads no binding. |
+| accepted | `OAK-D0101` | A recursion that goes through a function of the package which a function of a body calls by a name the body declares after it (`85-discipline.md` §2): the call was read as a call of the body's declaration, and the recursion was not seen. |
+| `OAK-T0401`, for the compiled lanes | accepted | A function declared inside a body calls an extern binding declared before it in that body: the binding is the foreign function for the rest of its block, and a function to what follows it (`10-syntax.md` §3). |
 
 ### 2026-12-01: codes for the fallback diagnostics programs meet most
 

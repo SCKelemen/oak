@@ -1,0 +1,30 @@
+// A generic function with a constraint is called from above its
+// declaration, as one without a constraint is: a package has one scope
+// (docs/spec/83-modules.md section 2). `main` and `total` stand above
+// `length2`, `tag_of` and the types they name, and `main` returns 42.
+// Found by the twins (#1274, finding call-before-shape-generic): the
+// checker made a template of a constrained function where its declaration
+// was checked, so a call above it met its contract and was left as it was
+// written. `oak vet` accepted, the C compiler stopped at `call to
+// undeclared function 'length2'`, and `oak prove` left a theorem about
+// such a caller open (`identifier not found`).
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided total_is_what_the_fields_say
+main: (): i32 = i32_bits_u32(total())
+
+total: (): u32 {
+  p: Point = Point { x: 3, y: 4, tag: 17 }
+  length2(p) + tag_of(p)
+}
+
+total_is_what_the_fields_say: theorem () { total() == u32(42) }
+
+XY: type = { x: u32, y: u32 }
+Tagged: type = { tag: u32 }
+length2[T: XY]: (value: T): u32 = value.x * value.x + value.y * value.y
+tag_of[T: XY & Tagged]: (value: T): u32 = value.tag
+Point: type = struct { x: u32, y: u32, tag: u32 }

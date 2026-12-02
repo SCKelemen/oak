@@ -1,0 +1,19 @@
+// A type declared twice in a file given alone is refused by the front
+// end, whatever the two declarations hold (docs/spec/83-modules.md
+// section 2). Found after the review, with the case beside this one: the
+// second declaration names its field `y`, `oak vet` accepted the file,
+// and the C compiler stopped on a record laid out by the first
+// declaration (`field designator 'y' does not refer to any field`).
+// finding: library-language-requests-2026-11 D39
+// roadmap: A13
+// probe: fixes/probes/batch8/type-twice/fields/type_twice_fields.oak
+// frontend: reject OAK-M0103
+P: type = struct { x: u8 }
+P: type = struct { y: u32 }
+
+wide: (v: u32): u32 {
+  p := P { y: v }
+  p.y / u32(256)
+}
+
+main: (): i32 = i32_bits_u32(wide(u32(300)))

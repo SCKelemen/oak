@@ -40,7 +40,32 @@ const (
 	// allowance that fails closed (asm/trap_spelling.go). A verdict stored
 	// before may be evidence where the spelling now proves, or a proof
 	// that the allowance now leaves undecided; none is read.
-	verdictCacheNamespace     = "verdict-cache-18-trap-work"
+	//
+	// 19: an unsigned order against zero is spelled as the zero test it
+	// equals (asm.cmpTerm), which the branch the lowering selects for it
+	// records. A verdict stored before may be evidence where the two
+	// sides now meet; none is read.
+	//
+	// 20: a pattern binder that shadows a local is the binder inside its
+	// arm only (asm.selectMatch). A verdict stored before judged machine
+	// code against a body read with the payload left in the outer local;
+	// none is read.
+	//
+	// 21: a fork over a register's zero test binds the register only
+	// when its value is one bit wide (asm.bindZeroTest). A verdict stored
+	// before may be evidence or a budget refusal where the paths now
+	// read one term; none is read.
+	//
+	// 22: the verifier does not read an array of more elements than it
+	// counts in 32 bits (asm.maxVerifiedArrayLength). A verdict stored
+	// before may be a proof through the count read modulo 2^32; none is
+	// read.
+	//
+	// 23: the span readers of one verification have an allowance, and the
+	// trap walk outside loops is charged (asm.spanReadWorkLimit,
+	// asm.trapWorkLimit). A verdict stored before may be a proof the
+	// allowances now leave undecided; none is read.
+	verdictCacheNamespace     = "verdict-cache-23-read-allowance"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

@@ -1150,6 +1150,33 @@ func unsignedZeroComparison(code string, left, right *term) (uint64, bool) {
 	return 0, false
 }
 
+// unsignedOrderZeroTest reads an unsigned order against a constant zero
+// that is not already a constant (unsignedZeroComparison) as the zero test
+// it equals: `x hi 0` and `0 lo x` are `x ne 0`, `x ls 0` and `0 hs x` are
+// `x eq 0`. Prefixed conditions are flags of another operation and have no
+// such law.
+func unsignedOrderZeroTest(code string, left, right *term) (string, *term, bool) {
+	if kind, bare := splitFlagsKind(code); kind == "" {
+		switch {
+		case right.kind == termConst && right.value == 0 && left.kind != termConst:
+			switch bare {
+			case "hi":
+				return "ne", left, true
+			case "ls":
+				return "eq", left, true
+			}
+		case left.kind == termConst && left.value == 0 && right.kind != termConst:
+			switch bare {
+			case "lo", "cc":
+				return "ne", right, true
+			case "hs", "cs":
+				return "eq", right, true
+			}
+		}
+	}
+	return "", nil, false
+}
+
 func cmpTerm(code string, left, right *term) *term {
 	// For EQ and NE, adding a constant sets Z exactly when subtracting
 	// its modular negation does. Keep both spellings of a loop guard in
@@ -1163,6 +1190,15 @@ func cmpTerm(code string, left, right *term) *term {
 	// memory expression, while `0 <= bound` is still unconditionally true.
 	if value, ok := unsignedZeroComparison(code, left, right); ok {
 		return constTerm(value, left.width)
+	}
+	// An unsigned order against zero is a zero test: x > 0 is x != 0 and
+	// x <= 0 is x == 0 at every width (Oak.AArch64ZeroBranch,
+	// positive_iff_nonzero). The lowering branches on such a comparison
+	// with CBZ or CBNZ, whose condition is the zero test; one spelling on
+	// both sides keeps a guard the Oak body writes `i > 0` the guard the
+	// machine's branch records.
+	if zeroTest, operand, ok := unsignedOrderZeroTest(code, left, right); ok {
+		return cmpTerm(zeroTest, operand, constTerm(0, operand.width))
 	}
 	if left.kind == termConst && right.kind == termConst {
 		// The comparison happens at the operands' width (evalUncached).
@@ -5508,8 +5544,8 @@ func step(instr Instruction, state *symbolicState) (string, bool) {
 
 // bindZeroTest records, on one side of a fork over a register's zero test
 // (`cbz`, `cbnz`, `beqz`, `bnez`), what that side knows of the register:
-// zero where the test says so, one where a one-bit value (a `cset`) is
-// nonzero. An `assert(a && b)` lowers to a `cset` tested twice — once to
+// for a one-bit value (a `cset`), zero where the test says so and one where
+// it is nonzero. An `assert(a && b)` lowers to a `cset` tested twice — once to
 // skip the second test, once for the trap — and without this the path
 // that skipped the second test forked on it again, a contradictory path
 // that summarized every loop after the assert a second time.
@@ -5532,11 +5568,19 @@ func bindZeroTest(instr Instruction, state *symbolicState, taken bool) {
 		return
 	}
 	width := widthOf(reg.Class)
+	if significantBits(value) != 1 {
+		// A wider value keeps its term on both edges. Bound to zero on
+		// one edge, the register holds two terms over the paths that
+		// follow, and whatever reads it after they meet reads a
+		// conditional over those paths where the Oak body reads one
+		// name: the length of a span behind `len(bytes) > 0`, read by
+		// every loop after it (stdlib/literals.oak, feed_prepared),
+		// took the coupling search past its work budget. The path
+		// condition still holds the test.
+		return
+	}
 	var known uint64
 	if taken != zeroWhenTaken {
-		if significantBits(value) != 1 {
-			return
-		}
 		known = 1
 	}
 	refined := constTerm(known, width)
@@ -5734,6 +5778,10 @@ type oakLowering struct {
 	// element counts; a table reads as a span (spans holds its contract)
 	// whose length is the constant (declareTables).
 	tableLens map[string]int64
+	// longArrays are the globals and tables with more elements than the
+	// verifier counts (maxVerifiedArrayLength), by name: not declared, and
+	// named in the refusal of a body that reads or writes one.
+	longArrays map[string]int64
 	// declaredTables distinguishes read-only table roots from mutable global
 	// arrays, whose lengths also live in tableLens. Tables may additionally
 	// have Globals entries retained for source declaration provenance.
@@ -6135,6 +6183,11 @@ func (lo *oakLowering) oakTypeOf(expr ast.Expression) (*oakType, bool) {
 		return lo.namedType(e.Value)
 	case *ast.IndexExpression:
 		if e.Dot {
+			return nil, false
+		}
+		if length, isLit := e.Index.(*ast.IntegerLiteral); isLit && length.Value > maxVerifiedArrayLength {
+			// The verifier counts an array in 32 bits: a longer one is
+			// not a type it reads (maxVerifiedArrayLength).
 			return nil, false
 		}
 		if length, isLit := e.Index.(*ast.IntegerLiteral); isLit && length.Value > 0 {
@@ -6778,6 +6831,9 @@ func (lo *oakLowering) tableValue(ident *ast.Identifier) (*oakValue, string, boo
 	contract, isSpan := lo.spans[name]
 	length := lo.tableLens[name]
 	if !isSpan || length <= 0 {
+		if count, long := lo.longArrays[name]; long {
+			return nil, fmt.Sprintf("the array %s of %d elements (the verifier counts an array in 32 bits)", name, count), false
+		}
 		return nil, fmt.Sprintf("%s is not an aggregate local", name), false
 	}
 	if length > tableAggregateLimit {
@@ -6831,6 +6887,9 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 			}
 			if table, isTable := lo.constantTable(e.Value); isTable && read {
 				return table, "", true
+			}
+			if count, long := lo.longArrays[e.Value]; long {
+				return nil, fmt.Sprintf("the array %s of %d elements (the verifier counts an array in 32 bits)", e.Value, count), false
 			}
 			return nil, fmt.Sprintf("%s is not an aggregate local", e.Value), false
 		}
@@ -7843,7 +7902,7 @@ type matchArm struct {
 // arm, which becomes the fallback. Without a wildcard the checker proved
 // the arms exhaustive, so the last arm is the fallback. A scrutinee that
 // folds decides statically through the same chain.
-func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index int, body ast.Expression, bind func()) (string, bool)) (cases []matchArm, fallback int, reason string, ok bool) {
+func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index int, body ast.Expression, bind func() string) (string, bool)) (cases []matchArm, fallback int, reason string, ok bool) {
 	fallback = -1
 	var place *oakValue
 	var tag, scrutinee *term
@@ -7872,12 +7931,15 @@ func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index in
 	// payload of every match after the first in a body: the restore put
 	// back the value the name held before, which for a reused binder was
 	// the previous match's last arm (asm/verify.go, selectMatch).
-	bindArm := func() {}
+	// bindArm reports the name it bound, or "" for an arm without a binder:
+	// in the arm that name is the binder, so what the arm leaves under it is
+	// not the outer local's value (selectMatch).
+	bindArm := func() string { return "" }
 	unbindArm := func() {}
 	bindLocal := func(name string, local *oakLocal) {
 		prior, had := lo.locals[name]
 		priorType, hadType := lo.primitiveScope[name]
-		bindArm = func() {
+		bindArm = func() string {
 			lo.locals[name] = local
 			if lo.primitiveScope == nil {
 				lo.primitiveScope = map[string]ast.Expression{}
@@ -7885,6 +7947,7 @@ func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index in
 			// Payload and whole-value pattern bindings stay outside inferred
 			// primitive authority, including when they shadow an outer name.
 			lo.primitiveScope[name] = nil
+			return name
 		}
 		unbindArm = func() {
 			if hadType {
@@ -7901,7 +7964,7 @@ func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index in
 	}
 	taken := constTerm(0, 1)
 	for i, arm := range match.Arms {
-		bindArm, unbindArm = func() {}, func() {}
+		bindArm, unbindArm = func() string { return "" }, func() {}
 		var cond *term
 		switch pattern := arm.Pattern.(type) {
 		case *ast.VariantPattern:
@@ -7988,19 +8051,31 @@ func (lo *oakLowering) selectMatch(match *ast.MatchExpression, body func(ast.Exp
 	// starting state for all arms, including an arm that binds a pattern.
 	var before map[string]localSnapshot
 	outcomes := map[int]map[string]localSnapshot{}
-	cases, fallback, reason, ok := lo.matchArms(match, func(index int, armBody ast.Expression, bind func()) (string, bool) {
+	cases, fallback, reason, ok := lo.matchArms(match, func(index int, armBody ast.Expression, bind func() string) (string, bool) {
 		if index == 0 {
 			before = lo.snapshotLocals()
 		} else {
 			lo.restoreLocals(before)
 		}
-		bind()
+		binder := bind()
 		value, reason, ok := body(armBody)
 		if !ok {
 			return reason, false
 		}
 		values[index] = value
 		outcomes[index] = lo.snapshotLocals()
+		// The arm's binder shadows an outer local of its name for the arm
+		// only: the arm cannot write the outer local, which leaves the arm
+		// with the value it entered with, not the payload the name held
+		// inside (docs/spec/94-assembler.md, "A pattern binder that shadows
+		// a local").
+		if binder != "" {
+			if outer, shadowed := before[binder]; shadowed {
+				outcomes[index][binder] = outer
+			} else {
+				delete(outcomes[index], binder)
+			}
+		}
 		return "", true
 	})
 	if !ok {
@@ -10302,6 +10377,11 @@ func (lo *oakLowering) declareTables(tables map[string]Table) {
 		if lo.tableLens == nil {
 			lo.tableLens = map[string]int64{}
 		}
+		if count := table.Size / table.Elem; count > maxVerifiedArrayLength {
+			lo.noteLongArray(name, count)
+			delete(lo.spans, name)
+			continue
+		}
 		lo.tableLens[name] = table.Size / table.Elem
 		if lo.declaredTables == nil {
 			lo.declaredTables = map[string]bool{}
@@ -10544,6 +10624,22 @@ func globalArrayShape(global Global) (elem int64, count int64, signed bool, ok b
 	return elem, count, scalar[0] == 'i', true
 }
 
+// maxVerifiedArrayLength is the longest array the verifier reads: it
+// counts an array's elements, and compares an index with the count, in 32
+// bits. A longer array's count would be read modulo 2^32 — `[4294967297]u8`
+// as one element — and a body proven or refused against that reading
+// (docs/spec/94-assembler.md, "Arrays the verifier does not count"). Such
+// an array is not declared, and a body that names it is not verified.
+const maxVerifiedArrayLength = 1<<32 - 1
+
+// noteLongArray records a global or table the verifier does not count.
+func (lo *oakLowering) noteLongArray(name string, count int64) {
+	if lo.longArrays == nil {
+		lo.longArrays = map[string]int64{}
+	}
+	lo.longArrays[name] = count
+}
+
 var globalArrayType = regexp.MustCompile(`^\[([0-9]+)\]([ui](?:8|16|32|64))$`)
 var legacyGlobalArrayType = regexp.MustCompile(`^([ui](?:8|16|32|64))\[([0-9]+)\]$`)
 
@@ -10560,6 +10656,10 @@ func (lo *oakLowering) declareGlobalArrays(globals map[string]Global) {
 			continue
 		}
 		if _, isSpan := lo.spans[name]; isSpan {
+			continue
+		}
+		if count > maxVerifiedArrayLength {
+			lo.noteLongArray(name, count)
 			continue
 		}
 		lo.spans[name] = spanContract{elemWidth: int(elem) * 8, signed: signed}
@@ -11863,8 +11963,26 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 	// The spelling rules that fire are recorded for this run alone, among
 	// whatever verifications run beside it (asm/rules.go).
 	var verdict Verdict
-	rules := recordRules(func() { verdict = verifyUnit(fn, sig, oakBody) })
+	var readWork int64
+	readExhausted := false
+	rules := recordRules(func() {
+		verdict = verifyUnit(fn, sig, oakBody)
+		if run := currentRuleRun(); run != nil {
+			readWork, readExhausted = run.spanReadWork, run.spanReadExhausted
+		}
+	})
 	verdict.Rules = rules
+	if os.Getenv("OAK_VERIFY_READ_WORK") != "" && fn != nil {
+		// A profiling aid: what one verification's span readers built.
+		fmt.Fprintf(os.Stderr, "verify %s: span read work %d of %d (exhausted=%v)\n", fn.Name, readWork, spanReadWorkLimit, readExhausted)
+	}
+	if readExhausted && fn != nil {
+		// The readers stopped building: what was compared after that is
+		// not the body's memory, so no verdict is drawn from it, a
+		// disagreement no more than a proof.
+		return Verdict{Kind: VerdictTrusted, Callees: verdict.Callees, Rules: verdict.Rules,
+			Message: fmt.Sprintf("asm unit %s: not verified (the reads of span memory exceeded the verifier's allowance of %d conditionals) — trusted per docs/spec/94-assembler.md §5", fn.Name, spanReadWorkLimit)}
+	}
 	if verdict.Kind == VerdictProven && !verdict.orderingDecided && fn != nil && reachesOrdering(oakBody, fn.Callees) {
 		// A body that reaches an atomic fence or an ordered atomic access
 		// is proven only once its barriers and the strength of its

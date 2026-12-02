@@ -834,26 +834,87 @@ type nativeLowering struct {
 // in its read-only data section (docs/spec/94-assembler.md §9, constant
 // tables). The C backend keeps its own `static const` copy for the bodies
 // it realizes; the two never alias, both being constant.
+//
+// A zero table that is not laid out (nativeTableShapes) is in the map
+// without a symbol and without bytes: nothing is allocated for it, the
+// object does not carry it, and a body that names it is left to the C
+// backend.
 func nativeGlobalArrays(root *ast.Program) (map[string]nativegen.GlobalArray, []asm.DataSymbol) {
 	if root == nil {
 		return nil, nil
 	}
-	mutated := mutatedTables(root)
-	tables := map[string]nativegen.GlobalArray{}
+	// The shapes first: which tables are laid out is decided before a
+	// byte of any of them is made.
+	tables, declarations := nativeTableShapes(root)
 	var data []asm.DataSymbol
-	for _, stmt := range root.Statements {
-		decl, isDecl := stmt.(*ast.VariableDeclaration)
-		if !isDecl || decl.Name == nil || decl.Section != "" || mutated[decl.Name.Value] {
+	for _, decl := range declarations {
+		if !tables[decl.Name.Value].LaidOut() {
 			continue
 		}
 		table, bytes, ok := nativegen.GlobalArrayOf(decl)
 		if !ok {
+			// An element the table cannot hold: not a table at all.
+			delete(tables, decl.Name.Value)
 			continue
 		}
 		tables[decl.Name.Value] = table
 		data = append(data, asm.DataSymbol{Name: table.Symbol, Bytes: bytes, Align: table.ElemSize()})
 	}
 	return tables, data
+}
+
+// nativeTableShapes reads the program's constant tables without building
+// them: each table's shape (nativegen.TableShape) and the declarations in
+// their order. A table whose elements are written out is laid out. The
+// zero tables, the ones with no initializer, are laid out in the order
+// they are declared while their bytes together stay within
+// nativegen.MaxTableBytes; one that would pass the bound, by itself or
+// with the ones before it, has no symbol (docs/spec/94-assembler.md §9,
+// "Bounds on what is laid out").
+func nativeTableShapes(root *ast.Program) (map[string]nativegen.GlobalArray, []*ast.VariableDeclaration) {
+	mutated := mutatedTables(root)
+	tables := map[string]nativegen.GlobalArray{}
+	var declarations []*ast.VariableDeclaration
+	zeros := int64(0) // the bytes of the zero tables laid out so far
+	for _, stmt := range root.Statements {
+		decl, isDecl := stmt.(*ast.VariableDeclaration)
+		if !isDecl || decl.Name == nil || decl.Section != "" || mutated[decl.Name.Value] {
+			continue
+		}
+		shape, isTable := nativegen.TableShape(decl)
+		if !isTable {
+			continue
+		}
+		if shape.Zero && shape.LaidOut() {
+			// Within the bound by itself, so the product is small.
+			size := shape.Length * shape.ElemSize()
+			if zeros+size > nativegen.MaxTableBytes {
+				shape = shape.Declined()
+			} else {
+				zeros += size
+			}
+		}
+		tables[decl.Name.Value] = shape
+		declarations = append(declarations, decl)
+	}
+	return tables, declarations
+}
+
+// zeroTablePastBound says of a top-level declaration that it is a zero
+// table the native lane does not lay out, and why: an array nothing writes
+// that has no initializer, past nativegen.MaxTableBytes by itself or with
+// the zero tables declared before it (nativeTableShapes;
+// docs/spec/94-assembler.md §9, "Bounds on what is laid out").
+func zeroTablePastBound(root *ast.Program, decl *ast.VariableDeclaration) (reason string, past bool) {
+	if root == nil || decl == nil || decl.Name == nil {
+		return "", false
+	}
+	tables, _ := nativeTableShapes(root)
+	shape, isTable := tables[decl.Name.Value]
+	if !isTable || shape.LaidOut() {
+		return "", false
+	}
+	return fmt.Sprintf("%s bytes of zeros that nothing writes, and the native lane lays out at most %d bytes of zero tables (docs/spec/94-assembler.md §9)", shape.Bytes(), nativegen.MaxTableBytes), true
 }
 
 // mutatedTables names every top-level identifier some statement may write:

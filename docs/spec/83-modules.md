@@ -80,6 +80,23 @@ package-level declarations of all files share one package scope, exported or
 not, and imports are package-scoped (section 3.3). `*_test.oak` files belong to
 the package only when the build is a test build (`110-testing.md`).
 
+The order of the declarations in a file, and of the files, is no part of
+that scope: a function, generic or not and with a constraint or without, a
+type and an interface are in scope above their declarations as below them,
+and in every file of the package (`20-types.md` §8 and §11.2). A call of a
+constrained generic function from above its declaration used to pass
+`oak vet` and stop in the C compiler, and an interface was in scope from
+its declaration on.
+
+A package declares a type, an interface or a tag schema once. A second
+declaration under a name the package has already declared, in the same
+file or in another, is `OAK-M0103`, at the second declaration and naming
+the file of the first. A file given alone is the root package of one file
+and is held to the rule by every command, as the files of a directory and
+the inputs of a session are. A value declared again, a function or a
+binding, is the type checker's to refuse (`OAK-T1003`), in each of the
+three.
+
 A file holds its package clause, its imports (section 3.2), and package-level
 declarations: functions and methods, bindings, types, interfaces, tag schemas,
 protocols, `literals` and `concurrent` declarations, nested modules (section

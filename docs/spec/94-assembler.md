@@ -2884,6 +2884,112 @@ the key's walk of the syntax is taken once a function for the candidate
 search, and the Oak side's lookups are map reads. The gain is where the declined forms occur, which
 the differential and the tests above hold, not in the prelude.
 
+**A pattern binder that shadows a local (2026-12-01; `asm/verify.go`,
+`matchArms`, `selectMatch`).** A match arm's binder is in scope in its arm
+only. Where it has the name of a local of the enclosing body, the arm
+cannot read or write that local, so the local leaves the arm with the value
+it entered with. The verifier's reading of the Oak body took the state at
+the end of each arm with the binder still bound, and merged the payload
+into the outer local where the arms join: after `x: u32 = 1` and
+`o ? .Some(x) => x | .None => 0`, it read `x` as the payload on the `Some`
+path. That misreading refused correct machine code on the native lane
+("disagrees with its Oak body") and, through the same lowering, gave
+`oak prove` a wrong verdict in both directions on a theorem over such a
+body. The arm's outcome for the binder's name is now the outer local's
+value at the arm's entry, or nothing when there is no outer local.
+`compiler/e2e_native_binder_shadow_test.go` holds four bodies: a value
+match, a match whose other arm writes the local, a binder of another kind
+than the local, and two matches reusing the binder. The serializer for the
+Oak-side solver (`asm/syntax.go`, `bind`) binds by its own table and is not
+changed here.
+
+**A zero test binds one-bit values only (2026-12-02; `asm/verify.go`,
+`bindZeroTest`).** A fork over a register's zero test bound the register
+on each side whatever it held: zero on the zero edge of any value. For a
+`cset` that is the rule's purpose (above, "a fork over a register's zero
+test binds the register"). For a wider value it made the register two
+terms over the paths that follow — the value on one, the constant zero on
+the other — and whatever read it after the paths met read a conditional
+over them where the Oak body reads one name. The lowering's `cbz`/`cbnz`
+for an unsigned order against zero (`Oak.AArch64ZeroBranch.checked_step`)
+put `len(bytes) > 0` and `total > 0` of `stdlib/literals.oak`'s
+`feed_prepared` behind such forks, every loop after them read the span's
+length as that conditional, and the coupling search ran out of its
+valuation work: the unit fell from proven to trusted, and the verified
+profile refused the stream. The register is now bound only when its value
+is one bit wide. Leaving a register unbound is the sound direction: the
+value is the same value on that edge, and the path condition still holds
+the test. What is given up is the constant on the zero edge of a wider
+value; the library's census is unchanged by it.
+`asm.TestZeroBranchBindsOneBitValuesOnly` holds the rule, and
+`compiler.TestE2ENativeLiteralsVerdicts` and
+`compiler.TestE2EVerifiedLiteralStream` the proofs it restores.
+
+**Arrays the verifier does not count (2026-12-02; `asm/verify.go`,
+`maxVerifiedArrayLength`).** The verifier counts an array's elements, and
+compares an index with the count, in 32 bits. An array of more than
+4,294,967,295 elements had its count read modulo 2^32: `[4294967297]u8`
+as one element. A store to such a global at index 0 was proven through
+that reading (0 is below 1), and a store at index 1, which the lowering
+folds against the whole length, was judged a disagreement ("Oak traps
+where the machine yields a value") and failed a build the C lane
+completes. A global or a table of more elements is now not declared to
+the Oak side, an array type of more elements is not a type it reads, and a
+body that names one is not verified: "the array big of 4294967297 elements
+(the verifier counts an array in 32 bits)". The verdict is trusted, never
+proven and never a disagreement. This bounds the verifier and does not
+widen it: the lane's own 32-bit index guard is the lowering's to decline
+(§9), and reading 64-bit counts is not done here.
+`compiler.TestE2ENativeLongArrayIsNotVerified` holds the three verdicts
+and the longest array still read; the programs are judged and not run.
+
+**Span read allowance and the trap walk's charge (2026-12-02;
+`asm/effects.go`, `spanReadWorkLimit`; `asm/trap_domain.go`,
+`verifyTrapDomain`, `oakTrapsCovered`, `sourceTrapProof.onPath`).** Two
+costs of the verifier had no bound, and both are now allowances that fail
+closed. A read of a span through a write log builds one conditional for
+each store it cannot rule out, so a body that reads a span n times behind
+n unresolved stores builds n^2 terms, each of which stays reachable: the
+prover's `ap_cert_refused` shard held 1.6 GB of them before any decision
+began and the process passed 6.5 GB. The span readers of one verification
+(the Oak side's and the machine side's together) now build at most
+2,097,152 conditionals; past that they return the entry memory and
+`Verify` answers trusted — "the reads of span memory exceeded the
+verifier's allowance" — whatever was concluded from the terms built after
+the stop, a disagreement no more than a proof. The library's largest
+verification builds 24,006 and its largest proof 304. The second cost:
+the syntactic walk that proves a trapping end on its path was charged
+outside loops not at all, and inside them only for its first reading of
+the path, while it respells every fact of the path over a memo of its
+own. `le_intern_consts` walked for more than twenty minutes there. The
+walk outside loops now has the loop obligations' allowance
+(`trapWorkLimit`, one per function and direction), and each fact's
+respelling is charged to it. Past the allowance the walk does not prove
+the end, which is then left to the decisions that follow it; it can lose a
+proof and cannot make one. With both, the solver shards 19, 20 and 24
+(killed above 6.5 GB) and 26 (thirty minutes without an answer) complete
+in 248 s, 502 s, 625 s and 85 s, and the library's census is unchanged.
+`asm.TestSpanReadAllowanceFailsClosed` holds the first.
+
+**Labels and call targets (2026-12-01; `nativegen/nativegen.go`,
+`newLabel`; `asm/check.go` and `asm/rv64_check.go`, `enterLabel`).** A
+body's labels and the symbols it calls or transfers to share one name
+space in the object, and the encoder resolves a name to a label of the
+body before a symbol (`asm/encode.go`). The seam checker and the verifier
+read `bl head_1` as a call of the function `head_1`. With a program
+function of that name and a generated label `head_1` in the caller, the
+encoder emitted a jump into the caller's own body: the build succeeded,
+every body was judged against the call, and the program did not return.
+Two rules close it. The generator never spells a label as a function of
+the program (it takes the next number). The seam checker refuses, on both
+architectures, a body with a label that has the name of an Oak-visible
+function other than the body itself, so a hand-written unit and any other
+producer of labels fail closed. Symbols outside the program's functions
+(the runtime's, data) are not covered by the first rule; the second covers
+the ones the checker is given as Oak-visible, and no others.
+`compiler/e2e_native_label_names_test.go` and the "label named as a
+function" row of `asm.TestCheckerRejections` hold the two rules.
+
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
 vector stores: a `str qN` (or `dN`) through a span base — indexed,
@@ -6116,6 +6222,24 @@ reusing facts from this comparison. The decoded-word theorem
 `Oak.AArch64ZeroBranch.checked_step` relates the target and fall-through
 PCs to the source condition for every input word and flag state.
 
+The verifier spells the two sides of such a guard alike (2026-12-02;
+`asm/verify.go`, `cmpTerm`, `unsignedOrderZeroTest`). The branch records
+its condition as the zero test, `x ne 0` or `x eq 0`; the Oak body's
+`x > 0` was lowered to the unsigned order `x hi 0`. Where a proof pairs
+the two sides by their spelling (the conditions selecting between a loop's
+memory and the entry's in the trap-domain obligations), the two did not
+meet, and a body proven before the direct branch was left as evidence
+("loop 1 body trap-domain obligation is not proven", `sat_heap_up`).
+`cmpTerm` now builds an unsigned order against a constant zero as the zero
+test it equals at every width: `x hi 0` and `0 lo x` as `x ne 0`,
+`x ls 0` and `0 hs x` as `x eq 0` (`positive_iff_nonzero` in
+`Oak.AArch64ZeroBranch`; `asm.TestUnsignedOrderAgainstZeroIsTheZeroTest`
+checks the identity on every 8-bit value). Signed orders, orders against
+another constant, and the flags of another operation keep their spelling.
+This repairs the spelling only: proofs the direct branch lost to a work
+budget (the literal stream's `feed_prepared` and
+`verify_first_neon_abi`) are not recovered by it.
+
 **Condition selection (2026-09-15, AArch64 lane).** Four selections in
 the lowering of conditions and compares, each the mechanical layer's
 (`90-backend.md` §16 rule 2) and each gated by the verifier as every body
@@ -8182,6 +8306,87 @@ being read-only. With `--native --emit-c`, the inline assembly addresses the C a
 itself. The generator retains arrays referenced by a table-address
 instruction even when compiled C has no use for them. On AArch64 it
 spells the page and low-offset relocations for the platform assembler.
+
+**Bounds on what is laid out (2026-12-02).** The lane's work on an array
+grows with the array where it writes the whole of it, and those places had
+no bound. Each has one now, a named constant of `nativegen` that is checked
+before anything is allocated or emitted. Past it the lane declines: the
+function, or the table, is the C backend's, and the build goes on as it
+does for any body outside the subset.
+
+- **Filling and copying in place** (`nativegen.MaxInlineBytes`, 4,080
+  bytes, the largest AArch64 frame). The zero value of a local, a copy of
+  an array or a record, and a result written to the caller's area are
+  straight-line code: a store, or a load and a store, for every eight or
+  sixteen bytes. A local of more bytes than the bound, a copy of more and
+  a result of more leave their function to the C backend with the reason
+  (`the local a of 1048576 bytes (the lane fills or copies at most 4080
+  bytes in place)`, and `a copy of` or `a result of` so many bytes) before
+  any of the object is lowered. A local past the bound loses no body. It
+  does not fit a frame the lane lowers (`90-backend.md` §2c), so its
+  function was left to the C backend already, but only after the lane had
+  emitted the stores: 268 million of them for `a: [4294967297]u8`, which
+  did not finish. The same holds of a copy into the frame, such as an
+  array passed by value. A result, and a copy between two places outside
+  the frame, are in no frame, and there the bound moves bodies: a function
+  that returns 8,192 bytes was lowered, in 5 s where one that returns 4,080
+  takes 1.4 s, and is the C backend's now. The cost grew with the square of
+  the size and nothing ended it: a result of 16,384 bytes was not lowered
+  in ten seconds, one of 65,536 held seven gigabytes when its build was
+  stopped after thirty, and a copy of 16,388 bytes ended the build in the
+  assembler, on a load whose offset the instruction cannot hold. The sum
+  is bounded as each local is: a declaration is declined when the slots of
+  its function are already past the lane's frame (`a frame of more than
+  4080 bytes before the local a2`), so a function of many locals under the
+  bound is not filled local by local before its frame is found too large.
+  A loop would lift the bound and is not here. It is new machine code: it
+  needs a frame beyond 4,080 bytes to hold the local, and a verifier that
+  reads a counted loop of stores as the zero value of the whole array.
+- **Zero tables** (`nativegen.MaxTableBytes`, 67,108,864 bytes for a
+  program). A table is built whole in the compiler and carried whole by
+  the object, whether or not a lowered body reads it. A table whose
+  elements are written out is as large as the source that spells it. A
+  zero table, one with no initializer or an empty one, is not: its length
+  is one number, and `big: [4294967296]u8` held four gigabytes in the
+  compiler for a program whose `main` is `42`. So the zero tables of a
+  program are laid out in the order they are declared while their bytes
+  together stay within the bound. The bound is a limit of this layout and
+  not of the language: a zero table is written out in bytes. A symbol of
+  the zero-fill section, which takes no bytes of the compiler or of the
+  file, would remove its reason, and is not here. Until then the bound is
+  64 MiB, the largest zero table measured to build: the compiler holds
+  five bytes for each byte of it, some 360 MB at the bound. Up to the
+  bound a program is laid out as it was, in every mode: a zero table of 2
+  MiB that `main` reads is proven and exits 42 under `--native`, under
+  `--link oak` and under `--verified`. Past it a zero table is not laid
+  out: nothing is allocated for it, the object does not carry it, and a
+  body that names it is left to the C backend with the reason (`the zero
+  table big of 67108865 bytes (the lane lays out at most 67108864 bytes
+  of zero tables)`). The C backend keeps the array, in no bytes of the
+  file. A program linked by the Oak assembler, or held to the verified
+  profile, has no C backend and is refused with the array's size and the
+  bound.
+- **The count of an array** (`nativegen.MaxArrayElements`, 4,294,967,295
+  elements). The lanes count an array in 32 bits: an index is compared in
+  32 bits against the length as a 32-bit constant, and an index of more
+  bits traps when a high one is set. An array of more elements, which the
+  compiled lanes otherwise index (`90-backend.md` §6d), is not the lane's:
+  as a global, a local or a parameter it leaves the function that names it
+  to the C backend where it is resolved (`the array big of 4294967297
+  elements: the lane counts an array in 32 bits`). This is a limit of the
+  lanes and not a repair of the count: they are not widened to count in 64
+  bits. Before it the length was taken modulo 2^32, and `big[last]` with
+  `last: u64 = 4294967296` trapped on a `[4294967297]u8` where the C
+  backend stores and reads the element. The verifier has the same limit
+  on its side and reads no such array ("Arrays the verifier does not
+  count", above), so a body that reached it with one would be trusted and
+  not proven; with this bound no lowered body names one.
+
+A function declined for any of these is reported as any other that stays
+with the C backend, and `--verified` refuses the program with the same
+reason. Pinned by `compiler/e2e_native_large_arrays_test.go`, and by the
+corpus cases `post-review/d25-slice-of-a-long-array-that-fits` and
+`post-review/d25-long-array-is-zeroed`, which state a native result.
 The verifier reads a table as the span its Oak name
 denotes (below, "Table reads"). A constant scalar global is
 folded into every body that reads it, so a natively linked program admits

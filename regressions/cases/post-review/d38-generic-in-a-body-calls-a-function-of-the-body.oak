@@ -1,0 +1,25 @@
+// A generic function declared inside a body names what is in scope where
+// it is declared, as the function written at a type does: `use[T]` calls
+// the `pick` of its body, which hides the package's, and `main` returns
+// 42. The body of a generic function is read when an instance is made,
+// and the instance was read at package level: it called the package's
+// `pick`, on every lane, and the twin without the type parameter called
+// the body's. `oak vet` accepted and `oak prove` decided the theorem that
+// says 1.
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided run_calls_the_function_of_its_body
+pick: (x: u32, y: u32): u32 = x
+
+run: (): u32 {
+  pick: (x: u32, y: u32): u32 = y
+  use[T]: (a: T): u32 = pick(u32(1), u32(42))
+  use(u8(0))
+}
+
+run_calls_the_function_of_its_body: theorem () { run() == u32(42) }
+
+main: (): i32 = i32_bits_u32(run())

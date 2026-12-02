@@ -1,0 +1,27 @@
+// An interface is in scope above its declaration, as a type is: the
+// function that carries it as a constraint and the call of that function
+// both stand above it, and `main` returns 42. An interface was declared
+// where its declaration was checked. The function above it was refused
+// for an unknown requirement (`OAK-T0101`), and with the function below
+// it the call above was "constraint requirement Reader not found", under
+// the fallback code.
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided run_keeps_its_argument
+main: (): i32 = i32_bits_u32(run())
+
+run: (): u32 {
+  port: Uart = Uart.Closed
+  keep(port, u32(40))
+}
+
+run_keeps_its_argument: theorem () { run() == u32(42) }
+
+keep[T: Reader]: (v: T, k: u32): u32 = k + u32(2)
+
+Reader: interface = fn (self) read() -> i32
+Uart: type = | Port: u32 | Closed
+fn (u: Uart) read() -> i32 { 0 }

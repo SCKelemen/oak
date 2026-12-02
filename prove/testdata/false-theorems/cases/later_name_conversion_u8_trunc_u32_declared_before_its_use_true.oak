@@ -1,0 +1,17 @@
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). The body
+// declares a name that is also a conversion: `u8_trunc_u32`, declared before
+// its use. The source gives 7, which is what this claims; a reading that
+// takes the name below the declaration for the builtin gives 44 and refutes
+// it.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/later-local-builtin/cells/conversion--u8_trunc_u32-declared-before-its-use.oak
+f: (): u32 {
+  u8_trunc_u32: (x: u32): u8 = u8(7)
+  use: (x: u32): u8 = u8_trunc_u32(x)
+  u32(use(u32(300)))
+}
+
+means: theorem () { f() == u32(7) }

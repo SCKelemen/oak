@@ -44,7 +44,11 @@ func Check(fn *Function, decl *ast.FunctionStatement, symbols map[string]bool) [
 // claims. Handwritten assembler continues to use Check and receives no such
 // authority.
 func CheckWithFacts(fn *Function, decl *ast.FunctionStatement, symbols map[string]bool, facts map[string]typechecker.IndexProof) []string {
-	return checkWithFacts(fn, decl, symbols, facts)
+	findings := checkWithFacts(fn, decl, symbols, facts)
+	if observe := checkObserver.Load(); observe != nil && fn != nil {
+		(*observe)(fn, len(findings) == 0)
+	}
+	return findings
 }
 
 func checkWithFacts(fn *Function, decl *ast.FunctionStatement, symbols map[string]bool, facts map[string]typechecker.IndexProof) []string {
@@ -1612,6 +1616,15 @@ func (c *checker) closeRegion(line int) {
 }
 
 func (c *checker) enterLabel(label Label) {
+	// A label and a call target share the object's name space, and the
+	// encoder resolves a name to a label of the body before a symbol
+	// (asm/encode.go): a label spelled as an Oak-visible function would
+	// turn `bl f` into a jump inside this body, while this checker and
+	// the verifier read it as the call. Such a body is refused
+	// (docs/spec/94-assembler.md, "Labels and call targets").
+	if c.symbols[label.Name] && label.Name != c.fn.Name {
+		c.errorf(label.Line, "label %s has the name of an Oak-visible function: a branch or call to it would not reach the function", label.Name)
+	}
 	// A label merges control: its sp displacement must agree with every
 	// branch that targets it, and flags are conservatively unknown.
 	if !c.unreachable {

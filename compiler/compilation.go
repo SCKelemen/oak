@@ -625,12 +625,20 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		defer func() { comp.names.finishResult(model, err) }()
 		ice.Enter(ice.Elaborate)
 		tree.EntryFunction = comp.options.EntryFunction
-		if tree.Modules == nil && !comp.joinedFiles {
-			// A file that compiles alone is held to the place of its
-			// imports as each file of a package is (docs/spec/83-modules.md
-			// section 3.2, compiler/import_rules.go). The rule is read off
-			// the file as written, before a driver's rewrites add to it.
-			if err := comp.gate("modules", lateImportDiagnostics(tree.Root, tree.Source.Path), nil); err != nil {
+		if tree.Modules == nil {
+			// A file that compiles alone is the root package of one file
+			// (docs/spec/83-modules.md section 2), and a package declares a
+			// name once: the loader's rule for the files of a directory,
+			// asked here of the one file (compiler/redeclaration.go). The
+			// files `oak test` joins are one package too. The file is also
+			// held to the place of its imports as each file of a package is
+			// (section 3.2, compiler/import_rules.go). Both rules are read
+			// off the file as written, before a driver's rewrites add to it.
+			issues := redeclarationDiagnostics(tree.Root, tree.Source.Path)
+			if !comp.joinedFiles {
+				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
+			}
+			if err := comp.gate("modules", issues, nil); err != nil {
 				return nil, err
 			}
 		}
@@ -752,6 +760,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			if tree.Modules != nil {
 				tc.SetModuleContext(tree.Modules.OpaqueTypes, tree.Modules.Packages)
 				tc.SetPackageExports(tree.Modules.Exports)
+				tc.SetPackageRenames(tree.Modules.Renames, tree.Modules.RootPackage)
 				tc.SetSealedOpaque(tree.Modules.SealedOpaque)
 				tc.SetAbstractTypes(tree.Modules.Abstract)
 			}
@@ -901,8 +910,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// (compiler/array_lengths.go, docs/spec/90-backend.md section
 			// 6d): `len`, a view, a span or a slice of an array of more
 			// elements than a u32 counts was built with the count modulo
-			// 2^32.
-			layouts := append(checkTypeSizes(tree.Root, tc, comp.options.Target), checkRecordLayouts(tree.Root, tc)...)
+			// 2^32. And a type declared as its own name
+			// (compiler/self_named_types.go, docs/spec/90-backend.md
+			// section 5), which the C backend wrote as a typedef of the
+			// type to itself.
+			layouts := append(checkSelfNamedTypes(tree.Root), checkTypeSizes(tree.Root, tc, comp.options.Target)...)
+			layouts = append(layouts, checkRecordLayouts(tree.Root, tc)...)
 			layouts = append(layouts, checkArrayLengths(tree.Root, tc)...)
 			if err := comp.gate("layout", layouts, tree.Modules); err != nil {
 				return nil, err
@@ -1468,6 +1481,11 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 		case *ast.VariableDeclaration:
 			if d.Name != nil && nativeTables[d.Name.Value] {
 				continue
+			}
+			if reason, past := zeroTablePastBound(lowered.Root, d); past {
+				// The reason the C backend is needed, which no lane of
+				// this build can stand in for.
+				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", d.Name.Value, reason)
 			}
 			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", d.Name.Value)
 		}

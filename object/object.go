@@ -340,16 +340,30 @@ type Environment struct {
 	// The root holds it and every scope opened under the root shares it,
 	// whatever evaluation the scope belongs to.
 	derived *derivedGlobals
-	// layoutValues, when set, reports the number the compiler's layout
-	// model gave the size_of/align_of/offset_of query recorded at a callee
-	// token (docs/spec/40-records.md section 6b). Only the scope it was
-	// installed on holds it: LayoutValue reads through the chain, so
-	// opening a scope copies nothing.
-	layoutValues func(token.Token) (uint32, bool)
+	// installed, when set, holds the checker's answers that are read
+	// through the chain (checkerAnswers). Only the scope the checker was
+	// installed on holds it: LayoutValue and ListLiteralBorrow read through
+	// the chain, so opening a scope copies nothing.
+	installed *checkerAnswers
 	// control, when set, is what a session holds over the evaluation in
 	// the scope and inside it (Control). Only the scope it was installed on
-	// holds it, as with layoutValues.
+	// holds it, as with installed.
 	control *Control
+}
+
+// checkerAnswers are the answers of the installed checker that an
+// evaluation reads through the scope chain rather than from its own scope
+// (Environment.installed). They share one field of a scope, so a scope is
+// no larger for a query added here.
+type checkerAnswers struct {
+	// layoutValues reports the number the compiler's layout model gave the
+	// size_of/align_of/offset_of query recorded at a callee token
+	// (docs/spec/40-records.md section 6b).
+	layoutValues func(token.Token) (uint32, bool)
+	// literalBorrows reports a list literal that the checker typed as a
+	// view or a span of its own storage and left without a shape
+	// (docs/spec/10-syntax.md section 2c).
+	literalBorrows func(*ast.ArrayLiteral) (writable, borrowed bool)
 }
 
 // Control is what a session holds over the evaluation under a scope
@@ -965,12 +979,24 @@ func (e *Environment) SetCheckedTypes(checker interface {
 		}
 	}
 	// A checker whose layout queries the compiler's layout model has
-	// answered carries the answers too (typechecker.LayoutValue).
-	e.layoutValues = nil
+	// answered carries the answers too (typechecker.LayoutValue), and one
+	// that types list literals says which of those it left without a shape
+	// are views or spans of their own storage
+	// (typechecker.ListLiteralBorrow).
+	e.installed = nil
+	var answers checkerAnswers
 	if layouts, ok := checker.(interface {
 		LayoutValue(token.Token) (uint32, bool)
 	}); ok {
-		e.layoutValues = layouts.LayoutValue
+		answers.layoutValues = layouts.LayoutValue
+	}
+	if literals, ok := checker.(interface {
+		ListLiteralBorrow(*ast.ArrayLiteral) (writable, borrowed bool)
+	}); ok {
+		answers.literalBorrows = literals.ListLiteralBorrow
+	}
+	if answers.layoutValues != nil || answers.literalBorrows != nil {
+		e.installed = &answers
 	}
 }
 
@@ -979,11 +1005,25 @@ func (e *Environment) SetCheckedTypes(checker interface {
 // and the model placed the queried type.
 func (e *Environment) LayoutValue(tok token.Token) (uint32, bool) {
 	for env := e; env != nil; env = env.outer {
-		if env.layoutValues != nil {
-			return env.layoutValues(tok)
+		if env.installed != nil && env.installed.layoutValues != nil {
+			return env.installed.layoutValues(tok)
 		}
 	}
 	return 0, false
+}
+
+// ListLiteralBorrow reports whether the checker typed a list literal that
+// carries no shape as a view or a span of its own storage, and whether it
+// is the span, which is writable (docs/spec/10-syntax.md section 2c). It
+// reports neither when no checker is installed in this environment or an
+// enclosing one.
+func (e *Environment) ListLiteralBorrow(literal *ast.ArrayLiteral) (writable, borrowed bool) {
+	for env := e; env != nil; env = env.outer {
+		if env.installed != nil && env.installed.literalBorrows != nil {
+			return env.installed.literalBorrows(literal)
+		}
+	}
+	return false, false
 }
 
 // ScalarViewLayout returns the checked field order and scalars per record.

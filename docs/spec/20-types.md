@@ -350,6 +350,13 @@ calls and matching/mismatching implementation tests. Ordinary generic and
 variadic functions remain supported; this limitation concerns interface
 contracts and does not change the variadic semantics in `10-syntax.md` §3.
 
+An interface is in scope in its whole package, above its declaration as
+below it (`83-modules.md` §2): a constraint names an interface declared
+after the function that carries it, and a call of that function may stand
+above both. An interface was declared where its declaration was checked,
+so the function above it named an unknown requirement (`OAK-T0101`) and
+the call above it a requirement that was not found.
+
 Longer term, method/interface requirements and record-shape requirements should share the same constraint machinery where possible rather than creating separate runtime object models.
 
 ## 9. Phantom types
@@ -585,6 +592,41 @@ produced by union type punning, defined since C99 TC3):
 `bits` is the explicit path between `u32` and `i32` that widening and
 narrowing deliberately lack: honest at the call site, free at runtime.
 
+**The result of a checked form.** A checked conversion, a checked
+arithmetic function (§11.1a) and a checked conversion from a float
+(§11.3.4) give `Result[target, Overflow]`: the variant `Ok` with the value
+when it is in range, and the variant `Err` with the variant `Overflow`
+when it is not. `Result` and `Overflow` are the types the program has
+under those names, which `import(std)` declares
+(`75-standard-library.md` §5). No call of the program makes the value:
+each lane makes it, and each finds the three variants **by name** in those
+two types. The order a declaration lists its variants in, and what they
+hold, choose nothing: with `Result[T, E]: type = Err: E | Ok: T` a value
+in range is still `Ok`, in the built program, in a session and for
+`oak prove`.
+
+A checked form is refused where it stands (`OAK-T1107`) when the names are
+not there to find:
+
+- the program has no sum type `Result`, or none `Overflow`;
+- `Result` does not take two type parameters, has no variant `Ok` or no
+  variant `Err`, or its `Ok` does not hold the first type parameter or its
+  `Err` the second;
+- `Overflow` has no variant `Overflow`, or that variant holds a payload
+  (the one spelling `Overflow: type = Overflow` aside, which is not
+  settled: `90-backend.md` §5).
+
+Variants beside these take nothing away. Whether a program may declare
+`Result` and `Overflow` itself, or only import them, is not settled
+(`docs/notes/v1-roadmap-2026-11.md`, Q65); the rule is about the names in
+the type the checker resolved, wherever that type is declared, so it holds
+under either answer. In a program of several packages that type is the
+root package's or the library's, for a checked form in any package. A
+`Result` that another package declares for itself is not what a form in
+that package gives, and the form is refused there when the program has no
+other; whether it should give the package's own is part of the same
+question.
+
 The same totality rule governs the arithmetic operators. `+`, `-`, and `*`
 on a fixed-width type wrap mod `2^N` in that width at the expression itself
 (so `full + 1` with `full: u8 = 255` is `0` before any store, and
@@ -623,7 +665,9 @@ conversions:
 have that type (untyped literals infer against it) and there is no implicit
 widening between operands — the width is stated once, in the name. The
 checked forms need the program to declare `Result[T, E]` (Ok/Err) and
-`Overflow` like the checked conversions; `import(std)` provides both.
+`Overflow` like the checked conversions, and find `Ok`, `Err` and
+`Overflow` in them by name (§11.1, "The result of a checked form");
+`import(std)` provides both.
 Saturation is defined by the exact result, so `i8_saturating_mul(-128, -1)`
 is `127` and `u32_saturating_sub(1, 2)` is `0`. The trapping forms are the
 overflow-loud posture for hot paths that would rather stop than branch:
@@ -824,13 +868,36 @@ with another body's, or with the package's. So the checker keeps a generic
 function declared inside a body under a name of its own, `0in<n>_<name>`
 in the order the declarations are met, which no program can write
 (`83-modules.md` §7), and names its instances from that: two bodies that
-each declare `pick[T]` and call it at `u32` call two functions. The body
-of an instance is checked at package level; the names of generic functions
-in it are read in the scope its template was declared in, so a function
-declared in a body calls itself and the generic functions declared before
-it around it. A function with an extensible-record parameter declared in a
-body is kept the same way (`40-records.md` §15). A message names the
-function as the program wrote it.
+each declare `pick[T]` and call it at `u32` call two functions. A function
+with an extensible-record parameter declared in a body is kept the same
+way (`40-records.md` §15). A message names the function as the program
+wrote it.
+
+The body of an instance is read in the scope its template was declared
+in, as that scope stood at the declaration: it names the declarations of
+the body that stand before the template, the template among them, and the
+package's for the rest, as the function written at the type does
+(`10-syntax.md` §3). A template that reads nothing of the body, no
+function declared there and no binding, has its instances among the
+functions of the program. A template that reads one, or calls a template
+that does, has its instances in the body: each is a function declared
+where the template is, in scope where the template is, and every lane
+runs it as it runs a function declared inside a body (`90-backend.md` §9).
+One that reads a binding of the function around it is refused where code
+is generated, at the template's declaration and whether or not anything
+calls it (`OAK-T0401`, `60-effects-allocation.md` §11), and a session and
+`oak prove` run it in the environment it was declared in.
+
+The body of an instance was read at package level, with the generic
+functions around its template and nothing else of the body. A template
+that called a function of its body which hides a function of the package
+called the package's, on every lane: with `pick` at package level and in
+the body, `use[T]` declared after the body's called the first. One that
+called a function of the body which hides nothing, or read a binding,
+named nothing (`OAK-T1001`). And the generic functions were read as the
+body stood when the instance was made, so `use[T]` declared above the
+body's `pick[T]` called it, where the function written at the type calls
+the package's.
 
 The generic functions of a unit were kept by the name the program wrote.
 A function declared inside a body then replaced the package's function of
@@ -920,6 +987,14 @@ missing requirement). A call that satisfies the contract specializes the
 body exactly as an unconstrained call does, and the specialization is
 checked again with the concrete type before emission. Constrained and
 unconstrained templates are one mechanism with one emission path.
+
+A generic function is a template of its package before any body is
+checked, with a constraint or without, so a call above its declaration,
+in the same file or in another of the package, is a call of an instance
+as one below it is (`83-modules.md` §2). A function with a constraint was
+made a template where its declaration was checked: a call above it met
+its contract and was left as it was written, so `oak vet` accepted the
+program and the C compiler stopped at a call of an undeclared function.
 
 ### 11.3 Floating-point types
 
