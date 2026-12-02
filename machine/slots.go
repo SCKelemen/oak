@@ -247,7 +247,20 @@ func promoteWith(fn *asm.Function, objects []FrameObject, splitPairs bool) (*asm
 				declared[r] = true
 			}
 		}
+		// In register order, not the map's: the clobber list is part of
+		// the body's text, which names it in the candidate search and in
+		// the verdict cache.
+		registers := make([]Reg, 0, len(taken))
 		for r := range taken {
+			registers = append(registers, r)
+		}
+		sort.Slice(registers, func(i, j int) bool {
+			if registers[i].Class != registers[j].Class {
+				return registers[i].Class < registers[j].Class
+			}
+			return registers[i].Num < registers[j].Num
+		})
+		for _, r := range registers {
 			if declared[r] {
 				continue
 			}
