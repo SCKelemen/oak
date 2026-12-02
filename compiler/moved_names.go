@@ -128,6 +128,32 @@ func (m *movedNames) repairs(pass string) bool {
 	return m == nil || !m.unrepaired[pass]
 }
 
+// copiesOf returns, of a map from every node of a tree to its copy, the
+// part the record needs to follow the copy: the identifiers it holds and
+// the binders they must find.
+func (m *movedNames) copiesOf(copies map[any]reflect.Value) map[any]any {
+	if m == nil || len(m.means)+len(m.owned) == 0 {
+		return nil
+	}
+	kept := map[any]any{}
+	keep := func(node any) {
+		if node == nil {
+			return
+		}
+		if copied, found := copies[node]; found && copied.IsValid() && copied.CanInterface() {
+			kept[node] = copied.Interface()
+		}
+	}
+	for id, recorded := range m.means {
+		keep(id)
+		keep(recorded.binder)
+	}
+	for binder := range m.owned {
+		keep(binder)
+	}
+	return kept
+}
+
 // follow rekeys the record to the copy of the tree a later stage reads:
 // copyOf returns the copy of a node of the tree the passes worked on
 // (cloneSyntaxGraph).

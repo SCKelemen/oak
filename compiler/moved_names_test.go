@@ -926,13 +926,11 @@ func TestMovedNameCheckReadsACopiedDeferredStatement(t *testing.T) {
 	// (compiler/inline_validation.go).
 	copies := map[any]reflect.Value{}
 	clone := cloneSyntaxGraph(reflect.ValueOf(tree.Root), copies).Interface().(*ast.Program)
-	names.follow(func(node any) (any, bool) {
-		twin, found := copies[node]
-		if !found {
-			return nil, false
-		}
-		return twin.Interface(), true
-	})
+	kept := names.copiesOf(copies)
+	if len(kept) != 2 {
+		t.Fatalf("the record keeps %d copies of a tree of %d nodes, and holds one name and one binder", len(kept), len(copies))
+	}
+	names.follow(inlineSourceCheck{copies: kept}.copyOf)
 	if after := names.failures(packageFunctions(clone)); len(after) != 1 || after[0] != failures[0] {
 		t.Fatalf("the record does not follow the copy of the tree: %v", after)
 	}

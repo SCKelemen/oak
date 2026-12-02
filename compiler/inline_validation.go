@@ -20,19 +20,19 @@ type inlineSourceCheck struct {
 	unchanged   *SemanticModel
 	// seams are the typed boundaries of the calls that were inlined.
 	seams []inlineSeam
-	// copies maps each node of the tree the passes worked on to its copy
-	// in the unchanged model's tree.
-	copies map[any]reflect.Value
+	// copies maps each node the record of moved names holds
+	// (compiler/moved_names.go) to its copy in the unchanged model's tree.
+	// Only those: the map of every node to its copy is as large as the
+	// tree, and is not kept past the source check.
+	copies map[any]any
 }
 
 // copyOf returns the node of the unchanged model's tree that is the copy
-// of a node of the tree the passes worked on.
+// of a node of the tree the passes worked on, for the nodes the record of
+// moved names holds.
 func (check inlineSourceCheck) copyOf(node any) (any, bool) {
 	copied, found := check.copies[node]
-	if !found || !copied.IsValid() || !copied.CanInterface() {
-		return nil, false
-	}
-	return copied.Interface(), true
+	return copied, found
 }
 
 // inlineCheckedCalls lazily checks the unchanged source on the first proposed
@@ -69,7 +69,7 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 		sourceCheck.diagnostics = append(sourceCheck.diagnostics, loans...)
 		ice.Resume(outer)
 		sourceCheck.unchanged = &SemanticModel{Tree: &source, TypeChecker: tc}
-		sourceCheck.copies = copies
+		sourceCheck.copies = moved.copiesOf(copies)
 		for node, copied := range copies {
 			call, isCall := node.(*ast.InvocationExpression)
 			if !isCall {
