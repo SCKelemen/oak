@@ -1150,6 +1150,33 @@ func unsignedZeroComparison(code string, left, right *term) (uint64, bool) {
 	return 0, false
 }
 
+// unsignedOrderZeroTest reads an unsigned order against a constant zero
+// that is not already a constant (unsignedZeroComparison) as the zero test
+// it equals: `x hi 0` and `0 lo x` are `x ne 0`, `x ls 0` and `0 hs x` are
+// `x eq 0`. Prefixed conditions are flags of another operation and have no
+// such law.
+func unsignedOrderZeroTest(code string, left, right *term) (string, *term, bool) {
+	if kind, bare := splitFlagsKind(code); kind == "" {
+		switch {
+		case right.kind == termConst && right.value == 0 && left.kind != termConst:
+			switch bare {
+			case "hi":
+				return "ne", left, true
+			case "ls":
+				return "eq", left, true
+			}
+		case left.kind == termConst && left.value == 0 && right.kind != termConst:
+			switch bare {
+			case "lo", "cc":
+				return "ne", right, true
+			case "hs", "cs":
+				return "eq", right, true
+			}
+		}
+	}
+	return "", nil, false
+}
+
 func cmpTerm(code string, left, right *term) *term {
 	// For EQ and NE, adding a constant sets Z exactly when subtracting
 	// its modular negation does. Keep both spellings of a loop guard in
@@ -1163,6 +1190,15 @@ func cmpTerm(code string, left, right *term) *term {
 	// memory expression, while `0 <= bound` is still unconditionally true.
 	if value, ok := unsignedZeroComparison(code, left, right); ok {
 		return constTerm(value, left.width)
+	}
+	// An unsigned order against zero is a zero test: x > 0 is x != 0 and
+	// x <= 0 is x == 0 at every width (Oak.AArch64ZeroBranch,
+	// positive_iff_nonzero). The lowering branches on such a comparison
+	// with CBZ or CBNZ, whose condition is the zero test; one spelling on
+	// both sides keeps a guard the Oak body writes `i > 0` the guard the
+	// machine's branch records.
+	if zeroTest, operand, ok := unsignedOrderZeroTest(code, left, right); ok {
+		return cmpTerm(zeroTest, operand, constTerm(0, operand.width))
 	}
 	if left.kind == termConst && right.kind == termConst {
 		// The comparison happens at the operands' width (evalUncached).

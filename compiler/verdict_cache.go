@@ -40,7 +40,12 @@ const (
 	// allowance that fails closed (asm/trap_spelling.go). A verdict stored
 	// before may be evidence where the spelling now proves, or a proof
 	// that the allowance now leaves undecided; none is read.
-	verdictCacheNamespace     = "verdict-cache-18-trap-work"
+	//
+	// 19: an unsigned order against zero is spelled as the zero test it
+	// equals (asm.cmpTerm), which the branch the lowering selects for it
+	// records. A verdict stored before may be evidence where the two
+	// sides now meet; none is read.
+	verdictCacheNamespace     = "verdict-cache-19-zero-order"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
