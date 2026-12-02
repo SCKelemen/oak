@@ -4,20 +4,24 @@ on:
     - cron: '57 3 * * *'
   workflow_dispatch:
   push:
-    paths-ignore: ['docs/notes/**/*.md']
+    paths-ignore: ['docs/**', 'book/**', 'editors/**', '*.md']
     branches: [specification, codex/oak-testing-tools]
   pull_request:
+    paths-ignore: ['docs/**', 'book/**', 'editors/**', '*.md']
     branches: [specification]
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
 
 jobs:
   native:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: '1.27.1'
       - name: Test four-language benchmark correctness and provenance gates
@@ -58,7 +62,7 @@ jobs:
         run: |
           mkdir -p build
           gofmt -d main.go compiler/compilation.go compiler/stdlib.go compiler/simulation.go stdlib/source.go testrunner/*.go > build/format.patch
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: oak-testing-linux

@@ -100,14 +100,17 @@ const (
 )
 
 // The float intrinsics the lowering knows: the bit operations, and the
-// operation terms sqrt, fma, min_num, and max_num (asm/floats_lowering.go);
+// operation terms sqrt, fma, min_num, and max_num (asm/floats_lowering.go),
+// and the rounding intrinsics, which only the lowering written in Oak
+// applies (prove/solver/lower.oak FI_FLOOR through FI_ROUND_EVEN);
 // synFloatArity is each code's argument count.
 var synFloatIntrinsics = map[string]uint32{
 	"abs": 0, "copysign": 1, "is_nan": 2, "is_finite": 3, "is_infinite": 4, "is_normal": 5, "total_order": 6, "min": 7, "max": 8,
 	"sqrt": 9, "fma": 10, "min_num": 11, "max_num": 12,
+	"floor": 13, "ceil": 14, "trunc": 15, "round": 16, "round_even": 17,
 }
 
-var synFloatArity = map[uint32]int{0: 1, 1: 2, 2: 1, 3: 1, 4: 1, 5: 1, 6: 2, 7: 2, 8: 2, 9: 1, 10: 3, 11: 2, 12: 2}
+var synFloatArity = map[uint32]int{0: 1, 1: 2, 2: 1, 3: 1, 4: 1, 5: 1, 6: 2, 7: 2, 8: 2, 9: 1, 10: 3, 11: 2, 12: 2, 13: 1, 14: 1, 15: 1, 16: 1, 17: 1}
 
 const (
 	synKindScalar = 0
@@ -210,7 +213,7 @@ func ExportSyntax(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	}
 	var funcs, params, types, typeLeaves, fields, variants []uint32
 	for _, f := range w.order {
-		funcs = append(funcs, uint32(len(params)/4), uint32(len(f.params)), uint32(f.ret), f.body, uint32(len(f.symbols)), 0, 0, 0)
+		funcs = append(funcs, uint32(len(params)/4), uint32(len(f.params)), uint32(f.ret), f.body, uint32(len(f.symTypes)), 0, 0, 0)
 		for i, t := range f.params {
 			start, count := problemNone, uint32(0)
 			if f == theorem {
@@ -473,8 +476,8 @@ func (w *syntaxWriter) function(sig *ast.FunctionStatement, theorem bool) (*synF
 		return nil, fmt.Sprintf("a call to %s whose body contains %s", name, reason), false
 	}
 	f.body = body
-	if len(f.symbols) > w.maxSyms {
-		w.maxSyms = len(f.symbols)
+	if len(f.symTypes) > w.maxSyms {
+		w.maxSyms = len(f.symTypes)
 	}
 	return f, "", true
 }
@@ -1037,7 +1040,7 @@ func (w *syntaxWriter) quantifier(f *synFunction, e *ast.QuantifierExpression) (
 		if _, shadows := f.symbols[b.Name.Value]; shadows {
 			return 0, fmt.Sprintf("quantifier binder %s shadows a name in scope", b.Name.Value), false
 		}
-		sym := len(f.symbols)
+		sym := len(f.symTypes)
 		f.symbols[b.Name.Value] = sym
 		f.symTypes = append(f.symTypes, t)
 		w.quantifiers++
@@ -1131,7 +1134,7 @@ func (w *syntaxWriter) block(f *synFunction, block *ast.BlockStatement, value bo
 			}
 			sym, seen := f.symbols[s.Name.Value]
 			if !seen {
-				sym = len(f.symbols)
+				sym = len(f.symTypes)
 				f.symbols[s.Name.Value] = sym
 				f.symTypes = append(f.symTypes, t)
 			}
@@ -1178,6 +1181,13 @@ func (w *syntaxWriter) block(f *synFunction, block *ast.BlockStatement, value bo
 // a literal, a wildcard, a binding of the whole value) and bodies, in
 // value position expressions, in statement position blocks.
 func (w *syntaxWriter) match(f *synFunction, e *ast.MatchExpression, value bool) (uint32, string, bool) {
+	// The symbols bound before the match, counted before the scrutinee as
+	// the serializer written in Oak counts them (prove/solver/syntax.oak
+	// sr_push_match): an arm's binder spelled like one of them shadows it in
+	// the arm alone (sr_bind_arm). It takes a fresh symbol, and the name is
+	// the outer symbol's again after the arm; sharing the outer symbol, a
+	// binder overwrote the local or parameter it shadows.
+	outer := len(f.symTypes)
 	scrutinee, reason, ok := w.expr(f, e.Scrutinee)
 	if !ok {
 		return 0, reason, false
@@ -1189,16 +1199,24 @@ func (w *syntaxWriter) match(f *synFunction, e *ast.MatchExpression, value bool)
 	isSum := w.types[st].kind == synKindSum
 	var arms []uint32
 	resultType := -1
+	shadowedName, shadowed := "", -1
 	bind := func(name *ast.Identifier, typ int) uint32 {
 		if name == nil || name.Value == "_" {
 			return problemNone
 		}
 		sym, seen := f.symbols[name.Value]
-		if !seen {
-			sym = len(f.symbols)
+		switch {
+		case seen && sym < outer:
+			fresh := len(f.symTypes)
+			f.symTypes = append(f.symTypes, typ)
+			f.symbols[name.Value] = fresh
+			shadowedName, shadowed = name.Value, sym
+			return uint32(fresh)
+		case !seen:
+			sym = len(f.symTypes)
 			f.symbols[name.Value] = sym
 			f.symTypes = append(f.symTypes, typ)
-		} else {
+		default:
 			f.symTypes[sym] = typ
 		}
 		return uint32(sym)
@@ -1258,6 +1276,10 @@ func (w *syntaxWriter) match(f *synFunction, e *ast.MatchExpression, value bool)
 				return 0, "a match arm in statement position that is not a block", false
 			}
 			body, reason, ok = w.block(f, block.Block, false)
+		}
+		if shadowed >= 0 {
+			f.symbols[shadowedName] = shadowed
+			shadowedName, shadowed = "", -1
 		}
 		if !ok {
 			return 0, reason, false

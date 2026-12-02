@@ -5,13 +5,18 @@ on:
     - cron: '27 3 * * *'
   workflow_dispatch:
   push:
+    paths-ignore: ['docs/**', 'book/**', 'editors/**', '*.md']
     branches: [ main, master, specification ]
   pull_request:
+    paths-ignore: ['docs/**', 'book/**', 'editors/**', '*.md']
     branches: [ main, master, specification ]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
 
 jobs:
   verify-golden:
@@ -20,10 +25,9 @@ jobs:
     
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
-    
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
       with:
         go-version: '1.27.1'
     
