@@ -4428,6 +4428,11 @@ func (cg *CodeGenerator) emitStatementExpression(expr ast.Expression, tc *typech
 		cg.emitMatchStatement(match, tc)
 		return
 	}
+	// A record literal that names no type has no C expression: its fields
+	// are the statements (record_statements.go).
+	if cg.emitUntypedRecordStatement(expr, tc) {
+		return
+	}
 	expr = cg.sequence(expr, tc)
 	// A statement that has a value drops it, and the C says so with a cast
 	// to void. `n == 4`, a bare `b` and `_ = f(x)` are statements of Oak
