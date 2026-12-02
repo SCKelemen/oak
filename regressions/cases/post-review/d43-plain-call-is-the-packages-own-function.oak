@@ -1,0 +1,23 @@
+// The control of the case beside it: the same package calling its function
+// by a plain call, which was the package's own before and is now.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// probe: fixes/probes/batch8/package-reach/plain
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+import("cmp")
+
+module geo {
+  pub Vec: type = struct { x: u32, y: u32 }
+  pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }
+  norm1: (v: Vec): u32 = v.x + v.y
+  pub total: (v: Vec): u32 = norm1(v)
+}
+
+norm1: (v: geo.Vec): u32 = u32(50)
+
+main: (): i32 {
+  v := geo.make(u32(1), u32(2))
+  cmp.is_equal(.Equal) ? i32_bits_u32(geo.total(v) + norm1(v) - u32(11)) | 1
+}
