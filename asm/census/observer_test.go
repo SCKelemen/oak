@@ -3,6 +3,7 @@ package census
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ import (
 )
 
 // TestObserverChangesNoBuild shows that the census's observer is not on
-// the path of a build. Each program of the corpus that states a result for
+// the path of a build. A program of the corpus that states a result for
 // `oak build --native` is built for each target as that command builds it,
 // every body verified anew, once as any build runs and once with the
 // observer the census installs: the emitted C and the companion object,
@@ -25,7 +26,12 @@ import (
 // function the verifier proves equal to an instruction is lowered from
 // that instruction here, and its callers with it. Every form their bodies
 // hold is to be a form of the target's list.
+//
+// One program is built by default, the first that states a native result,
+// and every one of them when the census is asked for (OAK_CENSUS): each is
+// four builds with the verifier.
 func TestObserverChangesNoBuild(t *testing.T) {
+	every := os.Getenv(envCensus) != ""
 	validator, err := ReadValidator(validatorDir)
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +62,9 @@ func TestObserverChangesNoBuild(t *testing.T) {
 			for _, c := range cases {
 				if c.Native == nil {
 					continue
+				}
+				if !every && programs != 0 {
+					break
 				}
 				plain, err := build(c.Path)
 				if err != nil {

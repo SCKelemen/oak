@@ -25,6 +25,7 @@ and nothing models it.
 go test ./asm/census
 OAK_CENSUS=1 go test ./asm/census -run '^TestCensus$' -count=1 -timeout 30m
 OAK_CENSUS=update go test ./asm/census -run '^TestCensus$' -count=1 -timeout 30m
+OAK_CENSUS=1 go test ./asm/census -run '^TestObserverChangesNoBuild$' -count=1
 ```
 
 The first is part of `go test ./...` and does not take the census.
@@ -32,10 +33,11 @@ The first is part of `go test ./...` and does not take the census.
 formed, sorted, each form once) and that their validator column says what
 the validator's sources say today; `TestValidatorStages` holds the reading
 of those sources; `TestForms` and `TestLists` hold the definition of a
-form and the format of a list. `TestObserverChangesNoBuild` builds the few
-programs of the corpus that state a result for `oak build --native`, with
+form and the format of a list; `TestLeftOut` holds the cases this file
+says the census leaves out. `TestObserverChangesNoBuild` builds one
+program of the corpus that states a result for `oak build --native`, with
 the verifier, and holds two things: the build is the same bytes with the
-census's observer installed, and every form of those builds is a form of
+census's observer installed, and every form of that build is a form of
 the lists. Together they take DEFAULT.
 
 The second takes the census and fails when the forms of a target are not
@@ -43,7 +45,9 @@ its list: it names the forms added, the forms removed, and the forms the
 validator takes or models otherwise. With `-v` it logs, for each target,
 what was lowered, the forms that are `emitted-only` with the bodies they
 were seen in, and the forms only one target has. The third writes the
-lists. The lists are never edited by hand.
+lists. The lists are never edited by hand. The fourth builds every program
+of the corpus that states a native result, twice for each target, and
+holds the same two things for all of them; it takes OBSERVER.
 
 The census does not run the verifier and builds no solver. It takes
 TIME and holds MEMORY at its peak, which is why it runs on request.
@@ -71,9 +75,9 @@ For each target, in one process:
 
 The forms are read where a lowered body enters package `asm`: at the seam
 checker (`asm.CheckWithFacts`, through `asm.ObserveChecked`), as the
-instruction values `nativegen` built, before anything is encoded. A
-hand-written unit comes through `asm.Check` and is not read: the census is
-of the lane.
+instruction values the lane built (`nativegen`, and the passes of package
+`machine` it runs), before anything is encoded. A hand-written unit comes
+through `asm.Check` and is not read: the census is of the lane.
 
 **Every candidate is read, not only the body a build would ship.** For one
 function the lane lowers the plain form and the forms its transforms
@@ -245,15 +249,24 @@ list.
 
 - **What the library and the corpus do not reach.** The lists are a
   census of two bodies of code, not of the emitter. The pull request that
-  added the census lists the mnemonics `nativegen` can emit that it did
-  not see.
+  added the census lists the mnemonics the lane can build (`nativegen`
+  and `machine`) that it did not see. A function of the library that the
+  lane leaves to the C backend is not reached either: the census's log
+  counts them and groups the lane's reasons.
 - **Programs of the corpus that name an array of more than 2^20
   elements.** The lane's lowering is linear in the length of an array: it
   zeroes a local with one instruction for every sixteen bytes, and lays
   out a global that nothing writes as a table, byte for byte. A program
   with an array of 2^32 elements is not lowered in the time or the memory
-  a test has, so the census does not try one; its log names the cases it
-  left out.
+  a test has, so the census does not try one. Four cases are left out
+  today, and the census's log names them with the length each names:
+  `compiler-pipeline/f05-type-at-the-size-limit`,
+  `post-review/d25-long-array-is-zeroed`,
+  `post-review/d25-slice-of-a-long-array-that-fits` and
+  `post-review/d26-prove-a-would-be-table-over-the-bound`. The second and
+  the third are the reason for the rule; the other two lower in
+  milliseconds and are left out by the same rule. `TestLeftOut` holds
+  these names to the corpus.
 - **The other lanes.** RV64 (`nativegen/rv64.go`), and the freestanding
   targets: their start stubs hold system instructions, and the AArch64
   one lowers without SIMD.

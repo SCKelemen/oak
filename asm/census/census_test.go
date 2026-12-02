@@ -246,8 +246,9 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 		}
 		asked = len(functionNames(model.Tree.Root))
 		for function, reason := range model.NativeFallbacks {
-			// A function of another shard is said to be named by no
-			// OAK_NATIVE_ONLY: that is the shard, not the lane.
+			// A function of another shard is left with the reason that
+			// OAK_NATIVE_ONLY names other functions: that is the shard's
+			// doing, not the lane's.
 			if !strings.HasPrefix(reason, "OAK_NATIVE_ONLY") {
 				left[function] = reason
 			}
@@ -271,11 +272,11 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 			continue
 		}
 		tried++
-		text, err := os.ReadFile(c.Path)
+		length, err := tooLong(c)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if length := longestArray(text); length > longArray {
+		if length != 0 {
 			long = append(long, fmt.Sprintf("%s (%d)", c.Name, length))
 			continue
 		}
@@ -331,6 +332,19 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 		t.Errorf("%s: the lane emits the condition %s, which the validator does not read (asm.verifiableConditions): %s. A form with a condition is listed as one form, so this instruction is not modeled although its form may say so; it is a finding for the owner of the validator", name, code, where)
 	}
 	return k
+}
+
+// tooLong is the longest array a case of the corpus names when the census
+// leaves the case out for it (longArray), and 0 when it lowers the case.
+func tooLong(c regressions.Case) (uint64, error) {
+	text, err := os.ReadFile(c.Path)
+	if err != nil {
+		return 0, err
+	}
+	if length := longestArray(text); length > longArray {
+		return length, nil
+	}
+	return 0, nil
 }
 
 // reasons groups the functions the lane left to the C backend by the
@@ -543,6 +557,42 @@ func oneTargetOnly(first, second []Line) string {
 		fmt.Fprintf(&text, "  %s only (%d): %s\n", Targets[i], len(only), strings.Join(only, "; "))
 	}
 	return strings.TrimRight(text.String(), "\n")
+}
+
+// TestLeftOut holds the README to the corpus: it names each case the
+// census leaves out for a long array, and no case the census lowers. The
+// gap is then in the file a reader of the lists has open, and a case that
+// joins it or leaves it is seen.
+func TestLeftOut(t *testing.T) {
+	cases, err := regressions.LoadCases(corpusDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := 0
+	for _, c := range cases {
+		if !c.Frontend.Accept {
+			continue
+		}
+		length, err := tooLong(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		named := bytes.Contains(readme, []byte("`"+c.Name+"`"))
+		switch {
+		case length != 0 && !named:
+			t.Errorf("the census leaves out %s, which names an array of %d elements, and README.md does not name the case (\"What the census does not see\")", c.Name, length)
+		case length == 0 && named:
+			t.Errorf("README.md names %s, and the census lowers it: no array it names has more than %d elements", c.Name, longArray)
+		}
+		if length != 0 {
+			left++
+		}
+	}
+	t.Logf("%d cases of the corpus are left out of the census for an array of more than %d elements, and README.md names them", left, longArray)
 }
 
 // TestCensusFiles holds the lists as they are committed, without lowering
