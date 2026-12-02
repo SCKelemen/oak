@@ -1,0 +1,37 @@
+// A top-level span over a list literal selects static storage, and every
+// function the span is handed to may store through it: each call of
+// `next` finds what the call before left, and the program returns 2 + 3.
+// A theorem that reads the storage reads package state, which the finite
+// decider does not quantify (docs/spec/125-verification.md section 3):
+// it is open, whatever order the theorems are evaluated in. Found after
+// the review, with D33: no statement writes the global, so `oak prove`
+// loaded it as a value nothing could change, the interpreter copied the
+// literal at the call, and `first`, which is true of the first call of
+// the built program, was refuted.
+// finding: library-language-requests-2026-11 D37
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 5
+// sanitize: clean
+// prove: open first
+// prove: open again
+BUF: [*]u8 = [1, 2, 3]
+
+bump: (s: [*]u8) {
+  s[0] = s[0] + u8(1)
+}
+
+next: (): u8 {
+  bump(BUF)
+  BUF[0]
+}
+
+first: theorem () { next() == u8(2) }
+
+again: theorem () { next() == u8(2) }
+
+main: (): i32 {
+  a: u32 = u32(next())
+  b: u32 = u32(next())
+  i32_bits_u32(a + b)
+}

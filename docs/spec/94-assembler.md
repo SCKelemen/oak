@@ -6154,6 +6154,24 @@ reusing facts from this comparison. The decoded-word theorem
 `Oak.AArch64ZeroBranch.checked_step` relates the target and fall-through
 PCs to the source condition for every input word and flag state.
 
+The verifier spells the two sides of such a guard alike (2026-12-02;
+`asm/verify.go`, `cmpTerm`, `unsignedOrderZeroTest`). The branch records
+its condition as the zero test, `x ne 0` or `x eq 0`; the Oak body's
+`x > 0` was lowered to the unsigned order `x hi 0`. Where a proof pairs
+the two sides by their spelling (the conditions selecting between a loop's
+memory and the entry's in the trap-domain obligations), the two did not
+meet, and a body proven before the direct branch was left as evidence
+("loop 1 body trap-domain obligation is not proven", `sat_heap_up`).
+`cmpTerm` now builds an unsigned order against a constant zero as the zero
+test it equals at every width: `x hi 0` and `0 lo x` as `x ne 0`,
+`x ls 0` and `0 hs x` as `x eq 0` (`positive_iff_nonzero` in
+`Oak.AArch64ZeroBranch`; `asm.TestUnsignedOrderAgainstZeroIsTheZeroTest`
+checks the identity on every 8-bit value). Signed orders, orders against
+another constant, and the flags of another operation keep their spelling.
+This repairs the spelling only: proofs the direct branch lost to a work
+budget (the literal stream's `feed_prepared` and
+`verify_first_neon_abi`) are not recovered by it.
+
 **Condition selection (2026-09-15, AArch64 lane).** Four selections in
 the lowering of conditions and compares, each the mechanical layer's
 (`90-backend.md` §16 rule 2) and each gated by the verifier as every body
