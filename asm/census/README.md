@@ -86,6 +86,12 @@ instruction expression the lane proposes and the checker admits. So a form
 is listed when some verdict of the verifier could put it into a body. A
 body the checker refuses is not read.
 
+**The lane is the default one.** The switches a build reads from the
+environment are held to their defaults, so the lists do not depend on the
+shell that runs the census. The two transforms a build leaves off unless
+it is asked, `OAK_NATIVE_LOOP_RESULT_HOMES` and `OAK_NATIVE_UNROLL_SMALL`,
+are off here too: what they would add is not listed.
+
 **The verifier is not run.** `OAK_VERIFY_ONLY` names no function, so every
 body is trusted without a look, the search keeps the plain lowering, and
 no realization is kept. Two kinds of body are therefore never lowered

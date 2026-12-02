@@ -34,9 +34,9 @@ func TestObserverChangesNoBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A build verifies: neither switch of the census is on.
-	t.Setenv("OAK_VERIFY_ONLY", "")
-	t.Setenv("OAK_NATIVE_ONLY", "")
+	// A build as it is when nothing is asked of it: it verifies, and no
+	// switch of the census is on.
+	defaultLane(t)
 	for _, name := range Targets {
 		t.Run(strings.ReplaceAll(name, "/", "-"), func(t *testing.T) {
 			tgt, err := target.Parse(name)

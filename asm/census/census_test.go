@@ -205,6 +205,26 @@ func said(err error) string {
 	return strings.Join(lines, " | ")
 }
 
+// laneSwitches are the variables of the environment that change what the
+// lane lowers or which candidates its search proposes
+// (compiler/native_bodies.go, native_search.go, native_realize.go).
+var laneSwitches = []string{
+	"OAK_NATIVE_ONLY", "OAK_NATIVE_REALIZE", "OAK_NATIVE_LOOP_RESULT_HOMES", "OAK_NATIVE_UNROLL_SMALL",
+	"OAK_OPT_SKIP", "OAK_OPT_BEAM", "OAK_NATIVE_DUMP", "OAK_VERIFY_ONLY", "OAK_VERIFY_OFF", "OAK_VERIFY_BUDGET",
+}
+
+// defaultLane holds the lane to what a build does when nothing is asked of
+// it: no switch of the environment is set for the rest of the test. The
+// lists are then the same whatever the shell that runs the census has
+// set. The two transforms a build leaves off unless it is asked
+// (OAK_NATIVE_LOOP_RESULT_HOMES, OAK_NATIVE_UNROLL_SMALL) are off here
+// too.
+func defaultLane(t *testing.T) {
+	for _, name := range laneSwitches {
+		t.Setenv(name, "")
+	}
+}
+
 // takeCensus lowers the standard library, the regression corpus and the
 // target's start stub, and returns what the seam checker admitted.
 //
@@ -219,8 +239,8 @@ func takeCensus(t *testing.T, name string, validator *Validator) *take {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defaultLane(t)
 	t.Setenv("OAK_VERIFY_ONLY", "census: no function has this name")
-	t.Setenv("OAK_NATIVE_ONLY", "")
 	k := newTake(validator)
 	defer k.observe()()
 
