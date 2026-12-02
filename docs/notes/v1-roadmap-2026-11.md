@@ -553,8 +553,8 @@ each change that landed:
   programs of the Linux pass. Nobody rewrites the cases or reverts the
   push until the two questions are answered (Q67, Q68); the gate
   reports these as red on its base and gates the rest.
-- **Seven direct pushes on 2026-12-02 moved four workstreams, and
-  none passed a gate**: a compiled explorer of protocol projections
+- **Five direct pushes on 2026-12-02 moved four workstreams (eight
+  landed that day), and none passed a gate**: a compiled explorer of protocol projections
   with `oak prove --explore` (D); an instruction model in Oak,
   `isa/arm64`, taken by its message to all of the census, with a
   bridge suite against the production verifier (E); evidence classes,

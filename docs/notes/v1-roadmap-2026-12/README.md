@@ -292,7 +292,7 @@ In the late afternoon of 2026-12-02:
   the scheduler (repair written); the seam checker's stale state was
   counted (common in generated code, never met its guard there).
 - **`model-checking.md`, `instruction-models.md`, `prover.md`,
-  `replace-lean.md`**: seven direct pushes moved workstreams B, C, D
+  `replace-lean.md`**: five direct pushes moved workstreams B, C, D
   and E without a gate; one of their certificate checkers certifies
   false claims.
 - **Not in any inventory, found since**: the tip is red on eleven
