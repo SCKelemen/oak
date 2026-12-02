@@ -8,10 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -629,41 +627,28 @@ func decideLowered(lowered *loweredTheorem) Decision {
 }
 
 // raceOrders decides lt under every variable order at once, over the same
-// terms: the first order to decide within the node budget stops the
-// others. A proof does not depend on the order, and a theorem that is small
-// under some order is decided in that order's time rather than after the
-// others' failures. It reports false when every order exceeded the budget.
+// terms, and answers with the smallest diagram that decided, the earlier
+// order on a tie (raceSmallest; docs/spec/94-assembler.md, "One body, one
+// verdict text"). A proof does not depend on the order, and a theorem that
+// is small under some order is decided in about that order's time. The
+// first order to decide used to stop the others, so the decision's text (the
+// diagram's size, the counterexample of a refutation) followed the
+// scheduler. It reports false when every order exceeded the budget.
 func raceOrders(lt *loweredTheorem) (Decision, bool) {
 	blasters := lt.blasters()
-	var stop atomic.Bool
-	type attempt struct {
-		decision Decision
-		exceeded bool
-	}
-	results := make(chan attempt, len(blasters))
-	// A racer that panics answers as an order that did not decide, and its
-	// panic continues on this goroutine when the function returns, where a
-	// command reports it (internal/ice).
-	var crash ice.Relay
-	defer crash.Rethrow()
 	// Number the shared term DAG once before the variable-order attempts run.
-	// Each attempt gets private value/stamp storage without writing term ids.
+	// Each attempt gets private value/stamp storage without writing term ids,
+	// forked here, before the racers start.
 	evaluator := newTermEvaluator(append([]*term{lt.claim}, lt.traps...)...)
-	for _, bl := range blasters {
-		bl.bdd.stop = &stop
-		go func(bl *blaster, evaluator *termEvaluator) {
-			defer crash.Catch(func() { results <- attempt{exceeded: true} })
-			decision, exceeded := decideBlasted(bl, lt, lt.traps, lt.claim, lt.names, evaluator)
-			results <- attempt{decision, exceeded}
-		}(bl, evaluator.fork())
+	forks := make([]*termEvaluator, len(blasters))
+	for i := range blasters {
+		forks[i] = evaluator.fork()
 	}
-	for range blasters {
-		if a := <-results; !a.exceeded {
-			stop.Store(true)
-			return a.decision, true
-		}
-	}
-	return Decision{}, false
+	decision, _, decided := raceSmallest(blasters, 0, func(order int, bl *blaster) (Decision, bool) {
+		decision, exceeded := decideBlasted(bl, lt, lt.traps, lt.claim, lt.names, forks[order])
+		return decision, !exceeded
+	})
+	return decision, decided
 }
 
 // rebuilt reports whether simplification changed the theorem: its claim,
