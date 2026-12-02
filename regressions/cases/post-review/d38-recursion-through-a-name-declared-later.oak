@@ -1,0 +1,20 @@
+// A recursion that goes through a function of the package is seen
+// whatever the body declares below the call: `use` stands above the
+// body's `pick`, so it calls the package's `pick`, which calls `run`
+// again, and each turn consumes a frame (`OAK-D0101`). The discipline
+// analysis put every function of a block in scope in each of them and
+// read the call as a call of the body's `pick`: the program passed
+// `oak vet` and built, and with the body's function under a name of its
+// own it was refused.
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: reject OAK-D0101
+pick: (k: u32): u32 = run(k) + u32(1)
+
+run: (k: u32): u32 {
+  use: (a: u32): u32 = pick(a)
+  pick: (x: u32): u32 = x
+  k == u32(0) ? pick(u32(0)) | use(k - u32(1))
+}
+
+main: (): i32 = i32_bits_u32(run(u32(3)))

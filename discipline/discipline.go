@@ -1300,7 +1300,6 @@ func buildCallGraph(program *ast.Program, tc *typechecker.TypeChecker) *callGrap
 		walkSyntax(root, func(node ast.Node) bool {
 			switch n := node.(type) {
 			case *ast.BlockStatement:
-				cur := scope
 				for _, stmt := range n.Statements {
 					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
 						key := fmt.Sprintf("%s::%s@%d:%d", enclosing, fnStmt.Name.Value, fnStmt.Token.Line, fnStmt.Token.Column)
@@ -1309,11 +1308,21 @@ func buildCallGraph(program *ast.Program, tc *typechecker.TypeChecker) *callGrap
 						}
 						g.functions[key] = fnStmt
 						g.nestedKey[fnStmt] = key
-						cur = &nameScope{name: fnStmt.Name.Value, nestedKey: key, outer: cur}
 					}
 				}
+				// A function declared in a block is in scope from its
+				// declaration to the end of the block, and in its own body
+				// (docs/spec/10-syntax.md section 3): what the block
+				// declares after it is not in scope in it. Every function
+				// of the block was in scope in each of them, so a call in
+				// `use` of a name the block declares below it was read as
+				// a call of that declaration, where the checker and every
+				// lane call the package's function of the name. A
+				// recursion through the package's function was not seen.
+				cur := scope
 				for _, stmt := range n.Statements {
 					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
+						cur = &nameScope{name: fnStmt.Name.Value, nestedKey: g.nestedKey[fnStmt], outer: cur}
 						g.nestedScope[fnStmt] = cur
 						if fnStmt.Body != nil {
 							discover(fnStmt.Body, g.nestedKey[fnStmt], pushParams(cur, fnStmt.Receiver, fnStmt.Parameters))

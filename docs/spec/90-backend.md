@@ -733,7 +733,7 @@ runs each, as it did, and what the language says of each is not settled:
 
 | What is written | Code | What the compiled lanes lack |
 | --- | --- | --- |
-| A function declared inside a body that reads a binding of the function around it, a parameter, a local or the binder of a pattern: `k: u32 = 5`, then `add: (i: u32): u32 = i + k` | `OAK-T0401` | A place for the environment: the function is a function of the unit (§9). A session and `oak prove` run it in the environment it was declared in. Whether a declared function may capture is not settled (`60-effects-allocation.md` §11). |
+| A function declared inside a body, generic or not, that reads a binding of the function around it, a parameter, a local or the binder of a pattern: `k: u32 = 5`, then `add: (i: u32): u32 = i + k` | `OAK-T0401` | A place for the environment: the function is a function of the unit (§9). A session and `oak prove` run it in the environment it was declared in. Whether a declared function may capture is not settled (`60-effects-allocation.md` §11). |
 | A function literal that reads a binding of the function around it which holds a function value: `g := fn(): (u32) -> u32 = f`, with `f` a parameter | `OAK-T0401` | The same: the function lifted from the literal named a local of another function. A literal that reads a binding which holds no function is refused for every command (`60-effects-allocation.md` §11). |
 | A method named in brackets after a value of a sum type that declares it: `s[weight](x)` | `OAK-T1104` | The call. A name in brackets is an index, and a sum type has no elements; the reading of the name as a method, which a session and `oak prove` keep, was never lowered. Whether it is a form is not settled (`10-syntax.md` §13). |
 | A store into a value that has no name: the root of the store's place is a call, a conditional, a match, a block or a literal, and no step from it to the stored element or field selects through a span. `(flag ? a \| b)[i] = v`, `pick(a)[i] = v`, `make().n = v` | `OAK-T1106` | A binding for the store to reach: the value is held in a temporary, so the store would be made in a copy (§8). A session and `oak prove` store into the array a conditional selects, and into a copy of what a call returns. Whether the store is an error, a store into a copy, or a store into the place an arm names is not settled. |
@@ -1306,6 +1306,11 @@ program that built. An extern binding declared inside a body is a function
 of the unit the same way: its foreign declaration is written with the
 unit's (`92-ffi.md` §2.3), and a call of the name is a call of the C
 symbol.
+
+An instance of a generic function that reads the body it is declared in
+is a function declared inside that body (`20-types.md` §11.2): the checker
+places it after its template, and the emitter makes a function of the
+unit of it like any other. The template itself emits nothing.
 
 A capturing closure requires an explicit environment representation whose storage lifetime has been established by ownership/effect analysis.
 
