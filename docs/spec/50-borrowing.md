@@ -452,6 +452,18 @@ a view region. A view result may come from a span region (increment 5):
 at the caller it suspends the span while it lives, so no read-only borrow
 ever stands beside a usable writable one on one owner.
 
+A function declared inside a body (`10-syntax.md` §3) has a region as a
+function of the package has, written or elided: its region parameters are
+erased the same way, its body is held to the contract, and the result of
+a call is a reborrow of the argument. Only the functions of the package
+had their regions erased and their contracts read, each by its name. So a
+region parameter of a function in a body stayed a type parameter that no
+argument determines (`cannot infer type parameter R`), and the same
+function without the parameter was refused where it is declared
+(`OAK-B0109`), since its name gave the checker no signature; where the
+package had a function of that name, the body's function was read with
+the package's parameter types.
+
 ### The callee's obligation
 
 The returned expression must be a borrow whose provenance is the named

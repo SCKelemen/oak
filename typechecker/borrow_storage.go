@@ -18,6 +18,10 @@ type borrowTypeInfo struct {
 	expressions  map[ast.Expression]Type
 	declarations map[*ast.VariableDeclaration]Type
 	simdCalls    map[*ast.InvocationExpression]string
+	// localFunctions holds the checked signature of each function declared
+	// inside a body, by its declaration: its name is its body's
+	// (docs/spec/10-syntax.md section 3).
+	localFunctions map[*ast.FunctionStatement]*FunctionType
 	// regions is the erased region structure of functions and records
 	// (typechecker/regions.go), read by the borrow checker.
 	regions *regionInfo
@@ -50,6 +54,17 @@ func (e *TypeEnvironment) borrowMetadata() *borrowTypeInfo {
 func (e *TypeEnvironment) CheckedExpressionType(expr ast.Expression) Type {
 	if info := e.borrowMetadata(); info != nil {
 		return info.expressions[expr]
+	}
+	return nil
+}
+
+// CheckedLocalFunction returns the signature the checker gave a function
+// declared inside a body, and nil for any other declaration: a function of
+// the package is read by its name, and a template has no signature of its
+// own.
+func (e *TypeEnvironment) CheckedLocalFunction(stmt *ast.FunctionStatement) *FunctionType {
+	if info := e.borrowMetadata(); info != nil {
+		return info.localFunctions[stmt]
 	}
 	return nil
 }
@@ -175,6 +190,42 @@ func (tc *TypeChecker) LoweredListLiteralShape(literal *ast.ArrayLiteral) ast.Ex
 		return nil
 	}
 	return declarationAnnotation(checked, literal.Token)
+}
+
+// ListLiteralBorrow reports whether a list literal that carries no shape
+// was typed by its context as a view or a span, and whether it is the
+// span, which is writable. Such a literal is storage of its own that the
+// view or span selects (docs/spec/10-syntax.md section 2c): every copy of
+// the span selects the same elements, as the unnamed array a backend
+// declares for it has them (docs/spec/90-backend.md section 6a). The
+// interpreter asks so that it evaluates the literal to that, and not to an
+// array it would copy where the span is passed. A literal the checker
+// stamped says the same by its shape (checkArrayLiteral), and is not asked
+// about here: this is for the context whose element type the stamp cannot
+// spell, an instance of a generic sum type, a function type, a type
+// parameter.
+//
+// The literal that no context typed is not reported. The checker types it
+// as a view of its own storage too and keeps that type apart from every
+// declared view type, which has no length (Length is -1) where the
+// literal's type has the zero it was made with. Whether that literal is a
+// view at all is not settled (section 2c), nothing can write its storage,
+// and so a copy of its elements is the same value: the interpreter keeps
+// evaluating it to the array.
+func (tc *TypeChecker) ListLiteralBorrow(literal *ast.ArrayLiteral) (writable, borrowed bool) {
+	if tc == nil || literal == nil {
+		return false, false
+	}
+	checked, isArray := tc.env.CheckedExpressionType(literal).(*ArrayType)
+	switch {
+	case !isArray:
+		return false, false
+	case checked.IsSpan:
+		return true, true
+	case checked.IsSlice && checked.Length < 0:
+		return false, true
+	}
+	return false, false
 }
 
 // declarationAnnotation spells the checked type of a binding as the type

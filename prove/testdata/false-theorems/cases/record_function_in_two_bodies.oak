@@ -1,0 +1,27 @@
+// A function with an extensible-record parameter is a template, as a
+// generic function is, and one declared inside a body is its own
+// (docs/spec/20-types.md section 11.2): `first` reads the field `name`,
+// 40, `second` reads `age`, 2, and `both` gives 4002. A checker that keeps
+// such a function by the name the program wrote has `second` call the one
+// `first` declares and read 40, and `both` gives 4040, which is what this
+// claims.
+// theorem: second_reads_the_firsts
+// go: refuted
+P: type = struct { name: u32, age: u32 }
+
+first: (p: P): u32 {
+  get: (r: { row | name: u32 }): u32 = r.name
+  get(p)
+}
+
+second: (p: P): u32 {
+  get: (r: { row | age: u32 }): u32 = r.age
+  get(p)
+}
+
+both: (): u32 {
+  p: P = P { name: 40, age: 2 }
+  first(p) * u32(100) + second(p)
+}
+
+second_reads_the_firsts: theorem () { both() == u32(4040) }

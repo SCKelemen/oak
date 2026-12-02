@@ -117,8 +117,8 @@ func (bc *BorrowChecker) valueBorrowsFrame(expr ast.Expression, env *typechecker
 		}
 		return false
 	case *ast.InvocationExpression:
-		if callee, named := e.Function.(*ast.Identifier); named && bc.staticStringFunctions[callee.Value] {
-			return false // a function whose result is literal text
+		if callee, named := e.Function.(*ast.Identifier); named && bc.staticStringFunctions[callee.Value] && bc.localFunction(callee.Value) == nil {
+			return false // a function of the package whose result is literal text
 		}
 	}
 	owners, traced := bc.provenanceOwners(expr, env)

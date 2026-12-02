@@ -79,6 +79,14 @@ any length, including unbounded tail loops — is at most the start's rank,
 and that every call cycle in an accepted graph is tail-only, hence
 eliminable.
 
+The callee of a call is the declaration its name means where the call is
+written. In a function declared inside a body that is a declaration of
+the body that stands before the function, and else the package's
+(`10-syntax.md` §3). The analysis put every function of a block in scope
+in each of them: `use` declared above the body's `pick` was read as
+calling it, where every lane calls the package's `pick`, and a recursion
+through the package's function was accepted.
+
 Current enforcement:
 
 - Direct self tail recursion whose self calls all sit at lowerable tail

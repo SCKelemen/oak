@@ -84,10 +84,14 @@ func (info borrowInfo) ownerKind() borrowKind {
 type BorrowChecker struct {
 	staticStringFunctions map[string]bool
 	declaredFunctions     map[string]bool
-	currentFunction       string
-	localBindings         map[string]int
-	globalAccesses        map[string]map[string]bool
-	globalOwners          map[string]bool
+	// localFunctions are the functions declared inside bodies whose names
+	// are in scope where the checker is, by name, innermost last
+	// (borrowchecker/local_functions.go).
+	localFunctions  map[string][]localFunction
+	currentFunction string
+	localBindings   map[string]int
+	globalAccesses  map[string]map[string]bool
+	globalOwners    map[string]bool
 	// callBindings holds what the global-effects summary resolved at the
 	// calls of each function body (borrowchecker/global_effects.go).
 	callBindings map[*ast.InvocationExpression]callBinding
@@ -179,6 +183,7 @@ func (bc *BorrowChecker) CheckProgram(program *ast.Program, env *typechecker.Typ
 	bc.consumedOwners = nil
 	bc.staticStringFunctions = make(map[string]bool)
 	bc.declaredFunctions = make(map[string]bool)
+	bc.localFunctions = nil
 	bc.currentFunction = ""
 	bc.localBindings = nil
 	bc.collectGlobalAccesses(program, env)
@@ -263,6 +268,7 @@ func (bc *BorrowChecker) checkBlock(block *ast.BlockStatement, env *typechecker.
 
 	var bufferLocals []string
 	var blockLocals []string
+	var blockFunctions []string
 	var declared []string
 	last := len(block.Statements) - 1
 	for i, stmt := range block.Statements {
@@ -273,6 +279,11 @@ func (bc *BorrowChecker) checkBlock(block *ast.BlockStatement, env *typechecker.
 		// block that stands where an expression does.
 		if unused, ok := stmt.(*ast.ExpressionStatement); ok && (unused.Discard || i < last || !yieldsValue) {
 			bc.setValueAside(unused.Expression)
+		}
+		// A function declared here is in scope in its own body and from
+		// here to the end of the block (borrowchecker/local_functions.go).
+		if name, entered := bc.enterLocalFunction(stmt, env); entered {
+			blockFunctions = append(blockFunctions, name)
 		}
 		bc.checkStatement(stmt, env)
 		if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Name != nil {
@@ -293,6 +304,9 @@ func (bc *BorrowChecker) checkBlock(block *ast.BlockStatement, env *typechecker.
 		}
 		for _, name := range blockLocals {
 			bc.popLocalBinding(name)
+		}
+		for _, name := range blockFunctions {
+			bc.leaveLocalFunction(name)
 		}
 	}()
 	// The function body block: its result's provenance is checked while the
@@ -387,16 +401,15 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	// when the signature gives it a region (docs/spec/50-borrowing.md
 	// section 8c): its fields become borrows of synthetic owners like a
 	// view parameter's; without a region it fails closed as any aggregate.
-	regions := paramRegions(stmt, env)
+	regions := bc.paramRegions(stmt, env)
+	signature := bc.signatureOf(stmt, env)
 	for index, param := range stmt.Parameters {
 		if param.Name != nil {
 			bc.pushLocalBinding(param.Name.Value)
 		}
 		paramType := bc.parseTypeFromAST(param.Type, funcEnv)
-		if scheme, ok := env.Get(typechecker.CallableBindingName(stmt)); ok && scheme != nil {
-			if fn, ok := scheme.Type.(*typechecker.FunctionType); ok && index < len(fn.Parameters) {
-				paramType = fn.Parameters[index]
-			}
+		if signature != nil && index < len(signature.Parameters) {
+			paramType = signature.Parameters[index]
 		}
 		if index < len(regions) && regions[index] != "" && !isDirectBorrowType(paramType) && env.ContainsBorrowStorage(paramType) {
 			if bc.registerRegionAggregateParameter(param.Name.Value, paramType, param.Type, env) {
@@ -467,11 +480,8 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 // the sound headroom future region-indexed signatures can claim.
 func (bc *BorrowChecker) checkBorrowEscape(stmt *ast.FunctionStatement, env *typechecker.TypeEnvironment) {
 	resultType := env.CheckedExpressionType(stmt.Body)
-	scheme, ok := env.Get(typechecker.CallableBindingName(stmt))
-	if ok && scheme != nil {
-		if fnType, ok := scheme.Type.(*typechecker.FunctionType); ok {
-			resultType = fnType.ReturnType
-		}
+	if signature := bc.signatureOf(stmt, env); signature != nil {
+		resultType = signature.ReturnType
 	}
 	kind := returnedBorrowKind(resultType, make(map[typechecker.Type]bool))
 	if _, text := resultType.(*typechecker.StringType); text && literalStringResult(stmt.Body) {
@@ -1603,7 +1613,9 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		case "span_as":
 			bc.checkSpanAsCall(call, env, targetVar)
 		}
-		if targetVar != "" && bc.staticStringFunctions[ident.Value] && bc.isDirectDeclaredCallName(call) == ident.Value {
+		// The table holds functions of the package: a function declared
+		// inside a body under the name of one is not it.
+		if targetVar != "" && bc.staticStringFunctions[ident.Value] && bc.localFunction(ident.Value) == nil && bc.isDirectDeclaredCallName(call) == ident.Value {
 			bc.createViewBorrowWithRegion("$literal-call:"+targetVar, targetVar, nil, call)
 		}
 		// A region-indexed function (docs/spec/50-borrowing.md section 8c):
