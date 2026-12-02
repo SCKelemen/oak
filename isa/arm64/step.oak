@@ -509,6 +509,18 @@ pub effective_addr: (st: State, insn: Insn): u64 =
       read_x_sp(st, op.rn) + (sxt_7_64(u64(op.imm7)) << sh)
     }
   | .LoadStoreExcl(op) => read_x_sp(st, op.rn)
+  | .LoadStoreFpUoff(op) => {
+      sh: u64 = (op.size == u8(0) && op.opc >= u8(2)) ? u64(4) | u64(op.size & u8(3))
+      read_x_sp(st, op.rn) + (u64(op.imm12) << sh)
+    }
+  | .LoadStoreFpReg(op) => {
+      sh: u8 = op.scale == u8(1) ? ((op.size == u8(0) && op.opc >= u8(2)) ? u8(4) | (op.size & u8(3))) | u8(0)
+      read_x_sp(st, op.rn) + extend_reg64(read_x(st, op.rm), op.option, sh)
+    }
+  | .LoadStoreFpPair(op) => {
+      sh: u64 = u64((op.opc & u8(3)) + u8(2))
+      read_x_sp(st, op.rn) + (sxt_7_64(u64(op.imm7)) << sh)
+    }
   | _ => u64(0)
 
 // ---- Per-class state transitions --------------------------------------------
@@ -906,6 +918,19 @@ pub step_scalar: (st: State, insn: Insn): State =
       next.pc = st.pc + u64(4)
       next
     }
+  | .SimdThreeSame(op) => step_simd_three_same(st, op)
+  | .SimdTwoMisc(op) => step_simd_two_misc(st, op)
+  | .SimdPairwise(op) => step_simd_pairwise(st, op)
+  | .SimdAcross(op) => step_simd_across(st, op)
+  | .SimdCopy(op) => step_simd_copy(st, op)
+  | .SimdExt(op) => step_simd_ext(st, op)
+  | .SimdTbl(op) => step_simd_tbl(st, op)
+  | .SimdModImm(op) => step_simd_mod_imm(st, op)
+  | .SimdShiftImm(op) => step_simd_shift_imm(st, op)
+  | .Fp1Src(op) => step_fp_1src(st, op)
+  | .Fp2Src(op) => step_fp_2src(st, op)
+  | .FpCmp(op) => step_fp_cmp(st, op)
+  | .FpIntConv(op) => step_fp_int_conv(st, op)
   | _ => {
       next: State = st
       next.pc = st.pc + u64(4)

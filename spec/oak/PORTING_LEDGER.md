@@ -14,8 +14,8 @@ verified by `spec_porting_ledger_test.go`.
 | **Total `spec/lean/Oak/`** | **1227** | **16340** |
 | `spec/oak/stdlib_*/` (native stdlib law packages) | 11 | 228 |
 | `spec/oak/*.oak` (native core & language law suites) | 22 | 310 |
-| `isa/arm64/laws.oak` (native AArch64 ISA laws) | 1 | 49 |
-| **Total native Oak suites** | **34** | **587** |
+| `isa/arm64/*laws.oak` (native AArch64 ISA & N3 intrinsic laws) | 2 | 99 |
+| **Total native Oak suites** | **35** | **637** |
 
 ## 1. Standard Library Laws (`spec/lean/Oak/Stdlib/`)
 
@@ -59,7 +59,7 @@ verified by `spec_porting_ledger_test.go`.
 
 | Area | Lean Modules | Native Oak Suite | Native Theorems | State | Notes |
 | --- | --- | --- | ---: | --- | --- |
-| AArch64 ISA encoding & semantics | `AArch64Encoding.lean`, `AArch64BitwiseFunction.lean`, `AArch64ControlFlow.lean`, `AArch64Memory.lean`, `ArmASL.lean` | `isa/arm64/laws.oak`, `spec/oak/intrinsics.oak` | 70 | partial | 49 AArch64 ISA decode/encode/step laws in `isa/arm64/laws.oak` plus 21 intrinsic laws in `spec/oak/intrinsics.oak` decided natively; 146 backend Lean modules (1706 theorems) cover full assembler and ABI refinement. |
+| AArch64 ISA encoding & semantics | `AArch64Encoding.lean`, `AArch64BitwiseFunction.lean`, `AArch64ControlFlow.lean`, `AArch64Memory.lean`, `ArmASL.lean` | `isa/arm64/laws.oak`, `isa/arm64/intrinsics_laws.oak`, `spec/oak/intrinsics.oak` | 120 | partial | 83 AArch64 ISA decode/encode/step laws in `isa/arm64/laws.oak` + 16 N3 intrinsic laws in `isa/arm64/intrinsics_laws.oak` (100% of darwin/linux `asm/census`) plus 21 intrinsic laws in `spec/oak/intrinsics.oak` decided natively; 146 backend Lean modules (1706 theorems) cover full assembler and ABI refinement. |
 | ARM decoder classification & partition batches | `ArmDecoderClassification`, `ArmDecoderPartition` | — | 0 | lean-only | 442 generated batch modules (4756 theorems) verifying Sail/ASL decoder partition tables. |
 | RISC-V & WebAssembly backends | `RiscV.lean`, `RiscVBitwiseFunction.lean`, `SailRiscVBridge.lean`, `WasmEncoding.lean`, `WasmExecution.lean`, `WasmCoreModule.lean` | — | 0 | lean-only | RV64 and Wasm assembler/module refinement proofs remain in Lean (C5). |
 | Native ABI, layout, ELF & optimization passes | `Assembler.lean`, `AssemblerSemantics.lean`, `MinimalELF.lean`, `ObjectLayout.lean`, `StrengthReduction.lean` | — | 0 | lean-only | Linker, ELF, call-state ABI, and optimizer proofs remain in Lean (C5). |

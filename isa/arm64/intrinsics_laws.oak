@@ -1,0 +1,144 @@
+// N3: Equivalence theorems tying Oak's `arm64.*` instruction intrinsics
+// (`typechecker/ffi.go`, `arm64Intrinsics`) and NEON horizontal reductions
+// directly to `isa/arm64`'s value semantics and decoded-word execution.
+package arm64
+
+// ---- 1. Scalar 1-operand arm64.* intrinsics (rev, rbit, clz, cnt) -----------
+
+n3_arm64_rev32_equiv: theorem (x: u32) {
+  s0: State = write_w(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, encode(insn_rev(u8(0), u8(0), u8(0))))
+  arm64.rev32(x) == eval_rev32(x) && read_w(s1, u8(0)) == arm64.rev32(x)
+}
+
+n3_arm64_rev64_equiv: theorem (x: u64) {
+  s0: State = write_x(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, encode(insn_rev(u8(1), u8(0), u8(0))))
+  arm64.rev64(x) == eval_rev64(x) && read_x(s1, u8(0)) == arm64.rev64(x)
+}
+
+n3_arm64_rbit32_equiv: theorem (x: u32) {
+  s0: State = write_w(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, encode(insn_rbit(u8(0), u8(0), u8(0))))
+  arm64.rbit32(x) == eval_rbit32(x) && read_w(s1, u8(0)) == arm64.rbit32(x)
+}
+
+n3_arm64_rbit64_equiv: theorem (x: u64) {
+  s0: State = write_x(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, encode(insn_rbit(u8(1), u8(0), u8(0))))
+  arm64.rbit64(x) == eval_rbit64(x) && read_x(s1, u8(0)) == arm64.rbit64(x)
+}
+
+n3_arm64_clz32_equiv: theorem (x: u32) {
+  s0: State = write_w(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, encode(insn_clz(u8(0), u8(0), u8(0))))
+  arm64.clz32(x) == eval_clz32(x) && read_w(s1, u8(0)) == arm64.clz32(x)
+}
+
+n3_arm64_clz64_equiv: theorem (x: u64) {
+  s0: State = write_x(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, encode(insn_clz(u8(1), u8(0), u8(0))))
+  arm64.clz64(x) == eval_clz64(x) && read_x(s1, u8(0)) == arm64.clz64(x)
+}
+
+// arm64.cnt32(x) == eval_cnt32(x) AND equals the literal 4-instruction A64 NEON
+// popcount lowering (`fmov s0, w0; cnt v0.8b, v0.8b; addv b0, v0.8b; umov w0, v0.b[0]`).
+n3_arm64_cnt32_equiv: theorem (x: u32) {
+  s0: State = write_w(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, encode(insn_fmov_to_fp(u8(0), u8(0), u8(0))))
+  s2: State = step_word_or_keep(s1, encode(insn_cnt(u8(0), u8(0), u8(0))))
+  s3: State = step_word_or_keep(s2, encode(insn_addv(u8(0), SIMD_SZ_B, u8(0), u8(0))))
+  s4: State = step_word_or_keep(s3, encode(insn_umov_b(u8(0), u8(0), u8(0))))
+  arm64.cnt32(x) == eval_cnt32(x) && read_w(s4, u8(0)) == arm64.cnt32(x)
+}
+
+// arm64.cnt64(x) == eval_cnt64(x) AND equals the literal 4-instruction A64 NEON
+// popcount lowering (`fmov d0, x0; cnt v0.8b, v0.8b; addv b0, v0.8b; umov w0, v0.b[0]`).
+n3_arm64_cnt64_equiv: theorem (x: u64) {
+  s0: State = write_x(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, encode(insn_fmov_to_fp(u8(1), u8(0), u8(0))))
+  s2: State = step_word_or_keep(s1, encode(insn_cnt(u8(0), u8(0), u8(0))))
+  s3: State = step_word_or_keep(s2, encode(insn_addv(u8(0), SIMD_SZ_B, u8(0), u8(0))))
+  s4: State = step_word_or_keep(s3, encode(insn_umov_b(u8(0), u8(0), u8(0))))
+  arm64.cnt64(x) == eval_cnt64(x) && read_x(s4, u8(0)) == arm64.cnt64(x)
+}
+
+// ---- 2. Scalar 2-operand arm64.* intrinsics (rorv32, rorv64, umulh) ---------
+
+n3_arm64_rorv32_equiv: theorem (x: u32, n: u32) {
+  s0: State = write_w(write_w(zero_state(), u8(0), x), u8(1), n)
+  s1: State = step_word_or_keep(s0, encode(insn_rorv(u8(0), u8(0), u8(0), u8(1))))
+  arm64.rorv32(x, n) == eval_rorv32(x, n) && read_w(s1, u8(0)) == arm64.rorv32(x, n)
+}
+
+n3_arm64_rorv64_equiv: theorem (x: u64, n: u64) {
+  s0: State = write_x(write_x(zero_state(), u8(0), x), u8(1), n)
+  s1: State = step_word_or_keep(s0, encode(insn_rorv(u8(1), u8(0), u8(0), u8(1))))
+  arm64.rorv64(x, n) == eval_rorv64(x, n) && read_x(s1, u8(0)) == arm64.rorv64(x, n)
+}
+
+n3_arm64_umulh_step_word_equiv: theorem (a: u64, b: u64) {
+  s0: State = write_x(write_x(zero_state(), u8(0), a), u8(1), b)
+  s1: State = step_word_or_keep(s0, encode(insn_umulh(u8(0), u8(0), u8(1))))
+  read_x(s1, u8(0)) == eval_umulh64(a, b)
+}
+
+n3_arm64_umulh_boundaries_and_bytes_equiv: theorem (a: u8, b: u8) {
+  x: u64 = u64(a) * u64(0x0101010101010101)
+  y: u64 = (u64(b) * u64(0x8040201008040201)) ^ u64(0x5555555555555555)
+  s0: State = write_x(write_x(zero_state(), u8(0), x), u8(1), y)
+  s1: State = step_word_or_keep(s0, encode(insn_umulh(u8(0), u8(0), u8(1))))
+  eval_umulh64(u64(0), u64(0xFFFFFFFFFFFFFFFF)) == arm64.umulh(u64(0), u64(0xFFFFFFFFFFFFFFFF))
+    && eval_umulh64(u64(0xFFFFFFFFFFFFFFFF), u64(0xFFFFFFFFFFFFFFFF)) == arm64.umulh(u64(0xFFFFFFFFFFFFFFFF), u64(0xFFFFFFFFFFFFFFFF))
+    && eval_umulh64(u64(0x8000000000000000), u64(2)) == arm64.umulh(u64(0x8000000000000000), u64(2))
+    && eval_umulh64(x, y) == arm64.umulh(x, y)
+    && read_x(s1, u8(0)) == arm64.umulh(x, y)
+}
+
+// ---- 3. Scalar simd.* bit-count & trailing-zero helpers ---------------------
+
+n3_simd_scalar_helpers_equiv: theorem (x32: u32, x64: u64) {
+  simd.popcount_u32(x32) == eval_cnt32(x32)
+    && simd.popcount_u64(x64) == eval_cnt64(x64)
+    && simd.ctz_u32(x32) == eval_clz32(eval_rbit32(x32))
+    && simd.ctz_u64(x64) == eval_clz64(eval_rbit64(x64))
+}
+
+// ---- 4. NEON horizontal reductions & per-lane CNT equivalence ---------------
+
+// Every byte lane of `cnt v0.16b, v0.16b` equals `arm64.cnt32(u32(lane))`,
+// and `uaddlv h0, v0.16b` of the counted vector equals `arm64.cnt64(lo) + arm64.cnt64(hi)`.
+n3_neon_cnt_and_uaddlv_equiv: theorem (lo: u64, hi: u64) {
+  v: Vec128 = Vec128 { lo: lo, hi: hi }
+  s0: State = write_v(zero_state(), u8(0), v)
+  s1: State = step_word_or_keep(s0, encode(insn_cnt(u8(1), u8(0), u8(0))))
+  s2: State = step_word_or_keep(s1, encode(insn_uaddlv(u8(1), SIMD_SZ_B, u8(1), u8(0))))
+  c: Vec128 = read_v(s1, u8(0))
+  eval_vec_umov_b(c, u8(0)) == arm64.cnt32(u32_trunc_u64(lo & u64(0xFF)))
+    && eval_vec_umov_b(c, u8(7)) == arm64.cnt32(u32_trunc_u64((lo >> u64(56)) & u64(0xFF)))
+    && eval_vec_umov_b(c, u8(8)) == arm64.cnt32(u32_trunc_u64(hi & u64(0xFF)))
+    && eval_vec_umov_b(c, u8(15)) == arm64.cnt32(u32_trunc_u64((hi >> u64(56)) & u64(0xFF)))
+    && u64(read_h(s2, u8(1))) == (arm64.cnt64(lo) + arm64.cnt64(hi))
+    && u32(read_h(s2, u8(1))) == eval_vec_uaddlv16b(c)
+}
+
+// `umaxv b0, v0.16b` and `uminv b1, v0.16b` decoded-word steps agree with
+// `eval_vec_umaxv16b` / `eval_vec_uminv16b` across all 128-bit inputs.
+n3_neon_umaxv_uminv_equiv: theorem (lo: u64, hi: u64) {
+  v: Vec128 = Vec128 { lo: lo, hi: hi }
+  s0: State = write_v(zero_state(), u8(0), v)
+  s1: State = step_word_or_keep(s0, encode(insn_umaxv(u8(1), SIMD_SZ_B, u8(1), u8(0))))
+  s2: State = step_word_or_keep(s1, encode(insn_uminv(u8(1), SIMD_SZ_B, u8(2), u8(0))))
+  read_b(s2, u8(1)) == eval_vec_umaxv16b(v)
+    && read_b(s2, u8(2)) == eval_vec_uminv16b(v)
+}
+
+// `addv b0, v0.8b` and `addp d1, v0.2d` decoded-word equivalence.
+n3_neon_addv_addp_equiv: theorem (lo: u64, hi: u64) {
+  v: Vec128 = Vec128 { lo: lo, hi: hi }
+  s0: State = write_v(zero_state(), u8(0), v)
+  s1: State = step_word_or_keep(s0, encode(insn_addv(u8(0), SIMD_SZ_B, u8(1), u8(0))))
+  s2: State = step_word_or_keep(s1, encode(insn_addp_d(u8(2), u8(0))))
+  read_b(s2, u8(1)) == eval_vec_addv8b(v)
+    && read_d(s2, u8(2)) == eval_vec_addp2d(v)
+}

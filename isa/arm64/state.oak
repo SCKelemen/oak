@@ -105,19 +105,85 @@ pub DMB_ISHST: u8 = u8(10)
 pub DMB_ISH: u8 = u8(11)
 pub DMB_SY: u8 = u8(15)
 
+// FP/SIMD encoding selector constants.
+pub FP_TYPE_S: u8 = u8(0)
+pub FP_TYPE_D: u8 = u8(1)
+
+pub SIMD_SZ_B: u8 = u8(0)
+pub SIMD_SZ_H: u8 = u8(1)
+pub SIMD_SZ_S: u8 = u8(2)
+pub SIMD_SZ_D: u8 = u8(3)
+
+// Advanced SIMD three-same opcodes (opcode[4:0]).
+pub SIMD3_UQADD: u8 = u8(1)
+pub SIMD3_BITWISE: u8 = u8(3)
+pub SIMD3_UQSUB: u8 = u8(5)
+pub SIMD3_UMAX: u8 = u8(12)
+pub SIMD3_UMIN: u8 = u8(13)
+pub SIMD3_ADD_SUB: u8 = u8(16)
+pub SIMD3_CMEQ: u8 = u8(17)
+
+// Advanced SIMD two-register miscellaneous opcodes (opcode[4:0]).
+pub SIMD2_CNT: u8 = u8(5)
+
+// Advanced SIMD across-lanes opcodes (opcode[4:0]).
+pub SIMDA_UADDLV: u8 = u8(3)
+pub SIMDA_UMAXV: u8 = u8(10)
+pub SIMDA_UMINV: u8 = u8(26)
+pub SIMDA_ADDV: u8 = u8(27)
+
+// Advanced SIMD copy opcodes (imm4[3:0]).
+pub SIMDCOPY_DUP_GEN: u8 = u8(1)
+pub SIMDCOPY_SMOV: u8 = u8(5)
+pub SIMDCOPY_UMOV: u8 = u8(7)
+
+// Advanced SIMD shift-by-immediate opcodes (opcode[4:0]).
+pub SIMDSH_SHR: u8 = u8(0)
+pub SIMDSH_SHL: u8 = u8(10)
+
+// FP 1-source opcodes (opcode[5:0]).
+pub FP1_FMOV: u8 = u8(0)
+pub FP1_FABS: u8 = u8(1)
+pub FP1_FNEG: u8 = u8(2)
+pub FP1_FSQRT: u8 = u8(3)
+pub FP1_FCVT_S: u8 = u8(4)
+pub FP1_FCVT_D: u8 = u8(5)
+
+// FP 2-source opcodes (opcode[3:0]).
+pub FP2_FMUL: u8 = u8(0)
+pub FP2_FDIV: u8 = u8(1)
+pub FP2_FADD: u8 = u8(2)
+pub FP2_FSUB: u8 = u8(3)
+
+// FP-integer conversion opcodes (opcode[2:0] with rmode[1:0]).
+pub FPCONV_FCVTZS: u8 = u8(0)
+pub FPCONV_FCVTZU: u8 = u8(1)
+pub FPCONV_SCVTF: u8 = u8(2)
+pub FPCONV_UCVTF: u8 = u8(3)
+pub FPCONV_FMOV_TO_GP: u8 = u8(6)
+pub FPCONV_FMOV_TO_FP: u8 = u8(7)
+
+// FP/SIMD load/store pair element width (opc[1:0]).
+pub LSFP_PAIR_S: u8 = u8(0)
+pub LSFP_PAIR_D: u8 = u8(1)
+pub LSFP_PAIR_Q: u8 = u8(2)
+
 // ---- Architectural state types ----------------------------------------------
 
 // NZCV condition flags (each normalized to 0 or 1).
 pub Flags: type = struct { n: u32, z: u32, c: u32, v: u32 }
 
+// 128-bit SIMD/FP vector register value (low and high 64-bit halves).
+pub Vec128: type = struct { lo: u64, hi: u64 }
+
 // 4-bit A64 condition code (0..15).
 pub Cond: type = u8 where value < u8(16)
 
-// 5-bit general register index (0..30 = X0..X30, 31 = XZR or SP per instruction).
+// 5-bit general/vector register index (0..30 = X0..X30, 31 = XZR/SP; 0..31 = V0..V31).
 pub Reg: type = u8 where value < u8(32)
 
-// User-level integer architectural state: X0..X30, SP, PC, NZCV.
-pub State: type = struct { x: [31]u64, sp: u64, pc: u64, flags: Flags }
+// User-level architectural state: X0..X30, SP, PC, NZCV, and V0..V31 (lo/hi halves).
+pub State: type = struct { x: [31]u64, sp: u64, pc: u64, flags: Flags, v_lo: [32]u64, v_hi: [32]u64 }
 
 // Flag-producing addition/subtraction results.
 pub AddResult64: type = struct { value: u64, flags: Flags }
@@ -125,9 +191,13 @@ pub AddResult32: type = struct { value: u32, flags: Flags }
 
 pub zero_flags: (): Flags = Flags { n: u32(0), z: u32(0), c: u32(0), v: u32(0) }
 
+pub zero_vec: (): Vec128 = Vec128 { lo: u64(0), hi: u64(0) }
+
 pub zero_state: (): State {
   regs: [31]u64
-  State { x: regs, sp: u64(0), pc: u64(0), flags: zero_flags() }
+  vlo: [32]u64
+  vhi: [32]u64
+  State { x: regs, sp: u64(0), pc: u64(0), flags: zero_flags(), v_lo: vlo, v_hi: vhi }
 }
 
 pub flags_from_nzcv: (nzcv: u8): Flags = Flags {
@@ -275,6 +345,31 @@ pub write_w: (st: State, r: u8, val: u32): State = write_x(st, r, u64(val))
 
 pub write_w_sp: (st: State, r: u8, val: u32): State = write_x_sp(st, r, u64(val))
 
+// SIMD/FP 128-bit vector register accessors (V0..V31).
+pub read_v: (st: State, r: u8): Vec128 {
+  idx: u32 = u32(r & u8(31))
+  Vec128 { lo: st.v_lo[idx], hi: st.v_hi[idx] }
+}
+
+pub write_v: (st: State, r: u8, val: Vec128): State {
+  idx: u32 = u32(r & u8(31))
+  next: State = st
+  next.v_lo[idx] = val.lo
+  next.v_hi[idx] = val.hi
+  next
+}
+
+pub read_b: (st: State, r: u8): u8 = u8_trunc_u64(read_v(st, r).lo & u64(0xFF))
+pub read_h: (st: State, r: u8): u16 = u16_trunc_u64(read_v(st, r).lo & u64(0xFFFF))
+pub read_s: (st: State, r: u8): u32 = u32_trunc_u64(read_v(st, r).lo & u64(0xFFFFFFFF))
+pub read_d: (st: State, r: u8): u64 = read_v(st, r).lo
+
+// Architectural A64 rule: scalar writes to Bn/Hn/Sn/Dn zero-extend to 128 bits.
+pub write_b: (st: State, r: u8, val: u8): State = write_v(st, r, Vec128 { lo: u64(val), hi: u64(0) })
+pub write_h: (st: State, r: u8, val: u16): State = write_v(st, r, Vec128 { lo: u64(val), hi: u64(0) })
+pub write_s: (st: State, r: u8, val: u32): State = write_v(st, r, Vec128 { lo: u64(val), hi: u64(0) })
+pub write_d: (st: State, r: u8, val: u64): State = write_v(st, r, Vec128 { lo: val, hi: u64(0) })
+
 // ---- A64 Instruction Payload Structs ----------------------------------------
 
 pub AddSubRegOp: type = struct { sf: u8, op: u8, s: u8, shift: u8, rm: u8, imm6: u8, rn: u8, rd: u8 }
@@ -308,7 +403,26 @@ pub LoadStoreRegOp: type = struct { size: u8, opc: u8, rm: u8, option: u8, scale
 pub LoadStorePairOp: type = struct { sf: u8, is_load: u8, imm7: u8, rt2: u8, rn: u8, rt: u8 }
 pub LoadStoreExclOp: type = struct { sf: u8, o2: u8, is_load: u8, o0: u8, rs: u8, rn: u8, rt: u8 }
 
-// ---- Algebraic A64 Instruction ADT (27 pairwise-disjoint encoding classes) --
+pub SimdThreeSameOp: type = struct { q: u8, u: u8, size: u8, rm: u8, opcode: u8, rn: u8, rd: u8 }
+pub SimdTwoMiscOp: type = struct { q: u8, u: u8, size: u8, opcode: u8, rn: u8, rd: u8 }
+pub SimdPairwiseOp: type = struct { u: u8, size: u8, rn: u8, rd: u8 }
+pub SimdAcrossOp: type = struct { q: u8, u: u8, size: u8, opcode: u8, rn: u8, rd: u8 }
+pub SimdCopyOp: type = struct { q: u8, imm5: u8, imm4: u8, rn: u8, rd: u8 }
+pub SimdExtOp: type = struct { q: u8, rm: u8, imm4: u8, rn: u8, rd: u8 }
+pub SimdTblOp: type = struct { q: u8, rm: u8, len: u8, rn: u8, rd: u8 }
+pub SimdModImmOp: type = struct { q: u8, op: u8, cmode: u8, imm8: u8, rd: u8 }
+pub SimdShiftImmOp: type = struct { q: u8, u: u8, immh: u8, immb: u8, opcode: u8, rn: u8, rd: u8 }
+
+pub Fp1SrcOp: type = struct { ftype: u8, opcode: u8, rn: u8, rd: u8 }
+pub Fp2SrcOp: type = struct { ftype: u8, rm: u8, opcode: u8, rn: u8, rd: u8 }
+pub FpCmpOp: type = struct { ftype: u8, rm: u8, rn: u8, is_zero: u8 }
+pub FpIntConvOp: type = struct { sf: u8, ftype: u8, rmode: u8, opcode: u8, rn: u8, rd: u8 }
+
+pub LoadStoreFpUoffOp: type = struct { size: u8, opc: u8, imm12: u16, rn: u8, rt: u8 }
+pub LoadStoreFpRegOp: type = struct { size: u8, opc: u8, rm: u8, option: u8, scale: u8, rn: u8, rt: u8 }
+pub LoadStoreFpPairOp: type = struct { opc: u8, is_load: u8, imm7: u8, rt2: u8, rn: u8, rt: u8 }
+
+// ---- Algebraic A64 Instruction ADT (43 pairwise-disjoint encoding classes) --
 
 pub Insn: type =
   | AddSubReg: AddSubRegOp
@@ -338,6 +452,22 @@ pub Insn: type =
   | LoadStoreReg: LoadStoreRegOp
   | LoadStorePair: LoadStorePairOp
   | LoadStoreExcl: LoadStoreExclOp
+  | SimdThreeSame: SimdThreeSameOp
+  | SimdTwoMisc: SimdTwoMiscOp
+  | SimdPairwise: SimdPairwiseOp
+  | SimdAcross: SimdAcrossOp
+  | SimdCopy: SimdCopyOp
+  | SimdExt: SimdExtOp
+  | SimdTbl: SimdTblOp
+  | SimdModImm: SimdModImmOp
+  | SimdShiftImm: SimdShiftImmOp
+  | Fp1Src: Fp1SrcOp
+  | Fp2Src: Fp2SrcOp
+  | FpCmp: FpCmpOp
+  | FpIntConv: FpIntConvOp
+  | LoadStoreFpUoff: LoadStoreFpUoffOp
+  | LoadStoreFpReg: LoadStoreFpRegOp
+  | LoadStoreFpPair: LoadStoreFpPairOp
 
 pub DecodeResult: type =
   | Ok: Insn
@@ -611,3 +741,209 @@ pub insn_stp: (sf: u8, rt: u8, rt2: u8, rn: u8, imm7: u8): Insn =
 
 pub insn_ldp: (sf: u8, rt: u8, rt2: u8, rn: u8, imm7: u8): Insn =
   Insn.LoadStorePair(LoadStorePairOp { sf: sf, is_load: u8(1), imm7: imm7, rt2: rt2, rn: rn, rt: rt })
+
+// ---- Named NEON & Floating-Point instruction constructors -------------------
+
+// Advanced SIMD three-same: ADD, SUB, AND, BIC, ORR, ORN, EOR, CMEQ, UMIN, UMAX, UQSUB, UQADD
+pub insn_vec_add: (q: u8, size: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(0), size: size, rm: rm, opcode: SIMD3_ADD_SUB, rn: rn, rd: rd })
+
+pub insn_vec_sub: (q: u8, size: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(1), size: size, rm: rm, opcode: SIMD3_ADD_SUB, rn: rn, rd: rd })
+
+pub insn_vec_and: (q: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(0), size: u8(0), rm: rm, opcode: SIMD3_BITWISE, rn: rn, rd: rd })
+
+pub insn_vec_bic: (q: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(0), size: u8(1), rm: rm, opcode: SIMD3_BITWISE, rn: rn, rd: rd })
+
+pub insn_vec_orr: (q: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(0), size: u8(2), rm: rm, opcode: SIMD3_BITWISE, rn: rn, rd: rd })
+
+pub insn_vec_orn: (q: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(0), size: u8(3), rm: rm, opcode: SIMD3_BITWISE, rn: rn, rd: rd })
+
+pub insn_vec_eor: (q: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(1), size: u8(0), rm: rm, opcode: SIMD3_BITWISE, rn: rn, rd: rd })
+
+pub insn_vec_cmeq: (q: u8, size: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(1), size: size, rm: rm, opcode: SIMD3_CMEQ, rn: rn, rd: rd })
+
+pub insn_vec_umin: (q: u8, size: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(1), size: size, rm: rm, opcode: SIMD3_UMIN, rn: rn, rd: rd })
+
+pub insn_vec_umax: (q: u8, size: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(1), size: size, rm: rm, opcode: SIMD3_UMAX, rn: rn, rd: rd })
+
+pub insn_vec_uqsub: (q: u8, size: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(1), size: size, rm: rm, opcode: SIMD3_UQSUB, rn: rn, rd: rd })
+
+pub insn_vec_uqadd: (q: u8, size: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdThreeSame(SimdThreeSameOp { q: q, u: u8(1), size: size, rm: rm, opcode: SIMD3_UQADD, rn: rn, rd: rd })
+
+// Advanced SIMD two-register miscellaneous: CNT
+pub insn_cnt: (q: u8, rd: u8, rn: u8): Insn =
+  Insn.SimdTwoMisc(SimdTwoMiscOp { q: q, u: u8(0), size: SIMD_SZ_B, opcode: SIMD2_CNT, rn: rn, rd: rd })
+
+// Advanced SIMD scalar pairwise: ADDP dD, vN.2d
+pub insn_addp_d: (rd: u8, rn: u8): Insn =
+  Insn.SimdPairwise(SimdPairwiseOp { u: u8(0), size: SIMD_SZ_D, rn: rn, rd: rd })
+
+// Advanced SIMD across lanes: ADDV, UMAXV, UMINV, UADDLV
+pub insn_addv: (q: u8, size: u8, rd: u8, rn: u8): Insn =
+  Insn.SimdAcross(SimdAcrossOp { q: q, u: u8(0), size: size, opcode: SIMDA_ADDV, rn: rn, rd: rd })
+
+pub insn_umaxv: (q: u8, size: u8, rd: u8, rn: u8): Insn =
+  Insn.SimdAcross(SimdAcrossOp { q: q, u: u8(1), size: size, opcode: SIMDA_UMAXV, rn: rn, rd: rd })
+
+pub insn_uminv: (q: u8, size: u8, rd: u8, rn: u8): Insn =
+  Insn.SimdAcross(SimdAcrossOp { q: q, u: u8(1), size: size, opcode: SIMDA_UMINV, rn: rn, rd: rd })
+
+pub insn_uaddlv: (q: u8, size: u8, rd: u8, rn: u8): Insn =
+  Insn.SimdAcross(SimdAcrossOp { q: q, u: u8(1), size: size, opcode: SIMDA_UADDLV, rn: rn, rd: rd })
+
+// Advanced SIMD copy: DUP (general) and UMOV
+pub insn_dup_b: (q: u8, rd: u8, rn: u8): Insn =
+  Insn.SimdCopy(SimdCopyOp { q: q, imm5: u8(1), imm4: SIMDCOPY_DUP_GEN, rn: rn, rd: rd })
+
+pub insn_dup_h: (q: u8, rd: u8, rn: u8): Insn =
+  Insn.SimdCopy(SimdCopyOp { q: q, imm5: u8(2), imm4: SIMDCOPY_DUP_GEN, rn: rn, rd: rd })
+
+pub insn_dup_s: (q: u8, rd: u8, rn: u8): Insn =
+  Insn.SimdCopy(SimdCopyOp { q: q, imm5: u8(4), imm4: SIMDCOPY_DUP_GEN, rn: rn, rd: rd })
+
+pub insn_dup_d: (rd: u8, rn: u8): Insn =
+  Insn.SimdCopy(SimdCopyOp { q: u8(1), imm5: u8(8), imm4: SIMDCOPY_DUP_GEN, rn: rn, rd: rd })
+
+pub insn_umov_b: (rd: u8, rn: u8, idx: u8): Insn =
+  Insn.SimdCopy(SimdCopyOp { q: u8(0), imm5: ((idx & u8(15)) << u8(1)) | u8(1), imm4: SIMDCOPY_UMOV, rn: rn, rd: rd })
+
+pub insn_umov_h: (rd: u8, rn: u8, idx: u8): Insn =
+  Insn.SimdCopy(SimdCopyOp { q: u8(0), imm5: ((idx & u8(7)) << u8(2)) | u8(2), imm4: SIMDCOPY_UMOV, rn: rn, rd: rd })
+
+pub insn_umov_s: (rd: u8, rn: u8, idx: u8): Insn =
+  Insn.SimdCopy(SimdCopyOp { q: u8(0), imm5: ((idx & u8(3)) << u8(3)) | u8(4), imm4: SIMDCOPY_UMOV, rn: rn, rd: rd })
+
+pub insn_umov_d: (rd: u8, rn: u8, idx: u8): Insn =
+  Insn.SimdCopy(SimdCopyOp { q: u8(1), imm5: ((idx & u8(1)) << u8(4)) | u8(8), imm4: SIMDCOPY_UMOV, rn: rn, rd: rd })
+
+// Advanced SIMD extract, table lookup, modified immediate, and shift by immediate
+pub insn_ext: (q: u8, rd: u8, rn: u8, rm: u8, index: u8): Insn =
+  Insn.SimdExt(SimdExtOp { q: q, rm: rm, imm4: index, rn: rn, rd: rd })
+
+pub insn_tbl: (q: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.SimdTbl(SimdTblOp { q: q, rm: rm, len: u8(0), rn: rn, rd: rd })
+
+pub insn_movi_b: (q: u8, rd: u8, imm8: u8): Insn =
+  Insn.SimdModImm(SimdModImmOp { q: q, op: u8(0), cmode: u8(14), imm8: imm8, rd: rd })
+
+pub insn_sshr_b: (q: u8, rd: u8, rn: u8, shift: u8): Insn {
+  code: u8 = u8(16) - shift
+  Insn.SimdShiftImm(SimdShiftImmOp { q: q, u: u8(0), immh: code >> u8(3), immb: code & u8(7), opcode: SIMDSH_SHR, rn: rn, rd: rd })
+}
+
+pub insn_ushr_b: (q: u8, rd: u8, rn: u8, shift: u8): Insn {
+  code: u8 = u8(16) - shift
+  Insn.SimdShiftImm(SimdShiftImmOp { q: q, u: u8(1), immh: code >> u8(3), immb: code & u8(7), opcode: SIMDSH_SHR, rn: rn, rd: rd })
+}
+
+// Scalar Floating-Point 1-source: FMOV (reg), FABS, FNEG, FSQRT, FCVT
+pub insn_fmov_reg: (ftype: u8, rd: u8, rn: u8): Insn =
+  Insn.Fp1Src(Fp1SrcOp { ftype: ftype, opcode: FP1_FMOV, rn: rn, rd: rd })
+
+pub insn_fabs: (ftype: u8, rd: u8, rn: u8): Insn =
+  Insn.Fp1Src(Fp1SrcOp { ftype: ftype, opcode: FP1_FABS, rn: rn, rd: rd })
+
+pub insn_fneg: (ftype: u8, rd: u8, rn: u8): Insn =
+  Insn.Fp1Src(Fp1SrcOp { ftype: ftype, opcode: FP1_FNEG, rn: rn, rd: rd })
+
+pub insn_fsqrt: (ftype: u8, rd: u8, rn: u8): Insn =
+  Insn.Fp1Src(Fp1SrcOp { ftype: ftype, opcode: FP1_FSQRT, rn: rn, rd: rd })
+
+pub insn_fcvt_d_s: (rd: u8, rn: u8): Insn =
+  Insn.Fp1Src(Fp1SrcOp { ftype: FP_TYPE_S, opcode: FP1_FCVT_D, rn: rn, rd: rd })
+
+pub insn_fcvt_s_d: (rd: u8, rn: u8): Insn =
+  Insn.Fp1Src(Fp1SrcOp { ftype: FP_TYPE_D, opcode: FP1_FCVT_S, rn: rn, rd: rd })
+
+// Scalar Floating-Point 2-source: FMUL, FDIV, FADD, FSUB
+pub insn_fmul: (ftype: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Fp2Src(Fp2SrcOp { ftype: ftype, rm: rm, opcode: FP2_FMUL, rn: rn, rd: rd })
+
+pub insn_fdiv: (ftype: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Fp2Src(Fp2SrcOp { ftype: ftype, rm: rm, opcode: FP2_FDIV, rn: rn, rd: rd })
+
+pub insn_fadd: (ftype: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Fp2Src(Fp2SrcOp { ftype: ftype, rm: rm, opcode: FP2_FADD, rn: rn, rd: rd })
+
+pub insn_fsub: (ftype: u8, rd: u8, rn: u8, rm: u8): Insn =
+  Insn.Fp2Src(Fp2SrcOp { ftype: ftype, rm: rm, opcode: FP2_FSUB, rn: rn, rd: rd })
+
+// Scalar Floating-Point compare: FCMP (register & #0.0)
+pub insn_fcmp: (ftype: u8, rn: u8, rm: u8): Insn =
+  Insn.FpCmp(FpCmpOp { ftype: ftype, rm: rm, rn: rn, is_zero: u8(0) })
+
+pub insn_fcmp_zero: (ftype: u8, rn: u8): Insn =
+  Insn.FpCmp(FpCmpOp { ftype: ftype, rm: u8(0), rn: rn, is_zero: u8(1) })
+
+// Scalar Floating-Point <-> Integer conversions & GP<->FP bit moves
+pub insn_fmov_to_gp: (sf: u8, rd: u8, rn: u8): Insn =
+  Insn.FpIntConv(FpIntConvOp { sf: sf, ftype: sf, rmode: u8(0), opcode: FPCONV_FMOV_TO_GP, rn: rn, rd: rd })
+
+pub insn_fmov_to_fp: (sf: u8, rd: u8, rn: u8): Insn =
+  Insn.FpIntConv(FpIntConvOp { sf: sf, ftype: sf, rmode: u8(0), opcode: FPCONV_FMOV_TO_FP, rn: rn, rd: rd })
+
+pub insn_ucvtf: (sf: u8, ftype: u8, rd: u8, rn: u8): Insn =
+  Insn.FpIntConv(FpIntConvOp { sf: sf, ftype: ftype, rmode: u8(0), opcode: FPCONV_UCVTF, rn: rn, rd: rd })
+
+pub insn_scvtf: (sf: u8, ftype: u8, rd: u8, rn: u8): Insn =
+  Insn.FpIntConv(FpIntConvOp { sf: sf, ftype: ftype, rmode: u8(0), opcode: FPCONV_SCVTF, rn: rn, rd: rd })
+
+pub insn_fcvtzs: (sf: u8, ftype: u8, rd: u8, rn: u8): Insn =
+  Insn.FpIntConv(FpIntConvOp { sf: sf, ftype: ftype, rmode: u8(3), opcode: FPCONV_FCVTZS, rn: rn, rd: rd })
+
+pub insn_fcvtzu: (sf: u8, ftype: u8, rd: u8, rn: u8): Insn =
+  Insn.FpIntConv(FpIntConvOp { sf: sf, ftype: ftype, rmode: u8(3), opcode: FPCONV_FCVTZU, rn: rn, rd: rd })
+
+// FP/SIMD Loads & Stores (unsigned scaled offset, register offset, pair)
+pub insn_ldr_s_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreFpUoff(LoadStoreFpUoffOp { size: u8(2), opc: u8(1), imm12: imm12, rn: rn, rt: rt })
+
+pub insn_str_s_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreFpUoff(LoadStoreFpUoffOp { size: u8(2), opc: u8(0), imm12: imm12, rn: rn, rt: rt })
+
+pub insn_ldr_d_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreFpUoff(LoadStoreFpUoffOp { size: u8(3), opc: u8(1), imm12: imm12, rn: rn, rt: rt })
+
+pub insn_str_d_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreFpUoff(LoadStoreFpUoffOp { size: u8(3), opc: u8(0), imm12: imm12, rn: rn, rt: rt })
+
+pub insn_ldr_q_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreFpUoff(LoadStoreFpUoffOp { size: u8(0), opc: u8(3), imm12: imm12, rn: rn, rt: rt })
+
+pub insn_str_q_uoff: (rt: u8, rn: u8, imm12: u16): Insn =
+  Insn.LoadStoreFpUoff(LoadStoreFpUoffOp { size: u8(0), opc: u8(2), imm12: imm12, rn: rn, rt: rt })
+
+pub insn_ldr_s_reg: (rt: u8, rn: u8, rm: u8, option: u8, scale: u8): Insn =
+  Insn.LoadStoreFpReg(LoadStoreFpRegOp { size: u8(2), opc: u8(1), rm: rm, option: option, scale: scale, rn: rn, rt: rt })
+
+pub insn_str_s_reg: (rt: u8, rn: u8, rm: u8, option: u8, scale: u8): Insn =
+  Insn.LoadStoreFpReg(LoadStoreFpRegOp { size: u8(2), opc: u8(0), rm: rm, option: option, scale: scale, rn: rn, rt: rt })
+
+pub insn_ldr_d_reg: (rt: u8, rn: u8, rm: u8, option: u8, scale: u8): Insn =
+  Insn.LoadStoreFpReg(LoadStoreFpRegOp { size: u8(3), opc: u8(1), rm: rm, option: option, scale: scale, rn: rn, rt: rt })
+
+pub insn_str_d_reg: (rt: u8, rn: u8, rm: u8, option: u8, scale: u8): Insn =
+  Insn.LoadStoreFpReg(LoadStoreFpRegOp { size: u8(3), opc: u8(0), rm: rm, option: option, scale: scale, rn: rn, rt: rt })
+
+pub insn_ldr_q_reg: (rt: u8, rn: u8, rm: u8, option: u8, scale: u8): Insn =
+  Insn.LoadStoreFpReg(LoadStoreFpRegOp { size: u8(0), opc: u8(3), rm: rm, option: option, scale: scale, rn: rn, rt: rt })
+
+pub insn_str_q_reg: (rt: u8, rn: u8, rm: u8, option: u8, scale: u8): Insn =
+  Insn.LoadStoreFpReg(LoadStoreFpRegOp { size: u8(0), opc: u8(2), rm: rm, option: option, scale: scale, rn: rn, rt: rt })
+
+pub insn_stp_fp: (opc: u8, rt: u8, rt2: u8, rn: u8, imm7: u8): Insn =
+  Insn.LoadStoreFpPair(LoadStoreFpPairOp { opc: opc, is_load: u8(0), imm7: imm7, rt2: rt2, rn: rn, rt: rt })
+
+pub insn_ldp_fp: (opc: u8, rt: u8, rt2: u8, rn: u8, imm7: u8): Insn =
+  Insn.LoadStoreFpPair(LoadStoreFpPairOp { opc: opc, is_load: u8(1), imm7: imm7, rt2: rt2, rn: rn, rt: rt })

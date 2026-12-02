@@ -3,11 +3,11 @@ package arm64
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -53,7 +53,7 @@ func runOakWithISA(t *testing.T, mainSrc string) string {
 	if err := os.WriteFile(cPath, []byte(cSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(cc, "-std=c11", "-O1", "-o", binPath, cPath).CombinedOutput(); err != nil {
+	if out, err := exec.Command(cc, "-std=c11", "-O1", "-o", binPath, cPath, "-lm").CombinedOutput(); err != nil {
 		t.Fatalf("cc failed: %v\n%s", err, out)
 	}
 	out, err := exec.Command(binPath).CombinedOutput()
@@ -379,6 +379,126 @@ func encodeTestCases() []encodeTestCase {
 	add("stxr_x", "stxr w0, x1, [x2]", "arm64.Insn.LoadStoreExcl(arm64.LoadStoreExclOp { sf: u8(1), o2: u8(0), is_load: u8(0), o0: u8(0), rs: u8(0), rn: u8(2), rt: u8(1) })")
 	add("stlxr_w", "stlxr w3, w4, [x5]", "arm64.Insn.LoadStoreExcl(arm64.LoadStoreExclOp { sf: u8(0), o2: u8(0), is_load: u8(0), o0: u8(1), rs: u8(3), rn: u8(5), rt: u8(4) })")
 
+	// 14. Advanced SIMD three-same: ADD, SUB, AND, BIC, ORR, ORN, EOR, CMEQ, UMIN, UMAX, UQSUB, UQADD
+	add("vec_add_2d", "add v0.2d, v1.2d, v2.2d", "arm64.insn_vec_add(u8(1), arm64.SIMD_SZ_D, u8(0), u8(1), u8(2))")
+	add("vec_add_16b", "add v3.16b, v4.16b, v5.16b", "arm64.insn_vec_add(u8(1), arm64.SIMD_SZ_B, u8(3), u8(4), u8(5))")
+	add("vec_sub_2d", "sub v6.2d, v7.2d, v8.2d", "arm64.insn_vec_sub(u8(1), arm64.SIMD_SZ_D, u8(6), u8(7), u8(8))")
+	add("vec_and_16b", "and v0.16b, v1.16b, v2.16b", "arm64.insn_vec_and(u8(1), u8(0), u8(1), u8(2))")
+	add("vec_bic_16b", "bic v3.16b, v4.16b, v5.16b", "arm64.insn_vec_bic(u8(1), u8(3), u8(4), u8(5))")
+	add("vec_orr_16b", "orr v6.16b, v7.16b, v8.16b", "arm64.insn_vec_orr(u8(1), u8(6), u8(7), u8(8))")
+	add("vec_orn_16b", "orn v9.16b, v10.16b, v11.16b", "arm64.insn_vec_orn(u8(1), u8(9), u8(10), u8(11))")
+	add("vec_eor_16b", "eor v12.16b, v13.16b, v14.16b", "arm64.insn_vec_eor(u8(1), u8(12), u8(13), u8(14))")
+	add("vec_cmeq_16b", "cmeq v0.16b, v1.16b, v2.16b", "arm64.insn_vec_cmeq(u8(1), arm64.SIMD_SZ_B, u8(0), u8(1), u8(2))")
+	add("vec_cmeq_2d", "cmeq v3.2d, v4.2d, v5.2d", "arm64.insn_vec_cmeq(u8(1), arm64.SIMD_SZ_D, u8(3), u8(4), u8(5))")
+	add("vec_umin_16b", "umin v6.16b, v7.16b, v8.16b", "arm64.insn_vec_umin(u8(1), arm64.SIMD_SZ_B, u8(6), u8(7), u8(8))")
+	add("vec_umax_16b", "umax v9.16b, v10.16b, v11.16b", "arm64.insn_vec_umax(u8(1), arm64.SIMD_SZ_B, u8(9), u8(10), u8(11))")
+	add("vec_uqsub_16b", "uqsub v12.16b, v13.16b, v14.16b", "arm64.insn_vec_uqsub(u8(1), arm64.SIMD_SZ_B, u8(12), u8(13), u8(14))")
+	add("vec_uqadd_16b", "uqadd v15.16b, v16.16b, v17.16b", "arm64.insn_vec_uqadd(u8(1), arm64.SIMD_SZ_B, u8(15), u8(16), u8(17))")
+
+	// 15. Advanced SIMD two-misc, scalar pairwise, across-lanes
+	add("cnt_8b", "cnt v0.8b, v1.8b", "arm64.insn_cnt(u8(0), u8(0), u8(1))")
+	add("cnt_16b", "cnt v2.16b, v3.16b", "arm64.insn_cnt(u8(1), u8(2), u8(3))")
+	add("addp_d_2d", "addp d0, v1.2d", "arm64.insn_addp_d(u8(0), u8(1))")
+	add("addv_b_8b", "addv b0, v1.8b", "arm64.insn_addv(u8(0), arm64.SIMD_SZ_B, u8(0), u8(1))")
+	add("addv_b_16b", "addv b2, v3.16b", "arm64.insn_addv(u8(1), arm64.SIMD_SZ_B, u8(2), u8(3))")
+	add("addv_h_8h", "addv h4, v5.8h", "arm64.insn_addv(u8(1), arm64.SIMD_SZ_H, u8(4), u8(5))")
+	add("addv_s_4s", "addv s6, v7.4s", "arm64.insn_addv(u8(1), arm64.SIMD_SZ_S, u8(6), u8(7))")
+	add("umaxv_b_16b", "umaxv b8, v9.16b", "arm64.insn_umaxv(u8(1), arm64.SIMD_SZ_B, u8(8), u8(9))")
+	add("uminv_b_16b", "uminv b10, v11.16b", "arm64.insn_uminv(u8(1), arm64.SIMD_SZ_B, u8(10), u8(11))")
+	add("uaddlv_h_16b", "uaddlv h12, v13.16b", "arm64.insn_uaddlv(u8(1), arm64.SIMD_SZ_B, u8(12), u8(13))")
+
+	// 16. Advanced SIMD copy (DUP general, UMOV), EXT, TBL, MOVI, SSHR/USHR
+	add("dup_16b_w", "dup v0.16b, w1", "arm64.insn_dup_b(u8(1), u8(0), u8(1))")
+	add("dup_8b_w", "dup v2.8b, w3", "arm64.insn_dup_b(u8(0), u8(2), u8(3))")
+	add("dup_8h_w", "dup v4.8h, w5", "arm64.insn_dup_h(u8(1), u8(4), u8(5))")
+	add("dup_4s_w", "dup v6.4s, w7", "arm64.insn_dup_s(u8(1), u8(6), u8(7))")
+	add("dup_2d_x", "dup v8.2d, x9", "arm64.insn_dup_d(u8(8), u8(9))")
+	add("umov_w_b0", "umov w0, v1.b[0]", "arm64.insn_umov_b(u8(0), u8(1), u8(0))")
+	add("umov_w_b15", "umov w2, v3.b[15]", "arm64.insn_umov_b(u8(2), u8(3), u8(15))")
+	add("umov_w_h5", "umov w4, v5.h[5]", "arm64.insn_umov_h(u8(4), u8(5), u8(5))")
+	add("umov_w_s2", "umov w6, v7.s[2]", "arm64.insn_umov_s(u8(6), u8(7), u8(2))")
+	add("umov_x_d0", "umov x8, v9.d[0]", "arm64.insn_umov_d(u8(8), u8(9), u8(0))")
+	add("umov_x_d1", "umov x10, v11.d[1]", "arm64.insn_umov_d(u8(10), u8(11), u8(1))")
+	add("ext_16b_0", "ext v0.16b, v1.16b, v2.16b, #0", "arm64.insn_ext(u8(1), u8(0), u8(1), u8(2), u8(0))")
+	add("ext_16b_7", "ext v3.16b, v4.16b, v5.16b, #7", "arm64.insn_ext(u8(1), u8(3), u8(4), u8(5), u8(7))")
+	add("ext_16b_15", "ext v6.16b, v7.16b, v8.16b, #15", "arm64.insn_ext(u8(1), u8(6), u8(7), u8(8), u8(15))")
+	add("ext_8b_3", "ext v9.8b, v10.8b, v11.8b, #3", "arm64.insn_ext(u8(0), u8(9), u8(10), u8(11), u8(3))")
+	add("tbl_16b", "tbl v0.16b, {v1.16b}, v2.16b", "arm64.insn_tbl(u8(1), u8(0), u8(1), u8(2))")
+	add("tbl_8b", "tbl v3.8b, {v4.16b}, v5.8b", "arm64.insn_tbl(u8(0), u8(3), u8(4), u8(5))")
+	add("movi_16b_0", "movi v0.16b, #0", "arm64.insn_movi_b(u8(1), u8(0), u8(0))")
+	add("movi_16b_42", "movi v1.16b, #0x42", "arm64.insn_movi_b(u8(1), u8(1), u8(0x42))")
+	add("movi_16b_ff", "movi v2.16b, #255", "arm64.insn_movi_b(u8(1), u8(2), u8(255))")
+	add("movi_8b_5a", "movi v3.8b, #0x5a", "arm64.insn_movi_b(u8(0), u8(3), u8(0x5a))")
+	add("sshr_16b_1", "sshr v0.16b, v1.16b, #1", "arm64.insn_sshr_b(u8(1), u8(0), u8(1), u8(1))")
+	add("sshr_16b_7", "sshr v2.16b, v3.16b, #7", "arm64.insn_sshr_b(u8(1), u8(2), u8(3), u8(7))")
+	add("sshr_16b_8", "sshr v4.16b, v5.16b, #8", "arm64.insn_sshr_b(u8(1), u8(4), u8(5), u8(8))")
+	add("ushr_16b_1", "ushr v6.16b, v7.16b, #1", "arm64.insn_ushr_b(u8(1), u8(6), u8(7), u8(1))")
+	add("ushr_16b_4", "ushr v8.16b, v9.16b, #4", "arm64.insn_ushr_b(u8(1), u8(8), u8(9), u8(4))")
+	add("ushr_16b_8", "ushr v10.16b, v11.16b, #8", "arm64.insn_ushr_b(u8(1), u8(10), u8(11), u8(8))")
+
+	// 17. Scalar Floating-Point: 1-source, 2-source, compare, FP<->int conversion
+	add("fmov_d_d", "fmov d0, d1", "arm64.insn_fmov_reg(arm64.FP_TYPE_D, u8(0), u8(1))")
+	add("fmov_s_s", "fmov s2, s3", "arm64.insn_fmov_reg(arm64.FP_TYPE_S, u8(2), u8(3))")
+	add("fabs_d_d", "fabs d4, d5", "arm64.insn_fabs(arm64.FP_TYPE_D, u8(4), u8(5))")
+	add("fabs_s_s", "fabs s6, s7", "arm64.insn_fabs(arm64.FP_TYPE_S, u8(6), u8(7))")
+	add("fneg_d_d", "fneg d8, d9", "arm64.insn_fneg(arm64.FP_TYPE_D, u8(8), u8(9))")
+	add("fneg_s_s", "fneg s10, s11", "arm64.insn_fneg(arm64.FP_TYPE_S, u8(10), u8(11))")
+	add("fsqrt_d_d", "fsqrt d12, d13", "arm64.insn_fsqrt(arm64.FP_TYPE_D, u8(12), u8(13))")
+	add("fsqrt_s_s", "fsqrt s14, s15", "arm64.insn_fsqrt(arm64.FP_TYPE_S, u8(14), u8(15))")
+	add("fcvt_d_s", "fcvt d0, s1", "arm64.insn_fcvt_d_s(u8(0), u8(1))")
+	add("fcvt_s_d", "fcvt s2, d3", "arm64.insn_fcvt_s_d(u8(2), u8(3))")
+	add("fadd_d", "fadd d0, d1, d2", "arm64.insn_fadd(arm64.FP_TYPE_D, u8(0), u8(1), u8(2))")
+	add("fadd_s", "fadd s3, s4, s5", "arm64.insn_fadd(arm64.FP_TYPE_S, u8(3), u8(4), u8(5))")
+	add("fsub_d", "fsub d6, d7, d8", "arm64.insn_fsub(arm64.FP_TYPE_D, u8(6), u8(7), u8(8))")
+	add("fsub_s", "fsub s9, s10, s11", "arm64.insn_fsub(arm64.FP_TYPE_S, u8(9), u8(10), u8(11))")
+	add("fmul_d", "fmul d12, d13, d14", "arm64.insn_fmul(arm64.FP_TYPE_D, u8(12), u8(13), u8(14))")
+	add("fmul_s", "fmul s15, s16, s17", "arm64.insn_fmul(arm64.FP_TYPE_S, u8(15), u8(16), u8(17))")
+	add("fdiv_d", "fdiv d18, d19, d20", "arm64.insn_fdiv(arm64.FP_TYPE_D, u8(18), u8(19), u8(20))")
+	add("fdiv_s", "fdiv s21, s22, s23", "arm64.insn_fdiv(arm64.FP_TYPE_S, u8(21), u8(22), u8(23))")
+	add("fcmp_d_d", "fcmp d0, d1", "arm64.insn_fcmp(arm64.FP_TYPE_D, u8(0), u8(1))")
+	add("fcmp_s_s", "fcmp s2, s3", "arm64.insn_fcmp(arm64.FP_TYPE_S, u8(2), u8(3))")
+	add("fcmp_d_0", "fcmp d4, #0.0", "arm64.insn_fcmp_zero(arm64.FP_TYPE_D, u8(4))")
+	add("fcmp_s_0", "fcmp s5, #0.0", "arm64.insn_fcmp_zero(arm64.FP_TYPE_S, u8(5))")
+	add("fmov_d_x", "fmov d0, x1", "arm64.insn_fmov_to_fp(u8(1), u8(0), u8(1))")
+	add("fmov_x_d", "fmov x2, d3", "arm64.insn_fmov_to_gp(u8(1), u8(2), u8(3))")
+	add("fmov_s_w", "fmov s4, w5", "arm64.insn_fmov_to_fp(u8(0), u8(4), u8(5))")
+	add("fmov_w_s", "fmov w6, s7", "arm64.insn_fmov_to_gp(u8(0), u8(6), u8(7))")
+	add("fcvtzs_w_d", "fcvtzs w0, d1", "arm64.insn_fcvtzs(u8(0), arm64.FP_TYPE_D, u8(0), u8(1))")
+	add("fcvtzs_x_d", "fcvtzs x2, d3", "arm64.insn_fcvtzs(u8(1), arm64.FP_TYPE_D, u8(2), u8(3))")
+	add("fcvtzs_w_s", "fcvtzs w4, s5", "arm64.insn_fcvtzs(u8(0), arm64.FP_TYPE_S, u8(4), u8(5))")
+	add("fcvtzu_x_d", "fcvtzu x6, d7", "arm64.insn_fcvtzu(u8(1), arm64.FP_TYPE_D, u8(6), u8(7))")
+	add("fcvtzu_w_d", "fcvtzu w8, d9", "arm64.insn_fcvtzu(u8(0), arm64.FP_TYPE_D, u8(8), u8(9))")
+	add("fcvtzu_x_s", "fcvtzu x10, s11", "arm64.insn_fcvtzu(u8(1), arm64.FP_TYPE_S, u8(10), u8(11))")
+	add("ucvtf_d_x", "ucvtf d0, x1", "arm64.insn_ucvtf(u8(1), arm64.FP_TYPE_D, u8(0), u8(1))")
+	add("ucvtf_s_x", "ucvtf s2, x3", "arm64.insn_ucvtf(u8(1), arm64.FP_TYPE_S, u8(2), u8(3))")
+	add("ucvtf_d_w", "ucvtf d4, w5", "arm64.insn_ucvtf(u8(0), arm64.FP_TYPE_D, u8(4), u8(5))")
+	add("scvtf_d_x", "scvtf d6, x7", "arm64.insn_scvtf(u8(1), arm64.FP_TYPE_D, u8(6), u8(7))")
+
+	// 18. FP/SIMD Loads & Stores (uoff, register offset, pair — every census shape)
+	add("ldr_d_sp", "ldr d0, [sp, #16]", "arm64.insn_ldr_d_uoff(u8(0), arm64.REG_SP, u16(2))")
+	add("ldr_d_x", "ldr d1, [x2, #24]", "arm64.insn_ldr_d_uoff(u8(1), u8(2), u16(3))")
+	add("ldr_d_reg", "ldr d3, [x4, w5, uxtw #3]", "arm64.insn_ldr_d_reg(u8(3), u8(4), u8(5), arm64.EXT_UXTW, u8(1))")
+	add("ldr_q_sp", "ldr q0, [sp, #32]", "arm64.insn_ldr_q_uoff(u8(0), arm64.REG_SP, u16(2))")
+	add("ldr_q_x_imm", "ldr q1, [x2, #48]", "arm64.insn_ldr_q_uoff(u8(1), u8(2), u16(3))")
+	add("ldr_q_x", "ldr q2, [x3]", "arm64.insn_ldr_q_uoff(u8(2), u8(3), u16(0))")
+	add("ldr_q_reg", "ldr q4, [x5, w6, uxtw]", "arm64.insn_ldr_q_reg(u8(4), u8(5), u8(6), arm64.EXT_UXTW, u8(0))")
+	add("ldr_s_sp", "ldr s0, [sp, #12]", "arm64.insn_ldr_s_uoff(u8(0), arm64.REG_SP, u16(3))")
+	add("ldr_s_x_imm", "ldr s1, [x2, #8]", "arm64.insn_ldr_s_uoff(u8(1), u8(2), u16(2))")
+	add("ldr_s_x", "ldr s2, [x3]", "arm64.insn_ldr_s_uoff(u8(2), u8(3), u16(0))")
+	add("ldr_s_reg", "ldr s4, [x5, w6, uxtw #2]", "arm64.insn_ldr_s_reg(u8(4), u8(5), u8(6), arm64.EXT_UXTW, u8(1))")
+	add("str_d_sp", "str d0, [sp, #16]", "arm64.insn_str_d_uoff(u8(0), arm64.REG_SP, u16(2))")
+	add("str_q_sp_imm", "str q1, [sp, #32]", "arm64.insn_str_q_uoff(u8(1), arm64.REG_SP, u16(2))")
+	add("str_q_sp", "str q2, [sp]", "arm64.insn_str_q_uoff(u8(2), arm64.REG_SP, u16(0))")
+	add("str_q_x_imm", "str q3, [x4, #16]", "arm64.insn_str_q_uoff(u8(3), u8(4), u16(1))")
+	add("str_q_x", "str q5, [x6]", "arm64.insn_str_q_uoff(u8(5), u8(6), u16(0))")
+	add("str_q_reg", "str q7, [x8, w9, uxtw]", "arm64.insn_str_q_reg(u8(7), u8(8), u8(9), arm64.EXT_UXTW, u8(0))")
+	add("str_s_sp", "str s10, [sp, #4]", "arm64.insn_str_s_uoff(u8(10), arm64.REG_SP, u16(1))")
+	add("str_s_reg", "str s11, [x12, w13, uxtw #2]", "arm64.insn_str_s_reg(u8(11), u8(12), u8(13), arm64.EXT_UXTW, u8(1))")
+	add("ldp_d_sp", "ldp d8, d9, [sp, #16]", "arm64.insn_ldp_fp(arm64.LSFP_PAIR_D, u8(8), u8(9), arm64.REG_SP, u8(2))")
+	add("stp_d_sp", "stp d8, d9, [sp, #16]", "arm64.insn_stp_fp(arm64.LSFP_PAIR_D, u8(8), u8(9), arm64.REG_SP, u8(2))")
+	add("ldp_q_sp", "ldp q0, q1, [sp, #32]", "arm64.insn_ldp_fp(arm64.LSFP_PAIR_Q, u8(0), u8(1), arm64.REG_SP, u8(2))")
+	add("stp_s_sp", "stp s2, s3, [sp, #8]", "arm64.insn_stp_fp(arm64.LSFP_PAIR_S, u8(2), u8(3), arm64.REG_SP, u8(2))")
+
 	return cases
 }
 
@@ -452,7 +572,7 @@ main: (): i32 {
 				i, cases[i].name, cases[i].asmLine, got, gotLE, expected[i], wantLE)
 		}
 	}
-	t.Logf("isa/arm64 encode+decode matched Oak's assembler byte-for-byte on all %d instruction instances across all 27 classes", len(cases))
+	t.Logf("isa/arm64 encode+decode matched Oak's assembler byte-for-byte on all %d instruction instances across all 43 classes", len(cases))
 }
 
 // ---- 3. E4a: Bridge against Oak's production verifier + negative mutation ---
@@ -553,7 +673,7 @@ func TestISAArm64BridgeAgainstProductionVerifier(t *testing.T) {
 	// VerdictProven on every bridged model function without trying to natively
 	// lower the full ADT decoder/stepper.
 	bridgeDir := t.TempDir()
-	for _, fname := range []string{"oak.mod", "state.oak", "encode.oak", "decode.oak", "step.oak"} {
+	for _, fname := range []string{"oak.mod", "state.oak", "encode.oak", "decode.oak", "step.oak", "fp_neon.oak"} {
 		data, err := os.ReadFile(fname)
 		if err != nil {
 			t.Fatalf("read %s: %v", fname, err)
@@ -858,94 +978,283 @@ func paramNamesOnly(params string) string {
 
 // ---- 5. Census coverage report against darwin-arm64.txt & linux-arm64.txt ---
 
-// modeledCensusMnemonics lists every census mnemonic modeled by isa/arm64
-// (for its scalar/control/memory/system forms; FP/NEON vector forms are
-// tracked separately below).
-var modeledCensusMnemonics = map[string]bool{
-	"add": true, "adrl": true, "adrp": true, "and": true,
-	"b": true, "b.cond": true, "bl": true, "brk": true,
-	"cbnz": true, "cbz": true, "ccmp": true, "cinc": true,
-	"clz": true, "cmp": true, "csel": true, "cset": true,
-	"csinc": true, "csneg": true, "dmb": true, "eor": true,
-	"ldar": true, "ldaxr": true, "ldp": true, "ldr": true,
-	"ldrb": true, "ldrh": true, "ldxr": true, "lsl": true,
-	"lsr": true, "madd": true, "mov": true, "movk": true,
-	"movz": true, "msub": true, "mul": true, "mvn": true,
-	"neg": true, "orr": true, "rbit": true, "ret": true,
-	"rev": true, "ror": true, "sdiv": true, "stlr": true,
-	"stlxr": true, "stp": true, "str": true, "strb": true,
-	"strh": true, "stxr": true, "sub": true, "svc": true,
-	"sxtb": true, "sxth": true, "sxtw": true, "tbnz": true,
-	"tbz": true, "udiv": true, "umaddl": true, "umulh": true,
-	"uxtb": true, "uxth": true,
-}
-
-func isScalarOrControlOrIntMemForm(line census.Line) bool {
-	if !modeledCensusMnemonics[line.Form.Mnemonic] {
-		return false
+// instantiateCensusForm synthesizes concrete A64 assembly instruction(s) for any
+// form in asm/census/{darwin,linux}-arm64.txt so TestISAArm64CensusCoverageReport
+// can assemble every single census form via asm.EncodeInstruction and mechanically
+// verify that isa/arm64.decode + isa/arm64.encode round-trip 100% of them.
+func instantiateCensusForm(form census.Form) []string {
+	mn := form.Mnemonic
+	if mn == "adrl" {
+		return []string{"adrp x0, ext_sym", "add x0, x0, :lo12:ext_sym"}
 	}
-	if line.Stage == "vector" {
-		return false
+	if mn == "ret" {
+		return []string{"ret"}
 	}
-	// Memory instructions on FP/SIMD registers (`s`, `d`, `q`) belong to the FP/NEON slice.
-	for _, tok := range strings.Split(line.Form.Operands, ",") {
-		f := strings.TrimSpace(tok)
-		if f == "b" || f == "h" || f == "s" || f == "d" || f == "q" || strings.HasPrefix(f, "v.") || f == "v" {
-			return false
+	if mn == "b.cond" {
+		return []string{"b.eq L"}
+	}
+	if mn == "dmb" {
+		return []string{"dmb " + form.Operands}
+	}
+	// Split top-level comma-separated operand tokens (preserving `[...]` and `{...}`).
+	var toks []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(form.Operands); i++ {
+		switch form.Operands[i] {
+		case '[', '{':
+			depth++
+		case ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				toks = append(toks, strings.TrimSpace(form.Operands[start:i]))
+				start = i + 1
+			}
 		}
 	}
-	return true
+	if tail := strings.TrimSpace(form.Operands[start:]); tail != "" {
+		toks = append(toks, tail)
+	}
+	// Determine access scale for memory register-offset shifts.
+	memShift := func(firstTok string) int {
+		switch mn {
+		case "ldrb", "strb":
+			return 0
+		case "ldrh", "strh":
+			return 1
+		}
+		switch firstTok {
+		case "w", "wzr", "s":
+			return 2
+		case "x", "xzr", "d":
+			return 3
+		case "q":
+			return 4
+		}
+		return 2
+	}
+	firstTok := ""
+	if len(toks) > 0 {
+		firstTok = toks[0]
+	}
+	rendered := make([]string, len(toks))
+	for i, tok := range toks {
+		r := i + 1
+		if i == 0 {
+			r = 0
+		}
+		switch {
+		case tok == "x":
+			rendered[i] = fmt.Sprintf("x%d", r)
+		case tok == "w":
+			rendered[i] = fmt.Sprintf("w%d", r)
+		case tok == "sp":
+			rendered[i] = "sp"
+		case tok == "xzr" || tok == "wzr":
+			rendered[i] = tok
+		case tok == "b" || tok == "h" || tok == "s" || tok == "d" || tok == "q":
+			rendered[i] = fmt.Sprintf("%s%d", tok, r)
+		case strings.HasPrefix(tok, "v.") && strings.HasSuffix(tok, "[i]"):
+			elem := strings.TrimSuffix(strings.TrimPrefix(tok, "v."), "[i]")
+			rendered[i] = fmt.Sprintf("v%d.%s[1]", r, elem)
+		case strings.HasPrefix(tok, "v."):
+			arr := strings.TrimPrefix(tok, "v.")
+			rendered[i] = fmt.Sprintf("v%d.%s", r, arr)
+		case strings.HasPrefix(tok, "{v.") && strings.HasSuffix(tok, "}"):
+			arr := strings.TrimSuffix(strings.TrimPrefix(tok, "{v."), "}")
+			rendered[i] = fmt.Sprintf("{v%d.%s}", r, arr)
+		case tok == "#imm":
+			switch mn {
+			case "brk", "svc", "movi", "and", "orr", "eor", "lsl", "lsr", "ror", "sshr", "ushr", "ext", "tbz", "tbnz", "ccmp":
+				rendered[i] = "#3"
+			case "add", "sub":
+				rendered[i] = "#16"
+			default:
+				rendered[i] = "#7"
+			}
+		case tok == "#imm lsl #s":
+			if mn == "movz" || mn == "movk" {
+				rendered[i] = "#0x1234, lsl #16"
+			} else {
+				rendered[i] = "#1, lsl #12"
+			}
+		case strings.HasSuffix(tok, " lsl #s"):
+			p := strings.TrimSuffix(tok, " lsl #s")
+			rendered[i] = fmt.Sprintf("%s%d, lsl #3", p, r)
+		case strings.HasSuffix(tok, " lsr #s"):
+			p := strings.TrimSuffix(tok, " lsr #s")
+			rendered[i] = fmt.Sprintf("%s%d, lsr #3", p, r)
+		case tok == "w uxtw":
+			rendered[i] = fmt.Sprintf("w%d, uxtw", r)
+		case tok == "w uxtw #s":
+			rendered[i] = fmt.Sprintf("w%d, uxtw #2", r)
+		case tok == ":lo12:sym":
+			rendered[i] = ":lo12:ext_sym"
+		case tok == "label":
+			rendered[i] = "L"
+		case tok == "sym":
+			rendered[i] = "ext_sym"
+		case tok == "cond":
+			rendered[i] = "eq"
+		case strings.HasPrefix(tok, "["):
+			base := "x5"
+			if strings.HasPrefix(tok, "[sp") {
+				base = "sp"
+			}
+			switch {
+			case strings.HasSuffix(tok, ", #imm]!"):
+				rendered[i] = fmt.Sprintf("[%s, #-16]!", base)
+			case strings.HasSuffix(tok, "], #imm"):
+				rendered[i] = fmt.Sprintf("[%s], #16", base)
+			case strings.Contains(tok, ", #imm]"):
+				rendered[i] = fmt.Sprintf("[%s, #16]", base)
+			case strings.Contains(tok, ", w, uxtw #s]"):
+				rendered[i] = fmt.Sprintf("[%s, w6, uxtw #%d]", base, memShift(firstTok))
+			case strings.Contains(tok, ", w, uxtw]"):
+				rendered[i] = fmt.Sprintf("[%s, w6, uxtw]", base)
+			default:
+				rendered[i] = fmt.Sprintf("[%s]", base)
+			}
+		default:
+			rendered[i] = tok
+		}
+	}
+	return []string{mn + " " + strings.Join(rendered, ", ")}
 }
 
 func TestISAArm64CensusCoverageReport(t *testing.T) {
-	unionMnemonics := map[string]bool{}
-	for _, targetFile := range []struct {
-		label string
-		path  string
+	type formCheck struct {
+		target string
+		form   census.Form
+		words  []uint32
+	}
+	var allChecks []formCheck
+	var allWords []uint32
+
+	labels := map[string]int64{"L": 16}
+	targetMeta := []struct {
+		label         string
+		path          string
+		wantMnemonics int
+		wantForms     int
 	}{
-		{"darwin/arm64", filepath.Join("..", "..", "asm", "census", "darwin-arm64.txt")},
-		{"linux/arm64", filepath.Join("..", "..", "asm", "census", "linux-arm64.txt")},
-	} {
-		raw, err := os.ReadFile(targetFile.path)
+		{"darwin/arm64", filepath.Join("..", "..", "asm", "census", "darwin-arm64.txt"), 88, 260},
+		{"linux/arm64", filepath.Join("..", "..", "asm", "census", "linux-arm64.txt"), 89, 261},
+	}
+
+	type targetSummary struct {
+		label         string
+		allMn         map[string]bool
+		lines         []census.Line
+		totalWeighted int
+		startIdx      int
+		endIdx        int
+	}
+	var summaries []targetSummary
+
+	for _, tm := range targetMeta {
+		raw, err := os.ReadFile(tm.path)
 		if err != nil {
-			t.Fatalf("read %s: %v", targetFile.path, err)
+			t.Fatalf("read %s: %v", tm.path, err)
 		}
-		lines, err := census.Parse(targetFile.path, raw)
+		lines, err := census.Parse(tm.path, raw)
 		if err != nil {
-			t.Fatalf("parse %s: %v", targetFile.path, err)
+			t.Fatalf("parse %s: %v", tm.path, err)
 		}
 		allMn := map[string]bool{}
+		totalWeighted := 0
+		startIdx := len(allChecks)
+		for _, l := range lines {
+			allMn[l.Form.Mnemonic] = true
+			totalWeighted += l.Count
+			asmLines := instantiateCensusForm(l.Form)
+			var words []uint32
+			for _, al := range asmLines {
+				words = append(words, assembleWord(t, al, 0, labels))
+			}
+			allChecks = append(allChecks, formCheck{target: tm.label, form: l.Form, words: words})
+			allWords = append(allWords, words...)
+		}
+		summaries = append(summaries, targetSummary{
+			label:         tm.label,
+			allMn:         allMn,
+			lines:         lines,
+			totalWeighted: totalWeighted,
+			startIdx:      startIdx,
+			endIdx:        len(allChecks),
+		})
+	}
+
+	// Run our compiled isa/arm64 decode + encode on EVERY SINGLE assembled census-form word!
+	var src strings.Builder
+	src.WriteString(`package main
+isa := import("github.com/sckelemen/oak/isa/arm64")
+
+putchar: (ch: c.Int): c.Int = c.extern("putchar")
+
+check_word: (w: u32): () {
+  isa.decode(w) ?
+  | .Ok(ins) => {
+      ok: Bool = isa.encode(ins) == w
+      _ = putchar(c.Int(ok ? 49 | 48))
+      _ = putchar(c.Int(10))
+    }
+  | .Unknown => {
+      _ = putchar(c.Int(48))
+      _ = putchar(c.Int(10))
+    }
+}
+
+main: (): i32 {
+`)
+	for _, w := range allWords {
+		fmt.Fprintf(&src, "  check_word(u32(0x%08X))\n", w)
+	}
+	src.WriteString("  0\n}\n")
+
+	out := runOakWithISA(t, src.String())
+	resultLines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(resultLines) != len(allWords) {
+		t.Fatalf("decoded %d words, want %d", len(resultLines), len(allWords))
+	}
+
+	wordCursor := 0
+	for si, sum := range summaries {
 		modeledMn := map[string]bool{}
 		modeledForms := 0
 		modeledWeighted := 0
-		totalWeighted := 0
-		var remainingMnSet = map[string]bool{}
-		for _, l := range lines {
-			allMn[l.Form.Mnemonic] = true
-			unionMnemonics[l.Form.Mnemonic] = true
-			totalWeighted += l.Count
-			if isScalarOrControlOrIntMemForm(l) {
-				modeledMn[l.Form.Mnemonic] = true
+		var unmodeledForms []string
+		for ci := sum.startIdx; ci < sum.endIdx; ci++ {
+			fc := allChecks[ci]
+			formOK := true
+			for _, w := range fc.words {
+				if strings.TrimSpace(resultLines[wordCursor]) != "1" {
+					formOK = false
+					t.Errorf("%s census form %q failed isa/arm64 decode+encode round-trip (word=%#08x)", sum.label, fc.form, w)
+				}
+				wordCursor++
+			}
+			if formOK {
+				modeledMn[fc.form.Mnemonic] = true
 				modeledForms++
-				modeledWeighted += l.Count
-			} else if !modeledCensusMnemonics[l.Form.Mnemonic] {
-				remainingMnSet[l.Form.Mnemonic] = true
+				modeledWeighted += sum.lines[ci-sum.startIdx].Count
+			} else {
+				unmodeledForms = append(unmodeledForms, fc.form.String())
 			}
 		}
-		var remainingMn []string
-		for m := range remainingMnSet {
-			remainingMn = append(remainingMn, m)
+		pctWeighted := 100.0 * float64(modeledWeighted) / float64(sum.totalWeighted)
+		t.Logf("%s census: modeled %d/%d mnemonics (%.2f%%), %d/%d forms (%.2f%%, %.2f%% of %d emitted occurrences); unmodeled: %d",
+			sum.label, len(modeledMn), len(sum.allMn), 100.0*float64(len(modeledMn))/float64(len(sum.allMn)),
+			modeledForms, len(sum.lines), 100.0*float64(modeledForms)/float64(len(sum.lines)),
+			pctWeighted, sum.totalWeighted, len(unmodeledForms))
+		if len(modeledMn) != len(sum.allMn) || modeledForms != len(sum.lines) {
+			t.Fatalf("%s census coverage incomplete: %d/%d mnemonics, %d/%d forms (unmodeled: %v)",
+				sum.label, len(modeledMn), len(sum.allMn), modeledForms, len(sum.lines), unmodeledForms)
 		}
-		sort.Strings(remainingMn)
-		pctWeighted := 100.0 * float64(modeledWeighted) / float64(totalWeighted)
-		t.Logf("%s census: modeled %d/%d mnemonics, %d/%d forms (%.2f%% of %d emitted instruction occurrences); remaining %d FP/NEON mnemonics: %s",
-			targetFile.label, len(modeledMn), len(allMn), modeledForms, len(lines), pctWeighted, totalWeighted, len(remainingMn), strings.Join(remainingMn, ", "))
-	}
-
-	// Fail-closed: every claimed modeled mnemonic MUST exist in the committed census!
-	for mn := range modeledCensusMnemonics {
-		if !unionMnemonics[mn] {
-			t.Errorf("modeledCensusMnemonics claims %q, which is absent from both darwin-arm64.txt and linux-arm64.txt", mn)
+		if len(sum.allMn) != targetMeta[si].wantMnemonics || len(sum.lines) != targetMeta[si].wantForms {
+			t.Errorf("%s census size changed: got %d mnemonics / %d forms, expected %d / %d",
+				sum.label, len(sum.allMn), len(sum.lines), targetMeta[si].wantMnemonics, targetMeta[si].wantForms)
 		}
 	}
 }
@@ -1271,5 +1580,483 @@ step_checked: (st: isa.State, w: u32): isa.State {
 		t.Fatalf("%d mismatches between isa/arm64.step_word and real ARM64 hardware", mismatches)
 	}
 	t.Logf("hardware differential (%s/%s): 100%% agreement on %d instruction sequences × %d inputs = %d executions (x0..x3 + NZCV)",
+		runtime.GOOS, runtime.GOARCH, len(cases), len(inputs), wantLines)
+}
+
+// ---- 7. E4a NEON & FP Production Verifier Bridge + N3 NEON Intrinsics -------
+
+func TestISAArm64NEONAndFPBridge(t *testing.T) {
+	type bridgeUnit struct {
+		fnName string
+		unit   string
+	}
+	units := []bridgeUnit{
+		// Scalar FP bit-sign & moves
+		{"eval_fmov32", "eval_fmov32: (a: u32) -> u32 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fmov s0, s0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_fmov64", "eval_fmov64: (a: u64) -> u64 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fmov d0, d0\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_fabs32", "eval_fabs32: (a: u32) -> u32 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fabs s0, s0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_fabs64", "eval_fabs64: (a: u64) -> u64 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fabs d0, d0\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_fneg32", "eval_fneg32: (a: u32) -> u32 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fneg s0, s0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_fneg64", "eval_fneg64: (a: u64) -> u64 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fneg d0, d0\n  fmov x0, d0\n  ret\n}\n"},
+		// Scalar FP arithmetic & sqrt
+		{"eval_fadd32", "eval_fadd32: (a: u32, b: u32) -> u32 = {\n  bind w0 = a\n  bind w1 = b\n  clobber v0, v1\n  fmov s0, w0\n  fmov s1, w1\n  fadd s0, s0, s1\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_fadd64", "eval_fadd64: (a: u64, b: u64) -> u64 = {\n  bind x0 = a\n  bind x1 = b\n  clobber v0, v1\n  fmov d0, x0\n  fmov d1, x1\n  fadd d0, d0, d1\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_fsub32", "eval_fsub32: (a: u32, b: u32) -> u32 = {\n  bind w0 = a\n  bind w1 = b\n  clobber v0, v1\n  fmov s0, w0\n  fmov s1, w1\n  fsub s0, s0, s1\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_fsub64", "eval_fsub64: (a: u64, b: u64) -> u64 = {\n  bind x0 = a\n  bind x1 = b\n  clobber v0, v1\n  fmov d0, x0\n  fmov d1, x1\n  fsub d0, d0, d1\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_fmul32", "eval_fmul32: (a: u32, b: u32) -> u32 = {\n  bind w0 = a\n  bind w1 = b\n  clobber v0, v1\n  fmov s0, w0\n  fmov s1, w1\n  fmul s0, s0, s1\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_fmul64", "eval_fmul64: (a: u64, b: u64) -> u64 = {\n  bind x0 = a\n  bind x1 = b\n  clobber v0, v1\n  fmov d0, x0\n  fmov d1, x1\n  fmul d0, d0, d1\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_fdiv32", "eval_fdiv32: (a: u32, b: u32) -> u32 = {\n  bind w0 = a\n  bind w1 = b\n  clobber v0, v1\n  fmov s0, w0\n  fmov s1, w1\n  fdiv s0, s0, s1\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_fdiv64", "eval_fdiv64: (a: u64, b: u64) -> u64 = {\n  bind x0 = a\n  bind x1 = b\n  clobber v0, v1\n  fmov d0, x0\n  fmov d1, x1\n  fdiv d0, d0, d1\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_fsqrt32", "eval_fsqrt32: (a: u32) -> u32 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fsqrt s0, s0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_fsqrt64", "eval_fsqrt64: (a: u64) -> u64 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fsqrt d0, d0\n  fmov x0, d0\n  ret\n}\n"},
+		// FP width & integer conversions
+		{"eval_fcvt_s_to_d", "eval_fcvt_s_to_d: (a: u32) -> u64 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fcvt d0, s0\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_fcvt_d_to_s", "eval_fcvt_d_to_s: (a: u64) -> u32 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fcvt s0, d0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_ucvtf_w_to_s", "eval_ucvtf_w_to_s: (x: u32) -> u32 = {\n  bind w0 = x\n  clobber v0\n  ucvtf s0, w0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_ucvtf_x_to_s", "eval_ucvtf_x_to_s: (x: u64) -> u32 = {\n  bind x0 = x\n  clobber v0\n  ucvtf s0, x0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_ucvtf_w_to_d", "eval_ucvtf_w_to_d: (x: u32) -> u64 = {\n  bind w0 = x\n  clobber v0\n  ucvtf d0, w0\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_ucvtf_x_to_d", "eval_ucvtf_x_to_d: (x: u64) -> u64 = {\n  bind x0 = x\n  clobber v0\n  ucvtf d0, x0\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_scvtf_w_to_s", "eval_scvtf_w_to_s: (x: u32) -> u32 = {\n  bind w0 = x\n  clobber v0\n  scvtf s0, w0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_scvtf_x_to_s", "eval_scvtf_x_to_s: (x: u64) -> u32 = {\n  bind x0 = x\n  clobber v0\n  scvtf s0, x0\n  fmov w0, s0\n  ret\n}\n"},
+		{"eval_scvtf_w_to_d", "eval_scvtf_w_to_d: (x: u32) -> u64 = {\n  bind w0 = x\n  clobber v0\n  scvtf d0, w0\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_scvtf_x_to_d", "eval_scvtf_x_to_d: (x: u64) -> u64 = {\n  bind x0 = x\n  clobber v0\n  scvtf d0, x0\n  fmov x0, d0\n  ret\n}\n"},
+		{"eval_fcvtzs_s_to_w", "eval_fcvtzs_s_to_w: (a: u32) -> u32 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fcvtzs w0, s0\n  ret\n}\n"},
+		{"eval_fcvtzs_s_to_x", "eval_fcvtzs_s_to_x: (a: u32) -> u64 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fcvtzs x0, s0\n  ret\n}\n"},
+		{"eval_fcvtzs_d_to_w", "eval_fcvtzs_d_to_w: (a: u64) -> u32 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fcvtzs w0, d0\n  ret\n}\n"},
+		{"eval_fcvtzs_d_to_x", "eval_fcvtzs_d_to_x: (a: u64) -> u64 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fcvtzs x0, d0\n  ret\n}\n"},
+		{"eval_fcvtzu_s_to_w", "eval_fcvtzu_s_to_w: (a: u32) -> u32 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fcvtzu w0, s0\n  ret\n}\n"},
+		{"eval_fcvtzu_s_to_x", "eval_fcvtzu_s_to_x: (a: u32) -> u64 = {\n  bind w0 = a\n  clobber v0\n  fmov s0, w0\n  fcvtzu x0, s0\n  ret\n}\n"},
+		{"eval_fcvtzu_d_to_w", "eval_fcvtzu_d_to_w: (a: u64) -> u32 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fcvtzu w0, d0\n  ret\n}\n"},
+		{"eval_fcvtzu_d_to_x", "eval_fcvtzu_d_to_x: (a: u64) -> u64 = {\n  bind x0 = a\n  clobber v0\n  fmov d0, x0\n  fcvtzu x0, d0\n  ret\n}\n"},
+		// NEON popcount pipeline (fmov + cnt + addv + umov)
+		{"eval_cnt32", "eval_cnt32: (x: u32) -> u32 = {\n  bind w0 = x\n  clobber v0\n  fmov s0, w0\n  cnt v0.8b, v0.8b\n  addv b0, v0.8b\n  umov w0, v0.b[0]\n  ret\n}\n"},
+		{"eval_cnt64", "eval_cnt64: (x: u64) -> u64 = {\n  bind x0 = x\n  clobber v0\n  fmov d0, x0\n  cnt v0.8b, v0.8b\n  addv b0, v0.8b\n  umov w0, v0.b[0]\n  ret\n}\n"},
+	}
+
+	var combined strings.Builder
+	for _, u := range units {
+		combined.WriteString(u.unit)
+		combined.WriteByte('\n')
+	}
+
+	bridgeDir := t.TempDir()
+	for _, fname := range []string{"oak.mod", "state.oak", "encode.oak", "decode.oak", "step.oak", "fp_neon.oak"} {
+		data, err := os.ReadFile(fname)
+		if err != nil {
+			t.Fatalf("read %s: %v", fname, err)
+		}
+		if err := os.WriteFile(filepath.Join(bridgeDir, fname), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bridgeDir, "bridge_entry.oak"), []byte("package arm64\nmain: (): i32 = 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	darwinArm64 := target.Target{OS: target.OSDarwin, Arch: target.ArchArm64}
+	model, err := compiler.New().
+		WithPackageDir(bridgeDir).
+		WithAsmUnit("e4a_fp_neon_bridge.arm64.oakasm", combined.String()).
+		WithTarget(darwinArm64).
+		WithNativeAsm().
+		WithVerifiedProfile().
+		WithEntryReachable().
+		Check().
+		Get()
+	if err != nil {
+		t.Fatalf("E4a FP/NEON bridge check failed: %v", err)
+	}
+	for _, u := range units {
+		v, ok := model.NativeVerdicts[u.fnName]
+		if !ok {
+			t.Errorf("%s: missing verdict in NativeVerdicts", u.fnName)
+			continue
+		}
+		if v.Kind != asm.VerdictProven {
+			t.Errorf("%s: verdict=%s (%s), want proven", u.fnName, v.Kind, v.Message)
+		}
+	}
+
+	// Also verify ALL 4 NEON `arm64.*` intrinsics (`uaddlv_u8x16`, `umaxv_u8x16`,
+	// `uminv_u8x16`, `cnt_u8x16`) + `simd.*` ops directly against `isa/arm64`!
+	neonRuntimeSrc := `package main
+isa := import("github.com/sckelemen/oak/isa/arm64")
+
+vec_from_arr: (a: [16]u8): isa.Vec128 {
+  lo: u64 = u64(a[0]) | (u64(a[1]) << u64(8)) | (u64(a[2]) << u64(16)) | (u64(a[3]) << u64(24))
+    | (u64(a[4]) << u64(32)) | (u64(a[5]) << u64(40)) | (u64(a[6]) << u64(48)) | (u64(a[7]) << u64(56))
+  hi: u64 = u64(a[8]) | (u64(a[9]) << u64(8)) | (u64(a[10]) << u64(16)) | (u64(a[11]) << u64(24))
+    | (u64(a[12]) << u64(32)) | (u64(a[13]) << u64(40)) | (u64(a[14]) << u64(48)) | (u64(a[15]) << u64(56))
+  isa.Vec128 { lo: lo, hi: hi }
+}
+
+check_simd_eq: (sv: simd.U8x16, want: isa.Vec128): () {
+  out: [16]u8
+  simd.store_u8x16(span(&out), u32(0), sv)
+  assert(vec_from_arr(out) == want)
+}
+
+main: (): i32 {
+  a: [16]u8 = [16]u8{u8(0), u8(1), u8(7), u8(15), u8(31), u8(63), u8(127), u8(128), u8(129), u8(170), u8(200), u8(240), u8(254), u8(255), u8(42), u8(99)}
+  b: [16]u8 = [16]u8{u8(5), u8(1), u8(3), u8(15), u8(100), u8(63), u8(200), u8(128), u8(12), u8(170), u8(250), u8(10), u8(254), u8(1), u8(42), u8(0)}
+  idx: [16]u8 = [16]u8{u8(15), u8(14), u8(0), u8(1), u8(7), u8(8), u8(16), u8(255), u8(3), u8(4), u8(5), u8(6), u8(12), u8(13), u8(17), u8(2)}
+  sa: simd.U8x16 = simd.load_u8x16(view(&a), u32(0))
+  sb: simd.U8x16 = simd.load_u8x16(view(&b), u32(0))
+  sidx: simd.U8x16 = simd.load_u8x16(view(&idx), u32(0))
+  va: isa.Vec128 = vec_from_arr(a)
+  vb: isa.Vec128 = vec_from_arr(b)
+  vidx: isa.Vec128 = vec_from_arr(idx)
+
+  // All 4 NEON arm64.* intrinsics match isa/arm64 value & decoded-word semantics!
+  assert(arm64.uaddlv_u8x16(sa) == isa.eval_vec_uaddlv16b(va))
+  assert(arm64.umaxv_u8x16(sa) == isa.eval_vec_umaxv16b(va))
+  assert(arm64.uminv_u8x16(sa) == isa.eval_vec_uminv16b(va))
+  check_simd_eq(arm64.cnt_u8x16(sa), isa.eval_vec_cnt16b(va))
+
+  assert(arm64.uaddlv_u8x16(sb) == isa.eval_vec_uaddlv16b(vb))
+  assert(arm64.umaxv_u8x16(sb) == isa.eval_vec_umaxv16b(vb))
+  assert(arm64.uminv_u8x16(sb) == isa.eval_vec_uminv16b(vb))
+  check_simd_eq(arm64.cnt_u8x16(sb), isa.eval_vec_cnt16b(vb))
+
+  // All census NEON simd.* operations match isa/arm64!
+  check_simd_eq(simd.and_u8x16(sa, sb), isa.eval_vec_and(va, vb))
+  check_simd_eq(simd.or_u8x16(sa, sb), isa.eval_vec_orr(va, vb))
+  check_simd_eq(simd.xor_u8x16(sa, sb), isa.eval_vec_eor(va, vb))
+  check_simd_eq(simd.eq_u8x16(sa, sb), isa.eval_vec_cmeq16b(va, vb))
+  check_simd_eq(simd.min_u8x16(sa, sb), isa.eval_vec_umin16b(va, vb))
+  check_simd_eq(simd.max_u8x16(sa, sb), isa.eval_vec_umax16b(va, vb))
+  check_simd_eq(simd.subs_u8x16(sa, sb), isa.eval_vec_uqsub16b(va, vb))
+  check_simd_eq(simd.shr_u8x16(sa, u32(3)), isa.eval_vec_ushr16b(va, u8(3)))
+  check_simd_eq(simd.tbl_u8x16(sa, sidx), isa.eval_vec_tbl16b(va, vidx))
+  check_simd_eq(simd.prev_u8x16(sa, sb, u32(5)), isa.eval_vec_ext16b(va, vb, u8(11)))
+  check_simd_eq(simd.splat_u8x16(u8(0x5A)), isa.eval_vec_movi16b(u8(0x5A)))
+  0
+}
+`
+	_ = runOakWithISA(t, neonRuntimeSrc)
+	t.Logf("E4a FP/NEON bridge: %d/%d FP & NEON units VerdictProven + all 4 NEON arm64.* intrinsics & 11 simd.* ops match isa/arm64",
+		len(units), len(units))
+}
+
+// ---- 8. Hardware differential: NEON & FP step_word vs real ARM64 silicon ----
+
+func hwNEONAndFPCases() []hwCase {
+	return []hwCase{
+		// Integer NEON vector instructions (all 14 census NEON mnemonics + vec add/and/orr/eor)
+		{"vec_add_2d", []string{"add v0.2d, v0.2d, v1.2d"}},
+		{"vec_add_16b", []string{"add v0.16b, v0.16b, v1.16b"}},
+		{"vec_and_16b", []string{"and v0.16b, v0.16b, v1.16b"}},
+		{"vec_orr_16b", []string{"orr v0.16b, v0.16b, v1.16b"}},
+		{"vec_eor_16b", []string{"eor v0.16b, v0.16b, v1.16b"}},
+		{"vec_cmeq_16b", []string{"cmeq v0.16b, v0.16b, v1.16b"}},
+		{"vec_umin_16b", []string{"umin v0.16b, v0.16b, v1.16b"}},
+		{"vec_uqsub_16b", []string{"uqsub v0.16b, v0.16b, v1.16b"}},
+		{"vec_cnt_8b", []string{"cnt v0.8b, v0.8b"}},
+		{"vec_cnt_16b", []string{"cnt v0.16b, v0.16b"}},
+		{"vec_addp_d_2d", []string{"addp d0, v0.2d"}},
+		{"vec_addv_b_8b", []string{"addv b0, v0.8b"}},
+		{"vec_umaxv_b_16b", []string{"umaxv b0, v0.16b"}},
+		{"vec_uminv_b_16b", []string{"uminv b0, v0.16b"}},
+		{"vec_uaddlv_h_16b", []string{"uaddlv h0, v0.16b"}},
+		{"vec_dup_16b_w", []string{"dup v0.16b, w0"}},
+		{"vec_dup_4s_w", []string{"dup v0.4s, w0"}},
+		{"vec_dup_2d_x", []string{"dup v0.2d, x0"}},
+		{"vec_umov_w_b0", []string{"umov w0, v0.b[0]"}},
+		{"vec_umov_w_b7", []string{"umov w0, v0.b[7]"}},
+		{"vec_umov_w_b15", []string{"umov w0, v0.b[15]"}},
+		{"vec_umov_x_d0", []string{"umov x0, v0.d[0]"}},
+		{"vec_umov_x_d1", []string{"umov x0, v0.d[1]"}},
+		{"vec_ext_0", []string{"ext v0.16b, v0.16b, v1.16b, #0"}},
+		{"vec_ext_3", []string{"ext v0.16b, v0.16b, v1.16b, #3"}},
+		{"vec_ext_8", []string{"ext v0.16b, v0.16b, v1.16b, #8"}},
+		{"vec_ext_13", []string{"ext v0.16b, v0.16b, v1.16b, #13"}},
+		{"vec_tbl_16b", []string{"tbl v0.16b, {v0.16b}, v1.16b"}},
+		{"vec_movi_16b", []string{"movi v0.16b, #0x5a"}},
+		{"vec_ushr_16b_1", []string{"ushr v0.16b, v0.16b, #1"}},
+		{"vec_ushr_16b_4", []string{"ushr v0.16b, v0.16b, #4"}},
+		{"vec_ushr_16b_8", []string{"ushr v0.16b, v0.16b, #8"}},
+		{"vec_sshr_16b_1", []string{"sshr v0.16b, v0.16b, #1"}},
+		{"vec_sshr_16b_7", []string{"sshr v0.16b, v0.16b, #7"}},
+		{"vec_sshr_16b_8", []string{"sshr v0.16b, v0.16b, #8"}},
+		// Multi-instruction NEON popcount lowering
+		{"neon_popcount64", []string{"fmov d0, x0", "cnt v0.8b, v0.8b", "addv b0, v0.8b", "umov w0, v0.b[0]"}},
+		// Scalar FP instructions (all 13 census FP mnemonics)
+		{"fp_fmov_d_d", []string{"fmov d0, d1"}},
+		{"fp_fmov_s_s", []string{"fmov s0, s1"}},
+		{"fp_fmov_d_x", []string{"fmov d0, x0"}},
+		{"fp_fmov_x_d", []string{"fmov x0, d0"}},
+		{"fp_fmov_s_w", []string{"fmov s0, w0"}},
+		{"fp_fmov_w_s", []string{"fmov w0, s0"}},
+		{"fp_fabs_d", []string{"fabs d0, d0"}},
+		{"fp_fabs_s", []string{"fabs s0, s0"}},
+		{"fp_fneg_d", []string{"fneg d0, d0"}},
+		{"fp_fneg_s", []string{"fneg s0, s0"}},
+		{"fp_fadd_d", []string{"fadd d0, d0, d1"}},
+		{"fp_fadd_s", []string{"fadd s0, s0, s1"}},
+		{"fp_fsub_d", []string{"fsub d0, d0, d1"}},
+		{"fp_fsub_s", []string{"fsub s0, s0, s1"}},
+		{"fp_fmul_d", []string{"fmul d0, d0, d1"}},
+		{"fp_fmul_s", []string{"fmul s0, s0, s1"}},
+		{"fp_fdiv_d", []string{"fdiv d0, d0, d1"}},
+		{"fp_fdiv_s", []string{"fdiv s0, s0, s1"}},
+		{"fp_fsqrt_d", []string{"fsqrt d0, d0"}},
+		{"fp_fsqrt_s", []string{"fsqrt s0, s0"}},
+		{"fp_fcmp_d", []string{"fcmp d0, d1"}},
+		{"fp_fcmp_s", []string{"fcmp s0, s1"}},
+		{"fp_fcmp_d_0", []string{"fcmp d0, #0.0"}},
+		{"fp_fcvt_d_s", []string{"fcvt d0, s0"}},
+		{"fp_fcvt_s_d", []string{"fcvt s0, d0"}},
+		{"fp_fcvtzs_w_d", []string{"fcvtzs w0, d0"}},
+		{"fp_fcvtzs_x_d", []string{"fcvtzs x0, d0"}},
+		{"fp_fcvtzs_w_s", []string{"fcvtzs w0, s0"}},
+		{"fp_fcvtzu_x_d", []string{"fcvtzu x0, d0"}},
+		{"fp_fcvtzu_w_d", []string{"fcvtzu w0, d0"}},
+		{"fp_fcvtzu_w_s", []string{"fcvtzu w0, s0"}},
+		{"fp_ucvtf_d_x", []string{"ucvtf d0, x0"}},
+		{"fp_ucvtf_s_x", []string{"ucvtf s0, x0"}},
+		{"fp_ucvtf_d_w", []string{"ucvtf d0, w0"}},
+		{"fp_scvtf_d_x", []string{"scvtf d0, x0"}},
+	}
+}
+
+type hwVecInput struct {
+	x0, x1     uint64
+	v0lo, v0hi uint64
+	v1lo, v1hi uint64
+}
+
+func hwNEONAndFPInputs() []hwVecInput {
+	f64Vals := []float64{
+		0.0, math.Copysign(0.0, -1.0), 1.0, -1.0, 0.5, -0.5, 2.0, -3.5,
+		42.75, -123.25, 1e12, -1e12, 1e-12, 2147483647.0, -2147483648.0,
+		2147483648.0, -2147483649.0, 1e20, -1e20, math.Inf(1), math.Inf(-1), math.NaN(),
+	}
+	f32Vals := []float32{
+		0.0, float32(math.Copysign(0.0, -1.0)), 1.0, -1.0, 0.5, -2.5, 16.0, -100.25,
+		1e6, -1e6, float32(math.Inf(1)), float32(math.Inf(-1)), float32(math.NaN()),
+	}
+	var out []hwVecInput
+	for i, a := range f64Vals {
+		b := f64Vals[(i*7+3)%len(f64Vals)]
+		f32a := uint64(math.Float32bits(f32Vals[i%len(f32Vals)]))
+		f32b := uint64(math.Float32bits(f32Vals[(i*5+1)%len(f32Vals)]))
+		out = append(out, hwVecInput{
+			x0:   uint64(i)*0x1111111111111111 ^ 0x8000000000000000,
+			x1:   uint64(i+1) * 0x0102030405060708,
+			v0lo: math.Float64bits(a),
+			v0hi: f32a | (f32b << 32),
+			v1lo: math.Float64bits(b),
+			v1hi: (uint64(i) * 0x0F0E0D0C0B0A0908) ^ 0x0706050403020100,
+		})
+	}
+	// Specific byte-level edge patterns for NEON integer ops & f32 scalar ops in low 32 bits
+	for i, f32a := range f32Vals {
+		f32b := f32Vals[(i*3+2)%len(f32Vals)]
+		out = append(out, hwVecInput{
+			x0:   uint64(math.Float32bits(f32a)),
+			x1:   uint64(math.Float32bits(f32b)),
+			v0lo: uint64(math.Float32bits(f32a)) | (uint64(0xFF807F01) << 32),
+			v0hi: 0x0001020304050607,
+			v1lo: uint64(math.Float32bits(f32b)) | (uint64(0x01020304) << 32),
+			v1hi: 0x0F0E0D0C0B0A0908,
+		})
+	}
+	// Deterministic PRNG byte/table/shift patterns (avoiding sNaN in low bits by masking normal floats)
+	s := uint64(0x243F6A8885A308D3)
+	next := func() uint64 {
+		s = s*6364136223846793005 + 1442695040888963407
+		return s
+	}
+	for i := 0; i < 16; i++ {
+		// Force exponent non-all-ones so random words don't accidentally hit sNaN quietening edge cases
+		d0 := next() &^ (uint64(1) << 62)
+		d1 := next() &^ (uint64(1) << 62)
+		out = append(out, hwVecInput{
+			x0:   next(),
+			x1:   next(),
+			v0lo: d0,
+			v0hi: next(),
+			v1lo: d1,
+			v1hi: next(),
+		})
+	}
+	return out
+}
+
+func TestISAArm64NEONAndFPHardwareDifferential(t *testing.T) {
+	if runtime.GOARCH != "arm64" {
+		t.Skip("hardware differential requires an arm64 host")
+	}
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("no C compiler on PATH")
+	}
+
+	cases := hwNEONAndFPCases()
+	inputs := hwNEONAndFPInputs()
+
+	wordsByCase := make([][]uint32, len(cases))
+	for i, c := range cases {
+		for _, line := range c.asmBody {
+			wordsByCase[i] = append(wordsByCase[i], assembleWord(t, line, 0, nil))
+		}
+	}
+
+	// 1. Run our Oak `isa/arm64.step_word` over every (case, input) pair!
+	var oakDriver strings.Builder
+	oakDriver.WriteString(`package main
+isa := import("github.com/sckelemen/oak/isa/arm64")
+
+putchar: (ch: c.Int): c.Int = c.extern("putchar")
+
+put_hex4: (n: u64): () {
+  ch: u64 = n < u64(10) ? (u64(48) + n) | (u64(87) + n)
+  _ = putchar(c.Int(i32_bits_u32(u32_trunc_u64(ch))))
+}
+
+put_hex64: (v: u64): () {
+  k: u64 = u64(60)
+  i: u32 = u32(0)
+  while i < u32(16) {
+    put_hex4((v >> k) & u64(15))
+    k = k - u64(4)
+    i = i + u32(1)
+  }
+}
+
+emit_state: (st: isa.State): () {
+  v0: isa.Vec128 = isa.read_v(st, u8(0))
+  put_hex64(isa.read_x(st, u8(0)))
+  _ = putchar(c.Int(32))
+  put_hex64(v0.lo)
+  _ = putchar(c.Int(32))
+  put_hex64(v0.hi)
+  _ = putchar(c.Int(32))
+  put_hex4(u64(isa.flags_to_nzcv(st.flags)))
+  _ = putchar(c.Int(10))
+}
+
+init_state: (x0: u64, x1: u64, v0lo: u64, v0hi: u64, v1lo: u64, v1hi: u64): isa.State {
+  s0: isa.State = isa.zero_state()
+  s1: isa.State = isa.write_x(s0, u8(0), x0)
+  s2: isa.State = isa.write_x(s1, u8(1), x1)
+  s3: isa.State = isa.write_v(s2, u8(0), isa.Vec128 { lo: v0lo, hi: v0hi })
+  isa.write_v(s3, u8(1), isa.Vec128 { lo: v1lo, hi: v1hi })
+}
+
+step_checked: (st: isa.State, w: u32): isa.State {
+  isa.step_word(st, w) ?
+  | .Ok(next) => next
+  | .Unknown => {
+      assert(false)
+      st
+    }
+}
+`)
+	for i, words := range wordsByCase {
+		fmt.Fprintf(&oakDriver, "run_%d: (x0: u64, x1: u64, v0lo: u64, v0hi: u64, v1lo: u64, v1hi: u64): () {\n  st: isa.State = init_state(x0, x1, v0lo, v0hi, v1lo, v1hi)\n", i)
+		for _, w := range words {
+			fmt.Fprintf(&oakDriver, "  st = step_checked(st, u32(0x%08X))\n", w)
+		}
+		oakDriver.WriteString("  emit_state(st)\n}\n")
+	}
+	oakDriver.WriteString("main: (): i32 {\n")
+	writeArr := func(name string, get func(hwVecInput) uint64) {
+		fmt.Fprintf(&oakDriver, "  %s: [%d]u64 = [%d]u64{", name, len(inputs), len(inputs))
+		for idx, in := range inputs {
+			if idx > 0 {
+				oakDriver.WriteString(", ")
+			}
+			fmt.Fprintf(&oakDriver, "u64(0x%x)", get(in))
+		}
+		oakDriver.WriteString("}\n")
+	}
+	writeArr("in_x0", func(v hwVecInput) uint64 { return v.x0 })
+	writeArr("in_x1", func(v hwVecInput) uint64 { return v.x1 })
+	writeArr("in_v0lo", func(v hwVecInput) uint64 { return v.v0lo })
+	writeArr("in_v0hi", func(v hwVecInput) uint64 { return v.v0hi })
+	writeArr("in_v1lo", func(v hwVecInput) uint64 { return v.v1lo })
+	writeArr("in_v1hi", func(v hwVecInput) uint64 { return v.v1hi })
+	for i := range cases {
+		fmt.Fprintf(&oakDriver, "  j_%d: u32 = u32(0)\n  while j_%d < u32(%d) {\n    run_%d(in_x0[j_%d], in_x1[j_%d], in_v0lo[j_%d], in_v0hi[j_%d], in_v1lo[j_%d], in_v1hi[j_%d])\n    j_%d = j_%d + u32(1)\n  }\n",
+			i, i, len(inputs), i, i, i, i, i, i, i, i, i)
+	}
+	oakDriver.WriteString("  0\n}\n")
+	oakOut := runOakWithISA(t, oakDriver.String())
+
+	// 2. Run the EXACT same instructions natively on real ARM64 silicon!
+	var cSrc strings.Builder
+	cSrc.WriteString("#include <stdio.h>\n#include <stdint.h>\n")
+	cSrc.WriteString("typedef struct { uint64_t x0, v0lo, v0hi, nzcv; } hw_vout;\n")
+	for i, c := range cases {
+		fmt.Fprintf(&cSrc, "static hw_vout hw_%d(uint64_t x0_in, uint64_t x1_in, uint64_t v0lo, uint64_t v0hi, uint64_t v1lo, uint64_t v1hi) {\n", i)
+		cSrc.WriteString("  uint64_t vin[4] = { v0lo, v0hi, v1lo, v1hi };\n")
+		cSrc.WriteString("  uint64_t vout[2] = { 0, 0 };\n")
+		cSrc.WriteString("  register uint64_t r0 __asm__(\"x0\") = x0_in;\n")
+		cSrc.WriteString("  register uint64_t r1 __asm__(\"x1\") = x1_in;\n")
+		cSrc.WriteString("  uint64_t flags = 0;\n")
+		cSrc.WriteString("  __asm__ volatile(\n")
+		cSrc.WriteString("    \"ldr q0, [%[vin], #0]\\n\\t\"\n")
+		cSrc.WriteString("    \"ldr q1, [%[vin], #16]\\n\\t\"\n")
+		cSrc.WriteString("    \"msr nzcv, xzr\\n\\t\"\n")
+		for _, line := range c.asmBody {
+			fmt.Fprintf(&cSrc, "    %q\n", line+"\n\t")
+		}
+		cSrc.WriteString("    \"str q0, [%[vout], #0]\\n\\t\"\n")
+		cSrc.WriteString("    \"mrs %[fl], nzcv\\n\\t\"\n")
+		cSrc.WriteString("    : \"+r\"(r0), \"+r\"(r1), [fl] \"=r\"(flags)\n")
+		cSrc.WriteString("    : [vin] \"r\"(vin), [vout] \"r\"(vout)\n")
+		cSrc.WriteString("    : \"v0\", \"v1\", \"cc\", \"memory\");\n")
+		cSrc.WriteString("  hw_vout o = { r0, vout[0], vout[1], (flags >> 28) & 0xF };\n  return o;\n}\n")
+	}
+	cSrc.WriteString("int main(void) {\n  static const uint64_t ins[][6] = {\n")
+	for _, in := range inputs {
+		fmt.Fprintf(&cSrc, "    {0x%xULL, 0x%xULL, 0x%xULL, 0x%xULL, 0x%xULL, 0x%xULL},\n",
+			in.x0, in.x1, in.v0lo, in.v0hi, in.v1lo, in.v1hi)
+	}
+	cSrc.WriteString("  };\n  int n = (int)(sizeof(ins) / sizeof(ins[0]));\n")
+	for i := range cases {
+		fmt.Fprintf(&cSrc, "  for (int j = 0; j < n; j++) { hw_vout o = hw_%d(ins[j][0], ins[j][1], ins[j][2], ins[j][3], ins[j][4], ins[j][5]); printf(\"%%016llx %%016llx %%016llx %%llx\\n\", (unsigned long long)o.x0, (unsigned long long)o.v0lo, (unsigned long long)o.v0hi, (unsigned long long)o.nzcv); }\n", i)
+	}
+	cSrc.WriteString("  return 0;\n}\n")
+
+	hwDir := t.TempDir()
+	hwC := filepath.Join(hwDir, "hw_fp_neon.c")
+	hwBin := filepath.Join(hwDir, "hw_fp_neon")
+	if err := os.WriteFile(hwC, []byte(cSrc.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(cc, "-std=c11", "-O1", "-o", hwBin, hwC).CombinedOutput(); err != nil {
+		t.Fatalf("hw_fp_neon cc failed: %v\n%s", err, out)
+	}
+	hwOutBytes, err := exec.Command(hwBin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("hw_fp_neon binary failed: %v\n%s", err, hwOutBytes)
+	}
+
+	// 3. Compare EVERY single (case, input) output: x0, v0.lo, v0.hi, AND NZCV!
+	oakLines := strings.Split(strings.TrimSpace(oakOut), "\n")
+	hwLines := strings.Split(strings.TrimSpace(string(hwOutBytes)), "\n")
+	wantLines := len(cases) * len(inputs)
+	if len(oakLines) != wantLines || len(hwLines) != wantLines {
+		t.Fatalf("line counts oak=%d hw=%d want=%d", len(oakLines), len(hwLines), wantLines)
+	}
+	mismatches := 0
+	for idx := 0; idx < wantLines; idx++ {
+		if oakLines[idx] != hwLines[idx] {
+			ci := idx / len(inputs)
+			ji := idx % len(inputs)
+			mismatches++
+			if mismatches <= 20 {
+				t.Errorf("case %q input[%d]=(x0=%#x, v0=(%#x,%#x), v1=(%#x,%#x)):\n  isa/arm64: %s\n  silicon  : %s",
+					cases[ci].name, ji, inputs[ji].x0, inputs[ji].v0lo, inputs[ji].v0hi, inputs[ji].v1lo, inputs[ji].v1hi,
+					oakLines[idx], hwLines[idx])
+			}
+		}
+	}
+	if mismatches > 0 {
+		t.Fatalf("%d mismatches between isa/arm64.step_word and real ARM64 hardware (NEON/FP)", mismatches)
+	}
+	t.Logf("NEON/FP hardware differential (%s/%s): 100%% agreement on %d instruction sequences × %d inputs = %d executions (x0 + v0[127:0] + NZCV)",
 		runtime.GOOS, runtime.GOARCH, len(cases), len(inputs), wantLines)
 }

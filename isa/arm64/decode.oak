@@ -150,6 +150,144 @@ pub is_ls_excl: (word: u32): Bool {
       || (o2 == u8(1) && o0 == u8(1) && rs == REG_XZR))
 }
 
+// ---- NEON & Floating-Point per-class match predicates -----------------------
+
+pub is_simd_three_same: (word: u32): Bool {
+  q: u8 = bit_u8(word, u32(30))
+  u: u8 = bit_u8(word, u32(29))
+  size: u8 = bits2_u8(word, u32(22))
+  opc: u8 = bits5_u8(word, u32(11))
+  (word & u32(0x9F200400)) == u32(0x0E200400)
+    && ((opc == SIMD3_BITWISE && (u == u8(0) || size == u8(0)))
+      || (opc == SIMD3_ADD_SUB && (size < u8(3) || q == u8(1)))
+      || (opc == SIMD3_CMEQ && u == u8(1) && (size < u8(3) || q == u8(1)))
+      || ((opc == SIMD3_UMIN || opc == SIMD3_UMAX) && u == u8(1) && size < u8(3))
+      || ((opc == SIMD3_UQSUB || opc == SIMD3_UQADD) && u == u8(1) && (size < u8(3) || q == u8(1))))
+}
+
+pub is_simd_two_misc: (word: u32): Bool {
+  u: u8 = bit_u8(word, u32(29))
+  size: u8 = bits2_u8(word, u32(22))
+  opc: u8 = bits5_u8(word, u32(12))
+  (word & u32(0x9F3E0C00)) == u32(0x0E200800)
+    && u == u8(0) && size == SIMD_SZ_B && opc == SIMD2_CNT
+}
+
+pub is_simd_pairwise: (word: u32): Bool =
+  (word & u32(0xDF3FFC00)) == u32(0x5E31B800)
+    && bit_u8(word, u32(29)) == u8(0)
+    && bits2_u8(word, u32(22)) == SIMD_SZ_D
+
+pub is_simd_across: (word: u32): Bool {
+  q: u8 = bit_u8(word, u32(30))
+  u: u8 = bit_u8(word, u32(29))
+  size: u8 = bits2_u8(word, u32(22))
+  opc: u8 = bits5_u8(word, u32(12))
+  (word & u32(0x9F3E0C00)) == u32(0x0E300800)
+    && size < u8(3)
+    && !(size == u8(2) && q == u8(0))
+    && ((u == u8(0) && opc == SIMDA_ADDV)
+      || (u == u8(1) && (opc == SIMDA_UMAXV || opc == SIMDA_UMINV || opc == SIMDA_UADDLV)))
+}
+
+pub is_simd_copy: (word: u32): Bool {
+  q: u8 = bit_u8(word, u32(30))
+  imm5: u8 = bits5_u8(word, u32(16))
+  imm4: u8 = bits4_u8(word, u32(11))
+  is_dup: Bool = imm4 == SIMDCOPY_DUP_GEN
+    && (imm5 == u8(1) || imm5 == u8(2) || imm5 == u8(4) || (imm5 == u8(8) && q == u8(1)))
+  is_umov: Bool = imm4 == SIMDCOPY_UMOV
+    && (((imm5 & u8(1)) == u8(1) && q == u8(0))
+      || ((imm5 & u8(3)) == u8(2) && q == u8(0))
+      || ((imm5 & u8(7)) == u8(4) && q == u8(0))
+      || ((imm5 & u8(15)) == u8(8) && q == u8(1)))
+  is_smov: Bool = imm4 == SIMDCOPY_SMOV
+    && ((imm5 & u8(1)) == u8(1)
+      || (imm5 & u8(3)) == u8(2)
+      || ((imm5 & u8(7)) == u8(4) && q == u8(1)))
+  (word & u32(0xBFE08400)) == u32(0x0E000400) && (is_dup || is_umov || is_smov)
+}
+
+pub is_simd_ext: (word: u32): Bool {
+  q: u8 = bit_u8(word, u32(30))
+  imm4: u8 = bits4_u8(word, u32(11))
+  (word & u32(0xBFE08400)) == u32(0x2E000000) && (q == u8(1) || imm4 < u8(8))
+}
+
+pub is_simd_tbl: (word: u32): Bool =
+  (word & u32(0xBFE09C00)) == u32(0x0E000000) && bits2_u8(word, u32(13)) == u8(0)
+
+pub is_simd_mod_imm: (word: u32): Bool {
+  op: u8 = bit_u8(word, u32(29))
+  cmode: u8 = bits4_u8(word, u32(12))
+  (word & u32(0x9FF80C00)) == u32(0x0F000400)
+    && (cmode == u8(14)
+      || (op == u8(0) && ((cmode & u8(9)) == u8(0) || (cmode & u8(13)) == u8(8) || cmode == u8(12) || cmode == u8(13))))
+}
+
+pub is_simd_shift_imm: (word: u32): Bool {
+  q: u8 = bit_u8(word, u32(30))
+  u: u8 = bit_u8(word, u32(29))
+  immh: u8 = bits4_u8(word, u32(19))
+  opc: u8 = bits5_u8(word, u32(11))
+  (word & u32(0x9F800400)) == u32(0x0F000400)
+    && immh != u8(0)
+    && (immh < u8(8) || q == u8(1))
+    && (opc == SIMDSH_SHR || (opc == SIMDSH_SHL && u == u8(0)))
+}
+
+pub is_fp_1src: (word: u32): Bool {
+  ftype: u8 = bits2_u8(word, u32(22))
+  opc: u8 = bits6_u8(word, u32(15))
+  (word & u32(0xFF207C00)) == u32(0x1E204000)
+    && ftype <= u8(1)
+    && (opc <= FP1_FSQRT || (opc == FP1_FCVT_S && ftype == FP_TYPE_D) || (opc == FP1_FCVT_D && ftype == FP_TYPE_S))
+}
+
+pub is_fp_2src: (word: u32): Bool =
+  (word & u32(0xFF200C00)) == u32(0x1E200800)
+    && bits2_u8(word, u32(22)) <= u8(1)
+    && bits4_u8(word, u32(12)) <= FP2_FSUB
+
+pub is_fp_cmp: (word: u32): Bool {
+  ftype: u8 = bits2_u8(word, u32(22))
+  rm: u8 = bits5_u8(word, u32(16))
+  is_z: u8 = bit_u8(word, u32(3))
+  (word & u32(0xFF20FC17)) == u32(0x1E202000)
+    && ftype <= u8(1)
+    && (is_z == u8(0) || rm == u8(0))
+}
+
+pub is_fp_int_conv: (word: u32): Bool {
+  sf: u8 = bit_u8(word, u32(31))
+  ftype: u8 = bits2_u8(word, u32(22))
+  rmode: u8 = bits2_u8(word, u32(19))
+  opc: u8 = bits3_u8(word, u32(16))
+  (word & u32(0x7F20FC00)) == u32(0x1E200000)
+    && ftype <= u8(1)
+    && ((rmode == u8(3) && (opc == FPCONV_FCVTZS || opc == FPCONV_FCVTZU))
+      || (rmode == u8(0) && (opc == FPCONV_SCVTF || opc == FPCONV_UCVTF))
+      || (rmode == u8(0) && (opc == FPCONV_FMOV_TO_GP || opc == FPCONV_FMOV_TO_FP) && sf == ftype))
+}
+
+pub is_ls_fp_uoff: (word: u32): Bool {
+  size: u8 = bits2_u8(word, u32(30))
+  opc: u8 = bits2_u8(word, u32(22))
+  (word & u32(0x3F000000)) == u32(0x3D000000)
+    && (opc <= u8(1) || size == u8(0))
+}
+
+pub is_ls_fp_reg: (word: u32): Bool {
+  size: u8 = bits2_u8(word, u32(30))
+  opc: u8 = bits2_u8(word, u32(22))
+  (word & u32(0x3F204C00)) == u32(0x3C204800)
+    && (opc <= u8(1) || size == u8(0))
+}
+
+pub is_ls_fp_pair: (word: u32): Bool =
+  (word & u32(0x3F800000)) == u32(0x2D000000)
+    && bits2_u8(word, u32(30)) < u8(3)
+
 // ---- Unified total decoder --------------------------------------------------
 
 pub decode: (word: u32): DecodeResult {
@@ -338,6 +476,125 @@ pub decode: (word: u32): DecodeResult {
     is_load: bit_u8(word, u32(22)),
     o0: bit_u8(word, u32(15)),
     rs: bits5_u8(word, u32(16)),
+    rn: bits5_u8(word, u32(5)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_simd_three_same(word) ? DecodeResult.Ok(Insn.SimdThreeSame(SimdThreeSameOp {
+    q: bit_u8(word, u32(30)),
+    u: bit_u8(word, u32(29)),
+    size: bits2_u8(word, u32(22)),
+    rm: bits5_u8(word, u32(16)),
+    opcode: bits5_u8(word, u32(11)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_simd_two_misc(word) ? DecodeResult.Ok(Insn.SimdTwoMisc(SimdTwoMiscOp {
+    q: bit_u8(word, u32(30)),
+    u: bit_u8(word, u32(29)),
+    size: bits2_u8(word, u32(22)),
+    opcode: bits5_u8(word, u32(12)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_simd_pairwise(word) ? DecodeResult.Ok(Insn.SimdPairwise(SimdPairwiseOp {
+    u: bit_u8(word, u32(29)),
+    size: bits2_u8(word, u32(22)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_simd_across(word) ? DecodeResult.Ok(Insn.SimdAcross(SimdAcrossOp {
+    q: bit_u8(word, u32(30)),
+    u: bit_u8(word, u32(29)),
+    size: bits2_u8(word, u32(22)),
+    opcode: bits5_u8(word, u32(12)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_simd_copy(word) ? DecodeResult.Ok(Insn.SimdCopy(SimdCopyOp {
+    q: bit_u8(word, u32(30)),
+    imm5: bits5_u8(word, u32(16)),
+    imm4: bits4_u8(word, u32(11)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_simd_ext(word) ? DecodeResult.Ok(Insn.SimdExt(SimdExtOp {
+    q: bit_u8(word, u32(30)),
+    rm: bits5_u8(word, u32(16)),
+    imm4: bits4_u8(word, u32(11)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_simd_tbl(word) ? DecodeResult.Ok(Insn.SimdTbl(SimdTblOp {
+    q: bit_u8(word, u32(30)),
+    rm: bits5_u8(word, u32(16)),
+    len: bits2_u8(word, u32(13)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_simd_mod_imm(word) ? DecodeResult.Ok(Insn.SimdModImm(SimdModImmOp {
+    q: bit_u8(word, u32(30)),
+    op: bit_u8(word, u32(29)),
+    cmode: bits4_u8(word, u32(12)),
+    imm8: (bits3_u8(word, u32(16)) << u8(5)) | bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_simd_shift_imm(word) ? DecodeResult.Ok(Insn.SimdShiftImm(SimdShiftImmOp {
+    q: bit_u8(word, u32(30)),
+    u: bit_u8(word, u32(29)),
+    immh: bits4_u8(word, u32(19)),
+    immb: bits3_u8(word, u32(16)),
+    opcode: bits5_u8(word, u32(11)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_fp_1src(word) ? DecodeResult.Ok(Insn.Fp1Src(Fp1SrcOp {
+    ftype: bits2_u8(word, u32(22)),
+    opcode: bits6_u8(word, u32(15)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_fp_2src(word) ? DecodeResult.Ok(Insn.Fp2Src(Fp2SrcOp {
+    ftype: bits2_u8(word, u32(22)),
+    rm: bits5_u8(word, u32(16)),
+    opcode: bits4_u8(word, u32(12)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_fp_cmp(word) ? DecodeResult.Ok(Insn.FpCmp(FpCmpOp {
+    ftype: bits2_u8(word, u32(22)),
+    rm: bits5_u8(word, u32(16)),
+    rn: bits5_u8(word, u32(5)),
+    is_zero: bit_u8(word, u32(3))
+  })) |
+  is_fp_int_conv(word) ? DecodeResult.Ok(Insn.FpIntConv(FpIntConvOp {
+    sf: bit_u8(word, u32(31)),
+    ftype: bits2_u8(word, u32(22)),
+    rmode: bits2_u8(word, u32(19)),
+    opcode: bits3_u8(word, u32(16)),
+    rn: bits5_u8(word, u32(5)),
+    rd: bits5_u8(word, u32(0))
+  })) |
+  is_ls_fp_uoff(word) ? DecodeResult.Ok(Insn.LoadStoreFpUoff(LoadStoreFpUoffOp {
+    size: bits2_u8(word, u32(30)),
+    opc: bits2_u8(word, u32(22)),
+    imm12: u16_trunc_u32((word >> u32(10)) & u32(0xFFF)),
+    rn: bits5_u8(word, u32(5)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_ls_fp_reg(word) ? DecodeResult.Ok(Insn.LoadStoreFpReg(LoadStoreFpRegOp {
+    size: bits2_u8(word, u32(30)),
+    opc: bits2_u8(word, u32(22)),
+    rm: bits5_u8(word, u32(16)),
+    option: bits3_u8(word, u32(13)),
+    scale: bit_u8(word, u32(12)),
+    rn: bits5_u8(word, u32(5)),
+    rt: bits5_u8(word, u32(0))
+  })) |
+  is_ls_fp_pair(word) ? DecodeResult.Ok(Insn.LoadStoreFpPair(LoadStoreFpPairOp {
+    opc: bits2_u8(word, u32(30)),
+    is_load: bit_u8(word, u32(22)),
+    imm7: u8_trunc_u32((word >> u32(15)) & u32(127)),
+    rt2: bits5_u8(word, u32(10)),
     rn: bits5_u8(word, u32(5)),
     rt: bits5_u8(word, u32(0))
   })) |

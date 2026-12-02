@@ -263,6 +263,166 @@ pub encode_ls_excl: (op: LoadStoreExclOp): u32 {
     | u32(op.rt & u8(31))
 }
 
+// ---- NEON & Floating-Point per-class encoders -------------------------------
+
+pub encode_simd_three_same: (op: SimdThreeSameOp): u32 {
+  u32(0x0E200400)
+    | (u32(op.q & u8(1)) << u32(30))
+    | (u32(op.u & u8(1)) << u32(29))
+    | (u32(op.size & u8(3)) << u32(22))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.opcode & u8(31)) << u32(11))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_simd_two_misc: (op: SimdTwoMiscOp): u32 {
+  u32(0x0E200800)
+    | (u32(op.q & u8(1)) << u32(30))
+    | (u32(op.u & u8(1)) << u32(29))
+    | (u32(op.size & u8(3)) << u32(22))
+    | (u32(op.opcode & u8(31)) << u32(12))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_simd_pairwise: (op: SimdPairwiseOp): u32 {
+  u32(0x5E31B800)
+    | (u32(op.u & u8(1)) << u32(29))
+    | (u32(op.size & u8(3)) << u32(22))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_simd_across: (op: SimdAcrossOp): u32 {
+  u32(0x0E300800)
+    | (u32(op.q & u8(1)) << u32(30))
+    | (u32(op.u & u8(1)) << u32(29))
+    | (u32(op.size & u8(3)) << u32(22))
+    | (u32(op.opcode & u8(31)) << u32(12))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_simd_copy: (op: SimdCopyOp): u32 {
+  u32(0x0E000400)
+    | (u32(op.q & u8(1)) << u32(30))
+    | (u32(op.imm5 & u8(31)) << u32(16))
+    | (u32(op.imm4 & u8(15)) << u32(11))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_simd_ext: (op: SimdExtOp): u32 {
+  q1: u8 = op.q & u8(1)
+  im4: u8 = q1 == u8(1) ? (op.imm4 & u8(15)) | (op.imm4 & u8(7))
+  u32(0x2E000000)
+    | (u32(q1) << u32(30))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(im4) << u32(11))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_simd_tbl: (op: SimdTblOp): u32 {
+  u32(0x0E000000)
+    | (u32(op.q & u8(1)) << u32(30))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.len & u8(3)) << u32(13))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_simd_mod_imm: (op: SimdModImmOp): u32 {
+  abc: u32 = u32((op.imm8 >> u8(5)) & u8(7))
+  defgh: u32 = u32(op.imm8 & u8(31))
+  u32(0x0F000400)
+    | (u32(op.q & u8(1)) << u32(30))
+    | (u32(op.op & u8(1)) << u32(29))
+    | (abc << u32(16))
+    | (u32(op.cmode & u8(15)) << u32(12))
+    | (defgh << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_simd_shift_imm: (op: SimdShiftImmOp): u32 {
+  u32(0x0F000400)
+    | (u32(op.q & u8(1)) << u32(30))
+    | (u32(op.u & u8(1)) << u32(29))
+    | (u32(op.immh & u8(15)) << u32(19))
+    | (u32(op.immb & u8(7)) << u32(16))
+    | (u32(op.opcode & u8(31)) << u32(11))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_fp_1src: (op: Fp1SrcOp): u32 {
+  u32(0x1E204000)
+    | (u32(op.ftype & u8(3)) << u32(22))
+    | (u32(op.opcode & u8(63)) << u32(15))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_fp_2src: (op: Fp2SrcOp): u32 {
+  u32(0x1E200800)
+    | (u32(op.ftype & u8(3)) << u32(22))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.opcode & u8(15)) << u32(12))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_fp_cmp: (op: FpCmpOp): u32 {
+  z1: u8 = op.is_zero & u8(1)
+  rm_enc: u32 = z1 == u8(1) ? u32(0) | u32(op.rm & u8(31))
+  u32(0x1E202000)
+    | (u32(op.ftype & u8(3)) << u32(22))
+    | (rm_enc << u32(16))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | (u32(z1) << u32(3))
+}
+
+pub encode_fp_int_conv: (op: FpIntConvOp): u32 {
+  u32(0x1E200000)
+    | (u32(op.sf & u8(1)) << u32(31))
+    | (u32(op.ftype & u8(3)) << u32(22))
+    | (u32(op.rmode & u8(3)) << u32(19))
+    | (u32(op.opcode & u8(7)) << u32(16))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rd & u8(31))
+}
+
+pub encode_ls_fp_uoff: (op: LoadStoreFpUoffOp): u32 {
+  u32(0x3D000000)
+    | (u32(op.size & u8(3)) << u32(30))
+    | (u32(op.opc & u8(3)) << u32(22))
+    | (u32(op.imm12 & u16(0xFFF)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+pub encode_ls_fp_reg: (op: LoadStoreFpRegOp): u32 {
+  u32(0x3C200800)
+    | (u32(op.size & u8(3)) << u32(30))
+    | (u32(op.opc & u8(3)) << u32(22))
+    | (u32(op.rm & u8(31)) << u32(16))
+    | (u32(op.option & u8(7)) << u32(13))
+    | (u32(op.scale & u8(1)) << u32(12))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
+pub encode_ls_fp_pair: (op: LoadStoreFpPairOp): u32 {
+  u32(0x2D000000)
+    | (u32(op.opc & u8(3)) << u32(30))
+    | (u32(op.is_load & u8(1)) << u32(22))
+    | (u32(op.imm7 & u8(127)) << u32(15))
+    | (u32(op.rt2 & u8(31)) << u32(10))
+    | (u32(op.rn & u8(31)) << u32(5))
+    | u32(op.rt & u8(31))
+}
+
 // ---- Unified total encoder --------------------------------------------------
 
 pub encode: (insn: Insn): u32 =
@@ -294,3 +454,19 @@ pub encode: (insn: Insn): u32 =
   | .LoadStoreReg(op) => encode_ls_reg(op)
   | .LoadStorePair(op) => encode_ls_pair(op)
   | .LoadStoreExcl(op) => encode_ls_excl(op)
+  | .SimdThreeSame(op) => encode_simd_three_same(op)
+  | .SimdTwoMisc(op) => encode_simd_two_misc(op)
+  | .SimdPairwise(op) => encode_simd_pairwise(op)
+  | .SimdAcross(op) => encode_simd_across(op)
+  | .SimdCopy(op) => encode_simd_copy(op)
+  | .SimdExt(op) => encode_simd_ext(op)
+  | .SimdTbl(op) => encode_simd_tbl(op)
+  | .SimdModImm(op) => encode_simd_mod_imm(op)
+  | .SimdShiftImm(op) => encode_simd_shift_imm(op)
+  | .Fp1Src(op) => encode_fp_1src(op)
+  | .Fp2Src(op) => encode_fp_2src(op)
+  | .FpCmp(op) => encode_fp_cmp(op)
+  | .FpIntConv(op) => encode_fp_int_conv(op)
+  | .LoadStoreFpUoff(op) => encode_ls_fp_uoff(op)
+  | .LoadStoreFpReg(op) => encode_ls_fp_reg(op)
+  | .LoadStoreFpPair(op) => encode_ls_fp_pair(op)

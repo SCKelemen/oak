@@ -2,7 +2,7 @@
 // discharged directly by `oak prove`.
 package arm64
 
-// ---- Helper: count how many of the 27 class predicates match a 32-bit word --
+// ---- Helper: count how many of the 43 class predicates match a 32-bit word --
 
 b1: (p: Bool): u8 = p ? u8(1) | u8(0)
 
@@ -34,12 +34,28 @@ pub class_match_count: (word: u32): u8 =
     + b1(is_ls_reg(word))
     + b1(is_ls_pair(word))
     + b1(is_ls_excl(word))
+    + b1(is_simd_three_same(word))
+    + b1(is_simd_two_misc(word))
+    + b1(is_simd_pairwise(word))
+    + b1(is_simd_across(word))
+    + b1(is_simd_copy(word))
+    + b1(is_simd_ext(word))
+    + b1(is_simd_tbl(word))
+    + b1(is_simd_mod_imm(word))
+    + b1(is_simd_shift_imm(word))
+    + b1(is_fp_1src(word))
+    + b1(is_fp_2src(word))
+    + b1(is_fp_cmp(word))
+    + b1(is_fp_int_conv(word))
+    + b1(is_ls_fp_uoff(word))
+    + b1(is_ls_fp_reg(word))
+    + b1(is_ls_fp_pair(word))
 
-// ---- 1. Pairwise disjointness & opcode separation across all 27 classes -----
+// ---- 1. Pairwise disjointness & opcode separation across all 43 classes -----
 
 // For EVERY 32-bit machine word (all 2^32 encodings), at most one of the
-// 27 instruction classes matches: all 351 class pairs are strictly disjoint.
-all_27_classes_pairwise_disjoint: theorem (word: u32) {
+// 43 instruction classes matches: all 903 class pairs are strictly disjoint.
+all_43_classes_pairwise_disjoint: theorem (word: u32) {
   class_match_count(word) <= u8(1)
 }
 
@@ -295,6 +311,183 @@ roundtrip_ls_excl: theorem (sf: u8, o2: u8, is_load: u8, o0: u8, rs: u8, rn: u8,
   !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
 }
 
+// ---- 2b. Encode-decode round-trip theorems for all 16 FP/NEON classes -------
+
+roundtrip_simd_three_same: theorem (q: u8, u: u8, size: u8, rm: u8, opcode: u8, rn: u8, rd: u8) {
+  q1: u8 = q & u8(1)
+  u1: u8 = u & u8(1)
+  sz: u8 = size & u8(3)
+  opc: u8 = opcode & u8(31)
+  valid: Bool =
+    (opc == SIMD3_BITWISE && (u1 == u8(0) || sz == u8(0)))
+      || (opc == SIMD3_ADD_SUB && (sz < u8(3) || q1 == u8(1)))
+      || (opc == SIMD3_CMEQ && u1 == u8(1) && (sz < u8(3) || q1 == u8(1)))
+      || ((opc == SIMD3_UMIN || opc == SIMD3_UMAX) && u1 == u8(1) && sz < u8(3))
+      || ((opc == SIMD3_UQSUB || opc == SIMD3_UQADD) && u1 == u8(1) && (sz < u8(3) || q1 == u8(1)))
+  ins: Insn = Insn.SimdThreeSame(SimdThreeSameOp {
+    q: q1, u: u1, size: sz, rm: rm & u8(31), opcode: opc, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_simd_two_misc: theorem (q: u8, rn: u8, rd: u8) {
+  ins: Insn = Insn.SimdTwoMisc(SimdTwoMiscOp {
+    q: q & u8(1), u: u8(0), size: SIMD_SZ_B, opcode: SIMD2_CNT, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_simd_pairwise: theorem (rn: u8, rd: u8) {
+  ins: Insn = insn_addp_d(rd & u8(31), rn & u8(31))
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_simd_across: theorem (q: u8, u: u8, size: u8, opcode: u8, rn: u8, rd: u8) {
+  q1: u8 = q & u8(1)
+  u1: u8 = u & u8(1)
+  sz: u8 = size & u8(3)
+  opc: u8 = opcode & u8(31)
+  valid: Bool =
+    sz < u8(3) && !(sz == u8(2) && q1 == u8(0))
+      && ((u1 == u8(0) && opc == SIMDA_ADDV)
+        || (u1 == u8(1) && (opc == SIMDA_UMAXV || opc == SIMDA_UMINV || opc == SIMDA_UADDLV)))
+  ins: Insn = Insn.SimdAcross(SimdAcrossOp {
+    q: q1, u: u1, size: sz, opcode: opc, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_simd_copy: theorem (q: u8, imm5: u8, imm4: u8, rn: u8, rd: u8) {
+  q1: u8 = q & u8(1)
+  i5: u8 = imm5 & u8(31)
+  i4: u8 = imm4 & u8(15)
+  is_dup: Bool = i4 == SIMDCOPY_DUP_GEN
+    && (i5 == u8(1) || i5 == u8(2) || i5 == u8(4) || (i5 == u8(8) && q1 == u8(1)))
+  is_umov: Bool = i4 == SIMDCOPY_UMOV
+    && (((i5 & u8(1)) == u8(1) && q1 == u8(0))
+      || ((i5 & u8(3)) == u8(2) && q1 == u8(0))
+      || ((i5 & u8(7)) == u8(4) && q1 == u8(0))
+      || ((i5 & u8(15)) == u8(8) && q1 == u8(1)))
+  is_smov: Bool = i4 == SIMDCOPY_SMOV
+    && ((i5 & u8(1)) == u8(1)
+      || (i5 & u8(3)) == u8(2)
+      || ((i5 & u8(7)) == u8(4) && q1 == u8(1)))
+  ins: Insn = Insn.SimdCopy(SimdCopyOp {
+    q: q1, imm5: i5, imm4: i4, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  !(is_dup || is_umov || is_smov) || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_simd_ext: theorem (q: u8, rm: u8, imm4: u8, rn: u8, rd: u8) {
+  q1: u8 = q & u8(1)
+  i4: u8 = q1 == u8(1) ? (imm4 & u8(15)) | (imm4 & u8(7))
+  ins: Insn = Insn.SimdExt(SimdExtOp {
+    q: q1, rm: rm & u8(31), imm4: i4, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_simd_tbl: theorem (q: u8, rm: u8, rn: u8, rd: u8) {
+  ins: Insn = Insn.SimdTbl(SimdTblOp {
+    q: q & u8(1), rm: rm & u8(31), len: u8(0), rn: rn & u8(31), rd: rd & u8(31)
+  })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_simd_mod_imm: theorem (q: u8, op: u8, cmode: u8, imm8: u8, rd: u8) {
+  op1: u8 = op & u8(1)
+  cm: u8 = cmode & u8(15)
+  valid: Bool = cm == u8(14)
+    || (op1 == u8(0) && ((cm & u8(9)) == u8(0) || (cm & u8(13)) == u8(8) || cm == u8(12) || cm == u8(13)))
+  ins: Insn = Insn.SimdModImm(SimdModImmOp {
+    q: q & u8(1), op: op1, cmode: cm, imm8: imm8, rd: rd & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_simd_shift_imm: theorem (q: u8, u: u8, immh: u8, immb: u8, opcode: u8, rn: u8, rd: u8) {
+  q1: u8 = q & u8(1)
+  u1: u8 = u & u8(1)
+  ih: u8 = immh & u8(15)
+  opc: u8 = opcode & u8(31)
+  valid: Bool = ih != u8(0) && (ih < u8(8) || q1 == u8(1))
+    && (opc == SIMDSH_SHR || (opc == SIMDSH_SHL && u1 == u8(0)))
+  ins: Insn = Insn.SimdShiftImm(SimdShiftImmOp {
+    q: q1, u: u1, immh: ih, immb: immb & u8(7), opcode: opc, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_fp_1src: theorem (ftype: u8, opcode: u8, rn: u8, rd: u8) {
+  ft: u8 = ftype & u8(3)
+  opc: u8 = opcode & u8(63)
+  valid: Bool = ft <= u8(1)
+    && (opc <= FP1_FSQRT || (opc == FP1_FCVT_S && ft == FP_TYPE_D) || (opc == FP1_FCVT_D && ft == FP_TYPE_S))
+  ins: Insn = Insn.Fp1Src(Fp1SrcOp { ftype: ft, opcode: opc, rn: rn & u8(31), rd: rd & u8(31) })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_fp_2src: theorem (ftype: u8, rm: u8, opcode: u8, rn: u8, rd: u8) {
+  ft: u8 = ftype & u8(3)
+  opc: u8 = opcode & u8(15)
+  valid: Bool = ft <= u8(1) && opc <= FP2_FSUB
+  ins: Insn = Insn.Fp2Src(Fp2SrcOp { ftype: ft, rm: rm & u8(31), opcode: opc, rn: rn & u8(31), rd: rd & u8(31) })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_fp_cmp: theorem (ftype: u8, rm: u8, rn: u8, is_zero: u8) {
+  ft: u8 = ftype & u8(1)
+  z1: u8 = is_zero & u8(1)
+  rm1: u8 = z1 == u8(1) ? u8(0) | (rm & u8(31))
+  ins: Insn = Insn.FpCmp(FpCmpOp { ftype: ft, rm: rm1, rn: rn & u8(31), is_zero: z1 })
+  decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_fp_int_conv: theorem (sf: u8, ftype: u8, rmode: u8, opcode: u8, rn: u8, rd: u8) {
+  sf1: u8 = sf & u8(1)
+  ft: u8 = ftype & u8(3)
+  rm1: u8 = rmode & u8(3)
+  opc: u8 = opcode & u8(7)
+  valid: Bool = ft <= u8(1)
+    && ((rm1 == u8(3) && (opc == FPCONV_FCVTZS || opc == FPCONV_FCVTZU))
+      || (rm1 == u8(0) && (opc == FPCONV_SCVTF || opc == FPCONV_UCVTF))
+      || (rm1 == u8(0) && (opc == FPCONV_FMOV_TO_GP || opc == FPCONV_FMOV_TO_FP) && sf1 == ft))
+  ins: Insn = Insn.FpIntConv(FpIntConvOp {
+    sf: sf1, ftype: ft, rmode: rm1, opcode: opc, rn: rn & u8(31), rd: rd & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_ls_fp_uoff: theorem (size: u8, opc: u8, imm12: u16, rn: u8, rt: u8) {
+  sz: u8 = size & u8(3)
+  o: u8 = opc & u8(3)
+  valid: Bool = o <= u8(1) || sz == u8(0)
+  ins: Insn = Insn.LoadStoreFpUoff(LoadStoreFpUoffOp {
+    size: sz, opc: o, imm12: imm12 & u16(0xFFF), rn: rn & u8(31), rt: rt & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_ls_fp_reg: theorem (size: u8, opc: u8, rm: u8, option: u8, scale: u8, rn: u8, rt: u8) {
+  sz: u8 = size & u8(3)
+  o: u8 = opc & u8(3)
+  valid: Bool = o <= u8(1) || sz == u8(0)
+  opt: u8 = (option & u8(7)) | u8(2)
+  ins: Insn = Insn.LoadStoreFpReg(LoadStoreFpRegOp {
+    size: sz, opc: o, rm: rm & u8(31), option: opt, scale: scale & u8(1), rn: rn & u8(31), rt: rt & u8(31)
+  })
+  !valid || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
+roundtrip_ls_fp_pair: theorem (opc: u8, is_load: u8, imm7: u8, rt2: u8, rn: u8, rt: u8) {
+  o: u8 = opc & u8(3)
+  ins: Insn = Insn.LoadStoreFpPair(LoadStoreFpPairOp {
+    opc: o, is_load: is_load & u8(1), imm7: imm7 & u8(127),
+    rt2: rt2 & u8(31), rn: rn & u8(31), rt: rt & u8(31)
+  })
+  o == u8(3) || decode(encode(ins)) == DecodeResult.Ok(ins)
+}
+
 // ---- 3. Condition-code, NZCV flag & register-file algebraic laws ------------
 
 cond_invert_law: theorem (c: u8, f: Flags) {
@@ -447,4 +640,171 @@ step_word_popcount_step: theorem (x: u32) {
   s3: State = step_word_or_keep(s2, u32(0x4B010000))
   want: u32 = x - ((x >> u32(1)) & u32(0x55555555))
   read_w(s3, u8(0)) == want && s3.pc == u64(12)
+}
+
+// ---- 5. Vector register-file, NEON byte/lane, and FP algebraic laws ---------
+
+vreg_write_read_back: theorem (st: State, r: u8, lo: u64, hi: u64) {
+  v: Vec128 = Vec128 { lo: lo, hi: hi }
+  read_v(write_v(st, r, v), r) == v
+}
+
+vreg_write_distinct_preserves: theorem (st: State, r1: u8, r2: u8, lo: u64, hi: u64) {
+  i1: u8 = r1 & u8(31)
+  i2: u8 = r2 & u8(31)
+  v: Vec128 = Vec128 { lo: lo, hi: hi }
+  i1 == i2 || read_v(write_v(st, i1, v), i2) == read_v(st, i2)
+}
+
+vreg_scalar_write_zero_extends: theorem (st: State, r: u8, d: u64, s: u32, b: u8) {
+  vd: Vec128 = Vec128 { lo: d, hi: u64(0) }
+  vs: Vec128 = Vec128 { lo: u64(s), hi: u64(0) }
+  vb: Vec128 = Vec128 { lo: u64(b), hi: u64(0) }
+  read_v(write_d(st, r, d), r) == vd
+    && read_v(write_s(st, r, s), r) == vs
+    && read_v(write_b(st, r, b), r) == vb
+}
+
+neon_cmeq_laws: theorem (lo1: u64, hi1: u64, lo2: u64, hi2: u64) {
+  a: Vec128 = Vec128 { lo: lo1, hi: hi1 }
+  b: Vec128 = Vec128 { lo: lo2, hi: hi2 }
+  ones: Vec128 = Vec128 { lo: u64(0xFFFFFFFFFFFFFFFF), hi: u64(0xFFFFFFFFFFFFFFFF) }
+  eval_vec_cmeq16b(a, a) == ones && eval_vec_cmeq16b(a, b) == eval_vec_cmeq16b(b, a)
+}
+
+neon_umin_laws: theorem (lo1: u64, hi1: u64, lo2: u64, hi2: u64) {
+  a: Vec128 = Vec128 { lo: lo1, hi: hi1 }
+  b: Vec128 = Vec128 { lo: lo2, hi: hi2 }
+  eval_vec_umin16b(a, a) == a && eval_vec_umin16b(a, b) == eval_vec_umin16b(b, a)
+}
+
+neon_uqsub_laws: theorem (lo: u64, hi: u64) {
+  a: Vec128 = Vec128 { lo: lo, hi: hi }
+  z: Vec128 = zero_vec()
+  eval_vec_uqsub16b(a, a) == z
+    && eval_vec_uqsub16b(a, z) == a
+    && eval_vec_uqsub16b(z, a) == z
+}
+
+neon_dup_movi_umov_laws: theorem (imm: u8, x: u64, idx: u8) {
+  eval_vec_dup16b(u32(imm)) == eval_vec_movi16b(imm)
+    && eval_vec_umov_b(eval_vec_movi16b(imm), idx) == u32(imm)
+    && eval_vec_umov_d(eval_vec_dup2d(x), idx) == x
+}
+
+neon_umaxv_uminv_laws: theorem (a: u8, b: u8, c: u8, d: u8) {
+  w32: u32 = u32(a) | (u32(b) << u32(8)) | (u32(c) << u32(16)) | (u32(d) << u32(24))
+  v: Vec128 = eval_vec_dup4s(w32)
+  splat: Vec128 = eval_vec_movi16b(a)
+  mx: u8 = eval_vec_umaxv16b(v)
+  mn: u8 = eval_vec_uminv16b(v)
+  two_halves: Vec128 = Vec128 { lo: eval_vec_movi16b(a).lo, hi: eval_vec_movi16b(b).lo }
+  eval_vec_umaxv16b(splat) == a
+    && eval_vec_uminv16b(splat) == a
+    && eval_vec_umaxv16b(two_halves) == (a > b ? a | b)
+    && eval_vec_uminv16b(two_halves) == (a < b ? a | b)
+    && mn <= mx && a <= mx && b <= mx && c <= mx && d <= mx
+    && mn <= a && mn <= b && mn <= c && mn <= d
+}
+
+encode_fp_and_simd_disjoint_from_int: theorem (rd: u8, rn: u8, rm: u8) {
+  w_fadd: u32 = encode(insn_fadd(FP_TYPE_D, rd & u8(31), rn & u8(31), rm & u8(31)))
+  w_vadd: u32 = encode(insn_vec_add(u8(1), SIMD_SZ_D, rd & u8(31), rn & u8(31), rm & u8(31)))
+  w_ldr_q: u32 = encode(insn_ldr_q_uoff(rd & u8(31), rn & u8(31), u16(0)))
+  is_fp_2src(w_fadd) && !is_fp_1src(w_fadd) && !is_simd_three_same(w_fadd) && !is_add_sub_reg(w_fadd)
+    && is_simd_three_same(w_vadd) && !is_fp_2src(w_vadd) && !is_add_sub_reg(w_vadd)
+    && is_ls_fp_uoff(w_ldr_q) && !is_ls_uoff(w_ldr_q)
+}
+
+neon_ext_laws: theorem (lo1: u64, hi1: u64, lo2: u64, hi2: u64, k: u8) {
+  a: Vec128 = Vec128 { lo: lo1, hi: hi1 }
+  b: Vec128 = Vec128 { lo: lo2, hi: hi2 }
+  mid: Vec128 = Vec128 { lo: a.hi, hi: b.lo }
+  k4: u8 = k & u8(15)
+  inv: u8 = (u8(16) - k4) & u8(15)
+  eval_vec_ext16b(a, b, u8(0)) == a
+    && eval_vec_ext16b(a, b, u8(8)) == mid
+    && eval_vec_ext16b(eval_vec_ext16b(a, a, k4), eval_vec_ext16b(a, a, k4), inv) == a
+}
+
+neon_shift_imm_laws: theorem (x: u8, sh: u8) {
+  sh8: u8 = (sh & u8(7)) + u8(1)
+  eval_ushr_u8(x, u8(8)) == u8(0)
+    && eval_sshr_u8(x, u8(8)) == ((x >> u8(7)) == u8(1) ? u8(0xFF) | u8(0))
+    && eval_vec_ushr16b(eval_vec_movi16b(x), sh8) == eval_vec_movi16b(eval_ushr_u8(x, sh8))
+    && eval_vec_sshr16b(eval_vec_movi16b(x), sh8) == eval_vec_movi16b(eval_sshr_u8(x, sh8))
+}
+
+neon_tbl_laws: theorem (lo: u64, hi: u64, idx: u8) {
+  tbl: Vec128 = Vec128 { lo: lo, hi: hi }
+  id_idx: Vec128 = Vec128 { lo: u64(0x0706050403020100), hi: u64(0x0F0E0D0C0B0A0908) }
+  eval_vec_tbl16b(tbl, id_idx) == tbl
+    && (idx < u8(16) || tbl_lookup_byte(tbl, idx) == u8(0))
+}
+
+neon_cnt8_laws: theorem (x: u8) {
+  eval_cnt8(x) <= u8(8) && (eval_cnt8(x) + eval_cnt8(x ^ u8(0xFF)) == u8(8))
+}
+
+fp_fabs_fneg_laws: theorem (x64: u64, x32: u32) {
+  eval_fneg64(eval_fneg64(x64)) == x64
+    && eval_fabs64(eval_fneg64(x64)) == eval_fabs64(x64)
+    && eval_fabs64(eval_fabs64(x64)) == eval_fabs64(x64)
+    && eval_fneg32(eval_fneg32(x32)) == x32
+    && eval_fabs32(eval_fneg32(x32)) == eval_fabs32(x32)
+}
+
+fp_fcmp_ieee_laws: theorem (a: u64, b: u64) {
+  z_eq: Flags = eval_fcmp64(u64(0), u64(0x8000000000000000))
+  nan_f: Flags = eval_fcmp64(u64(0x7FF8000000000000), b)
+  f_ab: Flags = eval_fcmp64(a, b)
+  f_ba: Flags = eval_fcmp64(b, a)
+  cond_holds(COND_EQ, z_eq)
+    && !cond_holds(COND_VS, z_eq)
+    && cond_holds(COND_VS, nan_f)
+    && !cond_holds(COND_EQ, nan_f)
+    && cond_holds(COND_VS, f_ab) == cond_holds(COND_VS, f_ba)
+    && cond_holds(COND_EQ, f_ab) == cond_holds(COND_EQ, f_ba)
+}
+
+// ---- 6. Decoded-word E4b NEON & FP multi-instruction theorems ---------------
+
+// Literal encoded A64 NEON scalar pairwise add + FP-to-GP move:
+//   0x5EF1B800 = addp d0, v0.2d
+//   0x9E660000 = fmov x0, d0
+step_word_neon_addp2d: theorem (lo: u64, hi: u64) {
+  s0: State = write_v(zero_state(), u8(0), Vec128 { lo: lo, hi: hi })
+  s1: State = step_word_or_keep(s0, u32(0x5EF1B800))
+  s2: State = step_word_or_keep(s1, u32(0x9E660000))
+  read_x(s2, u8(0)) == (lo + hi) && read_v(s2, u8(0)).hi == u64(0) && s2.pc == u64(8)
+}
+
+// Literal encoded A64 NEON dup + vector add + addp + fmov:
+//   0x4E080C00 = dup  v0.2d, x0
+//   0x4E080C21 = dup  v1.2d, x1
+//   0x4EE18400 = add  v0.2d, v0.2d, v1.2d
+//   0x5EF1B800 = addp d0, v0.2d
+//   0x9E660000 = fmov x0, d0
+step_word_neon_dup_add_addp: theorem (a: u64, b: u64) {
+  s0: State = write_x(write_x(zero_state(), u8(0), a), u8(1), b)
+  s1: State = step_word_or_keep(s0, u32(0x4E080C00))
+  s2: State = step_word_or_keep(s1, u32(0x4E080C21))
+  s3: State = step_word_or_keep(s2, u32(0x4EE18400))
+  s4: State = step_word_or_keep(s3, u32(0x5EF1B800))
+  s5: State = step_word_or_keep(s4, u32(0x9E660000))
+  read_x(s5, u8(0)) == ((a + b) + (a + b)) && s5.pc == u64(20)
+}
+
+// Literal encoded A64 FP bit-sign sequence:
+//   0x9E670000 = fmov d0, x0
+//   0x1E60C000 = fabs d0, d0
+//   0x1E614000 = fneg d0, d0
+//   0x9E660000 = fmov x0, d0
+step_word_fp_neg_abs: theorem (x: u64) {
+  s0: State = write_x(zero_state(), u8(0), x)
+  s1: State = step_word_or_keep(s0, u32(0x9E670000))
+  s2: State = step_word_or_keep(s1, u32(0x1E60C000))
+  s3: State = step_word_or_keep(s2, u32(0x1E614000))
+  s4: State = step_word_or_keep(s3, u32(0x9E660000))
+  read_x(s4, u8(0)) == (x | u64(0x8000000000000000)) && s4.pc == u64(16)
 }
