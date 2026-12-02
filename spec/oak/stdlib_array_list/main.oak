@@ -1,0 +1,212 @@
+// The bounded ArrayList laws (spec/lean/Oak/Stdlib/ArrayListLaws.lean) as
+// native Oak theorems over stdlib/array_list.oak: push/pop LIFO round trips,
+// get/set preservation, ordered insert/remove shifting, O(1) swap_remove,
+// clear reset, and atomic Full/Empty/OutOfBounds rejection frames.
+package main
+import("array_list")
+
+ok_u32: (r: Result[u32, array_list.Error], want: u32): Bool = r ? | .Ok(v) => v == want | .Err(e) => false
+ok_u8: (r: Result[u8, array_list.Error], want: u8): Bool = r ? | .Ok(v) => v == want | .Err(e) => false
+is_full_u32: (r: Result[u32, array_list.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => (e ? | .Full => true | _ => false)
+is_oob_u32: (r: Result[u32, array_list.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => (e ? | .OutOfBounds => true | _ => false)
+is_empty_u8: (r: Result[u8, array_list.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => (e ? | .Empty => true | _ => false)
+is_oob_u8: (r: Result[u8, array_list.Error]): Bool = r ? | .Ok(v) => false | .Err(e) => (e ? | .OutOfBounds => true | _ => false)
+
+// ---- Push, get, set, and pop LIFO round trips -------------------------------
+
+push_get_roundtrip: theorem (x: u8) {
+  cur: [1]array_list.Cursor
+  store: [4]u8
+  p: Result[u32, array_list.Error] = array_list.push(span(&cur), span(&store), x)
+  g: Result[u8, array_list.Error] = array_list.get(span(&cur), view(&store), u32(0))
+  ok_u32(p, u32(0)) && ok_u8(g, x) && cur[0].length == u32(1)
+}
+
+push_pop_lifo_roundtrip: theorem (a: u8, b: u8) {
+  cur: [1]array_list.Cursor
+  store: [4]u8
+  p0: Result[u32, array_list.Error] = array_list.push(span(&cur), span(&store), a)
+  p1: Result[u32, array_list.Error] = array_list.push(span(&cur), span(&store), b)
+  r1: Result[u8, array_list.Error] = array_list.pop(span(&cur), span(&store))
+  r0: Result[u8, array_list.Error] = array_list.pop(span(&cur), span(&store))
+  ok_u32(p0, u32(0)) && ok_u32(p1, u32(1)) &&
+    ok_u8(r1, b) && ok_u8(r0, a) && cur[0].length == u32(0)
+}
+
+set_returns_previous_and_updates_slot: theorem (a: u8, b: u8, c: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(2)
+  store: [2]u8 = [2]u8{ a, b }
+  old: Result[u8, array_list.Error] = array_list.set(span(&cur), span(&store), u32(0), c)
+  g0: Result[u8, array_list.Error] = array_list.get(span(&cur), view(&store), u32(0))
+  g1: Result[u8, array_list.Error] = array_list.get(span(&cur), view(&store), u32(1))
+  ok_u8(old, a) && ok_u8(g0, c) && ok_u8(g1, b) && cur[0].length == u32(2)
+}
+
+push_set_pop_u32_elements: theorem (a: u32, b: u32) {
+  cur: [1]array_list.Cursor
+  store: [2]u32
+  p: Result[u32, array_list.Error] = array_list.push(span(&cur), span(&store), a)
+  s: Result[u32, array_list.Error] = array_list.set(span(&cur), span(&store), u32(0), b)
+  r: Result[u32, array_list.Error] = array_list.pop(span(&cur), span(&store))
+  ok_u32(p, u32(0)) && ok_u32(s, a) && ok_u32(r, b) && cur[0].length == u32(0)
+}
+
+clear_then_push_reuses_slot_zero: theorem (a: u32, b: u32) {
+  cur: [1]array_list.Cursor
+  store: [2]u32
+  p0: Result[u32, array_list.Error] = array_list.push(span(&cur), span(&store), a)
+  array_list.clear(span(&cur), u32(2))
+  p1: Result[u32, array_list.Error] = array_list.push(span(&cur), span(&store), b)
+  g0: Result[u32, array_list.Error] = array_list.get(span(&cur), view(&store), u32(0))
+  ok_u32(p0, u32(0)) && ok_u32(p1, u32(0)) && ok_u32(g0, b) && cur[0].length == u32(1)
+}
+
+// ---- Ordered insert, ordered remove, and O(1) swap_remove -------------------
+
+insert_front_shifts_right: theorem (a: u8, b: u8, x: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(2)
+  store: [3]u8 = [3]u8{ a, b, u8(0) }
+  ins: Result[u32, array_list.Error] = array_list.insert(span(&cur), span(&store), u32(0), x)
+  ok_u32(ins, u32(0)) && cur[0].length == u32(3) &&
+    store[0] == x && store[1] == a && store[2] == b
+}
+
+insert_middle_preserves_order: theorem (a: u8, b: u8, c: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(2)
+  store: [3]u8 = [3]u8{ a, c, u8(0) }
+  ins: Result[u32, array_list.Error] = array_list.insert(span(&cur), span(&store), u32(1), b)
+  ok_u32(ins, u32(1)) && cur[0].length == u32(3) &&
+    store[0] == a && store[1] == b && store[2] == c
+}
+
+insert_at_end_matches_push: theorem (a: u8, b: u8, x: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(2)
+  store: [3]u8 = [3]u8{ a, b, u8(0) }
+  ins: Result[u32, array_list.Error] = array_list.insert(span(&cur), span(&store), u32(2), x)
+  ok_u32(ins, u32(2)) && cur[0].length == u32(3) &&
+    store[0] == a && store[1] == b && store[2] == x
+}
+
+remove_front_shifts_left: theorem (a: u8, b: u8, c: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(3)
+  store: [3]u8 = [3]u8{ a, b, c }
+  rem: Result[u8, array_list.Error] = array_list.remove(span(&cur), span(&store), u32(0))
+  ok_u8(rem, a) && cur[0].length == u32(2) && store[0] == b && store[1] == c
+}
+
+remove_middle_shifts_tail: theorem (a: u8, b: u8, c: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(3)
+  store: [3]u8 = [3]u8{ a, b, c }
+  rem: Result[u8, array_list.Error] = array_list.remove(span(&cur), span(&store), u32(1))
+  ok_u8(rem, b) && cur[0].length == u32(2) && store[0] == a && store[1] == c
+}
+
+swap_remove_first_moves_last: theorem (a: u8, b: u8, c: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(3)
+  store: [3]u8 = [3]u8{ a, b, c }
+  rem: Result[u8, array_list.Error] = array_list.swap_remove(span(&cur), span(&store), u32(0))
+  ok_u8(rem, a) && cur[0].length == u32(2) && store[0] == c && store[1] == b
+}
+
+swap_remove_last_matches_pop: theorem (a: u8, b: u8, c: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(3)
+  store: [3]u8 = [3]u8{ a, b, c }
+  rem: Result[u8, array_list.Error] = array_list.swap_remove(span(&cur), span(&store), u32(2))
+  ok_u8(rem, c) && cur[0].length == u32(2) && store[0] == a && store[1] == b
+}
+
+clear_resets_length_only: theorem (length: u32, capacity: u32) {
+  length <= capacity ? {
+    cur: [1]array_list.Cursor
+    cur[0].length = length
+    array_list.clear(span(&cur), capacity)
+    cur[0].length == u32(0)
+  } | true
+}
+
+// ---- Failure atomicity (Full, Empty, OutOfBounds) ---------------------------
+
+push_full_atomic: theorem (s0: u8, x: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(1)
+  store: [1]u8 = [1]u8{ s0 }
+  r: Result[u32, array_list.Error] = array_list.push(span(&cur), span(&store), x)
+  is_full_u32(r) && cur[0].length == u32(1) && store[0] == s0
+}
+
+pop_empty_atomic: theorem (s0: u8, s1: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(0)
+  store: [2]u8 = [2]u8{ s0, s1 }
+  r: Result[u8, array_list.Error] = array_list.pop(span(&cur), span(&store))
+  is_empty_u8(r) && cur[0].length == u32(0) && store[0] == s0 && store[1] == s1
+}
+
+get_oob_rejected: theorem (length: u32, index: u32, s0: u8, s1: u8) {
+  length <= u32(2) && index >= length ? {
+    cur: [1]array_list.Cursor
+    cur[0].length = length
+    store: [2]u8 = [2]u8{ s0, s1 }
+    r: Result[u8, array_list.Error] = array_list.get(span(&cur), view(&store), index)
+    is_oob_u8(r) && cur[0].length == length
+  } | true
+}
+
+set_oob_atomic: theorem (length: u32, index: u32, s0: u8, s1: u8, x: u8) {
+  length <= u32(2) && index >= length ? {
+    cur: [1]array_list.Cursor
+    cur[0].length = length
+    store: [2]u8 = [2]u8{ s0, s1 }
+    r: Result[u8, array_list.Error] = array_list.set(span(&cur), span(&store), index, x)
+    is_oob_u8(r) && cur[0].length == length && store[0] == s0 && store[1] == s1
+  } | true
+}
+
+insert_oob_precedes_full_atomic: theorem (index: u8, s0: u8) {
+  index > u8(1) ? {
+    cur: [1]array_list.Cursor
+    cur[0].length = u32(1)
+    store: [1]u8 = [1]u8{ s0 }
+    r: Result[u32, array_list.Error] = array_list.insert(span(&cur), span(&store), u32(index), u8(99))
+    is_oob_u32(r) && cur[0].length == u32(1) && store[0] == s0
+  } | true
+}
+
+insert_full_atomic: theorem (s0: u8, x: u8) {
+  cur: [1]array_list.Cursor
+  cur[0].length = u32(1)
+  store: [1]u8 = [1]u8{ s0 }
+  r0: Result[u32, array_list.Error] = array_list.insert(span(&cur), span(&store), u32(0), x)
+  r1: Result[u32, array_list.Error] = array_list.insert(span(&cur), span(&store), u32(1), x)
+  is_full_u32(r0) && is_full_u32(r1) && cur[0].length == u32(1) && store[0] == s0
+}
+
+remove_oob_atomic: theorem (index: u32, s0: u8, s1: u8) {
+  index >= u32(1) ? {
+    cur: [1]array_list.Cursor
+    cur[0].length = u32(1)
+    store: [2]u8 = [2]u8{ s0, s1 }
+    r: Result[u8, array_list.Error] = array_list.remove(span(&cur), span(&store), index)
+    is_oob_u8(r) && cur[0].length == u32(1) && store[0] == s0 && store[1] == s1
+  } | true
+}
+
+swap_remove_oob_atomic: theorem (length: u32, index: u32, s0: u8, s1: u8) {
+  length <= u32(2) && index >= length ? {
+    cur: [1]array_list.Cursor
+    cur[0].length = length
+    store: [2]u8 = [2]u8{ s0, s1 }
+    r: Result[u8, array_list.Error] = array_list.swap_remove(span(&cur), span(&store), index)
+    is_oob_u8(r) && cur[0].length == length && store[0] == s0 && store[1] == s1
+  } | true
+}
+
+main: (): i32 = 0

@@ -5,34 +5,56 @@ import (
 	"testing"
 )
 
-// TestWave7FixedArrayLengthExceedsU32 verifies G12 / Q29: fixed-array length
-// literals exceeding math.MaxUint32 (e.g. `[4294967296]u8`) are refused at
-// check/vet time with OAK-R0306 rather than passing vet and failing in C.
+// TestWave7FixedArrayLengthExceedsU32 verifies docs/spec/90-backend.md §6d:
+// on a 64-bit target, a plain `[4294967296]u8` declaration passes check/vet
+// without OAK-R0306, while expressions needing a u32 length (`len`, `view`,
+// `span`) are refused with OAK-R0307.
 func TestWave7FixedArrayLengthExceedsU32(t *testing.T) {
+	t.Run("plain declaration accepted without OAK-R0306", func(t *testing.T) {
+		source := `main: (): i32 {
+  a: [4294967296]u8
+  0
+}
+`
+		if _, err := New().WithSource("longdecl.oak", source).WithTarget(wideTarget).WithCodegenChecks().Check().Get(); err != nil {
+			t.Fatalf("expected plain [4294967296]u8 declaration to pass check on 64-bit target, got: %v", err)
+		}
+	})
+
 	cases := []struct {
 		name   string
 		source string
 	}{
 		{
-			name: "local array",
-			source: `main: (): i32 {
-  a: [4294967296]u8
-  0
-}
+			name: "len of long array",
+			source: `count: (a: [4294967296]u8): u32 = len(a)
+main: (): i32 = 0
 `,
 		},
 		{
-			name: "record field",
-			source: `Huge: type = struct { buf: [4294967296]u8 }
+			name: "view of long array",
+			source: `count: (a: [4294967296]u8): u32 = len(view(&a))
+main: (): i32 = 0
+`,
+		},
+		{
+			name: "span of long array",
+			source: `count: (a: [4294967296]u8): u32 {
+  b: [4294967296]u8 = a
+  len(span(&b))
+}
 main: (): i32 = 0
 `,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := New().WithSource("oversize.oak", tc.source).WithCodegenChecks().Check().Get()
-			if err == nil || !strings.Contains(err.Error(), CodeTypeSize) {
-				t.Fatalf("expected %s for oversize array length, got: %v", CodeTypeSize, err)
+			_, err := New().WithSource("oversize.oak", tc.source).WithTarget(wideTarget).WithCodegenChecks().Check().Get()
+			if err == nil || !strings.Contains(err.Error(), CodeArrayLength) {
+				t.Fatalf("expected %s for u32 length on [4294967296]u8, got: %v", CodeArrayLength, err)
+			}
+			if strings.Contains(err.Error(), CodeTypeSize) {
+				t.Fatalf("unexpected %s alongside %s: %v", CodeTypeSize, CodeArrayLength, err)
 			}
 		})
 	}
@@ -161,14 +183,15 @@ main: (): i32 = work[i32](0)
 }
 
 // TestWave7FluentBuilderWithMixedImportsAndUnusedImportCheck verifies
-// stdlib-text 3:
-//  1. `import(std)` alongside `import("host")` resolves fluent text builder
-//     calls to flat std declarations cleanly and executes.
+// stdlib-text 3 / Q68:
+//  1. `import(std)` alongside `import("host")` without `import("strings")`
+//     refuses fluent text builder calls with CodeSugarImport naming
+//     `import("strings")`.
 //  2. Qualified `import("strings")` referenced only via fluent calls is marked
 //     used so OAK-M0107 does not falsely reject it.
 //  3. An unresolved fluent call produces a coded, located diagnostic.
 func TestWave7FluentBuilderWithMixedImportsAndUnusedImportCheck(t *testing.T) {
-	t.Run("import std plus import host executes", func(t *testing.T) {
+	t.Run("import std plus import host without import strings refuses with CodeSugarImport", func(t *testing.T) {
 		dir := writeModule(t, map[string]string{
 			"oak.mod": "module example.org/fluentmix\noak 0.1.0\n",
 			"main.oak": `package main
@@ -185,27 +208,30 @@ main: (): i32 {
 }
 `,
 		})
-		comp := New().WithPackageDir(dir)
-		if _, err := comp.EmitC().Get(); err != nil {
-			t.Fatalf("EmitC failed for import(std) + import(\"host\") fluent builder: %v", err)
-		}
-		if _, status, abnormal := buildAndRunFrom(t, "fluentmix", comp); abnormal || status != 0 {
-			t.Fatalf("compiled mixed fluent builder exited %d (abnormal=%v), want 0", status, abnormal)
+		_, err := New().WithPackageDir(dir).Check().Get()
+		if err == nil || !strings.Contains(err.Error(), CodeSugarImport) || !strings.Contains(err.Error(), `import("strings")`) {
+			t.Fatalf("expected %s naming import(\"strings\"), got: %v", CodeSugarImport, err)
 		}
 	})
 
 	t.Run("qualified import strings used only via fluent call not OAK-M0107", func(t *testing.T) {
 		dir := writeModule(t, map[string]string{
 			"oak.mod": "module example.org/fluentqual\noak 0.1.0\n",
+			"helper/helper.oak": `package helper
+
+import("strings")
+
+pub start: (): strings.TextBuilder = strings.text_builder()
+`,
 			"main.oak": `package main
 
+import("example.org/fluentqual/helper")
 import("strings")
 
 main: (): i32 {
   storage: [64]u8
   dst: [*]u8 = span(&storage)
-  b: strings.TextBuilder = strings.text_builder()
-  res: Result[u32, strings.TextError] = b.append_text(dst, str_bytes("hi")).finish_text()
+  res := helper.start().append_text(dst, str_bytes("hi")).finish_text()
   res ? | .Ok(n) => { n == u32(2) ? 0 | 1 } | .Err(_) => 2
 }
 `,
