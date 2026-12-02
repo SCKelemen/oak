@@ -12,12 +12,23 @@ var checkObserver atomic.Pointer[func(fn *Function, admitted bool)]
 // candidate of the native lane's search, and every instruction realization
 // it proposes, before the verifier sees any of them.
 //
-// It only reads. No finding and no verdict depends on an observer, and
-// nothing in a build sets one: the instruction census does
+// The observer is handed the function the verifier and the encoder read
+// next, not a copy of it. It must only read it: it must not modify fn or
+// anything fn refers to, and it must not keep fn or a part of it after it
+// returns. No finding and no verdict depends on an observer.
+//
+// Nothing in a build sets one. Only tests do: the instruction census
 // (asm/census/README.md), to list the instruction forms the lane emits.
+// TestNoBuildObservesChecked holds that no file of the module outside its
+// tests calls this function, and the census's TestObserverChangesNoBuild
+// that a build is the same bytes with the census's observer installed.
+//
 // There is one observer at a time, and it is called from the goroutines
-// that check, several at once.
+// that check, several at once. The function returned removes the observer
+// it was returned for and no other: called after a later ObserveChecked,
+// it leaves the later observer in place.
 func ObserveChecked(observe func(fn *Function, admitted bool)) (stop func()) {
-	checkObserver.Store(&observe)
-	return func() { checkObserver.Store(nil) }
+	installed := &observe
+	checkObserver.Store(installed)
+	return func() { checkObserver.CompareAndSwap(installed, nil) }
 }
