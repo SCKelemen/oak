@@ -668,8 +668,13 @@ A literal bound to a local moves to its use only if every name it reads
 finds there what it found at the binding, and the one mention is of that
 local; a binder in between that is spelled like one of those names (an
 arm's, a quantifier's, another literal's, a function declared there) is
-given a spelling of the compiler's first. Two limits remain, both
-refusals under `OAK-T0401`: a literal that stands in a lifted literal is
+given a spelling of the compiler's first. The callee, the functions it
+forwards its parameter to and the calls through that parameter are found
+by scope as well: a literal passed, or forwarded, to a function declared
+in a body is outside the shape whatever the package declares under that
+function's name, and in the callee a name spelled like the parameter
+under a declaration of the callee's own is not a call through it. Two
+limits remain, both refusals under `OAK-T0401`: a literal that stands in a lifted literal is
 not specialized again, and which names a literal captures is read from
 their spelling, so a literal that reads a parameter `j` and binds a `j` of
 its own in an arm is not taken to capture it.
