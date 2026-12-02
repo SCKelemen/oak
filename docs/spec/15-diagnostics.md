@@ -1157,6 +1157,29 @@ reported with the types they cannot lay out (`90-backend.md` §5).
 | accepted, or `OAK-T1002` at a pattern | `OAK-T1107` | A checked form in a program that declares no `Result` or no `Overflow`. A form whose value was matched was `ADT type Result not found` at the pattern; one whose value was discarded passed `oak vet` and stopped in the C compiler on a marker. |
 | accepted | `OAK-T0902`, for the compiled lanes, in the `layout` phase | A type declared as its own name, `Overflow: type = Overflow`. The C compiler stopped on a typedef of the type to itself. The checker, a session and `oak prove` keep a program that declares it, as they did; what the form is, is not settled. |
 
+### 2026-12-01: a name means what is in scope where it is written
+
+A declaration of a package is in scope in the whole package
+(`83-modules.md` §2), and a name in a function declared inside a body
+means what it meant where the function is declared (`10-syntax.md` §3),
+for a generic function as for one that is not (`20-types.md` §11.2). The
+programs below were refused, or accepted with another meaning; a call of
+a constrained generic function from above its declaration, which was
+accepted and stopped in the C compiler, builds and has no row.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0101`, `OAK-T0000` | accepted | An interface declared below a generic function that names it as a constraint (`OAK-T0101`), or below a call of that function (`constraint requirement ... not found`, under the fallback code). |
+| `OAK-T0000` | accepted | A function with a region parameter declared inside a body, `same[R]: (w: View[Rec, R]): View[Rec, R]` (`cannot infer type parameter R`, under the fallback code): the region is erased as it is at package level (`50-borrowing.md` §8c). |
+| `OAK-B0109` | accepted | A function declared inside a body that returns a borrow of its parameter, in a region its signature names or elides: it has the contract a function of the package has. |
+| `OAK-T1001` | `OAK-T0401`, for the compiled lanes | A generic function declared inside a body reads a binding of the function around it (`60-effects-allocation.md` §11). Every command refused it for an undefined name. A session and `oak prove` run it, as they run the function that is not generic. |
+| accepted | `OAK-T0401`, for the compiled lanes | The same function when nothing calls it: its body was not read. |
+| `OAK-T1001` | accepted | A generic function declared inside a body calls a function declared before it in that body. |
+| accepted | `OAK-T1001` | A generic function declared inside a body names a generic function that the body declares after it, where the package has none of that name. Its instance called the later declaration; the function that is not generic was refused as it is now. |
+| `OAK-T0401` | accepted | A function declared inside a body, or a function literal, reads a member `p.x` beside a binding `x` of the function around it: the label after a dot reads no binding. |
+| accepted | `OAK-D0101` | A recursion that goes through a function of the package which a function of a body calls by a name the body declares after it (`85-discipline.md` §2): the call was read as a call of the body's declaration, and the recursion was not seen. |
+| `OAK-T0401`, for the compiled lanes | accepted | A function declared inside a body calls an extern binding declared before it in that body: the binding is the foreign function for the rest of its block, and a function to what follows it (`10-syntax.md` §3). |
+
 ### 2026-12-01: codes for the fallback diagnostics programs meet most
 
 Most of the fallback diagnostics `oak vet` printed over the programs of

@@ -836,10 +836,39 @@ func (tc *TypeChecker) checkExternFunction(stmt *ast.FunctionStatement) {
 		tc.externFunctions = make(map[string]bool)
 	}
 	tc.externFunctions[stmt.Name.Value] = true
-	tc.env.Set(stmt.Name.Value, Generalize(&FunctionType{
+	binding := Generalize(&FunctionType{
 		Parameters: paramTypes,
 		ReturnType: returnType,
-	}, tc.env))
+	}, tc.env)
+	tc.env.Set(stmt.Name.Value, binding)
+	if tc.externBindings == nil {
+		tc.externBindings = make(map[*TypeScheme]bool)
+	}
+	tc.externBindings[binding] = true
+	if tc.insideBody() {
+		// An extern binding declared inside a body is a function to what
+		// follows it there, as a function declared there is: one that
+		// names it reads no binding of the body
+		// (typechecker/closures.go). It was a value the body holds, so a
+		// function declared after it that called it was refused for a
+		// capture where code is generated (OAK-T0401).
+		tc.noteDeclaredFunction(binding)
+	}
+}
+
+// externInScope reports whether a name stands for an extern binding where
+// the checker is: the binding in scope under the name is one. The names
+// of the extern bindings were asked alone, and a function declared inside
+// a body may hide an extern binding of the package, as an extern binding
+// declared inside a body may hide a function of the package
+// (docs/spec/10-syntax.md section 3): the call of the one was read as a
+// call of the other.
+func (tc *TypeChecker) externInScope(name string) bool {
+	if !tc.externFunctions[name] {
+		return false
+	}
+	binding, bound := tc.env.Get(name)
+	return bound && tc.externBindings[binding]
 }
 
 // boundaryValue reports whether a type may be an extern binding's parameter

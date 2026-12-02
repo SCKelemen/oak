@@ -1,0 +1,17 @@
+// A span over a list literal selects storage of the literal's own, and every
+// copy of the span selects the same elements (docs/spec/10-syntax.md section
+// 2c): the store `put` makes through the span it was handed is read through
+// the binding, and the built program gives 9. An interpreter that copies the
+// literal at the call reads 2, which is what this claims.
+// theorem: wrong
+// go: refuted
+// probe: fixes/probes/batch8/literal-span/passed.oak
+put: (s: [*]u8) {
+  s[1] = u8(9)
+}
+f: (): u8 {
+  t: [*]u8 = [1, 2, 3]
+  put(t)
+  t[1]
+}
+wrong: theorem () { f() == u8(2) }

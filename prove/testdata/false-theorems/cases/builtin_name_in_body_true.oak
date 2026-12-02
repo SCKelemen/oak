@@ -1,0 +1,15 @@
+// A function declared inside a body under the name of a builtin is the one
+// its name calls there (docs/spec/83-modules.md section 3.4): `uses` calls
+// the `len` it declares, which gives 99. A compiler that takes the call
+// for the builtin has the array's length, 3, and refutes this.
+// theorem: calls_the_declared
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/local-generics/builtin_len.oak
+uses: (): u32 {
+  len: (x: [3]u8): u32 = u32(99)
+  a: [3]u8 = [1, 2, 3]
+  len(a)
+}
+
+calls_the_declared: theorem () { uses() == u32(99) }

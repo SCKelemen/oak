@@ -1,0 +1,23 @@
+// A name in a function declared inside a body means what it meant where
+// the function is declared: `use` stands above the body's `pick`, so it
+// calls the package's, and `main` returns 42. The checker and the
+// backends read it so. The interpreter bound the body's `pick` in the
+// scope `use` was declared in, and `use` read that scope when it ran: a
+// session returned 2, and `oak prove` decided against the built program.
+// finding: library-language-requests-2026-11 D38
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided run_calls_the_function_of_the_package
+pick: (x: u32, y: u32): u32 = x
+
+run: (): u32 {
+  use: (a: u32, b: u32): u32 = pick(a, b)
+  pick: (x: u32, y: u32): u32 = y
+  use(u32(42), u32(2)) + pick(u32(1), u32(0))
+}
+
+run_calls_the_function_of_the_package: theorem () { run() == u32(42) }
+
+main: (): i32 = i32_bits_u32(run())

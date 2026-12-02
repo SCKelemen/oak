@@ -41,6 +41,11 @@ type RegionRecord struct {
 type regionInfo struct {
 	functions map[string]RegionSignature
 	records   map[string]RegionRecord
+	// local holds the region structure of a function declared inside a
+	// body, by its declaration: its name is its body's
+	// (docs/spec/10-syntax.md section 3), and two bodies may each declare
+	// a function of one name.
+	local map[*ast.FunctionStatement]RegionSignature
 }
 
 // RegionSignature reports a function's declared region structure.
@@ -50,6 +55,17 @@ func (e *TypeEnvironment) RegionSignature(name string) (RegionSignature, bool) {
 		return RegionSignature{}, false
 	}
 	sig, ok := info.regions.functions[name]
+	return sig, ok
+}
+
+// LocalRegionSignature reports the declared region structure of a
+// function declared inside a body.
+func (e *TypeEnvironment) LocalRegionSignature(fn *ast.FunctionStatement) (RegionSignature, bool) {
+	info := e.borrowMetadata()
+	if info == nil || info.regions == nil {
+		return RegionSignature{}, false
+	}
+	sig, ok := info.regions.local[fn]
 	return sig, ok
 }
 
@@ -81,6 +97,28 @@ func (tc *TypeChecker) copyRegionSignature(template, specialized string) {
 	info := tc.regions()
 	if sig, ok := info.functions[template]; ok {
 		info.functions[specialized] = sig
+	}
+}
+
+// nameLocalRegionSignature keeps the regions of a template declared inside
+// a body under the name the checker knows the template by, which is where
+// a specialization finds them (copyRegionSignature).
+func (tc *TypeChecker) nameLocalRegionSignature(declaration *ast.FunctionStatement, template string) {
+	info := tc.regions()
+	if sig, ok := info.local[declaration]; ok {
+		info.functions[template] = sig
+	}
+}
+
+// copyLocalRegionSignature gives an instance that is a function of a body
+// its template's regions, by its declaration.
+func (tc *TypeChecker) copyLocalRegionSignature(template string, instance *ast.FunctionStatement) {
+	info := tc.regions()
+	if sig, ok := info.functions[template]; ok {
+		if info.local == nil {
+			info.local = make(map[*ast.FunctionStatement]RegionSignature)
+		}
+		info.local[instance] = sig
 	}
 }
 
@@ -124,8 +162,38 @@ func (tc *TypeChecker) eraseRegions(program *ast.Program) {
 	}
 	for _, stmt := range program.Statements {
 		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Name != nil && fn.Receiver == nil && len(fn.TypeParams) > 0 {
-			tc.eraseFunctionRegions(fn, info)
+			if sig, erased := tc.eraseFunctionRegions(fn, info); erased {
+				info.functions[fn.Name.Value] = sig
+			}
 		}
+	}
+}
+
+// eraseLocalFunctionRegions erases the region parameters of a function
+// declared inside a body, where the checker meets the declaration, and
+// keeps their structure by the declaration, since the name is the body's.
+//
+// A function declared inside a body carries a region as one of the
+// package does (docs/spec/50-borrowing.md section 8c gives a region to a
+// function, docs/spec/10-syntax.md section 3 makes the declaration one).
+// Only the functions of the package were visited, so
+// `same[R]: (w: View[Rec, R]): View[Rec, R]` in a body kept `R` as a type
+// parameter, which no argument determines: every call was "cannot infer
+// type parameter R". The declaration stands before every use of its name,
+// so nothing has read the signature when it is rewritten here.
+func (tc *TypeChecker) eraseLocalFunctionRegions(fn *ast.FunctionStatement) {
+	if fn == nil || fn.Name == nil || fn.Receiver != nil || len(fn.TypeParams) == 0 {
+		return
+	}
+	info := tc.regions()
+	if _, erased := info.local[fn]; erased {
+		return
+	}
+	if sig, erased := tc.eraseFunctionRegions(fn, info); erased {
+		if info.local == nil {
+			info.local = make(map[*ast.FunctionStatement]RegionSignature)
+		}
+		info.local[fn] = sig
 	}
 }
 
@@ -378,10 +446,10 @@ func (tc *TypeChecker) eraseRecordRegions(adt *ast.ADTType, recordLit *ast.Recor
 	return true
 }
 
-// eraseFunctionRegions erases a function's region parameters and records
-// its signature; local declarations in the body that spell a region are
-// rewritten too.
-func (tc *TypeChecker) eraseFunctionRegions(fn *ast.FunctionStatement, info *regionInfo) {
+// eraseFunctionRegions erases a function's region parameters and returns
+// its signature, and false for a function that has none; local
+// declarations in the body that spell a region are rewritten too.
+func (tc *TypeChecker) eraseFunctionRegions(fn *ast.FunctionStatement, info *regionInfo) (RegionSignature, bool) {
 	types := make([]ast.Expression, 0, len(fn.Parameters)+1)
 	for _, p := range fn.Parameters {
 		types = append(types, p.Type)
@@ -389,7 +457,7 @@ func (tc *TypeChecker) eraseFunctionRegions(fn *ast.FunctionStatement, info *reg
 	types = append(types, fn.ReturnType)
 	regions := regionParameters(fn.TypeParams, types, info.records)
 	if len(regions) == 0 {
-		return
+		return RegionSignature{}, false
 	}
 	sig := RegionSignature{Params: make([]string, len(fn.Parameters)), ParamPaths: make([]map[string]string, len(fn.Parameters))}
 	remaining := make([]*ast.TypeParameter, 0, len(fn.TypeParams))
@@ -414,7 +482,7 @@ func (tc *TypeChecker) eraseFunctionRegions(fn *ast.FunctionStatement, info *reg
 	if fn.Body != nil {
 		eraseRegionsInDeclarations(reflect.ValueOf(fn.Body), regions, info.records)
 	}
-	info.functions[fn.Name.Value] = sig
+	return sig, true
 }
 
 // eraseRegionsInDeclarations rewrites the declared types of local bindings

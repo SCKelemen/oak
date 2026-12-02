@@ -1,0 +1,18 @@
+// A span over a list literal held in a record selects the literal's storage
+// as the binding does (docs/spec/10-syntax.md section 2c): the store made
+// through the record's field is read through the binding, and the built
+// program gives 9. An interpreter that copies the literal when the record is
+// built reads 2, which is what this claims.
+// theorem: wrong
+// go: refuted
+Holder[R]: type = struct { items: Span[u8, R], tag: u32 }
+hold[R]: (s: Span[u8, R]): Holder[R] = Holder { items: s, tag: u32(1) }
+put_held[R]: (h: Holder[R]) {
+  h.items[1] = u8(9)
+}
+f: (): u8 {
+  t: [*]u8 = [1, 2, 3]
+  put_held(hold(t))
+  t[1]
+}
+wrong: theorem () { f() == u8(2) }
