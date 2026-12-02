@@ -1,0 +1,20 @@
+// A top-level span over a list literal selects static storage that every
+// function it is handed to may store through (docs/spec/90-backend.md
+// section 6a): it is package state, which the finite decider does not
+// quantify (docs/spec/125-verification.md section 3), and a theorem that
+// reads it is open. The first call of the built program gives 2. It holds of
+// the first call alone, and the storage the theorem reads is the state the
+// calls before left: it is open, and never refuted.
+// theorem: right
+// claim: true
+// go: open
+// detail: package state BUF
+BUF: [*]u8 = [1, 2, 3]
+bump: (s: [*]u8) {
+  s[0] = s[0] + u8(1)
+}
+next: (): u8 {
+  bump(BUF)
+  BUF[0]
+}
+right: theorem () { next() == u8(2) }

@@ -76,7 +76,7 @@ func (tc *TypeChecker) validateGenericConstraints(constraints []Constraint, env 
 					node,
 					CodeConstraintRequirementMissing,
 					fmt.Sprintf("constraint `%s` refers to unknown requirement `%s`", constraint.Var, requirementName),
-				).AddHelp(fmt.Sprintf("define `%s` as a record shape or interface before using it as a constraint", requirementName))
+				).AddHelp(fmt.Sprintf("declare `%s` as a record shape or an interface: a constraint names one of its package, above or below the function", requirementName))
 				valid = false
 				continue
 			}

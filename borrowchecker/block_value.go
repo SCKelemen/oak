@@ -254,7 +254,7 @@ func (bc *BorrowChecker) addValueOwners(expr ast.Expression, env *typechecker.Ty
 		// be refused at its declaration, and a string it returns is a
 		// literal (section 5, checkBorrowEscape).
 		if name, direct := bc.isDirectDeclaredCall(e); direct {
-			if _, _, regions := declaredRegionSignatureFor(name, env); !regions {
+			if _, _, regions := bc.declaredRegionSignatureFor(name, env); !regions {
 				return
 			}
 		}

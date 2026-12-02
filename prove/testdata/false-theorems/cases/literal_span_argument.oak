@@ -1,0 +1,17 @@
+// A list literal passed where a span is expected is storage of its own for
+// the call (docs/spec/10-syntax.md section 2c): the callee hands its span on
+// twice, each call adds one to the first element, and the callee reads 3. An
+// interpreter that keeps the literal as an array copies it at each inner
+// call and reads 1, which is what this claims.
+// theorem: wrong
+// go: refuted
+bump: (s: [*]u8) {
+  s[0] = s[0] + u8(1)
+}
+twice: (s: [*]u8): u8 {
+  bump(s)
+  bump(s)
+  s[0]
+}
+f: (): u8 = twice([1, 2, 3])
+wrong: theorem () { f() == u8(1) }

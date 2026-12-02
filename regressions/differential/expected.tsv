@@ -174,6 +174,16 @@ cases/post-review/d36-record-function-declared-in-two-bodies.oak	built	42	e3b0c4
 cases/post-review/d37-span-global-over-a-literal-is-package-state.oak	built	5	e3b0c44298
 cases/post-review/d37-span-over-a-literal-is-one-storage.oak	built	9	e3b0c44298
 cases/post-review/d37-span-over-a-literal-of-a-generic-sum.oak	built	9	e3b0c44298
+cases/post-review/d38-constrained-generic-called-above-its-declaration.oak	built	42	e3b0c44298
+cases/post-review/d38-extern-binding-called-by-a-function-of-its-body.oak	built	42	e3b0c44298
+cases/post-review/d38-function-of-a-body-and-a-later-declaration.oak	built	42	e3b0c44298
+cases/post-review/d38-generic-in-a-body-and-a-later-declaration.oak	built	42	e3b0c44298
+cases/post-review/d38-generic-in-a-body-calls-a-function-of-the-body.oak	built	42	e3b0c44298
+cases/post-review/d38-generic-in-a-body-reads-a-binding.oak	refused-oak	-	-
+cases/post-review/d38-interface-declared-below-its-use.oak	built	42	e3b0c44298
+cases/post-review/d38-member-label-is-no-capture.oak	built	42	e3b0c44298
+cases/post-review/d38-recursion-through-a-name-declared-later.oak	refused-oak	-	-
+cases/post-review/d38-region-function-declared-in-a-body.oak	built	42	e3b0c44298
 cases/post-review/d39-type-declared-once.oak	built	1	e3b0c44298
 cases/post-review/d39-type-declared-twice-in-a-file.oak	refused-oak	-	-
 cases/post-review/d39-type-declared-twice-with-other-fields.oak	refused-oak	-	-
