@@ -5174,7 +5174,20 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 				"f32": true, "f64": true, "f16": true, "bf16": true, "f8e4m3": true, "f8e5m2": true,
 				"string": true, "Bool": true, "byte": true, "()": true,
 			}
-			if primitiveTypes[ident.Value] {
+			// A binding of that name in scope is what the identifier
+			// means (docs/spec/83-modules.md section 3.4: a local
+			// binding or a parameter before anything else): a
+			// parameter, a local or the binder of a match arm may be
+			// spelled like a primitive type, and the field holds its
+			// value, at its type. Read as the type the spelling names,
+			// `P { x: u8 }` with a parameter `u8: u64` gave a field of
+			// type u8 a u64 with no conversion written, which the C
+			// backend truncated and the interpreter keeps whole
+			// (evaluator.evalRecordLiteral evaluates the binding), and
+			// a binding spelled `i32` was refused for a field of its
+			// own type. An identifier that no binding has keeps the
+			// reading it had.
+			if _, bound := tc.env.Get(ident.Value); primitiveTypes[ident.Value] && !bound {
 				// This is a type annotation, not a value - parse as type
 				fieldType := tc.parseTypeExpression(fieldExpr)
 				if fieldType != nil {

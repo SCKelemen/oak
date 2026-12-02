@@ -2049,14 +2049,15 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 	// of the fields written before it.
 	for fieldName, fieldExpr := range rl.FieldValues {
 		// A field's value is evaluated whatever it is spelled like: a
-		// parameter or a local may have the name of a primitive type
-		// (docs/spec/83-modules.md section 3.4), and `P { x: u8 }` then
-		// holds its value. One literal has fields that are no values: the
-		// record type in a declaration that is evaluated where it stands,
-		// an operand of a composition (`Wide: type = Narrow & { z: u32 }`,
-		// evalADTType). It names no record, the checker gave it none, and
-		// its fields name types, which no binding of the scope holds.
-		if ident, ok := fieldExpr.(*ast.Identifier); ok && fieldTypeNames[ident.Value] && rl.TypeName == nil && rl.CheckedTypeName == "" {
+		// parameter, a local or the binder of a match arm may have the
+		// name of a primitive type (docs/spec/83-modules.md section 3.4),
+		// and `P { x: u8 }` then holds its value, as the checker types it
+		// (typechecker.checkRecordLiteral). An identifier spelled like a
+		// primitive type that no binding of the scope holds is left out,
+		// as it was: the field of a record type that is evaluated where
+		// it stands, an operand of a composition
+		// (`Wide: type = Narrow & { z: u32 }`, evalADTType), names a type.
+		if ident, ok := fieldExpr.(*ast.Identifier); ok && fieldTypeNames[ident.Value] {
 			if _, bound := env.Get(ident.Value); !bound {
 				continue
 			}

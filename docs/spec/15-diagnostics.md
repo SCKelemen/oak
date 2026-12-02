@@ -1149,13 +1149,18 @@ one for every lane: `Ok`, `Err` and `Overflow` are found by name
 (`20-types.md` §11.1), and a form whose types lack them is refused where
 it stands. Beside it, a type declared as its own name passed `oak vet` and
 stopped in the C compiler; it is a restriction of the compiled lanes,
-reported with the types they cannot lay out (`90-backend.md` §5).
+reported with the types they cannot lay out (`90-backend.md` §5). And the
+value of a record literal's field that is an identifier spelled like a
+primitive type is the binding of that name, at the binding's type
+(`83-modules.md` §3.4): the checker read it as the type.
 
 | Was | Is | Condition |
 | --- | --- | --- |
 | accepted | `OAK-T1107` | A checked form in a program whose `Result` has no variant `Ok` or `Err` (`Result[T, E]: type = Bad: E \| Good: T`), whose `Ok` or `Err` holds the other type parameter, or whose `Overflow` has no variant `Overflow` or one with a payload. The C backend took the variants by what they hold and built the program, the interpreter took them by position, and the Wasm lane refused it. |
 | accepted, or `OAK-T1002` at a pattern | `OAK-T1107` | A checked form in a program that declares no `Result` or no `Overflow`. A form whose value was matched was `ADT type Result not found` at the pattern; one whose value was discarded passed `oak vet` and stopped in the C compiler on a marker. |
 | accepted | `OAK-T0902`, for the compiled lanes, in the `layout` phase | A type declared as its own name, `Overflow: type = Overflow`. The C compiler stopped on a typedef of the type to itself. The checker, a session and `oak prove` keep a program that declares it, as they did; what the form is, is not settled. |
+| accepted | `OAK-T1101` | A record literal's field whose value is a binding spelled like a primitive type, of a type the field does not take: `P { x: u8 }` with a parameter `u8: u64` and a field `x: u8`. The field was typed by the spelling, the built program kept the low eight bits of the value, and the interpreter left the field out. |
+| `OAK-T1101` | accepted | The same field with a binding spelled `i32` of the field's own type, which was `field x expects u32, got i32`. |
 
 ### 2026-12-01: a name means what is in scope where it is written
 

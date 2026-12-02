@@ -1,0 +1,22 @@
+// A field of a record literal holds the value of the binding its identifier
+// names, at that binding's type (docs/spec/83-modules.md section 3.4: an
+// identifier means a local binding or a parameter before anything else).
+// Found after the review, beside the interpreter's half of the same lookup:
+// the checker read an identifier spelled like a primitive type as that
+// type, so a parameter `u8: u64` gave a field of type u8 a u64 with no
+// conversion written. `oak vet` accepted the program and the built program
+// kept the low eight bits of the value. The literal is refused as it is
+// under any other parameter name.
+// finding: library-language-requests-2026-11 D43
+// roadmap: A22
+// frontend: reject OAK-T1101
+P: type = struct { x: u8 }
+
+f: (u8: u64): u8 {
+  p := P { x: u8 }
+  p.x
+}
+
+main: (): i32 {
+  i32(f(u64(300)))
+}
