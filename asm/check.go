@@ -1630,7 +1630,7 @@ func (c *checker) enterLabel(label Label) {
 	// turn `bl f` into a jump inside this body, while this checker and
 	// the verifier read it as the call. Such a body is refused
 	// (docs/spec/94-assembler.md, "Labels and call targets").
-	if c.symbols[label.Name] && label.Name != c.fn.Name {
+	if c.symbols[label.Name] && label.Name != c.fn.Name && ast.BuiltinShadowName(label.Name) != c.fn.Name {
 		c.errorf(label.Line, "label %s has the name of an Oak-visible function: a branch or call to it would not reach the function", label.Name)
 	}
 	// A label merges control: its sp displacement must agree with every
@@ -4080,6 +4080,14 @@ func (c *checker) call(instr Instruction) {
 	target := instr.Operands[0].(Symbol).Name
 	if !c.symbols[target] {
 		c.errorf(instr.Line, "bl target %s is not an Oak-visible function", target)
+	}
+	// A body may carry a label with its own function's name (enterLabel),
+	// and the encoder resolves a name to a label before a symbol: `bl f`
+	// beside a label `f` would link into the middle of this body, while
+	// this checker and the verifier read the recursive call. Refused
+	// (docs/spec/94-assembler.md, "Labels and call targets").
+	if c.labels[target] {
+		c.errorf(instr.Line, "bl target %s is a label of this body: a call to it would not reach the function", target)
 	}
 	if !c.clobbered[30] {
 		c.errorf(instr.Line, "bl writes the link register: declare `clobber x30`")
