@@ -4295,6 +4295,28 @@ arguments on the stack of mixed widths — `u16`, `u32`, `u64`, a `Bool` —
 summarized into a unit caller proven in its span and into a caller
 proven in its result and its span; the C backend the oracle).
 
+**The primary length register.** Each span fact names one of its length
+registers as the primary: a slack guard `sub wT, wL, #K` is recorded
+against it, and messages print it. The primary is always a register of
+the span's set. When a write drops the primary from the set, every fact
+of that span, the base's and each copy's, moves its primary to the lowest
+register left, or to none. The set is shared by a base and its copies, so
+the register is already gone from it when the second of those facts is
+reached; the primary is settled for that fact all the same
+(`spanFact.dropLen`). Before this rule the second fact kept the written
+register as its primary, and which fact came second followed the order
+of a map. Two faults followed. A slack guard read through the stale fact
+was recorded against the written register, and where that register then
+held another span's length the checker admitted that span's lanes under
+a guard over the first span's length: an access outside the span,
+admitted on about half the checks of one body. And the states arriving
+at a label differed from pass to pass in the primary alone, so the label
+fixpoint reached its cap on some checks of a body and not on others, and
+the conservative pass then refused a body the fixpoint admits; the native
+lane's search lowered a different set of candidates from one build to the
+next. `TestCheckerSlackGuardNamesALengthRegister` checks one such body
+400 times and requires the refusal every time.
+
 **The linear normal form sees through a covering mask.** A mask of low
 ones that covers every bit its operand can have set is the identity to
 the normal form — a parameter's declared width, a constant's length, a
