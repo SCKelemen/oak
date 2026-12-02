@@ -38,7 +38,7 @@ type libraryMember struct {
 	// own is the call of the program's member: RECV stands for the
 	// receiver and ARG for a u32, and the call's value is ARG + 1.
 	own string
-	// library is what the call would be if RECV named the library and ARG
+	// misread is what the call would be if RECV named the library and ARG
 	// were 1, for the members that have a value there; "" for the others.
 	misread string
 }

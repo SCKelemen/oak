@@ -219,7 +219,9 @@ func auditLibraryCalls(program *ast.Program, instance func(*ast.FunctionStatemen
 			continue
 		}
 		// Any other declaration of the package stands in no body: the
-		// initializer of a binding, the predicate of a refinement.
+		// initializer of a binding. The declaration of a type is not read
+		// (nameWalk.statement leaves it alone), so a call in the predicate
+		// of a refinement is not judged here.
 		audit, walk := libraryCallWalk("a declaration of the package", held, func(*ast.InvocationExpression) string {
 			return "in a declaration of the package, as the checker typed it"
 		})
