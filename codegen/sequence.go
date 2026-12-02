@@ -51,6 +51,182 @@ var sequenceEffectNodes atomic.Uint64
 // (tc.Env().CheckedExpressionType); when it has no C spelling the backend
 // falls back to `__typeof__` (counted in seqTypeofFallbacks, which the
 // golden corpus keeps at zero).
+//
+// The same pass keeps one C expression from nesting deeper than a C
+// compiler reads (docs/spec/90-backend.md section 15a). An operand that is
+// maxOperandDepth levels deep is evaluated into a temporary before the
+// statement, in its turn among the members that are, and the statement
+// reads the temporary: a sum of 2,000 terms is a run of temporaries, each
+// holding the sum so far. Nothing can tell. Once the members that could
+// observe an order have their temporaries, at most one member of a group
+// still has an effect or can trap, and it is evaluated before the operator
+// that reads it whatever C chooses; the others are pure, so the moment they
+// are evaluated is not observable. A conditional context is not hoisted out
+// of for depth either: an arm or a right operand that is too deep makes the
+// construct take its statement form, where each arm is a statement position
+// of its own.
+
+// maxOperandDepth is the deepest one C expression of the emitted program
+// nests, in levels: the parentheses, argument lists, subscripts, casts and
+// conditional operators that the emitted form of an operator, a call, an
+// index or a conditional puts around its operands (operandLevels). An
+// operand that deep is held in a temporary.
+//
+// A C compiler reads an expression by recursion, and its stack is the
+// limit. Measured on darwin/arm64 with the emitted spellings, alone in a
+// function: Apple clang 21.0 and LLVM clang 23.1 read 1,100 nested
+// parentheses and report "stack nearly exhausted" at 1,200, then end on a
+// signal; 350 nested casts `((u32)( x ))` and not 400; 150 nested checked
+// indexes of an owned array and not 200, since the index helper is a macro
+// that puts five levels around its operand. The clang of zig 0.16 reads
+// each until its limit of 2,048 brackets. Under statements nested as deep
+// as that limit allows, the same compilers read 128 casts and not 200, and
+// 64 such indexes and not 100: a nested block costs them stack too.
+//
+// So a level is counted for what it costs the compiler that reads the
+// least, a plain parenthesis as one, and 128 of them are an eighth of
+// what that compiler reads in a function that nests nothing, and a quarter
+// of what it reads under the deepest statements. No source of this
+// repository has an expression half as deep, so its emitted C holds no
+// such temporary.
+const maxOperandDepth = 128
+
+// operandLevels is the number of levels the emitted form of a node puts
+// around its deepest operand, counted as maxOperandDepth counts them and
+// rounded up. A level that is a cast or a unary operator costs the C
+// compiler more stack than a parenthesis, and counts for more.
+func operandLevels(expr ast.Expression) int {
+	switch e := expr.(type) {
+	case *ast.InfixExpression:
+		if comparisonOperators[e.Operator] {
+			// `( ((u32)( a )) < b )`: the parenthesis and a widening cast.
+			return 4
+		}
+		// `oak_add_u32( a, b )`, `( a && b )`.
+		return 1
+	case *ast.PrefixExpression:
+		// `!( a )`, `oak_neg_i32( a )`, `((u8)~( a ))`.
+		return 3
+	case *ast.IndexExpression:
+		if e.Dot {
+			return 1
+		}
+		// `oak_0index( a.v, 4, (u64)( i ) )` is a macro: `((a.v)[oak_lv_idx(
+		// (u64)((u64)( i )), (u64)(4))])`.
+		return 8
+	case *ast.InvocationExpression:
+		if isCoreIndex(e) {
+			return 8
+		}
+		// A call, a conversion `((u32)( a ))`, a helper with a cast inside.
+		return 4
+	case *ast.MatchExpression:
+		// `( ( c ) ? a : b )`.
+		return 3
+	case *ast.BlockExpression:
+		return 1
+	case *ast.ArrayLiteral, *ast.RecordLiteral, *ast.VariantExpression:
+		return 2
+	}
+	return 4
+}
+
+// typeOperandCalls are the builtins whose operands are types and constant
+// expressions: nothing of them is evaluated, and nothing of them is held.
+var typeOperandCalls = map[string]bool{
+	"size_of": true, "align_of": true, "offset_of": true, "static_assert": true,
+}
+
+// reaches reports whether expr may be room levels deep. It is the question
+// asked of every expression at every statement position, so it is one walk
+// that allocates nothing and stops at the first path that is deep enough.
+// It counts an operator over literals, which is emitted as a constant
+// (foldLiteralOnly), as the operator it is written as: an expression it
+// reports is measured again, exactly (sequencer.height).
+func (cg *CodeGenerator) reaches(expr ast.Expression, room int) bool {
+	switch x := expr.(type) {
+	case nil, *ast.Identifier, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.FieldAccessorExpression, *ast.FunctionLiteral, *ast.QuantifierExpression:
+		return false
+	case *ast.InfixExpression:
+		room -= operandLevels(x)
+		return room <= 0 || cg.reaches(x.Left, room) || cg.reaches(x.Right, room)
+	case *ast.PrefixExpression:
+		room -= operandLevels(x)
+		return room <= 0 || cg.reaches(x.Right, room)
+	case *ast.IndexExpression:
+		room -= operandLevels(x)
+		if room <= 0 || cg.reaches(x.Left, room) {
+			return true
+		}
+		return !x.Dot && cg.reaches(x.Index, room)
+	case *ast.InvocationExpression:
+		room -= operandLevels(x)
+		if room <= 0 {
+			return true
+		}
+		if callee, named := x.Function.(*ast.Identifier); named {
+			if typeOperandCalls[callee.Value] {
+				return false
+			}
+		} else if cg.reaches(x.Function, room) {
+			return true
+		}
+		for _, arg := range x.Arguments {
+			if cg.reaches(arg, room) {
+				return true
+			}
+		}
+		return false
+	case *ast.BlockExpression:
+		// A block with statements ahead of its value takes the statement
+		// form, and its value is a statement position of its own.
+		if x.Block == nil || len(x.Block.Statements) != 1 || x.Result() == nil {
+			return false
+		}
+		room -= operandLevels(x)
+		return room <= 0 || cg.reaches(x.Result(), room)
+	case *ast.MatchExpression:
+		room -= operandLevels(x)
+		if room <= 0 || cg.reaches(x.Scrutinee, room) {
+			return true
+		}
+		for _, arm := range x.Arms {
+			if arm != nil && cg.reaches(arm.Body, room) {
+				return true
+			}
+		}
+		return false
+	case *ast.ArrayLiteral:
+		room -= operandLevels(x)
+		if room <= 0 {
+			return true
+		}
+		for _, element := range x.Elements {
+			if cg.reaches(element, room) {
+				return true
+			}
+		}
+		return false
+	case *ast.RecordLiteral:
+		room -= operandLevels(x)
+		if room <= 0 {
+			return true
+		}
+		for _, field := range x.FieldOrder {
+			if cg.reaches(field.Value, room) {
+				return true
+			}
+		}
+		return false
+	case *ast.VariantExpression:
+		room -= operandLevels(x)
+		return room <= 0 || cg.reaches(x.Payload, room)
+	case *ast.SliceExpression:
+		room -= operandLevels(x)
+		return room <= 0 || cg.reaches(x.Seq, room) || cg.reaches(x.Low, room) || cg.reaches(x.High, room)
+	}
+	return false
+}
 
 // effects summarizes what an expression does that C's unspecified order
 // could reorder observably.
@@ -386,6 +562,112 @@ type sequencer struct {
 	flags        map[ast.Expression]effectFlags
 	needs        map[ast.Expression]bool
 	nodesVisited uint64
+	// deep says the expression being sequenced may be maxOperandDepth
+	// levels deep somewhere (CodeGenerator.reaches). Nothing about depth is
+	// asked of any other expression. heights keeps what height has
+	// measured, and places counts the operands of `&` that are open: what
+	// stands in one is storage, and is not held by value.
+	deep    bool
+	heights map[ast.Expression]int
+	places  int
+}
+
+// height is the depth of the C expression expr is emitted as, in the levels
+// maxOperandDepth counts. An operator over integer literals has none: it is
+// emitted as the constant it folds to (foldLiteralOnly), whatever its
+// length, and is never an operand of its own. A block with statements
+// ahead of its value has none either, and neither has the body of a
+// quantifier: each is evaluated by statements.
+func (s *sequencer) height(expr ast.Expression) int {
+	switch x := expr.(type) {
+	case nil, *ast.Identifier, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.FieldAccessorExpression, *ast.FunctionLiteral:
+		return 0
+	case *ast.InfixExpression:
+		if s.foldsToConstant(x) {
+			return 0
+		}
+	}
+	if height, measured := s.heights[expr]; measured {
+		return height
+	}
+	deepest := 0
+	under := func(operand ast.Expression) {
+		if height := s.height(operand); height > deepest {
+			deepest = height
+		}
+	}
+	switch x := expr.(type) {
+	case *ast.InvocationExpression:
+		callee, named := x.Function.(*ast.Identifier)
+		if named && typeOperandCalls[callee.Value] {
+			break
+		}
+		if !named {
+			under(x.Function)
+		}
+		for _, arg := range x.Arguments {
+			under(arg)
+		}
+	case *ast.BlockExpression:
+		if x.Block != nil && len(x.Block.Statements) == 1 && x.Result() != nil {
+			under(x.Result())
+		}
+	case *ast.QuantifierExpression:
+	default:
+		for _, child := range expressionChildren(expr) {
+			under(child)
+		}
+	}
+	height := operandLevels(expr) + deepest
+	if s.heights == nil {
+		s.heights = make(map[ast.Expression]int)
+	}
+	s.heights[expr] = height
+	return height
+}
+
+// foldsToConstant reports an operator the emitter writes as a constant: its
+// operands are literals alone and it is not float arithmetic, which keeps
+// the C operator (emitInfixExpression).
+func (s *sequencer) foldsToConstant(expr *ast.InfixExpression) bool {
+	if !s.cg.literalOnly.Is(expr) {
+		return false
+	}
+	if s.tc == nil {
+		return true
+	}
+	width, known := s.tc.ArithmeticType(expr.Token)
+	return !known || !typechecker.IsFloatName(width)
+}
+
+// tooDeep reports an operand that is as deep as one C expression may be.
+func (s *sequencer) tooDeep(expr ast.Expression) bool {
+	return s.deep && s.height(expr) >= maxOperandDepth
+}
+
+// shallow holds a member that is too deep in a temporary, at the current
+// statement position, and returns the name to read. The member is in an
+// unconditional value position: its turn among its siblings is now
+// (sequenceGroup). What is not a value to hold stays where it is and its
+// own operands are held instead: a literal, whose braces are an initializer
+// before they are an expression; a form the call site or the emitter
+// expands (unhoistable); storage under an `&`; a value of the unit type.
+func (s *sequencer) shallow(member, original ast.Expression) ast.Expression {
+	if !s.deep || s.places > 0 || member == nil || s.height(member) < maxOperandDepth {
+		return member
+	}
+	switch member.(type) {
+	case *ast.InfixExpression, *ast.PrefixExpression, *ast.IndexExpression, *ast.InvocationExpression, *ast.MatchExpression:
+	default:
+		return member
+	}
+	if s.cg.unhoistable(original) || s.cg.unhoistable(member) {
+		return member
+	}
+	if _, unit := s.cg.checkedTemporaryType(original, s.tc).(*typechecker.UnitType); unit {
+		return member
+	}
+	return s.cg.hoist(member, original, s.tc)
 }
 
 func (s *sequencer) finish() {
@@ -688,7 +970,7 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 	if cg.noSequence || expr == nil {
 		return false
 	}
-	s := sequencer{cg: cg, tc: tc}
+	s := sequencer{cg: cg, tc: tc, deep: cg.reaches(expr, maxOperandDepth)}
 	defer s.finish()
 	return s.needsSequencing(expr)
 }
@@ -713,6 +995,11 @@ func (s *sequencer) needsSequencing(expr ast.Expression) bool {
 }
 
 func (s *sequencer) computeNeedsSequencing(expr ast.Expression) bool {
+	// An expression as deep as one C expression may be has an operand to
+	// hold. For an arm or a right operand that means the statement form.
+	if s.tooDeep(expr) {
+		return true
+	}
 	switch e := expr.(type) {
 	case nil:
 		return false
@@ -820,7 +1107,7 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 	if cg.noSequence || expr == nil {
 		return expr
 	}
-	s := sequencer{cg: cg, tc: tc}
+	s := sequencer{cg: cg, tc: tc, deep: cg.reaches(expr, maxOperandDepth)}
 	defer s.finish()
 	return s.sequence(expr)
 }
@@ -838,7 +1125,7 @@ func (s *sequencer) sequence(expr ast.Expression) ast.Expression {
 			return e
 		}
 		if e.Operator == "&&" || e.Operator == "||" {
-			left := s.sequence(e.Left)
+			left := s.shallow(s.sequence(e.Left), e.Left)
 			if s.needsSequencing(e.Right) {
 				rebuilt := *e
 				rebuilt.Left = left
@@ -859,7 +1146,15 @@ func (s *sequencer) sequence(expr ast.Expression) ast.Expression {
 		rebuilt.Left, rebuilt.Right = members[0], members[1]
 		return &rebuilt
 	case *ast.PrefixExpression:
-		right := s.sequence(e.Right)
+		var right ast.Expression
+		if e.Operator == "&" {
+			// The operand is storage: nothing of it is held by value.
+			s.places++
+			right = s.sequence(e.Right)
+			s.places--
+		} else {
+			right = s.shallow(s.sequence(e.Right), e.Right)
+		}
 		if right == e.Right {
 			return e
 		}
@@ -868,7 +1163,7 @@ func (s *sequencer) sequence(expr ast.Expression) ast.Expression {
 		return &rebuilt
 	case *ast.IndexExpression:
 		if e.Dot {
-			left := s.sequence(e.Left)
+			left := s.shallow(s.sequence(e.Left), e.Left)
 			if left == e.Left {
 				return e
 			}
@@ -962,7 +1257,7 @@ func (s *sequencer) sequence(expr ast.Expression) ast.Expression {
 		if e.Payload == nil {
 			return e
 		}
-		payload := s.sequence(e.Payload)
+		payload := s.shallow(s.sequence(e.Payload), e.Payload)
 		if payload == e.Payload {
 			return e
 		}
@@ -970,7 +1265,7 @@ func (s *sequencer) sequence(expr ast.Expression) ast.Expression {
 		rebuilt.Payload = payload
 		return &rebuilt
 	case *ast.MatchExpression:
-		scrutinee := s.sequence(e.Scrutinee)
+		scrutinee := s.shallow(s.sequence(e.Scrutinee), e.Scrutinee)
 		rebuilt := *e
 		rebuilt.Scrutinee = scrutinee
 		if !cg.scalarMatch(e) {
@@ -1056,7 +1351,7 @@ func indexedPlace(expr ast.Expression) bool {
 // checked without that refusal still stops on the marker and never stores
 // into a copy.
 func (cg *CodeGenerator) sequencePlace(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
-	s := sequencer{cg: cg, tc: tc}
+	s := sequencer{cg: cg, tc: tc, deep: cg.reaches(expr, maxOperandDepth)}
 	defer s.finish()
 	return s.place(expr, cg.placeReachesSpan(expr))
 }
@@ -1111,7 +1406,7 @@ func (s *sequencer) place(expr ast.Expression, holdRoot bool) ast.Expression {
 			if indexedPlace(e.Left) {
 				base = s.cg.capturePlace(base, e.Left, s.tc)
 			}
-			index = s.sequence(index)
+			index = s.shallow(s.sequence(index), index)
 		}
 		if base != e.Left || index != e.Index {
 			r := *e
@@ -1157,6 +1452,9 @@ func (cg *CodeGenerator) capturePlace(value, original ast.Expression, tc *typech
 // members are sequenced individually and stay in place.
 func (cg *CodeGenerator) sequenceGroup(members []ast.Expression, tc *typechecker.TypeChecker) []ast.Expression {
 	s := sequencer{cg: cg, tc: tc}
+	for _, member := range members {
+		s.deep = s.deep || cg.reaches(member, maxOperandDepth)
+	}
 	defer s.finish()
 	return s.sequenceGroup(members)
 }
@@ -1179,6 +1477,7 @@ func (s *sequencer) sequenceGroup(members []ast.Expression) []ast.Expression {
 		} else if sensitive != nil {
 			inner = s.holdOperands(inner, original, i, summaries)
 		}
+		inner = s.shallow(inner, original)
 		if inner != original {
 			if out == nil {
 				out = append([]ast.Expression(nil), members...)

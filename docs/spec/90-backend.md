@@ -2314,6 +2314,97 @@ shape of argument, a call, a conditional, a match, a block and a field of
 a call's result among them, and requires each program to build and to
 agree with the same program with its operands bound to locals first.
 
+## 15a. The depth of the emitted C
+
+A C compiler reads its input by recursion, as the parser of Oak does, and
+has limits of its own. clang refuses a file whose brackets (parentheses,
+subscripts and braces) nest deeper than 2,048, and its stack ends before
+that for some forms. The limits of Oak's parser (`10-syntax.md` §15) do
+not keep a program under them: they allow 1,024 levels of nesting, and a
+row of 100,000 operators or of 32,768 early returns, which is flat as it
+is written and a tree as deep as it is long. Emitted the way the tree
+nests, 3,000 guard clauses were 3,000 nested blocks, and a sum of 2,000
+terms a call inside a call 2,000 deep: `oak vet` accepted both and the C
+compiler stopped, at its bracket limit for the first and on a signal for
+the second. The backend therefore emits flat what the source wrote flat,
+and bounds the depth of what it emits (`codegen/codegen.go`,
+`codegen/sequence.go`):
+
+- **Early returns.** A conditional in return position is an `if` whose one
+  branch stands inside its braces and whose other stands after it, at the
+  depth of the `if`: `if ( c ) { return e; }` and then the rest. The
+  branch inside never runs into the one after: in a function that returns
+  a value it ends in a return, the continue of a tail call or a trap on
+  every path, and in a function that returns nothing it ends in `return;`.
+  The branch after the `if` is the second, or the first when it is the
+  first that goes on and the second that only leaves (`ok ? { } | { return
+  e }`), and the `if` then tests `!( c )`. A run of guard clauses
+  (`10-syntax.md` §2e) is in this way a run of `if` statements, however
+  the lowering nested it. Where a branch of a function that returns a
+  value is not known to leave, the conditional keeps its `else`.
+- **Arms of a sum type.** A match on a sum type in return position puts
+  each arm in a block under its guard, where its binding is declared. The
+  statements after `o ? .None => { return e } | .Some(v) => { }` and after
+  `x := try f()` (`10-syntax.md` §2d) are in the arm that went on, so a
+  run of them is an arm in an arm. Past 64 arms inside one another
+  (`maxArmNesting`) the last arm of a match stands after the guards: `if
+  ( !( o.tag == Some ) ) { __builtin_trap(); }`, then the binding and the
+  arm, at the depth of the guards. An arm whose binding repeats a name in
+  scope keeps its block, as does one that is not the last.
+- **Operands.** One C expression nests at most 128 levels
+  (`maxOperandDepth`), counted as the parentheses, argument lists,
+  subscripts, casts and conditional operators that the emitted forms put
+  around their operands. An operand that deep is evaluated into a
+  temporary `T oak__seq_N = operand;` before the statement, by the pass
+  and with the types of §15, and the statement reads the temporary: a
+  long sum is a run of temporaries, each the sum so far. The order of
+  §15 is kept. When the members of a group that could observe an order
+  have their temporaries, at most one member still has an effect or can
+  trap, and C evaluates it before the operator that reads it; every other
+  member is pure, so the moment it is evaluated cannot be told. A checked
+  operation that traps therefore traps at the same term. An arm of a
+  conditional and the right operand of `&&` or `||` are not hoisted out
+  of for depth, as they are not for order: one that is too deep makes the
+  construct take its statement form, where each arm is a statement
+  position of its own. An operator over integer literals is emitted as
+  the constant it folds to and has no depth. What stands under `&` is
+  storage and is not held by value.
+
+The scope table of the emitter follows the same shape: a branch that
+stands after its `if` declares its names in the table of the block the
+`if` stands in, and no table is copied for it.
+
+**The limits these stay under.** Measured on darwin/arm64 with the forms
+the backend emits, each alone in a function. Apple clang 21.0 and LLVM
+clang 23.1 read 1,100 nested parentheses and at 1,200 report `stack nearly
+exhausted` and end on a signal; they read 350 nested casts `((u32)( x ))`
+and not 400, and 150 nested checked indexes of an owned array and not 200
+(the index helper is a macro that puts five levels around its operand).
+Both refuse brackets nested deeper than 2,048; the clang of zig 0.16 reads
+every form up to that limit. A chain of `else if` ends Apple clang between
+3,000 and 5,000 links. Under blocks nested as deep as the bracket limit
+allows, the two clangs read 128 nested casts and not 200. So a level
+counts for what it costs the compiler that reads the least (a parenthesis
+as one, a cast or a unary operator as more, a checked index as eight), and
+128 levels are an eighth of what that compiler reads in a function that
+nests nothing and a quarter of what it reads under the deepest blocks. No
+source of this repository has an expression half as deep, and none nests
+64 arms, so the C emitted for it holds no such temporary and no arm after
+its guards.
+
+**None of this is a rule of the language.** The values, the traps and the
+order of evaluation are those of §15 and of `10-syntax.md` §3d, whatever
+the depth; the constants are this backend's, chosen under what the C
+compilers measured take.
+
+**Not yet bounded.** A program whose own nesting is at the parser's limit
+is emitted as deep as it is written: a block for each nested block, loop,
+conditional and arm. What the C compiler makes of a function that is flat
+and very long is the C compiler's: Apple clang 21.0 ends on a signal in
+its optimizer (`IPSCCP`), at `--opt 1` and above, for a function of 16,000
+guard clauses that is called with a constant; `--opt 0` builds it, and so
+does LLVM clang 23.1.
+
 ## 16. The optimization system
 
 The rules a backend optimization obeys, restating `05-ergonomics-and-cost.md`

@@ -157,6 +157,9 @@ type CodeGenerator struct {
 	// nothing: a guarded match arm there ends in `return;`, since its body
 	// returns no value to stop at (emitMatchReturn).
 	returnsVoid bool
+	// armsOpen counts the arms of matches on sum types, in return position,
+	// that are open around what is being emitted (emitMatchReturn).
+	armsOpen int
 	// bitsGatesEmitted records that the `bits` realization gates
 	// (codegen/bits_realization.go) precede the functions that test them.
 	bitsGatesEmitted bool
@@ -1620,10 +1623,10 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	}
 
 	// Emit function body (can be expression or block)
-	savedVoid := cg.returnsVoid
-	cg.returnsVoid = returnType == "void"
+	savedVoid, savedArms := cg.returnsVoid, cg.armsOpen
+	cg.returnsVoid, cg.armsOpen = returnType == "void", 0
 	cg.emitFunctionBody(fn.Body, tc)
-	cg.returnsVoid = savedVoid
+	cg.returnsVoid, cg.armsOpen = savedVoid, savedArms
 
 	if lowered {
 		if returnType == "void" {
@@ -1643,28 +1646,234 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	cg.write("\n")
 }
 
-// emitBoolMatchReturn emits a Bool condition match in return position as C
-// if/else with both branches in return position.
-func (cg *CodeGenerator) emitBoolMatchReturn(condition, trueBody, falseBody ast.Expression, tc *typechecker.TypeChecker) {
+// emitBoolMatchReturn emits a Bool condition match in return position as a
+// C `if` with both branches in return position.
+//
+// One branch is not nested: it stands after the `if`, at the depth of the
+// `if`. The branch inside the braces never runs into it: in a function that
+// returns a value it ends in a return, a tail continue or a trap on every
+// path (leaves), and in a function that returns nothing it is given a
+// `return;`, which is what running off the end of a branch in return
+// position does there.
+//
+// That is what an early return is (docs/spec/10-syntax.md section 2e): the
+// parser puts the statements after `c ? { return e }` into the branch that
+// did not return, so a run of guard clauses, flat as it is written, reaches
+// the emitter as a conditional in the second branch of a conditional, as
+// deep as the run is long. Written with an `else` for each, 3,000 of them
+// were 3,000 nested braces, and the C compiler stopped at its limit on
+// those (docs/spec/90-backend.md section 15a) for a program `oak vet` had
+// accepted.
+//
+// The branch that stands after the `if` is the second, unless it is the
+// first that goes on (continues) and the second that only leaves: the
+// statements after `ok ? { } | { return e }` are in the first branch, and
+// the `if` then tests the condition's negation.
+//
+// The statements of the branch that is not nested are declared in the
+// block the `if` stands in. No name of theirs is declared there already: a
+// branch is a scope inside that block, and a binding never repeats a name
+// that is in scope (OAK-T1003; docs/spec/15-diagnostics.md section 2).
+//
+// scoped says the conditional is the last statement of the block being
+// emitted (emitStatement). The scope table then belongs to that block,
+// which puts it back when it ends, and nothing reads it between this
+// conditional and that end: the branch that is not nested declares its
+// names in it, as its C declarations stand in that block. A table copied
+// for each of them was a copy of every name in scope for every guard
+// clause, the square of a function's length in memory.
+func (cg *CodeGenerator) emitBoolMatchReturn(condition, trueBody, falseBody ast.Expression, tc *typechecker.TypeChecker, scoped bool) {
+	inside, after, negated := cg.tailBranches(trueBody, falseBody)
+	leaves := cg.leaves(inside)
 	cg.write("  if ( ")
-	cg.emitCondition(condition, tc)
+	if negated {
+		cg.output.WriteString("!( ")
+		cg.emitCondition(condition, tc)
+		cg.output.WriteString(" )")
+	} else {
+		cg.emitCondition(condition, tc)
+	}
 	cg.output.WriteString(" ) {\n")
 	cg.indentLevel++
-	cg.emitFunctionBody(trueBody, tc)
+	cg.emitFunctionBody(inside, tc)
+	if !leaves && cg.returnsVoid {
+		cg.write("  return;\n")
+		leaves = true
+	}
 	cg.indentLevel--
+	if leaves {
+		cg.write("  }\n")
+		cg.emitTail(after, tc, scoped)
+		return
+	}
+	// A branch of a function that returns a value whose last statement
+	// yields none: the checker accepts it only where control does not come
+	// back, and the emitter does not rely on that.
 	cg.write("  } else {\n")
 	cg.indentLevel++
-	cg.emitFunctionBody(falseBody, tc)
+	cg.emitFunctionBody(after, tc)
 	cg.indentLevel--
 	cg.write("  }\n")
+}
+
+// emitTail emits a body in return position where nothing follows it in
+// the block being emitted: the branch of a conditional that stands after
+// the `if`, the arm of a match that stands after its guards. It is
+// emitFunctionBody, except that the statements of a block are emitted in
+// the scope table of the block around them when that table is theirs to
+// use (scoped; emitBoolMatchReturn).
+func (cg *CodeGenerator) emitTail(body ast.Expression, tc *typechecker.TypeChecker, scoped bool) {
+	if !scoped {
+		cg.emitFunctionBody(body, tc)
+		return
+	}
+	if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil {
+		cg.emitBlockStatements(block.Block, tc, true)
+		return
+	}
+	cg.emitLineDirective(lineToken(body))
+	cg.emitTailExpression(body, tc, true)
+}
+
+// tailBranches decides which branch of a conditional in return position
+// stands inside the braces of the `if` and which after it, and whether the
+// `if` tests the negation (emitBoolMatchReturn).
+func (cg *CodeGenerator) tailBranches(trueBody, falseBody ast.Expression) (inside, after ast.Expression, negated bool) {
+	if cg.continues(trueBody) && !cg.continues(falseBody) && (cg.returnsVoid || cg.leaves(falseBody)) {
+		return falseBody, trueBody, true
+	}
+	return trueBody, falseBody, false
+}
+
+// continues reports a body in return position that ends in another
+// conditional or match: what the lowering of an early return, or of `try`,
+// makes of the statements that follow one.
+func (cg *CodeGenerator) continues(body ast.Expression) bool {
+	for {
+		switch e := body.(type) {
+		case *ast.MatchExpression:
+			return true
+		case *ast.BlockExpression:
+			if e.Block == nil || len(e.Block.Statements) == 0 {
+				return false
+			}
+			last := e.Block.Statements[len(e.Block.Statements)-1]
+			for {
+				nested, isBlock := last.(*ast.BlockStatement)
+				if !isBlock || len(nested.Statements) == 0 {
+					break
+				}
+				last = nested.Statements[len(nested.Statements)-1]
+			}
+			statement, isExpression := last.(*ast.ExpressionStatement)
+			if !isExpression || statement.Discard {
+				return false
+			}
+			body = statement.Expression
+		default:
+			return false
+		}
+	}
+}
+
+// leaves reports whether the C emitted for a body in return position
+// (emitFunctionBody) never runs into the statement after it: every path
+// through it ends in a `return`, in the `continue` of a tail call, or in a
+// trap. It follows the emitter's own cases and answers false where it does
+// not know.
+func (cg *CodeGenerator) leaves(body ast.Expression) bool {
+	if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil {
+		return cg.blockLeaves(block.Block)
+	}
+	return cg.expressionLeaves(body)
+}
+
+// blockLeaves is leaves for a block whose last statement is in return
+// position (emitBlockStatement, emitStatement).
+func (cg *CodeGenerator) blockLeaves(block *ast.BlockStatement) bool {
+	if len(block.Statements) == 0 {
+		return false
+	}
+	switch last := block.Statements[len(block.Statements)-1].(type) {
+	case *ast.ExpressionStatement:
+		if last.Discard {
+			return false
+		}
+		if call, isCall := last.Expression.(*ast.InvocationExpression); isCall {
+			if callee, isIdent := call.Function.(*ast.Identifier); isIdent && callee.Value == "test_launch" {
+				return false
+			}
+		}
+		return cg.expressionLeaves(last.Expression)
+	case *ast.BlockStatement:
+		return cg.blockLeaves(last)
+	}
+	return false
+}
+
+// expressionLeaves is leaves for an expression in return position
+// (emitExpression).
+func (cg *CodeGenerator) expressionLeaves(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.BlockExpression:
+		if e.Block != nil {
+			return cg.blockLeaves(e.Block)
+		}
+	case *ast.MatchExpression:
+		if trueBody, falseBody, isBool := e.BoolBranches(); isBool {
+			// emitBoolMatchReturn: in a function that returns nothing the
+			// branch inside the braces is given its return.
+			inside, after, _ := cg.tailBranches(trueBody, falseBody)
+			return (cg.returnsVoid || cg.leaves(inside)) && cg.leaves(after)
+		}
+		if cg.returnsVoid {
+			return false
+		}
+		// emitMatchReturn, or the match as the value of a return: each arm
+		// is in return position, and after the guards stands a trap.
+		for _, arm := range e.Arms {
+			if arm == nil || !cg.leaves(arm.Body) {
+				return false
+			}
+		}
+		return true
+	}
+	if !cg.returnsVoid {
+		// `return e;`, or the continue of a tail call.
+		return true
+	}
+	// In a function that returns nothing the expression is a statement,
+	// unless it is a tail call the function was lowered to continue with.
+	call, isCall := expr.(*ast.InvocationExpression)
+	if !isCall {
+		return false
+	}
+	if cg.tailLoopFunction != nil && discipline.SelfCall(cg.tailLoopFunction, call) {
+		return true
+	}
+	if cg.tailGroup != nil {
+		_, isMember := cg.tailGroup[discipline.Callee(call)]
+		return isMember
+	}
+	return false
 }
 
 // emitMatchReturn emits a lowerable-shape match (identifier scrutinee,
 // literal/wildcard patterns) in return position as guarded statements. Arm
 // bodies are emitted in return position themselves, so nested matches,
 // returns, and loop/trampoline tail continues all compose.
-func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typechecker.TypeChecker) {
-	for _, arm := range match.Arms {
+//
+// Each arm of a sum type is a block under its guard, which is where its
+// binding is declared. The statements after `o ? .None => { return e } |
+// .Some(v) => { }`, and after `x := try f()`, are in the arm that went on
+// (docs/spec/10-syntax.md sections 2d and 2e), so a run of them is an arm
+// in an arm, as deep as the run is long. Past maxArmNesting arms inside one
+// another the last arm of a match stands after the guards, at their depth
+// (armStandsAfter): the guards before it leave, so what reaches it is its
+// own tag, and any other is the trap the match ends in. scoped is
+// emitBoolMatchReturn's.
+func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typechecker.TypeChecker, scoped bool) {
+	for i, arm := range match.Arms {
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern:
 			cg.write("  if ( ")
@@ -1692,11 +1901,26 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			adt := cg.adtTypes[info.adtName]
 			cName := cg.cTypeName(info.adtName)
 			variantName := pattern.Variant.Value
-			cg.write("  if ( ")
+			after := cg.armStandsAfter(match, i)
+			declare := "    "
+			if after {
+				// Not this arm's tag: no arm matched, which exhaustiveness
+				// rules out, and the fail-stop is the one below the guards.
+				declare = "  "
+				cg.write("  if ( !( ")
+			} else {
+				cg.write("  if ( ")
+			}
 			cg.emitExpressionFragment(match.Scrutinee, tc)
 			cg.output.WriteString(".tag == " + variantTag(cName, variantName))
 			cg.emitPayloadLiteralGuard(arm, adt, pattern, match.Scrutinee, tc)
-			cg.output.WriteString(" ) {\n")
+			if after {
+				cg.output.WriteString(" ) ) {\n")
+				cg.write("    __builtin_trap(); /* unreachable: exhaustive match */\n")
+				cg.write("  }\n")
+			} else {
+				cg.output.WriteString(" ) {\n")
+			}
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
 				binder := "OAK_UNKNOWN_PAYLOAD " + cg.cVariable(binding.Name.Value)
@@ -1708,14 +1932,21 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 					}
 				}
 				if unit {
-					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cg.cVariable(binding.Name.Value)))
+					cg.write(fmt.Sprintf("%su8 %s = 0;\n", declare, cg.cVariable(binding.Name.Value)))
 				} else {
-					cg.write(fmt.Sprintf("    %s = ", binder))
+					cg.write(fmt.Sprintf("%s%s = ", declare, binder))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
 					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
 				}
 			}
+			if after {
+				cg.emitTail(arm.Body, tc, scoped)
+				restorePayload()
+				return
+			}
+			cg.armsOpen++
 			cg.emitMatchArmReturn(arm.Body, tc)
+			cg.armsOpen--
 			cg.endVoidArm()
 			restorePayload()
 			cg.write("  }\n")
@@ -1737,6 +1968,42 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 	// Exhaustiveness is checked upstream; if control ever falls through the
 	// guards, that impossibility is a fail-stop, never undefined behavior.
 	cg.write("  __builtin_trap(); /* unreachable: exhaustive match */\n")
+}
+
+// maxArmNesting is the number of arms of matches on sum types, in return
+// position, that the emitted C nests inside one another before the last arm
+// of a match stands after its guards (emitMatchReturn). Each is one block
+// of C, and a C compiler has a limit on those (docs/spec/90-backend.md
+// section 15a): the constant is far under it, and far over what a function
+// nests by hand, so the C of such a function is what it was.
+const maxArmNesting = 64
+
+// armStandsAfter reports whether arm i of a match in return position is
+// emitted after the guards and not under one of its own: it is the last
+// arm, maxArmNesting arms are open around it, every arm before it leaves
+// (so nothing runs into it), and its binding repeats no name in scope,
+// since it is declared in the block the guards stand in.
+func (cg *CodeGenerator) armStandsAfter(match *ast.MatchExpression, i int) bool {
+	if cg.armsOpen < maxArmNesting || i != len(match.Arms)-1 {
+		return false
+	}
+	pattern, isVariant := match.Arms[i].Pattern.(*ast.VariantPattern)
+	if !isVariant {
+		return false
+	}
+	if binding, binds := pattern.Payload.(*ast.BindingPattern); binds && binding.Name != nil && cg.isLocalName(binding.Name.Value) {
+		return false
+	}
+	if cg.returnsVoid {
+		// Each guarded arm ends in a return (endVoidArm).
+		return true
+	}
+	for _, arm := range match.Arms[:i] {
+		if arm == nil || !cg.leaves(arm.Body) {
+			return false
+		}
+	}
+	return true
 }
 
 // endVoidArm ends a guarded arm of a match in return position inside a
@@ -4366,6 +4633,12 @@ func lineToken(expr ast.Expression) token.Token {
 
 // emitExpression emits C code for an expression (as a return statement)
 func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.TypeChecker) {
+	cg.emitTailExpression(expr, tc, false)
+}
+
+// emitTailExpression is emitExpression for an expression that may be the
+// last statement of the block being emitted (scoped; emitBoolMatchReturn).
+func (cg *CodeGenerator) emitTailExpression(expr ast.Expression, tc *typechecker.TypeChecker, scoped bool) {
 	// A block expression in return position stays in return position: each
 	// statement runs in its own lexical scope and the trailing expression
 	// returns or continues a tail loop directly instead of hoisting into a
@@ -4421,7 +4694,7 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// lowering is what a C author would write (docs/spec/10-syntax.md §3a).
 	if match, ok := expr.(*ast.MatchExpression); ok {
 		if trueBody, falseBody, isBool := match.BoolBranches(); isBool {
-			cg.emitBoolMatchReturn(match.Scrutinee, trueBody, falseBody, tc)
+			cg.emitBoolMatchReturn(match.Scrutinee, trueBody, falseBody, tc, scoped)
 			return
 		}
 	}
@@ -4431,12 +4704,12 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// discipline.LowerableMatchShape — the same procedure the analyzer uses.
 	if match, ok := expr.(*ast.MatchExpression); ok {
 		if discipline.LowerableMatchShape(match) {
-			cg.emitMatchReturn(cg.prepareADTMatch(match, tc), tc)
+			cg.emitMatchReturn(cg.prepareADTMatch(match, tc), tc, scoped)
 			return
 		}
 		if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
 			if prepared := cg.prepareADTMatch(match, tc); prepared != match {
-				cg.emitMatchReturn(prepared, tc)
+				cg.emitMatchReturn(prepared, tc, scoped)
 				return
 			}
 		}
@@ -4467,7 +4740,7 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 				Arms:      match.Arms,
 			}
 			if discipline.LowerableMatchShape(hoisted) {
-				cg.emitMatchReturn(hoisted, tc)
+				cg.emitMatchReturn(hoisted, tc, scoped)
 				return
 			}
 			expr = hoisted
@@ -6241,6 +6514,13 @@ func (cg *CodeGenerator) emitBlockStatement(block *ast.BlockStatement, tc *typec
 		cg.localTypes[name] = info
 	}
 	defer func() { cg.localTypes = outer }()
+	cg.emitBlockStatements(block, tc, isFunctionBody)
+}
+
+// emitBlockStatements emits the statements of a block in the scope table
+// that is current: the block's own (emitBlockStatement), or that of the
+// block around it for a branch that is not nested (emitTail).
+func (cg *CodeGenerator) emitBlockStatements(block *ast.BlockStatement, tc *typechecker.TypeChecker, isFunctionBody bool) {
 	defer cg.localFunctionScope()()
 	for i, stmt := range block.Statements {
 		cg.emitStatement(stmt, tc, isFunctionBody && i == len(block.Statements)-1)
@@ -6304,8 +6584,10 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 		}
 		if isLastInFunction && !s.Discard {
 			// Last statement in function - emit as return. A trailing
-			// discard (`_ = expr`) is a statement, never the result.
-			cg.emitExpression(s.Expression, tc)
+			// discard (`_ = expr`) is a statement, never the result. It is
+			// the last statement of the block being emitted, whose scope
+			// table a branch that is not nested may use.
+			cg.emitTailExpression(s.Expression, tc, true)
 		} else if match, isMatch := s.Expression.(*ast.MatchExpression); isMatch {
 			// Statement-position match with side-effecting arms
 			// (docs/spec/30-adts): tag-guarded statement blocks.
