@@ -2328,16 +2328,16 @@ func unqualifiedNamesOf(root *loadedPackage) map[string]bool {
 // what the name means everywhere in the root, as for any function spelled
 // like a builtin (docs/spec/83-modules.md section 3.4), and it is in
 // nobody else's way. A root whose name no other package writes keeps it.
+// The spliced bootstrap library is no package of the loader, and a file
+// compiled alone has no loader: yieldLanguageNames does the same for it
+// where the library is spliced (compiler/stdlib.go).
 func (l *moduleLoader) freeLanguageNames(root *loadedPackage) {
 	if root == nil {
 		return
 	}
 	held := map[string]bool{}
 	for name, member := range root.Exports {
-		if _, renamed := root.Renames[name]; renamed || member.Kind != modules.KindValue {
-			continue
-		}
-		if typechecker.FloatIntrinsicName(name) || typechecker.CompilerKnownLibrary(name) {
+		if _, renamed := root.Renames[name]; !renamed && member.Kind == modules.KindValue && stepsAside(name) {
 			held[name] = true
 		}
 	}
@@ -2349,13 +2349,51 @@ func (l *moduleLoader) freeLanguageNames(root *loadedPackage) {
 			continue
 		}
 		for _, file := range pkg.Files {
+			// Every identifier of the spelling counts, a binder of the
+			// package's own too: a package may read the name as a value,
+			// and which it is takes a scope to tell. So does the name
+			// before a dot (`c.Fn[...]` in a type).
 			(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-				if !label && held[id.Value] {
-					root.Renames[id.Value] = ast.BuiltinShadowName(id.Value)
+				if label {
+					return
+				}
+				name := id.Value
+				if library, _, qualified := splitDotted(name); qualified {
+					name = library
+				}
+				if held[name] {
+					root.Renames[name] = ast.BuiltinShadowName(name)
 				}
 			}}).walk(reflect.ValueOf(file.Root), false)
 		}
 	}
+}
+
+// stepsAside reports a name of the language that steps aside for a
+// binding of its spelling wherever a stage finds one: a float intrinsic
+// (docs/spec/20-types.md section 11.3.5), and a compiler-known library in
+// an expression (docs/spec/92-ffi.md section 2).
+func stepsAside(name string) bool {
+	return typechecker.FloatIntrinsicName(name) || typechecker.CompilerKnownLibrary(name)
+}
+
+// calleeHead is the name a call is made by, and whether type arguments
+// stand between the name and the call: `len` in len(v), `size_of` in
+// size_of[T]().
+func calleeHead(call *ast.InvocationExpression) (callee *ast.Identifier, applied bool) {
+	if call == nil {
+		return nil, false
+	}
+	head := call.Function
+	for {
+		application, isApplication := head.(*ast.IndexExpression)
+		if !isApplication || application == nil || application.Dot {
+			break
+		}
+		head, applied = application.Left, true
+	}
+	callee, _ = head.(*ast.Identifier)
+	return callee, applied
 }
 
 // calledWithoutDeclaration reports a call that is the language's in every
@@ -2394,17 +2432,8 @@ func (o *outOfPackage) note(expr ast.Expression) {
 	if !isCall || call == nil {
 		return
 	}
-	// The head of the callee: `len` in len(v), `size_of` in size_of[T]().
-	head, applied := call.Function, false
-	for {
-		application, isApplication := head.(*ast.IndexExpression)
-		if !isApplication || application == nil || application.Dot {
-			break
-		}
-		head, applied = application.Left, true
-	}
-	callee, isName := head.(*ast.Identifier)
-	if !isName || callee == nil {
+	callee, applied := calleeHead(call)
+	if callee == nil {
 		return
 	}
 	if calledWithoutDeclaration(callee.Value, applied) {

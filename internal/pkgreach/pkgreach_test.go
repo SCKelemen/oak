@@ -27,6 +27,10 @@ func TestCellsAreWellFormed(t *testing.T) {
 			programs++
 			switch program.Role {
 			case "reach", "own", "absent", "control":
+			case "holds", "fails":
+				if program.Theorem != program.Role || program.Holds != (program.Role == "holds") || !program.Builds {
+					t.Errorf("%s/%s: the program is not what its role says", cell.Name(), program.Role)
+				}
 			default:
 				t.Errorf("%s: unknown role %q", cell.Name(), program.Role)
 			}
@@ -34,8 +38,14 @@ func TestCellsAreWellFormed(t *testing.T) {
 				t.Errorf("%s: two programs of the role %s", cell.Name(), program.Role)
 			}
 			roles[program.Role] = true
-			if program.Files["oak.mod"] != Manifest || program.Files["main.oak"] == "" {
-				t.Errorf("%s/%s: no manifest or no root file", cell.Name(), program.Role)
+			if program.Files["main.oak"] == "" {
+				t.Errorf("%s/%s: no root file", cell.Name(), program.Role)
+			}
+			if manifest, has := program.Files["oak.mod"]; program.Alone == has || (has && manifest != Manifest) {
+				t.Errorf("%s/%s: a directory has the manifest, and a file given alone has none", cell.Name(), program.Role)
+			}
+			if program.Alone && len(program.Files) != 1 {
+				t.Errorf("%s/%s: a file given alone is one file", cell.Name(), program.Role)
 			}
 			if program.Role == "absent" && (program.Builds || program.Code != "") {
 				t.Errorf("%s: the absent program states an outcome of its own", cell.Name())
@@ -55,16 +65,25 @@ func TestCellsAreWellFormed(t *testing.T) {
 			}
 		}
 	}
-	if len(names) < 60 || programs < 120 {
+	if len(names) < 90 || programs < 180 {
 		t.Errorf("%d cells and %d programs: the table lost some", len(names), programs)
+	}
+	// Every row of the spliced library's names has its twelve programs:
+	// three kinds of declaration, a file alone and a directory, a true
+	// theorem and a false one.
+	if rows, cells := len(SplicedNames()), len(spliced()); cells != rows*6 {
+		t.Errorf("%d rows of spliced names and %d cells, want six cells a row", rows, cells)
 	}
 }
 
 // TestWriteDirectories writes every program as a module directory under
 // OAK_PACKAGE_REACH_DIR, as <cell>/<role>/, so that the oak command can be
 // run on them by hand: `oak vet`, `oak build`, `oak build --native`,
-// `oak prove` and, for a test build, `oak test`. It is skipped without the
-// variable.
+// `oak prove` and, for a test build, `oak test`. The index beside them has
+// a line for each: the directory, the kind, the position, the role, the
+// command that builds it, what is owed, what is left, what to give the
+// command (`.` or `main.oak`), and the theorem a prover is asked about
+// with whether it holds. It is skipped without the variable.
 func TestWriteDirectories(t *testing.T) {
 	root := os.Getenv("OAK_PACKAGE_REACH_DIR")
 	if root == "" {
@@ -94,7 +113,22 @@ func TestWriteDirectories(t *testing.T) {
 			if program.Tests {
 				build = "test"
 			}
-			index.WriteString(strings.Join([]string{cell.Name() + "/" + program.Role, cell.Kind, cell.Position, program.Role, build, want, program.Left}, "\t") + "\n")
+			// No field is empty: a shell that splits a line at tabs drops
+			// an empty one.
+			left, target, theorem := "-", ".", "answer"
+			if program.Left != "" {
+				left = program.Left
+			}
+			if program.Alone {
+				target = "main.oak"
+			}
+			if program.Theorem != "" {
+				theorem = program.Theorem + " false"
+				if program.Holds {
+					theorem = program.Theorem + " true"
+				}
+			}
+			index.WriteString(strings.Join([]string{cell.Name() + "/" + program.Role, cell.Kind, cell.Position, program.Role, build, want, left, target, theorem}, "\t") + "\n")
 		}
 	}
 	if err := os.WriteFile(filepath.Join(root, "index.tsv"), []byte(index.String()), 0o644); err != nil {

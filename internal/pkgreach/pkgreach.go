@@ -13,6 +13,13 @@
 // read and wrote its binding, and named its types, and what the package
 // meant depended on the program that imported it.
 //
+// The spliced bootstrap library is the other package that stands in the
+// flat program beside the root (section 9), and the same rule holds for
+// it from the other side: what the library takes from the language (a
+// float intrinsic it calls, a compiler-known library it names a member
+// of) is the language's, whatever the program declares under the name
+// (spliced.go).
+//
 // A cell is one kind of declaration named in one position. It holds up to
 // three programs of the module example.com/reach, whose package `geo`
 // names the declaration:
@@ -45,10 +52,14 @@ const Manifest = "module " + Module + "\noak 0.1.0\n"
 
 // Program is one module directory and what the compiler owes it.
 type Program struct {
-	// Role is "reach", "own", "absent" or "control".
+	// Role is "reach", "own", "absent" or "control", and for a program
+	// about the spliced library "holds" or "fails", by its theorem.
 	Role string
 	// Files are the files of the module directory, by path.
 	Files map[string]string
+	// Alone says the program is its file main.oak given to a command by
+	// itself, as `oak vet main.oak`, and no directory.
+	Alone bool
 	// Builds says the program builds, and main returns Value; a program
 	// that does not build is refused.
 	Builds bool
@@ -62,6 +73,15 @@ type Program struct {
 	// CompiledOnly leaves the interpreter out: the program asks a layout
 	// question or calls a foreign function.
 	CompiledOnly bool
+	// Theorem names the theorem a prover is asked about, and Holds says
+	// whether it is true: a true one is decided, a false one never is.
+	Theorem string
+	Holds   bool
+	// HostLinked says the program imports the testing library, whose
+	// functions report to a host that `oak test` links: a native build of
+	// the program by itself keeps the library's reporting functions and
+	// does not link where it lowers them.
+	HostLinked bool
 	// Left is what the compiler still does with the program, where that
 	// is not what Builds and Code say, and who repairs it. A reader of the
 	// table sees it; nothing is held to it.
@@ -403,5 +423,6 @@ func Cells() []Cell {
 			cells = append(cells, Cell{Kind: s.kind, Position: s.position + ", from a nested module of the root", Programs: s.programs(true)})
 		}
 	}
-	return append(cells, written()...)
+	cells = append(cells, written()...)
+	return append(cells, spliced()...)
 }

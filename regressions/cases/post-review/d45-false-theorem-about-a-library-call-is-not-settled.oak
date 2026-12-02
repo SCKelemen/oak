@@ -1,0 +1,19 @@
+// The twin of d45-library-call-of-an-intrinsic-is-the-intrinsic with a
+// false theorem: the testing library's distance of 1.0 and 2.0 is not 0
+// whatever `is_nan` the file declares, so `near` is never settled. Found
+// after the review, with its twin: the library's `is_nan(a)` was the
+// file's function, and both provers decided `near`.
+// finding: library-language-requests-2026-11 D45
+// roadmap: A22
+// probe: fixes/probes/batch8/package-reach/prelude
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: refuted|open near
+import(testing)
+
+is_nan[T]: (x: T): Bool = true
+
+near: theorem () { test_ulp_distance_f64(1.0, 2.0) == u64(0) }
+
+main: (): i32 = (is_nan(0.5) && test_ulp_distance_f64(1.0, 1.0) == u64(0) && test_ulp_distance_f64(1.0, 2.0) != u64(0)) ? 42 | 1
