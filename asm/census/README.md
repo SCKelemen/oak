@@ -37,7 +37,7 @@ says the census leaves out. `TestObserverChangesNoBuild` builds the
 programs of the corpus that state a result for `oak build --native`, with
 the verifier, and holds two things: each build is the same bytes with the
 census's observer installed, and every form of those builds is a form of
-the lists. Together they take DEFAULT.
+the lists. Together they take a few seconds.
 
 The second takes the census and fails when the forms of a target are not
 its list: it names the forms added, the forms removed, and the forms the
@@ -47,7 +47,8 @@ were seen in, and the forms only one target has. The third writes the
 lists. The lists are never edited by hand.
 
 The census does not run the verifier and builds no solver. It takes
-TIME and holds MEMORY at its peak, which is why it runs on request.
+seven to eight minutes for the two targets, 35 minutes of processor time,
+and holds 1.7 GB at its peak, which is why it runs on request.
 
 ## What is lowered, and where the forms are read
 
@@ -230,7 +231,9 @@ sorted by mnemonic and then by operands, and a form is listed once.
 
 **The count is not compared.** It moves with every change to the library,
 and it counts every candidate of every function, so it is not the number
-of instructions in a program. It says which forms are common.
+of instructions in a program. It is not the same from one run to the next
+on one tree either: the search does not always check the same number of
+candidates. It says which forms are common.
 
 ## When the lists change
 
