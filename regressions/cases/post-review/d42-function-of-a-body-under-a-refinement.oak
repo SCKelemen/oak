@@ -1,0 +1,21 @@
+// A refinement is constructed by a call of its name (docs/spec/20-types.md
+// section 12), wherever the type is in scope, so a function declared in a
+// body may not take the name: the declaration is refused (OAK-T1003), as
+// one under the name of a primitive type is. It was accepted and never
+// called: `Small(u32(5))` was the construction, on every lane, and the
+// program returned 5 where a reader of the body expects 105.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/name-tables/probes/refinements/local_fn_named_refinement.oak
+// frontend: reject OAK-T1003
+Small: type = u32 where value < 10
+
+f: (): u32 {
+  Small: (x: u32): u32 = x + u32(100)
+  s := Small(u32(5))
+  u32(s)
+}
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

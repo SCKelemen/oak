@@ -449,6 +449,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		if !cg.declaresEvery(group) {
 			continue
 		}
+		group = inProgramOrder(group)
 		engine, states := trampolineNames(group, trampolineTaken)
 		cg.trampolineGroups[engine] = group
 		cg.trampolineStates[engine] = states
@@ -3926,16 +3927,22 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 // engine and stateType are the names trampolineNames chose for the group.
 func (cg *CodeGenerator) emitTrampolineGroup(engine, stateType string, members []string, tc *typechecker.TypeChecker) {
 	// The members are parts of the names of the engine's states, and are
-	// spelled as parts (cSpelling).
+	// spelled as parts (cSpelling), each by the name its own C symbol is
+	// made from (programName), as trampolineNames spelled them for the
+	// engine: the states of `ping[T]` and `pong[T]` at `u32` end in
+	// `ping_u32` and `pong_u32`, whatever the compiler calls the two
+	// instances. named are those names, for the comment above the engine.
 	spelled := make(map[string]string, len(members))
-	for _, member := range members {
-		spelled[member] = cSpelling(member)
+	named := make([]string, len(members))
+	for i, member := range members {
+		named[i] = programName(member)
+		spelled[member] = cSpelling(named[i])
 	}
 	first := cg.programFunctions[members[0]]
 	returnType := cg.resultCType(first.ReturnType)
 	slots := !cg.sharedParameterNames(members)
 
-	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(members, ", ")))
+	cg.write(fmt.Sprintf("/* trampoline for mutual tail recursion: %s */\n", strings.Join(named, ", ")))
 	cg.write("typedef enum {\n")
 	for i, member := range members {
 		separator := ","
@@ -4043,7 +4050,11 @@ func (cg *CodeGenerator) emitTrampolineGroup(engine, stateType string, members [
 // spelled as parts and joined by `_`, and the type is the engine and
 // `_state`, so the cycle of `ping` and `pong` has `oak_tramp_ping_pong`,
 // `oak_tramp_ping_pong_state` and the states `oak_tramp_ping_pong_ping` and
-// `oak_tramp_ping_pong_pong`.
+// `oak_tramp_ping_pong_pong`. A member is spelled by the name its own C
+// symbol is made from (programName), and the members come in the order of
+// those names (inProgramOrder): the engine of `ping[T]` and `pong[T]` at
+// `u32` is `oak_tramp_ping_u32_pong_u32`, whatever the compiler calls the
+// two instances.
 //
 // Joining is not injective: the cycles {`a_b`, `c`} and {`a`, `b_c`} join
 // to one name, and a member spelled `state` names a state as the type is
@@ -4057,7 +4068,7 @@ func trampolineNames(members []string, taken map[string]bool) (engine, stateType
 	parts := make([]string, len(members))
 	isPart := make(map[string]bool, len(members))
 	for i, member := range members {
-		parts[i] = cSpelling(member)
+		parts[i] = cSpelling(programName(member))
 		isPart[parts[i]] = true
 	}
 	states := "state"

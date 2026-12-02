@@ -38,7 +38,9 @@ main: (): i32 {
 	var specialized *ast.FunctionStatement
 	for _, statement := range model.Tree.Root.Statements {
 		function, ok := statement.(*ast.FunctionStatement)
-		if ok && function.Name != nil && strings.HasPrefix(function.Name.Value, "canonicalInt_") {
+		// An instance is named by its spelling behind a prefix no program
+		// writes (ast.InstanceName).
+		if ok && function.Name != nil && strings.HasPrefix(ast.SourceSpelling(function.Name.Value), "canonicalInt_") {
 			specialized = function
 			break
 		}
@@ -54,7 +56,8 @@ main: (): i32 {
 	}
 	found := false
 	for _, remark := range model.Optimizations.Remarks {
-		if remark.Transform != OptimizationCanonicalInteger || remark.Function != specialized.Name.Value {
+		// A remark names the function as a message does, by its spelling.
+		if remark.Transform != OptimizationCanonicalInteger || remark.Function != ast.SourceSpelling(specialized.Name.Value) {
 			continue
 		}
 		found = true
@@ -63,7 +66,7 @@ main: (): i32 {
 		}
 	}
 	if !found {
-		t.Fatalf("no integer canonicalization remark for %s: %+v", specialized.Name.Value, model.Optimizations.Remarks)
+		t.Fatalf("no integer canonicalization remark for %s: %+v", ast.SourceSpelling(specialized.Name.Value), model.Optimizations.Remarks)
 	}
 	if code, abnormal := buildAndRun(t, "canonical_integer", source); abnormal || code != 42 {
 		t.Fatalf("canonicalized C result = (%d, abnormal=%v), want 42", code, abnormal)

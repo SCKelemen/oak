@@ -147,6 +147,39 @@ main: (): i32 {
   i32_bits_u32(ping[u32](u32(42), u32(3000000)))
 }
 `},
+	{name: "names_of_layout_queries", group: "align_of, size_of", engine: true, source: `
+// functions with bodies under the names of layout queries: each is known
+// to the compiler under an internal name, and the engine is named as the
+// functions are named in C, by the names the program gave them
+size_of: (n: u32, acc: u32): u32 = n == u32(0) ? acc | align_of(n - u32(1), acc + u32(1))
+align_of: (m: u32, sum: u32): u32 = m == u32(0) ? sum | size_of(m - u32(1), sum + u32(1))
+
+main: (): i32 {
+  i32_bits_u32(size_of(u32(3000000), u32(42)) - u32(3000000))
+}
+`},
+	{name: "a_layout_query_beside_a_plain_name", group: "advance, size_of", engine: true, source: `
+// one member under a layout query's name and one under a plain name: the
+// compiler has the first under an internal name, which would come before
+// every other, and the members are listed in the order of the names the
+// program gave them all the same
+advance: (n: u32, acc: u32): u32 = n == u32(0) ? acc | size_of(n - u32(1), acc + u32(1))
+size_of: (m: u32, sum: u32): u32 = m == u32(0) ? sum | advance(m - u32(1), sum + u32(1))
+
+main: (): i32 {
+  i32_bits_u32(advance(u32(3000000), u32(42)) - u32(3000000))
+}
+`},
+	{name: "an_instance_beside_a_plain_name", group: "apple, ping_u32", engine: true, source: `
+// an instance of a generic function and a function of the package: the
+// instance has an internal name too, and is listed by its spelling
+ping[T]: (x: T, n: u32): u32 = n == u32(0) ? u32(42) | apple(n - u32(1), n - u32(1))
+apple: (y: u32, k: u32): u32 = k == u32(0) ? u32(42) | ping[u32](y, k - u32(1))
+
+main: (): i32 {
+  i32_bits_u32(apple(u32(7), u32(3000000)))
+}
+`},
 	{name: "parameter_counts_differ", group: "narrow, wide", source: `
 wide: (n: u32, acc: u32): u32 = n == u32(0) ? acc | narrow(n - u32(1))
 narrow: (m: u32): u32 = m == u32(0) ? u32(7) | wide(m - u32(1), m + u32(41))
@@ -208,6 +241,12 @@ func TestE2EMutualTailCallsShareALoopByPositionAndType(t *testing.T) {
 			engine := strings.Contains(emitted, "/* trampoline for mutual tail recursion: "+program.group+" */")
 			if engine != program.engine {
 				t.Fatalf("engine for %s: emitted=%v, want %v:\n%s", program.group, engine, program.engine, emitted)
+			}
+			// The engine is named by the members as the comment lists them:
+			// by the names their C symbols are made from, in that order,
+			// whatever names the compiler has for them.
+			if name := "oak_tramp_" + strings.ReplaceAll(program.group, ", ", "_"); engine && !strings.Contains(program.group, "::") && !strings.Contains(emitted, " "+name+"(") {
+				t.Fatalf("no engine named %s:\n%s", name, emitted)
 			}
 			// What the build lowers it does not record, and what it records
 			// it has not lowered: the record is the build saying that these
