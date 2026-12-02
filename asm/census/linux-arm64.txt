@@ -1,0 +1,269 @@
+# The instruction forms the native lane emits for linux/arm64, as the census
+# found them in the standard library and the regression corpus
+# (asm/census/README.md). Written by
+#   OAK_CENSUS=update go test ./asm/census -run '^TestCensus$' -count=1 -timeout 30m
+# and never by hand. The last column counts the instructions seen and is
+# not compared.
+#
+# mnemonic	operands	taken by	validator	instructions
+add	sp, sp, #imm	integer	modeled	24639
+add	v.2d, v.2d, v.2d	vector	modeled	182
+add	w, w, #imm	integer	modeled	51441
+add	w, w, #imm lsl #s	integer	modeled	264
+add	w, w, w	integer	modeled	15522
+add	w, w, w lsl #s	integer	modeled	1205
+add	w, w, w lsr #s	integer	modeled	372
+add	x, sp, #imm	integer	modeled	6368
+add	x, x, #imm	integer	modeled	6970
+add	x, x, #imm lsl #s	integer	modeled	116
+add	x, x, :lo12:sym	integer	modeled	1984
+add	x, x, w uxtw	integer	modeled	263
+add	x, x, w uxtw #s	integer	modeled	8656
+add	x, x, x	integer	modeled	7191
+add	x, x, x lsl #s	integer	modeled	270
+add	x, x, x lsr #s	integer	modeled	564
+addp	d, v.2d	vector	modeled	26
+addv	b, v.8b	vector	modeled	1857
+adrl	x, sym	control	modeled	3326
+adrp	x, sym	integer	modeled	1984
+and	v.16b, v.16b, v.16b	vector	modeled	2450
+and	w, w, #imm	integer	modeled	21231
+and	w, w, w	integer	modeled	3063
+and	w, w, w lsr #s	integer	modeled	28
+and	x, x, #imm	integer	modeled	5050
+and	x, x, x	integer	modeled	1499
+b	label	control	modeled	95841
+b	sym	control	modeled	4
+b.cond	label	control	modeled	191161
+bl	sym	control	modeled	59342
+brk	#imm	control	modeled	18046
+cbnz	w, label	control	modeled	13981
+cbnz	x, label	control	modeled	160
+cbz	w, label	control	modeled	36526
+cbz	x, label	control	modeled	2490
+ccmp	w, #imm, #imm, cond	integer	modeled	966
+ccmp	x, #imm, #imm, cond	integer	modeled	88
+cinc	w, w, cond	integer	modeled	888
+clz	w, w	integer	modeled	500
+clz	x, x	integer	modeled	118
+cmeq	v.16b, v.16b, v.16b	vector	modeled	1030
+cmp	w, #imm	integer	modeled	74374
+cmp	w, #imm lsl #s	integer	modeled	437
+cmp	w, w	integer	modeled	122035
+cmp	x, #imm	integer	modeled	11896
+cmp	x, #imm lsl #s	integer	modeled	143
+cmp	x, x	integer	modeled	14082
+cnt	v.8b, v.8b	vector	modeled	221
+csel	w, w, w, cond	integer	modeled	5805
+csel	x, x, x, cond	integer	modeled	1176
+cset	w, cond	integer	modeled	25117
+csinc	w, w, w, cond	integer	modeled	445
+csinc	w, w, wzr, cond	integer	modeled	1864
+csneg	w, w, w, cond	integer	modeled	17
+dmb	ishld	system	modeled	3
+dup	v.16b, w	vector	modeled	233
+dup	v.2d, x	vector	modeled	818
+dup	v.4s, w	vector	modeled	22
+eor	v.16b, v.16b, v.16b	vector	modeled	338
+eor	w, w, #imm	integer	modeled	1761
+eor	w, w, w	integer	modeled	2026
+eor	w, w, w lsr #s	integer	modeled	23
+eor	x, x, #imm	integer	modeled	137
+eor	x, x, x	integer	modeled	1590
+eor	x, x, x lsl #s	integer	modeled	68
+eor	x, x, x lsr #s	integer	modeled	178
+ext	v.16b, v.16b, v.16b, #imm	vector	modeled	1714
+fabs	d, d	vector	modeled	40
+fabs	s, s	vector	modeled	18
+fadd	d, d, d	vector	modeled	138
+fadd	s, s, s	vector	modeled	4
+fcmp	d, d	vector	modeled	102
+fcmp	s, s	vector	modeled	66
+fcvt	d, s	vector	modeled	48
+fcvt	s, d	vector	modeled	49
+fcvtzs	w, d	vector	modeled	3
+fcvtzu	x, d	vector	modeled	29
+fdiv	d, d, d	vector	modeled	130
+fdiv	s, s, s	vector	modeled	24
+fmov	d, d	vector	modeled	2042
+fmov	d, x	vector	modeled	870
+fmov	s, s	vector	modeled	855
+fmov	s, w	vector	modeled	523
+fmov	w, s	vector	modeled	115
+fmov	x, d	vector	modeled	118
+fmul	d, d, d	vector	modeled	252
+fmul	s, s, s	vector	modeled	245
+fneg	d, d	vector	modeled	159
+fneg	s, s	vector	modeled	34
+fsqrt	d, d	vector	modeled	18
+fsub	d, d, d	vector	modeled	263
+ldar	w, [x]	memory	modeled	242
+ldar	x, [x]	memory	modeled	18
+ldaxr	w, [x]	memory	modeled	427
+ldaxr	x, [x]	memory	modeled	215
+ldp	d, d, [sp, #imm]	memory	modeled	687
+ldp	x, x, [sp, #imm]	memory	modeled	66847
+ldp	x, x, [sp]	memory	modeled	21190
+ldp	x, x, [x, #imm]	memory	modeled	3431
+ldp	x, x, [x]	memory	modeled	1860
+ldr	d, [sp, #imm]	memory	modeled	680
+ldr	d, [x, #imm]	memory	modeled	76
+ldr	d, [x, w, uxtw #s]	memory	modeled	68
+ldr	q, [sp, #imm]	memory	modeled	5642
+ldr	q, [x, #imm]	memory	modeled	9
+ldr	q, [x, w, uxtw]	memory	modeled	2172
+ldr	q, [x]	memory	modeled	255
+ldr	s, [sp, #imm]	memory	modeled	34
+ldr	s, [x, #imm]	memory	modeled	30
+ldr	s, [x, w, uxtw #s]	memory	modeled	242
+ldr	s, [x]	memory	modeled	2
+ldr	w, [sp, #imm]	memory	modeled	57521
+ldr	w, [x, #imm]	memory	modeled	14491
+ldr	w, [x, w, uxtw #s]	memory	modeled	6860
+ldr	w, [x, w, uxtw]	memory	modeled	62
+ldr	w, [x]	memory	modeled	5872
+ldr	x, [sp, #imm]	memory	modeled	137380
+ldr	x, [sp]	memory	modeled	349
+ldr	x, [sp], #imm	memory	modeled	12
+ldr	x, [x, #imm]	memory	modeled	18987
+ldr	x, [x, w, uxtw #s]	memory	modeled	4656
+ldr	x, [x, w, uxtw]	memory	modeled	156
+ldr	x, [x]	memory	modeled	3313
+ldrb	w, [sp, #imm]	memory	modeled	1467
+ldrb	w, [x, #imm]	memory	modeled	1193
+ldrb	w, [x, w, uxtw]	memory	modeled	31392
+ldrb	w, [x]	memory	modeled	125
+ldrh	w, [sp, #imm]	memory	modeled	15
+ldrh	w, [x, w, uxtw #s]	memory	modeled	481
+ldrh	w, [x]	memory	modeled	14
+ldxr	w, [x]	memory	modeled	223
+ldxr	x, [x]	memory	modeled	126
+lsl	w, w, #imm	integer	modeled	9082
+lsl	w, w, w	integer	modeled	982
+lsl	x, x, #imm	integer	modeled	3288
+lsl	x, x, x	integer	modeled	4269
+lsr	w, w, #imm	integer	modeled	4002
+lsr	w, w, w	integer	modeled	710
+lsr	x, x, #imm	integer	modeled	7400
+lsr	x, x, x	integer	modeled	1959
+madd	w, w, w, w	integer	modeled	603
+madd	x, x, x, x	integer	modeled	803
+mov	w, #imm	integer	modeled	4853
+mov	w, w	integer	modeled	221381
+mov	w, wzr	integer	modeled	74198
+mov	x, #imm	integer	modeled	40907
+mov	x, x	integer	modeled	131630
+mov	x, xzr	integer	modeled	15665
+movi	v.16b, #imm	vector	modeled	2424
+movk	w, #imm lsl #s	integer	modeled	2408
+movk	x, #imm lsl #s	integer	modeled	10978
+movz	w, #imm	integer	modeled	109123
+movz	w, #imm lsl #s	integer	modeled	495
+movz	x, #imm	integer	modeled	15206
+movz	x, #imm lsl #s	integer	modeled	1978
+msub	w, w, w, w	integer	modeled	1365
+msub	x, x, x, x	integer	modeled	1404
+mul	w, w, w	integer	modeled	3710
+mul	x, x, x	integer	modeled	5594
+mvn	w, w	integer	modeled	293
+mvn	x, x	integer	modeled	65
+neg	w, w	integer	modeled	982
+neg	x, x	integer	modeled	652
+orr	v.16b, v.16b, v.16b	vector	modeled	4000
+orr	w, w, #imm	integer	modeled	1058
+orr	w, w, w	integer	modeled	6472
+orr	w, w, w lsl #s	integer	modeled	2085
+orr	w, w, w lsr #s	integer	modeled	74
+orr	x, x, #imm	integer	modeled	1011
+orr	x, x, x	integer	modeled	4148
+orr	x, x, x lsl #s	integer	modeled	389
+orr	x, x, x lsr #s	integer	modeled	122
+rbit	w, w	integer	modeled	492
+rbit	x, x	integer	modeled	118
+ret	-	control	modeled	28041
+rev	w, w	integer	modeled	42
+rev	x, x	integer	modeled	33
+ror	w, w, w	integer	modeled	46
+ror	x, x, #imm	integer	modeled	250
+ror	x, x, x	integer	modeled	24
+sdiv	w, w, w	integer	modeled	22
+sdiv	x, x, x	integer	modeled	523
+sshr	v.16b, v.16b, #imm	vector	modeled	818
+stlr	w, [x]	memory	modeled	93
+stlr	x, [x]	memory	modeled	5
+stlxr	w, w, [x]	memory	modeled	274
+stlxr	w, x, [x]	memory	modeled	152
+stp	d, d, [sp, #imm]	memory	modeled	687
+stp	x, x, [sp, #imm]	memory	modeled	67221
+stp	x, x, [sp]	memory	modeled	21189
+stp	x, x, [x, #imm]	memory	modeled	5179
+stp	x, x, [x]	memory	modeled	4977
+str	d, [sp, #imm]	memory	modeled	870
+str	q, [sp, #imm]	memory	modeled	3612
+str	q, [sp]	memory	modeled	264
+str	q, [x, #imm]	memory	modeled	6
+str	q, [x, w, uxtw]	memory	modeled	227
+str	q, [x]	memory	modeled	110
+str	s, [sp, #imm]	memory	modeled	224
+str	s, [x, w, uxtw #s]	memory	modeled	20
+str	w, [sp, #imm]	memory	modeled	102384
+str	w, [sp]	memory	modeled	514
+str	w, [x, #imm]	memory	modeled	6264
+str	w, [x, w, uxtw #s]	memory	modeled	2677
+str	w, [x]	memory	modeled	2420
+str	wzr, [sp, #imm]	memory	modeled	2673
+str	wzr, [sp]	memory	modeled	4
+str	wzr, [x, #imm]	memory	modeled	322
+str	wzr, [x, w, uxtw #s]	memory	modeled	273
+str	wzr, [x]	memory	modeled	59
+str	x, [sp, #imm]	memory	modeled	179037
+str	x, [sp, #imm]!	memory	modeled	12
+str	x, [sp]	memory	modeled	572
+str	x, [x, #imm]	memory	modeled	15901
+str	x, [x, w, uxtw #s]	memory	modeled	1380
+str	x, [x]	memory	modeled	807
+str	xzr, [sp, #imm]	memory	modeled	239
+str	xzr, [x, #imm]	memory	modeled	388
+str	xzr, [x, w, uxtw #s]	memory	modeled	301
+str	xzr, [x]	memory	modeled	129
+strb	w, [sp, #imm]	memory	modeled	1722
+strb	w, [x, #imm]	memory	modeled	183
+strb	w, [x, w, uxtw]	memory	modeled	12772
+strb	w, [x]	memory	modeled	34
+strb	wzr, [x, w, uxtw]	memory	modeled	264
+strh	w, [sp, #imm]	memory	modeled	143
+strh	w, [x, w, uxtw #s]	memory	modeled	260
+strh	w, [x]	memory	modeled	6
+strh	wzr, [x, w, uxtw #s]	memory	modeled	30
+stxr	w, w, [x]	memory	modeled	376
+stxr	w, x, [x]	memory	modeled	189
+sub	sp, sp, #imm	integer	modeled	24639
+sub	w, w, #imm	integer	modeled	13418
+sub	w, w, #imm lsl #s	integer	modeled	86
+sub	w, w, w	integer	modeled	11648
+sub	w, w, w lsl #s	integer	modeled	106
+sub	x, x, #imm	integer	modeled	2337
+sub	x, x, x	integer	modeled	2293
+sub	x, x, x lsl #s	integer	modeled	177
+sub	x, x, x lsr #s	integer	modeled	3
+svc	#imm	integer	emitted-only	1
+sxtb	w, w	integer	modeled	39
+sxth	w, w	integer	modeled	66
+sxtw	x, w	integer	modeled	187
+tbl	v.16b, {v.16b}, v.16b	vector	modeled	1084
+tbnz	w, #imm, label	control	modeled	87
+tbz	w, #imm, label	control	modeled	142
+ucvtf	d, x	vector	modeled	96
+ucvtf	s, x	vector	modeled	24
+udiv	w, w, w	integer	modeled	3383
+udiv	x, x, x	integer	modeled	2438
+umaddl	x, w, w, x	integer	modeled	16787
+umaxv	b, v.16b	vector	modeled	580
+umin	v.16b, v.16b, v.16b	vector	modeled	144
+umov	w, v.b[i]	vector	modeled	2437
+umov	x, v.d[i]	vector	modeled	26
+umulh	x, x, x	integer	modeled	28
+uqsub	v.16b, v.16b, v.16b	vector	modeled	752
+ushr	v.16b, v.16b, #imm	vector	modeled	630
+uxtb	w, w	integer	modeled	116
+uxth	w, w	integer	modeled	6
