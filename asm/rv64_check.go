@@ -1155,6 +1155,11 @@ func (c *rvChecker) forgetRegister(num int) {
 // label reachable only by a later branch has no known displacement and is
 // refused, as the AArch64 checker refuses it.
 func (c *rvChecker) enterLabel(label Label, at int) {
+	// As on AArch64 (checker.enterLabel): a label must not be spelled as
+	// an Oak-visible function, which the encoder would resolve first.
+	if c.symbols[label.Name] && label.Name != c.fn.Name {
+		c.errorf(label.Line, "label %s has the name of an Oak-visible function: a branch or call to it would not reach the function", label.Name)
+	}
 	if !c.unreachable {
 		c.arrive(label.Name) // the fall-through path
 	}

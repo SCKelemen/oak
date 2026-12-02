@@ -44,6 +44,7 @@ func TestCheckerRejections(t *testing.T) {
 		{"align extent overflow", "f: () -> never", "  system\n  align 8\n  eret\n  nop\n  nop\n  eret", "exceeding its 8-byte stride"},
 		{"branch outside", "f: (x: u32) -> u32", "  bind w0 = x\n  b elsewhere", "neither a label"},
 		{"bl without lr clobber", "f: (x: u32) -> u32", "  bind w0 = x\n  bl helper\n  ret", "clobber x30"},
+		{"label named as a function", "f: (x: u32) -> u32", "  bind w0 = x\n  cbz w0, helper\n  add w0, w0, w0\nhelper:\n  ret", "label helper has the name of an Oak-visible function"},
 		{"result never produced", "f: (x: u32) -> u64", "  bind w0 = x\n  clobber x9\n  mov x9, #1\n  ret", ""}, // x0 bound as w0 counts as produced; documented v1 latitude
 	}
 	for _, tc := range cases {
