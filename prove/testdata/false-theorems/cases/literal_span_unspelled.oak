@@ -1,0 +1,21 @@
+// A span over a list literal of an instance of a generic sum type selects
+// one storage as any span over a literal does (docs/spec/10-syntax.md
+// section 2c). The checker stamps no shape on this literal, because its
+// stamp does not spell the element type (docs/spec/90-backend.md section
+// 6a), and the built program gives 9. An interpreter that takes a literal
+// without a shape for an array copies it at the call and reads None, which
+// is what this claims.
+// theorem: wrong
+// go: refuted
+Opt[T]: type = Some: T | None
+put: (s: [*]Opt[u8]) {
+  s[1] = .Some(u8(9))
+}
+f: (): u8 {
+  x: Opt[u8] = .Some(u8(1))
+  y: Opt[u8] = .None
+  t: [*]Opt[u8] = [x, y]
+  put(t)
+  t[1] ? | .Some(v) => v | .None => u8(0)
+}
+wrong: theorem () { f() == u8(0) }

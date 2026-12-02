@@ -17,9 +17,10 @@ import (
 // rounding moves, the u128 that converts to a float, the conditionals typed
 // by their context and the intrinsic on a tiny literal, and theirs, 284
 // with the intrinsics called on literals alone, those with an f32 argument
-// beside an f64, and theirs. The directory may grow; a battery smaller than
-// this lost cases.
-const batteryFloor = 284
+// beside an f64, and theirs, 304 with the spans over a list literal that a
+// callee stores through, the generic functions declared in a body, and
+// theirs. The directory may grow; a battery smaller than this lost cases.
+const batteryFloor = 304
 
 // TestSoundnessFalseTheoremBattery is the B9 / G13 release gate: a corpus of
 // distinct false, trapping, non-inductive, and stateful theorems spanning
