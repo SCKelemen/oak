@@ -258,11 +258,13 @@ func requireNoLibraryMarkFailure(t *testing.T, what string, audit *libraryCallAu
 	}
 }
 
-// libraryMarkModel checks a program for the mark's tests: as `oak vet`
+// libraryMarkModel checks a program for the mark's tests, held to what the
+// code generator lowers as `oak vet` and every build hold it: as `oak vet`
 // reads it, or with the source inliner and the rewrites after
 // specialization that a build runs before its lanes read the tree
 // (Options.InlineHelpers).
 func libraryMarkModel(comp Compilation, asBuilt bool) (*SemanticModel, error) {
+	comp.codegenChecks = true
 	comp.options.InlineHelpers = asBuilt
 	return comp.Check().Get()
 }
