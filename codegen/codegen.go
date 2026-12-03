@@ -64,8 +64,9 @@ type CodeGenerator struct {
 	// a plain operator rather than a helper call.
 	constantContext bool
 	// literalOnly answers which operands are built from literals alone,
-	// for the operators the generator folds or leaves plain
-	// (typechecker.LiteralOnly). The generator copies an operator it
+	// for the operators the generator folds, and writes as a total helper
+	// where they do not fold (typechecker.LiteralOnly; emitInfixExpression,
+	// emitMinusOverLiterals). The generator copies an operator it
 	// re-sequences and never rewrites one in place.
 	literalOnly typechecker.LiteralOnly
 	// inlineHelpers names the functions emitted as forced-inline helpers
@@ -4931,16 +4932,19 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 	// overflow for `2147483647 + 1`), so it is folded here, as the
 	// interpreter evaluates it, to a constant of the recorded type, which
 	// stays a C constant expression.
-	if folded, ok := cg.foldLiteralOnly(expr, tc); ok {
+	if folded, ok := cg.foldLiteralOnly(expr, expr.Token, tc); ok {
 		cg.output.WriteString(folded)
 		return
 	}
 	// Fixed-width arithmetic routes through the total helpers (oak_add_u8
-	// and friends): the checker recorded the result width. Constant contexts
-	// and literal-only operands keep the plain operator so C integer constant
-	// expressions stay constant; an unrecorded expression also stays plain.
-	if helper, isArithmetic := arithmeticHelpers[expr.Operator]; isArithmetic && !cg.constantContext &&
-		!(cg.literalOnly.Is(expr.Left) && cg.literalOnly.Is(expr.Right)) {
+	// and friends): the checker recorded the result width. That includes an
+	// operator over literal-only operands that did not fold above: one whose
+	// evaluation traps (`7 / 0` and `7 % (2 - 2)` are accepted by the
+	// checker), where C's own operator has no defined behavior and the
+	// helper traps as the language says, and one at u128. A constant
+	// context keeps the plain operator, and so does an expression the
+	// checker recorded no width for.
+	if helper, isArithmetic := arithmeticHelpers[expr.Operator]; isArithmetic && !cg.constantContext {
 		// Floats keep the plain C operator: their rounding is fixed by the
 		// FP_CONTRACT pragma and the absence of fast-math, not by a helper.
 		if width, known := tc.ArithmeticType(expr.Token); known && !typechecker.IsFloatName(width) {
@@ -5239,26 +5243,38 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		operator := e.Operator
 		// Unary minus on a machine integer is total in its width: route
 		// through oak_neg_<type> (the checker recorded the width) except in
-		// constant contexts and on literal-only operands.
-		if operator == "-" && !cg.constantContext && !cg.literalOnly.Is(e.Right) {
-			if width, known := tc.ArithmeticType(e.Token); known {
-				cg.output.WriteString(fmt.Sprintf("oak_neg_%s( ", width))
-				cg.emitExpressionFragment(e.Right, tc)
-				cg.output.WriteString(" )")
+		// constant contexts. A minus over literal-only operands has the
+		// value the language gives it too (emitMinusOverLiterals).
+		if operator == "-" && !cg.constantContext {
+			if cg.emitMinusOverLiterals(e, tc) {
 				return
+			}
+			if !cg.literalOnly.Is(e.Right) {
+				if width, known := tc.ArithmeticType(e.Token); known {
+					cg.output.WriteString(fmt.Sprintf("oak_neg_%s( ", width))
+					cg.emitExpressionFragment(e.Right, tc)
+					cg.output.WriteString(" )")
+					return
+				}
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
 		// unary ^ does not exist. C promotes a u8 or u16 operand to int
 		// before complementing, so `~x` is negative and widens to
 		// 2^64 - 1: the result is narrowed back to the operand's type,
-		// where Oak's complement is total (the checker recorded it).
+		// where Oak's complement is total (the checker recorded it). A
+		// literal-only operand is an int or a long in C whatever type the
+		// checker gave it, so its complement is narrowed back at u32 and
+		// u64 too: beside a u32, `^4294967295` is 0, and C's complement of
+		// that long is -4294967296, which a comparison would read as it is.
 		if operator == "^" {
 			width, known := "", false
 			if tc != nil {
 				width, known = tc.ArithmeticType(e.Token)
 			}
-			if known && (width == "u8" || width == "u16") {
+			narrowed := width == "u8" || width == "u16" ||
+				((width == "u32" || width == "u64") && cg.literalOnly.Is(e.Right))
+			if known && narrowed {
 				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
 				cg.emitExpressionFragment(e.Right, tc)
 				cg.output.WriteString(" ))")

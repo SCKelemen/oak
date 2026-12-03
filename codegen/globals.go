@@ -418,22 +418,47 @@ func globalPosition(decl *ast.VariableDeclaration) string {
 }
 
 // foldLiteralOnly folds an operator over literal-only operands whose
-// fixed-width integer type the checker recorded: the interpreter wraps it
-// at that width, and the constant is spelled as a value of the type. It
-// reports false, leaving the plain operator, for anything else, or when the
-// fold traps (the checker rejects a literal division by zero first).
-func (cg *CodeGenerator) foldLiteralOnly(expr *ast.InfixExpression, tc *typechecker.TypeChecker) (string, bool) {
-	if tc == nil || !cg.literalOnly.Is(expr) {
+// fixed-width integer type the checker recorded: the interpreter evaluates
+// it at that type, wrapping as the language does (docs/spec/20-types.md
+// section 11.1), and the constant is spelled as a value of the type. The
+// operator is an infix one or a minus; where is the token the checker
+// recorded its type at.
+//
+// It reports false for an operator the interpreter gives no value at such
+// a type: one whose evaluation traps (`7 / 0`, which the checker accepts),
+// and one at u128, which the constant has no spelling for. The emitter
+// writes the total helper of the operator for those, and the helper traps
+// where the language does (emitInfixExpression). Float arithmetic, and an
+// operator the checker recorded no type for, also report false and keep
+// the plain C operator.
+func (cg *CodeGenerator) foldLiteralOnly(expr ast.Expression, where token.Token, tc *typechecker.TypeChecker) (string, bool) {
+	width, value, ok := cg.literalOnlyValue(expr, where, tc)
+	if !ok {
 		return "", false
 	}
-	width, known := tc.ArithmeticType(expr.Token)
+	if value == math.MinInt64 {
+		return fmt.Sprintf("((%s)(-9223372036854775807LL - 1))", width), true
+	}
+	if width == "u64" && value < 0 {
+		return fmt.Sprintf("((%s)(%dULL))", width, uint64(value)), true
+	}
+	return fmt.Sprintf("((%s)(%d))", width, value), true
+}
+
+// literalOnlyValue is the value foldLiteralOnly spells, as the interpreter
+// holds it, and the type it has: a u64 as its 64 bits.
+func (cg *CodeGenerator) literalOnlyValue(expr ast.Expression, where token.Token, tc *typechecker.TypeChecker) (string, int64, bool) {
+	if tc == nil || !cg.literalOnly.Is(expr) {
+		return "", 0, false
+	}
+	width, known := tc.ArithmeticType(where)
 	if !known {
-		return "", false
+		return "", 0, false
 	}
 	switch width {
 	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 	default:
-		return "", false
+		return "", 0, false
 	}
 	env := cg.foldEnv
 	if env == nil {
@@ -442,15 +467,53 @@ func (cg *CodeGenerator) foldLiteralOnly(expr *ast.InfixExpression, tc *typechec
 	}
 	v, isInt := evaluator.Eval(expr, env).(*object.Integer)
 	if !isInt {
-		return "", false
+		return "", 0, false
 	}
-	if v.Value == math.MinInt64 {
-		return fmt.Sprintf("((%s)(-9223372036854775807LL - 1))", width), true
+	return width, v.Value, true
+}
+
+// emitMinusOverLiterals writes a minus whose operand is built from
+// literals alone as the language evaluates it, and reports false for any
+// other minus.
+//
+// One literal under a minus is that literal's sign, and C negates it to
+// the value the checker held to the range of its type: `-128` beside an i8
+// stays `-( 128 )`. A literal that no context gives a type is an int,
+// which the checker holds to no range (road map decision Q4): for
+// `-4294967295` the interpreter's value in 32 bits is 1 and C's, in a
+// long, is -4294967295, so the constant is written there.
+//
+// A minus over more than one literal is an operator over literal-only
+// operands like any other: `-(3 - 2)` beside a u8 is 255 and `-(-127 - 1)`
+// beside an i8 is -128, where C would negate in int and keep -1 and 128,
+// and at i32 and i64 would overflow. It is folded, and goes through the
+// total helper where it does not fold (its operand traps, or it is a
+// u128).
+func (cg *CodeGenerator) emitMinusOverLiterals(e *ast.PrefixExpression, tc *typechecker.TypeChecker) bool {
+	if tc == nil || !cg.literalOnly.Is(e.Right) {
+		return false
 	}
-	if width == "u64" && v.Value < 0 {
-		return fmt.Sprintf("((%s)(%dULL))", width, uint64(v.Value)), true
+	switch operand := e.Right.(type) {
+	case *ast.FloatLiteral:
+		return false
+	case *ast.IntegerLiteral:
+		_, value, ok := cg.literalOnlyValue(e, e.Token, tc)
+		if !ok || (!operand.Wide && value == -operand.Value) {
+			return false
+		}
 	}
-	return fmt.Sprintf("((%s)(%d))", width, v.Value), true
+	if folded, ok := cg.foldLiteralOnly(e, e.Token, tc); ok {
+		cg.output.WriteString(folded)
+		return true
+	}
+	width, known := tc.ArithmeticType(e.Token)
+	if !known || typechecker.IsFloatName(width) {
+		return false
+	}
+	cg.output.WriteString(fmt.Sprintf("oak_neg_%s( ", width))
+	cg.emitExpressionFragment(e.Right, tc)
+	cg.output.WriteString(" )")
+	return true
 }
 
 // cFloatConstant spells a float as an exact C constant expression: a

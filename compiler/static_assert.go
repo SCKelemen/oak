@@ -19,11 +19,13 @@ package compiler
 // One arithmetic decides a claim, or none does. Untyped literals take
 // their type from where they stand (docs/spec/25-type-inference.md section
 // 3a), and the interpreter wraps an operator over them at that type, as
-// every lane computes it. A few operations on literals alone are the
-// exception, where the C backend emits them as written and the C compiler
-// computes another value: `-(-128)` beside an i8 is -128 in Oak and 128 in
-// the emitted C. A claim that rests on one is refused (untypedReadings
-// lists them); the author gives a literal its type.
+// every lane computes it. A few operations on literals alone were the
+// exception when this stage was written: the C backend emitted them as
+// written and the C compiler computed another value, so that `-(-128)`
+// beside an i8 was -128 in Oak and 128 in the emitted C. A claim that
+// rests on one is refused (untypedReadings lists them, and says which of
+// them the backend computes as the interpreter does since); the author
+// gives a literal its type.
 //
 // A claim that holds leaves nothing behind. Its statement is removed, so
 // no lane has to know the form: the native lanes lower a function that
@@ -385,24 +387,34 @@ func (found *untypedArithmetic) add(readings string) {
 // evaluates it at the widths the checker recorded there. For an operator
 // between literals that is the value a compiled program has, too: the C
 // backend folds the operator with this interpreter
-// (codegen.foldLiteralOnly). What the backend does not fold it emits as
-// written, and the C compiler computes that in C's own types. A claim
-// decided with one of two values could be contradicted by a program that
-// computes the other, so it is not decided. Three operations have two:
+// (codegen.foldLiteralOnly). A claim decided with one of two values could
+// be contradicted by a program that computes the other, so it is not
+// decided. Three operations had two when this stage was written, because
+// the backend emitted them as written and the C compiler computed them in
+// C's own types:
 //
 //   - A negation whose value at its type is not the exact negation of its
 //     operand. It wraps in Oak, and C negates in int or wider and keeps the
-//     result: `n > -(-128)` with n: i8 compares with -128 in Oak and with
-//     128 in the emitted C, and `-4294967295` with no context wraps at
-//     `int`, 32 bits in a build.
+//     result: `n > -(-128)` with n: i8 compares with -128 in Oak and
+//     compared with 128 in the emitted C, and `-4294967295` with no
+//     context wraps at `int`, 32 bits in a build.
 //   - A complement at u32 in a claim that writes a literal past C's int.
-//     The backend narrows `~` back at u8 and u16 and emits it bare above
-//     them. C complements an int to a negative number, which converts to
-//     the same bits wherever it meets a u32 or a u64, but not where a
-//     literal has made the arithmetic a long: `u32(0) == ^4294967295` is
-//     0 == 0 in Oak and 0 == -4294967296 in the emitted C.
+//     The backend narrowed `~` back at u8 and u16 and emitted it bare
+//     above them. C complements an int to a negative number, which
+//     converts to the same bits wherever it meets a u32 or a u64, but not
+//     where a literal has made the arithmetic a long: `u32(0) ==
+//     ^4294967295` is 0 == 0 in Oak and was 0 == -4294967296 in the
+//     emitted C.
 //   - Any operation on literals alone at u128, where the backend folds
 //     nothing and the interpreter has the 64 bits of a literal to work in.
+//
+// The backend writes the first two as the interpreter evaluates them now:
+// a minus over literals is folded (codegen.emitMinusOverLiterals) and a
+// complement of literals is narrowed back at u32 and u64 as well, so a
+// function has one value for them on every lane
+// (docs/notes/library-language-requests-2026-11.md, D53). The claims are
+// refused as before: whether a claim over them is decided is not settled,
+// and refusing is the side that decides nothing wrongly.
 func (d *staticAsserts) untypedReadings(claim ast.Expression) string {
 	var found untypedArithmetic
 	d.typedPart(claim, &found, false)
@@ -511,9 +523,9 @@ func (d *staticAsserts) folds(operator *ast.InfixExpression) bool {
 	return false
 }
 
-// writtenPart follows an untyped expression as the C backend emits it
-// (codegen.emitExpressionFragment), down to the literals and the operators
-// that fold.
+// writtenPart follows an untyped expression as the C backend emitted it
+// when the stage was written (untypedReadings), down to the literals and
+// the operators that fold.
 func (d *staticAsserts) writtenPart(expr ast.Expression, found *untypedArithmetic, converted bool) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
@@ -523,7 +535,8 @@ func (d *staticAsserts) writtenPart(expr ast.Expression, found *untypedArithmeti
 	case *ast.PrefixExpression:
 		typeName, _ := d.tc.ArithmeticType(e.Token)
 		// A negation of anything but literals, their signs and their
-		// operators goes through the total helper.
+		// operators goes through the total helper. One of literals was C's
+		// own minus, and is still read as one here.
 		helper := e.Operator == "-" && !d.literalOnly.Is(e.Right)
 		switch {
 		case typeName == "u128":
@@ -542,8 +555,9 @@ func (d *staticAsserts) writtenPart(expr ast.Expression, found *untypedArithmeti
 		}
 		// A bitwise operator is emitted as it is written, and has one
 		// value while its operands do: they are unsigned and in range.
-		// Arithmetic is a total helper, unless it is between literals
-		// alone at a type the backend does not fold at.
+		// Arithmetic is a total helper; between literals alone at a type
+		// the backend does not fold at (u128) it was C's own operator,
+		// and is still read as one here.
 		helper := convertsOperands(e.Operator)
 		if helper && d.literalOnly.Is(e) {
 			typeName, _ := d.tc.ArithmeticType(e.Token)
