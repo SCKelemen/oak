@@ -291,6 +291,8 @@ cases/post-review/d50-type-name-on-a-line-of-its-own.oak	refused-oak	-	-
 cases/post-review/d50-type-of-a-body-that-nothing-names.oak	built	42	e3b0c44298
 cases/post-review/d50-value-name-where-a-type-is-written.oak	refused-oak	-	-
 cases/post-review/d54-array-element-excluded-arm-omitted.oak	built	42	e3b0c44298
+cases/post-review/d54-binding-of-the-package-that-has-its-first-variant.oak	built	42	e3b0c44298
+cases/post-review/d54-binding-of-the-package-with-a-value.oak	refused-oak	-	-
 cases/post-review/d54-canonical-rewrite-beside-an-instance.oak	built	42	e3b0c44298
 cases/post-review/d54-canonical-rewrite-beside-an-omitted-arm.oak	built	42	e3b0c44298
 cases/post-review/d54-constructor-as-match-scrutinee.oak	built	42	e3b0c44298
