@@ -10,11 +10,13 @@ package codegen
 // narrow operand to `int`, and a conversion, a shift and a division have
 // the results the specification gives them and not the ones a C constant
 // expression has. So no operation of an initializer is left for the C
-// compiler to evaluate. A scalar that the program wrote as one literal is
-// written as that literal. Every other scalar, an operator, a constructor,
-// a conversion, a read of an earlier constant, is evaluated here by the
-// interpreter, the first witness of the language's arithmetic, at the
-// types the checker recorded, and written as the literal of its value.
+// compiler to evaluate. A scalar that the program wrote as one literal, or
+// as a constructor of a fixed-width integer type over one, is written as
+// the program wrote it (literalForm). Every other scalar, an operator, a
+// constructor of anything else, a conversion, a read of an earlier
+// constant, is evaluated here by the interpreter, the first witness of the
+// language's arithmetic, at the types the checker recorded, and written as
+// the literal of its value.
 //
 // Before this the fold was a list of cases: an initializer was evaluated
 // when it held a conversion or a read of a constant, or an operator whose
@@ -70,6 +72,10 @@ type GlobalFolds struct {
 	bindings map[*ast.VariableDeclaration]*globalFold
 	scalars  map[ast.Expression]string
 	refusals []GlobalRefusal
+	// reads names what the initializers of the program read; nil when one
+	// of them holds a form the walk does not know, and every binding is
+	// then taken to be read (initializerReads).
+	reads map[string]bool
 }
 
 // globalFold is the outcome for one binding.
@@ -137,6 +143,7 @@ func FoldGlobals(program *ast.Program, tc *typechecker.TypeChecker) *GlobalFolds
 			folds.targets[constant.Name] = true
 		}
 	}
+	folds.reads = initializerReads(program)
 	for _, stmt := range program.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
 		if !isDecl || decl.Name == nil || decl.Type == nil || decl.Value == nil {
@@ -171,10 +178,12 @@ func (f *GlobalFolds) judge(decl *ast.VariableDeclaration) *globalFold {
 		hint = typeName.Value
 	}
 	var failed *scalarRefusal
+	evaluated := 0
 	f.eachScalar(decl.Value, func(scalar ast.Expression) {
 		if failed != nil || literalForm(scalar) {
 			return
 		}
+		evaluated++
 		own := ""
 		if scalar == decl.Value {
 			own = hint
@@ -194,6 +203,14 @@ func (f *GlobalFolds) judge(decl *ast.VariableDeclaration) *globalFold {
 	if decl.Measured != nil {
 		return fold
 	}
+	// A binding whose every scalar is written as the program wrote it, and
+	// that no initializer reads, has nothing to evaluate: the tables of a
+	// program are such, and are not built here to be read by no one.
+	if evaluated == 0 && f.reads != nil && !f.reads[decl.Name.Value] {
+		f.constants[decl.Name.Value] = true
+		fold.bound = true
+		return fold
+	}
 	// The binding takes its value as a session and `oak prove` give it
 	// one: what the initializers after it read.
 	if result := evaluator.Eval(decl, f.env); result != nil {
@@ -204,6 +221,67 @@ func (f *GlobalFolds) judge(decl *ast.VariableDeclaration) *globalFold {
 	f.constants[decl.Name.Value] = true
 	fold.bound = true
 	return fold
+}
+
+// initializerReads names what the initializers of the program's top-level
+// bindings read: every identifier that stands in one. It is nil where an
+// initializer holds a form this walk does not know, so that nothing is
+// taken to be unread on its word.
+func initializerReads(program *ast.Program) map[string]bool {
+	names := map[string]bool{}
+	for _, stmt := range program.Statements {
+		decl, isDecl := stmt.(*ast.VariableDeclaration)
+		if !isDecl || decl.Value == nil {
+			continue
+		}
+		if !collectReads(decl.Value, names) {
+			return nil
+		}
+	}
+	return names
+}
+
+// collectReads adds the identifiers of expr to names, and reports false
+// for a form it does not know.
+func collectReads(expr ast.Expression, names map[string]bool) bool {
+	switch e := expr.(type) {
+	case nil, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.StringLiteral, *ast.FieldAccessorExpression:
+		return true
+	case *ast.Identifier:
+		names[e.Value] = true
+		return true
+	case *ast.PrefixExpression:
+		return collectReads(e.Right, names)
+	case *ast.InfixExpression:
+		return collectReads(e.Left, names) && collectReads(e.Right, names)
+	case *ast.InvocationExpression:
+		if !collectReads(e.Function, names) {
+			return false
+		}
+		for _, argument := range e.Arguments {
+			if !collectReads(argument, names) {
+				return false
+			}
+		}
+		return true
+	case *ast.RecordLiteral:
+		for _, field := range e.FieldOrder {
+			if !collectReads(field.Value, names) {
+				return false
+			}
+		}
+		return true
+	case *ast.ArrayLiteral:
+		for _, element := range e.Elements {
+			if !collectReads(element, names) {
+				return false
+			}
+		}
+		return true
+	case *ast.IndexExpression:
+		return collectReads(e.Left, names) && collectReads(e.Index, names)
+	}
+	return false
 }
 
 // eachScalar visits the scalars of an initializer: the fields of a record
@@ -232,18 +310,50 @@ func (f *GlobalFolds) eachScalar(expr ast.Expression, visit func(ast.Expression)
 // and the checker types the negated literal as one,
 // docs/spec/20-types.md section 11.3.2), and a field accessor, which is
 // the name of a function.
+//
+// A constructor of a fixed-width integer type over one integer literal is
+// such a scalar too, `u8(200)` and `i64(-5)`: the checker holds the
+// literal to the range of the type, so C's conversion of it is exact, and
+// the tables of a program are written in this form, one constructor for
+// each element. The constructors of the other names are evaluated: C has
+// no type of their name.
 func literalForm(expr ast.Expression) bool {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.StringLiteral, *ast.FieldAccessorExpression:
 		return true
 	case *ast.PrefixExpression:
-		if e.Operator != "-" {
+		return signedLiteral(e, true)
+	case *ast.InvocationExpression:
+		constructed, named := e.Function.(*ast.Identifier)
+		if !named || len(e.Arguments) != 1 {
 			return false
 		}
-		switch e.Right.(type) {
-		case *ast.IntegerLiteral, *ast.FloatLiteral:
-			return true
+		switch constructed.Value {
+		case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64":
+		default:
+			return false
 		}
+		switch argument := e.Arguments[0].(type) {
+		case *ast.IntegerLiteral:
+			return true
+		case *ast.PrefixExpression:
+			return signedLiteral(argument, false)
+		}
+	}
+	return false
+}
+
+// signedLiteral reports one literal under one minus sign: an integer
+// literal, or a float literal where floats says so.
+func signedLiteral(e *ast.PrefixExpression, floats bool) bool {
+	if e.Operator != "-" {
+		return false
+	}
+	switch e.Right.(type) {
+	case *ast.IntegerLiteral:
+		return true
+	case *ast.FloatLiteral:
+		return floats
 	}
 	return false
 }

@@ -64,7 +64,7 @@ func TestListLiteralWithoutAContextIsAViewOfItsOwnStorage(t *testing.T) {
 		{"top-level binding", `TABLE := [u8(0), u8(2), u8(3)]
 
 main: (): i32 = i32(TABLE[2]) + 39
-`, []string{"oak_view_u8 TABLE = { (u8[]){ ((u8)(0)), ((u8)(2)), ((u8)(3)) }, 3 };"}},
+`, []string{"oak_view_u8 TABLE = { (u8[]){ ((u8)( 0 )), ((u8)( 2 )), ((u8)( 3 )) }, 3 };"}},
 		// The annotated forms of the top level were emitted the same way.
 		{"top-level view of a literal", `TABLE: []u8 = [0, 2, 3]
 

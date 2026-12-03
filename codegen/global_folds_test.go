@@ -81,8 +81,12 @@ func TestAConstantInitializerIsWrittenAsTheValueTheLanguageGivesIt(t *testing.T)
 		{"a negated f64 sum", "x: f64 = -(0.5 + 0.25)\n", "x", "((f64)-0x1.8p-01)"},
 		{"a float comparison", "b: Bool = 0.1 + 0.2 == 0.3\n", "b", "oak_Bool_False"},
 		// A constructor over a literal is a conversion, and is evaluated.
-		{"a constructor over a literal", "x: u32 = u32(2048)\n", "x", "((u32)(2048))"},
-		{"a constructor over a negated literal", "x: i8 = i8(-128)\n", "x", "((i8)(-128))"},
+		// A constructor of a fixed-width integer type over one literal is
+		// written as the program wrote it.
+		{"a constructor over a literal", "x: u32 = u32(2048)\n", "x", "((u32)( 2048 ))"},
+		{"a constructor over a negated literal", "x: i8 = i8(-128)\n", "x", "((i8)( -( 128 ) ))"},
+		{"a constructor over the last u64", "x: u64 = u64(18446744073709551615)\n", "x", "((u64)( 18446744073709551615ULL ))"},
+		{"constructors in a table", "t: [3]u8 = [u8(0), u8(2), u8(3)]\n", "t", "{ { ((u8)( 0 )), ((u8)( 2 )), ((u8)( 3 )) } }"},
 		{"a constructor over a constructor", "x: i64 = i64(i8(-127))\n", "x", "((i64)(-127))"},
 		{"the smallest i64", "x: i64 = i64(-9223372036854775807) - i64(1)\n", "x", "((i64)(-9223372036854775807LL - 1))"},
 		// One literal is written as the program wrote it.
@@ -144,7 +148,8 @@ var operatorInC = regexp.MustCompile(`[-+*/%<>=!&|^~]|\)\s*\(`)
 var literalsInC = []*regexp.Regexp{
 	regexp.MustCompile(`\(\(\(\(u128\)\d+ULL\) << 64\) \| \d+ULL\)`),
 	regexp.MustCompile(`\(\(i64\)\(-9223372036854775807LL - 1\)\)`),
-	regexp.MustCompile(`\(\((?:u8|u16|u32|u64|u128|i8|i16|i32|i64|int)\)\(-?\d+\)\)`),
+	regexp.MustCompile(`\(\((?:u8|u16|u32|u64|u128|i8|i16|i32|i64|int)\)\(-?\d+(?:ULL)?\)\)`),
+	regexp.MustCompile(`\(\((?:u8|u16|u32|u64|u128|i8|i16|i32|i64)\)\( (?:-\( )?\d+(?:ULL)?(?: \))? \)\)`),
 	regexp.MustCompile(`\(\((?:f32|f64)\)-?(?:0x[0-9a-f.]+p[+-]\d+f?|__builtin_(?:inf|nan|nans)f?\((?:"0x[0-9a-f]+")?\))\)`),
 	regexp.MustCompile(`\(\((?:f16|bf16|f8e4m3|f8e5m2)\)0x[0-9A-F]+u\)`),
 	regexp.MustCompile(`\(\(u128\)\d+ULL\)`),
