@@ -264,7 +264,7 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 	if usesFloat {
 		g.saveAreaV = 8 * int64(len(rvFCallee))
 	}
-	g.hasCalls = mentionsCall(fn.Body)
+	g.hasCalls = mentionsCall(fn.Body, g.functions)
 	// The outgoing argument area at the frame's bottom: the bytes the
 	// body's calls pass beyond the eight argument registers, in XLEN-sized
 	// slots (the LP64 psABI; asm.LayoutArguments unpacked).
@@ -2104,7 +2104,7 @@ func (g *rvGenerator) callWith(e *ast.InvocationExpression, recordResult *record
 	// before it would be overwritten by the nested call's own arguments.
 	laterCalls := make([]bool, len(e.Arguments)+1)
 	for i := len(e.Arguments) - 1; i >= 0; i-- {
-		laterCalls[i] = laterCalls[i+1] || mentionsCall(e.Arguments[i])
+		laterCalls[i] = laterCalls[i+1] || mentionsCall(e.Arguments[i], g.functions)
 	}
 	if callee.ReturnType != nil && callee.ReturnType.String() != "()" {
 		if name, isRecord := g.recordTypeName(callee.ReturnType); isRecord {
@@ -2809,7 +2809,7 @@ func (g *rvGenerator) element(e *ast.IndexExpression) (int, error) {
 // The place is computed once to learn its type — that computation is
 // rolled back — then again after the value.
 func (g *rvGenerator) placeStore(s *ast.IndexAssignmentStatement) error {
-	if !mentionsCall(s.Value) {
+	if !mentionsCall(s.Value, g.functions) {
 		target, err := g.placeOf(s.Target)
 		if err != nil {
 			return err

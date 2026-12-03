@@ -1557,6 +1557,9 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 				// this build can stand in for.
 				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", ast.SourceSpelling(d.Name.Value), reason)
 			}
+			if reason, clash := tableNamedAsFunction(lowered.Root, d); clash {
+				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", ast.SourceSpelling(d.Name.Value), reason)
+			}
 			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", ast.SourceSpelling(d.Name.Value))
 		}
 	}
