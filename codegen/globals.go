@@ -225,8 +225,11 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 
 	if !typechecker.IsConstantInitializerIn(decl.Value, cg.constantGlobals) {
 		// Fail closed, as an Oak error rather than a C one (ml finding F19):
-		// never a hidden global constructor. OAK-T0501 warned at check time;
-		// emission is where the C backend's rule becomes binding.
+		// never a hidden global constructor. A compilation held to the
+		// code generator refuses the binding before the emitter runs, for
+		// `oak vet` as for a build (OAK-T0501,
+		// compiler/static_initializers.go); this is the backstop, for a
+		// tree that was checked without that.
 		cg.write(fmt.Sprintf("OAK_GLOBAL_INITIALIZER_NOT_CONSTANT(%s);\n", name))
 		cg.globalError(decl, "global %s has an initializer that is not a compile-time constant; static storage is initialized before any code runs (literals, arithmetic over literals, conversions of constants, record/array literals of constants); initialize runtime values at the top of main", decl.Name.Value)
 		return
