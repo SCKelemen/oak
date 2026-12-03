@@ -380,8 +380,8 @@ type parts struct {
 	// extra are the numbers the value function gives for values that
 	// are not of the instance: the other variant of a holder.
 	extra []int
-	// only limits the built values to the first n when not zero: a shape
-	// that can build one variant alone.
+	// only, when set, keeps the built values it accepts: a shape that
+	// can build one variant alone.
 	only func(b built) bool
 }
 
@@ -393,13 +393,9 @@ type shape struct {
 	parts  func(c cell) parts
 }
 
-// chain selects the i-th built value by k.
-func chain(bs []built) string {
-	if len(bs) == 1 {
-		return bs[0].constructor
-	}
-	return fmt.Sprintf("k == u8(%d) ? %s | (%s)", 0, bs[0].constructor, chainFrom(bs[1:], 1))
-}
+// chain selects the i-th built value by k, and the last for any k past
+// the others.
+func chain(bs []built) string { return chainFrom(bs, 0) }
 
 func chainFrom(bs []built, at int) string {
 	if len(bs) == 1 {
