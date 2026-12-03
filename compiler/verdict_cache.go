@@ -75,7 +75,11 @@ const (
 	// root span's elements, start + i (asm vectorLoad). A verdict stored
 	// before read the derived span's own name at i, behind the root's
 	// writes at the unshifted index; none is read.
-	verdictCacheNamespace     = "verdict-cache-27-vector-root"
+	//
+	// 28: the Oak side writes a vector store through a derived span to the
+	// root span at start + i (asm simdStore). A verdict stored before
+	// logged the write at i; none is read.
+	verdictCacheNamespace     = "verdict-cache-28-vector-store-root"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

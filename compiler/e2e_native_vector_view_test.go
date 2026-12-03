@@ -165,3 +165,38 @@ main: (): i32 = value(view(&data)) == u64(9) ? 0 | 1
 		t.Errorf("the native lane computed another value: exit %d, abnormal %v", failures, abnormal)
 	}
 }
+
+// A vector store through a `subslice` local of a span parameter: the
+// lanes land at start + i of the root span. The verifier's Oak side logged
+// them at i (docs/spec/94-assembler.md §9, "A vector store through a
+// derived span"), so the lane's body disagreed with it. The stored lanes
+// are read back through the root.
+func TestE2ENativeVectorStoreThroughASubsliceLocal(t *testing.T) {
+	requireArm64Host(t)
+	const source = `put: (s: [*]u32, at: u32, x: simd.U32x4): () effects { } {
+  part: [*]u32 = subslice(s, u32(1), u32(5))
+  simd.store_u32x4(part, at, x)
+}
+
+main: (): i32 {
+  cells: [7]u32
+  put(span(&cells), u32(1), simd.splat_u32x4(u32(9)))
+  cells[1] == u32(0) && cells[2] == u32(9) && cells[5] == u32(9) && cells[6] == u32(0) ? 0 | 1
+}
+`
+	var msgs []string
+	comp := New().WithSource("subslice_store.oak", source).WithNativeBodies().WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+		if d.Source == "native" {
+			msgs = append(msgs, d.Message)
+		}
+	})
+	if _, err := comp.SemanticModel().Get(); err != nil {
+		t.Fatalf("the native lane must build the program: %v\n%s", err, strings.Join(msgs, "\n"))
+	}
+	if report := strings.Join(msgs, "\n"); !strings.Contains(report, "asm unit put_neon_abi: proven") && !strings.Contains(report, "asm unit put: proven") {
+		t.Errorf("put is not proven on the native lane:\n%s", report)
+	}
+	if failures, abnormal := runNativeLane(t, "subslice_store", source); abnormal || failures != 0 {
+		t.Errorf("the native lane computed another value: exit %d, abnormal %v", failures, abnormal)
+	}
+}

@@ -3056,6 +3056,19 @@ only where both hold one known constant. `TestSlackFactOverADerivedSpan`
 admits, twelve it refuses, the two-count bodies among them. `TestE2ENativeVectorLoadThroughASubsliceLocal`
 (`compiler/e2e_native_vector_view_test.go`).
 
+**A vector store through a derived span (2026-12-03;
+`asm/verify_simd.go`, `simdStore`).** The verifier's Oak side logged the
+lanes of `simd.store_*(part, i, x)` over a derived span in the root
+span's write log at i. The store is at start + i of the root, as an
+element assignment through the derived span is logged
+(`spanIndex`). The model was wrong by the start: a body that stored at
+the root's i would have agreed with it, and the lane's body, which
+stores at start + i, disagreed, so the build failed once the checker
+admitted the access. No unit of the standard library stores a vector
+through a derived span (its verdicts did not move). The verdict cache
+namespace moves (28). `TestE2ENativeVectorStoreThroughASubsliceLocal`
+(`compiler/e2e_native_vector_view_test.go`).
+
 All seven now go through one function, which answers only for a call
 that carries the checker's record (`ast.CallLibrary`). There is no
 condition on whether the tree was checked: a call without the record is
