@@ -1,0 +1,619 @@
+package compiler
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/indexedsums"
+	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/typechecker"
+)
+
+// An instance of an indexed sum type says which variants it has
+// (docs/spec/30-adts-patterns.md section 9.1, docs/spec/90-backend.md
+// section 5c). The checker decides it and every stage behind the checker
+// reads the answer on the instance's declaration
+// (ast.ADTVariant.Excluded). These tests hold the mark to the checker's
+// own answers, on every path that hands a stage the declaration, for the
+// instances of the generated programs (internal/indexedsums) and of the
+// regression corpus.
+
+// indexedCompilation is the compilation of one generated program.
+func indexedCompilation(t *testing.T, program indexedsums.Program, main string) Compilation {
+	t.Helper()
+	if !program.Module {
+		return New().WithSource("main.oak", main)
+	}
+	files := map[string]string{}
+	for name, text := range program.Files {
+		files[name] = text
+	}
+	files["main.oak"] = main
+	return New().WithPackageDir(writeModule(t, files))
+}
+
+// TestIndexedSumProgramsGiveTheirValue runs every generated program on
+// the interpreter and in a build of the C backend: a value of an indexed
+// sum type in each position, under each way a match treats the variants
+// the instance excludes, gives what the program states.
+func TestIndexedSumProgramsGiveTheirValue(t *testing.T) {
+	programs := indexedsums.Programs()
+	for _, program := range programs {
+		t.Run(program.Name, func(t *testing.T) {
+			t.Parallel()
+			want := int64(program.Value)
+			if got := interpretCheckedCompilation(t, indexedCompilation(t, program, program.Source())); got != want {
+				t.Errorf("interpreted %d, want %d\n%s", got, want, program.Source())
+			}
+			name := "indexed_" + strings.NewReplacer(".", "_", "-", "_").Replace(program.Name)
+			if _, code, abnormal := buildAndRunFrom(t, name, indexedCompilation(t, program, program.Source())); abnormal || int64(code) != want {
+				t.Errorf("built to exit=(%d, abnormal=%v), want %d\n%s", code, abnormal, want, program.Source())
+			}
+		})
+	}
+	if len(programs) != 99 {
+		t.Errorf("%d programs, want 99", len(programs))
+	}
+}
+
+// markedInstance is one instance of an indexed sum type as a stage is
+// handed it.
+type markedInstance struct {
+	symbol      string
+	spelled     string // as the source writes the instance
+	declaration *ast.ADTType
+}
+
+// indexedTemplates names the sum types of a program whose constructors
+// state a result.
+func indexedTemplates(root *ast.Program) map[string]*ast.ADTType {
+	templates := map[string]*ast.ADTType{}
+	for _, statement := range root.Statements {
+		declaration, isADT := statement.(*ast.ADTType)
+		if !isADT || declaration.Name == nil || len(declaration.TypeParams) == 0 {
+			continue
+		}
+		for _, variant := range declaration.Variants {
+			if variant != nil && variant.Result != nil {
+				templates[declaration.Name.Value] = declaration
+				break
+			}
+		}
+	}
+	return templates
+}
+
+// markedInstances lists the instances of indexed sum types among the
+// declarations a stage is handed for a checked program.
+func markedInstances(t *testing.T, model *SemanticModel, handed []*ast.ADTType) []markedInstance {
+	t.Helper()
+	templates := indexedTemplates(model.Tree.Root)
+	byName := map[string]*ast.ADTType{}
+	for _, declaration := range handed {
+		byName[declaration.Name.Value] = declaration
+	}
+	var instances []markedInstance
+	for _, instantiation := range model.TypeChecker.ADTInstantiations() {
+		template := templates[instantiation.ADT]
+		if template == nil {
+			continue
+		}
+		symbol := instantiation.MangledName()
+		declaration := byName[symbol]
+		if declaration == nil {
+			t.Fatalf("no declaration was handed over for the instance %s", symbol)
+		}
+		if len(declaration.TypeParams) != 0 || len(declaration.Variants) != len(template.Variants) {
+			t.Fatalf("%s: %d parameters and %d variants; an instance has none and its template's %d", symbol, len(declaration.TypeParams), len(declaration.Variants), len(template.Variants))
+		}
+		for i, variant := range declaration.Variants {
+			if variant.Name.Value != template.Variants[i].Name.Value {
+				t.Fatalf("%s: variant %d is %s, and the template's is %s: a variant keeps its place and so its tag", symbol, i, variant.Name.Value, template.Variants[i].Name.Value)
+			}
+			if (variant.Payload == nil) != (template.Variants[i].Payload == nil) {
+				t.Fatalf("%s.%s: the instance and the template do not both have a payload", symbol, variant.Name.Value)
+			}
+			if variant.Result != nil {
+				t.Fatalf("%s.%s: the declaration of an instance states a result, %s", symbol, variant.Name.Value, variant.Result)
+			}
+		}
+		instances = append(instances, markedInstance{
+			symbol:      symbol,
+			spelled:     modules.DemangleText(model.TypeChecker.SourceSpellingOfName(symbol)),
+			declaration: declaration,
+		})
+	}
+	return instances
+}
+
+// excludedNames are the variants a declaration marks, in its order.
+func excludedNames(declaration *ast.ADTType) []string {
+	var names []string
+	for _, variant := range declaration.Variants {
+		if variant.Excluded {
+			names = append(names, variant.Name.Value)
+		}
+	}
+	return names
+}
+
+// checkersAnswers asks the checker, through the diagnostics a user reads,
+// which variants the instance spelled typ has: a construction of each
+// variant is accepted or refused (OAK-T0302), and an arm for each is
+// reachable or reported impossible (OAK-T0203). It returns the variants
+// the checker excludes, and fails when the two questions have two
+// answers.
+func checkersAnswers(t *testing.T, compile func(main string) Compilation, source, typ string, payloads []string, variants []string) []string {
+	t.Helper()
+	lines := strings.Count(source, "\n")
+	if !strings.HasSuffix(source, "\n") {
+		source += "\n"
+		lines++
+	}
+	var makes, reads strings.Builder
+	makeLine, readLine := map[int]string{}, map[int]string{}
+	for i, variant := range variants {
+		if payloads[i] == "" {
+			fmt.Fprintf(&makes, "indexedprobemake%d: (): %s = .%s\n", i, typ, variant)
+		} else {
+			fmt.Fprintf(&makes, "indexedprobemake%d: (p: %s): %s = .%s(p)\n", i, payloads[i], typ, variant)
+		}
+		makeLine[lines+i] = variant
+		pattern := "." + variant
+		if payloads[i] != "" {
+			pattern += "(_)"
+		}
+		fmt.Fprintf(&reads, "indexedproberead%d: (e: %s): i32 = e ?\n  | %s => 1\n  | _ => 0\n", i, typ, pattern)
+		readLine[lines+3*i+1] = variant
+	}
+
+	refused := map[string]bool{}
+	if _, err := compile(source + makes.String()).Check().Get(); err != nil {
+		failure, isDiagnostics := err.(*DiagnosticError)
+		if !isDiagnostics {
+			t.Fatalf("%s: the constructions were not checked: %v", typ, err)
+		}
+		for _, d := range failure.Diagnostics {
+			variant, onProbe := makeLine[int(d.Range.Start.Line)]
+			if d.Code != typechecker.CodeGADTResultMismatch || !onProbe {
+				t.Fatalf("%s: a construction is refused for another reason: %s", typ, d.PlainText())
+			}
+			refused[variant] = true
+		}
+	}
+
+	impossible := map[string]bool{}
+	var warnings []*diagnostic.Diagnostic
+	model, err := compile(source + reads.String()).WithDiagnosticSink(func(d *diagnostic.Diagnostic) { warnings = append(warnings, d) }).Check().Get()
+	if err != nil {
+		t.Fatalf("%s: the matches were not checked: %v", typ, err)
+	}
+	for _, d := range append(warnings, model.Diagnostics...) {
+		if variant, onProbe := readLine[int(d.Range.Start.Line)]; onProbe && d.Code == typechecker.CodeMatchImpossibleArm {
+			impossible[variant] = true
+		}
+	}
+
+	var excluded []string
+	for _, variant := range variants {
+		if refused[variant] != impossible[variant] {
+			t.Errorf("%s.%s: the construction is refused: %v; the arm is impossible: %v", typ, variant, refused[variant], impossible[variant])
+		}
+		if refused[variant] {
+			excluded = append(excluded, variant)
+		}
+	}
+	return excluded
+}
+
+// holdMarksToTheChecker compares, for every instance of an indexed sum
+// type a checked program has, the variants its declaration marks with the
+// variants the checker excludes when asked in source.
+func holdMarksToTheChecker(t *testing.T, compile func(main string) Compilation, source string, spelling func(markedInstance) string) int {
+	t.Helper()
+	model, err := compile(source).Check().Get()
+	if err != nil {
+		t.Fatalf("check failed: %v", err)
+	}
+	instances := markedInstances(t, model, ProofSpecializations(model.Tree.Root, model.TypeChecker))
+	for _, instance := range instances {
+		var variants, payloads []string
+		for _, variant := range instance.declaration.Variants {
+			variants = append(variants, variant.Name.Value)
+			payload := ""
+			if variant.Payload != nil {
+				payload = modules.DemangleText(model.TypeChecker.SourceSpellingOfTypeExpression(variant.Payload))
+			}
+			payloads = append(payloads, payload)
+		}
+		typ := instance.spelled
+		if spelling != nil {
+			typ = spelling(instance)
+		}
+		marked := excludedNames(instance.declaration)
+		answered := checkersAnswers(t, compile, source, typ, payloads, variants)
+		if !reflect.DeepEqual(marked, answered) {
+			t.Errorf("%s: the declaration marks %v as excluded, and the checker refuses the construction and the arm of %v", typ, marked, answered)
+		}
+	}
+	return len(instances)
+}
+
+// TestInstanceMarksAreTheCheckersAnswers: for every instance of an
+// indexed sum type in the generated programs, the variants the instance's
+// declaration says it has are those a construction is accepted for and an
+// arm is reachable for, and they are the variants the program's generator
+// states from the specification's rule.
+func TestInstanceMarksAreTheCheckersAnswers(t *testing.T) {
+	for _, program := range indexedsums.Programs() {
+		t.Run(program.Name, func(t *testing.T) {
+			t.Parallel()
+			compile := func(main string) Compilation { return indexedCompilation(t, program, main) }
+			stated := program.Instances[0]
+			count := holdMarksToTheChecker(t, compile, program.Source(), func(instance markedInstance) string {
+				// A member of a module block is spelled as the root
+				// package writes it.
+				if strings.HasSuffix(stated.Type, instance.spelled[strings.LastIndex(instance.spelled, ".")+1:]) {
+					return stated.Type
+				}
+				return instance.spelled
+			})
+			if count == 0 {
+				t.Fatalf("the program has no instance of an indexed sum type")
+			}
+
+			// The generator's own reading of section 9.
+			model, err := compile(program.Source()).Check().Get()
+			if err != nil {
+				t.Fatalf("check failed: %v", err)
+			}
+			found := false
+			for _, instance := range markedInstances(t, model, ProofSpecializations(model.Tree.Root, model.TypeChecker)) {
+				if !strings.HasSuffix(stated.Type, instance.spelled[strings.LastIndex(instance.spelled, ".")+1:]) {
+					continue
+				}
+				found = true
+				var want []string
+				for _, variant := range stated.Variants {
+					if variant.Excluded {
+						want = append(want, variant.Name)
+					}
+				}
+				if got := excludedNames(instance.declaration); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s marks %v as excluded, and the program states %v", stated.Type, got, want)
+				}
+			}
+			if !found {
+				t.Errorf("the program names %s, and the checker recorded no such instance", stated.Type)
+			}
+		})
+	}
+}
+
+var indexedConstructor = regexp.MustCompile(`(?m)^\s*\|?\s*[A-Z][A-Za-z0-9_]*(:\s*[^=\n]+?)?\s*=>\s*[A-Z][A-Za-z0-9_]*\[`)
+
+// TestInstanceMarksOfTheCorpusAreTheCheckersAnswers does the same for
+// every program of the regression suites that declares an indexed sum
+// type and passes the check.
+func TestInstanceMarksOfTheCorpusAreTheCheckersAnswers(t *testing.T) {
+	root := filepath.Join("..", "regressions")
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".oak") {
+			return nil
+		}
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if indexedConstructor.Match(text) {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(paths)
+	programs, instances := 0, 0
+	for _, path := range paths {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source := string(text)
+		compile := func(main string) Compilation { return New().WithSource(filepath.Base(path), main) }
+		if _, err := compile(source).Check().Get(); err != nil {
+			// A case the language refuses, or one that needs a package.
+			continue
+		}
+		t.Run(strings.TrimPrefix(filepath.ToSlash(path), "../regressions/"), func(t *testing.T) {
+			programs++
+			instances += holdMarksToTheChecker(t, compile, source, nil)
+		})
+	}
+	// Two programs of the differential declare one and pass the check
+	// (a third is refused for a match that is not exhaustive); the cases
+	// of the corpus add to them.
+	if programs < 2 || instances < 2 {
+		t.Errorf("%d programs with %d instances of indexed sum types were held, of %d files that declare one", programs, instances, len(paths))
+	}
+}
+
+const markedProgram = `Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+Opt[U]: type =
+  | Some: U
+  | None
+
+pick: (b: Bool, n: i64): i64 = (b && true) ? n | 0
+
+value: (o: Opt[Expr[i64]], f: Expr[Bool], b: Bool): i64 = o ?
+  | .Some(e) => (e ?
+    | .Int(n) => pick(b, n)
+    | .Id(v) => v)
+  | .None => (f ?
+    | .Flag(p) => (p ? 1 | 2)
+    | .Id(q) => 3)
+
+main: (): i32 {
+  o: Opt[Expr[i64]] = .Some(.Int(5))
+  f: Expr[Bool] = .Flag(true)
+  value(o, f, true) == 5 ? 42 | 1
+}
+`
+
+// TestInstanceMarksReachEveryStage: each path that hands a stage the
+// declaration of an instance hands it the marks, and the passes that copy
+// a declaration keep them.
+func TestInstanceMarksReachEveryStage(t *testing.T) {
+	want := map[string][]string{"Expr_i64": {"Flag"}, "Expr_Bool": {"Int"}}
+	check := func(t *testing.T, path string, declarations map[string]*ast.ADTType) {
+		t.Helper()
+		for symbol, excluded := range want {
+			declaration := declarations[symbol]
+			if declaration == nil {
+				t.Errorf("%s: no declaration of %s", path, symbol)
+				continue
+			}
+			if got := excludedNames(declaration); !reflect.DeepEqual(got, excluded) {
+				t.Errorf("%s: %s marks %v as excluded, want %v", path, symbol, got, excluded)
+			}
+		}
+		// An instance of a sum type that is not indexed marks nothing.
+		if declaration := declarations["Opt_Expr_i64"]; declaration != nil && len(excludedNames(declaration)) != 0 {
+			t.Errorf("%s: Opt_Expr_i64 marks %v", path, excludedNames(declaration))
+		}
+	}
+	byName := func(declarations []*ast.ADTType) map[string]*ast.ADTType {
+		named := map[string]*ast.ADTType{}
+		for _, declaration := range declarations {
+			named[declaration.Name.Value] = declaration
+		}
+		return named
+	}
+	comp := New().WithSource("main.oak", markedProgram)
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatalf("check failed: %v", err)
+	}
+	tc := model.TypeChecker
+	templates := map[string]*ast.ADTType{}
+	for _, statement := range model.Tree.Root.Statements {
+		if declaration, isADT := statement.(*ast.ADTType); isADT && len(declaration.TypeParams) > 0 {
+			templates[declaration.Name.Value] = declaration
+		}
+	}
+
+	// The theorem decider.
+	check(t, "ProofSpecializations", byName(ProofSpecializations(model.Tree.Root, tc)))
+
+	// The native lowering and its validator.
+	adts := map[string]*ast.ADTType{}
+	specializeInstantiations(tc, templates, map[string]*ast.RecordLiteral{}, adts)
+	check(t, "specializeInstantiations", adts)
+
+	// The layout model.
+	layouts := newLayoutModel(model.Tree.Root, tc)
+	check(t, "newLayoutModel", layouts.unions)
+
+	// The checker that validates a rewritten program is handed the
+	// declarations in a copy of the program, and a copy of a declaration
+	// keeps its marks.
+	candidate, ok := cloneSyntax(reflect.ValueOf(model.Tree.Root)).Interface().(*ast.Program)
+	if !ok {
+		t.Fatal("the program was not copied")
+	}
+	addPostSpecializationValidationTypes(candidate, tc)
+	appended := map[string]*ast.ADTType{}
+	for _, statement := range candidate.Statements {
+		if declaration, isADT := statement.(*ast.ADTType); isADT {
+			appended[declaration.Name.Value] = declaration
+		}
+	}
+	check(t, "addPostSpecializationValidationTypes", appended)
+	copied, ok := cloneSyntax(reflect.ValueOf(candidate)).Interface().(*ast.Program)
+	if !ok {
+		t.Fatal("the candidate was not copied")
+	}
+	again := map[string]*ast.ADTType{}
+	for _, statement := range copied.Statements {
+		if declaration, isADT := statement.(*ast.ADTType); isADT {
+			if declaration == appended[declaration.Name.Value] {
+				t.Fatalf("%s was not copied", declaration.Name.Value)
+			}
+			again[declaration.Name.Value] = declaration
+		}
+	}
+	check(t, "cloneSyntax", again)
+
+	// The lowered program holds the templates, as the checked one does:
+	// the instances are handed over beside it, by the paths above.
+	lowered, err := comp.Lower().Get()
+	if err != nil {
+		t.Fatalf("lowering failed: %v", err)
+	}
+	check(t, "ProofSpecializations of the lowered program", byName(ProofSpecializations(lowered.Root, lowered.Model.TypeChecker)))
+}
+
+// TestCanonicalRewriteKeepsAnIndexedInstance: a program with an instance
+// of an indexed sum type and an identity the canonical rewrite removes
+// builds. The checker that validates the rewritten program is handed the
+// instances' declarations, and refused each for the result its template
+// states (OAK-T0301); it also needs the marks, to accept again the
+// matches that omit an excluded arm.
+func TestCanonicalRewriteKeepsAnIndexedInstance(t *testing.T) {
+	comp := New().WithSource("main.oak", markedProgram)
+	comp.options.InlineHelpers = true
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatalf("the check with the source optimizer failed: %v", err)
+	}
+	rewritten := false
+	for _, remark := range model.Optimizations.Remarks {
+		if remark.Transform == OptimizationCanonicalBool {
+			rewritten = true
+		}
+	}
+	if !rewritten {
+		t.Fatalf("the canonical rewrite did not run, so nothing validated the instances: %+v", model.Optimizations.Remarks)
+	}
+	built := New().WithSource("main.oak", markedProgram)
+	built.options.InlineHelpers = true
+	if _, code, abnormal := buildAndRunFrom(t, "indexed_canonical", built); abnormal || code != 42 {
+		t.Errorf("built to exit=(%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
+
+// TestConstructorThatNoPositionTypesIsBuilt: a constructor whose result
+// fixes every index is a value of that instance where no position types
+// it (docs/spec/30-adts-patterns.md section 9.3), and every lane builds
+// it. `oak vet` accepted each program, the interpreter ran it, and the C
+// backend wrote the constructor of the declaration, which it never emits:
+// the build stopped in the C compiler.
+func TestConstructorThatNoPositionTypesIsBuilt(t *testing.T) {
+	const declarations = `Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+
+value: (e: Expr[i64]): i32 = e ?
+  | .Int(n) => (n == 5 ? 42 | 7)
+  | _ => 9
+
+flag: (e: Expr[Bool]): i32 = e ?
+  | .Flag(b) => (b ? 2 | 3)
+  | _ => 9
+
+keep[U]: (x: U): U = x
+`
+	cases := []struct{ name, body string }{
+		{"an inferred binding", "main: (): i32 {\n  x := Expr.Int(5)\n  value(x)\n}\n"},
+		{"the value a match inspects", "main: (): i32 = Expr.Int(5) ?\n  | .Int(n) => (n == 5 ? 42 | 7)\n  | _ => 9\n"},
+		{"an expression evaluated for nothing", "main: (): i32 {\n  Expr.Int(9)\n  x: Expr[i64] = .Int(5)\n  value(x)\n}\n"},
+		{"an inferred array", "main: (): i32 {\n  a := [Expr.Int(6), Expr.Int(5)]\n  value(a[1])\n}\n"},
+		{"the arms of a conditional", "pick: (c: Bool): i32 {\n  x := c ? Expr.Int(5) | Expr.Int(6)\n  value(x)\n}\nmain: (): i32 = pick(true)\n"},
+		{"the argument of a generic function", "main: (): i32 = value(keep(Expr.Int(5)))\n"},
+		{"the shorthand", "main: (): i32 {\n  x := .Int(5)\n  value(x)\n}\n"},
+		{"two instances", "main: (): i32 {\n  x := Expr.Int(5)\n  y := Expr.Flag(true)\n  value(x) - 2 + flag(y)\n}\n"},
+		{"two instances by the shorthand", "main: (): i32 {\n  x := .Int(5)\n  y := .Flag(true)\n  value(x) - 2 + flag(y)\n}\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			name := "positionless_" + strings.ReplaceAll(c.name, " ", "_")
+			checkOnEveryLane(t, name, func() Compilation { return New().WithSource("main.oak", declarations+"\n"+c.body) }, 42, false)
+		})
+	}
+}
+
+// TestIndexedRefusalsAreOneForVetAndABuild: the two refusals of this
+// subject are made where the program is checked, so `oak vet` and every
+// build say one thing. The zero value of an excluded first variant is the
+// language's, for every command; the payload a compiled lane cannot lay
+// out is the compiled lanes', and a check that generates no code keeps
+// the program, which the interpreter runs with the checker's type.
+func TestIndexedRefusalsAreOneForVetAndABuild(t *testing.T) {
+	codes := func(err error) (string, []string) {
+		failure, isDiagnostics := err.(*DiagnosticError)
+		if !isDiagnostics {
+			return "", nil
+		}
+		var found []string
+		for _, d := range failure.Diagnostics {
+			found = append(found, d.Code)
+		}
+		return failure.Phase, found
+	}
+	const zero = `Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+main: (): i32 {
+  a: [2]Expr[Bool]
+  a[0] ?
+    | .Flag(b) => 2
+    | .Id(v) => 3
+}
+`
+	for _, lane := range []struct {
+		name string
+		run  func(Compilation) error
+	}{
+		{"Check", func(c Compilation) error { return c.Check().Err() }},
+		{"vet", func(c Compilation) error { return c.WithCodegenChecks().Check().Err() }},
+		{"Lower", func(c Compilation) error { return c.Lower().Err() }},
+		{"EmitC", func(c Compilation) error { return c.EmitC().Err() }},
+	} {
+		phase, found := codes(lane.run(New().WithSource("main.oak", zero)))
+		if phase != "typecheck" || !reflect.DeepEqual(found, []string{typechecker.CodeZeroExcludedVariant}) {
+			t.Errorf("%s of the zero value: phase %q, codes %v; want typecheck and %s alone", lane.name, phase, found, typechecker.CodeZeroExcludedVariant)
+		}
+	}
+
+	const payload = `Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[u8, i64]): i64 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+main: (): i32 {
+  r: Rel[u8, i64] = .Swap(300)
+  get(r) == 300 ? 42 | 1
+}
+`
+	for _, lane := range []struct {
+		name string
+		run  func(Compilation) error
+	}{
+		{"vet", func(c Compilation) error { return c.WithCodegenChecks().Check().Err() }},
+		{"Lower", func(c Compilation) error { return c.Lower().Err() }},
+		{"EmitC", func(c Compilation) error { return c.EmitC().Err() }},
+	} {
+		phase, found := codes(lane.run(New().WithSource("main.oak", payload)))
+		if phase != "values" || !reflect.DeepEqual(found, []string{typechecker.CodeIndexedPayloadLayout}) {
+			t.Errorf("%s of the payload: phase %q, codes %v; want values and %s alone", lane.name, phase, found, typechecker.CodeIndexedPayloadLayout)
+		}
+	}
+	// The interpreter stores the payload the checker typed: 300, not the
+	// 44 the compiled lanes kept of it.
+	if got := interpretCheckedCompilation(t, New().WithSource("main.oak", payload)); got != 42 {
+		t.Errorf("the interpreter gave %d for the program a compiled lane is refused, want 42", got)
+	}
+}

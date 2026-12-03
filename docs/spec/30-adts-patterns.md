@@ -293,6 +293,100 @@ representation and solving rules are implemented, declarations using them are
 rejected with `OAK-T0301`. They must not be approximated by stringly typed
 identifiers or inferred from ad hoc runtime tags.
 
+### 9.1 The variants an instance has
+
+An instance of an indexed sum type has the variants whose results unify
+with it, and excludes the others: `Expr[i64]` has `Int` and `Id` and
+excludes `Flag`; `Expr[Bool]` has `Flag` and `Id` and excludes `Int`;
+`Expr[u8]` has `Id` alone. One judgment of the checker decides it
+(`typechecker/gadt.go`, `variantIndexBindings`), and everything that
+depends on it asks that judgment:
+
+- a construction of an excluded variant is refused (`OAK-T0302`);
+- a match does not need its arm, and an arm written for it is reported as
+  impossible (`OAK-T0203`);
+- every stage behind the checker is handed the instance with the variant
+  marked (`90-backend.md` §5c), so the values a prover considers and the
+  inputs a native body is validated on are the values the type has.
+
+An excluded variant keeps its place in the declaration, so it keeps its
+tag: the tags of an instance are the declaration's (§1a), and `Id` is tag
+2 in `Expr[i64]` as in every other instance. It keeps its payload in the
+layout too (`90-backend.md` §5c).
+
+Where an index is a type parameter of the code around it (`Expr[T]` inside
+`f[T]`), no variant is excluded: each may be the instance's for some `T`.
+A generic function is checked again for each instance, and there the
+instance is concrete.
+
+### 9.2 Storage declared without a value
+
+Storage declared without an initializer holds a sum type's first variant
+with a zero payload (§2). For an instance that excludes its first variant
+that would be a value the type does not have, made by no constructor: an
+`a: [2]Expr[Bool]` would hold two `Int`s. **What the language says of
+such a declaration is not settled.** It may come to hold the first
+variant the instance has, or to stay an error. Until then the declaration
+is refused for every command, at the binding, and asks for an initializer
+(`OAK-T0303`): a local, an array, a record or a sum type whose zero value
+holds such an instance, a binding of the package, and the same in the body
+of a generic function at an index that excludes the first variant. The
+interpreter builds the same zero value as the backends, so the refusal is
+not the compiled lanes' alone. Before it the program passed `oak vet`; a
+match without the excluded arm, which §7 accepts as exhaustive, found no
+arm for the value and ended the built program in a trap, and `oak prove`
+decided theorems that gave the match the value of its last arm.
+
+Storage of an instance that has its first variant (`a: [2]Expr[i64]`) is
+declared without a value as any sum type is, and so is any storage with
+an initializer. Nothing else makes a value without a constructor: a
+record literal names every field and an array literal every element, a
+view or a span of one instance is not one of another, and no instance of
+a generic sum type crosses the foreign boundary in a result, a borrowed
+buffer, a span or an out-parameter (`92-ffi.md` §2.6). The one way left is
+the caller of an exported function, which is trusted to pass values of
+the parameter's type as it is trusted to pass a tag the declaration has
+(`92-ffi.md` §2.3).
+
+### 9.3 A constructor that no position types
+
+A constructor of a generic sum type takes its instantiation from the type
+its position expects (§2). A constructor whose result fixes every index
+states its instance itself: the checker types `x := Expr.Int(5)` as
+`Expr[i64]`, in an inferred binding, as the value a match inspects, as an
+element of an inferred array and as an arm of a conditional, and every
+lane builds it as the constructor of that instance. A constructor whose
+result names a parameter (`Expr.Id(5)`) states none, and §2 applies to it
+as to `Option.None`. **Whether a constructor may take its instantiation
+from its own result is not settled**: §2 was written for every
+constructor of a generic sum type, and this subsection describes what the
+checker does, not a rule of the language.
+
+### 9.4 The payload of a variant whose result moves a parameter
+
+The first occurrence of a result parameter binds it. So where a result
+names a parameter at another place than the parameter's own, the payload
+of the variant is typed under that binding:
+
+```oak
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+```
+
+For `Rel[u8, i64]` the result of `Swap` gives `B = u8` and `A = i64`, and
+its payload `A` is an `i64`, in a construction and in an arm. §1a lays an
+instance out by substituting the instance's arguments for the parameters
+in the declaration's order, which makes that payload a `u8`. **Which of
+the two the language means is not settled.** The checker and the
+interpreter follow the equations. A compiled lane lays out one payload for
+a variant, so a compilation that lowers for the code generator refuses an
+instance for which the two types differ (`OAK-T0304`, `90-backend.md`
+§5b); the two are one type wherever a result names each parameter at its
+own place (`Id: T => Expr[T]`), wherever the payload names no parameter
+the result moves, and at an instance whose moved arguments are one type
+(`Rel[i64, i64]`).
+
 ## 10. Representation separation
 
 The semantic ADT does not prescribe one fixed ABI.
