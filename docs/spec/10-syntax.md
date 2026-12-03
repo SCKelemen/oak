@@ -1455,8 +1455,11 @@ tree, in nodes:
   is at most twice what was written. The conditional whose copies would
   pass that is joined through the function's flag and cell instead, and
   so is every such conditional the lowering reaches after it in the body.
-  This bounds a function without a value and one whose declared result is
-  a scalar. **For a function with any other result nothing bounds the
+  The test of the flag that follows a joined conditional takes what
+  follows as a guard clause does, five nodes down, and is held to the
+  limit above with the guard clauses of its function. This bounds a
+  function without a value and one whose declared result is a scalar.
+  **For a function with any other result nothing bounds the
   copies**: n conditionals of two such arms, one after another, are 2^n
   copies of the end of the body, and eighteen of them take `oak vet` a
   minute and 5.7 GB. Bounding them means joining them, which refuses a
