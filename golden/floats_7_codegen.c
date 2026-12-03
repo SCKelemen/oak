@@ -668,9 +668,8 @@ i32 oak_main(  ) {
     f64 half   = ( ((f64)( n )) * ((f64)0x1p-01) )  ;
     if ( ( bits == ((u32)( 1084227584 )) ) && ( half == ((f64)0x1.4p+01) ) ) {
       return 0    ;
-    } else {
-      return 1    ;
     }
+    return 1  ;
 }
 
 int main(void) {

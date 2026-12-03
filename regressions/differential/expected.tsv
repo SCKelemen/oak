@@ -167,6 +167,11 @@ cases/post-review/d34-fullwidth-letter-in-a-name.oak	built	0	e3b0c44298
 cases/post-review/d34-names-that-differ-by-normal-form.oak	built	0	e3b0c44298
 cases/post-review/d34-zero-width-joiner-in-a-name.oak	built	0	e3b0c44298
 cases/post-review/d34-zero-width-non-joiner-in-a-name.oak	built	0	e3b0c44298
+cases/post-review/d35-conditional-nested-five-hundred-deep.oak	built	37	e3b0c44298
+cases/post-review/d35-guard-clauses-in-a-row.oak	built	35	e3b0c44298
+cases/post-review/d35-indexes-nested-five-hundred-deep.oak	built	38	e3b0c44298
+cases/post-review/d35-long-expression-keeps-its-order.oak	built	39	e3b0c44298
+cases/post-review/d35-sum-of-two-thousand-terms.oak	built	36	e3b0c44298
 cases/post-review/d36-builtin-name-declared-in-a-body.oak	built	99	e3b0c44298
 cases/post-review/d36-generic-declared-in-a-body-not-called.oak	built	1	e3b0c44298
 cases/post-review/d36-generic-declared-in-two-bodies.oak	built	12	e3b0c44298
