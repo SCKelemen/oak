@@ -79,7 +79,12 @@ const (
 	// 28: the Oak side writes a vector store through a derived span to the
 	// root span at start + i (asm simdStore). A verdict stored before
 	// logged the write at i; none is read.
-	verdictCacheNamespace     = "verdict-cache-28-vector-store-root"
+	//
+	// 30: the payloads of a union's variants at one place of a span's
+	// element have one memory, named for the first (asm leafMemory). A
+	// verdict stored before names a memory for each; none is read. (29 is
+	// the narrow float conversions'.)
+	verdictCacheNamespace     = "verdict-cache-30-union-span-place"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
