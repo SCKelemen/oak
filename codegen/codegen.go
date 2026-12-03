@@ -137,16 +137,15 @@ type CodeGenerator struct {
 	// place in static storage; Generate reports the first (OAK-T0501 as an
 	// error at emission, ml finding F19).
 	globalErrors []error
-	// foldEnv holds the values of the constant globals emitted so far, so a
-	// later constant initializer may read them (codegen/globals.go).
+	// folds is the evaluation of the unit's constant initializers
+	// (codegen/global_folds.go), and foldEnv its environment, which holds
+	// the values of the constant globals: an operator over literals in a
+	// body is folded in it (foldLiteralOnly).
+	folds   *GlobalFolds
 	foldEnv *object.Environment
 	// constantGlobals names the globals emitted so far with constant
-	// initializers; foldTypeHint is the annotated type of the global whose
-	// initializer is being emitted, and foldGlobal its declaration, which
-	// a refusal of the initializer names.
+	// initializers.
 	constantGlobals map[string]bool
-	foldTypeHint    string
-	foldGlobal      *ast.VariableDeclaration
 	// recordLayouts holds the resolved natural layout of each emitted
 	// record type (semir.NaturalRecordLayout, the Oak.RecordLayoutRefinement
 	// transliteration), for nested-record placement and layout assertions.
@@ -7015,6 +7014,17 @@ func (cg *CodeGenerator) borrowedLiteralDeclaration(stmt *ast.VariableDeclaratio
 // `oak prove` and the REPL check. It refuses the binding by name instead
 // of declaring a `void`, or an `i32`, that the C compiler then refuses.
 func (cg *CodeGenerator) refuseBindingWithoutStorage(stmt *ast.VariableDeclaration) bool {
+	reason := bindingWithoutStorage(stmt)
+	if reason == "" {
+		return false
+	}
+	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: %s %s", stmt.Name.Token.Line, stmt.Name.Token.Column, stmt.Name.Value, reason))
+	return true
+}
+
+// bindingWithoutStorage is the reason a binding has nothing to declare, or
+// "" for one that has storage (refuseBindingWithoutStorage).
+func bindingWithoutStorage(stmt *ast.VariableDeclaration) string {
 	element := stmt.Type
 	for {
 		array, isIndex := element.(*ast.IndexExpression)
@@ -7042,11 +7052,7 @@ func (cg *CodeGenerator) refuseBindingWithoutStorage(stmt *ast.VariableDeclarati
 	if literal, isLiteral := stmt.Value.(*ast.RecordLiteral); stmt.Type == nil && isLiteral && literal.TypeName == nil && literal.CheckedTypeName == "" {
 		reason = "is bound to an anonymous record, which the C backend has no layout for; declare the shape as a struct and name it in the literal"
 	}
-	if reason == "" {
-		return false
-	}
-	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: %s %s", stmt.Name.Token.Line, stmt.Name.Token.Column, stmt.Name.Value, reason))
-	return true
+	return reason
 }
 
 // zeroInitializerFor is the C zero of a local by its C type: `= 0` for the

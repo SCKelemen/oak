@@ -27,7 +27,10 @@ import (
 func (cg *CodeGenerator) emitGlobals(program *ast.Program, tc *typechecker.TypeChecker) {
 	cg.globalTypes = make(map[string]localContainer)
 	cg.mutatedGlobals = mutatedGlobals(program)
-	cg.foldEnv = evaluator.NewConstantEnvironment(program, tc)
+	// Every constant initializer is evaluated once, in the order of the
+	// file, before the first is written (codegen/global_folds.go).
+	cg.folds = FoldGlobals(program, tc)
+	cg.foldEnv = cg.folds.env
 	cg.constantGlobals = make(map[string]bool)
 	if cg.nativeGlobals == nil {
 		cg.nativeGlobals = make(map[string]bool)
@@ -223,7 +226,8 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 		return
 	}
 
-	if !typechecker.IsConstantInitializerIn(decl.Value, cg.constantGlobals) {
+	fold := cg.folds.of(decl)
+	if fold == nil || !fold.constant {
 		// Fail closed, as an Oak error rather than a C one (ml finding F19):
 		// never a hidden global constructor. A compilation held to the
 		// code generator refuses the binding before the emitter runs, for
@@ -236,29 +240,21 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 	}
 
 	cg.write(declarator + " = ")
-	if typeName, isIdent := decl.Type.(*ast.Identifier); isIdent {
-		cg.foldTypeHint = typeName.Value
+	if fold.refusal != "" {
+		// The evaluation has no value for the initializer
+		// (codegen/global_folds.go). The same compilation refuses the
+		// binding at its last gate with these words, so this too is the
+		// backstop.
+		cg.output.WriteString(notFoldedMarker + ";\n")
+		cg.refuseGlobal(decl, fold.refusal)
+		return
 	}
-	failures := len(cg.globalErrors)
-	cg.foldGlobal = decl
 	cg.emitFileScopeInitializer(cg.borrowedLiteralDeclaration(decl).Value, tc)
-	cg.foldGlobal = nil
-	cg.foldTypeHint = ""
 	cg.output.WriteString(";\n")
-	if len(cg.globalErrors) != failures {
-		return
-	}
-	// A constant global is readable by the constant initializers after it:
-	// bind its value in the fold environment. A measured constant is not
-	// one: its value is the load's.
-	if decl.Measured != nil {
-		return
-	}
-	cg.constantGlobals[decl.Name.Value] = true
-	if result := evaluator.Eval(decl, cg.foldEnv); result != nil {
-		if e, isErr := result.(*object.Error); isErr {
-			cg.globalError(decl, "global %s does not fold for later initializers: %s", decl.Name.Value, e.Message)
-		}
+	// A constant global is readable by the constant initializers after it.
+	// A measured constant is not one: its value is the load's.
+	if fold.bound {
+		cg.constantGlobals[decl.Name.Value] = true
 	}
 }
 
@@ -371,62 +367,23 @@ func (cg *CodeGenerator) emitFileScopeInitializer(expr ast.Expression, tc *typec
 		}
 		cg.output.WriteString(" } }")
 	default:
-		if typechecker.ContainsFoldedConversion(expr) || cg.foldsIntegerArithmetic(expr, tc) {
-			// A conversion of constants has no C constant-expression form;
-			// fold it (docs/spec/60-effects-allocation.md section 10a).
-			cg.emitFoldedConstant(expr, tc)
+		// A scalar the evaluation folded is written as the literal of its
+		// value (codegen/global_folds.go): no operator, conversion or read
+		// of a constant is left for the C compiler to evaluate.
+		if literal, folded := cg.folds.folded(expr); folded {
+			cg.output.WriteString(literal)
 			return
 		}
-		// Scalar constant expressions share the ordinary fragment emitter,
-		// in constant context so arithmetic stays a C constant expression.
+		if !literalForm(expr) {
+			// Not reached: every scalar that is no literal is folded, or
+			// its binding is refused before a scalar of it is written.
+			cg.output.WriteString(notFoldedMarker)
+			cg.globalError(nil, "global initializer %s was not evaluated", expr.String())
+			return
+		}
+		// One literal, as the program wrote it.
 		cg.emitConstantExpression(expr, tc)
 	}
-}
-
-// foldsIntegerArithmetic reports a scalar initializer with an operator
-// that C would evaluate in its own promoted int. Oak wraps each operator in
-// its own width (docs/spec/20-types.md section 11.1), so
-// `u64(u8(255) + u8(1))` is 0, while C's constant expression is 256, and
-// `u16(65535) * u16(65535)` overflows a signed C constant. The interpreter's
-// fold (emitFoldedConstant) evaluates the operators as Oak does, which is
-// already how the native and wasm lanes read every constant global, so the
-// lanes agree. It applies when the folded value's integer or Bool type is
-// known: the checker's, or the declaration's own scalar annotation.
-func (cg *CodeGenerator) foldsIntegerArithmetic(expr ast.Expression, tc *typechecker.TypeChecker) bool {
-	if tc == nil || !containsFoldableOperator(expr) {
-		return false
-	}
-	name, typed := tc.FoldedConstantType(expr)
-	if !typed {
-		name = cg.foldTypeHint
-	}
-	switch name {
-	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "byte", "rune", "Bool":
-		return true
-	}
-	return false
-}
-
-// containsFoldableOperator reports an infix operator, or a prefix `-` or
-// `^` over anything but a bare literal (a negative literal is already the
-// constant it spells), anywhere in a scalar expression.
-func containsFoldableOperator(expr ast.Expression) bool {
-	switch e := expr.(type) {
-	case *ast.InfixExpression:
-		return true
-	case *ast.PrefixExpression:
-		if _, bare := e.Right.(*ast.IntegerLiteral); bare && e.Operator == "-" {
-			return false
-		}
-		return e.Operator == "-" || e.Operator == "^" || containsFoldableOperator(e.Right)
-	case *ast.InvocationExpression:
-		for _, arg := range e.Arguments {
-			if containsFoldableOperator(arg) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // globalError records a top-level initializer the backend cannot place in
@@ -437,76 +394,27 @@ func containsFoldableOperator(expr ast.Expression) bool {
 // (docs/spec/15-diagnostics.md sections 4 and 10). The text is the
 // generator's own, so the names in it are the compiler's to decode.
 func (cg *CodeGenerator) globalError(decl *ast.VariableDeclaration, format string, args ...any) {
-	position := ""
-	if decl != nil && decl.Name != nil {
-		position = fmt.Sprintf("%d:%d: ", decl.Name.Token.Line, decl.Name.Token.Column)
-		if _, file := decl.Name.Token.Origin(); file != "" {
-			position = file + ":" + position
-		}
-	}
-	said := modules.DemangleText(ast.SourceSpelling(fmt.Sprintf(format, args...)))
-	cg.globalErrors = append(cg.globalErrors,
-		fmt.Errorf("error[%s]: %s%s", typechecker.CodeGlobalInitializerNotConstant, position, said))
+	cg.refuseGlobal(decl, modules.DemangleText(ast.SourceSpelling(fmt.Sprintf(format, args...))))
 }
 
-// emitFoldedConstant evaluates a constant initializer that contains a named
-// conversion or float constructor and emits the resulting scalar as a C
-// literal of the initializer's type. The interpreter is the first witness of
-// every conversion's bit-exact semantics (docs/spec/20-types.md section
-// 11.3.4), and the differential tests hold it to the C helpers, so the
-// folded constant is the value the program would compute at run time.
-func (cg *CodeGenerator) emitFoldedConstant(expr ast.Expression, tc *typechecker.TypeChecker) {
-	typeName, typed := tc.FoldedConstantType(expr)
-	if !typed && cg.foldTypeHint != "" {
-		// The declaration's own annotation, when the whole initializer is
-		// the folded expression.
-		typeName, typed = cg.foldTypeHint, true
+// refuseGlobal records the refusal of a top-level binding in words that
+// are already spelled as the program wrote them.
+func (cg *CodeGenerator) refuseGlobal(decl *ast.VariableDeclaration, said string) {
+	cg.globalErrors = append(cg.globalErrors,
+		fmt.Errorf("error[%s]: %s%s", typechecker.CodeGlobalInitializerNotConstant, globalPosition(decl), said))
+}
+
+// globalPosition is the place of a top-level declaration as a refusal
+// prints it: its file, where its token names one, its line and its column.
+func globalPosition(decl *ast.VariableDeclaration) string {
+	if decl == nil || decl.Name == nil {
+		return ""
 	}
-	env := cg.foldEnv
-	if env == nil {
-		env = object.NewEnvironment()
-		env.SetCheckedTypes(tc)
+	position := fmt.Sprintf("%d:%d: ", decl.Name.Token.Line, decl.Name.Token.Column)
+	if _, file := decl.Name.Token.Origin(); file != "" {
+		position = file + ":" + position
 	}
-	value := evaluator.Eval(expr, env)
-	fail := func(format string, args ...any) {
-		cg.output.WriteString("OAK_GLOBAL_INITIALIZER_NOT_FOLDED")
-		// At the global whose initializer is being emitted (emitGlobal).
-		cg.globalError(cg.foldGlobal, format, args...)
-	}
-	switch v := value.(type) {
-	case *object.Integer:
-		if !typed {
-			fail("global initializer %s: cannot name the folded constant's type", expr.String())
-			return
-		}
-		if v.Value == math.MinInt64 {
-			cg.output.WriteString(fmt.Sprintf("((%s)(-9223372036854775807LL - 1))", typeName))
-			return
-		}
-		cg.output.WriteString(fmt.Sprintf("((%s)(%d))", typeName, v.Value))
-	case *object.U128:
-		// Both words are integer constant expressions at file scope.
-		cg.output.WriteString(fmt.Sprintf("((((u128)%dULL) << 64) | %dULL)", v.Hi, v.Lo))
-	case *object.Float:
-		switch {
-		case v.Bits == 8 || v.Bits == 16:
-			cg.output.WriteString(fmt.Sprintf("((%s)0x%Xu)", v.Format, evaluator.StorageBits(v)))
-		case typeName == "f32" || (v.Bits == 32 && !typed):
-			cg.output.WriteString(cFloatConstant("f32", v.Value))
-		default:
-			cg.output.WriteString(cFloatConstant("f64", v.Value))
-		}
-	case *object.Boolean:
-		if v.Value {
-			cg.output.WriteString("oak_Bool_True")
-		} else {
-			cg.output.WriteString("oak_Bool_False")
-		}
-	case *object.Error:
-		fail("global initializer %s does not fold: %s", expr.String(), v.Message)
-	default:
-		fail("global initializer %s folds to %s, which static storage cannot hold", expr.String(), value.Type())
-	}
+	return position
 }
 
 // foldLiteralOnly folds an operator over literal-only operands whose

@@ -6,7 +6,7 @@ package compiler
 // integers where rounding to f64 and then to f32 differs from rounding
 // once, the ties beside them, and the extremes. Each is converted at run
 // time and in a global's constant initializer, which the C backend folds
-// through the interpreter (codegen/globals.go emitFoldedConstant). The
+// through the interpreter (codegen/global_folds.go, GlobalFolds.scalar). The
 // compiled program and the interpreter must give math/big's exact rounding
 // on both roads; the interpreter rounded through float64 and gave
 // 0x5f000000 for f32_round_u64(0x8000008000000001), and so did the

@@ -483,11 +483,12 @@ func (tc *TypeChecker) recordExtentIntegerGlobal(decl *ast.VariableDeclaration) 
 	tc.extentIntegerGlobals[decl.Name.Value] = value
 }
 
-// IsConstantInitializer is the shared constant-initializer judgment —
-// exactly the forms the backend emits as C constant expressions at file
-// scope or folds; the backend consults the same function it warns with (one
-// authority). A read of an earlier constant global is constant too, and is
-// folded with it.
+// IsConstantInitializer is the shared constant-initializer judgment:
+// exactly the forms the backend writes into static storage, a literal as
+// the program wrote it and everything else as the value the backend's
+// evaluation gives it (codegen/global_folds.go); the backend consults the
+// same function it warns with (one authority). A read of an earlier
+// constant global is constant too, and is folded with it.
 func (tc *TypeChecker) IsConstantInitializer(expr ast.Expression) bool {
 	return IsConstantInitializerIn(expr, tc.constantGlobals)
 }
@@ -511,8 +512,8 @@ func (tc *TypeChecker) IsConstantPredicate(expr ast.Expression) bool {
 }
 
 // isConstantExpression is the shared constant-initializer judgment: exactly
-// the forms the backend emits as C constant expressions at file scope or
-// folds.
+// the forms the backend writes into static storage as a literal or as the
+// value it evaluates them to.
 func isConstantExpression(expr ast.Expression, constants map[string]bool, parameter string) bool {
 	isConstantExpression := func(e ast.Expression) bool { return isConstantExpression(e, constants, parameter) }
 	switch e := expr.(type) {
@@ -525,9 +526,9 @@ func isConstantExpression(expr ast.Expression, constants map[string]bool, parame
 	case *ast.InfixExpression:
 		return isConstantExpression(e.Left) && isConstantExpression(e.Right)
 	case *ast.InvocationExpression:
-		// Primitive casts of constants are C cast expressions; the named
-		// conversions and the float constructors over constants are folded
-		// by the backend (IsFoldedConversion); every other call is runtime.
+		// Primitive casts of constants, the named conversions and the
+		// float constructors over constants (IsFoldedConversion) are
+		// evaluated by the backend; every other call is runtime.
 		ident, isIdent := e.Function.(*ast.Identifier)
 		if !isIdent || len(e.Arguments) != 1 {
 			return false
@@ -558,12 +559,14 @@ func isConstantExpression(expr ast.Expression, constants map[string]bool, parame
 	return false
 }
 
-// IsFoldedConversion reports whether a call is a conversion the backend
-// folds when it appears in a constant initializer: a `{target}_{op}_{source}`
-// row other than `checked` (whose result is an ADT value), or the `f32(x)`
-// and `f64(x)` constructors (docs/spec/20-types.md section 11.3.4). The fold
-// evaluates the call with the interpreter, the first witness of every
-// conversion's bit-exact semantics, and emits the resulting literal.
+// IsFoldedConversion reports whether a call is a conversion that may stand
+// in a constant initializer: a `{target}_{op}_{source}` row other than
+// `checked` (whose result is an ADT value), or the `f32(x)` and `f64(x)`
+// constructors (docs/spec/20-types.md section 11.3.4). The backend
+// evaluates every scalar of a constant initializer that is more than one
+// literal with the interpreter, the first witness of every conversion's
+// bit-exact semantics, and emits the resulting literal
+// (codegen/global_folds.go).
 func IsFoldedConversion(call *ast.InvocationExpression) bool {
 	ident, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent || len(call.Arguments) != 1 {
@@ -623,30 +626,6 @@ func (tc *TypeChecker) FoldedConstantType(expr ast.Expression) (string, bool) {
 		return tc.FoldedConstantType(e.Right)
 	}
 	return "", false
-}
-
-// ContainsFoldedConversion reports whether a constant initializer needs the
-// backend's fold: some conversion, float constructor, or read of an earlier
-// constant global sits inside it.
-func ContainsFoldedConversion(expr ast.Expression) bool {
-	switch e := expr.(type) {
-	case *ast.Identifier:
-		return true
-	case *ast.PrefixExpression:
-		return ContainsFoldedConversion(e.Right)
-	case *ast.InfixExpression:
-		return ContainsFoldedConversion(e.Left) || ContainsFoldedConversion(e.Right)
-	case *ast.InvocationExpression:
-		if e.CheckedBinding == ast.CallRefinement || IsFoldedConversion(e) {
-			return true
-		}
-		for _, arg := range e.Arguments {
-			if ContainsFoldedConversion(arg) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // ForeignBorrowCallee reports whether an expression is the callee of an
