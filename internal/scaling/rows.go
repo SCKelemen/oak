@@ -26,6 +26,7 @@ var Rows = []string{
 	"guards",
 	"guards-second",
 	"match-second",
+	"two-paths",
 	"propagations",
 	"conjunction",
 	"comparisons",
@@ -43,6 +44,8 @@ func Row(row string, n int) string {
 		return GuardsSecond(n)
 	case "match-second":
 		return MatchSecond(n)
+	case "two-paths":
+		return TwoPaths(n)
 	case "propagations":
 		return Propagations(n)
 	case "conjunction":
@@ -97,12 +100,25 @@ func MatchSecond(n int) string {
 		}, "  s\n}\n") + rowMain
 }
 
+// TwoPaths: conditionals both of whose paths go on, with a guard clause
+// in the first branch of each. Past the first few, which are copied, they
+// are joined through the function's cell and flag
+// (docs/spec/10-syntax.md section 15), and the cell is read nowhere but
+// inside them.
+func TwoPaths(n int) string {
+	return body("pick: (has: u32, x: u32): u32 {\n", n, func(i int) string {
+		return fmt.Sprintf("  has > u32(%d) ? { x == u32(%d) ? { return u32(%d) } }\n", i, i, i+1)
+	}, "  u32(0)\n}\n") + rowMain
+}
+
 // Propagations: a `try` for each line, in a function that declares the
-// Result it propagates.
+// Result it propagates. The function forbids an effect, so the effect
+// analysis reads its body (docs/spec/60-effects.md), where every binder
+// of a propagation is a binding in scope for the ones after it.
 func Propagations(n int) string {
 	return "Result[T, E]: type = | Ok: T | Err: E\n" +
 		"step: (i: u32, x: u32): Result[u32, u32] = i == x ? .Err(i) | .Ok(i)\n" +
-		body("run: (x: u32): Result[u32, u32] {\n  s: u32 = u32(0)\n", n, func(i int) string {
+		body("run: (x: u32): Result[u32, u32] forbids { Os.Syscall } {\n  s: u32 = u32(0)\n", n, func(i int) string {
 			return fmt.Sprintf("  v%d: u32 = try step(u32(%d), x)\n  s = s + v%d\n", i, i, i)
 		}, "  .Ok(s)\n}\n") + rowMain
 }

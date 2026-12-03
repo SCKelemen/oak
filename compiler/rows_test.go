@@ -26,7 +26,7 @@ import (
 // other two, so that what is compared is what the row costs and not what
 // every compile does: the 600 terms on top of it may cost at most four and
 // a half times what the 150 on top of it do. A pass that reads the row
-// once for each of its terms costs sixteen times as much.
+// once for each of its terms costs eleven times as much.
 
 // frontEndCounts checks a program as `oak vet` does and returns what the
 // process counted for it.
