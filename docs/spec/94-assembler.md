@@ -3040,8 +3040,20 @@ refused ("memory operands go through the declared sp frame or a bound
 span base"). The fact is now stated against the primary where the write
 leaves it, and otherwise against the lowest of the other registers that
 hold the length, the one the span's primary settles on after the write.
-No access is admitted that a guard against the length does not cover:
-the registers hold one value. `TestE2ENativeVectorLoadThroughASubsliceLocal`
+No access is admitted that a guard against the length does not cover,
+because the registers of `lenRegs` hold one value. That is established
+where a register joins the set: the bound pair's length at `bind`, a
+`mov wD, wS` of a register that holds the length, and the derivation of
+a subslice. The derivation did not establish it: every register proven
+at most len - start became a length register, and two counts guarded
+for one subslice may differ. A proof of four elements against the larger
+and a slack difference of the smaller, which wraps, then admitted
+sixteen bytes at any index: an out-of-bounds read in a body written by
+hand (the lane guards one count). The derived span's length is now one
+count, the lowest such register, and another register stays beside it
+only where both hold one known constant. `TestSlackFactOverADerivedSpan`
+(`asm/slack_length_test.go`) hands the checker seventeen bodies: five it
+admits, twelve it refuses, the two-count bodies among them. `TestE2ENativeVectorLoadThroughASubsliceLocal`
 (`compiler/e2e_native_vector_view_test.go`).
 
 All seven now go through one function, which answers only for a call

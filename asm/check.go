@@ -2903,6 +2903,23 @@ func (c *checker) deriveSpan(instr Instruction, dest Register, regs []Register) 
 		if primary < 0 {
 			return
 		}
+		// One length. Each such wN is a count the guards admit, and two of
+		// them may hold different counts: read as registers of one length,
+		// a proof of four elements against the larger and a slack
+		// difference of the smaller (which wraps) admitted sixteen bytes
+		// at any index. The derived span's length is the primary's count;
+		// another register stays beside it only where both hold one known
+		// constant. A copy made after the derivation joins as any length
+		// copy does.
+		for n := range lens {
+			if n == primary {
+				continue
+			}
+			k, isConst := c.constFacts[n]
+			if kp, primaryConst := c.constFacts[primary]; !isConst || !primaryConst || k != kp {
+				delete(lens, n)
+			}
+		}
 		derived := &spanFact{lenReg: primary, elem: fact.elem, writable: fact.writable, record: fact.record, lenRegs: lens}
 		// A count register holding a constant is the derived span's exact
 		// length: the fixed-size page `subslice(keys, start, u32(512))`
