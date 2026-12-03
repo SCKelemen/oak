@@ -90,8 +90,14 @@ func (lr *returnLowering) joins(k []ast.Statement, extra int) bool {
 		copies.counted, copies.left = true, whole.nodes
 	}
 	// The count stops where the copies no longer fit, so a body that is
-	// long is not read again for each of its conditionals.
-	each := nodeCount{limit: copies.left / extra}
+	// long is not read again for each of its conditionals. k holds a
+	// statement, which is a node: with room for none, no copy fits.
+	room := copies.left / extra
+	if room == 0 {
+		copies.spent = true
+		return true
+	}
+	each := nodeCount{limit: room}
 	for _, stmt := range k {
 		if each.count(reflect.ValueOf(stmt)); each.over() {
 			copies.spent = true

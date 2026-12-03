@@ -2,8 +2,12 @@ package parser
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/scanner"
 )
 
 // Conditionals more than one arm of which goes on (return_paths.go;
@@ -141,5 +145,34 @@ func TestConditionalsOfTwoPathsAreCopiedWhereTheCellMayNotStand(t *testing.T) {
 	literal := "g := fn(has: u32, x: u32) {\n" + strings.Repeat("  has > u32(0) ? { x == u32(0) ? { return u32(1) } }\n", 6) + "  tail(has, x)\n}\n"
 	if work := lowerCounted(t, literal); strings.Contains(work.text, "return__") {
 		t.Errorf("a literal without a result annotation is joined through a cell")
+	}
+}
+
+// TestNoCopyIsTakenFromRoomForNone: what is left of a body's copies may be
+// less than one node for each of the arms that need one. Then no copy
+// fits, the conditional is joined, and nothing is taken from what is left:
+// the count of a copy has a limit, and a limit of nothing is not no limit.
+func TestNoCopyIsTakenFromRoomForNone(t *testing.T) {
+	body, errs := parseFunctionBody(t, "f: (x: u32): u32 {\n  y: u32 = x + u32(1)\n  y * u32(2)\n}\n")
+	if len(errs) != 0 || body == nil {
+		t.Fatalf("parse: %v", errs)
+	}
+	for _, left := range []int{0, 1} {
+		lr := &returnLowering{p: New(scanner.New("")), returnType: &ast.Identifier{Value: "u32"}, body: body, copies: &loweringCopies{counted: true, left: left}}
+		if !lr.joins(body.Statements, 2) || !lr.copies.spent || lr.copies.left != left {
+			t.Errorf("with room for %d nodes and two arms to copy for: joined %v, %d left", left, lr.copies.spent, lr.copies.left)
+		}
+	}
+	// With room, the copies are taken from it, to the node.
+	var whole nodeCount
+	for _, stmt := range body.Statements {
+		whole.count(reflect.ValueOf(stmt))
+	}
+	lr := &returnLowering{p: New(scanner.New("")), returnType: &ast.Identifier{Value: "u32"}, body: body, copies: &loweringCopies{counted: true, left: 2 * whole.nodes}}
+	if lr.joins(body.Statements, 2) || lr.copies.left != 0 {
+		t.Errorf("two copies of %d nodes with room for exactly that: joined %v, %d left", whole.nodes, lr.copies.spent, lr.copies.left)
+	}
+	if !lr.joins(body.Statements, 1) {
+		t.Error("a third copy fits in no room")
 	}
 }
