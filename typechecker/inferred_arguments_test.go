@@ -131,8 +131,14 @@ func TestUndeterminedTypeParameterIsRefusedWhereItIsAccepted(t *testing.T) {
 				t.Fatalf("the diagnostic is not marked as a restriction of the compiled lanes: %s", d.Message)
 			}
 			// The value keeps its type, so the restriction is the only
-			// error it causes.
+			// error it causes. A binding of the package is refused for
+			// one thing more, which is not about its type: a variant is
+			// no constant initializer, and the compiled lanes run none
+			// (docs/spec/60-effects-allocation.md section 10a).
 			for _, other := range tc.Diagnostics() {
+				if other.Code == CodeGlobalInitializerNotConstant && c.name == "global binding" && tc.CompiledLaneRefusal(other) {
+					continue
+				}
 				if other != d && other.Severity == diagnostic.SeverityError {
 					t.Fatalf("a second error beside the restriction: %s %s", other.Code, other.Message)
 				}
@@ -193,7 +199,19 @@ func TestTypeArgumentsFromThePositionAreAccepted(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				tc := checkInferredArgumentSource(t, inferredArgumentDeclarations+c.source, held)
-				if errors := tc.Errors(); len(errors) != 0 {
+				errors := tc.Errors()
+				if held && c.name == "annotated global" {
+					// The binding has its type from its annotation, and
+					// the compiled lanes refuse it for its initializer
+					// alone: a variant is no constant initializer
+					// (docs/spec/60-effects-allocation.md section 10a).
+					refused := diagnosticsWithCode(tc, CodeGlobalInitializerNotConstant)
+					if len(errors) != 1 || len(refused) != 1 || !tc.CompiledLaneRefusal(refused[0]) {
+						t.Fatalf("want the one refusal of the initializer, %s, for the compiled lanes, got %v", CodeGlobalInitializerNotConstant, errors)
+					}
+					return
+				}
+				if len(errors) != 0 {
 					t.Fatalf("a well-formed program was rejected: %v", errors)
 				}
 			})

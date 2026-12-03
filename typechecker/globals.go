@@ -148,13 +148,97 @@ func (tc *TypeChecker) checkGlobalInitializer(decl *ast.VariableDeclaration) {
 		}
 		return
 	}
+	const help = "initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor"
+	if tc.heldToCodeGenerator() {
+		// The compiled lanes run no initializer before `main`: the code
+		// generator has nothing to emit for this one, and refused it when
+		// it came to the declaration, after `oak vet` had accepted the
+		// program with a warning. A compilation held to what the code
+		// generator lowers refuses it here, where the program wrote it
+		// (docs/spec/60-effects-allocation.md section 10a,
+		// docs/spec/90-backend.md section 5b).
+		name := ""
+		if decl.Name != nil {
+			name = decl.Name.Value
+		}
+		d := tc.addTypeDiagnostic(decl, CodeGlobalInitializerNotConstant,
+			fmt.Sprintf("global %s has an initializer that is not a compile-time constant", name))
+		if why := tc.notConstantBecause(decl.Value, name); why != "" {
+			d.AddNote(why)
+		}
+		d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts and conversions of constants, a read of a constant binding declared earlier, and record/array literals of these are admitted. The compiled lanes run no initializer at load; a command that generates no code runs this one when it loads the program (docs/spec/60-effects-allocation.md section 10a)")
+		d.AddHelp(help)
+		tc.noteCompiledLaneRefusal(d)
+		return
+	}
 	// A warning: script-style programs may still interpret top-level
 	// runtime initializers, the strict profile rejects them, and the C
 	// backend fails closed on them (never a hidden global constructor).
 	d := tc.addTypeWarning(decl, CodeGlobalInitializerNotConstant,
 		"global initializer is not a compile-time constant")
 	d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts of constants, and record/array literals of constants are admitted; the C backend rejects anything else")
-	d.AddHelp("initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor")
+	d.AddHelp(help)
+}
+
+// notConstantBecause says which part of a top-level initializer keeps it
+// from being a compile-time constant, in the order the judgment reads it
+// (isConstantExpression), or "" where it has no words for the part. The
+// three parts a program most often meets have a reason that is not the
+// form's: a binding that is declared further down, which every other use
+// may read (docs/spec/83-modules.md section 2), a measured constant, and a
+// variant of a sum type, which reads like a literal.
+func (tc *TypeChecker) notConstantBecause(expr ast.Expression, binding string) string {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		switch {
+		case tc.constantGlobals[e.Value]:
+			return ""
+		case e.Value == binding:
+			return fmt.Sprintf("the initializer reads %s, the binding it initializes", e.Value)
+		case tc.predeclaredGlobals[e.Value]:
+			return fmt.Sprintf("the initializer reads %s, which is declared after it: a constant initializer reads the constant bindings declared before it, in the order of the file", e.Value)
+		case tc.IsMeasured(e.Value):
+			return fmt.Sprintf("the initializer reads the measured constant %s, whose value is the load's and not a constant (docs/spec/60-effects-allocation.md section 10b)", e.Value)
+		}
+		return fmt.Sprintf("the initializer reads %s, which is not a constant binding declared before it", e.Value)
+	case *ast.PrefixExpression:
+		return tc.notConstantBecause(e.Right, binding)
+	case *ast.InfixExpression:
+		if why := tc.notConstantBecause(e.Left, binding); why != "" || !tc.IsConstantInitializer(e.Left) {
+			return why
+		}
+		return tc.notConstantBecause(e.Right, binding)
+	case *ast.InvocationExpression:
+		callee, named := e.Function.(*ast.Identifier)
+		if !named {
+			return "the initializer makes a call, which runs when the program does"
+		}
+		if len(e.Arguments) == 1 {
+			switch callee.Value {
+			case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "byte", "rune":
+				return tc.notConstantBecause(e.Arguments[0], binding)
+			}
+			if IsFoldedConversion(e) {
+				return tc.notConstantBecause(e.Arguments[0], binding)
+			}
+		}
+		return fmt.Sprintf("the initializer calls %s, and a call runs when the program does", callee.Value)
+	case *ast.RecordLiteral:
+		for _, field := range e.FieldOrder {
+			if !tc.IsConstantInitializer(field.Value) {
+				return tc.notConstantBecause(field.Value, binding)
+			}
+		}
+	case *ast.ArrayLiteral:
+		for _, element := range e.Elements {
+			if !tc.IsConstantInitializer(element) {
+				return tc.notConstantBecause(element, binding)
+			}
+		}
+	case *ast.VariantExpression:
+		return "the initializer is a variant of a sum type, which is not one of the constant forms: a binding of a sum type is given its value in a function"
+	}
+	return ""
 }
 
 // mutatedGlobalBindings names every root a statement assigns, index-assigns,

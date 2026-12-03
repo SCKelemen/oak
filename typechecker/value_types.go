@@ -62,6 +62,10 @@ type valueTypeState struct {
 	// admitUncompiled turns the restrictions of the compiled lanes off
 	// (SetCompiledLaneChecks). The zero value keeps them on.
 	admitUncompiled bool
+	// generates says that a compilation set the restrictions on: the
+	// program is one the code generator lowers (heldToCodeGenerator). The
+	// zero value is a checker that nobody told.
+	generates bool
 	// refusals holds the diagnostics that report a restriction of the
 	// compiled lanes: the ones a check with the restrictions off does not
 	// make (CompiledLaneRefusal).
@@ -102,6 +106,19 @@ const CodeUnitBinding = "OAK-C0302"
 // out.
 func (tc *TypeChecker) SetCompiledLaneChecks(on bool) {
 	tc.valueTypes.admitUncompiled = !on
+	tc.valueTypes.generates = on
+}
+
+// heldToCodeGenerator reports whether a compilation said that the program
+// is one the code generator lowers (SetCompiledLaneChecks(true)). One
+// judgment asks it in place of CompiledLaneChecks: the static initializer
+// that is no constant (globals.go). Where it is no refusal it is a
+// recorded assumption, a warning that a session lists and the strict
+// profile rejects, and not a value the checker admits in silence; so a
+// checker made without a compilation, which is held to the other
+// restrictions, keeps the warning that its callers read.
+func (tc *TypeChecker) heldToCodeGenerator() bool {
+	return tc.valueTypes.generates
 }
 
 // CompiledLaneChecks reports whether the restrictions of the compiled

@@ -1,0 +1,23 @@
+// The rule for a static initializer is one rule in every package
+// (docs/spec/60-effects-allocation.md section 10a): `next` of the package
+// `geo` calls a function, which runs when the program does, so the
+// compiled lanes refuse the binding (OAK-T0501). Found after the review,
+// with the package reach (D45): `oak vet` accepted the program with a
+// warning, and the build's refusal named the binding by the name the
+// compiler gives a member of a package, at a line of no file (`5:7: global
+// main_sgeo__next`). The refusal is the checker's now, for `oak vet` and
+// for a build: in the file that declares the binding, with the binding
+// named as the program wrote it.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A13, A14
+// frontend: reject OAK-T0501
+import("cmp")
+
+module geo {
+  pub bump: (x: u32): u32 = x + u32(1)
+  pub next: u32 = bump(u32(41))
+}
+
+main: (): i32 {
+  cmp.is_equal(.Equal) ? i32_bits_u32(geo.next) | 1
+}

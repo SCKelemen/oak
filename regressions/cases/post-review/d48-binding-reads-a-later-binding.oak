@@ -1,0 +1,19 @@
+// A top-level binding is static storage, and its initializer is a
+// compile-time constant: it may read a constant binding declared earlier
+// in the file, and a read of a later one is not constant
+// (docs/spec/60-effects-allocation.md section 10a). The compiled lanes run
+// no initializer before `main`, so they refuse the binding (OAK-T0501).
+// Found after the review: `oak vet` printed the code as a warning and
+// accepted the program, and `oak build`, `oak build --native` and `oak
+// run` refused it. `oak vet` is held to what the code generator lowers
+// (docs/spec/90-backend.md section 5b) and refuses it too, at the binding,
+// with the reason: `a` reads `b`, which is declared after it.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A13
+// frontend: reject OAK-T0501
+a: u32 = b + u32(1)
+b: u32 = 41
+
+main: (): i32 {
+  i32_bits_u32(a)
+}
