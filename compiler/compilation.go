@@ -600,7 +600,7 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		p := parser.New(tokens)
 		// The identifiers the file spells are read before a return is
 		// lowered, as the loader reads a package's (parseSource): check
-		// holds a file that compiles alone to the reserved spellings
+		// holds a bare source to the reserved spellings
 		// (compiler/reserved_names.go).
 		root, original := parseWithSourceNameChecks(p, text.Text, text.Path, !comp.generatedSource)
 		if !comp.topLevelStatements {
@@ -640,11 +640,15 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		ice.Enter(ice.Elaborate)
 		tree.EntryFunction = comp.options.EntryFunction
 		if tree.Modules == nil {
-			// A file that compiles alone is the root package of one file
-			// (docs/spec/83-modules.md section 2), and a package declares a
-			// name once: the loader's rule for the files of a directory,
-			// asked here of the one file (compiler/redeclaration.go). The
-			// files `oak test` joins are one package too. The file is also
+			// A bare source has no loader (WithSource): the files `oak test`
+			// joins, a text a tool compiles. Its declarations are one
+			// package's all the same (docs/spec/83-modules.md section 2), and
+			// a package declares a name once: the loader's rule for the files
+			// of a directory, asked here of the one text
+			// (compiler/redeclaration.go). A file given alone is not such a
+			// source: it is loaded as its directory is (WithFile), and the
+			// loader holds it to these rules and to the ones that have no
+			// copy here. The source is also
 			// held to the place of its imports as each file of a package is
 			// (section 3.2, compiler/import_rules.go), and to the reserved
 			// spellings: no identifier of the source contains `__` or ends
@@ -674,7 +678,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			return nil, err
 		}
 		if tree.Modules == nil {
-			// A single file is the root package: its functions spelled like
+			// A bare source is the root package: its functions spelled like
 			// a builtin take their internal names before any stage reads
 			// the tree (compiler/builtin_shadow.go). The module loader does
 			// the same for the root of a package build.

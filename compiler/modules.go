@@ -676,11 +676,12 @@ func (comp Compilation) WithReplace(path, dir string) Compilation {
 // sources, and imports resolve through the module enclosing moduleDir (the
 // working directory, typically) as if the package lived at
 // `<module path>/repl`. Nothing is written to disk. It is the REPL's
-// session, and the one-file package a single file with package imports is
-// compiled as (internal/pkgargs). The sources are held to a file's rules
-// like those of a package directory; what a session needs beside them it
-// asks for: statements at the top level (WithTopLevelStatements) and
-// imports ahead of their use (WithImportsBeforeUse).
+// session. A file given alone holds its one source in memory the same way
+// and is the package of its directory (WithFile). The sources are held to
+// a file's rules like those of a package directory; what a session needs
+// beside them it asks for: statements at the top level
+// (WithTopLevelStatements) and imports ahead of their use
+// (WithImportsBeforeUse).
 func (comp Compilation) WithSessionSources(moduleDir string, files map[string]string) Compilation {
 	comp.packageDir = moduleDir
 	comp.sessionFiles = files
@@ -2460,7 +2461,7 @@ func unqualifiedNamesOf(root *loadedPackage) map[string]bool {
 // The spliced bootstrap library is the other text beside the root in the
 // flat program, and the root gives the name up to it as well, where the
 // library calls the intrinsic or names a member of the library
-// (languageNamesUsed). A file compiled alone has no loader:
+// (languageNamesUsed). A bare source has no loader:
 // yieldLanguageNames does the same for it where the library is spliced
 // (compiler/stdlib.go).
 func (l *moduleLoader) freeLanguageNames(root *loadedPackage) {

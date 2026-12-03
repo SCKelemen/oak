@@ -12,22 +12,23 @@ import (
 //
 //   - Imports precede declarations in a file (section 3.2, OAK-M0111).
 //     importPlacement decides it. The package loader asks it for each file
-//     of a package (collectImports): a directory's files, and the one file
-//     of the in-memory package a single file with package imports is
-//     compiled as (internal/pkgargs). The check stage asks it for a file
-//     that compiles alone (lateImportDiagnostics).
+//     of a package (collectImports): a directory's files, and a file given
+//     alone, which is the root package of one file (WithFile,
+//     internal/pkgargs). The check stage asks it for a bare source
+//     (lateImportDiagnostics), a text that has no loader (WithSource).
 //   - An import that nothing uses is an error (section 3.3, OAK-M0107). The
 //     loader decides it once it has resolved a package's references
-//     (elaborate), for every package it loads. Only the loader can: a file
-//     that compiles alone imports nothing but the bootstrap library.
+//     (elaborate), for every package it loads. Only the loader can: a bare
+//     source imports nothing but the bootstrap library.
 //
 // A single file used to escape both. A file whose only imports are
-// import(std) and import(testing) takes the single-source path, which
+// import(std) and import(testing) compiled as a bare source, which
 // splices the library in without the loader (compiler/stdlib.go) and looked
-// at no import's place. A file that imports a package by path is compiled
+// at no import's place. A file that imports a package by path was compiled
 // through the in-memory route written for the REPL, and that route waived
 // the unused-import rule for every root it built. A session now asks for
-// the waiver (WithImportsBeforeUse), and nothing else gets it.
+// the waiver (WithImportsBeforeUse), and nothing else gets it; and a file
+// given alone is loaded as its directory is, whatever it imports.
 //
 // The bootstrap imports splice the library in unqualified and bind no
 // alias (section 9). The unused-import rule is about an alias (section
@@ -39,8 +40,8 @@ import (
 // session's own sources (WithSessionSources): a REPL session submits an
 // import before the input that uses it (docs/spec/83-modules.md section
 // 10). The packages a session imports stay under the rule, and so does
-// every other root: a single file with package imports is compiled through
-// the same in-memory route and is a file.
+// every other root: a file given alone holds its sources in memory as a
+// session does (WithFile), and is a file.
 func (comp Compilation) WithImportsBeforeUse() Compilation {
 	comp.importsBeforeUse = true
 	return comp
@@ -96,8 +97,7 @@ func afterPackageClause(statements []ast.Statement) []ast.Statement {
 	return statements
 }
 
-// lateImportDiagnostics holds a file that compiles alone to the place of
-// its imports: one OAK-M0111 at each import that follows a declaration,
+// lateImportDiagnostics holds a bare source to the place of its imports: one OAK-M0111 at each import that follows a declaration,
 // import(std) and import(testing) included, as the loader reports for a
 // file of a package.
 func lateImportDiagnostics(root *ast.Program, file string) []*diagnostic.Diagnostic {

@@ -17,13 +17,13 @@ import (
 //   - declaredNames decides whether a declaration repeats a name, and
 //     redeclaration is the diagnostic. The package loader asks them for
 //     every declaration of every file of a package (collectDeclarations): a
-//     directory's files, the sources of a session, and the one file of the
-//     in-memory package a single file with package imports is compiled as
-//     (internal/pkgargs). The check stage asks them for a file that
-//     compiles alone (redeclarationDiagnostics).
+//     directory's files, the sources of a session, and a file given
+//     alone, which is the root package of one file (WithFile,
+//     internal/pkgargs). The check stage asks them for a bare source
+//     (redeclarationDiagnostics), a text that has no loader (WithSource).
 //
 // A single file used to escape the rule. A file whose only imports are
-// import(std) and import(testing) takes the single-source path, which
+// import(std) and import(testing) compiled as a bare source, which
 // never builds the loader's table of a package's members, so a type
 // declared twice in it reached the checker, which kept the second
 // declaration, and the C emitter, which laid the record out by the first:
@@ -60,10 +60,10 @@ func redeclaration(stmt ast.Statement, file, name, prior string) *diagnostic.Dia
 	return d
 }
 
-// redeclarationDiagnostics holds a file that compiles alone to the rule: it
-// is the root package of one file (section 2, the single-file rule), and
-// each declaration that repeats a name is reported as the loader reports
-// it for a file of a directory.
+// redeclarationDiagnostics holds a bare source to the rule: its
+// declarations are one package's, as the files `oak test` joins are, and
+// each one that repeats a name is reported as the loader reports it for a
+// file of a directory.
 func redeclarationDiagnostics(root *ast.Program, file string) []*diagnostic.Diagnostic {
 	if root == nil {
 		return nil
