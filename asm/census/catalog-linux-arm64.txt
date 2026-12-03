@@ -1,0 +1,77 @@
+# The instruction forms the native lane emits for linux/arm64 when it lowers the
+# programs of the catalog sweep (regressions/catalog), one for each member
+# of the simd and arm64 catalogs, and that linux-arm64.txt does not hold
+# (asm/census/README.md, "The catalogs"). Written by
+#   OAK_CENSUS=update go test ./asm/census -run '^TestCatalog$' -count=1
+# and never by hand. The fifth column counts the instructions seen and the
+# last is one of them; neither is compared.
+#
+# mnemonic	operands	taken by	validator	instructions	instruction model	an instruction
+add	v.16b, v.16b, v.16b	vector	modeled	4	entry	add v0.16b, v0.16b, v1.16b
+add	v.4s, v.4s, v.4s	vector	modeled	4	entry	add v0.4s, v0.4s, v1.4s
+add	v.8h, v.8h, v.8h	vector	modeled	4	entry	add v0.8h, v0.8h, v1.8h
+cmeq	v.16b, v.16b, #imm	vector	modeled	6	no-entry	cmeq v16.16b, v0.16b, #0
+cmeq	v.2d, v.2d, #imm	vector	modeled	6	no-entry	cmeq v16.2d, v0.2d, #0
+cmeq	v.2d, v.2d, v.2d	vector	modeled	4	entry	cmeq v0.2d, v0.2d, v1.2d
+cmeq	v.4s, v.4s, #imm	vector	modeled	6	no-entry	cmeq v16.4s, v0.4s, #0
+cmeq	v.4s, v.4s, v.4s	vector	modeled	4	entry	cmeq v0.4s, v0.4s, v1.4s
+cmeq	v.8h, v.8h, #imm	vector	modeled	6	no-entry	cmeq v16.8h, v0.8h, #0
+cmeq	v.8h, v.8h, v.8h	vector	modeled	4	entry	cmeq v0.8h, v0.8h, v1.8h
+dmb	ish	system	modeled	1	entry	dmb ish
+dmb	sy	system	modeled	1	entry	dmb sy
+dsb	ish	system	modeled	1	no-entry	dsb ish
+dsb	sy	system	modeled	1	no-entry	dsb sy
+dup	v.2d, v.d[i]	vector	modeled	21	no-entry	dup v0.2d, v0.d[0]
+dup	v.4s, v.s[i]	vector	modeled	22	no-entry	dup v0.4s, v0.s[0]
+dup	v.8h, w	vector	modeled	24	entry	dup v0.8h, w0
+eret	-	system	modeled	3	no-entry	eret
+fabs	v.2d, v.2d	vector	modeled	4	no-entry	fabs v0.2d, v0.2d
+fabs	v.4s, v.4s	vector	modeled	4	no-entry	fabs v0.4s, v0.4s
+fadd	v.2d, v.2d, v.2d	vector	modeled	4	no-entry	fadd v0.2d, v0.2d, v1.2d
+fadd	v.4s, v.4s, v.4s	vector	modeled	4	no-entry	fadd v0.4s, v0.4s, v1.4s
+faddp	d, v.2d	vector	modeled	4	no-entry	faddp d0, v0.2d
+faddp	s, v.2s	vector	modeled	4	no-entry	faddp s0, v17.2s
+faddp	v.4s, v.4s, v.4s	vector	modeled	4	no-entry	faddp v17.4s, v0.4s, v0.4s
+fdiv	v.2d, v.2d, v.2d	vector	modeled	4	no-entry	fdiv v0.2d, v0.2d, v1.2d
+fdiv	v.4s, v.4s, v.4s	vector	modeled	4	no-entry	fdiv v0.4s, v0.4s, v1.4s
+fmax	v.2d, v.2d, v.2d	vector	modeled	4	no-entry	fmax v0.2d, v0.2d, v1.2d
+fmax	v.4s, v.4s, v.4s	vector	modeled	4	no-entry	fmax v0.4s, v0.4s, v1.4s
+fmin	v.2d, v.2d, v.2d	vector	modeled	4	no-entry	fmin v0.2d, v0.2d, v1.2d
+fmin	v.4s, v.4s, v.4s	vector	modeled	4	no-entry	fmin v0.4s, v0.4s, v1.4s
+fmla	v.2d, v.2d, v.2d	vector	modeled	3	no-entry	fmla v16.2d, v0.2d, v1.2d
+fmla	v.4s, v.4s, v.4s	vector	modeled	3	no-entry	fmla v16.4s, v0.4s, v1.4s
+fmul	v.2d, v.2d, v.2d	vector	modeled	4	no-entry	fmul v0.2d, v0.2d, v1.2d
+fmul	v.4s, v.4s, v.4s	vector	modeled	4	no-entry	fmul v0.4s, v0.4s, v1.4s
+fneg	v.2d, v.2d	vector	modeled	4	no-entry	fneg v0.2d, v0.2d
+fneg	v.4s, v.4s	vector	modeled	4	no-entry	fneg v0.4s, v0.4s
+fsqrt	v.2d, v.2d	vector	modeled	4	no-entry	fsqrt v0.2d, v0.2d
+fsqrt	v.4s, v.4s	vector	modeled	4	no-entry	fsqrt v0.4s, v0.4s
+fsub	v.2d, v.2d, v.2d	vector	modeled	4	no-entry	fsub v0.2d, v0.2d, v1.2d
+fsub	v.4s, v.4s, v.4s	vector	modeled	4	no-entry	fsub v0.4s, v0.4s, v1.4s
+isb	-	system	modeled	1	no-entry	isb
+mov	d, v.d[i]	vector	modeled	8	no-entry	mov d0, v0.d[0]
+mov	s, v.s[i]	vector	modeled	16	no-entry	mov s0, v0.s[0]
+mov	v.d[i], v.d[i]	vector	modeled	8	no-entry	mov v0.d[0], v17.d[0]
+mov	v.s[i], v.s[i]	vector	modeled	16	no-entry	mov v0.s[0], v17.s[0]
+mrs	x, sysreg	integer	emitted-only	28	no-entry	mrs x9, cntfrq_el0
+msr	sysreg, #imm	system	modeled	2	no-entry	msr daifclr, #2
+msr	sysreg, x	system	modeled	42	no-entry	msr cnthctl_el2, x0
+sev	-	system	modeled	1	no-entry	sev
+sub	v.16b, v.16b, v.16b	vector	modeled	4	entry	sub v0.16b, v0.16b, v1.16b
+sub	v.2d, v.2d, v.2d	vector	modeled	4	entry	sub v0.2d, v0.2d, v1.2d
+sub	v.4s, v.4s, v.4s	vector	modeled	4	entry	sub v0.4s, v0.4s, v1.4s
+sub	v.8h, v.8h, v.8h	vector	modeled	4	entry	sub v0.8h, v0.8h, v1.8h
+tlbi	vmalls12e1is	system	modeled	1	no-entry	tlbi vmalls12e1is
+umax	v.16b, v.16b, v.16b	vector	modeled	4	entry	umax v0.16b, v0.16b, v1.16b
+umax	v.4s, v.4s, v.4s	vector	modeled	4	entry	umax v0.4s, v0.4s, v1.4s
+umax	v.8h, v.8h, v.8h	vector	modeled	4	entry	umax v0.8h, v0.8h, v1.8h
+umin	v.4s, v.4s, v.4s	vector	modeled	4	entry	umin v0.4s, v0.4s, v1.4s
+umin	v.8h, v.8h, v.8h	vector	modeled	4	entry	umin v0.8h, v0.8h, v1.8h
+uqsub	v.2d, v.2d, v.2d	vector	modeled	4	entry	uqsub v0.2d, v0.2d, v1.2d
+uqsub	v.4s, v.4s, v.4s	vector	modeled	4	entry	uqsub v0.4s, v0.4s, v1.4s
+uqsub	v.8h, v.8h, v.8h	vector	modeled	4	entry	uqsub v0.8h, v0.8h, v1.8h
+ushr	v.2d, v.2d, #imm	vector	modeled	12	entry	ushr v0.2d, v0.2d, #1
+ushr	v.4s, v.4s, #imm	vector	modeled	12	entry	ushr v0.4s, v0.4s, #1
+ushr	v.8h, v.8h, #imm	vector	modeled	12	entry	ushr v0.8h, v0.8h, #1
+wfe	-	system	modeled	1	no-entry	wfe
+wfi	-	system	modeled	1	no-entry	wfi
