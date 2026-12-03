@@ -7,7 +7,7 @@
 // and 100 of them passed 4 GB in `oak vet`. Past what the body may copy the
 // returns set the function's flag (section 15).
 // finding: library-language-requests-2026-11 D47
-// roadmap: A13
+// roadmap: F1, A14
 // frontend: accept
 // build: exit 47
 // sanitize: clean

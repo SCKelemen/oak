@@ -4,7 +4,7 @@
 // review: the lowering copied the list of the statements after each `try`,
 // so 5,000 in a row took 686 MB and 20,000 passed 4 GB in `oak vet`.
 // finding: library-language-requests-2026-11 D47
-// roadmap: A13
+// roadmap: F1, A14
 // frontend: accept
 // build: exit 47
 // sanitize: clean

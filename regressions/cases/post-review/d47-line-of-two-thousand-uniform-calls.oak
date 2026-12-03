@@ -5,7 +5,7 @@
 // checked once for every call after it, and 5,000 in a row took `oak vet`
 // half a minute.
 // finding: library-language-requests-2026-11 D47
-// roadmap: A13
+// roadmap: F1, A14
 // frontend: accept
 // build: exit 47
 // sanitize: clean
