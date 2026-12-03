@@ -114,6 +114,11 @@ var (
 	// CallChecks is the calls type checked, a call that is checked twice
 	// counted twice (typechecker: checkInvocationExpression).
 	CallChecks Counter
+	// ScopeSteps is the scopes passed on the way to a name's binding by
+	// the lookups that passed more than 8 of them
+	// (typechecker: TypeEnvironment.Get; discipline: nameScope.lookup;
+	// compiler: effectBinding.lookup).
+	ScopeSteps Counter
 )
 
 // counters gives each counter the name the line prints it under.
@@ -138,6 +143,7 @@ var counters = [...]struct {
 	{"return-copies", &ReturnCopies},
 	{"condition-derivations", &ConditionDerivations},
 	{"call-checks", &CallChecks},
+	{"scope-steps", &ScopeSteps},
 }
 
 // The two counts the Go runtime keeps for the process: the bytes and the

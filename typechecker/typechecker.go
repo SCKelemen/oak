@@ -873,44 +873,70 @@ type TypeEnvironment struct {
 	store      map[string]*TypeScheme // Store schemes, not monomorphic types
 	outer      *TypeEnvironment
 	borrowInfo *borrowTypeInfo
+	// names is the record of the bindings made in the scopes of one
+	// checker, and found what a long walk from this scope found for a
+	// name (scopes.go).
+	names *bindingCounts
+	found map[string]foundAbove
 }
 
 func NewTypeEnvironment() *TypeEnvironment {
 	return &TypeEnvironment{
 		store: make(map[string]*TypeScheme),
 		outer: nil,
+		names: &bindingCounts{},
 	}
 }
 
 func NewEnclosedTypeEnvironment(outer *TypeEnvironment) *TypeEnvironment {
-	env := NewTypeEnvironment()
-	env.outer = outer
-	if outer != nil {
+	if outer == nil {
+		return NewTypeEnvironment()
+	}
+	return &TypeEnvironment{
+		store: make(map[string]*TypeScheme),
+		outer: outer,
 		// What the checker records for the borrow checker is one record for
 		// the whole chain, set on the root before any scope is opened. Each
 		// scope holds it, so finding it is not a walk to the root: every
 		// expression checked asks for it (checkExpressionContext), and a
 		// body whose early returns nest 20,000 scopes spent a quarter of
 		// its check on that walk.
-		env.borrowInfo = outer.borrowInfo
+		borrowInfo: outer.borrowInfo,
+		// The scopes of one chain share the record of their bindings.
+		names: outer.names,
 	}
-	return env
 }
 
 // Get retrieves a type scheme from the environment: the binding of the
 // nearest scope that has one. The scopes are walked in a loop, and one
 // that binds nothing is passed without a lookup: the early returns of a
 // body nest a scope for each (docs/spec/10-syntax.md section 2e), most of
-// them empty, and every name read walks them.
+// them empty, and every name read walks them. A walk that passes more
+// than farScope scopes leaves what it found in the scope it started from
+// and in one on its way, and a walk that reaches such a scope ends there
+// (scopes.go).
 func (e *TypeEnvironment) Get(name string) (*TypeScheme, bool) {
+	steps := 0
+	var near *TypeEnvironment
 	for env := e; env != nil; env = env.outer {
-		if len(env.store) == 0 {
-			continue
+		if steps == nearScope {
+			near = env
 		}
-		if scheme, ok := env.store[name]; ok {
-			return scheme, true
+		if len(env.store) != 0 {
+			if scheme, ok := env.store[name]; ok {
+				e.keepFound(near, name, scheme, true, steps)
+				return scheme, true
+			}
 		}
+		if env.found != nil {
+			if kept, ok := env.found[name]; ok && kept.made == env.names.made[name] {
+				e.keepFound(near, name, kept.scheme, kept.bound, steps)
+				return kept.scheme, kept.bound
+			}
+		}
+		steps++
 	}
+	e.keepFound(near, name, nil, false, steps)
 	return nil, false
 }
 
@@ -945,19 +971,22 @@ func (e *TypeEnvironment) Names() []string {
 	return names
 }
 
-// Set stores a type scheme in the environment
+// Set stores a type scheme in the environment. It is the one place a
+// binding is made, in whichever scope: what a walk found for the name is
+// found again from here on (scopes.go).
 func (e *TypeEnvironment) Set(name string, scheme *TypeScheme) {
 	e.store[name] = scheme
+	e.names.bound(name)
 }
 
 // SetType stores a monomorphic type as a scheme (for backward compatibility)
 func (e *TypeEnvironment) SetType(name string, typ Type) {
 	// Convert monomorphic type to a scheme with no quantified variables
-	e.store[name] = &TypeScheme{
+	e.Set(name, &TypeScheme{
 		TypeVars:    []string{},
 		Constraints: []Constraint{},
 		Type:        typ,
-	}
+	})
 }
 
 // New returns a checker for the host target's data model, the one a build
