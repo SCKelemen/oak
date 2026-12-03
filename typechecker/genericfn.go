@@ -1023,7 +1023,7 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		// The function was checked in a scope of its own and is one of
 		// the program: its signature is the package's to hold.
 		if scheme, checked := scope.store[mangled]; checked && scheme != nil {
-			tc.globalEnv.store[mangled] = scheme
+			tc.globalEnv.Set(mangled, scheme)
 		}
 	}
 	tc.instantiationDepth--

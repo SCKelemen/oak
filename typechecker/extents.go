@@ -295,6 +295,9 @@ func (tc *TypeChecker) pushExtentFacts(facts []extentFact) int {
 
 func (tc *TypeChecker) popExtentFacts(mark int) {
 	tc.extentFacts = tc.extentFacts[:mark]
+	if mark < tc.conjunctions.above {
+		tc.forgetConjunctions()
+	}
 }
 
 // A spelling denotes the top-level variable only while lexical lookup
@@ -960,7 +963,10 @@ func (tc *TypeChecker) factsFromCondition(cond ast.Expression) []extentFact {
 
 func (tc *TypeChecker) factsFromConditionIn(cond ast.Expression, inv conditionInvalidation) []extentFact {
 	facts, pairs := tc.factsFromConditionWith(cond, nil, inv)
-	return tc.resolveIndexPairs(facts, pairs, inv)
+	// The list may be one that is kept for the conjunction around this
+	// condition (conjunctions.go), which extends it in place: what is
+	// derived from the pairs goes to a list of its own.
+	return tc.resolveIndexPairs(facts[:len(facts):len(facts)], pairs, inv)
 }
 
 // indexPair is a guard `i < n` between two local bindings, resolved against
@@ -970,6 +976,9 @@ type indexPair struct{ index, bound string }
 // resolveIndexPairs turns each `i < n` into `i < len(v)` for every live or
 // just-derived fact `n <= len(v)` (Oak.Extents.bound_through_upper).
 func (tc *TypeChecker) resolveIndexPairs(facts []extentFact, pairs []indexPair, inv conditionInvalidation) []extentFact {
+	if len(pairs) >= resolveByBoundFrom {
+		return tc.resolveIndexPairsByBound(facts, pairs, inv)
+	}
 	for _, pair := range pairs {
 		for sIdx, source := range [][]extentFact{tc.extentFacts, facts} {
 			for _, fact := range source {
@@ -996,6 +1005,65 @@ func (tc *TypeChecker) resolveIndexPairs(facts []extentFact, pairs []indexPair, 
 					}
 				}
 			}
+		}
+	}
+	return facts
+}
+
+// resolveByBoundFrom is the number of pairs from which a condition's pairs
+// are resolved through a table of the facts by the binding they bound
+// (resolveIndexPairsByBound). Below it each pair reads every fact, which
+// for the two or three pairs of a condition as it is written by hand is
+// less than a table costs.
+const resolveByBoundFrom = 16
+
+// resolveIndexPairsByBound is resolveIndexPairs for a condition of many
+// pairs, and gives the same facts in the same order. Each pair is resolved
+// against the facts that bound its bound, found in a table and not by
+// reading every fact: a conjunction of n comparisons has n pairs and n
+// facts, and each of its n nodes resolves the pairs before it, so reading
+// every fact for every pair was the cube of the line.
+func (tc *TypeChecker) resolveIndexPairsByBound(facts []extentFact, pairs []indexPair, inv conditionInvalidation) []extentFact {
+	resolves := func(fact extentFact) bool {
+		return !fact.dead && (fact.kind == factUpperBound || fact.kind == factDivUpper || fact.kind == factIndexLit)
+	}
+	// The facts in force and the condition's own, by the binding each
+	// bounds, in the order they stand in.
+	inForce, own := map[string][]int{}, map[string][]int{}
+	for i, fact := range tc.extentFacts {
+		if resolves(fact) && !inv.invalidatesFact(fact) {
+			inForce[fact.other] = append(inForce[fact.other], i)
+		}
+	}
+	for i, fact := range facts {
+		if resolves(fact) {
+			own[fact.other] = append(own[fact.other], i)
+		}
+	}
+	resolve := func(fact extentFact, pair indexPair) {
+		switch fact.kind {
+		case factUpperBound:
+			facts = append(facts, extentFact{kind: factIndexBound, container: fact.container, other: pair.index, via: pair.bound, viaBinding: fact.viaBinding, indexDirect: true})
+		case factDivUpper:
+			facts = append(facts, extentFact{kind: factDivIndex, container: fact.container, other: pair.index, bound: fact.bound, via: pair.bound, viaBinding: fact.viaBinding, indexDirect: true})
+		case factIndexLit:
+			if fact.bound >= 1 {
+				// What a pair derives from a literal bound is a literal
+				// bound, which a later pair is resolved against in turn.
+				own[pair.index] = append(own[pair.index], len(facts))
+				facts = append(facts, extentFact{kind: factIndexLit, other: pair.index, bound: fact.bound - 1, via: pair.bound, viaBinding: fact.viaBinding, indexDirect: true})
+			}
+		}
+	}
+	for _, pair := range pairs {
+		// A pair reads the condition's facts as they stood before it:
+		// what it derives is read by the pairs after it.
+		before := own[pair.bound]
+		for _, i := range inForce[pair.bound] {
+			resolve(tc.extentFacts[i], pair)
+		}
+		for _, i := range before {
+			resolve(facts[i], pair)
 		}
 	}
 	return facts
@@ -1060,6 +1128,7 @@ func (tc *TypeChecker) factsFromConditionWith(cond ast.Expression, earlier []ext
 // factsFromConditionAs is factsFromConditionWith with the length aliases
 // resolved or not; aliased reports whether one was.
 func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []extentFact, resolveAlias bool, inv conditionInvalidation) (facts []extentFact, pairs []indexPair, aliased bool) {
+	conditionDerivations.Add(1)
 	if ident, isIdent := cond.(*ast.Identifier); isIdent {
 		// A Bool binding stands for the condition assigned to it.
 		return tc.boolBindingFacts(ident.Value, inv), nil, false
@@ -1069,23 +1138,55 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 		return nil, nil, false
 	}
 	if infix.Operator == "&&" {
-		left, leftPairs := tc.factsFromConditionWith(infix.Left, earlier, inv)
-		leftAssigned := map[string]bool{}
-		if !assignedNames(infix.Left, leftAssigned) {
-			return nil, nil, false
+		// A conjunction with nothing earlier and nothing invalidated is
+		// kept when it is derived (conjunctions.go), and the conjunction
+		// around it takes it from there: `a && b && c` is `(a && b) && c`,
+		// and the facts of `a && b` were derived to check `b`.
+		plain := len(earlier) == 0 && len(inv.prior) == 0 && len(inv.loop) == 0
+		var (
+			left         []extentFact
+			leftPairs    []indexPair
+			leftAssigned map[string]bool
+			leftCalls    bool
+		)
+		wanted := len(tc.globalIndexNames) > 0
+		known := tc.keptConjunction(infix.Left, plain, wanted)
+		if known != nil {
+			if !known.recognized {
+				tc.keepConjunction(infix, plain, &conjunction{})
+				return nil, nil, false
+			}
+			left, leftPairs, leftAssigned, leftCalls = known.facts, known.pairs, known.assigned, known.calls
+		} else {
+			left, leftPairs = tc.factsFromConditionWith(infix.Left, earlier, inv)
+			tc.dropConjunction(infix.Left)
+			leftAssigned = map[string]bool{}
+			if !assignedNames(infix.Left, leftAssigned) {
+				tc.keepConjunction(infix, plain, &conjunction{})
+				return nil, nil, false
+			}
+			leftCalls = wanted && tc.containsProgramCall(infix.Left)
 		}
 		rightInv := inv.withPrior(leftAssigned)
 		rightEarlier := earlier
 		if len(leftAssigned) > 0 {
 			rightEarlier, _ = withoutFactsOn(rightEarlier, nil, leftAssigned)
 		}
-		if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(infix.Left) {
+		if leftCalls {
 			rightInv = rightInv.withPrior(tc.globalIndexNames)
 			rightEarlier, _ = withoutFactsOn(rightEarlier, nil, tc.globalIndexNames)
 		}
-		right, rightPairs := tc.factsFromConditionWith(infix.Right, append(append([]extentFact{}, rightEarlier...), left...), rightInv)
+		// What the right conjunct sees as earlier is read and never
+		// written to, so where nothing else is earlier it is the left
+		// conjunct's own list, with no room for an append.
+		before := left[:len(left):len(left)]
+		if len(rightEarlier) > 0 {
+			before = append(append([]extentFact{}, rightEarlier...), left...)
+		}
+		right, rightPairs := tc.factsFromConditionWith(infix.Right, before, rightInv)
 		rightAssigned := map[string]bool{}
 		if !assignedNames(infix.Right, rightAssigned) {
+			tc.keepConjunction(infix, plain, &conjunction{})
 			return nil, nil, false
 		}
 		if len(rightAssigned) > 0 {
@@ -1094,14 +1195,20 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 			// `i < len(v) && (true ? { i = u32(6); true } | false)`).
 			left, leftPairs = withoutFactsOn(left, leftPairs, rightAssigned)
 		}
-		if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(infix.Right) {
+		rightCalls := wanted && tc.containsProgramCall(infix.Right)
+		if rightCalls {
 			// The right conjunct runs after the left one was tested, and a
 			// program function it calls may write a global index: the left
 			// conjunct's facts over globals do not reach the arm
 			// (`IDX < len(t) && smash()`).
 			left, leftPairs = withoutFactsOn(left, leftPairs, tc.globalIndexNames)
 		}
-		return append(left, right...), append(leftPairs, rightPairs...), false
+		facts, pairs = append(left, right...), append(leftPairs, rightPairs...)
+		for name := range rightAssigned {
+			leftAssigned[name] = true
+		}
+		tc.keepConjunction(infix, plain, &conjunction{facts: facts, pairs: pairs, assigned: leftAssigned, calls: leftCalls || rightCalls, callsKnown: wanted, recognized: true})
+		return facts, pairs, false
 	}
 	leftLen, leftIsLen := lenOf(infix.Left)
 	rightLen, rightIsLen := lenOf(infix.Right)
@@ -1576,6 +1683,7 @@ func assignedNames(node ast.Node, into map[string]bool) bool {
 // killAllFacts conservatively invalidates every live fact when an
 // unrecognized AST node could have performed an arbitrary write.
 func (tc *TypeChecker) killAllFacts() {
+	tc.forgetConjunctions()
 	for i := range tc.extentFacts {
 		tc.extentFacts[i].dead = true
 	}
@@ -1589,8 +1697,13 @@ func (tc *TypeChecker) killFacts(names map[string]bool) {
 	}
 	for i := range tc.extentFacts {
 		fact := &tc.extentFacts[i]
-		if fact.dependsOn(names) {
+		// A dead fact stays dead: it is not asked what it depends on. The
+		// facts of a block are a list that only grows until the block
+		// ends, so a body of 20,000 loops, each of which leaves a fact
+		// that the next assignment kills, asked 200 million times.
+		if !fact.dead && fact.dependsOn(names) {
 			fact.dead = true
+			tc.forgetConjunctions()
 		}
 	}
 }
@@ -1618,8 +1731,9 @@ func (tc *TypeChecker) deadSnapshot() []bool {
 
 func (tc *TypeChecker) restoreDead(snapshot []bool) {
 	for i := range snapshot {
-		if i < len(tc.extentFacts) {
+		if i < len(tc.extentFacts) && tc.extentFacts[i].dead != snapshot[i] {
 			tc.extentFacts[i].dead = snapshot[i]
+			tc.forgetConjunctions()
 		}
 	}
 }
@@ -2306,6 +2420,7 @@ func (tc *TypeChecker) enterDeclarationFacts(decl *ast.VariableDeclaration, rest
 func (tc *TypeChecker) enterCallableFacts(params []*ast.FunctionParameter, types []Type) []extentFact {
 	outer := tc.extentFacts
 	tc.extentFacts = nil
+	tc.forgetConjunctions()
 	for i, param := range params {
 		if i < len(types) {
 			tc.pushExtentFacts(tc.refinementFacts(param.Name.Value, types[i]))
@@ -2360,10 +2475,16 @@ func (tc *TypeChecker) hideBinderFacts(bindings map[string]*TypeScheme) []shadow
 			saved = append(saved, shadowedExtentFact{i, prior})
 		}
 	}
+	if len(saved) > 0 {
+		tc.forgetConjunctions()
+	}
 	return saved
 }
 
 func (tc *TypeChecker) restoreBinderFacts(saved []shadowedExtentFact) {
+	if len(saved) > 0 {
+		tc.forgetConjunctions()
+	}
 	for _, entry := range saved {
 		fact := &tc.extentFacts[entry.index]
 		dead := fact.dead
@@ -2707,8 +2828,9 @@ func (tc *TypeChecker) killFactsAssignedByExcept(node ast.Node, keepLower, keepU
 				continue
 			}
 		}
-		if fact.dependsOn(names) {
+		if !fact.dead && fact.dependsOn(names) {
 			fact.dead = true
+			tc.forgetConjunctions()
 		}
 	}
 }

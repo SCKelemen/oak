@@ -6,6 +6,7 @@ package compiler
 
 import (
 	"reflect"
+	"sort"
 
 	"github.com/SCKelemen/oak/ast"
 )
@@ -147,12 +148,12 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 		}
 		// AST expression maps have string keys. Sorting avoids randomized discovery
 		// order changing specialization order and generated output.
+		// The keys of a map are distinct, so the order is the same one
+		// whichever sort gives it. An insertion sort here compared the
+		// fields of a record of 20,000 two hundred million times, once for
+		// each pass that walks the tree.
 		keys := v.MapKeys()
-		for i := 1; i < len(keys); i++ {
-			for j := i; j > 0 && keys[j].String() < keys[j-1].String(); j-- {
-				keys[j], keys[j-1] = keys[j-1], keys[j]
-			}
-		}
+		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
 		for _, key := range keys {
 			value := reflect.New(v.Type().Elem()).Elem()
 			value.Set(v.MapIndex(key))

@@ -149,7 +149,7 @@ func (tc *TypeChecker) instanceScope(template *ast.FunctionStatement, mangled st
 		tc.localTemplates[scope][name] = local
 		if declared := tc.localTemplateScopes[local]; declared != nil {
 			if scheme, held := declared.store[name]; held {
-				scope.store[name] = scheme
+				scope.Set(name, scheme)
 			}
 		}
 	}
@@ -157,7 +157,7 @@ func (tc *TypeChecker) instanceScope(template *ast.FunctionStatement, mangled st
 		return scope, false
 	}
 	for name, scheme := range tc.localTemplateReads[template] {
-		scope.store[name] = scheme
+		scope.Set(name, scheme)
 	}
 	// The instances that are functions of the bodies around the template
 	// are in scope with it. A template checked against its contract where
@@ -167,7 +167,7 @@ func (tc *TypeChecker) instanceScope(template *ast.FunctionStatement, mangled st
 		for name, scheme := range declared.store {
 			if _, isInstance := tc.boundInstanceScopes[name]; isInstance {
 				if _, held := scope.store[name]; !held {
-					scope.store[name] = scheme
+					scope.Set(name, scheme)
 				}
 			}
 		}
@@ -195,7 +195,7 @@ func (tc *TypeChecker) instanceChecked(template *ast.FunctionStatement, mangled 
 	}
 	tc.noteDeclaredFunction(scheme)
 	if declared := tc.localTemplateScopes[template]; declared != nil {
-		declared.store[mangled] = scheme
+		declared.Set(mangled, scheme)
 	}
 }
 
@@ -219,7 +219,7 @@ func (tc *TypeChecker) nameInstanceHere(mangled string) {
 	for outermost.outer != nil && outermost.outer != tc.globalEnv {
 		outermost = outermost.outer
 	}
-	outermost.store[mangled] = scheme
+	outermost.Set(mangled, scheme)
 	tc.noteDeclaredFunction(scheme)
 }
 
