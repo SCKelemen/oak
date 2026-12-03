@@ -1030,6 +1030,7 @@ Family `M` (`15-diagnostics.md`). Structural tests assert each code.
 | `OAK-M0116` | ill-formed nested module (section 3.5) |
 | `OAK-M0117` | unqualified use of a name that is in scope only as `alias.member` of an imported package; the diagnostic names the package and the qualified spelling (section 3.4) |
 | `OAK-M0118` | library sugar that resolves to a member of a standard library package the program does not import; the diagnostic names the import to add (section 9) |
+| `OAK-M0119` | an import of a package by path, or a nested module, in a source that is compiled without the package loader: the joined files of a package without a package clause under `oak test` and `oak prove` (`110-testing.md`), and the one file of the commands that take a self-contained file. A file given to a command by itself is loaded as a package (section 2) |
 | `OAK-M0201` | `derive.<kind>`: unknown kind |
 | `OAK-M0202` | derived declaration: signature does not match the kind |
 | `OAK-M0203` | derivation over an unsupported type or member |

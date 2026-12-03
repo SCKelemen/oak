@@ -1,0 +1,3 @@
+import("cmp")
+
+main: (): i32 = cmp.is_equal(.Equal) ? 42 | 1

@@ -295,6 +295,7 @@ cases is a small tree with one of these defects.
 | `OAK-M0116` | `compiler.CodeNestedModule` | A nested module is ill-formed: an invalid or reserved name, a name declared twice, or one a subdirectory package also claims. | `83-modules.md` §3.5 |
 | `OAK-M0117` | `compiler.CodeUnqualifiedMember` | A name is used unqualified that is in scope only as a member of an imported package. | `83-modules.md` §3.4 |
 | `OAK-M0118` | `compiler.CodeSugarImport` | Library sugar (a fluent builder call, a derived codec, a typed text literal) resolves to a member of a standard library package that the program does not import. | `83-modules.md` §9 |
+| `OAK-M0119` | `compiler.CodeBareSource` | A source that is compiled without the package loader imports a package by path or declares a nested module: the files of a package without a package clause that `oak test` and `oak prove` join into one source, and the one file of `oak prove --certify`, `--synthesize` and `--solver self`. A file given to a command by itself is loaded as a package and may hold both. | `83-modules.md` §2 |
 | `OAK-M0201` | `compiler.CodeDeriveUnknown` | `derive.<kind>` for a kind the compiler does not implement. | `83-modules.md` §6.6 |
 | `OAK-M0202` | `compiler.CodeDeriveSignature` | The signature of a derived declaration does not match its kind. | `83-modules.md` §6.6 |
 | `OAK-M0203` | `compiler.CodeDeriveUnsupported` | A derivation over a type the generator cannot traverse. | `83-modules.md` §6.6 |
@@ -1166,6 +1167,52 @@ did. What the language says of each is not settled.
 | accepted | `OAK-C0304`, for the compiled lanes | A method declared inside a body that a call names. The build called the method the package declares for the receiver, where a session and `oak prove` call the body's, or stopped in the C compiler where the package declares none. |
 | `OAK-T0000` | `OAK-T1005` | A binding inferred from a field accessor alone, `get := .name` (`10-syntax.md` §12). The message is the one it was. |
 | accepted | `OAK-T1005`, for the compiled lanes | A field accessor that no position gives a function type, where it is evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), where a match inspects it, and in a binding inferred from an array of accessors. The C compiler stopped on a marker. |
+
+### 2026-12-03: a file given alone and its directory
+
+A file given to a command by itself is the root package of one file
+(`83-modules.md` §2), and it took a way of its own to the compiler: one
+whose only imports are `import(std)` and `import(testing)` compiled
+without the package loader, and one that imports a package by path as the
+root of a session. Neither was the way of the directory that holds the
+file, so the two could be told different things. A file is loaded as its
+directory is now (`115-tooling.md` §1), and what a command says of a file
+is what it says of the directory that holds only that file: the rows
+below are what changed for the file. No code changed its number or its
+meaning.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0000`, `unknown statement type: *ast.ModuleDeclaration`, and `OAK-T1001` at each use of the module | accepted, or the module's own diagnostic (`OAK-M0105`, `OAK-M0106`, `OAK-M0107`, `OAK-M0110`, `OAK-M0116`) | A nested module (`83-modules.md` §3.5) in a file that imports no package by path, on `oak vet`, `oak build`, `oak run`, `oak prove`, `oak mod api` and the single-file mode. |
+| accepted | `OAK-M0103` | A package clause that names no package (`package Main`, a name that holds `__`) or stands twice, in a file that imports no package by path. Nothing read the clause. |
+| accepted | `OAK-M0305` | A generic package clause, `package main[T]`, on such a file: a generic package is not the root of a build. |
+| `OAK-T1002`, `unknown type type` | accepted | A record shape with a type member, the signature of a sealed import (`83-modules.md` §6.3), in such a file. |
+| accepted | `OAK-M0112` | Such a file below an `oak.mod` that does not parse, or whose `steady` entry names no function of the file's package. The manifest was not read. |
+| accepted | refused by the profile of the manifest above the file | A warning of such a file in a module whose manifest says `profile strict` (`85-discipline.md` §1). |
+| accepted | `OAK-T1003` | A declaration of such a file under a name of the core prelude (`Option`, `Result`), in a file that names `is_valid_utf8` or `str_from_utf8`: the builtin loads `utf8`, and that the prelude (`83-modules.md` §9). A name of the prelude that such a file uses without a declaration is accepted, where it was `OAK-T1002`. Whether the builtin should bring the prelude is not settled. |
+| `OAK-M0112`, `steady entry ... names a package this module does not contain` | accepted | A file that imports a package by path, in a module whose manifest has a `steady` entry for the package of the file's directory. The file was the package `<module>/repl`. |
+| none: a plain error (`import: unsupported module "host"`, `import: only unaliased import(std) and import(testing) are supported`) | accepted, or the loader's diagnostic for the import (`OAK-M0101`, `OAK-M0102`, `OAK-M0107`, `OAK-M0111`) | A file that imports a package by path, on `oak prove`, `oak prove --explore`, `oak mod api` and the single-file mode, which compiled every file without the loader. |
+| a place without a file, `3:5:` | `main.oak:3:5:`, the file as the command was given it | Every diagnostic of the phases after the loader, for a file that imports no package by path. A file that imports one was named already (section 2). |
+| the phase `typecheck`, or `source` | the phase `modules` | A function under the name of a primitive type (`OAK-T1003`) and a file that is not UTF-8 (`OAK-S0501`), for such a file: the loader reports both, as for a directory. |
+| `inline:f:1` for the file | the file | A diagnostic at a call the compiler inlined, and the place a failed assertion of the built program names, for such a file. |
+
+One thing changed for a directory: a trapping arithmetic call
+(`u8_trapping_add`) names the file it was written in when it stops the
+built program, where it named the directory of the package.
+
+Three ways to the compiler still take a text without the loader: a
+package without a package clause under `oak test` and `oak prove`, whose
+files are joined into one source (`110-testing.md`); `oak prove
+--certify`, `--synthesize` and `--solver self`, which take one
+self-contained file; and `oak build --generated`. Such a source is one
+package of one text, and what needs the loader is refused in it where it
+stands, with a code of its own:
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0000`, `unknown statement type: *ast.ModuleDeclaration` | `OAK-M0119` | A nested module in a source that is compiled without the package loader. |
+| none: a plain error (`import: unsupported module "host"`) | `OAK-M0119` | An import of a package by path in such a source. |
+| none: a plain error (`import: only unaliased import(std) and import(testing) are supported`) | `OAK-M0111`, `OAK-M0101` | A bootstrap import that is bound or sealed, and an import without a path, in such a source: the loader's diagnostics for the same imports. |
 
 ### 2026-12-02: a generic function declares no kernel, no dispatch and no laws
 

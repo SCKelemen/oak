@@ -641,10 +641,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		tree.EntryFunction = comp.options.EntryFunction
 		if tree.Modules == nil {
 			// A bare source has no loader (WithSource): the files `oak test`
-			// joins, a text a tool compiles. Its declarations are one
-			// package's all the same (docs/spec/83-modules.md section 2), and
-			// a package declares a name once: the loader's rule for the files
-			// of a directory, asked here of the one text
+			// joins, a text a tool compiles. It is one package of one text,
+			// which loads no other: an import by path and a nested module
+			// are refused where they stand (bareSourceDiagnostics). Its
+			// declarations are one package's (docs/spec/83-modules.md
+			// section 2), and a package declares a name once: the loader's
+			// rule for the files of a directory, asked here of the one text
 			// (compiler/redeclaration.go). A file given alone is not such a
 			// source: it is loaded as its directory is (WithFile), and the
 			// loader holds it to these rules and to the ones that have no
@@ -656,7 +658,8 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// The rules are read off the file as written, before a driver's
 			// rewrites add to it: the names a rewrite generates are the
 			// compiler's to spell.
-			issues := redeclarationDiagnostics(tree.Root, tree.Source.Path)
+			issues := bareSourceDiagnostics(tree.Root, tree.Source.Path)
+			issues = append(issues, redeclarationDiagnostics(tree.Root, tree.Source.Path)...)
 			if !comp.joinedFiles {
 				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
 			}
