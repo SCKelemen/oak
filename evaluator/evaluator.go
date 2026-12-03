@@ -1685,6 +1685,10 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 				variantDef.Payload = ident.Value
 			}
 		}
+		// The result a constructor states says which argument of an
+		// instance each parameter takes in its payload, and the zero
+		// value of an instance is built from it (evaluator/zero.go).
+		variantDef.ResultIndices = typechecker.ConstructorResultIndices(variant.Result)
 
 		if variant.Literal != nil {
 			// Check if this is a record type definition (record literal in type context)
