@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -91,6 +93,78 @@ main: (): i32 = {
 	if abnormal || code != 41 {
 		t.Fatalf("exit=(%d,%v)", code, abnormal)
 	}
+}
+
+// A trapping arithmetic call names the file it was written in, as an
+// assertion does. It named the compilation's source, which for a package
+// is its directory: the built program of a directory said `oak: arithmetic
+// overflow at <the directory>:3`, a call in an imported package named the
+// root, and the same program given as its file named the file. The root
+// package of one file given alone (WithFile) names its file as the
+// command did, for a call and for an assertion alike.
+func TestE2ETrappingArithmeticNamesSourceFile(t *testing.T) {
+	root := writeModule(t, map[string]string{
+		"oak.mod": "module example.com/traps\noak 0.1.0\n",
+		"fuzz/fuzz.oak": `package fuzz
+
+pub next: (n: u8): u8 = {
+  u8_trapping_add(n, u8(1))
+}
+`,
+		"main.oak": `package main
+
+import("example.com/traps/fuzz")
+
+main: (): i32 = {
+  assert(fuzz.next(u8(40)) == u8(41))
+  i32(u8_trapping_add(fuzz.next(u8(39)), u8(1)))
+}
+`,
+	})
+	output, err := New().WithPackageDir(root).EmitC().Get()
+	if err != nil {
+		t.Fatalf("compilation failed: %v", err)
+	}
+	for _, want := range []string{`"fuzz/fuzz.oak", 4 )`, `"main.oak", 7 )`, `"main.oak", 6 )`} {
+		if !strings.Contains(output, want) {
+			t.Errorf("the site %s is missing from the generated C:\n%s", want, linesContaining(output, "oak_arith_u8_trapping_add("))
+		}
+	}
+	if strings.Contains(output, `"`+root+`", `) {
+		t.Errorf("a trap still names the package directory:\n%s", linesContaining(output, `"`+root+`", `))
+	}
+	if code, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); abnormal || code != 41 {
+		t.Fatalf("exit=(%d,%v)", code, abnormal)
+	}
+
+	// One file given alone: the same program without the package it
+	// imports, named as the command names it.
+	const alone = "check: (a: u8): u8 {\n  assert(a == u8(40))\n  a\n}\n\nmain: (): i32 = i32(u8_trapping_add(check(u8(40)), u8(1)))\n"
+	file := filepath.Join(t.TempDir(), "alone.oak")
+	if err := os.WriteFile(file, []byte(alone), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output, err = New().WithFile(file, alone).EmitC().Get()
+	if err != nil {
+		t.Fatalf("compilation of the file failed: %v", err)
+	}
+	for _, want := range []string{sourceNameLiteralForTest(file) + ", 2 )", sourceNameLiteralForTest(file) + ", 6 )"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("the site %s is missing from the generated C of the file:\n%s\n%s", want, linesContaining(output, "oak_assert("), linesContaining(output, "oak_arith_u8_trapping_add("))
+		}
+	}
+	if strings.Contains(output, `"inline:`) {
+		t.Errorf("a trap of the file names an inlined copy for its file:\n%s", linesContaining(output, `"inline:`))
+	}
+	if code, abnormal := buildPackageAndRun(t, New().WithFile(file, alone)); abnormal || code != 41 {
+		t.Fatalf("the file: exit=(%d,%v)", code, abnormal)
+	}
+}
+
+// sourceNameLiteralForTest spells a path of plain characters as the C
+// string literal the generator writes for it.
+func sourceNameLiteralForTest(path string) string {
+	return `"` + strings.ReplaceAll(path, `\`, `\\`) + `"`
 }
 
 func linesContaining(text, needle string) string {
