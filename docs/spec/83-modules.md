@@ -74,6 +74,14 @@ Rules (diagnostic `OAK-M0103`):
 - `package main` cannot be imported; it is the root of an executable build,
   which starts at its function `main` (`90-backend.md` §3a).
 
+A file given to a command by itself is the root package of one file: the
+loader that loads a directory loads it, with that file for its sources,
+so the file is held to these rules, and to every other rule of this
+chapter, as the only file of its directory is (`115-tooling.md` §1). It
+is a package of the module its directory stands in, under that module's
+manifest (section 4.1); whether the manifest above a file that imports
+nothing should judge it is not settled, and it does.
+
 Files are a storage spelling of a package, not a semantic boundary (the
 constitution's syntax-equivalence rule applied to file boundaries). All
 package-level declarations of all files share one package scope, exported or
@@ -177,8 +185,8 @@ initializer of a top-level binding; anywhere else it is rejected
 (`OAK-M0111`). Imports precede declarations in a file (`OAK-M0111`). One path
 per import statement. The placement rule is a file's, whichever import it is
 (a bootstrap import of section 9 included) and however the file is given: a
-file of a package directory, and a single file that a command compiles on
-its own or as a one-file package (`115-tooling.md` §1). The diagnostic
+file of a package directory, and a single file that a command is given,
+which is the root package of one file (`115-tooling.md` §1). The diagnostic
 stands at the import and names the file, the line and the column.
 
 ### 3.3 Aliases
@@ -412,6 +420,13 @@ profile and version: under longest-prefix module resolution the nested path
 resolves as the parent's unless a module's path is exactly the nested path,
 the directory conflict `OAK-M0116` rejects
 (`Oak.Modules.NestedPaths.moduleOf_nested`).
+
+A file given alone declares nested modules as a file of a directory does:
+it is the root package of one file (section 2), and its modules are the
+packages `main/name` outside a module and `<the directory's path>/name`
+in one. Such a file was refused for its first module, with the fallback
+code and the name of a type of the compiler, unless it also imported a
+package by path.
 
 Nested modules are for a package that wants an internal abstraction
 boundary without a directory; the directory rule of section 2 is unchanged.
@@ -1115,6 +1130,15 @@ core of `75-standard-library.md` section 5 (it still carries bootstrap
 helpers not yet cut into packages); shrinking it to the v1 core is the
 recorded migration of that section, and each name moved out of the prelude
 into a package stops being reserved.
+
+A program that names `is_valid_utf8` or `str_from_utf8` loads `utf8`
+(`70-strings.md` §8), and with it the core prelude, whether it is given as
+a directory or as a file: a file given alone is a package build
+(`115-tooling.md` §1). So a file that imports nothing and calls the
+builtin may not declare `Option` or `Result`, and may name them. Whether a
+builtin should bring the prelude into a program that imports no library
+is not settled; a file given alone used to be built without it, and its
+directory with it.
 
 ## 10. Interaction with other chapters
 

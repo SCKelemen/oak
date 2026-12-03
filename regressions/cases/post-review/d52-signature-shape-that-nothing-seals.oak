@@ -1,0 +1,16 @@
+// A record shape with a type member is the signature of a sealed import
+// (docs/spec/83-modules.md section 6.3): a compile-time interface, never
+// a runtime record, whether or not an import of this file is sealed with
+// it. Found after the review: a file that imports no package by path
+// compiled without the package loader, which is what sets such a shape
+// aside, and was refused with `unknown type type`, while the directory
+// that holds only this file built and returned 42.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/e01-signature-shape-nothing-seals.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Hasher: type = { Key: type, hash: (Key) -> u64 }
+
+main: (): i32 = 42

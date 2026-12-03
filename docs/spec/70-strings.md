@@ -188,7 +188,7 @@ joined literals. An ill-formed sequence reports its decoded byte offset at
 compile time. A literal projected directly to a byte view with `str_bytes`
 can represent arbitrary bytes.
 
-Runtime byte validation exists as `is_valid_utf8(v: []u8) -> Bool`, a zero-allocation builtin. In a module build it lowers to the standard library's `utf8.valid` (`93-simd.md` §1.5), the same predicate over the portable vectors at simdutf's speed, whose program is proved to accept exactly the valid streams of `Oak.Utf8Validity` (`Oak.Utf8Blocks.program_valid`); a program that reaches the builtin, or `str_from_utf8`, loads `utf8` implicitly. A bare source build keeps a C helper transliterating the same brackets — one fact, three projections (Lean model, Go ingestion validator, C runtime).
+Runtime byte validation exists as `is_valid_utf8(v: []u8) -> Bool`, a zero-allocation builtin. In a module build it lowers to the standard library's `utf8.valid` (`93-simd.md` §1.5), the same predicate over the portable vectors at simdutf's speed, whose program is proved to accept exactly the valid streams of `Oak.Utf8Validity` (`Oak.Utf8Blocks.program_valid`); a program that reaches the builtin, or `str_from_utf8`, loads `utf8` implicitly. A bare source build keeps a C helper transliterating the same brackets — one fact, three projections (Lean model, Go ingestion validator, C runtime). A bare source is a text compiled without the package loader, such as the joined files of `oak test`; a file given to a command is a package build (`115-tooling.md` §1), as its directory is, and the two validators are held to one table by a program of the regression corpus (`d52-utf8-builtin-in-a-file-that-imports-nothing`).
 
 The compiler may emit literal bytes in read-only static storage.
 
