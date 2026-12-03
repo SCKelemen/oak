@@ -5163,7 +5163,12 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 	if expr.TypeName != nil {
 		typeName := expr.TypeName.Value
 		namedType, ok := tc.env.GetType(typeName)
+		// The name is a binding's where the environment has it. An
+		// instance of a template is found by the template, below, and its
+		// symbol may be spelled like a binding that is not it.
+		named := expr.TypeName
 		if !ok {
+			named = nil
 			// A literal of a record template takes its type arguments from
 			// context (docs/spec/10-syntax.md section 2c applied to records):
 			// the expected type must be an instantiation of the same
@@ -5191,7 +5196,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		}
 		// A literal is named by a type: the binding of a value is none
 		// for the compiled lanes (type_names.go).
-		tc.refuseValueNameAsType(expr.TypeName, namedType)
+		tc.refuseValueNameAsType(named, namedType)
 		// Convert the named type to a RecordType if possible
 		// Record types defined as "Name: type = { ... }" are stored as RecordType in the environment
 		// ADT types with a single record variant are also stored as RecordType
