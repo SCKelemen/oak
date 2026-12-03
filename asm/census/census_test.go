@@ -668,10 +668,12 @@ func TestCensusFiles(t *testing.T) {
 	known := map[string]bool{"README.md": true}
 	for _, name := range Targets {
 		known[listFile(name)] = true
+		// The catalog programs' list for the target (catalog_test.go).
+		known[catalogFile(name)] = true
 	}
 	for _, entry := range entries {
 		if name := entry.Name(); !known[name] && !strings.HasSuffix(name, ".go") && filepath.Ext(name) != "" {
-			t.Errorf("%s is neither a list of a target (%s) nor the README", name, strings.Join(Targets, ", "))
+			t.Errorf("%s is neither a list of a target (%s), nor the catalog programs' list for one, nor the README", name, strings.Join(Targets, ", "))
 		}
 	}
 }

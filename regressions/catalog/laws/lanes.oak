@@ -1,0 +1,104 @@
+// Laws of the lane-wise operations of the fixed integer vectors and of the
+// vector instruction functions of arm64 (docs/spec/93-simd.md sections 1.2
+// and 2), each with a parameter: a vector of copies of x against a vector
+// of copies of y, read back through a lane, is the scalar operation. A
+// prover settles one by its lowering to terms, where the programs of the
+// sweep are closed and are settled by evaluating. A law whose name starts
+// with `f_` is false, a neighbor of a true one: a prover is to refute it or
+// to leave it open. The others are true: a prover is to decide them or to
+// leave them open (regressions/catalog/README.md, "The laws").
+
+lane8: (v: simd.U8x16, at: u32): u8 {
+  out: [16]u8
+  simd.store_u8x16(span(&out), u32(0), v)
+  out[at]
+}
+
+lane16: (v: simd.U16x8, at: u32): u16 {
+  out: [8]u16
+  simd.store_u16x8(span(&out), u32(0), v)
+  out[at]
+}
+
+lane32: (v: simd.U32x4, at: u32): u32 {
+  out: [4]u32
+  simd.store_u32x4(span(&out), u32(0), v)
+  out[at]
+}
+
+lane64: (v: simd.U64x2, at: u32): u64 {
+  out: [2]u64
+  simd.store_u64x2(span(&out), u32(0), v)
+  out[at]
+}
+
+// True.
+add8: theorem (x: u8, y: u8) { lane8(simd.add_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(15)) == x + y }
+sub8: theorem (x: u8, y: u8) { lane8(simd.sub_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(0)) == x - y }
+subs8: theorem (x: u8, y: u8) { lane8(simd.subs_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(7)) == (y <= x ? x - y | u8(0)) }
+min8: theorem (x: u8, y: u8) { lane8(simd.min_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(3)) == (x < y ? x | y) }
+max8: theorem (x: u8, y: u8) { lane8(simd.max_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(3)) == (x > y ? x | y) }
+eq8: theorem (x: u8, y: u8) { lane8(simd.eq_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(9)) == (x == y ? u8(0xff) | u8(0)) }
+add32: theorem (x: u32, y: u32) { lane32(simd.add_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(2)) == x + y }
+sub32: theorem (x: u32, y: u32) { lane32(simd.sub_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(1)) == x - y }
+subs32: theorem (x: u32, y: u32) { lane32(simd.subs_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(3)) == (y <= x ? x - y | u32(0)) }
+min32: theorem (x: u32, y: u32) { lane32(simd.min_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(0)) == (x < y ? x | y) }
+max32: theorem (x: u32, y: u32) { lane32(simd.max_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(0)) == (x > y ? x | y) }
+eq32: theorem (x: u32, y: u32) { lane32(simd.eq_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(3)) == (x == y ? u32(0xffffffff) | u32(0)) }
+xor32: theorem (x: u32, y: u32) { lane32(simd.xor_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(1)) == x ^ y }
+shr32: theorem (x: u32) { lane32(simd.shr_u32x4(simd.splat_u32x4(x), u32(31)), u32(2)) == x >> u32(31) }
+any32: theorem (x: u32) { simd.any_u32x4(simd.splat_u32x4(x)) == (x != u32(0)) }
+all32: theorem (x: u32) { simd.all_u32x4(simd.splat_u32x4(x)) == (x != u32(0)) }
+movemask32: theorem (x: u32) { simd.movemask_u32x4(simd.splat_u32x4(x)) == (x >= u32(0x80000000) ? u32(15) | u32(0)) }
+add64: theorem (x: u64, y: u64) { lane64(simd.add_u64x2(simd.splat_u64x2(x), simd.splat_u64x2(y)), u32(1)) == x + y }
+min64: theorem (x: u64, y: u64) { lane64(simd.min_u64x2(simd.splat_u64x2(x), simd.splat_u64x2(y)), u32(1)) == (x < y ? x | y) }
+max64: theorem (x: u64, y: u64) { lane64(simd.max_u64x2(simd.splat_u64x2(x), simd.splat_u64x2(y)), u32(0)) == (x > y ? x | y) }
+subs64: theorem (x: u64, y: u64) { lane64(simd.subs_u64x2(simd.splat_u64x2(x), simd.splat_u64x2(y)), u32(0)) == (y <= x ? x - y | u64(0)) }
+uaddlv8: theorem (x: u8) { arm64.uaddlv_u8x16(simd.splat_u8x16(x)) == u32(16) * u32(x) }
+umaxv8: theorem (x: u8) { arm64.umaxv_u8x16(simd.splat_u8x16(x)) == x }
+uminv8: theorem (x: u8) { arm64.uminv_u8x16(simd.splat_u8x16(x)) == x }
+cnt8: theorem (x: u8) { lane8(arm64.cnt_u8x16(simd.splat_u8x16(x)), u32(11)) == u8_trunc_u32(arm64.cnt32(u32(x))) }
+add16: theorem (x: u16, y: u16) { lane16(simd.add_u16x8(simd.splat_u16x8(x), simd.splat_u16x8(y)), u32(7)) == x + y }
+and16: theorem (x: u16, y: u16) { lane16(simd.and_u16x8(simd.splat_u16x8(x), simd.splat_u16x8(y)), u32(0)) == x & y }
+or16: theorem (x: u16, y: u16) { lane16(simd.or_u16x8(simd.splat_u16x8(x), simd.splat_u16x8(y)), u32(4)) == x | y }
+shr16: theorem (x: u16) { lane16(simd.shr_u16x8(simd.splat_u16x8(x), u32(15)), u32(0)) == x >> u16(15) }
+movemask8: theorem (x: u8) { simd.movemask_u8x16(simd.splat_u8x16(x)) == (x >= u8(0x80) ? u32(0xffff) | u32(0)) }
+tbl8: theorem (x: u8, at: u8) { lane8(simd.tbl_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(at)), u32(4)) == (at < u8(16) ? x | u8(0)) }
+prev8_before: theorem (x: u8, y: u8) { lane8(simd.prev_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y), u32(4)), u32(3)) == x }
+prev8_current: theorem (x: u8, y: u8) { lane8(simd.prev_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y), u32(4)), u32(4)) == y }
+count8_bounded: theorem (n: u32) { simd.count(simd.active_u8(n)) <= n }
+count8_within: theorem (n: u32) { n > u32(16) || simd.count(simd.active_u8(n)) == n }
+count32_within: theorem (n: u32) { n > u32(4) || simd.count(simd.active_u32(n)) == n }
+neg32_twice: theorem (x: f32) { u32_bits_f32(simd.extract_f32x4(simd.neg_f32x4(simd.neg_f32x4(simd.splat_f32x4(x))), u32(1))) == u32_bits_f32(x) }
+abs32_clears_the_sign: theorem (x: f32) { u32_bits_f32(simd.extract_f32x4(simd.abs_f32x4(simd.splat_f32x4(x)), u32(3))) == u32_bits_f32(x) & u32(0x7fffffff) }
+
+// False.
+f_add8_saturates: theorem (x: u8, y: u8) { lane8(simd.add_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(15)) >= x }
+f_sub8_is_subs: theorem (x: u8, y: u8) { lane8(simd.sub_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(0)) == (y <= x ? x - y | u8(0)) }
+f_subs8_wraps: theorem (x: u8, y: u8) { lane8(simd.subs_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(7)) == x - y }
+f_min8_signed: theorem (x: u8, y: u8) { lane8(simd.min_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(3)) == (i8_bits_u8(x) < i8_bits_u8(y) ? x | y) }
+f_max8_is_min: theorem (x: u8, y: u8) { lane8(simd.max_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(3)) == (x < y ? x | y) }
+f_eq8_is_one: theorem (x: u8, y: u8) { lane8(simd.eq_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y)), u32(9)) == (x == y ? u8(1) | u8(0)) }
+f_add32_never_wraps: theorem (x: u32, y: u32) { lane32(simd.add_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(2)) >= x }
+f_sub32_is_subs: theorem (x: u32, y: u32) { lane32(simd.sub_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(1)) == (y <= x ? x - y | u32(0)) }
+f_subs32_wraps: theorem (x: u32, y: u32) { lane32(simd.subs_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(3)) == x - y }
+f_min32_signed: theorem (x: u32, y: u32) { lane32(simd.min_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(0)) == (i32_bits_u32(x) < i32_bits_u32(y) ? x | y) }
+f_eq32_is_one: theorem (x: u32, y: u32) { lane32(simd.eq_u32x4(simd.splat_u32x4(x), simd.splat_u32x4(y)), u32(3)) == (x == y ? u32(1) | u32(0)) }
+f_shr32_is_zero: theorem (x: u32) { lane32(simd.shr_u32x4(simd.splat_u32x4(x), u32(31)), u32(2)) == u32(0) }
+f_any32_always: theorem (x: u32) { simd.any_u32x4(simd.splat_u32x4(x)) }
+f_all32_never: theorem (x: u32) { !simd.all_u32x4(simd.splat_u32x4(x)) }
+f_movemask32_low_bit: theorem (x: u32) { simd.movemask_u32x4(simd.splat_u32x4(x)) == ((x & u32(1)) != u32(0) ? u32(15) | u32(0)) }
+f_min64_signed: theorem (x: u64, y: u64) { lane64(simd.min_u64x2(simd.splat_u64x2(x), simd.splat_u64x2(y)), u32(1)) == (i64_bits_u64(x) < i64_bits_u64(y) ? x | y) }
+f_subs64_wraps: theorem (x: u64, y: u64) { lane64(simd.subs_u64x2(simd.splat_u64x2(x), simd.splat_u64x2(y)), u32(0)) == x - y }
+f_uaddlv8_wraps: theorem (x: u8) { arm64.uaddlv_u8x16(simd.splat_u8x16(x)) < u32(256) }
+f_umaxv8_is_zero: theorem (x: u8) { arm64.umaxv_u8x16(simd.splat_u8x16(x)) == u8(0) }
+f_uminv8_is_largest: theorem (x: u8) { arm64.uminv_u8x16(simd.splat_u8x16(x)) == u8(0xff) }
+f_cnt8_is_identity: theorem (x: u8) { lane8(arm64.cnt_u8x16(simd.splat_u8x16(x)), u32(11)) == x }
+f_add16_never_wraps: theorem (x: u16, y: u16) { lane16(simd.add_u16x8(simd.splat_u16x8(x), simd.splat_u16x8(y)), u32(7)) >= x }
+f_and16_is_or: theorem (x: u16, y: u16) { lane16(simd.and_u16x8(simd.splat_u16x8(x), simd.splat_u16x8(y)), u32(0)) == x | y }
+f_shr16_is_zero: theorem (x: u16) { lane16(simd.shr_u16x8(simd.splat_u16x8(x), u32(15)), u32(0)) == u16(0) }
+f_movemask8_low_bit: theorem (x: u8) { simd.movemask_u8x16(simd.splat_u8x16(x)) == ((x & u8(1)) != u8(0) ? u32(0xffff) | u32(0)) }
+f_tbl8_wraps: theorem (x: u8, at: u8) { lane8(simd.tbl_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(at)), u32(4)) == x }
+f_prev8_is_current: theorem (x: u8, y: u8) { lane8(simd.prev_u8x16(simd.splat_u8x16(x), simd.splat_u8x16(y), u32(4)), u32(3)) == y }
+f_count8_below: theorem (n: u32) { simd.count(simd.active_u8(n)) < n }
+f_neg32_is_identity: theorem (x: f32) { u32_bits_f32(simd.extract_f32x4(simd.neg_f32x4(simd.splat_f32x4(x)), u32(0))) == u32_bits_f32(x) }
