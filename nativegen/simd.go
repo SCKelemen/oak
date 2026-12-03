@@ -299,6 +299,9 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 		if sp.elem.name != shape.laneName() {
 			return 0, unsupported("simd.%s over a view of %s", member, sp.elem.name)
 		}
+		if err := vecOverArray(sp, member); err != nil {
+			return 0, err
+		}
 		idx, err := g.indexValue(args[1])
 		if err != nil {
 			return 0, err
@@ -337,6 +340,9 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 		}
 		if sp.elem.name != shape.laneName() {
 			return 0, unsupported("simd.%s over a span of %s", member, sp.elem.name)
+		}
+		if err := vecOverArray(sp, member); err != nil {
+			return 0, err
 		}
 		// The value expression can mutate the index's local or trap.
 		// Capture the index first, then check the store after all inputs.
@@ -644,16 +650,50 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 // array local with a literal element index whose sixteen bytes lie inside
 // the array: the access is a frame slot at a constant offset, checked
 // here, so it needs no run-time guard.
+//
+// A local view of such an array (`v: []u32 = view(&arr)`, or the parameter
+// of a callee expanded at a call that passes one) is the same array: the
+// access goes to it at the constant offset too.
 func (g *generator) vecArrayOperand(operand, index ast.Expression, shape scalar, writable bool) (*arrayLocal, int64, bool) {
 	arr, err := g.arrayArgument(operand, span{elem: scalars[shape.laneName()], writable: writable})
 	if err != nil || arr == nil {
-		return nil, 0, false
+		arr = g.vecViewedArray(operand, shape, writable)
+		if arr == nil {
+			return nil, 0, false
+		}
 	}
 	k, isConst := constantValue(index)
 	if !isConst || k < 0 || k+int64(shape.lanes) > arr.length {
 		return nil, 0, false
 	}
 	return arr, k * int64(shape.laneBits/8), true
+}
+
+// vecViewedArray is the owned array behind a named local view or span
+// whose elements are the shape's lanes, nil when the operand is not one.
+func (g *generator) vecViewedArray(operand ast.Expression, shape scalar, writable bool) *arrayLocal {
+	sp, err := g.spanOperand(operand)
+	if err != nil || sp.array == nil || sp.elemLayout != nil || sp.atomic {
+		return nil
+	}
+	if sp.elem.name != shape.laneName() || sp.array.elem != sp.elem || (writable && !sp.writable) {
+		return nil
+	}
+	return sp.array
+}
+
+// vecOverArray refuses a vector access through a local view of an owned
+// array that vecArrayOperand did not take (an index that is no literal, or
+// one whose sixteen bytes are not inside the array). The view's base is the
+// array's address to the checker, a region and not a span, and the checker
+// has no rule that admits sixteen bytes at a guarded element of a region
+// (docs/spec/94-assembler.md section 9): the function is left to the C
+// backend, which traps where the access is out of bounds.
+func vecOverArray(sp span, member string) error {
+	if sp.array != nil {
+		return unsupported("simd.%s through a view of an owned array at an index that is not a literal inside it", member)
+	}
+	return nil
 }
 
 // laneName is the lane's scalar type name.

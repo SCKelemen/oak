@@ -70,7 +70,12 @@ const (
 	// record (ast.CallLibrary). A verdict stored before may be a proof of
 	// a method called through a binding read as the library's instruction;
 	// none is read. (24 is taken by a branch that has not landed.)
-	verdictCacheNamespace     = "verdict-cache-26-library-mark"
+	//
+	// 27: the Oak side reads a vector load through a derived span at the
+	// root span's elements, start + i (asm vectorLoad). A verdict stored
+	// before read the derived span's own name at i, behind the root's
+	// writes at the unshifted index; none is read.
+	verdictCacheNamespace     = "verdict-cache-27-vector-root"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
