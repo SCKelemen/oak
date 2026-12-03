@@ -51,10 +51,14 @@ const (
 
 // Rejected is not a status of a row: the front end rejects the program of
 // the case before a solver reads it, so the case has no row. The header of
-// a false case states it for the Go ladder where the claim stands on a
-// name no source may write, a declaration named like a generated
-// obligation (docs/spec/83-modules.md section 7). A program that does not
-// compile settles nothing, and a true twin is never rejected.
+// a false case states it for the Go ladder where the claim stands in a
+// program the language refuses. The battery has five kinds: a name no
+// source may write, such as a declaration named like a generated obligation
+// or like a name of the compiler's (docs/spec/83-modules.md section 7); a
+// type declared twice; a value let into a field of another type; a
+// function declared in a body under a refinement's name; and a literal
+// whose capture is outside the shape the compiler specializes. A program
+// that does not compile settles nothing, and a true twin is never rejected.
 const Rejected = "rejected"
 
 // trueSuffix ends the name of a true twin, and of no other case.

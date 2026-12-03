@@ -1,0 +1,17 @@
+// A binding of function type is called by its name, however its type was
+// found (docs/spec/83-modules.md section 3.4). `u8_trunc_u32` is a local
+// whose type is inferred from the function `inc` it holds, so the call
+// gives 301, and `f()` is 301 % 256, 45. A reading that takes the call for
+// the builtin conversion truncates 300, and gives 44, which is what this
+// claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/instance-symbols/cells/function-binding--a-local-with-an-inferred-type-spelled-like-a-conversion.oak
+inc: (x: u32): u32 = x + u32(1)
+
+f: (): u32 {
+  u8_trunc_u32 := inc
+  u32(u8_trunc_u32(u32(300))) % u32(256)
+}
+
+means_the_other: theorem () { f() == u32(44) }

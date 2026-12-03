@@ -1,0 +1,24 @@
+// A rewrite of the compiler keeps what a name means: where it lands an
+// identifier, the spelling finds the declaration it found in the source
+// (docs/spec/90-backend.md section 17). `helper` is the package's function
+// above the declaration in the body and the body's from there on
+// (docs/spec/10-syntax.md section 3): `a` is 100, the literal's call gives
+// 2 + 5 and the last call 7, so `f()` is 114. A lift that leaves the
+// literal's call as it is spelled has the lifted function call the
+// package's `helper`, for 106, and gives 213, which is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/moved-names/cells/closure-lift--a-function-declared-in-the-body-named-before-and-after.oak
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+helper: (x: u32): u32 = x + u32(100)
+
+f: (): u32 {
+  k: u32 = 5
+  a: u32 = helper(u32(0))
+  helper: (x: u32): u32 = x + u32(1)
+  b: u32 = apply(fn(v: u32): u32 = helper(v) + k, u32(1))
+  a + b + helper(u32(6))
+}
+
+means_the_other: theorem () { f() == u32(213) }

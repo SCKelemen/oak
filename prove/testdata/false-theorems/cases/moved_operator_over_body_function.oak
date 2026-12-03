@@ -1,0 +1,24 @@
+// An operator on a type is the function it is bound to
+// (docs/spec/10-syntax.md section 14), and a rewrite that writes that
+// function's name keeps what the name means (docs/spec/90-backend.md
+// section 17). `+` on two `V` is the package's `plus`, whatever the body
+// declares under that name, so `p + q` has `x` 3 and `f()` is 3. A rewrite
+// that writes the operator as a call of `plus` where the operator stands
+// calls the function the body declares, and gives 100, which is what this
+// claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/moved-names/cells/operator--a-function-declared-in-the-body.oak
+V: type = struct { x: u32 }
+
+operator(+) plus: (a: V, b: V): V = V { x: a.x + b.x }
+
+f: (): u32 {
+  plus: (a: V, b: V): V = V { x: 100 }
+  p := V { x: 1 }
+  q := V { x: 2 }
+  r := p + q
+  r.x
+}
+
+means_the_other: theorem () { f() == u32(100) }

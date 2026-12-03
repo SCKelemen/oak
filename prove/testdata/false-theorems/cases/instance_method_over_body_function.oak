@@ -1,0 +1,22 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `v.first()` is a call of `first[T]` at `Vec`, which gives 1,
+// though the body declares a function under the instance's flat spelling,
+// `first_Vec`. A reading that calls the instance by that spelling where the
+// call stands calls the body's function, and gives 100, which is what this
+// claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/instance-symbols/cells/function-instance--a-method-called-on-a-value-and-a-function-of-the-body.oak
+Vec: type = struct { x: u32, y: u32 }
+
+first[T]: (v: T): u32 = u32(1)
+
+f: (): u32 {
+  v := Vec { x: 1, y: 2 }
+  first_Vec: (w: Vec): u32 = u32(100)
+  v.first()
+}
+
+means_the_other: theorem () { f() == u32(100) }

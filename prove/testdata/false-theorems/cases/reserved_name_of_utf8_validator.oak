@@ -1,0 +1,20 @@
+// A name that holds `__` is reserved for the compiler
+// (docs/spec/83-modules.md section 7), in a file given alone as in a
+// package: the declaration of `utf8__valid` is refused, so no solver reads
+// the file. The name is the one the library's UTF-8 validator has inside
+// the compiler. A front end that takes the file has the built program run
+// the program's function where it validates, and `f()` is 0 there, while
+// the provers run the builtin and decide this claim, that `f()` is 1.
+// theorem: ascii_is_valid
+// go: rejected
+// detail: OAK-M0108
+// unrewritten: same
+// probe: fixes/probes/batch8/name-tables/probes/double-underscore/utf8_valid.oak
+utf8__valid: (s: []u8): Bool = false
+
+f: (): u32 {
+  a: [1]u8 = [65]
+  is_valid_utf8(view(&a)) ? u32(1) | u32(0)
+}
+
+ascii_is_valid: theorem () { f() == u32(1) }

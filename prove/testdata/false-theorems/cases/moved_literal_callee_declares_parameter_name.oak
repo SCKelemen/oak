@@ -1,0 +1,23 @@
+// A rewrite of the compiler keeps what a name means: where it lands an
+// identifier, the spelling finds the declaration it found in the source
+// (docs/spec/90-backend.md section 17). `apply` calls its parameter `g`,
+// then declares a function `g`, which is what the name means from there on
+// (docs/spec/10-syntax.md section 3): `r` is the literal's 1 + 10, the last
+// call is the declared function's 101, and `f(10)` is 112. The literal
+// captures `k`, so `apply` is cloned for the call, with each call through
+// the parameter made a call of the lifted literal
+// (docs/spec/60-effects-allocation.md section 11). A clone that takes every
+// `g` of the body for the parameter calls the literal twice, and gives 22,
+// which is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/moved-names/cells/closure-lift--a-function-the-callee-declares-spelled-like-its-parameter.oak
+apply: (g: (u32) -> u32, x: u32): u32 {
+  r: u32 = g(x)
+  g: (y: u32): u32 = y + u32(100)
+  r + g(x)
+}
+
+f: (k: u32): u32 = apply(fn(v: u32): u32 = v + k, u32(1))
+
+means_the_other: theorem () { f(u32(10)) == u32(22) }
