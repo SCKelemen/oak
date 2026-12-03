@@ -90,7 +90,7 @@ var failClosedNames = map[string]refusalPlace{
 	"OAK_UNRESOLVED_FIELD_ACCESSOR_FIELD":              {1, refusedFirst, "OAK-T1301: the record a typed accessor reads lacks the field"},
 	"OAK_UNRESOLVED_FIELD_ACCESSOR_RECORD":             {1, notReached, "the checker records the record of every accessor it gives a function type"},
 	"OAK_UNRESOLVED_LAYOUT_QUERY":                      {1, notReached, "the checker records every layout query it answers, and one it cannot answer is OAK-R0303"},
-	"OAK_UNRESOLVED_VARIANT":                           {1, refusedFirst, "OAK-T1401, and the checker's refusal of a label two sum types declare where no position says which (OAK-T0000)"},
+	"OAK_UNRESOLVED_VARIANT":                           {1, refusedFirst, "OAK-T1401, and the checker's refusal of a label two sum types declare where no position says which (OAK-T0000). A constructor of an indexed sum type written without its type, where no position types it (`x := .Int(5)`), reached the place in a program `oak vet` accepted: the checker records the instance its result fixes (docs/spec/30-adts-patterns.md section 9.3), and one whose result leaves an index open is refused as it was (OAK-T1101, OAK-T1005)"},
 	"OAK_UNSUPPORTED_ARITHMETIC":                       {1, notReached, "the helper's name comes from the checker's table"},
 	"OAK_UNSUPPORTED_ARM64_INTRINSIC":                  {1, refusedFirst, "the checker, for every command: an unknown member of arm64 (OAK-T0000)"},
 	"OAK_UNSUPPORTED_ARRAY_EQUALITY_POSITION":          {1, notReached, "a container type that only inference names is placed ahead of the bodies"},
