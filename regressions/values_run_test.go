@@ -372,19 +372,11 @@ func readValueRecords(t testing.TB) (valueLedger, valueCoverage, []valueFinding)
 // rows are the rows of an operation in this run: those of its classes and
 // of the seed, and the inputs the ledger names for it.
 func (v *valueRun) rows(t testing.TB, op valueOperation) []valueRow {
-	rows := valueRows(op, v.seed)
-	var recorded []valueRow
-	for _, line := range v.ledger.Lines {
-		if line.Operation != op.Name() {
-			continue
-		}
-		row, err := parseValueInput(op, line.Input)
-		if err != nil {
-			t.Fatalf("%s: %v", ValueLedgerFile, err)
-		}
-		recorded = append(recorded, row)
+	rows, err := recordedValueRows(op, v.seed, v.ledger)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return addValueRows(op, rows, recorded)
+	return rows
 }
 
 // part runs the lanes over one part and judges its rows.
