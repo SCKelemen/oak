@@ -1,0 +1,25 @@
+// Above the declaration of a local `arm64` the name is the library's
+// (docs/spec/92-ffi.md section 2): `arm64.dmb_ishld()` there is the
+// barrier, which performs `Machine.Barrier`, so `effects { }` on `f` is
+// refused for it (OAK-E0107, docs/spec/60-effects-allocation.md section
+// 2). The call below the declaration is the method of the local's type
+// and performs nothing. Found after the review, with the method of a
+// local named like the library (D46). The probe has the barrier `isb`;
+// the case has `dmb_ishld`, as the case that is accepted beside it has
+// (`d46-method-named-like-a-barrier-performs-nothing`).
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/programs/arm64-isb-local-sum.oak
+// frontend: reject OAK-E0107
+Arm: type = | Big | Little
+
+fn (a: Arm) dmb_ishld() -> u32 { u32(1) }
+
+f: (x: u32): u32 effects { } {
+  arm64.dmb_ishld()
+  y: u32 = x
+  arm64: Arm = Arm.Big
+  y + arm64.dmb_ishld()
+}
+
+main: (): i32 = f(u32(41)) == u32(42) ? 42 | 1

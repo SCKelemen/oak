@@ -30,6 +30,24 @@ variable name — and the library interpretation applies only where no such
 binding is in scope. The same rules govern the architecture libraries
 (`arm64`).
 
+Which of the two a call is, is decided once, by the type checker, which
+has the scope: `arm64.rev32(x)` under a local `arm64` is a method of the
+local's type or a function `rev32` with the local as its first argument
+(`10-syntax.md` §13), and its spelling is that of the library's member.
+The checker records a call it types as a member of a compiler-known
+library on the call (`ast.CallLibrary`): a call of `c`, of `arm64` or of
+`simd` (`93-simd.md`), the forms it reads only as the argument of a
+foreign call (§2.5), the definition of an extern binding (§2.3), the
+initializer of a target constant (§2.11), and the forms that carry a
+bracket (§2.7, §2.8, §2.12). A call through a binding carries no such
+record. A rewrite that copies a call copies the record, and one that
+writes a call of a library after the checker has run sets it where it
+writes the call. The record is what a stage after the checker is to ask
+in place of the spelling of the receiver; the stages still read the
+spelling (`docs/notes/library-language-requests-2026-11.md`, D46). The
+declaration of a generic function declared in a body stays in the body
+beside its instances and is never typed, so its calls carry no record.
+
 ### 2.1 Types
 
 | Oak spelling | C spelling | Notes |

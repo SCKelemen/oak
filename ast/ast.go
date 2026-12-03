@@ -798,6 +798,26 @@ const (
 	// recursion. Any other binding in scope that carries the function's
 	// name, such as the parameter of a function literal, is a CallValue.
 	CallSelf
+	// CallLibrary is a call of a member of a compiler-known library, `c`,
+	// `arm64` or `simd` (docs/spec/92-ffi.md sections 2 and 3,
+	// docs/spec/93-simd.md): `arm64.rev32(x)`, `simd.add_u32x4(a, b)`,
+	// `c.Int(n)`, and the forms of `c` that carry a bracket,
+	// `c.borrow[T](p, n)` and `c.msg_send[(c.Int) -> c.Ptr](o, s, i)`.
+	//
+	// The mark promises what the spelling of the callee cannot: where the
+	// call stands, the name before the dot is the library's and no binding
+	// of the program's, and for `arm64` and `simd` the member is one of the
+	// library's catalog. A library's name steps aside for a binding of its
+	// spelling (docs/spec/92-ffi.md section 2), so `arm64.rev32(x)` under a
+	// local `arm64` is a method of the local's type or a function `rev32`
+	// with the local as its first argument (docs/spec/10-syntax.md section
+	// 13), and only a scope tells the two apart. The checker has the
+	// scope. It sets the mark where it types the call as the library's
+	// (typechecker/ffi.go, markLibraryCall), a pass that writes such a call
+	// after the checker has run sets it where it writes the call, and a
+	// pass that copies a call copies the mark with it. A call without the
+	// mark is not a library call, whatever its callee is spelled like.
+	CallLibrary
 )
 
 type InvocationExpression struct {

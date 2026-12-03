@@ -1,0 +1,28 @@
+// Under the local `arm64`, a record, `arm64.rev32(y)` is the program's
+// function `rev32` with the local as its first argument
+// (docs/spec/10-syntax.md section 13), which adds the record's field.
+// Above the local's declaration the name is the library's
+// (docs/spec/92-ffi.md section 2), and `arm64.rev32(arm64.rev32(x))` is the
+// instruction function twice, which gives `x` back. `main` returns 42 on
+// the C lane and on the native lane. Found after the review, with the
+// method of a sum type (D46): nothing recorded which of the two a call
+// written `arm64.rev32(…)` was, and each stage read the receiver's
+// spelling for itself.
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/programs/arm64-rev32-local-record.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Arm: type = struct { v: u32 }
+
+rev32: (a: Arm, x: u32): u32 = x + a.v
+
+f: (x: u32): u32 {
+  y: u32 = arm64.rev32(arm64.rev32(x))
+  arm64: Arm = Arm { v: 1 }
+  arm64.rev32(y)
+}
+
+main: (): i32 = f(u32(41)) == u32(42) ? 42 | 1

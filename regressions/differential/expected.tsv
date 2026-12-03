@@ -249,6 +249,13 @@ cases/post-review/d45-package-does-not-name-its-importers-function.oak	refused-o
 cases/post-review/d45-uniform-call-of-a-name-the-library-takes.oak	built	42	e3b0c44298
 cases/post-review/d45-variant-label-does-not-name-a-private-sum.oak	refused-oak	-	-
 cases/post-review/d45-variant-label-names-its-own-packages-sum.oak	built	42	e3b0c44298
+cases/post-review/d46-function-of-a-record-named-like-a-library.oak	built	42	e3b0c44298
+cases/post-review/d46-function-of-a-record-named-like-simd.oak	built	42	e3b0c44298
+cases/post-review/d46-library-barrier-beside-a-method-of-its-name.oak	refused-oak	-	-
+cases/post-review/d46-library-call-after-a-block-that-binds-its-name.oak	built	42	e3b0c44298
+cases/post-review/d46-method-named-like-a-barrier-performs-nothing.oak	built	42	e3b0c44298
+cases/post-review/d46-method-of-a-literals-parameter-named-like-a-library.oak	built	42	e3b0c44298
+cases/post-review/d46-method-of-a-local-named-like-a-library.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298

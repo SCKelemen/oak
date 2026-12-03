@@ -310,7 +310,7 @@ func vectorizedLanes(l laneLoop) []ast.Statement {
 	}
 	simd := func(member string, args ...ast.Expression) ast.Expression {
 		callee := &ast.IndexExpression{Token: tok, Left: ident("simd"), Index: ident(member + "_" + m.suffix), Dot: true}
-		return &ast.InvocationExpression{Token: tok, Function: callee, Arguments: args}
+		return &ast.InvocationExpression{Token: tok, Function: callee, Arguments: args, CheckedBinding: ast.CallLibrary}
 	}
 	vecType := func() ast.Expression { return ident(m.vecType) }
 	element := func(k int64) ast.Expression {
