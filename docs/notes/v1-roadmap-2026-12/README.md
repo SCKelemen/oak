@@ -346,3 +346,26 @@ In the early morning of 2026-12-03:
   `arm64` catalogs were found outside both.
 - **`performance.md`**: the front end alone passes 4 GB on long
   generated code of three shapes (measured by the agent of #1326).
+
+At midday on 2026-12-03:
+
+- **`language-types.md`, `backends-c.md`**: five shapes that passed
+  `oak vet` and that no lane lowers are refused where the program is
+  checked (#1332), and the places where the C emitter fails closed
+  are held to a record, eight of them open. 28 of the 32 classes of
+  the road map's first section are closed: a method declared in a
+  body beside the package's was the thirty-first (Q69 is new). Two
+  changes are in their gate: what `oak vet` accepts and a build
+  refuses (#1333), and the front end's cost on long generated code
+  (#1335).
+- **`backends-native.md`**: a second soundness hole in the AArch64
+  seam checker's span lengths and a false `proven` for a hand-written
+  vector store are closed (#1336, the thirty-second class), and a
+  vector access through a view builds (#1334); all three were
+  hand-written bodies or refusals, and no wrong value was built.
+- **`instruction-models.md`**: the sweep of the `simd` and `arm64`
+  catalogs is the census's third part (#1331): 172 forms, 69 outside
+  the two lists, 44 of those without an entry in the instruction
+  model. The builtin operations are not in the census yet (the scalar
+  float intrinsics emit ten mnemonics no list holds); a fourth part
+  is in work.
