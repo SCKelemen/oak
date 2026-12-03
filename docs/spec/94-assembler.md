@@ -3022,10 +3022,26 @@ at the root span's elements, start + i, as it reads one element: before,
 it named the derived span itself, and a body the lane lowered through
 the array disagreed with it without a real difference. A store through a
 span local is not followed by the verifier, and its verdict is the
-trusted one (§5). Not covered: a vector load through a `subslice` local
-of a span parameter is still refused by the checker.
+trusted one (§5).
 `TestE2ENativeVectorAccessThroughAViewOfAnArray` and
 `TestE2ENativeVectorLoadAtAComputedIndexOfAnArrayView`
+(`compiler/e2e_native_vector_view_test.go`).
+
+**A slack fact names a live length (2026-12-03; `asm/check.go`,
+`lengthBeside`).** The slack idiom `sub wT, wL, #k` over a span whose
+length wL holds records wT = len - k. Every length register of a span
+holds the one length, and the fact was stated against the primary of
+them. Over a `subslice` local the lane compares the count in a scratch
+register, which the derivation makes the primary, copies it to the
+span's home and then writes the difference to the freed scratch
+register: the fact named the register its own instruction overwrote and
+was dropped with it, so a vector load through the derived span was
+refused ("memory operands go through the declared sp frame or a bound
+span base"). The fact is now stated against the primary where the write
+leaves it, and otherwise against the lowest of the other registers that
+hold the length, the one the span's primary settles on after the write.
+No access is admitted that a guard against the length does not cover:
+the registers hold one value. `TestE2ENativeVectorLoadThroughASubsliceLocal`
 (`compiler/e2e_native_vector_view_test.go`).
 
 All seven now go through one function, which answers only for a call
