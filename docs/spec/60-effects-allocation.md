@@ -519,11 +519,14 @@ initializer; a zero or null code pointer is not a function value
 - record and array literals of the above.
 
 **The binding holds the value the language gives its initializer.** A
-scalar the program wrote as one literal is written into the generated C as
-that literal. Every other scalar, an operator, a constructor, a
-conversion, a read of an earlier constant, in a binding of a scalar, in a
-field of a record or in an element of an array, is **evaluated by the
-compiler**: by the interpreter, the first witness of every operator's and
+scalar the program wrote as one literal, or as a constructor of a
+fixed-width integer type over one literal (`u8(200)`, `i64(-5)`, the form
+a table's elements are written in), is written into the generated C as
+the program wrote it: the checker holds the literal to the range of the
+type, and the conversion is exact. Every other scalar, an operator, any
+other constructor, a conversion, a read of an earlier constant, in a
+binding of a scalar, in a field of a record or in an element of an array,
+is **evaluated by the compiler**: by the interpreter, the first witness of every operator's and
 every conversion's bit-exact semantics, at the types the checker recorded,
 and emitted as the literal of its value (hex float, storage bits, or
 integer; `90-backend.md` §8a). The differential tests hold the interpreter

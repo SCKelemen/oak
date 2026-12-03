@@ -1263,14 +1263,16 @@ range; owned arrays and records keep their storage.
 **The initializer of a global is evaluated by the compiler, and never by
 the C compiler** (`60-effects-allocation.md` §10a). A scalar the program
 wrote as one literal, or as a literal under one minus sign, is emitted as
-that literal: `200`, `-( 128 )`, `((f32)0x1.8p+00f)`. Every other scalar,
-in a binding of a scalar, in a field of a record or in an element of an
-array or of a view of a list, is evaluated by the interpreter at the
-types the checker recorded, and emitted as the literal of its value:
-`(u32(0xFFFF) << 16) | u32(0xFFFF)` is `((u32)(4294967295))` (R5),
-`u32(2048)` is `((u32)(2048))`, `u128(u8(200) + u8(100))` is the two
-words of 44, `((((u128)0ULL) << 64) | 44ULL)`, a float is its hexadecimal
-literal and a `Bool` is `oak_Bool_True` or `oak_Bool_False`. A folded
+that literal: `200`, `-( 128 )`, `((f32)0x1.8p+00f)`. A constructor of a
+fixed-width integer type over such an integer literal is emitted as the
+conversion it is, which is exact: `u32(2048)` is `((u32)( 2048 ))`. Every
+other scalar, in a binding of a scalar, in a field of a record or in an
+element of an array or of a view of a list, is evaluated by the
+interpreter at the types the checker recorded, and emitted as the literal
+of its value: `(u32(0xFFFF) << 16) | u32(0xFFFF)` is `((u32)(4294967295))`
+(R5), `u128(u8(200) + u8(100))` is the two words of 44,
+`((((u128)0ULL) << 64) | 44ULL)`, a float is its hexadecimal literal and a
+`Bool` is `oak_Bool_True` or `oak_Bool_False`. A folded
 integer is written with the fixed-width type the checker gives the scalar
 (`int` with C's own, which has its width on every target), and the C
 compiler converts it to the binding's as the language does. A `&`, `|` or
@@ -1278,8 +1280,10 @@ compiler converts it to the binding's as the language does. A `&`, `|` or
 plain literal of its value.
 
 One evaluation (`codegen.FoldGlobals`, `codegen/global_folds.go`) reads
-the bindings in the order of the file and binds each for the initializers
-after it. The last gate of the compilation asks it, and refuses a binding
+the bindings in the order of the file and binds each that an initializer
+reads for the initializers after it; a binding whose every scalar is
+written as the program wrote it, and that no initializer reads, a table,
+is not evaluated at all. The last gate of the compilation asks it, and refuses a binding
 it has no value for (§5b); the emitter asks it again and writes what it
 recorded. Before this an initializer was evaluated only when it held a
 conversion or a read of a constant, or an operator of one of eight integer
