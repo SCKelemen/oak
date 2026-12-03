@@ -466,7 +466,7 @@ command prints the counts of its process on one line of standard error
 when its handler returns:
 
 ```text
-oak stats: files=6 tokens=9307 nodes=4784 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 literal-only-visits=595 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 alloc-bytes=14747720 mallocs=83095
+oak stats: files=6 tokens=9307 nodes=4784 library-packages=1 export-parses=0 type-checks=2 generalization-walks=115 capture-bindings=2485 literal-only-visits=595 inline-call-site-scans=73 inline-candidate-checks=27 inline-caller-scopes=5 c-functions=22 c-bytes=65038 return-copies=0 condition-derivations=12 call-checks=143 alloc-bytes=14747720 mallocs=83095
 ```
 
 Each field is `name=value`, the value a decimal count; fields are
@@ -487,6 +487,9 @@ builds) prints its own line and the child prints its own.
 | `literal-only-visits` | Nodes visited to answer whether an operand is built from literals alone (`25-type-inference.md` §3a), by the checker, the C backend and the static assertions. |
 | `inline-call-site-scans`, `inline-candidate-checks`, `inline-caller-scopes` | The inliner's: call sites looked at, callees considered, and scopes of callers built. |
 | `c-functions`, `c-bytes` | Functions the C backend emitted with a body, and bytes of C it produced. |
+| `return-copies` | Syntax nodes the lowering of early returns copied (`10-syntax.md` §2e): the rest of a block, once before it is moved into the arm that goes on and once more for each further arm that goes on, and the deferred statements each return runs. |
+| `condition-derivations` | Conditions whose facts were derived (`50-borrowing.md`, "Extent facts and proof-based bounds-check elision"): each comparison, each Bool binding and each conjunction, once for each time it is asked. |
+| `call-checks` | Calls type checked. A call that is checked twice is counted twice: a uniform call `x.f()` is checked as written and as the call `f(x)` it is rewritten into (`10-syntax.md` §13). |
 | `alloc-bytes`, `mallocs` | The bytes and the objects the process allocated, as the Go runtime counts them. |
 
 The counters repeat exactly from run to run. The runtime's two do not
@@ -507,7 +510,14 @@ tests.
 
 - **Growth.** Six generated programs (`internal/scaling`) are compiled
   with 500 functions and with 2,000; no count may be more than 4.4 times
-  as large for four times the program.
+  as large for four times the program. Nine more grow one function by
+  what stands in a row in the source and nests nothing (guard clauses,
+  whichever branch returns; the operands of a line of `&&`; the calls of
+  `x.f().f()`; propagations; the arms of a match): each is checked, as
+  `oak vet` checks it, at 50, 200 and 650 terms, and what the 600 terms
+  after the first 50 cost may be at most 4.5 times what the 150 after
+  them do. A pass that reads the row once for each of its terms costs
+  sixteen times as much.
 - **A baseline.** `compiler/testdata/counters/baseline.txt` records, for a
   hello world, a program that imports one library package, and the
   package `prove/solver`, the number of type checks and what each
