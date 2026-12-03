@@ -360,3 +360,38 @@ func TestDeclarationOfAnInstanceSaysWhatItLacks(t *testing.T) {
 		}
 	}
 }
+
+// TestInstanceNamedAheadOfItsDeclarationIsMarked: a record that names an
+// instance stands in a cycle with the sum type, so the instance is
+// recorded before the sum's declaration is checked. The checker knows
+// ahead of the first type which sums are indexed, and notes the instance
+// all the same.
+func TestInstanceNamedAheadOfItsDeclarationIsMarked(t *testing.T) {
+	p := parser.New(layout.New(scanner.New(`
+Node: type = struct { kids: []Tree[i64], flags: []Tree[Bool], n: u32 }
+
+Tree[T]: type =
+  | Leaf: i64   => Tree[i64]
+  | Mark: Bool  => Tree[Bool]
+  | Branch: Node => Tree[T]
+
+main: (): i32 = 0
+`)))
+	program := p.ParseProgram()
+	if errors := p.Errors(); len(errors) != 0 {
+		t.Fatalf("the case does not parse: %v", errors)
+	}
+	tc := New(object.NewEnvironment())
+	tc.SetCompiledLaneChecks(false)
+	tc.CheckProgram(program)
+	if errors := tc.Errors(); len(errors) != 0 {
+		t.Fatalf("the program was rejected: %v", errors)
+	}
+	for symbol, excluded := range map[string]string{"Tree_i64": "Mark", "Tree_Bool": "Leaf"} {
+		for _, variant := range []string{"Leaf", "Mark", "Branch"} {
+			if got, want := tc.VariantExcluded(symbol, variant), variant == excluded; got != want {
+				t.Errorf("VariantExcluded(%s, %s) = %v, want %v", symbol, variant, got, want)
+			}
+		}
+	}
+}
