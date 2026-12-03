@@ -1289,7 +1289,7 @@ recorded. Before this an initializer was evaluated only when it held a
 conversion or a read of a constant, or an operator of one of eight integer
 types or `Bool`, and everything else was a C constant expression: an
 operator or a constructor of a `u128` binding, a comparison at `u128`, a
-float operation, a constructor over a literal. C promotes a narrow operand
+float operation, a constructor over a constructor. C promotes a narrow operand
 to `int`, so a narrower operation under a `u128` constructor had C's value
 and not the language's (`20-types.md` §11.1): `u128(u8(200) + u8(100))`
 was 300 in every built program, 44 for the initializers after it, which

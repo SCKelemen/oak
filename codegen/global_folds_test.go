@@ -17,14 +17,15 @@ import (
 // section 8a): an operator wraps in the width of its own operands
 // (docs/spec/20-types.md section 11.1). The emitter left the operators of
 // a `u128` binding, a comparison at `u128`, a float operation and a
-// constructor over a literal to the C compiler, as a C constant
+// constructor over a constructor to the C compiler, as a C constant
 // expression, and C promotes a narrow operand to `int` first:
 // `u128(u8(200) + u8(100))` was written `((u128)( ( ((u8)( 200 )) +
 // ((u8)( 100 )) ) ))`, which is 300, and the program read 300 where the
 // same expression in a function is 44.
 //
-// Every scalar that is more than one literal is evaluated by the
-// interpreter and written as the literal of its value
+// A literal, and a constructor of a fixed-width integer type over one,
+// are written as the program wrote them. Every other scalar is evaluated
+// by the interpreter and written as the literal of its value
 // (global_folds.go). These tests hold the C that is written.
 
 // foldedProgram generates the C of a program, or returns the generator's
@@ -80,7 +81,6 @@ func TestAConstantInitializerIsWrittenAsTheValueTheLanguageGivesIt(t *testing.T)
 		{"an f64 zero by zero", "x: f64 = 0.0 / 0.0\n", "x", `((f64)__builtin_nan("0x0"))`},
 		{"a negated f64 sum", "x: f64 = -(0.5 + 0.25)\n", "x", "((f64)-0x1.8p-01)"},
 		{"a float comparison", "b: Bool = 0.1 + 0.2 == 0.3\n", "b", "oak_Bool_False"},
-		// A constructor over a literal is a conversion, and is evaluated.
 		// A constructor of a fixed-width integer type over one literal is
 		// written as the program wrote it.
 		{"a constructor over a literal", "x: u32 = u32(2048)\n", "x", "((u32)( 2048 ))"},
