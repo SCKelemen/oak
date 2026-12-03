@@ -560,7 +560,11 @@ func (s *twinSource) asConditional(plan *twinPlan, match *ast.MatchExpression, q
 // the statements left outside read must still be declared: the new block
 // begins after the last statement that declares a name they spell. A
 // `defer` runs at the end of the block that holds it, so the new block
-// begins after the last one too.
+// begins after the last one too. And a propagation is legal only where
+// the block's value is the function's result (section 2d: "a bare nested
+// `{ … }` is a statement whose value is `()`, not a tail expression"), so
+// in a block of its own it is refused (`OAK-M0401`): the new block begins
+// after the last statement that holds a `try`.
 func (s *twinSource) planTails() {
 	plan := &twinPlan{}
 	for _, block := range s.blocks {
@@ -582,6 +586,12 @@ func (s *twinSource) planTails() {
 			}
 		}
 		for i := begin; i < end; i++ {
+			for _, tok := range s.tokens[firsts[i] : lasts[i]+1] {
+				if tok.TokenKind == token.TRY {
+					begin = i + 1
+					break
+				}
+			}
 			switch declares := block.Statements[i].(type) {
 			case *ast.DeferStatement:
 				begin = i + 1

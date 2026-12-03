@@ -1,0 +1,205 @@
+// A `return` in a function without a value leaves it from a conditional
+// with two paths that go on, and what follows the conditional does not run
+// (docs/spec/10-syntax.md section 2e): `store` writes the number after the
+// first of 90 optional fields that holds `x` and counts the fields it
+// passed. Found after the review, with the function that has a value
+// beside this one: each such conditional doubled the statements after it,
+// and 100 of them passed 4 GB in `oak vet`. Past what the body may copy the
+// returns set the function's flag (section 15).
+// finding: library-language-requests-2026-11 D47
+// roadmap: F1, A14
+// frontend: accept
+// build: exit 47
+// sanitize: clean
+store: (has: u32, x: u32, out: [*]u32): () {
+  has > u32(0) ? { x == u32(0) ? { out[0] = u32(1); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(1) ? { x == u32(1) ? { out[0] = u32(2); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(2) ? { x == u32(2) ? { out[0] = u32(3); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(3) ? { x == u32(3) ? { out[0] = u32(4); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(4) ? { x == u32(4) ? { out[0] = u32(5); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(5) ? { x == u32(5) ? { out[0] = u32(6); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(6) ? { x == u32(6) ? { out[0] = u32(7); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(7) ? { x == u32(7) ? { out[0] = u32(8); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(8) ? { x == u32(8) ? { out[0] = u32(9); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(9) ? { x == u32(9) ? { out[0] = u32(10); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(10) ? { x == u32(10) ? { out[0] = u32(11); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(11) ? { x == u32(11) ? { out[0] = u32(12); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(12) ? { x == u32(12) ? { out[0] = u32(13); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(13) ? { x == u32(13) ? { out[0] = u32(14); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(14) ? { x == u32(14) ? { out[0] = u32(15); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(15) ? { x == u32(15) ? { out[0] = u32(16); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(16) ? { x == u32(16) ? { out[0] = u32(17); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(17) ? { x == u32(17) ? { out[0] = u32(18); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(18) ? { x == u32(18) ? { out[0] = u32(19); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(19) ? { x == u32(19) ? { out[0] = u32(20); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(20) ? { x == u32(20) ? { out[0] = u32(21); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(21) ? { x == u32(21) ? { out[0] = u32(22); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(22) ? { x == u32(22) ? { out[0] = u32(23); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(23) ? { x == u32(23) ? { out[0] = u32(24); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(24) ? { x == u32(24) ? { out[0] = u32(25); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(25) ? { x == u32(25) ? { out[0] = u32(26); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(26) ? { x == u32(26) ? { out[0] = u32(27); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(27) ? { x == u32(27) ? { out[0] = u32(28); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(28) ? { x == u32(28) ? { out[0] = u32(29); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(29) ? { x == u32(29) ? { out[0] = u32(30); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(30) ? { x == u32(30) ? { out[0] = u32(31); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(31) ? { x == u32(31) ? { out[0] = u32(32); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(32) ? { x == u32(32) ? { out[0] = u32(33); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(33) ? { x == u32(33) ? { out[0] = u32(34); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(34) ? { x == u32(34) ? { out[0] = u32(35); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(35) ? { x == u32(35) ? { out[0] = u32(36); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(36) ? { x == u32(36) ? { out[0] = u32(37); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(37) ? { x == u32(37) ? { out[0] = u32(38); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(38) ? { x == u32(38) ? { out[0] = u32(39); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(39) ? { x == u32(39) ? { out[0] = u32(40); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(40) ? { x == u32(40) ? { out[0] = u32(41); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(41) ? { x == u32(41) ? { out[0] = u32(42); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(42) ? { x == u32(42) ? { out[0] = u32(43); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(43) ? { x == u32(43) ? { out[0] = u32(44); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(44) ? { x == u32(44) ? { out[0] = u32(45); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(45) ? { x == u32(45) ? { out[0] = u32(46); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(46) ? { x == u32(46) ? { out[0] = u32(47); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(47) ? { x == u32(47) ? { out[0] = u32(48); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(48) ? { x == u32(48) ? { out[0] = u32(49); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(49) ? { x == u32(49) ? { out[0] = u32(50); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(50) ? { x == u32(50) ? { out[0] = u32(51); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(51) ? { x == u32(51) ? { out[0] = u32(52); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(52) ? { x == u32(52) ? { out[0] = u32(53); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(53) ? { x == u32(53) ? { out[0] = u32(54); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(54) ? { x == u32(54) ? { out[0] = u32(55); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(55) ? { x == u32(55) ? { out[0] = u32(56); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(56) ? { x == u32(56) ? { out[0] = u32(57); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(57) ? { x == u32(57) ? { out[0] = u32(58); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(58) ? { x == u32(58) ? { out[0] = u32(59); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(59) ? { x == u32(59) ? { out[0] = u32(60); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(60) ? { x == u32(60) ? { out[0] = u32(61); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(61) ? { x == u32(61) ? { out[0] = u32(62); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(62) ? { x == u32(62) ? { out[0] = u32(63); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(63) ? { x == u32(63) ? { out[0] = u32(64); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(64) ? { x == u32(64) ? { out[0] = u32(65); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(65) ? { x == u32(65) ? { out[0] = u32(66); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(66) ? { x == u32(66) ? { out[0] = u32(67); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(67) ? { x == u32(67) ? { out[0] = u32(68); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(68) ? { x == u32(68) ? { out[0] = u32(69); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(69) ? { x == u32(69) ? { out[0] = u32(70); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(70) ? { x == u32(70) ? { out[0] = u32(71); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(71) ? { x == u32(71) ? { out[0] = u32(72); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(72) ? { x == u32(72) ? { out[0] = u32(73); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(73) ? { x == u32(73) ? { out[0] = u32(74); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(74) ? { x == u32(74) ? { out[0] = u32(75); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(75) ? { x == u32(75) ? { out[0] = u32(76); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(76) ? { x == u32(76) ? { out[0] = u32(77); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(77) ? { x == u32(77) ? { out[0] = u32(78); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(78) ? { x == u32(78) ? { out[0] = u32(79); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(79) ? { x == u32(79) ? { out[0] = u32(80); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(80) ? { x == u32(80) ? { out[0] = u32(81); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(81) ? { x == u32(81) ? { out[0] = u32(82); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(82) ? { x == u32(82) ? { out[0] = u32(83); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(83) ? { x == u32(83) ? { out[0] = u32(84); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(84) ? { x == u32(84) ? { out[0] = u32(85); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(85) ? { x == u32(85) ? { out[0] = u32(86); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(86) ? { x == u32(86) ? { out[0] = u32(87); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(87) ? { x == u32(87) ? { out[0] = u32(88); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(88) ? { x == u32(88) ? { out[0] = u32(89); return } }
+  out[1] = out[1] + u32(1)
+  has > u32(89) ? { x == u32(89) ? { out[0] = u32(90); return } }
+  out[1] = out[1] + u32(1)
+  out[0] = u32(0)
+}
+
+main: (): i32 {
+  cell: [2]u32 = [u32(7), u32(0)]
+  store(u32(90), u32(89), span(&cell))
+  last: u32 = cell[0]
+  passed: u32 = cell[1]
+  store(u32(3), u32(50), span(&cell))
+  last == u32(90) && passed == u32(89) && cell[0] == u32(0) && cell[1] == u32(179) ? 47 | 1
+}
