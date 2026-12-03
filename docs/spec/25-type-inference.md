@@ -142,6 +142,31 @@ escape a range error; `n + 300` with `n: u8` is rejected, as is `at + -1` with
 `at: u32`, and mixing a typed `int` variable with a fixed-width unsigned
 operand remains an error.
 
+A literal that is an `int` for want of a context is held to the range of
+`int` like a literal that a context types (`OAK-T1501`): the first operand
+of a comparison between literals (`4294967295 > 0`), a literal under a
+minus (`-4294967295 < 0`), the initializer of an inferred binding
+(`y := 4294967295`), an element of an inferred list, an arm of an inferred
+conditional, an operand of `assert_ne` beside an `int`, a discarded value,
+an argument of a method whose parameter is an `int`. Where `int`
+has 32 bits each is an error at the literal, which says that it does not
+fit in type `int`; a negated literal is one constant, so `-2147483648` is
+an `int` though `2147483648` is not. The rule is asked of the type the
+checker gives the literal in the end: an expression that is read once
+without a context and then with one, as the argument of a constructor is,
+is held to the context's type, and `i64(-5000000000)` and
+`u64(4294967295 + 1)` are what they were. Until 2026-12-03 the checker held
+a literal to the range of `int` only where an operator passed `int` down to
+it (`(0 - 4294967295) < 0` was refused), and the lanes read the others at
+widths of their own: the C lane and the interpreter in 64 bits, the native
+lane in 32, so that a program which exits with 42 where `4294967295 > 0`
+holds exited with 42 built through C and with 7 built natively, with the
+theorem that it holds decided; the inferred binding was cut to -1 on every
+lane, with a warning of the C compiler
+(`docs/notes/library-language-requests-2026-11.md`, D53). Which type a
+literal without context has is road map decision Q4; both of its answers
+refuse these programs, and the range follows the answer.
+
 Formally: literal typing is a checked coercion at elaboration time, not a
 subtyping rule. The elaborated program contains only precisely typed
 constants, so later phases (lowering, the C backend, and the machine-integer
