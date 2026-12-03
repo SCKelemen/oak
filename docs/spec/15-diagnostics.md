@@ -1215,6 +1215,10 @@ stands, with a code of its own:
 | none: a plain error (`import: unsupported module "host"`) | `OAK-M0119` | An import of a package by path in such a source. |
 | none: a plain error (`import: only unaliased import(std) and import(testing) are supported`) | `OAK-M0111`, `OAK-M0101` | A bootstrap import that is bound or sealed, and an import without a path, in such a source: the loader's diagnostics for the same imports. |
 
+A failed assertion in a function the compiler inlined names such a source
+in what the built program prints, where it named the copy of the call
+(`oak: assertion failed at inline:check:1:6`).
+
 ### 2026-12-02: a generic function declares no kernel, no dispatch and no laws
 
 A `(kernel)` marker, a `dispatch` clause and a `laws` clause were accepted
