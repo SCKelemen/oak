@@ -22,6 +22,14 @@ type redeclaredShape struct {
 	// gives want.
 	refused string
 	want    int64
+	// unsettled: the specification does not say whether the second
+	// declaration may hide the first. A function declared in a body hides
+	// a name in scope today, and so do a parameter of a function literal
+	// and a binder of a quantifier, and "which of the two holds" is not
+	// settled (docs/spec/10-syntax.md section 3). Such a shape holds only
+	// that the return changes nothing: the two programs are refused
+	// alike, or run to want.
+	unsettled bool
 }
 
 var redeclaredShapes = []redeclaredShape{
@@ -99,6 +107,14 @@ var redeclaredShapes = []redeclaredShape{
   a: u32 = helper()
   helper: u32 = 6
   a + helper`},
+	{name: "a local of a block repeats a function declared in the body", refused: "g: u32 = 2", body: `GUARD
+  g: (n: u32): u32 = n + u32(1)
+  r: u32 = 0
+  {
+    g: u32 = 2
+    r = g
+  }
+  r`},
 	// What the language lets a body declare a second time: the scopes are
 	// apart, or the second declaration is a binder that may hide.
 	{name: "a local after a block that declared the name", want: 3, body: `GUARD
@@ -125,6 +141,39 @@ var redeclaredShapes = []redeclaredShape{
   a: f64 = min(4.5, 2.0)
   min: f64 = 5.0
   a + min == 7.0 ? u32(7) | u32(1)`},
+	// What hides a name in scope today, where the rule is not settled.
+	{name: "a function declared in the body under a local of its name", unsettled: true, want: 2, body: `GUARD
+  x: u32 = 1
+  x: (n: u32): u32 = n + u32(1)
+  x(u32(1))`},
+	{name: "a function declared in the body under a parameter of its name", unsettled: true, want: 2, body: `GUARD
+  c: (n: u32): u32 = n + u32(1)
+  c(u32(1))`},
+	{name: "a function declared in a block under a function of the body", unsettled: true, want: 3, body: `GUARD
+  g: (n: u32): u32 = n + u32(1)
+  r: u32 = 0
+  {
+    g: (n: u32): u32 = n + u32(2)
+    r = g(u32(1))
+  }
+  r`},
+	{name: "a function declared in an arm under the binder of the arm", unsettled: true, want: 9, body: `GUARD
+  o ? | .Some(v) => {
+        v: (n: u32): u32 = n + u32(2)
+        v(u32(7))
+      }
+      | .None => u32(0)`},
+	{name: "a parameter of a literal under a local of its name", unsettled: true, want: 2, body: `GUARD
+  x: u32 = 1
+  g := fn(x: u32): u32 { x + u32(1) }
+  g(x)`},
+	{name: "a parameter of a literal under a parameter of its name", unsettled: true, want: 2, body: `GUARD
+  g := fn(c: u32): u32 { c + u32(1) }
+  g(u32(1))`},
+	{name: "the binder of a quantifier under a local of its name", unsettled: true, want: 2, body: `GUARD
+  x: u32 = 1
+  ok: Bool = forall (x: u8) { x == x }
+  ok ? x + u32(1) | u32(0)`},
 }
 
 // source writes the program of a shape: with the returns, or with a plain
@@ -152,7 +201,11 @@ func (shape redeclaredShape) source(returns bool) string {
 //
 // Each shape is checked with the return and without it. The two are
 // refused with the same diagnostics, at the same place and in the same
-// words, or accepted and run to the same value.
+// words, or accepted and run to the same value. The lowering still gives
+// a binding of its own to what hides a name today (a function declared in
+// a body, a parameter of a function literal, a binder of a quantifier):
+// for those the return changes nothing either, and the shapes hold that
+// without saying which way the rule is to be settled.
 func TestADeclarationMayNotRepeatANameAfterAnEarlyReturn(t *testing.T) {
 	type refusal struct {
 		code, title  string
@@ -180,6 +233,15 @@ func TestADeclarationMayNotRepeatANameAfterAnEarlyReturn(t *testing.T) {
 		t.Run(shape.name, func(t *testing.T) {
 			plain, returns := shape.source(false), shape.source(true)
 			without, with := check(t, plain), check(t, returns)
+			if shape.unsettled {
+				if !reflect.DeepEqual(without, with) {
+					t.Fatalf("with an early return above it the declaration is judged %v, and without one %v\n%s", with, without, returns)
+				}
+				if len(without) != 0 {
+					// Refused alike: the rule was settled against hiding.
+					return
+				}
+			}
 			if shape.refused != "" {
 				// The two programs differ in one statement, on one line,
 				// so the declaration stands at one place in both.
