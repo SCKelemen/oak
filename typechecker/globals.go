@@ -563,10 +563,11 @@ func isConstantExpression(expr ast.Expression, constants map[string]bool, parame
 // in a constant initializer: a `{target}_{op}_{source}` row other than
 // `checked` (whose result is an ADT value), or the `f32(x)` and `f64(x)`
 // constructors (docs/spec/20-types.md section 11.3.4). The backend
-// evaluates every scalar of a constant initializer that is more than one
-// literal with the interpreter, the first witness of every conversion's
-// bit-exact semantics, and emits the resulting literal
-// (codegen/global_folds.go).
+// evaluates every scalar of a constant initializer with the interpreter,
+// the first witness of every conversion's bit-exact semantics, and emits
+// the resulting literal; one the program wrote as a literal, or as a
+// constructor of a fixed-width integer type over a literal, is written as
+// it stands (codegen/global_folds.go).
 func IsFoldedConversion(call *ast.InvocationExpression) bool {
 	ident, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent || len(call.Arguments) != 1 {

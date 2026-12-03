@@ -375,14 +375,15 @@ standard output added, and it runs the module again after a trap in one
 process.
 
 **The constant lane** is the compiler computing: it evaluates every
-initializer of a global that is more than one literal with the interpreter
-and writes the result into the C as a literal
-(`docs/spec/90-backend.md` section 8a). It refuses a program for the
-initializers it cannot evaluate, each at its line. So a row on which the
-`build` lane trapped is given to the compiler by itself, and when the
-program of the other rows does not build, the rows at fault are taken out:
-by the lines the compiler names, and otherwise by asking for the C of each
-operation's rows and then of each row.
+initializer of a global with the interpreter and writes the result into
+the C as a literal, but one the program wrote as a literal, or as a
+constructor of a fixed-width integer type over a literal, which is written
+as it stands (`docs/spec/90-backend.md` section 8a). It refuses a program
+for the initializers it cannot evaluate, each at its line. So a row on
+which the `build` lane trapped is given to the compiler by itself, and
+when the program of the other rows does not build, the rows at fault are
+taken out: by the lines the compiler names, and otherwise by asking for
+the C of each operation's rows and then of each row.
 
 **A program the C compiler refuses.** The emitted C of a program Oak
 accepts compiles (road map gate G12). When a part's program does not, the
