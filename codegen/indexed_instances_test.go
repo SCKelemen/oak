@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/lowering"
 	"github.com/SCKelemen/oak/object"
@@ -110,4 +111,114 @@ main: (): i32 = 0
 			t.Errorf("the payload member %q is emitted %d times, want once in each instance", member, got)
 		}
 	}
+}
+
+// A qualified constructor of a generic sum type names the template, and
+// the checker's record says which instance it constructs. A template has
+// no constructor in the generated C, so without that record the emitter
+// has nothing to write. It wrote the template's constructor, a function
+// the C never declares, and `x := Expr.Int(5)` stopped in the C compiler
+// on it. The checker records the instance now
+// (docs/spec/30-adts-patterns.md section 9.3), and behind the checker the
+// emitter fails closed by name: OAK_UNRESOLVED_VARIANT, as the shorthand
+// does. The second tree here has its constructor one column further than
+// the tree the checker read, which is a tree without the record.
+func TestQualifiedConstructorOfATemplateFailsClosedByName(t *testing.T) {
+	const declarations = `
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+
+value: (e: Expr[i64]): i64 = e ?
+  | .Int(n) => n
+
+`
+	// The parser reads `Expr.Int(5)` as a call of a member, and the
+	// compilation rewrites it to a constructor before the check
+	// (compiler/variants.go). This package stands below that pass, so the
+	// one statement is rewritten here the same way.
+	parse := func(source string) *ast.Program {
+		t.Helper()
+		p := parser.New(layout.New(scanner.New(source)))
+		program := p.ParseProgram()
+		if errors := p.Errors(); len(errors) != 0 {
+			t.Fatalf("parse: %v", errors)
+		}
+		rewritten := false
+		for _, statement := range program.Statements {
+			function, isFunction := statement.(*ast.FunctionStatement)
+			if !isFunction || function.Name == nil || function.Name.Value != "main" {
+				continue
+			}
+			body, isBlock := function.Body.(*ast.BlockExpression)
+			if !isBlock || body.Block == nil || len(body.Block.Statements) == 0 {
+				t.Fatalf("the body of main is a %T", function.Body)
+			}
+			declaration, isDeclaration := body.Block.Statements[0].(*ast.VariableDeclaration)
+			if !isDeclaration {
+				t.Fatalf("the first statement of main is a %T", body.Block.Statements[0])
+			}
+			call, isCall := declaration.Value.(*ast.InvocationExpression)
+			if !isCall || len(call.Arguments) != 1 {
+				t.Fatalf("the value of x is a %T", declaration.Value)
+			}
+			access, isAccess := call.Function.(*ast.IndexExpression)
+			if !isAccess || !access.Dot {
+				t.Fatalf("the callee of the value of x is a %T", call.Function)
+			}
+			declaration.Value = &ast.VariantExpression{
+				BaseNode: call.BaseNode,
+				Token:    call.Token,
+				TypeName: access.Left.(*ast.Identifier),
+				Variant:  access.Index.(*ast.Identifier),
+				Payload:  call.Arguments[0],
+			}
+			rewritten = true
+		}
+		if !rewritten {
+			t.Fatal("the source has no main")
+		}
+		return program
+	}
+	const checked = declarations + "main: (): i32 {\n  x: Expr[i64] = Expr.Int(5)\n  value(x) == 5 ? 0 | 1\n}\n"
+	const moved = declarations + "main: (): i32 {\n  x: Expr[i64] =  Expr.Int(5)\n  value(x) == 5 ? 0 | 1\n}\n"
+
+	program := parse(checked)
+	tc := typechecker.New(object.NewEnvironment())
+	tc.CheckProgram(program)
+	if errors := tc.Errors(); len(errors) != 0 {
+		t.Fatalf("typecheck: %v", errors)
+	}
+	output, err := New("main", tc).Generate(lowering.LowerProgram(program, tc), tc)
+	if err != nil {
+		t.Fatalf("code generation: %v", err)
+	}
+	if name := FailClosedName(output); name != "" {
+		t.Errorf("the checked tree names %s", name)
+	}
+	if !strings.Contains(output, "oak_Expr_i64_Int(5)") || strings.Contains(output, "oak_Expr_Int(") {
+		t.Errorf("the checked tree does not construct the instance:\n%s", constructions(output))
+	}
+
+	unrecorded, err := New("main", tc).Generate(lowering.LowerProgram(parse(moved), tc), tc)
+	if err != nil {
+		t.Fatalf("code generation of the tree without the record: %v", err)
+	}
+	if name := FailClosedName(unrecorded); name != "OAK_UNRESOLVED_VARIANT" {
+		t.Errorf("the tree without the record names %q, want OAK_UNRESOLVED_VARIANT:\n%s", name, constructions(unrecorded))
+	}
+	if strings.Contains(unrecorded, "oak_Expr_Int(") {
+		t.Errorf("the tree without the record calls the template's constructor:\n%s", constructions(unrecorded))
+	}
+}
+
+// constructions returns the lines of emitted C that declare the local x.
+func constructions(code string) string {
+	var lines []string
+	for _, line := range strings.Split(code, "\n") {
+		if strings.Contains(line, " x ") {
+			lines = append(lines, strings.TrimSpace(line))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
