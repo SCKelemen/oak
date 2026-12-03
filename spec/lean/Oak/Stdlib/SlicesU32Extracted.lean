@@ -64,20 +64,20 @@ def slices_order (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Or
   let r1 ← order_u32 a b fuel
   pure r1
 
-def oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 (left : Array UInt32) (right : Array UInt32) (i : UInt32) (result : Ordering) : Nat → Option (UInt32 × Ordering)
+def oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder.loop1 (left : Array UInt32) (right : Array UInt32) (i : UInt32) (result : Ordering) : Nat → Option (UInt32 × Ordering)
   | 0 => none
   | fuel + 1 => do
     if (((result == Ordering.Equal) && (decide (i < (left.size.toUInt32)))) && (decide (i < (right.size.toUInt32)))) then do
       let r1 ← length_order (left.getD i.toNat (0 : UInt32)) (right.getD i.toNat (0 : UInt32)) fuel
       let result := r1
       let i := (i + (1 : UInt32))
-      oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 left right i result fuel
+      oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder.loop1 left right i result fuel
     else pure (i, result)
 
-def oak_apply__order_uby_uu32_uu32__compare__length_uorder (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+def oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Ordering) := do
   let i : UInt32 := (0 : UInt32)
   let result : Ordering := Ordering.Equal
-  let (i, result) ← oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 left right i result fuel
+  let (i, result) ← oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder.loop1 left right i result fuel
   let r2 ← (
     if (result == Ordering.Equal) then (do
       let r3 ← length_order (left.size.toUInt32) (right.size.toUInt32) fuel
@@ -87,7 +87,7 @@ def oak_apply__order_uby_uu32_uu32__compare__length_uorder (left : Array UInt32)
   pure r2
 
 def slices_order_by_word (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Ordering) := do
-  let r1 ← oak_apply__order_uby_uu32_uu32__compare__length_uorder a b fuel
+  let r1 ← oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder a b fuel
   pure r1
 
 def first_mismatch_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Option_u32) := do

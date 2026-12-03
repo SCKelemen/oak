@@ -7,9 +7,9 @@ The singleton wins ties in reversed order, so its original position is last
 among equal keys when the prefix is read forward. -/
 namespace Oak.Stdlib.SortU32
 
-local notation "shift" => oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2
-local notation "insertLoop" => oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1
-local notation "insertRun" => oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder
+local notation "shift" => oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2
+local notation "insertLoop" => oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1
+local notation "insertRun" => oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder
 
 /-- Nonincreasing key comparison on runs read backward. -/
 abbrev stableRecordDesc (a b : UInt32) : Bool := decide (stableRecordKey b ≤ stableRecordKey a)
@@ -102,7 +102,7 @@ private theorem shift_spec (acc : List UInt32) (pre : List UInt32) (lo held : UI
     have same : j = lo := UInt32.toNat_inj.mp (by simpa [base] using idx)
     subst j
     refine ⟨_, lo, ?_, UInt32.le_refl _, fun _ => rfl, ?_⟩
-    · simp [oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2]
+    · simp [oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2]
     · simp [layout, base, List.set_append_right]
   | cons y ys ih =>
     intro hole post j fuel idx enough
@@ -117,7 +117,7 @@ private theorem shift_spec (acc : List UInt32) (pre : List UInt32) (lo held : UI
     have prev : (layout pre (y::ys) hole post).getD (j-1).toNat 0 = y := by
       rw [expose, pred, read_cursor]
     obtain ⟨o, cmp, gt⟩ := sort_record_order_greater y held f
-    rw [oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2]
+    rw [oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop2]
     simp only [live, decide_true, ↓reduceIte, prev, cmp, Option.bind_eq_bind, Option.bind_some,
       Option.pure_def, gt, decide_eq_true_eq]
     by_cases move : stableRecordKey held < stableRecordKey y
@@ -151,7 +151,7 @@ private theorem insert_loop_spec (rest : List UInt32) (pre post : List UInt32) (
     have same : i = hi := UInt32.toNat_inj.mp (by simpa using bound.symm)
     subst i
     obtain ⟨f, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show fuel ≠ 0 by omega)
-    simp [oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1, finish]
+    simp [oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1, finish]
   | cons x xs ih =>
     intro acc i fuel idx bound enough
     obtain ⟨f, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show fuel ≠ 0 by omega)
@@ -163,7 +163,7 @@ private theorem insert_loop_spec (rest : List UInt32) (pre post : List UInt32) (
     have input : (pre ++ acc.reverse ++ (x::xs) ++ post).toArray = layout pre acc x (xs ++ post) := by
       simp [layout, List.append_assoc]
     rw [input]
-    rw [oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1]
+    rw [oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder.loop1]
     have held : (layout pre acc x (xs ++ post)).getD i.toNat 0 = x := idx ▸ read_cursor pre acc x _
     obtain ⟨out, pos, run, le, stopped, restored⟩ :=
       shift_spec acc pre lo x base x (xs ++ post) i f idx (by omega)
@@ -208,7 +208,7 @@ theorem sort_stable_insert_window (pre body post : List UInt32) (nonempty : body
       (by simp [inc, left]) (by omega) (by simpa using (show 1+2*xs.length < fuel by omega))
     obtain ⟨sorted, perm, ties⟩ := finish_spec xs [x] (by simp)
     refine ⟨finish [x] xs, ?_, sorted, by simpa using perm, by simpa using ties⟩
-    unfold oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder
+    unfold oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder
     simp only [List.reverse_singleton, List.append_assoc, List.singleton_append] at run ⊢
     rw [run]; rfl
 
@@ -222,8 +222,8 @@ theorem records_ordered_of_pairwise (xs : List UInt32)
   have pair := List.pairwise_iff_getElem.mp ordered (j-1) j prior last (by omega)
   simpa [Array.getD_eq_getD_getElem?, last, prior] using pair
 
-local notation "blocks" => oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1
-local notation "passes" => oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2
+local notation "blocks" => oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1
+local notation "passes" => oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2
 
 /-- End-to-end stable sorting of an arbitrary batch through the 16-record
 insertion threshold. This includes zero records, unsorted input, repeated
@@ -241,13 +241,13 @@ theorem sort_stable_short_spec (xs scratch : Array UInt32) (short : xs.size ≤ 
   have noScratch : sort_stable_scratch_len n (f+1) = some 0 := by
     simp [sort_stable_scratch_len, sort_stable_block, small]
   obtain ⟨b, check, iff⟩ := sort_records_sorted_spec_of_fuel xs fits (f+1) (by dsimp [f]; omega)
-  have scan : oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder xs (f+1) =
+  have scan : oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder xs (f+1) =
       some b := by simpa [sort_u32_records_sorted] using check
   change ∃ out, sort_u32_stable_records xs scratch (f+1) = some (.Ok n, out, scratch) ∧ _
   cases b with
   | true =>
     refine ⟨xs, ?_, iff.mp rfl, .refl _, fun _ => rfl⟩
-    simp [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder,
+    simp [sort_u32_stable_records, oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder,
       ← show n = xs.size.toUInt32 from rfl, noScratch, scan]
   | false =>
     have positive : 0 < xs.size := by
@@ -266,14 +266,14 @@ theorem sort_stable_short_spec (xs scratch : Array UInt32) (short : xs.size ≤ 
     have noMerge := UInt32.not_lt.mpr small
     have endRun : sort_stable_end 0 16 n f = some n := by simp [sort_stable_end, noMerge]
     have stop : blocks sorted.toArray n 16 n f = some (sorted.toArray, n) := by
-      unfold f; rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]; simp
+      unfold f; rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]; simp
     have built : blocks xs n 16 0 (f+1) = some (sorted.toArray, n) := by
-      rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]
+      rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]
       simp only [live, decide_true, ↓reduceIte, endRun, Option.bind_eq_bind, Option.bind_some, ins, stop]
     have done_ : passes sorted.toArray scratch n 16 n (f+1) = some (sorted.toArray, scratch, 16, n) := by
-      rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]; simp [noMerge]
+      rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]; simp [noMerge]
     refine ⟨sorted.toArray, ?_, records_ordered_of_pairwise _ order, by simpa using perm, by simpa using ties⟩
-    simp only [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder,
+    simp only [sort_u32_stable_records, oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder,
       ← show n = xs.size.toUInt32 from rfl, noScratch, UInt32.not_lt_zero, decide_false,
       Bool.false_eq_true, ↓reduceIte, scan, sort_stable_block, built, done_,
       Option.bind_eq_bind, Option.bind_some, Option.pure_def]

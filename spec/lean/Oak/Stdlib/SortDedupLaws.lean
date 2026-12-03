@@ -5,8 +5,8 @@ high 24 bits identify a run. The low byte is payload, so equality of the
 output prefix checks which representative survived. -/
 namespace Oak.Stdlib.SortU32
 
-local notation "scan" => oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop1
-local notation "move" => oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop2
+local notation "scan" => oak_apply__0spec_usort_udedup_uby_uu32__same__sort_usame_ugroup.loop1
+local notation "move" => oak_apply__0spec_usort_udedup_uby_uu32__same__sort_usame_ugroup.loop2
 
 private def groupAt (xs : Array UInt32) (i : Nat) := xs.getD i 0 >>> (8 : UInt32)
 
@@ -48,7 +48,7 @@ private theorem scan_spec (xs : Array UInt32) (n : UInt32) (sz : n.toNat = xs.si
   | zero => intros; omega
   | succ f ih =>
     intro k pos bounded keptPrefix enough
-    rw [oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop1]
+    rw [oak_apply__0spec_usort_udedup_uby_uu32__same__sort_usame_ugroup.loop1]
     simp only [sort_same_group, pure_bind, pred_exact k pos, ← groupAt.eq_def]
     by_cases inRange : k < n
     · have lt := UInt32.lt_iff_toNat_lt.mp inRange
@@ -76,7 +76,7 @@ private theorem move_spec (xs : Array UInt32) (n : UInt32) (sz : n.toNat = xs.si
   | zero => intros; omega
   | succ f ih =>
     intro work k i size gap bounded keptPrefix tail enough
-    rw [oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup.loop2]
+    rw [oak_apply__0spec_usort_udedup_uby_uu32__same__sort_usame_ugroup.loop2]
     by_cases inRange : i < n
     · have lt := UInt32.lt_iff_toNat_lt.mp inRange
       have inc := inc_exact i n lt
@@ -113,7 +113,7 @@ theorem sort_u32_dedup_by_group_spec (xs : Array UInt32) (fits : xs.size < 2^32)
       k.toNat ≤ xs.size ∧ out.size = xs.size ∧ out.extract 0 k.toNat = runHeads xs xs.size := by
   let n := xs.size.toUInt32
   have sz : n.toNat = xs.size := Nat.mod_eq_of_lt fits
-  unfold sort_u32_dedup_by_group oak_apply__sort_udedup_uby_uu32__same__sort_usame_ugroup
+  unfold sort_u32_dedup_by_group oak_apply__0spec_usort_udedup_uby_uu32__same__sort_usame_ugroup
   by_cases small : n < 2
   · have h := UInt32.lt_iff_toNat_lt.mp small
     change n.toNat < 2 at h
