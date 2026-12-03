@@ -159,6 +159,29 @@ main: (): i32 = {
 	if code, abnormal := buildPackageAndRun(t, New().WithFile(file, alone)); abnormal || code != 41 {
 		t.Fatalf("the file: exit=(%d,%v)", code, abnormal)
 	}
+
+	// A bare source, which stamps no token with a file: the joined files
+	// of `oak test`, a text a tool compiles. A call the compiler inlines
+	// there is a copy with a context of its own, `#inline:check:1`, that
+	// names no package and no file, and the generated C took the copy's
+	// name for the file: the built program said `oak: assertion failed at
+	// inline:check:1:2`, and would have said the same of the addition.
+	const bare = "check: (a: u8): u8 {\n  assert(a == u8(40))\n  a\n}\nadd: (a: u8, b: u8): u8 = u8_trapping_add(a, b)\n\nmain: (): i32 = i32(add(check(u8(40)), u8(1)))\n"
+	output, err = New().WithSource("bare.oak", bare).EmitC().Get()
+	if err != nil {
+		t.Fatalf("compilation of the bare source failed: %v", err)
+	}
+	for _, want := range []string{`"bare.oak", 2 )`, `"bare.oak", 5 )`} {
+		if !strings.Contains(output, want) {
+			t.Errorf("the site %s is missing from the generated C of the bare source:\n%s\n%s", want, linesContaining(output, "oak_assert("), linesContaining(output, "oak_arith_u8_trapping_add("))
+		}
+	}
+	if strings.Contains(output, `"inline:`) {
+		t.Errorf("a trap of the bare source names an inlined copy for its file:\n%s", linesContaining(output, `"inline:`))
+	}
+	if code, abnormal := buildAndRun(t, "bare", bare); abnormal || code != 41 {
+		t.Fatalf("the bare source: exit=(%d,%v)", code, abnormal)
+	}
 }
 
 // sourceNameLiteralForTest spells a path of plain characters as the C
