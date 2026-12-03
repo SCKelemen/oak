@@ -851,6 +851,15 @@ type TypeChecker struct {
 	functionTemplateRowRequirements map[string]map[string]*RecordType
 	// valueTypes serves the value-type judgment (value_types.go).
 	valueTypes valueTypeState
+	// monomorphicStaged is the number of bindings staged in the open
+	// transactions together (binder_state.go).
+	monomorphicStaged int
+	// conjunctions are the derivations of the facts of conjunctions that
+	// are kept for the conjunction around each (conjunctions.go).
+	conjunctions keptConjunctions
+	// receiver is the receiver of the uniform call being checked as the
+	// call it was rewritten into, with its type (receiver.go).
+	receiver checkedReceiver
 }
 
 // Env returns the type environment (for use by borrow checker)
@@ -876,16 +885,33 @@ func NewTypeEnvironment() *TypeEnvironment {
 func NewEnclosedTypeEnvironment(outer *TypeEnvironment) *TypeEnvironment {
 	env := NewTypeEnvironment()
 	env.outer = outer
+	if outer != nil {
+		// What the checker records for the borrow checker is one record for
+		// the whole chain, set on the root before any scope is opened. Each
+		// scope holds it, so finding it is not a walk to the root: every
+		// expression checked asks for it (checkExpressionContext), and a
+		// body whose early returns nest 20,000 scopes spent a quarter of
+		// its check on that walk.
+		env.borrowInfo = outer.borrowInfo
+	}
 	return env
 }
 
-// Get retrieves a type scheme from the environment
+// Get retrieves a type scheme from the environment: the binding of the
+// nearest scope that has one. The scopes are walked in a loop, and one
+// that binds nothing is passed without a lookup: the early returns of a
+// body nest a scope for each (docs/spec/10-syntax.md section 2e), most of
+// them empty, and every name read walks them.
 func (e *TypeEnvironment) Get(name string) (*TypeScheme, bool) {
-	scheme, ok := e.store[name]
-	if !ok && e.outer != nil {
-		scheme, ok = e.outer.Get(name)
+	for env := e; env != nil; env = env.outer {
+		if len(env.store) == 0 {
+			continue
+		}
+		if scheme, ok := env.store[name]; ok {
+			return scheme, true
+		}
 	}
-	return scheme, ok
+	return nil, false
 }
 
 // GetType retrieves a type (for backward compatibility during migration)
@@ -3064,6 +3090,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 }
 
 func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression) (result Type) {
+	callChecks.Add(1)
 	expr.CheckedBinding = ast.CallUnresolved
 	if _, named := expr.Function.(*ast.Identifier); named {
 		// Named intrinsics are handled before ordinary value lookup below.
@@ -3569,7 +3596,10 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			parameterType = fnType.Parameters[pos]
 		}
 		expectedType := bindings.Apply(parameterType)
-		argType := tc.checkExpression(arg, expectedType)
+		argType, held := tc.receiverType(arg, expectedType)
+		if !held {
+			argType = tc.checkExpression(arg, expectedType)
+		}
 		if argType == nil {
 			validCall = false
 			continue
@@ -4360,6 +4390,11 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 	}
 	expr.Function = &ast.Identifier{Token: member.Token, Value: callee}
 	expr.Arguments = append([]ast.Expression{access.Left}, expr.Arguments...)
+	// The receiver is the call's first argument now, and its type is in
+	// hand (receiver.go).
+	outer := tc.receiver
+	tc.receiver = tc.checkedReceiver(access.Left, recvType)
+	defer func() { tc.receiver = outer }()
 	return tc.checkInvocationExpression(expr)
 }
 
