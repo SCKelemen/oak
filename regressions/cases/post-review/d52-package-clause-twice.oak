@@ -1,0 +1,14 @@
+// A file has one package clause (docs/spec/83-modules.md section 2): a
+// second one is OAK-M0103, in a file given alone as in a file of a
+// directory. Found after the review: a file that imports no package by
+// path compiled without the package loader, and nothing read its clauses,
+// so every command accepted the file and the built program returned 42,
+// while the directory that holds only this file was refused.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/b02-clause-twice.oak
+// frontend: reject OAK-M0103
+package main
+package main
+
+main: (): i32 = 42
