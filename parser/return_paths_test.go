@@ -183,3 +183,30 @@ func TestNoCopyIsTakenFromRoomForNone(t *testing.T) {
 		t.Error("a third copy fits in no room")
 	}
 }
+
+// TestJoinedConditionalsNestAsGuardClausesDo: a conditional that is joined
+// is followed by the test of the flag, which takes what follows as a guard
+// clause does: returnLevels nodes down for each. The limit on a row of
+// early returns is therefore the limit on a row of joined conditionals,
+// less the two at its start that are copied and stand in each other. The
+// count is held at a low limit: one row more is refused, at the
+// conditional that stands too deep.
+func TestJoinedConditionalsNestAsGuardClausesDo(t *testing.T) {
+	const chain = 64
+	row := forkedRows[0]
+	accepted := func(n int) bool {
+		_, p := parseRuns(forked(row.signature, row.tail, n, row.line), MaxNestingDepth, returnLevels*chain)
+		return len(p.Diagnostics()) == 0
+	}
+	longest := 0
+	for n := 1; n <= 2*chain && accepted(n); n++ {
+		longest = n
+	}
+	if longest < chain-4 || longest > chain {
+		t.Errorf("the longest row of joined conditionals accepted under a limit of %d guard clauses is %d", chain, longest)
+	}
+	_, p := parseRuns(forked(row.signature, row.tail, 4*chain, row.line), MaxNestingDepth, returnLevels*chain)
+	if diagnostics := p.Diagnostics(); len(diagnostics) != 1 || len(nestingLimits(diagnostics)) != 1 {
+		t.Errorf("a row of %d joined conditionals under a limit of %d: want the limit and nothing else, got:%s", 4*chain, chain, firstDiagnostics(diagnostics))
+	}
+}

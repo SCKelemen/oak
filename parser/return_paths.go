@@ -134,8 +134,16 @@ func (lr *returnLowering) joinArms(e *ast.MatchExpression, k []ast.Statement, sl
 	// itself, the test saves nothing more and that one's test follows. k
 	// is handed to the test as it is: a list of the test and k, made for
 	// each conditional of a body, was the square of the body in entries.
+	//
+	// The test stands beside the conditional and not inside it, so what it
+	// holds is not below the conditional and its statement, the two nodes
+	// the lowering stepped down to get here: a row of joined conditionals
+	// nests what follows them as a row of guard clauses does
+	// (return_depth.go).
 	test := lr.propagatedReturn(e.Token)
+	lr.ascend(2)
 	lr.nestInStatement(test, k, true)
+	lr.depth.open += 2
 	*slot = returnValueBlock(e.Token, &ast.ExpressionStatement{Token: e.Token, Expression: e}, test)
 }
 
