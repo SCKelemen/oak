@@ -89,6 +89,10 @@ func (e *TypeEnvironment) keepFound(near *TypeEnvironment, name string, scheme *
 	}
 	found := foundAbove{scheme: scheme, bound: bound, made: e.names.made[name]}
 	for _, scope := range [...]*TypeEnvironment{e, near} {
+		// An answer is read against the record of the scope that holds it.
+		if scope.names != e.names {
+			continue
+		}
 		if scope.found == nil {
 			scope.found = make(map[string]foundAbove)
 		}
