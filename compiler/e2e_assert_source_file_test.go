@@ -161,11 +161,10 @@ main: (): i32 = {
 	}
 
 	// A bare source, which stamps no token with a file: the joined files
-	// of `oak test`, a text a tool compiles. A call the compiler inlines
-	// there is a copy with a context of its own, `#inline:check:1`, that
-	// names no package and no file, and the generated C took the copy's
-	// name for the file: the built program said `oak: assertion failed at
-	// inline:check:1:2`, and would have said the same of the addition.
+	// of `oak test`, a text a tool compiles. A trap names the source there,
+	// in a function as in the copy of it the compiler puts into a caller,
+	// which is placed where the helper wrote it (compiler/inline.go,
+	// inlineContext).
 	const bare = "check: (a: u8): u8 {\n  assert(a == u8(40))\n  a\n}\nadd: (a: u8, b: u8): u8 = u8_trapping_add(a, b)\n\nmain: (): i32 = i32(add(check(u8(40)), u8(1)))\n"
 	output, err = New().WithSource("bare.oak", bare).EmitC().Get()
 	if err != nil {
@@ -181,6 +180,43 @@ main: (): i32 = {
 	}
 	if code, abnormal := buildAndRun(t, "bare", bare); abnormal || code != 41 {
 		t.Fatalf("the bare source: exit=(%d,%v)", code, abnormal)
+	}
+}
+
+// A helper the compiler generates for a declaration of a bare source
+// carries a context that names the helper and no package
+// (`#__derive_equal_Point`; compiler/derive.go, helperContext). The
+// generator took what stands after the `#` for a file, and the comment
+// above the helper read `// @source: __derive_equal_Point:-1:22`: it names
+// the source now, as the comment above every other function does. In a
+// package the helper's context is its declaration's, and the comment names
+// the declaration's file.
+func TestAGeneratedHelperOfABareSourceNamesTheSource(t *testing.T) {
+	const source = "Point: type = struct { x: u32, y: u32 }\npoint_eq: (a: Point, b: Point): Bool = derive.equal\n\nmain: (): i32 = {\n  p: Point = Point { x: 1, y: 2 }\n  q: Point = Point { x: 1, y: 2 }\n  point_eq(p, q) ? 42 | 1\n}\n"
+	output, err := New().WithSource("bare.oak", source).EmitC().Get()
+	if err != nil {
+		t.Fatalf("compilation of the bare source failed: %v", err)
+	}
+	named := 0
+	for _, line := range strings.Split(output, "\n") {
+		place, isSource := strings.CutPrefix(line, "// @source: ")
+		if !isSource {
+			continue
+		}
+		named++
+		// The spliced library names its own file, `<stdlib>/...`.
+		if !strings.HasPrefix(place, "bare.oak:") && !strings.HasPrefix(place, "<") {
+			t.Errorf("a declaration of the generated C names %q for its place, which is no file of the program", place)
+		}
+	}
+	if named == 0 {
+		t.Fatal("the generated C names no place: the test reads nothing")
+	}
+	if !strings.Contains(output, "// @identifier: __derive_equal_Point") {
+		t.Fatalf("the program has no derived helper: the test reads nothing\n%s", linesContaining(output, "@identifier: __"))
+	}
+	if code, abnormal := buildAndRun(t, "bare", source); abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%v)", code, abnormal)
 	}
 }
 

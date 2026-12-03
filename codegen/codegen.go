@@ -6497,14 +6497,16 @@ func (cg *CodeGenerator) lineFile(tok token.Token) string {
 // assertion's own file rather than the root package's directory (F21); the
 // file is spelled relative to the compiled package directory when it lies
 // inside it. A token without a stamp (a bare source) keeps the
-// compilation's source name, and so does a token of a copy the compiler
-// made of a function of a bare source, an inlined call or a derived
-// helper: its context names the copy and no package, `#inline:check:1`
-// (compiler/derive.go, helperContext), and what stands after the `#` is no
-// file. The built program said `oak: assertion failed at
-// inline:check:1:2`. The tokens of a specialization carry the
-// instance after the file (`package#file|instance`), which token.Origin
-// leaves out: an assertion in a generic function names its file, not
+// compilation's source name, and so does a token of a helper the compiler
+// generates for a declaration of a bare source, a derived function or a
+// reader of a codec: its context names the helper and no package,
+// `#__derive_equal_Point` (compiler/derive.go, helperContext), and what
+// stands after the `#` is no file. The comment above such a helper named
+// it where a file stands, `// @source: __derive_equal_Point:-1:22`. The
+// tokens of a specialization carry the instance after the file
+// (`package#file|instance`), which token.Origin leaves out, and so do
+// those of a helper's copy in its caller (compiler/inline.go,
+// inlineContext): an assertion in a generic function names its file, not
 // `rings.oak|rings__mpsc_upublish_u32`.
 func (cg *CodeGenerator) tokenSourceFile(tok token.Token) string {
 	pkg, file := tok.Origin()
