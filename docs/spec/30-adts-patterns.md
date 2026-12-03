@@ -310,9 +310,10 @@ depends on it asks that judgment:
   values the type has, and no others: a prover quantifying over a
   parameter, a validator checking a native body on every input. The
   theorem decider and the native validator do not read it yet, so a
-  theorem that holds can still be refuted with an excluded tag and the
-  native lane can still refuse a match that omits an excluded arm
-  (`regressions/ledger.txt`, D54).
+  theorem that holds can still be refuted with an excluded tag (the
+  `prove` lanes of `regressions/ledger.txt` under D54) and the native
+  lane can still refuse a match that omits an excluded arm, which the C
+  lane builds.
 
 An excluded variant keeps its place in the declaration, so it keeps its
 tag: the tags of an instance are the declaration's (§1a), and `Id` is tag

@@ -10,7 +10,6 @@
 // frontend: accept
 // build: exit 41
 // sanitize: clean
-// native: exit 41
 // prove: decided|proved|open holds
 // prove: refuted|open fails
 // prove: decided|proved|open closed

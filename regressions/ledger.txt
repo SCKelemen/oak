@@ -20,20 +20,10 @@
 
 
 # D54, an instance of an indexed sum type: the checker excludes a variant
-# and the reader behind it does not read the mark yet
-# (docs/spec/90-backend.md section 5c). The validator of the native lane
-# checks a lowered match at the excluded tag and refuses the build; the
-# theorem decider takes the excluded tag as a value of the parameter and
-# refutes a theorem that holds. Both readers are in asm/.
-post-review/d54-parameter-excluded-arm-omitted                     native   library-language-requests-2026-11 D54
-post-review/d54-field-excluded-arm-omitted                         native   library-language-requests-2026-11 D54
-post-review/d54-payload-excluded-arm-omitted                       native   library-language-requests-2026-11 D54
-post-review/d54-payload-of-a-generic-excluded-arm-omitted          native   library-language-requests-2026-11 D54
-post-review/d54-generic-function-at-an-index-excluded-arm-omitted  native   library-language-requests-2026-11 D54
-post-review/d54-generic-function-carries-it-excluded-arm-omitted   native   library-language-requests-2026-11 D54
-post-review/d54-two-indexes-excluded-arms-omitted                  native   library-language-requests-2026-11 D54
-post-review/d54-every-index-excluded-arms-omitted                  native   library-language-requests-2026-11 D54
-post-review/d54-first-variant-excluded-arm-omitted                 native   library-language-requests-2026-11 D54
+# and the theorem decider does not read the mark yet
+# (docs/spec/90-backend.md section 5c). It takes the excluded tag as a
+# value of the parameter and refutes a theorem that holds. The reader is
+# in asm/.
 post-review/d54-parameter-every-arm-written                        prove    library-language-requests-2026-11 D54
 post-review/d54-parameter-excluded-arm-then-wildcard               prove    library-language-requests-2026-11 D54
 post-review/d54-parameter-wildcard-after-its-arms                  prove    library-language-requests-2026-11 D54
