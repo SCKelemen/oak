@@ -232,11 +232,18 @@ func TestCatalogModels(t *testing.T) {
 				t.Errorf("binary%d: the square root of %#x is %#x, and the host's is %#x", f.bits, x, got, want)
 			}
 			for _, y := range edges {
-				// At binary32 the host's binary64 result is exact or
-				// rounds once more to the same value: a sum and a product
-				// of two binary32 values are exact in binary64 but for
-				// their overflow and underflow, which both round alike; a
-				// quotient is not, so it is computed at the width.
+				// At binary32 the host computes the sum and the product
+				// in binary64, and the conversion rounds a second time.
+				// The result is the correctly rounded one all the same: a
+				// product of two values of 24 digits has 48 and is exact
+				// in 53, and a sum rounded to 53 digits and then to 24 is
+				// the sum rounded once, 53 being at least twice 24 and
+				// two more (S. A. Figueroa, "When is double rounding
+				// innocuous?", ACM SIGNUM Newsletter 30(3), 1995,
+				// https://doi.org/10.1145/221332.221334). The square
+				// root above is rounded twice in the same way. The
+				// quotient is computed at the width, as a lane computes
+				// it.
 				sum, times, over := host(x)+host(y), host(x)*host(y), host(x)/host(y)
 				if f.bits == 32 {
 					over = float64(float32(host(x)) / float32(host(y)))

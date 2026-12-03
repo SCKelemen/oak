@@ -269,10 +269,10 @@ The census has a third part for them. The catalog sweep
 (`regressions/catalog/README.md`) holds one generated program for every
 member of both catalogs, and a second for a few. The member stands alone
 in a function of the program, its **kernel**, whose name starts with
-`op`; the rest of the program drives the kernel. Each program is lowered as a case of the corpus
-is, with the same switches, and its forms are read at the same seam. The
-forms the programs emit that a target's list does not hold are that
-target's **catalog list**:
+`op`; the rest of the program drives the kernel. Each program is lowered
+as a case of the corpus is, with the same switches, and its forms are
+read at the same seam. The forms the programs emit that a target's list
+does not hold are that target's **catalog list**:
 
 | File | Target |
 | --- | --- |
@@ -290,7 +290,7 @@ OAK_CENSUS=update go test ./asm/census -run '^TestCatalog$' -count=1
 ```
 
 `TestCatalog` lowers the programs for both targets and holds the forms
-outside the census lists to the catalog lists; it takes about fifteen
+outside the census lists to the catalog lists; it takes about twenty
 seconds and needs no switch, so it runs with the package's other tests,
 and with `OAK_CENSUS=update` it writes the catalog lists. It never writes
 the two lists of the census. `TestCatalogFiles` holds the catalog lists as
@@ -331,11 +331,13 @@ program. A program that is not lowered and is not in the ledger fails
 
 ### When a catalog list changes
 
-- **A form is added.** A member emits a form that neither list of the
+- **A form is added.** A program emits a form that neither list of the
   target has: a member that is new, a lowering the lane learned, a kernel
-  the lane lowers now. Record it and say in the pull request which member
-  emits it. The description of row E3 owes the form an entry, as it owes
-  one to every form of the two lists; `no-entry` says that it has none.
+  the lane lowers now, or the code that drives a kernel, which has forms
+  of its own where the lane lowers it. Record it and say in the pull
+  request which member emits it, or that only the code that drives one
+  does. The description of row E3 owes the form an entry, as it owes one
+  to every form of the two lists; `no-entry` says that it has none.
 - **A form left.** The target's census list holds it now, because the
   library or the corpus call the member (`TestCatalogFiles` says so
   without lowering, once the census lists are written again), or no

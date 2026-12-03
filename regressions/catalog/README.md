@@ -44,10 +44,9 @@ host's arithmetic (`TestCatalogModels`), the ledger to its findings
 checker's catalogs. The third lowers the programs and holds the census's
 catalog lists (`asm/census/README.md`, "The catalogs").
 
-The fourth runs the lanes: seventeen minutes at four jobs on a 16-core
-darwin/arm64 host that was busy with other work, and less on a host it has
-to itself. So it runs on request: without the variable `TestCatalog` is
-skipped.
+The fourth runs the lanes: seven to seventeen minutes at four jobs on a
+16-core darwin/arm64 host, by how busy the host was with other work. So it
+runs on request: without the variable `TestCatalog` is skipped.
 
 | Variable | Effect |
 | --- | --- |
@@ -374,7 +373,11 @@ records.
 
 - **A repair.** The change that makes the lane agree takes its lines out
   of the ledger, and the finding's block out of `findings.txt` when no
-  line cites it. From then on the program guards the repair.
+  line cites it. A repair of the native lane also records the program's
+  line of `lanes.tsv` again, and writes the census's catalog lists again
+  when `go test ./asm/census` asks for it: the census reads a program
+  whole once the lane lowers it whole, and the code that drives a kernel
+  may hold a form of its own. From then on the program guards the repair.
 - **Another change of what a lane has to say.** A kernel the native
   backend lowers now or no longer lowers, a theorem a prover decides now
   or leaves open now. Record it with `update` and say in the pull request,
