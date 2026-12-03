@@ -1,0 +1,14 @@
+# The lanes of the catalog sweep that are known to differ on a member
+# (regressions/catalog/README.md, "The ledger"): the member, the lane, how
+# what the lane does begins, and the block of findings.txt that says what
+# is right. A lane listed here is held to differing in this way: one that
+# agrees, or that differs otherwise, fails the suite. By hand; a repair
+# takes its lines out.
+#
+# member	lane	what the lane does	finding
+simd.load_f32x4	native	the native build refused the program: the checker refuses the lowering of value	native-refuses-an-expanded-vector-load
+simd.load_f64x2	native	the native build refused the program: the checker refuses the lowering of value	native-refuses-an-expanded-vector-load
+simd.load_u16x8	native	the native build refused the program: the checker refuses the lowering of value	native-refuses-an-expanded-vector-load
+simd.load_u32x4	native	the native build refused the program: the checker refuses the lowering of value	native-refuses-an-expanded-vector-load
+simd.load_u64x2	native	the native build refused the program: the checker refuses the lowering of value	native-refuses-an-expanded-vector-load
+simd.load_u8x16	native	the native build refused the program: the checker refuses the lowering of value	native-refuses-an-expanded-vector-load

@@ -1,0 +1,263 @@
+# The members of the simd and arm64 catalogs, as the type checker declares
+# them (typechecker.simdOps, typechecker.arm64Intrinsics), each with its
+# signature (regressions/catalog/README.md). Written by
+#   OAK_REGRESSIONS_CATALOG=update go test ./typechecker -run '^TestLibraryCatalogs$' -count=1
+# and never by hand.
+#
+# library	member	signature
+arm64	clz32	(u32) -> u32
+arm64	clz64	(u64) -> u64
+arm64	cnt32	(u32) -> u32
+arm64	cnt64	(u64) -> u64
+arm64	cnt_u8x16	(simd.U8x16) -> simd.U8x16
+arm64	daifclr_irq	() -> ()
+arm64	daifset_irq	() -> ()
+arm64	dmb_ish	() -> ()
+arm64	dmb_ishld	() -> ()
+arm64	dmb_sy	() -> ()
+arm64	dsb_ish	() -> ()
+arm64	dsb_sy	() -> ()
+arm64	eret	() -> never
+arm64	eret_x0	(u64) -> never
+arm64	isb	() -> ()
+arm64	mmio_read_ro_u16	(arm64.MMIO[u16,read-only]) -> u16
+arm64	mmio_read_ro_u32	(arm64.MMIO[u32,read-only]) -> u32
+arm64	mmio_read_ro_u64	(arm64.MMIO[u64,read-only]) -> u64
+arm64	mmio_read_ro_u8	(arm64.MMIO[u8,read-only]) -> u8
+arm64	mmio_read_rw_u16	(arm64.MMIO[u16,read-write]) -> u16
+arm64	mmio_read_rw_u32	(arm64.MMIO[u32,read-write]) -> u32
+arm64	mmio_read_rw_u64	(arm64.MMIO[u64,read-write]) -> u64
+arm64	mmio_read_rw_u8	(arm64.MMIO[u8,read-write]) -> u8
+arm64	mmio_unsafe_ro_u16	(u64) -> arm64.MMIO[u16,read-only]
+arm64	mmio_unsafe_ro_u32	(u64) -> arm64.MMIO[u32,read-only]
+arm64	mmio_unsafe_ro_u64	(u64) -> arm64.MMIO[u64,read-only]
+arm64	mmio_unsafe_ro_u8	(u64) -> arm64.MMIO[u8,read-only]
+arm64	mmio_unsafe_rw_u16	(u64) -> arm64.MMIO[u16,read-write]
+arm64	mmio_unsafe_rw_u32	(u64) -> arm64.MMIO[u32,read-write]
+arm64	mmio_unsafe_rw_u64	(u64) -> arm64.MMIO[u64,read-write]
+arm64	mmio_unsafe_rw_u8	(u64) -> arm64.MMIO[u8,read-write]
+arm64	mmio_unsafe_wo_u16	(u64) -> arm64.MMIO[u16,write-only]
+arm64	mmio_unsafe_wo_u32	(u64) -> arm64.MMIO[u32,write-only]
+arm64	mmio_unsafe_wo_u64	(u64) -> arm64.MMIO[u64,write-only]
+arm64	mmio_unsafe_wo_u8	(u64) -> arm64.MMIO[u8,write-only]
+arm64	mmio_write_rw_u16	(arm64.MMIO[u16,read-write], u16) -> ()
+arm64	mmio_write_rw_u32	(arm64.MMIO[u32,read-write], u32) -> ()
+arm64	mmio_write_rw_u64	(arm64.MMIO[u64,read-write], u64) -> ()
+arm64	mmio_write_rw_u8	(arm64.MMIO[u8,read-write], u8) -> ()
+arm64	mmio_write_wo_u16	(arm64.MMIO[u16,write-only], u16) -> ()
+arm64	mmio_write_wo_u32	(arm64.MMIO[u32,write-only], u32) -> ()
+arm64	mmio_write_wo_u64	(arm64.MMIO[u64,write-only], u64) -> ()
+arm64	mmio_write_wo_u8	(arm64.MMIO[u8,write-only], u8) -> ()
+arm64	rbit32	(u32) -> u32
+arm64	rbit64	(u64) -> u64
+arm64	read_cntfrq_el0	() -> u64
+arm64	read_cnthctl_el2	() -> u64
+arm64	read_cnthp_ctl_el2	() -> u64
+arm64	read_cnthp_cval_el2	() -> u64
+arm64	read_cntpct_el0	() -> u64
+arm64	read_cntv_ctl_el0	() -> u64
+arm64	read_cntv_cval_el0	() -> u64
+arm64	read_cntvct_el0	() -> u64
+arm64	read_cntvoff_el2	() -> u64
+arm64	read_currentel	() -> u64
+arm64	read_elr_el1	() -> u64
+arm64	read_elr_el2	() -> u64
+arm64	read_esr_el2	() -> u64
+arm64	read_far_el2	() -> u64
+arm64	read_hcr_el2	() -> u64
+arm64	read_hpfar_el2	() -> u64
+arm64	read_mair_el1	() -> u64
+arm64	read_sctlr_el1	() -> u64
+arm64	read_sp_el0	() -> u64
+arm64	read_sp_el1	() -> u64
+arm64	read_spsr_el1	() -> u64
+arm64	read_spsr_el2	() -> u64
+arm64	read_tcr_el1	() -> u64
+arm64	read_ttbr0_el1	() -> u64
+arm64	read_vbar_el1	() -> u64
+arm64	read_vbar_el2	() -> u64
+arm64	read_vtcr_el2	() -> u64
+arm64	read_vttbr_el2	() -> u64
+arm64	rev32	(u32) -> u32
+arm64	rev64	(u64) -> u64
+arm64	rorv32	(u32, u32) -> u32
+arm64	rorv64	(u64, u64) -> u64
+arm64	sev	() -> ()
+arm64	tlbi_vmalls12e1is	() -> ()
+arm64	uaddlv_u8x16	(simd.U8x16) -> u32
+arm64	umaxv_u8x16	(simd.U8x16) -> u8
+arm64	uminv_u8x16	(simd.U8x16) -> u8
+arm64	umulh	(u64, u64) -> u64
+arm64	wfe	() -> ()
+arm64	wfi	() -> ()
+arm64	write_cnthctl_el2	(u64) -> ()
+arm64	write_cnthp_ctl_el2	(u64) -> ()
+arm64	write_cnthp_cval_el2	(u64) -> ()
+arm64	write_cntv_ctl_el0	(u64) -> ()
+arm64	write_cntv_cval_el0	(u64) -> ()
+arm64	write_cntvoff_el2	(u64) -> ()
+arm64	write_elr_el1	(u64) -> ()
+arm64	write_elr_el2	(u64) -> ()
+arm64	write_hcr_el2	(u64) -> ()
+arm64	write_mair_el1	(u64) -> ()
+arm64	write_sctlr_el1	(u64) -> ()
+arm64	write_sp_el0	(u64) -> ()
+arm64	write_sp_el1	(u64) -> ()
+arm64	write_spsr_el1	(u64) -> ()
+arm64	write_spsr_el2	(u64) -> ()
+arm64	write_tcr_el1	(u64) -> ()
+arm64	write_ttbr0_el1	(u64) -> ()
+arm64	write_vbar_el1	(u64) -> ()
+arm64	write_vbar_el2	(u64) -> ()
+arm64	write_vtcr_el2	(u64) -> ()
+arm64	write_vttbr_el2	(u64) -> ()
+simd	abs_f32x4	(simd.F32x4) -> simd.F32x4
+simd	abs_f64x2	(simd.F64x2) -> simd.F64x2
+simd	active_u32	(u32) -> simd.Active
+simd	active_u8	(u32) -> simd.Active
+simd	add_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	add_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	add_f32x4	(simd.F32x4, simd.F32x4) -> simd.F32x4
+simd	add_f64x2	(simd.F64x2, simd.F64x2) -> simd.F64x2
+simd	add_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	add_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	add_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	add_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	all_active_u32	(simd.ScalableU32, simd.Active) -> Bool
+simd	all_active_u8	(simd.ScalableU8, simd.Active) -> Bool
+simd	all_u16x8	(simd.U16x8) -> Bool
+simd	all_u32x4	(simd.U32x4) -> Bool
+simd	all_u64x2	(simd.U64x2) -> Bool
+simd	all_u8x16	(simd.U8x16) -> Bool
+simd	and_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	and_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	and_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	and_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	and_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	and_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	any_active_u32	(simd.ScalableU32, simd.Active) -> Bool
+simd	any_active_u8	(simd.ScalableU8, simd.Active) -> Bool
+simd	any_u16x8	(simd.U16x8) -> Bool
+simd	any_u32x4	(simd.U32x4) -> Bool
+simd	any_u64x2	(simd.U64x2) -> Bool
+simd	any_u8x16	(simd.U8x16) -> Bool
+simd	count	(simd.Active) -> u32
+simd	count_nonzero_active_u32	(simd.ScalableU32, simd.Active) -> u32
+simd	count_nonzero_active_u8	(simd.ScalableU8, simd.Active) -> u32
+simd	ctz_u32	(u32) -> u32
+simd	ctz_u64	(u64) -> u64
+simd	div_f32x4	(simd.F32x4, simd.F32x4) -> simd.F32x4
+simd	div_f64x2	(simd.F64x2, simd.F64x2) -> simd.F64x2
+simd	eq_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	eq_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	eq_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	eq_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	eq_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	eq_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	extract_f32x4	(simd.F32x4, u32) -> f32
+simd	extract_f64x2	(simd.F64x2, u32) -> f64
+simd	fma_f32x4	(simd.F32x4, simd.F32x4, simd.F32x4) -> simd.F32x4
+simd	fma_f64x2	(simd.F64x2, simd.F64x2, simd.F64x2) -> simd.F64x2
+simd	gt_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	gt_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	insert_f32x4	(simd.F32x4, u32, f32) -> simd.F32x4
+simd	insert_f64x2	(simd.F64x2, u32, f64) -> simd.F64x2
+simd	load_active_u32	([]u32, u32, simd.Active) -> simd.ScalableU32
+simd	load_active_u8	([]u8, u32, simd.Active) -> simd.ScalableU8
+simd	load_f32x4	([]f32, u32) -> simd.F32x4
+simd	load_f64x2	([]f64, u32) -> simd.F64x2
+simd	load_masked_active_u32	([]u32, u32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	load_masked_active_u8	([]u8, u32, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	load_u16x8	([]u16, u32) -> simd.U16x8
+simd	load_u32x4	([]u32, u32) -> simd.U32x4
+simd	load_u64x2	([]u64, u32) -> simd.U64x2
+simd	load_u8x16	([]u8, u32) -> simd.U8x16
+simd	lt_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	lt_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	max_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	max_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	max_f32x4	(simd.F32x4, simd.F32x4) -> simd.F32x4
+simd	max_f64x2	(simd.F64x2, simd.F64x2) -> simd.F64x2
+simd	max_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	max_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	max_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	max_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	min_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	min_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	min_f32x4	(simd.F32x4, simd.F32x4) -> simd.F32x4
+simd	min_f64x2	(simd.F64x2, simd.F64x2) -> simd.F64x2
+simd	min_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	min_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	min_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	min_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	movemask_u16x8	(simd.U16x8) -> u32
+simd	movemask_u32x4	(simd.U32x4) -> u32
+simd	movemask_u64x2	(simd.U64x2) -> u32
+simd	movemask_u8x16	(simd.U8x16) -> u32
+simd	mul_f32x4	(simd.F32x4, simd.F32x4) -> simd.F32x4
+simd	mul_f64x2	(simd.F64x2, simd.F64x2) -> simd.F64x2
+simd	ne_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	ne_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	neg_f32x4	(simd.F32x4) -> simd.F32x4
+simd	neg_f64x2	(simd.F64x2) -> simd.F64x2
+simd	or_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	or_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	or_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	or_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	or_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	or_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	popcount_u32	(u32) -> u32
+simd	popcount_u64	(u64) -> u64
+simd	prev_u8x16	(simd.U8x16, simd.U8x16, u32) -> simd.U8x16
+simd	reduce_add_active_u32	(simd.ScalableU32, simd.Active) -> u32
+simd	reduce_add_f32x4	(simd.F32x4) -> f32
+simd	reduce_add_f64x2	(simd.F64x2) -> f64
+simd	select_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	select_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	shr_active_u32	(simd.ScalableU32, u32, simd.Active) -> simd.ScalableU32
+simd	shr_active_u8	(simd.ScalableU8, u32, simd.Active) -> simd.ScalableU8
+simd	shr_u16x8	(simd.U16x8, u32) -> simd.U16x8
+simd	shr_u32x4	(simd.U32x4, u32) -> simd.U32x4
+simd	shr_u64x2	(simd.U64x2, u32) -> simd.U64x2
+simd	shr_u8x16	(simd.U8x16, u32) -> simd.U8x16
+simd	splat_active_u32	(u32, simd.Active) -> simd.ScalableU32
+simd	splat_active_u8	(u8, simd.Active) -> simd.ScalableU8
+simd	splat_f32x4	(f32) -> simd.F32x4
+simd	splat_f64x2	(f64) -> simd.F64x2
+simd	splat_u16x8	(u16) -> simd.U16x8
+simd	splat_u32x4	(u32) -> simd.U32x4
+simd	splat_u64x2	(u64) -> simd.U64x2
+simd	splat_u8x16	(u8) -> simd.U8x16
+simd	sqrt_f32x4	(simd.F32x4) -> simd.F32x4
+simd	sqrt_f64x2	(simd.F64x2) -> simd.F64x2
+simd	store_active_u32	([*]u32, u32, simd.ScalableU32, simd.Active) -> ()
+simd	store_active_u8	([*]u8, u32, simd.ScalableU8, simd.Active) -> ()
+simd	store_f32x4	([*]f32, u32, simd.F32x4) -> ()
+simd	store_f64x2	([*]f64, u32, simd.F64x2) -> ()
+simd	store_masked_active_u32	([*]u32, u32, simd.ScalableU32, simd.ScalableU32, simd.Active) -> ()
+simd	store_masked_active_u8	([*]u8, u32, simd.ScalableU8, simd.ScalableU8, simd.Active) -> ()
+simd	store_u16x8	([*]u16, u32, simd.U16x8) -> ()
+simd	store_u32x4	([*]u32, u32, simd.U32x4) -> ()
+simd	store_u64x2	([*]u64, u32, simd.U64x2) -> ()
+simd	store_u8x16	([*]u8, u32, simd.U8x16) -> ()
+simd	sub_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	sub_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	sub_f32x4	(simd.F32x4, simd.F32x4) -> simd.F32x4
+simd	sub_f64x2	(simd.F64x2, simd.F64x2) -> simd.F64x2
+simd	sub_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	sub_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	sub_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	sub_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	subs_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	subs_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	subs_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	subs_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	subs_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	subs_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	tbl_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16
+simd	xor_active_u32	(simd.ScalableU32, simd.ScalableU32, simd.Active) -> simd.ScalableU32
+simd	xor_active_u8	(simd.ScalableU8, simd.ScalableU8, simd.Active) -> simd.ScalableU8
+simd	xor_u16x8	(simd.U16x8, simd.U16x8) -> simd.U16x8
+simd	xor_u32x4	(simd.U32x4, simd.U32x4) -> simd.U32x4
+simd	xor_u64x2	(simd.U64x2, simd.U64x2) -> simd.U64x2
+simd	xor_u8x16	(simd.U8x16, simd.U8x16) -> simd.U8x16

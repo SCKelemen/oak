@@ -1,0 +1,265 @@
+# What the catalog sweep does with each member of the simd and arm64
+# catalogs (regressions/catalog/README.md): its kind, how many kernels its
+# program has and how many calls of them the program makes, whether the
+# built program is run, and the value the program gives or why it is not
+# run. Written by
+#   OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalogFiles$' -count=1
+# and never by hand.
+#
+# member	kind	kernels	calls	run	value or reason
+arm64.clz32	arm64-instruction-function	1	47	run	0xe357fda5e368106b
+arm64.clz64	arm64-instruction-function	1	79	run	0xb7e0ac8074ddfe0b
+arm64.cnt32	arm64-instruction-function	1	47	run	0x77734d3a36bc909e
+arm64.cnt64	arm64-instruction-function	1	79	run	0x22ed7004964e248e
+arm64.cnt_u8x16	arm64-vector-instruction-function	1	72	run	0xbd6fa5f735df4df5
+arm64.daifclr_irq	arm64-event-control	1	1	not-run	`msr daifclr, #2` changes the interrupt mask, which a user process may do only where its kernel grants it (SCTLR_EL1.UMA): elsewhere the instruction is undefined at EL0
+arm64.daifset_irq	arm64-event-control	1	1	not-run	`msr daifset, #2` changes the interrupt mask, which a user process may do only where its kernel grants it (SCTLR_EL1.UMA): elsewhere the instruction is undefined at EL0
+arm64.dmb_ish	arm64-barrier	1	1	run	0x000000000000002a
+arm64.dmb_ishld	arm64-barrier	1	1	run	0x000000000000002a
+arm64.dmb_sy	arm64-barrier	1	1	run	0x000000000000002a
+arm64.dsb_ish	arm64-barrier	1	1	run	0x000000000000002a
+arm64.dsb_sy	arm64-barrier	1	1	run	0x000000000000002a
+arm64.eret	arm64-control-transfer	1	1	not-run	`eret` is an exception return: it is undefined at EL0, and it does not return
+arm64.eret_x0	arm64-control-transfer	1	1	not-run	`eret` is an exception return: it is undefined at EL0, and it does not return
+arm64.isb	arm64-barrier	1	1	run	0x000000000000002a
+arm64.mmio_read_ro_u16	arm64-mmio-read	1	1	not-run	it reads memory at an address the program makes up, where a user process has no device register
+arm64.mmio_read_ro_u32	arm64-mmio-read	1	1	not-run	it reads memory at an address the program makes up, where a user process has no device register
+arm64.mmio_read_ro_u64	arm64-mmio-read	1	1	not-run	it reads memory at an address the program makes up, where a user process has no device register
+arm64.mmio_read_ro_u8	arm64-mmio-read	1	1	not-run	it reads memory at an address the program makes up, where a user process has no device register
+arm64.mmio_read_rw_u16	arm64-mmio-read	1	1	not-run	it reads memory at an address the program makes up, where a user process has no device register
+arm64.mmio_read_rw_u32	arm64-mmio-read	1	1	not-run	it reads memory at an address the program makes up, where a user process has no device register
+arm64.mmio_read_rw_u64	arm64-mmio-read	1	1	not-run	it reads memory at an address the program makes up, where a user process has no device register
+arm64.mmio_read_rw_u8	arm64-mmio-read	1	1	not-run	it reads memory at an address the program makes up, where a user process has no device register
+arm64.mmio_unsafe_ro_u16	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_ro_u32	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_ro_u64	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_ro_u8	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_rw_u16	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_rw_u32	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_rw_u64	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_rw_u8	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_wo_u16	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_wo_u32	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_wo_u64	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_unsafe_wo_u8	arm64-mmio-construct	1	4	run	0x000000000000002a
+arm64.mmio_write_rw_u16	arm64-mmio-write	1	1	not-run	it writes memory at an address the program makes up, where a user process has no device register
+arm64.mmio_write_rw_u32	arm64-mmio-write	1	1	not-run	it writes memory at an address the program makes up, where a user process has no device register
+arm64.mmio_write_rw_u64	arm64-mmio-write	1	1	not-run	it writes memory at an address the program makes up, where a user process has no device register
+arm64.mmio_write_rw_u8	arm64-mmio-write	1	1	not-run	it writes memory at an address the program makes up, where a user process has no device register
+arm64.mmio_write_wo_u16	arm64-mmio-write	1	1	not-run	it writes memory at an address the program makes up, where a user process has no device register
+arm64.mmio_write_wo_u32	arm64-mmio-write	1	1	not-run	it writes memory at an address the program makes up, where a user process has no device register
+arm64.mmio_write_wo_u64	arm64-mmio-write	1	1	not-run	it writes memory at an address the program makes up, where a user process has no device register
+arm64.mmio_write_wo_u8	arm64-mmio-write	1	1	not-run	it writes memory at an address the program makes up, where a user process has no device register
+arm64.rbit32	arm64-instruction-function	1	47	run	0xc35ef7b76b74836a
+arm64.rbit64	arm64-instruction-function	1	79	run	0x489464b43172f424
+arm64.read_cntfrq_el0	arm64-system-register-read	1	1	not-run	CNTFRQ_EL0 is readable at EL0 only where the kernel grants it (CNTKCTL_EL1), and what it holds is the machine's and not the program's
+arm64.read_cnthctl_el2	arm64-system-register-read	1	1	not-run	CNTHCTL_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_cnthp_ctl_el2	arm64-system-register-read	1	1	not-run	CNTHP_CTL_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_cnthp_cval_el2	arm64-system-register-read	1	1	not-run	CNTHP_CVAL_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_cntpct_el0	arm64-system-register-read	1	1	not-run	CNTPCT_EL0 is readable at EL0 only where the kernel grants it (CNTKCTL_EL1), and what it holds is the machine's and not the program's
+arm64.read_cntv_ctl_el0	arm64-system-register-read	1	1	not-run	CNTV_CTL_EL0 is the virtual timer, which a user process reaches only where its kernel grants it (CNTKCTL_EL1.EL0VTEN): elsewhere the instruction is undefined at EL0, and a write would arm a timer the process does not own
+arm64.read_cntv_cval_el0	arm64-system-register-read	1	1	not-run	CNTV_CVAL_EL0 is the virtual timer, which a user process reaches only where its kernel grants it (CNTKCTL_EL1.EL0VTEN): elsewhere the instruction is undefined at EL0, and a write would arm a timer the process does not own
+arm64.read_cntvct_el0	arm64-system-register-read	1	1	not-run	CNTVCT_EL0 is readable at EL0 only where the kernel grants it (CNTKCTL_EL1), and what it holds is the machine's and not the program's
+arm64.read_cntvoff_el2	arm64-system-register-read	1	1	not-run	CNTVOFF_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_currentel	arm64-system-register-read	1	1	not-run	CurrentEL is not readable at EL0: the instruction is undefined there
+arm64.read_elr_el1	arm64-system-register-read	1	1	not-run	ELR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.read_elr_el2	arm64-system-register-read	1	1	not-run	ELR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_esr_el2	arm64-system-register-read	1	1	not-run	ESR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_far_el2	arm64-system-register-read	1	1	not-run	FAR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_hcr_el2	arm64-system-register-read	1	1	not-run	HCR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_hpfar_el2	arm64-system-register-read	1	1	not-run	HPFAR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_mair_el1	arm64-system-register-read	1	1	not-run	MAIR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.read_sctlr_el1	arm64-system-register-read	1	1	not-run	SCTLR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.read_sp_el0	arm64-system-register-read	1	1	not-run	SP_EL0 is named from EL1 and above: the instruction is undefined at EL0
+arm64.read_sp_el1	arm64-system-register-read	1	1	not-run	SP_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.read_spsr_el1	arm64-system-register-read	1	1	not-run	SPSR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.read_spsr_el2	arm64-system-register-read	1	1	not-run	SPSR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_tcr_el1	arm64-system-register-read	1	1	not-run	TCR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.read_ttbr0_el1	arm64-system-register-read	1	1	not-run	TTBR0_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.read_vbar_el1	arm64-system-register-read	1	1	not-run	VBAR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.read_vbar_el2	arm64-system-register-read	1	1	not-run	VBAR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_vtcr_el2	arm64-system-register-read	1	1	not-run	VTCR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.read_vttbr_el2	arm64-system-register-read	1	1	not-run	VTTBR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.rev32	arm64-instruction-function	1	47	run	0x714c1fcb8e2359c3
+arm64.rev64	arm64-instruction-function	1	79	run	0xa008872a7d0be87f
+arm64.rorv32	arm64-instruction-function	1	54	run	0x667d99554b6ea8e5
+arm64.rorv64	arm64-instruction-function	1	54	run	0xf4b4a2463120ecbc
+arm64.sev	arm64-event-control	1	1	run	0x000000000000002a
+arm64.tlbi_vmalls12e1is	arm64-translation-maintenance	1	1	not-run	`tlbi vmalls12e1is` invalidates translations of another exception level: it is an instruction of EL2, undefined at EL0
+arm64.uaddlv_u8x16	arm64-vector-instruction-function	1	72	run	0x7a08cf8396f3361d
+arm64.umaxv_u8x16	arm64-vector-instruction-function	1	72	run	0xffc812b40547db19
+arm64.uminv_u8x16	arm64-vector-instruction-function	1	72	run	0xfb00a1828d6ff35d
+arm64.umulh	arm64-instruction-function	1	105	run	0x0de2389bed542366
+arm64.wfe	arm64-event-control	1	1	not-run	`wfe` suspends the processor until an interrupt or an event, and whether a user process may execute it is its kernel's choice (SCTLR_EL1.nTWI, nTWE)
+arm64.wfi	arm64-event-control	1	1	not-run	`wfi` suspends the processor until an interrupt or an event, and whether a user process may execute it is its kernel's choice (SCTLR_EL1.nTWI, nTWE)
+arm64.write_cnthctl_el2	arm64-system-register-write	1	1	not-run	CNTHCTL_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_cnthp_ctl_el2	arm64-system-register-write	1	1	not-run	CNTHP_CTL_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_cnthp_cval_el2	arm64-system-register-write	1	1	not-run	CNTHP_CVAL_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_cntv_ctl_el0	arm64-system-register-write	1	1	not-run	CNTV_CTL_EL0 is the virtual timer, which a user process reaches only where its kernel grants it (CNTKCTL_EL1.EL0VTEN): elsewhere the instruction is undefined at EL0, and a write would arm a timer the process does not own
+arm64.write_cntv_cval_el0	arm64-system-register-write	1	1	not-run	CNTV_CVAL_EL0 is the virtual timer, which a user process reaches only where its kernel grants it (CNTKCTL_EL1.EL0VTEN): elsewhere the instruction is undefined at EL0, and a write would arm a timer the process does not own
+arm64.write_cntvoff_el2	arm64-system-register-write	1	1	not-run	CNTVOFF_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_elr_el1	arm64-system-register-write	1	1	not-run	ELR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.write_elr_el2	arm64-system-register-write	1	1	not-run	ELR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_hcr_el2	arm64-system-register-write	1	1	not-run	HCR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_mair_el1	arm64-system-register-write	1	1	not-run	MAIR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.write_sctlr_el1	arm64-system-register-write	1	1	not-run	SCTLR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.write_sp_el0	arm64-system-register-write	1	1	not-run	SP_EL0 is named from EL1 and above: the instruction is undefined at EL0
+arm64.write_sp_el1	arm64-system-register-write	1	1	not-run	SP_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.write_spsr_el1	arm64-system-register-write	1	1	not-run	SPSR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.write_spsr_el2	arm64-system-register-write	1	1	not-run	SPSR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_tcr_el1	arm64-system-register-write	1	1	not-run	TCR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.write_ttbr0_el1	arm64-system-register-write	1	1	not-run	TTBR0_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.write_vbar_el1	arm64-system-register-write	1	1	not-run	VBAR_EL1 is a register of EL1: the instruction is undefined at EL0
+arm64.write_vbar_el2	arm64-system-register-write	1	1	not-run	VBAR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_vtcr_el2	arm64-system-register-write	1	1	not-run	VTCR_EL2 is a register of EL2: the instruction is undefined at EL0
+arm64.write_vttbr_el2	arm64-system-register-write	1	1	not-run	VTTBR_EL2 is a register of EL2: the instruction is undefined at EL0
+simd.abs_f32x4	simd-fixed-float	1	32	run	0x39732702b5438355
+simd.abs_f64x2	simd-fixed-float	1	30	run	0xb8b24fe026b02bad
+simd.active_u32	simd-scalable	1	5	run	0x3378e3d0c52edfaf
+simd.active_u8	simd-scalable	1	17	run	0x1ada35471726c09f
+simd.add_active_u32	simd-scalable	1	205	run	0x306a8e1337af24fe
+simd.add_active_u8	simd-scalable	1	115	run	0xc871fd02d5893488
+simd.add_f32x4	simd-fixed-float	1	64	run	0x9153ae5ce6939fd4
+simd.add_f64x2	simd-fixed-float	1	128	run	0x1066489104b39fd4
+simd.add_u16x8	simd-fixed-integer	1	29	run	0x99cf88fff3f503a9
+simd.add_u32x4	simd-fixed-integer	1	41	run	0x34cb375bb688f061
+simd.add_u64x2	simd-fixed-integer	1	66	run	0x83010f0ce648fa19
+simd.add_u8x16	simd-fixed-integer	1	23	run	0x62efc94de288903b
+simd.all_active_u32	simd-scalable	1	120	run	0xcc498bf5a2d29fdb
+simd.all_active_u8	simd-scalable	1	360	run	0x2de58825d70f94cd
+simd.all_u16x8	simd-fixed-integer	1	40	run	0x3413cef6907a22c0
+simd.all_u32x4	simd-fixed-integer	1	24	run	0x622bd2d0ad859ec2
+simd.all_u64x2	simd-fixed-integer	1	17	run	0x6934dde33e44171c
+simd.all_u8x16	simd-fixed-integer	1	72	run	0x85f9c6383abb82c0
+simd.and_active_u32	simd-scalable	1	205	run	0x5ac122ee07003042
+simd.and_active_u8	simd-scalable	1	115	run	0x024a6b1d8ba69b58
+simd.and_u16x8	simd-fixed-integer	1	29	run	0xe2d2ea170060e74c
+simd.and_u32x4	simd-fixed-integer	1	41	run	0x0bcfdc2697cabbc4
+simd.and_u64x2	simd-fixed-integer	1	66	run	0x557ce55368204370
+simd.and_u8x16	simd-fixed-integer	1	23	run	0xb4b2dac8daa017cf
+simd.any_active_u32	simd-scalable	1	120	run	0x69c7f72a76ba66f1
+simd.any_active_u8	simd-scalable	1	360	run	0x0ecfb849c07333d5
+simd.any_u16x8	simd-fixed-integer	1	40	run	0x8f28429964f4b3fc
+simd.any_u32x4	simd-fixed-integer	1	24	run	0x994bd2cf3b1a6d0c
+simd.any_u64x2	simd-fixed-integer	1	17	run	0xa4b7fb31beedb3af
+simd.any_u8x16	simd-fixed-integer	1	72	run	0xbc7b2a1fd110f5dc
+simd.count	simd-scalable	2	22	run	0xde3f9a24c766b7e5
+simd.count_nonzero_active_u32	simd-scalable	1	160	run	0x825b9c40e44c0ec2
+simd.count_nonzero_active_u8	simd-scalable	1	400	run	0x787fd7c848392a1e
+simd.ctz_u32	simd-mask-scalar	1	47	run	0x198e01217b70d525
+simd.ctz_u64	simd-mask-scalar	1	79	run	0x2ca7847066036e65
+simd.div_f32x4	simd-fixed-float	1	64	run	0xf111b9d05da12b47
+simd.div_f64x2	simd-fixed-float	1	128	run	0x175b8f10229f5143
+simd.eq_active_u32	simd-scalable	1	205	run	0x2caf147f9941ae2c
+simd.eq_active_u8	simd-scalable	1	115	run	0x79fddc143c5206ca
+simd.eq_u16x8	simd-fixed-integer	1	29	run	0xf95e5130bcce6b54
+simd.eq_u32x4	simd-fixed-integer	1	41	run	0x24e4dd39c045bdfb
+simd.eq_u64x2	simd-fixed-integer	1	66	run	0xbc3e29bf403c5d03
+simd.eq_u8x16	simd-fixed-integer	1	23	run	0x36d8013d66ff6059
+simd.extract_f32x4	simd-fixed-float	5	256	run	0xea7441e251df38d5
+simd.extract_f64x2	simd-fixed-float	3	120	run	0x7a474ee3521d60f5
+simd.fma_f32x4	simd-fixed-float	1	57	run	0x5246e49c352ba61a
+simd.fma_f64x2	simd-fixed-float	1	114	run	0x78ec98a1d58ba61a
+simd.gt_active_u32	simd-scalable	1	205	run	0x98704dfa19ed1adc
+simd.gt_active_u8	simd-scalable	1	115	run	0x9acbef3886d22535
+simd.insert_f32x4	simd-fixed-float	5	256	run	0x6d805ddfb6c30c75
+simd.insert_f64x2	simd-fixed-float	3	120	run	0xabfd5b4ad1b90ced
+simd.load_active_u32	simd-scalable	1	20	run	0x45f04c2abe892b6d
+simd.load_active_u8	simd-scalable	1	20	run	0xf9961b3e82dba7f6
+simd.load_f32x4	simd-fixed-float	1	4	run	0x948d007cdd58a1c0
+simd.load_f64x2	simd-fixed-float	1	4	run	0xb029c3675ffd7d13
+simd.load_masked_active_u32	simd-scalable	1	40	run	0xe115fd5d4e3b753c
+simd.load_masked_active_u8	simd-scalable	1	40	run	0xcebb2593f8e6a73f
+simd.load_u16x8	simd-fixed-integer	1	4	run	0xa3202ea88d2436ac
+simd.load_u32x4	simd-fixed-integer	1	4	run	0x46dba1c473839ae8
+simd.load_u64x2	simd-fixed-integer	1	4	run	0xc660c3b4d229f7e5
+simd.load_u8x16	simd-fixed-integer	1	4	run	0xf80a2b8769516efd
+simd.lt_active_u32	simd-scalable	1	205	run	0x26fe601bed96badd
+simd.lt_active_u8	simd-scalable	1	115	run	0x91e466b31bd42ad4
+simd.max_active_u32	simd-scalable	1	205	run	0xcd1e48677972c4f0
+simd.max_active_u8	simd-scalable	1	115	run	0xabf3308d65c5fd6f
+simd.max_f32x4	simd-fixed-float	1	64	run	0x297747c204bb245f
+simd.max_f64x2	simd-fixed-float	1	128	run	0x82dd501aeebb245f
+simd.max_u16x8	simd-fixed-integer	1	29	run	0x661fbdf28aaac500
+simd.max_u32x4	simd-fixed-integer	1	41	run	0x035c37bd1a793bc4
+simd.max_u64x2	simd-fixed-integer	1	66	run	0x827f4f4a95e7ec2c
+simd.max_u8x16	simd-fixed-integer	1	23	run	0xec4e6d254931390b
+simd.min_active_u32	simd-scalable	1	205	run	0x96b9d8fa1b00836d
+simd.min_active_u8	simd-scalable	1	115	run	0xc1c1fae5a0e7087c
+simd.min_f32x4	simd-fixed-float	1	64	run	0x3908571a077cd243
+simd.min_f64x2	simd-fixed-float	1	128	run	0xbd522defccfcd243
+simd.min_u16x8	simd-fixed-integer	1	29	run	0xfae5349c0ba1a432
+simd.min_u32x4	simd-fixed-integer	1	41	run	0xfa89174d6ab055c2
+simd.min_u64x2	simd-fixed-integer	1	66	run	0x13049cf79d65ac3a
+simd.min_u8x16	simd-fixed-integer	1	23	run	0xa07c1a731bed03c5
+simd.movemask_u16x8	simd-fixed-integer	1	40	run	0xd0aa6e3a66e49ef0
+simd.movemask_u32x4	simd-fixed-integer	1	24	run	0x1dd887f4d3e92690
+simd.movemask_u64x2	simd-fixed-integer	1	17	run	0xc39c890d337b3975
+simd.movemask_u8x16	simd-fixed-integer	1	72	run	0xe5bd39e326db78b0
+simd.mul_f32x4	simd-fixed-float	1	64	run	0xc3523811c093b64d
+simd.mul_f64x2	simd-fixed-float	1	128	run	0xb12ade3c7113b64d
+simd.ne_active_u32	simd-scalable	1	205	run	0x84b55ec81919567c
+simd.ne_active_u8	simd-scalable	1	115	run	0x392cc5e2475697bc
+simd.neg_f32x4	simd-fixed-float	1	32	run	0x155241c5b5438355
+simd.neg_f64x2	simd-fixed-float	1	30	run	0xb8b24fe026b02bad
+simd.or_active_u32	simd-scalable	1	205	run	0x4c59cff06e66790f
+simd.or_active_u8	simd-scalable	1	115	run	0xa3e564eed236569f
+simd.or_u16x8	simd-fixed-integer	1	29	run	0xad5abf18085eaa3a
+simd.or_u32x4	simd-fixed-integer	1	41	run	0x9ee41d2b3b2e26de
+simd.or_u64x2	simd-fixed-integer	1	66	run	0x67690cf36290e7b2
+simd.or_u8x16	simd-fixed-integer	1	23	run	0x258c02b933baabb1
+simd.popcount_u32	simd-mask-scalar	1	47	run	0x77734d3a36bc909e
+simd.popcount_u64	simd-mask-scalar	1	79	run	0x22ed7004964e248e
+simd.prev_u8x16	simd-fixed-integer	6	30	run	0x0eaaf005e7b97395
+simd.reduce_add_active_u32	simd-scalable	1	120	run	0x77d2109babf60927
+simd.reduce_add_f32x4	simd-fixed-float	1	77	run	0x2043a4466027a942
+simd.reduce_add_f64x2	simd-fixed-float	1	134	run	0xc68b5b96d34082aa
+simd.select_active_u32	simd-scalable	1	40	run	0xe371a63e5ec47b19
+simd.select_active_u8	simd-scalable	1	40	run	0xd0a9d4230fbf77a9
+simd.shr_active_u32	simd-scalable	1	120	run	0x204274ac04e2d6bd
+simd.shr_active_u8	simd-scalable	1	360	run	0xa885dad7e2256948
+simd.shr_u16x8	simd-fixed-integer	5	320	run	0xa4cd6a928fa5d405
+simd.shr_u32x4	simd-fixed-integer	5	192	run	0x8aef0fb7aec00395
+simd.shr_u64x2	simd-fixed-integer	5	136	run	0x4aaff8eeecb86abd
+simd.shr_u8x16	simd-fixed-integer	5	576	run	0x7bad349282c6bf61
+simd.splat_active_u32	simd-scalable	1	50	run	0x444ea20ff7964ed1
+simd.splat_active_u8	simd-scalable	1	50	run	0x150fe56b61a7d81b
+simd.splat_f32x4	simd-fixed-float	1	30	run	0xf565b2920d7bf48d
+simd.splat_f64x2	simd-fixed-float	1	30	run	0xb5b837c85cbb11e5
+simd.splat_u16x8	simd-fixed-integer	1	10	run	0xc7f87df36e0a074d
+simd.splat_u32x4	simd-fixed-integer	1	10	run	0x67d230f6ec2c9261
+simd.splat_u64x2	simd-fixed-integer	1	10	run	0xca40cae795009c77
+simd.splat_u8x16	simd-fixed-integer	1	10	run	0x1cdc8815c7046995
+simd.sqrt_f32x4	simd-fixed-float	1	32	run	0x29b513cb462f70f5
+simd.sqrt_f64x2	simd-fixed-float	1	30	run	0xf0fc217fd8d97a2d
+simd.store_active_u32	simd-scalable	1	20	run	0x8fe7902dbe3f929f
+simd.store_active_u8	simd-scalable	1	20	run	0x41d8d6efbf45c29f
+simd.store_f32x4	simd-fixed-float	1	4	run	0x08c7be1a7ed09c5c
+simd.store_f64x2	simd-fixed-float	1	4	run	0x5b5bdb7f505adda1
+simd.store_masked_active_u32	simd-scalable	1	40	run	0xde2e0120780e01e0
+simd.store_masked_active_u8	simd-scalable	1	40	run	0xdf931d5423d158ff
+simd.store_u16x8	simd-fixed-integer	1	4	run	0x3464284a1ba26c6a
+simd.store_u32x4	simd-fixed-integer	1	4	run	0x734f9122045d9c64
+simd.store_u64x2	simd-fixed-integer	1	4	run	0x6f092e4cbd273b35
+simd.store_u8x16	simd-fixed-integer	1	4	run	0x93de53a416338673
+simd.sub_active_u32	simd-scalable	1	205	run	0xf1b44ef5e4554206
+simd.sub_active_u8	simd-scalable	1	115	run	0xff8e0aeeaf55d5d0
+simd.sub_f32x4	simd-fixed-float	1	64	run	0x6680701d08f50001
+simd.sub_f64x2	simd-fixed-float	1	128	run	0x2956971efab50001
+simd.sub_u16x8	simd-fixed-integer	1	29	run	0xeb366eaff7acfd35
+simd.sub_u32x4	simd-fixed-integer	1	41	run	0x4e8700712b400be9
+simd.sub_u64x2	simd-fixed-integer	1	66	run	0xee0c36e3cdc78491
+simd.sub_u8x16	simd-fixed-integer	1	23	run	0xa98dbddc769d3e47
+simd.subs_active_u32	simd-scalable	1	205	run	0xbac036874074c428
+simd.subs_active_u8	simd-scalable	1	115	run	0x46cd4c545f848905
+simd.subs_u16x8	simd-fixed-integer	1	29	run	0x94858413ddf0a42c
+simd.subs_u32x4	simd-fixed-integer	1	41	run	0x207f4f74f8015a14
+simd.subs_u64x2	simd-fixed-integer	1	66	run	0xde9479aa62f0e000
+simd.subs_u8x16	simd-fixed-integer	1	23	run	0x476c64550d9c6925
+simd.tbl_u8x16	simd-fixed-integer	1	24	run	0x421fc0fc036c7d8d
+simd.xor_active_u32	simd-scalable	1	205	run	0xf21dca19b102f1a4
+simd.xor_active_u8	simd-scalable	1	115	run	0x588c04d71d9ecb22
+simd.xor_u16x8	simd-fixed-integer	1	29	run	0xaf00aa5af0d44f3b
+simd.xor_u32x4	simd-fixed-integer	1	41	run	0xaa86a0db4a5c13bb
+simd.xor_u64x2	simd-fixed-integer	1	66	run	0xb13ae6bd4684df5b
+simd.xor_u8x16	simd-fixed-integer	1	23	run	0xb63e961da9745717
