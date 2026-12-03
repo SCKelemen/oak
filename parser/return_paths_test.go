@@ -63,10 +63,10 @@ var forkedRows = []struct {
 // TestConditionalsOfTwoPathsCostTheBody: a body of n conditionals with two
 // paths that go on is lowered to a tree that grows with it, and what its
 // conditionals copy is at most the body over again. Copied without a
-// bound, 16 of them took a second and 18 passed 4 GB; the 800 here are
+// bound, 16 of them took a second and 18 passed 4 GB; the 1,600 here are
 // lowered at all only because they are joined.
 func TestConditionalsOfTwoPathsCostTheBody(t *testing.T) {
-	const small, large = 200, 800
+	const small, large = 400, 1600
 	for _, row := range forkedRows {
 		t.Run(row.name, func(t *testing.T) {
 			few := lowerCounted(t, forked(row.signature, row.tail, small, row.line))
@@ -84,6 +84,13 @@ func TestConditionalsOfTwoPathsCostTheBody(t *testing.T) {
 			if 10*many.copied > 45*few.copied {
 				t.Errorf("%d nodes copied for %d conditionals and %d for %d: more than 4.5 times as many for four times the body",
 					few.copied, small, many.copied, large)
+			}
+			// The bytes too: a list of the statements after a conditional,
+			// made for each conditional, is no node and is the square of
+			// the body all the same.
+			if 10*many.allocated > 45*few.allocated {
+				t.Errorf("%d bytes allocated for %d conditionals and %d for %d: more than 4.5 times as many for four times the body",
+					few.allocated, small, many.allocated, large)
 			}
 			// The statements as written, copied once before they are
 			// moved, and the copies for a second path, which are at most

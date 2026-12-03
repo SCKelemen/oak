@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -87,9 +88,10 @@ func (row returnRow) source(n int) string {
 
 // loweredWork is what lowering the returns of one source cost and made.
 type loweredWork struct {
-	copied uint64 // nodes the lowering copied
-	nodes  int    // nodes of the tree the parser returned
-	text   string // the lowered body, as the tree prints it
+	copied    uint64 // nodes the lowering copied
+	allocated uint64 // bytes the parser allocated
+	nodes     int    // nodes of the tree the parser returned
+	text      string // the lowered body, as the tree prints it
 }
 
 // lowerCounted parses a source and returns what its lowering copied. The
@@ -97,12 +99,15 @@ type loweredWork struct {
 func lowerCounted(t *testing.T, input string) loweredWork {
 	t.Helper()
 	before := stats.ReturnCopies.Load()
+	var start, end runtime.MemStats
+	runtime.ReadMemStats(&start)
 	p := New(layout.New(scanner.New(input)))
 	program := p.ParseProgram()
+	runtime.ReadMemStats(&end)
 	if diagnostics := p.Diagnostics(); len(diagnostics) != 0 {
 		t.Fatalf("the source raises:%s", firstDiagnostics(diagnostics))
 	}
-	work := loweredWork{copied: stats.ReturnCopies.Load() - before, nodes: countNodes(program)}
+	work := loweredWork{copied: stats.ReturnCopies.Load() - before, allocated: end.TotalAlloc - start.TotalAlloc, nodes: countNodes(program)}
 	switch last := program.Statements[len(program.Statements)-1].(type) {
 	case *ast.FunctionStatement:
 		work.text = last.Body.String()
@@ -142,6 +147,10 @@ func TestReturnsCopyNoMoreThanTheBody(t *testing.T) {
 			if 10*many.nodes > 45*few.nodes {
 				t.Errorf("a tree of %d nodes for %d returns and of %d for %d: more than 4.5 times as large for four times the body",
 					few.nodes, small, many.nodes, large)
+			}
+			if 10*many.allocated > 45*few.allocated {
+				t.Errorf("%d bytes allocated for %d returns and %d for %d: more than 4.5 times as many for four times the body",
+					few.allocated, small, many.allocated, large)
 			}
 			// One copy of the body at most: the statements after the
 			// first return, copied before they are moved. The count is of

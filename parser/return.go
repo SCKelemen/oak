@@ -498,7 +498,14 @@ func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Stat
 			if !owned {
 				rest = lr.copyStatements(rest)
 			}
-			rest = append(rest, k...)
+			// Where nothing of the block follows the statement, what
+			// follows the block is the rest as it is: a list of it made
+			// for each block of a row was the square of the row.
+			if len(rest) == 0 {
+				rest = k
+			} else {
+				rest = append(rest, k...)
+			}
 			lr.nestInStatement(stmt, rest, owned)
 			// A bare block that held a return is now the value of this
 			// block (return_blocks.go).

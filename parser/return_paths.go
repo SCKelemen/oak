@@ -131,11 +131,12 @@ func (lr *returnLowering) joinArms(e *ast.MatchExpression, k []ast.Statement, sl
 	lr.joinExit = outer
 	// The test is a guard clause like any other: k goes into its arm that
 	// goes on, and where this conditional stands in one that is joined
-	// itself, the test saves nothing more and that one's test follows.
-	tail := &ast.BlockStatement{Token: e.Token, Statements: append([]ast.Statement{lr.propagatedReturn(e.Token)}, k...)}
-	lr.nestBlock(tail, nil, true)
-	joined := append([]ast.Statement{&ast.ExpressionStatement{Token: e.Token, Expression: e}}, tail.Statements...)
-	*slot = returnValueBlock(e.Token, joined...)
+	// itself, the test saves nothing more and that one's test follows. k
+	// is handed to the test as it is: a list of the test and k, made for
+	// each conditional of a body, was the square of the body in entries.
+	test := lr.propagatedReturn(e.Token)
+	lr.nestInStatement(test, k, true)
+	*slot = returnValueBlock(e.Token, &ast.ExpressionStatement{Token: e.Token, Expression: e}, test)
 }
 
 // nodeCount counts the nodes of syntax as the cloner counts the ones it
