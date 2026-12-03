@@ -484,12 +484,15 @@ its negation. The fifteen scalar members are in both.
   shift at the lane width, `prev` past sixteen, a lane index past the last
   lane, a register made from an address that is not aligned: each traps,
   and a program has one value, so none of them is a row. They were run by
-  hand when the suite was written, 116 programs: every compiled lane
-  traps, the interpreter stops with its error, and both provers leave the
-  theorems open, on every one that the native lane builds.
+  hand, 112 programs: every compiled lane traps, the interpreter stops
+  with its error, and both provers leave the theorems open. The native
+  build takes every one of them since the repair of a vector load through
+  a view of an owned array (#1334): it lowers the kernel of the 36 that
+  load or store a fixed vector, which trap as the C lane's do, and leaves
+  the kernel of the others to the C backend.
 - **An extent past the capacity.** How many lanes an extent asked for
   beyond the portable capacity has is the realization's. On this host it
-  is sixteen and four on every lane.
+  is sixteen and four on every lane, in four programs run by hand.
 - **A law for every member.** A program's theorems are closed, and a
   prover settles them by evaluating. The laws with a parameter ("The
   laws") are written by hand, for the members a short theorem states.
