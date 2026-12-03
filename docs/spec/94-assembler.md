@@ -8633,6 +8633,40 @@ variant without a payload leaves are mismatches) and
 `compiler/e2e_native_union_span_test.go`. The verdict cache's namespace
 moved (30).
 
+**A variant an instance excludes (2026-12-03).** The decision is over
+well-typed inputs: a tag parameter is one of its variants' tags
+(`recordTagDomains`, `domainCondition`, `inDomain`, and the theorem
+decider's `tagsNameVariants`). An instance of an indexed sum type has
+variants no value of it is (`Flag` in `Expr[i64]`, with
+`Flag: Bool => Expr[Bool]`; `30-adts-patterns.md` §9), and the readers
+counted their tags as values. A match that omits the excluded arm is
+exhaustive and its lowering traps at that tag, so the verifier refused
+the build ("the machine traps where Oak yields a value"), and the theorem
+decider refuted a theorem that holds with the excluded tag as its
+counterexample.
+
+The checker marks such a variant on the instance's declaration
+(`ast.ADTVariant.Excluded`, `90-backend.md` §5c), and both readers now
+leave a marked variant's tag, and the inputs under its payload, out of
+the domain. The variant keeps its tag and its place in the layout. An
+instance every variant of which is excluded has no value, and no input is
+inside its domain. A variant that is not marked stays in: where the
+checker has not decided, the variant is a possible value.
+
+This is an assumption of the decision, as the tag domain is, and it is
+the typing rule of the source. What makes it true is stated in
+`90-backend.md` §5c: storage whose zero value would be an excluded
+variant is refused (`OAK-T0303`), and the C caller of an exported
+function is trusted to pass a value of the parameter's type, as it is
+trusted with the tag of any sum type (`92-ffi.md` §2.3). That last trust
+is not checked by anything.
+
+Pinned by `asm/excluded_variant_test.go` (the domain, its condition and
+the theorem hypothesis at each tag, with none, one, the first and every
+variant excluded) and by the `d54-*` cases of `regressions/cases/
+post-review`: seven `prove` lines left the ledger and twenty cases gained
+a `native` line. The verdict cache's namespace moved (31).
+
 **Bounds on what is laid out (2026-12-02).** The lane's work on an array
 grows with the array where it writes the whole of it, and those places had
 no bound. Each has one now, a named constant of `nativegen` that is checked
