@@ -265,8 +265,19 @@ func libraryProgramOf(kind string, m libraryMember, shape string) libraryProgram
 			fmt.Sprintf("  y = %s", m.call(lib, "y")), "  i = i + u32(1)", "}", "y"})
 		lines = join(lines, m.receiverDeclarations(shape), function(body))
 	case "global":
+		// A binding of a sum type is written without an initializer. Its
+		// value is then the first variant, which is the one the call
+		// needs, and a variant is no constant initializer: the compiled
+		// lanes run none before main, so a compilation held to what the
+		// code generator lowers refuses `arm64: Arm = Arm.Big` (OAK-T0501,
+		// docs/spec/60-effects-allocation.md section 10a), where the
+		// checker used to warn and only the code generator refused.
+		binding := fmt.Sprintf("%s: %s = %s", lib, t, m.receiverValue(shape, true))
+		if shape == "sum" {
+			binding = fmt.Sprintf("%s: %s", lib, t)
+		}
 		lines = join(lines, m.receiverDeclarations(shape), []string{"",
-			fmt.Sprintf("%s: %s = %s", lib, t, m.receiverValue(shape, true)), "",
+			binding, "",
 			fmt.Sprintf("f: (x: u32): u32 = %s", m.call(lib, "x"))})
 		p.library = 0
 	case "function", "bodyfunction":

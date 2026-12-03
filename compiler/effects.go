@@ -91,10 +91,6 @@ type effectFacts struct {
 	// typed: a generic function as the package declares it, which is
 	// checked only as its instances (collectDeclaredEffectFacts).
 	asDeclared bool
-	// untyped are the calls of the body that stand in a generic function
-	// declared there, which the checker has not typed either
-	// (noteUntypedCalls).
-	untyped map[*ast.InvocationExpression]bool
 }
 
 // effectBinding is one binding of a function value in scope, innermost
@@ -661,7 +657,7 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 		if param := rowedParameter(v.Parameters); param != "" {
 			return nil, fmt.Sprintf("the function literal takes the function value %s under an effect row, which is checked only where the literal is called directly", param), nil
 		}
-		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows, asDeclared: own.asDeclared, untyped: own.untyped}
+		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows, asDeclared: own.asDeclared}
 		collectBodyFacts(lit, v.Body, functions)
 		return closureFrom("the function literal", lit, facts)
 	}
@@ -906,6 +902,13 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 					return true
 				}
 				scope = scope.bind(n.Name.Value, nil, false)
+				if typechecker.DeclaresTemplate(n) {
+					// A template is not read: no body runs it as it is
+					// declared (templateOfBody). Its name stays bound, so
+					// that a call of the name which no instance took is a
+					// call the analysis knows nothing of.
+					return false
+				}
 				walk(reflect.ValueOf(n.Body), effectParameters(scope, n.Parameters, false))
 				return false
 			case *ast.MatchArm:
@@ -953,14 +956,39 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 	return uses
 }
 
+// templateOfBody reports a template declared inside a body: a generic
+// function, or a function with an extensible-record parameter. The
+// analysis does not read it. Effects are judged after specialization, over
+// the concrete call graph (docs/spec/60-effects-allocation.md section 2):
+// a template is never checked or emitted as it is declared, and each
+// specialization is a function of its own that carries the template's
+// clauses (docs/spec/20-types.md section 11.2). A template of the package
+// is gone from the checked program. One declared inside a body stays there
+// beside its instances, and no lane lowers it: what its declaration calls
+// is performed by an instance, where one is made, and by nothing where
+// none is. An instance that reads nothing of the body is a function of the
+// program and a node of the call graph; one that reads the body is a
+// function declared in the body, and is read with it like any other.
+//
+// The declaration was read with the body around it, by the spelling of
+// what it calls, since no checker types it: a barrier in a template that
+// nothing instantiates was charged to the function around it, which
+// declared `effects { }` and was refused for an effect no lane performs.
+func templateOfBody(node any) bool {
+	fn, declared := node.(*ast.FunctionStatement)
+	return declared && typechecker.DeclaresTemplate(fn)
+}
+
 // collectBodyFacts walks one body for direct callees and calls through values.
 func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.FunctionStatement) {
 	seen := map[string]bool{}
-	f.noteUntypedCalls(body)
-	walkNodes(body, func(n ast.Node) {
+	walkSyntax(reflect.ValueOf(body), func(n any) bool {
+		if templateOfBody(n) {
+			return false
+		}
 		inv, ok := n.(*ast.InvocationExpression)
 		if !ok {
-			return
+			return true
 		}
 		// Generic foreign borrows construct views/spans, not calls through
 		// function values. The walker still visits their pointer and count
@@ -970,13 +998,13 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		// through an element of a field named `borrow`, under a binding
 		// named `c`, is written the same way and is a call through a value.
 		if member, _, borrow := typechecker.ForeignBorrowCall(inv); borrow && (member == "borrow" || member == "borrow_mut") && f.callsLibrary(inv) {
-			return
+			return true
 		}
 		if id, ok := inv.Function.(*ast.Identifier); ok {
 			// A builtin the semantic IR gives an effect, the atomic
 			// family, performs it.
 			if f.callsBuiltin(inv, id, functions) && f.perform("", id.Value) {
-				return
+				return true
 			}
 			if row, local := f.localRows[id]; local {
 				if row == nil {
@@ -987,7 +1015,7 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 						f.carried[key] = id.Value
 					}
 				}
-				return
+				return true
 			}
 		}
 		if name := effectCallee(inv); name != "" {
@@ -1000,7 +1028,7 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 				f.unknownSites = append(f.unknownSites, "the method "+name)
 			}
 			// Plain builtins and conversions (assert, span, u32, ...) carry no effect.
-			return
+			return true
 		}
 		switch callee := inv.Function.(type) {
 		case *ast.IndexExpression:
@@ -1013,7 +1041,7 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 				if member, isMember := callee.Index.(*ast.Identifier); isMember {
 					f.perform(base.Value, member.Value)
 				}
-				return
+				return true
 			}
 			f.unknownSites = append(f.unknownSites, "a call through a value at "+inv.Token.Literal)
 		case *ast.FunctionLiteral:
@@ -1021,6 +1049,7 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		default:
 			f.unknownSites = append(f.unknownSites, "a call through a function value")
 		}
+		return true
 	})
 	sort.Strings(f.callees)
 }
@@ -1056,35 +1085,11 @@ func (f *effectFacts) callsBuiltin(inv *ast.InvocationExpression, id *ast.Identi
 // machine's, and `c.borrow[0](x)` under a binding named `c` is a call
 // through a value, whose effects are not known. Only a declaration the
 // checker has not typed is read by the name: a generic function of the
-// package (collectDeclaredEffectFacts), and one declared in the body
-// (noteUntypedCalls).
+// package, for the summary of its public surface
+// (collectDeclaredEffectFacts). A template declared in a body is not typed
+// either, and is not read at all (templateOfBody).
 func (f *effectFacts) callsLibrary(inv *ast.InvocationExpression) bool {
-	return inv.CheckedBinding == ast.CallLibrary || (f.asDeclared || f.untyped[inv]) && inv.ResolvedMethod == ""
-}
-
-// noteUntypedCalls records the calls under body that stand in a generic
-// function declared in a body. Such a declaration stays in the body,
-// beside the instances the checker makes of it and types
-// (typechecker/local_instances.go): the checker never types the
-// declaration, so its calls carry no mark, and the walk of the body reads
-// them with the rest of it and charges them to the function around them.
-// A library is known there by the spelling of its name, as in a generic
-// function of the package.
-func (f *effectFacts) noteUntypedCalls(body ast.Node) {
-	walkNodes(body, func(n ast.Node) {
-		template, isFunction := n.(*ast.FunctionStatement)
-		if !isFunction || len(template.TypeParams) == 0 || template.Body == nil {
-			return
-		}
-		walkNodes(template.Body, func(inner ast.Node) {
-			if call, isCall := inner.(*ast.InvocationExpression); isCall {
-				if f.untyped == nil {
-					f.untyped = map[*ast.InvocationExpression]bool{}
-				}
-				f.untyped[call] = true
-			}
-		})
-	})
+	return inv.CheckedBinding == ast.CallLibrary || f.asDeclared && inv.ResolvedMethod == ""
 }
 
 // perform charges the function with the effect of one operation of the

@@ -510,7 +510,7 @@ func (h *harness) build(ctx context.Context, c Case, dir string) outcome {
 // cDiagnostic is a line a C compiler or linker prints about what it was
 // given: "program.c:486:1: warning: expression result unused", "ld:
 // warning: ...". Oak's own diagnostics carry their code in brackets
-// ("warning[OAK-T0501]: ...") and do not match.
+// ("error[OAK-T0501]: ...") and do not match.
 var cDiagnostic = regexp.MustCompile(`(?m)^.*: (?:warning|error|fatal error|note): .*$`)
 
 // cCompilerSaid returns the first line of C compiler output in what a

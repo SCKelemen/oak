@@ -138,8 +138,9 @@ What the sections say:
   `60-effects-allocation.md` section 10a makes the one exception the suite
   knows: the initializer of a top-level binding may read a constant global
   declared **earlier** in the file, and a read of a later one is not
-  constant (`OAK-T0501`, a warning of `oak vet` and an error where C is
-  emitted). So the order of the bindings is part of what a program says,
+  constant (`OAK-T0501`, an error of `oak vet` and of a build, and a
+  warning of a check that generates no code). So the order of the bindings
+  is part of what a program says,
   and a twin keeps it. It also keeps, among themselves, the declarations
   that are neither functions nor types nor interfaces (a tag schema, a
   protocol, a `static_assert`, a nested module): section 2 puts them in the

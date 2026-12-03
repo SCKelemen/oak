@@ -387,6 +387,18 @@ The lowering chooses fresh names for its temporaries. They contain `__`,
 which no source may write, in a file given alone or in a package
 (`83-modules.md` §7, `OAK-M0108`), so no binding of the program meets one.
 
+The spellings the lowering gives are for bindings whose scopes are apart
+in the source, and they change no rule. A local, and a parameter of a
+function declared in the body, may not repeat a name in scope
+(`OAK-T1003`, `83-modules.md` §3.4), in a function that holds a `return`
+as in one that holds none: a local under the name of the binder of the arm
+it stands in, of a local of a block around it, of a parameter or of a
+declaration of the package is refused where it is declared, and the
+diagnostic names it as the program wrote it. The lowering took such a
+declaration for one more binding of the name and spelled it apart from
+the one it repeats, so that with an early return anywhere above it every
+command accepted it, and every lane built the program.
+
 ## 3. Functions
 
 A function is an ordinary declaration: a name bound to a function interface
@@ -1201,7 +1213,13 @@ Resolution of `recv.f(args)`, in order:
    type (`Box[u8]`, `Maybe[u8]`) is declared by the package that declares
    the generic type, and `f` may be a generic function
    (`get[T]: (b: Box[T]): T`).
-4. Nothing found is an error naming `f` and the receiver's type.
+4. Nothing found is an error naming `f` and the receiver's type
+   (`OAK-T1001`): the label names the function the call is a call of, and
+   the plain call `f(recv, args...)` the form stands for is refused for a
+   name with no binding. Where the receiver is written as the name of a
+   compiler-known library that a declaration of the program has taken
+   (`arm64.rev32(x)` under a record type `arm64`), the diagnostic says so
+   (`92-ffi.md` §2).
 
 The rewritten call is then checked exactly as `f(recv, args...)`: arity,
 argument types, generic inference, borrow and effect rules, and the

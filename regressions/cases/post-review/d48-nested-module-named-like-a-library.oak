@@ -1,0 +1,24 @@
+// A nested module binds its name in the package that declares it, as an
+// import binds its alias, and the name may not be reserved
+// (docs/spec/83-modules.md sections 3.3 and 3.5): `c`, `arm64` and `simd`
+// name the compiler-known libraries in every package. The module is
+// refused as a module, at its name (OAK-M0116). Found after the review,
+// with the library mark (D46): the refusal was that of the import the
+// loader writes for a nested module, `import alias "arm64" is a
+// compiler-known library name` (OAK-M0107), about an alias the program
+// did not write.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A14
+// probe: fixes/probes/batch8/library-mark/first-runs/module_named.oak
+// frontend: reject OAK-M0116
+import("cmp")
+
+module arm64 {
+  pub rev32: (x: u32): u32 = x + u32(1)
+}
+
+f: (x: u32): u32 = arm64.rev32(x)
+
+main: (): i32 {
+  cmp.is_equal(.Equal) ? (f(u32(41)) == u32(42) ? 42 | 1) | 3
+}

@@ -188,6 +188,15 @@ func DemangleSpecialization(symbol string) (declaration string, args []string, o
 // source writes, `Idx[Thread]`. Neither is a name a message may print: a
 // program cannot spell it, and its reader did not write it
 // (docs/spec/15-diagnostics.md section 4).
+//
+// A package has a path and a member has a name, so a word with nothing
+// before the separator or nothing after it is no internal name: the
+// separator alone (`__`), which a message about the reservation names, and
+// a C identifier a program binds (`__error`, a section `__DATA`) are left
+// as they are. The text is the compiler's own. Text that quotes what the
+// program wrote is not handed to this function: a reserved identifier
+// (`utf8__valid` in the diagnostic that refuses it) and the name of a file
+// read like internal names and are none (diagnostic.Diagnostic.Rendered).
 func DemangleText(text string) string {
 	var out strings.Builder
 	i := 0
@@ -214,7 +223,7 @@ func DemangleText(text string) string {
 				out.WriteString(DemangleText(arg))
 			}
 			out.WriteByte(']')
-		} else if path, name, ok := Demangle(word); ok {
+		} else if path, name, ok := Demangle(word); ok && path != "" && name != "" {
 			out.WriteString(path)
 			out.WriteByte('.')
 			out.WriteString(name)

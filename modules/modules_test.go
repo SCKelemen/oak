@@ -132,6 +132,25 @@ func TestDemangleTextSpellsInstances(t *testing.T) {
 	}
 }
 
+// A package has a path and a member has a name. A word with nothing on
+// one side of the separator is no internal name, and a message that holds
+// one says what it says: the diagnostic of the reservation named "the
+// reserved sequence .", and a C symbol `__error` was printed `.error`.
+func TestDemangleTextLeavesAWordWithoutAPathOrAName(t *testing.T) {
+	for _, tt := range []struct{ text, want string }{
+		{`identifier "a_b" contains the reserved sequence __`, `identifier "a_b" contains the reserved sequence __`},
+		{"extern symbol __error", "extern symbol __error"},
+		{"section __DATA,__const", "section __DATA,__const"},
+		{"trailing__ and __ and ____", "trailing__ and __ and ____"},
+		// A name with both is still spelled as the source spells it.
+		{"expected geo__Vec, got u32", "expected geo.Vec, got u32"},
+	} {
+		if got := DemangleText(tt.text); got != tt.want {
+			t.Errorf("DemangleText(%q) = %q, want %q", tt.text, got, tt.want)
+		}
+	}
+}
+
 // Dependency order (section 5, Oak.Modules.Order).
 
 func TestOrderPlacesImportsFirst(t *testing.T) {

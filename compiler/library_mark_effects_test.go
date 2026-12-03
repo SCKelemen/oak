@@ -122,57 +122,6 @@ pub quiet[T]: (x: T): T = x
 	}
 }
 
-// A generic function declared in a body stays in the body as its
-// declaration, which no checker types: the checker types its instances.
-// The analysis reads the declaration with the body around it and charges
-// what it calls to the function around it, as it did: a member of a
-// library is known there by its spelling, since its calls carry no mark
-// (compiler/effects.go, noteUntypedCalls).
-func TestAGenericFunctionDeclaredInABodyIsReadAsDeclared(t *testing.T) {
-	for _, test := range []struct {
-		name, source, want string
-	}{
-		{"an instruction function that performs nothing, never called", `
-f: (x: u32): u32 effects { } {
-  g[T]: (v: T): u32 = arm64.rev32(u32(1))
-  x
-}
-`, ""},
-		{"an instruction function that performs nothing, called", `
-f: (x: u32): u32 effects { } {
-  g[T]: (v: T): u32 = arm64.rev32(arm64.rev32(u32(1)))
-  x + g(u8(0)) - u32(1)
-}
-`, ""},
-		{"a conversion of c under a forbids clause", `
-f: (x: u32): u32 forbids { Memory.Allocate } {
-  g[T]: (v: T): i32 = i32(c.Int(i32(-2)))
-  x
-}
-`, ""},
-		{"a barrier, never called", `
-f: (x: u32): u32 effects { } {
-  g[T]: (v: T): T {
-    arm64.isb()
-    v
-  }
-  x
-}
-`, "f -> arm64.isb"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			source := test.source + "\nmain: (): i32 = f(u32(42)) == u32(42) ? 42 | 1\n"
-			_, err := New().WithSource("declared.oak", source).Check().Get()
-			switch {
-			case test.want == "" && err != nil:
-				t.Errorf("refused: %v\n%s", err, source)
-			case test.want != "" && (err == nil || !strings.Contains(err.Error(), CodeEffectBody) || !strings.Contains(err.Error(), test.want)):
-				t.Errorf("want %s naming %s, got %v\n%s", CodeEffectBody, test.want, err, source)
-			}
-		})
-	}
-}
-
 // A call through an element of a field is a call through a value, whose
 // effects no clause knows, whatever the field and the binding are named:
 // `c.borrow[0](x)` under a local `c` with a field `borrow` is written like
