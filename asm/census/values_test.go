@@ -211,13 +211,19 @@ func takeValues(t *testing.T, name string, validator *Validator) *valuesTake {
 					reason = "the lane gives no reason"
 				}
 				k.left[operation.Name] = reason
+				// The lane names the builtin function a kernel calls and
+				// it does not lower: those kernels are one group of the
+				// log, whatever the function.
+				if callee, isCall := strings.CutPrefix(reason, "a call to "); isCall {
+					k.left[operation.Name] = "a call to a builtin function the lane does not lower (" + callee + ")"
+				}
 			}
 			switch {
 			case operation.Native == "" && !read:
 				t.Errorf("%s: %s: the lane lowers no body of %s, the kernel of %s (%s), and the native lane of the value differential is recorded as running the operation: %s has no entry for it. The two lower one program, so this is a finding (regressions/values/README.md, \"When the lanes disagree\")",
 					name, program.Name, operation.Kernel, operation.Name, reason, regressions.ValueCoverageFile)
 			case operation.Native == regressions.ValueNativeLeftToC && read:
-				t.Errorf("%s: %s: the lane lowers a body of %s, the kernel of %s, and the native lane of the value differential is recorded as leaving the operation to the C backend (%s). When the lane has learned the operation, the differential records that first (regressions/values/README.md, \"When a line changes\") and the forms follow here; otherwise the two lower one program otherwise, and this is a finding",
+				t.Errorf("%s: %s: the lane lowers a body of %s, the kernel of %s, and the native lane of the value differential is recorded as leaving the operation to the C backend (%s). When the lane has learned the operation, the differential records that first (regressions/values/README.md, \"When a line changes\") and the forms follow here; when it has not, the two lower one program in two ways, and that is a finding",
 					name, program.Name, operation.Kernel, operation.Name, regressions.ValueCoverageFile)
 			}
 		}
