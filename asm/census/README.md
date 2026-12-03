@@ -1,6 +1,8 @@
 # The instruction forms the native lane emits
 
-Two lists, one for each tier-1 target of the AArch64 lane:
+Two lists, one for each tier-1 target of the AArch64 lane, and beside
+each a list of the forms that only the catalogs of `simd` and `arm64`
+reach ("The catalogs"):
 
 | File | Target |
 | --- | --- |
@@ -252,12 +254,112 @@ list.
 - **A form is taken or modeled otherwise.** The validator gained or lost a
   case. `TestCensusFiles` says so without lowering anything.
 
+## The catalogs
+
+The two lists are a census of two bodies of code, so they are as wide as
+what the library and the corpus happen to call. A member of the `simd`
+catalog or of the `arm64` catalog (`docs/spec/93-simd.md`,
+`92-ffi.md` section 3, `95-aarch64-barriers.md` and the chapters after
+it) that neither calls is in no list, however plainly the lane lowers it:
+on 2026-12-02 a few cases of the corpus called `simd.add_u32x4`,
+`simd.eq_u32x4`, `simd.all_u32x4` and `arm64.isb`, and the lane emitted
+four forms that no list held.
+
+The census has a third part for them. The catalog sweep
+(`regressions/catalog/README.md`) holds one generated program for every
+member of both catalogs, and a second for a few. The member stands alone
+in a function of the program, its **kernel**, whose name starts with
+`op`; the rest of the program drives the kernel. Each program is lowered
+as a case of the corpus is, with the same switches, and its forms are
+read at the same seam. The forms the programs emit that a target's list
+does not hold are that target's **catalog list**:
+
+| File | Target |
+| --- | --- |
+| `catalog-darwin-arm64.txt` | darwin/arm64 |
+| `catalog-linux-arm64.txt` | linux/arm64 |
+
+A line is a line of a census list and two fields more, separated by tabs:
+what the instruction model (`isa/arm64`) has for the form, `entry` or
+`no-entry`, and one instruction of the form as the lane spells it. The
+count and the instruction are not compared.
+
+```sh
+go test ./asm/census
+OAK_CENSUS=update go test ./asm/census -run '^TestCatalog$' -count=1
+```
+
+`TestCatalog` lowers the programs for both targets and holds the forms
+outside the census lists to the catalog lists; it takes about twenty
+seconds and needs no switch, so it runs with the package's other tests,
+and with `OAK_CENSUS=update` it writes the catalog lists. It never writes
+the two lists of the census. `TestCatalogFiles` holds the catalog lists as
+they are committed, without lowering: each is as the census writes it,
+holds no form of the target's census list, and says of every form what
+the validator's sources and the instruction model say today.
+`TestCatalogLists` holds the format.
+
+**The instruction model's column.** The model exports the mnemonics it
+models, each with the Oak function that is its meaning
+(`ModeledMnemonics`, `Model`), a decoder of a machine word and the
+encoder of what it decoded (`DecodeWord`, `EncodeInsn`). It has no
+question "is this form yours", so the census asks those of the
+instructions of a form: a form has an `entry` when the model names its
+mnemonic with a function it declares, and decodes every instruction of
+the form that the census saw to a class that encodes to the same word.
+The instruction a line shows is one the model does not take, when there
+is one, and of those the one that sorts first: an instruction the lane
+emits, with the operands it emits it with, where a made-up one would have
+an immediate the instruction set does not have.
+
+**What the lists say of a member.** With `-v`, `TestCatalog` logs for
+each form outside the census lists the programs in whose kernel it was
+seen, or that only the code that drives a kernel holds it, and the
+programs none of whose kernels the lane lowers: a member the lane leaves
+to the C backend has no forms. A member of the scalable API, a register
+made, read or written through an `unsafe` block, and an operation at a
+count that is not a literal are left to the C backend today.
+
+**A program the lane refuses.** The sweep's ledger
+(`regressions/catalog/ledger.tsv`) lists the programs the native build is
+known to refuse. The lowering of such a program fails here too, after
+the bodies the seam checker admitted were read: where the checker admits
+the kernel and refuses its caller, the forms of the kernel are listed,
+and where it refuses the kernel, the member has no forms from that
+program. A program that is not lowered and is not in the ledger fails
+`TestCatalog`, and so does a program of the ledger that lowers.
+
+### When a catalog list changes
+
+- **A form is added.** A program emits a form that neither list of the
+  target has: a member that is new, a lowering the lane learned, a kernel
+  the lane lowers now, or the code that drives a kernel, which has forms
+  of its own where the lane lowers it. Record it and say in the pull
+  request which member emits it, or that only the code that drives one
+  does. The description of row E3 owes the form an entry, as it owes one
+  to every form of the two lists; `no-entry` says that it has none.
+- **A form left.** The target's census list holds it now, because the
+  library or the corpus call the member (`TestCatalogFiles` says so
+  without lowering, once the census lists are written again), or no
+  program emits it any more. Record it, and in the second case say
+  whether the lane can still emit it.
+- **The validator or the instruction model takes a form otherwise.** The
+  validator gained or lost a case, or the model an entry.
+  `TestCatalogFiles` says so without lowering. The change that adds the
+  entry to the model writes the catalog lists again.
+
+A catalog that gains a member gains a program first
+(`regressions/catalog/README.md`, "When a catalog changes"), and the
+catalog lists follow.
+
 ## What the census does not see
 
 - **What the library and the corpus do not reach.** The lists are a
   census of two bodies of code, not of the emitter. The pull request that
   added the census lists the mnemonics the lane can build (`nativegen`
-  and `machine`) that it did not see. A function of the library that the
+  and `machine`) that it did not see. The members of the `simd` and
+  `arm64` catalogs are reached by the third part ("The catalogs"), at the
+  operands its programs give them, and are listed apart. A function of the library that the
   lane leaves to the C backend is not reached either: the census's log
   counts them and groups the lane's reasons.
 - **Programs of the corpus that name an array of more than 2^20
