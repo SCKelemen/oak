@@ -178,7 +178,7 @@ var twinTransformations = []twinTransformation{
 	},
 	{
 		Name:  TwinBlockTail,
-		Does:  "In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer`.",
+		Does:  "In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer` and the last `try`.",
 		Keeps: "`docs/spec/10-syntax.md` section 4c",
 	},
 	{

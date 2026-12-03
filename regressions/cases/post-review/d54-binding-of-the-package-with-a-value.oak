@@ -1,0 +1,30 @@
+// A binding of the package of an instance that excludes its first variant,
+// with a value. A variant of a sum type is no constant initializer for the
+// compiled lanes (docs/spec/60-effects-allocation.md section 10a), which
+// refuse the binding, and without the value it is refused for every command
+// (OAK-T0303): the compiled lanes have no declaration of it, and both refusals
+// say to declare it in a function (docs/spec/30-adts-patterns.md section 9.2).
+// A command that generates no code runs the initializer when it loads the
+// program. Found after the review: each refusal told the program to write what
+// the other refuses.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A9, B4
+// probe: fixes/probes/batch10/indexed-constructors/hand/storage/s09-global-with-a-value.oak
+// frontend: reject OAK-T0501
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+g: Expr[Bool] = Expr.Flag(true)
+
+probe: (): i32 = g ?
+  | .Flag(p1) => (p1 ? 42 | 2)
+  | .Id(p2) => 3
+
+holds: theorem () { probe() == 42 }
+fails: theorem () { probe() == 2 }
+
+main: (): i32 = probe()

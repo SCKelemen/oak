@@ -130,12 +130,21 @@ func specializedInstantiationDeclarations(tc *typechecker.TypeChecker, templates
 				}
 				literal = substituted
 			}
+			// The instance has no parameters, so a variant has no result
+			// to state: what the template's result says of this instance
+			// is whether the instance has the variant at all, and the
+			// checker that recorded the instance decided that
+			// (ast.ADTVariant.Excluded, docs/spec/90-backend.md section
+			// 5c). The template's result was copied here as it was
+			// written, `Flag: Bool => Expr[Bool]` inside `Expr_i64`, and
+			// the checker that validates a rewritten program refused the
+			// declaration for it (OAK-T0301).
 			specialized.Variants = append(specialized.Variants, &ast.ADTVariant{
-				Token:   variant.Token,
-				Name:    variant.Name,
-				Payload: payload,
-				Literal: literal,
-				Result:  variant.Result,
+				Token:    variant.Token,
+				Name:     variant.Name,
+				Payload:  payload,
+				Literal:  literal,
+				Excluded: variant.Name != nil && tc.VariantExcluded(specialized.Name.Value, variant.Name.Value),
 			})
 		}
 		if valid {

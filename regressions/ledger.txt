@@ -18,3 +18,16 @@
 # Last full run: 2026-11-29, `specification` @ 7401ebad, darwin/arm64,
 # Apple clang 21.
 
+
+# D54, an instance of an indexed sum type: the checker excludes a variant
+# and the theorem decider does not read the mark yet
+# (docs/spec/90-backend.md section 5c). It takes the excluded tag as a
+# value of the parameter and refutes a theorem that holds. The reader is
+# in asm/.
+post-review/d54-parameter-every-arm-written                        prove    library-language-requests-2026-11 D54
+post-review/d54-parameter-excluded-arm-then-wildcard               prove    library-language-requests-2026-11 D54
+post-review/d54-parameter-wildcard-after-its-arms                  prove    library-language-requests-2026-11 D54
+post-review/d54-two-variants-wildcard-arm                          prove    library-language-requests-2026-11 D54
+post-review/d54-field-every-arm-written                            prove    library-language-requests-2026-11 D54
+post-review/d54-payload-of-a-generic-every-arm-written             prove    library-language-requests-2026-11 D54
+post-review/d54-first-variant-excluded-every-arm-written           prove    library-language-requests-2026-11 D54

@@ -861,6 +861,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// the two lists are compared as they will be printed.
 			comp.names.finish(tc.Diagnostics())
 			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
+			// An error that only the expanded program has is the
+			// compiler's (compiler/inline_validation.go).
+			sourceCheck.refuseExpansion("the type checker", typeDiagnostics)
 			if err := comp.gateTypes(tc, typeDiagnostics, tree.Modules); err != nil {
 				// A variable of type `()` named main is the entry point's
 				// to report (compiler/entry_point.go).
@@ -1016,6 +1019,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			loans := checkProgramLoans(tree.Root, tc)
 			comp.names.finish(loans)
 			borrowDiagnostics := additionalInlineDiagnostics(loans, sourceCheck.diagnostics)
+			sourceCheck.refuseExpansion("the borrow checker", borrowDiagnostics)
 			model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
 			if err := comp.gate("borrowcheck", borrowDiagnostics, tree.Modules); err != nil {
 				return nil, err
@@ -1053,6 +1057,18 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		model.Diagnostics = append(model.Diagnostics, kernelDiagnostics...)
 		if err := comp.gate("kernels", kernelDiagnostics, tree.Modules); err != nil {
 			return nil, err
+		}
+
+		// A top-level initializer that is no compile-time constant
+		// (compiler/static_initializers.go): the compiled lanes run none
+		// at load, so a compilation held to what the code generator lowers
+		// refuses the binding. It is the last gate, as the code generator's
+		// refusal was the last thing a build said: a program with another
+		// error is told that one first, as before.
+		if comp.codegenChecks {
+			if err := comp.gate(valueTypesPhase, staticInitializerRefusals(tc), tree.Modules); err != nil {
+				return nil, err
+			}
 		}
 
 		// What the model keeps is what a command lists for a program it
@@ -1582,6 +1598,9 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) er
 			if reason, past := zeroTablePastBound(lowered.Root, d); past {
 				// The reason the C backend is needed, which no lane of
 				// this build can stand in for.
+				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", ast.SourceSpelling(d.Name.Value), reason)
+			}
+			if reason, clash := tableNamedAsFunction(lowered.Root, d); clash {
 				return fmt.Errorf("link: the global %s is %s; it needs the C backend, and a natively linked program has none", ast.SourceSpelling(d.Name.Value), reason)
 			}
 			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", ast.SourceSpelling(d.Name.Value))

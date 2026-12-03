@@ -1,0 +1,26 @@
+// The same at arguments of one width and two signednesses, i8 by the result
+// and u8 by the arguments. Found after the review: the built program read -1
+// as 255, and the C compiler printed nothing.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-constructors/hand/payload/e04-exchanged-signedness.oak
+// frontend: reject OAK-T0304
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[u8, i8]): i64 = r ?
+  | .Both(b) => i64(b)
+  | .Swap(s) => i64(s)
+
+probe: (): i32 {
+  r: Rel[u8, i8] = .Swap(-1)
+  get(r) == -1 ? 30 | (get(r) == 255 ? 44 | 1)
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

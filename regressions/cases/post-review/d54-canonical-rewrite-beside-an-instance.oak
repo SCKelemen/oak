@@ -1,0 +1,32 @@
+// A program with an instance of an indexed sum type and a Bool identity the
+// canonical rewrite removes builds. Found after the review: `oak vet` accepted
+// it and `oak build`, `oak build --native` and `oak run` refused it,
+// "optimizer failed: OAK-T0301 invalid indexed constructor result", because
+// the checker that validates the rewritten program was handed the instance
+// with the results its template states.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A3, A13
+// probe: fixes/probes/batch10/indexed-constructors/hand/optimizer/o01-bool-identity.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+
+pick: (b: Bool, n: i64): i32 = (b && true) ? (n == 5 ? 42 | 7) | 0
+
+value: (e: Expr[i64], b: Bool): i32 = e ?
+  | .Int(n) => pick(b, n)
+
+probe: (): i32 {
+  e: Expr[i64] = .Int(5)
+  value(e, true)
+}
+
+holds: theorem () { probe() == 42 }
+fails: theorem () { probe() == 7 }
+
+main: (): i32 = probe()

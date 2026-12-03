@@ -1,0 +1,30 @@
+// A result that names the parameters in exchanged places, at an instance whose
+// arguments are one type: the two payload types are one and every lane builds
+// the instance. Found after the review, as the instance the refusal of
+// OAK-T0304 leaves alone.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-constructors/hand/payload/e03-exchanged-equal-arguments.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[i64, i64]): i64 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  r: Rel[i64, i64] = .Swap(300)
+  get(r) == 300 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

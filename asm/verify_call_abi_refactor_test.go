@@ -19,8 +19,8 @@ func TestNativeVerifierCallABIClobber(t *testing.T) {
 	}{
 		{
 			name: "AArch64", arch: ArchArm64,
-			clobbered: []int{0, 1, 9, 17, 30},
-			preserved: []int{18, 19, 28, 29},
+			clobbered:  []int{0, 1, 9, 17, 30},
+			preserved:  []int{18, 19, 28, 29},
 			vectorGone: []int{0, 7, 16, 31},
 			vectorKeep: []int{8, 15},
 			clearFlags: true,
@@ -35,17 +35,17 @@ func TestNativeVerifierCallABIClobber(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			state := &symbolicState{
-				arch: tt.arch,
-				regs: make(map[int]*term),
+				arch:   tt.arch,
+				regs:   make(map[int]*term),
 				bounds: make(map[int]uint64),
-				fregs: make(map[int]*term),
-				vregs: make(map[int]vecValue),
-				flags: &flagsFact{},
+				fregs:  make(map[int]*term),
+				vregs:  make(map[int]vecValue),
+				flags:  &flagsFact{},
 			}
 			for reg := 0; reg <= 31; reg++ {
-				state.regs[reg] = constTerm(uint64(reg + 1), 64)
+				state.regs[reg] = constTerm(uint64(reg+1), 64)
 				state.bounds[reg] = 4096
-				state.fregs[reg] = constTerm(uint64(reg + 1), 64)
+				state.fregs[reg] = constTerm(uint64(reg+1), 64)
 				state.vregs[reg] = vecValue{}
 			}
 			x := &pathExecutor{arch: tt.arch}
@@ -97,10 +97,10 @@ func TestNativeVerifierCallABIClobber(t *testing.T) {
 // Keep the labels stable across the extracted verdict module.
 func TestVerifierVerdictKindsRemainDistinct(t *testing.T) {
 	kinds := map[VerdictKind]string{
-		VerdictTrusted: "trusted",
-		VerdictProven: "proven",
+		VerdictTrusted:   "trusted",
+		VerdictProven:    "proven",
 		VerdictWitnessed: "witness-checked",
-		VerdictMismatch: "mismatch",
+		VerdictMismatch:  "mismatch",
 	}
 	for kind, want := range kinds {
 		if got := kind.String(); got != want {

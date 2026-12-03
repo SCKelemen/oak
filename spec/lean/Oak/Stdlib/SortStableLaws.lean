@@ -66,8 +66,8 @@ theorem sort_stable_peak_pair (n : UInt32) (large : 16 < n.toNat)
   rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))]
   omega
 
-local notation "ordered" => oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder
-local notation "scan" => oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder.loop1
+local notation "ordered" => oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder
+local notation "scan" => oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder.loop1
 
 /-- After sizing succeeds, a short workspace returns the documented error
 and both original arrays before running any sort loop. -/
@@ -76,7 +76,7 @@ theorem sort_stable_short_scratch (xs scratch : Array UInt32) (need : UInt32) (f
     (short : scratch.size.toUInt32 < need) :
     sort_u32_stable_records xs scratch fuel =
       some (.Err .ScratchTooSmall, xs, scratch) := by
-  simp [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder, capacity, short]
+  simp [sort_u32_stable_records, oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder, capacity, short]
 
 /-- The ordering projection of the extracted packed-record specialization. -/
 abbrev stableRecordKey (word : UInt32) := word >>> (8 : UInt32)
@@ -117,7 +117,7 @@ theorem sort_record_order_greater (a b : UInt32) (fuel : Nat) :
   · simpa [bne, le, UInt32.not_lt.mpr le] using test
   · simpa [bne, le, UInt32.not_le.mp le] using test
 
-local notation "mergeBack" => oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2
+local notation "mergeBack" => oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2
 
 /-- At every tied comparison in the extracted backward merge the later
 slot receives the complete right record. The left cursor stays put. -/
@@ -128,7 +128,7 @@ theorem sort_stable_merge_tie (items scratch : Array UInt32) (lo right left dst 
     mergeBack items scratch lo right left dst (fuel+1) =
       mergeBack (items.setIfInBounds (dst-1).toNat (scratch.getD (right-1).toNat 0))
         scratch lo (right-1) left (dst-1) fuel := by
-  rw [oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2]
+  rw [oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2]
   simp only [hasLeft, hasRight, decide_true, Bool.and_self, ↓reduceIte, compare_spec,
     Option.bind_eq_bind, Option.bind_some, keyOrder, tie, UInt32.lt_irrefl, ↓reduceIte]
   rfl
@@ -142,7 +142,7 @@ private theorem scan_spec (xs : Array UInt32) (fits : xs.size < 2^32) (fuel : Na
   | zero => intros; omega
   | succ f ih =>
     intro i pos enough
-    rw [oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder.loop1]
+    rw [oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder.loop1]
     by_cases inRange : i < xs.size.toUInt32
     · have lt := UInt32.lt_iff_toNat_lt.mp inRange
       have inc : (i+1).toNat = i.toNat + 1 := by
@@ -174,7 +174,7 @@ theorem sort_records_sorted_spec_of_fuel (xs : Array UInt32) (fits : xs.size < 2
     (fuel : Nat) (enough : xs.size < fuel) :
     ∃ b, sort_u32_records_sorted xs fuel = some b ∧ (b = true ↔ RecordsOrderedFrom xs 1) := by
   obtain ⟨stop, run, iff⟩ := scan_spec xs fits fuel 1 (by decide) (by omega)
-  exact ⟨decide (xs.size.toUInt32 ≤ stop), by simp [sort_u32_records_sorted, oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder, run], by simpa using iff⟩
+  exact ⟨decide (xs.size.toUInt32 ≤ stop), by simp [sort_u32_records_sorted, oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder, run], by simpa using iff⟩
 
 theorem sort_records_sorted_spec (xs : Array UInt32) (fits : xs.size < 2^32) :
     ∃ b, sort_u32_records_sorted xs (xs.size+1) = some b ∧
@@ -193,6 +193,6 @@ theorem sort_stable_ordered (xs scratch : Array UInt32) (fits : xs.size < 2^32)
   subst b
   have scanned : ordered xs (xs.size+1) = some true := by simpa [sort_u32_records_sorted] using run
   have full := UInt32.not_lt.mpr enough
-  simp [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder, capacity, full, scanned]
+  simp [sort_u32_stable_records, oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder, capacity, full, scanned]
 
 end Oak.Stdlib.SortU32

@@ -644,6 +644,9 @@ type TypeChecker struct {
 	// sums holds the generic sum declarations and the payload types of
 	// their instances (typechecker/sum_instances.go).
 	sums sumInstances
+	// indexed is what the checker keeps about the instances of indexed sum
+	// types (indexed_instances.go).
+	indexed indexedInstances
 	// tagSchemas holds declared tag schemas (json: tag = { name: string }) —
 	// the closed namespace field tags check against (typechecker/tags.go).
 	tagSchemas map[string]*RecordType
@@ -706,6 +709,13 @@ type TypeChecker struct {
 	// body is checked, so functions may mention globals declared later in
 	// the file; the defining declaration consumes its entry.
 	predeclaredGlobals map[string]bool
+	// nonConstantInitializers are the top-level bindings whose initializer
+	// is no compile-time constant, in the order of the file (globals.go).
+	nonConstantInitializers []nonConstantInitializer
+	// untypedStaticBindings are the top-level bindings with a constant
+	// initializer and no written type, in the order of the file
+	// (StaticBindingsWithoutAType).
+	untypedStaticBindings []*ast.VariableDeclaration
 	// failed are the expressions that did not check, and failures their
 	// number (failed.go).
 	failed   map[ast.Node]bool
@@ -851,6 +861,15 @@ type TypeChecker struct {
 	functionTemplateRowRequirements map[string]map[string]*RecordType
 	// valueTypes serves the value-type judgment (value_types.go).
 	valueTypes valueTypeState
+	// monomorphicStaged is the number of bindings staged in the open
+	// transactions together (binder_state.go).
+	monomorphicStaged int
+	// conjunctions are the derivations of the facts of conjunctions that
+	// are kept for the conjunction around each (conjunctions.go).
+	conjunctions keptConjunctions
+	// receiver is the receiver of the uniform call being checked as the
+	// call it was rewritten into, with its type (receiver.go).
+	receiver checkedReceiver
 	// methodLowering serves the judgment of the methods no compiled lane
 	// lowers (method_lowering.go).
 	methodLowering methodLoweringState
@@ -870,28 +889,71 @@ type TypeEnvironment struct {
 	store      map[string]*TypeScheme // Store schemes, not monomorphic types
 	outer      *TypeEnvironment
 	borrowInfo *borrowTypeInfo
+	// names is the record of the bindings made in the scopes of one
+	// checker, and found what a long walk from this scope found for a
+	// name (scopes.go).
+	names *bindingCounts
+	found map[string]foundAbove
 }
 
 func NewTypeEnvironment() *TypeEnvironment {
 	return &TypeEnvironment{
 		store: make(map[string]*TypeScheme),
 		outer: nil,
+		names: &bindingCounts{},
 	}
 }
 
 func NewEnclosedTypeEnvironment(outer *TypeEnvironment) *TypeEnvironment {
-	env := NewTypeEnvironment()
-	env.outer = outer
-	return env
+	if outer == nil {
+		return NewTypeEnvironment()
+	}
+	return &TypeEnvironment{
+		store: make(map[string]*TypeScheme),
+		outer: outer,
+		// What the checker records for the borrow checker is one record for
+		// the whole chain, set on the root before any scope is opened. Each
+		// scope holds it, so finding it is not a walk to the root: every
+		// expression checked asks for it (checkExpressionContext), and a
+		// body whose early returns nest 20,000 scopes spent a quarter of
+		// its check on that walk.
+		borrowInfo: outer.borrowInfo,
+		// The scopes of one chain share the record of their bindings.
+		names: outer.names,
+	}
 }
 
-// Get retrieves a type scheme from the environment
+// Get retrieves a type scheme from the environment: the binding of the
+// nearest scope that has one. The scopes are walked in a loop, and one
+// that binds nothing is passed without a lookup: the early returns of a
+// body nest a scope for each (docs/spec/10-syntax.md section 2e), most of
+// them empty, and every name read walks them. A walk that passes more
+// than farScope scopes leaves what it found in the scope it started from
+// and in one on its way, and a walk that reaches such a scope ends there
+// (scopes.go).
 func (e *TypeEnvironment) Get(name string) (*TypeScheme, bool) {
-	scheme, ok := e.store[name]
-	if !ok && e.outer != nil {
-		scheme, ok = e.outer.Get(name)
+	steps := 0
+	var near *TypeEnvironment
+	for env := e; env != nil; env = env.outer {
+		if steps == nearScope {
+			near = env
+		}
+		if len(env.store) != 0 {
+			if scheme, ok := env.store[name]; ok {
+				e.keepFound(near, name, scheme, true, steps)
+				return scheme, true
+			}
+		}
+		if env.found != nil {
+			if kept, ok := env.found[name]; ok && kept.made == env.names.made[name] {
+				e.keepFound(near, name, kept.scheme, kept.bound, steps)
+				return kept.scheme, kept.bound
+			}
+		}
+		steps++
 	}
-	return scheme, ok
+	e.keepFound(near, name, nil, false, steps)
+	return nil, false
 }
 
 // GetType retrieves a type (for backward compatibility during migration)
@@ -925,19 +987,22 @@ func (e *TypeEnvironment) Names() []string {
 	return names
 }
 
-// Set stores a type scheme in the environment
+// Set stores a type scheme in the environment. It is the one place a
+// binding is made, in whichever scope: what a walk found for the name is
+// found again from here on (scopes.go).
 func (e *TypeEnvironment) Set(name string, scheme *TypeScheme) {
 	e.store[name] = scheme
+	e.names.bound(name)
 }
 
 // SetType stores a monomorphic type as a scheme (for backward compatibility)
 func (e *TypeEnvironment) SetType(name string, typ Type) {
 	// Convert monomorphic type to a scheme with no quantified variables
-	e.store[name] = &TypeScheme{
+	e.Set(name, &TypeScheme{
 		TypeVars:    []string{},
 		Constraints: []Constraint{},
 		Type:        typ,
-	}
+	})
 }
 
 // New returns a checker for the host target's data model, the one a build
@@ -1112,6 +1177,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	// whatever the order of the declarations: collect them before the first
 	// type is resolved (type_arguments.go).
 	tc.collectDeclaredTypeParameters(program)
+	// The sum types whose constructors state a result are known before
+	// the first instance of one is recorded (indexed_instances.go).
+	tc.collectIndexedDeclarations(program)
 	// An instance of a generic sum named before its declaration is checked
 	// is completed once every type declaration is
 	// (typechecker/sum_instances.go).
@@ -1256,6 +1324,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 		tc.checkStatement(stmt)
 		if isDecl {
 			if !tc.hasErrorsSince(before) {
+				// What the checked declaration shows of its initializer
+				// and the syntax did not (typechecker/globals.go).
+				tc.checkCheckedInitializer(decl)
 				tc.recordExtentIntegerGlobal(decl)
 			}
 			tc.finishScalarGlobalDeclaration(decl, !tc.hasErrorsSince(before))
@@ -1290,6 +1361,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	tc.appendLateRefinementInstances(program)
 	// Names a type position used without any declaration (unknown_types.go).
 	tc.reportUnknownTypeNames(program)
+	// An instance of an indexed sum type a compiled lane would lay out
+	// with another payload than the checker typed (indexed_instances.go).
+	tc.checkIndexedPayloads()
 }
 
 // recordGlobalOwners notes, for every package-level function and binding,
@@ -1694,6 +1768,43 @@ func (tc *TypeChecker) shadowsVisibleBinding(name string, tok token.Token) bool 
 	}
 	declaring := tc.packageOf(tok)
 	return declaring == "" || declaring == owner
+}
+
+// respelledOverBinding reports a declaration that repeats a name in scope
+// under a spelling the lowering of early returns gave it
+// (docs/spec/10-syntax.md section 2e, parser/return_bindings.go).
+//
+// The lowering spells the bindings of a function's body apart from a name
+// the body also reads from outside it, so that text it moves into an arm
+// keeps what it reads. A local that repeats a parameter of its function,
+// or a declaration of the package, was spelled apart with them, and the
+// rule against shadowing, which asks the scope for the spelling, did not
+// see it: after an early return anywhere above it, `c: u32 = 2` was
+// accepted beside the parameter `c`, and every lane built the program.
+// The identifier keeps the name the program wrote
+// (ast.Identifier.SourceSpelling), and what binds that name outside the
+// body is in scope in all of it, however the lowering moved its text: the
+// rule is asked of that name too. A binding of the body under the name is
+// the lowering's to keep visible, since only it knows the scopes of the
+// source (returnBindings.local).
+func (tc *TypeChecker) respelledOverBinding(name *ast.Identifier) bool {
+	// Only the lowering's own spellings: another rewrite respells a binder
+	// that is its to respell, such as the parameter of a helper that
+	// derivation generates beside a binding of the program
+	// (docs/spec/90-backend.md section 17).
+	if !name.RespelledByReturnLowering() {
+		return false
+	}
+	written := name.SourceSpelling()
+	return written != "" && written != name.Value && tc.shadowsVisibleBinding(written, name.Token)
+}
+
+// writtenName is the name of a declaration as the program wrote it.
+func writtenName(name *ast.Identifier) string {
+	if written := name.SourceSpelling(); written != "" {
+		return written
+	}
+	return name.Value
 }
 
 // predeclareFunctionSignature registers a function's declared type before any
@@ -3076,6 +3187,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 }
 
 func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression) (result Type) {
+	callChecks.Add(1)
 	expr.CheckedBinding = ast.CallUnresolved
 	if _, named := expr.Function.(*ast.Identifier); named {
 		// Named intrinsics are handled before ordinary value lookup below.
@@ -3581,7 +3693,10 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			parameterType = fnType.Parameters[pos]
 		}
 		expectedType := bindings.Apply(parameterType)
-		argType := tc.checkExpression(arg, expectedType)
+		argType, held := tc.receiverType(arg, expectedType)
+		if !held {
+			argType = tc.checkExpression(arg, expectedType)
+		}
 		if argType == nil {
 			validCall = false
 			continue
@@ -4371,12 +4486,39 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 	}
 	callee, found := tc.uniformCallee(recvType, member)
 	if !found {
-		tc.addError(member, "no method or function %s for %s: uniform call syntax needs a function %s visible here or exported by the package declaring %s (docs/spec/10-syntax.md section 13)", member.Value, recvType, member.Value, recvType)
+		// The label names the function the call is a call of, and nothing
+		// binds it: the plain call `name(recv, ...)` the form stands for is
+		// refused as an undefined name, and so is this one
+		// (docs/spec/10-syntax.md section 13, rule 4).
+		reported := len(tc.Diagnostics())
+		tc.addCodedError(member, CodeUndefinedName, "no method or function %s for %s: uniform call syntax needs a function %s visible here or exported by the package declaring %s (docs/spec/10-syntax.md section 13)", member.Value, recvType, member.Value, recvType)
+		tc.noteLibraryNameTaken(access.Left, member, reported)
 		return nil
 	}
 	expr.Function = &ast.Identifier{Token: member.Token, Value: callee}
 	expr.Arguments = append([]ast.Expression{access.Left}, expr.Arguments...)
+	// The receiver is the call's first argument now, and its type is in
+	// hand (receiver.go).
+	outer := tc.receiver
+	tc.receiver = tc.checkedReceiver(access.Left, recvType)
+	defer func() { tc.receiver = outer }()
 	return tc.checkInvocationExpression(expr)
+}
+
+// noteLibraryNameTaken says, on the diagnostic reported since the list was
+// reported entries long, why `arm64.rev32(x)` was not read as a call of
+// the compiler-known library: the name before the dot is one the program
+// declares, a record type or a binding, and a declaration takes a
+// library's name where it is in scope (docs/spec/92-ffi.md section 2,
+// docs/spec/83-modules.md section 3.4). Without the note the refusal reads
+// as if the library lacked the member.
+func (tc *TypeChecker) noteLibraryNameTaken(receiver ast.Expression, member *ast.Identifier, reported int) {
+	base, named := receiver.(*ast.Identifier)
+	all := tc.Diagnostics()
+	if !named || member == nil || !CompilerKnownLibrary(base.Value) || len(all) <= reported {
+		return
+	}
+	all[len(all)-1].AddNote(fmt.Sprintf("%s is a declaration of the program here, and a declaration takes the name of the compiler-known library %s where it is in scope: %s.%s is no call of the library (docs/spec/92-ffi.md section 2)", base.Value, base.Value, base.Value, member.Value))
 }
 
 // checkBracketedMethodCall types `s[weight](x)` where s is a value of a
@@ -5092,11 +5234,15 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 
 	var bindings map[string]Type
 	refinedExpected := expected
+	// recorded is the argument list the constructor's instance was
+	// recorded with, where the position gave one.
+	var recorded []Type
 	if name, _, args, hasExpectedADT := adtInstantiation(expected); hasExpectedADT && name == adtTypeName {
 		// Record the type this constructor was checked against
 		// (typechecker/mono.go), so the backend calls the right
 		// constructor without name guessing.
 		tc.recordVariantResolution(expr, adtTypeName, args)
+		recorded = args
 		var resultSubstitution Substitution
 		var reachable bool
 		bindings, resultSubstitution, reachable = tc.variantIndexBindings(adtDef, variant, args)
@@ -5153,7 +5299,20 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		return nil
 	}
 
-	return tc.variantResultType(adtDef, variant, refinedExpected)
+	result := tc.variantResultType(adtDef, variant, refinedExpected)
+	// The constructor is a value of the instance its type names, whatever
+	// gave it that type: the position, or, where no position types it,
+	// its own result when that fixes every index (`x := Expr.Int(5)` is
+	// an Expr[i64], docs/spec/30-adts-patterns.md section 9). The record
+	// of the instance a constructor was checked against is what a backend
+	// calls (section 1a), and it was written only where the position
+	// expected an instance: without one the C backend wrote the
+	// constructor of the declaration, which it never emits, or found an
+	// instance by the variant's name.
+	if instance, isInstance := result.(*GenericType); isInstance && instance.Name == adtTypeName && len(instance.TypeArgs) != 0 && !typeListsEqual(instance.TypeArgs, recorded) {
+		tc.recordVariantResolution(expr, adtTypeName, instance.TypeArgs)
+	}
+	return result
 }
 
 func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType ...Type) Type {
@@ -5584,15 +5743,29 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 	// The defining declaration of a predeclared global is not a redeclaration.
 	if tc.env == tc.globalEnv && tc.predeclaredGlobals[stmt.Name.Value] {
 		delete(tc.predeclaredGlobals, stmt.Name.Value)
-	} else if tc.shadowsVisibleBinding(stmt.Name.Value, stmt.Name.Token) {
+	} else if tc.shadowsVisibleBinding(stmt.Name.Value, stmt.Name.Token) || tc.respelledOverBinding(stmt.Name) {
 		// Check if variable already exists in the declaring package's scope
 		// (docs/spec/83-modules.md section 7; shadowsVisibleBinding).
 		// Variable already exists - redefinition is not allowed
 		// Use assignment statement (x = value) instead of variable declaration (x: type = value)
+		// The message names the variable as the program wrote it: a
+		// lowering may have spelled it apart (respelledOverBinding).
 		if stmt.Type != nil {
-			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; cannot redeclare with type annotation. Use assignment (x = value) instead", stmt.Name.Value)
+			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; cannot redeclare with type annotation. Use assignment (x = value) instead", writtenName(stmt.Name))
 		} else {
-			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; Oak does not allow shadowing or redefinition", stmt.Name.Value)
+			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; Oak does not allow shadowing or redefinition", writtenName(stmt.Name))
+		}
+		if stmt.Name.Value != writtenName(stmt.Name) {
+			// The uses of a declaration that was spelled apart carry its
+			// spelling, which nothing binds once the declaration is
+			// refused: it is introduced with the type it declares, as any
+			// refused declaration is (above), so that no use of it is one
+			// more error, under a name the program did not write.
+			if stmt.Type != nil {
+				declared = tc.parseTypeExpression(stmt.Type)
+			} else if stmt.Value != nil {
+				declared = tc.checkExpression(stmt.Value)
+			}
 		}
 		return
 	}
@@ -5642,6 +5815,14 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			// may produce a refined value (typechecker/refinements.go).
 			if found := tc.zeroOutsideRefinement(varType); found != nil {
 				tc.reportZeroOutsideRefinement(stmt, varType, found)
+				return
+			}
+			// The zero value of a sum type is its first variant, and an
+			// instance of an indexed sum type may exclude that variant: no
+			// construction makes such a value, and zero initialization
+			// may not either (indexed_instances.go).
+			if found := tc.zeroExcludedVariant(varType); found != nil {
+				tc.reportZeroExcludedVariant(stmt, varType, found)
 				return
 			}
 		}
@@ -6177,8 +6358,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		// A specialization re-checks a template body that already passed
 		// this rule in its own declaration scope; globals declared between
 		// the template and the instantiating call are not shadowing.
-		if !tc.checkingSpecialization && tc.shadowsVisibleBinding(param.Name.Value, param.Name.Token) {
-			tc.addCodedError(param.Name, CodeRedeclared, "parameter '%s' already declared in outer scope; Oak does not allow shadowing", param.Name.Value)
+		if !tc.checkingSpecialization && (tc.shadowsVisibleBinding(param.Name.Value, param.Name.Token) || tc.respelledOverBinding(param.Name)) {
+			tc.addCodedError(param.Name, CodeRedeclared, "parameter '%s' already declared in outer scope; Oak does not allow shadowing", writtenName(param.Name))
 			return
 		}
 		if paramNames[param.Name.Value] {
@@ -6447,7 +6628,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 	}
 
 	for _, variant := range stmt.Variants {
-		variantDef := &object.ADTVariantDef{Name: variant.Name.Value}
+		variantDef := &object.ADTVariantDef{Name: variant.Name.Value, Excluded: variant.Excluded}
 		if variant.Payload != nil {
 			variantDef.Payload = variant.Payload.String()
 			variantDef.PayloadType = variant.Payload

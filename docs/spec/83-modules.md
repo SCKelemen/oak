@@ -413,7 +413,15 @@ module by its path. The block may itself import packages and declare
 modules; importing the enclosing package from inside is a cycle
 (`OAK-M0104`). The name follows the package-name grammar and may not be
 reserved; declaring one name twice in a package, or alongside a
-subdirectory of the same name, is rejected (`OAK-M0116`). `module` is a
+subdirectory of the same name, is rejected (`OAK-M0116`). The reserved
+names are those of the compiler-known libraries, `c`, `arm64` and `simd`,
+and `derive`: `name.member` names a member of the library in every
+package, so a module may not bind one, as an alias may not (section 3.3).
+The refusal is the module's, at its name; it was that of the import the
+loader writes for a nested module (`OAK-M0107`, `import alias "arm64" is a
+compiler-known library name`), about an alias the program did not write.
+A name that holds `__` or ends in a native ABI suffix is `OAK-M0108`
+(section 7), for a module as for any identifier. `module` is a
 contextual word: outside this form it is an ordinary identifier. A nested
 module belongs to its parent's module and so inherits its discipline
 profile and version: under longest-prefix module resolution the nested path

@@ -96,3 +96,53 @@ func TestValidateRejectsMissingStableIdentityOrPrimaryCause(t *testing.T) {
 		t.Fatal("expected missing primary label to be rejected")
 	}
 }
+
+// A renderer spells the names the compiler made as the source spells them,
+// and it is handed a decoder for that. What it prints of a diagnostic is
+// the place and the texts. The place is a file's name, and a file may be
+// called `a__b.oak`, which reads as an internal name and is none: the
+// decoder was run over the whole line, so `oak vet` named a file that does
+// not exist. Only the texts are spelled (docs/spec/15-diagnostics.md
+// sections 4 and 10).
+func TestRenderedSpellsTheTextsAndNeverThePlace(t *testing.T) {
+	spell := func(text string) string { return strings.ReplaceAll(text, "a__b", "a.b") }
+	d := NewDiagnosticWithCode(testRange(0, 13, 14), "typechecker", "OAK-T1001", "undefined variable: a__b")
+	d.File = "src/a__b.oak"
+	d.SetPrimary(d.Range, "a__b is read here")
+	d.AddNote("a__b is no member")
+	d.AddHelp("declare a__b")
+	want := "error[OAK-T1001]: src/a__b.oak:1:14: undefined variable: a.b\n" +
+		"  = primary: a.b is read here\n" +
+		"  = note: a.b is no member\n" +
+		"  = help: declare a.b"
+	if got := d.Rendered(spell); got != want {
+		t.Errorf("Rendered:\n%s\nwant:\n%s", got, want)
+	}
+	if got, plain := d.Rendered(nil), d.PlainText(); got != plain || !strings.Contains(plain, "undefined variable: a__b") {
+		t.Errorf("Rendered(nil) = %q, PlainText() = %q: want the texts as they are", got, plain)
+	}
+}
+
+// A diagnostic that quotes a name as the program wrote it says so, and no
+// renderer spells its texts: the identifier a program may not write
+// (`utf8__valid`, OAK-M0108) is spelled like the internal name of a member
+// of another package, and was printed as `utf8.valid`, which the program
+// does not hold.
+func TestADiagnosticAsWrittenIsNotSpelled(t *testing.T) {
+	spell := func(text string) string { return strings.ReplaceAll(text, "utf8__valid", "utf8.valid") }
+	d := NewDiagnosticWithCode(testRange(0, 0, 11), "compiler", "OAK-M0108", `identifier "utf8__valid" contains the reserved sequence __`)
+	d.File = "utf8__valid.oak"
+	d.AddNote("utf8__valid is what the file wrote")
+	if got := d.Spelled("utf8__valid", spell); got != "utf8.valid" {
+		t.Errorf("Spelled = %q: a diagnostic that does not say AsWritten is spelled", got)
+	}
+	d.AsWritten = true
+	want := "error[OAK-M0108]: utf8__valid.oak:1:1: identifier \"utf8__valid\" contains the reserved sequence __\n" +
+		"  = note: utf8__valid is what the file wrote"
+	if got := d.Rendered(spell); got != want {
+		t.Errorf("Rendered:\n%s\nwant:\n%s", got, want)
+	}
+	if got := d.Spelled("utf8__valid", spell); got != "utf8__valid" {
+		t.Errorf("Spelled = %q, want the text as the program wrote it", got)
+	}
+}

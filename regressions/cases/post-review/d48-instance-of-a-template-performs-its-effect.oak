@@ -1,0 +1,20 @@
+// An instance of a generic function declared in a body is a function of
+// its own, and performs what its template's declaration calls
+// (docs/spec/20-types.md section 11.2, docs/spec/60-effects-allocation.md
+// section 2): `f` instantiates `settle` at `u32`, the instance performs
+// `Machine.Barrier`, and `effects { }` on `f` is refused for it
+// (OAK-E0107), with the path through the instance. The twin of
+// `d48-template-of-a-body-performs-nothing`: the declaration that is not
+// read is the template's, never an instance's.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A10
+// frontend: reject OAK-E0107
+f: (x: u32): u32 effects { } {
+  settle[T]: (v: T): T {
+    arm64.dmb_ishld()
+    v
+  }
+  settle(x)
+}
+
+main: (): i32 = f(u32(42)) == u32(42) ? 42 | 1

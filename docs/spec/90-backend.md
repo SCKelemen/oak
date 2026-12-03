@@ -741,7 +741,7 @@ x } )`, and a program `oak vet` had accepted stopped in the C compiler. A
 field of such a literal that is read (`{ a: 1 }.a`) is still the second
 kind of the row above.
 
-Three more restrictions are held in the same way. They are about the
+Four more restrictions are held in the same way. They are about the
 arguments of a generic declaration, of which the C backend emits each
 instantiation (§4, §5) and never the template:
 
@@ -750,6 +750,7 @@ instantiation (§4, §5) and never the template:
 | A value of a generic sum type that no position gives its arguments: an inferred binding, local or global (`x := Option.None`, `a := [Option.None, Option.None]`), the value a match inspects (`Option.None ? ...`), an expression evaluated for nothing | `OAK-T1005` | An instantiation to emit. The binding reached the C compiler as `oak_Option`. What the language says of the value is undecided (`30-adts-patterns.md` §2). |
 | A sum type declared with a const parameter, `Slot[N: u32]: type = \| Full: [N]u8 \| Empty` | `OAK-T1006` | An instance of it. None is specified (`20-types.md` §11.0), so the application `Slot[8]` is refused for every command and the declaration for these lanes. |
 | The instance of a generic sum type, record or function that applies `View` or `Span` to its own parameter: `Msg[u8]` for `Msg[R]: type = \| Data: View[u8, R] \| End` | `OAK-T1004` | A type for `View[u8, u8]`: a view takes a region (`20-types.md` §11.0a), and the payload reached the C compiler as `oak_View_u8_u8`. The interpreter never builds it and evaluates `m: Msg[u8] = .End`. Written directly, `View[u8, u8]` is an error for every command. |
+| An instance of an indexed sum type with a variant whose payload is one type by the equations of its result and another by the instance's arguments: `Rel[u8, i64]` for `Rel[A, B]: type = \| Both: B => Rel[A, B] \| Swap: A => Rel[B, A]`, where the payload `A` of `Swap` is an `i64` by its result and a `u8` by the arguments | `OAK-T0304` | A payload laid out by the equations: an instance is emitted with each payload under the instance's arguments in the declaration's order (§5c). The compiled lanes stored the checker's `i64` in the `u8`, 300 as 44, and where the two types are not both scalars the build stopped in the C compiler. The interpreter holds the payload as a value and runs the program. Which type the language means is not settled (`30-adts-patterns.md` §9.4). The diagnostic is where the program first writes the instance, and names both types. |
 
 The first diagnostic is at the binding, names the parameter and gives the
 annotation that determines it, `x: Option[u8] = .None`. A value is
@@ -772,6 +773,23 @@ runs each, as it did, and what the language says of each is not settled:
 | A type declared inside a body that the program names: by an identifier of its spelling anywhere but at the declaration, or, for a sum type, by a variant the checker typed as it | `OAK-C0303` | A place for the declaration: the C backend emits the types of a package ahead of its functions (§6c). A use reached the C compiler as an undeclared `oak_P`, and for a sum type ended the code generator in a panic. A type of a body that nothing names is not emitted, and its program builds. Whether a body may declare a type, where one is in scope, and whether it may share a name with a type of the package or of another body are not settled; the checker ends a record with its block and keeps a sum type for every body it checks afterwards. |
 | A field accessor that no position gives a function type, where it is evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), where a match inspects it, and in a binding inferred from an array of accessors, `fs := [.a, .b]` | `OAK-T1005` | A function to lower the accessor to: it is a function of one declared struct, which a position of a function type names (`10-syntax.md` §12). The accessor reached the C compiler as a marker. A binding inferred from an accessor alone is refused for every command, with the same code. |
 | A method the backend has no function for (§13): one whose receiver type is not the name of a declared type (`fn (v: []u8) total()`, a `[4]u8`, a `Box[u8]`, a function type, `()`); one that declares a type parameter; and one declared inside a body that a call names | `OAK-C0304` | The function. No call can name the first, since a method call is resolved for a value of a declared sum type (`10-syntax.md` §13), and the backend wrote a marker in its place. No instance of the second is made. The third is bound in the body's scope, where it hides a method the package declares for the receiver, and a session and `oak prove` call it; the backend wrote the call as a call of the package's function, so a build of a program that declares one called the package's method, and a build of a program that declares none stopped in the C compiler. Whether a method may be declared for a type that is no declared sum type, be generic, or stand inside a body is not settled. A method of a package for a named type that is no sum type, and a method of a body that no call names, are functions nothing calls: they build. |
+
+Two more are held in the same way, at the last gate of a compilation held
+to the code generator: at the binding, in the `values` phase, once its
+other gates have passed (`compiler/static_initializers.go`). The code
+generator refused each when it came to the declaration, after `oak vet`
+had accepted the program. The first is a rule of the specification and no
+gap of a backend:
+
+| What is written | Code | What the compiled lanes lack |
+| --- | --- | --- |
+| A top-level binding whose initializer is no compile-time constant (`60-effects-allocation.md` §10a): a read of a binding declared later, a call, an operator the program binds to a function (`c: Vec = p + q` with `operator(+) add`), an intrinsic, a variant of a sum type | `OAK-T0501` | An initializer to run: they run none before `main`. A command that generates no code runs the initializer when it loads the program, and reports the binding as a recorded assumption, a warning. The refusal is made with the checker's judgment, which is the code generator's, and which reads an operator the program binds as the call it is. `oak vet` accepted the program, with the warning, or with none for the operator. |
+| A top-level binding without a written type whose checked type has no spelling for the lowering: `k := 42`, an `int` | `OAK-T0501` | A width for `int`, the type of an integer literal that no context gives one (§6a). A local of that type takes the backend's default; static storage is declared with a written type. A command that generates no code runs the program and reports nothing, as it did. Which type `int` lowers to is not settled. |
+
+A constant initializer that the code generator cannot evaluate, a division
+by a constant that is zero, is not among them yet: the checker evaluates
+no initializer, so `oak vet` accepts the binding and the code generator
+refuses it (`OAK-T0501`, `60-effects-allocation.md` §10a).
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
@@ -818,6 +836,99 @@ does.
 A restriction goes when the lanes represent the value, or when the language
 decides against it: `20-types.md` §5.1 holds the open decision for the
 first two rows.
+
+## 5c. Instances of indexed sum types
+
+An instance of an indexed sum type (`30-adts-patterns.md` §9) excludes the
+variants whose results do not unify with it: no value of `Expr[i64]` is a
+`Flag` when `Flag` is declared to produce `Expr[Bool]`. The checker
+decides which (`30-adts-patterns.md` §9.1), and a stage behind the checker
+does not decide it again: it is handed the answer on the declaration of
+the instance.
+
+**What a stage is handed.** The declaration of an instance, under the
+instance's symbol (`Expr_i64`), is the template's with its parameters
+gone:
+
+- every variant of the template, in the template's order, so a variant's
+  tag is its tag in the template and in every other instance;
+- each payload under the instance's arguments (§5);
+- no result: an instance has no parameters for a result to name;
+- on each variant, `Excluded` (`ast.ADTVariant.Excluded`): true where no
+  value of the instance is that variant.
+
+`typechecker.VariantExcluded(symbol, variant)` is where the mark comes
+from, and it is the judgment that refuses the construction (`OAK-T0302`)
+and decides which arms a match needs, so the mark cannot say another
+thing than the checker did. The three places that build an instance's
+declaration set it: `specializedInstantiationDeclarations`
+(`compiler/optimize.go`), which is what the native lowering and its
+validator, the theorem decider (`ProofSpecializations`), the layout model
+and the checker that validates a rewritten program are handed; the C
+backend's own specialization (`codegen/mono.go`); and the Lean
+extraction's (`codegen/lean/adt.go`). `compiler/indexed_instances_test.go`
+holds the first, for every instance of the regression corpus and of the
+generated programs (`internal/indexedsums`), to what the checker answers
+when the program constructs the variant and when it matches it; the
+other two have a test beside them.
+
+**What the mark means.** A stage that considers the values of a type, a
+prover that quantifies over a parameter or a validator that checks a
+lowered body on every input, may leave the excluded variants out: a
+match that omits their arms is exhaustive, and no program makes such a
+value. Two things make that true and are part of the contract. Storage
+declared without a value is refused where its zero value would be an
+excluded variant (`OAK-T0303`, `30-adts-patterns.md` §9.2). And a value
+that comes from outside Oak is trusted to be a value of its type. An
+instance of a generic sum type is no boundary type: the checker refuses
+it as the result of an extern function, in a span or a record an extern
+writes, as borrowed or owned foreign memory and as an out-parameter
+(`OAK-F0101`, `OAK-F0104`, `OAK-F0112`). The way left is the parameter of
+an exported function, whose C caller is trusted with the variant as it is
+with the tag of any sum type (`92-ffi.md` §2.3).
+
+**What the mark does not claim.** It is false wherever the checker has
+not decided that the variant is excluded: on a declaration the program
+wrote, on an instance of a sum type that is not indexed, and for a symbol
+the checker did not record. A domain that lacks a tag the type has is how
+a false proof is made, so "not known" reads as "can be that variant", and
+a reader that does not know the mark sees what it saw.
+
+**The layout does not change.** An excluded variant keeps its tag, its
+member of the payload union and its constructor in the emitted C, so an
+instance is as large as before and `size_of`, the layout assertions and a
+C mirror of the union are unaffected. `Expr[Bool]` therefore still holds
+room for the `i64` of an `Int` it never is. Whether an instance may be
+laid out without the payloads of the variants it excludes is not decided:
+it would change the size and the alignment of such instances and what a
+C header says of them.
+
+**The checker reads the mark too.** The checker that validates a program
+the canonical rewrite changed (§16) is handed the declarations of the
+instances beside the templates. It takes a variant marked there as one
+the type lacks, so a match the first check accepted without the arm is
+accepted again. Before the mark the declaration carried the template's
+results as they were written, `Flag: Bool => Expr[Bool]` inside
+`Expr_i64`, and that checker refused it (`OAK-T0301`): a program with an
+instance of an indexed sum type and one identity the rewrite removes
+passed `oak vet` and did not build.
+
+**A constructor names its instance.** The checker records, for every
+constructor, the instance it was checked against, and a backend calls
+that instance's constructor (§5). The record was written only where the
+position expected an instance. A constructor that states its instance by
+its own result, where no position types it (`30-adts-patterns.md` §9.3),
+had none: the C backend wrote the constructor of the declaration, which
+it never emits, and for the shorthand found an instance by the variant's
+name among the declarations it had emitted, which is one instance only
+while the program names no other. The record is written wherever the
+checker gives a constructor an instance's type. Behind it the C backend
+fails closed by name for either spelling: a constructor of a generic sum
+type without a recorded instance is written as `OAK_UNRESOLVED_VARIANT`,
+which the generated C never declares and the record of the emitter's
+refusals counts. The qualified spelling wrote the constructor of the
+declaration there, which stops the C compiler as well, under a name that
+record did not know.
 
 ## 6. Records and structs
 
@@ -910,7 +1021,9 @@ Two bindings carry no annotation into a backend:
 - A binding of type `int`, the type of an integer literal with no context
   (`25-type-inference.md` §3a). The C backend declares it `i32` and refuses
   it at top level (`OAK-T0501`): which C type `int` lowers to is road map
-  decision Q4.
+  decision Q4. A compilation held to the code generator refuses the
+  top-level binding before a backend runs (§5b), so `oak vet` says what a
+  build says; it accepted `k := 42`, with no warning.
 - A binding of a typed function literal, which is a function pointer of the
   literal's own signature (§9).
 
@@ -1384,7 +1497,11 @@ compilation option) also by a C `#line N "file"` directive naming its Oak
 source line, so C compiler diagnostics and debuggers attribute generated
 code to the Oak line that produced it. Spliced standard-library syntax is
 not from that file and receives no directive; a generic specialization's
-lines are its template's. Directives are off by default so the generated
+lines are its template's, and the lines of a helper's copy in its caller
+(§12) are the helper's, in the helper's file. In a file given alone the
+copy used to name its expansion where a file's name stands, `#line 2
+"inline:check:2"`, and an assertion that failed in it stopped the program
+with `assertion failed at inline:check:2:2`. Directives are off by default so the generated
 C stands on its own lines for backend inspection, and the golden corpus is
 recorded without them.
 
@@ -1787,11 +1904,16 @@ package binding. Every argument is subject to the original call's loan
 rules, including an argument the helper never reads. The compiler checks
 the expanded program independently, allowing caller extent facts to prove
 the helper's element accesses (`50-borrowing.md`, "Proof through a
-helper"). The transformation is
+helper"). The program as written was accepted before the first call was
+expanded, by the same checkers, so an error that only the expanded
+program has is the compiler's and not the program's: it is an internal
+error of the inlining phase (`15-diagnostics.md` §13.1), where it used to
+be printed as a type error of the program, at a line of a helper that is
+right. The transformation is
 statement-level and visible in the emitted C: the helper's statements go
 before the statement holding the call, its declared names are renamed into
 the reserved `__inl<N>_` namespace — `__inl<N>_l_<name>` for the helper's
-locals, `__inl<N>_a<i>` for copied arguments, `__inl<N>_r` for the result,
+locals, `__inl<N>_arg<i>` for copied arguments, `__inl<N>_r` for the result,
 three spellings that cannot meet (a local named `a1` or `r` once collided
 with the temporaries) — a plain
 identifier argument can substitute for a parameter the helper never
@@ -1832,6 +1954,18 @@ a helper that writes through a span parameter
 is inlined only where nothing else in the statement is evaluated; a helper
 whose locals or copied arguments are not scalars, or whose tail holds a
 block, stays a call where the C form would need a block in an expression.
+A name the helper's body reads where no declaration of the body binds it
+is none of the helper's locals, whatever it is spelled like: a body may
+call the intrinsic `min` and declare a local `min` below the call, or in
+a function it declares further down (`10-syntax.md` §3). The renaming
+reads the scopes of the body and leaves such a use its spelling, and the
+name is one the helper reads from outside, so a caller that declares it
+keeps the call (§17). Renamed by its spelling, the use became a name
+nothing declares, and a build refused a program `oak vet` had accepted.
+The tokens of the copy keep the place the helper was written at: a
+diagnostic about the copy, the file and line an assertion in it reports
+when it fails, and its `#line` directives name the helper's line in the
+helper's file (§10).
 A direct call the pass leaves is still eligible for a forced-inline helper
 when the C-side conditions above hold; address-taken functions retain an
 ordinary callable definition. The semantic model, the language server, the Lean emitters, and
@@ -2989,7 +3123,7 @@ does not have.
 
 | Rewrite | What it writes or moves | How the names keep their meaning |
 | --- | --- | --- |
-| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings. A function the helper declares takes `__inl<N>_l_<name>`, with the names of the copy that mean it by scope: one of that spelling that stands before the declaration is the package's. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. So does a helper whose body declares a type or a method: a method is found by its receiver's type and a type by its name, neither is a spelling the splice gives another, and a call in the caller that follows the splice would find the helper's method. |
+| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings, with the names of the copy that mean them by scope: one of that spelling that no declaration of the body binds where it stands, above the local or outside the function that has it for a parameter, keeps its spelling. A function the helper declares takes `__inl<N>_l_<name>`, with the names of the copy that mean it by scope: one of that spelling that stands before the declaration is the package's. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. So does a helper whose body declares a type or a method: a method is found by its receiver's type and a type by its name, neither is a spelling the splice gives another, and a call in the caller that follows the splice would find the helper's method. |
 | The capturing-literal pass, a bound literal (`60-effects-allocation.md` §11) | The literal, from the local it is bound to, to its one use. | Every name the literal reads from the body must find at the use what it found at the binding. A binder in the way takes `__clos<n>_<name>`; a local in the way leaves the literal where it is. The one mention must be of that local, by scope. |
 | The capturing-literal pass, the lift | The literal, to a function of the package; the captured names, as arguments of the call. | A capture must be read from the parameter or the local that gives it its type. Every other name must be the package's, or a function declared in the body that reads nothing of the body but functions like itself: it moves to the package with the literal, as `0clos_fn_<n>_<name>`. A parameter of the literal that the package declares a function or a binding under takes `__clos<n>_<name>`. A literal that reads anything else stays, for `OAK-T0401`. The callee, and a function it forwards its parameter to, are functions of the package by scope: a call of a function the body declares under such a name is that function's, and stays. In the callee's clone the calls that find the function parameter become calls of the lifted literal, and one spelled like it under a declaration of the callee's own does not. |
 | The operator rewrite (`10-syntax.md` §14) | The name of the function an operator is bound to, where the operator stood. | A binder with that spelling and the operator in its scope takes `__opfn<n>_<name>` before the program is checked, so the checker and the rewrite find the package's function. |

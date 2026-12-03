@@ -68,11 +68,11 @@ func TestNativeVerifierEntryReadableRegistersAreISAOwned(t *testing.T) {
 
 func TestUnsupportedNativeVerifierClobberDiscardsAllState(t *testing.T) {
 	state := &symbolicState{
-		regs: map[int]*term{0: constTerm(1, 64)},
+		regs:   map[int]*term{0: constTerm(1, 64)},
 		bounds: map[int]uint64{0: 1},
-		fregs: map[int]*term{0: constTerm(1, 64)},
-		vregs: map[int]vecValue{0: {}},
-		flags: &flagsFact{},
+		fregs:  map[int]*term{0: constTerm(1, 64)},
+		vregs:  map[int]vecValue{0: {}},
+		flags:  &flagsFact{},
 	}
 	(&pathExecutor{arch: "unknown"}).forgetCallerSaved(state)
 	if state.regs != nil || state.bounds != nil || state.fregs != nil || state.vregs != nil || state.flags != nil {

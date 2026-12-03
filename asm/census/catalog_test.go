@@ -75,10 +75,16 @@ func catalogFile(name string) string { return "catalog-" + listFile(name) }
 // formatCatalog is the text of a target's catalog list: the lines sorted
 // by form, each a line of a census list and two fields more.
 func formatCatalog(target string, lines []CatalogLine) []byte {
+	return formatUnder(fmt.Sprintf(catalogHeader, target, listFile(target)), lines)
+}
+
+// formatUnder is the text of a list of such lines under its first lines:
+// a catalog list, or the list of the value programs (values_test.go).
+func formatUnder(header string, lines []CatalogLine) []byte {
 	sorted := append([]CatalogLine(nil), lines...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Form.Less(sorted[j].Form) })
 	var text bytes.Buffer
-	fmt.Fprintf(&text, catalogHeader, target, listFile(target))
+	text.WriteString(header)
 	for _, line := range sorted {
 		operands := line.Form.Operands
 		if operands == "" {
@@ -209,16 +215,29 @@ type catalogTake struct {
 	// bodiesOf counts the kernel bodies seen of each program: a program
 	// with none is one whose member the lane leaves to the C backend.
 	bodiesOf map[string]int
+	// kernelOf names what a body of the program being lowered counts
+	// under in kernels and bodiesOf when it is a kernel, and is "" for any
+	// other body. A catalog program is one member, and its kernels count
+	// under the program; a value program holds many operations, and a
+	// kernel counts under its operation (values_test.go).
+	kernelOf func(function string) string
 }
 
 func newCatalogTake(validator *Validator) *catalogTake {
-	return &catalogTake{
+	k := &catalogTake{
 		take:      newTake(validator),
 		instances: map[Form]map[string]asm.Instruction{},
 		programs:  map[Form]map[string]bool{},
 		kernels:   map[Form]map[string]bool{},
 		bodiesOf:  map[string]int{},
 	}
+	k.kernelOf = func(function string) string {
+		if isKernel(function) {
+			return k.program
+		}
+		return ""
+	}
+	return k
 }
 
 // isKernel reports a body that calls the member of its program: a function
@@ -239,8 +258,9 @@ func (k *catalogTake) seeProgram(fn *asm.Function) {
 	}
 	k.own.Lock()
 	defer k.own.Unlock()
-	if isKernel(fn.Name) {
-		k.bodiesOf[k.program]++
+	kernel := k.kernelOf(fn.Name)
+	if kernel != "" {
+		k.bodiesOf[kernel]++
 	}
 	for _, item := range fn.Items {
 		instruction, isInstruction := item.(asm.Instruction)
@@ -255,8 +275,8 @@ func (k *catalogTake) seeProgram(fn *asm.Function) {
 		}
 		k.instances[form][instruction.String()] = instruction
 		k.programs[form][k.program] = true
-		if isKernel(fn.Name) {
-			k.kernels[form][k.program] = true
+		if kernel != "" {
+			k.kernels[form][kernel] = true
 		}
 	}
 }
@@ -574,41 +594,56 @@ func TestCatalogFiles(t *testing.T) {
 		if again := formatCatalog(name, lines); !bytes.Equal(again, text) {
 			t.Errorf("%s is not as the census writes it: it is written by %s=update and never by hand", catalogFile(name), envCensus)
 		}
-		only, lacking := 0, 0
 		for _, line := range lines {
-			if line.Model == EmittedOnly {
-				only++
-			}
-			if line.Entry == NoEntry {
-				lacking++
-			}
 			if listed[line.Form] {
 				t.Errorf("%s: %s is a form of %s now: write the catalog lists again (%s=update go test ./asm/census -run '^TestCatalog$' -count=1)", catalogFile(name), line.Form, listFile(name), envCensus)
 			}
-			if !validator.Has(line.Stage) {
-				t.Errorf("%s: %s is taken by the stage %q, which is not one (%s)", catalogFile(name), line.Form, line.Stage, strings.Join(Stages, ", "))
-				continue
-			}
-			if model := validator.ModelAt(line.Stage, line.Form.Mnemonic); model != line.Model {
-				t.Errorf("%s: %s is listed as %s, and the validator's %s stage says %s now: write the catalog lists again (%s=update go test ./asm/census -run '^TestCatalog$' -count=1) and say in the pull request which case changed",
-					catalogFile(name), line.Form, line.Model, line.Stage, model, envCensus)
-			}
-			instruction, err := sampleOf(line)
-			if err != nil {
-				t.Errorf("%s: %v", catalogFile(name), err)
-				continue
-			}
-			entry := HasEntry
-			if modelLacks(instruction) != "" {
-				entry = NoEntry
-			}
-			if entry != line.Entry {
-				t.Errorf("%s: %s is listed as %s, and the instruction model (isa/arm64) says %s of %s now: write the catalog lists again (%s=update go test ./asm/census -run '^TestCatalog$' -count=1) and say in the pull request which entry changed",
-					catalogFile(name), line.Form, line.Entry, entry, line.Sample, envCensus)
-			}
 		}
+		only, lacking := holdColumns(t, catalogFile(name), "TestCatalog", lines, validator)
 		t.Logf("%s: %d forms that %s does not hold; the validator has no model for %d of them and the instruction model no entry for %d", catalogFile(name), len(lines), listFile(name), only, lacking)
 	}
+}
+
+// holdColumns holds the lines of a list of programs' forms, as the file
+// has them, to the validator's sources and to the instruction model: the
+// stage is one, the validator's column says what that stage says of the
+// mnemonic today, the instruction a line shows is of the line's form, and
+// the instruction model's column says what the model says of it. file is
+// the list and test the test that writes it again. It returns how many
+// of the lines the validator has no model for, and how many the
+// instruction model has no entry for.
+func holdColumns(t *testing.T, file, test string, lines []CatalogLine, validator *Validator) (only, lacking int) {
+	again := fmt.Sprintf("write the list again (%s=update go test ./asm/census -run '^%s$' -count=1)", envCensus, test)
+	for _, line := range lines {
+		if line.Model == EmittedOnly {
+			only++
+		}
+		if line.Entry == NoEntry {
+			lacking++
+		}
+		if !validator.Has(line.Stage) {
+			t.Errorf("%s: %s is taken by the stage %q, which is not one (%s)", file, line.Form, line.Stage, strings.Join(Stages, ", "))
+			continue
+		}
+		if model := validator.ModelAt(line.Stage, line.Form.Mnemonic); model != line.Model {
+			t.Errorf("%s: %s is listed as %s, and the validator's %s stage says %s now: %s and say in the pull request which case changed",
+				file, line.Form, line.Model, line.Stage, model, again)
+		}
+		instruction, err := sampleOf(line)
+		if err != nil {
+			t.Errorf("%s: %v", file, err)
+			continue
+		}
+		entry := HasEntry
+		if modelLacks(instruction) != "" {
+			entry = NoEntry
+		}
+		if entry != line.Entry {
+			t.Errorf("%s: %s is listed as %s, and the instruction model (isa/arm64) says %s of %s now: %s and say in the pull request which entry changed",
+				file, line.Form, line.Entry, entry, line.Sample, again)
+		}
+	}
+	return only, lacking
 }
 
 // sampleOf reads the instruction a catalog line shows and holds that it is

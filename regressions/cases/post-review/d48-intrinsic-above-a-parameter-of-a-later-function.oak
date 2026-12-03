@@ -1,0 +1,31 @@
+// A parameter binds its name in its own function and nowhere else
+// (docs/spec/10-syntax.md section 3): `inner` has a parameter `min`, and
+// the `min` that `use` calls above it is the intrinsic, so `use(4.5, 2.0)`
+// is 2.0 and `f` returns 42. Found after the review, with the local of
+// the intrinsic's name (D48): the source inliner renamed every `min` of
+// the copy of `f` with the parameter, and every build refused the program
+// that `oak vet` had accepted (`undefined variable: __inl1_l_min`).
+// finding: library-language-requests-2026-11 D48
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/false-theorem-day-five/neighbors/n05-parameter-of-a-later-function-under-an-intrinsics-name.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_intrinsic
+// prove: refuted|open calls_the_argument
+stand_in: (a: f64, b: f64): f64 = 1000.0
+
+f: (): u32 {
+  use: (a: f64, b: f64): f64 = min(a, b)
+  inner: (min: (f64, f64) -> f64): u32 = use(4.5, 2.0) == 1000.0 ? u32(2) | u32(42)
+  inner(stand_in)
+}
+
+calls_the_intrinsic: theorem () { f() == u32(42) }
+
+calls_the_argument: theorem () { f() == u32(2) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

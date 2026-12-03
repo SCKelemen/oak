@@ -143,9 +143,11 @@ type CodeGenerator struct {
 	foldEnv *object.Environment
 	// constantGlobals names the globals emitted so far with constant
 	// initializers; foldTypeHint is the annotated type of the global whose
-	// initializer is being emitted.
+	// initializer is being emitted, and foldGlobal its declaration, which
+	// a refusal of the initializer names.
 	constantGlobals map[string]bool
 	foldTypeHint    string
+	foldGlobal      *ast.VariableDeclaration
 	// recordLayouts holds the resolved natural layout of each emitted
 	// record type (semir.NaturalRecordLayout, the Oak.RecordLayoutRefinement
 	// transliteration), for nested-record placement and layout assertions.
@@ -5333,6 +5335,17 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			typeName := cg.cTypeName(e.TypeName.Value)
 			if mangled, resolved := tc.VariantResolution(e); resolved && mangled != "" {
 				typeName = cg.cTypeName(mangled)
+			} else if template := cg.adtTypes[e.TypeName.Value]; template != nil && len(template.TypeParams) > 0 {
+				// A template has no representation of its own and so no
+				// constructor (emitADTType): the spelled name would call
+				// a function the generated C never declares. Without a
+				// recorded instance the construction fails closed by
+				// name, as the shorthand does below. The checker records
+				// the instance of every constructor it gives an
+				// instance's type (docs/spec/30-adts-patterns.md section
+				// 9.3) and refuses one that nothing determines.
+				cg.output.WriteString("OAK_UNRESOLVED_VARIANT")
+				return
 			}
 			cg.output.WriteString(variantConstructor(typeName, e.Variant.Value) + "(")
 			if e.Payload != nil {

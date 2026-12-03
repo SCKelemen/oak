@@ -126,6 +126,22 @@ func (i *Identifier) SourceSpelling() string {
 	}
 }
 
+// ReturnBindingPrefix begins the spelling that the lowering of early
+// returns gives a binding of a body whose name has more than one binding
+// there, `return__binding_<n>` (parser/return_bindings.go,
+// docs/spec/10-syntax.md section 2e). It holds the reserved sequence, so
+// no program writes it.
+const ReturnBindingPrefix = "return__binding_"
+
+// RespelledByReturnLowering reports an identifier of the program that the
+// lowering of early returns spelled apart from the other bindings of its
+// name. Other rewrites respell binders too, their own among them (a
+// parameter of a helper that derivation generates), and those are not the
+// program's declarations.
+func (i *Identifier) RespelledByReturnLowering() bool {
+	return i != nil && i.Origin == RenamedSourceIdentifier && strings.HasPrefix(i.Value, ReturnBindingPrefix)
+}
+
 func (i *Identifier) expressionNode()      {}
 func (i *Identifier) TokenLiteral() string { return i.Token.Literal }
 func (i *Identifier) String() string       { return i.Value }
@@ -1435,6 +1451,19 @@ type ADTVariant struct {
 	Payload Expression // optional payload type, e.g. Some: T
 	Literal Expression // optional literal tag/default, e.g. Ok: 200
 	Result  Expression // optional indexed result type, e.g. Expr[i64]
+	// Excluded says that no value of this declaration is this variant. It
+	// is set on the declaration of an instance of an indexed sum type
+	// (docs/spec/30-adts-patterns.md section 9), for a variant whose
+	// result does not unify with the instance: Flag in Expr_i64, with
+	// `Flag: Bool => Expr[Bool]`. The type checker decides it
+	// (typechecker.VariantExcluded) and every stage behind it reads it
+	// here. The variant stays in the list with its tag and its payload,
+	// so the layout and the other tags are those of every instance
+	// (docs/spec/90-backend.md section 5c). It is false on a declaration
+	// the program wrote, on an instance of a sum type that is not
+	// indexed, and wherever the checker has not decided: a reader that
+	// does not know the field sees what it saw.
+	Excluded bool `json:",omitempty"`
 }
 
 func (v *ADTVariant) String() string {

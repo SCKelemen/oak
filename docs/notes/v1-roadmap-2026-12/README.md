@@ -369,3 +369,41 @@ At midday on 2026-12-03:
   model. The builtin operations are not in the census yet (the scalar
   float intrinsics emit ten mnemonics no list holds); a fourth part
   is in work.
+
+In the evening of 2026-12-03:
+
+- **`language-types.md`, `backends-c.md`**: `oak vet` and a build
+  agree on every refusal of a top-level binding but one, and a
+  diagnostic prints what the program wrote (#1333). Three classes
+  more, all of indexed sum types and all open: a true theorem refuted
+  with a value the type excludes, a zero value that is a variant the
+  type excludes, and a payload laid out at another type than the
+  checker gave it (a wrong value on both compiled lanes). 28 of 35
+  classes are closed. In work: indexed sum types, a constant
+  initializer the emitter cannot evaluate, and a file given alone
+  against its directory. In its gate: the front end's cost on long
+  generated code (#1335). The reviewers' 168 hostile inputs were
+  timed again: none passes 20 s and none ends in a fatal error.
+- **`backends-native.md`**: three names the lane read twice build
+  (#1341). The corpus was run as a whole on the native lane for the
+  first time: for linux/arm64 `--native` builds 701 of 704 programs
+  and all give the recorded result, and three are refused with
+  "disagrees with its Oak body" (a store of a sum-type value through
+  a span, the verifier's model; two matches on an indexed sum type).
+  By the native-validation session's runs the verified native build
+  of the prover written in Oak passes in all 32 shards (NV-5).
+- **`instruction-models.md`**: the census has a fourth part, the
+  value differential's programs (#1338). The three parts together
+  hold 365 forms of 113 mnemonics for darwin/arm64 and 366 of 114
+  for linux/arm64, 64 without an entry in the instruction model; of
+  the 39 mnemonics only the emit sites showed, a program reaches 25.
+- **`release.md`**: the gate has two steps more, the corpus on the
+  native lane for linux/arm64 and what the C compiler prints for
+  the differential's programs (nothing, for 704). Row R1-x2 lists
+  `TestNativeShapesSearchElidesGuards` as red at the snapshot; by
+  the native-validation session's run it passes five times of five
+  on `d23ed388`. The gofmt line is closed (#1339). Q70 is new: what
+  a line of the C compiler on emitted C means for a build.
+- **`tools-modules.md`**: a file given alone that declares a nested
+  module and imports no package is refused with the fallback code,
+  where the same file as a directory builds; in work.

@@ -8526,6 +8526,44 @@ itself. The generator retains arrays referenced by a table-address
 instruction even when compiled C has no use for them. On AArch64 it
 spells the page and low-offset relocations for the platform assembler.
 
+**Names the lane reads twice (2026-12-03).** Three names had two readings
+inside the lane, and the two met in a program the C backend builds. In
+each the seam checker or the object writer refused what the lane made, so
+no wrong program was built and the build ended in an error. Each has one
+reading now.
+
+- **A function under a float intrinsic's name.** The intrinsics of
+  `20-types.md` §11.3.5 are names a program may declare a function under,
+  and the function is then what a call names. The lowering read the call
+  so; the test for a body that calls (`mentionsCall`), which decides
+  whether the body has a frame record and which operands outlive a call,
+  read every such name as the instruction. A caller of the program's
+  `max` was lowered as a leaf with a `bl` in it, and the checker refused
+  it (`bl in a returning function before saving the link register`). The
+  test takes the program's functions and reads the name as the lowering
+  does.
+- **A local of the name of an array that went out of scope.** An array
+  lowered as its elements (`scalarArrays`) stayed bound when its block
+  ended, as no other kind of local does. A local of the same name in a
+  sibling block, a span for one, was then read as the first array's
+  elements, whose homes were gone, and the checker refused the body (`read
+  of w9 before any write or binding`). The binding ends with its scope.
+  One name declared twice in nested scopes is refused by the front end, so
+  sibling blocks are the whole case.
+- **A table beside a function of its symbol.** The table `t` has the data
+  symbol `data_t`, and a function may be spelled `data_t`. A unit, the
+  checker and the object know a symbol by its name alone, and the object
+  writer refused the pair (`symbol oak_data_t defined twice`). Such an
+  array is no table of the lane: nothing is laid out for it, a body that
+  names it is left to the C backend as for any global the lane does not
+  hold, and the function keeps its symbol. A natively linked program, which
+  has no C backend, is refused with the reason (`the global t is a table
+  whose data symbol data_t is the name of a function of the program`).
+  The clash is a limit of the symbol's spelling and not of the language. A
+  spelling no identifier has would remove it, and is not here.
+
+Pinned by `compiler/e2e_native_names_test.go`.
+
 **Bounds on what is laid out (2026-12-02).** The lane's work on an array
 grows with the array where it writes the whole of it, and those places had
 no bound. Each has one now, a named constant of `nativegen` that is checked
