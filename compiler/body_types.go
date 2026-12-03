@@ -45,30 +45,26 @@ const CodeBodyTypeNotLowered = "OAK-C0303"
 // that type. The second is how a value of a sum type is made without its
 // name, `s := .B(1)`.
 func checkBodyTypes(root *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
-	if root == nil {
+	if root == nil || tc == nil {
 		return nil
 	}
-	// The types bodies declare, in the order the source has them.
+	// The types bodies declare, as the checker met them: a body it read
+	// more than once gives a declaration once.
 	var declared []*ast.ADTType
 	declares := map[*ast.Identifier]bool{}
-	for _, statement := range root.Statements {
-		switch statement.(type) {
-		case *ast.ADTType, *ast.InterfaceType, *ast.TagDeclaration:
+	for _, decl := range tc.BodyTypeDeclarations() {
+		if decl == nil || decl.Name == nil || declares[decl.Name] {
 			continue
 		}
-		walkNodes(statement, func(node ast.Node) {
-			if decl, isType := node.(*ast.ADTType); isType && decl != nil && decl.Name != nil && !declares[decl.Name] {
-				declares[decl.Name] = true
-				declared = append(declared, decl)
-				// A record is one variant under the declaration's own
-				// name, which is no use of it.
-				for _, variant := range decl.Variants {
-					if variant != nil && variant.Name != nil && variant.Name.Value == decl.Name.Value {
-						declares[variant.Name] = true
-					}
-				}
+		declares[decl.Name] = true
+		declared = append(declared, decl)
+		// A record is one variant under the declaration's own name,
+		// which is no use of it.
+		for _, variant := range decl.Variants {
+			if variant != nil && variant.Name != nil && variant.Name.Value == decl.Name.Value {
+				declares[variant.Name] = true
 			}
-		})
+		}
 	}
 	if len(declared) == 0 {
 		return nil
@@ -101,11 +97,7 @@ func checkBodyTypes(root *ast.Program, tc *typechecker.TypeChecker) []*diagnosti
 			if n == nil || n.Variant == nil {
 				return true
 			}
-			var checked typechecker.Type
-			if tc != nil {
-				checked = tc.Env().CheckedExpressionType(n)
-			}
-			switch t := checked.(type) {
+			switch t := tc.Env().CheckedExpressionType(n).(type) {
 			case *typechecker.ADTType:
 				named[t.Name] = true
 			case *typechecker.GenericType:

@@ -855,7 +855,7 @@ type TypeChecker struct {
 	// lowers (method_lowering.go).
 	methodLowering methodLoweringState
 	// typeNames serves the judgment of a name of one kind where the other
-	// is required (type_names.go).
+	// is required, and holds the types that bodies declare (type_names.go).
 	typeNames typeNameState
 }
 
@@ -1986,6 +1986,9 @@ func (tc *TypeChecker) checkStatement(stmt ast.Statement) {
 		// ADT type definitions are already in the environment
 		// Just verify they're well-formed
 		tc.checkADTType(s)
+		// A type that a body declares is kept for the check of the
+		// compiled lanes (type_names.go, compiler/body_types.go).
+		tc.noteBodyType(s)
 	case *ast.InterfaceType:
 		// Interface type definitions
 		tc.checkInterfaceType(s)

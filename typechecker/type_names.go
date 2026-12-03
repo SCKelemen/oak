@@ -111,6 +111,26 @@ type typeNameState struct {
 	// name of a value is taken for its type on every lane: the type a
 	// layout query asks about.
 	valuesAdmitted int
+	// inBodies holds the declarations of types the checker met inside a
+	// body, in the order it met them (BodyTypeDeclarations).
+	inBodies []*ast.ADTType
+}
+
+// noteBodyType records a declaration of a type that stands inside a body.
+func (tc *TypeChecker) noteBodyType(decl *ast.ADTType) {
+	if decl != nil && decl.Name != nil && tc.insideBody() {
+		tc.typeNames.inBodies = append(tc.typeNames.inBodies, decl)
+	}
+}
+
+// BodyTypeDeclarations returns the declarations of types the checker met
+// inside a body, in the order it met them. No compiled lane has a place
+// for one (docs/spec/90-backend.md section 5b): the compilation refuses
+// those the program names (compiler/body_types.go), and asks here so that
+// a program that declares none, which is every program but a few, pays
+// for no walk of its tree.
+func (tc *TypeChecker) BodyTypeDeclarations() []*ast.ADTType {
+	return tc.typeNames.inBodies
 }
 
 // admitValueNames reads a type position in which the name of a value
