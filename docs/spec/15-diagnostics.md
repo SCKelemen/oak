@@ -1184,6 +1184,7 @@ meaning.
 | Was | Is | Condition |
 | --- | --- | --- |
 | `OAK-T0000`, `unknown statement type: *ast.ModuleDeclaration`, and `OAK-T1001` at each use of the module | accepted, or the module's own diagnostic (`OAK-M0105`, `OAK-M0106`, `OAK-M0107`, `OAK-M0110`, `OAK-M0116`) | A nested module (`83-modules.md` §3.5) in a file that imports no package by path, on `oak vet`, `oak build`, `oak run`, `oak prove`, `oak mod api` and the single-file mode. |
+| `OAK-M0108` | `OAK-M0116` | A nested module whose name holds the reserved sequence (`module a__b`), in such a file: the name is no package name (`83-modules.md` §3.5), which the loader says of the module before the spelling is read, as for a directory. |
 | accepted | `OAK-M0103` | A package clause that names no package (`package Main`, a name that holds `__`) or stands twice, in a file that imports no package by path. Nothing read the clause. |
 | accepted | `OAK-M0305` | A generic package clause, `package main[T]`, on such a file: a generic package is not the root of a build. |
 | `OAK-T1002`, `unknown type type` | accepted | A record shape with a type member, the signature of a sealed import (`83-modules.md` §6.3), in such a file. |

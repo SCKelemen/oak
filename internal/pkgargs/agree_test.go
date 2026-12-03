@@ -53,6 +53,9 @@ func TestFileAndItsDirectoryAgree(t *testing.T) {
 		{name: "nested module that names the root", files: map[string]string{"p/main.oak": "module m {\n  pub g: (a: u32): u32 = helper(a)\n}\nhelper: (a: u32): u32 = a + u32(40)\nmain: (): i32 = i32_bits_u32(m.g(u32(2)))\n"}, code: "OAK-T1001", line: 2, column: 26},
 		{name: "nested module as a value", files: map[string]string{"p/main.oak": "module m {\n  pub g: (): u32 = u32(1)\n}\nmain: (): i32 {\n  x := m\n  0\n}\n"}, code: compiler.CodeImportAlias, line: 5, column: 8},
 		{name: "nested module beside a directory of its name", files: map[string]string{"oak.mod": manifest, "p/m/m.oak": "package m\n\npub g: (): u32 = u32(7)\n", "p/main.oak": "module m {\n  pub g: (): u32 = u32(42)\n}\nmain: (): i32 = i32_bits_u32(m.g())\n"}, code: compiler.CodeNestedModule, line: 1, column: 8},
+		// The file was refused for the spelling of the name (OAK-M0108),
+		// which was read before anything read the module.
+		{name: "nested module whose name is reserved", files: map[string]string{"p/main.oak": "module a__b {\n  pub g: (): u32 = u32(1)\n}\nmain: (): i32 = 0\n"}, code: compiler.CodeNestedModule, line: 1, column: 8},
 		// The file was accepted and built: nothing read its package clause.
 		{name: "package clause that names no package", files: map[string]string{"p/main.oak": "package Main\n\nmain: (): i32 = 42\n"}, code: compiler.CodePackageClause, line: 1, column: 1},
 		{name: "package clause twice", files: map[string]string{"p/main.oak": "package main\npackage main\n\nmain: (): i32 = 42\n"}, code: compiler.CodePackageClause, line: 2, column: 1},
@@ -64,6 +67,7 @@ func TestFileAndItsDirectoryAgree(t *testing.T) {
 		{name: "manifest that does not parse", files: map[string]string{"oak.mod": manifest + "nonsense here\n", "p/main.oak": "main: (): i32 = 42\n"}, code: compiler.CodeManifest, line: 3, column: 1, file: "oak.mod"},
 		{name: "steady entry that names no function", files: map[string]string{"oak.mod": manifest + "steady example.org/agree/p nosuch\n", "p/main.oak": "main: (): i32 = 42\n"}, code: compiler.CodeManifest, line: 3, column: 1, file: "oak.mod"},
 		{name: "steady entry of the file's package", files: map[string]string{"oak.mod": manifest + "steady example.org/agree/p work\n", "p/main.oak": "work: (): u32 = u32(42)\nmain: (): i32 = i32_bits_u32(work())\n"}},
+		{name: "strict profile above a loop without a bound", files: map[string]string{"oak.mod": manifest + "profile strict\n", "p/main.oak": "count: (n: u32): u32 {\n  i: u32 = n\n  while i != u32(0) {\n    i = i - u32(1)\n  }\n  i\n}\n\nmain: (): i32 = i32_bits_u32(count(u32(3))) + 42\n"}, code: "OAK-D0103", line: 3, column: 3},
 		// The file said "typecheck failed" where the directory says
 		// "modules failed", for one code at one place.
 		{name: "function under the name of a primitive type", files: map[string]string{"p/main.oak": "u8: (a: u32): u32 = a\n\nmain: (): i32 = 42\n"}, code: "OAK-T1003", line: 1, column: 1},
@@ -73,6 +77,13 @@ func TestFileAndItsDirectoryAgree(t *testing.T) {
 		{name: "reserved identifier", files: map[string]string{"p/main.oak": "a__b: (): u32 = u32(1)\n\nmain: (): i32 = 42\n"}, code: compiler.CodeReservedIdentifier, line: 1, column: 1},
 		{name: "unbound name", files: map[string]string{"p/main.oak": "main: (): i32 {\n  missing\n}\n"}, code: "OAK-T1001", line: 2, column: 3},
 		{name: "function under the name of a builtin", files: map[string]string{"p/main.oak": "len: (a: u32): u32 = a + u32(40)\n\nmain: (): i32 = i32_bits_u32(len(u32(2)))\n"}},
+		// The file was built with a C helper for is_valid_utf8 and without
+		// the core prelude, which the library's validator brings
+		// (docs/spec/83-modules.md section 9): it declared Option, where the
+		// directory is refused, and could not name it, where the directory
+		// builds.
+		{name: "utf8 builtin and a type named like the prelude", files: map[string]string{"p/main.oak": "Option: type = | Some: u32 | None\n\npick: (o: Option): u32 = o ?\n  | .Some(n) => n\n  | .None => u32(0)\n\nmain: (): i32 {\n  a: [1]u8 = [65]\n  is_valid_utf8(view(&a)) ? i32_bits_u32(pick(.Some(u32(42)))) | 1\n}\n"}, code: "OAK-T1003", line: 1, column: 1},
+		{name: "utf8 builtin and a name of the prelude", files: map[string]string{"p/main.oak": "pick: (o: Option[u32]): u32 = o ?\n  | .Some(n) => n\n  | .None => u32(0)\n\nmain: (): i32 {\n  a: [1]u8 = [65]\n  is_valid_utf8(view(&a)) ? i32_bits_u32(pick(.Some(u32(42)))) | 1\n}\n"}},
 		// The built program of the file named `inline:check:1` for the file
 		// of the assertion, and that of the directory named the directory
 		// for the file of the addition.
