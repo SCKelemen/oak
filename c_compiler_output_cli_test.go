@@ -318,8 +318,8 @@ main: (): i32 = 7
 			}
 			for _, args := range commands {
 				code, out := oak(t, args...)
-				if code != 1 || strings.Count(out, "error[") != 1 || !strings.Contains(out, tt.want) {
-					t.Errorf("oak %s: exit %d, want 1 with the one diagnostic %q\n%s", strings.Join(args, " "), code, tt.want, out)
+				if want := placed(tt.want, path); code != 1 || strings.Count(out, "error[") != 1 || !strings.Contains(out, want) {
+					t.Errorf("oak %s: exit %d, want 1 with the one diagnostic %q\n%s", strings.Join(args, " "), code, want, out)
 				}
 				if said := cCompilerLine.FindAllString(out, -1); len(said) != 0 || strings.Contains(out, "has_no_supported_C_layout") {
 					t.Errorf("oak %s passed C compiler output through:\n%s", strings.Join(args, " "), out)
@@ -370,7 +370,7 @@ func TestTypeOverTheSizeLimitIsOneOakDiagnostic(t *testing.T) {
 				t.Fatal(err)
 			}
 			binary := filepath.Join(dir, "program")
-			want := "error[OAK-R0306]: " + tt.at + tooLarge
+			want := "error[OAK-R0306]: " + path + ":" + tt.at + tooLarge
 			commands := [][]string{{"vet", path}, {"build", "-o", binary, path}}
 			if runtime.GOARCH == "arm64" {
 				commands = append(commands, []string{"build", "--native", "-o", binary, path})
@@ -476,8 +476,8 @@ func TestArrayOfMoreElementsThanAU32Counts(t *testing.T) {
 			}
 			for _, args := range commands {
 				code, out := oak(t, args...)
-				if code != 1 || strings.Count(out, "error[") != 1 || !strings.Contains(out, tt.want) {
-					t.Errorf("oak %s: exit %d, want 1 with the one diagnostic %q\n%s", strings.Join(args, " "), code, tt.want, out)
+				if want := placed(tt.want, path); code != 1 || strings.Count(out, "error[") != 1 || !strings.Contains(out, want) {
+					t.Errorf("oak %s: exit %d, want 1 with the one diagnostic %q\n%s", strings.Join(args, " "), code, want, out)
 				}
 				if said := cCompilerLine.FindAllString(out, -1); len(said) != 0 {
 					t.Errorf("oak %s passed C compiler output through:\n%s", strings.Join(args, " "), out)

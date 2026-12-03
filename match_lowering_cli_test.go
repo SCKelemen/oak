@@ -50,8 +50,8 @@ main: (): i32 {
 	} {
 		t.Run(command.name, func(t *testing.T) {
 			status, log := oak(t, command.args...)
-			if status != 1 || strings.Count(log, "error[") != 1 || !strings.Contains(log, want) {
-				t.Fatalf("exit %d, want 1 and exactly the diagnostic %q:\n%s", status, want, log)
+			if status != 1 || strings.Count(log, "error[") != 1 || !strings.Contains(log, placed(want, file)) {
+				t.Fatalf("exit %d, want 1 and exactly the diagnostic %q:\n%s", status, placed(want, file), log)
 			}
 			// No backend ran.
 			for _, raw := range []string{"codegen:", "program.c", "C compilation", "native backend", "Built "} {
