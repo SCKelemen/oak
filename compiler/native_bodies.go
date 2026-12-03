@@ -904,6 +904,12 @@ func nativeTableShapes(root *ast.Program) (map[string]nativegen.GlobalArray, []*
 	tables := map[string]nativegen.GlobalArray{}
 	var declarations []*ast.VariableDeclaration
 	zeros := int64(0) // the bytes of the zero tables laid out so far
+	// The names of the program's functions: a table's data symbol is
+	// `data_<name>`, and a function may be spelled that way.
+	functions := map[string]bool{}
+	for _, name := range functionsOf(root) {
+		functions[name] = true
+	}
 	for _, stmt := range root.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
 		if !isDecl || decl.Name == nil || decl.Section != "" || mutated[decl.Name.Value] {
@@ -911,6 +917,15 @@ func nativeTableShapes(root *ast.Program) (map[string]nativegen.GlobalArray, []*
 		}
 		shape, isTable := nativegen.TableShape(decl)
 		if !isTable {
+			continue
+		}
+		if functions[nativegen.TableSymbol(decl.Name.Value)] {
+			// The table `t` beside a function `data_t`: one symbol for
+			// two objects, which a unit, the checker and the object
+			// cannot tell apart. The array is no table of the lane, and
+			// a body that names it is the C backend's, as for any global
+			// the lane does not hold (docs/spec/94-assembler.md §9,
+			// "A table named as a function is").
 			continue
 		}
 		if shape.Zero && shape.LaidOut() {
@@ -943,6 +958,26 @@ func zeroTablePastBound(root *ast.Program, decl *ast.VariableDeclaration) (reaso
 		return "", false
 	}
 	return fmt.Sprintf("%s bytes of zeros that nothing writes, and the native lane lays out at most %d bytes of zero tables (docs/spec/94-assembler.md §9)", shape.Bytes(), nativegen.MaxTableBytes), true
+}
+
+// tableNamedAsFunction says of a top-level declaration that it is a table
+// the native lane does not lay out because a function of the program is
+// spelled as the table's data symbol (nativeTableShapes;
+// docs/spec/94-assembler.md §9, "Names the lane reads twice").
+func tableNamedAsFunction(root *ast.Program, decl *ast.VariableDeclaration) (reason string, clash bool) {
+	if root == nil || decl == nil || decl.Name == nil || decl.Section != "" {
+		return "", false
+	}
+	if _, isTable := nativegen.TableShape(decl); !isTable {
+		return "", false
+	}
+	symbol := nativegen.TableSymbol(decl.Name.Value)
+	for _, name := range functionsOf(root) {
+		if name == symbol {
+			return fmt.Sprintf("a table whose data symbol %s is the name of a function of the program (docs/spec/94-assembler.md §9)", symbol), true
+		}
+	}
+	return "", false
 }
 
 // mutatedTables names every top-level identifier some statement may write:
