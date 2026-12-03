@@ -1,6 +1,7 @@
 # Regression suites of the v1 readiness review
 
-Six suites live here. Each is a test of this Go package, and each drives
+Six suites live here, and one comparison beside them ("A file and its
+directory", below). Each is a test of this Go package, and each drives
 the `oak` command from outside, as a user does.
 
 | Suite | Holds | What a pass says | Takes |
@@ -34,6 +35,40 @@ holds every lane to the specification on the members of the `simd` and
 `arm64` libraries, which the value differential leaves out for their
 vectors: it fails when a lane does not give a member the value the suite
 computes for it.
+
+## A file and its directory
+
+A file given alone is the root package of one file
+(`docs/spec/83-modules.md` section 2), so a program is the same program
+as the directory that holds only its file, and every command is held to
+giving the two one answer. Two tests hold it, both over the programs of
+the result differential:
+
+- the twins build each program that builds as that directory, and hold
+  it to the recorded result (`directory-of-one`,
+  [twins/README.md](twins/README.md));
+- `TestRoutes` (`routes_run_test.go`) gives every program, the refused
+  ones too, to `oak vet` as its file and as that directory: both accept
+  it or both refuse it, and each diagnostic of the one is a diagnostic of
+  the other, with its code, at its line and column and in the same file.
+
+```sh
+OAK_REGRESSIONS_ROUTES=1 go test ./regressions -run TestRoutes -count=1 -timeout 60m
+```
+
+`TestRoutes` starts the compiler twice for each program, about four
+minutes at four jobs on a busy host, so it runs on request. It has no
+ledger: a difference is a defect, of the compiler or of this test. The
+way a file is named is not compared, only which file it is: a diagnostic
+names a file by the path the command was given for a file, and by its
+absolute path for a directory (`docs/spec/15-diagnostics.md` section 2).
+`OAK_REGRESSIONS_OAK`, `OAK_REGRESSIONS_JOBS` and `OAK_REGRESSIONS_KEEP`
+are read as the other suites read them.
+
+Until 2026-12-03 a file took a way of its own to the compiler, chosen by
+what it imports, and the package loader was not on it for a file that
+imports no package by path: a nested module was refused in the file with
+the fallback code and built in the directory.
 
 The suites are item 3 of "What to do first" in the road map
 (`docs/notes/v1-roadmap-2026-11.md` section 5; rows A18 and A21). Until CI

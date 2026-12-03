@@ -108,6 +108,7 @@ in the list.
 | `rename-then-reorder` | Two together, for one program in four drawn from the seed: the names of the package and of the bodies are spelled another way, and then the declarations stand in the reverse order. | The sections of `rename-package`, `rename-locals` and `reverse-declarations` |
 | `split-file` | The file is cut in two files of one package, built as a directory: the second holds the declarations after the middle, which are functions, types and interfaces, in the order they had. Both begin with the package clause. | `docs/spec/83-modules.md` section 2 |
 | `add-then-reorder` | Two together, for one program in four drawn from the seed: the unused functions of `unused-local-function` and `unused-local-generic` are added, and then the declarations stand in the reverse order. | The sections of `unused-local-function`, `unused-local-generic` and `reverse-declarations` |
+| `directory-of-one` | Nothing is rewritten. The file stands alone in a directory, under its own name, and the directory is built where the file was. | `docs/spec/83-modules.md` section 2; `docs/spec/115-tooling.md` section 1 |
 
 What the sections say:
 
@@ -150,6 +151,15 @@ What the sections say:
   a program is the same program as two files in a directory. The second
   file holds functions, types and interfaces only: what section 10a says
   of a binding's order it says of one file.
+- **A file given alone is the root package of one file.** `83-modules.md`
+  section 2 once more, and `115-tooling.md` section 1: a single file
+  stands for a package where a command takes one, and it is loaded as the
+  directory that holds it is. So a program is the same program as the
+  directory that holds only its file, and the twin is the file itself,
+  given as that directory. Until 2026-12-03 a file took a way of its own
+  to the compiler, which had no package loader on it when the file
+  imported no package by path: a nested module was refused in the file
+  and built in the directory.
 - **Evaluation is left to right, and an operand is evaluated completely
   before the operand to its right begins.** `10-syntax.md` section 3d,
   which calls it "a rule about observable behavior": the effects that
@@ -348,7 +358,7 @@ dependency replaces another, is not copied, and its programs have no twin.
 
 A twin is written to a directory of its own and built there: a file by
 itself, as `oak build` builds a single file, or the directory of a twin of
-two files. What was built runs in an empty directory beside it, with
+two files and of the twin that is its file's directory. What was built runs in an empty directory beside it, with
 nothing on its standard input. The commands, the time limits and the
 reading of how each ended are the result differential's
 (`../differential/README.md`, "How a result is observed"). One thing is
@@ -386,7 +396,8 @@ that.
   twins of both are put to the build alone.
 - The session reads its input in order, so a twin whose declarations stand
   in another order, or in two files, is not put to it; nor is a program in
-  a module.
+  a module, nor the twin that is a directory, whose text is the
+  original's.
 
 The lane is asked for because of what it costs. In a pass of 2026-12-01
 it compared 1,762 twins in 5 minutes 49 seconds of processor time, where
