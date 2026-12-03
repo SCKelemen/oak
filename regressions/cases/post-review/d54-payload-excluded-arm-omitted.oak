@@ -1,0 +1,44 @@
+// A value of an indexed sum type as the payload of another sum type, matched
+// without the arm of the variant the instance excludes: no Expr[i64] is a
+// Flag, the match is exhaustive, and every lane gives each variant the
+// instance has its arm. Found after the review: the native lane refused the
+// match, "the machine traps where Oak yields a value" at the excluded tag,
+// because nothing behind the checker knew which variants the instance has.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-constructors/generated/payload.omit.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+// prove: refuted|open fails_other
+// prove: decided|proved|open closed
+Expr[T]: type =
+  | Int: i64 => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T => Expr[T]
+
+Holder: type =
+  | Has: Expr[i64]
+  | Not
+
+value: (h: Holder): i32 = h ?
+  | .Has(e) => (e ?
+    | .Int(p0) => 1
+    | .Id(p2) => 3)
+  | .Not => 0
+
+run: (): i32 {
+  c0: Holder = .Has(.Int(7))
+  c1: Holder = .Has(.Id(7))
+  value(c0) + value(c1) * 16
+}
+
+holds: theorem (h: Holder) { value(h) == 0 || value(h) == 1 || value(h) == 3 }
+fails: theorem (h: Holder) { value(h) != 0 }
+fails_other: theorem (h: Holder) { value(h) == 0 }
+closed: theorem () { run() == 49 }
+
+main: (): i32 = run() == 49 ? 42 | 1

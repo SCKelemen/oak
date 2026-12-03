@@ -1,0 +1,28 @@
+// A sum type whose first variant holds an instance that excludes its own first
+// variant is not declared without a value: the zero value is the first variant
+// with a zero payload, all the way in. Found after the review, with the local.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A9, B4
+// probe: fixes/probes/batch10/indexed-constructors/hand/storage/w05-payload.oak
+// frontend: reject OAK-T0303
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+Holder: type =
+  | Has: Expr[Bool]
+  | Not
+
+probe: (): i32 {
+  h: Holder
+  h ?
+    | .Has(e) => (e ?
+      | .Flag(p1) => 2
+  | .Id(p2) => 3)
+    | .Not => 4
+}
+
+gives: theorem () { probe() == 2 || probe() == 3 || probe() == 4 }
+
+main: (): i32 = probe()

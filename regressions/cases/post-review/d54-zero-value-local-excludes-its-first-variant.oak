@@ -1,0 +1,25 @@
+// A local of an instance that excludes its first variant is not declared
+// without a value: its zero value would be that variant, which no construction
+// makes (docs/spec/30-adts-patterns.md section 9.2). Found after the review:
+// `oak vet` accepted it, the match that omits the excluded arm found no arm
+// and the built program ended in a trap, and `oak prove` decided a theorem
+// that gave the match the value of its last arm.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A9, B4
+// probe: fixes/probes/batch10/indexed-constructors/hand/storage/w01-local.oak
+// frontend: reject OAK-T0303
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+probe: (): i32 {
+  e: Expr[Bool]
+  e ?
+    | .Flag(p1) => 2
+  | .Id(p2) => 3
+}
+
+gives: theorem () { probe() == 2 || probe() == 3 }
+
+main: (): i32 = probe()
