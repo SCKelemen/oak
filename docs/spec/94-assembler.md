@@ -8579,7 +8579,8 @@ unsigned side narrower than its operator folds at its width and widens by
 zeros. A signed side of another type is not folded (its widening extends
 the sign, which the fold does not model) and is left to the instructions.
 Without a checker (a direct `CompileFor`), an operator whose two sides do
-not have one type structurally is not folded. Unknown is not folded.
+not have one type structurally is not folded, and an explicit conversion
+of a compound operand is refused as before. Unknown is not folded.
 
 Pinned by `compiler/e2e_native_narrow_constant_test.go`: 72 constant
 calls over the six pairs of widths, signed and unsigned, `+`, `-` and `*`,

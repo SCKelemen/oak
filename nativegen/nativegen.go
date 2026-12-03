@@ -8367,7 +8367,7 @@ func (g *generator) constantOperand(expr ast.Expression, typ scalar) (uint64, bo
 	case *ast.InfixExpression:
 		// The operator folds at its own type, which a caller reading the
 		// right side of a wider operator does not pass (constantSide).
-		if own, known := g.constantOperandSourceType(e, typ); !known || own.isBool {
+		if own, known := g.constantOperatorType(e, typ); !known || own.isBool {
 			return 0, false
 		} else if own.bits != typ.bits || own.signed != typ.signed {
 			if own.signed {
@@ -8441,7 +8441,7 @@ func (g *generator) constantSide(expr ast.Expression, typ scalar) (uint64, bool)
 	if _, bare := expr.(*ast.IntegerLiteral); bare {
 		return g.constantOperand(expr, typ)
 	}
-	own, known := g.constantOperandSourceType(expr, typ)
+	own, known := g.constantOperatorType(expr, typ)
 	if !known || own.isBool {
 		return 0, false
 	}
@@ -8478,25 +8478,41 @@ func (g *generator) constantOperandSourceType(expr ast.Expression, hint scalar) 
 			typ, known := scalars[ident.Value]
 			return typ, known && !typ.isFloat && !typ.isVec
 		}
+	}
+	return scalar{}, false
+}
+
+// constantOperatorType is the type a constant operator folds at: the one
+// the checker recorded. Without a checker (a direct CompileFor) it is
+// read from the structure: an operator over two sides of one type has
+// that type, a shift has its left side's, a complement its operand's, and
+// sides of two types refuse. An explicit conversion asks
+// constantOperandSourceType instead, which refuses every compound operand
+// without a checker.
+func (g *generator) constantOperatorType(expr ast.Expression, hint scalar) (scalar, bool) {
+	if g.tc != nil {
+		return g.constantOperandSourceType(expr, hint)
+	}
+	switch e := expr.(type) {
 	case *ast.PrefixExpression:
 		if e.Operator == "^" {
-			return g.constantOperandSourceType(e.Right, hint)
+			return g.constantOperatorType(e.Right, hint)
 		}
+		return scalar{}, false
 	case *ast.InfixExpression:
-		// An operator over two sides of one type has that type; a shift
-		// has its left side's. Sides of two types refuse.
 		switch e.Operator {
 		case "<<", ">>":
-			return g.constantOperandSourceType(e.Left, hint)
+			return g.constantOperatorType(e.Left, hint)
 		case "+", "-", "*", "&", "|", "^":
-			left, leftKnown := g.constantOperandSourceType(e.Left, hint)
-			right, rightKnown := g.constantOperandSourceType(e.Right, hint)
+			left, leftKnown := g.constantOperatorType(e.Left, hint)
+			right, rightKnown := g.constantOperatorType(e.Right, hint)
 			if leftKnown && rightKnown && left.bits == right.bits && left.signed == right.signed {
 				return left, true
 			}
 		}
+		return scalar{}, false
 	}
-	return scalar{}, false
+	return g.constantOperandSourceType(expr, hint)
 }
 
 func mask64(bits int) uint64 {

@@ -44,6 +44,11 @@ func TestConstantOperandFoldsNamedConstantExpressions(t *testing.T) {
 		{"shift at the width is not folded", infix(conv("u64", lit(1)), "<<", conv("u64", lit(64))), u64, 0, false},
 		{"compound conversion without checked width", conv("u64", infix(name("max8"), "+", conv("u8", lit(1)))), u64, 0, false},
 		{"unknown name", infix(name("page_size"), "-", name("offset")), u64, 0, false},
+		// A narrow operator read at a wider type folds at its own width:
+		// 255 + 1 is 0 as a u8, whatever its reader is.
+		{"narrow sum read at a wider type", infix(name("max8"), "+", conv("u8", lit(1))), u64, 0, true},
+		{"narrow difference read at a wider type", infix(conv("u8", lit(0)), "-", conv("u8", lit(1))), u32, 255, true},
+		{"sides of two types without a checker", infix(conv("u64", lit(1)), "+", infix(name("max8"), "+", conv("u8", lit(1)))), u64, 0, false},
 		{"float type", name("page_size"), scalars["f64"], 0, false},
 	}
 	for _, c := range cases {
