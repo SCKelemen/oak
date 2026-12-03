@@ -103,8 +103,11 @@ func lowerCounted(t *testing.T, input string) loweredWork {
 		t.Fatalf("the source raises:%s", firstDiagnostics(diagnostics))
 	}
 	work := loweredWork{copied: stats.ReturnCopies.Load() - before, nodes: countNodes(program)}
-	if function, isFunction := program.Statements[len(program.Statements)-1].(*ast.FunctionStatement); isFunction {
-		work.text = function.Body.String()
+	switch last := program.Statements[len(program.Statements)-1].(type) {
+	case *ast.FunctionStatement:
+		work.text = last.Body.String()
+	case *ast.VariableDeclaration:
+		work.text = last.Value.String()
 	}
 	return work
 }

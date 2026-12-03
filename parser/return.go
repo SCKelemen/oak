@@ -87,6 +87,10 @@ type returnLowering struct {
 	// savesUnsafe is set while the returns of an unsafe block outside any
 	// loop are saved to the function's cell (return_blocks.go).
 	savesUnsafe bool
+	// body is the body being lowered and copies what its conditionals may
+	// still copy of it for the arms that go on (return_paths.go).
+	body   *ast.BlockStatement
+	copies *loweringCopies
 }
 
 // lowerReturns rewrites every `return` in a function body. annotated is
@@ -138,6 +142,7 @@ func (p *Parser) rewriteReturns(pending pendingReturnBody, depth *loweringDepth)
 			lr.dynamicNames[param.Name.Value] = true
 		}
 	}
+	lr.body, lr.copies = body, &loweringCopies{}
 	lr.protectReturnBindings(body)
 	lr.unwindSourceReturns(body, nil)
 	lr.prepareReturnBlockTail(body, lr.returnType)
@@ -583,13 +588,21 @@ func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statemen
 		// its branches returns, copies nothing. Handing k to the last arm
 		// whatever it held copied the rest of the body once for each
 		// return that stood in a second branch, and dropped the original.
-		last := -1
+		last, goOn := -1, 0
 		if len(k) > 0 {
 			for i, arm := range e.Arms {
 				if arm != nil && !expressionAlwaysReturns(arm.Body) {
 					last = i
+					goOn++
 				}
 			}
+		}
+		// Where the copies for the other arms would be more than the body
+		// may copy, the conditional's returns are joined instead and k is
+		// not copied at all (return_paths.go).
+		if goOn > 1 && lr.joins(k, goOn-1) {
+			lr.joinArms(e, k, slot, owned)
+			break
 		}
 		for i, arm := range e.Arms {
 			if arm == nil {

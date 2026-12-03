@@ -46,6 +46,7 @@ var treeWalks = map[string]string{
 	"visitReturnBlocks":                       "visits the blocks of one expression, as deep as the expression",
 	"insertBeforeBreaks":                      "places deferred statements before the breaks of one block, as deep as the block",
 	"cloner.value":                            "copies one statement or expression, as deep as it is",
+	"nodeCount.count":                         "counts the nodes of one statement or of the body, as deep as it is",
 	"Parser.rejectStatements":                 "visits the bodies of nested modules, as deep as they are nested",
 }
 
