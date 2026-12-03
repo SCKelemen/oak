@@ -46,38 +46,38 @@ private theorem pack_compare (p : UInt64) (a b : QueueEntry) (fuel : Nat) :
     simp [h, sort_record_order, sort_same_group, queue_order, ← stableRecordKey.eq_def, pack_key, cmp, eq]
 
 -- Short names for the corresponding loops in the two compiler extractions.
-open Oak.Stdlib.SortU32.oak_apply__sort_uis_usorted_uby_uQueueEntry__compare__queue_uorder renaming
+open Oak.Stdlib.SortU32.oak_apply__0spec_usort_uis_usorted_uby_uQueueEntry__compare__queue_uorder renaming
   loop1 → qScan
-open Oak.Stdlib.SortU32.oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder renaming
+open Oak.Stdlib.SortU32.oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder renaming
   loop1 → wScan
 open Oak.Stdlib.SortU32 renaming
-  oak_apply__sort_uis_usorted_uby_uQueueEntry__compare__queue_uorder → qSorted,
-  oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder → wSorted,
-  oak_apply__sort_ustable_uinsert_uby_uQueueEntry__compare__queue_uorder → qInsertRun,
-  oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder → wInsertRun,
-  oak_apply__sort_ustable_umerge_uby_uQueueEntry__compare__queue_uorder → qMergeRun,
-  oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder → wMergeRun,
-  oak_apply__sort_ustable_uby_uQueueEntry__compare__queue_uorder → qSortAll,
-  oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder → wSortAll
-open Oak.Stdlib.SortU32.oak_apply__sort_ustable_uinsert_uby_uQueueEntry__compare__queue_uorder renaming
+  oak_apply__0spec_usort_uis_usorted_uby_uQueueEntry__compare__queue_uorder → qSorted,
+  oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder → wSorted,
+  oak_apply__0spec_usort_ustable_uinsert_uby_uQueueEntry__compare__queue_uorder → qInsertRun,
+  oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder → wInsertRun,
+  oak_apply__0spec_usort_ustable_umerge_uby_uQueueEntry__compare__queue_uorder → qMergeRun,
+  oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder → wMergeRun,
+  oak_apply__0spec_usort_ustable_uby_uQueueEntry__compare__queue_uorder → qSortAll,
+  oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder → wSortAll
+open Oak.Stdlib.SortU32.oak_apply__0spec_usort_ustable_uinsert_uby_uQueueEntry__compare__queue_uorder renaming
   loop2 → qShift,
   loop1 → qInsertLoop
-open Oak.Stdlib.SortU32.oak_apply__sort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder renaming
+open Oak.Stdlib.SortU32.oak_apply__0spec_usort_ustable_uinsert_uby_uu32__compare__sort_urecord_uorder renaming
   loop2 → wShift,
   loop1 → wInsertLoop
-open Oak.Stdlib.SortU32.oak_apply__sort_ustable_umerge_uby_uQueueEntry__compare__queue_uorder renaming
+open Oak.Stdlib.SortU32.oak_apply__0spec_usort_ustable_umerge_uby_uQueueEntry__compare__queue_uorder renaming
   loop1 → qCopy,
   loop2 → qMergeBack,
   loop3 → qDrain
-open Oak.Stdlib.SortU32.oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder renaming
+open Oak.Stdlib.SortU32.oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder renaming
   loop1 → wCopy,
   loop2 → wMergeBack,
   loop3 → wDrain
-open Oak.Stdlib.SortU32.oak_apply__sort_ustable_uby_uQueueEntry__compare__queue_uorder renaming
+open Oak.Stdlib.SortU32.oak_apply__0spec_usort_ustable_uby_uQueueEntry__compare__queue_uorder renaming
   loop1 → qBlocks,
   loop3 → qPairs,
   loop2 → qPasses
-open Oak.Stdlib.SortU32.oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder renaming
+open Oak.Stdlib.SortU32.oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder renaming
   loop1 → wBlocks,
   loop3 → wPairs,
   loop2 → wPasses
