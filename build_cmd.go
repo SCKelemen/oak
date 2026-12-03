@@ -365,16 +365,19 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		}
 	}
 	frontendCompiles.Add(1)
-	comp, err := pkgargs.Compilation(dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "oak build: %v\n", err)
-		return 1
-	}
+	var comp compiler.Compilation
+	var err error
 	if o.generated {
 		// The file is not read from the build cache either, above: a
 		// recorded build of it would let the same bytes through without
 		// the option.
-		comp = comp.WithGeneratedSource()
+		comp, err = pkgargs.GeneratedFile(dir)
+	} else {
+		comp, err = pkgargs.Compilation(dir)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 1
 	}
 	// A build that succeeds says which tail calls it left as calls
 	// (buildReports; docs/spec/85-discipline.md section 2).

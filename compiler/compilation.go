@@ -155,6 +155,9 @@ type Compilation struct {
 	// buildSnapshot belongs to one emission or BuildInputs call.
 	buildSnapshot *buildSourceSnapshot
 	sessionFiles  map[string]string
+	// rootFile is the file of a root package that is one file given alone
+	// (WithFile, compiler/modules.go), as the command named it.
+	rootFile string
 	// replaces overlays `replace` directives on the root manifest in memory
 	// (oak mod try, docs/spec/82-package-semver.md section 8).
 	replaces map[string]string
@@ -1254,6 +1257,7 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		generator.SetTailGroups(lowered.Model.TailGroups)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
+		generator.SetPackageDir(rootFileDir(lowered.Model.Tree))
 		generator.SetLineDirectives(comp.options.LineDirectives)
 		generator.SetAbsoluteLinePaths(comp.options.DebugInfo)
 		if lowered.Model.Tree.Modules != nil {
@@ -1614,6 +1618,20 @@ func (comp Compilation) EmitAsmObject(format asm.ObjectFormat) Stage[[]byte] {
 	})
 }
 
+// rootFileDir is the directory of the one file of a root package given
+// alone (WithFile), as the loader resolved it, and "" for any other tree:
+// the directory the generated C spells the program's other files against.
+func rootFileDir(tree *SyntaxTree) string {
+	if tree == nil || tree.Modules == nil || tree.Modules.RootFile == "" {
+		return ""
+	}
+	dir, err := filepath.Abs(filepath.Dir(tree.Modules.RootFile))
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
 // EmitHeader emits the C header of the program's exported surface: the
 // generated C's typedefs, every declared type with its layout assertions,
 // and a prototype per `pub` function (docs/spec/92-ffi.md section 2.6).
@@ -1622,6 +1640,7 @@ func (comp Compilation) EmitHeader() Stage[string] {
 		ice.Enter(ice.Codegen)
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
+		generator.SetPackageDir(rootFileDir(lowered.Model.Tree))
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
