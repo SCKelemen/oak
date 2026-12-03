@@ -128,7 +128,7 @@ func (tc *TypeChecker) registerAbstractTypes() {
 			if record, isRecord := named.(*RecordType); isRecord {
 				copy := *record
 				copy.Name = fresh
-				tc.env.SetType(fresh, &copy)
+				tc.env.SetTypeName(fresh, &copy)
 				continue
 			}
 		}

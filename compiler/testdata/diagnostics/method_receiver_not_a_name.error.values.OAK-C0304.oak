@@ -1,0 +1,9 @@
+// A method whose receiver type is not the name of a declared type. A
+// method call is resolved for a value of a declared sum type
+// (docs/spec/10-syntax.md section 13), so no call can name this one, and
+// the C backend has no function for it (docs/spec/90-backend.md section
+// 13). A compilation that generates code refuses the declaration before C
+// emission.
+fn (bytes: []u8) total() -> u32 = len(bytes)
+
+main: (): i32 = 0

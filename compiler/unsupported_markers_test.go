@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/serialize"
 	"github.com/SCKelemen/oak/stdlib"
 	"github.com/SCKelemen/oak/typechecker"
@@ -30,19 +31,17 @@ import (
 // build: the golden corpus, the examples, every package of the library,
 // and the generated twins. The next shape that reaches a marker fails here
 // and not in a user's build.
-const unsupportedMarker = "OAK_UNSUPPORTED_"
+//
+// The emitter writes other names of the same kind, which do not begin
+// OAK_UNSUPPORTED_ (`OAK_UNRESOLVED_VARIANT`, `OAK_INVALID_ATOMIC_ORDER`,
+// `OAK_CONTEXTUAL_FIELD_ACCESSOR`): codegen.FailClosedPrefixes lists the
+// beginnings of all of them, codegen/refusal_sites_test.go records each
+// with the check that refuses its program first, and these tests look for
+// every one.
 
 // markerIn names the first marker in emitted C, or "".
 func markerIn(code string) string {
-	at := strings.Index(code, unsupportedMarker)
-	if at < 0 {
-		return ""
-	}
-	end := at
-	for end < len(code) && (code[end] == '_' || code[end] >= 'A' && code[end] <= 'Z' || code[end] >= '0' && code[end] <= '9') {
-		end++
-	}
-	return code[at:end]
+	return codegen.FailClosedName(code)
 }
 
 // The golden corpus, and every file under examples/ and spec/oak/ that is a

@@ -1026,11 +1026,12 @@ func TestAnnotatedAliasCommitsBlockedSpecialization(t *testing.T) {
 		GeneralizationFacts{Barriers: GeneralizationUnsafeAssumption},
 	)
 	tc.env.Set("blocked", blocked)
-	tc.env.SetType("IntFn", &FunctionType{
+	// The two names stand where a type is written.
+	tc.env.SetTypeName("IntFn", &FunctionType{
 		Parameters: []Type{&PrimitiveType{Name: "int"}},
 		ReturnType: &PrimitiveType{Name: "int"},
 	})
-	tc.env.SetType("StringFn", &FunctionType{
+	tc.env.SetTypeName("StringFn", &FunctionType{
 		Parameters: []Type{&StringType{}},
 		ReturnType: &StringType{},
 	})

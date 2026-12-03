@@ -1,0 +1,11 @@
+// A field accessor is a function of the record its position names
+// (docs/spec/10-syntax.md section 12). An expression evaluated for nothing
+// names none, so a compiled lane has no function to lower the accessor to
+// (docs/spec/90-backend.md section 5b). The interpreter has a value for
+// it; a compilation that generates code refuses it before C emission.
+Person: type = struct { age: u32 }
+
+main: (): i32 {
+  _ = .age
+  0
+}

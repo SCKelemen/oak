@@ -1,0 +1,21 @@
+// A record declared inside a body and named there. The checker declares
+// the type where the statement stands and the interpreter runs the body,
+// so `oak prove` decides the theorem. The C backend emits the types of a
+// package ahead of its functions and has no place for a type of a body,
+// and whether a body may declare one is not settled, so a compilation that
+// generates code refuses the declaration (OAK-C0303,
+// docs/spec/90-backend.md section 5b). Found after the review: the program
+// passed `oak vet` and stopped in the C compiler on an undeclared `oak_P`.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-C0303
+// prove: decided gives
+probe: (): u32 {
+  P: type = struct { n: u32 }
+  p: P = P { n: 42 }
+  p.n
+}
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())

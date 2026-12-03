@@ -1,0 +1,21 @@
+// A method that declares a type parameter. The C backend emits the
+// instances of a generic function, and no instance of a method is made
+// (docs/spec/90-backend.md section 13). The checker takes the declaration
+// and `oak prove` decides the theorem; a compilation that generates code
+// refuses the method (OAK-C0304). Found after the review: the program
+// passed `oak vet`, and a build refused it while it generated code, in
+// words that had no code (`codegen: generic function keep requires
+// supported explicit specialization`).
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-C0304
+// prove: decided gives
+S: type = | A | B: u32
+
+fn [K] (v: S) keep(k: K) -> K = k
+
+probe: (): u32 = u32(42)
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())

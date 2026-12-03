@@ -1,0 +1,14 @@
+// A method declared inside a body that a call names. A session and `oak
+// prove` call the body's method, which hides the one the package declares
+// for the receiver; the C backend wrote the call as a call of the
+// package's function (docs/spec/90-backend.md section 13). A compilation
+// that generates code refuses the declaration before C emission.
+Light: type = | Red | Green
+
+fn (l: Light) rank() -> u32 = 40
+
+main: (): i32 {
+  fn (l: Light) rank() -> u32 = 2
+  light: Light = .Green
+  i32_bits_u32(light.rank())
+}

@@ -1,0 +1,11 @@
+// The name of a declared type stands where a value is evaluated. The
+// checker binds a record's name to the type, and a session and `oak
+// prove` take the name and evaluate it to nothing; no compiled lane has a
+// value for it (docs/spec/90-backend.md section 5b), so a compilation
+// that generates code refuses the name before C emission.
+Point: type = struct { x: u32, y: u32 }
+
+main: (): i32 {
+  p := Point
+  0
+}

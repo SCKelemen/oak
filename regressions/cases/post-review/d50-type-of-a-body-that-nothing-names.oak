@@ -1,0 +1,22 @@
+// A type that a body declares and nothing names is not emitted, and the
+// program builds as it did: the restriction of the compiled lanes is on a
+// type they would have to place (docs/spec/90-backend.md section 5b). The
+// package's `Light` declares a variant `A` as the body's `S` does, and the
+// value made by `.A` is a `Light`.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided gives
+Light: type = | A | Off
+
+probe: (): u32 {
+  S: type = | A | B: u32
+  l: Light = .A
+  l ? | .A => u32(42) | .Off => u32(7)
+}
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())

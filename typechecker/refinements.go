@@ -76,7 +76,7 @@ func (tc *TypeChecker) checkRefinementType(stmt *ast.ADTType) {
 		tc.refinements = map[string]*refinementInfo{}
 	}
 	tc.refinements[stmt.Name.Value] = &refinementInfo{base: &PrimitiveType{Name: base.Name}, predicate: stmt.Refinement}
-	tc.env.SetType(stmt.Name.Value, &PrimitiveType{Name: base.Name, Refinement: stmt.Name.Value})
+	tc.env.SetTypeName(stmt.Name.Value, &PrimitiveType{Name: base.Name, Refinement: stmt.Name.Value})
 }
 
 // refusesRefinementName reports a function declared inside a body under
