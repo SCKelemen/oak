@@ -432,33 +432,17 @@ func globalPosition(decl *ast.VariableDeclaration) string {
 // operator the checker recorded no type for, also report false and keep
 // the plain C operator.
 func (cg *CodeGenerator) foldLiteralOnly(expr ast.Expression, where token.Token, tc *typechecker.TypeChecker) (string, bool) {
-	width, value, ok := cg.literalOnlyValue(expr, where, tc)
-	if !ok {
-		return "", false
-	}
-	if value == math.MinInt64 {
-		return fmt.Sprintf("((%s)(-9223372036854775807LL - 1))", width), true
-	}
-	if width == "u64" && value < 0 {
-		return fmt.Sprintf("((%s)(%dULL))", width, uint64(value)), true
-	}
-	return fmt.Sprintf("((%s)(%d))", width, value), true
-}
-
-// literalOnlyValue is the value foldLiteralOnly spells, as the interpreter
-// holds it, and the type it has: a u64 as its 64 bits.
-func (cg *CodeGenerator) literalOnlyValue(expr ast.Expression, where token.Token, tc *typechecker.TypeChecker) (string, int64, bool) {
 	if tc == nil || !cg.literalOnly.Is(expr) {
-		return "", 0, false
+		return "", false
 	}
 	width, known := tc.ArithmeticType(where)
 	if !known {
-		return "", 0, false
+		return "", false
 	}
 	switch width {
 	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 	default:
-		return "", 0, false
+		return "", false
 	}
 	env := cg.foldEnv
 	if env == nil {
@@ -467,21 +451,24 @@ func (cg *CodeGenerator) literalOnlyValue(expr ast.Expression, where token.Token
 	}
 	v, isInt := evaluator.Eval(expr, env).(*object.Integer)
 	if !isInt {
-		return "", 0, false
+		return "", false
 	}
-	return width, v.Value, true
+	if v.Value == math.MinInt64 {
+		return fmt.Sprintf("((%s)(-9223372036854775807LL - 1))", width), true
+	}
+	if width == "u64" && v.Value < 0 {
+		return fmt.Sprintf("((%s)(%dULL))", width, uint64(v.Value)), true
+	}
+	return fmt.Sprintf("((%s)(%d))", width, v.Value), true
 }
 
-// emitMinusOverLiterals writes a minus whose operand is built from
-// literals alone as the language evaluates it, and reports false for any
-// other minus.
+// emitMinusOverLiterals writes a minus over more than one literal as the
+// language evaluates it, and reports false for any other minus.
 //
-// One literal under a minus is that literal's sign, and C negates it to
-// the value the checker held to the range of its type: `-128` beside an i8
-// stays `-( 128 )`. A literal that no context gives a type is an int,
-// which the checker holds to no range (road map decision Q4): for
-// `-4294967295` the interpreter's value in 32 bits is 1 and C's, in a
-// long, is -4294967295, so the constant is written there.
+// One literal under a minus is that literal's sign: the checker holds the
+// negated value to the range of its type, the type int where no context
+// gives it another, and C negates the literal to that value. `-128` beside
+// an i8 stays `-( 128 )`.
 //
 // A minus over more than one literal is an operator over literal-only
 // operands like any other: `-(3 - 2)` beside a u8 is 255 and `-(-127 - 1)`
@@ -493,14 +480,9 @@ func (cg *CodeGenerator) emitMinusOverLiterals(e *ast.PrefixExpression, tc *type
 	if tc == nil || !cg.literalOnly.Is(e.Right) {
 		return false
 	}
-	switch operand := e.Right.(type) {
-	case *ast.FloatLiteral:
+	switch e.Right.(type) {
+	case *ast.IntegerLiteral, *ast.FloatLiteral:
 		return false
-	case *ast.IntegerLiteral:
-		_, value, ok := cg.literalOnlyValue(e, e.Token, tc)
-		if !ok || (!operand.Wide && value == -operand.Value) {
-			return false
-		}
 	}
 	if folded, ok := cg.foldLiteralOnly(e, e.Token, tc); ok {
 		cg.output.WriteString(folded)

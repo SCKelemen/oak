@@ -725,7 +725,13 @@ type TypeChecker struct {
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
 	// knows — can still spell a subexpression's type (codegen/sequence.go).
 	expressionTypes map[tokenKey]Type
-	nextReturnKey   int
+	// intDefaults holds the literals the checker last gave the type int
+	// because no context types them, and that int does not hold, until
+	// they are reported; intDefaultsReported the places already reported
+	// (typechecker/int_default.go).
+	intDefaults         map[tokenKey]intDefault
+	intDefaultsReported map[intDefaultPlace]bool
+	nextReturnKey       int
 	// watchedExpected records what each watched expression node was checked
 	// against (typechecker/expected_types.go); nil unless a rewrite of the
 	// program asked.
@@ -1261,6 +1267,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 			tc.checkGlobalInitializer(decl)
 		}
 		tc.checkStatement(stmt)
+		// The literals of the declaration that have the type int by
+		// default are held to its range (typechecker/int_default.go).
+		tc.reportLiteralsPastInt()
 		if isDecl {
 			if !tc.hasErrorsSince(before) {
 				// What the checked declaration shows of its initializer
@@ -1300,6 +1309,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	tc.appendLateRefinementInstances(program)
 	// Names a type position used without any declaration (unknown_types.go).
 	tc.reportUnknownTypeNames(program)
+	// What a type declaration or an instance checked late holds of
+	// literals past int (typechecker/int_default.go).
+	tc.reportLiteralsPastInt()
 }
 
 // recordGlobalOwners notes, for every package-level function and binding,
@@ -1995,6 +2007,7 @@ func (tc *TypeChecker) CheckExpression(expr ast.Expression) (result Type) {
 	before := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {
+		tc.reportLiteralsPastInt()
 		tc.finishMonomorphicTransaction(result != nil && !tc.hasErrorsSince(before))
 		tc.literalOnly.Forget()
 	}()
@@ -2165,10 +2178,12 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 				if IsFloatName(primType.Name) {
 					// An integer literal is not a float (docs/spec/20-types.md
 					// section 11.3.2): the program spells `1.0`.
+					tc.typedByContext(e.Token)
 					tc.addError(e, "integer literal %d in floating-point context %s; spell it %d.0", e.Value, primType.Name, e.Value)
 					return primType
 				}
 				if tc.literalFits(e, primType.Name) {
+					tc.typedByContext(e.Token)
 					e.CheckedU128 = primType.Name == "u128"
 					// Where a refined type is expected the literal must
 					// also satisfy the predicate, decided here
@@ -2177,6 +2192,7 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 					return primType
 				}
 				if tc.isNumericType(primType) {
+					tc.typedByContext(e.Token)
 					tc.addCodedError(e, CodeLiteralRange, "literal %s does not fit in type %s", e.Token.Literal, primType.Name)
 					return primType
 				}
@@ -2184,7 +2200,10 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 			}
 		}
 		// No context: default to int (signed native word integer)
-		// This matches the platform-dependent default integer type
+		// This matches the platform-dependent default integer type. The
+		// literal is held to the range of int like one a context types,
+		// once every check of it is through (typechecker/int_default.go).
+		tc.defaultsToInt(e, e.Token, e.Token.Literal, tc.literalFits(e, "int"))
 		return &PrimitiveType{Name: "int"}
 	case *ast.FloatLiteral:
 		// Floating-point literals take the float type of their context and
@@ -2319,6 +2338,7 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 	if expr.Operator == "-" {
 		if lit, isLiteral := expr.Right.(*ast.IntegerLiteral); isLiteral {
 			if prim, ok := expected.(*PrimitiveType); ok && tc.isNumericType(prim) {
+				tc.typedByContext(expr.Token)
 				if !lit.Wide && tc.literalFitsInType(-lit.Value, prim.Name) {
 					tc.checkRefinedLiteral(expr, lit, true, prim)
 					// Record the expected type as the negation's width. A
@@ -2342,6 +2362,14 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		operandExpected = unrefined(prim)
 	}
 	rightType := tc.checkExpression(expr.Right, operandExpected)
+	if lit, isLiteral := expr.Right.(*ast.IntegerLiteral); isLiteral && expr.Operator == "-" && operandExpected == nil {
+		// A negated literal that no context types is one constant of type
+		// int, as one a context types is a constant of that type: its
+		// negated value is what int must hold. `-2147483648` is an int
+		// though 2147483648 is not (typechecker/int_default.go).
+		tc.typedByContext(lit.Token)
+		tc.defaultsToInt(expr, expr.Token, "-"+lit.Token.Literal, !lit.Wide && tc.literalFitsInType(-lit.Value, "int"))
+	}
 	if rightType == nil {
 		return nil
 	}
@@ -3880,6 +3908,8 @@ func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Exp
 
 	// Check if argument is an integer literal (untyped)
 	if intLit, ok := args[0].(*ast.IntegerLiteral); ok {
+		// The constructor types the literal (typechecker/int_default.go).
+		tc.typedByContext(intLit.Token)
 		// Check if literal fits in target type
 		if !tc.literalFits(intLit, typeName) {
 			tc.addCodedError(intLit, CodeLiteralRange, "literal %s does not fit in type %s", intLit.Token.Literal, typeName)

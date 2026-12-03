@@ -69,11 +69,7 @@ func TestAnOperatorOverLiteralsIsWrittenAsTheLanguageEvaluatesIt(t *testing.T) {
 		{"a negated float literal", "f: (): f32 = -0.5\n", "return -( ((f32)0x1p-01f) ) ;"},
 		{"a minus over a float sum", "f: (): f64 = -(1.5 + 2.5)\n", "return -( ( ((f64)0x1.8p+00) + ((f64)0x1.4p+01) ) ) ;"},
 		{"a minus over a typed operand", "f: (x: i32): i32 = -x\n", "return oak_neg_i32( x ) ;"},
-		// A literal no context gives a type is an int that the checker
-		// holds to no range (road map decision Q4): its negation is the
-		// interpreter's, in 32 bits, where C would negate a long.
-		{"a negated literal past int with no context", "f: (): Bool = -4294967295 < 0\n", "return ( ((i32)(1)) < 0 ) ;"},
-		{"a literal past int with no context", "f: (): Bool = 4294967295 > 0\n", "return ( 4294967295 > 0 ) ;"},
+		{"the least int with no context", "f: (): Bool = -2147483648 < 0\n", "return ( -( 2147483648 ) < 0 ) ;"},
 		// A complement of literals alone: narrowed to its type.
 		{"a complement of a long at u32", "f: (): Bool = u32(0) == ^4294967295\n", "return ( ((u32)( 0 )) == ((u32)~( 4294967295 )) ) ;"},
 		{"a complement of zero at u32", "f: (): u32 = ^0\n", "return ((u32)~( 0 )) ;"},

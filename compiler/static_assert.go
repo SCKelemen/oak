@@ -396,8 +396,10 @@ func (found *untypedArithmetic) add(readings string) {
 //   - A negation whose value at its type is not the exact negation of its
 //     operand. It wraps in Oak, and C negates in int or wider and keeps the
 //     result: `n > -(-128)` with n: i8 compares with -128 in Oak and
-//     compared with 128 in the emitted C, and `-4294967295` with no
-//     context wraps at `int`, 32 bits in a build.
+//     compared with 128 in the emitted C. A negated literal with no
+//     context, `-4294967295`, wrapped at `int`, 32 bits in a build, and
+//     was refused here; the checker refuses it now, as a literal that
+//     does not fit int (typechecker/int_default.go).
 //   - A complement at u32 in a claim that writes a literal past C's int.
 //     The backend narrowed `~` back at u8 and u16 and emitted it bare
 //     above them. C complements an int to a negative number, which
