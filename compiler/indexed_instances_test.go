@@ -517,6 +517,7 @@ func TestConstructorThatNoPositionTypesIsBuilt(t *testing.T) {
 	const declarations = `Expr[T]: type =
   | Int: i64   => Expr[i64]
   | Flag: Bool => Expr[Bool]
+  | Unit       => Expr[Bool]
 
 value: (e: Expr[i64]): i32 = e ?
   | .Int(n) => (n == 5 ? 42 | 7)
@@ -538,6 +539,8 @@ keep[U]: (x: U): U = x
 		{"the shorthand", "main: (): i32 {\n  x := .Int(5)\n  value(x)\n}\n"},
 		{"two instances", "main: (): i32 {\n  x := Expr.Int(5)\n  y := Expr.Flag(true)\n  value(x) - 2 + flag(y)\n}\n"},
 		{"two instances by the shorthand", "main: (): i32 {\n  x := .Int(5)\n  y := .Flag(true)\n  value(x) - 2 + flag(y)\n}\n"},
+		{"a constructor without a payload", "main: (): i32 {\n  x := Expr.Unit\n  flag(x) + 33\n}\n"},
+		{"a constructor without a payload by the shorthand", "main: (): i32 {\n  x := .Unit\n  flag(x) + 33\n}\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -623,6 +626,130 @@ main: (): i32 {
 	// 44 the compiled lanes kept of it.
 	if got := interpretCheckedCompilation(t, New().WithSource("main.oak", payload)); got != 42 {
 		t.Errorf("the interpreter gave %d for the program a compiled lane is refused, want 42", got)
+	}
+}
+
+// TestStaticBindingOfAnInstanceHasOneRefusal: a binding of the package is
+// static storage. Without a value it holds its type's zero value, which
+// an instance that excludes its first variant does not have (OAK-T0303,
+// for every command), and with one it has an initializer that is no
+// compile-time constant, a variant of a sum type (OAK-T0501, for the
+// compiled lanes: docs/spec/60-effects-allocation.md section 10a). Each
+// refusal told the program to write what the other refuses. Every lane
+// gives the one refusal of the form it is handed, `oak vet` as a build
+// does, and both name the other and say what is left: the binding is
+// declared in a function (docs/spec/30-adts-patterns.md section 9.2). A
+// check that generates no code keeps the binding with its value, which
+// the interpreter gives the match.
+func TestStaticBindingOfAnInstanceHasOneRefusal(t *testing.T) {
+	const declarations = `Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+`
+	const rest = `
+main: (): i32 = g ?
+  | .Flag(b) => (b ? 42 | 2)
+  | .Id(v) => 3
+`
+	refusal := func(err error) (phase string, texts []string) {
+		failure, isDiagnostics := err.(*DiagnosticError)
+		if !isDiagnostics {
+			return "", nil
+		}
+		for _, d := range failure.Diagnostics {
+			text := d.Code + " " + d.Title
+			for _, advice := range d.Advice {
+				text += "\n" + advice.Message
+			}
+			texts = append(texts, text)
+		}
+		return failure.Phase, texts
+	}
+	lanes := []struct {
+		name     string
+		compiled bool
+		run      func(Compilation) error
+	}{
+		{"Check", false, func(c Compilation) error { return c.Check().Err() }},
+		{"vet", true, func(c Compilation) error { return c.WithCodegenChecks().Check().Err() }},
+		{"Lower", true, func(c Compilation) error { return c.Lower().Err() }},
+		{"EmitC", true, func(c Compilation) error { return c.EmitC().Err() }},
+	}
+	const left = "in a function"
+
+	without := declarations + "g: Expr[Bool]\n" + rest
+	for _, lane := range lanes {
+		phase, texts := refusal(lane.run(New().WithSource("main.oak", without)))
+		if phase != "typecheck" || len(texts) != 1 || !strings.HasPrefix(texts[0], typechecker.CodeZeroExcludedVariant+" ") {
+			t.Errorf("%s of the binding without a value: phase %q, %v; want typecheck and %s alone", lane.name, phase, texts, typechecker.CodeZeroExcludedVariant)
+			continue
+		}
+		if !strings.Contains(texts[0], left) || !strings.Contains(texts[0], typechecker.CodeGlobalInitializerNotConstant) || strings.Contains(texts[0], "write an initializer") {
+			t.Errorf("%s of the binding without a value: the refusal does not say what is left, or sends the binding to %s:\n%s", lane.name, typechecker.CodeGlobalInitializerNotConstant, texts[0])
+		}
+	}
+
+	with := declarations + "g: Expr[Bool] = Expr.Flag(true)\n" + rest
+	for _, lane := range lanes {
+		phase, texts := refusal(lane.run(New().WithSource("main.oak", with)))
+		if !lane.compiled {
+			if phase != "" || len(texts) != 0 {
+				t.Errorf("%s of the binding with a value: refused in phase %q, %v; a check that generates no code keeps it", lane.name, phase, texts)
+			}
+			continue
+		}
+		if phase != "values" || len(texts) != 1 || !strings.HasPrefix(texts[0], typechecker.CodeGlobalInitializerNotConstant+" ") {
+			t.Errorf("%s of the binding with a value: phase %q, %v; want values and %s alone", lane.name, phase, texts, typechecker.CodeGlobalInitializerNotConstant)
+			continue
+		}
+		if !strings.Contains(texts[0], left) || !strings.Contains(texts[0], typechecker.CodeZeroExcludedVariant) ||
+			strings.Contains(texts[0], "given its value in a function") || strings.Contains(texts[0], "at the top of main") {
+			t.Errorf("%s of the binding with a value: the refusal does not say what is left, or sends the binding to %s:\n%s", lane.name, typechecker.CodeZeroExcludedVariant, texts[0])
+		}
+	}
+	if got := interpretCheckedCompilation(t, New().WithSource("main.oak", with)); got != 42 {
+		t.Errorf("the interpreter gave %d for the binding with a value, want 42", got)
+	}
+
+	// What both refusals say to write is accepted and built: the binding
+	// in a function, and static storage of a type that has its first
+	// variant.
+	for name, source := range map[string]string{
+		"in a function": declarations + `main: (): i32 {
+  g: Expr[Bool] = Expr.Flag(true)
+  g ?
+    | .Flag(b) => (b ? 42 | 2)
+    | .Id(v) => 3
+}
+`,
+		"in a type that has its first variant": declarations + `Slot: type =
+  | Empty
+  | Full: Expr[Bool]
+
+g: Slot
+
+read: (e: Expr[Bool]): i32 = e ?
+  | .Flag(b) => (b ? 42 | 2)
+  | .Id(v) => 3
+
+main: (): i32 {
+  g = Slot.Full(Expr.Flag(true))
+  g ?
+    | .Empty => 1
+    | .Full(e) => read(e)
+}
+`,
+	} {
+		for _, lane := range lanes {
+			if err := lane.run(New().WithSource("main.oak", source)); err != nil {
+				t.Errorf("%s of the binding %s: %v", lane.name, name, err)
+			}
+		}
+		if got := interpretCheckedCompilation(t, New().WithSource("main.oak", source)); got != 42 {
+			t.Errorf("the interpreter gave %d for the binding %s, want 42", got, name)
+		}
 	}
 }
 
