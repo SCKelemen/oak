@@ -86,6 +86,14 @@ type effectFacts struct {
 	// declared inside the body, or a package-level binding. A present nil
 	// row is an unbounded callback.
 	localRows map[*ast.Identifier]effectSet
+	// asDeclared marks facts read off a declaration the checker has not
+	// typed: a generic function as the package declares it, which is
+	// checked only as its instances (collectDeclaredEffectFacts).
+	asDeclared bool
+	// untyped are the calls of the body that stand in a generic function
+	// declared there, which the checker has not typed either
+	// (noteUntypedCalls).
+	untyped map[*ast.InvocationExpression]bool
 }
 
 // effectBinding is one binding of a function value in scope, innermost
@@ -577,7 +585,7 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 		if param := rowedParameter(v.Parameters); param != "" {
 			return nil, fmt.Sprintf("the function literal takes the function value %s under an effect row, which is checked only where the literal is called directly", param), nil
 		}
-		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows}
+		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows, asDeclared: own.asDeclared, untyped: own.untyped}
 		collectBodyFacts(lit, v.Body, functions)
 		return closureFrom("the function literal", lit, facts)
 	}
@@ -705,9 +713,26 @@ func closureFrom(root string, rootFacts *effectFacts, facts map[string]*effectFa
 }
 
 // collectEffectFacts gathers a function's declared effects, its callees by
-// name, and the sites whose effects cannot be known.
+// name, and the sites whose effects cannot be known. The function is one
+// of the checked program: a call of a compiler-known library in its body
+// is one the checker marked (callsLibrary).
 func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, globals *effectBinding, tc *typechecker.TypeChecker) *effectFacts {
-	f := &effectFacts{fn: fn, declared: effectSet{}, carried: map[string]string{}}
+	return collectEffectFactsOf(fn, functions, globals, tc, false)
+}
+
+// collectDeclaredEffectFacts is collectEffectFacts for a declaration the
+// checked program does not hold: a generic function as the package
+// declares it, which the checker types only as its instances and replaces
+// by them (typechecker.CheckProgram). The summary of a package's public
+// surface reads it (apiEffectIndex.summarize). No checker marked its
+// calls, so a library is known there by the spelling of its name, as a
+// builtin is in a tree the checker has not seen (callsBuiltin).
+func collectDeclaredEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, globals *effectBinding, tc *typechecker.TypeChecker) *effectFacts {
+	return collectEffectFactsOf(fn, functions, globals, tc, true)
+}
+
+func collectEffectFactsOf(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, globals *effectBinding, tc *typechecker.TypeChecker, asDeclared bool) *effectFacts {
+	f := &effectFacts{fn: fn, declared: effectSet{}, carried: map[string]string{}, asDeclared: asDeclared}
 	for _, e := range fn.Effects {
 		f.declared[effectKey(e)] = true
 	}
@@ -859,6 +884,7 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 // collectBodyFacts walks one body for direct callees and calls through values.
 func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.FunctionStatement) {
 	seen := map[string]bool{}
+	f.noteUntypedCalls(body)
 	walkNodes(body, func(n ast.Node) {
 		inv, ok := n.(*ast.InvocationExpression)
 		if !ok {
@@ -868,7 +894,10 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		// function values. The walker still visits their pointer and count
 		// arguments, whose calls retain their own effects. The unsafe
 		// memory contract is checked and recorded by the borrow checker.
-		if member, _, borrow := typechecker.ForeignBorrowCall(inv); borrow && (member == "borrow" || member == "borrow_mut") {
+		// The form is the library's where the checker says so: a call
+		// through an element of a field named `borrow`, under a binding
+		// named `c`, is written the same way and is a call through a value.
+		if member, _, borrow := typechecker.ForeignBorrowCall(inv); borrow && (member == "borrow" || member == "borrow_mut") && f.callsLibrary(inv) {
 			return
 		}
 		if id, ok := inv.Function.(*ast.Identifier); ok {
@@ -903,7 +932,7 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		}
 		switch callee := inv.Function.(type) {
 		case *ast.IndexExpression:
-			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
+			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && typechecker.CompilerKnownLibrary(base.Value) && f.callsLibrary(inv) {
 				// A machine member performs the effect the semantic IR
 				// gives it (docs/spec/96-aarch64-mmio.md section 4 and its
 				// neighbors). A pure instruction function, a simd
@@ -943,6 +972,47 @@ func (f *effectFacts) callsBuiltin(inv *ast.InvocationExpression, id *ast.Identi
 		return !local && functions[id.Value] == nil
 	}
 	return false
+}
+
+// callsLibrary reports whether a call whose callee is written as a member
+// of a compiler-known library, `arm64.isb()` or `c.borrow[u8](p, n)`, is a
+// call of the library, and not a call through something of the program's
+// that is named like it. The type checker asks the scope where the call
+// stands and records what it found (ast.CallLibrary; docs/spec/92-ffi.md
+// section 2), so the analysis does not ask the spelling again:
+// `arm64.wfi()` under a binding named `arm64` performs nothing of the
+// machine's, and `c.borrow[0](x)` under a binding named `c` is a call
+// through a value, whose effects are not known. Only a declaration the
+// checker has not typed is read by the name: a generic function of the
+// package (collectDeclaredEffectFacts), and one declared in the body
+// (noteUntypedCalls).
+func (f *effectFacts) callsLibrary(inv *ast.InvocationExpression) bool {
+	return inv.CheckedBinding == ast.CallLibrary || (f.asDeclared || f.untyped[inv]) && inv.ResolvedMethod == ""
+}
+
+// noteUntypedCalls records the calls under body that stand in a generic
+// function declared in a body. Such a declaration stays in the body,
+// beside the instances the checker makes of it and types
+// (typechecker/local_instances.go): the checker never types the
+// declaration, so its calls carry no mark, and the walk of the body reads
+// them with the rest of it and charges them to the function around them.
+// A library is known there by the spelling of its name, as in a generic
+// function of the package.
+func (f *effectFacts) noteUntypedCalls(body ast.Node) {
+	walkNodes(body, func(n ast.Node) {
+		template, isFunction := n.(*ast.FunctionStatement)
+		if !isFunction || len(template.TypeParams) == 0 || template.Body == nil {
+			return
+		}
+		walkNodes(template.Body, func(inner ast.Node) {
+			if call, isCall := inner.(*ast.InvocationExpression); isCall {
+				if f.untyped == nil {
+					f.untyped = map[*ast.InvocationExpression]bool{}
+				}
+				f.untyped[call] = true
+			}
+		})
+	})
 }
 
 // perform charges the function with the effect of one operation of the

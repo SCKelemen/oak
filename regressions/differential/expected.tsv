@@ -249,10 +249,14 @@ cases/post-review/d45-package-does-not-name-its-importers-function.oak	refused-o
 cases/post-review/d45-uniform-call-of-a-name-the-library-takes.oak	built	42	e3b0c44298
 cases/post-review/d45-variant-label-does-not-name-a-private-sum.oak	refused-oak	-	-
 cases/post-review/d45-variant-label-names-its-own-packages-sum.oak	built	42	e3b0c44298
+cases/post-review/d46-call-of-two-arguments-through-a-field-named-borrow.oak	built	42	e3b0c44298
+cases/post-review/d46-call-through-a-field-named-like-a-c-form.oak	refused-oak	-	-
+cases/post-review/d46-call-through-a-field-under-a-local-of-another-name.oak	refused-oak	-	-
 cases/post-review/d46-function-of-a-record-named-like-a-library.oak	built	42	e3b0c44298
 cases/post-review/d46-function-of-a-record-named-like-simd.oak	built	42	e3b0c44298
 cases/post-review/d46-library-barrier-beside-a-method-of-its-name.oak	refused-oak	-	-
 cases/post-review/d46-library-call-after-a-block-that-binds-its-name.oak	built	42	e3b0c44298
+cases/post-review/d46-method-named-disown-moves-nothing.oak	built	42	e3b0c44298
 cases/post-review/d46-method-named-like-a-barrier-performs-nothing.oak	built	42	e3b0c44298
 cases/post-review/d46-method-of-a-literals-parameter-named-like-a-library.oak	built	42	e3b0c44298
 cases/post-review/d46-method-of-a-local-named-like-a-library.oak	built	42	e3b0c44298
