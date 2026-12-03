@@ -73,7 +73,7 @@ argument, a return, an array element). They are asserted by
 | --- | --- |
 | `OAK-T0902` | A type stores itself by value, directly or through the types it stores, and so has no finite size (`40-records.md` §13a). For the compiled lanes: a type declared as its own name, `X: type = X`, which a command that generates no code keeps (`90-backend.md` §5). |
 | `OAK-T1001` | A name has no binding in scope. For the compiled lanes: the name of a type where a value is evaluated or assigned, which a command that generates no code takes as it did (`90-backend.md` §5b). |
-| `OAK-T1002` | A type position names no type. |
+| `OAK-T1002` | A type position names no type. For the compiled lanes: the name of a value where a type is written, which a command that generates no code reads as the type of the value (`90-backend.md` §5b). |
 | `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). |
 | `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is, and a type, a constant or another declaration's parameter where a view or a span takes its region (`20-types.md` §11.0a). |
 | `OAK-T1101` | A value's type is not the type its position requires: a binding, an argument, a return, an assignment, a match arm, an element, an index, a field of a literal, a literal pattern. |
@@ -354,7 +354,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0901` | `typechecker.CodeNotValueType` | A type that has no runtime representation is written as the type of a value. | `20-types.md` §3.2, `90-backend.md` §5b |
 | `OAK-T0902` | `typechecker.CodeRecursiveValueType` | A type stores itself by value, directly or through the types it stores, and so has no finite size. For the compiled lanes: a type declared as its own name (`90-backend.md` §5). | `40-records.md` §13a |
 | `OAK-T1001` | `typechecker.CodeUndefinedName` | A name has no binding in scope. For the compiled lanes: the name of a type where a value is evaluated or assigned. | §2, `90-backend.md` §5b |
-| `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. | §2 |
+| `OAK-T1002` | `typechecker.CodeUnknownType` | A type position names no type. For the compiled lanes: the name of a value where a type is written. | §2, `90-backend.md` §5b |
 | `OAK-T1003` | `typechecker.CodeRedeclared` | A binding repeats a name already in scope. | §2 |
 | `OAK-T1004` | `typechecker.CodeTypeArguments` | A type is applied to arguments that its declaration does not take. | §2, `20-types.md` §11.0a, `90-backend.md` §5b |
 | `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments, which is a restriction of the compiled lanes; or a generic function named as a value where no position gives it a function type, which no lane has an instance for; or a field accessor where no position gives it a function type, in a binding inferred from it alone for every command, and elsewhere for the compiled lanes. | `90-backend.md` §5b, `30-adts-patterns.md` §2, `20-types.md` §11.2, `10-syntax.md` §12 |
@@ -1144,9 +1144,10 @@ here, newest first (section 2.2, item 5).
 
 ### 2026-12-03: names of types, types and methods of a body, accessors that nothing types
 
-Four shapes passed `oak vet` and had no meaning for a build: the name of a
-type where a value stands, a type declared inside a body, a field accessor
-that no position types, and a method the C backend has no function for.
+Five shapes passed `oak vet` and had no meaning for a build: the name of a
+type where a value stands, the name of a value where a type is written, a
+type declared inside a body, a field accessor that no position types, and
+a method the C backend has no function for.
 Each stopped in the C compiler on a name the program never wrote, or in
 the code generator, and one built a program that calls another method than
 the one a session and `oak prove` call. Each is a restriction of the
@@ -1158,6 +1159,7 @@ did. What the language says of each is not settled.
 | --- | --- | --- |
 | accepted | `OAK-T1001`, for the compiled lanes | The name of a declared record, of a composition, of a refinement or of an interface, the alias `byte`, or a type parameter, where a value is evaluated or assigned: `P` on a line of its own, `x := P`, `take(P)`, `P == P`, `P = v`. The C compiler stopped on an undeclared identifier. A session and `oak prove` evaluate the name to nothing, as they did. The name of a sum type, of a generic type or of a primitive type there is `OAK-T1001` for every command, as it was. |
 | accepted | `OAK-T1001`, for the compiled lanes | A field of a record literal whose value is the spelling of a primitive type that no binding has: `{ q: u32 }` on a line of its own, `W { f: u32 }`. The checker reads the field as the type, which is how a session shows a shape; the C compiler stopped on `oak_id_u32`. |
+| accepted | `OAK-T1002`, for the compiled lanes | The name of a local, a parameter, a binding of the package or a function where a type is written: `y: x = 1` with `x: u32`, `use: (v: G): u32`, `[2]x`, `Box[x]`. The checker reads the type of the value, and the C compiler stopped on a type the program's C does not declare. A session and `oak prove` run the program with the value's type, as they did; a layout query, `size_of[x]()`, builds as it did. |
 | accepted | `OAK-C0303`, for the compiled lanes, in the `layout` phase | A type declared inside a body that the program names. The C compiler stopped on an undeclared `oak_P`, and for a sum type the code generator ended in a panic (`OAK-I0001`). A type that a body declares and nothing names builds, as it did. |
 | accepted | `OAK-C0304`, for the compiled lanes | A method whose receiver type is not the name of a declared type, `fn (v: []u8) total()`. The C compiler stopped on a marker. No call can name such a method. |
 | accepted by `oak vet`, refused by a build without a code | `OAK-C0304`, for the compiled lanes | A method that declares a type parameter (`codegen: generic function get requires supported explicit specialization`). |

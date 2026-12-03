@@ -41,10 +41,20 @@ func (tc *TypeChecker) reportUnknownTypeNames(program *ast.Program) {
 		name         string
 	}
 	seen := map[site]bool{}
-	var unknown []*ast.Identifier
+	var unknown, values []*ast.Identifier
 	for _, ident := range tc.unresolvedTypeNames {
 		key := site{ident.Token.Line, ident.Token.Column, ident.Value}
-		if seen[key] || parameters[ident.Value] || tc.namesAType(ident.Value) {
+		if seen[key] || parameters[ident.Value] {
+			continue
+		}
+		if tc.namesAType(ident.Value) {
+			// A name that only a binding of a value has was read before
+			// the binding was declared, as a type of that name. It is no
+			// type for the compiled lanes (type_names.go).
+			if !tc.declaresTypeNamed(ident.Value) {
+				seen[key] = true
+				values = append(values, ident)
+			}
 			continue
 		}
 		seen[key] = true
@@ -61,6 +71,11 @@ func (tc *TypeChecker) reportUnknownTypeNames(program *ast.Program) {
 	})
 	for _, ident := range unknown {
 		tc.addCodedError(ident, CodeUnknownType, "unknown type %s", ident.Value)
+	}
+	for _, ident := range values {
+		if found, bound := tc.env.GetType(ident.Value); bound {
+			tc.refuseValueNameAsType(ident, found)
+		}
 	}
 }
 
@@ -82,10 +97,20 @@ func (tc *TypeChecker) DeclareTypeMarkers(names []string) {
 // template, a tag schema, a refinement, an opaque or abstract type, or a
 // declared marker (DeclareTypeMarkers).
 func (tc *TypeChecker) namesAType(name string) bool {
+	if _, ok := tc.env.GetType(name); ok {
+		return true
+	}
+	return tc.declaresTypeNamed(name)
+}
+
+// declaresTypeNamed reports a name that a declaration of a type has, by
+// the end of the program: namesAType without the bindings of values, which
+// the one environment holds beside the types (type_names.go).
+func (tc *TypeChecker) declaresTypeNamed(name string) bool {
 	if tc.typeMarkers[name] {
 		return true
 	}
-	if _, ok := tc.env.GetType(name); ok {
+	if scheme, ok := tc.env.Get(name); ok && scheme != nil && scheme.declaresType {
 		return true
 	}
 	if _, ok := tc.adtTypes[name]; ok {

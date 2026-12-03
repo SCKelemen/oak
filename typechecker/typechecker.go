@@ -854,6 +854,9 @@ type TypeChecker struct {
 	// methodLowering serves the judgment of the methods no compiled lane
 	// lowers (method_lowering.go).
 	methodLowering methodLoweringState
+	// typeNames serves the judgment of a name of one kind where the other
+	// is required (type_names.go).
+	typeNames typeNameState
 }
 
 // Env returns the type environment (for use by borrow checker)
@@ -5186,6 +5189,9 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		if !tc.checkOpaqueProjection(expr.Token, typeName, expr.TypeName, "construct") {
 			return nil
 		}
+		// A literal is named by a type: the binding of a value is none
+		// for the compiled lanes (type_names.go).
+		tc.refuseValueNameAsType(expr.TypeName, namedType)
 		// Convert the named type to a RecordType if possible
 		// Record types defined as "Name: type = { ... }" are stored as RecordType in the environment
 		// ADT types with a single record variant are also stored as RecordType
@@ -7417,6 +7423,9 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 		default:
 			// Check if it's a type alias in the environment
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
+				// The binding of a value is no type for the compiled
+				// lanes (type_names.go).
+				tc.refuseValueNameAsType(ident, aliasType)
 				return aliasType
 			}
 			// Assume it's an ADT type, and report it at the end of the

@@ -10,9 +10,9 @@ import (
 
 // Shapes that passed `oak vet` and stopped in the C compiler, or in the
 // code generator (road map gate G12, library request D50): the name of a
-// type where a value stands, a type declared inside a body, a field
-// accessor that no position types, and a method the C backend has no
-// function for. Each is a restriction of the compiled lanes
+// type where a value stands, the name of a value where a type is written,
+// a type declared inside a body, a field accessor that no position types,
+// and a method the C backend has no function for. Each is a restriction of the compiled lanes
 // (docs/spec/90-backend.md section 5b): a build and the check `oak vet`
 // makes refuse it where it is written, and a check that generates no code
 // keeps the program a session and `oak prove` ran.
@@ -72,6 +72,27 @@ main: (): i32 {
   { q: u32 }
   i32_bits_u32(x)
 }
+`},
+	{"a local's name as an annotation", typechecker.CodeUnknownType, "width is no type: it names a value of type u32, and stands where a type is written", 42, `
+main: (): i32 {
+  width: u32 = 40
+  total: width = 2
+  i32_bits_u32(width + total)
+}
+`},
+	{"a package binding's name as a parameter's type", typechecker.CodeUnknownType, "G is no type: it names a value of type u32, and stands where a type is written", 42, `
+G: u32 = 1
+
+use: (v: G): u32 = v + u32(41)
+
+main: (): i32 = i32_bits_u32(use(u32(1)))
+`},
+	{"a package binding's name as a payload", typechecker.CodeUnknownType, "G is no type: it names a value of type u32, and stands where a type is written", 42, `
+G: u32 = 1
+
+Hold: type = | Full: G | Empty
+
+main: (): i32 = 42
 `},
 	{"a record declared in a body", CodeBodyTypeNotLowered, "the type P is declared inside a body and the program names it", 42, `
 main: (): i32 {
@@ -362,6 +383,9 @@ main: (): i32 {
   i32_bits_u32(s.get())
 }
 `, 42},
+		// The helper is one the inliner splices into its caller, where
+		// its method would be in scope for the call that follows: it
+		// keeps its call (docs/spec/90-backend.md section 17).
 		{"called from another function", head + `
 declares: (): u32 {
   fn (v: S) get() -> u32 = u32(7)
