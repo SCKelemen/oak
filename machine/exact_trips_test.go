@@ -278,4 +278,3 @@ func TestExactTripsIgnoreTrapExits(t *testing.T) {
 		})
 	}
 }
-
