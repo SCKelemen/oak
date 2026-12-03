@@ -1711,7 +1711,11 @@ func (tc *TypeChecker) shadowsVisibleBinding(name string, tok token.Token) bool 
 // the lowering's to keep visible, since only it knows the scopes of the
 // source (returnBindings.local).
 func (tc *TypeChecker) respelledOverBinding(name *ast.Identifier) bool {
-	if name == nil || name.Origin != ast.RenamedSourceIdentifier {
+	// Only the lowering's own spellings: another rewrite respells a binder
+	// that is its to respell, such as the parameter of a helper that
+	// derivation generates beside a binding of the program
+	// (docs/spec/90-backend.md section 17).
+	if !name.RespelledByReturnLowering() {
 		return false
 	}
 	written := name.SourceSpelling()
