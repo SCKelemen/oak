@@ -1,0 +1,18 @@
+// The name of a struct stands where an argument is evaluated. The checker
+// types the name as a value of the struct, so `take(Q)` passed every
+// check, and a command that generates no code runs it: the theorem reads
+// nothing of the argument and `oak prove` decides it. A compilation that
+// generates code refuses the name where it is written (OAK-T1001,
+// docs/spec/90-backend.md section 5b). Found after the review: the program
+// passed `oak vet` and stopped in the C compiler on `oak_take( Q )`.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-T1001
+// prove: decided gives
+Q: type = struct { n: u32 }
+
+take: (q: Q): u32 = u32(42)
+
+gives: theorem () { take(Q) == u32(42) }
+
+main: (): i32 = i32_bits_u32(take(Q))

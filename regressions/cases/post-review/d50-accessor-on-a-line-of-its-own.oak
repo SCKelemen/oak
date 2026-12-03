@@ -1,0 +1,23 @@
+// A field accessor is a function of the record its position names
+// (docs/spec/10-syntax.md section 12). On a line of its own no position
+// names one. The interpreter has a value for the accessor, so `oak prove`
+// decides the theorem; a compiled lane lowers an accessor to a function of
+// one declared struct and has none to write, so a compilation that
+// generates code refuses it (OAK-T1005, docs/spec/90-backend.md section
+// 5b). Found after the review: the program passed `oak vet` and stopped in
+// the C compiler on OAK_CONTEXTUAL_FIELD_ACCESSOR, a name the emitter
+// writes for an accessor it cannot lower.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-T1005
+// prove: decided gives
+R: type = struct { n: u32 }
+
+probe: (): u32 {
+  .n
+  u32(42)
+}
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())

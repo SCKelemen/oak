@@ -1,0 +1,22 @@
+// The name of a binding stands where a type is written. The checker finds
+// the binding in the one environment it keeps for names and reads the type
+// of the value, so a command that generates no code declares `total` a
+// u32 and `oak prove` decides the theorem. A build spelled the annotation
+// as the program wrote it, a type its C does not declare, and whether the
+// name of a value means its type there is not settled, so a compilation
+// that generates code refuses the name (OAK-T1002,
+// docs/spec/90-backend.md section 5b). Found after the review: the program
+// passed `oak vet` and stopped in the C compiler on `oak_width total`.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-T1002
+// prove: decided gives
+probe: (): u32 {
+  width: u32 = 40
+  total: width = 2
+  width + total
+}
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())
