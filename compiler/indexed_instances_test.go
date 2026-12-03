@@ -617,3 +617,165 @@ main: (): i32 {
 		t.Errorf("the interpreter gave %d for the program a compiled lane is refused, want 42", got)
 	}
 }
+
+// TestInstanceOfAnIndexedSumIsNoBoundaryType: the mark on an instance
+// says that no value of it is an excluded variant, and that holds only
+// while nothing but a constructor makes a value
+// (docs/spec/30-adts-patterns.md section 9.2). An instance of a generic
+// sum type is no boundary type, so a foreign function cannot hand one in:
+// not as a result, not through storage it fills, not as foreign memory.
+// Each form is refused, and a sum type that is not generic crosses, which
+// shows the refusal is about the instance.
+func TestInstanceOfAnIndexedSumIsNoBoundaryType(t *testing.T) {
+	const declarations = `Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+Box: type = struct { e: Expr[Bool], k: u32 }
+
+Plain: type =
+  | Num: i64
+  | Yes: Bool
+
+locate: (): c.Ptr = c.extern("locate")
+fill: (into: c.Ptr, count: c.Size): () = c.extern("fill")
+fill_one: (into: c.Ptr): () = c.extern("fill_one")
+`
+	refused := []struct{ name, code, body string }{
+		{"the result of an extern function", "OAK-F0101", "get: (): Expr[Bool] = c.extern(\"get\")\nmain: (): i32 = 0\n"},
+		{"a record an extern function returns", "OAK-F0101", "get: (): Box = c.extern(\"get\")\nmain: (): i32 = 0\n"},
+		{"a span an extern function writes", "OAK-F0104", "main: (): i32 {\n  a: [2]Expr[Bool] = [.Flag(true), .Flag(false)]\n  s: [*]Expr[Bool] = span(&a)\n  fill(c.span_mut_of(s))\n  0\n}\n"},
+		{"a span of records an extern function writes", "OAK-F0104", "main: (): i32 {\n  a: [1]Box = [Box { e: .Flag(true), k: 1 }]\n  s: [*]Box = span(&a)\n  fill(c.span_mut_of(s))\n  0\n}\n"},
+		{"borrowed foreign memory", "OAK-F0104", "main: (): i32 {\n  unsafe {\n    v: []Expr[Bool] = c.borrow[Expr[Bool]](locate(), u32(2))\n  }\n  0\n}\n"},
+		{"borrowed foreign records", "OAK-F0104", "main: (): i32 {\n  unsafe {\n    v: []Box = c.borrow[Box](locate(), u32(2))\n  }\n  0\n}\n"},
+		{"an out-parameter", "OAK-F0112", "main: (): i32 {\n  b: Box = Box { e: .Flag(true), k: 1 }\n  fill_one(c.out(b))\n  0\n}\n"},
+	}
+	for _, c := range refused {
+		_, err := New().WithSource("main.oak", declarations+"\n"+c.body).Check().Get()
+		failure, isDiagnostics := err.(*DiagnosticError)
+		if !isDiagnostics {
+			t.Errorf("%s: accepted, or refused without a diagnostic: %v", c.name, err)
+			continue
+		}
+		found := false
+		for _, d := range failure.Diagnostics {
+			found = found || d.Code == c.code
+		}
+		if !found {
+			t.Errorf("%s: want %s among the errors, got: %v", c.name, c.code, err)
+		}
+	}
+	// A sum type that is not generic is a boundary type.
+	const crossing = "main: (): i32 {\n  unsafe {\n    v: []Plain = c.borrow[Plain](locate(), u32(2))\n  }\n  0\n}\n"
+	if _, err := New().WithSource("main.oak", declarations+"\n"+crossing).Check().Get(); err != nil {
+		t.Errorf("a sum type that is not generic does not cross: %v", err)
+	}
+}
+
+// TestPayloadOfAnInstanceIsOneTypeOrRefused compares, for each variant an
+// instance has, the payload type the checker gives a construction and an
+// arm (typechecker.VariantPayload, the declared payload under the
+// equations of the variant's result) with the payload type the instance's
+// declaration lays the variant out with. They differ only where a result
+// names a parameter at another place than its own, and every instance
+// where they differ is refused for the compiled lanes (OAK-T0304): such
+// an instance built and stored the checker's value in the layout's type.
+func TestPayloadOfAnInstanceIsOneTypeOrRefused(t *testing.T) {
+	const moved = `Two[X, Y]: type = struct { x: X, y: Y }
+P: type = struct { x: u8, y: u8 }
+Opt[U]: type =
+  | Some: U
+  | None
+
+Rel[A, B]: type =
+  | Both: B          => Rel[A, B]
+  | Swap: A          => Rel[B, A]
+  | Twice: A         => Rel[A, A]
+  | Pair: Two[A, B]  => Rel[B, A]
+  | Fixed: i64       => Rel[B, A]
+`
+	cases := []struct {
+		kind, instance string
+		differ         []string // the variants whose two payload types differ
+	}{
+		{"an exchanged parameter, narrower by the arguments", "Rel[u8, i64]", []string{"Swap", "Pair"}},
+		{"an exchanged parameter, wider by the arguments", "Rel[i64, u8]", []string{"Swap", "Pair"}},
+		{"an exchanged parameter, another signedness", "Rel[u8, i8]", []string{"Swap", "Pair"}},
+		{"an exchanged parameter, Bool and an integer", "Rel[Bool, i64]", []string{"Swap", "Pair"}},
+		{"an exchanged parameter, two widths of one signedness", "Rel[u16, u32]", []string{"Swap", "Pair"}},
+		{"an index that is an array", "Rel[[4]u8, u32]", []string{"Swap", "Pair"}},
+		{"an index that is a record", "Rel[P, u32]", []string{"Swap", "Pair"}},
+		{"an index that is another instance", "Rel[Opt[i64], u8]", []string{"Swap", "Pair"}},
+		{"arguments of one type", "Rel[i64, i64]", nil},
+		{"arguments of one record", "Rel[P, P]", nil},
+	}
+	counted := 0
+	for _, c := range cases {
+		source := moved + "\nuse: (r: " + c.instance + "): i32 = 0\nmain: (): i32 = 0\n"
+		model, err := New().WithSource("main.oak", source).Check().Get()
+		if err != nil {
+			t.Errorf("%s: %s is refused by a check that generates no code: %v", c.kind, c.instance, err)
+			continue
+		}
+		tc := model.TypeChecker
+		var differ []string
+		for _, instance := range markedInstances(t, model, ProofSpecializations(model.Tree.Root, tc)) {
+			if instance.spelled != c.instance {
+				continue
+			}
+			for _, variant := range instance.declaration.Variants {
+				checked, has := tc.VariantPayload(instance.symbol, variant.Name.Value)
+				if !has {
+					if !variant.Excluded && variant.Payload != nil {
+						t.Errorf("%s.%s: the instance has the variant and the checker gives its payload no type", c.instance, variant.Name.Value)
+					}
+					continue
+				}
+				laid := tc.SourceSpellingOfTypeExpression(variant.Payload)
+				if tc.SourceSpelling(checked) != laid {
+					differ = append(differ, variant.Name.Value)
+				}
+			}
+		}
+		if !reflect.DeepEqual(differ, c.differ) {
+			t.Errorf("%s: the two payload types of %s differ for %v, want %v", c.kind, c.instance, differ, c.differ)
+		}
+		counted += len(differ)
+		_, err = New().WithSource("main.oak", source).WithCodegenChecks().Check().Get()
+		refused := false
+		if failure, isDiagnostics := err.(*DiagnosticError); isDiagnostics {
+			for _, d := range failure.Diagnostics {
+				if d.Code != typechecker.CodeIndexedPayloadLayout {
+					t.Errorf("%s: refused for another reason: %s", c.kind, d.PlainText())
+				}
+				refused = true
+			}
+		} else if err != nil {
+			t.Errorf("%s: %v", c.kind, err)
+		}
+		if refused != (len(c.differ) != 0) {
+			t.Errorf("%s: the compiled lanes refuse %s: %v; its payload types differ for %v", c.kind, c.instance, refused, c.differ)
+		}
+	}
+	if counted != 16 {
+		t.Errorf("%d variants with two payload types, want 16", counted)
+	}
+
+	// No program of the generated table has such an instance: each result
+	// there names a parameter at its own place, or the payload names none.
+	for _, program := range indexedsums.Programs() {
+		model, err := indexedCompilation(t, program, program.Source()).Check().Get()
+		if err != nil {
+			t.Fatalf("%s: %v", program.Name, err)
+		}
+		tc := model.TypeChecker
+		for _, instance := range markedInstances(t, model, ProofSpecializations(model.Tree.Root, tc)) {
+			for _, variant := range instance.declaration.Variants {
+				if checked, has := tc.VariantPayload(instance.symbol, variant.Name.Value); has && tc.SourceSpelling(checked) != tc.SourceSpellingOfTypeExpression(variant.Payload) {
+					t.Errorf("%s: %s.%s is %s by its result and %s by the arguments", program.Name, instance.spelled, variant.Name.Value, tc.SourceSpelling(checked), tc.SourceSpellingOfTypeExpression(variant.Payload))
+				}
+			}
+		}
+	}
+}
