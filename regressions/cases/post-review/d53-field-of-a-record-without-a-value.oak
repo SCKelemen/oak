@@ -1,0 +1,18 @@
+// A field of a constant record is evaluated like any other initializer
+// (docs/spec/60-effects-allocation.md section 10a), and a division by a
+// constant zero has no value (docs/spec/20-types.md section 11.1): the
+// compiled lanes refuse the binding that holds the record (OAK-T0501).
+// Found after the review: `oak vet` accepted the program and every build
+// refused it (docs/spec/90-backend.md section 5b).
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/first-look/f1.oak
+// frontend: reject OAK-T0501
+P: type = struct { x: u32, y: u32 }
+
+zero: u32 = 0
+p: P = P { x: u32(7) / zero, y: 2 }
+
+main: (): i32 {
+  i32_bits_u32(p.x + p.y)
+}

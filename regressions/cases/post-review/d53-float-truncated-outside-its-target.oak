@@ -1,0 +1,17 @@
+// `u8_trunc_f64` truncates toward zero and traps when the result is
+// outside the range of `u8` (docs/spec/20-types.md section 11.3.4). Over a
+// constant it is a constant initializer, which the compiler evaluates
+// (docs/spec/60-effects-allocation.md section 10a), and 300.5 has no `u8`:
+// the compiled lanes refuse the binding (OAK-T0501). Found after the
+// review: `oak vet` accepted the program and every build refused it
+// (docs/spec/90-backend.md section 5b).
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/table/rows/r2136.oak
+// frontend: reject OAK-T0501
+big: f64 = 300.5
+small: u8 = u8_trunc_f64(big)
+
+main: (): i32 {
+  i32(small)
+}
