@@ -399,13 +399,42 @@ For `Rel[u8, i64]` the result of `Swap` gives `B = u8` and `A = i64`, and
 its payload `A` is an `i64`, in a construction and in an arm. §1a lays an
 instance out by substituting the instance's arguments for the parameters
 in the declaration's order, which makes that payload a `u8`. **Which of
-the two the language means is not settled.** The checker and the
-interpreter follow the equations. A compiled lane lays out one payload for
-a variant, so a compilation that lowers for the code generator refuses an
-instance for which the two types differ (`OAK-T0304`, `90-backend.md`
-§5b); the two are one type wherever a result names each parameter at its
-own place (`Id: T => Expr[T]`), wherever the payload names no parameter
-the result moves, and at an instance whose moved arguments are one type
+the two the language means is not settled.** What each part does today:
+
+- The checker types the payload by the equations, in a construction and
+  in an arm.
+- A compiled lane lays out one payload for a variant, so a compilation
+  that lowers for the code generator refuses an instance for which the
+  two types differ (`OAK-T0304`, `90-backend.md` §5b).
+- The interpreter holds a constructed value as the checker typed it:
+  `.Swap(300)` is read back as 300. A value no constructor made, the one
+  that storage declared without a value holds (§2), it builds from the
+  declaration's payload under the instance's arguments, by position.
+- The theorem deciders quantify over the instance's declaration, which
+  states the payload by position.
+
+So `oak prove` and a session keep a program that a build refuses, and
+**a prover's verdict about such an instance is not to be relied on**.
+Three shapes are known, each on the default path:
+
+- A theorem over a parameter of the instance is decided although a value
+  of the type refutes it. With `.Swap(s) => s <= 255`, "every
+  `r: Rel[u8, i64]` is small" is decided, because the decider tries a
+  `u8` for the payload, and the interpreter finds `.Swap(300)` not small.
+- A theorem over a parameter that holds is refuted with a payload the
+  type does not have: at `Rel[i64, u8]`, where the payload is a `u8`,
+  the counterexample is `Swap = 256`.
+- A theorem about storage declared without a value is decided of a value
+  that is not of its type: where `Swap` is the first variant of
+  `Rel[[2]u8, [4]u8]`, the `len` of its payload is 2 to the provers and
+  4 by the type of its binder.
+
+They are open until the declaration of an instance and the checker give
+the payload one type.
+
+The two types are one wherever a result names each parameter at its own
+place (`Id: T => Expr[T]`), wherever the payload names no parameter the
+result moves, and at an instance whose moved arguments are one type
 (`Rel[i64, i64]`).
 
 ## 10. Representation separation
