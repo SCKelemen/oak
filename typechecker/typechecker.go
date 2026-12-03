@@ -706,6 +706,9 @@ type TypeChecker struct {
 	// body is checked, so functions may mention globals declared later in
 	// the file; the defining declaration consumes its entry.
 	predeclaredGlobals map[string]bool
+	// nonConstantInitializers are the top-level bindings whose initializer
+	// is no compile-time constant, in the order of the file (globals.go).
+	nonConstantInitializers []nonConstantInitializer
 	// failed are the expressions that did not check, and failures their
 	// number (failed.go).
 	failed   map[ast.Node]bool

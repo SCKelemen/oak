@@ -1044,6 +1044,18 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			return nil, err
 		}
 
+		// A top-level initializer that is no compile-time constant
+		// (compiler/static_initializers.go): the compiled lanes run none
+		// at load, so a compilation held to what the code generator lowers
+		// refuses the binding. It is the last gate, as the code generator's
+		// refusal was the last thing a build said: a program with another
+		// error is told that one first, as before.
+		if comp.codegenChecks {
+			if err := comp.gate(valueTypesPhase, staticInitializerRefusals(tc), tree.Modules); err != nil {
+				return nil, err
+			}
+		}
+
 		// What the model keeps is what a command lists for a program it
 		// accepts (`oak vet`, the REPL's :obligations): each thing once
 		// there too, as the gates say it (compiler/diagnostic_once.go).

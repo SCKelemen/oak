@@ -131,6 +131,34 @@ func TestAnInitializerThatIsNoConstantIsRefusedWhereCodeIsGenerated(t *testing.T
 	}
 }
 
+// The refusal is asked for when every other gate has passed, which is when
+// the code generator made it: a program with another error is told that
+// error first, by `oak vet` as by a build, as it was.
+func TestAnotherErrorIsToldBeforeTheInitializer(t *testing.T) {
+	for _, tc := range []struct{ name, source, phase, code string }{
+		{"a type error", "one: (): u32 = 41\na: u32 = one()\nmain: (): i32 = a\n", "typecheck", "OAK-T1101"},
+		{"a borrow error", "buf: [16]u8\nparent: [*]u8 = span(&buf)\nchild: [*]u8 = parent[0:8]\nvalue: u8 = parent[0]\nmain: (): i32 = 0\n", "borrowcheck", "OAK-B0107"},
+		{"a failed clause", "one: (): u32 effects { Os.Syscall } = 41\na: u32 = one()\nquiet: (): u32 forbids { Os.Syscall } = one()\nmain: (): i32 = i32_bits_u32(a + quiet())\n", "effects", "OAK-E0101"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for lane, check := range map[string]func(Compilation) error{
+				"a check for vet": func(comp Compilation) error { _, err := comp.WithCodegenChecks().Check().Get(); return err },
+				"a build":         func(comp Compilation) error { _, err := comp.EmitC().Get(); return err },
+			} {
+				err := check(New().WithSource("first.oak", tc.source))
+				var refusal *DiagnosticError
+				if err == nil || !errors.As(err, &refusal) {
+					t.Errorf("%s: want a diagnostic, got %v", lane, err)
+					continue
+				}
+				if refusal.Phase != tc.phase || !strings.Contains(err.Error(), tc.code) || strings.Contains(err.Error(), "error["+typechecker.CodeGlobalInitializerNotConstant+"]") {
+					t.Errorf("%s: want %s of the %s phase and no refusal of the initializer yet, got\n%v", lane, tc.code, tc.phase, err)
+				}
+			}
+		})
+	}
+}
+
 // The refusal names a member of a package as the program wrote it, in the
 // file that declares it: the code generator said `global main_sgeo__next`
 // at `5:7` (docs/spec/15-diagnostics.md sections 4 and 10).

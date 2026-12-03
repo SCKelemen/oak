@@ -10,6 +10,7 @@
 // with the reason: `a` reads `b`, which is declared after it.
 // finding: library-language-requests-2026-11 D48
 // roadmap: A13
+// probe: fixes/probes/batch9/vet-and-build-agree/items/i2a-package-binding-reads-a-later-one.oak
 // frontend: reject OAK-T0501
 a: u32 = b + u32(1)
 b: u32 = 41

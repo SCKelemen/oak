@@ -533,11 +533,14 @@ program:
   which part of the initializer is no constant (`a` reads `b`, which is
   declared after it). The compiled lanes run no initializer before `main`:
   the generated C never runs a hidden global constructor. The refusal is
-  the checker's, for every compilation held to what the code generator
-  lowers (`90-backend.md` §5b), so `oak vet`, `oak build`, its `--emit-c`
-  and `--native` forms and `oak run` print the same lines, in the `values`
-  phase. It was a warning of the checker and an error of C emission: `oak
-  vet` accepted, with a warning, a program that every build refused.
+  made with the checker's judgment, by every compilation held to what the
+  code generator lowers (`90-backend.md` §5b), so `oak vet`, `oak build`,
+  its `--emit-c` and `--native` forms and `oak run` print the same lines,
+  in the `values` phase. It is the last thing such a compilation asks,
+  as it was the last thing a build said: a program with a type error, a
+  borrow error or a failed effect clause is told that first. It was a
+  warning of the checker and an error of C emission: `oak vet` accepted,
+  with a warning, a program that every build refused.
 - **For a check that generates no code it is a warning**, a recorded
   assumption: a session and `oak prove` interpret such a binding,
   initializing it when they load the program, and the strict profile

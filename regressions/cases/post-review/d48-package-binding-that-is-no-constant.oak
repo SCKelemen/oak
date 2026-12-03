@@ -10,6 +10,7 @@
 // named as the program wrote it.
 // finding: library-language-requests-2026-11 D48
 // roadmap: A13, A14
+// probe: fixes/probes/batch9/vet-and-build-agree/items/i7a-package-global-that-is-no-constant.oak
 // frontend: reject OAK-T0501
 import("cmp")
 

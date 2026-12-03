@@ -11,6 +11,7 @@
 // it loads the program, so `oak prove` decides the theorem.
 // finding: library-language-requests-2026-11 D48
 // roadmap: A13
+// probe: fixes/probes/batch8/library-mark/programs/arm64-rev32-global-sum.oak
 // frontend: reject OAK-T0501
 // prove: decided holds_the_variant
 Arm: type = Big | Little

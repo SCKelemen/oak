@@ -15,6 +15,7 @@ import (
 	"slices"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -148,36 +149,64 @@ func (tc *TypeChecker) checkGlobalInitializer(decl *ast.VariableDeclaration) {
 		}
 		return
 	}
-	const help = "initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor"
-	if tc.heldToCodeGenerator() {
-		// The compiled lanes run no initializer before `main`: the code
-		// generator has nothing to emit for this one, and refused it when
-		// it came to the declaration, after `oak vet` had accepted the
-		// program with a warning. A compilation held to what the code
-		// generator lowers refuses it here, where the program wrote it
-		// (docs/spec/60-effects-allocation.md section 10a,
-		// docs/spec/90-backend.md section 5b).
+	// A warning: script-style programs may still interpret top-level
+	// runtime initializers, the strict profile rejects them, and the C
+	// backend fails closed on them (never a hidden global constructor).
+	// The compiled lanes run no initializer before `main`, so for a
+	// compilation that lowers for the code generator the binding is a
+	// refusal, which the compilation asks for once every other gate has
+	// passed (NonConstantInitializers): the reason is read here, where the
+	// judgment is made, while the checker still knows which bindings are
+	// declared further down.
+	name := ""
+	if decl.Name != nil {
+		name = decl.Name.Value
+	}
+	tc.nonConstantInitializers = append(tc.nonConstantInitializers, nonConstantInitializer{declaration: decl, because: tc.notConstantBecause(decl.Value, name)})
+	d := tc.addTypeWarning(decl, CodeGlobalInitializerNotConstant,
+		"global initializer is not a compile-time constant")
+	d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts of constants, and record/array literals of constants are admitted; the C backend rejects anything else")
+	d.AddHelp("initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor")
+}
+
+// nonConstantInitializer is a top-level binding whose initializer is no
+// compile-time constant, with the part of the initializer that is none.
+type nonConstantInitializer struct {
+	declaration *ast.VariableDeclaration
+	because     string
+}
+
+// NonConstantInitializers returns the refusal of each top-level binding
+// whose initializer is no compile-time constant, for a compilation held to
+// what the code generator lowers (docs/spec/60-effects-allocation.md
+// section 10a, docs/spec/90-backend.md section 5b).
+//
+// The compiled lanes run no initializer before `main`: the code generator
+// has nothing to emit for such a binding, and refused it when it came to
+// the declaration, after `oak vet` had accepted the program with the
+// warning. Each refusal is one diagnostic at the binding, in the file
+// that declares it, which names the binding and says which part of the
+// initializer is no constant. A check that generates no code does not ask:
+// the binding is the recorded assumption the warning states, and a session
+// and `oak prove` run the initializer when they load the program.
+func (tc *TypeChecker) NonConstantInitializers() []*diagnostic.Diagnostic {
+	var refusals []*diagnostic.Diagnostic
+	for _, initializer := range tc.nonConstantInitializers {
+		decl := initializer.declaration
 		name := ""
 		if decl.Name != nil {
 			name = decl.Name.Value
 		}
-		d := tc.addTypeDiagnostic(decl, CodeGlobalInitializerNotConstant,
+		d := diagnostic.NewDiagnosticFromNodeWithCode(decl, "typechecker", CodeGlobalInitializerNotConstant,
 			fmt.Sprintf("global %s has an initializer that is not a compile-time constant", name))
-		if why := tc.notConstantBecause(decl.Value, name); why != "" {
-			d.AddNote(why)
+		if initializer.because != "" {
+			d.AddNote(initializer.because)
 		}
 		d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts and conversions of constants, a read of a constant binding declared earlier, and record/array literals of these are admitted. The compiled lanes run no initializer at load; a command that generates no code runs this one when it loads the program (docs/spec/60-effects-allocation.md section 10a)")
-		d.AddHelp(help)
-		tc.noteCompiledLaneRefusal(d)
-		return
+		d.AddHelp("initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor")
+		refusals = append(refusals, d)
 	}
-	// A warning: script-style programs may still interpret top-level
-	// runtime initializers, the strict profile rejects them, and the C
-	// backend fails closed on them (never a hidden global constructor).
-	d := tc.addTypeWarning(decl, CodeGlobalInitializerNotConstant,
-		"global initializer is not a compile-time constant")
-	d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts of constants, and record/array literals of constants are admitted; the C backend rejects anything else")
-	d.AddHelp(help)
+	return refusals
 }
 
 // notConstantBecause says which part of a top-level initializer keeps it

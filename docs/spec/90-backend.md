@@ -774,10 +774,11 @@ compile-time constant** (`OAK-T0501`, `60-effects-allocation.md` §10a).
 The compiled lanes run no initializer before `main`, so there is nothing
 they can emit for it. A command that generates no code runs the
 initializer when it loads the program, and reports the binding as a
-recorded assumption, a warning. The checker refuses it for a compilation
-held to the code generator, at the binding, in the `values` phase; the
-code generator refused it when it came to the declaration, after `oak vet`
-had accepted the program with the warning.
+recorded assumption, a warning. A compilation held to the code generator
+refuses it with the checker's judgment, at the binding, in the `values`
+phase, once its other gates have passed (`compiler/static_initializers.go`);
+the code generator refused it when it came to the declaration, after `oak
+vet` had accepted the program with the warning.
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
