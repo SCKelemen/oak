@@ -644,6 +644,9 @@ type TypeChecker struct {
 	// sums holds the generic sum declarations and the payload types of
 	// their instances (typechecker/sum_instances.go).
 	sums sumInstances
+	// indexed is what the checker keeps about the instances of indexed sum
+	// types (indexed_instances.go).
+	indexed indexedInstances
 	// tagSchemas holds declared tag schemas (json: tag = { name: string }) —
 	// the closed namespace field tags check against (typechecker/tags.go).
 	tagSchemas map[string]*RecordType
@@ -1112,6 +1115,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	// whatever the order of the declarations: collect them before the first
 	// type is resolved (type_arguments.go).
 	tc.collectDeclaredTypeParameters(program)
+	// The sum types whose constructors state a result are known before
+	// the first instance of one is recorded (indexed_instances.go).
+	tc.collectIndexedDeclarations(program)
 	// An instance of a generic sum named before its declaration is checked
 	// is completed once every type declaration is
 	// (typechecker/sum_instances.go).
@@ -1290,6 +1296,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	tc.appendLateRefinementInstances(program)
 	// Names a type position used without any declaration (unknown_types.go).
 	tc.reportUnknownTypeNames(program)
+	// An instance of an indexed sum type a compiled lane would lay out
+	// with another payload than the checker typed (indexed_instances.go).
+	tc.checkIndexedPayloads()
 }
 
 // recordGlobalOwners notes, for every package-level function and binding,
@@ -5153,7 +5162,20 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		return nil
 	}
 
-	return tc.variantResultType(adtDef, variant, refinedExpected)
+	result := tc.variantResultType(adtDef, variant, refinedExpected)
+	// The constructor is a value of the instance its type names, whatever
+	// gave it that type: the position, or, where no position types it,
+	// its own result when that fixes every index (`x := Expr.Int(5)` is
+	// an Expr[i64], docs/spec/30-adts-patterns.md section 9). The record
+	// of the instance a constructor was checked against is what a backend
+	// calls (section 1a), and it was written only where the position
+	// expected an instance: without one the C backend wrote the
+	// constructor of the declaration, which it never emits, or found an
+	// instance by the variant's name.
+	if instance, isInstance := result.(*GenericType); isInstance && instance.Name == adtTypeName && len(instance.TypeArgs) != 0 {
+		tc.recordVariantResolution(expr, adtTypeName, instance.TypeArgs)
+	}
+	return result
 }
 
 func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType ...Type) Type {
@@ -5642,6 +5664,14 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			// may produce a refined value (typechecker/refinements.go).
 			if found := tc.zeroOutsideRefinement(varType); found != nil {
 				tc.reportZeroOutsideRefinement(stmt, varType, found)
+				return
+			}
+			// The zero value of a sum type is its first variant, and an
+			// instance of an indexed sum type may exclude that variant: no
+			// construction makes such a value, and zero initialization
+			// may not either (indexed_instances.go).
+			if found := tc.zeroExcludedVariant(varType); found != nil {
+				tc.reportZeroExcludedVariant(stmt, varType, found)
 				return
 			}
 		}
@@ -6447,7 +6477,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 	}
 
 	for _, variant := range stmt.Variants {
-		variantDef := &object.ADTVariantDef{Name: variant.Name.Value}
+		variantDef := &object.ADTVariantDef{Name: variant.Name.Value, Excluded: variant.Excluded}
 		if variant.Payload != nil {
 			variantDef.Payload = variant.Payload.String()
 			variantDef.PayloadType = variant.Payload
