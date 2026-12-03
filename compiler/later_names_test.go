@@ -185,16 +185,34 @@ f: (): u32 {
 }
 `),
 		// A local of the name that holds no function takes the name from
-		// its statement on too, and is not renamed: the interpreter finds
-		// it from the function above, where the call is then of a value
-		// that is no function, and a build stops at the inliner's
-		// spelling of the local. The source reads 1.
-		instanceCell{group: "float intrinsic", name: "min, a local that holds no function, declared after its use", want: 1, other: 2, interpreterLeft: "the interpreter stops: not a function: FLOAT", buildLeft: "OAK-T1001", lanes: true, built: true, files: instanceProgram(1, `f: (): u32 {
+		// its statement on too, and is not renamed. The interpreter found
+		// it from the function above, where the call was then of a value
+		// that is no function, and a build stopped at the inliner's
+		// spelling of the local: the interpreter takes the checker's
+		// reading of the call (evaluator/floats.go), and the expansion
+		// keeps a use the helper does not bind (compiler/inline.go). The
+		// two more shapes of it are the intrinsic called in the helper's
+		// own body, and a parameter of a function declared after the use.
+		cell("float intrinsic", "min, a local that holds no function, declared after its use", 1, 2, `f: (): u32 {
   use: (a: f64, b: f64): f64 = min(a, b)
   min: f64 = 5.0
   use(4.5, 2.0) + min == 7.0 ? u32(1) | u32(2)
 }
-`)},
+`),
+		cell("float intrinsic", "min, a local that holds no function, declared after a call in the same body", 1, 2, `f: (): u32 {
+  a: f64 = min(4.5, 2.0)
+  min: f64 = 5.0
+  a + min == 7.0 ? u32(1) | u32(2)
+}
+`),
+		cell("float intrinsic", "min, a parameter of a function declared after its use", 1, 2, `stand_in: (a: f64, b: f64): f64 = 1000.0
+
+f: (): u32 {
+  use: (a: f64, b: f64): f64 = min(a, b)
+  inner: (min: (f64, f64) -> f64): u32 = use(4.5, 2.0) == 1000.0 ? u32(2) | u32(1)
+  inner(stand_in)
+}
+`),
 
 		// A builtin with a fixed name, a conversion and a checked
 		// operation: the body's function has an internal name from its

@@ -1,0 +1,28 @@
+// The binder of an arm is in scope in the arm's body and no further
+// (docs/spec/10-syntax.md section 4c), so a local after the match may take
+// its name: `v` below is a local of `f`, and `f` returns 12. The lowering
+// of early returns moves what follows the match into the arm that did not
+// return, under its binder, and gives the binder a spelling of its own
+// first, so that the local is the local there
+// (docs/spec/10-syntax.md section 2e). The twin of
+// `d48-local-repeats-a-binder-after-a-return`: what that case refuses is a
+// second declaration inside the binder's scope, and this one is not.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A13
+// frontend: accept
+// build: exit 12
+// sanitize: clean
+// prove: decided the_local_is_read
+Opt: type = None | Some: u32
+
+f: (o: Opt): u32 {
+  o ? .None => { return u32(0) } | .Some(v) => { }
+  v: u32 = 5
+  v + u32(7)
+}
+
+the_local_is_read: theorem () { f(.Some(u32(50))) == u32(12) }
+
+main: (): i32 {
+  i32_bits_u32(f(.Some(u32(50))))
+}

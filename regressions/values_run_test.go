@@ -372,19 +372,11 @@ func readValueRecords(t testing.TB) (valueLedger, valueCoverage, []valueFinding)
 // rows are the rows of an operation in this run: those of its classes and
 // of the seed, and the inputs the ledger names for it.
 func (v *valueRun) rows(t testing.TB, op valueOperation) []valueRow {
-	rows := valueRows(op, v.seed)
-	var recorded []valueRow
-	for _, line := range v.ledger.Lines {
-		if line.Operation != op.Name() {
-			continue
-		}
-		row, err := parseValueInput(op, line.Input)
-		if err != nil {
-			t.Fatalf("%s: %v", ValueLedgerFile, err)
-		}
-		recorded = append(recorded, row)
+	rows, err := recordedValueRows(op, v.seed, v.ledger)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return addValueRows(op, rows, recorded)
+	return rows
 }
 
 // part runs the lanes over one part and judges its rows.
@@ -746,8 +738,27 @@ func (v *valueRun) session(ctx context.Context, result *valuePartResult, dir str
 
 // notConstant matches the checker's report that an initializer is not a
 // compile-time constant, and its line. A program that imports a package is
-// reported with its file's name.
-var notConstant = regexp.MustCompile(`(?m)^warning\[OAK-T0501\]: (?:[^:\n]*:)?([0-9]+):[0-9]+: `)
+// reported with its file's name. `oak vet` is held to what the code
+// generator lowers, so the report is an error there, as it is in a build
+// (docs/spec/60-effects-allocation.md section 10a); a check that generates
+// no code makes it a warning.
+var notConstant = regexp.MustCompile(`(?m)^(?:warning|error)\[OAK-T0501\]: (?:[^:\n]*:)?([0-9]+):[0-9]+: `)
+
+// vetRefusal matches the first line of an error `oak vet` reports.
+var vetRefusal = regexp.MustCompile(`(?m)^error\[(OAK-[A-Z][0-9]+)\]: `)
+
+// onlyNotConstant reports whether what `oak vet` refuses a program for is
+// its initializers that are not constants, and nothing else: every error
+// it prints is that one.
+func onlyNotConstant(output string) bool {
+	errors := vetRefusal.FindAllStringSubmatch(output, -1)
+	for _, match := range errors {
+		if match[1] != "OAK-T0501" {
+			return false
+		}
+	}
+	return len(errors) != 0
+}
 
 // constantEnd is how the build of a constant program ended.
 type constantEnd uint8
@@ -811,8 +822,10 @@ func (v *valueRun) constant(ctx context.Context, result *valuePartResult, dir st
 	if err := os.WriteFile(filepath.Join(dir, "every.oak"), []byte(source), 0o644); err != nil {
 		return err
 	}
+	// `oak vet` names every initializer that is not a constant, and refuses
+	// the program for them. It refuses it for nothing else.
 	vet := v.within(ctx, valueBuildLimits, dir, nil, v.h.oak, "vet", "every.oak")
-	if vet.err != nil || stopped(vet) || vet.signal != 0 || vet.exit != 0 {
+	if vet.err != nil || stopped(vet) || vet.signal != 0 || (vet.exit != 0 && !(vet.exit == 1 && onlyNotConstant(vet.output()))) {
 		return fmt.Errorf("`oak vet` of the program of every row: %s\n%s", describe(vet), indent(lastLines(vet.output(), 20)))
 	}
 	outcomes := make([]valueOutcome, part.count())

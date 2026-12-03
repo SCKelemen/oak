@@ -1,0 +1,32 @@
+// A function declared in a body reads the names its own place gives it
+// (docs/spec/10-syntax.md section 3): `use` stands above the local `min`,
+// so the `min` it calls is the intrinsic whenever it runs, and the `min`
+// read below the local is the local: `f` returns 42. Found after the
+// review, where a local that holds a function under the name was repaired
+// (D42) and one that holds a value was left: `oak vet` accepted the
+// program, every build refused it under a name of the inliner's
+// (`undefined variable: __inl1_l_min`), and both provers left the theorem
+// open, because the interpreter asked the scope the call runs in, found
+// the local there and stopped (`not a function: FLOAT`).
+// finding: library-language-requests-2026-11 D48
+// roadmap: A3, A13
+// probe: fixes/probes/batch8/later-local-builtin/value_local_min_after.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided reads_the_intrinsic_then_the_local
+// prove: refuted|open reads_the_local_twice
+f: (): u32 {
+  use: (a: f64, b: f64): f64 = min(a, b)
+  min: f64 = 5.0
+  use(4.5, 2.0) + min == 7.0 ? u32(42) | u32(2)
+}
+
+reads_the_intrinsic_then_the_local: theorem () { f() == u32(42) }
+
+reads_the_local_twice: theorem () { f() == u32(2) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

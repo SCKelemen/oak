@@ -32,8 +32,14 @@ func TestSourceReturnControlFlow(t *testing.T) {
   mark(5)`, 5, 5},
 		{"continuing call operands", `v := sum(mark(1), false ? { return mark(2) } | mark(3), mark(4))
   v + mark(5)`, 13, 1345},
-		{"local shadow", `x: i32 = 5
-  true ? { x: i32 = 3; false ? { return x }; _ = mark(x) }
+		// The block's `x` ends with the block, and the function's `x` is
+		// declared after it: two bindings whose scopes are apart, which
+		// the lowering spells apart when it moves what follows the block
+		// into it. The case declared the function's `x` first, so that the
+		// block's shadowed it, which is OAK-T1003 without the return and
+		// was accepted with it (redeclared_after_return_test.go).
+		{"local of a block and a later local", `true ? { x: i32 = 3; false ? { return x }; _ = mark(x) }
+  x: i32 = 5
   mark(x)`, 5, 35},
 		{"pattern shadow", `m: Maybe = .Some(3)
   x: i32 = 5

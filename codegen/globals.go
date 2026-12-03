@@ -225,8 +225,11 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 
 	if !typechecker.IsConstantInitializerIn(decl.Value, cg.constantGlobals) {
 		// Fail closed, as an Oak error rather than a C one (ml finding F19):
-		// never a hidden global constructor. OAK-T0501 warned at check time;
-		// emission is where the C backend's rule becomes binding.
+		// never a hidden global constructor. A compilation held to the
+		// code generator refuses the binding before the emitter runs, for
+		// `oak vet` as for a build (OAK-T0501,
+		// compiler/static_initializers.go); this is the backstop, for a
+		// tree that was checked without that.
 		cg.write(fmt.Sprintf("OAK_GLOBAL_INITIALIZER_NOT_CONSTANT(%s);\n", name))
 		cg.globalError(decl, "global %s has an initializer that is not a compile-time constant; static storage is initialized before any code runs (literals, arithmetic over literals, conversions of constants, record/array literals of constants); initialize runtime values at the top of main", decl.Name.Value)
 		return
@@ -237,7 +240,9 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 		cg.foldTypeHint = typeName.Value
 	}
 	failures := len(cg.globalErrors)
+	cg.foldGlobal = decl
 	cg.emitFileScopeInitializer(cg.borrowedLiteralDeclaration(decl).Value, tc)
+	cg.foldGlobal = nil
 	cg.foldTypeHint = ""
 	cg.output.WriteString(";\n")
 	if len(cg.globalErrors) != failures {
@@ -425,14 +430,23 @@ func containsFoldableOperator(expr ast.Expression) bool {
 }
 
 // globalError records a top-level initializer the backend cannot place in
-// static storage, positioned at the declaration.
+// static storage, at the declaration: in its file, where the declaration's
+// token names one, and with every name spelled as the program wrote it. A
+// member of a package is declared here under its internal name, and the
+// refusal said `global main_sgeo__next`, at a line of no file
+// (docs/spec/15-diagnostics.md sections 4 and 10). The text is the
+// generator's own, so the names in it are the compiler's to decode.
 func (cg *CodeGenerator) globalError(decl *ast.VariableDeclaration, format string, args ...any) {
 	position := ""
-	if decl.Name != nil {
+	if decl != nil && decl.Name != nil {
 		position = fmt.Sprintf("%d:%d: ", decl.Name.Token.Line, decl.Name.Token.Column)
+		if _, file := decl.Name.Token.Origin(); file != "" {
+			position = file + ":" + position
+		}
 	}
+	said := modules.DemangleText(ast.SourceSpelling(fmt.Sprintf(format, args...)))
 	cg.globalErrors = append(cg.globalErrors,
-		fmt.Errorf("error[%s]: %s%s", typechecker.CodeGlobalInitializerNotConstant, position, fmt.Sprintf(format, args...)))
+		fmt.Errorf("error[%s]: %s%s", typechecker.CodeGlobalInitializerNotConstant, position, said))
 }
 
 // emitFoldedConstant evaluates a constant initializer that contains a named
@@ -456,8 +470,8 @@ func (cg *CodeGenerator) emitFoldedConstant(expr ast.Expression, tc *typechecker
 	value := evaluator.Eval(expr, env)
 	fail := func(format string, args ...any) {
 		cg.output.WriteString("OAK_GLOBAL_INITIALIZER_NOT_FOLDED")
-		cg.globalErrors = append(cg.globalErrors,
-			fmt.Errorf("error[%s]: %s", typechecker.CodeGlobalInitializerNotConstant, fmt.Sprintf(format, args...)))
+		// At the global whose initializer is being emitted (emitGlobal).
+		cg.globalError(cg.foldGlobal, format, args...)
 	}
 	switch v := value.(type) {
 	case *object.Integer:

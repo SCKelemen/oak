@@ -1455,13 +1455,13 @@ func lspDiagnosticsForDoc(all []*diagnostic.Diagnostic, path, dir, text string, 
 		if stripPrefix != "" && strings.HasPrefix(message, stripPrefix) {
 			message = strings.TrimPrefix(message, stripPrefix)
 		}
-		message = modules.DemangleText(message)
+		message = d.Spelled(message, modules.DemangleText)
 		var related []map[string]interface{}
 		for _, label := range d.Labels {
 			if label.Message == "" {
 				continue
 			}
-			labelText := modules.DemangleText(label.Message)
+			labelText := d.Spelled(label.Message, modules.DemangleText)
 			if label.Style == diagnostic.LabelPrimary {
 				if labelText != message {
 					message += "\n" + labelText
@@ -1481,7 +1481,7 @@ func lspDiagnosticsForDoc(all []*diagnostic.Diagnostic, path, dir, text string, 
 			if advice.Kind == diagnostic.AdviceHelp {
 				kind = "help"
 			}
-			message += "\n" + kind + ": " + modules.DemangleText(advice.Message)
+			message += "\n" + kind + ": " + d.Spelled(advice.Message, modules.DemangleText)
 		}
 		for _, rel := range d.RelatedInformation {
 			if rel.Message == "" {
@@ -1495,7 +1495,7 @@ func lspDiagnosticsForDoc(all []*diagnostic.Diagnostic, path, dir, text string, 
 			}
 			related = append(related, map[string]interface{}{
 				"location": wireLocation{URI: relURI, Range: wireRng(rel.Location.Range)},
-				"message":  modules.DemangleText(rel.Message),
+				"message":  d.Spelled(rel.Message, modules.DemangleText),
 			})
 		}
 		severity := 1

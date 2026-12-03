@@ -28,7 +28,6 @@ package compiler
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
@@ -191,13 +190,9 @@ func packedBorrowDiagnostic(tc *typechecker.TypeChecker, borrow typechecker.Pack
 	} else {
 		title = fmt.Sprintf("cannot take a %s of %s: the packed record %s aligns it to %s, and %s elements need %d-byte alignment", kind, place, record, byteCount(placement.guaranteed), element, placement.required)
 	}
+	// A copy of the borrow in an inlined helper is placed where the helper
+	// wrote it (compiler/inline.go, inlineContext).
 	diag := diagnostic.NewDiagnosticFromNodeWithCode(borrow.Place, "compiler", CodePackedBorrow, title)
-	if diag.Package == "" && strings.HasPrefix(diag.File, "inline:") {
-		// A copy of the borrow in an inlined helper carries a context of
-		// its own (compiler/inline.go), which is not a file: the borrow
-		// was written where its line and column say.
-		diag.File = ""
-	}
 	if placing == nil {
 		diag.AddNote(fmt.Sprintf("%s places its fields back to back: %s is at offset %d, and %s itself is aligned to %s (docs/spec/40-records.md section 6a)", record, placement.field, placement.offset, record, byteCount(placement.recordAlignment)))
 	}

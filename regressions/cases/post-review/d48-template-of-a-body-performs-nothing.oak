@@ -1,0 +1,40 @@
+// A generic function is a template: no lane checks or emits it as it is
+// declared, and each instance is a function of its own that carries the
+// template's clauses (docs/spec/20-types.md section 11.2). Effects are
+// judged after specialization, over the concrete call graph
+// (docs/spec/60-effects-allocation.md section 2), so the declaration of a
+// template performs nothing. `quiet` declares `effects { }` and holds a
+// generic function that would order memory accesses and that nothing
+// instantiates; `loud` instantiates its own, whose instance performs the
+// barrier. Found after the review: the effect analysis read the
+// declaration with the body around it, by the spelling of what it calls,
+// and every command refused `quiet` for an effect no lane performs
+// (OAK-E0107), `oak prove` among them. The probe has the barrier `isb`;
+// the case has `dmb_ishld`, an instruction form the native lane's census
+// holds.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A10
+// probe: fixes/probes/batch8/library-mark/first-runs/template_barrier_uncalled.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_value
+quiet: (x: u32): u32 effects { } {
+  settle[T]: (v: T): T {
+    arm64.dmb_ishld()
+    v
+  }
+  x
+}
+
+loud: (x: u32): u32 {
+  settle[T]: (v: T): T {
+    arm64.dmb_ishld()
+    v
+  }
+  settle(x)
+}
+
+keeps_its_value: theorem (x: u8) { quiet(u32(x)) == u32(x) }
+
+main: (): i32 = quiet(u32(40)) + loud(u32(2)) == u32(42) ? 42 | 1
