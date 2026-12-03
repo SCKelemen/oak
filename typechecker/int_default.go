@@ -45,19 +45,18 @@ type intDefault struct {
 // says whether int holds its value. A literal that fits leaves nothing
 // behind, whatever an earlier check of it noted.
 func (tc *TypeChecker) defaultsToInt(node ast.Node, tok token.Token, text string, fits bool) {
-	key := positionKey(tok)
 	if fits {
-		delete(tc.intDefaults, key)
+		tc.typedByContext(tok)
 		return
 	}
 	if tc.intDefaults == nil {
 		tc.intDefaults = make(map[tokenKey]intDefault)
 	}
-	tc.intDefaults[key] = intDefault{node: node, token: tok, text: text}
+	tc.intDefaults[positionKey(tok)] = intDefault{node: node, token: tok, text: text}
 }
 
 // typedByContext forgets what defaultsToInt recorded for the literal at
-// tok: a context types it now, and holds it to that type.
+// tok: a context types it now, and holds it to that type, or int holds it.
 func (tc *TypeChecker) typedByContext(tok token.Token) {
 	if len(tc.intDefaults) != 0 {
 		delete(tc.intDefaults, positionKey(tok))
