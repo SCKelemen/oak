@@ -325,3 +325,24 @@ In the night of 2026-12-02:
 - **Not in any inventory**: the tip is green again; the disk of the
   one machine has room again (77 GiB) after the owner cleared caches
   and 149 finished worktrees were removed.
+
+In the early morning of 2026-12-03:
+
+- **`language-types.md`, `backends-c.md`, `backends-native.md`**: the
+  checker's mark for library calls and the readers that require it
+  landed (#1322, #1324, #1328), and so did emitted C inside the C
+  compiler's limits (#1326). 26 of the 30 classes of the road map's
+  first section are closed, and the verified miscompile is closed for
+  the built program.
+- **`prover.md`**: two classes still decide a false theorem on the
+  default path of `oak prove`, each run on the tip: a checked form
+  where `Overflow` is not the first variant of its type (both engines
+  take it by position), and a sum type's method on a binding named
+  `arm64` where the Go side declines a wide parameter. Both are
+  repaired on branches of the prover session that wait on the owner's
+  word. The battery holds 477 cases (#1327).
+- **`instruction-models.md`**: the census and the model's guard cover
+  what the library and the corpus call; four forms of the `simd` and
+  `arm64` catalogs were found outside both.
+- **`performance.md`**: the front end alone passes 4 GB on long
+  generated code of three shapes (measured by the agent of #1326).
