@@ -1009,3 +1009,102 @@ Tri[A, B, C]: type =
 		})
 	}
 }
+
+// TestLayoutOfAMovedPayloadIsOneForEveryReader: the size of an instance
+// whose result moves a parameter is the size of the declaration every
+// stage is handed, for the layout builtins a program asks, for the
+// record that holds the instance, and for the type the API layouts place
+// from its syntax.
+func TestLayoutOfAMovedPayloadIsOneForEveryReader(t *testing.T) {
+	const source = `Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+Wide: type = struct { r: Rel[u8, i64], k: u32 }
+Narrow: type = struct { r: Rel[i64, u8], k: u32 }
+Far: type = struct { r: One[[1]u8, [64]u8] }
+
+use: (a: Rel[u8, i64], b: Rel[i64, u8], c: One[[1]u8, [64]u8]): i32 = 0
+
+main: (): i32 {
+  a: i32 = size_of[Rel[u8, i64]]() == u32(16) ? 0 | 1
+  b: i32 = size_of[Rel[i64, u8]]() == u32(8) ? 0 | 2
+  c: i32 = align_of[Rel[i64, u8]]() == u32(4) ? 0 | 4
+  d: i32 = size_of[Far]() == u32(68) ? 0 | 8
+  e: i32 = size_of[Wide]() == u32(24) ? 0 | 16
+  f: i32 = size_of[Narrow]() == u32(12) ? 0 | 32
+  g: i32 = offset_of[Narrow](k) == u32(8) ? 0 | 64
+  a + b + c + d + e + f + g == 0 ? 42 | a + b + c + d + e + f + g
+}
+`
+	comp := func() Compilation { return New().WithSource("main.oak", source) }
+	if _, code, abnormal := buildAndRunFrom(t, "moved_layout", comp()); abnormal || code != 42 {
+		t.Errorf("the layout builtins of the built program: exit %d (abnormal %v), want 42", code, abnormal)
+	}
+	model, err := comp().WithCodegenChecks().Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The API layouts place an application from its syntax.
+	resolver := newAPILayoutResolver(model.Tree.Root, model.Tree.Root, model.TypeChecker, comp().options)
+	var parameters []*ast.FunctionParameter
+	for _, statement := range model.Tree.Root.Statements {
+		if function, isFunction := statement.(*ast.FunctionStatement); isFunction && function.Name != nil && function.Name.Value == "use" {
+			parameters = function.Parameters
+		}
+	}
+	want := []uint32{16, 8, 68}
+	if len(parameters) != len(want) {
+		t.Fatalf("use has %d parameters", len(parameters))
+	}
+	for i, parameter := range parameters {
+		application, isApplication := parameter.Type.(*ast.IndexExpression)
+		if !isApplication {
+			t.Fatalf("parameter %d is declared with a %T", i, parameter.Type)
+		}
+		layout, placed, err := resolver.placeGenericApplication(application)
+		if err != nil || !placed || layout.Size != want[i] {
+			t.Errorf("the API layout of parameter %d: size %d (placed %v, %v), want %d", i, layout.Size, placed, err, want[i])
+		}
+	}
+}
+
+// TestDerivedFunctionsOfAMovedPayload: derive writes its functions from
+// the declaration of the instance, and the payload it compares is the
+// one the arm binds. In the declaration's order it compared a
+// Two[u8, i64] where the arm bound a Two[i64, u8], and the program was
+// refused for code the compiler wrote.
+func TestDerivedFunctionsOfAMovedPayload(t *testing.T) {
+	const source = `Two[X, Y]: type = struct { x: X, y: Y }
+
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+  | Pair: Two[A, B] => Rel[B, A]
+
+same: (a: Rel[u8, u64], b: Rel[u8, u64]): Bool = derive.equal
+hash: (e: Rel[u8, u64]): u64 = derive.hash
+
+main: (): i32 {
+  a: Rel[u8, u64] = .Pair(Two { x: 300, y: 7 })
+  b: Rel[u8, u64] = .Pair(Two { x: 44, y: 7 })
+  c: Rel[u8, u64] = .Pair(Two { x: 300, y: 7 })
+  s: Rel[u8, u64] = .Swap(300)
+  u: Rel[u8, u64] = .Swap(44)
+  (same(a, c) && !same(a, b) && !same(s, u) && same(s, s) && hash(s) != hash(u) && hash(a) == hash(c)) ? 42 | 1
+}
+`
+	comp := func() Compilation { return New().WithSource("main.oak", source) }
+	if err := comp().WithCodegenChecks().Check().Err(); err != nil {
+		t.Fatalf("the program is refused: %v", err)
+	}
+	if got := interpretCheckedCompilation(t, comp()); got != 42 {
+		t.Errorf("interpreted %d, want 42", got)
+	}
+	if _, code, abnormal := buildAndRunFrom(t, "moved_derive", comp()); abnormal || code != 42 {
+		t.Errorf("compiled exit=(%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
