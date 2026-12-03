@@ -1,0 +1,20 @@
+// A record type takes the name of a compiler-known library where it is in
+// scope (docs/spec/92-ffi.md section 2, docs/spec/83-modules.md section
+// 3.4), so `arm64.rev32(x)` below is no call of the library: it is a
+// uniform call, whose label names no function, and it is refused as the
+// plain call `rev32(arm64, x)` is, for a name with no binding (OAK-T1001,
+// docs/spec/10-syntax.md section 13). Found after the review, with the
+// library mark (D46): the refusal had the fallback code, OAK-T0000, and
+// read as if the library lacked the member. It says now that the
+// declaration takes the library's name.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A14
+// probe: fixes/probes/batch8/library-mark/first-runs/type_named.oak
+// frontend: reject OAK-T1001
+arm64: type = struct { v: u32 }
+
+f: (x: u32): u32 = arm64.rev32(x)
+
+main: (): i32 {
+  f(u32(1)) == u32(16777216) ? 42 | 1
+}

@@ -70,7 +70,7 @@ func (r *buildReports) sink(d *diagnostic.Diagnostic) {
 	if d.Code != string(discipline.CodeTailRecursionObligation) || d.Severity != diagnostic.SeverityWarning {
 		return
 	}
-	if text := modules.DemangleText(d.PlainText()); !slices.Contains(r.recorded, text) {
+	if text := d.Rendered(modules.DemangleText); !slices.Contains(r.recorded, text) {
 		r.recorded = append(r.recorded, text)
 	}
 }

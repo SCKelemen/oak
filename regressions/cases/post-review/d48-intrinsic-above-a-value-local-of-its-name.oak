@@ -1,0 +1,33 @@
+// A local takes a name from its statement to the end of its block, and not
+// above it (docs/spec/10-syntax.md section 3): `sqrt(4.0)` stands above
+// the local `sqrt`, so it is the intrinsic, and `f` returns 42. Found after
+// the review: `oak vet` accepted the program and every build refused it.
+// The source inliner copies `f` into `main` and renames the locals of the
+// copy by their spelling, and it renamed the call above the local with
+// them, so the expanded program read a name nothing declares: `undefined
+// variable: __inl1_l_sqrt`, at `inline:f:1:22:12`, from `oak build`, `oak
+// build --native` and `oak run`. The program of the finding calls `min`,
+// as the two cases beside this one do; this one calls `sqrt`, whose
+// instruction the census of the native lane holds (asm/census).
+// finding: library-language-requests-2026-11 D48
+// roadmap: A3, A13
+// probe: fixes/probes/batch9/vet-and-build-agree/neighbors/n1c-value-local-sqrt-after-its-use.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_intrinsic
+// prove: refuted|open calls_the_local
+f: (): u32 {
+  a: f64 = sqrt(4.0)
+  sqrt: f64 = 5.0
+  a + sqrt == 7.0 ? u32(42) | u32(2)
+}
+
+calls_the_intrinsic: theorem () { f() == u32(42) }
+
+calls_the_local: theorem () { f() == u32(2) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

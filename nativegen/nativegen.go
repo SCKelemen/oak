@@ -2081,6 +2081,10 @@ func (gl GlobalArray) ElemSize() int64 {
 	return 1
 }
 
+// TableSymbol is the data symbol of the table declared under name
+// (asm.TableName is its inverse).
+func TableSymbol(name string) string { return "data_" + name }
+
 // TableShape reads a top-level declaration as a constant table without
 // building it: an owned array `[N]T` of fixed-width integers or floats,
 // with no initializer or with a literal one. The table has its symbol when
@@ -2114,7 +2118,7 @@ func TableShape(decl *ast.VariableDeclaration) (GlobalArray, bool) {
 	}
 	table := GlobalArray{Elem: elem.name, Length: length, Zero: !written}
 	if written || length <= MaxTableBytes/int64(elem.bits/8) {
-		table.Symbol = "data_" + decl.Name.Value
+		table.Symbol = TableSymbol(decl.Name.Value)
 	}
 	return table, true
 }
@@ -2748,7 +2752,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	// pair is bound, and the checker's span facts flow in text order — a
 	// result placed in one arm would end the span before a later arm
 	// walks it.
-	g.hasCalls = !tailLeaf && mentionsCall(fn.Body)
+	g.hasCalls = !tailLeaf && mentionsCall(fn.Body, g.functions)
 	g.argHomes = map[string]int{}
 	g.homesUsed = map[int]bool{}
 	g.loopHomes = map[string]map[int]bool{}
@@ -2756,7 +2760,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		g.outgoing = g.outgoingArea(fn.Body)
 	}
 	if g.hasCalls {
-		g.lv = analyzeLiveness(fn)
+		g.lv = analyzeLiveness(fn, g.functions)
 	}
 	// A leaf returning in v0 keeps its integer span registers intact on
 	// every return path. Integer and composite results can occupy x0/x1.
@@ -5016,6 +5020,12 @@ func (g *generator) popScope() {
 		if top[name].sp != nil {
 			delete(g.spans, name)
 		}
+		if top[name].sa != nil {
+			// An array lowered as its elements goes with its scope, as
+			// its elements do: a later local of the name, in a sibling
+			// block, is not read as this one's elements.
+			delete(g.scalarArrays, name)
+		}
 		// A shadowed outer binding comes back into view.
 		for i := len(g.scopes) - 1; i >= 0; i-- {
 			if b, ok := g.scopes[i][name]; ok {
@@ -5025,6 +5035,8 @@ func (g *generator) popScope() {
 					g.records[name] = b.rec
 				} else if b.sp != nil {
 					g.spans[name] = *b.sp
+				} else if b.sa != nil {
+					g.scalarArrays[name] = b.sa
 				} else {
 					g.slots[name], g.types[name], g.regs[name] = b.offset, b.typ, b.reg
 				}
@@ -9651,8 +9663,10 @@ func (g *generator) calleeName(ident *ast.Identifier) string {
 }
 
 // mentionsCall reports a body with a call to a program function or assert
-// (a conversion `u32(x)` is not a call).
-func mentionsCall(body ast.Node) bool {
+// (a conversion `u32(x)` is not a call). functions are the program's: a
+// float intrinsic's name is an instruction only where no function of the
+// program is declared under it, as the lowering reads it (g.intrinsic).
+func mentionsCall(body ast.Node, functions map[string]*ast.FunctionStatement) bool {
 	found := false
 	walk(body, func(n ast.Node) {
 		if call, ok := n.(*ast.InvocationExpression); ok {
@@ -9663,7 +9677,10 @@ func mentionsCall(body ast.Node) bool {
 				return // a vector operation is an instruction too
 			}
 			if ident, ok := call.Function.(*ast.Identifier); ok {
-				if isConversion(ident.Value) || ident.Value == "assert" || ident.Value == "len" || ident.Value == "view" || ident.Value == "span" || ident.Value == "subslice" || typechecker.FloatIntrinsicName(ident.Value) {
+				if isConversion(ident.Value) || ident.Value == "assert" || ident.Value == "len" || ident.Value == "view" || ident.Value == "span" || ident.Value == "subslice" {
+					return
+				}
+				if _, declared := functions[ident.Value]; !declared && typechecker.FloatIntrinsicName(ident.Value) {
 					return
 				}
 			}
@@ -10498,7 +10515,7 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 		g.killLoopFacts(hidden)
 		return nil
 	}
-	if !mentionsCall(s.Value) {
+	if !mentionsCall(s.Value, g.functions) {
 		target, err := g.placeOf(s.Target)
 		if err != nil {
 			return err

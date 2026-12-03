@@ -85,7 +85,7 @@ func vetOne(stdout, stderr io.Writer, target, profile string) int {
 		} else {
 			reports++
 		}
-		fmt.Fprintln(stdout, modules.DemangleText(d.PlainText()))
+		fmt.Fprintln(stdout, d.Rendered(modules.DemangleText))
 	}
 	// Declared operator laws are the author's claims, not the checker's
 	// findings (docs/spec/10-syntax.md section 14a): list them beside the
