@@ -2998,6 +2998,36 @@ the two equal, and the program returned another value than the C lane's
 under a proven verdict. The same reading refused, with a checker finding
 on a vector register, a method named as a `simd` operation.
 
+**A vector access through a view of an array (2026-12-03;
+`nativegen/simd.go`, `vecArrayOperand`, `vecViewedArray` and
+`vecOverArray`; `asm/verify_simd.go`, `vectorLoad`).** A `simd.load_*` or
+`simd.store_*` through a local view or span of an owned array (`v: []u32
+= view(&arr)`, or the span parameter of a function the lane expands at a
+call that passes `view(&arr)`) is an access of the array. With a literal
+index whose sixteen bytes lie inside the array the lane addresses the
+array at the constant offset, as it does for `view(&arr)` written in the
+call, and no guard runs. With any other index the lane has no form the
+checker admits: the view's base is the array's address, a region and not
+a span, and an element's address in a region stands for that element's
+bytes alone, so sixteen bytes through it are refused. The lane then gives
+the function up (a function expanded at the call is called instead; a
+load written in the body leaves the body to the C backend), and the
+build does not end in the checker's error. The lane used to lower every
+such access the span's way and the build ended in "ldr touches record
+bytes [0, 16) ... outside its 4 bytes" on programs the C lane runs. On
+RV64 the constant offset is a frame slot, so it is taken for an array of
+the frame alone; an array addressed through a register goes the span's
+way. The verifier's Oak side reads a vector load through a derived span
+at the root span's elements, start + i, as it reads one element: before,
+it named the derived span itself, and a body the lane lowered through
+the array disagreed with it without a real difference. A store through a
+span local is not followed by the verifier, and its verdict is the
+trusted one (§5). Not covered: a vector load through a `subslice` local
+of a span parameter is still refused by the checker.
+`TestE2ENativeVectorAccessThroughAViewOfAnArray` and
+`TestE2ENativeVectorLoadAtAComputedIndexOfAnArrayView`
+(`compiler/e2e_native_vector_view_test.go`).
+
 All seven now go through one function, which answers only for a call
 that carries the checker's record (`ast.CallLibrary`). There is no
 condition on whether the tree was checked: a call without the record is

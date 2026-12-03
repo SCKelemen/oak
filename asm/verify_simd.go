@@ -379,11 +379,14 @@ func (lo *oakLowering) vectorLoad(source, index ast.Expression, shape typechecke
 		}
 		// The entry memory, behind the path's writes (asm/effects.go): a
 		// load after a vector store reads the stored lanes.
+		// A derived span reads its root at start + i, as an element read
+		// does (spanElementTerm).
+		position = lo.spanIndex(name, position)
 		var entry *term
 		if lo.concrete != nil && position.kind == termConst {
-			entry = constTerm(elementValue(name, position.value, bits), bits)
+			entry = constTerm(elementValue(root, position.value, bits), bits)
 		} else {
-			entry = selectTerm(name, position, bits)
+			entry = selectTerm(root, position, bits)
 		}
 		lanes[k] = lo.spanReader.memoryAt(lo.writes[root], position, entry)
 	}
