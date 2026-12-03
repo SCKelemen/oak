@@ -1690,6 +1690,39 @@ func (tc *TypeChecker) shadowsVisibleBinding(name string, tok token.Token) bool 
 	return declaring == "" || declaring == owner
 }
 
+// respelledOverBinding reports a declaration that repeats a name in scope
+// under a spelling the lowering of early returns gave it
+// (docs/spec/10-syntax.md section 2e, parser/return_bindings.go).
+//
+// The lowering spells the bindings of a function's body apart from a name
+// the body also reads from outside it, so that text it moves into an arm
+// keeps what it reads. A local that repeats a parameter of its function,
+// or a declaration of the package, was spelled apart with them, and the
+// rule against shadowing, which asks the scope for the spelling, did not
+// see it: after an early return anywhere above it, `c: u32 = 2` was
+// accepted beside the parameter `c`, and every lane built the program.
+// The identifier keeps the name the program wrote
+// (ast.Identifier.SourceSpelling), and what binds that name outside the
+// body is in scope in all of it, however the lowering moved its text: the
+// rule is asked of that name too. A binding of the body under the name is
+// the lowering's to keep visible, since only it knows the scopes of the
+// source (returnBindings.local).
+func (tc *TypeChecker) respelledOverBinding(name *ast.Identifier) bool {
+	if name == nil || name.Origin != ast.RenamedSourceIdentifier {
+		return false
+	}
+	written := name.SourceSpelling()
+	return written != "" && written != name.Value && tc.shadowsVisibleBinding(written, name.Token)
+}
+
+// writtenName is the name of a declaration as the program wrote it.
+func writtenName(name *ast.Identifier) string {
+	if written := name.SourceSpelling(); written != "" {
+		return written
+	}
+	return name.Value
+}
+
 // predeclareFunctionSignature registers a function's declared type before any
 // body is checked. Generic functions and methods are skipped: their schemes
 // depend on constraint machinery that runs during the full check.
@@ -5577,15 +5610,29 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 	// The defining declaration of a predeclared global is not a redeclaration.
 	if tc.env == tc.globalEnv && tc.predeclaredGlobals[stmt.Name.Value] {
 		delete(tc.predeclaredGlobals, stmt.Name.Value)
-	} else if tc.shadowsVisibleBinding(stmt.Name.Value, stmt.Name.Token) {
+	} else if tc.shadowsVisibleBinding(stmt.Name.Value, stmt.Name.Token) || tc.respelledOverBinding(stmt.Name) {
 		// Check if variable already exists in the declaring package's scope
 		// (docs/spec/83-modules.md section 7; shadowsVisibleBinding).
 		// Variable already exists - redefinition is not allowed
 		// Use assignment statement (x = value) instead of variable declaration (x: type = value)
+		// The message names the variable as the program wrote it: a
+		// lowering may have spelled it apart (respelledOverBinding).
 		if stmt.Type != nil {
-			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; cannot redeclare with type annotation. Use assignment (x = value) instead", stmt.Name.Value)
+			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; cannot redeclare with type annotation. Use assignment (x = value) instead", writtenName(stmt.Name))
 		} else {
-			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; Oak does not allow shadowing or redefinition", stmt.Name.Value)
+			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; Oak does not allow shadowing or redefinition", writtenName(stmt.Name))
+		}
+		if stmt.Name.Value != writtenName(stmt.Name) {
+			// The uses of a declaration that was spelled apart carry its
+			// spelling, which nothing binds once the declaration is
+			// refused: it is introduced with the type it declares, as any
+			// refused declaration is (above), so that no use of it is one
+			// more error, under a name the program did not write.
+			if stmt.Type != nil {
+				declared = tc.parseTypeExpression(stmt.Type)
+			} else if stmt.Value != nil {
+				declared = tc.checkExpression(stmt.Value)
+			}
 		}
 		return
 	}
@@ -6164,8 +6211,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		// A specialization re-checks a template body that already passed
 		// this rule in its own declaration scope; globals declared between
 		// the template and the instantiating call are not shadowing.
-		if !tc.checkingSpecialization && tc.shadowsVisibleBinding(param.Name.Value, param.Name.Token) {
-			tc.addCodedError(param.Name, CodeRedeclared, "parameter '%s' already declared in outer scope; Oak does not allow shadowing", param.Name.Value)
+		if !tc.checkingSpecialization && (tc.shadowsVisibleBinding(param.Name.Value, param.Name.Token) || tc.respelledOverBinding(param.Name)) {
+			tc.addCodedError(param.Name, CodeRedeclared, "parameter '%s' already declared in outer scope; Oak does not allow shadowing", writtenName(param.Name))
 			return
 		}
 		if paramNames[param.Name.Value] {

@@ -1,0 +1,27 @@
+// Oak has no shadowing: a local may not repeat a name in scope
+// (OAK-T1003, docs/spec/83-modules.md section 3.4), and the binder of an
+// arm is in scope in the arm's body. Found after the review: with an early
+// return above it the local was accepted, by `oak vet`, by every build and
+// by both provers, and without the return it was refused. The lowering of
+// early returns spells apart the bindings of a name that has more than
+// one, so that the text it moves into an arm keeps what it reads
+// (docs/spec/10-syntax.md section 2e), and it took the second declaration
+// for one more binding: the checker never met the two under one name.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A13
+// probe: fixes/probes/batch8/c-compiler-limits/pr-1326-body.md
+// frontend: reject OAK-T1003
+Opt: type = None | Some: u32
+
+f: (o: Opt, c: Bool): u32 {
+  o ? | .Some(v) => {
+        c ? { return v }
+        v: u32 = u32(2)
+        v
+      }
+      | .None => u32(0)
+}
+
+main: (): i32 {
+  i32_bits_u32(f(.Some(u32(7)), false))
+}
