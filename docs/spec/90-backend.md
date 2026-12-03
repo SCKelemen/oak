@@ -922,7 +922,13 @@ had none: the C backend wrote the constructor of the declaration, which
 it never emits, and for the shorthand found an instance by the variant's
 name among the declarations it had emitted, which is one instance only
 while the program names no other. The record is written wherever the
-checker gives a constructor an instance's type.
+checker gives a constructor an instance's type. Behind it the C backend
+fails closed by name for either spelling: a constructor of a generic sum
+type without a recorded instance is written as `OAK_UNRESOLVED_VARIANT`,
+which the generated C never declares and the record of the emitter's
+refusals counts. The qualified spelling wrote the constructor of the
+declaration there, which stops the C compiler as well, under a name that
+record did not know.
 
 ## 6. Records and structs
 
