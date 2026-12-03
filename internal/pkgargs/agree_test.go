@@ -84,9 +84,8 @@ func TestFileAndItsDirectoryAgree(t *testing.T) {
 		// builds.
 		{name: "utf8 builtin and a type named like the prelude", files: map[string]string{"p/main.oak": "Option: type = | Some: u32 | None\n\npick: (o: Option): u32 = o ?\n  | .Some(n) => n\n  | .None => u32(0)\n\nmain: (): i32 {\n  a: [1]u8 = [65]\n  is_valid_utf8(view(&a)) ? i32_bits_u32(pick(.Some(u32(42)))) | 1\n}\n"}, code: "OAK-T1003", line: 1, column: 1},
 		{name: "utf8 builtin and a name of the prelude", files: map[string]string{"p/main.oak": "pick: (o: Option[u32]): u32 = o ?\n  | .Some(n) => n\n  | .None => u32(0)\n\nmain: (): i32 {\n  a: [1]u8 = [65]\n  is_valid_utf8(view(&a)) ? i32_bits_u32(pick(.Some(u32(42)))) | 1\n}\n"}},
-		// The built program of the file named `inline:check:1` for the file
-		// of the assertion, and that of the directory named the directory
-		// for the file of the addition.
+		// The built program of the directory named the directory for the
+		// file of the addition, where that of the file named the file.
 		{name: "traps that name their file", files: map[string]string{"p/main.oak": "check: (a: u32): u32 {\n  assert(a == u32(1))\n  a\n}\nadd: (a: u8, b: u8): u8 = u8_trapping_add(a, b)\n\nmain: (): i32 = i32_bits_u32(check(u32(1))) + i32(add(u8(20), u8(21)))\n"}},
 		{name: "package import", files: map[string]string{"p/main.oak": "import(\"cmp\")\n\nmain: (): i32 = cmp.is_equal(.Equal) ? 42 | 1\n"}},
 		// The C of the file named another place than the C of the directory

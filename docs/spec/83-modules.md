@@ -420,8 +420,12 @@ package, so a module may not bind one, as an alias may not (section 3.3).
 The refusal is the module's, at its name; it was that of the import the
 loader writes for a nested module (`OAK-M0107`, `import alias "arm64" is a
 compiler-known library name`), about an alias the program did not write.
-A name that holds `__` or ends in a native ABI suffix is `OAK-M0108`
-(section 7), for a module as for any identifier. `module` is a
+A name that ends in a native ABI suffix is `OAK-M0108` (section 7), for
+a module as for any identifier. A name that holds `__` is no package
+name, and the module is refused for that (`OAK-M0116`), in a directory
+and in a file given alone, which is loaded as its directory is; such a
+file said `OAK-M0108` of it while it compiled without the loader, which
+read the spelling before anything read the module. `module` is a
 contextual word: outside this form it is an ordinary identifier. A nested
 module belongs to its parent's module and so inherits its discipline
 profile and version: under longest-prefix module resolution the nested path

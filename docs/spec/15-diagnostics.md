@@ -1042,9 +1042,11 @@ does (below).
 
 A copy of a helper that the source inliner put into a caller
 (`90-backend.md` §12) is the helper's text, and a diagnostic about it is
-at the helper's line, in the helper's file. In a file given alone a token
-names no file, and the number of the expansion used to stand where a
-file's name stands: `inline:check:2:3:12`. The build's own messages read
+at the helper's line, in the helper's file. In a source that is compiled
+without the package loader a token names no file (a file given alone was
+such a source until it was loaded as its directory is, `115-tooling.md`
+§1), and the number of the expansion used to stand where a file's name
+stands: `inline:check:2:3:12`. The build's own messages read
 the same token: an assertion that failed in a copy stopped the program
 with `assertion failed at inline:check:2:2`, and `--lines` wrote `#line 2
 "inline:check:2"` (`90-backend.md` §10).
@@ -1346,7 +1348,6 @@ meaning.
 | none: a plain error (`import: unsupported module "host"`, `import: only unaliased import(std) and import(testing) are supported`) | accepted, or the loader's diagnostic for the import (`OAK-M0101`, `OAK-M0102`, `OAK-M0107`, `OAK-M0111`) | A file that imports a package by path, on `oak prove`, `oak prove --explore`, `oak mod api` and the single-file mode, which compiled every file without the loader. |
 | a place without a file, `3:5:` | `main.oak:3:5:`, the file as the command was given it | Every diagnostic of the phases after the loader, for a file that imports no package by path. A file that imports one was named already (section 2). |
 | the phase `typecheck`, or `source` | the phase `modules` | A function under the name of a primitive type (`OAK-T1003`) and a file that is not UTF-8 (`OAK-S0501`), for such a file: the loader reports both, as for a directory. |
-| `inline:f:1` for the file | the file | A diagnostic at a call the compiler inlined, and the place a failed assertion of the built program names, for such a file. |
 
 One thing changed for a directory: a trapping arithmetic call
 (`u8_trapping_add`) names the file it was written in when it stops the
@@ -1366,9 +1367,10 @@ stands, with a code of its own:
 | none: a plain error (`import: unsupported module "host"`) | `OAK-M0119` | An import of a package by path in such a source. |
 | none: a plain error (`import: only unaliased import(std) and import(testing) are supported`) | `OAK-M0111`, `OAK-M0101` | A bootstrap import that is bound or sealed, and an import without a path, in such a source: the loader's diagnostics for the same imports. |
 
-A failed assertion in a function the compiler inlined names such a source
-in what the built program prints, where it named the copy of the call
-(`oak: assertion failed at inline:check:1:6`).
+The refusal names the module and quotes the import's path as the program
+wrote them (section 4). An import that follows a declaration is refused
+for where it stands alone (`OAK-M0111`), as the loader refuses it in a
+file.
 
 ### 2026-12-02: a generic function declares no kernel, no dispatch and no laws
 
