@@ -58,6 +58,15 @@ func TestSailScalarExecutionLean(t *testing.T) {
 	if _, err := exec.LookPath("lake"); err != nil {
 		requireOracle(t, "Lean missing: "+err.Error())
 	}
+	// The Lake package names lean-sail by a path beside the checkout
+	// (spec/sail/setup.sh), which a worktree does not have.
+	lib, err := filepath.Abs(filepath.Join("..", "..", "external", "lean-sail"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lib); err != nil {
+		requireOracle(t, "lean-sail support library not checked out (spec/sail/setup.sh)")
+	}
 	cmd := exec.Command("lake", "build", "ScalarExecutionBridge")
 	cmd.Dir = filepath.Join("..", "spec", "sail", "lean")
 	if output, err := cmd.CombinedOutput(); err != nil {
