@@ -44,12 +44,14 @@ record. A rewrite that copies a call copies the record, and one that
 writes a call of a library after the checker has run sets it where it
 writes the call. A stage after the checker asks the record and not the
 spelling of the receiver: the effect analysis, the C backend and the
-borrow checker do. The native lane, its verifier and the provers still
-read the spelling (`docs/notes/library-language-requests-2026-11.md`,
-D46). The declaration of a generic function declared in a body stays in
-the body beside its instances and is never typed, so its calls carry no
-record: the effect analysis, which reads the declaration with the body
-around it, knows a library there by its spelling.
+borrow checker do, and the native lane and its verifier ask the record
+and never the spelling (`94-assembler.md` §9, "A library call is the
+checker's fact"). The provers still read the spelling
+(`docs/notes/library-language-requests-2026-11.md`, D46). The
+declaration of a generic function declared in a body stays in the body
+beside its instances and is never typed, so its calls carry no record:
+the effect analysis, which reads the declaration with the body around
+it, knows a library there by its spelling.
 
 ### 2.1 Types
 

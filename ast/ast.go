@@ -820,6 +820,28 @@ const (
 	CallLibrary
 )
 
+// LibraryMember reads call as `library.member(...)`, a call of a member of
+// the compiler-known library (CallLibrary), and returns the member. It is
+// the one reading of such a call: the callee's spelling alone says nothing,
+// because the library's name steps aside for a binding of its spelling, so
+// a call the checker (or the pass that wrote it) did not mark is not a
+// library call here, and a tree no checker typed holds none.
+func (call *InvocationExpression) LibraryMember(library string) (member string, ok bool) {
+	if call == nil || call.CheckedBinding != CallLibrary {
+		return "", false
+	}
+	access, isAccess := call.Function.(*IndexExpression)
+	if !isAccess || !access.Dot {
+		return "", false
+	}
+	base, isBase := access.Left.(*Identifier)
+	name, isName := access.Index.(*Identifier)
+	if !isBase || !isName || base.Value != library {
+		return "", false
+	}
+	return name.Value, true
+}
+
 type InvocationExpression struct {
 	BaseNode
 	Token     token.Token // ( token

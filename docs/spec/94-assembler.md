@@ -2982,6 +2982,40 @@ the body and the compiler, not of the scheduler. The bit level runs
 several variable orders over the same terms at once, and two things
 followed the order that happened to finish first.
 
+**A library call is the checker's fact (2026-12-02;
+`ast.InvocationExpression.LibraryMember`).** The native lane and its
+verifier read a call as `arm64.<member>`, `simd.<member>` or a `c.`
+wrapper in seven places: `instructionFunction`,
+`binaryInstructionFunction` and the wrapper in `lowerExternArgument`
+(`asm/verify.go`), `simdMember` (`asm/verify_simd.go`),
+`systemEffectMember` (`asm/system_effects.go`), `libraryMember`
+(`nativegen/nativegen.go`) and `simdCallee` (`nativegen/simd.go`). Each
+read the callee's spelling. A library's name steps aside for a binding of
+its spelling (`92-ffi.md` §2), so under a local `arm64` of a sum type
+with a method `rev32`, `arm64.rev32(y)` is the method: the lane lowered
+the instruction, the verifier read the Oak body the same way and proved
+the two equal, and the program returned another value than the C lane's
+under a proven verdict. The same reading refused, with a checker finding
+on a vector register, a method named as a `simd` operation.
+
+All seven now go through one function, which answers only for a call
+that carries the checker's record (`ast.CallLibrary`). There is no
+condition on whether the tree was checked: a call without the record is
+not a library call, so a body no checker typed holds none, and what the
+lane then does with the dotted call is what it does with any call
+through a value. The lane's own rewrites set the record where they
+write a `simd` call, and the realization search where it parses a
+realization (`92-ffi.md` §2).
+
+A test that hands the lane parsed, unchecked Oak stands in for the
+checker and says so: `asmtest.MarkLibraryCalls` (`asm/asmtest`) sets the
+record by spelling, and `TestOnlyTestsImportThisPackage` fails if a file
+of the module that is not a test imports that package.
+`compiler.TestE2ENativeLibraryNameUnderABinding` holds the behavior (a
+method under a local and under a parameter, a `simd`-named method, and a
+library helper expanded under a caller's binding of the library's name);
+it fails on all four with the record not asked.
+
 The first was the text of a proof: it named the winning order and the
 size of its diagram. The proven text of the bit level now says the
 width of the result and nothing of the order; the order and the node

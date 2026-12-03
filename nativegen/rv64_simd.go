@@ -134,7 +134,7 @@ func mentionsVector(fn *ast.FunctionStatement) bool {
 				found = true
 			}
 		case *ast.InvocationExpression:
-			if _, isSimd := simdCallee(e.Function); isSimd {
+			if _, isSimd := simdCallee(e); isSimd {
 				found = true
 			}
 		}
@@ -181,7 +181,7 @@ func rvMentionsFloat(fn *ast.FunctionStatement) bool {
 			if ident, ok := e.Function.(*ast.Identifier); ok && (strings.Contains(ident.Value, "f32") || strings.Contains(ident.Value, "f64") || typechecker.FloatIntrinsicName(ident.Value)) {
 				found = true
 			}
-			if member, isSimd := simdCallee(e.Function); isSimd && (strings.HasSuffix(member, "_f32x4") || strings.HasSuffix(member, "_f64x2")) {
+			if member, isSimd := simdCallee(e); isSimd && (strings.HasSuffix(member, "_f32x4") || strings.HasSuffix(member, "_f64x2")) {
 				found = true
 			}
 		}

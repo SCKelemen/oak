@@ -6470,7 +6470,7 @@ func (lo *oakLowering) aggregateValue(expr ast.Expression, typ *oakType) (*oakVa
 		return place.copy(), "", true
 	case *ast.InvocationExpression:
 		// A vector operation is the aggregate of its lanes (asm/verify_simd.go).
-		if member, isSimd := simdMember(e.Function); isSimd {
+		if member, isSimd := simdMember(e); isSimd {
 			return lo.simdVectorValue(member, e.Arguments, typ)
 		}
 		// A call to a program function returning a record or sum type is
@@ -9823,10 +9823,8 @@ func (lo *oakLowering) lowerExternCall(callee *ast.FunctionStatement, call *ast.
 // traps on nothing; any other expression lowers as a scalar.
 func (lo *oakLowering) lowerExternArgument(arg ast.Expression) (string, bool) {
 	if call, isCall := arg.(*ast.InvocationExpression); isCall {
-		if access, isAccess := call.Function.(*ast.IndexExpression); isAccess && len(call.Arguments) == 1 {
-			if lib, isIdent := access.Left.(*ast.Identifier); isIdent && lib.Value == "c" {
-				return lo.lowerExternArgument(call.Arguments[0])
-			}
+		if _, isLibrary := call.LibraryMember("c"); isLibrary && len(call.Arguments) == 1 {
+			return lo.lowerExternArgument(call.Arguments[0])
 		}
 		if sub, isSub := subsliceOf(arg); isSub {
 			if _, isSpan := lo.spans[sub.span]; !isSpan {
@@ -10304,16 +10302,11 @@ func (lo *oakLowering) lowerGuard(name string, guard Guard, arg ast.Expression, 
 // instructionFunction recognizes a call to a scalar arm64 instruction
 // function and names the verifier's term for it with its operand width.
 func instructionFunction(call *ast.InvocationExpression) (op string, width int, ok bool) {
-	access, isDot := call.Function.(*ast.IndexExpression)
-	if !isDot || !access.Dot || len(call.Arguments) != 1 {
+	member, isLibrary := call.LibraryMember("arm64")
+	if !isLibrary || len(call.Arguments) != 1 {
 		return "", 0, false
 	}
-	library, isLibrary := access.Left.(*ast.Identifier)
-	member, isMember := access.Index.(*ast.Identifier)
-	if !isLibrary || !isMember || library.Value != "arm64" {
-		return "", 0, false
-	}
-	switch member.Value {
+	switch member {
 	case "rev32":
 		return "rev", 32, true
 	case "rev64":
@@ -10339,16 +10332,11 @@ func instructionFunction(call *ast.InvocationExpression) (op string, width int, 
 // names the verifier's term, the one the ISA lowering gives `ror` with a
 // register count and `umulh` (asm/isa_semantics.go).
 func binaryInstructionFunction(call *ast.InvocationExpression) (op string, width int, ok bool) {
-	access, isDot := call.Function.(*ast.IndexExpression)
-	if !isDot || !access.Dot || len(call.Arguments) != 2 {
+	member, isLibrary := call.LibraryMember("arm64")
+	if !isLibrary || len(call.Arguments) != 2 {
 		return "", 0, false
 	}
-	library, isLibrary := access.Left.(*ast.Identifier)
-	member, isMember := access.Index.(*ast.Identifier)
-	if !isLibrary || !isMember || library.Value != "arm64" {
-		return "", 0, false
-	}
-	switch member.Value {
+	switch member {
 	case "rorv32":
 		return "ror", 32, true
 	case "rorv64":
@@ -10878,7 +10866,7 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		// The scalar instruction functions (docs/spec/92-ffi.md section 3.2)
 		// are the verifier's own unary instruction terms — the ISA lowering
 		// and the Oak lowering share their semantics (Oak.Intrinsics).
-		if member, isSimd := simdMember(e.Function); isSimd {
+		if member, isSimd := simdMember(e); isSimd {
 			// The scalar-valued vector operations (asm/verify_simd.go).
 			return lo.simdScalar(member, e, width)
 		}
@@ -11804,7 +11792,7 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		if _, isLen := lo.spanLength(e); isLen {
 			return 32, false, true
 		}
-		if member, isSimd := simdMember(e.Function); isSimd {
+		if member, isSimd := simdMember(e); isSimd {
 			// Bool for any/all, u32 for movemask, the mask helpers' width; a
 			// vector-valued operation has no scalar contract.
 			if w, isScalar := simdScalarWidth(member); isScalar {
