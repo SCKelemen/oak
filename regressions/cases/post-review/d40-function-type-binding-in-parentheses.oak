@@ -1,0 +1,24 @@
+// A binding whose type is a function type with no parameter is written
+// with parentheses (docs/spec/10-syntax.md section 3): `z` holds `seven`,
+// and the program exits 7. Found after the review, in the review of the
+// function values: the same binding without the parentheses,
+// `z: () -> u32 = seven`, is the declaration of a function `z` whose body
+// is not a u32, and is refused
+// (d40-name-empty-list-and-result-declare-a-function.oak).
+// finding: library-language-requests-2026-11 D40
+// roadmap: A13
+// probe: fixes/probes/batch8/literal-span/declaration_or_binding.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+// prove: decided calls_the_bound_function
+seven: (): u32 = u32(7)
+
+run: (): u32 {
+  z: (() -> u32) = seven
+  z()
+}
+
+calls_the_bound_function: theorem () { run() == u32(7) }
+
+main: (): i32 = i32_bits_u32(run())

@@ -1,0 +1,18 @@
+// A bare block is a statement, and its value is `()` whatever its last
+// expression is (docs/spec/10-syntax.md section 2d). `f` returns from the
+// block on one path and reaches the block's end on the other, where the
+// body ends without a value: the function is refused, and `u32(3)` is not
+// what it yields. Found after the review, while the return in a bare block
+// was repaired: a lowering that makes the block the body's value must not
+// make its last expression one.
+// finding: library-language-requests-2026-11 D40
+// roadmap: A13
+// frontend: reject OAK-T1101
+f: (x: u32): u32 {
+  {
+    x > u32(40) ? { return x + u32(1) }
+    u32(3)
+  }
+}
+
+main: (): i32 = i32_bits_u32(f(u32(41)) + f(u32(1)))

@@ -1,0 +1,22 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `u8_trunc[T]` at `u32` gives 7, as its body says, though a local
+// of the body has the instance's flat spelling, `u8_trunc_u32`, which is
+// also the spelling of a builtin conversion; the local holds the function
+// `inc`, its call gives 2, and `f()` is 9. A reading that takes both calls
+// for the conversion truncates 300 to 44 and keeps 1, and gives 45, which
+// is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/instance-symbols/cells/function-instance--a-local-with-an-inferred-type-that-holds-a-function-spelled-like-a-conversion.oak
+u8_trunc[T]: (x: T): u32 = u32(7)
+
+inc: (x: u32): u32 = x + u32(1)
+
+f: (): u32 {
+  u8_trunc_u32 := inc
+  u8_trunc(u32(300)) + u8_trunc_u32(u32(1))
+}
+
+means_the_other: theorem () { f() == u32(45) }

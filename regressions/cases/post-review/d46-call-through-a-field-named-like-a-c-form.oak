@@ -1,0 +1,29 @@
+// A call through an element of a field is a call through a value, whatever
+// the field and the binding are named: under the local `c`,
+// `c.borrow[0](x)` calls the function at index 0 of the field `borrow`.
+// The compiler cannot know what a call through a value performs, so
+// `forbids { Memory.Allocate }` on `quiet` is refused (OAK-E0103,
+// docs/spec/60-effects-allocation.md section 2), as it is with the local
+// under any other name: the twin of this case,
+// `d46-call-through-a-field-under-a-local-of-another-name`, is the same
+// program under the local `t`. Found after the review, with the method of
+// a local named like a library (D46): the effect analysis read the call by
+// its spelling as the form `c.borrow[T](p, n)` of the `c` library
+// (docs/spec/92-ffi.md section 2.7), which performs nothing, and the
+// clause held over a call of `grow`, which allocates.
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/first-runs/forbids_through_c_borrow.oak
+// frontend: reject OAK-E0103
+Table: type = struct { borrow: [2](u32) -> u32, n: u32 }
+
+grow: (x: u32): u32 effects { Memory.Allocate } = x + u32(1)
+
+same: (x: u32): u32 = x
+
+quiet: (x: u32): u32 forbids { Memory.Allocate } {
+  c: Table = Table { borrow: [grow, same], n: u32(2) }
+  c.borrow[0](x)
+}
+
+main: (): i32 = quiet(u32(41)) == u32(42) ? 42 | 1

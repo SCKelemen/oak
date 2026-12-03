@@ -1,6 +1,7 @@
 package prove
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -22,9 +23,13 @@ import (
 // record parameter, named like a builtin), and theirs, 326 with the arm's
 // binders that have the name of a local or a parameter, and theirs, 356
 // with the names a body declares before or after a function that calls
-// them, by kind of name, and theirs. The directory may grow; a battery
-// smaller than this lost cases.
-const batteryFloor = 356
+// them, by kind of name, and theirs, 477 with the names a rewrite moves,
+// the instances of a generic function beside what their spelling names,
+// the binders a call names, the float intrinsics above a later declaration
+// of the body, the library's intrinsic beside a declaration of the
+// program, and theirs, and five programs the front end refuses. The
+// directory may grow; a battery smaller than this lost cases.
+const batteryFloor = 477
 
 // TestSoundnessFalseTheoremBattery is the B9 / G13 release gate: a corpus of
 // distinct false, trapping, non-inductive, and stateful theorems spanning
@@ -34,8 +39,9 @@ const batteryFloor = 356
 //
 // The cases are the files of testdata/false-theorems/cases, one law file
 // each, whose header names the row to inspect, the exact status the Go
-// ladder gives it (refuted or open) and, where it matters, a substring of
-// the detail (internal/provetest reads the header). The root package's
+// ladder gives it (refuted or open, or rejected for a file the front end
+// refuses) and, where it matters, a substring of the detail
+// (internal/provetest reads the header). The root package's
 // TestFalseTheoremBatteryInEverySolverMode runs the same files through the
 // oak command in every solver mode.
 //
@@ -47,6 +53,19 @@ const batteryFloor = 356
 // false case it is named after, the same claim with the right answer. It may
 // NEVER be reported Refuted. A defect that computes a wrong value settles
 // the false claim and refutes the true one, and the twin holds the second.
+//
+// A case whose header says `go: rejected` stands in a program the language
+// refuses. The battery has five kinds: a name no source may write, such as
+// a declaration named like a generated obligation or like a name of the
+// compiler's (docs/spec/83-modules.md section 7); a type declared twice; a
+// value let into a field of another type; a function declared in a body
+// under a refinement's name; and a literal whose capture is outside the
+// shape the compiler specializes. The front end rejects the file, with the
+// rewrite and, where the header says `unrewritten: same`, without it, so
+// the ladder has no model to read and no row to report: the claim is
+// settled by nothing. The checks of the prover that a declaration named
+// like an obligation would meet behind the front end are not reached from
+// a file.
 func TestSoundnessFalseTheoremBattery(t *testing.T) {
 	cases, err := provetest.LoadBattery(filepath.Join("..", filepath.FromSlash(provetest.BatteryDir)))
 	if err != nil {
@@ -82,8 +101,31 @@ func TestSoundnessFalseTheoremBattery(t *testing.T) {
 		}
 	}
 
+	// rejected holds a compilation of a case to the front end's rejection.
+	rejected := func(t *testing.T, mode string, tc provetest.Case, comp compiler.Compilation) {
+		t.Helper()
+		_, err := comp.Check().Get()
+		var diagnostics *compiler.DiagnosticError
+		switch {
+		case err == nil:
+			t.Fatalf("%s: %s checks, and its header says the front end rejects it", mode, tc.Name)
+		case !errors.As(err, &diagnostics):
+			t.Fatalf("%s: %s failed without a diagnostic of the front end: %v", mode, tc.Name, err)
+		case tc.Detail != "" && !strings.Contains(err.Error(), tc.Detail):
+			t.Errorf("%s: %s is rejected with %q, which does not contain %q", mode, tc.Name, err, tc.Detail)
+		}
+	}
+
 	for _, tc := range cases {
 		t.Run(tc.Name, func(t *testing.T) {
+			if tc.Go == provetest.Rejected {
+				rejected(t, "check (with Obligations)", tc, compiler.New().WithSyntaxRewrite(Obligations).WithSource("battery.oak", tc.Source))
+				if tc.Unrewritten {
+					rejected(t, "check (raw)", tc, compiler.New().WithSource("battery_raw.oak", tc.Source))
+				}
+				return
+			}
+
 			// Compile with Obligations syntax rewrite.
 			model, err := compiler.New().WithSyntaxRewrite(Obligations).WithSource("battery.oak", tc.Source).Check().Get()
 			if err != nil {

@@ -364,7 +364,10 @@ witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32
       e: u32 = env_entry(span(&envb), u32(0), u64(0x48544150), u64(0x0), u32(4), c_getenv(c.cstr("PATH\0")))
       e = e == NONE ? { NONE } | { env_entry(span(&envb), e, u64(0x454D4F48), u64(0x0), u32(4), c_getenv(c.cstr("HOME\0"))) }
       e = e == NONE ? { NONE } | { env_entry(span(&envb), e, u64(0x524944504D54), u64(0x0), u32(6), c_getenv(c.cstr("TMPDIR\0"))) }
-      // oak build -o BIN --entry NAME SRC
+      // oak build -o BIN --generated --entry NAME SRC. The driver spells
+      // the obligations this shell generated, whose names hold the
+      // reserved sequence: --generated says that oak wrote the file
+      // (docs/spec/83-modules.md section 7).
       argb: [4096]u8
       a: u32 = tb_lit(span(&argb), u32(0), u64(0x6C697562006B616F), u64(0x6F2D0064), u32(13))
       k: u32 = 0
@@ -372,6 +375,7 @@ witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32
         a = tb_lit(span(&argb), a, u64(bin_path[k]), u64(0), u32(1))
         k = k + u32(1)
       }
+      a = witness_text(span(&argb), a, "--generated\0")
       a = witness_text(span(&argb), a, "--entry\0")
       a = witness_entry_text(span(&argb), a, entry)
       a = tb_lit(span(&argb), a, u64(0), u64(0), u32(1))

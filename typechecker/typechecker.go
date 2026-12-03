@@ -1166,7 +1166,8 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	for _, stmt := range program.Statements {
 		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Kernel && fn.Name != nil {
 			if len(fn.TypeParams) > 0 {
-				tc.addError(fn.Name, "kernel %s cannot declare type or const parameters; declare it at concrete types (region parameters are allowed)", fn.Name.Value)
+				// docs/spec/20-types.md section 11.2: no specialization is a kernel.
+				tc.addCodedError(fn.Name, CodeMarkerOnGeneric, "kernel %s cannot declare type or const parameters; declare it at concrete types (region parameters are allowed)", fn.Name.Value)
 				continue
 			}
 			tc.kernels[fn.Name.Value] = true
@@ -1393,7 +1394,8 @@ func (tc *TypeChecker) recordOperatorLaws(fn *ast.FunctionStatement, typeName st
 		who = fmt.Sprintf("operator(%s) %s", fn.Operator, fn.Name.Value)
 	}
 	if len(fn.TypeParams) > 0 {
-		tc.addError(fn.Name, "%s: laws clauses are not supported on generic functions; declare laws on a concrete function", who)
+		// docs/spec/20-types.md section 11.2: no specialization carries a law.
+		tc.addCodedError(fn.Name, CodeMarkerOnGeneric, "%s: laws clauses are not supported on generic functions; declare laws on a concrete function", who)
 		return
 	}
 	sameParams := len(fn.Parameters) == 2 && fn.Parameters[0] != nil && fn.Parameters[1] != nil &&
@@ -3040,7 +3042,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 			if returnType.Equals(declaredReturn) && !tc.alignmentAssignable(returnType, declaredReturn) {
 				tc.addError(fn, "function literal: returns %s, but the body yields %s: a declaration may not claim more than the borrow gives", declaredReturn, returnType)
 			} else {
-				tc.addCodedError(fn, CodeTypeMismatch, "function literal: expected return type %s, got %s", declaredReturn, returnType)
+				tc.addCodedError(whereValueEnds(&ast.BlockExpression{Token: fn.Body.Token, Block: fn.Body}, returnType, fn), CodeTypeMismatch, "function literal: expected return type %s, got %s", declaredReturn, returnType)
 			}
 			if !lanesAlone {
 				return nil
@@ -3096,6 +3098,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// arm64 instruction functions (docs/spec/92-ffi.md).
 	if member, element, isBorrow := foreignBorrowAccess(expr.Function); isBorrow {
 		if _, bound := tc.env.Get("c"); !bound {
+			markLibraryCall(expr)
 			return tc.checkForeignBorrow(expr, member, element)
 		}
 	}
@@ -3377,6 +3380,9 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// An Objective-C message send (docs/spec/92-ffi.md section 2.12):
 		// the callee is objc_msgSend under the bracketed signature with the
 		// receiver and selector prepended, checked below as an extern call.
+		// The bracket holds a signature, which no value is indexed by, so
+		// the callee is the library's form under any binding named `c`.
+		markLibraryCall(expr)
 		funcType = tc.checkMessageSendCallee(expr, signature)
 	} else {
 		// The name of the function called is not a value: a constrained
@@ -4839,7 +4845,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			// Unreachable or error - use never type
 			armType = &NeverType{}
 		} else if expected != nil && !tc.isAssignable(armType, expected) {
-			tc.addCodedError(arm.Body, CodeTypeMismatch, "match arm: expected type %s, got %s", expected, armType)
+			tc.addCodedError(whereValueEnds(arm.Body, armType, arm.Body), CodeTypeMismatch, "match arm: expected type %s, got %s", expected, armType)
 		}
 		armTypes = append(armTypes, armType)
 
@@ -5627,6 +5633,10 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 		// (docs/spec/92-ffi.md section 2.11): its shape is checked here
 		// and its initializer is never checked as an expression.
 		if call, isTargetConstant := TargetConstantCall(stmt.Value); isTargetConstant {
+			// The initializer is the library's form by its place and is
+			// read by no scope: it is marked as the library's here
+			// (markLibraryCall).
+			markLibraryCall(call)
 			if tc.env != tc.globalEnv {
 				d := tc.addTypeDiagnostic(stmt, CodeTargetConstant,
 					fmt.Sprintf("target constant %s must be a top-level binding", stmt.Name.Value))
@@ -6241,7 +6251,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			// A specialization is named as the source applies its template,
 			// drop[u8], not by its symbol (docs/spec/15-diagnostics.md
 			// section 4).
-			tc.addCodedError(stmt, CodeTypeMismatch, "function %s: expected return type %s, got %s", tc.SourceSpellingOfName(stmt.Name.Value), returnType, bodyType)
+			tc.addCodedError(whereValueEnds(stmt.Body, bodyType, stmt), CodeTypeMismatch, "function %s: expected return type %s, got %s", tc.SourceSpellingOfName(stmt.Name.Value), returnType, bodyType)
+			tc.helpFunctionTypeBinding(stmt, bodyType, returnType)
 		}
 	} else if !tc.alignmentAssignable(bodyType, returnType) {
 		// The declared fact on a returned view or span is a claim about
@@ -8275,7 +8286,8 @@ func (tc *TypeChecker) checkDispatchClauses(program *ast.Program) {
 			continue
 		}
 		if len(fn.TypeParams) > 0 {
-			tc.addError(fn.Name, "dispatch: %s cannot be generic; target dispatch requires a concrete function", fn.Name.Value)
+			// docs/spec/20-types.md section 11.2: no specialization selects a realization.
+			tc.addCodedError(fn.Name, CodeMarkerOnGeneric, "dispatch: %s cannot be generic; target dispatch requires a concrete function", fn.Name.Value)
 			continue
 		}
 		for _, slot := range fn.Dispatch {
@@ -8309,7 +8321,7 @@ func (tc *TypeChecker) checkDispatchClauses(program *ast.Program) {
 				continue
 			}
 			if len(realization.TypeParams) > 0 {
-				tc.addError(fn.Name, "dispatch: realization %s cannot be generic", slot.Realization)
+				tc.addCodedError(fn.Name, CodeMarkerOnGeneric, "dispatch: realization %s cannot be generic", slot.Realization)
 				continue
 			}
 			if len(realization.Dispatch) != 0 {

@@ -1,0 +1,21 @@
+// A package declares a type once (docs/spec/83-modules.md section 2), and
+// a file given alone is held to it as a directory is: the second
+// declaration of `P` is refused, so no solver reads the file. A front end
+// that takes the file has the checker and the provers type `P` by its
+// second declaration, under which 300 / 256 is 1, and the built program
+// lay it out by the first, which keeps 44 of 300 and gives 0. This claims
+// 1, the value the provers decided.
+// theorem: gives
+// go: rejected
+// detail: OAK-M0103
+// unrewritten: same
+// probe: fixes/probes/batch8/type-twice/alone/type_twice.oak
+P: type = struct { x: u8 }
+P: type = struct { x: u32 }
+
+wide: (v: u32): u32 {
+  p := P { x: v }
+  p.x / u32(256)
+}
+
+gives: theorem () { wide(u32(300)) == u32(1) }

@@ -798,7 +798,49 @@ const (
 	// recursion. Any other binding in scope that carries the function's
 	// name, such as the parameter of a function literal, is a CallValue.
 	CallSelf
+	// CallLibrary is a call of a member of a compiler-known library, `c`,
+	// `arm64` or `simd` (docs/spec/92-ffi.md sections 2 and 3,
+	// docs/spec/93-simd.md): `arm64.rev32(x)`, `simd.add_u32x4(a, b)`,
+	// `c.Int(n)`, and the forms of `c` that carry a bracket,
+	// `c.borrow[T](p, n)` and `c.msg_send[(c.Int) -> c.Ptr](o, s, i)`.
+	//
+	// The mark promises what the spelling of the callee cannot: where the
+	// call stands, the name before the dot is the library's and no binding
+	// of the program's, and for `arm64` and `simd` the member is one of the
+	// library's catalog. A library's name steps aside for a binding of its
+	// spelling (docs/spec/92-ffi.md section 2), so `arm64.rev32(x)` under a
+	// local `arm64` is a method of the local's type or a function `rev32`
+	// with the local as its first argument (docs/spec/10-syntax.md section
+	// 13), and only a scope tells the two apart. The checker has the
+	// scope. It sets the mark where it types the call as the library's
+	// (typechecker/ffi.go, markLibraryCall), a pass that writes such a call
+	// after the checker has run sets it where it writes the call, and a
+	// pass that copies a call copies the mark with it. A call without the
+	// mark is not a library call, whatever its callee is spelled like.
+	CallLibrary
 )
+
+// LibraryMember reads call as `library.member(...)`, a call of a member of
+// the compiler-known library (CallLibrary), and returns the member. It is
+// the one reading of such a call: the callee's spelling alone says nothing,
+// because the library's name steps aside for a binding of its spelling, so
+// a call the checker (or the pass that wrote it) did not mark is not a
+// library call here, and a tree no checker typed holds none.
+func (call *InvocationExpression) LibraryMember(library string) (member string, ok bool) {
+	if call == nil || call.CheckedBinding != CallLibrary {
+		return "", false
+	}
+	access, isAccess := call.Function.(*IndexExpression)
+	if !isAccess || !access.Dot {
+		return "", false
+	}
+	base, isBase := access.Left.(*Identifier)
+	name, isName := access.Index.(*Identifier)
+	if !isBase || !isName || base.Value != library {
+		return "", false
+	}
+	return name.Value, true
+}
 
 type InvocationExpression struct {
 	BaseNode

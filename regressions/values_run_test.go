@@ -470,11 +470,14 @@ func (v *valueRun) within(ctx context.Context, limits []time.Duration, dir strin
 
 // The lines a native build prints about a function of the program: that it
 // lowered the body, that it left the body to the C backend, and that its
-// check of the lowered body against the Oak body failed.
+// check of the lowered body against the Oak body failed. A function that
+// shares its spelling with another of the build is named with its internal
+// name in parentheses after the spelling (compiler/native_names.go); the
+// functions of these programs do not, and the lines are read either way.
 var (
-	nativeLowered   = regexp.MustCompile(`asm unit op([0-9]+):`)
-	nativeLeft      = regexp.MustCompile(`native backend: op([0-9]+) left to the C backend \(([^\n]*)\)`)
-	nativeDisagrees = regexp.MustCompile(`asm unit op([0-9]+) (disagrees[^\n]*)`)
+	nativeLowered   = regexp.MustCompile(`asm unit op([0-9]+)(?: \(\w+\))?:`)
+	nativeLeft      = regexp.MustCompile(`native backend: op([0-9]+)(?: \(\w+\))? left to the C backend \(([^\n]*)\)`)
+	nativeDisagrees = regexp.MustCompile(`asm unit op([0-9]+)(?: \(\w+\))? (disagrees[^\n]*)`)
 )
 
 // compiled builds the part's program with the flags of a lane and runs it:

@@ -1,0 +1,25 @@
+// The twin of `d46-call-through-a-field-named-like-a-c-form`, with the
+// local named `t`: `t.borrow[0](x)` calls the function at index 0 of the
+// field `borrow`, a call through a value, and `forbids { Memory.Allocate }`
+// on `quiet` is refused (OAK-E0103, docs/spec/60-effects-allocation.md
+// section 2). The two programs differ in the name of the local alone and
+// are refused alike. Found after the review, with the method of a local
+// named like a library (D46): under the name `c` the clause held, because
+// the effect analysis read the call by its spelling as a form of the `c`
+// library, and under this name it was refused.
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/first-runs/forbids_through_t_borrow.oak
+// frontend: reject OAK-E0103
+Table: type = struct { borrow: [2](u32) -> u32, n: u32 }
+
+grow: (x: u32): u32 effects { Memory.Allocate } = x + u32(1)
+
+same: (x: u32): u32 = x
+
+quiet: (x: u32): u32 forbids { Memory.Allocate } {
+  t: Table = Table { borrow: [grow, same], n: u32(2) }
+  t.borrow[0](x)
+}
+
+main: (): i32 = quiet(u32(41)) == u32(42) ? 42 | 1

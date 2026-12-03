@@ -807,9 +807,10 @@ func (tc *TypeChecker) valueSatisfiesContract(ident *ast.Identifier, name string
 // declare such a name, and a single file that imports one is held to that
 // too (docs/spec/83-modules.md section 7). The generated spelling, which
 // an instance takes when a declaration owns its flat one, begins with
-// `__` and gets the name like the flat one: a single file that imports
-// nothing is not held to the reservation, and a function it declared in a
-// body under that spelling took the instance's call.
+// `__` and gets the name like the flat one: a file oak itself wrote is not
+// held to the reservation (compiler/reserved_names.go), and a function
+// declared in a body of a single file under that spelling took the
+// instance's call.
 func instanceSymbol(spelling string) string {
 	if spelling == "" || (spelling[0] >= '0' && spelling[0] <= '9') {
 		return spelling
@@ -1329,6 +1330,14 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // call gives a type argument no specialization is named by
 // (docs/spec/20-types.md section 11.2).
 const CodeNotSpecialized = "OAK-T1007"
+
+// CodeMarkerOnGeneric refuses what a generic function declares about
+// itself beyond its signature, its body and its effect clauses: a
+// `(kernel)` marker, a `dispatch` clause and a `laws` clause, and a
+// generic function named as a realization. No specialization carries any
+// of them, so a template that held one was accepted and the marker was
+// dropped (docs/spec/20-types.md section 11.2).
+const CodeMarkerOnGeneric = "OAK-T1008"
 
 // specialization is one copy in the making: what stands for each type
 // parameter, what the copy has to know about the function it copies, and

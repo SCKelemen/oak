@@ -1,0 +1,18 @@
+// A binding of function type is called by its name, however its type was
+// found (docs/spec/83-modules.md section 3.4). The binder `u8_trunc_u32` of
+// the arm holds the payload, the function `inc`, so the call gives 301, and
+// `f()` is 301 % 256, 45. A reading that takes the call for the builtin
+// conversion truncates 300, gets 44, and refutes this.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/instance-symbols/cells/function-binding--the-binder-of-an-arm-spelled-like-a-conversion.oak
+Fn: type = None | Some: (u32) -> u32
+
+inc: (x: u32): u32 = x + u32(1)
+
+g: (o: Fn): u32 = o ? .Some(u8_trunc_u32) => u32(u8_trunc_u32(u32(300))) | .None => u32(0)
+
+f: (): u32 = g(.Some(inc)) % u32(256)
+
+means: theorem () { f() == u32(45) }

@@ -1,0 +1,29 @@
+// A rewrite of the compiler keeps what a name means: where it lands an
+// identifier, the spelling finds the declaration it found in the source
+// (docs/spec/90-backend.md section 17). The literal bound to `g` reads `k`,
+// the parameter of `across`, and is moved to its one use
+// (docs/spec/60-effects-allocation.md section 11), which stands after a
+// `try` that declares `k` again: the binder of the arm the `try` lowers to
+// (docs/spec/10-syntax.md section 2d), 50. `apply(g, 1)` is 1 + 10, so
+// `across(10)` holds 11 + 50 and `f()` is 61. A move that leaves the
+// literal as it is spelled has it read the name the `try` declares, for 1 +
+// 50, gets 101, and refutes this.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/moved-names/cells/closure-move--the-name-a-try-declares.oak
+Option[T]: type = None | Some: T
+
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+some: (): Option[u32] = .Some(u32(50))
+
+across: (k: u32): Option[u32] {
+  g := fn(v: u32): u32 = v + k
+  k: u32 = try some()
+  .Some(apply(g, u32(1)) + k)
+}
+
+f: (): u32 = across(u32(10)) ? .Some(v) => v | .None => u32(0)
+
+means: theorem () { f() == u32(61) }

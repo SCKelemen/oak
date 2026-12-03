@@ -1,0 +1,19 @@
+// A name, a parameter list and a result are the declaration of a function,
+// and an empty list followed by `->` is one (docs/spec/10-syntax.md
+// section 3): `z: () -> u32 = seven` declares a function `z` whose body,
+// the function `seven`, is not a u32, so the program is refused. The
+// binding of that type takes parentheses, `z: (() -> u32) = seven`
+// (d40-function-type-binding-in-parentheses.oak). Found after the review:
+// the form was reported as a binding that is read as a declaration. The
+// grammar has both readings and the specification gives it this one; the
+// case holds the sentence until it changes.
+// finding: library-language-requests-2026-11 D40
+// roadmap: A13
+// probe: fixes/probes/batch8/literal-span/declaration_or_binding.oak
+// frontend: reject OAK-T1101
+seven: (): u32 = u32(7)
+
+main: (): i32 {
+  z: () -> u32 = seven
+  i32_bits_u32(z())
+}

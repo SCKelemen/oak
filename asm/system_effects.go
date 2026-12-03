@@ -272,29 +272,24 @@ func systemEffectMember(expr ast.Expression) (call *ast.InvocationExpression, me
 	if !isCall {
 		return nil, "", false
 	}
-	access, isDot := call.Function.(*ast.IndexExpression)
-	if !isDot || !access.Dot || !libraryCall(call) {
+	name, isLibrary := call.LibraryMember("arm64")
+	if !isLibrary {
 		return nil, "", false
 	}
-	library, isLibrary := access.Left.(*ast.Identifier)
-	name, isMember := access.Index.(*ast.Identifier)
-	if !isLibrary || !isMember || library.Value != "arm64" {
-		return nil, "", false
+	if _, found, write := semir.LookupArm64SysRegMember(name); found && write {
+		return call, name, true
 	}
-	if _, found, write := semir.LookupArm64SysRegMember(name.Value); found && write {
-		return call, name.Value, true
+	if _, isBarrier := semir.LookupArm64Barrier(name); isBarrier {
+		return call, name, true
 	}
-	if _, isBarrier := semir.LookupArm64Barrier(name.Value); isBarrier {
-		return call, name.Value, true
+	if _, isTLBI := semir.LookupArm64TLBI(name); isTLBI {
+		return call, name, true
 	}
-	if _, isTLBI := semir.LookupArm64TLBI(name.Value); isTLBI {
-		return call, name.Value, true
+	if _, isEvent := semir.LookupArm64EventControl(name); isEvent {
+		return call, name, true
 	}
-	if _, isEvent := semir.LookupArm64EventControl(name.Value); isEvent {
-		return call, name.Value, true
-	}
-	if _, isTransfer := semir.LookupArm64ControlTransfer(name.Value); isTransfer {
-		return call, name.Value, true
+	if _, isTransfer := semir.LookupArm64ControlTransfer(name); isTransfer {
+		return call, name, true
 	}
 	return nil, "", false
 }

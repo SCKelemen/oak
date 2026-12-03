@@ -9823,10 +9823,8 @@ func (lo *oakLowering) lowerExternCall(callee *ast.FunctionStatement, call *ast.
 // traps on nothing; any other expression lowers as a scalar.
 func (lo *oakLowering) lowerExternArgument(arg ast.Expression) (string, bool) {
 	if call, isCall := arg.(*ast.InvocationExpression); isCall {
-		if access, isAccess := call.Function.(*ast.IndexExpression); isAccess && len(call.Arguments) == 1 {
-			if lib, isIdent := access.Left.(*ast.Identifier); isIdent && lib.Value == "c" {
-				return lo.lowerExternArgument(call.Arguments[0])
-			}
+		if _, isLibrary := call.LibraryMember("c"); isLibrary && len(call.Arguments) == 1 {
+			return lo.lowerExternArgument(call.Arguments[0])
 		}
 		if sub, isSub := subsliceOf(arg); isSub {
 			if _, isSpan := lo.spans[sub.span]; !isSpan {
@@ -10301,34 +10299,14 @@ func (lo *oakLowering) lowerGuard(name string, guard Guard, arg ast.Expression, 
 	return truncate(value, width), "", true
 }
 
-// libraryCall reports whether a dotted call can be a compiler-known
-// library's (arm64, simd; docs/spec/92-ffi.md section 2): not when the
-// checker resolved it as a method. A binding of the library's name shadows
-// the library (typechecker checkLibraryInvocation), and the call is the
-// program's: uniform call syntax was rewritten to a plain call, while a
-// method of a sum type keeps its dotted shape with ResolvedMethod set.
-// Read by its spelling alone, `arm64.rev32(x)` over a local `arm64` of a
-// sum type with a method rev32 was the instruction, and every solver mode
-// agreed on the instruction's verdict.
-func libraryCall(call *ast.InvocationExpression) bool {
-	return call.ResolvedMethod == ""
-}
-
 // instructionFunction recognizes a call to a scalar arm64 instruction
 // function and names the verifier's term for it with its operand width.
-// A method the checker resolved is the program's, even through a binding
-// spelled arm64 (libraryCall).
 func instructionFunction(call *ast.InvocationExpression) (op string, width int, ok bool) {
-	access, isDot := call.Function.(*ast.IndexExpression)
-	if !isDot || !access.Dot || len(call.Arguments) != 1 || !libraryCall(call) {
+	member, isLibrary := call.LibraryMember("arm64")
+	if !isLibrary || len(call.Arguments) != 1 {
 		return "", 0, false
 	}
-	library, isLibrary := access.Left.(*ast.Identifier)
-	member, isMember := access.Index.(*ast.Identifier)
-	if !isLibrary || !isMember || library.Value != "arm64" {
-		return "", 0, false
-	}
-	switch member.Value {
+	switch member {
 	case "rev32":
 		return "rev", 32, true
 	case "rev64":
@@ -10354,16 +10332,11 @@ func instructionFunction(call *ast.InvocationExpression) (op string, width int, 
 // names the verifier's term, the one the ISA lowering gives `ror` with a
 // register count and `umulh` (asm/isa_semantics.go).
 func binaryInstructionFunction(call *ast.InvocationExpression) (op string, width int, ok bool) {
-	access, isDot := call.Function.(*ast.IndexExpression)
-	if !isDot || !access.Dot || len(call.Arguments) != 2 || !libraryCall(call) {
+	member, isLibrary := call.LibraryMember("arm64")
+	if !isLibrary || len(call.Arguments) != 2 {
 		return "", 0, false
 	}
-	library, isLibrary := access.Left.(*ast.Identifier)
-	member, isMember := access.Index.(*ast.Identifier)
-	if !isLibrary || !isMember || library.Value != "arm64" {
-		return "", 0, false
-	}
-	switch member.Value {
+	switch member {
 	case "rorv32":
 		return "ror", 32, true
 	case "rorv64":
@@ -14092,10 +14065,14 @@ func (x *pathExecutor) spanRegionAt(state *symbolicState, addr int64) (frameSpan
 }
 
 // verifyOnlyNames reports name among OAK_VERIFY_ONLY's comma-separated
-// unit names (one solver build verifies several bodies under trace).
+// unit names (one solver build verifies several bodies under trace). An
+// entry names a unit by its internal name or by the spelling a verdict
+// line prints (ast.SourceSpelling): the spelling selects every unit that
+// prints it, the internal name exactly one.
 func verifyOnlyNames(only, name string) bool {
+	spelled := ast.SourceSpelling(name)
 	for _, each := range strings.Split(only, ",") {
-		if strings.TrimSpace(each) == name {
+		if each = strings.TrimSpace(each); each == name || each == spelled {
 			return true
 		}
 	}

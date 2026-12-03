@@ -45,6 +45,7 @@ func TestCheckerRejections(t *testing.T) {
 		{"branch outside", "f: (x: u32) -> u32", "  bind w0 = x\n  b elsewhere", "neither a label"},
 		{"bl without lr clobber", "f: (x: u32) -> u32", "  bind w0 = x\n  bl helper\n  ret", "clobber x30"},
 		{"label named as a function", "f: (x: u32) -> u32", "  bind w0 = x\n  cbz w0, helper\n  add w0, w0, w0\nhelper:\n  ret", "label helper has the name of an Oak-visible function"},
+		{"bl to a label with the function's name", "f: (x: u32) -> u32", "  bind w0 = x\n  clobber x30\n  frame 16\n  str x30, [sp, #-16]!\n  bl f\n  ldr x30, [sp], #16\nf:\n  ret", "bl target f is a label of this body"},
 		{"result never produced", "f: (x: u32) -> u64", "  bind w0 = x\n  clobber x9\n  mov x9, #1\n  ret", ""}, // x0 bound as w0 counts as produced; documented v1 latitude
 	}
 	for _, tc := range cases {
@@ -57,7 +58,7 @@ func TestCheckerRejections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			findings := Check(unit.Functions[0], decl, map[string]bool{"helper": true})
+			findings := Check(unit.Functions[0], decl, map[string]bool{"helper": true, "f": true})
 			joined := strings.Join(findings, "\n")
 			if tc.want == "" {
 				return

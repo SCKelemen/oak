@@ -1,0 +1,32 @@
+// A local named `c` takes the library's name to the end of its block
+// (docs/spec/92-ffi.md section 2, docs/spec/10-syntax.md section 4c): in
+// the block `c.Int(…)` is the method of the local's type, which adds 1,
+// and before the block and after it `c.Int(…)` is the conversion of the
+// `c` library. `main` returns 42 on the C lane and on the native lane, and
+// the theorem is decided. Found after the review, with the method of a
+// local named like the `arm64` library (D46).
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/programs/c-Int-block-sum.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided own_call
+Abi: type = | Big | Little
+
+fn (a: Abi) Int(k: i32) -> i32 { k + i32_bits_u32(u32(1)) }
+
+f: (x: u32): u32 {
+  y: u32 = u32_bits_i32(i32(c.Int(i32_bits_u32(x))))
+  r: u32 = 0
+  {
+    c: Abi = Abi.Big
+    r = u32_bits_i32(c.Int(i32_bits_u32(y)))
+  }
+  r + u32_bits_i32(i32(c.Int(i32(0))))
+}
+
+own_call: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = f(u32(41)) == u32(42) ? 42 | 1

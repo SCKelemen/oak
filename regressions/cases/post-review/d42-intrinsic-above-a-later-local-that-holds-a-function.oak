@@ -1,0 +1,31 @@
+// A local that holds a function is called by its name from its statement
+// on (docs/spec/83-modules.md section 3.4), and not above it: `use` stands
+// above the local `min`, so the `min` it calls is the intrinsic, and the
+// `min` below the local is `apart`, which adds nothing here: `f` returns
+// 1.0, and `main` returns 42. The interpreter runs `use` in the
+// scope it was declared in and found the local there when the call ran:
+// it called `apart`, `oak prove` refuted the theorem that says 1.0 and
+// decided the one that says 3.0, and the built program returns 1.0.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_intrinsic
+// prove: refuted calls_the_local
+apart: (a: f64, b: f64): f64 = a + b
+
+f: (): f64 {
+  use: (a: f64, b: f64): f64 = min(a, b)
+  min := apart
+  use(1.0, 2.0) + min(0.0, 0.0)
+}
+
+calls_the_intrinsic: theorem () { f() == 1.0 }
+
+calls_the_local: theorem () { f() == 3.0 }
+
+main: (): i32 {
+  f() == 1.0 ? 42 | 3
+}

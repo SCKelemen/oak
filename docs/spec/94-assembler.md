@@ -2530,7 +2530,10 @@ The optimization search's other forms of the two (hoisted, rotated,
 reallocated) stay evidence or trusted, and are not the form emitted. A
 diagnostic switch, `OAK_VERIFY_ONLY=<function>`, verifies one function
 and trusts the rest without a look (its verdicts are never cached), so
-a module's one function is a fifteen-second probe under the trace.
+a module's one function is a fifteen-second probe under the trace. The
+switch takes a unit's internal name or the spelling its verdict line
+prints (since 2026-12-02; `asm.TestVerifyOnlyTakesTheSpelling`): the
+spelling selects every unit that prints it.
 
 **The floating-point forms (2026-09-14).** `spec/sail/arm_primitives.sail`
 gains Arm's execute bodies for `fadd`/`faddp`, `fsub`, `fmul`, `fmla`/
@@ -2979,6 +2982,40 @@ the body and the compiler, not of the scheduler. The bit level runs
 several variable orders over the same terms at once, and two things
 followed the order that happened to finish first.
 
+**A library call is the checker's fact (2026-12-02;
+`ast.InvocationExpression.LibraryMember`).** The native lane and its
+verifier read a call as `arm64.<member>`, `simd.<member>` or a `c.`
+wrapper in seven places: `instructionFunction`,
+`binaryInstructionFunction` and the wrapper in `lowerExternArgument`
+(`asm/verify.go`), `simdMember` (`asm/verify_simd.go`),
+`systemEffectMember` (`asm/system_effects.go`), `libraryMember`
+(`nativegen/nativegen.go`) and `simdCallee` (`nativegen/simd.go`). Each
+read the callee's spelling. A library's name steps aside for a binding of
+its spelling (`92-ffi.md` §2), so under a local `arm64` of a sum type
+with a method `rev32`, `arm64.rev32(y)` is the method: the lane lowered
+the instruction, the verifier read the Oak body the same way and proved
+the two equal, and the program returned another value than the C lane's
+under a proven verdict. The same reading refused, with a checker finding
+on a vector register, a method named as a `simd` operation.
+
+All seven now go through one function, which answers only for a call
+that carries the checker's record (`ast.CallLibrary`). There is no
+condition on whether the tree was checked: a call without the record is
+not a library call, so a body no checker typed holds none, and what the
+lane then does with the dotted call is what it does with any call
+through a value. The lane's own rewrites set the record where they
+write a `simd` call, and the realization search where it parses a
+realization (`92-ffi.md` §2).
+
+A test that hands the lane parsed, unchecked Oak stands in for the
+checker and says so: `asmtest.MarkLibraryCalls` (`asm/asmtest`) sets the
+record by spelling, and `TestOnlyTestsImportThisPackage` fails if a file
+of the module that is not a test imports that package.
+`compiler.TestE2ENativeLibraryNameUnderABinding` holds the behavior (a
+method under a local and under a parameter, a `simd`-named method, and a
+library helper expanded under a caller's binding of the library's name);
+it fails on all four with the record not asked.
+
 The first was the text of a proof: it named the winning order and the
 size of its diagram. The proven text of the bit level now says the
 width of the result and nothing of the order; the order and the node
@@ -3030,6 +3067,24 @@ producer of labels fail closed. Symbols outside the program's functions
 the ones the checker is given as Oak-visible, and no others.
 `compiler/e2e_native_label_names_test.go` and the "label named as a
 function" row of `asm.TestCheckerRejections` hold the two rules.
+
+**The body's own name (2026-12-02; `asm/check.go`, `enterLabel` and
+`call`).** The exception for the body itself had two faults. A function
+that shares a builtin's spelling is `0fn_<name>` inside the compiler
+(`ast.BuiltinShadowName`) while its unit's labels are spelled as the
+program wrote them, so a unit named `offset_of` or `len` was refused a
+label that a unit named `plain_of` was allowed: the exception now
+compares the label with the function's own spelling too, on both
+architectures. And with the exception taken, `bl f` in the body of `f`
+beside a label `f` was admitted as the recursive call and read as one by
+the verifier, while the encoder linked into the middle of the body. The
+AArch64 checker now refuses a `bl` whose target is a label of the body,
+whatever its name (the row "bl to a label with the function's name"). A
+`b` to such a label is the jump on every reader. The RV64 checker admits
+a call to a label as a call that releases every caller-saved register,
+and RV64 units are checked and trusted, not proven, so no verdict rests
+on the reading there. `asm.TestALabelMayCarryItsOwnFunctionsSpelling`
+holds the first half.
 
 **Vector stores as memories (2026-09-14; `asm/effects.go`,
 `asm/verify_simd.go`).** The twenty-eighth increment's write log takes
@@ -3617,6 +3672,22 @@ written through, an empty subslice at the end, a local view copied from a
 parameter, and a subslice past the end trapping in both realizations.
 Array literals now store element by element (a long literal no longer
 exhausts the scratch registers).
+
+**A derived span's name (2026-12-02; `asm/rv64_check.go`, `deriveSpan`
+and `retireRaw`).** The RV64 checker names a span by its length register,
+and the name outlives the register's value: a derived span is named by
+its count register. Two subslices that took their counts through one
+register shared the name, so with `a = subslice(v, start, n)` and
+`b = subslice(v, start, m)` both counted in `s2`, the guard `1 < m`
+admitted a read of `a[1]`, whatever `n` was. Only a hand-written body is
+known to reach it; the generator was not searched for one. When a count
+register that named an earlier span and was written since is to name
+another, the earlier span and every fact under the name (its normalized
+copies, aliases, guards, scaled indices, remainders) are dropped first:
+the read through `a` is refused and the read through `b` is admitted
+(`asm.TestRV64CheckDerivedSpanNameIsNotReused`, which failed before the
+change). RV64 units are checked and trusted, not proven, so this was an
+unsound admission of the checker and no verdict.
 **Tenth increment — tagged unions and `match`.** A monomorphic ADT
 (`Shape: type = | Circle: i32 | Square: i32 | Empty`) is the synthetic
 record `semir.TaggedUnionLayout` places: the `u32` tag at offset 0 (its

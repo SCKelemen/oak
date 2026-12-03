@@ -1,0 +1,22 @@
+// A rewrite of the compiler keeps what a name means: where it lands an
+// identifier, the spelling finds the declaration it found in the source
+// (docs/spec/90-backend.md section 17). The literal bound to `g` reads `k`,
+// the parameter of `f`, and is moved to its one use
+// (docs/spec/60-effects-allocation.md section 11), which stands in an arm
+// whose binder is `k` too and which reads that binder beside it. `apply(g,
+// 1)` is 1 + 10, the binder is 50, and `f(10, .Some(50))` is 61. A move
+// that leaves the literal as it is spelled has it read the binder, for 1 +
+// 50, and gives 101, which is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/moved-names/cells/closure-move--the-binder-of-an-arm-that-the-arm-reads-too.oak
+Opt: type = None | Some: u32
+
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+f: (k: u32, o: Opt): u32 {
+  g := fn(v: u32): u32 = v + k
+  o ? .Some(k) => apply(g, u32(1)) + k | .None => u32(0)
+}
+
+means_the_other: theorem () { f(u32(10), .Some(u32(50))) == u32(101) }

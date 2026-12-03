@@ -300,3 +300,28 @@ In the late afternoon of 2026-12-02:
   elements against `90-backend.md` §6d (Q67) and lets a fluent call
   build without its package's import (Q68); the disk of the one
   machine filled and stopped the gate for six minutes.
+
+In the night of 2026-12-02:
+
+- **`language-types.md`, `backends-c.md`**: the later function under
+  an intrinsic's name, `__` in a file given alone and three statement
+  forms landed (#1315, #1302, #1312): 25 of the 30 classes of the road
+  map's first section are closed. The thirtieth was found that day:
+  the effect analysis took a program's own call through a field named
+  like a library form for the library's and charged nothing, so a
+  function that forbids allocation passed `oak vet` (repair written,
+  #1324).
+- **`backends-native.md`**: the verdict's race is closed (#1319); a
+  hole in the label rule and one in the RV64 checker were found and
+  closed by the session that owns the lane (#1321, #1323); the
+  checker's mark for library calls is written (#1322) with the native
+  lane's readers on top, which is the repair of the verified
+  miscompile by the positive fact.
+- **`prover.md`, `replace-lean.md`, `instruction-models.md`**: three
+  direct pushes answered what the road map had named within the hour
+  (the certificate checker rewritten, the division's special inputs
+  compared, two rules restored).
+- **Decisions**: Q31, Q67 and Q68 are answered.
+- **Not in any inventory**: the tip is green again; the disk of the
+  one machine has room again (77 GiB) after the owner cleared caches
+  and 149 finished worktrees were removed.

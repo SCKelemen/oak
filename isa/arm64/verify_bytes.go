@@ -465,7 +465,13 @@ func (b *astBuilder) substExpr(expr ast.Expression, env, fields map[string]ast.E
 		if err != nil {
 			return nil, err
 		}
-		return &ast.InvocationExpression{Token: e.Token, Function: fnExpr, Arguments: args}, nil
+		// The call is rebuilt with the binding its checker recorded: whether
+		// a call is a compiler-known library's is read off the call
+		// (ast.CallLibrary; docs/spec/92-ffi.md section 2), not off the
+		// spelling of its callee, so a copy that dropped the binding would
+		// turn a library call into a call of nothing. The model's own
+		// source is parsed and never checked, and carries none today.
+		return &ast.InvocationExpression{Token: e.Token, Function: fnExpr, Arguments: args, CheckedBinding: e.CheckedBinding}, nil
 	case *ast.MatchExpression:
 		scrut, err := b.substExpr(e.Scrutinee, env, fields)
 		if err != nil {

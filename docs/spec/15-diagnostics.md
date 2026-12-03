@@ -358,6 +358,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1005` | `typechecker.CodeUndeterminedTypeParameter` | A type parameter of an inferred type is not determined: a generic sum type that a binding, a match or a statement takes without its arguments, which is a restriction of the compiled lanes; or a generic function named as a value where no position gives it a function type, which no lane has an instance for. | `90-backend.md` §5b, `30-adts-patterns.md` §2, `20-types.md` §11.2 |
 | `OAK-T1006` | `typechecker.CodeConstParameterNotTaken` | A const parameter on a declaration that does not take one: a sum type's. The compiled lanes refuse the declaration, and every command refuses an application that gives the parameter an argument. | `20-types.md` §11.0, `90-backend.md` §5b |
 | `OAK-T1007` | `typechecker.CodeNotSpecialized` | A generic function has no specialization for a call, for a reason that is specialization's and not the function's: the same function written at the type is not refused for it. The declaration or the body holds something the copy of a specialization does not carry (a function declared inside the body, a binding with the name of a type parameter, a function literal's capture of a binding declared with a type parameter, a type parameter where the syntax holds a type by one name and the argument is an application), or the call gives a type argument no specialization is named by (an array, a view, a span, a function type, a record shape no declaration names). | `20-types.md` §11.2 |
+| `OAK-T1008` | `typechecker.CodeMarkerOnGeneric` | A generic function declares what no specialization carries: a `(kernel)` marker, a `dispatch` clause or a `laws` clause. Or a `dispatch` clause names a generic function as a realization. | `20-types.md` §11.2, `56-kernels.md` §1, `93-simd.md` §6, `10-syntax.md` §14a |
 | `OAK-T1101` | `typechecker.CodeTypeMismatch` | The type of a value is not the type its position requires. | §2 |
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
@@ -1139,6 +1140,23 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-02: a generic function declares no kernel, no dispatch and no laws
+
+A `(kernel)` marker, a `dispatch` clause and a `laws` clause were accepted
+on a generic function and dropped: a specialization is an ordinary
+function, so `oak build --metal` said that the program declares no
+kernels, the C held no dispatch table, and no backend had the law. The
+three are refused where the function is declared (`20-types.md` §11.2).
+The refusal landed earlier the same day without a code and printed the
+fallback until this change.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, then `OAK-T0000` | `OAK-T1008` | A `(kernel)` marker on a function that declares a type or const parameter. Region parameters are not counted. |
+| accepted, then `OAK-T0000` | `OAK-T1008` | A `laws` clause on a generic function. |
+| accepted, then `OAK-T0000` | `OAK-T1008` | A `dispatch` clause on a generic function. |
+| accepted where the two signatures were spelled alike, then `OAK-T0000` | `OAK-T1008` | A `dispatch` clause that names a generic function as a realization. |
+
 ### 2026-12-02: a checked form finds its variants by name
 
 A checked conversion and a checked arithmetic function give a value of the
@@ -1161,6 +1179,24 @@ primitive type is the binding of that name, at the binding's type
 | accepted | `OAK-T0902`, for the compiled lanes, in the `layout` phase | A type declared as its own name, `Overflow: type = Overflow`. The C compiler stopped on a typedef of the type to itself. The checker, a session and `oak prove` keep a program that declares it, as they did; what the form is, is not settled. |
 | accepted | `OAK-T1101` | A record literal's field whose value is a binding spelled like a primitive type, of a type the field does not take: `P { x: u8 }` with a parameter `u8: u64` and a field `x: u8`. The field was typed by the spelling, the built program kept the low eight bits of the value, and the interpreter left the field out. |
 | `OAK-T1101` | accepted | The same field with a binding spelled `i32` of the field's own type, which was `field x expects u32, got i32`. |
+### 2026-12-02: a return in a block statement, a statement that is a record
+
+`return e` leaves the function from anywhere in its body (`10-syntax.md`
+§2e), and a block statement is in the body. In a function that yields a
+value a return in one was refused, because the lowering left the block
+that held it a statement, whose value is `()`. For an unsafe block the
+lowering did more: it moved what follows the block into it, where the
+checker read it as unsafe code. A record literal that names no type and
+stands as a statement was written as C that does not compile. And the
+diagnostic of a body that ends without a value keeps its code and its
+words, and stands where the body ends.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T1101` | accepted | A `return` with a value in a bare block, an `order` block or an unsafe block of a function that yields a value: `function f: expected return type u32, got ()`, or `match arm: expected type u32, got ()` where the block stood in an arm. |
+| accepted | the code of the form, `OAK-F0107` for a foreign borrow | A form that is admitted only inside an unsafe block, written after an unsafe block that holds a return. The lowering had moved it into the block, and the program built and ran. |
+| accepted by `oak vet`, refused by the C compiler | accepted | A record literal that names no type, standing as a statement, `{ q: x }` on a line of its own. Its fields are evaluated in the order written (`10-syntax.md` §4c). |
+| `OAK-T1101` at the function's name, or at the opening of an arm | `OAK-T1101` where the body ends | A body, a function literal or an arm that yields `()` where a value is required. The diagnostic stands at the last statement, and at the block that a path leaves without a return. |
 
 ### 2026-12-01: a name means what is in scope where it is written
 

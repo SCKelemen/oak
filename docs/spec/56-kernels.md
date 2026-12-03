@@ -61,6 +61,10 @@ stay ordinary bindings. Rules:
   (Apple GPUs have no double precision); records inside records, fixed
   arrays as parameters, strings, and ADTs are outside.
 - The result is `()`: results leave through spans.
+- A kernel has **no type or const parameter** (`OAK-T1008`, `20-types.md`
+  §11.2): a specialization of a generic function is not a kernel, so the
+  marker would be dropped. It is declared at concrete types. Region
+  parameters stay, as in `relu[R, S]` above.
 - The body is in the kernel subset (section 2). A kernel calls **helpers**
   — ordinary functions in the subset — and may call another ordinary
   kernel **at its own position**, which fuses the two (section 2b).

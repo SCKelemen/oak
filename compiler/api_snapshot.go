@@ -671,7 +671,10 @@ func (idx *apiEffectIndex) summarize(fn *ast.FunctionStatement) (effectsText, fo
 		key := fn.BindingName()
 		own := idx.facts[key]
 		if own == nil {
-			own = collectEffectFacts(fn, idx.functions, idx.globals, idx.checker)
+			// The checked program holds no function of this name: a generic
+			// function, which it holds as its instances. The public surface
+			// has the declaration, which no checker typed.
+			own = collectDeclaredEffectFacts(fn, idx.functions, idx.globals, idx.checker)
 		}
 		if own != nil {
 			reachable := reachableEffects(key, own, idx.facts)

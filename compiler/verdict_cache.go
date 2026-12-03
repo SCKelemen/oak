@@ -66,11 +66,11 @@ const (
 	// asm.trapWorkLimit). A verdict stored before may be a proof the
 	// allowances now leave undecided; none is read.
 	//
-	// 26: a method the checker resolved is the program's, never a call of
-	// the library its receiver's name spells (asm.libraryCall). A verdict
-	// stored before may be a proof that read a sum type's method on a
-	// binding named arm64 or simd as the instruction; none is read.
-	verdictCacheNamespace     = "verdict-cache-26-resolved-method"
+	// 26: the verifier reads a call as a library's only by the checker's
+	// record (ast.CallLibrary). A verdict stored before may be a proof of
+	// a method called through a binding read as the library's instruction;
+	// none is read. (24 is taken by a branch that has not landed.)
+	verdictCacheNamespace     = "verdict-cache-26-library-mark"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

@@ -156,6 +156,9 @@ it, which is a construction `T { ... }` and a literal whose field is read
 directly. `OAK-T0901` names the component that is refused and what to write
 instead. A value of the second table leaves the expression it is in typed
 as the language types it, so the restriction is the only error it causes.
+A record literal that names no type and stands as a statement is not held
+to the second table: its value is dropped, and the compiled lanes evaluate
+its fields and lay nothing out (`90-backend.md` §5b, `10-syntax.md` §4c).
 
 A type argument is in a value position when the generic declaration writes
 its parameter in a field or a payload: directly, as an element, in a
@@ -829,11 +832,16 @@ the call: a length computed from const parameters that is no length there
 (`[N-4]T` at `N = 2`), a `Buffer` as a type argument.
 
 What a template declares about itself beyond its signature, its body and
-its effect clauses is not settled for its specializations. A `(kernel)`
-marker (`56-kernels.md`), a `dispatch` clause (`93-simd.md` §6) and a
-`laws` clause (`10-syntax.md` §14a) are accepted on a generic function,
-and a specialization is an ordinary function without them: it is not a
-kernel for the Metal emitter, and it selects no realization. A
+its effect clauses is not settled for its specializations, and is refused
+on a generic function (`OAK-T1008`): a `(kernel)` marker (`56-kernels.md`
+§1), a `dispatch` clause (`93-simd.md` §6) and a `laws` clause
+(`10-syntax.md` §14a). A generic function is not a realization that a
+`dispatch` clause names either. A specialization is an ordinary function:
+it is not a kernel for the Metal emitter, it selects no realization and
+it carries no law, so a marker on the template would be dropped where the
+function is used. The function is written at its concrete types instead.
+Region parameters are not type parameters (`50-borrowing.md` §8c), and a
+kernel, a dispatched function and a function with laws keep theirs. A
 specialization is never part of its package's exported surface
 (`92-ffi.md` §2.9).
 

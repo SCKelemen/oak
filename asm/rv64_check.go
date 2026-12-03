@@ -1157,7 +1157,7 @@ func (c *rvChecker) forgetRegister(num int) {
 func (c *rvChecker) enterLabel(label Label, at int) {
 	// As on AArch64 (checker.enterLabel): a label must not be spelled as
 	// an Oak-visible function, which the encoder would resolve first.
-	if c.symbols[label.Name] && label.Name != c.fn.Name {
+	if c.symbols[label.Name] && label.Name != c.fn.Name && ast.BuiltinShadowName(label.Name) != c.fn.Name {
 		c.errorf(label.Line, "label %s has the name of an Oak-visible function: a branch or call to it would not reach the function", label.Name)
 	}
 	if !c.unreachable {
@@ -1937,9 +1937,70 @@ func (pre rvSnapshot) deriveSpan(c *rvChecker, dest Register, span *rvSpan, offs
 	if count < 0 || count == dest.Num {
 		return false
 	}
+	// A span is named by its length register, and the name outlives the
+	// register's value (forgetRegister). A count register that named an
+	// earlier derived span and was written since holds another count now:
+	// the earlier span and every fact under the name are dropped before
+	// the name is given again, or a guard below the new count would admit
+	// an access through the earlier span (docs/spec/94-assembler.md §9,
+	// "A derived span's name").
+	if pre.rawDead[count] {
+		c.retireRaw(count)
+	}
 	c.spans[dest.Num] = &rvSpan{rawLen: count, elem: span.elem, writable: span.writable}
 	c.lenNorm[count] = count
 	return true
+}
+
+// retireRaw drops every span named by the raw length register name and
+// every fact that names it, so the name can be given to another span.
+func (c *rvChecker) retireRaw(name int) {
+	for reg, span := range c.spans {
+		if span.rawLen == name {
+			delete(c.spans, reg)
+		}
+	}
+	for reg, raw := range c.lenNorm {
+		if raw == name {
+			delete(c.lenNorm, reg)
+		}
+	}
+	for reg, raw := range c.lenAlias {
+		if raw == name {
+			delete(c.lenAlias, reg)
+		}
+	}
+	for reg, raw := range c.shl32 {
+		if raw == name {
+			delete(c.shl32, reg)
+		}
+	}
+	for reg, fact := range c.idx {
+		if fact.lenReg == name {
+			delete(c.idx, reg)
+		}
+	}
+	for reg, fact := range c.half {
+		if fact.lenReg == name {
+			delete(c.half, reg)
+		}
+	}
+	for reg, fact := range c.scaled {
+		if fact.guard.lenReg == name {
+			delete(c.scaled, reg)
+		}
+	}
+	for reg, fact := range c.rem {
+		if fact.lenReg == name {
+			delete(c.rem, reg)
+		}
+	}
+	for reg, fact := range c.slack {
+		if fact.lenReg == name {
+			delete(c.slack, reg)
+		}
+	}
+	delete(c.rawDead, name)
 }
 
 // deriveFrameRegion records `add rD, base, t` as the address of one element

@@ -1,0 +1,33 @@
+// The parameter `arm64` of a function literal takes the library's name
+// inside the literal and nowhere else (docs/spec/92-ffi.md section 2):
+// there `arm64.rev32(j)` is the method of the parameter's type, which adds
+// 1, and in the body around the literal `arm64.rev32(arm64.rev32(x))` is
+// the instruction function twice. `main` returns 42, the theorem that the
+// call adds 1 is decided, and the theorem that it reverses the bytes of 1
+// is not settled. Found after the review, with the method of a local
+// (D46): which call is the library's was the checker's to say and each
+// stage's to guess.
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/programs/arm64-rev32-literal-sum.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided own_call
+// prove: refuted|open not_the_library
+Arm: type = | Big | Little
+
+fn (a: Arm) rev32(x: u32) -> u32 { x + u32(1) }
+
+f: (x: u32): u32 {
+  y: u32 = arm64.rev32(arm64.rev32(x))
+  g: (Arm, u32) -> u32 = fn(arm64: Arm, j: u32): u32 { arm64.rev32(j) }
+  g(Arm.Big, y)
+}
+
+own_call: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+not_the_library: theorem () { f(u32(1)) == u32(16777216) }
+
+main: (): i32 = f(u32(41)) == u32(42) ? 42 | 1
