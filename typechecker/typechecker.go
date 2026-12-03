@@ -4355,12 +4355,34 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 	}
 	callee, found := tc.uniformCallee(recvType, member)
 	if !found {
-		tc.addError(member, "no method or function %s for %s: uniform call syntax needs a function %s visible here or exported by the package declaring %s (docs/spec/10-syntax.md section 13)", member.Value, recvType, member.Value, recvType)
+		// The label names the function the call is a call of, and nothing
+		// binds it: the plain call `name(recv, ...)` the form stands for is
+		// refused as an undefined name, and so is this one
+		// (docs/spec/10-syntax.md section 13, rule 4).
+		reported := len(tc.Diagnostics())
+		tc.addCodedError(member, CodeUndefinedName, "no method or function %s for %s: uniform call syntax needs a function %s visible here or exported by the package declaring %s (docs/spec/10-syntax.md section 13)", member.Value, recvType, member.Value, recvType)
+		tc.noteLibraryNameTaken(access.Left, member, reported)
 		return nil
 	}
 	expr.Function = &ast.Identifier{Token: member.Token, Value: callee}
 	expr.Arguments = append([]ast.Expression{access.Left}, expr.Arguments...)
 	return tc.checkInvocationExpression(expr)
+}
+
+// noteLibraryNameTaken says, on the diagnostic reported since the list was
+// reported entries long, why `arm64.rev32(x)` was not read as a call of
+// the compiler-known library: the name before the dot is one the program
+// declares, a record type or a binding, and a declaration takes a
+// library's name where it is in scope (docs/spec/92-ffi.md section 2,
+// docs/spec/83-modules.md section 3.4). Without the note the refusal reads
+// as if the library lacked the member.
+func (tc *TypeChecker) noteLibraryNameTaken(receiver ast.Expression, member *ast.Identifier, reported int) {
+	base, named := receiver.(*ast.Identifier)
+	all := tc.Diagnostics()
+	if !named || member == nil || !CompilerKnownLibrary(base.Value) || len(all) <= reported {
+		return
+	}
+	all[len(all)-1].AddNote(fmt.Sprintf("%s is a declaration of the program here, and a declaration takes the name of the compiler-known library %s where it is in scope: %s.%s is no call of the library (docs/spec/92-ffi.md section 2)", base.Value, base.Value, base.Value, member.Value))
 }
 
 // checkBracketedMethodCall types `s[weight](x)` where s is a value of a

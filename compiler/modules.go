@@ -1628,6 +1628,17 @@ func (l *moduleLoader) extractNestedModules(pkg *loadedPackage) bool {
 				l.reportAt(CodeReservedIdentifier, file.Path, decl.Name, "identifier %q ends in reserved native ABI suffix %q", name, reservedNativeABISuffix(name))
 				ok = false
 				continue
+			case typechecker.CompilerKnownLibrary(name) || name == "derive":
+				// A nested module binds its name in the enclosing package
+				// as an import does, and a compiler-known library's name is
+				// not one a package may bind (docs/spec/83-modules.md
+				// sections 3.3 and 3.5). The module is what the program
+				// wrote, so the refusal is the module's, not that of the
+				// import the loader writes for it.
+				d := l.reportAt(CodeNestedModule, file.Path, decl.Name, "nested module %s takes the name of a compiler-known library; the name is reserved", name)
+				d.AddHelp("give the module another name: `" + name + ".member` names a member of the library in every package")
+				ok = false
+				continue
 			}
 			if prior, dup := seen[name]; dup {
 				l.reportAt(CodeNestedModule, file.Path, decl.Name, "nested module %s declared twice (first in %s)", name, prior)
