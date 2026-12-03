@@ -5,6 +5,7 @@ package regressions
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -43,10 +44,14 @@ var (
 // recorded result as a directory too. This holds the rest, which is most
 // of what the compiler says about a program: the refusals, each with its
 // code and its place, and what `oak vet` records for a program it accepts.
-// It runs on request, since it starts the compiler some 2,600 times:
+// It runs on request, since it starts the compiler some 2,800 times:
 //
 //	OAK_REGRESSIONS_ROUTES=1 go test ./regressions -run TestRoutes -count=1 -timeout 60m
 //
+// The programs are those of the result differential, and the one-file
+// programs of three directories of the tree beside this one, which the
+// road map names for this comparison (docs/notes/v1-roadmap-2026-12,
+// tools-cli, row T2): `golden`, `compiler/testdata/syntax` and `examples`.
 // A program that stands in a module is copied with its module, as a twin
 // is, and its directory there is the directory it is given as.
 func TestRoutes(t *testing.T) {
@@ -69,6 +74,11 @@ func TestRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	beside, err := routeTreePrograms("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	programs = append(programs, beside...)
 	h := newHarness(t)
 	h.isolateModules(t)
 	r := &twinRun{d: &differential{h: h, slots: make(chan struct{}, jobs)}}
@@ -78,7 +88,7 @@ func TestRoutes(t *testing.T) {
 		t.Logf("%d programs given to `oak vet` as a file and as a directory: %d accepted on both, %d refused on both; %d not compared", compared, accepted, compared-accepted, skipped)
 	})
 	for index, program := range programs {
-		t.Run(differentialName(program), func(t *testing.T) {
+		t.Run(routeName(program), func(t *testing.T) {
 			t.Parallel()
 			r.d.slots <- struct{}{}
 			defer func() { <-r.d.slots }()
@@ -88,6 +98,9 @@ func TestRoutes(t *testing.T) {
 			}
 			if why == "" && module != nil {
 				why = routeBeside(program)
+			}
+			if why == "" && strings.HasSuffix(program, "_test.oak") {
+				why = "a `*_test.oak` file belongs to its package in a test build alone (docs/spec/83-modules.md section 2): the directory that holds only it is no package for `oak vet`"
 			}
 			if why != "" {
 				mu.Lock()
@@ -100,7 +113,7 @@ func TestRoutes(t *testing.T) {
 				t.Fatal(err)
 			}
 			item := twinWork{program: program, source: string(source), module: module}
-			work := filepath.Join(h.root, "routes", fmt.Sprintf("%04d-%s", index, strings.ReplaceAll(differentialName(program), "/", "__")))
+			work := filepath.Join(h.root, "routes", fmt.Sprintf("%04d-%s", index, strings.ReplaceAll(routeName(program), "/", "__")))
 			if os.Getenv(envKeep) == "" {
 				defer os.RemoveAll(work)
 			}
@@ -109,7 +122,7 @@ func TestRoutes(t *testing.T) {
 				said[i], logs[i], err = r.vet(t.Context(), filepath.Join(work, []string{"file", "directory"}[i]), item, made)
 				if err != nil {
 					t.Fatalf("no result for the program as a %s: %v%s\nThe machine or the test decided this, not the program. Run it again: %s=1 go test ./regressions -run '^TestRoutes$/^%s$' -count=1",
-						[]string{"file", "directory"}[i], err, shown(logs[i]), envRoutes, strings.ReplaceAll(differentialName(program), "/", "$/^"))
+						[]string{"file", "directory"}[i], err, shown(logs[i]), envRoutes, strings.ReplaceAll(routeName(program), "/", "$/^"))
 				}
 			}
 			mu.Lock()
@@ -124,6 +137,52 @@ func TestRoutes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// routeName is the name of a program's subtest: that of the result
+// differential for one of its programs, and `tree/` and the path from the
+// repository's root for a program of another directory of the tree.
+func routeName(program string) string {
+	if inside, isTree := strings.CutPrefix(program, "../"); isTree {
+		return "tree/" + strings.TrimSuffix(inside, ".oak")
+	}
+	return differentialName(program)
+}
+
+// routeTreePrograms lists the one-file programs of `golden`,
+// `compiler/testdata/syntax` and `examples`, as paths from this package's
+// directory; root is the repository's root from there. A file of `golden`
+// or of the syntax corpus is a program by itself. A file of `examples` is
+// one when it stands directly in `examples` or is the only source of its
+// directory: the other directories there are packages of several files.
+func routeTreePrograms(root string) ([]string, error) {
+	var programs []string
+	for _, set := range []string{"golden", "compiler/testdata/syntax", "examples"} {
+		top := filepath.Join(root, filepath.FromSlash(set))
+		err := filepath.WalkDir(top, func(file string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(file, ".oak") {
+				return err
+			}
+			if set == "examples" && filepath.Dir(file) != top {
+				entries, err := os.ReadDir(filepath.Dir(file))
+				if err != nil {
+					return err
+				}
+				for _, other := range entries {
+					if name := other.Name(); !other.IsDir() && strings.HasSuffix(name, ".oak") && name != filepath.Base(file) {
+						return nil
+					}
+				}
+			}
+			programs = append(programs, filepath.ToSlash(file))
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.Sort(programs)
+	return programs, nil
 }
 
 // routeBeside says why a program that stands in a module is not compared

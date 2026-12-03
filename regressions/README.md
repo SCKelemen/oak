@@ -41,8 +41,9 @@ computes for it.
 A file given alone is the root package of one file
 (`docs/spec/83-modules.md` section 2), so a program is the same program
 as the directory that holds only its file, and every command is held to
-giving the two one answer. Two tests hold it, both over the programs of
-the result differential:
+giving the two one answer. Two tests hold it, over the programs of the
+result differential, and the second also over the one-file programs of
+`golden`, `compiler/testdata/syntax` and `examples`:
 
 - the twins build each program that builds as that directory, and hold
   it to the recorded result (`directory-of-one`,
