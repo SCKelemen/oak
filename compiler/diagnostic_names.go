@@ -95,7 +95,28 @@ func (n *diagnosticNames) finish(diagnostics []*diagnostic.Diagnostic) {
 		if !names.empty() && d.Source != "asm" && d.Source != "native" {
 			d.MapText(names.spell)
 		}
+		// A copy of a helper in its caller holds names of the expansion's
+		// (compiler/inline.go).
+		if strings.Contains(d.Title, inlinePrefix) || holdsInlinedName(d) {
+			d.MapText(spellInlinedNames)
+		}
 	}
+}
+
+// holdsInlinedName reports whether a label or a line of advice of d holds a
+// name an expansion made.
+func holdsInlinedName(d *diagnostic.Diagnostic) bool {
+	for _, label := range d.Labels {
+		if strings.Contains(label.Message, inlinePrefix) {
+			return true
+		}
+	}
+	for _, advice := range d.Advice {
+		if strings.Contains(advice.Message, inlinePrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // place moves a diagnostic whose cause is in the spliced library from its

@@ -851,6 +851,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// the two lists are compared as they will be printed.
 			comp.names.finish(tc.Diagnostics())
 			typeDiagnostics = additionalInlineDiagnostics(tc.Diagnostics(), sourceCheck.diagnostics)
+			// An error that only the expanded program has is the
+			// compiler's (compiler/inline_validation.go).
+			sourceCheck.refuseExpansion("the type checker", typeDiagnostics)
 			if err := comp.gateTypes(tc, typeDiagnostics, tree.Modules); err != nil {
 				// A variable of type `()` named main is the entry point's
 				// to report (compiler/entry_point.go).
@@ -1001,6 +1004,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			loans := checkProgramLoans(tree.Root, tc)
 			comp.names.finish(loans)
 			borrowDiagnostics := additionalInlineDiagnostics(loans, sourceCheck.diagnostics)
+			sourceCheck.refuseExpansion("the borrow checker", borrowDiagnostics)
 			model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
 			if err := comp.gate("borrowcheck", borrowDiagnostics, tree.Modules); err != nil {
 				return nil, err

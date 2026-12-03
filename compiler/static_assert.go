@@ -641,15 +641,9 @@ func (d *staticAsserts) instance() string {
 
 // diagnose records one diagnostic at a node, once per place and text.
 func (d *staticAsserts) diagnose(node ast.Node, code, title string, facts []string) {
+	// A copy of the claim in an inlined helper is placed where the helper
+	// wrote it (compiler/inline.go, inlineContext).
 	diag := diagnostic.NewDiagnosticFromNodeWithCode(node, "compiler", code, title)
-	if diag.Package == "" && strings.HasPrefix(diag.File, "inline:") {
-		// A copy of the claim in an inlined helper carries a context of its
-		// own, so the checker's position-keyed facts stay apart
-		// (compiler/inline.go). In a single-source build that context is
-		// all the token has, and it is not a file: the claim was written
-		// where its line and column say.
-		diag.File = ""
-	}
 	if len(facts) != 0 {
 		diag.AddNote("Oak's layout model (docs/spec/40-records.md section 6b): " + strings.Join(facts, ", "))
 	}
