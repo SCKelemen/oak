@@ -2662,8 +2662,39 @@ native `total` — the accumulator in `d8`/`fs0`, the counter in
 mismatch and the swapped `v[i] + acc` evidence only (another
 application of `fadd`, which the witnesses cannot tell apart:
 `asm/float_loop_test.go`). What stays trusted: the rounding intrinsics
-(`floor`, `ceil`, `trunc`, `round`), a float converted to `u8` or `u16`
-(the narrow saturation), and a loop body that stores (`fill_f64`).
+(`floor`, `ceil`, `trunc`, `round`, `round_even`) and a loop body that
+stores (`fill_f64`). A float converted to a narrow integer was trusted
+until 2026-12-03 (below).
+
+**A float converted to a narrow integer (2026-12-03;
+`asm/floats_lowering.go`).** `fcvtzs` and `fcvtzu` saturate at the width
+of their result, 32 or 64 bits, so a conversion to `u8`, `i8`, `u16` or
+`i16` is the 32-bit conversion, in which every value of the target's
+range is exact, and then one more step. The saturating rows and the
+constructor clamp the 32-bit result to the target's range. The `trunc`
+rows trap on NaN and outside the target's open interval and keep the low
+bits. The Oak side stated both (`floatToInteger`, `truncRangeTrap`) for
+the theorem decider and declined them for the verifier, with the reason
+`the narrow saturation is not modeled`, from the day floats came to the
+lane, when the machine side had no reading of the clamp. It has had one
+since: the clamp is `cmp` and `csel` over the conversion's term and the
+narrowing is `and` or a sign extension, each an instruction the verifier
+reads everywhere else. So the sixteen bodies (two operations, four
+targets, two sources) were trusted although no instruction in them is
+without a model. The Oak side lowers them now.
+
+On the AArch64 lane all sixteen are proven: the saturating rows by the
+same term on both sides or at the bit level, the `trunc` rows with their
+trap domain. On the RV64 lane the `trunc` rows are proven and the
+saturating rows agree on every witness and are labeled evidence (the
+bit-level decision passes its node budget), where they were trusted. A
+body that clamps at another bound, clamps with the other signedness,
+converts with the other signedness, leaves a clamp out or narrows to
+another width is a mismatch with the input that shows it. A `trunc` body
+without its range check is not proven and its verdict says the trap
+domain is not, as for the 32-bit conversion
+(`asm/narrow_float_conversion_test.go`). The verdict cache's namespace
+moved (29): a stored verdict for such a body is the trusted one.
 
 **Mixed-width float operands (2026-12-01; `asm/floats_lowering.go`
 `lowerFloatOperands`, `nativegen` `floatWidens`).** An operator or a float
@@ -8521,6 +8552,44 @@ being read-only. With `--native --emit-c`, the inline assembly addresses the C a
 itself. The generator retains arrays referenced by a table-address
 instruction even when compiled C has no use for them. On AArch64 it
 spells the page and low-offset relocations for the platform assembler.
+
+**Names the lane reads twice (2026-12-03).** Three names had two readings
+inside the lane, and the two met in a program the C backend builds. In
+each the seam checker or the object writer refused what the lane made, so
+no wrong program was built and the build ended in an error. Each has one
+reading now.
+
+- **A function under a float intrinsic's name.** The intrinsics of
+  `20-types.md` §11.3.5 are names a program may declare a function under,
+  and the function is then what a call names. The lowering read the call
+  so; the test for a body that calls (`mentionsCall`), which decides
+  whether the body has a frame record and which operands outlive a call,
+  read every such name as the instruction. A caller of the program's
+  `max` was lowered as a leaf with a `bl` in it, and the checker refused
+  it (`bl in a returning function before saving the link register`). The
+  test takes the program's functions and reads the name as the lowering
+  does.
+- **A local of the name of an array that went out of scope.** An array
+  lowered as its elements (`scalarArrays`) stayed bound when its block
+  ended, as no other kind of local does. A local of the same name in a
+  sibling block, a span for one, was then read as the first array's
+  elements, whose homes were gone, and the checker refused the body (`read
+  of w9 before any write or binding`). The binding ends with its scope.
+  One name declared twice in nested scopes is refused by the front end, so
+  sibling blocks are the whole case.
+- **A table beside a function of its symbol.** The table `t` has the data
+  symbol `data_t`, and a function may be spelled `data_t`. A unit, the
+  checker and the object know a symbol by its name alone, and the object
+  writer refused the pair (`symbol oak_data_t defined twice`). Such an
+  array is no table of the lane: nothing is laid out for it, a body that
+  names it is left to the C backend as for any global the lane does not
+  hold, and the function keeps its symbol. A natively linked program, which
+  has no C backend, is refused with the reason (`the global t is a table
+  whose data symbol data_t is the name of a function of the program`).
+  The clash is a limit of the symbol's spelling and not of the language. A
+  spelling no identifier has would remove it, and is not here.
+
+Pinned by `compiler/e2e_native_names_test.go`.
 
 **A sum type stored through a span (2026-12-03).** The verifier reads a
 span of records or of a sum type as one memory for each leaf of the

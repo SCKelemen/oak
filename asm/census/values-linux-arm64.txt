@@ -1,0 +1,46 @@
+# The instruction forms the native lane emits for linux/arm64 when it lowers the
+# programs of the value differential (regressions/values), which hold
+# every builtin operation on scalars alone in a function, and that neither
+# linux-arm64.txt nor catalog-linux-arm64.txt holds
+# (asm/census/README.md, "The builtin operations"). Written by
+#   OAK_CENSUS=update go test ./asm/census -run '^TestValues$' -count=1
+# and never by hand. The fifth column counts the instructions seen and the
+# last is one of them; neither is compared.
+#
+# mnemonic	operands	taken by	validator	instructions	instruction model	an instruction
+fcvtzs	w, s	vector	modeled	17	entry	fcvtzs w0, s0
+fcvtzs	x, d	vector	modeled	5	entry	fcvtzs x0, d0
+fcvtzs	x, s	vector	modeled	5	entry	fcvtzs x0, s0
+fcvtzu	w, d	vector	modeled	17	entry	fcvtzu w0, d0
+fcvtzu	w, s	vector	modeled	17	entry	fcvtzu w0, s0
+fcvtzu	x, s	vector	modeled	5	entry	fcvtzu x0, s0
+fmadd	d, d, d, d	vector	modeled	22	no-entry	fmadd d0, d0, d1, d18
+fmadd	s, s, s, s	vector	modeled	2	no-entry	fmadd s0, s0, s1, s2
+fmax	d, d, d	vector	modeled	8	no-entry	fmax d0, d0, d1
+fmax	s, s, s	vector	modeled	2	no-entry	fmax s0, s0, s1
+fmaxnm	d, d, d	vector	modeled	8	no-entry	fmaxnm d0, d0, d1
+fmaxnm	s, s, s	vector	modeled	2	no-entry	fmaxnm s0, s0, s1
+fmin	d, d, d	vector	modeled	10	no-entry	fmin d0, d0, d1
+fmin	s, s, s	vector	modeled	2	no-entry	fmin s0, s0, s1
+fminnm	d, d, d	vector	modeled	8	no-entry	fminnm d0, d0, d1
+fminnm	s, s, s	vector	modeled	2	no-entry	fminnm s0, s0, s1
+frinta	d, d	vector	emitted-only	2	no-entry	frinta d0, d0
+frinta	s, s	vector	emitted-only	2	no-entry	frinta s0, s0
+frintm	d, d	vector	emitted-only	4	no-entry	frintm d0, d0
+frintm	s, s	vector	emitted-only	2	no-entry	frintm s0, s0
+frintn	d, d	vector	emitted-only	2	no-entry	frintn d0, d0
+frintn	s, s	vector	emitted-only	2	no-entry	frintn s0, s0
+frintp	d, d	vector	emitted-only	2	no-entry	frintp d0, d0
+frintp	s, s	vector	emitted-only	2	no-entry	frintp s0, s0
+frintz	d, d	vector	emitted-only	2	no-entry	frintz d0, d0
+frintz	s, s	vector	emitted-only	2	no-entry	frintz s0, s0
+fsqrt	s, s	vector	modeled	2	entry	fsqrt s0, s0
+fsub	s, s, s	vector	modeled	2	entry	fsub s0, s0, s1
+ldrsb	w, [sp, #imm]	memory	modeled	30	entry	ldrsb w11, [sp, #84]
+ldrsh	w, [sp, #imm]	memory	modeled	30	entry	ldrsh w11, [sp, #84]
+scvtf	d, w	vector	modeled	9	entry	scvtf d0, w0
+scvtf	d, x	vector	modeled	3	entry	scvtf d0, x0
+scvtf	s, w	vector	modeled	9	entry	scvtf s0, w0
+scvtf	s, x	vector	modeled	3	entry	scvtf s0, x0
+ucvtf	d, w	vector	modeled	9	entry	ucvtf d0, w0
+ucvtf	s, w	vector	modeled	9	entry	ucvtf s0, w0

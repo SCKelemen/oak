@@ -63,7 +63,7 @@ type refusalPlace struct {
 
 // openRefusalPlaces is the number of sites recorded as open, over the
 // names, the messages and the checks of the C stage. It only falls.
-const openRefusalPlaces = 8
+const openRefusalPlaces = 5
 
 // failClosedNames records every name the emitter writes for what it cannot
 // emit (FailClosedPrefixes).
@@ -74,9 +74,9 @@ var failClosedNames = map[string]refusalPlace{
 	"OAK_CHECKED_CONVERSION_NEEDS_RESULT_AND_OVERFLOW": {2, refusedFirst, "OAK-T1107"},
 	"OAK_CONTEXTUAL_FIELD_ACCESSOR":                    {1, refusedFirst, "OAK-T1005: a field accessor that no position gives a function type (typechecker/untyped_accessors.go)"},
 	"OAK_FLOAT_LITERAL_OUT_OF_RANGE":                   {1, refusedFirst, "OAK-P1006, OAK-T1501"},
-	"OAK_GLOBAL_INITIALIZER_NOT_CONSTANT":              {1, open, "OAK-T0501 is a warning of `oak vet` and an error where C is emitted (docs/spec/60-effects-allocation.md section 10a)"},
-	"OAK_GLOBAL_INITIALIZER_NOT_FOLDED":                {1, open, "OAK-T0501 is a warning of `oak vet` and an error where C is emitted (docs/spec/60-effects-allocation.md section 10a)"},
-	"OAK_GLOBAL_NEEDS_TYPE_ANNOTATION":                 {1, open, "OAK-T0501 is a warning of `oak vet` and an error where C is emitted (docs/spec/60-effects-allocation.md section 10a)"},
+	"OAK_GLOBAL_INITIALIZER_NOT_CONSTANT":              {1, refusedFirst, "OAK-T0501: a compilation held to the code generator refuses an initializer that is no constant at its last gate, by the judgment the emitter reads, with an operator the program binds among the calls (typechecker/globals.go, compiler/static_initializers.go)"},
+	"OAK_GLOBAL_INITIALIZER_NOT_FOLDED":                {1, open, "a constant initializer the emitter cannot evaluate, such as a division by a constant that is zero: the checker judges the form of an initializer and evaluates none, so `oak vet` accepts what C emission refuses with OAK-T0501 (docs/spec/60-effects-allocation.md section 10a)"},
+	"OAK_GLOBAL_NEEDS_TYPE_ANNOTATION":                 {1, refusedFirst, "OAK-T0501: a binding of the package that the lowering leaves without an annotation, `k := 42` of type int, is refused at the last gate (typechecker.StaticBindingsWithoutAType), and one whose initializer is no constant is refused for that"},
 	"OAK_INVALID_ATOMIC_BUILTIN":                       {1, notReached, "the builtin's name selects the operation from the checker's own table"},
 	"OAK_INVALID_ATOMIC_OPERATION":                     {1, notReached, "the builtin's name selects the operation from the checker's own table, and a wrong count of arguments is OAK-T1201"},
 	"OAK_INVALID_ATOMIC_ORDER":                         {2, notReached, "the builtin's name selects the order from the checker's own table"},
@@ -144,8 +144,7 @@ var emitterErrors = map[string]refusalPlace{
 	"this match's scrutinee calls a function and sits inside":       {1, notReached, "a match in value position is moved into statements ahead of the expression that holds it (codegen/sequence.go)"},
 	"the catch-all arm `%s => ...` is inside a larger expression":   {1, notReached, "a match in value position is moved into statements ahead of the expression that holds it (codegen/sequence.go)"},
 	"codegen: %d:%d: %s %s":                                         {1, refusedFirst, "OAK-C0302, OAK-T0901: a binding of unit or of a record shape no declaration names"},
-	"error[%s]: %s%s":                                               {1, open, "OAK-T0501 is a warning of `oak vet` and an error where C is emitted (docs/spec/60-effects-allocation.md section 10a)"},
-	"error[%s]: %s":                                                 {1, open, "OAK-T0501 is a warning of `oak vet` and an error where C is emitted (docs/spec/60-effects-allocation.md section 10a)"},
+	"error[%s]: %s%s":                                               {1, open, "the one error of every refusal of a global (globalError). OAK-T0501 at the last gate comes first for an initializer that is no constant and for a binding without a type, and not for a constant initializer the emitter cannot evaluate (OAK_GLOBAL_INITIALIZER_NOT_FOLDED)"},
 	"internal error: the sequencing pass took the name of the form": {1, notReached, "the sequencing pass reads the names of forms from one table (TestNameOfALibraryFormIsNoOperand, TestHeldFormNameIsRefused)"},
 	"the exported surface names a type without a C representation":  {1, refusedFirst, "OAK-F0109"},
 }
@@ -328,7 +327,7 @@ func refusalSites(t *testing.T, files []*ast.File) (names, messages map[string]i
 	}
 	record := func(message string) {
 		for part := range emitterErrors {
-			if strings.Contains(message, part) && !(part == "error[%s]: %s" && strings.Contains(message, "error[%s]: %s%s")) {
+			if strings.Contains(message, part) {
 				messages[part]++
 				return
 			}

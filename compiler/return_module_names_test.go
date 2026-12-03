@@ -6,11 +6,17 @@ import (
 	"testing"
 )
 
-// Both source locals are renamed when the indexed operand's return is lowered.
+// Both source locals are renamed when the indexed operand's return is
+// lowered. Their scopes are apart: the block's `slot` ends with the block,
+// and the function's is declared after the statement that holds it. The
+// program declared the function's first, so that the block's shadowed it,
+// which is OAK-T1003 without the return and was accepted with it
+// (redeclared_after_return_test.go).
 const indexedReturnWithShadow = `choose: (b: Bool): i32 {
-  slot: i32 = 1
   values := [2]i32{5, 37}
-  values[b ? { slot: i32 = 5; return slot } | slot]
+  picked: i32 = values[b ? { slot: i32 = 5; return slot } | 1]
+  slot: i32 = picked
+  slot
 }
 `
 

@@ -142,9 +142,11 @@ type CodeGenerator struct {
 	foldEnv *object.Environment
 	// constantGlobals names the globals emitted so far with constant
 	// initializers; foldTypeHint is the annotated type of the global whose
-	// initializer is being emitted.
+	// initializer is being emitted, and foldGlobal its declaration, which
+	// a refusal of the initializer names.
 	constantGlobals map[string]bool
 	foldTypeHint    string
+	foldGlobal      *ast.VariableDeclaration
 	// recordLayouts holds the resolved natural layout of each emitted
 	// record type (semir.NaturalRecordLayout, the Oak.RecordLayoutRefinement
 	// transliteration), for nested-record placement and layout assertions.
