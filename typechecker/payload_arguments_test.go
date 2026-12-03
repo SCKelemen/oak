@@ -1,0 +1,248 @@
+package typechecker
+
+import (
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// TestResultArgumentPlaces holds the rule to its statement: a parameter
+// takes the argument at the first place where the result names it, and at
+// its own place where the result does not name it.
+func TestResultArgumentPlaces(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		params, indices []string
+		want            []int
+	}{
+		{"no result", []string{"A", "B"}, nil, nil},
+		{"each at its own place", []string{"A", "B"}, []string{"A", "B"}, nil},
+		{"exchanged", []string{"A", "B"}, []string{"B", "A"}, []int{1, 0}},
+		{"one parameter twice", []string{"A", "B"}, []string{"A", "A"}, nil},
+		{"the second parameter twice", []string{"A", "B"}, []string{"B", "B"}, []int{0, 0}},
+		{"a type at the first place", []string{"A", "B"}, []string{"i64", "B"}, nil},
+		{"a type at the first place, the first parameter second", []string{"A", "B"}, []string{"i64", "A"}, []int{1, 1}},
+		{"a type at the second place, the second parameter first", []string{"A", "B"}, []string{"B", "i64"}, []int{0, 0}},
+		{"both are types", []string{"A", "B"}, []string{"i64", "Bool"}, nil},
+		{"rotated left", []string{"A", "B", "C"}, []string{"B", "C", "A"}, []int{2, 0, 1}},
+		{"rotated right", []string{"A", "B", "C"}, []string{"C", "A", "B"}, []int{1, 2, 0}},
+		{"the last two exchanged", []string{"A", "B", "C"}, []string{"A", "C", "B"}, []int{0, 2, 1}},
+		{"a result of another length", []string{"A", "B"}, []string{"A"}, nil},
+		{"one parameter", []string{"T"}, []string{"T"}, nil},
+		{"one parameter, a type", []string{"T"}, []string{"i64"}, nil},
+	} {
+		if got := ResultArgumentPlaces(c.params, c.indices); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: ResultArgumentPlaces(%v, %v) = %v, want %v", c.name, c.params, c.indices, got, c.want)
+		}
+	}
+}
+
+const movedDeclarations = `
+Two[X, Y]: type = struct { x: X, y: Y }
+
+Pt: type = struct { x: u8, y: u8 }
+
+Opt[U]: type =
+  | Some: U
+  | None
+
+Rel[A, B]: type =
+  | Both: B          => Rel[A, B]
+  | Swap: A          => Rel[B, A]
+  | Twice: A         => Rel[A, A]
+  | Left: A          => Rel[A, Bool]
+  | Fixed: i64       => Rel[i64, i64]
+  | Pair: Two[A, B]  => Rel[B, A]
+  | Maybe: Opt[A]    => Rel[B, A]
+  | Row: [2]A        => Rel[B, A]
+  | Plain: A
+
+Tri[A, B, C]: type =
+  | Keep: A   => Tri[A, B, C]
+  | Left: A   => Tri[B, C, A]
+  | Right: A  => Tri[C, A, B]
+  | Last: C   => Tri[A, C, B]
+  | Mixed: B  => Tri[i64, A, B]
+`
+
+// TestPayloadArgumentsAreTheEquations holds the order the layout takes an
+// instance's arguments in to the checker's own judgment, for every
+// variant of every instance the program names: where the instance has the
+// variant, the declared payload under those arguments is the type a
+// construction and an arm are checked against (variantIndexBindings), and
+// where it excludes the variant the arguments stand in the declaration's
+// order.
+func TestPayloadArgumentsAreTheEquations(t *testing.T) {
+	tc, _ := checkIndexedSourceOf(t, movedDeclarations, `
+use: (a: Rel[u8, i64], b: Rel[i64, u8], c: Rel[i64, i64], d: Rel[Bool, i64], e: Rel[u8, Bool], f: Rel[[4]u8, u32], g: Rel[Pt, u32], h: Rel[Opt[i64], u8],
+      i: Tri[u8, u16, u32], j: Tri[i64, u8, u8], k: Tri[u8, u8, u8], l: Tri[i64, Bool, [2]u8]): i32 = 0
+main: (): i32 = 0
+`, false)
+	if errors := tc.Errors(); len(errors) != 0 {
+		t.Fatalf("the program was rejected: %v", errors)
+	}
+	checked, moved, excluded := 0, 0, 0
+	symbols := make([]string, 0, len(tc.indexed.arguments))
+	for symbol := range tc.indexed.arguments {
+		symbols = append(symbols, symbol)
+	}
+	sort.Strings(symbols)
+	for _, symbol := range symbols {
+		name := tc.specializationNames[symbol].ADT
+		declaration := tc.adtTypes[name]
+		for _, args := range tc.indexed.arguments[symbol] {
+			tc.inPackageScope(func() {
+				for _, variant := range declaration.Variants {
+					if variant.Payload == "" {
+						continue
+					}
+					bindings, _, reachable := tc.variantIndexBindings(declaration, variant, args)
+					taken, isMoved := tc.payloadArguments(declaration, variant, args)
+					if !reachable {
+						excluded++
+						if isMoved {
+							t.Errorf("%s.%s: the instance excludes the variant and its payload takes the arguments in another order", symbol, variant.Name)
+						}
+						continue
+					}
+					if isMoved {
+						moved++
+					}
+					laidOut := make(map[string]Type, len(taken))
+					for i, parameter := range declaration.TypeParams {
+						laidOut[parameter] = taken[i]
+						// A parameter the result binds is bound to the
+						// argument the layout takes for it.
+						if bound, isBound := bindings[parameter]; isBound && !latticeAtomIdentical(bound, taken[i]) {
+							t.Errorf("%s.%s: %s is %s by the equations and %s in the layout", symbol, variant.Name, parameter, bound, taken[i])
+						}
+					}
+					byResult := tc.instantiatedVariantPayload(name, variant, bindings)
+					byLayout := tc.instantiatedVariantPayload(name, variant, laidOut)
+					if byResult == nil || byLayout == nil || !latticeAtomIdentical(byResult, byLayout) {
+						t.Errorf("%s.%s: the payload is %v by the equations and %v in the layout", symbol, variant.Name, byResult, byLayout)
+					}
+					checked++
+				}
+			})
+		}
+	}
+	// The test is about something only while the program has variants of
+	// each kind.
+	if checked < 40 || moved < 20 || excluded < 10 {
+		t.Errorf("%d payloads held to the equations, %d of them in another order, %d of excluded variants: the program no longer has enough of each", checked, moved, excluded)
+	}
+}
+
+// TestMovedPayloadArgumentsOfAnInstance: what a stage that builds the
+// declaration of an instance is told (MovedPayloadArguments).
+func TestMovedPayloadArgumentsOfAnInstance(t *testing.T) {
+	tc, _ := checkIndexedSourceOf(t, movedDeclarations, `
+use: (a: Rel[u8, i64], c: Rel[i64, i64], e: Rel[u8, Bool], i: Tri[u8, u16, u32], o: Opt[u8]): i32 = 0
+main: (): i32 = 0
+`, false)
+	if errors := tc.Errors(); len(errors) != 0 {
+		t.Fatalf("the program was rejected: %v", errors)
+	}
+	instances := map[string]Instantiation{}
+	for _, inst := range tc.ADTInstantiations() {
+		instances[inst.MangledName()] = inst
+	}
+	for _, c := range []struct {
+		symbol, variant string
+		want            string // "" for the declaration's order
+	}{
+		{"Rel_u8_i64", "Both", ""},
+		{"Rel_u8_i64", "Swap", "i64 u8"},
+		{"Rel_u8_i64", "Pair", "i64 u8"},
+		{"Rel_u8_i64", "Maybe", "i64 u8"},
+		{"Rel_u8_i64", "Row", "i64 u8"},
+		{"Rel_u8_i64", "Plain", ""},
+		// Excluded: the declaration's order.
+		{"Rel_u8_i64", "Twice", ""},
+		{"Rel_u8_i64", "Left", ""},
+		{"Rel_u8_i64", "Fixed", ""},
+		// The order is the result's, whatever the arguments are.
+		{"Rel_i64_i64", "Swap", "i64 i64"},
+		{"Rel_u8_Bool", "Swap", "Bool u8"},
+		{"Rel_u8_Bool", "Left", ""},
+		{"Tri_u8_u16_u32", "Keep", ""},
+		{"Tri_u8_u16_u32", "Left", "u32 u8 u16"},
+		{"Tri_u8_u16_u32", "Right", "u16 u32 u8"},
+		{"Tri_u8_u16_u32", "Last", "u8 u32 u16"},
+		{"Tri_u8_u16_u32", "Mixed", ""},
+		// Not an indexed sum type, no such variant, no such instance.
+		{"Opt_u8", "Some", ""},
+		{"Rel_u8_i64", "Nothing", ""},
+		{"Rel_u8_u8", "Swap", ""},
+	} {
+		inst, recorded := instances[c.symbol]
+		if !recorded && c.symbol != "Rel_u8_u8" {
+			t.Errorf("%s is not a recorded instance", c.symbol)
+			continue
+		}
+		moved, isMoved := tc.MovedPayloadArguments(inst, c.variant)
+		got := strings.Join(moved, " ")
+		if got != c.want || isMoved != (c.want != "") {
+			t.Errorf("MovedPayloadArguments(%s, %s) = %q, %v; want %q", c.symbol, c.variant, got, isMoved, c.want)
+		}
+	}
+	var none *TypeChecker
+	if moved, isMoved := none.MovedPayloadArguments(instances["Rel_u8_i64"], "Swap"); isMoved || moved != nil {
+		t.Errorf("no checker: MovedPayloadArguments = %v, %v", moved, isMoved)
+	}
+}
+
+// TestInstancesOfAMovedPayloadAreRecorded: an instance a payload names is
+// recorded with the instance that holds it, so that a backend lays it out
+// (docs/spec/30-adts-patterns.md section 1a). It is the instance the
+// payload names under the arguments in the variant's order, and the one
+// the declaration's order would name is recorded only where the program
+// names it.
+func TestInstancesOfAMovedPayloadAreRecorded(t *testing.T) {
+	recorded := func(source string) map[string]bool {
+		tc, _ := checkIndexedSourceOf(t, movedDeclarations, source, true)
+		if errors := tc.Errors(); len(errors) != 0 {
+			t.Fatalf("the program was rejected: %v", errors)
+		}
+		names := map[string]bool{}
+		for _, inst := range tc.ADTInstantiations() {
+			names[inst.MangledName()] = true
+		}
+		return names
+	}
+	names := recorded("use: (a: Rel[u8, i64]): i32 = 0\nmain: (): i32 = 0\n")
+	for _, want := range []string{"Rel_u8_i64", "Two_i64_u8", "Opt_i64"} {
+		if !names[want] {
+			t.Errorf("%s is not recorded with Rel[u8, i64]; recorded: %v", want, sortedNames(names))
+		}
+	}
+	for _, unwanted := range []string{"Two_u8_i64", "Opt_u8", "Rel_i64_u8"} {
+		if names[unwanted] {
+			t.Errorf("%s is recorded with Rel[u8, i64], and no payload of it names that instance", unwanted)
+		}
+	}
+	// An instance named ahead of the declaration, in a record declared
+	// first, is completed when the declarations are.
+	ahead, _ := checkIndexedSourceOf(t, "Holder: type = struct { r: Rel[u8, i64], k: u32 }\n"+movedDeclarations, "main: (): i32 = 0\n", true)
+	if errors := ahead.Errors(); len(errors) != 0 {
+		t.Fatalf("the program that names the instance first was rejected: %v", errors)
+	}
+	aheadNames := map[string]bool{}
+	for _, inst := range ahead.ADTInstantiations() {
+		aheadNames[inst.MangledName()] = true
+	}
+	if !aheadNames["Two_i64_u8"] || !aheadNames["Opt_i64"] || aheadNames["Two_u8_i64"] || aheadNames["Opt_u8"] {
+		t.Errorf("an instance named ahead of its declaration records %v", sortedNames(aheadNames))
+	}
+}
+
+func sortedNames(names map[string]bool) []string {
+	sorted := make([]string, 0, len(names))
+	for name := range names {
+		sorted = append(sorted, name)
+	}
+	sort.Strings(sorted)
+	return sorted
+}
