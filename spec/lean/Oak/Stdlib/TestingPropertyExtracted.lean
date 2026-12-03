@@ -456,6 +456,12 @@ def permutation (choices : Array TestChoices) (data : Array UInt8) (dst : Array 
   let (r1, choices, dst) ← shuffle_u32 choices data dst fuel
   pure ((), choices, dst)
 
+def sort_swap_u32 (items : Array UInt32) (i : UInt32) (j : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let held : UInt32 := (items.getD i.toNat (0 : UInt32))
+  let items := items.setIfInBounds i.toNat (items.getD j.toNat (0 : UInt32))
+  let items := items.setIfInBounds j.toNat held
+  pure ((), items)
+
 def sort_bit_length.loop1 (bits : UInt32) (rest : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -470,12 +476,6 @@ def sort_bit_length (n : UInt32) (fuel : Nat) : Option (UInt32) := do
   let rest : UInt32 := n
   let (bits, rest) ← sort_bit_length.loop1 bits rest fuel
   pure bits
-
-def sort_swap_u32 (items : Array UInt32) (i : UInt32) (j : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
-  let held : UInt32 := (items.getD i.toNat (0 : UInt32))
-  let items := items.setIfInBounds i.toNat (items.getD j.toNat (0 : UInt32))
-  let items := items.setIfInBounds j.toNat held
-  pure ((), items)
 
 def sort_break_patterns_u32.loop1 (items : Array UInt32) (a : UInt32) (length : UInt32) (mask : UInt32) (random : UInt64) (middle : UInt32) (step : UInt32) : Nat → Option (Array UInt32 × UInt64 × UInt32)
   | 0 => none
@@ -851,9 +851,6 @@ def sort_partition_u32 (items : Array UInt32) (a : UInt32) (b : UInt32) (pivot :
       pure (({ mid := j, already := false } : SortSplit), items, i, j)))
   pure (r2, items)
 
-def sort_push_hints (saved : UInt64) (balanced : Bool) (partitioned : Bool) (fuel : Nat) : Option (UInt64) := do
-  pure (((saved <<< (2 : UInt64)) ||| (if balanced then (1 : UInt64) else (0 : UInt64))) ||| (if partitioned then (2 : UInt64) else (0 : UInt64)))
-
 def sort_reverse_u32.loop1 (items : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -870,6 +867,9 @@ def sort_reverse_u32 (items : Array UInt32) (fuel : Nat) : Option (Unit × Array
   let i : UInt32 := (0 : UInt32)
   let (items, i) ← sort_reverse_u32.loop1 items n i fuel
   pure ((), items)
+
+def sort_push_hints (saved : UInt64) (balanced : Bool) (partitioned : Bool) (fuel : Nat) : Option (UInt64) := do
+  pure (((saved <<< (2 : UInt64)) ||| (if balanced then (1 : UInt64) else (0 : UInt64))) ||| (if partitioned then (2 : UInt64) else (0 : UInt64)))
 
 def sort_span_budget_u32.loop1 (items : Array UInt32) (stack : Array UInt32) (depth : UInt32) (a : UInt32) (b : UInt32) (limit : UInt32) (balanced : Bool) (partitioned : Bool) (working : Bool) (saved_hints : UInt64) : Nat → Option (Array UInt32 × Array UInt32 × UInt32 × UInt32 × UInt32 × UInt32 × Bool × Bool × Bool × UInt64)
   | 0 => none

@@ -4,10 +4,10 @@ import Oak.Stdlib.SortStableMerge
 for every representable packed-record input length. -/
 namespace Oak.Stdlib.SortU32
 
-local notation "blocks" => oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1
-local notation "passes" => oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2
-local notation "pairs" => oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3
-local notation "mergeRuns" => oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder
+local notation "blocks" => oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1
+local notation "passes" => oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2
+local notation "pairs" => oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3
+local notation "mergeRuns" => oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder
 private abbrev Sorted (xs : List UInt32) := xs.Pairwise (fun a b => stableRecordKey a ≤ stableRecordKey b)
 
 private structure Stable (out input : List UInt32) : Prop where
@@ -105,7 +105,7 @@ private theorem blocks_spec (fuel : Nat) :
   | zero => intros; omega
   | succ f ih =>
     intro pre xs lo n base last enough
-    rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]
+    rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop1]
     by_cases live : lo < n
     · have lt := UInt32.lt_iff_toNat_lt.mp live
       let l := xs.take 16
@@ -176,7 +176,7 @@ private theorem pairs_spec (fuel : Nat) (w n : UInt32) (k cap : Nat)
     intro pre xs lo s base total chunks room enough
     have remain : (n - lo).toNat = xs.length := by
       rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))]; omega
-    rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3]
+    rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop3]
     by_cases live : w < n - lo
     · have lt := UInt32.lt_iff_toNat_lt.mp live
       obtain ⟨l, rest, split1, ll, ls, restRuns⟩ := chunks.split
@@ -225,7 +225,7 @@ private theorem passes_spec (fuel : Nat) (n : UInt32) (cap : Nat)
   | zero => intros; omega
   | succ f ih =>
     intro k w lo xs s len chunks pos scheduled room enough
-    rw [oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]
+    rw [oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder.loop2]
     by_cases live : w < n
     · have lt := UInt32.lt_iff_toNat_lt.mp live
       obtain ⟨mid, work, cursor, run, twice, stable, space⟩ :=
@@ -273,12 +273,12 @@ theorem sort_stable_records_spec (xs scratch : Array UInt32) (fits : xs.size < 2
       have le := UInt32.le_iff_toNat_le.mp (UInt32.not_lt.mp room)
       exact Nat.le_trans le (Nat.mod_le scratch.size (2^32))
     obtain ⟨b, check, iff⟩ := sort_records_sorted_spec_of_fuel xs fits fuel (by omega)
-    have scan : oak_apply__sort_uis_usorted_uby_uu32__compare__sort_urecord_uorder xs fuel = some b := by
+    have scan : oak_apply__0spec_usort_uis_usorted_uby_uu32__compare__sort_urecord_uorder xs fuel = some b := by
       simpa [sort_u32_records_sorted] using check
     cases b with
     | true =>
       refine ⟨xs, scratch, ?_, iff.mp rfl, .refl _, fun _ => rfl, rfl, rfl⟩
-      simp only [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder,
+      simp only [sort_u32_stable_records, oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder,
         ← show n = xs.size.toUInt32 from rfl, capacity, room, decide_false, Bool.false_eq_true,
         ↓reduceIte, scan, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
     | false =>
@@ -291,7 +291,7 @@ theorem sort_stable_records_spec (xs scratch : Array UInt32) (fits : xs.size < 2
       have total := stable.trans first
       refine ⟨out.toArray, space, ?_, records_ordered_of_pairwise _ order, by simpa using total.perm,
         by simpa using total.ties, work.size, work.tail⟩
-      simp only [sort_u32_stable_records, oak_apply__sort_ustable_uby_uu32__compare__sort_urecord_uorder,
+      simp only [sort_u32_stable_records, oak_apply__0spec_usort_ustable_uby_uu32__compare__sort_urecord_uorder,
         ← show n = xs.size.toUInt32 from rfl, capacity, room, decide_false, Bool.false_eq_true,
         ↓reduceIte, scan, sort_stable_block, built, run, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
 

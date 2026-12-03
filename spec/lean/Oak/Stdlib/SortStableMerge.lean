@@ -4,10 +4,10 @@ import Oak.Stdlib.SortStableInsertion
 result backward. The filled suffix never overlaps an unread left record. -/
 namespace Oak.Stdlib.SortU32
 
-local notation "copyRight" => oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1
-local notation "mergeBack" => oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2
-local notation "drain" => oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3
-local notation "mergeRuns" => oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder
+local notation "copyRight" => oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1
+local notation "mergeBack" => oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2
+local notation "drain" => oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3
+local notation "mergeRuns" => oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder
 
 -- In reverse order the right run comes first, so it wins every tie.
 private theorem merge_ties (k : UInt32) (rs ls : List UInt32)
@@ -61,7 +61,7 @@ private theorem copy_spec (rest : List UInt32) (mid right : UInt32)
     subst j
     obtain ⟨f, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show fuel ≠ 0 by omega)
     have clean : dirty = [] := List.length_eq_zero_iff.mp count
-    simp [clean, oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1]
+    simp [clean, oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1]
   | cons x xs ih =>
     intro src copied dirty tail post j fuel idx pos last count enough
     cases dirty with
@@ -75,7 +75,7 @@ private theorem copy_spec (rest : List UInt32) (mid right : UInt32)
         rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by change j.toNat+1 < 2^32; omega)]; rfl
       have step := ih (src ++ [x]) (copied ++ [x]) ys tail post (j+1) f
         (by simp; omega) (by simp; omega) (by omega) count (by omega)
-      rw [oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1]
+      rw [oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop1]
       simpa only [live, decide_true, ↓reduceIte, readIndex, pos, List.append_assoc,
         List.cons_append, List.nil_append, record_at_split, record_set_at_split] using step
 
@@ -117,7 +117,7 @@ private theorem drain_spec (rs : List UInt32) :
     have empty := List.length_eq_zero_iff.mp count
     have rz : right = 0 := UInt32.toNat_inj.mp ri
     have d : dst = pre.length.toUInt32 := by rw [← show dst.toNat = pre.length by simpa using di]; exact UInt32.ofNat_toNat.symm
-    simp [layout, empty, rz, d, oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3]
+    simp [layout, empty, rz, d, oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3]
   | cons r rs ih =>
     intro pre holes tail post right dst fuel ri di count enough
     cases holes with
@@ -129,7 +129,7 @@ private theorem drain_spec (rs : List UInt32) :
       have predR := pred_index right _ ri
       have predD := pred_index dst (pre.length + rs.length) (by omega)
       have step := ih pre hs (r::tail) (r::post) (right-1) (dst-1) f predR predD count (by omega)
-      rw [oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3]
+      rw [oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3]
       have write := write_last pre hs [] post h r
       simp only [List.length_nil, Nat.add_zero, count] at write
       simp only [live, decide_true, ↓reduceIte, predR, predD, read_right, write]
@@ -160,15 +160,15 @@ private theorem finish_spec (fuel : Nat) :
       have empty := List.length_eq_zero_iff.mp count
       obtain ⟨df, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show drainFuel ≠ 0 by omega)
       simp [finishMerge, layout, empty, rz,
-        oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2,
-        oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3]
+        oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2,
+        oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop3]
     | cons r rs =>
       cases ls with
       | nil =>
         have same : left = lo := UInt32.toNat_inj.mp (by simpa [base] using li)
         have rem_ := drain_spec (r::rs) pre holes tail post right dst drainFuel ri (by simpa [base, same, ri] using di) count drainEnough
         simp [List.append_assoc] at rem_
-        simp [finishMerge, same, oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2, rem_]
+        simp [finishMerge, same, oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2, rem_]
       | cons l ls =>
         cases holes with
         | nil => simp at count
@@ -182,7 +182,7 @@ private theorem finish_spec (fuel : Nat) :
           have idx : (dst-1).toNat = pre.length + (l::ls).length + hs.length := by simp; omega
           obtain ⟨o, cmp, gt⟩ := sort_record_order_greater l r f
           unfold finishMerge
-          rw [oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2]
+          rw [oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder.loop2]
           simp only [hasL, hasR, decide_true, Bool.and_self, ↓reduceIte, pl, pr, read_left, read_right,
             cmp, gt, Option.bind_eq_bind, Option.bind_some, decide_eq_true_eq]
           by_cases takeLeft : stableRecordKey r < stableRecordKey l
@@ -234,7 +234,7 @@ theorem sort_stable_merge_window (pre left right post : List UInt32) (scratch : 
   simp only [layout, List.reverse_append, List.reverse_reverse, List.append_assoc] at finish
   refine ⟨rev.reverse, ?_, ?_, ?_, ?_⟩
   · have result := congrArg (Option.map (fun out => ((), out, (right ++ tail).toArray))) finish
-    simp only [oak_apply__sort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder, copy,
+    simp only [oak_apply__0spec_usort_ustable_umerge_uby_uu32__compare__sort_urecord_uorder, copy,
       Option.bind_eq_bind, Option.bind_some, Option.pure_def]
     simpa only [finishMerge, Option.bind_eq_bind, Option.pure_def, Option.map_bind,
       Option.map_some, Function.comp_def, List.append_assoc, rev, tail] using result
