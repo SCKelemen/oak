@@ -100,7 +100,7 @@ in the list.
 | `inline-local` | The other way: a local that holds the result of such a call and is read once, as the first thing the next statement evaluates, is taken away, and the call stands where it was read. | `docs/spec/10-syntax.md` section 3d |
 | `conditional-as-match` | Every conditional written with positional branches (`c ? a | b`, `c ? { ... }`) is written as the match on `true` and `false` it is sugar for. One tree: built for one program in four. | `docs/spec/10-syntax.md` section 3a |
 | `match-as-conditional` | The other way: every match whose two arms are `true` and then `false` is written with positional branches. One tree, and few programs have one: each is built. | `docs/spec/10-syntax.md` section 3a |
-| `block-around-tail` | In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer`. | `docs/spec/10-syntax.md` section 4c |
+| `block-around-tail` | In each brace block of a body, the statements after the first are put in a block of their own: up to the block's last expression, from the last statement that declares a name it reads, and from the last `defer` and the last `try`. | `docs/spec/10-syntax.md` section 4c |
 | `while-by-indentation` | Every `while` body in braces is written by indentation. One tree: built for one program in four. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
 | `while-in-braces` | The other way: every `while` body written by indentation is put in braces. One tree, and few programs have one: each is built. | `docs/spec/00-constitution.md`, "Syntax equivalence"; `docs/spec/10-syntax.md` section 4 |
 | `remove-unused` | A declaration of a body whose name the program spells nowhere else is taken away: a function, or a binding whose initializer is a literal, a conversion of one, or absent. | `docs/spec/10-syntax.md` sections 2, 3 and 3d |
@@ -322,12 +322,17 @@ read once, as the first thing the next statement evaluates.
 ### The block that is added
 
 `block-around-tail` puts the statements after the first of a brace block
-in a block of their own. Three things keep statements out of it:
+in a block of their own. Four things keep statements out of it:
 
 - the block's last expression, which may be its value;
 - what that expression reads: the new block begins after the last
   statement that declares a name spelled outside it, and after the last
   `defer`;
+- a propagation. `x: T = try e` is legal only where the block's value is
+  the function's result, and "a bare nested `{ … }` is a statement whose
+  value is `()`, not a tail expression" (section 2d): in a block of its own
+  the `try` is refused (`OAK-M0401`). The new block begins after the last
+  statement that holds one;
 - how a brace is read. A brace on the line after a name is read with the
   name, as the record literal of a type, so the new block begins after a
   statement that ends in something else. And braces whose content begins
