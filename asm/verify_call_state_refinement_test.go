@@ -11,8 +11,8 @@ import (
 func TestNativeCallInvalidatesAllCallerSavedRegisterClasses(t *testing.T) {
 	for _, arch := range []string{ArchArm64, ArchRV64} {
 		s := &symbolicState{
-			arch: arch,
-			regs: map[int]*term{},
+			arch:  arch,
+			regs:  map[int]*term{},
 			fregs: map[int]*term{},
 			vregs: map[int]vecValue{},
 			rvcfg: &rvVectorConfigVerify{lanes: 4, bits: 32},
