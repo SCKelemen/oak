@@ -709,6 +709,10 @@ type TypeChecker struct {
 	// nonConstantInitializers are the top-level bindings whose initializer
 	// is no compile-time constant, in the order of the file (globals.go).
 	nonConstantInitializers []nonConstantInitializer
+	// untypedStaticBindings are the top-level bindings with a constant
+	// initializer and no written type, in the order of the file
+	// (StaticBindingsWithoutAType).
+	untypedStaticBindings []*ast.VariableDeclaration
 	// failed are the expressions that did not check, and failures their
 	// number (failed.go).
 	failed   map[ast.Node]bool
@@ -1259,6 +1263,9 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 		tc.checkStatement(stmt)
 		if isDecl {
 			if !tc.hasErrorsSince(before) {
+				// What the checked declaration shows of its initializer
+				// and the syntax did not (typechecker/globals.go).
+				tc.checkCheckedInitializer(decl)
 				tc.recordExtentIntegerGlobal(decl)
 			}
 			tc.finishScalarGlobalDeclaration(decl, !tc.hasErrorsSince(before))

@@ -162,11 +162,120 @@ func (tc *TypeChecker) checkGlobalInitializer(decl *ast.VariableDeclaration) {
 	if decl.Name != nil {
 		name = decl.Name.Value
 	}
-	tc.nonConstantInitializers = append(tc.nonConstantInitializers, nonConstantInitializer{declaration: decl, because: tc.notConstantBecause(decl.Value, name)})
+	tc.recordNonConstantInitializer(decl, tc.notConstantBecause(decl.Value, name))
+}
+
+// recordNonConstantInitializer records a top-level binding whose
+// initializer is no compile-time constant: the warning every check
+// reports, and the refusal a compilation held to the code generator asks
+// for (NonConstantInitializers), with the part of the initializer that is
+// no constant.
+func (tc *TypeChecker) recordNonConstantInitializer(decl *ast.VariableDeclaration, because string) {
+	tc.nonConstantInitializers = append(tc.nonConstantInitializers, nonConstantInitializer{declaration: decl, because: because})
 	d := tc.addTypeWarning(decl, CodeGlobalInitializerNotConstant,
 		"global initializer is not a compile-time constant")
 	d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts of constants, and record/array literals of constants are admitted; the C backend rejects anything else")
 	d.AddHelp("initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor")
+}
+
+// checkCheckedInitializer finishes the constant rule for one top-level
+// declaration once the declaration itself is checked. The judgment before
+// the check reads the initializer's syntax (isConstantExpression), which
+// is what the code generator reads too, in the tree it is handed. Two
+// things that tree shows and the syntax of the checked one does not:
+//
+//   - An operator the program binds to a function is a call of that
+//     function (docs/spec/10-syntax.md section 14), and the rewrite that
+//     follows the check writes the call. `c: Vec = p + q` with
+//     `operator(+) add` reads as arithmetic over constants and is
+//     `add(p, q)`, which runs when the program does: `oak vet` accepted
+//     the binding, with no warning, and every build refused it
+//     (OAK-T0501). The checker knows which infix expressions it bound once
+//     it has checked the declaration, so the binding is taken out of the
+//     constants here, before the declarations after it are judged, and
+//     recorded like any other initializer that is no constant.
+//   - A binding without a written type is declared by the lowering with
+//     the annotation that spells its checked type
+//     (LoweredDeclarationAnnotation), and a type without a spelling leaves
+//     it with none: `k := 42` is an `int`, the type of an integer literal
+//     that no context gives a width (docs/spec/25-type-inference.md
+//     section 3a), and the C backend, which has no width for it, refuses a
+//     global without a type (docs/spec/90-backend.md section 6a). The
+//     checked type is read when the refusals are asked for
+//     (StaticBindingsWithoutAType), as the lowering reads it.
+func (tc *TypeChecker) checkCheckedInitializer(decl *ast.VariableDeclaration) {
+	if decl == nil || decl.Name == nil || decl.Value == nil || !tc.constantGlobals[decl.Name.Value] {
+		return
+	}
+	if symbol, callee, bound := tc.boundOperatorIn(decl.Value); bound {
+		delete(tc.constantGlobals, decl.Name.Value)
+		tc.recordNonConstantInitializer(decl, fmt.Sprintf("the initializer applies %s, which the program binds to the function %s, and a call runs when the program does (docs/spec/10-syntax.md section 14)", symbol, callee))
+		return
+	}
+	if decl.Type == nil {
+		tc.untypedStaticBindings = append(tc.untypedStaticBindings, decl)
+	}
+}
+
+// boundOperatorIn returns the first operator of a constant initializer
+// that the checker bound to a function of the program, with the function,
+// in the order the judgment of a constant reads the initializer.
+func (tc *TypeChecker) boundOperatorIn(expr ast.Expression) (symbol, callee string, bound bool) {
+	first := func(parts ...ast.Expression) (string, string, bool) {
+		for _, part := range parts {
+			if symbol, callee, bound := tc.boundOperatorIn(part); bound {
+				return symbol, callee, true
+			}
+		}
+		return "", "", false
+	}
+	switch e := expr.(type) {
+	case *ast.PrefixExpression:
+		return tc.boundOperatorIn(e.Right)
+	case *ast.InfixExpression:
+		if callee, isBound := tc.OperatorCallee(e.Token); isBound {
+			return e.Operator, callee, true
+		}
+		return first(e.Left, e.Right)
+	case *ast.InvocationExpression:
+		return first(e.Arguments...)
+	case *ast.RecordLiteral:
+		for _, field := range e.FieldOrder {
+			if symbol, callee, bound := tc.boundOperatorIn(field.Value); bound {
+				return symbol, callee, true
+			}
+		}
+	case *ast.ArrayLiteral:
+		return first(e.Elements...)
+	}
+	return "", "", false
+}
+
+// StaticBindingsWithoutAType returns the refusal of each top-level binding
+// that has a constant initializer and no type a compiled lane can declare
+// its storage with, for a compilation held to what the code generator
+// lowers (docs/spec/90-backend.md sections 5b and 6a). The judgment is the
+// lowering's (LoweredDeclarationAnnotation): a binding it leaves without
+// an annotation is one the C backend refuses, as it did after `oak vet`
+// had accepted the program. A check that generates no code does not ask,
+// and a session and `oak prove` run the program as they did.
+func (tc *TypeChecker) StaticBindingsWithoutAType() []*diagnostic.Diagnostic {
+	var refusals []*diagnostic.Diagnostic
+	for _, decl := range tc.untypedStaticBindings {
+		if decl.Type != nil || tc.LoweredDeclarationAnnotation(decl) != nil {
+			continue
+		}
+		d := diagnostic.NewDiagnosticFromNodeWithCode(decl, "typechecker", CodeGlobalInitializerNotConstant,
+			fmt.Sprintf("global %s needs a type annotation for static storage", decl.Name.Value))
+		if checked, isPrimitive := tc.env.CheckedDeclarationType(decl).(*PrimitiveType); isPrimitive && checked.Name == "int" {
+			d.AddNote(fmt.Sprintf("the type of %s is int, the type of an integer literal that no context gives a width, and the compiled lanes have no width for it (docs/spec/90-backend.md section 6a); a command that generates no code runs the program with it", decl.Name.Value))
+		} else {
+			d.AddNote(fmt.Sprintf("the type %s is inferred to have has no spelling a declaration is lowered with (docs/spec/90-backend.md section 6a); a command that generates no code runs the program with it", decl.Name.Value))
+		}
+		d.AddHelp(fmt.Sprintf("write the type on the binding: `%s: i32 = ...` (i32 stands for the type you mean)", decl.Name.Value))
+		refusals = append(refusals, d)
+	}
+	return refusals
 }
 
 // nonConstantInitializer is a top-level binding whose initializer is no

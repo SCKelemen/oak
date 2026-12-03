@@ -523,6 +523,14 @@ initializer; a zero or null code pointer is not a function value
   with it (`CELLS: u32 = ROWS * COLS`);
 - record and array literals of the above.
 
+An operator the program binds to a function is a call of the function
+(`10-syntax.md` §14) and no arithmetic over constants: `c: Vec = p + q`
+with `operator(+) add` is not constant, and `c` is none for the
+initializers after it. The judgment reads the initializer as it is
+written, where the operator stands between two constants, and took it for
+arithmetic: `oak vet` accepted the binding with no warning, and every
+build refused it.
+
 Anything else — a call to an ordinary function, a read of a later or
 non-constant global, an intrinsic, a variant of a sum type — is not
 constant, and is `OAK-T0501`, which is one of two things by what reads the

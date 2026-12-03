@@ -24,7 +24,21 @@ package compiler
 // is told that first, as it was. The judgment is the checker's, the one
 // the code generator shares (typechecker.IsConstantInitializerIn), and
 // the refusal is the checker's diagnostic: at the binding, in its file,
-// with the binding named as the program wrote it.
+// with the binding named as the program wrote it. An operator the program
+// binds to a function is a call (docs/spec/10-syntax.md section 14), and
+// the checker reads it as one once it has checked the declaration: the
+// initializer `p + q` read as arithmetic over constants, so `oak vet`
+// accepted it with no warning, and the code generator, which is handed
+// the call, refused it.
+//
+// One more binding is refused here for the same reason, that the code
+// generator refused it after `oak vet` had accepted the program: a
+// top-level binding without a written type whose checked type the
+// lowering has no annotation for, `k := 42`, an `int`
+// (docs/spec/90-backend.md section 6a). Static storage is declared with a
+// type, and the C backend said `global k needs a type annotation for
+// static storage`. The judgment is the lowering's
+// (typechecker.StaticBindingsWithoutAType).
 
 import (
 	"github.com/SCKelemen/oak/diagnostic"
@@ -32,10 +46,12 @@ import (
 )
 
 // staticInitializerRefusals returns one error for each top-level binding
-// of the checked program whose initializer is no compile-time constant.
+// of the checked program whose initializer is no compile-time constant,
+// and for each that has a constant initializer and no type its storage
+// can be declared with.
 func staticInitializerRefusals(tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	if tc == nil {
 		return nil
 	}
-	return tc.NonConstantInitializers()
+	return append(tc.NonConstantInitializers(), tc.StaticBindingsWithoutAType()...)
 }

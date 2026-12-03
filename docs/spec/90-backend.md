@@ -773,17 +773,22 @@ runs each, as it did, and what the language says of each is not settled:
 | A field accessor that no position gives a function type, where it is evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), where a match inspects it, and in a binding inferred from an array of accessors, `fs := [.a, .b]` | `OAK-T1005` | A function to lower the accessor to: it is a function of one declared struct, which a position of a function type names (`10-syntax.md` §12). The accessor reached the C compiler as a marker. A binding inferred from an accessor alone is refused for every command, with the same code. |
 | A method the backend has no function for (§13): one whose receiver type is not the name of a declared type (`fn (v: []u8) total()`, a `[4]u8`, a `Box[u8]`, a function type, `()`); one that declares a type parameter; and one declared inside a body that a call names | `OAK-C0304` | The function. No call can name the first, since a method call is resolved for a value of a declared sum type (`10-syntax.md` §13), and the backend wrote a marker in its place. No instance of the second is made. The third is bound in the body's scope, where it hides a method the package declares for the receiver, and a session and `oak prove` call it; the backend wrote the call as a call of the package's function, so a build of a program that declares one called the package's method, and a build of a program that declares none stopped in the C compiler. Whether a method may be declared for a type that is no declared sum type, be generic, or stand inside a body is not settled. A method of a package for a named type that is no sum type, and a method of a body that no call names, are functions nothing calls: they build. |
 
-One more is held in the same way, and it is a rule of the specification
-and no gap of a backend: **a top-level binding whose initializer is no
-compile-time constant** (`OAK-T0501`, `60-effects-allocation.md` §10a).
-The compiled lanes run no initializer before `main`, so there is nothing
-they can emit for it. A command that generates no code runs the
-initializer when it loads the program, and reports the binding as a
-recorded assumption, a warning. A compilation held to the code generator
-refuses it with the checker's judgment, at the binding, in the `values`
-phase, once its other gates have passed (`compiler/static_initializers.go`);
-the code generator refused it when it came to the declaration, after `oak
-vet` had accepted the program with the warning.
+Two more are held in the same way, at the last gate of a compilation held
+to the code generator: at the binding, in the `values` phase, once its
+other gates have passed (`compiler/static_initializers.go`). The code
+generator refused each when it came to the declaration, after `oak vet`
+had accepted the program. The first is a rule of the specification and no
+gap of a backend:
+
+| What is written | Code | What the compiled lanes lack |
+| --- | --- | --- |
+| A top-level binding whose initializer is no compile-time constant (`60-effects-allocation.md` §10a): a read of a binding declared later, a call, an operator the program binds to a function (`c: Vec = p + q` with `operator(+) add`), an intrinsic, a variant of a sum type | `OAK-T0501` | An initializer to run: they run none before `main`. A command that generates no code runs the initializer when it loads the program, and reports the binding as a recorded assumption, a warning. The refusal is made with the checker's judgment, which is the code generator's, and which reads an operator the program binds as the call it is. `oak vet` accepted the program, with the warning, or with none for the operator. |
+| A top-level binding without a written type whose checked type has no spelling for the lowering: `k := 42`, an `int` | `OAK-T0501` | A width for `int`, the type of an integer literal that no context gives one (§6a). A local of that type takes the backend's default; static storage is declared with a written type. A command that generates no code runs the program and reports nothing, as it did. Which type `int` lowers to is not settled. |
+
+A constant initializer that the code generator cannot evaluate, a division
+by a constant that is zero, is not among them yet: the checker evaluates
+no initializer, so `oak vet` accepts the binding and the code generator
+refuses it (`OAK-T0501`, `60-effects-allocation.md` §10a).
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
@@ -922,7 +927,9 @@ Two bindings carry no annotation into a backend:
 - A binding of type `int`, the type of an integer literal with no context
   (`25-type-inference.md` §3a). The C backend declares it `i32` and refuses
   it at top level (`OAK-T0501`): which C type `int` lowers to is road map
-  decision Q4.
+  decision Q4. A compilation held to the code generator refuses the
+  top-level binding before a backend runs (§5b), so `oak vet` says what a
+  build says; it accepted `k := 42`, with no warning.
 - A binding of a typed function literal, which is a function pointer of the
   literal's own signature (§9).
 

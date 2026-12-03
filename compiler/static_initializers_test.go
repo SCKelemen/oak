@@ -58,6 +58,17 @@ func TestAnInitializerThatIsNoConstantIsRefusedWhereCodeIsGenerated(t *testing.T
 			"the initializer is a variant of a sum type", 42},
 		{"a variant with a payload", "Opt: type = None | Some: u32\no: Opt = Opt.Some(u32(42))\nmain: (): i32 = o ? .Some(v) => i32_bits_u32(v) | .None => 1\n", 2, 1, "o",
 			"the initializer is a variant of a sum type", 42},
+		// An operator the program binds to a function is a call of the
+		// function (docs/spec/10-syntax.md section 14). The initializer
+		// reads as arithmetic over constants, so the checker took it for
+		// one and said nothing, and the code generator, which is handed
+		// the call, refused it.
+		{"an operator the program binds", "Vec: type = struct { x: u32, y: u32 }\noperator(+) add: (a: Vec, b: Vec): Vec = Vec { x: a.x + b.x, y: a.y + b.y }\nc: Vec = Vec { x: 40, y: 0 } + Vec { x: 2, y: 0 }\nmain: (): i32 = i32_bits_u32(c.x)\n", 3, 1, "c",
+			"the initializer applies +, which the program binds to the function add", 42},
+		{"an operator the program binds, over constants declared earlier", "Vec: type = struct { x: u32, y: u32 }\noperator(+) add: (a: Vec, b: Vec): Vec = Vec { x: a.x + b.x, y: a.y + b.y }\np: Vec = Vec { x: 40, y: 0 }\nq: Vec = Vec { x: 2, y: 0 }\nc: Vec = p + q\nmain: (): i32 = i32_bits_u32(c.x)\n", 5, 1, "c",
+			"the initializer applies +, which the program binds to the function add", 42},
+		{"a comparison the program binds", "Vec: type = struct { x: u32, y: u32 }\noperator(==) same: (a: Vec, b: Vec): Bool = a.x == b.x && a.y == b.y\neq: Bool = Vec { x: 1, y: 2 } == Vec { x: 1, y: 2 }\nmain: (): i32 = eq ? 42 | 1\n", 3, 1, "eq",
+			"the initializer applies ==, which the program binds to the function same", 42},
 		{"a record that holds a variant", "Arm: type = Big | Little\nCfg: type = struct { arm: Arm, n: u32 }\ncfg: Cfg = Cfg { arm: Arm.Big, n: 42 }\nmain: (): i32 = cfg.arm ? .Big => i32_bits_u32(cfg.n) | .Little => 1\n", 3, 1, "cfg",
 			"the initializer is a variant of a sum type", 42},
 	} {
@@ -155,6 +166,131 @@ func TestAnotherErrorIsToldBeforeTheInitializer(t *testing.T) {
 					t.Errorf("%s: want %s of the %s phase and no refusal of the initializer yet, got\n%v", lane, tc.code, tc.phase, err)
 				}
 			}
+		})
+	}
+}
+
+// A binding the checker takes out of the constants is none for the
+// initializers after it, as it is none for the code generator: one that
+// reads the binding an operator computes is refused with it.
+func TestABindingAnOperatorComputesIsNoConstantForLaterOnes(t *testing.T) {
+	const source = "Vec: type = struct { x: u32, y: u32 }\noperator(+) add: (a: Vec, b: Vec): Vec = Vec { x: a.x + b.x, y: a.y + b.y }\nc: Vec = Vec { x: 40, y: 0 } + Vec { x: 2, y: 0 }\nd: Vec = c\nmain: (): i32 = i32_bits_u32(d.x)\n"
+	for lane, check := range map[string]func(Compilation) error{
+		"a check for vet": func(comp Compilation) error { _, err := comp.WithCodegenChecks().Check().Get(); return err },
+		"a build":         func(comp Compilation) error { _, err := comp.EmitC().Get(); return err },
+	} {
+		err := check(New().WithSource("later.oak", source))
+		var refusal *DiagnosticError
+		if err == nil || !errors.As(err, &refusal) || refusal.Phase != valueTypesPhase || len(refusal.Diagnostics) != 2 {
+			t.Errorf("%s: want the two bindings refused in the %s phase, got %v", lane, valueTypesPhase, err)
+			continue
+		}
+		for _, want := range []string{
+			"3:1: global c has an initializer that is not a compile-time constant",
+			"the initializer applies +, which the program binds to the function add",
+			"4:1: global d has an initializer that is not a compile-time constant",
+			"the initializer reads c, which is not a constant binding declared before it",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the refusal lacks %q:\n%v", lane, want, err)
+			}
+		}
+	}
+	if got := interpretCheckedCompilation(t, New().WithSource("later.oak", source)); got != 42 {
+		t.Errorf("the interpreter gives %d, want 42", got)
+	}
+}
+
+// A binding of the package without a written type is declared by the
+// lowering with the annotation that spells its checked type, and `int`,
+// the type of an integer literal that no context gives a width, has no
+// spelling for a compiled lane (docs/spec/90-backend.md section 6a). The C
+// backend refused such a binding when it came to it (`global k needs a
+// type annotation for static storage`, OAK-T0501), and the checker said
+// nothing: `oak vet` accepted `k := 42`, with no warning, and `oak build`,
+// `oak build --native` and `oak run` refused it.
+//
+// A compilation held to what the code generator lowers refuses the binding
+// at its last gate, with the lowering's own judgment
+// (typechecker.StaticBindingsWithoutAType), so `oak vet` and every build
+// print the same lines. A check that generates no code says nothing, as
+// before, and the interpreter runs the program.
+func TestAPackageBindingWithoutATypeIsRefusedWhereCodeIsGenerated(t *testing.T) {
+	for _, tc := range []struct{ name, source string }{
+		{"an integer literal", "k := 42\nmain: (): i32 = k == 42 ? 42 | 1\n"},
+		{"arithmetic over integer literals", "k := 40 + 2\nmain: (): i32 = k == 42 ? 42 | 1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := func() Compilation { return New().WithSource("untyped.oak", tc.source) }
+			var said string
+			for _, lane := range []struct {
+				name  string
+				check func() error
+			}{
+				{"a check for vet", func() error { _, err := comp().WithCodegenChecks().Check().Get(); return err }},
+				{"a build", func() error { _, err := comp().EmitC().Get(); return err }},
+				{"a native build", func() error {
+					_, err := comp().WithNativeBodies().EmitNative(HostObjectFormat()).Get()
+					return err
+				}},
+			} {
+				err := lane.check()
+				var refusal *DiagnosticError
+				if err == nil || !errors.As(err, &refusal) || refusal.Phase != valueTypesPhase || len(refusal.Diagnostics) != 1 {
+					t.Errorf("%s: want one diagnostic of the %s phase, got %v", lane.name, valueTypesPhase, err)
+					continue
+				}
+				d := refusal.Diagnostics[0]
+				if d.Code != typechecker.CodeGlobalInitializerNotConstant || d.Severity != diagnostic.SeverityError {
+					t.Errorf("%s: %s of severity %s, want an error %s", lane.name, d.Code, d.Severity, typechecker.CodeGlobalInitializerNotConstant)
+				}
+				text := err.Error()
+				for _, want := range []string{"1:1: global k needs a type annotation for static storage", "the type of k is int", "docs/spec/90-backend.md section 6a"} {
+					if !strings.Contains(text, want) {
+						t.Errorf("%s: the refusal lacks %q:\n%s", lane.name, want, text)
+					}
+				}
+				if said == "" {
+					said = text
+				} else if text != said {
+					t.Errorf("%s says\n%s\nand a check for vet says\n%s", lane.name, text, said)
+				}
+			}
+			model, err := comp().Check().Get()
+			if err != nil {
+				t.Fatalf("a check that generates no code refuses the program: %v", err)
+			}
+			for _, d := range model.Diagnostics {
+				if d.Code == typechecker.CodeGlobalInitializerNotConstant {
+					t.Errorf("a check that generates no code reports %s: %s", d.Code, d.Title)
+				}
+			}
+			if got := interpretCheckedCompilation(t, comp()); got != 42 {
+				t.Errorf("the interpreter gives %d, want 42", got)
+			}
+		})
+	}
+}
+
+// A binding of the package without a written type whose checked type has a
+// spelling is declared with it, and builds: a fixed-width scalar, a Bool,
+// a string, a record, an array of scalars, and a list of integer literals,
+// whose elements the lowering gives a type.
+func TestAPackageBindingWhoseTypeHasASpellingStillBuilds(t *testing.T) {
+	for _, tc := range []struct{ name, source string }{
+		{"a fixed-width scalar", "k := u32(42)\nmain: (): i32 = i32_bits_u32(k)\n"},
+		{"a comparison of integer literals", "b := 1 < 2\nmain: (): i32 = b ? 42 | 1\n"},
+		{"a string", "g := \"hello\"\nmain: (): i32 = len(g) == u32(5) ? 42 | 1\n"},
+		{"a record", "P: type = struct { x: u32, y: u32 }\np := P { x: 42, y: 1 }\nmain: (): i32 = i32_bits_u32(p.x)\n"},
+		{"an array of scalars", "t := [u32(40), u32(2)]\nmain: (): i32 = i32_bits_u32(t[0] + t[1])\n"},
+		{"a list of integer literals", "t := [40, 2]\nmain: (): i32 = t[0] + t[1] == 42 ? 42 | 1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := func() Compilation { return New().WithSource("spelled.oak", tc.source) }
+			if _, err := comp().WithCodegenChecks().Check().Get(); err != nil {
+				t.Fatalf("a check for vet: %v", err)
+			}
+			checkOnEveryLane(t, "spelled_binding", comp, 42, false)
 		})
 	}
 }

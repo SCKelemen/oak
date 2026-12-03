@@ -342,7 +342,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0301` | `typechecker.CodeGADTResultInvalid` | A constructor result does not name the enclosing ADT with the declared number of indices. | §5, `30-adts-patterns.md` §9 |
 | `OAK-T0302` | `typechecker.CodeGADTResultMismatch` | The result equations of a constructor cannot inhabit the expected indexed ADT application. | §5 |
 | `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage. For the compiled lanes: a function declared inside a body reads a binding of the function around it, or a literal reads such a binding that holds a function value. | `60-effects-allocation.md` §11, `90-backend.md` §5b |
-| `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant: an error for the compiled lanes, which run no initializer at load, and a warning of a check that generates no code. | `60-effects-allocation.md` §10a, `90-backend.md` §5b |
+| `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant: an error for the compiled lanes, which run no initializer at load, and a warning of a check that generates no code. For the compiled lanes also: a top-level binding without a written type whose type they have no width for, `k := 42` (`90-backend.md` §5b, §6a). | `60-effects-allocation.md` §10a, `90-backend.md` §5b |
 | `OAK-T0502` | `typechecker.CodeMeasuredConstant` | A measured constant is malformed: a range that is not an integer type's, a pinned value outside it, or an assignment to it. | `60-effects-allocation.md` §10b |
 | `OAK-T0601` | `typechecker.CodeEqualityUndefined` | `==` or `!=` on a type without an equality. | `30-adts-patterns.md` §14.1 |
 | `OAK-T0602` | `typechecker.CodeRefinementShape` | A refinement declaration is outside the shape: a base that is not a machine integer, or a predicate that is not `Bool`. | `20-types.md` §12 |
@@ -1210,13 +1210,15 @@ Nine things were left by the changes of 2026-12-01 to 2026-12-03 in which
 `oak vet` accepted a program a build refused, a message showed a spelling
 or a place of the compiler's, or an analysis charged a declaration no
 checker typed (requests note, D48). No code is new. Three diagnostics
-print another code, two are errors where they were warnings or accepted,
+print another code, four are errors where they were warnings or accepted,
 and the rest are programs that build, or are accepted, where they were
 refused.
 
 | Was | Is | Condition |
 | --- | --- | --- |
 | a warning `OAK-T0501` of `oak vet`, which accepted the program; `OAK-T0501` from the code generator in a build, at a line of no file | `OAK-T0501`, for the compiled lanes, in the `values` phase | A top-level binding whose initializer is no compile-time constant: a read of a binding declared later, a call, an intrinsic, a variant of a sum type (`60-effects-allocation.md` §10a, `90-backend.md` §5b). `oak vet` and every build print one diagnostic, at the binding, in its file, naming it as the program wrote it, once the other gates have passed. A check that generates no code keeps the warning. |
+| accepted by `oak vet`, with no warning; `OAK-T0501` from the code generator in a build | `OAK-T0501`, for the compiled lanes, in the `values` phase | A top-level binding whose initializer applies an operator the program binds to a function, over constants: `c: Vec = p + q` with `operator(+) add` (`10-syntax.md` §14). The judgment of a constant read it as arithmetic. A check that generates no code reports the warning it reports for any initializer that is no constant, where it reported nothing. |
+| accepted by `oak vet`, with no warning; `OAK-T0501` from the code generator in a build | `OAK-T0501`, for the compiled lanes, in the `values` phase | A top-level binding without a written type whose type is `int`, `k := 42` (`90-backend.md` §5b, §6a). The message is the code generator's, `global k needs a type annotation for static storage`. A check that generates no code reports nothing, as it did. |
 | accepted | `OAK-T1003` | A local, or a parameter of a function declared in a body, that repeats a name in scope, in a function with an early return above it (`10-syntax.md` §2e). Every lane built the program; without the return it was `OAK-T1003`. |
 | `OAK-M0107` | `OAK-M0116` | A nested module under the name of a compiler-known library, `module arm64 { ... }` (`83-modules.md` §3.5). The message was that of an import alias the program did not write. An alias the program writes keeps `OAK-M0107`. |
 | `OAK-T0000` | `OAK-T1001` | A uniform call whose label names no function, `v.norm()` (`10-syntax.md` §13). Under a declaration that takes the name of a compiler-known library, `arm64.rev32(x)` with a record type `arm64`, a note says that the call is not the library's (`92-ffi.md` §2). |
