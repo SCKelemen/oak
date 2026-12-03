@@ -693,6 +693,9 @@ func vecOverArray(sp span, member string) error {
 	if sp.array != nil {
 		return unsupported("simd.%s through a view of an owned array at an index that is not a literal inside it", member)
 	}
+	if sp.overArray {
+		return unsupported("simd.%s through a part of a view of an owned array", member)
+	}
 	return nil
 }
 

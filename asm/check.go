@@ -948,6 +948,31 @@ func (f *spanFact) dropLen(n int) {
 	f.settlePrimary()
 }
 
+// lengthBeside is the register the span's length is read from once reg is
+// written: the primary, or, where the primary is reg itself, the lowest of
+// the others that hold the length (the primary settlePrimary then picks),
+// and the primary where there is no other. Every register of lenRegs holds
+// the one length, so a fact stated against any of them states it against
+// the length. The slack idiom `sub wT, wL, #k` over a derived span meets
+// this: the count was compared in a scratch register, the primary, and
+// copied to the span's home; the scratch register is then free and is the
+// one the difference is written to.
+func (f *spanFact) lengthBeside(reg int) int {
+	if f.lenReg != reg {
+		return f.lenReg
+	}
+	other := -1
+	for n := range f.lenRegs {
+		if n != reg && (other < 0 || n < other) {
+			other = n
+		}
+	}
+	if other < 0 {
+		return f.lenReg
+	}
+	return other
+}
+
 // settlePrimary keeps the primary a register of lenRegs: where it is one
 // it stays, and otherwise it is the lowest of them, -1 for none.
 func (f *spanFact) settlePrimary() {
@@ -2418,7 +2443,7 @@ func (c *checker) instruction(instr Instruction) bool {
 				if instr.Mnemonic == "sub" {
 					for _, fact := range c.spans {
 						if fact.holdsLen(src.Num) {
-							slack = &slackFact{len: fact.lenReg, k: k.Value}
+							slack = &slackFact{len: fact.lengthBeside(dest.Num), k: k.Value}
 							break
 						}
 					}
@@ -2877,6 +2902,23 @@ func (c *checker) deriveSpan(instr Instruction, dest Register, regs []Register) 
 		}
 		if primary < 0 {
 			return
+		}
+		// One length. Each such wN is a count the guards admit, and two of
+		// them may hold different counts: read as registers of one length,
+		// a proof of four elements against the larger and a slack
+		// difference of the smaller (which wraps) admitted sixteen bytes
+		// at any index. The derived span's length is the primary's count;
+		// another register stays beside it only where both hold one known
+		// constant. A copy made after the derivation joins as any length
+		// copy does.
+		for n := range lens {
+			if n == primary {
+				continue
+			}
+			k, isConst := c.constFacts[n]
+			if kp, primaryConst := c.constFacts[primary]; !isConst || !primaryConst || k != kp {
+				delete(lens, n)
+			}
 		}
 		derived := &spanFact{lenReg: primary, elem: fact.elem, writable: fact.writable, record: fact.record, lenRegs: lens}
 		// A count register holding a constant is the derived span's exact

@@ -7,9 +7,3 @@
 # the suite. By hand; a repair takes its lines out.
 #
 # member	lane	what the lane does	finding
-simd.load_f32x4-part	native	the native build refused the program: the checker refuses the lowering of op:	native-refuses-a-vector-load-through-a-part-of-a-view
-simd.load_f64x2-part	native	the native build refused the program: the checker refuses the lowering of op:	native-refuses-a-vector-load-through-a-part-of-a-view
-simd.load_u16x8-part	native	the native build refused the program: the checker refuses the lowering of op:	native-refuses-a-vector-load-through-a-part-of-a-view
-simd.load_u32x4-part	native	the native build refused the program: the checker refuses the lowering of op:	native-refuses-a-vector-load-through-a-part-of-a-view
-simd.load_u64x2-part	native	the native build refused the program: the checker refuses the lowering of op:	native-refuses-a-vector-load-through-a-part-of-a-view
-simd.load_u8x16-part	native	the native build refused the program: the checker refuses the lowering of op:	native-refuses-a-vector-load-through-a-part-of-a-view
