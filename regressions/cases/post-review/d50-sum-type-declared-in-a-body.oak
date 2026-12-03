@@ -1,0 +1,19 @@
+// A sum type declared inside a body, with a value made by its variant
+// alone, so that nothing but the declaration spells the type's name. The
+// interpreter runs the body and `oak prove` decides the theorem; a
+// compilation that generates code refuses the declaration (OAK-C0303,
+// docs/spec/90-backend.md section 5b). Found after the review: the program
+// passed `oak vet` and ended the code generator in a panic (OAK-I0001).
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-C0303
+// prove: decided gives
+probe: (): u32 {
+  S: type = | A | B: u32
+  s := .B(42)
+  s ? | .A => u32(0) | .B(v) => v
+}
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())

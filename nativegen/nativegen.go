@@ -123,6 +123,13 @@ type span struct {
 	// constant guard — since the pair's base register carries a frame
 	// address the checker forgets at the first call, not a span fact.
 	array *arrayLocal
+	// overArray: a part of a view or span of an owned array that is not a
+	// fixed subrange of the frame (`subslice(view(&buf), s, n)` with a
+	// start or count that is no literal, or over an array addressed
+	// through a register). Its base is derived from the array's address,
+	// a region to the checker and not a span, so a vector access through
+	// it has no form the checker admits (vecOverArray).
+	overArray bool
 }
 
 // spanTypeOf reads a span or view type of scalar or record elements.
@@ -5415,7 +5422,7 @@ func (g *generator) lowerSpanDeclaration(s *ast.VariableDeclaration, target span
 		g.emit("mov", xr(baseReg), xr(value.baseReg))
 		g.emit("mov", wr(lenReg), wr(value.lenReg))
 	}
-	local := span{elem: target.elem, elemLayout: target.elemLayout, writable: target.writable, baseReg: baseReg, lenReg: lenReg, argBase: -1, argLen: -1, array: value.array, frameLen: value.frameLen}
+	local := span{elem: target.elem, elemLayout: target.elemLayout, writable: target.writable, baseReg: baseReg, lenReg: lenReg, argBase: -1, argLen: -1, array: value.array, frameLen: value.frameLen, overArray: value.overArray}
 	delete(g.slots, s.Name.Value)
 	delete(g.types, s.Name.Value)
 	delete(g.regs, s.Name.Value)
@@ -5550,6 +5557,7 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 			out.array, out.frameLen = part, part.length
 			return out, false, nil
 		}
+		out.overArray = src.array != nil || src.overArray
 		start, err := g.expr(call.Arguments[1], &u32)
 		if err != nil {
 			return span{}, false, err

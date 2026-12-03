@@ -1,0 +1,30 @@
+// A method declared inside a body under the name of a method the package
+// declares for the same receiver. The checker binds the body's method in
+// the body's scope, and the interpreter calls it there, as it calls a
+// function a body declares under the name of a function of the package
+// (docs/spec/10-syntax.md section 3). The C backend wrote the call as a
+// call of the package's function. Whether a body may declare a method is
+// not settled, so a compilation that generates code refuses the body's
+// method where it is declared (OAK-C0304, docs/spec/90-backend.md section
+// 13), and no build calls another method than the one `oak prove` calls.
+// The theorem holds whichever of the two the call means. Found after the
+// review: the program passed `oak vet`, built, and returned 80 where `oak
+// prove` decided `f() == 2`: a theorem decided that the built program
+// contradicts.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-C0304
+// prove: decided one_of_the_two
+S: type = | A | B: u32
+
+fn (v: S) get() -> u32 = u32(40)
+
+f: (): u32 {
+  fn (v: S) get() -> u32 = u32(2)
+  s: S = .A
+  s.get()
+}
+
+one_of_the_two: theorem () { f() == u32(2) || f() == u32(40) }
+
+main: (): i32 = i32_bits_u32(f() + u32(40))

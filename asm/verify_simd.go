@@ -475,7 +475,9 @@ func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, 
 		if k > 0 {
 			at = binaryTerm("add", index, constTerm(uint64(k), 32))
 		}
-		lo.writes = appendWrite(lo.writes, root, at, truncate(lane, bits), lo.path)
+		// A derived span writes its root at start + i, as an element
+		// assignment does: the log is the root's.
+		lo.writes = appendWrite(lo.writes, root, lo.spanIndex(ident.Value, at), truncate(lane, bits), lo.path)
 	}
 	return true, "", true
 }

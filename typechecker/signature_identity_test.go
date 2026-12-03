@@ -40,7 +40,8 @@ func TestSignatureObligationsRequireIdentity(t *testing.T) {
 				t.Run(c.name+"/"+w.name+map[bool]string{false: "/value", true: "/shared"}[shared], func(t *testing.T) {
 					tc := setupTypeChecker("")
 					tc.env.SetType("Actual", w.wrap(c.got))
-					tc.env.SetType("Expected", w.wrap(c.want))
+					// The signature writes the name of a type.
+					tc.env.SetTypeName("Expected", w.wrap(c.want))
 					node := &ast.Identifier{Value: "Expected"}
 					tc.CheckSignatureObligations([]SignatureObligation{{Internal: "Actual", Member: "member", Type: node, Node: node, TypeMember: shared}})
 					if accepted := len(tc.Errors()) == 0; accepted != c.accept {

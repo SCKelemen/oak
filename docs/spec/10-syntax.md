@@ -467,6 +467,14 @@ block (`92-ffi.md` §2.3). A generic function does not hold a declaration
 yet (`OAK-T1007`, `20-types.md` §11.2). Whether the grammar keeps the form,
 beside a function literal bound to a local, is not settled.
 
+This section is about functions. The parser reads a declaration of a type
+and of a method wherever it reads a statement, and whether a body may
+hold either is **not settled**: the checker takes them, a session and
+`oak prove` run them, and the compiled lanes refuse a type of a body that
+the program names (`OAK-C0303`) and a method of a body that a call names
+(`OAK-C0304`), since the C backend has no place for either
+(`90-backend.md` §5b).
+
 A name in the body of a function declared inside a body means what it
 meant where the function is declared: a declaration of the body that
 stands before the function, and else the package's. What the body declares
@@ -950,6 +958,16 @@ names no type, and its value, an anonymous record, is one the compiled
 lanes do not lay out (`90-backend.md` §5b); a value that is dropped needs
 no layout, so they evaluate the fields and lay nothing out.
 
+**Not settled:** braces that hold one declaration without a value,
+`{ q: u32 }`. By the rule above they are record syntax, a name and a colon
+and then the closing brace before any `=`, and the field's value is the
+name of a type. The checker reads such a field as the type, which is how a
+session shows a shape, and no compiled lane has a value for it, so a
+compilation that generates code refuses the field (`OAK-T1001`,
+`90-backend.md` §5b). As a block the braces would declare `q`. Which of
+the two the form is, and what the name of a type means where a value
+stands, is not decided.
+
 ## 5. Separators
 
 Commas delimit elements inside data/parameter/type argument lists:
@@ -1140,7 +1158,9 @@ Oak admits the left-associative pipeline operator `|>`. `value |> f` is equivale
 
 A leading-dot lowercase identifier is a structurally polymorphic field accessor: `.name(record)` is equivalent to `record.name`, and `record |> .name` selects `record.name`. Leading-dot uppercase identifiers remain inferred ADT constructors (`.Ok`, `.Some(value)`). The accessor requires exactly one argument and works for every record or struct whose type guarantees that field; it captures no environment and causes no record boxing.
 
-An accessor is also a first-class function when a concrete unary function type supplies its layout: `getter: (Person) -> string = .name` and `map(.name, people)` specialize `.name` to the selected struct at that use site. Generic-call inference first learns the record type from the other arguments, then learns the accessor result from that record's field. A bare inferred binding such as `getter := .name` is rejected because it supplies no concrete layout. Native lowering uses a typed static field-projection function and an ordinary function pointer; it introduces no closure environment, dispatch table, allocation, or boxing.
+An accessor is also a first-class function when a concrete unary function type supplies its layout: `getter: (Person) -> string = .name` and `map(.name, people)` specialize `.name` to the selected struct at that use site. Generic-call inference first learns the record type from the other arguments, then learns the accessor result from that record's field. A bare inferred binding such as `getter := .name` is rejected because it supplies no concrete layout (`OAK-T1005`). Native lowering uses a typed static field-projection function and an ordinary function pointer; it introduces no closure environment, dispatch table, allocation, or boxing.
+
+**Not settled:** an accessor that no position types and that is no such binding: one evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), one a match inspects, and a binding inferred from an array of accessors. The interpreter has a value for the accessor, so a session and `oak prove` run these. The compiled lanes have no function to lower it to and refuse it (`OAK-T1005`, `90-backend.md` §5b). Whether the rule of the binding holds for them on every command is not decided.
 
 ## 13. Uniform call syntax
 
@@ -1213,6 +1233,18 @@ in the C compiler; they refuse the shape as the index it is written as
 (`OAK-T1104`, `90-backend.md` §5b). A name in brackets that is no method
 of the type is an index for every command, and is refused where the value
 cannot be indexed.
+
+Three declarations with a receiver are **not settled** either. This
+section resolves a method call for a value of a declared sum type, and
+says nothing of a method declared for another type, `fn (v: []u8)
+total()`, which no call can name; of a method that declares a type
+parameter; or of a method declared inside a body, which the checker binds
+in the body's scope, where it hides the method the package declares for
+the receiver as a function declared in a body hides a function (§3). The
+checker takes all three, and a session and `oak prove` call the body's
+method. The compiled lanes have no function for them and refuse them
+where they are declared (`OAK-C0304`, `90-backend.md` §5b and §13): the
+first and the second always, the third when a call names it.
 ## 14. Operator definitions
 
 An `operator(SYM)` marker before a function declaration binds the symbol

@@ -1,0 +1,11 @@
+// A type declared inside a body that the program names. The checker
+// declares it where the statement stands and the interpreter runs the
+// body; the C backend emits the types of a package ahead of its functions
+// and has no place for this one (docs/spec/90-backend.md section 5b), so a
+// compilation that generates code refuses the declaration with the other
+// types it cannot lay out.
+main: (): i32 {
+  Point: type = struct { x: u32, y: u32 }
+  p: Point = Point { x: 40, y: 2 }
+  i32_bits_u32(p.x + p.y)
+}

@@ -372,7 +372,7 @@ func (tc *TypeChecker) parameterTypeAt(written ast.Expression, paramSet map[stri
 				determined = false
 				return
 			}
-			env.SetType(t.Value, bound)
+			env.SetTypeName(t.Value, bound)
 		case *ast.FunctionTypeExpression:
 			for _, parameter := range t.Parameters {
 				read(parameter)
