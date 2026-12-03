@@ -346,8 +346,14 @@ func targetWidthName(name string) bool {
 	return name == "uint" || name == "uptr" || name == "ptr"
 }
 
-// integerConstant spells a folded integer as a C constant of the type.
+// integerConstant spells a folded integer as a C constant of the type. A
+// u64 of 2^63 or more is held by the interpreter as its 64 bits, and is
+// written with its own digits; a u128 that the interpreter holds as an
+// integer is one that fits 64 bits, and is written the same way.
 func integerConstant(cType string, value int64) string {
+	if value < 0 && (cType == "u64" || cType == "u128") {
+		return fmt.Sprintf("((%s)(%dULL))", cType, uint64(value))
+	}
 	if value == math.MinInt64 {
 		return fmt.Sprintf("((%s)(-9223372036854775807LL - 1))", cType)
 	}

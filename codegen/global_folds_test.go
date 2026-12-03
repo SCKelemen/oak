@@ -111,7 +111,11 @@ func TestAConstantInitializerIsWrittenAsTheValueTheLanguageGivesIt(t *testing.T)
 		// The names whose width is the target's: an operator is recorded
 		// at that width, and a read of an int is written with C's own.
 		{"a sum at uint", "a: uint = 4294967295\nx: uint = a + 1\n", "x", "((u32)(0))"},
-		{"a complement at uptr", "a: uptr = 0\nx: uptr = ^a\n", "x", "((u64)(-1))"},
+		{"a complement at uptr", "a: uptr = 0\nx: uptr = ^a\n", "x", "((u64)(18446744073709551615ULL))"},
+		// An unsigned value of 2^63 or more is written with its digits.
+		{"a read of the last u64", "a: u64 = 18446744073709551615\nx: u64 = a\n", "x", "((u64)(18446744073709551615ULL))"},
+		{"a u64 sum of 2^63", "x: u64 = u64(9223372036854775807) + u64(1)\n", "x", "((u64)(9223372036854775808ULL))"},
+		{"the least i64", "x: i64 = i64(-9223372036854775807) - i64(1)\n", "x", "((i64)(-9223372036854775807LL - 1))"},
 		{"a read of an int", "a: int = 7\nx: int = a\n", "x", "((int)(7))"},
 		{"a read of a byte", "a: byte = 200\nx: byte = a\n", "x", "((u8)(200))"},
 		{"a constructor of a rune", "x: rune = rune(65)\n", "x", "((u32)(65))"},
