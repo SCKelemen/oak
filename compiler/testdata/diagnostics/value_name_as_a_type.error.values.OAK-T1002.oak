@@ -1,0 +1,10 @@
+// The name of a binding stands where a type is written. The checker reads
+// the type of the value, and a session and `oak prove` run the program
+// with it; a build spelled the annotation as the program wrote it, a type
+// its C does not declare (docs/spec/90-backend.md section 5b). A
+// compilation that generates code refuses the name before C emission.
+main: (): i32 {
+  width: u32 = 40
+  total: width = 2
+  i32_bits_u32(width + total)
+}

@@ -959,6 +959,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			layouts := append(checkSelfNamedTypes(tree.Root), checkTypeSizes(tree.Root, tc, comp.options.Target)...)
 			layouts = append(layouts, checkRecordLayouts(tree.Root, tc)...)
 			layouts = append(layouts, checkArrayLengths(tree.Root, tc)...)
+			// And a type that a body declares and the program names
+			// (compiler/body_types.go, docs/spec/90-backend.md section
+			// 5b): the C backend emits the types of a package ahead of
+			// its functions and has no place for one of a body.
+			layouts = append(layouts, checkBodyTypes(tree.Root, tc)...)
 			if err := comp.gate("layout", layouts, tree.Modules); err != nil {
 				return nil, err
 			}

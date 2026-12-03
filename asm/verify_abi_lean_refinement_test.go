@@ -86,8 +86,8 @@ func TestAssemblerCallStateAcrossRegisterClasses(t *testing.T) {
 	for _, arch := range []string{ArchArm64, ArchRV64} {
 		t.Run(arch, func(t *testing.T) {
 			s := &symbolicState{
-				arch: arch,
-				regs: map[int]*term{},
+				arch:  arch,
+				regs:  map[int]*term{},
 				fregs: map[int]*term{},
 				vregs: map[int]vecValue{},
 				rvcfg: &rvVectorConfigVerify{lanes: 4, bits: 32},
@@ -152,7 +152,7 @@ func TestAssemblerCallStateJoinDropsOneSidedCallerFacts(t *testing.T) {
 				arch: arch,
 				regs: map[int]*term{},
 				fregs: map[int]*term{
-					8: constTerm(8, 64),
+					8:  constTerm(8, 64),
 					10: constTerm(10, 64),
 				},
 				vregs: map[int]vecValue{

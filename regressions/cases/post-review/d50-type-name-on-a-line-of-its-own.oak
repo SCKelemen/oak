@@ -1,0 +1,24 @@
+// The name of a declared type on a line of its own stands where a value is
+// evaluated. The checker binds a record's name to the type, and a command
+// that generates no code takes the name and evaluates it to nothing, so
+// `oak prove` decides the theorem. No compiled lane has a value for the
+// name of a type, and what the name means there is not settled, so a
+// compilation that generates code refuses it where it is written
+// (OAK-T1001, docs/spec/90-backend.md section 5b). Found after the review:
+// the program passed `oak vet` and stopped in the C compiler on
+// `(void)( P )`, an identifier its C never declared.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-T1001
+// prove: decided gives
+P: type = { n: u32 }
+
+probe: (): u32 {
+  x: u32 = 42
+  P
+  x
+}
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())
