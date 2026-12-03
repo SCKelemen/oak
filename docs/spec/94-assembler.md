@@ -3069,6 +3069,16 @@ through a derived span (its verdicts did not move). The verdict cache
 namespace moves (28). `TestE2ENativeVectorStoreThroughASubsliceLocal`
 (`compiler/e2e_native_vector_view_test.go`).
 
+**A part of a view of an array (2026-12-03; `nativegen/nativegen.go`,
+`span.overArray`; `nativegen/simd.go`, `vecOverArray`).** A `subslice` of
+a view or span of an owned array that is not a fixed subrange of the
+frame has a base derived from the array's address: a region to the
+checker, as the view's own base is. A vector access through it has no
+form the checker admits, and the lane gives the function up as it does
+for the view itself: a kernel expanded at a call that passes
+`view(&arr)` and takes a part of it is called instead. The kernel's own
+body, over its span parameter, is the derived span above and is lowered.
+
 All seven now go through one function, which answers only for a call
 that carries the checker's record (`ast.CallLibrary`). There is no
 condition on whether the tree was checked: a call without the record is
