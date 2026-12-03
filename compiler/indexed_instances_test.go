@@ -231,6 +231,12 @@ func holdMarksToTheChecker(t *testing.T, compile func(main string) Compilation, 
 			payload := ""
 			if variant.Payload != nil {
 				payload = modules.DemangleText(model.TypeChecker.SourceSpellingOfTypeExpression(variant.Payload))
+				// A construction is checked against the payload the
+				// variant's result gives, which is not always the one
+				// the instance lays out (OAK-T0304).
+				if checked, has := model.TypeChecker.VariantPayload(instance.symbol, variant.Name.Value); has {
+					payload = modules.DemangleText(model.TypeChecker.SourceSpelling(checked))
+				}
 			}
 			payloads = append(payloads, payload)
 		}
@@ -344,9 +350,11 @@ func TestInstanceMarksOfTheCorpusAreTheCheckersAnswers(t *testing.T) {
 		})
 	}
 	// Two programs of the differential declare one and pass the check
-	// (a third is refused for a match that is not exhaustive); the cases
-	// of the corpus add to them.
-	if programs < 2 || instances < 2 {
+	// (a third is refused for a match that is not exhaustive), and 38
+	// of the corpus's D54 cases do: the six whose storage has no value
+	// are refused, and the four whose payload a compiled lane cannot
+	// lay out are held here, where no code is generated.
+	if programs < 40 || instances < 40 {
 		t.Errorf("%d programs with %d instances of indexed sum types were held, of %d files that declare one", programs, instances, len(paths))
 	}
 }
