@@ -351,6 +351,21 @@ lowers the operation by itself and checks the lowered body against the Oak
 body. A body the check refuses is left out of the program, and the
 operation is recorded as refused.
 
+**The census reads the native lane's programs.** `ValuePrograms`
+(`../values_native.go`) makes the program of each part as the native lane
+is first given it, with every operation of the part, from
+`operations.tsv`, the rows of the recorded seed and the inputs of the
+ledger; `TestValuePrograms` (no compiler executable) holds it to the
+parts `TestValues` makes. The census of instruction forms lowers those
+programs and lists the forms the builtin operations emit that its other
+lists do not hold (`asm/census/README.md`, "The builtin operations"). It
+holds what it lowers to the native lane's entries of `coverage.tsv`: an
+operation without an entry whose body the lane does not lower, and one
+recorded as `left-to-c` whose body it lowers, fail its `TestValues`. So
+when the native backend learns an operation, or leaves one, the change is
+recorded here first ("When a line changes") and the census's lists
+follow.
+
 **The `wasip1` lane** is the same C compiled by another C compiler for a
 32-bit target. It needs Zig, which compiles against wasi-libc, and a Node
 that starts, which is the engine `tools/lanes` runs Wasm with; without
