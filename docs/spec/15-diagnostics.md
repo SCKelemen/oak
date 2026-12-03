@@ -1212,13 +1212,17 @@ the checker held it to the range of `int` only where an operator passed
 `int` down to it. Elsewhere the lanes read it at widths of their own: the
 program that exits with 42 where `4294967295 > 0` holds exited with 42
 built through C and with 7 built natively, with the theorem decided
-(requests note, D53). No code is new.
+(requests note, D53). The type a context gives a literal stays the
+literal's as well: the rewrite that removes identity operators took the
+context of a literal away, and a build refused programs that `oak vet`
+accepts. No code is new.
 
 | Was | Is | Condition |
 | --- | --- | --- |
 | accepted | `OAK-T1501` | A literal that `int` does not hold where the checker gives it the type `int` for want of a context: the first operand of a comparison between literals, wherever it stands (a body, an assertion, a theorem, an operand of `&&`), a literal under a minus (the negated value is what must fit: `-2147483648` is an `int`), the initializer of an inferred binding, an element of an inferred list, an arm of an inferred conditional, an operand of `assert_eq` or `assert_ne` beside an `int`, a discarded value, an argument of a method whose parameter is an `int`. The diagnostic stands at the literal and says `literal 4294967295 does not fit in type int`, as it did under an arithmetic operator. A literal that a context types in the end is held to that type, as it was. |
 | `OAK-R0302` | `OAK-T1501` | A claim over a negated literal past the range of `int` that nothing gives a type, `static_assert(-4294967295 < 0)`. It was a claim that cannot be decided, a negation with two values (`40-records.md` §6b). |
 | `OAK-T0501`, for the compiled lanes | `OAK-T1501` | A top-level binding without a written type whose literal `int` does not hold, `k := 4294967295`: the checker's refusal comes before the last gate's, which asks for a type annotation (`90-backend.md` §5b). |
+| accepted by `oak vet`; `OAK-T1501` or `OAK-T1103` in a build, under `optimizer failed` | accepted | An identity operator (`+ 0`, `- 0`, `* 1`, `/ 1`, `\| 0`, `^ 0`, a shift by zero) whose other operand takes its type from the zero or the one: `-(0 + 1)` beside a `u8`, `(u32(0) \| ^4294967294) == u32(1)`, `u64(1) * 4294967295 == u64(0) + 4294967295`, `y := u64(0) + 5` followed by `y > u64(1)`. The rewrite that removes identities kept the operand and removed what typed it, and the check of the rewritten program read a negated literal, a complement of an `int`, a literal held to `int`, a binding that is an `int`. The identity is left as written (`25-type-inference.md` §3a). |
 
 ### 2026-12-03: a constant initializer that has no value
 

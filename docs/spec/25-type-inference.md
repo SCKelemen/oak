@@ -167,6 +167,18 @@ lane, with a warning of the C compiler
 literal without context has is road map decision Q4; both of its answers
 refuse these programs, and the range follows the answer.
 
+The type a context gives a literal is the literal's in every later phase,
+and no rewrite of the checked program takes the context away. The rewrite
+that removes identity operators (`x + 0`, `x * 1`: `90-backend.md`, the
+table of source rules) leaves one whose other operand is typed by the zero
+or the one: `u64(0) + 4294967295` and `-(0 + 1)` beside a `u8` stay as they
+are written. Until 2026-12-03 it kept the literal and removed what typed
+it, and the check a build makes of the rewritten program refused, as
+`optimizer failed`, programs `oak vet` accepts: `-(0 + 1)` beside a `u8`
+(`literal -1 does not fit in type u8`), `(u32(0) | ^4294967294) == u32(1)`,
+`u64(1) * 4294967295 == u64(0) + 4294967295`, and `y := u64(0) + 5`
+followed by `y > u64(1)`.
+
 Formally: literal typing is a checked coercion at elaboration time, not a
 subtyping rule. The elaborated program contains only precisely typed
 constants, so later phases (lowering, the C backend, and the machine-integer
