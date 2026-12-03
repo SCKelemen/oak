@@ -1,0 +1,27 @@
+// The twin of d42-intrinsic-above-a-later-function-of-the-body: the same
+// program with the body's function spelled `sum`, a name no intrinsic
+// has. A function under another name is the same program: `use` calls the
+// intrinsic, `f` returns 1.0, and `main` returns 42, as it did on every
+// lane before, with the theorem that says 1.0 decided and the one that
+// says 3.0 refuted.
+// finding: library-language-requests-2026-11 D42
+// roadmap: A3, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided calls_the_intrinsic
+// prove: refuted calls_the_later_function
+f: (): f64 {
+  use: (a: f64, b: f64): f64 = min(a, b)
+  sum: (a: f64, b: f64): f64 = a + b
+  use(1.0, 2.0)
+}
+
+calls_the_intrinsic: theorem () { f() == 1.0 }
+
+calls_the_later_function: theorem () { f() == 3.0 }
+
+main: (): i32 {
+  f() == 1.0 ? 42 | 3
+}

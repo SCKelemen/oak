@@ -1,0 +1,23 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `twice[T]` at `u32` calls `same[T]` at `u32` twice and returns its
+// argument, so `f()` is 1, though the body declares functions under both
+// instances' flat spellings, `same_u32` and `twice_u32`. A reading that
+// calls an instance by that spelling where the call stands calls the body's
+// `twice_u32`, gets 1001, and refutes this.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/instance-symbols/cells/function-instance--a-generic-function-that-calls-another-and-a-function-of-the-body.oak
+same[T]: (x: T): T = x
+
+twice[T]: (x: T): T = same(same(x))
+
+f: (): u32 {
+  same_u32: (x: u32): u32 = x + u32(100)
+  twice_u32: (x: u32): u32 = x + u32(1000)
+  twice(u32(1))
+}
+
+means: theorem () { f() == u32(1) }

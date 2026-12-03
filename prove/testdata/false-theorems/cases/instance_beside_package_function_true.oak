@@ -1,0 +1,19 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `u8_trunc[T]` at `u32` gives 7, as its body says, and
+// `u8_trunc_u32` is the function the package declares under the name of a
+// builtin conversion (docs/spec/83-modules.md section 3.4), which gives
+// 101: `f()` is 108. A reading that takes the instance's call for the
+// conversion keeps the argument, 1, gets 102, and refutes this.
+// theorem: means
+// claim: true
+// go: decided
+// probe: fixes/probes/batch8/instance-symbols/cells/function-instance--a-function-of-the-package-spelled-like-a-conversion.oak
+u8_trunc[T]: (x: T): u32 = u32(7)
+
+u8_trunc_u32: (x: u32): u32 = x + u32(100)
+
+f: (): u32 = u8_trunc(u32(1)) + u8_trunc_u32(u32(1))
+
+means: theorem () { f() == u32(108) }

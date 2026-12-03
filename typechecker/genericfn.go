@@ -807,9 +807,10 @@ func (tc *TypeChecker) valueSatisfiesContract(ident *ast.Identifier, name string
 // declare such a name, and a single file that imports one is held to that
 // too (docs/spec/83-modules.md section 7). The generated spelling, which
 // an instance takes when a declaration owns its flat one, begins with
-// `__` and gets the name like the flat one: a single file that imports
-// nothing is not held to the reservation, and a function it declared in a
-// body under that spelling took the instance's call.
+// `__` and gets the name like the flat one: a file oak itself wrote is not
+// held to the reservation (compiler/reserved_names.go), and a function
+// declared in a body of a single file under that spelling took the
+// instance's call.
 func instanceSymbol(spelling string) string {
 	if spelling == "" || (spelling[0] >= '0' && spelling[0] <= '9') {
 		return spelling

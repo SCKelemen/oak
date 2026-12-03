@@ -1179,6 +1179,24 @@ primitive type is the binding of that name, at the binding's type
 | accepted | `OAK-T0902`, for the compiled lanes, in the `layout` phase | A type declared as its own name, `Overflow: type = Overflow`. The C compiler stopped on a typedef of the type to itself. The checker, a session and `oak prove` keep a program that declares it, as they did; what the form is, is not settled. |
 | accepted | `OAK-T1101` | A record literal's field whose value is a binding spelled like a primitive type, of a type the field does not take: `P { x: u8 }` with a parameter `u8: u64` and a field `x: u8`. The field was typed by the spelling, the built program kept the low eight bits of the value, and the interpreter left the field out. |
 | `OAK-T1101` | accepted | The same field with a binding spelled `i32` of the field's own type, which was `field x expects u32, got i32`. |
+### 2026-12-02: a return in a block statement, a statement that is a record
+
+`return e` leaves the function from anywhere in its body (`10-syntax.md`
+§2e), and a block statement is in the body. In a function that yields a
+value a return in one was refused, because the lowering left the block
+that held it a statement, whose value is `()`. For an unsafe block the
+lowering did more: it moved what follows the block into it, where the
+checker read it as unsafe code. A record literal that names no type and
+stands as a statement was written as C that does not compile. And the
+diagnostic of a body that ends without a value keeps its code and its
+words, and stands where the body ends.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T1101` | accepted | A `return` with a value in a bare block, an `order` block or an unsafe block of a function that yields a value: `function f: expected return type u32, got ()`, or `match arm: expected type u32, got ()` where the block stood in an arm. |
+| accepted | the code of the form, `OAK-F0107` for a foreign borrow | A form that is admitted only inside an unsafe block, written after an unsafe block that holds a return. The lowering had moved it into the block, and the program built and ran. |
+| accepted by `oak vet`, refused by the C compiler | accepted | A record literal that names no type, standing as a statement, `{ q: x }` on a line of its own. Its fields are evaluated in the order written (`10-syntax.md` §4c). |
+| `OAK-T1101` at the function's name, or at the opening of an arm | `OAK-T1101` where the body ends | A body, a function literal or an arm that yields `()` where a value is required. The diagnostic stands at the last statement, and at the block that a path leaves without a return. |
 
 ### 2026-12-01: a name means what is in scope where it is written
 

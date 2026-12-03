@@ -1,0 +1,36 @@
+// A return leaves the function from anywhere in its body
+// (docs/spec/10-syntax.md section 2e), and a bare block is in the body:
+// `far` returns 42 from two blocks deep, `near` returns from a block on one
+// path and goes on to its tail on the other, and the program exits 45.
+// Found after the review, by the twin of a program that puts a block
+// around the tail of a body: every lane said `function near: expected
+// return type u32, got ()` at the function's name. The lowering threaded
+// the rest of the body into the block and left the block a statement,
+// whose value is `()`.
+// finding: library-language-requests-2026-11 D40
+// roadmap: A13
+// probe: fixes/probes/batch8/twins-second/return_value_in_block.oak
+// frontend: accept
+// build: exit 45
+// sanitize: clean
+// prove: decided returns_from_blocks
+far: (x: u32): u32 {
+  {
+    {
+      return x + u32(1)
+    }
+  }
+}
+
+near: (x: u32): u32 {
+  y: u32 = u32(1)
+  {
+    x > u32(40) ? { return x + y }
+    y = y + u32(1)
+  }
+  y + u32(1)
+}
+
+returns_from_blocks: theorem () { far(u32(41)) == u32(42) && near(u32(41)) == u32(42) && near(u32(1)) == u32(3) }
+
+main: (): i32 = i32_bits_u32(far(u32(41)) + near(u32(1)))

@@ -1,0 +1,21 @@
+// An instance of a generic function is a function of its own: a call of the
+// generic function is a call of that instance, whatever else the instance's
+// flat spelling names where the call stands (docs/spec/20-types.md section
+// 11.2). `same` passed where a function of `u32` is wanted is the instance
+// at `u32`, which returns its argument, so `f()` is 2, though the body
+// declares a function under the instance's flat spelling, `same_u32`. A
+// reading that names the instance by that spelling where the value stands
+// passes the body's function, and gives 102, which is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/instance-symbols/cells/function-instance--the-name-of-the-instance-as-a-value.oak
+same[T]: (x: T): T = x
+
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+f: (): u32 {
+  same_u32: (x: u32): u32 = x + u32(100)
+  apply(same, u32(2))
+}
+
+means_the_other: theorem () { f() == u32(102) }

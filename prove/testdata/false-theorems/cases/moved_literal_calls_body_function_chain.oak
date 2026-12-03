@@ -1,0 +1,24 @@
+// A rewrite of the compiler keeps what a name means: where it lands an
+// identifier, the spelling finds the declaration it found in the source
+// (docs/spec/90-backend.md section 17). The literal captures `k` and is
+// lifted to a function of the package. It calls `twice`, which in the body
+// of `f` is the function the body declares, and that one calls the body's
+// `helper`: `twice(1)` is 6, and `f()` is 6 + 5 + 7, 18. A lift that leaves
+// the call as it is spelled has the lifted function call the package's
+// `twice`, for 1001, and gives 1013, which is what this claims.
+// theorem: means_the_other
+// go: refuted
+// probe: fixes/probes/batch8/moved-names/cells/closure-lift--a-function-declared-in-the-body-that-calls-another.oak
+apply: (g: (u32) -> u32, x: u32): u32 = g(x)
+
+helper: (x: u32): u32 = x + u32(100)
+twice: (x: u32): u32 = x + u32(1000)
+
+f: (): u32 {
+  k: u32 = 5
+  helper: (x: u32): u32 = x + u32(1)
+  twice: (x: u32): u32 = helper(helper(x)) * u32(2)
+  apply(fn(v: u32): u32 = twice(v) + k, u32(1)) + helper(u32(6))
+}
+
+means_the_other: theorem () { f() == u32(1013) }

@@ -267,6 +267,19 @@ func shadowCallableBinders(root *ast.Program) {
 // took a plain call of one spelled like a layout query for the query, body
 // or not, and wrote a marker, so the name is taken whatever the function's
 // body.
+//
+// A floating-point intrinsic is no builtin of that kind: it steps aside
+// for a binding of the program, and each stage that knows it asks its own
+// scope whether there is one (typechecker/call_builtins.go). The checker
+// and the backends ask where the call stands. The interpreter asks the
+// scope the call runs in, which holds what the body declared later too:
+// `use`, declared above a `min` of the body, ran that `min` there, where
+// every build ran the intrinsic, and `oak prove` decided a theorem the
+// built program contradicts. So a function declared in a body under an
+// intrinsic's name takes the internal spelling as well, from its
+// declaration on: above it the name is the intrinsic's for every stage,
+// and below it no stage has a binding of that spelling to ask about. A
+// function of the package under such a name keeps its spelling.
 func shadowFunctionsDeclaredInBodies(value reflect.Value) {
 	switch value.Kind() {
 	case reflect.Pointer, reflect.Interface:
@@ -276,7 +289,10 @@ func shadowFunctionsDeclaredInBodies(value reflect.Value) {
 		if block, isBlock := value.Interface().(*ast.BlockStatement); isBlock {
 			for i, stmt := range block.Statements {
 				declared, isFunction := stmt.(*ast.FunctionStatement)
-				if !isFunction || declared.Name == nil || declared.Receiver != nil || !calledLikeBuiltin(declared.Name.Value, false) {
+				if !isFunction || declared.Name == nil || declared.Receiver != nil {
+					continue
+				}
+				if !calledLikeBuiltin(declared.Name.Value, false) && !typechecker.FloatIntrinsicName(declared.Name.Value) {
 					continue
 				}
 				name, internal := declared.Name.Value, ast.BuiltinShadowName(declared.Name.Value)

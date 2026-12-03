@@ -146,7 +146,10 @@ statement. Nothing is added to the language: the generated
 theorems are the ones a programmer would write, produced so the
 preservation shape is never misspelled. The generation is a syntax
 rewrite on the parsed program (`Compilation.WithSyntaxRewrite`), so a
-build never sees it.
+build never sees it. Only the names are not a programmer's: `__` is a
+sequence no source may write (`83-modules.md` §7), so a file that
+declares `paid__base` itself is refused (`OAK-M0108`), alone or in a
+package, and no declaration of the program stands in for an obligation.
 
 ### 2b. Protocol liveness
 
@@ -1234,8 +1237,10 @@ concrete states and steps — no interpreter — with the fair-trap search of
 prover's tests use, every row's status the Go ladder's. The compiled
 witness runs from the shell too (`prove/solver/witness.oak`): with
 `--witness` the shell appends the generated obligations and a fresh driver
-for the enumerable domains to the original file, selects that driver with
-`oak build --entry`, runs the binary through `posix_spawn`, and folds
+for the enumerable domains to the original file, has the compiler build
+that file with `oak build --generated --entry` (the file spells the
+generated names, so it is built as a file `oak` wrote, `83-modules.md`
+§7), runs the binary through `posix_spawn`, and folds
 the exit status into the rows (`witnessed in the compiled program`, the
 failing theorem refuted, the skips named), so the compiler is the only
 Go on that path. The guard-exclusivity theorems of `112-protocols.md` §1
@@ -1243,8 +1248,11 @@ are generated and folded into their advisory rows the same way. Every
 row the Go command prints, the shell prints.
 The Go checker records which declarations the generator emitted. The Oak
 shell records the byte ranges of the generated obligations and guard pairs.
-A source theorem with a similar name retains its own claim and exit status.
-A collision with an actual generated name is a compilation error.
+A source cannot declare a theorem under such a name: the sequence `__` is
+reserved, in a file given alone as in a package (`83-modules.md` §7,
+`OAK-M0108`). The provers do not rest on that. A row is an obligation's by
+that record and never by its name, and a generated name that a declaration
+has taken is a compilation error.
 The compiled witness and certificate rungs check the base and step
 obligations of a protocol invariant. Its predicate can legitimately fail on
 an unreachable state.

@@ -3,6 +3,7 @@ package prove
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1005,7 +1006,10 @@ bad_inv__base: theorem () { true }
 bad_inv__step: theorem () { true }
 main: (): i32 = 0
 `
-		model, err := compiler.New().WithSource("fake_ind.oak", src).Check().Get()
+		if _, err := compiler.New().WithSource("fake_ind.oak", src).Check().Get(); err == nil || !strings.Contains(err.Error(), "OAK-M0108") {
+			t.Fatalf("check fake_ind.oak given alone: %v, want OAK-M0108 for the names it spells", err)
+		}
+		model, err := compiler.New().WithSource("fake_ind.oak", src).WithGeneratedSource().Check().Get()
 		if err != nil {
 			t.Fatalf("check fake_ind.oak: %v", err)
 		}
@@ -1037,18 +1041,40 @@ main: (): i32 = 0
 		}
 	})
 
-	// Sweep EVERY false case in the 356-case false-theorem battery through EmitWordNFCertificate.
+	// Sweep EVERY false case of the false-theorem battery that has a model through EmitWordNFCertificate.
 	t.Run("false_theorem_battery_wordnf_zero_accepts", func(t *testing.T) {
 		cases, err := provetest.LoadBattery(filepath.Join("..", filepath.FromSlash(provetest.BatteryDir)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		falseChecked := 0
+		falseChecked, withoutModel := 0, 0
 		for _, tc := range cases {
 			if tc.True {
 				continue
 			}
-			model, err := compiler.New().WithSyntaxRewrite(Obligations).WithSource("battery.oak", tc.Source).Check().Get()
+			comp := compiler.New().WithSyntaxRewrite(Obligations).WithSource("battery.oak", tc.Source)
+			if tc.Go == provetest.Rejected {
+				// The front end rejects the case with the diagnostic its header names (as the rejected
+				// helper of TestSoundnessFalseTheoremBattery requires), so the sweep reaches it as a file
+				// oak itself wrote (compiler.WithGeneratedSource).
+				var diagnostics *compiler.DiagnosticError
+				if _, err := comp.Check().Get(); !errors.As(err, &diagnostics) || !strings.Contains(err.Error(), tc.Detail) {
+					t.Fatalf("check %s: %v, want a diagnostic of the front end that contains %q", tc.Name, err, tc.Detail)
+				}
+				comp = comp.WithGeneratedSource()
+				// A case is rejected for something other than a reserved name where its header names
+				// another code than compiler.CodeReservedIdentifier: a type declared twice, a value of
+				// another type in a field. Such a case is rejected as a file oak wrote as well, with
+				// the diagnostic its header names. It has no model either way, so there is no
+				// theorem to certify, and the sweep counts it apart. A case whose header names the
+				// reserved identifier's code is never counted apart: generated source lifts that
+				// refusal, so the case has a model there, and the sweep fails below if it has none.
+				if _, err := comp.Check().Get(); tc.Detail != "" && tc.Detail != compiler.CodeReservedIdentifier && errors.As(err, &diagnostics) && strings.Contains(err.Error(), tc.Detail) {
+					withoutModel++
+					continue
+				}
+			}
+			model, err := comp.Check().Get()
 			if err != nil {
 				t.Fatalf("check %s: %v", tc.Name, err)
 			}
@@ -1060,6 +1086,7 @@ main: (): i32 = 0
 		if falseChecked < 150 {
 			t.Fatalf("expected >=150 false battery cases checked, got %d", falseChecked)
 		}
+		t.Logf("%d false cases swept; %d more are rejected for something other than a reserved name, as generated source too, and have no model", falseChecked, withoutModel)
 	})
 
 	// Positive verification: true ring, polynomial, bitwise, widening, and helper laws across u32/u64/u128/i32/i64.
