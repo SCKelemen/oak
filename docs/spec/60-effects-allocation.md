@@ -54,6 +54,20 @@ Rules, checked after specialization over the concrete call graph
   type checking. Callback arguments to methods obey the same row checks as
   arguments to free functions. Each specialization inherits the generic
   declaration’s `effects` and `forbids` clauses.
+- A template performs nothing. A generic function, and a function with an
+  extensible-record parameter (`40-records.md` §15), is never checked or
+  emitted as it is declared (`20-types.md` §11.2): what its declaration
+  calls is performed by a specialization, where one is made, and by
+  nothing where none is. A template of the package is gone from the
+  checked program. One declared inside a body stays there beside its
+  specializations, and the analysis does not read it: a specialization
+  that reads nothing of the body is a function of the program and a node
+  of the call graph, and one that reads the body is a function declared in
+  the body, read with it as any such function is. The declaration was read
+  with the body around it, by the spelling of what it calls, so a barrier
+  in a generic function that nothing instantiates made `effects { }` on
+  the function around it fail (`OAK-E0107`) for an effect no lane
+  performs.
 - A call of an operation of the language that the semantic IR gives an
   effect performs the class of that effect: a machine member of `arm64`
   (`arm64.mmio_write_rw_u64`, `arm64.write_hcr_el2`, `arm64.isb`) and an
@@ -510,13 +524,36 @@ initializer; a zero or null code pointer is not a function value
 - record and array literals of the above.
 
 Anything else — a call to an ordinary function, a read of a later or
-non-constant global, an intrinsic — is not constant. `OAK-T0501` warns at check time (script
-programs may still interpret such a binding, initializing it at load), the
-strict profile rejects it, and **C emission fails with `OAK-T0501` as an
-error** naming the global and its position. The generated C never runs a
-hidden global constructor, and the failure is Oak's diagnostic, never the
-C compiler's (ml finding F19). Runtime initialization is written at the top
-of `main`.
+non-constant global, an intrinsic, a variant of a sum type — is not
+constant, and is `OAK-T0501`, which is one of two things by what reads the
+program:
+
+- **For the compiled lanes it is an error**, at the binding, in the file
+  that declares it, naming the binding as the program wrote it and saying
+  which part of the initializer is no constant (`a` reads `b`, which is
+  declared after it). The compiled lanes run no initializer before `main`:
+  the generated C never runs a hidden global constructor. The refusal is
+  the checker's, for every compilation held to what the code generator
+  lowers (`90-backend.md` §5b), so `oak vet`, `oak build`, its `--emit-c`
+  and `--native` forms and `oak run` print the same lines, in the `values`
+  phase. It was a warning of the checker and an error of C emission: `oak
+  vet` accepted, with a warning, a program that every build refused.
+- **For a check that generates no code it is a warning**, a recorded
+  assumption: a session and `oak prove` interpret such a binding,
+  initializing it when they load the program, and the strict profile
+  rejects it. They load the bindings in the order of the file, so an
+  initializer that reads a later binding is not one they can run either:
+  the load stops there, and what such a program is to them is not settled.
+
+A constant initializer that the code generator cannot evaluate, a division
+by a constant that is zero, is refused where C is emitted (`OAK-T0501`, at
+the binding), and not yet by `oak vet`. The failure is Oak's diagnostic,
+never the C compiler's (ml finding F19). Runtime initialization is written
+at the top of `main`.
+
+Whether a variant whose payload is a constant should be a constant
+initializer, as a record literal of constants is, is not settled; the C
+backend has a designated initializer for one, and no lane emits it.
 
 ### 10b. Measured constants
 
