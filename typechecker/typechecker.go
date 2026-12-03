@@ -851,6 +851,9 @@ type TypeChecker struct {
 	functionTemplateRowRequirements map[string]map[string]*RecordType
 	// valueTypes serves the value-type judgment (value_types.go).
 	valueTypes valueTypeState
+	// methodLowering serves the judgment of the methods no compiled lane
+	// lowers (method_lowering.go).
+	methodLowering methodLoweringState
 }
 
 // Env returns the type environment (for use by borrow checker)
@@ -991,7 +994,7 @@ func (tc *TypeChecker) GetPtrSize() int {
 // addBuiltinTypeAliases adds builtin type aliases to the type environment
 func (tc *TypeChecker) addBuiltinTypeAliases() {
 	// byte is an alias for u8
-	tc.env.SetType("byte", &PrimitiveType{Name: "u8"})
+	tc.env.SetTypeName("byte", &PrimitiveType{Name: "u8"})
 }
 
 // Errors returns errors as strings for backward compatibility
@@ -2072,6 +2075,7 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 			case *ast.MatchExpression, *ast.BlockExpression:
 			default:
 				tc.requireDeterminedArguments(expr, "expression statement", result, nil)
+				tc.requireTypedAccessor(expr, "expression statement", result)
 			}
 		}
 		if info := tc.env.borrowMetadata(); info != nil && expr != nil && result != nil {
@@ -2243,6 +2247,8 @@ func (tc *TypeChecker) checkIdentifier(ident *ast.Identifier) Type {
 		tc.addCodedError(ident, CodeUndefinedName, "undefined variable: %s", ident.Value)
 		return nil
 	}
+	// The name of a type is no value for the compiled lanes (type_names.go).
+	tc.refuseTypeNameAsValue(ident, ident.Value, scheme, "a value is evaluated")
 	// Instantiate the scheme to get a fresh type, then overlay equations staged
 	// by enclosing transactions so sibling uses share one monomorphic view.
 	unifier := NewUnifier()
@@ -4342,7 +4348,11 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 		if key := fmt.Sprintf("%s::%s", adt.Name, member.Value); func() bool { _, declared := tc.env.Get(key); return declared }() {
 			// Record the resolution for the backend: the call stays in its
 			// dotted shape (the receiver is not an argument), and codegen
-			// lowers it to the method's C function.
+			// lowers it to the method's C function. A method that a body
+			// declares has none (method_lowering.go).
+			if scheme, bound := tc.env.Get(key); bound {
+				tc.refuseBodyMethodCall(scheme)
+			}
 			expr.ResolvedMethod = key
 			return tc.checkMethodCall(access.Left, member.Value, expr.Arguments)
 		}
@@ -4758,6 +4768,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	// No position types the value a match inspects: a constructor written
 	// there takes no instantiation (inferred_arguments.go).
 	tc.requireDeterminedArguments(expr.Scrutinee, "match scrutinee", scrutineeType, nil)
+	tc.requireTypedAccessor(expr.Scrutinee, "match scrutinee", scrutineeType)
 	// Record the scrutinee's concrete type for the backend
 	// (typechecker/mono.go): matches over Option[i32] dispatch on the
 	// monomorphized type; matches over binding locals resolve without
@@ -5231,6 +5242,10 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 				// This is a type annotation, not a value - parse as type
 				fieldType := tc.parseTypeExpression(fieldExpr)
 				if fieldType != nil {
+					// The literal is read as the shape it spells, which a
+					// session shows; a compiled lane has no value for the
+					// field (type_names.go).
+					tc.reportTypeNameAsValue(ident, ident.Value, "the value of a field is evaluated")
 					fields[name] = fieldType
 					continue
 				}
@@ -5739,7 +5754,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			}
 			if inferredType != nil {
 				if accessor, unresolved := inferredType.(*FieldAccessorType); unresolved {
-					tc.addError(stmt.Value, "field accessor .%s needs an explicit function type or a contextual function argument", accessor.Field)
+					tc.addCodedError(stmt.Value, CodeUndeterminedTypeParameter, "field accessor .%s needs an explicit function type or a contextual function argument", accessor.Field)
 					return
 				}
 				if ContainsAtomicStorage(inferredType) && !atomicStorageBorrow(inferredType) {
@@ -5761,6 +5776,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				// instantiation on a compiled lane
 				// (inferred_arguments.go).
 				tc.requireDeterminedArguments(stmt.Name, "variable "+stmt.Name.Value, inferredType, stmt)
+				tc.requireTypedAccessor(stmt.Name, "variable "+stmt.Name.Value, inferredType)
 				// A local that holds a function is called by its name,
 				// however its type was found (called_binders.go).
 				tc.noteCalledLocal(stmt, inferredType)
@@ -5928,6 +5944,8 @@ func (tc *TypeChecker) checkAssignmentStatement(stmt *ast.AssignmentStatement) {
 		tc.addCodedError(stmt.Name, CodeUndefinedName, "undefined variable: %s", stmt.Name.Value)
 		return
 	}
+	// The name of a type holds no value to replace (type_names.go).
+	tc.refuseTypeNameAsValue(stmt.Name, stmt.Name.Value, varScheme, "a value is assigned")
 
 	// Variable exists - this is a real assignment
 	// Instantiate the scheme to get the actual type
@@ -6132,6 +6150,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		// A receiver is the method's first parameter.
 		tc.requireValueType(stmt.Receiver.Type, fmt.Sprintf("receiver %s of %s", stmt.Receiver.Name.Value, stmt.Name.Value), receiverType, false)
 		funcEnv.SetType(stmt.Receiver.Name.Value, receiverType)
+		// A method the code generator has no function for
+		// (method_lowering.go).
+		tc.refuseUnloweredMethod(stmt)
 	}
 
 	// Parse parameter types from function signature
@@ -6304,6 +6325,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		funcScheme = predeclared
 	}
 	tc.env.Set(key, funcScheme)
+	tc.noteBodyMethod(stmt, funcScheme)
 	if tc.insideBody() {
 		// The name of a function declared inside a body is a function to
 		// what follows it there, not a value the body holds
@@ -6354,8 +6376,7 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 					named.Name = stmt.Name.Value
 				}
 				if recordType != nil {
-					recordScheme := Generalize(recordType, tc.env)
-					tc.env.Set(stmt.Name.Value, recordScheme)
+					tc.env.Set(stmt.Name.Value, typeNameScheme(Generalize(recordType, tc.env)))
 				}
 				return
 			}
@@ -6378,13 +6399,11 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 						// no compiled lane stores a value of it
 						// (value_types.go).
 						tc.noteComposedRecord(stmt.Name.Value, recordType)
-						recordScheme := Generalize(recordType, tc.env)
-						tc.env.Set(stmt.Name.Value, recordScheme)
+						tc.env.Set(stmt.Name.Value, typeNameScheme(Generalize(recordType, tc.env)))
 					}
 				} else if recordType, ok := intersectionType.(*RecordType); ok {
 					// Already a record type
-					recordScheme := Generalize(recordType, tc.env)
-					tc.env.Set(stmt.Name.Value, recordScheme)
+					tc.env.Set(stmt.Name.Value, typeNameScheme(Generalize(recordType, tc.env)))
 				}
 				return
 			}
@@ -8090,7 +8109,7 @@ func (tc *TypeChecker) checkInterfaceType(stmt *ast.InterfaceType) {
 	}
 
 	// Store in environment
-	tc.env.SetType(stmt.Name.Value, interfaceType)
+	tc.env.SetTypeName(stmt.Name.Value, interfaceType)
 }
 
 // parseRecordComposition parses record composition and flattens it into a single record type

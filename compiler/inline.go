@@ -785,14 +785,25 @@ func spanOrViewSyntax(expr ast.Expression) bool {
 // inlinableBodyWithScalarLocals rejects bodies whose statements cannot be
 // spliced into a caller: deferred statements, breaks (no loop to leave),
 // function literals (their captures would need renaming), nested deferred
-// blocks, pattern bindings, or locals of non-scalar type.
+// blocks, pattern bindings, or locals of non-scalar type. A body that
+// declares a type or a method is not spliced either: the declaration
+// would stand in the caller's block, where a method is found by its
+// receiver's type and a type by its name, and neither is a spelling the
+// splice renames. A call in the caller that follows the splice would mean
+// the helper's method, where the source means the package's
+// (docs/spec/90-backend.md section 17).
 func inlinableBodyWithScalarLocals(v reflect.Value) bool {
 	ok := true
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
-		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern:
+		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern, *ast.ADTType:
 			ok = false
 			return false
+		case *ast.FunctionStatement:
+			if n.Receiver != nil {
+				ok = false
+				return false
+			}
 		case *ast.BlockStatement:
 			if n.DeferredFrom > 0 {
 				ok = false

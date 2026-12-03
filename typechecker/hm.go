@@ -27,6 +27,10 @@ type TypeScheme struct {
 	// unsharedConstructors records that generalization saw a tree, allowing
 	// freshening against ordinary binder replacements to skip its graph cache.
 	unsharedConstructors bool
+	// declaresType says that the name bound to this scheme is the name of
+	// a type and of no value: a declaration of a type made the binding
+	// (type_names.go). It shares the word of the two fields above.
+	declaresType bool
 	// Monomorphic is non-nil for a generalization-blocked scheme with locally
 	// free variables. Its substitution is shared by every use.
 	Monomorphic Substitution
