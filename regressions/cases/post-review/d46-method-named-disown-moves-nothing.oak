@@ -1,0 +1,28 @@
+// Under the local `c`, of a sum type that declares a method `disown`,
+// `c.disown(x)` is the method (docs/spec/92-ffi.md section 2): it hands no
+// buffer back, and `x` is used after it as after any call. `main` returns
+// 42 and the theorem is decided. Found after the review, with the method
+// of a local named like a library (D46): the borrow checker read the call
+// by its spelling as `c.disown(b)` of the `c` library
+// (docs/spec/92-ffi.md section 2.8), took `x` for a buffer handed back,
+// and refused the next use of it (OAK-B0111).
+// finding: library-language-requests-2026-11 D46
+// roadmap: A22
+// probe: fixes/probes/batch8/library-mark/first-runs/method_named_disown.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided holds
+Abi: type = | Sys | User
+
+fn (a: Abi) disown(b: u32) -> u32 { b + u32(1) }
+
+f: (x: u32): u32 {
+  c: Abi = Abi.Sys
+  y: u32 = c.disown(x)
+  y + x - x
+}
+
+holds: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = f(u32(41)) == u32(42) ? 42 | 1
