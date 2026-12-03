@@ -314,20 +314,75 @@ func (tc *TypeChecker) zeroExcludedVariant(typ Type) *excludedZero {
 
 // reportZeroExcludedVariant refuses the value-less declaration stmt of
 // type typ, whose zero value holds found.
+//
+// A binding of the package is told another thing to write than a local
+// is. It is static storage, whose initializer is a compile-time constant,
+// and a variant of a sum type is none for the compiled lanes (OAK-T0501,
+// docs/spec/60-effects-allocation.md section 10a): "write an initializer"
+// would send the program from this refusal to that one, which sent it
+// back with "a binding of a sum type is given its value in a function".
+// Both say what is left, that the binding is declared in a function
+// (adviseStaticInstance).
 func (tc *TypeChecker) reportZeroExcludedVariant(stmt *ast.VariableDeclaration, typ Type, found *excludedZero) {
 	instance := tc.SourceSpelling(found.instance)
 	where := ""
 	if found.path != "" {
 		where = fmt.Sprintf(" (at %s%s)", stmt.Name.Value, found.path)
 	}
+	static := tc.env == tc.globalEnv
+	write := "write an initializer"
+	if static {
+		write = "declare it in a function, with an initializer"
+	}
 	d := tc.addTypeDiagnostic(stmt.Name, CodeZeroExcludedVariant,
-		fmt.Sprintf("variable %s: declared without a value, it would hold the variant %s of %s%s, and no value of %s is that variant; write an initializer",
-			stmt.Name.Value, found.variant.Name, instance, where, instance))
+		fmt.Sprintf("variable %s: declared without a value, it would hold the variant %s of %s%s, and no value of %s is that variant; %s",
+			stmt.Name.Value, found.variant.Name, instance, where, instance, write))
 	d.AddNote(fmt.Sprintf("storage declared without a value holds a sum type's first variant with a zero payload (docs/spec/30-adts-patterns.md section 2); %s.%s is declared to produce %s",
 		found.sum, found.variant.Name, variantResultString(tc.adtTypes[found.sum], found.variant)))
-	if has := tc.includedVariants(found.sum, found.instance); len(has) > 0 {
+	has := tc.includedVariants(found.sum, found.instance)
+	if static {
+		d.AddNote(fmt.Sprintf("a top-level binding is static storage, whose initializer is a compile-time constant, and a variant of a sum type is none (%s, docs/spec/60-effects-allocation.md section 10a): the compiled lanes have no declaration of a top-level binding of this type; a command that generates no code runs an initializer when it loads the program",
+			CodeGlobalInitializerNotConstant))
+		with := ""
+		if len(has) > 0 {
+			with = fmt.Sprintf(", initialized with a variant %s has (%s)", instance, strings.Join(has, ", "))
+		}
+		d.AddHelp(fmt.Sprintf("declare %s in a function%s, or give the static storage a type whose first variant holds no %s",
+			stmt.Name.Value, with, instance))
+		return
+	}
+	if len(has) > 0 {
 		d.AddHelp(fmt.Sprintf("initialize the storage with a variant %s has: %s", instance, strings.Join(has, ", ")))
 	}
+}
+
+// staticInstanceWithoutZero returns, for the top-level binding decl, the
+// instance of an indexed sum type that its storage would hold without a
+// value and that excludes the variant held (zeroExcludedVariant), or nil.
+// It reads the type the checked declaration has.
+func (tc *TypeChecker) staticInstanceWithoutZero(decl *ast.VariableDeclaration) *excludedZero {
+	if decl == nil || decl.Name == nil || len(tc.indexed.declarations) == 0 {
+		return nil
+	}
+	return tc.zeroExcludedVariant(tc.env.CheckedDeclarationType(decl))
+}
+
+// adviseStaticInstance says, on the refusal d of the initializer of the
+// top-level binding decl (OAK-T0501), what is left to write when the
+// binding's type has no zero value (staticInstanceWithoutZero). The
+// refusal's own advice is to give the binding its value in a function, at
+// the top of main, and the binding without its initializer is refused in
+// turn (OAK-T0303, docs/spec/30-adts-patterns.md section 9.2).
+func (tc *TypeChecker) adviseStaticInstance(d *diagnostic.Diagnostic, decl *ast.VariableDeclaration, found *excludedZero) {
+	instance := tc.SourceSpelling(found.instance)
+	where := ""
+	if found.path != "" {
+		where = fmt.Sprintf(" (at %s%s)", decl.Name.Value, found.path)
+	}
+	d.AddNote(fmt.Sprintf("without the initializer %s would hold the variant %s of %s%s, and no value of %s is that variant (%s, docs/spec/30-adts-patterns.md section 9.2): the compiled lanes have no declaration of a top-level binding of this type",
+		decl.Name.Value, found.variant.Name, instance, where, instance, CodeZeroExcludedVariant))
+	d.AddHelp(fmt.Sprintf("declare %s in a function, with its initializer, or give the static storage a type whose first variant holds no %s",
+		decl.Name.Value, instance))
 }
 
 // includedVariants spells the variants an instance has, as constructors.

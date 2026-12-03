@@ -161,8 +161,15 @@ func TestZeroValueOfAnExcludedFirstVariantIsRefused(t *testing.T) {
 			if tc.CompiledLaneRefusal(found[0]) {
 				t.Errorf("%s: the refusal is the language's, not the compiled lanes'", name)
 			}
-			if !strings.Contains(found[0].Title, "write an initializer") {
-				t.Errorf("%s: the message does not say what to write: %s", name, found[0].Title)
+			// A binding of the package is static storage and takes no
+			// variant for its initializer on a compiled lane (OAK-T0501):
+			// it is told to be declared in a function.
+			write := "; write an initializer"
+			if strings.Contains(name, "of the package") {
+				write = "; declare it in a function, with an initializer"
+			}
+			if !strings.HasSuffix(found[0].Title, write) {
+				t.Errorf("%s: the message does not say what to write (%q): %s", name, write, found[0].Title)
 			}
 		}
 	}
@@ -186,6 +193,97 @@ func TestZeroValueOfAnExcludedFirstVariantIsRefused(t *testing.T) {
 		}
 		if errors := tc.Errors(); len(errors) != 0 {
 			t.Errorf("%s: rejected: %v", name, errors)
+		}
+	}
+}
+
+// adviceOf joins the notes and the help of a diagnostic.
+func adviceOf(d *diagnostic.Diagnostic) string {
+	var lines []string
+	for _, advice := range d.Advice {
+		lines = append(lines, advice.Message)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// TestStaticBindingOfAnInstanceIsToldOneThing: a top-level binding is
+// static storage, so its initializer is a compile-time constant, which a
+// variant of a sum type is not for the compiled lanes (OAK-T0501,
+// docs/spec/60-effects-allocation.md section 10a), and without a value it
+// holds its type's zero value, which an instance that excludes its first
+// variant does not have (OAK-T0303). Each refusal sent such a binding to
+// the other: "write an initializer", and "a binding of a sum type is given
+// its value in a function". Both say what is left, and a binding whose
+// type has its zero value keeps the advice of OAK-T0501.
+func TestStaticBindingOfAnInstanceIsToldOneThing(t *testing.T) {
+	const left = "in a function"
+	for name, binding := range map[string]struct{ declaration, value, at string }{
+		"an instance":          {"g: Expr[Bool]", ".Flag(true)", "Expr[Bool],"},
+		"an array":             {"g: [2]Expr[Bool]", "[.Flag(true), .Id(false)]", "(at g[])"},
+		"a field of a record":  {"g: Box", "Box { e: .Flag(true), k: 1 }", "(at g.e)"},
+		"a payload of a first": {"g: Holder", ".Has(.Flag(true))", "(at g::Has)"},
+	} {
+		// Without a value: the language's refusal, for every command.
+		for _, compiledLanes := range []bool{true, false} {
+			tc, _ := checkIndexedSource(t, binding.declaration+"\nmain: (): i32 = 0\n", compiledLanes)
+			found := diagnosticsWithCode(tc, CodeZeroExcludedVariant)
+			if len(found) != 1 {
+				t.Errorf("%s without a value: %d diagnostics %s, want one; errors: %v", name, len(found), CodeZeroExcludedVariant, tc.Errors())
+				continue
+			}
+			text := found[0].Title + "\n" + adviceOf(found[0])
+			if !strings.Contains(text, left) || !strings.Contains(text, CodeGlobalInitializerNotConstant) {
+				t.Errorf("%s without a value: the refusal does not say what is left, or why:\n%s", name, text)
+			}
+			if strings.Contains(text, "write an initializer") || strings.Contains(text, "initialize the storage with") {
+				t.Errorf("%s without a value: the refusal sends the binding to %s:\n%s", name, CodeGlobalInitializerNotConstant, text)
+			}
+			if len(tc.NonConstantInitializers()) != 0 {
+				t.Errorf("%s without a value: an initializer is refused: %v", name, tc.NonConstantInitializers())
+			}
+		}
+		// With one: the compiled lanes' refusal, and nothing of the
+		// language's.
+		tc, _ := checkIndexedSource(t, binding.declaration+" = "+binding.value+"\nmain: (): i32 = 0\n", true)
+		if errors := tc.Errors(); len(errors) != 0 {
+			t.Errorf("%s with a value: rejected by the check: %v", name, errors)
+			continue
+		}
+		refusals := tc.NonConstantInitializers()
+		if len(refusals) != 1 || refusals[0].Code != CodeGlobalInitializerNotConstant {
+			t.Errorf("%s with a value: %d refusals, want one %s: %v", name, len(refusals), CodeGlobalInitializerNotConstant, refusals)
+			continue
+		}
+		text := refusals[0].Title + "\n" + adviceOf(refusals[0])
+		if !strings.Contains(text, left) || !strings.Contains(text, CodeZeroExcludedVariant) || !strings.Contains(text, binding.at) {
+			t.Errorf("%s with a value: the refusal does not say what is left, why, or where (%s):\n%s", name, binding.at, text)
+		}
+		if strings.Contains(text, "given its value in a function") || strings.Contains(text, "at the top of main") {
+			t.Errorf("%s with a value: the refusal sends the binding to %s:\n%s", name, CodeZeroExcludedVariant, text)
+		}
+	}
+	for name, source := range map[string]string{
+		"an instance that has its first variant": "g: Expr[i64] = .Int(7)\nmain: (): i32 = 0\n",
+		"a plain generic sum":                    "g: Opt[i64] = .Some(7)\nmain: (): i32 = 0\n",
+		"a variant after the first":              "Later: type =\n  | Not\n  | Has: Expr[Bool]\ng: Later = .Has(.Flag(true))\nmain: (): i32 = 0\n",
+		"a call":                                 "seven: (): i64 = 7\ng: i64 = seven()\nmain: (): i32 = 0\n",
+	} {
+		tc, _ := checkIndexedSource(t, source, true)
+		if errors := tc.Errors(); len(errors) != 0 {
+			t.Errorf("%s: rejected by the check: %v", name, errors)
+			continue
+		}
+		refusals := tc.NonConstantInitializers()
+		if len(refusals) != 1 {
+			t.Errorf("%s: %d refusals, want one: %v", name, len(refusals), refusals)
+			continue
+		}
+		text := adviceOf(refusals[0])
+		if !strings.Contains(text, "at the top of main") || strings.Contains(text, CodeZeroExcludedVariant) {
+			t.Errorf("%s: the binding has its zero value and is not told to initialize it at the top of main:\n%s", name, text)
+		}
+		if _, isCall := map[string]bool{"a call": true}[name]; !isCall && !strings.Contains(text, "given its value in a function") {
+			t.Errorf("%s: the reason of a variant lost its end:\n%s", name, text)
 		}
 	}
 }

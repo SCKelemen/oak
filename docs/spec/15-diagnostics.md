@@ -719,6 +719,16 @@ initializer; a note gives the rule that makes the zero value that variant
 line lists the variants the instance has. It is an error of the language,
 for every command: the interpreter builds the same zero value.
 
+A binding of the package is told to be declared in a function, and not to
+write an initializer: a variant of a sum type is no constant initializer
+for the compiled lanes (`OAK-T0501`), so that advice sent the program from
+one refusal to the other, and the advice of `OAK-T0501`, to give the
+binding its value at the top of `main`, sent it back. Both refusals of
+such a binding name the other, say that the compiled lanes have no
+top-level declaration of its type, and give the same two things to write
+(`30-adts-patterns.md` §9.2). `OAK-T0501` at a binding whose type has its
+zero value reads as it did.
+
 `OAK-T0304` is where the program first writes the instance. It names the
 instance, the variant, both payload types and where each comes from. It is
 a restriction of the compiled lanes (`90-backend.md` §5b), so a program
@@ -1243,6 +1253,17 @@ conditional), stopped in the C compiler on a constructor the program's C
 does not declare. A program with an instance of an indexed sum type and
 one identity the canonical rewrite removes (`b && true`) was refused by
 the build's own validation, with `OAK-T0301` at the declaration.
+
+A top-level binding of an instance that excludes its first variant has
+two refusals, by whether it has a value: `OAK-T0303` without one and, for
+the compiled lanes, `OAK-T0501` with one, since a variant of a sum type is
+no constant initializer (`60-effects-allocation.md` §10a). Each told the
+program to write what the other refuses: "write an initializer", and "a
+binding of a sum type is given its value in a function". Both now name
+the other, say that the compiled lanes have no top-level declaration of
+the type, and say what is left: the binding declared in a function, or
+static storage of a type that has its first variant. `OAK-T0501` reads as
+it did at every other binding.
 
 ### 2026-12-03: what `oak vet` accepts a build does not refuse
 

@@ -343,6 +343,19 @@ match without the excluded arm, which §7 accepts as exhaustive, found no
 arm for the value and ended the built program in a trap, and `oak prove`
 decided theorems that gave the match the value of its last arm.
 
+A binding of the package is asked for another thing, because it is static
+storage: its initializer is a compile-time constant, and a variant of a
+sum type is none for the compiled lanes (`OAK-T0501`,
+`60-effects-allocation.md` §10a). So `g: Expr[Bool]` at the top level has
+no declaration that `oak vet` and a build accept, without a value or with
+one, and both refusals say what is left: declare the binding in a
+function, or give the static storage a type whose first variant holds no
+such instance (`Slot: type = | Empty | Full: Expr[Bool]`). A command that
+generates no code runs a top-level initializer when it loads the program,
+and keeps the binding with one. This follows from two things that are not
+settled, the zero value above and whether a variant with a constant
+payload is a constant initializer; it is no rule of its own.
+
 Storage of an instance that has its first variant (`a: [2]Expr[i64]`) is
 declared without a value as any sum type is, and so is any storage with
 an initializer. Nothing else makes a value without a constructor: a

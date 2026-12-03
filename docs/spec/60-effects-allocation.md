@@ -564,7 +564,12 @@ at the top of `main`.
 
 Whether a variant whose payload is a constant should be a constant
 initializer, as a record literal of constants is, is not settled; the C
-backend has a designated initializer for one, and no lane emits it.
+backend has a designated initializer for one, and no lane emits it. Until
+it is, a top-level binding whose type has no zero value, an instance of an
+indexed sum type that excludes its first variant (`OAK-T0303`,
+`30-adts-patterns.md` §9.2), has no declaration the compiled lanes accept.
+Its `OAK-T0501` says so, and what is left to write, in place of the advice
+to initialize it at the top of `main`.
 
 ### 10b. Measured constants
 
