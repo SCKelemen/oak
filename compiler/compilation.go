@@ -1271,7 +1271,18 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
 		generator.SetUtf8Validator(utf8Validator(lowered.Model.Tree.Modules))
-		generator.SetSourceText(lowered.Model.Tree.Source.Text)
+		// The text gives a token without an end position its range, read
+		// at the token's byte offsets (codegen.getSourceLocation): the
+		// fallback of a bare source. A package has no one text, and a file
+		// given alone is a package (WithFile): the C of the file is the C
+		// of the directory that holds only it, byte for byte, so the file
+		// is given no text, as the directory has none. With it, the comment
+		// above a helper the compiler derives named another place for the
+		// file (`// @source: main.oak:0:23`) than for the directory
+		// (`main.oak:-1:22`), neither of them one the program wrote.
+		if lowered.Model.Tree.Modules == nil {
+			generator.SetSourceText(lowered.Model.Tree.Source.Text)
+		}
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
 			return CBuildOutput{}, err

@@ -89,6 +89,9 @@ func TestFileAndItsDirectoryAgree(t *testing.T) {
 		// for the file of the addition.
 		{name: "traps that name their file", files: map[string]string{"p/main.oak": "check: (a: u32): u32 {\n  assert(a == u32(1))\n  a\n}\nadd: (a: u8, b: u8): u8 = u8_trapping_add(a, b)\n\nmain: (): i32 = i32_bits_u32(check(u32(1))) + i32(add(u8(20), u8(21)))\n"}},
 		{name: "package import", files: map[string]string{"p/main.oak": "import(\"cmp\")\n\nmain: (): i32 = cmp.is_equal(.Equal) ? 42 | 1\n"}},
+		// The C of the file named another place than the C of the directory
+		// in the comment above a helper the compiler derives.
+		{name: "derived helper", files: map[string]string{"p/main.oak": "Point: type = struct { x: u32, y: u32 }\npoint_eq: (a: Point, b: Point): Bool = derive.equal\n\nmain: (): i32 = {\n  p: Point = Point { x: 1, y: 2 }\n  q: Point = Point { x: 1, y: 2 }\n  point_eq(p, q) ? 42 | 1\n}\n"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
