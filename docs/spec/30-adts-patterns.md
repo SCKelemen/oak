@@ -341,12 +341,14 @@ Storage of an instance that has its first variant (`a: [2]Expr[i64]`) is
 declared without a value as any sum type is, and so is any storage with
 an initializer. Nothing else makes a value without a constructor: a
 record literal names every field and an array literal every element, a
-view or a span of one instance is not one of another, and no instance of
-a generic sum type crosses the foreign boundary in a result, a borrowed
-buffer, a span or an out-parameter (`92-ffi.md` §2.6). The one way left is
-the caller of an exported function, which is trusted to pass values of
-the parameter's type as it is trusted to pass a tag the declaration has
-(`92-ffi.md` §2.3).
+view or a span of one instance is not one of another, `volatile_zero` and
+the scalar views of records take no sum type, and an instance of a
+generic sum type is no boundary type, so the checker refuses it as the
+result of an extern function, in storage an extern writes, as foreign
+memory and as an out-parameter (`OAK-F0101`, `OAK-F0104`, `OAK-F0112`).
+The one way left is the C caller of an exported function, which is
+trusted to pass a value of the parameter's type as it is trusted to pass
+a tag the declaration has (`92-ffi.md` §2.3).
 
 ### 9.3 A constructor that no position types
 

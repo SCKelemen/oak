@@ -850,9 +850,10 @@ validator, the theorem decider (`ProofSpecializations`), the layout model
 and the checker that validates a rewritten program are handed; the C
 backend's own specialization (`codegen/mono.go`); and the Lean
 extraction's (`codegen/lean/adt.go`). `compiler/indexed_instances_test.go`
-holds each of them, for every instance of the regression corpus and of
-the generated programs (`internal/indexedsums`), to what the checker
-answers when the program constructs the variant and when it matches it.
+holds the first, for every instance of the regression corpus and of the
+generated programs (`internal/indexedsums`), to what the checker answers
+when the program constructs the variant and when it matches it; the
+other two have a test beside them.
 
 **What the mark means.** A stage that considers the values of a type, a
 prover that quantifies over a parameter or a validator that checks a
@@ -861,10 +862,13 @@ match that omits their arms is exhaustive, and no program makes such a
 value. Two things make that true and are part of the contract. Storage
 declared without a value is refused where its zero value would be an
 excluded variant (`OAK-T0303`, `30-adts-patterns.md` §9.2). And a value
-that comes from outside Oak is trusted to be a value of its type: no
-instance of a generic sum type crosses the foreign boundary inward but as
-the parameter of an exported function, whose caller is trusted with the
-variant as with the tag (`92-ffi.md` §2.3).
+that comes from outside Oak is trusted to be a value of its type. An
+instance of a generic sum type is no boundary type: the checker refuses
+it as the result of an extern function, in a span or a record an extern
+writes, as borrowed or owned foreign memory and as an out-parameter
+(`OAK-F0101`, `OAK-F0104`, `OAK-F0112`). The way left is the parameter of
+an exported function, whose C caller is trusted with the variant as it is
+with the tag of any sum type (`92-ffi.md` §2.3).
 
 **What the mark does not claim.** It is false wherever the checker has
 not decided that the variant is excluded: on a declaration the program
