@@ -376,12 +376,11 @@ a function, its **kernel** (`op0`, `op1` and so on), which declares that
 it has no effect and so stays a function; a driver calls the kernel on
 the rows of a table and prints each result.
 `regressions.ValuePrograms` makes those programs outside a test, from
-the differential's recorded files, as the native lane is first given
-them: with every operation of the part. Each is lowered as a case of
-the corpus is, with the same switches, and its forms are read at the same
-seam. The forms the programs emit that neither a target's census list
-nor its catalog list holds are that target's **list of the value
-programs**:
+the differential's recorded files, with every operation of the part.
+Each is lowered as a case of the corpus is, with the same switches, and
+its forms are read at the same seam. The forms the programs emit that
+neither a target's census list nor its catalog list holds are that
+target's **list of the value programs**:
 
 | File | Target |
 | --- | --- |

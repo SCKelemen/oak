@@ -497,7 +497,7 @@ func TestValuePrograms(t *testing.T) {
 		}
 		for k, op := range part.Ops {
 			operation := program.Operations[k]
-			if operation.Name != op.Name() || operation.Rows != len(part.Rows[k]) || operation.Kernel != fmt.Sprintf("%s%d", ValueKernelPrefix, k) {
+			if operation.Name != op.Name() || operation.Rows != len(part.Rows[k]) || operation.Kernel != fmt.Sprintf("%s%d", valueKernelPrefix, k) {
 				t.Errorf("%s: operation %d is %s in %s with %d rows, and the part's is %s with %d", program.Name, k, operation.Name, operation.Kernel, operation.Rows, op.Name(), len(part.Rows[k]))
 			}
 			// The kernel is a function of the program, and it holds the

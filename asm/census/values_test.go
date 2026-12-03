@@ -69,9 +69,6 @@ type otherLists struct {
 	mnemonics       map[string]bool
 }
 
-// has reports a form that one of the two lists holds.
-func (o otherLists) has(form Form) bool { return o.census[form] || o.catalog[form] }
-
 // forms are the forms of both lists.
 func (o otherLists) forms() map[Form]bool {
 	forms := map[Form]bool{}

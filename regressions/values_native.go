@@ -18,11 +18,12 @@ import (
 // program is the one TestValues writes for the lane (runtimeProgram).
 // TestValuePrograms holds the three to the suite.
 
-// ValueKernelPrefix starts the name of the function an operation of a
-// value program stands alone in: op0, op1 and so on, numbered as the
-// program's operations are. The census reads it to tell a form an
+// valueKernelPrefix starts the name of the function an operation of a
+// value program stands alone in, its kernel: op0, op1 and so on, numbered
+// as the program's operations are (runtimeProgram). The census is given
+// each kernel's name with its operation, and tells by it a form the
 // operation emits from a form of what drives it.
-const ValueKernelPrefix = "op"
+const valueKernelPrefix = "op"
 
 // What the native lane of the differential does with an operation, as
 // values/coverage.tsv records it, beyond running it: the lane left the
@@ -35,8 +36,8 @@ const (
 	ValueNativeRefusedByCC = coverageRefusedByCC
 )
 
-// A ValueOperation is one operation of a value program.
-type ValueOperation struct {
+// A ValueProgramOperation is one operation of a value program.
+type ValueProgramOperation struct {
 	// Name is the operation as the recorded files name it: its template
 	// with its operands' types, `min(f32, f32)`.
 	Name string
@@ -62,9 +63,9 @@ type ValueProgram struct {
 	Family string
 	// Source is the Oak text.
 	Source string
-	// Operations are the operations of the part: Operations[k] stands in
-	// the function named ValueKernelPrefix and k.
-	Operations []ValueOperation
+	// Operations are the operations of the part, in the order of their
+	// kernels.
+	Operations []ValueProgramOperation
 }
 
 // ValuePrograms makes the programs of the suite in dir, the suite's
@@ -121,8 +122,8 @@ func ValuePrograms(dir string) ([]ValueProgram, error) {
 			// native lane has nothing to say about an operation or runs
 			// every row of it.
 			reason, _, _ := strings.Cut(coverage[laneNative][op.Name()], " ")
-			program.Operations = append(program.Operations, ValueOperation{
-				Name: op.Name(), Kernel: ValueKernelPrefix + strconv.Itoa(k), Rows: len(part.Rows[k]), Native: reason,
+			program.Operations = append(program.Operations, ValueProgramOperation{
+				Name: op.Name(), Kernel: valueKernelPrefix + strconv.Itoa(k), Rows: len(part.Rows[k]), Native: reason,
 			})
 		}
 		programs[i] = program
