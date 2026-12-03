@@ -1,0 +1,27 @@
+// The constant initializers of a top-level binding are literals, arithmetic
+// and conversions of constants, reads of earlier constant bindings, and
+// record and array literals of these
+// (docs/spec/60-effects-allocation.md section 10a). A variant of a sum
+// type is none of them, so the compiled lanes, which run no initializer
+// before `main`, refuse the binding (OAK-T0501), under any name: this one
+// has the name of a compiler-known library, which a binding may take
+// (docs/spec/92-ffi.md section 2). Found after the review: `oak vet`
+// printed the code as a warning and accepted the program, and every build
+// refused it. A command that generates no code runs the initializer when
+// it loads the program, so `oak prove` decides the theorem.
+// finding: library-language-requests-2026-11 D48
+// roadmap: A13
+// probe: fixes/probes/batch8/library-mark/programs/arm64-rev32-global-sum.oak
+// frontend: reject OAK-T0501
+// prove: decided holds_the_variant
+Arm: type = Big | Little
+
+arm64: Arm = Arm.Big
+
+f: (): u32 = arm64 ? .Big => u32(42) | .Little => u32(1)
+
+holds_the_variant: theorem () { f() == u32(42) }
+
+main: (): i32 {
+  i32_bits_u32(f())
+}

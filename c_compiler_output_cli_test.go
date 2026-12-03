@@ -24,7 +24,7 @@ import (
 // cCompilerLine is a line a C compiler or a linker prints about what it
 // was given: "program.c:486:1: warning: expression result unused", "1
 // warning generated.", "ld: warning: ...". Oak's own diagnostics carry
-// their code in brackets ("warning[OAK-T0501]: ...") and do not match.
+// their code in brackets ("error[OAK-T0501]: ...") and do not match.
 var cCompilerLine = regexp.MustCompile(`(?m)^.*(?:: (?:warning|error|fatal error|note): |\bwarnings? generated\b|\berrors? generated\b|program\.c).*$`)
 
 // buildsQuietly are valid programs whose emitted C made the C compiler

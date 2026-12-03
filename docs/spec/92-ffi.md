@@ -49,9 +49,20 @@ and never the spelling (`94-assembler.md` §9, "A library call is the
 checker's fact"). The provers still read the spelling
 (`docs/notes/library-language-requests-2026-11.md`, D46). The
 declaration of a generic function declared in a body stays in the body
-beside its instances and is never typed, so its calls carry no record:
-the effect analysis, which reads the declaration with the body around
-it, knows a library there by its spelling.
+beside its instances and is never typed, so its calls carry no record.
+No stage reads it for what it calls: a template performs nothing, and the
+effect analysis reads its instances, which the checker types
+(`60-effects-allocation.md` §2).
+
+A declaration that takes a library's name takes it for every member. So
+`arm64.rev32(x)` under a record type `arm64`, or under a binding whose
+type has no method `rev32`, is a uniform call that finds no function
+(`OAK-T1001`, `10-syntax.md` §13), and the diagnostic says that the
+declaration takes the name of the compiler-known library, so that the
+refusal does not read as if the library lacked the member. Two things
+that bind a name in a package may not take a library's: an import's
+alias (`OAK-M0107`, `83-modules.md` §3.3) and a nested module
+(`OAK-M0116`, `83-modules.md` §3.5).
 
 ### 2.1 Types
 
