@@ -18,7 +18,8 @@ import (
 	"time"
 )
 
-// envRoutes turns the comparison of a file with its directory on.
+// envRoutes widens the comparison of a file with its directory from the
+// cases of the corpus to every program of the suites.
 const envRoutes = "OAK_REGRESSIONS_ROUTES"
 
 // routeDiagnostic is one line `oak vet` prints for a diagnostic: its
@@ -31,11 +32,11 @@ var (
 	routeFile       = regexp.MustCompile(`\.(?:oak|oakasm|mod)$`)
 )
 
-// TestRoutes gives every program of the result differential to `oak vet`
-// twice, as its file and as a directory that holds only that file under
-// its own name, and holds the two to one answer: both accept the program
-// or both refuse it, and every diagnostic of the one is a diagnostic of
-// the other, with its code, at its line and column and in the same file.
+// TestRoutes gives a program to `oak vet` twice, as its file and as a
+// directory that holds only that file under its own name, and holds the
+// two to one answer: both accept the program or both refuse it, and every
+// diagnostic of the one is a diagnostic of the other, with its code, at
+// its line and column and in the same file.
 //
 // A file given alone is the root package of one file
 // (docs/spec/83-modules.md section 2; docs/spec/115-tooling.md section 1),
@@ -44,23 +45,28 @@ var (
 // recorded result as a directory too. This holds the rest, which is most
 // of what the compiler says about a program: the refusals, each with its
 // code and its place, and what `oak vet` records for a program it accepts.
-// It runs on request, since it starts the compiler some 2,800 times:
+//
+// By default the programs are the cases of the corpus, so a case that is
+// added is compared the day it is added: some 720 starts of the compiler.
+// On request they are every program of the result differential, and the
+// one-file programs of three directories of the tree beside this one,
+// which the road map names for this comparison
+// (docs/notes/v1-roadmap-2026-12, tools-cli, row T2): `golden`,
+// `compiler/testdata/syntax` and `examples`. That is some 3,100 starts,
+// a minute to five by how busy the host is:
 //
 //	OAK_REGRESSIONS_ROUTES=1 go test ./regressions -run TestRoutes -count=1 -timeout 60m
 //
-// The programs are those of the result differential, and the one-file
-// programs of three directories of the tree beside this one, which the
-// road map names for this comparison (docs/notes/v1-roadmap-2026-12,
-// tools-cli, row T2): `golden`, `compiler/testdata/syntax` and `examples`.
 // A program that stands in a module is copied with its module, as a twin
 // is, and its directory there is the directory it is given as.
 func TestRoutes(t *testing.T) {
+	every := false
 	switch mode := os.Getenv(envRoutes); mode {
 	case "":
-		t.Skipf("the comparison of each program as a file and as its directory takes minutes and runs on request: set %s=1", envRoutes)
 	case "1":
+		every = true
 	default:
-		t.Fatalf("%s=%q: 1 gives each program to `oak vet` as a file and as its directory", envRoutes, mode)
+		t.Fatalf("%s=%q: 1 gives every program of the suites to `oak vet` as a file and as its directory, and not the cases of the corpus alone", envRoutes, mode)
 	}
 	jobs := defaultJobs
 	if text := os.Getenv(envJobs); text != "" {
@@ -74,18 +80,28 @@ func TestRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	beside, err := routeTreePrograms("..")
-	if err != nil {
-		t.Fatal(err)
+	if every {
+		beside, err := routeTreePrograms("..")
+		if err != nil {
+			t.Fatal(err)
+		}
+		programs = append(programs, beside...)
+	} else {
+		programs = slices.DeleteFunc(programs, func(program string) bool {
+			return !strings.HasPrefix(program, CasesDir+"/")
+		})
 	}
-	programs = append(programs, beside...)
 	h := newHarness(t)
 	h.isolateModules(t)
 	r := &twinRun{d: &differential{h: h, slots: make(chan struct{}, jobs)}}
 	var mu sync.Mutex
 	compared, accepted, skipped := 0, 0, 0
 	t.Cleanup(func() {
-		t.Logf("%d programs given to `oak vet` as a file and as a directory: %d accepted on both, %d refused on both; %d not compared", compared, accepted, compared-accepted, skipped)
+		rest := ""
+		if !every {
+			rest = fmt.Sprintf("; these are the cases of the corpus, and %s=1 compares the programs of the result differential, of golden, of compiler/testdata/syntax and of examples too", envRoutes)
+		}
+		t.Logf("%d programs given to `oak vet` as a file and as a directory: %d accepted on both, %d refused on both; %d not compared%s", compared, accepted, compared-accepted, skipped, rest)
 	})
 	for index, program := range programs {
 		t.Run(routeName(program), func(t *testing.T) {

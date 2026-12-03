@@ -57,8 +57,12 @@ result differential, and the second also over the one-file programs of
 OAK_REGRESSIONS_ROUTES=1 go test ./regressions -run TestRoutes -count=1 -timeout 60m
 ```
 
-`TestRoutes` starts the compiler twice for each program, about four
-minutes at four jobs on a busy host, so it runs on request. It has no
+`TestRoutes` starts the compiler twice for each program. By default it
+compares the cases of the corpus, a quarter of the programs, so a case
+is compared the day it is added; with `OAK_REGRESSIONS_ROUTES=1` it
+compares every program named above: 1,535 on 2026-12-03, 704 accepted on
+both ways and 831 refused on both, in 52 seconds at four jobs on a busy
+host and in four and a half minutes beside another suite. It has no
 ledger: a difference is a defect, of the compiler or of this test. The
 way a file is named is not compared, only which file it is: a diagnostic
 names a file by the path the command was given for a file, and by its
