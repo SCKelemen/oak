@@ -16,16 +16,16 @@ import (
 // first statement of the body, and INNER a statement inside it.
 type redeclaredShape struct {
 	name, body string
-	// refused: the second declaration repeats a name in scope, which is
-	// OAK-T1003; otherwise the program gives want.
-	refused bool
+	// refused is the text the refused declaration begins with, where the
+	// second declaration repeats a name in scope, which is OAK-T1003: the
+	// diagnostic stands at its first character. Otherwise the program
+	// gives want.
+	refused string
 	want    int64
-	// line and column are the place of the declaration that is refused.
-	line, column int
 }
 
 var redeclaredShapes = []redeclaredShape{
-	{name: "a local of a block repeats a local of the block around it", refused: true, line: 9, column: 5, body: `GUARD
+	{name: "a local of a block repeats a local of the block around it", refused: "x: u32 = 2", body: `GUARD
   x: u32 = 1
   r: u32 = 0
   {
@@ -33,26 +33,26 @@ var redeclaredShapes = []redeclaredShape{
     r = x
   }
   r`},
-	{name: "a local repeats the binder of the arm it stands in", refused: true, line: 7, column: 9, body: `GUARD
+	{name: "a local repeats the binder of the arm it stands in", refused: "v: u32 = u32(2)", body: `GUARD
   o ? | .Some(v) => {
         v: u32 = u32(2)
         v
       }
       | .None => u32(0)`},
-	{name: "an inferred local repeats the binder of the arm it stands in", refused: true, line: 7, column: 9, body: `GUARD
+	{name: "an inferred local repeats the binder of the arm it stands in", refused: "v := u32(2)", body: `GUARD
   o ? | .Some(v) => {
         v := u32(2)
         v
       }
       | .None => u32(0)`},
-	{name: "a local repeats a binder after a return in the arm", refused: true, line: 8, column: 9, body: `  r0: u32 = 0
+	{name: "a local repeats a binder after a return in the arm", refused: "v: u32 = u32(2)", body: `  r0: u32 = 0
   o ? | .Some(v) => {
         INNER
         v: u32 = u32(2)
         v
       }
       | .None => u32(0)`},
-	{name: "a local of a block repeats a local after a return in the block", refused: true, line: 9, column: 5, body: `  x: u32 = 1
+	{name: "a local of a block repeats a local after a return in the block", refused: "x: u32 = 2", body: `  x: u32 = 1
   r: u32 = 0
   {
     INNER
@@ -60,7 +60,7 @@ var redeclaredShapes = []redeclaredShape{
     r = x
   }
   r`},
-	{name: "a local of a loop repeats a local of the function", refused: true, line: 10, column: 5, body: `GUARD
+	{name: "a local of a loop repeats a local of the function", refused: "x: u32 = 2", body: `GUARD
   x: u32 = 1
   r: u32 = 0
   i: u32 = 0
@@ -70,32 +70,32 @@ var redeclaredShapes = []redeclaredShape{
     i = i + u32(1)
   }
   r`},
-	{name: "a local of a literal repeats a local of the function", refused: true, line: 8, column: 5, body: `GUARD
+	{name: "a local of a literal repeats a local of the function", refused: "x: u32 = 2", body: `GUARD
   x: u32 = 1
-  g := fn(k: u32): u32 {
+  g := fn(n: u32): u32 {
     x: u32 = 2
-    k + x
+    n + x
   }
   g(u32(1))`},
-	{name: "a local of a declared function repeats a local of the function around it", refused: true, line: 8, column: 5, body: `GUARD
+	{name: "a local of a declared function repeats a local of the function around it", refused: "x: u32 = 2", body: `GUARD
   x: u32 = 1
-  g: (k: u32): u32 {
+  g: (n: u32): u32 {
     x: u32 = 2
-    k + x
+    n + x
   }
   g(x)`},
-	{name: "a parameter of a declared function repeats a local of the function around it", refused: true, line: 7, column: 7, body: `GUARD
+	{name: "a parameter of a declared function repeats a local of the function around it", refused: "x: u32): u32 = x + u32(1)", body: `GUARD
   x: u32 = 1
   g: (x: u32): u32 = x + u32(1)
   g(x)`},
-	{name: "a local repeats a parameter", refused: true, line: 6, column: 3, body: `GUARD
+	{name: "a local repeats a parameter", refused: "c: u32 = 2", body: `GUARD
   c: u32 = 2
   c`},
-	{name: "a local repeats a binding of the package", refused: true, line: 7, column: 3, body: `GUARD
+	{name: "a local repeats a binding of the package", refused: "k: u32 = 5", body: `GUARD
   a: u32 = k
   k: u32 = 5
   a + k`},
-	{name: "a local repeats a function of the package", refused: true, line: 7, column: 3, body: `GUARD
+	{name: "a local repeats a function of the package", refused: "helper: u32 = 6", body: `GUARD
   a: u32 = helper()
   helper: u32 = 6
   a + helper`},
@@ -180,9 +180,16 @@ func TestADeclarationMayNotRepeatANameAfterAnEarlyReturn(t *testing.T) {
 		t.Run(shape.name, func(t *testing.T) {
 			plain, returns := shape.source(false), shape.source(true)
 			without, with := check(t, plain), check(t, returns)
-			if shape.refused {
-				if len(without) == 0 || without[0].code != typechecker.CodeRedeclared || without[0].line != shape.line || without[0].column != shape.column {
-					t.Fatalf("without a return: want %s at %d:%d, got %v\n%s", typechecker.CodeRedeclared, shape.line, shape.column, without, plain)
+			if shape.refused != "" {
+				// The two programs differ in one statement, on one line,
+				// so the declaration stands at one place in both.
+				before, _, found := strings.Cut(plain, shape.refused)
+				if !found {
+					t.Fatalf("the program does not hold %q\n%s", shape.refused, plain)
+				}
+				line, column := strings.Count(before, "\n")+1, len(before)-strings.LastIndex(before, "\n")
+				if len(without) == 0 || without[0].code != typechecker.CodeRedeclared || without[0].line != line || without[0].column != column {
+					t.Fatalf("without a return: want %s at %d:%d, got %v\n%s", typechecker.CodeRedeclared, line, column, without, plain)
 				}
 				if len(with) == 0 || with[0] != without[0] {
 					t.Errorf("with an early return above it the declaration is judged %v, and without one %v\n%s", with, without[0], returns)

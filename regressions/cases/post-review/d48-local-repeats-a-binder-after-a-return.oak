@@ -9,7 +9,7 @@
 // for one more binding: the checker never met the two under one name.
 // finding: library-language-requests-2026-11 D48
 // roadmap: A13
-// probe: fixes/probes/batch8/c-compiler-limits/pr-1326-body.md
+// probe: fixes/probes/batch9/vet-and-build-agree/items/i4a-local-repeats-a-binder-after-a-return.oak
 // frontend: reject OAK-T1003
 Opt: type = None | Some: u32
 

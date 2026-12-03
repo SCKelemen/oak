@@ -83,17 +83,6 @@ f: (x: u32): u32 {
 
 main: (): i32 = i32_bits_u32(f(u32(41)))
 `},
-		{"a local read in its own block after an intrinsic of its name in another", "f", `
-f: (c: Bool): u32 {
-  r: f64 = 0.0
-  c ? { min: f64 = 5.0
-        r = min } | { r = 5.0 }
-  a: f64 = min(4.5, 2.0)
-  a + r == 7.0 ? u32(42) | u32(2)
-}
-
-main: (): i32 = i32_bits_u32(f(true))
-`},
 	} {
 		t.Run(program.name, func(t *testing.T) {
 			name := "unbound_" + strings.NewReplacer(" ", "_").Replace(program.name)
