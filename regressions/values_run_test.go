@@ -749,15 +749,25 @@ func (v *valueRun) session(ctx context.Context, result *valuePartResult, dir str
 // reported with its file's name. `oak vet` is held to what the code
 // generator lowers, so the report is an error there, as it is in a build
 // (docs/spec/60-effects-allocation.md section 10a); a check that generates
-// no code makes it a warning.
-var notConstant = regexp.MustCompile(`(?m)^(?:warning|error)\[OAK-T0501\]: (?:[^:\n]*:)?([0-9]+):[0-9]+: `)
+// no code makes it a warning. The code has a second meaning, which
+// withoutAValue matches: a constant initializer the compiler cannot
+// evaluate.
+var notConstant = regexp.MustCompile(`(?m)^(?:warning|error)\[OAK-T0501\]: (?:[^:\n]*:)?([0-9]+):[0-9]+: global (?:\S+ has an initializer that is|initializer is) not a compile-time constant`)
+
+// withoutAValue matches the compiler's report that a constant initializer
+// has no value, its line and what the evaluation said: the operation
+// traps ("does not fold"), or its value is one static storage does not
+// hold ("folds to"). `oak vet` and a build say it of every such
+// initializer of a program, each at its line (docs/spec/90-backend.md
+// section 5b).
+var withoutAValue = regexp.MustCompile(`(?m)^error\[OAK-T0501\]: (?:[^:\n]*:)?([0-9]+):[0-9]+: global (?:initializer .* does not fold: |initializer .* folds to |\S+ does not fold for later initializers: )([^\n]*)`)
 
 // vetRefusal matches the first line of an error `oak vet` reports.
 var vetRefusal = regexp.MustCompile(`(?m)^error\[(OAK-[A-Z][0-9]+)\]: `)
 
 // onlyNotConstant reports whether what `oak vet` refuses a program for is
-// its initializers that are not constants, and nothing else: every error
-// it prints is that one.
+// its initializers, those that are not constants and those that have no
+// value, and nothing else: every error it prints has their code.
 func onlyNotConstant(output string) bool {
 	errors := vetRefusal.FindAllStringSubmatch(output, -1)
 	for _, match := range errors {
@@ -789,11 +799,13 @@ type constantBuild struct {
 	binary string
 	end    constantEnd
 	// row is the row whose global the compiler named, or -1: it names the
-	// global of an initializer that is not a constant and of one it wrote
-	// as C and could not evaluate for the initializers after it, and not
-	// the one whose evaluation stopped. said is what it said.
+	// global of an initializer that is not a constant, and the line of
+	// one whose evaluation stopped. said is what it said.
 	row  int
 	said string
+	// unfolded are the rows whose evaluation stopped, each with what the
+	// compiler said: it reports every one of a program, at its line.
+	unfolded map[int]string
 }
 
 var (
@@ -809,13 +821,13 @@ const constantNamedRows = 48
 // constant runs the lane of constant initializers: each row is a global
 // whose initializer is the operation at literal operands.
 //
-// The compiler stops at the first initializer it cannot evaluate, and for
-// most of them says neither which global nor which line, so a row that
-// traps cannot stand in the program of the others. The rows on which the
-// build lane trapped are built one program each; the others are one
-// program, and when that does not build the rows at fault are taken out:
-// by name where the compiler names one, and otherwise by asking for the C
-// of each operation's rows and then of each row.
+// The compiler refuses a program for the initializers it cannot evaluate,
+// so a row that traps cannot stand in the program of the others. The rows
+// on which the build lane trapped are built one program each; the others
+// are one program, and when that does not build the rows at fault are
+// taken out: by the lines the compiler names, which are every initializer
+// without a value, and otherwise by asking for the C of each operation's
+// rows and then of each row.
 func (v *valueRun) constant(ctx context.Context, result *valuePartResult, dir string) error {
 	part := result.part
 	expected, ran := result.outcomes[laneBuild]
@@ -897,6 +909,10 @@ func (v *valueRun) constant(ctx context.Context, result *valuePartResult, dir st
 		switch {
 		case build.end == constantNotConstant && build.row >= 0:
 			wholeOperation(build.row)
+		case build.end == constantUnfolded && len(build.unfolded) != 0:
+			for row, said := range build.unfolded {
+				settle(row, constantBuild{end: constantUnfolded, row: row, said: said})
+			}
 		case build.end == constantUnfolded && build.row >= 0 && named < constantNamedRows:
 			named++
 			settle(build.row, build)
@@ -1041,7 +1057,7 @@ func (v *valueRun) buildConstant(ctx context.Context, part valuePart, dir, name 
 	if len(rows) == 0 {
 		return constantBuild{row: -1}, nil
 	}
-	source, _ := part.constantProgram(rows)
+	source, lines := part.constantProgram(rows)
 	if err := os.WriteFile(filepath.Join(dir, name+".oak"), []byte(source), 0o644); err != nil {
 		return constantBuild{}, err
 	}
@@ -1070,6 +1086,20 @@ func (v *valueRun) buildConstant(ctx context.Context, part valuePart, dir, name 
 	}
 	if match := notConstantNamed.FindStringSubmatch(output); match != nil {
 		return constantBuild{end: constantNotConstant, row: row(match[1]), said: "not a compile-time constant"}, nil
+	}
+	// Every initializer without a value, at its line.
+	without, first := map[int]string{}, -1
+	for _, match := range withoutAValue.FindAllStringSubmatch(output, -1) {
+		line, _ := strconv.Atoi(match[1])
+		if at, isRow := lines[line]; isRow {
+			without[at] = match[2]
+			if first < 0 || at < first {
+				first = at
+			}
+		}
+	}
+	if len(without) != 0 {
+		return constantBuild{end: constantUnfolded, row: first, said: without[first], unfolded: without}, nil
 	}
 	if match := unfoldedNamed.FindStringSubmatch(output); match != nil {
 		return constantBuild{end: constantUnfolded, row: row(match[1]), said: match[2]}, nil

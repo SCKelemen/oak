@@ -360,14 +360,14 @@ minimal host of `tools/lanes/run.mjs` with the program's argument and its
 standard output added, and it runs the module again after a trap in one
 process.
 
-**The constant lane** is the compiler computing: it evaluates the
-initializers of globals with the interpreter and writes the results into
-the C as literals, or writes a C constant expression. The compiler stops at
-the first initializer it cannot evaluate, and for most of them names
-neither the global nor its line. So a row on which the `build` lane
-trapped is given to the compiler by itself, and when the program of the
-other rows does not build, the rows at fault are taken out: by name where
-the compiler names one, and otherwise by asking for the C of each
+**The constant lane** is the compiler computing: it evaluates every
+initializer of a global that is more than one literal with the interpreter
+and writes the result into the C as a literal
+(`docs/spec/90-backend.md` section 8a). It refuses a program for the
+initializers it cannot evaluate, each at its line. So a row on which the
+`build` lane trapped is given to the compiler by itself, and when the
+program of the other rows does not build, the rows at fault are taken out:
+by the lines the compiler names, and otherwise by asking for the C of each
 operation's rows and then of each row.
 
 **A program the C compiler refuses.** The emitted C of a program Oak
