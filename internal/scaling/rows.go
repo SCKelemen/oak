@@ -113,8 +113,9 @@ func TwoPaths(n int) string {
 
 // Propagations: a `try` for each line, in a function that declares the
 // Result it propagates. The function forbids an effect, so the effect
-// analysis reads its body (docs/spec/60-effects.md), where every binder
-// of a propagation is a binding in scope for the ones after it.
+// analysis reads its body (docs/spec/60-effects-allocation.md section 2),
+// where every binder of a propagation is a binding in scope for the ones
+// after it.
 func Propagations(n int) string {
 	return "Result[T, E]: type = | Ok: T | Err: E\n" +
 		"step: (i: u32, x: u32): Result[u32, u32] = i == x ? .Err(i) | .Ok(i)\n" +
