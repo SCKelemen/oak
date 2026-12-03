@@ -100,6 +100,11 @@ func bareSourceDiagnostics(root *ast.Program, file string, placed bool) []*diagn
 		return d
 	}
 	explain := func(d *diagnostic.Diagnostic) {
+		// The name of the module and the path of the import are the
+		// program's, as it wrote them, and the texts hold no name the
+		// compiler made: `module a__b` is not printed as a member `b` of a
+		// package `a` (docs/spec/15-diagnostics.md section 4).
+		d.AsWritten = true
 		d.AddNote("a file given to a command by itself is loaded as a package, and so is a directory (docs/spec/115-tooling.md section 1); the files of a package without a package clause that `oak test` and `oak prove` join into one source are not, nor is the one file of `oak prove --certify`, `--synthesize` and `--solver self`")
 		d.AddHelp("for `oak test` and `oak prove` of a directory, begin each file of the package with a package clause, such as `package main`: the package is then loaded as a directory is")
 	}

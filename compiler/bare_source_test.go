@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
@@ -80,5 +81,31 @@ func TestBareSourceHoldsNoPackage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The refusal quotes the name of the module and the path of the import as
+// the program wrote them (docs/spec/15-diagnostics.md section 4): a name
+// that holds the sequence an internal name is made with is not decoded
+// into a member of a package the program does not have.
+func TestBareSourceRefusalQuotesWhatTheProgramWrote(t *testing.T) {
+	for source, want := range map[string]string{
+		"module a__b {\n  pub g: (): u32 = u32(1)\n}\n\nmain: (): i32 = 0\n":                         "1:8: the nested module a__b is a package",
+		"import(\"example.com/a__b\")\n\nmain: (): i32 = 0\n":                                        "1:1: import \"example.com/a__b\" names a package",
+		"x := import(\"example.com/a__b\")\n\nmain: (): i32 = 0\n":                                   "1:6: import \"example.com/a__b\" names a package",
+		"module deep {\n  module a__b {\n    pub g: (): u32 = u32(1)\n  }\n}\n\nmain: (): i32 = 0\n": "1:8: the nested module deep is a package",
+	} {
+		_, err := New().WithSource("bare.oak", source).Check().Get()
+		if err == nil {
+			t.Errorf("accepted:\n%s", source)
+			continue
+		}
+		text := err.Error()
+		if !strings.Contains(text, "error["+CodeBareSource+"]: bare.oak:"+want) {
+			t.Errorf("want %s at bare.oak:%s, got\n%s", CodeBareSource, want, text)
+		}
+		if strings.Contains(text, "a.b") {
+			t.Errorf("the rejection holds a.b, which the program did not write:\n%s", text)
+		}
 	}
 }
