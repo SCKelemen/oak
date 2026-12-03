@@ -72,6 +72,12 @@ func libraryExportConflict(stmt ast.Statement, name string) error {
 // bootstrap import that is bound is the loader's refusal of the same
 // import, with its code (OAK-M0111, section 9).
 //
+// placed says that the source is held to the place of its imports
+// (lateImportDiagnostics), which every bare source is but the joined files
+// of `oak test`. An import that follows a declaration is then refused for
+// where it stands, and for nothing else: that is the first thing wrong
+// with it, and all the loader says of such an import of a file.
+//
 // A file given to a command is no bare source: it is loaded as the root
 // package of one file (WithFile, internal/pkgargs), and may hold both.
 // What still is one: the files of a package without a package clause
@@ -82,7 +88,7 @@ func libraryExportConflict(stmt ast.Statement, name string) error {
 // *ast.ModuleDeclaration`, the fallback code), and the splice of the
 // library with the import, which it refused in a line without a code or a
 // place (`import: unsupported module "host"`).
-func bareSourceDiagnostics(root *ast.Program, file string) []*diagnostic.Diagnostic {
+func bareSourceDiagnostics(root *ast.Program, file string, placed bool) []*diagnostic.Diagnostic {
 	if root == nil {
 		return nil
 	}
@@ -97,7 +103,11 @@ func bareSourceDiagnostics(root *ast.Program, file string) []*diagnostic.Diagnos
 		d.AddNote("a file given to a command by itself is loaded as a package, and so is a directory (docs/spec/115-tooling.md section 1); the files of a package without a package clause that `oak test` and `oak prove` join into one source are not, nor is the one file of `oak prove --certify`, `--synthesize` and `--solver self`")
 		d.AddHelp("for `oak test` and `oak prove` of a directory, begin each file of the package with a package clause, such as `package main`: the package is then loaded as a directory is")
 	}
-	for _, stmt := range root.Statements {
+	var placement importPlacement
+	for _, stmt := range afterPackageClause(root.Statements) {
+		if _, late := placement.next(stmt); late && placed {
+			continue
+		}
 		switch s := stmt.(type) {
 		case *ast.ModuleDeclaration:
 			var at ast.Node = s

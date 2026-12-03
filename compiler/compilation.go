@@ -658,7 +658,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// The rules are read off the file as written, before a driver's
 			// rewrites add to it: the names a rewrite generates are the
 			// compiler's to spell.
-			issues := bareSourceDiagnostics(tree.Root, tree.Source.Path)
+			issues := bareSourceDiagnostics(tree.Root, tree.Source.Path, !comp.joinedFiles)
 			issues = append(issues, redeclarationDiagnostics(tree.Root, tree.Source.Path)...)
 			if !comp.joinedFiles {
 				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
