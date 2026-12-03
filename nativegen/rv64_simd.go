@@ -587,8 +587,12 @@ func (g *rvGenerator) rvSimdFloatBinary(op string, shape scalar, left, right ast
 // rvSimdLoad lowers `simd.load_*(v, i)`: a literal index into an owned array
 // local is a frame slot (a frame address, checked here to lie inside the
 // array); an index into a span goes through the slack guard.
+//
+// The frame slot is for an array of the frame alone: an array addressed
+// through a register (a constant table, an array field of an element) has
+// no slot, and its access goes the span's way or to the C backend.
 func (g *rvGenerator) rvSimdLoad(member string, shape scalar, operand, index ast.Expression) (int, error) {
-	if arr, k, ok := g.vecArrayOperand(operand, index, shape, false); ok {
+	if arr, k, ok := g.vecArrayOperand(operand, index, shape, false); ok && !arr.inReg {
 		v, err := g.alloc(shape)
 		if err != nil {
 			return 0, err
@@ -622,7 +626,7 @@ func (g *rvGenerator) rvSimdLoad(member string, shape scalar, operand, index ast
 // rvSimdStore lowers `simd.store_*(s, i, x)` through a writable span or an
 // owned array local.
 func (g *rvGenerator) rvSimdStore(member string, shape scalar, operand, index, value ast.Expression) (int, error) {
-	if arr, k, ok := g.vecArrayOperand(operand, index, shape, true); ok {
+	if arr, k, ok := g.vecArrayOperand(operand, index, shape, true); ok && !arr.inReg {
 		v, err := g.expr(value, &shape)
 		if err != nil {
 			return 0, err
