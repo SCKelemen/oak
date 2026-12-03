@@ -507,21 +507,37 @@ when the type admits it). Function-containing storage requires an explicit
 initializer; a zero or null code pointer is not a function value
 (`20-types.md`, `OAK-T0801`). The constant initializers include:
 
-- literals, arithmetic over literals, and primitive casts of constants,
-  which the C backend emits as C constant expressions;
+- literals, arithmetic over constants, and primitive constructors of
+  constants (`u64(x)`);
 - the named conversions of `20-types.md` §11.1 and §11.3.4 other than
   `checked`, and the float constructors `f32(x)`/`f64(x)`, applied to
   constants — a rounded threshold `HALF: f16 = f16_round_f32(0.5)`, a
   quantization table `[4]bf16{ bf16_round_f32(1.0), ... }`, a reinterpreted
-  bit pattern — which the backend **folds**: the initializer is evaluated
-  by the interpreter, the first witness of every conversion's bit-exact
-  semantics, and emitted as the literal of the initializer's type (hex
-  float, storage bits, or integer). The differential tests hold the
-  interpreter to the C helpers, so the folded constant is the value the
-  program would compute at run time;
-- a read of a constant global declared **earlier** in the file, folded
-  with it (`CELLS: u32 = ROWS * COLS`);
+  bit pattern;
+- a read of a constant global declared **earlier** in the file
+  (`CELLS: u32 = ROWS * COLS`);
 - record and array literals of the above.
+
+**The binding holds the value the language gives its initializer.** A
+scalar the program wrote as one literal is written into the generated C as
+that literal. Every other scalar, an operator, a constructor, a
+conversion, a read of an earlier constant, in a binding of a scalar, in a
+field of a record or in an element of an array, is **evaluated by the
+compiler**: by the interpreter, the first witness of every operator's and
+every conversion's bit-exact semantics, at the types the checker recorded,
+and emitted as the literal of its value (hex float, storage bits, or
+integer; `90-backend.md` §8a). The differential tests hold the interpreter
+to the C helpers, so the constant is the value the same expression has in
+a function. No operation of an initializer is left for the C compiler to
+evaluate, since C's arithmetic is not the language's: an operator wraps in
+the width of its own operands (`20-types.md` §11.1), and C promotes a
+narrow operand to `int` first. The backend evaluated an initializer only
+when it held a conversion or a read of a constant, or an operator of one
+of eight integer types or `Bool`, and wrote the rest as C constant
+expressions, an operator or a constructor of a `u128` binding among them:
+`x: u128 = u128(u8(200) + u8(100))` was 300 in every built program, where
+the sum is 44, which is what the initializers after `x`, the native lane
+and `oak prove` read.
 
 An operator the program binds to a function is a call of the function
 (`10-syntax.md` §14) and no arithmetic over constants: `c: Vec = p + q`
@@ -556,11 +572,44 @@ program:
   initializer that reads a later binding is not one they can run either:
   the load stops there, and what such a program is to them is not settled.
 
-A constant initializer that the code generator cannot evaluate, a division
-by a constant that is zero, is refused where C is emitted (`OAK-T0501`, at
-the binding), and not yet by `oak vet`. The failure is Oak's diagnostic,
-never the C compiler's (ml finding F19). Runtime initialization is written
-at the top of `main`.
+**A constant initializer may have no value**, and the compiled lanes then
+refuse its binding (`OAK-T0501`), at the binding, in the words of the
+evaluation:
+
+- An operation that traps where a program evaluates it: a division or a
+  remainder by a constant zero (`20-types.md` §11.1), a shift by a
+  constant count of the operand's width or more (`10-syntax.md` §3b; a
+  count the program writes as a literal is the checker's `OAK-T1503`),
+  and a float outside the range of the integer type it is truncated to,
+  or a NaN (`20-types.md` §11.3.4). `zero: u32 = 0`, `q: u32 = u32(7) /
+  zero` says `global initializer (u32(7) / zero) does not fold: division
+  by zero`.
+- A read of an earlier constant whose value is no scalar: a string, a
+  record, an array, a view of a list or a function (`second: string =
+  first`, `folds to STRING, which static storage cannot hold`). The
+  compiled lanes write such a value where its literal stands, and have no
+  copy of an earlier one. Whether such a read should build is not
+  settled.
+- A value of `uint`, `uptr` or `ptr` that is read from an earlier binding,
+  alone or under `&`, `|` or `^` (`second: uint = first`). The compiled
+  lanes have no constant of those types (`90-backend.md` §5b), and the
+  build stopped in the C compiler. It is refused until what the names
+  lower to is settled.
+
+The refusal is made by the code generator's own evaluation, which every
+compilation held to what the code generator lowers asks at its last gate
+(`90-backend.md` §5b), so `oak vet`, `oak build`, its `--emit-c` and
+`--native` forms and `oak run` print the same lines: one for each binding,
+and none for a binding that only reads a refused one. It was the code
+generator's alone, made when it came to the declaration, after `oak vet`
+had accepted the program. The failure is Oak's diagnostic, never the C
+compiler's (ml finding F19). A check that generates no code does not ask.
+A session and `oak prove` evaluate an initializer when they load the
+program: the load stops at one that traps, and a binding whose value is no
+scalar, or is read from a `uint`, is a binding like any other to them, so
+`oak prove` decides theorems about a program no lane builds. What such a
+program is to them is not settled. Runtime initialization is written at
+the top of `main`.
 
 Whether a variant whose payload is a constant should be a constant
 initializer, as a record literal of constants is, is not settled; the C

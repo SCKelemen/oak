@@ -773,22 +773,26 @@ runs each, as it did, and what the language says of each is not settled:
 | A field accessor that no position gives a function type, where it is evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), where a match inspects it, and in a binding inferred from an array of accessors, `fs := [.a, .b]` | `OAK-T1005` | A function to lower the accessor to: it is a function of one declared struct, which a position of a function type names (`10-syntax.md` §12). The accessor reached the C compiler as a marker. A binding inferred from an accessor alone is refused for every command, with the same code. |
 | A method the backend has no function for (§13): one whose receiver type is not the name of a declared type (`fn (v: []u8) total()`, a `[4]u8`, a `Box[u8]`, a function type, `()`); one that declares a type parameter; and one declared inside a body that a call names | `OAK-C0304` | The function. No call can name the first, since a method call is resolved for a value of a declared sum type (`10-syntax.md` §13), and the backend wrote a marker in its place. No instance of the second is made. The third is bound in the body's scope, where it hides a method the package declares for the receiver, and a session and `oak prove` call it; the backend wrote the call as a call of the package's function, so a build of a program that declares one called the package's method, and a build of a program that declares none stopped in the C compiler. Whether a method may be declared for a type that is no declared sum type, be generic, or stand inside a body is not settled. A method of a package for a named type that is no sum type, and a method of a body that no call names, are functions nothing calls: they build. |
 
-Two more are held in the same way, at the last gate of a compilation held
-to the code generator: at the binding, in the `values` phase, once its
-other gates have passed (`compiler/static_initializers.go`). The code
+Three more are held in the same way, at the last gate of a compilation
+held to the code generator: at the binding, in the `values` phase, once
+its other gates have passed (`compiler/static_initializers.go`). The code
 generator refused each when it came to the declaration, after `oak vet`
 had accepted the program. The first is a rule of the specification and no
-gap of a backend:
+gap of a backend, and so is the third where an operation traps:
 
 | What is written | Code | What the compiled lanes lack |
 | --- | --- | --- |
 | A top-level binding whose initializer is no compile-time constant (`60-effects-allocation.md` §10a): a read of a binding declared later, a call, an operator the program binds to a function (`c: Vec = p + q` with `operator(+) add`), an intrinsic, a variant of a sum type | `OAK-T0501` | An initializer to run: they run none before `main`. A command that generates no code runs the initializer when it loads the program, and reports the binding as a recorded assumption, a warning. The refusal is made with the checker's judgment, which is the code generator's, and which reads an operator the program binds as the call it is. `oak vet` accepted the program, with the warning, or with none for the operator. |
 | A top-level binding without a written type whose checked type has no spelling for the lowering: `k := 42`, an `int` | `OAK-T0501` | A width for `int`, the type of an integer literal that no context gives one (§6a). A local of that type takes the backend's default; static storage is declared with a written type. A command that generates no code runs the program and reports nothing, as it did. Which type `int` lowers to is not settled. |
+| A top-level binding whose constant initializer has no value (`60-effects-allocation.md` §10a). An operation that traps for its operands: `q: u32 = u32(7) / zero` with `zero: u32 = 0`, a remainder by a constant zero, a shift by a constant count of the width, a float truncated outside its target. A read of an earlier constant that is a string, a record, an array, a view of a list or a function: `second: string = first`. A value of `uint`, `uptr` or `ptr` read from an earlier binding, alone or under `&`, `\|` or `^`: `second: uint = first` | `OAK-T0501` | A value to write: static storage holds the value of its initializer, which the code generator evaluates (§8a). The first has none in the language. For the second, the lanes write a string, an aggregate and a function where the literal stands, and have no copy of an earlier one. For the third, a constant of the type: a binding of one of the three names is declared at the target's width, and an operator over it is recorded at that width, so those build; a value read from a binding keeps the type's own name, which the generated C does not declare, and the build stopped in the C compiler. A command that generates no code evaluates the initializer when it loads the program: it stops at one that traps and runs with the others. Whether the second should build is not settled, and the third goes with what the names lower to. |
 
-A constant initializer that the code generator cannot evaluate, a division
-by a constant that is zero, is not among them yet: the checker evaluates
-no initializer, so `oak vet` accepts the binding and the code generator
-refuses it (`OAK-T0501`, `60-effects-allocation.md` §10a).
+The third is no second judgment beside the code generator's. The checker
+judges the form of an initializer and evaluates none; the code generator
+evaluates every initializer to write its value (§8a), and the gate asks
+that evaluation (`codegen.FoldGlobals`) of the top-level bindings as the
+generator is handed them, lowered. What it has no value for is refused in
+the generator's words, one diagnostic for a binding, and what it has a
+value for is what the emitter writes.
 
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
@@ -1242,10 +1246,39 @@ mutable `static`, as does a global placed in a section
 (`65-machine-memory.md`) and a measured constant (`60-effects-allocation.md`
 §10b), which the load-time initializer `oak_measured_init` writes once
 from the weak hook `oak_measured_value` after checking the declared
-range; owned arrays and records keep their storage. Shifts in a
-global initializer are the plain operator at the checked width, so
-`(u32(0xFFFF) << 16) | u32(0xFFFF)` is a C integer constant expression
-(R5); the checker has already bounded the shift count.
+range; owned arrays and records keep their storage.
+
+**The initializer of a global is evaluated by the compiler, and never by
+the C compiler** (`60-effects-allocation.md` §10a). A scalar the program
+wrote as one literal, or as a literal under one minus sign, is emitted as
+that literal: `200`, `-( 128 )`, `((f32)0x1.8p+00f)`. Every other scalar,
+in a binding of a scalar, in a field of a record or in an element of an
+array or of a view of a list, is evaluated by the interpreter at the
+types the checker recorded, and emitted as the literal of its value:
+`(u32(0xFFFF) << 16) | u32(0xFFFF)` is `((u32)(4294967295))` (R5),
+`u32(2048)` is `((u32)(2048))`, `u128(u8(200) + u8(100))` is the two
+words of 44, `((((u128)0ULL) << 64) | 44ULL)`, a float is its hexadecimal
+literal and a `Bool` is `oak_Bool_True` or `oak_Bool_False`. A folded
+integer is written with the fixed-width type the checker gives the scalar
+(`int` with C's own, which has its width on every target), and the C
+compiler converts it to the binding's as the language does. A `&`, `|` or
+`^` of literals, for which the checker records no type, is written as the
+plain literal of its value.
+
+One evaluation (`codegen.FoldGlobals`, `codegen/global_folds.go`) reads
+the bindings in the order of the file and binds each for the initializers
+after it. The last gate of the compilation asks it, and refuses a binding
+it has no value for (§5b); the emitter asks it again and writes what it
+recorded. Before this an initializer was evaluated only when it held a
+conversion or a read of a constant, or an operator of one of eight integer
+types or `Bool`, and everything else was a C constant expression: an
+operator or a constructor of a `u128` binding, a comparison at `u128`, a
+float operation, a constructor over a literal. C promotes a narrow operand
+to `int`, so a narrower operation under a `u128` constructor had C's value
+and not the language's (`20-types.md` §11.1): `u128(u8(200) + u8(100))`
+was 300 in every built program, 44 for the initializers after it, which
+read the interpreter's value, 44 for the native lane, which reads a
+constant through the interpreter, and 44 for `oak prove`.
 
 ## 8b. String literals
 

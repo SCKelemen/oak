@@ -342,7 +342,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0301` | `typechecker.CodeGADTResultInvalid` | A constructor result does not name the enclosing ADT with the declared number of indices. | §5, `30-adts-patterns.md` §9 |
 | `OAK-T0302` | `typechecker.CodeGADTResultMismatch` | The result equations of a constructor cannot inhabit the expected indexed ADT application. | §5 |
 | `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage. For the compiled lanes: a function declared inside a body reads a binding of the function around it, or a literal reads such a binding that holds a function value. | `60-effects-allocation.md` §11, `90-backend.md` §5b |
-| `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant: an error for the compiled lanes, which run no initializer at load, and a warning of a check that generates no code. For the compiled lanes also: a top-level binding without a written type whose type they have no width for, `k := 42` (`90-backend.md` §5b, §6a). | `60-effects-allocation.md` §10a, `90-backend.md` §5b |
+| `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant: an error for the compiled lanes, which run no initializer at load, and a warning of a check that generates no code. For the compiled lanes also: a top-level binding without a written type whose type they have no width for, `k := 42`, and a constant initializer that has no value, `q: u32 = u32(7) / zero` with `zero: u32 = 0` (`90-backend.md` §5b, §6a). | `60-effects-allocation.md` §10a, `90-backend.md` §5b |
 | `OAK-T0502` | `typechecker.CodeMeasuredConstant` | A measured constant is malformed: a range that is not an integer type's, a pinned value outside it, or an assignment to it. | `60-effects-allocation.md` §10b |
 | `OAK-T0601` | `typechecker.CodeEqualityUndefined` | `==` or `!=` on a type without an equality. | `30-adts-patterns.md` §14.1 |
 | `OAK-T0602` | `typechecker.CodeRefinementShape` | A refinement declaration is outside the shape: a base that is not a machine integer, or a predicate that is not `Bool`. | `20-types.md` §12 |
@@ -1018,10 +1018,11 @@ the same token: an assertion that failed in a copy stopped the program
 with `assertion failed at inline:check:2:2`, and `--lines` wrote `#line 2
 "inline:check:2"` (`90-backend.md` §10).
 
-The code generator's own refusals of a top-level initializer
-(`OAK-T0501`: one it cannot evaluate, `does not fold`) are at the binding,
-in the file that declares it, and name a member of a package as the
-program wrote it; they named `main_sgeo__next` at a line of no file.
+The refusal of a top-level initializer that has no value (`OAK-T0501`:
+`does not fold`), which is made in the code generator's words
+(`90-backend.md` §5b), is at the binding, in the file that declares it,
+and names a member of a package as the program wrote it; the code
+generator named `main_sgeo__next` at a line of no file.
 
 A cause inside the standard library names the library's file,
 `<stdlib>/<file>`, and the line and column of that file, whether the
@@ -1203,6 +1204,25 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-03: a constant initializer that has no value
+
+`oak vet` accepted a top-level binding whose initializer has the form of a
+constant and no value, and every build refused it: the checker evaluates
+no initializer, and the code generator found the failure when it came to
+the declaration (requests note, D53). No code is new.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; `OAK-T0501` from the code generator in a build | `OAK-T0501`, for the compiled lanes, in the `values` phase | A top-level binding whose constant initializer has no value (`60-effects-allocation.md` §10a, `90-backend.md` §5b): a division or a remainder by a constant zero, a shift by a constant count of the width, a float truncated outside its target, and a read of an earlier constant that is a string, a record, an array, a view of a list or a function. `oak vet` and every build print one diagnostic for a binding, at its place, in the code generator's words, once the other gates have passed. A check that generates no code reports nothing, as it did. |
+| accepted by `oak vet`; refused by the C compiler in a build | `OAK-T0501`, for the compiled lanes, in the `values` phase | A top-level binding whose initializer reads a value of `uint`, `uptr` or `ptr` from an earlier binding, alone or under `&`, `\|` or `^`: `second: uint = first`. The generated C named the type, which it does not declare (`use of undeclared identifier 'uint'`). |
+
+The text of one refusal changes with no change of code. The operators of
+a `u128` binding are evaluated before they are written
+(`90-backend.md` §8a), so one that traps is told as every other is:
+`global big does not fold for later initializers: shift count out of
+range: 200` is `global initializer (u128(1) << (u128(100) + u128(100)))
+does not fold: shift count out of range: 200`.
 
 ### 2026-12-03: what `oak vet` accepts a build does not refuse
 
