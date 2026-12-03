@@ -57,6 +57,7 @@ mrs	x, sysreg	integer	emitted-only	28	no-entry	mrs x9, cntfrq_el0
 msr	sysreg, #imm	system	modeled	2	no-entry	msr daifclr, #2
 msr	sysreg, x	system	modeled	42	no-entry	msr cnthctl_el2, x0
 sev	-	system	modeled	1	no-entry	sev
+str	d, [x, w, uxtw #s]	memory	modeled	32	entry	str d16, [x10, w21, uxtw #3]
 sub	v.16b, v.16b, v.16b	vector	modeled	4	entry	sub v0.16b, v0.16b, v1.16b
 sub	v.2d, v.2d, v.2d	vector	modeled	4	entry	sub v0.2d, v0.2d, v1.2d
 sub	v.4s, v.4s, v.4s	vector	modeled	4	entry	sub v0.4s, v0.4s, v1.4s

@@ -252,12 +252,12 @@ that.
 
 **The native lane has nothing to say about a kernel it leaves to the C
 backend.** `lanes.tsv` records, for each member, how many of its kernels
-the lane lowers: every kernel of 156 members, some of 9 (the kernels that
+the lane lowers: every kernel of 162 members, some of 9 (the kernels that
 take a count or an index as a value), and none of 85: the scalable API,
 the registers, which stand in an `unsafe` block, the four vector
 instruction functions of `arm64`, `movemask` over lanes wider than a
-byte, and `min` and `max` of `U64x2`. The native build refuses the twelve
-programs of the loads ("The ledger").
+byte, and `min` and `max` of `U64x2`. The native build refuses the six
+second programs of the loads ("The ledger").
 
 **A machine operation** is built by the C lanes and by the native lane on
 an AArch64 host, refused by the interpreter, and left open by the
@@ -334,11 +334,9 @@ section of the specification that says so and who the finding goes to,
 and then gives the account; `TestCatalogLedger` holds the two files to
 each other.
 
-The ledger has two findings today, both of them a refusal of the native
-build and neither a wrong value: a vector load through a view of an owned
-array, which the six programs of the loads show where `value` calls the
-kernel with the view of its table, and a vector load through a part of a
-view, which their six second programs show in the kernel itself.
+The ledger has one finding today, a refusal of the native build and not
+a wrong value: a vector load through a part of a view, which the six
+second programs of the loads show in the kernel itself.
 
 The census reads the ledger for one thing: a program the native build
 refuses is a program it cannot lower whole (`asm/census/README.md`, "The
@@ -373,17 +371,53 @@ records.
 
 - **A repair.** The change that makes the lane agree takes its lines out
   of the ledger, and the finding's block out of `findings.txt` when no
-  line cites it. A repair of the native lane also records the program's
-  line of `lanes.tsv` again, and writes the census's catalog lists again
-  when `go test ./asm/census` asks for it: the census reads a program
-  whole once the lane lowers it whole, and the code that drives a kernel
-  may hold a form of its own. From then on the program guards the repair.
+  line cites it. A repair of the native lane has more to record, in the
+  steps below. From then on the program guards the repair.
 - **Another change of what a lane has to say.** A kernel the native
   backend lowers now or no longer lowers, a theorem a prover decides now
   or leaves open now. Record it with `update` and say in the pull request,
   member by member, why it changed. If the change is not about that
   member, it has a defect. The same holds for a law about which a prover
   says another thing than `laws.tsv` records.
+
+### A program of the ledger that the native build takes now
+
+`go test ./asm/census` says that the program lowers now, and the lanes
+say that the native lane agrees now. In the change that repairs the lane,
+or in the one that lands second when the repair and the program land
+apart:
+
+1. Take the program's line out of `ledger.tsv` and its `member:` line out
+   of its block of `findings.txt`. A block with no member left goes, and
+   a block that speaks of it is reworded. `TestCatalogLedger` holds the
+   two files to each other; both may be left with their comments alone.
+2. Record the program's line of `lanes.tsv`, with the start of the
+   program's name in place of `load_`:
+   `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalog$/^programs$/^simd$/^load_' -count=1 -timeout 20m`.
+   The suite builds the compiler from the tree. It writes nothing while a
+   lane fails, so the ledger comes first, and it replaces a few lines
+   only on the host the file names in its first lines. `refused` becomes
+   the number of kernels the lane lowers.
+3. Write the census's catalog lists:
+   `OAK_CENSUS=update go test ./asm/census -run '^TestCatalog$' -count=1`.
+   The census reads what the seam checker admits, so the lists gain the
+   forms of the bodies it admits now that no census list holds: a
+   kernel's, or those of the code that drives it. With `-v` the test says
+   for each form which programs hold it and whether a kernel does. Say in
+   the pull request which forms came and from which body.
+4. Correct the two passages of this page that count: the members with
+   every kernel lowered and the programs the build refuses ("The lanes"),
+   and the findings of the ledger ("The ledger").
+5. Run `go test ./regressions ./asm/census`, and the lanes whole once
+   with `OAK_REGRESSIONS_CATALOG=1`: a repair of the lane can move the
+   line of a program it is not about, and that is to be said or repaired.
+
+The first repair (#1334) went this way: a vector load through a view of
+an owned array, which the six `simd.load_<shape>` programs showed. Their
+lines left the ledger, `refused` became `1/1`, and the catalog lists
+gained `str d, [x, w, uxtw #s]`, a form of `value` in the programs of
+`load_f64x2`, which fills an array of doubles at an index: no kernel
+holds it.
 
 ## When a catalog changes
 

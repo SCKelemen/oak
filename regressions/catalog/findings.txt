@@ -4,41 +4,6 @@
 # outcome is the right one, the section that says so, who the finding goes
 # to, and the account of it. By hand.
 
-finding: native-refuses-a-vector-load-through-a-view-of-an-array
-member: simd.load_f32x4
-member: simd.load_f64x2
-member: simd.load_u16x8
-member: simd.load_u32x4
-member: simd.load_u64x2
-member: simd.load_u8x16
-lane: native
-right: build
-where: docs/spec/94-assembler.md section 9
-owner: the native lane (nativegen, the lowering of a vector load and store through a view of an owned array)
-A refusal, not a wrong value. `oak vet` accepts the program and
-`oak build` runs it to the stated value at every optimization level; the
-interpreter and both modes of `oak prove` give the same value.
-`oak build --native` ends with `native failed`. The kernel of a load
-program is the one expression `simd.load_E(v, at)` over its view
-parameter, and `value` calls it with `view(&data)`, the view of an owned
-array. The lane lowers and proves the kernel and puts its body where
-`value` calls it (section 9.y), so `value` holds a vector load through a
-view of an owned array. The lane lowers that load the span's way, and its
-base is the array's address: a region in which the address of an element
-stands for that element alone, so the lane's own seam checker refuses
-sixteen bytes through it ("ldr touches record bytes [0, 16) through x10,
-outside its 4 bytes"; with a byte view, "a 16-byte access needs
-`uxtw #4`"). Section 9 has a function outside the lane's subset left to
-the C backend with the reason reported; the caller is neither lowered nor
-left. No call is needed: a load through a local `v: []u32 = view(&data)`
-in one body is refused the same way, and so is a store through a local
-`s: [*]u32 = span(&out)`. A load written with `view(&data)` as its own
-operand is lowered and proven at a literal offset and left to the C
-backend at another, and a function that hands on a view it was given is
-lowered and proven. The census of instruction forms lowers the same
-programs and sees the forms of their kernels, which the seam checker
-admits before it refuses the caller.
-
 finding: native-refuses-a-vector-load-through-a-part-of-a-view
 member: simd.load_f32x4-part
 member: simd.load_f64x2-part
@@ -50,12 +15,15 @@ lane: native
 right: build
 where: docs/spec/94-assembler.md section 9
 owner: the native lane (nativegen, the lowering of a vector load through a part of a view)
-A refusal, not a wrong value, and a sibling of the finding above. The
-kernel of a load's second program takes a part of the view it is given
-into a local, `part: []u32 = subslice(v, u32(1), u32(6))`, and loads
-through the local. `oak vet` accepts the program, `oak build` runs it to
-the stated value at every optimization level, and the interpreter and both
-modes of `oak prove` give the same value. `oak build --native` ends with
+A refusal, not a wrong value. It is the sibling that the repair of a
+vector load through a view of an owned array left: a load's first
+program, whose kernel loads through the view it is given, was refused
+until that repair and builds since. The kernel of a load's second
+program takes a part of the view it is given into a local,
+`part: []u32 = subslice(v, u32(1), u32(6))`, and loads through the local.
+`oak vet` accepts the program, `oak build` runs it to the stated value at
+every optimization level, and the interpreter and both modes of
+`oak prove` give the same value. `oak build --native` ends with
 `native failed`: the seam checker refuses the lowering of the kernel
 itself ("memory operands go through the declared sp frame or a bound span
 base; x10 is neither"; with a byte view, "w9 is guarded against w10, which
