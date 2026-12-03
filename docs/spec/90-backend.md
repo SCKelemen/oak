@@ -774,6 +774,23 @@ runs each, as it did, and what the language says of each is not settled:
 | A field accessor that no position gives a function type, where it is evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), where a match inspects it, and in a binding inferred from an array of accessors, `fs := [.a, .b]` | `OAK-T1005` | A function to lower the accessor to: it is a function of one declared struct, which a position of a function type names (`10-syntax.md` §12). The accessor reached the C compiler as a marker. A binding inferred from an accessor alone is refused for every command, with the same code. |
 | A method the backend has no function for (§13): one whose receiver type is not the name of a declared type (`fn (v: []u8) total()`, a `[4]u8`, a `Box[u8]`, a function type, `()`); one that declares a type parameter; and one declared inside a body that a call names | `OAK-C0304` | The function. No call can name the first, since a method call is resolved for a value of a declared sum type (`10-syntax.md` §13), and the backend wrote a marker in its place. No instance of the second is made. The third is bound in the body's scope, where it hides a method the package declares for the receiver, and a session and `oak prove` call it; the backend wrote the call as a call of the package's function, so a build of a program that declares one called the package's method, and a build of a program that declares none stopped in the C compiler. Whether a method may be declared for a type that is no declared sum type, be generic, or stand inside a body is not settled. A method of a package for a named type that is no sum type, and a method of a body that no call names, are functions nothing calls: they build. |
 
+Two more are held in the same way, at the last gate of a compilation held
+to the code generator: at the binding, in the `values` phase, once its
+other gates have passed (`compiler/static_initializers.go`). The code
+generator refused each when it came to the declaration, after `oak vet`
+had accepted the program. The first is a rule of the specification and no
+gap of a backend:
+
+| What is written | Code | What the compiled lanes lack |
+| --- | --- | --- |
+| A top-level binding whose initializer is no compile-time constant (`60-effects-allocation.md` §10a): a read of a binding declared later, a call, an operator the program binds to a function (`c: Vec = p + q` with `operator(+) add`), an intrinsic, a variant of a sum type | `OAK-T0501` | An initializer to run: they run none before `main`. A command that generates no code runs the initializer when it loads the program, and reports the binding as a recorded assumption, a warning. The refusal is made with the checker's judgment, which is the code generator's, and which reads an operator the program binds as the call it is. `oak vet` accepted the program, with the warning, or with none for the operator. |
+| A top-level binding without a written type whose checked type has no spelling for the lowering: `k := 42`, an `int` | `OAK-T0501` | A width for `int`, the type of an integer literal that no context gives one (§6a). A local of that type takes the backend's default; static storage is declared with a written type. A command that generates no code runs the program and reports nothing, as it did. Which type `int` lowers to is not settled. |
+
+A constant initializer that the code generator cannot evaluate, a division
+by a constant that is zero, is not among them yet: the checker evaluates
+no initializer, so `oak vet` accepts the binding and the code generator
+refuses it (`OAK-T0501`, `60-effects-allocation.md` §10a).
+
 `oak vet` applies the restriction too (`115-tooling.md` §2), so a program it
 accepts is not one `oak build` then refuses for one of these values. A check
 that generates no code and does not ask for the restriction keeps them:
@@ -998,7 +1015,9 @@ Two bindings carry no annotation into a backend:
 - A binding of type `int`, the type of an integer literal with no context
   (`25-type-inference.md` §3a). The C backend declares it `i32` and refuses
   it at top level (`OAK-T0501`): which C type `int` lowers to is road map
-  decision Q4.
+  decision Q4. A compilation held to the code generator refuses the
+  top-level binding before a backend runs (§5b), so `oak vet` says what a
+  build says; it accepted `k := 42`, with no warning.
 - A binding of a typed function literal, which is a function pointer of the
   literal's own signature (§9).
 
@@ -1472,7 +1491,11 @@ compilation option) also by a C `#line N "file"` directive naming its Oak
 source line, so C compiler diagnostics and debuggers attribute generated
 code to the Oak line that produced it. Spliced standard-library syntax is
 not from that file and receives no directive; a generic specialization's
-lines are its template's. Directives are off by default so the generated
+lines are its template's, and the lines of a helper's copy in its caller
+(§12) are the helper's, in the helper's file. In a file given alone the
+copy used to name its expansion where a file's name stands, `#line 2
+"inline:check:2"`, and an assertion that failed in it stopped the program
+with `assertion failed at inline:check:2:2`. Directives are off by default so the generated
 C stands on its own lines for backend inspection, and the golden corpus is
 recorded without them.
 
@@ -1875,11 +1898,16 @@ package binding. Every argument is subject to the original call's loan
 rules, including an argument the helper never reads. The compiler checks
 the expanded program independently, allowing caller extent facts to prove
 the helper's element accesses (`50-borrowing.md`, "Proof through a
-helper"). The transformation is
+helper"). The program as written was accepted before the first call was
+expanded, by the same checkers, so an error that only the expanded
+program has is the compiler's and not the program's: it is an internal
+error of the inlining phase (`15-diagnostics.md` §13.1), where it used to
+be printed as a type error of the program, at a line of a helper that is
+right. The transformation is
 statement-level and visible in the emitted C: the helper's statements go
 before the statement holding the call, its declared names are renamed into
 the reserved `__inl<N>_` namespace — `__inl<N>_l_<name>` for the helper's
-locals, `__inl<N>_a<i>` for copied arguments, `__inl<N>_r` for the result,
+locals, `__inl<N>_arg<i>` for copied arguments, `__inl<N>_r` for the result,
 three spellings that cannot meet (a local named `a1` or `r` once collided
 with the temporaries) — a plain
 identifier argument can substitute for a parameter the helper never
@@ -1920,6 +1948,18 @@ a helper that writes through a span parameter
 is inlined only where nothing else in the statement is evaluated; a helper
 whose locals or copied arguments are not scalars, or whose tail holds a
 block, stays a call where the C form would need a block in an expression.
+A name the helper's body reads where no declaration of the body binds it
+is none of the helper's locals, whatever it is spelled like: a body may
+call the intrinsic `min` and declare a local `min` below the call, or in
+a function it declares further down (`10-syntax.md` §3). The renaming
+reads the scopes of the body and leaves such a use its spelling, and the
+name is one the helper reads from outside, so a caller that declares it
+keeps the call (§17). Renamed by its spelling, the use became a name
+nothing declares, and a build refused a program `oak vet` had accepted.
+The tokens of the copy keep the place the helper was written at: a
+diagnostic about the copy, the file and line an assertion in it reports
+when it fails, and its `#line` directives name the helper's line in the
+helper's file (§10).
 A direct call the pass leaves is still eligible for a forced-inline helper
 when the C-side conditions above hold; address-taken functions retain an
 ordinary callable definition. The semantic model, the language server, the Lean emitters, and
@@ -3077,7 +3117,7 @@ does not have.
 
 | Rewrite | What it writes or moves | How the names keep their meaning |
 | --- | --- | --- |
-| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings. A function the helper declares takes `__inl<N>_l_<name>`, with the names of the copy that mean it by scope: one of that spelling that stands before the declaration is the package's. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. So does a helper whose body declares a type or a method: a method is found by its receiver's type and a type by its name, neither is a spelling the splice gives another, and a call in the caller that follows the splice would find the helper's method. |
+| The source inliner (§12) | A helper's body, into the caller's block. | The helper's parameters and locals take `__inl<N>_` spellings, with the names of the copy that mean them by scope: one of that spelling that no declaration of the body binds where it stands, above the local or outside the function that has it for a parameter, keeps its spelling. A function the helper declares takes `__inl<N>_l_<name>`, with the names of the copy that mean it by scope: one of that spelling that stands before the declaration is the package's. A helper that reads a name the caller declares anywhere, a function declared in its body included, keeps its call. So does a helper whose body declares a type or a method: a method is found by its receiver's type and a type by its name, neither is a spelling the splice gives another, and a call in the caller that follows the splice would find the helper's method. |
 | The capturing-literal pass, a bound literal (`60-effects-allocation.md` §11) | The literal, from the local it is bound to, to its one use. | Every name the literal reads from the body must find at the use what it found at the binding. A binder in the way takes `__clos<n>_<name>`; a local in the way leaves the literal where it is. The one mention must be of that local, by scope. |
 | The capturing-literal pass, the lift | The literal, to a function of the package; the captured names, as arguments of the call. | A capture must be read from the parameter or the local that gives it its type. Every other name must be the package's, or a function declared in the body that reads nothing of the body but functions like itself: it moves to the package with the literal, as `0clos_fn_<n>_<name>`. A parameter of the literal that the package declares a function or a binding under takes `__clos<n>_<name>`. A literal that reads anything else stays, for `OAK-T0401`. The callee, and a function it forwards its parameter to, are functions of the package by scope: a call of a function the body declares under such a name is that function's, and stays. In the callee's clone the calls that find the function parameter become calls of the lifted literal, and one spelled like it under a declaration of the callee's own does not. |
 | The operator rewrite (`10-syntax.md` §14) | The name of the function an operator is bound to, where the operator stood. | A binder with that spelling and the operator in its scope takes `__opfn<n>_<name>` before the program is checked, so the checker and the rewrite find the package's function. |

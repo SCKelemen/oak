@@ -1316,7 +1316,8 @@ func functionValueProgram(m functionMaker, placeName, use string) (string, bool)
 //   - a builtin is no value: its name is not a binding (OAK-T1001);
 //   - a package-level binding is static storage, and a function's name is
 //     no constant initializer (OAK-T0501, docs/spec/60-effects-allocation.md
-//     section 10a): `oak vet` warns and code generation refuses;
+//     section 10a): a compilation held to the code generator refuses it,
+//     `oak vet` as a build, and a check that generates no code warns;
 //   - `r.f(x)` never reads a field (OAK-T1202, docs/spec/10-syntax.md
 //     section 13);
 //   - a generic function in the arm of a match or a conditional that is

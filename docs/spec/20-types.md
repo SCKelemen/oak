@@ -736,6 +736,15 @@ operation illegal for the concrete type fails at that instantiation
 Specializations are appended to the program and templates removed BEFORE
 the borrow checker, discipline analysis, lowering, and codegen run: every
 safety gate sees only ordinary functions and runs on every instantiation.
+The declaration of a template that is declared inside a body stays in the
+body beside its specializations (below), and it is still no function of
+the program: the effect analysis does not read it, and what it calls is
+performed by a specialization or by nothing (`60-effects-allocation.md`
+§2). The discipline analysis still reads the declaration with the body
+around it, so a loop or a recursion in a template that nothing
+instantiates is reported (`OAK-D0103`, `OAK-D0101`), and a loop of one
+that is instantiated is reported twice. That is a defect of the analysis
+and no rule (`docs/notes/library-language-requests-2026-11.md`, D48).
 Call sites are rewritten to a call of the instance by name. The checker
 and every stage after it find what a callee means by looking its spelling
 up where the call stands: among the builtins, which are told from a

@@ -144,6 +144,13 @@ type Diagnostic struct {
 	Tags               []DiagnosticTag
 	RelatedInformation []DiagnosticRelatedInformation
 	Data               interface{}
+	// AsWritten says that the texts of the diagnostic spell every name as
+	// the program wrote it and hold no name the compiler made. The
+	// diagnostic of a reserved identifier is one: `utf8__valid` is what
+	// the program wrote, and it is spelled like the internal name of a
+	// member of another package. A renderer prints such a text as it is
+	// (Spelled, docs/spec/15-diagnostics.md section 4).
+	AsWritten bool
 }
 
 func categoryForSource(source string) Category {
@@ -323,22 +330,45 @@ func (d *Diagnostic) HasPosition() bool {
 // PlainText renders the semantic diagnostic without source snippets. CLI code
 // can add file/excerpt rendering around this while LSP consumes the same object.
 func (d *Diagnostic) PlainText() string {
+	return d.Rendered(nil)
+}
+
+// Spelled is one text of the diagnostic, its title, a label, a note or a
+// help line, as a renderer prints it: with the names the compiler made
+// spelled as the source spells them, which is what spell does to a text
+// (modules.DemangleText). A diagnostic that spells its names as the program
+// wrote them (AsWritten) is left as it is: decoding it would rename what
+// the program wrote.
+func (d *Diagnostic) Spelled(text string, spell func(string) string) string {
+	if d == nil || d.AsWritten || spell == nil {
+		return text
+	}
+	return spell(text)
+}
+
+// Rendered is PlainText with every text of the diagnostic spelled by spell
+// (Spelled). The place is never spelled: the file is a name of the file
+// system, and a file or a directory may be called `a__b`, which reads as
+// the internal name of a member of another package and is none
+// (docs/spec/15-diagnostics.md sections 4 and 10).
+func (d *Diagnostic) Rendered(spell func(string) string) string {
 	if d == nil {
 		return ""
 	}
 	var out strings.Builder
+	title := d.Spelled(d.Title, spell)
 	switch {
 	case d.File != "":
-		fmt.Fprintf(&out, "%s[%s]: %s:%d:%d: %s", d.Severity.String(), d.Code, d.File, d.Range.Start.Line+1, d.Range.Start.Character+1, d.Title)
+		fmt.Fprintf(&out, "%s[%s]: %s:%d:%d: %s", d.Severity.String(), d.Code, d.File, d.Range.Start.Line+1, d.Range.Start.Character+1, title)
 	case d.HasPosition():
 		// A known position is rendered even when the file is unknown
 		// (single-source compilations): docs/spec/15-diagnostics.md
 		// section 10 — never drop an exact location the value carries.
 		// Line 1, column 1 is one: testing the start against 0:0 dropped
 		// the position of every diagnostic at the first token of a file.
-		fmt.Fprintf(&out, "%s[%s]: %d:%d: %s", d.Severity.String(), d.Code, d.Range.Start.Line+1, d.Range.Start.Character+1, d.Title)
+		fmt.Fprintf(&out, "%s[%s]: %d:%d: %s", d.Severity.String(), d.Code, d.Range.Start.Line+1, d.Range.Start.Character+1, title)
 	default:
-		fmt.Fprintf(&out, "%s[%s]: %s", d.Severity.String(), d.Code, d.Title)
+		fmt.Fprintf(&out, "%s[%s]: %s", d.Severity.String(), d.Code, title)
 	}
 	for _, label := range d.Labels {
 		if label.Message == "" {
@@ -348,14 +378,14 @@ func (d *Diagnostic) PlainText() string {
 		if label.Style == LabelSecondary {
 			kind = "secondary"
 		}
-		fmt.Fprintf(&out, "\n  = %s: %s", kind, label.Message)
+		fmt.Fprintf(&out, "\n  = %s: %s", kind, d.Spelled(label.Message, spell))
 	}
 	for _, advice := range d.Advice {
 		kind := "note"
 		if advice.Kind == AdviceHelp {
 			kind = "help"
 		}
-		fmt.Fprintf(&out, "\n  = %s: %s", kind, advice.Message)
+		fmt.Fprintf(&out, "\n  = %s: %s", kind, d.Spelled(advice.Message, spell))
 	}
 	return out.String()
 }

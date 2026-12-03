@@ -31,11 +31,14 @@ type callLiveness struct {
 	calls   map[*ast.InvocationExpression]int
 	loops   [][2]int
 	pos     int
+	// functions are the program's, by name: what a call names
+	// (mentionsCall).
+	functions map[string]*ast.FunctionStatement
 }
 
 // analyzeLiveness numbers fn's body. Parameters are declared at position 0.
-func analyzeLiveness(fn *ast.FunctionStatement) *callLiveness {
-	lv := &callLiveness{decl: map[string]int{}, lastUse: map[string]int{}, calls: map[*ast.InvocationExpression]int{}}
+func analyzeLiveness(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) *callLiveness {
+	lv := &callLiveness{decl: map[string]int{}, lastUse: map[string]int{}, calls: map[*ast.InvocationExpression]int{}, functions: functions}
 	for _, p := range fn.Parameters {
 		if p != nil && p.Name != nil {
 			lv.decl[p.Name.Value] = 0
@@ -115,7 +118,7 @@ func (lv *callLiveness) keepPlace(place ast.Expression, end int) {
 
 // atomicRebuildsPlace reports an atomic builtin with a value operand that
 // may call: a superset of the invocations atomicOperandsCall answers for.
-func atomicRebuildsPlace(e *ast.InvocationExpression) bool {
+func atomicRebuildsPlace(e *ast.InvocationExpression, functions map[string]*ast.FunctionStatement) bool {
 	ident, isIdent := e.Function.(*ast.Identifier)
 	if !isIdent || len(e.Arguments) < 2 {
 		return false
@@ -124,7 +127,7 @@ func atomicRebuildsPlace(e *ast.InvocationExpression) bool {
 		return false
 	}
 	for _, operand := range e.Arguments[1:] {
-		if mentionsCall(operand) {
+		if mentionsCall(operand, functions) {
 			return true
 		}
 	}
@@ -202,7 +205,7 @@ func (lv *callLiveness) inner(node ast.Node) {
 			var deferred []string
 			lv.operand(e.Index, &deferred)
 			end := lv.next()
-			if mentionsCall(e.Index) {
+			if mentionsCall(e.Index, lv.functions) {
 				lv.keepPlace(e.Left, end)
 			}
 			for _, name := range deferred {
@@ -226,7 +229,7 @@ func (lv *callLiveness) inner(node ast.Node) {
 		for _, name := range deferred {
 			lv.noteUse(name, lv.next())
 		}
-		if atomicRebuildsPlace(e) {
+		if atomicRebuildsPlace(e, lv.functions) {
 			// The cell's address is formed again after the value operands'
 			// calls (atomicOperandsCall): its local inputs are read there.
 			lv.keepPlace(e.Arguments[0], lv.next())

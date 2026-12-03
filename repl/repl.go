@@ -372,7 +372,7 @@ func (c *console) directive(directive *ast.REPLCommand, input string) (exit bool
 			return false
 		}
 		for _, d := range open {
-			fmt.Fprintf(out, "%s\n", modules.DemangleText(d.PlainText()))
+			fmt.Fprintf(out, "%s\n", d.Rendered(modules.DemangleText))
 		}
 		fmt.Fprintf(out, "%d recorded assumption(s); :strict rejects them, Lean (spec/lean) is where they are proved\n", len(open))
 	case "lean":

@@ -46,6 +46,7 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/SCKelemen/oak/ast"
@@ -97,6 +98,11 @@ type inlineCandidate struct {
 	names     *bodyNames
 	recorded  int
 	functions int
+	// unbound are the names the body declares and also reads where its
+	// declaration of them is not in scope: above the declaration, or
+	// outside the block or the function that holds it. Such a use is not
+	// the helper's local (resolve).
+	unbound map[string]bool
 	// valued: the body ends in an expression, which takes a call's place.
 	// A body that ends in a statement (an assignment, a declaration, an
 	// element write, a nested block, a discard) is a unit helper's in a
@@ -1311,6 +1317,75 @@ func (in *inliner) readOnlyArgumentCall(call *ast.InvocationExpression) bool {
 	return false
 }
 
+// resolve reads what each name of the helper's body means, once, where
+// the helper is first proposed for a call.
+//
+// A declaration of a body is in scope from its statement to the end of its
+// block, and not before (docs/spec/10-syntax.md section 3). So a body may
+// read a name and declare it further down: `a: f64 = min(4.5, 2.0)` above
+// `min: f64 = 5.0` calls the intrinsic, `use: (a: f64, b: f64): f64 =
+// min(a, b)` above it calls the intrinsic whenever it runs, and a
+// parameter `min` of a function declared in the body binds nothing
+// outside that function. The expansion renames the helper's declared
+// names by their spelling, and took such a use with them: the expanded
+// program read `__inl1_l_min(4.5, 2.0)`, a name nothing declares, and a
+// build refused a program `oak vet` had accepted. A use the body does not
+// bind is none of its locals, whatever it is spelled like. It keeps its
+// spelling (unboundUses), and it is a free name of the body: a caller that
+// declares the name cannot host the copy.
+func (cand *inlineCandidate) resolve() {
+	if cand.names != nil {
+		return
+	}
+	var scope *nameScope
+	for _, param := range cand.fn.Parameters {
+		scope = scope.bind(param.Name, param, false)
+	}
+	cand.names = namesOf(cand.body, scope)
+	for i, found := range cand.names.found {
+		if found != nil {
+			continue
+		}
+		use := cand.names.uses[i]
+		if !(cand.names.callee[i] && spelledLikeBuiltin(use.Value)) {
+			cand.recorded++
+		}
+		if cand.declared[use.Value] {
+			if cand.unbound == nil {
+				cand.unbound = map[string]bool{}
+			}
+			cand.unbound[use.Value] = true
+			cand.free[use.Value] = true
+		}
+	}
+}
+
+// unboundUses returns the identifiers of a copy of the helper's body that
+// are spelled like a name the body declares and that the body does not
+// bind (resolve): the renaming of the helper's locals leaves them as they
+// are. The copy is read in the order the body was, before anything in it
+// is respelled.
+func (cand *inlineCandidate) unboundUses(body *ast.BlockExpression) map[*ast.Identifier]bool {
+	if len(cand.unbound) == 0 {
+		return nil
+	}
+	var scope *nameScope
+	for _, param := range cand.fn.Parameters {
+		scope = scope.bind(param.Name, param, false)
+	}
+	copied := namesOf(body, scope)
+	if len(copied.uses) != len(cand.names.uses) {
+		panic("the source inliner: a copy of " + cand.fn.Name.Value + " does not have the names of its body")
+	}
+	kept := map[*ast.Identifier]bool{}
+	for i, found := range cand.names.found {
+		if found == nil && cand.unbound[cand.names.uses[i].Value] {
+			kept[copied.uses[i]] = true
+		}
+	}
+	return kept
+}
+
 func (in *inliner) candidateOf(call *ast.InvocationExpression) *inlineCandidate {
 	ident, ok := call.Function.(*ast.Identifier)
 	if !ok || call.ResolvedMethod != "" {
@@ -1325,7 +1400,96 @@ func (in *inliner) candidateOf(call *ast.InvocationExpression) *inlineCandidate 
 
 func (in *inliner) resultName() string {
 	in.counter++
-	return "__inl" + strconv.Itoa(in.counter) + "_r"
+	return inlinePrefix + strconv.Itoa(in.counter) + "_r"
+}
+
+// inlinePrefix begins every name an expansion makes: `__inl`, the number
+// of the expansion and `_`, then `l_` and the helper's name for one of its
+// locals, `q_` and the name for a binder of a quantifier, `arg` and an
+// index for the temporary of an argument, `r` for the temporary of a
+// result. It holds the reserved sequence, so no program writes one
+// (docs/spec/83-modules.md section 7). A message spells them back
+// (spellInlinedNames).
+const inlinePrefix = "__inl"
+
+// spellInlinedNames writes each name an expansion made, where it stands in
+// text as a whole name, the way the program wrote what it stands for
+// (docs/spec/15-diagnostics.md section 4): a local of the helper and the
+// binder of a quantifier by the helper's own name for it, and the two
+// temporaries, which the program did not name, by what they hold.
+func spellInlinedNames(text string) string {
+	if !strings.Contains(text, inlinePrefix) {
+		return text
+	}
+	var out strings.Builder
+	for i := 0; i < len(text); {
+		if !nameByte(text[i]) {
+			out.WriteByte(text[i])
+			i++
+			continue
+		}
+		end := i
+		for end < len(text) && nameByte(text[end]) {
+			end++
+		}
+		out.WriteString(inlinedName(text[i:end]))
+		i = end
+	}
+	return out.String()
+}
+
+// inlinedName is what a name of an expansion stands for, and any other
+// word as it is.
+func inlinedName(word string) string {
+	rest, made := strings.CutPrefix(word, inlinePrefix)
+	if !made {
+		return word
+	}
+	digits := 0
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 || digits >= len(rest) || rest[digits] != '_' {
+		return word
+	}
+	rest = rest[digits+1:]
+	if rest == "r" {
+		return "the value of an inlined call"
+	}
+	if index, isArgument := strings.CutPrefix(rest, "arg"); isArgument && index != "" && strings.Trim(index, "0123456789") == "" {
+		position, _ := strconv.Atoi(index)
+		return "argument " + strconv.Itoa(position+1) + " of an inlined call"
+	}
+	if name, isLocal := strings.CutPrefix(rest, "l_"); isLocal && name != "" {
+		return name
+	}
+	// The binder of a quantifier, `__inl1_q_x`, and of one inside it.
+	bound := false
+	for strings.HasPrefix(rest, "q_") {
+		rest, bound = rest[len("q_"):], true
+	}
+	if bound && rest != "" {
+		return rest
+	}
+	return word
+}
+
+// inlineContext is the context of the tokens of one expansion: the place
+// the helper's own tokens name, and after it the expansion, so that the
+// checker's records by position stay apart for each copy.
+//
+// The place is the helper's because the copy is the helper's text: a
+// diagnostic about it, the file of an assertion that fails in it and its
+// line in the debug information are where the program wrote the helper
+// (token.Token.Origin reads what stands before the `|`). In a file given
+// alone a token names no file, and the expansion used to stand where a
+// file's name stands (`#inline:check:2`): a diagnostic about a copy was at
+// `inline:check:2:3:12`, a built program stopped with `assertion failed at
+// inline:check:2:2`, and `--lines` wrote `#line 2 "inline:check:2"`
+// (docs/spec/15-diagnostics.md section 10, docs/spec/90-backend.md section
+// 10).
+func inlineContext(owner, expansion string) string {
+	return owner + "|" + expansion
 }
 
 // expansion is what expand makes of one call.
@@ -1369,6 +1533,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	if cand.writesThroughParam && !whole {
 		return expansion{}, false
 	}
+	cand.resolve()
 	for name := range cand.free {
 		if scope.declared[name] || scope.functions[name] {
 			return expansion{}, false
@@ -1388,8 +1553,8 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		}
 	}
 	in.counter++
-	prefix := "__inl" + strconv.Itoa(in.counter) + "_"
-	context := helperContext(cand.fn.Name.Token.SemanticContext, fmt.Sprintf("inline:%s:%d", cand.fn.Name.Value, in.counter))
+	prefix := inlinePrefix + strconv.Itoa(in.counter) + "_"
+	context := inlineContext(cand.fn.Name.Token.SemanticContext, fmt.Sprintf("inline:%s:%d", cand.fn.Name.Value, in.counter))
 	rename := map[string]string{}
 	substitute := map[string]ast.Expression{}
 	// byName and byLiteral are the parameters a name or a literal stands
@@ -1438,9 +1603,10 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 		}
 	}
 	body := cloneExpression(cand.body).(*ast.BlockExpression)
+	kept := cand.unboundUses(body)
 	x.names, x.declared = in.splicedNames(cand, body, prefix, scope)
 	stampSemanticContext(reflect.ValueOf(body), context)
-	renameBindings(reflect.ValueOf(body), rename, prefix, func(use *ast.Identifier, from, to string) {
+	renameBindings(reflect.ValueOf(body), rename, prefix, kept, func(use *ast.Identifier, from, to string) {
 		// Every use of a parameter a name stands for is a use of that
 		// name. A binder of a quantifier that shares the parameter's
 		// spelling is renamed apart and is not one.
@@ -1504,14 +1670,7 @@ func (in *inliner) splicedNames(cand *inlineCandidate, body *ast.BlockExpression
 	for _, param := range cand.fn.Parameters {
 		scope = scope.bind(param.Name, param, false)
 	}
-	if cand.names == nil {
-		cand.names = namesOf(cand.body, scope)
-		for i, found := range cand.names.found {
-			if found == nil && !(cand.names.callee[i] && spelledLikeBuiltin(cand.names.uses[i].Value)) {
-				cand.recorded++
-			}
-		}
-	}
+	cand.resolve()
 	if cand.recorded == 0 && cand.functions < 0 {
 		return nil, nil
 	}
@@ -2034,10 +2193,12 @@ func substituteBindings(v reflect.Value, subst map[string]ast.Expression, placed
 
 // renameBindings applies rename to every identifier occurrence that names a
 // binding: member labels, variant names, field accessors, and the type
-// annotations of declarations are left alone. renamed, when not nil, is
-// told each identifier it renames, with the name it had and the one it
-// takes.
-func renameBindings(v reflect.Value, rename map[string]string, prefix string, renamed func(use *ast.Identifier, from, to string)) {
+// annotations of declarations are left alone. kept are the identifiers
+// that are spelled like a renamed name and name no binding of the body
+// (inlineCandidate.unboundUses): they keep their spelling. renamed, when
+// not nil, is told each identifier it renames, with the name it had and
+// the one it takes.
+func renameBindings(v reflect.Value, rename map[string]string, prefix string, kept map[*ast.Identifier]bool, renamed func(use *ast.Identifier, from, to string)) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
 		case *ast.QuantifierExpression:
@@ -2054,10 +2215,10 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string, re
 				inner[from] = to
 				binder.Name.Value, binder.Name.Token.Literal = to, to
 			}
-			renameBindings(reflect.ValueOf(n.Body), inner, nested, renamed)
+			renameBindings(reflect.ValueOf(n.Body), inner, nested, kept, renamed)
 			return false
 		case *ast.Identifier:
-			if to, ok := rename[n.Value]; ok {
+			if to, ok := rename[n.Value]; ok && !kept[n] {
 				if renamed != nil {
 					renamed(n, n.Value, to)
 				}
@@ -2066,14 +2227,14 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string, re
 			}
 		case *ast.IndexExpression:
 			if n.Dot {
-				renameBindings(reflect.ValueOf(n.Left), rename, prefix, renamed)
+				renameBindings(reflect.ValueOf(n.Left), rename, prefix, kept, renamed)
 				return false
 			}
 		case *ast.FieldAccessorExpression:
 			return false
 		case *ast.VariantPattern:
 			if n.Payload != nil {
-				renameBindings(reflect.ValueOf(n.Payload), rename, prefix, renamed)
+				renameBindings(reflect.ValueOf(n.Payload), rename, prefix, kept, renamed)
 			}
 			return false
 		case *ast.VariableDeclaration:
@@ -2083,7 +2244,7 @@ func renameBindings(v reflect.Value, rename map[string]string, prefix string, re
 					n.Name.Token.Literal = to
 				}
 			}
-			renameBindings(reflect.ValueOf(n.Value), rename, prefix, renamed)
+			renameBindings(reflect.ValueOf(n.Value), rename, prefix, kept, renamed)
 			return false
 		case *ast.BindingPattern:
 			if n.Name != nil {

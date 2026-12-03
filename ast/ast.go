@@ -126,6 +126,22 @@ func (i *Identifier) SourceSpelling() string {
 	}
 }
 
+// ReturnBindingPrefix begins the spelling that the lowering of early
+// returns gives a binding of a body whose name has more than one binding
+// there, `return__binding_<n>` (parser/return_bindings.go,
+// docs/spec/10-syntax.md section 2e). It holds the reserved sequence, so
+// no program writes it.
+const ReturnBindingPrefix = "return__binding_"
+
+// RespelledByReturnLowering reports an identifier of the program that the
+// lowering of early returns spelled apart from the other bindings of its
+// name. Other rewrites respell binders too, their own among them (a
+// parameter of a helper that derivation generates), and those are not the
+// program's declarations.
+func (i *Identifier) RespelledByReturnLowering() bool {
+	return i != nil && i.Origin == RenamedSourceIdentifier && strings.HasPrefix(i.Value, ReturnBindingPrefix)
+}
+
 func (i *Identifier) expressionNode()      {}
 func (i *Identifier) TokenLiteral() string { return i.Token.Literal }
 func (i *Identifier) String() string       { return i.Value }
