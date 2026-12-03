@@ -2,7 +2,8 @@
 
 Two lists, one for each tier-1 target of the AArch64 lane, and beside
 each a list of the forms that only the catalogs of `simd` and `arm64`
-reach ("The catalogs"):
+reach ("The catalogs") and a list of the forms that only the builtin
+operations on scalars reach ("The builtin operations"):
 
 | File | Target |
 | --- | --- |
@@ -352,6 +353,138 @@ A catalog that gains a member gains a program first
 (`regressions/catalog/README.md`, "When a catalog changes"), and the
 catalog lists follow.
 
+## The builtin operations
+
+The catalogs are libraries. The operations the language itself has on
+scalars (`docs/spec/20-types.md` section 11: the operators, the
+constructors and conversions, the checked arithmetic, the floating-point
+intrinsics of section 11.3.5) were in a list as far as the library, the
+corpus and the catalog programs use them, and no further. On 2026-12-03
+no list held a scalar `fmin`, `fmax`, `fminnm`, `fmaxnm` or `fmadd`, nor
+any of the five rounding instructions `frintm`, `frintp`, `frintz`,
+`frinta` and `frintn`, which are what the lane lowers `min`, `max`,
+`min_num`, `max_num`, `fma`, `floor`, `ceil`, `trunc`, `round` and
+`round_even` to; a case of the corpus that called `min` on an `f64` had
+moved the census, and its author changed the case.
+
+The census has a fourth part for them. The value differential
+(`regressions/values/README.md`) holds every builtin operation on scalars
+that the type checker accepts, at each combination of operand types it
+takes, and gives its native lane one generated program for each part of
+a family of operations. In such a program each operation stands alone in
+a function, its **kernel** (`op0`, `op1` and so on), which declares that
+it has no effect and so stays a function; a driver calls the kernel on
+the rows of a table and prints each result.
+`regressions.ValuePrograms` makes those programs outside a test, from
+the differential's recorded files, with every operation of the part.
+Each is lowered as a case of the corpus is, with the same switches, and
+its forms are read at the same seam. The forms the programs emit that
+neither a target's census list nor its catalog list holds are that
+target's **list of the value programs**:
+
+| File | Target |
+| --- | --- |
+| `values-darwin-arm64.txt` | darwin/arm64 |
+| `values-linux-arm64.txt` | linux/arm64 |
+
+A line is a line of a catalog list: the five fields of a census list,
+what the instruction model has for the form, and one instruction of the
+form.
+
+```sh
+go test ./asm/census
+OAK_CENSUS=1 go test ./asm/census -run '^TestValues$' -count=1
+OAK_CENSUS=update go test ./asm/census -run '^TestValues$' -count=1
+```
+
+`TestValues` lowers the programs for both targets and holds the forms
+outside the other two lists to these lists. The lane lowers some twenty
+thousand bodies of them for a target, candidates included, which took
+about two and a half minutes for the two targets on a busy host, so the
+test runs on request, behind the census's switch; with
+`OAK_CENSUS=update` it writes the lists of the value programs and no
+other list.
+`TestValuesFiles` runs with the package's other tests and holds the lists
+as they are committed, without lowering: each is as the census writes
+it, holds no form of the target's census list or of its catalog list,
+and says of every form what the validator's sources and the instruction
+model say today. `TestValuesLists` holds the format.
+
+**What the validator's column shows, and what it does not.** A form that
+is `emitted-only` here is an instruction the lane emits for a builtin
+operation and that nothing models: the verifier says of a body that holds
+one that it is not verified, and a build keeps the body as trusted
+(`docs/spec/94-assembler.md` section 5). When the part was added those
+were the ten forms of the five rounding instructions, at `s` and at `d`.
+The column is of a form and not of a body: a body can be trusted with
+every form of it modeled, for something the verifier does not model in
+the Oak body. When the part was added sixteen conversions from a float
+to an integer of 8 or 16 bits were (`not verified (the Oak body contains
+conversion of a float to u8 (the narrow saturation is not modeled))`),
+and no column of a list shows them. The verdict of a body is the
+verifier's, and the census does not ask for it.
+
+**What the lists say of an operation.** With `-v`, `TestValues` logs for
+each family how many programs and operations it has, of how many
+operations the lane lowers a body and how many it leaves to the C
+backend, with the lane's reasons; and for each form outside the other
+lists the operations in whose kernel it was seen, or that only the code
+that drives the operations holds it. An operation the lane leaves to the
+C backend has no forms. `TestValuesFiles` logs how many forms and
+mnemonics the three lists of a target hold together.
+
+**Held to the differential's native lane.** The native lane of the
+differential builds the same programs, with the verifier, and
+`regressions/values/coverage.tsv` records the operations whose body the
+native backend leaves to the C backend. `TestValues` holds what it
+lowers to that record, for both targets: a program that does not lower,
+an operation the lane is recorded to run and whose kernel is not read
+here, and an operation the lane is recorded to leave to the C backend
+and whose kernel is read here each fail the test. The first two are
+findings, and so is the third unless the lane has learned the operation
+(`regressions/values/README.md`, "When the lanes disagree" and "When a
+line changes"). Two things the differential takes out of its native
+lane's program stay in the program here: an operation whose emitted C
+the C compiler refuses, which the census has no C compiler to notice,
+and an operation whose lowered body the validator refuses, which is
+lowered here without the verifier, so its forms are listed.
+
+### When a list of the value programs changes
+
+- **A form is added.** A program emits a form that no list of the target
+  has: an operation that is new, a lowering the lane learned or changed,
+  a kernel the lane lowers now, or the code that drives the operations,
+  which has forms of its own. Record it and say in the pull request
+  which operation emits it, or that only the code that drives one does.
+  Look at both columns: an `emitted-only` form is one more instruction of
+  a builtin operation that nothing checks, and the description of row E3
+  owes the form an entry; `no-entry` says that it has none.
+- **A form left.** The target's census list or its catalog list holds it
+  now, because the library, the corpus or a catalog program reaches it
+  (`TestValuesFiles` says so without lowering, once those lists are
+  written again), or no program emits it any more. Record it, and in the
+  second case say whether the lane can still emit it.
+- **The validator or the instruction model takes a form otherwise.** The
+  validator gained or lost a case, or the model an entry.
+  `TestValuesFiles` says so without lowering. The change that adds the
+  case or the entry writes the lists again.
+- **The lane lowers an operation otherwise than the differential
+  records.** Run the differential (`OAK_REGRESSIONS_VALUES=1`,
+  `regressions/values/README.md`): when the lane has learned an
+  operation, or left one, the differential records it and the lists
+  follow; when the differential's native lane and the census lower one
+  program otherwise, report it.
+
+Each list is what the lists before it do not hold: the catalog lists are
+written against the census lists, and these against both. After a census
+list or a catalog list is written again, `TestValuesFiles` names the
+forms of these lists that the other holds now.
+
+A builtin operation that is added reaches the differential first
+(`regressions/values/README.md`, "The operations"): its table of
+operations gains the operation, the programs gain it with the table, and
+the lists follow.
+
 ## What the census does not see
 
 - **What the library and the corpus do not reach.** The lists are a
@@ -359,9 +492,11 @@ catalog lists follow.
   added the census lists the mnemonics the lane can build (`nativegen`
   and `machine`) that it did not see. The members of the `simd` and
   `arm64` catalogs are reached by the third part ("The catalogs"), at the
-  operands its programs give them, and are listed apart. A function of the library that the
-  lane leaves to the C backend is not reached either: the census's log
-  counts them and groups the lane's reasons.
+  operands its programs give them, and are listed apart; so are the
+  builtin operations on scalars, by the fourth ("The builtin
+  operations"), at the operand types the type checker accepts. A function
+  of the library that the lane leaves to the C backend is not reached
+  either: the census's log counts them and groups the lane's reasons.
 - **Programs of the corpus that name an array of more than 2^20
   elements.** The lane's lowering is linear in the length of an array: it
   zeroes a local with one instruction for every sixteen bytes, and lays
