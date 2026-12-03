@@ -21,6 +21,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/callgraph"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -1199,15 +1200,59 @@ type nameScope struct {
 	name      string
 	nestedKey string // non-empty when bound to a nested FunctionStatement
 	outer     *nameScope
+	// far is what a long walk from this binding found for a name: the
+	// binding of it, or nil where nothing binds it (lookup).
+	far map[string]*nameScope
 }
 
+// farScope is the number of bindings a lookup passes before what it finds
+// is kept in the binding it started from, and countedScope the number it
+// passes before they are counted (internal/stats: scope-steps).
+const (
+	farScope     = 32
+	countedScope = 8
+)
+
+// lookup finds the nearest binding of name from s outward. A binding and
+// what is around it never change once made, so what a walk found from a
+// binding is what every later walk from it finds: a walk that passed more
+// than farScope bindings leaves its answer where it started, and a walk
+// that comes to such a binding ends there. The binders of a row of
+// matches, one in the arm of another, are a chain as long as the row
+// (docs/spec/10-syntax.md section 15), and every name read at its end
+// walked it: the square of the row for the body.
 func (s *nameScope) lookup(name string) (*nameScope, bool) {
+	steps := 0
 	for cur := s; cur != nil; cur = cur.outer {
 		if cur.name == name {
+			s.keep(name, cur, steps)
 			return cur, true
 		}
+		if cur.far != nil {
+			if found, kept := cur.far[name]; kept {
+				s.keep(name, found, steps)
+				return found, found != nil
+			}
+		}
+		steps++
 	}
+	s.keep(name, nil, steps)
 	return nil, false
+}
+
+// keep records what a walk of steps bindings from s found for name.
+func (s *nameScope) keep(name string, found *nameScope, steps int) {
+	if steps <= countedScope {
+		return
+	}
+	stats.ScopeSteps.Add(uint64(steps))
+	if steps <= farScope {
+		return
+	}
+	if s.far == nil {
+		s.far = make(map[string]*nameScope)
+	}
+	s.far[name] = found
 }
 
 func pushParams(scope *nameScope, receiver *ast.FunctionParameter, params []*ast.FunctionParameter) *nameScope {

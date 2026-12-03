@@ -50,12 +50,12 @@ import (
 // SetTypeName binds name to typ as the name of a type: a binding that a
 // type position reads and that holds no value.
 func (e *TypeEnvironment) SetTypeName(name string, typ Type) {
-	e.store[name] = &TypeScheme{
+	e.Set(name, &TypeScheme{
 		TypeVars:     []string{},
 		Constraints:  []Constraint{},
 		Type:         typ,
 		declaresType: true,
-	}
+	})
 }
 
 // typeNameScheme marks scheme as the binding of a type's name and returns

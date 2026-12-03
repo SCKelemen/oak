@@ -81,19 +81,22 @@ type Parser struct {
 	// tokens and nodes count what this parser has read and built since it
 	// last reported them (counted): the tokens it advanced over, and the
 	// nodes it made, which are the statements a program or a block takes
-	// and the expressions.
+	// and the expressions. copied counts the nodes the lowering of early
+	// returns copied (returnLowering.copyStatements).
 	tokens, nodes int
+	copied        int
 }
 
 // counted reports a parsed source text to the process's counters
-// (internal/stats): one file, its tokens, its nodes. The parser counts in
-// its own fields as it goes, which costs an increment, and adds them here
-// once.
+// (internal/stats): one file, its tokens, its nodes, and the nodes the
+// lowering of its early returns copied. The parser counts in its own
+// fields as it goes, which costs an increment, and adds them here once.
 func (p *Parser) counted() {
 	stats.Files.Add(1)
 	stats.Tokens.Add(uint64(p.tokens))
 	stats.Nodes.Add(uint64(p.nodes))
-	p.tokens, p.nodes = 0, 0
+	stats.ReturnCopies.Add(uint64(p.copied))
+	p.tokens, p.nodes, p.copied = 0, 0, 0
 }
 
 func New(source token.Source) *Parser {

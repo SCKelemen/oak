@@ -1,6 +1,7 @@
 package typechecker
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -191,5 +192,129 @@ func TestPatternDiagnosticsCarryCounterexamplesAndUnnecessaryTags(t *testing.T) 
 	}
 	if !sawMissing || !sawRedundant {
 		t.Fatalf("diagnostics = %#v", tc.Diagnostics())
+	}
+}
+
+// An arm that does not count leaves the coverage as it was: the pattern
+// is applied to the coverage tree itself and what it changed is taken
+// back (undoCoverage), where the tree used to be copied for every arm. The
+// arms below are malformed, impossible or redundant under what the arms
+// before them cover; each is applied and taken back, and the tree is
+// compared with a copy made before it, constructor by constructor and
+// literal by literal. An arm that counts is then kept.
+func TestCoverageOfAnArmThatDoesNotCountIsTakenBack(t *testing.T) {
+	tc := patternAnalysisChecker()
+	var copyOf func(*coverageNode) *coverageNode
+	copyOf = func(node *coverageNode) *coverageNode {
+		clone := newCoverageNode(node.typ)
+		clone.full = node.full
+		for name, child := range node.constructors {
+			clone.constructors[name] = copyOf(child)
+		}
+		for literal, covered := range node.literals {
+			clone.literals[literal] = covered
+		}
+		return clone
+	}
+	var same func(a, b *coverageNode) bool
+	same = func(a, b *coverageNode) bool {
+		if a.full != b.full || len(a.constructors) != len(b.constructors) || len(a.literals) != len(b.literals) {
+			return false
+		}
+		for name, child := range a.constructors {
+			if other, has := b.constructors[name]; !has || !same(child, other) {
+				return false
+			}
+		}
+		for literal, covered := range a.literals {
+			if b.literals[literal] != covered {
+				return false
+			}
+		}
+		return true
+	}
+
+	outer := newCoverageNode(&ADTType{Name: "Outer"})
+	var changes []coverageChange
+	keep := func(pattern ast.Pattern) {
+		changes = changes[:0]
+		if changed, possible, valid := tc.applyCoverage(outer, pattern, &changes); !changed || !possible || !valid {
+			t.Fatalf("an arm that counts: changed %v, possible %v, valid %v", changed, possible, valid)
+		}
+	}
+	back := func(name string, pattern ast.Pattern, wantChanged, wantValid bool) {
+		before := copyOf(outer)
+		changes = changes[:0]
+		changed, _, valid := tc.applyCoverage(outer, pattern, &changes)
+		if changed != wantChanged || valid != wantValid {
+			t.Errorf("%s: changed %v, valid %v, want %v and %v", name, changed, valid, wantChanged, wantValid)
+		}
+		undoCoverage(changes)
+		if !same(outer, before) {
+			t.Errorf("%s: the coverage is not what it was before the arm", name)
+		}
+	}
+
+	// A payload of the wrong kind under a constructor not yet seen: the
+	// constructor's node is made for it and goes with it.
+	back("a malformed payload", variantPattern("Wrap", boolPattern(true)), false, false)
+	if _, made := outer.constructors["Wrap"]; made {
+		t.Error("a constructor's node is left behind by a malformed arm")
+	}
+	// An arm that would count, applied and taken back.
+	back("an arm taken back", variantPattern("Wrap", variantPattern("A", nil)), true, true)
+	keep(variantPattern("Wrap", variantPattern("A", nil)))
+	back("a redundant arm", variantPattern("Wrap", variantPattern("A", nil)), false, true)
+	back("a second arm taken back", variantPattern("Wrap", variantPattern("B", nil)), true, true)
+	back("a catch-all taken back", wildcardPattern(), true, true)
+	keep(variantPattern("Wrap", variantPattern("B", nil)))
+	keep(variantPattern("Empty", nil))
+	if !tc.coverageComplete(outer) {
+		t.Error("the arms that count do not cover the type")
+	}
+
+	// A literal of a Bool payload, and one already covered.
+	option := newCoverageNode(&ADTType{Name: "OptionBool"})
+	outer = option
+	keep(variantPattern("Some", boolPattern(true)))
+	back("a covered literal", variantPattern("Some", boolPattern(true)), false, true)
+	back("the other literal taken back", variantPattern("Some", boolPattern(false)), true, true)
+	if tc.coverageComplete(option) || len(option.constructors["Some"].literals) != 1 {
+		t.Error("a literal that was taken back is still covered")
+	}
+}
+
+// A match of many arms costs its arms: the coverage of the arms before is
+// not copied for each. The test counts the bytes one analysis allocates
+// for a match of n literal arms and of four times as many, and holds the
+// second under eight times the first: the table of the literals grows by
+// doubling, which is more than four times for four times the arms, and a
+// copy of it for each arm is sixteen times.
+func TestMatchAnalysisCostsItsArms(t *testing.T) {
+	tc := patternAnalysisChecker()
+	match := func(n int) *ast.MatchExpression {
+		expr := &ast.MatchExpression{Scrutinee: &ast.Identifier{Value: "x"}}
+		for i := 0; i < n; i++ {
+			expr.Arms = append(expr.Arms, arm(&ast.LiteralPattern{Value: &ast.IntegerLiteral{Value: int64(i)}}))
+		}
+		expr.Arms = append(expr.Arms, arm(wildcardPattern()))
+		return expr
+	}
+	allocated := func(n int) uint64 {
+		expr := match(n)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		analysis := tc.analyzeMatch(expr, &PrimitiveType{Name: "u32"})
+		runtime.ReadMemStats(&after)
+		if len(analysis.Missing) != 0 || !analysis.Reliable || !analysis.Arms[n].Reachable {
+			t.Fatalf("a match of %d literal arms and a catch-all: %v missing, reliable %v", n, analysis.Missing, analysis.Reliable)
+		}
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	const small, large = 500, 2000
+	few, many := allocated(small), allocated(large)
+	t.Logf("%d bytes for %d arms, %d for %d", few, small, many, large)
+	if few == 0 || many > 8*few {
+		t.Errorf("%d bytes allocated for %d arms and %d for %d: more than 8 times as many for four times the arms", few, small, many, large)
 	}
 }

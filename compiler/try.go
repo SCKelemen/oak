@@ -206,7 +206,13 @@ func (l *tryLowering) lowerBlock(stmts []ast.Statement, deferredFrom int, kind t
 			l.report(t, "try in the last statement of a block: nothing follows to use the value; end the block with the result it produces (`try e` alone as the block's value re-wraps it)")
 			return stmts
 		}
-		rest = l.lowerBlock(append([]ast.Statement(nil), rest...), 0, kind)
+		// The rest is lowered where it stands: lowerBlock writes to no
+		// element of the slice it is given and returns it or a new one, so
+		// the rest needs no copy of its own. A copy here was one of the
+		// whole rest of the block for each try of it, and 20,000 in a row
+		// passed 4 GB. The capacity is cut to the length, so a later append
+		// to the block's statements takes a new array.
+		rest = l.lowerBlock(rest[:len(rest):len(rest)], 0, kind)
 		body := &ast.BlockExpression{Token: t.Token, Block: &ast.BlockStatement{Token: t.Token, Statements: rest}}
 		lowered := append([]ast.Statement(nil), stmts[:i]...)
 		return append(lowered, &ast.ExpressionStatement{Token: t.Token, Expression: l.match(t, kind, okPattern, body)})
