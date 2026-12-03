@@ -45,7 +45,7 @@ var treeWalks = map[string]string{
 	"flattenReturnTails":                      "splices the tail blocks of the lowered body, as deep as the body",
 	"visitReturnBlocks":                       "visits the blocks of one expression, as deep as the expression",
 	"insertBeforeBreaks":                      "places deferred statements before the breaks of one block, as deep as the block",
-	"cloneValue":                              "copies one statement or expression, as deep as it is",
+	"cloner.value":                            "copies one statement or expression, as deep as it is",
 	"Parser.rejectStatements":                 "visits the bodies of nested modules, as deep as they are nested",
 }
 
