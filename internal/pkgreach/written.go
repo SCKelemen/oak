@@ -60,9 +60,12 @@ func written() []Cell {
 		}},
 		// The label of a uniform call names what an identifier of its
 		// spelling names in the package of the call: the package's own
-		// function, private or not, and never the root's.
+		// function, private or not, and never the root's. A label that
+		// names no function is refused as the plain call it stands for is,
+		// with the code of a name nothing binds (docs/spec/10-syntax.md
+		// section 13).
 		{Kind: "function", Position: "callee of a uniform call, in the programs the finding was shown with", Programs: []Program{
-			{Role: "reach", Code: "OAK-T0000", Files: adds([]string{fifty}, "pub total: (v: Vec): u32 = v.norm1()")},
+			{Role: "reach", Code: "OAK-T1001", Files: adds([]string{fifty}, "pub total: (v: Vec): u32 = v.norm1()")},
 			{Role: "own", Builds: true, Value: 3, Files: adds([]string{fifty}, sum, "pub total: (v: Vec): u32 = v.norm1()")},
 			{Role: "absent", Files: adds(nil, "pub total: (v: Vec): u32 = v.norm1()")},
 		}},
