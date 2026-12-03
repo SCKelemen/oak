@@ -1,0 +1,172 @@
+// A return in the second arm of a match leaves the function, and the arm
+// before it goes on to the statements after the match (docs/spec/10-syntax.md
+// section 2e): `all` adds the payloads of 140 values and returns early at
+// the first that has none. Found after the review: the statements after
+// each match were copied for the first arm and the originals handed to the
+// arm that returns, so 1,000 matches in a row passed 4 GB in `oak vet`.
+// finding: library-language-requests-2026-11 D47
+// roadmap: A13
+// frontend: accept
+// build: exit 47
+// sanitize: clean
+// prove: decided|proved sums
+Opt: type = | None | Some: u32
+
+get: (i: u32, x: u32): Opt {
+  n: u32 = u32(0)
+  while n < u32(1) {
+    n = n + u32(1)
+  }
+  i == x ? .None | .Some(i)
+}
+
+all: (x: u32): u32 {
+  s: u32 = u32(0)
+  get(u32(0), x) ? .Some(k) => { s = s + k } | .None => { return u32(1000) }
+  get(u32(1), x) ? .Some(k) => { s = s + k } | .None => { return u32(1001) }
+  get(u32(2), x) ? .Some(k) => { s = s + k } | .None => { return u32(1002) }
+  get(u32(3), x) ? .Some(k) => { s = s + k } | .None => { return u32(1003) }
+  get(u32(4), x) ? .Some(k) => { s = s + k } | .None => { return u32(1004) }
+  get(u32(5), x) ? .Some(k) => { s = s + k } | .None => { return u32(1005) }
+  get(u32(6), x) ? .Some(k) => { s = s + k } | .None => { return u32(1006) }
+  get(u32(7), x) ? .Some(k) => { s = s + k } | .None => { return u32(1007) }
+  get(u32(8), x) ? .Some(k) => { s = s + k } | .None => { return u32(1008) }
+  get(u32(9), x) ? .Some(k) => { s = s + k } | .None => { return u32(1009) }
+  get(u32(10), x) ? .Some(k) => { s = s + k } | .None => { return u32(1010) }
+  get(u32(11), x) ? .Some(k) => { s = s + k } | .None => { return u32(1011) }
+  get(u32(12), x) ? .Some(k) => { s = s + k } | .None => { return u32(1012) }
+  get(u32(13), x) ? .Some(k) => { s = s + k } | .None => { return u32(1013) }
+  get(u32(14), x) ? .Some(k) => { s = s + k } | .None => { return u32(1014) }
+  get(u32(15), x) ? .Some(k) => { s = s + k } | .None => { return u32(1015) }
+  get(u32(16), x) ? .Some(k) => { s = s + k } | .None => { return u32(1016) }
+  get(u32(17), x) ? .Some(k) => { s = s + k } | .None => { return u32(1017) }
+  get(u32(18), x) ? .Some(k) => { s = s + k } | .None => { return u32(1018) }
+  get(u32(19), x) ? .Some(k) => { s = s + k } | .None => { return u32(1019) }
+  get(u32(20), x) ? .Some(k) => { s = s + k } | .None => { return u32(1020) }
+  get(u32(21), x) ? .Some(k) => { s = s + k } | .None => { return u32(1021) }
+  get(u32(22), x) ? .Some(k) => { s = s + k } | .None => { return u32(1022) }
+  get(u32(23), x) ? .Some(k) => { s = s + k } | .None => { return u32(1023) }
+  get(u32(24), x) ? .Some(k) => { s = s + k } | .None => { return u32(1024) }
+  get(u32(25), x) ? .Some(k) => { s = s + k } | .None => { return u32(1025) }
+  get(u32(26), x) ? .Some(k) => { s = s + k } | .None => { return u32(1026) }
+  get(u32(27), x) ? .Some(k) => { s = s + k } | .None => { return u32(1027) }
+  get(u32(28), x) ? .Some(k) => { s = s + k } | .None => { return u32(1028) }
+  get(u32(29), x) ? .Some(k) => { s = s + k } | .None => { return u32(1029) }
+  get(u32(30), x) ? .Some(k) => { s = s + k } | .None => { return u32(1030) }
+  get(u32(31), x) ? .Some(k) => { s = s + k } | .None => { return u32(1031) }
+  get(u32(32), x) ? .Some(k) => { s = s + k } | .None => { return u32(1032) }
+  get(u32(33), x) ? .Some(k) => { s = s + k } | .None => { return u32(1033) }
+  get(u32(34), x) ? .Some(k) => { s = s + k } | .None => { return u32(1034) }
+  get(u32(35), x) ? .Some(k) => { s = s + k } | .None => { return u32(1035) }
+  get(u32(36), x) ? .Some(k) => { s = s + k } | .None => { return u32(1036) }
+  get(u32(37), x) ? .Some(k) => { s = s + k } | .None => { return u32(1037) }
+  get(u32(38), x) ? .Some(k) => { s = s + k } | .None => { return u32(1038) }
+  get(u32(39), x) ? .Some(k) => { s = s + k } | .None => { return u32(1039) }
+  get(u32(40), x) ? .Some(k) => { s = s + k } | .None => { return u32(1040) }
+  get(u32(41), x) ? .Some(k) => { s = s + k } | .None => { return u32(1041) }
+  get(u32(42), x) ? .Some(k) => { s = s + k } | .None => { return u32(1042) }
+  get(u32(43), x) ? .Some(k) => { s = s + k } | .None => { return u32(1043) }
+  get(u32(44), x) ? .Some(k) => { s = s + k } | .None => { return u32(1044) }
+  get(u32(45), x) ? .Some(k) => { s = s + k } | .None => { return u32(1045) }
+  get(u32(46), x) ? .Some(k) => { s = s + k } | .None => { return u32(1046) }
+  get(u32(47), x) ? .Some(k) => { s = s + k } | .None => { return u32(1047) }
+  get(u32(48), x) ? .Some(k) => { s = s + k } | .None => { return u32(1048) }
+  get(u32(49), x) ? .Some(k) => { s = s + k } | .None => { return u32(1049) }
+  get(u32(50), x) ? .Some(k) => { s = s + k } | .None => { return u32(1050) }
+  get(u32(51), x) ? .Some(k) => { s = s + k } | .None => { return u32(1051) }
+  get(u32(52), x) ? .Some(k) => { s = s + k } | .None => { return u32(1052) }
+  get(u32(53), x) ? .Some(k) => { s = s + k } | .None => { return u32(1053) }
+  get(u32(54), x) ? .Some(k) => { s = s + k } | .None => { return u32(1054) }
+  get(u32(55), x) ? .Some(k) => { s = s + k } | .None => { return u32(1055) }
+  get(u32(56), x) ? .Some(k) => { s = s + k } | .None => { return u32(1056) }
+  get(u32(57), x) ? .Some(k) => { s = s + k } | .None => { return u32(1057) }
+  get(u32(58), x) ? .Some(k) => { s = s + k } | .None => { return u32(1058) }
+  get(u32(59), x) ? .Some(k) => { s = s + k } | .None => { return u32(1059) }
+  get(u32(60), x) ? .Some(k) => { s = s + k } | .None => { return u32(1060) }
+  get(u32(61), x) ? .Some(k) => { s = s + k } | .None => { return u32(1061) }
+  get(u32(62), x) ? .Some(k) => { s = s + k } | .None => { return u32(1062) }
+  get(u32(63), x) ? .Some(k) => { s = s + k } | .None => { return u32(1063) }
+  get(u32(64), x) ? .Some(k) => { s = s + k } | .None => { return u32(1064) }
+  get(u32(65), x) ? .Some(k) => { s = s + k } | .None => { return u32(1065) }
+  get(u32(66), x) ? .Some(k) => { s = s + k } | .None => { return u32(1066) }
+  get(u32(67), x) ? .Some(k) => { s = s + k } | .None => { return u32(1067) }
+  get(u32(68), x) ? .Some(k) => { s = s + k } | .None => { return u32(1068) }
+  get(u32(69), x) ? .Some(k) => { s = s + k } | .None => { return u32(1069) }
+  get(u32(70), x) ? .Some(k) => { s = s + k } | .None => { return u32(1070) }
+  get(u32(71), x) ? .Some(k) => { s = s + k } | .None => { return u32(1071) }
+  get(u32(72), x) ? .Some(k) => { s = s + k } | .None => { return u32(1072) }
+  get(u32(73), x) ? .Some(k) => { s = s + k } | .None => { return u32(1073) }
+  get(u32(74), x) ? .Some(k) => { s = s + k } | .None => { return u32(1074) }
+  get(u32(75), x) ? .Some(k) => { s = s + k } | .None => { return u32(1075) }
+  get(u32(76), x) ? .Some(k) => { s = s + k } | .None => { return u32(1076) }
+  get(u32(77), x) ? .Some(k) => { s = s + k } | .None => { return u32(1077) }
+  get(u32(78), x) ? .Some(k) => { s = s + k } | .None => { return u32(1078) }
+  get(u32(79), x) ? .Some(k) => { s = s + k } | .None => { return u32(1079) }
+  get(u32(80), x) ? .Some(k) => { s = s + k } | .None => { return u32(1080) }
+  get(u32(81), x) ? .Some(k) => { s = s + k } | .None => { return u32(1081) }
+  get(u32(82), x) ? .Some(k) => { s = s + k } | .None => { return u32(1082) }
+  get(u32(83), x) ? .Some(k) => { s = s + k } | .None => { return u32(1083) }
+  get(u32(84), x) ? .Some(k) => { s = s + k } | .None => { return u32(1084) }
+  get(u32(85), x) ? .Some(k) => { s = s + k } | .None => { return u32(1085) }
+  get(u32(86), x) ? .Some(k) => { s = s + k } | .None => { return u32(1086) }
+  get(u32(87), x) ? .Some(k) => { s = s + k } | .None => { return u32(1087) }
+  get(u32(88), x) ? .Some(k) => { s = s + k } | .None => { return u32(1088) }
+  get(u32(89), x) ? .Some(k) => { s = s + k } | .None => { return u32(1089) }
+  get(u32(90), x) ? .Some(k) => { s = s + k } | .None => { return u32(1090) }
+  get(u32(91), x) ? .Some(k) => { s = s + k } | .None => { return u32(1091) }
+  get(u32(92), x) ? .Some(k) => { s = s + k } | .None => { return u32(1092) }
+  get(u32(93), x) ? .Some(k) => { s = s + k } | .None => { return u32(1093) }
+  get(u32(94), x) ? .Some(k) => { s = s + k } | .None => { return u32(1094) }
+  get(u32(95), x) ? .Some(k) => { s = s + k } | .None => { return u32(1095) }
+  get(u32(96), x) ? .Some(k) => { s = s + k } | .None => { return u32(1096) }
+  get(u32(97), x) ? .Some(k) => { s = s + k } | .None => { return u32(1097) }
+  get(u32(98), x) ? .Some(k) => { s = s + k } | .None => { return u32(1098) }
+  get(u32(99), x) ? .Some(k) => { s = s + k } | .None => { return u32(1099) }
+  get(u32(100), x) ? .Some(k) => { s = s + k } | .None => { return u32(1100) }
+  get(u32(101), x) ? .Some(k) => { s = s + k } | .None => { return u32(1101) }
+  get(u32(102), x) ? .Some(k) => { s = s + k } | .None => { return u32(1102) }
+  get(u32(103), x) ? .Some(k) => { s = s + k } | .None => { return u32(1103) }
+  get(u32(104), x) ? .Some(k) => { s = s + k } | .None => { return u32(1104) }
+  get(u32(105), x) ? .Some(k) => { s = s + k } | .None => { return u32(1105) }
+  get(u32(106), x) ? .Some(k) => { s = s + k } | .None => { return u32(1106) }
+  get(u32(107), x) ? .Some(k) => { s = s + k } | .None => { return u32(1107) }
+  get(u32(108), x) ? .Some(k) => { s = s + k } | .None => { return u32(1108) }
+  get(u32(109), x) ? .Some(k) => { s = s + k } | .None => { return u32(1109) }
+  get(u32(110), x) ? .Some(k) => { s = s + k } | .None => { return u32(1110) }
+  get(u32(111), x) ? .Some(k) => { s = s + k } | .None => { return u32(1111) }
+  get(u32(112), x) ? .Some(k) => { s = s + k } | .None => { return u32(1112) }
+  get(u32(113), x) ? .Some(k) => { s = s + k } | .None => { return u32(1113) }
+  get(u32(114), x) ? .Some(k) => { s = s + k } | .None => { return u32(1114) }
+  get(u32(115), x) ? .Some(k) => { s = s + k } | .None => { return u32(1115) }
+  get(u32(116), x) ? .Some(k) => { s = s + k } | .None => { return u32(1116) }
+  get(u32(117), x) ? .Some(k) => { s = s + k } | .None => { return u32(1117) }
+  get(u32(118), x) ? .Some(k) => { s = s + k } | .None => { return u32(1118) }
+  get(u32(119), x) ? .Some(k) => { s = s + k } | .None => { return u32(1119) }
+  get(u32(120), x) ? .Some(k) => { s = s + k } | .None => { return u32(1120) }
+  get(u32(121), x) ? .Some(k) => { s = s + k } | .None => { return u32(1121) }
+  get(u32(122), x) ? .Some(k) => { s = s + k } | .None => { return u32(1122) }
+  get(u32(123), x) ? .Some(k) => { s = s + k } | .None => { return u32(1123) }
+  get(u32(124), x) ? .Some(k) => { s = s + k } | .None => { return u32(1124) }
+  get(u32(125), x) ? .Some(k) => { s = s + k } | .None => { return u32(1125) }
+  get(u32(126), x) ? .Some(k) => { s = s + k } | .None => { return u32(1126) }
+  get(u32(127), x) ? .Some(k) => { s = s + k } | .None => { return u32(1127) }
+  get(u32(128), x) ? .Some(k) => { s = s + k } | .None => { return u32(1128) }
+  get(u32(129), x) ? .Some(k) => { s = s + k } | .None => { return u32(1129) }
+  get(u32(130), x) ? .Some(k) => { s = s + k } | .None => { return u32(1130) }
+  get(u32(131), x) ? .Some(k) => { s = s + k } | .None => { return u32(1131) }
+  get(u32(132), x) ? .Some(k) => { s = s + k } | .None => { return u32(1132) }
+  get(u32(133), x) ? .Some(k) => { s = s + k } | .None => { return u32(1133) }
+  get(u32(134), x) ? .Some(k) => { s = s + k } | .None => { return u32(1134) }
+  get(u32(135), x) ? .Some(k) => { s = s + k } | .None => { return u32(1135) }
+  get(u32(136), x) ? .Some(k) => { s = s + k } | .None => { return u32(1136) }
+  get(u32(137), x) ? .Some(k) => { s = s + k } | .None => { return u32(1137) }
+  get(u32(138), x) ? .Some(k) => { s = s + k } | .None => { return u32(1138) }
+  get(u32(139), x) ? .Some(k) => { s = s + k } | .None => { return u32(1139) }
+  s
+}
+
+main: (): i32 {
+  all(u32(140)) == u32(9730) && all(u32(7)) == u32(1007) && all(u32(0)) == u32(1000) ? 47 | 1
+}
+
+sums: theorem (x: u8) { all(u32(x)) == (u32(x) < u32(140) ? u32(x) + u32(1000) | u32(9730)) }

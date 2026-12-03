@@ -265,6 +265,14 @@ cases/post-review/d46-method-named-disown-moves-nothing.oak	built	42	e3b0c44298
 cases/post-review/d46-method-named-like-a-barrier-performs-nothing.oak	built	42	e3b0c44298
 cases/post-review/d46-method-of-a-literals-parameter-named-like-a-library.oak	built	42	e3b0c44298
 cases/post-review/d46-method-of-a-local-named-like-a-library.oak	built	42	e3b0c44298
+cases/post-review/d47-conditionals-of-two-paths.oak	built	47	e3b0c44298
+cases/post-review/d47-line-of-two-thousand-conjuncts.oak	built	47	e3b0c44298
+cases/post-review/d47-line-of-two-thousand-uniform-calls.oak	built	47	e3b0c44298
+cases/post-review/d47-match-of-many-arms.oak	built	47	e3b0c44298
+cases/post-review/d47-propagations-in-a-row.oak	built	47	e3b0c44298
+cases/post-review/d47-return-in-the-second-arm.oak	built	47	e3b0c44298
+cases/post-review/d47-return-in-the-second-branch.oak	built	47	e3b0c44298
+cases/post-review/d47-two-paths-in-a-function-without-a-value.oak	built	47	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298

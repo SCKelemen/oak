@@ -1,0 +1,223 @@
+// A guard clause leaves the function whichever of its branches holds the
+// return (docs/spec/10-syntax.md section 2e): `pick` has 200 of them with
+// the return in the second branch, `c ? { } | { return e }`, and gives the
+// number after the one it was called with, or 0. Found after the review:
+// the lowering of returns handed the statements after such a clause to the
+// branch that returns, which drops them, and gave the branch that goes on
+// a copy, so a body of n of them copied n*n/2 statements and `oak vet`
+// passed 4 GB on 1,200.
+// finding: library-language-requests-2026-11 D47
+// roadmap: A13
+// frontend: accept
+// build: exit 47
+// sanitize: clean
+// prove: decided|proved picks
+pick: (x: u32): u32 {
+  x != u32(0) ? { } | { return u32(1) }
+  x != u32(1) ? { } | { return u32(2) }
+  x != u32(2) ? { } | { return u32(3) }
+  x != u32(3) ? { } | { return u32(4) }
+  x != u32(4) ? { } | { return u32(5) }
+  x != u32(5) ? { } | { return u32(6) }
+  x != u32(6) ? { } | { return u32(7) }
+  x != u32(7) ? { } | { return u32(8) }
+  x != u32(8) ? { } | { return u32(9) }
+  x != u32(9) ? { } | { return u32(10) }
+  x != u32(10) ? { } | { return u32(11) }
+  x != u32(11) ? { } | { return u32(12) }
+  x != u32(12) ? { } | { return u32(13) }
+  x != u32(13) ? { } | { return u32(14) }
+  x != u32(14) ? { } | { return u32(15) }
+  x != u32(15) ? { } | { return u32(16) }
+  x != u32(16) ? { } | { return u32(17) }
+  x != u32(17) ? { } | { return u32(18) }
+  x != u32(18) ? { } | { return u32(19) }
+  x != u32(19) ? { } | { return u32(20) }
+  x != u32(20) ? { } | { return u32(21) }
+  x != u32(21) ? { } | { return u32(22) }
+  x != u32(22) ? { } | { return u32(23) }
+  x != u32(23) ? { } | { return u32(24) }
+  x != u32(24) ? { } | { return u32(25) }
+  x != u32(25) ? { } | { return u32(26) }
+  x != u32(26) ? { } | { return u32(27) }
+  x != u32(27) ? { } | { return u32(28) }
+  x != u32(28) ? { } | { return u32(29) }
+  x != u32(29) ? { } | { return u32(30) }
+  x != u32(30) ? { } | { return u32(31) }
+  x != u32(31) ? { } | { return u32(32) }
+  x != u32(32) ? { } | { return u32(33) }
+  x != u32(33) ? { } | { return u32(34) }
+  x != u32(34) ? { } | { return u32(35) }
+  x != u32(35) ? { } | { return u32(36) }
+  x != u32(36) ? { } | { return u32(37) }
+  x != u32(37) ? { } | { return u32(38) }
+  x != u32(38) ? { } | { return u32(39) }
+  x != u32(39) ? { } | { return u32(40) }
+  x != u32(40) ? { } | { return u32(41) }
+  x != u32(41) ? { } | { return u32(42) }
+  x != u32(42) ? { } | { return u32(43) }
+  x != u32(43) ? { } | { return u32(44) }
+  x != u32(44) ? { } | { return u32(45) }
+  x != u32(45) ? { } | { return u32(46) }
+  x != u32(46) ? { } | { return u32(47) }
+  x != u32(47) ? { } | { return u32(48) }
+  x != u32(48) ? { } | { return u32(49) }
+  x != u32(49) ? { } | { return u32(50) }
+  x != u32(50) ? { } | { return u32(51) }
+  x != u32(51) ? { } | { return u32(52) }
+  x != u32(52) ? { } | { return u32(53) }
+  x != u32(53) ? { } | { return u32(54) }
+  x != u32(54) ? { } | { return u32(55) }
+  x != u32(55) ? { } | { return u32(56) }
+  x != u32(56) ? { } | { return u32(57) }
+  x != u32(57) ? { } | { return u32(58) }
+  x != u32(58) ? { } | { return u32(59) }
+  x != u32(59) ? { } | { return u32(60) }
+  x != u32(60) ? { } | { return u32(61) }
+  x != u32(61) ? { } | { return u32(62) }
+  x != u32(62) ? { } | { return u32(63) }
+  x != u32(63) ? { } | { return u32(64) }
+  x != u32(64) ? { } | { return u32(65) }
+  x != u32(65) ? { } | { return u32(66) }
+  x != u32(66) ? { } | { return u32(67) }
+  x != u32(67) ? { } | { return u32(68) }
+  x != u32(68) ? { } | { return u32(69) }
+  x != u32(69) ? { } | { return u32(70) }
+  x != u32(70) ? { } | { return u32(71) }
+  x != u32(71) ? { } | { return u32(72) }
+  x != u32(72) ? { } | { return u32(73) }
+  x != u32(73) ? { } | { return u32(74) }
+  x != u32(74) ? { } | { return u32(75) }
+  x != u32(75) ? { } | { return u32(76) }
+  x != u32(76) ? { } | { return u32(77) }
+  x != u32(77) ? { } | { return u32(78) }
+  x != u32(78) ? { } | { return u32(79) }
+  x != u32(79) ? { } | { return u32(80) }
+  x != u32(80) ? { } | { return u32(81) }
+  x != u32(81) ? { } | { return u32(82) }
+  x != u32(82) ? { } | { return u32(83) }
+  x != u32(83) ? { } | { return u32(84) }
+  x != u32(84) ? { } | { return u32(85) }
+  x != u32(85) ? { } | { return u32(86) }
+  x != u32(86) ? { } | { return u32(87) }
+  x != u32(87) ? { } | { return u32(88) }
+  x != u32(88) ? { } | { return u32(89) }
+  x != u32(89) ? { } | { return u32(90) }
+  x != u32(90) ? { } | { return u32(91) }
+  x != u32(91) ? { } | { return u32(92) }
+  x != u32(92) ? { } | { return u32(93) }
+  x != u32(93) ? { } | { return u32(94) }
+  x != u32(94) ? { } | { return u32(95) }
+  x != u32(95) ? { } | { return u32(96) }
+  x != u32(96) ? { } | { return u32(97) }
+  x != u32(97) ? { } | { return u32(98) }
+  x != u32(98) ? { } | { return u32(99) }
+  x != u32(99) ? { } | { return u32(100) }
+  x != u32(100) ? { } | { return u32(101) }
+  x != u32(101) ? { } | { return u32(102) }
+  x != u32(102) ? { } | { return u32(103) }
+  x != u32(103) ? { } | { return u32(104) }
+  x != u32(104) ? { } | { return u32(105) }
+  x != u32(105) ? { } | { return u32(106) }
+  x != u32(106) ? { } | { return u32(107) }
+  x != u32(107) ? { } | { return u32(108) }
+  x != u32(108) ? { } | { return u32(109) }
+  x != u32(109) ? { } | { return u32(110) }
+  x != u32(110) ? { } | { return u32(111) }
+  x != u32(111) ? { } | { return u32(112) }
+  x != u32(112) ? { } | { return u32(113) }
+  x != u32(113) ? { } | { return u32(114) }
+  x != u32(114) ? { } | { return u32(115) }
+  x != u32(115) ? { } | { return u32(116) }
+  x != u32(116) ? { } | { return u32(117) }
+  x != u32(117) ? { } | { return u32(118) }
+  x != u32(118) ? { } | { return u32(119) }
+  x != u32(119) ? { } | { return u32(120) }
+  x != u32(120) ? { } | { return u32(121) }
+  x != u32(121) ? { } | { return u32(122) }
+  x != u32(122) ? { } | { return u32(123) }
+  x != u32(123) ? { } | { return u32(124) }
+  x != u32(124) ? { } | { return u32(125) }
+  x != u32(125) ? { } | { return u32(126) }
+  x != u32(126) ? { } | { return u32(127) }
+  x != u32(127) ? { } | { return u32(128) }
+  x != u32(128) ? { } | { return u32(129) }
+  x != u32(129) ? { } | { return u32(130) }
+  x != u32(130) ? { } | { return u32(131) }
+  x != u32(131) ? { } | { return u32(132) }
+  x != u32(132) ? { } | { return u32(133) }
+  x != u32(133) ? { } | { return u32(134) }
+  x != u32(134) ? { } | { return u32(135) }
+  x != u32(135) ? { } | { return u32(136) }
+  x != u32(136) ? { } | { return u32(137) }
+  x != u32(137) ? { } | { return u32(138) }
+  x != u32(138) ? { } | { return u32(139) }
+  x != u32(139) ? { } | { return u32(140) }
+  x != u32(140) ? { } | { return u32(141) }
+  x != u32(141) ? { } | { return u32(142) }
+  x != u32(142) ? { } | { return u32(143) }
+  x != u32(143) ? { } | { return u32(144) }
+  x != u32(144) ? { } | { return u32(145) }
+  x != u32(145) ? { } | { return u32(146) }
+  x != u32(146) ? { } | { return u32(147) }
+  x != u32(147) ? { } | { return u32(148) }
+  x != u32(148) ? { } | { return u32(149) }
+  x != u32(149) ? { } | { return u32(150) }
+  x != u32(150) ? { } | { return u32(151) }
+  x != u32(151) ? { } | { return u32(152) }
+  x != u32(152) ? { } | { return u32(153) }
+  x != u32(153) ? { } | { return u32(154) }
+  x != u32(154) ? { } | { return u32(155) }
+  x != u32(155) ? { } | { return u32(156) }
+  x != u32(156) ? { } | { return u32(157) }
+  x != u32(157) ? { } | { return u32(158) }
+  x != u32(158) ? { } | { return u32(159) }
+  x != u32(159) ? { } | { return u32(160) }
+  x != u32(160) ? { } | { return u32(161) }
+  x != u32(161) ? { } | { return u32(162) }
+  x != u32(162) ? { } | { return u32(163) }
+  x != u32(163) ? { } | { return u32(164) }
+  x != u32(164) ? { } | { return u32(165) }
+  x != u32(165) ? { } | { return u32(166) }
+  x != u32(166) ? { } | { return u32(167) }
+  x != u32(167) ? { } | { return u32(168) }
+  x != u32(168) ? { } | { return u32(169) }
+  x != u32(169) ? { } | { return u32(170) }
+  x != u32(170) ? { } | { return u32(171) }
+  x != u32(171) ? { } | { return u32(172) }
+  x != u32(172) ? { } | { return u32(173) }
+  x != u32(173) ? { } | { return u32(174) }
+  x != u32(174) ? { } | { return u32(175) }
+  x != u32(175) ? { } | { return u32(176) }
+  x != u32(176) ? { } | { return u32(177) }
+  x != u32(177) ? { } | { return u32(178) }
+  x != u32(178) ? { } | { return u32(179) }
+  x != u32(179) ? { } | { return u32(180) }
+  x != u32(180) ? { } | { return u32(181) }
+  x != u32(181) ? { } | { return u32(182) }
+  x != u32(182) ? { } | { return u32(183) }
+  x != u32(183) ? { } | { return u32(184) }
+  x != u32(184) ? { } | { return u32(185) }
+  x != u32(185) ? { } | { return u32(186) }
+  x != u32(186) ? { } | { return u32(187) }
+  x != u32(187) ? { } | { return u32(188) }
+  x != u32(188) ? { } | { return u32(189) }
+  x != u32(189) ? { } | { return u32(190) }
+  x != u32(190) ? { } | { return u32(191) }
+  x != u32(191) ? { } | { return u32(192) }
+  x != u32(192) ? { } | { return u32(193) }
+  x != u32(193) ? { } | { return u32(194) }
+  x != u32(194) ? { } | { return u32(195) }
+  x != u32(195) ? { } | { return u32(196) }
+  x != u32(196) ? { } | { return u32(197) }
+  x != u32(197) ? { } | { return u32(198) }
+  x != u32(198) ? { } | { return u32(199) }
+  x != u32(199) ? { } | { return u32(200) }
+  u32(0)
+}
+
+main: (): i32 {
+  pick(u32(199)) == u32(200) && pick(u32(200)) == u32(0) && pick(u32(0)) == u32(1) ? 47 | 1
+}
+
+picks: theorem (x: u8) { pick(u32(x)) == (u32(x) < u32(200) ? u32(x) + u32(1) | u32(0)) }
