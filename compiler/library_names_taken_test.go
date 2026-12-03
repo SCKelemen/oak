@@ -75,23 +75,47 @@ func TestANestedModuleMayNotTakeTheNameOfALibrary(t *testing.T) {
 // compiler-known library (docs/spec/92-ffi.md section 2) it read as if the
 // library lacked the member, and it says now why the call is not the
 // library's.
+//
+// Where the receiver is the name of a type, a compilation held to the code
+// generator refuses that first, with the same code: the name of a type
+// stands where a value is evaluated, and no compiled lane has a value for
+// it (docs/spec/90-backend.md section 5b). A check that generates no code
+// reports the call alone.
 func TestAUniformCallThatFindsNoFunctionIsAnUndefinedName(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, says string
 		// library: the receiver is a declaration under a library's name.
 		library string
+		// typeName: the receiver is the name of a type.
+		typeName bool
 	}{
-		{"a value of a record", "Vec: type = struct { x: u32, y: u32 }\n\nmain: (): i32 {\n  v: Vec = Vec { x: 1, y: 2 }\n  i32_bits_u32(v.norm())\n}\n", "no method or function norm for Vec", ""},
-		{"a record type named arm64", "arm64: type = struct { v: u32 }\n\nf: (x: u32): u32 = arm64.rev32(x)\n\nmain: (): i32 = i32_bits_u32(f(u32(1)))\n", "no method or function rev32 for arm64", "arm64"},
-		{"a record type named c", "c: type = struct { v: u32 }\n\nf: (x: i32): i32 = i32(c.Int(x))\n\nmain: (): i32 = f(42)\n", "no method or function Int for c", "c"},
-		{"a local named simd", "f: (x: u8): Bool {\n  simd: u32 = 1\n  simd.any_u8x16(x)\n}\n\nmain: (): i32 = f(u8(1)) ? 42 | 1\n", "no method or function any_u8x16 for u32", "simd"},
+		{"a value of a record", "Vec: type = struct { x: u32, y: u32 }\n\nmain: (): i32 {\n  v: Vec = Vec { x: 1, y: 2 }\n  i32_bits_u32(v.norm())\n}\n", "no method or function norm for Vec", "", false},
+		{"a record type named arm64", "arm64: type = struct { v: u32 }\n\nf: (x: u32): u32 = arm64.rev32(x)\n\nmain: (): i32 = i32_bits_u32(f(u32(1)))\n", "no method or function rev32 for arm64", "arm64", true},
+		{"a record type named c", "c: type = struct { v: u32 }\n\nf: (x: i32): i32 = i32(c.Int(x))\n\nmain: (): i32 = f(42)\n", "no method or function Int for c", "c", true},
+		{"a local named simd", "f: (x: u8): Bool {\n  simd: u32 = 1\n  simd.any_u8x16(x)\n}\n\nmain: (): i32 = f(u8(1)) ? 42 | 1\n", "no method or function any_u8x16 for u32", "simd", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			refusal := refusalOf(t, New().WithSource("call.oak", tc.source))
-			if refusal.Phase != "typecheck" || len(refusal.Diagnostics) != 1 {
-				t.Fatalf("phase %q, %d diagnostics, want one of the typecheck phase: %v", refusal.Phase, len(refusal.Diagnostics), refusal)
+			want := 1
+			if tc.typeName {
+				want = 2
 			}
-			d := refusal.Diagnostics[0]
+			if refusal.Phase != "typecheck" || len(refusal.Diagnostics) != want {
+				t.Fatalf("phase %q, %d diagnostics, want %d of the typecheck phase: %v", refusal.Phase, len(refusal.Diagnostics), want, refusal)
+			}
+			if tc.typeName {
+				first := refusal.Diagnostics[0]
+				if first.Code != typechecker.CodeUndefinedName || !strings.Contains(first.Title, "is a type, and its name stands where a value is evaluated") {
+					t.Errorf("%s %q, want %s first, for the name of a type where a value is evaluated", first.Code, first.Title, typechecker.CodeUndefinedName)
+				}
+				// A check that generates no code reports the call alone.
+				_, err := New().WithSource("call.oak", tc.source).Check().Get()
+				var plain *DiagnosticError
+				if err == nil || !errors.As(err, &plain) || len(plain.Diagnostics) != 1 || !strings.Contains(plain.Diagnostics[0].Title, tc.says) {
+					t.Errorf("a check that generates no code: want the one diagnostic of the call, got %v", err)
+				}
+			}
+			d := refusal.Diagnostics[want-1]
 			if d.Code != typechecker.CodeUndefinedName || !strings.Contains(d.Title, tc.says) {
 				t.Errorf("%s %q, want %s saying %q", d.Code, d.Title, typechecker.CodeUndefinedName, tc.says)
 			}
