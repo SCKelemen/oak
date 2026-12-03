@@ -165,6 +165,8 @@ func reservedIdentifierDiagnostics(root *ast.Program, path string, packageNames 
 		if path != "" {
 			d.File = path
 		}
+		// The identifier is the program's, as it wrote it.
+		d.AsWritten = true
 		diagnostics = append(diagnostics, d)
 	}}).walk(reflect.ValueOf(root), false)
 	return diagnostics
@@ -746,6 +748,12 @@ func (l *moduleLoader) report(code string, node ast.Node, format string, args ..
 	} else {
 		d = diagnostic.NewDiagnosticWithCode(lsp.Range{}, "compiler", code, title)
 	}
+	// A reserved identifier, alias or module name, and an import path
+	// outside the grammar, are quoted as the program wrote them. Such a
+	// text may hold the sequence that an internal name is made with, and a
+	// renderer that decoded it would print a name the program does not
+	// have (docs/spec/15-diagnostics.md section 4).
+	d.AsWritten = code == CodeReservedIdentifier || code == CodeImportPathInvalid
 	l.diagnostics = append(l.diagnostics, d)
 	return d
 }
@@ -1608,7 +1616,8 @@ func (l *moduleLoader) extractNestedModules(pkg *loadedPackage) bool {
 			name := decl.Name.Value
 			switch {
 			case !modules.ValidPackageName(name):
-				l.reportAt(CodeNestedModule, file.Path, decl.Name, "%q is not a valid package name", name)
+				// The name is the program's, as it wrote it.
+				l.reportAt(CodeNestedModule, file.Path, decl.Name, "%q is not a valid package name", name).AsWritten = true
 				ok = false
 				continue
 			case modules.Reserved(name):
@@ -1748,7 +1757,8 @@ func (l *moduleLoader) checkPackageClause(pkg *loadedPackage) bool {
 		}
 		name := clause.Name.Value
 		if !modules.ValidPackageName(name) {
-			l.reportAt(CodePackageClause, file.Path, clause, "invalid package name %q (lowercase ASCII identifier, no __)", name)
+			// The name is the program's, as it wrote it.
+			l.reportAt(CodePackageClause, file.Path, clause, "invalid package name %q (lowercase ASCII identifier, no __)", name).AsWritten = true
 			ok = false
 			continue
 		}

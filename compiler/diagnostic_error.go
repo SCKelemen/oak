@@ -29,7 +29,7 @@ func (e *DiagnosticError) Error() string {
 		if d == nil {
 			continue
 		}
-		parts = append(parts, modules.DemangleText(d.PlainText()))
+		parts = append(parts, d.Rendered(modules.DemangleText))
 	}
 	if len(parts) == 0 {
 		return fmt.Sprintf("%s failed", e.Phase)

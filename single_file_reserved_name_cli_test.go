@@ -59,8 +59,12 @@ func TestSingleFileReservedNameIsRefusedByEveryCommand(t *testing.T) {
 	dir := filepath.Join(root, "reserved")
 	_, output := oak(t, "vet", dir)
 	want := reservedNameLines(output, filepath.Join(dir, "main.oak"))
-	if len(want) != 1 || !strings.HasPrefix(want[0], "1:1: ") {
-		t.Fatalf("oak vet of the directory: want one reserved identifier, at 1:1, got %q:\n%s", want, output)
+	// The line names the identifier as the program wrote it, and the
+	// sequence: a renderer decoded both as it decodes an internal name, and
+	// printed `identifier "utf8.valid" contains the reserved sequence .`
+	// (docs/spec/15-diagnostics.md section 4).
+	if len(want) != 1 || want[0] != `1:1: identifier "utf8__valid" contains the reserved sequence __` {
+		t.Fatalf("oak vet of the directory: want one reserved identifier, at 1:1, named as the file wrote it, got %q:\n%s", want, output)
 	}
 	for _, run := range []struct {
 		args []string
