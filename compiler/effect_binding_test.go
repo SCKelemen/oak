@@ -2,6 +2,9 @@ package compiler
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/internal/stats"
@@ -69,5 +72,35 @@ func TestALookupOfAnEffectBindingFindsWhatAWalkFinds(t *testing.T) {
 	}
 	if passed := stats.ScopeSteps.Load() - before; passed > 2*uint64(len(bindings))*8*3*farEffectBinding {
 		t.Errorf("%d bindings passed by %d lookups: more than %d each", passed, 2*len(bindings)*8, 3*farEffectBinding)
+	}
+}
+
+// TestEffectBindingsAreMadeByBind: a name that no binding has is bound
+// nowhere, and bind is where a binding's name is recorded. A binding made
+// any other way would be one that lookup does not find, and the use of a
+// function value under it would be read as no use of one. The package's
+// sources are read for one.
+func TestEffectBindingsAreMadeByBind(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sites []string
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for number, line := range strings.Split(string(source), "\n") {
+			if strings.Contains(line, "effectBinding{") && !strings.Contains(line, "type effectBinding struct") {
+				sites = append(sites, fmt.Sprintf("%s:%d: %s", file, number+1, strings.TrimSpace(line)))
+			}
+		}
+	}
+	if len(sites) != 1 || !strings.HasPrefix(sites[0], "effects.go:") || !strings.Contains(sites[0], "inner := &effectBinding{") {
+		t.Errorf("an effect binding is made in %d places, want the one in bind:\n%s", len(sites), strings.Join(sites, "\n"))
 	}
 }
