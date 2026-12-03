@@ -1,0 +1,10 @@
+// Braces that hold one declaration without a value read as a record whose
+// field is the name of a type (docs/spec/10-syntax.md section 4c). A
+// session shows the shape; no compiled lane has a value for the field
+// (docs/spec/90-backend.md section 5b), so a compilation that generates
+// code refuses it before C emission.
+main: (): i32 {
+  x: u32 = 42
+  { q: u32 }
+  i32_bits_u32(x)
+}

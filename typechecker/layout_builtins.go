@@ -203,7 +203,9 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 		return nil, false
 	}
 	u32 := &PrimitiveType{Name: "u32"}
-	queried := tc.parseTypeExpression(indexExpr.Index)
+	// The query asks the checker, and every lane writes its answer: the
+	// name of a value stands for its type here as it did (type_names.go).
+	queried := tc.admitValueNames(func() Type { return tc.parseTypeExpression(indexExpr.Index) })
 	if queried == nil {
 		return nil, true
 	}

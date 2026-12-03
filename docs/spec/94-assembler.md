@@ -3022,11 +3022,62 @@ at the root span's elements, start + i, as it reads one element: before,
 it named the derived span itself, and a body the lane lowered through
 the array disagreed with it without a real difference. A store through a
 span local is not followed by the verifier, and its verdict is the
-trusted one (§5). Not covered: a vector load through a `subslice` local
-of a span parameter is still refused by the checker.
+trusted one (§5).
 `TestE2ENativeVectorAccessThroughAViewOfAnArray` and
 `TestE2ENativeVectorLoadAtAComputedIndexOfAnArrayView`
 (`compiler/e2e_native_vector_view_test.go`).
+
+**A slack fact names a live length (2026-12-03; `asm/check.go`,
+`lengthBeside`).** The slack idiom `sub wT, wL, #k` over a span whose
+length wL holds records wT = len - k. Every length register of a span
+holds the one length, and the fact was stated against the primary of
+them. Over a `subslice` local the lane compares the count in a scratch
+register, which the derivation makes the primary, copies it to the
+span's home and then writes the difference to the freed scratch
+register: the fact named the register its own instruction overwrote and
+was dropped with it, so a vector load through the derived span was
+refused ("memory operands go through the declared sp frame or a bound
+span base"). The fact is now stated against the primary where the write
+leaves it, and otherwise against the lowest of the other registers that
+hold the length, the one the span's primary settles on after the write.
+No access is admitted that a guard against the length does not cover,
+because the registers of `lenRegs` hold one value. That is established
+where a register joins the set: the bound pair's length at `bind`, a
+`mov wD, wS` of a register that holds the length, and the derivation of
+a subslice. The derivation did not establish it: every register proven
+at most len - start became a length register, and two counts guarded
+for one subslice may differ. A proof of four elements against the larger
+and a slack difference of the smaller, which wraps, then admitted
+sixteen bytes at any index: an out-of-bounds read in a body written by
+hand (the lane guards one count). The derived span's length is now one
+count, the lowest such register, and another register stays beside it
+only where both hold one known constant. `TestSlackFactOverADerivedSpan`
+(`asm/slack_length_test.go`) hands the checker seventeen bodies: five it
+admits, twelve it refuses, the two-count bodies among them. `TestE2ENativeVectorLoadThroughASubsliceLocal`
+(`compiler/e2e_native_vector_view_test.go`).
+
+**A vector store through a derived span (2026-12-03;
+`asm/verify_simd.go`, `simdStore`).** The verifier's Oak side logged the
+lanes of `simd.store_*(part, i, x)` over a derived span in the root
+span's write log at i. The store is at start + i of the root, as an
+element assignment through the derived span is logged
+(`spanIndex`). The model was wrong by the start: a body that stored at
+the root's i would have agreed with it, and the lane's body, which
+stores at start + i, disagreed, so the build failed once the checker
+admitted the access. No unit of the standard library stores a vector
+through a derived span (its verdicts did not move). The verdict cache
+namespace moves (28). `TestE2ENativeVectorStoreThroughASubsliceLocal`
+(`compiler/e2e_native_vector_view_test.go`).
+
+**A part of a view of an array (2026-12-03; `nativegen/nativegen.go`,
+`span.overArray`; `nativegen/simd.go`, `vecOverArray`).** A `subslice` of
+a view or span of an owned array that is not a fixed subrange of the
+frame has a base derived from the array's address: a region to the
+checker, as the view's own base is. A vector access through it has no
+form the checker admits, and the lane gives the function up as it does
+for the view itself: a kernel expanded at a call that passes
+`view(&arr)` and takes a part of it is called instead. The kernel's own
+body, over its span parameter, is the derived span above and is lowered.
 
 All seven now go through one function, which answers only for a call
 that carries the checker's record (`ast.CallLibrary`). There is no

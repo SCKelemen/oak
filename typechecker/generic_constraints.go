@@ -59,7 +59,7 @@ func (c Constraint) String() string {
 func bindConstrainedTypeVars(env *TypeEnvironment, typeVars []string, constraints []Constraint) {
 	unifier := NewUnifier()
 	for _, name := range typeVars {
-		env.SetType(name, unifier.FreshTypeVar(name))
+		env.SetTypeName(name, unifier.FreshTypeVar(name))
 		env.SetType(constraintBindingName(name), &constraintSetType{
 			Requirements: constraintRequirements(name, constraints),
 		})

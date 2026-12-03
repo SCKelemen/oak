@@ -256,8 +256,8 @@ the lane lowers: every kernel of 162 members, some of 9 (the kernels that
 take a count or an index as a value), and none of 85: the scalable API,
 the registers, which stand in an `unsafe` block, the four vector
 instruction functions of `arm64`, `movemask` over lanes wider than a
-byte, and `min` and `max` of `U64x2`. The native build refuses the six
-second programs of the loads ("The ledger").
+byte, and `min` and `max` of `U64x2`. The native build refuses no
+program.
 
 **A machine operation** is built by the C lanes and by the native lane on
 an AArch64 host, refused by the interpreter, and left open by the
@@ -334,9 +334,10 @@ section of the specification that says so and who the finding goes to,
 and then gives the account; `TestCatalogLedger` holds the two files to
 each other.
 
-The ledger has one finding today, a refusal of the native build and not
-a wrong value: a vector load through a part of a view, which the six
-second programs of the loads show in the kernel itself.
+The ledger has no finding today. Its last one was a refusal of the
+native build and not a wrong value: a vector load through a part of a
+view, which the six second programs of the loads showed in the kernel
+itself until the seam checker took the lowering.
 
 The census reads the ledger for one thing: a program the native build
 refuses is a program it cannot lower whole (`asm/census/README.md`, "The
@@ -418,6 +419,11 @@ lines left the ledger, `refused` became `1/1`, and the catalog lists
 gained `str d, [x, w, uxtw #s]`, a form of `value` in the programs of
 `load_f64x2`, which fills an array of doubles at an index: no kernel
 holds it.
+
+The second repair went the same way: a vector load through a part of a
+view, which the six `simd.load_<shape>-part` programs showed. Their lines
+and their finding left the ledger, `refused` became `1/1`, and the
+catalog lists did not move: the kernels' forms were in them.
 
 ## When a catalog changes
 

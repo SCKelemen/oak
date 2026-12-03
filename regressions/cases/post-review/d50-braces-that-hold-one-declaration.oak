@@ -1,0 +1,23 @@
+// Braces that hold one declaration without a value read as a record whose
+// field is the name of a type (docs/spec/10-syntax.md section 4c): a name
+// and a colon, and then the closing brace before any `=`. The checker
+// reads the field as the type, which is how a session shows a shape, and
+// `oak prove` decides the theorem. No compiled lane has a value for the
+// field, so a compilation that generates code refuses it (OAK-T1001,
+// docs/spec/90-backend.md section 5b); whether the braces are that record
+// or a block that declares `q` is not settled. Found by the twins
+// (regressions/twins): the program passed `oak vet` and stopped in the C
+// compiler on `(void)( oak_id_u32 )`.
+// finding: library-language-requests-2026-11 D50
+// roadmap: A13
+// frontend: reject OAK-T1001
+// prove: decided gives
+probe: (): u32 {
+  x: u32 = 42
+  { q: u32 }
+  x
+}
+
+gives: theorem () { probe() == u32(42) }
+
+main: (): i32 = i32_bits_u32(probe())
