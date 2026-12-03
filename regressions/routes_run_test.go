@@ -47,12 +47,13 @@ var (
 // code and its place, and what `oak vet` records for a program it accepts.
 //
 // By default the programs are the cases of the corpus, so a case that is
-// added is compared the day it is added: some 720 starts of the compiler.
+// added is compared the day it is added: some 860 starts of the compiler,
+// twenty seconds on a busy host.
 // On request they are every program of the result differential, and the
 // one-file programs of three directories of the tree beside this one,
 // which the road map names for this comparison
 // (docs/notes/v1-roadmap-2026-12, tools-cli, row T2): `golden`,
-// `compiler/testdata/syntax` and `examples`. That is some 3,100 starts,
+// `compiler/testdata/syntax` and `examples`. That is some 3,200 starts,
 // a minute to five by how busy the host is:
 //
 //	OAK_REGRESSIONS_ROUTES=1 go test ./regressions -run TestRoutes -count=1 -timeout 60m
