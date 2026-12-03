@@ -20,8 +20,9 @@ operations (`95-aarch64-barriers.md` to
   standard library and the regression corpus and lists the forms the
   native lane emits for them. A member neither calls is in no list.
 
-The sweep holds one generated program for every member, runs it on every
-lane, and gives it to the census. It is row D49 of
+The sweep holds one generated program for every member, and a second for
+the six loads of the fixed vectors, runs each on every lane, and gives it
+to the census. It is row D49 of
 `docs/notes/library-language-requests-2026-11.md`.
 
 ## Running
@@ -51,10 +52,10 @@ skipped.
 | Variable | Effect |
 | --- | --- |
 | `OAK_REGRESSIONS_CATALOG=1` | Run every program on every lane and hold the lanes to the program's value, to `ledger.tsv` and to `lanes.tsv`. |
-| `OAK_REGRESSIONS_CATALOG=update` | The same, and write `lanes.tsv` again. `TestLibraryCatalogs` writes `members.tsv` and `TestCatalogFiles` the programs and `sweep.tsv`. |
+| `OAK_REGRESSIONS_CATALOG=update` | The same, and write `lanes.tsv` and `laws.tsv` again. `TestLibraryCatalogs` writes `members.tsv` and `TestCatalogFiles` the programs and `sweep.tsv`. |
 | `OAK_REGRESSIONS_JOBS=N` | Programs run at a time (default 4; `-parallel` bounds it too). |
 | `OAK_REGRESSIONS_OAK=path` | Test this `oak` executable instead of building one, as for the corpus. |
-| `OAK_REGRESSIONS_KEEP=dir` | Keep each program's directory there: the source, what each build printed, the binaries. |
+| `OAK_REGRESSIONS_KEEP=dir` | Keep each program's directory there: the source, the emitted C, the binaries. |
 | `OAK_REQUIRE_REGRESSION_LANES=1` | A lane that cannot run because a tool is missing fails the test instead of being skipped. |
 
 A subtest is a program and then a lane, or the laws:
@@ -96,9 +97,9 @@ that every member is one the checker's exported predicate knows
 The first six kinds, 165 members, have a value on every lane. The other
 nine, 91 members, are **machine operations**: an instruction of an
 AArch64 processor with no meaning anywhere else. The interpreter refuses
-each of them and says so (`95-aarch64-barriers.md` section 6, and the same
-section of the chapters after it), and the C a build emits for one
-compiles for AArch64 alone (section 5).
+each of them and says so, and the C a build emits for one compiles for
+AArch64 alone (`95-aarch64-barriers.md` sections 5 and 6, and each
+chapter after it for its own operations).
 
 The library's types (`simd.U8x16` and the eight others) are members of
 the library and not of a catalog: every program names the types it needs.
@@ -163,6 +164,16 @@ made, inside the `unsafe` block.
 The program of a machine operation performs the operation between two
 halves of a sum, or reads a register and yields a number that does not
 depend on what it read: its value is 42 whatever the machine holds.
+
+**A second program.** A member can have a second program, which gives it
+an operand in a way the first does not. It is named after the member
+and, after a dash, what it does otherwise, and it has a line of its own
+in every table of the suite. The six loads of the fixed vectors have
+one, `programs/simd/load_u32x4-part.oak` and its like: the kernel takes
+a part of the view it is given into a local, with `subslice`, and loads
+through the local, where the first program's kernel loads through the
+view itself. The native lane lowers a vector load by where its view comes
+from, so the two kernels are two lowerings of one member.
 
 The first comment of a program says what it calls the member on, the
 number, and whether the built program is run.
@@ -229,7 +240,7 @@ it again, the same way, with a `main` that prints what `value` yields, and
 shows the lane's number.
 
 **A prover that leaves the theorems open has nothing to say**, and that is
-not a difference. Both modes decide 149 of the 256 programs and leave 107
+not a difference. Both modes decide 155 of the 262 programs and leave 107
 open: the program of every machine operation, whose evaluation the
 interpreter refuses, and the sixteen programs of a floating-point
 operation that computes a NaN in a lane (`add`, `sub`, `mul`, `div`,
@@ -246,7 +257,8 @@ the lane lowers: every kernel of 156 members, some of 9 (the kernels that
 take a count or an index as a value), and none of 85: the scalable API,
 the registers, which stand in an `unsafe` block, the four vector
 instruction functions of `arm64`, `movemask` over lanes wider than a
-byte, and `min` and `max` of `U64x2`.
+byte, and `min` and `max` of `U64x2`. The native build refuses the twelve
+programs of the loads ("The ledger").
 
 **A machine operation** is built by the C lanes and by the native lane on
 an AArch64 host, refused by the interpreter, and left open by the
@@ -300,8 +312,8 @@ operations under an extent have none here.
 | File | Holds | Written by |
 | --- | --- | --- |
 | `members.tsv` | The members of the two catalogs, each with its signature. | `OAK_REGRESSIONS_CATALOG=update go test ./typechecker -run '^TestLibraryCatalogs$'` |
-| `programs/<library>/<member>.oak` | The program of each member. | `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalogFiles$'` |
-| `sweep.tsv` | For each member: its kind, how many kernels its program has and how many calls of them it makes, whether the built program is run, and the program's value or why it is not run. | The same. |
+| `programs/<library>/<member>.oak` | The program of each member, and `<member>-<other>.oak` for a member's second program. | `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalogFiles$'` |
+| `sweep.tsv` | For each member: its kind, where the specification gives it, how many kernels its program has and how many calls of them it makes, whether the built program is run, and the program's value or why it is not run. | The same. |
 | `lanes.tsv` | For each member, what the lanes that may have nothing to say said: how many kernels the native backend lowers, whether the interpreter evaluates the program, and the status of the two theorems in each mode of `oak prove`. | `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalog$' -timeout 60m` |
 | `laws/<name>.oak` | Laws of the members with a parameter, true ones and false neighbors of them. | **By hand.** |
 | `laws.tsv` | For each law, its status in each mode of `oak prove`. | `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalog$/^laws$'` |
@@ -313,13 +325,21 @@ The census's two catalog lists are beside the census's own
 
 ## The ledger
 
-A line of `ledger.tsv` is a member, a lane, how what the lane does
+A line of `ledger.tsv` is a program (its member, and for a second
+program the dash and what follows), a lane, how what the lane does
 begins, and the name of a block of `findings.txt`. A lane that is listed
 is held to differing in that way: one that agrees, or that differs
 otherwise, fails `TestCatalog`. A block of `findings.txt` names its
-members and its lane, the lane whose outcome is the right one, the section
-of the specification that says so and who the finding goes to, and then
-gives the account; `TestCatalogLedger` holds the two files to each other.
+programs and its lane, the lane whose outcome is the right one, the
+section of the specification that says so and who the finding goes to,
+and then gives the account; `TestCatalogLedger` holds the two files to
+each other.
+
+The ledger has two findings today, both of them a refusal of the native
+build and neither a wrong value: a vector load through a view of an owned
+array, which the six programs of the loads show where `value` calls the
+kernel with the view of its table, and a vector load through a part of a
+view, which their six second programs show in the kernel itself.
 
 The census reads the ledger for one thing: a program the native build
 refuses is a program it cannot lower whole (`asm/census/README.md`, "The

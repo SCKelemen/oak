@@ -177,11 +177,29 @@ type CatalogProgram struct {
 	Path string
 	// Library and Member name the member the program is for.
 	Library, Member string
+	// Other is "" for the program of a member, and for a second program of
+	// the member what it does otherwise: "part" for the load through a
+	// part of a view.
+	Other string
+}
+
+// Key is the program as the suite's tables name it: the member as a
+// program names it, and for a second program a dash and what it does
+// otherwise: `simd.add_u32x4`, `simd.load_u32x4-part`.
+func (p CatalogProgram) Key() string { return catalogKey(p.Library, p.Member, p.Other) }
+
+// catalogKey is the key of a program of a member.
+func catalogKey(library, member, other string) string {
+	if other == "" {
+		return library + "." + member
+	}
+	return library + "." + member + "-" + other
 }
 
 // CatalogPrograms lists the programs of the suite in dir, the suite's
-// directory, sorted by name. A file that is not <library>/<member>.oak is
-// an error: the programs are generated, one for a member.
+// directory, sorted by name. A file that is not <library>/<member>.oak, or
+// <library>/<member>-<other>.oak for a second program of a member, is an
+// error: the programs are generated.
 func CatalogPrograms(dir string) ([]CatalogProgram, error) {
 	root := filepath.Join(dir, filepath.Base(CatalogProgramsDir))
 	var programs []CatalogProgram
@@ -201,7 +219,9 @@ func CatalogPrograms(dir string) ([]CatalogProgram, error) {
 		if !isOak || !isMember || strings.Contains(member, "/") || (library != LibrarySimd && library != LibraryArm64) {
 			return fmt.Errorf("%s is not a program of the catalog sweep: a program is <library>/<member>.oak", path)
 		}
-		programs = append(programs, CatalogProgram{Name: name, Path: path, Library: library, Member: member})
+		// No member's name holds a dash.
+		member, other, _ := strings.Cut(member, "-")
+		programs = append(programs, CatalogProgram{Name: name, Path: path, Library: library, Member: member, Other: other})
 		return nil
 	})
 	if err != nil {
@@ -212,9 +232,11 @@ func CatalogPrograms(dir string) ([]CatalogProgram, error) {
 }
 
 // A CatalogKnown is one line of the ledger of the sweep: a lane that is
-// known to differ on a member.
+// known to differ on a program.
 type CatalogKnown struct {
-	// Member is the member as a program names it, and Lane the lane.
+	// Member is the program's key (CatalogProgram.Key), which is the
+	// member as a program names it but for a member's second program, and
+	// Lane the lane.
 	Member, Lane string
 	// Says starts what the lane's difference reads as: the lane is held to
 	// differing in this way, and a lane that differs otherwise, or agrees,

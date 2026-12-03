@@ -333,7 +333,7 @@ func takeCatalog(t *testing.T, name string, validator *Validator) *catalogTake {
 		k.own.Lock()
 		k.bodiesOf[program.Name] += 0
 		k.own.Unlock()
-		member := program.Library + "." + program.Member
+		member := program.Key()
 		line, listed := known[member]
 		_, err = comp.WithTarget(tgt).WithNativeBodies().WithEntryReachable().Check().Get()
 		switch {
@@ -346,7 +346,7 @@ func takeCatalog(t *testing.T, name string, validator *Validator) *catalogTake {
 		case listed:
 			t.Errorf("%s: the program of %s lowers now, and the sweep's ledger lists its native lane as differing (%s): when the change is the repair, take the line out of the ledger (regressions/catalog/README.md, \"The ledger\")", name, member, line.Says)
 		}
-		if k.bodiesOf[program.Name] == 0 {
+		if err == nil && k.bodiesOf[program.Name] == 0 {
 			none = append(none, program.Name)
 		}
 	}
@@ -356,7 +356,7 @@ func takeCatalog(t *testing.T, name string, validator *Validator) *catalogTake {
 		t.Logf("%s: %d programs whose lowering the lane refuses, as the sweep's ledger says; the bodies admitted before the refusal were read: %s", name, len(refused), strings.Join(refused, " "))
 	}
 	if len(none) != 0 {
-		t.Logf("%s: %d programs none of whose kernels the lane lowers (it leaves the member to the C backend, and the member has no forms here): %s", name, len(none), strings.Join(none, " "))
+		t.Logf("%s: %d programs that lower and none of whose kernels the lane lowers (it leaves the member to the C backend, and the member has no forms here): %s", name, len(none), strings.Join(none, " "))
 	}
 	for code, where := range k.unread {
 		t.Errorf("%s: the lane emits the condition %s, which the validator does not read (asm.verifiableConditions): %s", name, code, where)
@@ -494,7 +494,7 @@ func TestCatalog(t *testing.T) {
 					within++
 				}
 			}
-			t.Logf("%s: of %d members, the kernels of %d emit only forms of %s, the kernels of %d emit a form outside it, and the lane lowers no kernel of %d", name, len(k.bodiesOf), within, listFile(name), beyond, none)
+			t.Logf("%s: of %d programs, the kernels of %d emit only forms of %s, the kernels of %d emit a form outside it, and no kernel of %d is read: the lane leaves it to the C backend, or the seam checker refuses it", name, len(k.bodiesOf), within, listFile(name), beyond, none)
 			for _, line := range lines {
 				held := "the kernel of " + names(k.kernels[line.Form])
 				if len(k.kernels[line.Form]) == 0 {

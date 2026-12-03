@@ -109,8 +109,8 @@ func formatCatalogLanes(host string, plans []CatalogPlan, said map[string]catalo
 	var text strings.Builder
 	fmt.Fprintf(&text, catalogLanesHeader, host)
 	for _, plan := range plans {
-		if line, ran := said[plan.Member.Qualified()]; ran {
-			fmt.Fprintf(&text, "%s\t%s\t%s\t%s\t%s\n", plan.Member.Qualified(), line.Native, line.Interpreter, line.Prove, line.ProveGo)
+		if line, ran := said[plan.Key()]; ran {
+			fmt.Fprintf(&text, "%s\t%s\t%s\t%s\t%s\n", plan.Key(), line.Native, line.Interpreter, line.Prove, line.ProveGo)
 		}
 	}
 	return []byte(text.String())
@@ -387,7 +387,7 @@ func (c *catalogRun) program(t *testing.T, plan CatalogPlan) {
 				result = c.proved(ctx, plan, dir, "--solver", "go")
 				said.ProveGo = result.said
 			}
-			known, listed := c.known[plan.Member.Qualified()+" "+lane]
+			known, listed := c.known[plan.Key()+" "+lane]
 			asListed := listed && result.wrong != "" && strings.HasPrefix(result.wrong, known.Says)
 			c.mu.Lock()
 			switch {
@@ -400,7 +400,7 @@ func (c *catalogRun) program(t *testing.T, plan CatalogPlan) {
 				c.passed[lane]++
 			}
 			if len(result.left) != 0 {
-				c.left[plan.Member.Qualified()] = result.left
+				c.left[plan.Key()] = result.left
 			}
 			c.mu.Unlock()
 			switch {
@@ -412,18 +412,18 @@ func (c *catalogRun) program(t *testing.T, plan CatalogPlan) {
 				t.Logf("known difference (in the ledger, finding %s): %s", known.Finding, result.wrong)
 			case listed && result.wrong == "":
 				t.Errorf("%s: the %s lane agrees now, and %s lists it as differing (%s). When the change is the repair, take the line out of the ledger, and the finding's block out of %s when it has no line left (%s/README.md, \"The ledger\").",
-					plan.Member.Qualified(), lane, CatalogLedgerFile, known.Says, CatalogFindingsFile, CatalogDir)
+					plan.Key(), lane, CatalogLedgerFile, known.Says, CatalogFindingsFile, CatalogDir)
 			case listed:
 				t.Errorf("%s: the %s lane differs otherwise than %s says.\n  the ledger: %s\n  the lane: %s\n%s",
-					plan.Member.Qualified(), lane, CatalogLedgerFile, known.Says, result.wrong, indent(lastLines(result.log, 30)))
+					plan.Key(), lane, CatalogLedgerFile, known.Says, result.wrong, indent(lastLines(result.log, 30)))
 			case result.wrong != "":
 				t.Errorf("%s (%s, %s): the %s lane differs.\n  the program states: value() == %#x\n  the lane: %s\n%s\nEvery lane is given %s. A lane that differs from the others on a member is a finding: keep the program, say in the pull request what each lane gave, and change neither a lane nor the suite to make them agree (%s/README.md, \"When a lane differs\").",
-					plan.Member.Qualified(), plan.Member.Signature(), plan.Kind, lane, plan.Value, result.wrong, indent(lastLines(result.log, 30)), filepath.Join(CatalogProgramsDir, plan.Name()+".oak"), CatalogDir)
+					plan.Key(), plan.Member.Signature(), plan.Kind, lane, plan.Value, result.wrong, indent(lastLines(result.log, 30)), filepath.Join(CatalogProgramsDir, plan.Name()+".oak"), CatalogDir)
 			}
 		})
 	}
 	c.mu.Lock()
-	c.said[plan.Member.Qualified()] = said
+	c.said[plan.Key()] = said
 	c.mu.Unlock()
 }
 
@@ -771,7 +771,7 @@ func (c *catalogRun) summarize(t *testing.T, plans []CatalogPlan, wall time.Dura
 	}
 	run := 0
 	for _, plan := range plans {
-		if _, ran := c.said[plan.Member.Qualified()]; ran && plan.NotRun == "" {
+		if _, ran := c.said[plan.Key()]; ran && plan.NotRun == "" {
 			run++
 		}
 	}
@@ -841,7 +841,7 @@ func (c *catalogRun) record(t *testing.T, plans []CatalogPlan, update bool) {
 		return
 	}
 	for _, plan := range plans {
-		member := plan.Member.Qualified()
+		member := plan.Key()
 		said, ran := c.said[member]
 		if !ran {
 			continue

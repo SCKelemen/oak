@@ -83,21 +83,32 @@ type CatalogPlan struct {
 	// `value` makes of them.
 	Kernels []string
 	Rows    int
+	// Other is "" for the program of a member. A member can have a second
+	// program, which gives it an operand in a way the first does not; Other
+	// names the way.
+	Other string
 }
 
 // Name is the program's name under the programs directory.
-func (p CatalogPlan) Name() string { return p.Member.Library + "/" + p.Member.Name }
+func (p CatalogPlan) Name() string {
+	return strings.Replace(p.Key(), ".", "/", 1)
+}
+
+// Key is the program as the suite's tables name it (CatalogProgram.Key).
+func (p CatalogPlan) Key() string { return catalogKey(p.Member.Library, p.Member.Name, p.Other) }
 
 // catalogSweepHeader is the first lines of the table of the sweep.
 const catalogSweepHeader = `# What the catalog sweep does with each member of the simd and arm64
-# catalogs (regressions/catalog/README.md): its kind, how many kernels its
-# program has and how many calls of them the program makes, whether the
-# built program is run, and the value the program gives or why it is not
-# run. Written by
+# catalogs (regressions/catalog/README.md): its kind, where the
+# specification gives it, how many kernels its program has and how many
+# calls of them the program makes, whether the built program is run, and
+# the value the program gives or why it is not run. A member's second
+# program is named after the member and, after a dash, what it does
+# otherwise. Written by
 #   OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalogFiles$' -count=1
 # and never by hand.
 #
-# member	kind	kernels	calls	run	value or reason
+# member	kind	specification	kernels	calls	run	value or reason
 `
 
 // FormatCatalogSweep is the text of the table of the sweep.
@@ -105,18 +116,19 @@ func FormatCatalogSweep(plans []CatalogPlan) []byte {
 	var text strings.Builder
 	text.WriteString(catalogSweepHeader)
 	for _, plan := range plans {
-		run, last := "run", fmt.Sprintf("%#016x", plan.Value)
+		run, last := "run", fmt.Sprintf("0x%016x", plan.Value)
 		if plan.NotRun != "" {
 			run, last = "not-run", plan.NotRun
 		}
-		fmt.Fprintf(&text, "%s\t%s\t%d\t%d\t%s\t%s\n", plan.Member.Qualified(), plan.Kind, len(plan.Kernels), plan.Rows, run, last)
+		fmt.Fprintf(&text, "%s\t%s\t%s\t%d\t%d\t%s\t%s\n", plan.Key(), plan.Kind, plan.Section, len(plan.Kernels), plan.Rows, run, last)
 	}
 	return []byte(text.String())
 }
 
 // PlanCatalog makes the plan of every member of the table, in the table's
-// order. A member the suite has no program for is an error: the suite
-// covers the catalogs, and one that grows is to grow the suite.
+// order, each followed by the plans of its second programs. A member the
+// suite has no program for is an error: the suite covers the catalogs, and
+// one that grows is to grow the suite.
 func PlanCatalog(members []CatalogMember) ([]CatalogPlan, error) {
 	plans := make([]CatalogPlan, 0, len(members))
 	for _, member := range members {
@@ -125,8 +137,32 @@ func PlanCatalog(members []CatalogMember) ([]CatalogPlan, error) {
 			return nil, fmt.Errorf("%s: %s: %w", member.Qualified(), member.Signature(), err)
 		}
 		plans = append(plans, plan)
+		others, err := planOthers(member)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", member.Qualified(), member.Signature(), err)
+		}
+		plans = append(plans, others...)
 	}
 	return plans, nil
+}
+
+// planOthers makes the second programs of a member: the programs that
+// give the member an operand in a way its first program does not. Today
+// they are the loads of the fixed vectors through a part of a view
+// (planLoadPart).
+func planOthers(member CatalogMember) ([]CatalogPlan, error) {
+	if member.Library != LibrarySimd {
+		return nil, nil
+	}
+	operation, shape, isVector := shapeOf(member.Name)
+	if !isVector || shape.Scalable || operation != "load" {
+		return nil, nil
+	}
+	plan, err := planLoadPart(member, shape)
+	if err != nil {
+		return nil, err
+	}
+	return []CatalogPlan{plan}, nil
 }
 
 // FNV-1a over 64-bit words: the fold of a program and of the number the
@@ -396,7 +432,7 @@ func (p *sweepProgram) source(notRun string) CatalogPlan {
 	if p.plan.Machine {
 		sentences = append(sentences, fmt.Sprintf("`value` yields %d whatever the machine holds, which `agrees` states and `differs` denies; `main` gives %d when `value` yields it.", value, catalogExit))
 	} else {
-		sentences = append(sentences, fmt.Sprintf("`value` folds every result of %d calls into one number, %#016x, which `agrees` states and `differs` denies; `main` gives %d when `value` yields it.", p.plan.Rows, value, catalogExit))
+		sentences = append(sentences, fmt.Sprintf("`value` folds every result of %d calls into one number, 0x%016x, which `agrees` states and `differs` denies; `main` gives %d when `value` yields it.", p.plan.Rows, value, catalogExit))
 	}
 	if notRun != "" {
 		sentences = append(sentences, "The built program is not run: "+notRun+".")

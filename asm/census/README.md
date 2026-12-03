@@ -267,9 +267,9 @@ four forms that no list held.
 
 The census has a third part for them. The catalog sweep
 (`regressions/catalog/README.md`) holds one generated program for every
-member of both catalogs. The member stands alone in a function of the
-program, its **kernel**, whose name starts with `op`; the rest of the
-program drives the kernel. Each program is lowered as a case of the corpus
+member of both catalogs, and a second for a few. The member stands alone
+in a function of the program, its **kernel**, whose name starts with
+`op`; the rest of the program drives the kernel. Each program is lowered as a case of the corpus
 is, with the same switches, and its forms are read at the same seam. The
 forms the programs emit that a target's list does not hold are that
 target's **catalog list**:
@@ -321,12 +321,13 @@ made, read or written through an `unsafe` block, and an operation at a
 count that is not a literal are left to the C backend today.
 
 **A program the lane refuses.** The sweep's ledger
-(`regressions/catalog/ledger.tsv`) lists the members whose program the
-native build is known to refuse. The lowering of such a program fails
-here too, after the bodies the seam checker admitted were read, so the
-forms of its kernel are listed. A program that is not lowered and is not
-in the ledger fails `TestCatalog`, and so does a program of the ledger
-that lowers.
+(`regressions/catalog/ledger.tsv`) lists the programs the native build is
+known to refuse. The lowering of such a program fails here too, after
+the bodies the seam checker admitted were read: where the checker admits
+the kernel and refuses its caller, the forms of the kernel are listed,
+and where it refuses the kernel, the member has no forms from that
+program. A program that is not lowered and is not in the ledger fails
+`TestCatalog`, and so does a program of the ledger that lowers.
 
 ### When a catalog list changes
 

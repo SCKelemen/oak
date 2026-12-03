@@ -187,6 +187,47 @@ func planInteger(member CatalogMember, operation string, s catalogShape) (Catalo
 	return p.source(""), nil
 }
 
+// OtherPart names the second program of a load: the load through a part
+// of the view the kernel is given.
+const OtherPart = "part"
+
+// planLoadPart makes the second program of a load of a fixed vector. The
+// first program's kernel loads through the view it is given; this one's
+// takes a part of that view into a local, with `subslice`, and loads
+// through the local, at each offset within the part
+// (docs/spec/93-simd.md section 1.2, 50-borrowing.md on a part of a
+// view). The native lane lowers a load by where its view comes from, so
+// the two kernels are two lowerings of one member.
+func planLoadPart(member CatalogMember, s catalogShape) (CatalogPlan, error) {
+	vector, view := s.vectorType(), "[]"+s.Elem
+	if err := signatureIs(member, []string{view, "u32"}, vector); err != nil {
+		return CatalogPlan{}, err
+	}
+	kind, section := KindFixedInteger, sectionFixed
+	if s.Float {
+		kind, section = KindFixedFloat, sectionFloat
+	}
+	p := newProgram(member, kind, section)
+	p.plan.Other = OtherPart
+	// The view has three elements more than a vector and the part leaves
+	// out its first: the offsets zero to two are the ones within the part.
+	data := distinct(s.Bits, s.Lanes+3, 0x65)
+	if s.Float {
+		data = cycle(s.Lanes+3, append(boundaryFloats(s.format()), moreFloats(s.format())...), 3)
+	}
+	length := s.Lanes + 2
+	p.header = append(p.header, fmt.Sprintf("The lanes at an offset of a part of a view (%s): the kernel takes the %d elements after the first of the view it is given into a local, with `subslice`, and loads through the local, at each offset within the part. The member's first program loads through the view itself.", section, length))
+	p.kernelBlock("op", "v: "+view+", at: u32", vector, fmt.Sprintf("part: %s = subslice(v, u32(1), u32(%d))", view, length), p.call("part", "at"))
+	array := "data"
+	if s.Float {
+		array = p.values("data", s, data)
+	} else {
+		p.table("data", s.Elem, data)
+	}
+	p.vectorRows(s, 3, "op(view(&"+array+"), row)", false, func(r int) []uint64 { return data[1+r : 1+r+s.Lanes] })
+	return p.source(""), nil
+}
+
 // planMaskScalar makes the program of a scalar consumer of a mask:
 // trailing zeros and population count (docs/spec/93-simd.md section 1.2).
 func planMaskScalar(member CatalogMember) (CatalogPlan, error) {

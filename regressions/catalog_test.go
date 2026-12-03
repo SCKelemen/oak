@@ -68,7 +68,7 @@ func TestCatalogFiles(t *testing.T) {
 			}
 			wrote++
 		case err != nil:
-			t.Errorf("%s has no program: %v", plan.Member.Qualified(), err)
+			t.Errorf("%s has no program: %v", plan.Key(), err)
 		default:
 			t.Errorf("%s is not as the suite writes it: a program is generated and never edited by hand", path)
 		}
@@ -111,9 +111,17 @@ func TestCatalogFiles(t *testing.T) {
 	// The checker accepts every program, a kernel is a function of the
 	// program, and the member is known to the library it is called from.
 	kinds := map[string]int{}
-	run, kernels := 0, 0
+	run, kernels, members := 0, 0, 0
+	keys := map[string]bool{}
 	for _, plan := range plans {
-		kinds[plan.Kind]++
+		if keys[plan.Key()] {
+			t.Errorf("two programs are named %s", plan.Key())
+		}
+		keys[plan.Key()] = true
+		if plan.Other == "" {
+			members++
+			kinds[plan.Kind]++
+		}
 		kernels += len(plan.Kernels)
 		if plan.NotRun == "" {
 			run++
@@ -150,20 +158,20 @@ func TestCatalogFiles(t *testing.T) {
 	for _, kind := range CatalogKinds {
 		counts = append(counts, kind+" "+strconv.Itoa(kinds[kind]))
 	}
-	t.Logf("%d members and as many programs, %d kernels; %d programs are run and %d are not; by kind: %s", len(plans), kernels, run, len(plans)-run, strings.Join(counts, ", "))
+	t.Logf("%d members and %d programs, %d of them a member's second program; %d kernels; %d programs are run and %d are not; the members by kind: %s", members, len(plans), len(plans)-members, kernels, run, len(plans)-run, strings.Join(counts, ", "))
 
 	// What the standard library and the corpus call of the catalogs today,
 	// by the spelling of their sources: the census of instruction forms
 	// is as wide as these calls, and the sweep is what covers the rest.
 	for _, from := range []struct{ what, dir string }{{"the standard library", "../stdlib"}, {"the regression corpus", "cases"}} {
 		called := catalogCalls(t, from.dir)
-		var members []string
+		var spelled []string
 		for _, plan := range plans {
-			if called[plan.Member.Qualified()] {
-				members = append(members, plan.Member.Qualified())
+			if plan.Other == "" && called[plan.Member.Qualified()] {
+				spelled = append(spelled, plan.Member.Qualified())
 			}
 		}
-		t.Logf("%s spells a call of %d of the %d members: %s", from.what, len(members), len(plans), strings.Join(members, " "))
+		t.Logf("%s spells a call of %d of the %d members: %s", from.what, len(spelled), members, strings.Join(spelled, " "))
 	}
 }
 
@@ -330,7 +338,7 @@ func TestCatalogLedger(t *testing.T) {
 	}
 	members := map[string]bool{}
 	for _, plan := range catalogPlans(t) {
-		members[plan.Member.Qualified()] = true
+		members[plan.Key()] = true
 	}
 	lanes := []string{"frontend", "build", "build-opt0", "build-opt2", "sanitize", CatalogLaneNative, "run", "repl", "prove", "prove-go"}
 	blocks := map[string]CatalogFinding{}
@@ -352,7 +360,7 @@ func TestCatalogLedger(t *testing.T) {
 	}
 	for _, line := range ledger {
 		if !members[line.Member] {
-			t.Errorf("%s: %s is no member of %s", CatalogLedgerFile, line.Member, CatalogMembersFile)
+			t.Errorf("%s: %s is no program of the suite: a member of %s, or a member and after a dash what its second program does otherwise", CatalogLedgerFile, line.Member, CatalogMembersFile)
 		}
 		finding, written := blocks[line.Finding]
 		switch {
