@@ -364,3 +364,107 @@ func TestCatalogLedger(t *testing.T) {
 	}
 	t.Logf("%d lines of the ledger in %d findings", len(ledger), len(findings))
 }
+
+// lawName matches the declaration of a theorem at the start of a line.
+var lawName = regexp.MustCompile(`(?m)^([A-Za-z_][A-Za-z0-9_]*): theorem `)
+
+// A catalogLawFile is one file of laws: its name without the suffix, its
+// text, and the names of its theorems in order.
+type catalogLawFile struct {
+	Name, Source string
+	Laws         []string
+}
+
+// catalogLaws reads the files of laws.
+func catalogLaws(t testing.TB) []catalogLawFile {
+	t.Helper()
+	entries, err := os.ReadDir(CatalogLawsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []catalogLawFile
+	for _, entry := range entries {
+		name, isOak := strings.CutSuffix(entry.Name(), ".oak")
+		if entry.IsDir() || !isOak {
+			t.Fatalf("%s is not a file of laws: a file of laws is <name>.oak", filepath.Join(CatalogLawsDir, entry.Name()))
+		}
+		text, err := os.ReadFile(filepath.Join(CatalogLawsDir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := catalogLawFile{Name: name, Source: string(text)}
+		for _, match := range lawName.FindAllStringSubmatch(file.Source, -1) {
+			file.Laws = append(file.Laws, match[1])
+		}
+		files = append(files, file)
+	}
+	if len(files) == 0 {
+		t.Fatalf("%s holds no file of laws", CatalogLawsDir)
+	}
+	return files
+}
+
+// TestCatalogLaws holds the files of laws without a compiler executable:
+// the type checker accepts each, a law is named once, each file has true
+// laws and false ones, every law calls a member of a catalog, and the
+// recorded file has a line for every law and no other.
+func TestCatalogLaws(t *testing.T) {
+	members := map[string]bool{}
+	for _, plan := range catalogPlans(t) {
+		members[plan.Member.Qualified()] = true
+	}
+	text, err := os.ReadFile(CatalogLawsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := map[string]bool{}
+	for _, row := range strings.Split(string(text), "\n") {
+		if row == "" || strings.HasPrefix(row, "#") {
+			continue
+		}
+		fields := strings.Split(row, "\t")
+		if len(fields) != 3 {
+			t.Fatalf("%s: %q is not a law and what the two modes of oak prove say of it, separated by tabs", CatalogLawsFile, row)
+		}
+		recorded[fields[0]] = true
+	}
+	called := map[string]bool{}
+	laws, falses := 0, 0
+	for _, file := range catalogLaws(t) {
+		if _, err := compiler.New().WithSource(file.Name+".oak", file.Source).WithTarget(target.Host()).Check().Get(); err != nil {
+			t.Errorf("%s: the type checker refuses the file of laws:\n%v", file.Name, err)
+		}
+		seen := map[string]bool{}
+		these := 0
+		for _, law := range file.Laws {
+			if seen[law] {
+				t.Errorf("%s: the law %s is stated twice", file.Name, law)
+			}
+			seen[law] = true
+			laws++
+			if strings.HasPrefix(law, CatalogFalseLaw) {
+				these++
+			}
+			if key := file.Name + ":" + law; !recorded[key] {
+				t.Errorf("%s has no line for the law %s: run the laws and record what the provers say (%s=update go test ./regressions -run '^TestCatalog$/^laws$' -count=1)", CatalogLawsFile, key, envCatalog)
+			} else {
+				delete(recorded, key)
+			}
+		}
+		falses += these
+		if these == 0 || these == len(file.Laws) {
+			t.Errorf("%s: %d of %d laws are false ones (their names start with %s): a file holds true laws and false neighbors of them", file.Name, these, len(file.Laws), CatalogFalseLaw)
+		}
+		for _, match := range libraryCall.FindAllStringSubmatch(file.Source, -1) {
+			member := match[1] + "." + match[2]
+			if !members[member] {
+				t.Errorf("%s: a law calls %s, which is no member of %s", file.Name, member, CatalogMembersFile)
+			}
+			called[member] = true
+		}
+	}
+	for key := range recorded {
+		t.Errorf("%s has a line for %s, which is no law of %s", CatalogLawsFile, key, CatalogLawsDir)
+	}
+	t.Logf("%d laws, %d of them false, about %d members of the catalogs", laws, falses, len(called))
+}

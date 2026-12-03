@@ -37,8 +37,9 @@ The first three are part of `go test ./...` and need no compiler
 executable. The first holds the files of the suite to each other and to
 the suite (`TestCatalogFiles`: a program for every member, each as the
 suite writes it, each accepted by the type checker), the models to the
-host's arithmetic (`TestCatalogModels`), and the ledger to its findings
-(`TestCatalogLedger`). The second holds the table of members to the
+host's arithmetic (`TestCatalogModels`), the ledger to its findings
+(`TestCatalogLedger`), and the laws to their recorded file
+(`TestCatalogLaws`). The second holds the table of members to the
 checker's catalogs. The third lowers the programs and holds the census's
 catalog lists (`asm/census/README.md`, "The catalogs").
 
@@ -56,11 +57,12 @@ skipped.
 | `OAK_REGRESSIONS_KEEP=dir` | Keep each program's directory there: the source, what each build printed, the binaries. |
 | `OAK_REQUIRE_REGRESSION_LANES=1` | A lane that cannot run because a tool is missing fails the test instead of being skipped. |
 
-A subtest is a program and then a lane:
+A subtest is a program and then a lane, or the laws:
 
 ```sh
 OAK_REGRESSIONS_CATALOG=1 go test ./regressions -run '^TestCatalog$/^programs$/^simd$/^fma_f32x4$' -count=1
 OAK_REGRESSIONS_CATALOG=1 go test ./regressions -run '^TestCatalog$/^programs$/^arm64$/^isb$/^native$' -count=1 -v
+OAK_REGRESSIONS_CATALOG=1 go test ./regressions -run '^TestCatalog$/^laws$' -count=1
 ```
 
 ## The members
@@ -131,10 +133,14 @@ main: (): i32 = value() == u64(0x34cb375bb688f061) ? 42 | 1
 
 - **The kernel** is a function that calls the member and does nothing
   else. Its name starts with `op`. Its effect clause keeps it a function
-  of its own (the compiler puts the body of a small function without one
-  where it is called, `docs/spec/90-backend.md` section 9), so the native
-  backend lowers the member by itself, and the census reads the member's
-  forms from the kernel's body. A member that takes a count or an index
+  of its own (the compiler puts the body of a small helper where it is
+  called, and never that of a function that declares its effects,
+  `docs/spec/90-backend.md` section 12), so the native backend lowers the
+  member by itself, and the census reads the member's forms from the
+  kernel's body. (Where the native backend lowers the caller too, it puts
+  the body of a function whose signature carries a vector where it is
+  called, `docs/spec/94-assembler.md` section 9.y; the kernel is lowered
+  either way.) A member that takes a count or an index
   has a kernel for each literal count and one that takes the count as a
   value: the native backend lowers the first and leaves the second to the
   C backend.
@@ -261,6 +267,34 @@ give:
 | `tlbi_vmalls12e1is` | An instruction of EL2. |
 | `mmio_read_*`, `mmio_write_*` | A read or a write of memory at an address the program makes up, where a user process has no device register. |
 
+## The laws
+
+A program is closed: its theorems have no parameter, and a prover settles
+them by evaluating, which is the interpreter again. What a prover makes of
+a member by itself is its lowering to terms, which a theorem with a
+parameter asks for. So `laws/` holds laws of the members, by hand, each
+with a parameter: `arm64.rev32(arm64.rev32(x)) == x`, a lane of
+`simd.subs_u32x4` of two vectors of copies against the scalar saturating
+subtraction, `simd.ctz_u32` against `arm64.clz32` of `arm64.rbit32`. Each
+true law has false neighbors, whose names start with `f_`: the signed
+order for the unsigned one, the wrapping subtraction for the saturating
+one, a bound that is off by one.
+
+`TestCatalog` gives each file to both modes of `oak prove`. A true law is
+to be decided or left open, and a false one refuted or left open: a
+prover that refutes a true law or settles a false one is a finding.
+`laws.tsv` records what each mode says of each law. Of the 116 laws, 59
+true ones are decided and 49 false ones refuted in both modes, and 8 are
+left open: the four of `arm64.umulh`, whose decision exceeds the prover's
+budget, and the four of `simd.count`, which no prover lowers.
+`TestCatalogLaws` holds the files without a compiler executable.
+
+The laws are of the members with a scalar meaning that a short theorem
+states: the instruction functions, the lane-wise operations and the
+reductions of the integer vectors, `tbl`, `prev`, the sign-bit operations
+of `F32x4`, and the extent. The other floating-point operations and the
+operations under an extent have none here.
+
 ## The recorded files
 
 | File | Holds | Written by |
@@ -269,6 +303,8 @@ give:
 | `programs/<library>/<member>.oak` | The program of each member. | `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalogFiles$'` |
 | `sweep.tsv` | For each member: its kind, how many kernels its program has and how many calls of them it makes, whether the built program is run, and the program's value or why it is not run. | The same. |
 | `lanes.tsv` | For each member, what the lanes that may have nothing to say said: how many kernels the native backend lowers, whether the interpreter evaluates the program, and the status of the two theorems in each mode of `oak prove`. | `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalog$' -timeout 60m` |
+| `laws/<name>.oak` | Laws of the members with a parameter, true ones and false neighbors of them. | **By hand.** |
+| `laws.tsv` | For each law, its status in each mode of `oak prove`. | `OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalog$/^laws$'` |
 | `ledger.tsv` | The lanes that are known to differ on a member, with how what the lane does begins. | **By hand.** |
 | `findings.txt` | What the specification says about the lines of the ledger. | **By hand.** |
 
@@ -323,7 +359,8 @@ records.
   backend lowers now or no longer lowers, a theorem a prover decides now
   or leaves open now. Record it with `update` and say in the pull request,
   member by member, why it changed. If the change is not about that
-  member, it has a defect.
+  member, it has a defect. The same holds for a law about which a prover
+  says another thing than `laws.tsv` records.
 
 ## When a catalog changes
 
@@ -396,9 +433,9 @@ its negation. The fifteen scalar members are in both.
 - **An extent past the capacity.** How many lanes an extent asked for
   beyond the portable capacity has is the realization's. On this host it
   is sixteen and four on every lane.
-- **Closed theorems.** A prover is asked about a program's value, which
-  its exhaustive rung settles by evaluating. A theorem with a parameter,
-  which the bit-level rung decides, is not asked.
+- **A law for every member.** A program's theorems are closed, and a
+  prover settles them by evaluating. The laws with a parameter ("The
+  laws") are written by hand, for the members a short theorem states.
 - **One operand of a kind at a time.** A program holds a few dozen to a
   few hundred rows; it is not the value differential's hundred thousand.
 - **The other lanes and targets**: `--verified` and `--link oak`, the

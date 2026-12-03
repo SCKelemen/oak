@@ -175,8 +175,8 @@ func (p *sweepProgram) call(arguments ...string) string {
 
 // kernel declares a kernel whose body is one expression. Its effect
 // clause keeps it a function of its own: the compiler puts the body of a
-// small function without one where it is called
-// (docs/spec/90-backend.md section 9).
+// small helper where it is called, and never that of a function that
+// declares its effects (docs/spec/90-backend.md section 12).
 func (p *sweepProgram) kernel(name, parameters, result, expression string) {
 	p.kernels = append(p.kernels, fmt.Sprintf("%s: (%s): %s effects { %s} = %s", name, parameters, result, p.effectList(), expression))
 	p.plan.Kernels = append(p.plan.Kernels, name)

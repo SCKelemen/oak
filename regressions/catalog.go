@@ -44,7 +44,16 @@ const (
 	// is right; CatalogFindingsFile holds the findings, by hand.
 	CatalogLedgerFile   = CatalogDir + "/ledger.tsv"
 	CatalogFindingsFile = CatalogDir + "/findings.txt"
+	// CatalogLawsDir holds laws of the members with a parameter, written
+	// by hand: true ones and false neighbors of them, which a prover
+	// settles by its lowering to terms. CatalogLawsFile records what each
+	// mode of `oak prove` says of each.
+	CatalogLawsDir  = CatalogDir + "/laws"
+	CatalogLawsFile = CatalogDir + "/laws.tsv"
 )
+
+// CatalogFalseLaw starts the name of a law that is false.
+const CatalogFalseLaw = "f_"
 
 // The libraries the compiler knows by a catalog of members.
 const (

@@ -218,11 +218,119 @@ func TestCatalog(t *testing.T) {
 			})
 		}
 	})
+	var laws map[string][2]string
+	t.Run("laws", func(t *testing.T) { laws = c.laws(t) })
 	c.summarize(t, plans, time.Since(started))
 	if t.Failed() {
 		return
 	}
 	c.record(t, plans, mode == "update")
+	c.recordLaws(t, laws, mode == "update")
+}
+
+// catalogLawsHeader is the first lines of the recorded file of laws.
+const catalogLawsHeader = `# What each mode of oak prove says of the laws of regressions/catalog/laws
+# (regressions/catalog/README.md, "The laws"): a law, as its file and its
+# name, then its status at the defaults and with --solver go. A law whose
+# name starts with f_ is false. Written by
+#   OAK_REGRESSIONS_CATALOG=update go test ./regressions -run '^TestCatalog$/^laws$' -count=1
+# and never by hand.
+#
+# law	prove	prove --solver go
+`
+
+// laws gives each file of laws to both modes of `oak prove` and holds the
+// provers to the laws: a true law is decided or left open, and a false
+// one is refuted or left open. It returns what each mode says of each
+// law.
+func (c *catalogRun) laws(t *testing.T) map[string][2]string {
+	if c.h.noCC != "" {
+		t.Skipf("the laws did not run: %s (the prover's solver is compiled Oak)", c.h.noCC)
+	}
+	said := map[string][2]string{}
+	for _, file := range catalogLaws(t) {
+		dir := filepath.Join(c.h.root, "cases", "catalog", "laws", file.Name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "main.oak"), []byte(file.Source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), c.h.timeout)
+		for mode, flags := range [][]string{nil, {"--solver", "go"}} {
+			command := "`oak " + strings.Join(append([]string{"prove"}, flags...), " ") + "`"
+			run := c.h.oakCommand(ctx, dir, append(append([]string{"prove"}, flags...), "main.oak")...)
+			if run.err != nil || run.timedOut || run.signal != 0 || run.exit > 1 {
+				t.Errorf("%s: %s gave no verdicts: %s\n%s", file.Name, command, describe(run), indent(lastLines(run.output(), 12)))
+				continue
+			}
+			rows := map[string][]string{}
+			for _, match := range proveRow.FindAllStringSubmatch(run.stdout, -1) {
+				rows[match[2]] = append(rows[match[2]], match[1])
+			}
+			for _, law := range file.Laws {
+				key := file.Name + ":" + law
+				status := fmt.Sprintf("%d rows", len(rows[law]))
+				if len(rows[law]) == 1 {
+					status = rows[law][0]
+				}
+				line := said[key]
+				line[mode] = status
+				said[key] = line
+				allowed := []string{"decided", "proved", "open"}
+				what := "true"
+				if strings.HasPrefix(law, CatalogFalseLaw) {
+					allowed, what = []string{"refuted", "open"}, "false"
+				}
+				if !slices.Contains(allowed, status) {
+					t.Errorf("%s: %s says %q of the law %s, which is %s. A prover that refutes a true law or settles a false one is a finding (%s/README.md, \"When a lane differs\"); a law that is stated wrongly is repaired in its file.\n%s",
+						file.Name, command, status, law, what, CatalogDir, indent(lastLines(run.output(), 6)))
+				}
+			}
+		}
+		cancel()
+	}
+	return said
+}
+
+// recordLaws holds what the provers said of the laws to the recorded
+// file, or writes the file.
+func (c *catalogRun) recordLaws(t *testing.T, said map[string][2]string, update bool) {
+	if len(said) == 0 {
+		return
+	}
+	var text strings.Builder
+	text.WriteString(catalogLawsHeader)
+	for _, file := range catalogLaws(t) {
+		for _, law := range file.Laws {
+			key := file.Name + ":" + law
+			fmt.Fprintf(&text, "%s\t%s\t%s\n", key, said[key][0], said[key][1])
+		}
+	}
+	recorded, err := os.ReadFile(CatalogLawsFile)
+	switch {
+	case err == nil && string(recorded) == text.String():
+	case update:
+		if err := os.WriteFile(CatalogLawsFile, []byte(text.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("wrote %s", CatalogLawsFile)
+	case err != nil:
+		t.Fatal(err)
+	default:
+		was := map[string]string{}
+		for _, row := range strings.Split(string(recorded), "\n") {
+			if law, statuses, isRow := strings.Cut(row, "\t"); isRow && !strings.HasPrefix(row, "#") {
+				was[law] = statuses
+			}
+		}
+		for key, line := range said {
+			if got := line[0] + "\t" + line[1]; was[key] != got {
+				t.Errorf("%s: the provers say %s, and %s records %s", key, strings.ReplaceAll(got, "\t", " and "), CatalogLawsFile, strings.ReplaceAll(was[key], "\t", " and "))
+			}
+		}
+		t.Errorf("what a prover says of a law changed: a law it decides now, or leaves open now. Record it and say in the pull request why it changed (%s/README.md, \"When a line changes\"):\n  %s=update go test ./regressions -run '^TestCatalog$/^laws$' -count=1", CatalogDir, envCatalog)
+	}
 }
 
 // hostLanes says which lanes this host lacks: the native backend lowers
@@ -640,10 +748,13 @@ func (c *catalogRun) proved(ctx context.Context, plan CatalogPlan, dir string, f
 	return result
 }
 
-// summarize logs what the lanes did.
+// summarize logs what the lanes did with the programs that ran.
 func (c *catalogRun) summarize(t *testing.T, plans []CatalogPlan, wall time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(c.said) == 0 {
+		return
+	}
 	var lanes []string
 	for _, lane := range catalogLanes {
 		lanes = append(lanes, fmt.Sprintf("%s %d", lane, c.passed[lane]))
@@ -660,12 +771,12 @@ func (c *catalogRun) summarize(t *testing.T, plans []CatalogPlan, wall time.Dura
 	}
 	run := 0
 	for _, plan := range plans {
-		if plan.NotRun == "" {
+		if _, ran := c.said[plan.Member.Qualified()]; ran && plan.NotRun == "" {
 			run++
 		}
 	}
 	t.Logf("%d programs, %d of them run; the programs each lane agrees on: %s; %s wall, %s CPU in the commands run",
-		len(plans), run, strings.Join(lanes, ", "), wall.Round(100*time.Millisecond), time.Duration(c.h.cpu.Load()).Round(100*time.Millisecond))
+		len(c.said), run, strings.Join(lanes, ", "), wall.Round(100*time.Millisecond), time.Duration(c.h.cpu.Load()).Round(100*time.Millisecond))
 	// The reasons the native backend gives, the commonest first.
 	reasons := map[string][]string{}
 	for member, left := range c.left {
