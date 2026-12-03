@@ -5101,11 +5101,15 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 
 	var bindings map[string]Type
 	refinedExpected := expected
+	// recorded is the argument list the constructor's instance was
+	// recorded with, where the position gave one.
+	var recorded []Type
 	if name, _, args, hasExpectedADT := adtInstantiation(expected); hasExpectedADT && name == adtTypeName {
 		// Record the type this constructor was checked against
 		// (typechecker/mono.go), so the backend calls the right
 		// constructor without name guessing.
 		tc.recordVariantResolution(expr, adtTypeName, args)
+		recorded = args
 		var resultSubstitution Substitution
 		var reachable bool
 		bindings, resultSubstitution, reachable = tc.variantIndexBindings(adtDef, variant, args)
@@ -5172,7 +5176,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 	// expected an instance: without one the C backend wrote the
 	// constructor of the declaration, which it never emits, or found an
 	// instance by the variant's name.
-	if instance, isInstance := result.(*GenericType); isInstance && instance.Name == adtTypeName && len(instance.TypeArgs) != 0 {
+	if instance, isInstance := result.(*GenericType); isInstance && instance.Name == adtTypeName && len(instance.TypeArgs) != 0 && !typeListsEqual(instance.TypeArgs, recorded) {
 		tc.recordVariantResolution(expr, adtTypeName, instance.TypeArgs)
 	}
 	return result
