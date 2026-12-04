@@ -30,7 +30,7 @@ func canonicalizeIntegers(program *ast.Program, tc *typechecker.TypeChecker) []O
 		return nil
 	}
 	pass := &canonicalIntegerPass{tc: tc, summary: map[string]*canonicalBooleanSummary{}}
-	visitor := &syntaxVisitor{expr: pass.visit}
+	visitor := &syntaxVisitor{expr: pass.visit, lowered: true}
 	for _, statement := range program.Statements {
 		pass.function = "<package>"
 		if function, ok := statement.(*ast.FunctionStatement); ok && function.Name != nil {

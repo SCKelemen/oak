@@ -47,7 +47,8 @@ func (comp Compilation) WithCodegenChecks() Compilation {
 // checkMatchLowering reports every match arm that binds a name under a
 // nested variant pattern, once, at the binding. A generic function is
 // reported through its instances, whose tokens are the template's: the
-// template itself is never lowered.
+// template itself is never lowered, whether the package declares it or a
+// body does (templateOfBody).
 func checkMatchLowering(root *ast.Program) []*diagnostic.Diagnostic {
 	if root == nil {
 		return nil
@@ -62,7 +63,7 @@ func checkMatchLowering(root *ast.Program) []*diagnostic.Diagnostic {
 		if fn, isFunction := statement.(*ast.FunctionStatement); isFunction && len(fn.TypeParams) != 0 {
 			continue
 		}
-		walkNodes(statement, func(node ast.Node) {
+		walkLoweredNodes(statement, func(node ast.Node) {
 			match, isMatch := node.(*ast.MatchExpression)
 			if !isMatch || match == nil {
 				return

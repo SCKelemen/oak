@@ -84,6 +84,11 @@ func checkBodyTypes(root *ast.Program, tc *typechecker.TypeChecker) []*diagnosti
 		}
 	}
 	walkSyntax(reflect.ValueOf(root), func(value any) bool {
+		// A template declared in a body names a type through its
+		// instances, as one of the package does (templateOfBody).
+		if templateOfBody(value) {
+			return false
+		}
 		switch n := value.(type) {
 		case *ast.ADTType:
 			// What a declaration of a body names is read below, for the

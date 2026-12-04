@@ -1240,6 +1240,43 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-04: a template declared in a body is read by no stage
+
+A generic function, and a function with an extensible-record parameter,
+is a template: it is checked and emitted as its instances, and a template
+declared inside a body stays in the body beside them (`20-types.md`
+§11.2). The stages after the checker read the declaration, most of them
+as a function of the body around it, and each printed a code for it that
+the same template at package level does not make it print (requests note,
+D56). No code is new and none is renumbered. Every row is a program that
+is accepted where a code was printed for it, and a diagnostic about a
+template with instances is made for each instance and no longer once more
+for the declaration.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-D0101` | accepted | A call of itself in a generic function declared in a body that nothing instantiates; and one in tail position, in every state: the instance is a function of the program and a loop (`85-discipline.md` §2). A function that the declaration names as a value, where a call through a function value would close a cycle through it. |
+| a record `OAK-D0102`, and calls in the emitted C | no record, a loop | A function whose only call of itself is a tail call, and whose body declares a generic function that names it and that nothing instantiates. At `--opt 0` a deep recursion ended the built program on a signal. |
+| a record `OAK-D0103` | no record | A loop in the declaration, and a loop bounded by a binding of the package that the declaration alone assigns (`85-discipline.md` §3). The strict profile rejected the program. |
+| `OAK-R0305` | accepted | A generic sum type at the template's own parameter, `o: Opt[T]`, in its signature or in a local, with instances and without. |
+| `OAK-R0302` | accepted | A claim over the template's own parameter, `static_assert(size_of[T]() <= u32(8))`, with instances and without. |
+| `OAK-R0306`, `OAK-C0301`, `OAK-C0303` | accepted | In a template that nothing instantiates: a local over the size limit, a match that binds under a nested variant, and the only use of a type that the body around it declares. |
+| `OAK-B0000` | accepted | A view or a span of a local whose type is over the template's parameter, `view(&a)` with `a: [2]T`, with instances and without. |
+| `OAK-B0102` | accepted | A conflict of borrows in a template that nothing instantiates: the borrow checker checked the declaration as a function, without types. |
+| `OAK-B0103` | accepted | A call of a function, under a view of an array of the package, where only a template that the function declares and nothing instantiates stores to the array. |
+| a record `OAK-B0123` | no record | An unsafe block that makes a device register, in a template that nothing instantiates. |
+| `OAK-E0105` | accepted | A function value bound under an effect row in a template that nothing instantiates (`60-effects-allocation.md` §2a). |
+| `OAK-K0101` | accepted | A helper that a kernel reaches and that declares a generic function: for the statement, and for a `lane()` in a declaration that nothing instantiates (`56-kernels.md` §2). |
+| `OAK-M0401` | accepted | A `try` in the tail block of a function declared in a body that returns a `Result` or an `Option`, generic or not (`10-syntax.md` §2d). |
+
+Two kinds of program that `oak vet` accepted and the C compiler stopped
+now build, and neither prints a diagnostic: a generic function of a body
+with an array, a view or a span of its own parameter in its signature,
+and a generic function of a body that nothing instantiates and that
+declares a function (`90-backend.md` §9). The function around a generic
+function that a body declares has a Lean extraction and is a WebAssembly
+module, where each emitter refused the statement (`95-extraction.md` §4,
+`91-wasm.md` §2.2).
 ### 2026-12-04: an instance is laid out by its results
 
 | Was | Is | Condition |

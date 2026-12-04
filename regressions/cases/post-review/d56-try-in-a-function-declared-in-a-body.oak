@@ -1,0 +1,46 @@
+// A function declared inside a body is a function of its own, generic or
+// not (docs/spec/10-syntax.md section 3), and `x: T = try e` in the tail
+// block of its body leaves it with the error (section 2d). `step` is
+// declared in `f` and `keep` is a generic function declared there; each
+// propagates the error of `half`, which an odd number makes. `f` gives
+// its argument for an even one and the argument and 100 for an odd one,
+// and the program exits 42. Found after the review: the lowering of
+// `try` visited the functions of the package and the function literals,
+// and a function declared in a body was lowered nowhere, so every
+// command refused the program (OAK-M0401, "try here does not return
+// from the function"), where the same functions at package level build.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/try.body.twice.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided even_keeps_its_argument
+// prove: decided odd_adds_a_hundred
+// prove: refuted|open keeps_every_argument
+Result[A, E]: type = | Ok: A | Err: E
+
+half: (n: u32): Result[u32, u32] = n % u32(2) == u32(0) ? .Ok(n / u32(2)) | .Err(n)
+
+f: (x: u32): u32 {
+  step: (n: u32, v: u32): Result[u32, u32] {
+    q: u32 = try half(n)
+    .Ok(v + q - q)
+  }
+  keep[T]: (v: T, n: u32): Result[T, u32] {
+    q: u32 = try half(n)
+    .Ok(v)
+  }
+  plain: u32 = step(x, x) ? | .Ok(got) => got | .Err(lost) => lost + u32(100)
+  small: u8 = u8(7)
+  kept: u8 = keep(small, x) ? | .Ok(got) => got | .Err(lost) => u8(7)
+  plain + u32(kept) - u32(7)
+}
+
+even_keeps_its_argument: theorem (x: u8) { x % u8(2) == u8(1) || f(u32(x)) == u32(x) }
+
+odd_adds_a_hundred: theorem (x: u8) { x % u8(2) == u8(0) || f(u32(x)) == u32(x) + u32(100) }
+
+keeps_every_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)) + f(u32(7)) - u32(107))

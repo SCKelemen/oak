@@ -405,7 +405,12 @@ resolves each instance's calls before state analysis, so separate callback
 bindings retain their own reads and writes. A root with an unbound function
 parameter, a computed function argument, or reassignment of a bound function
 parameter fails closed; this does not introduce general function values into
-the Lean model. Everything else — strings in encodings other than
+the Lean model. The declaration of a generic function inside a body is
+no statement of the body: nothing is written for it, its instances are
+functions of the program and are extracted as those, and the function
+around it used to be outside the subset for the statement
+(`20-types.md` §11.2). A function declared in a body that is no template
+is outside the subset. Everything else — strings in encodings other than
 UTF-8, generic templates
 themselves, mutual recursion, extern functions, function literals the
 closure pass does not lift, the writable aliases section 3a refuses, the storage

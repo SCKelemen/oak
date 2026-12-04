@@ -111,7 +111,9 @@ func compareExchangeSpecsUsed(program *ast.Program) []semir.AtomicBuiltinSpec {
 			visitExpr(s.Target)
 			visitExpr(s.Value)
 		case *ast.FunctionStatement:
-			visitExpr(s.Body)
+			if !templateOfBody(s) {
+				visitExpr(s.Body)
+			}
 		case *ast.WhileStatement:
 			visitExpr(s.Condition)
 			if s.Body != nil {

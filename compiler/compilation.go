@@ -202,6 +202,11 @@ type Compilation struct {
 	// program that was rejected (compiler/diagnostic_hygiene_test.go). No
 	// command sets it.
 	checkerObserver func(*typechecker.TypeChecker)
+	// typedObserver is handed the tree every stage after the type checker
+	// reads, once the checker has accepted it and before the first of them
+	// runs. A test changes the tree there to learn what those stages read
+	// of it (compiler/templates_of_bodies_test.go). No command sets it.
+	typedObserver func(*ast.Program, *typechecker.TypeChecker)
 	// names finishes the diagnostics of the check that is running: how each
 	// names an instance of a generic declaration and where it places a
 	// cause in the spliced library (compiler/diagnostic_names.go). A check
@@ -873,6 +878,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// its two typed boundaries, or the compiler stops here
 			// (compiler/inline_validation.go).
 			checkInlineSeams(tc, sourceCheck.seams)
+		}
+		if comp.typedObserver != nil {
+			comp.typedObserver(tree.Root, tc)
 		}
 		// A build that links an executable needs an entry point its entry
 		// code can serve; reported here, before any backend runs
