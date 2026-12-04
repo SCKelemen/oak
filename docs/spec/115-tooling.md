@@ -135,6 +135,30 @@ started are killed all the same, by a watchdog process (`oak
 files stay. The watchdog starts once a program has run for a quarter of a
 second.
 
+**What an ended command leaves.** Of its scratch, nothing, wherever the
+signal or the limit finds it: while it waits for a program, or in its own
+code. A scratch file or directory is made and recorded for removal in one
+step, which no signal and no limit comes between, and a command that has
+begun to end makes no scratch: the step that would make one ends the
+command there, as the start of a program does, and once the recorded
+scratch is being removed that step waits for the exit. So a scratch path
+is made before the end began, and is removed with the rest, or it is not
+made. What a command makes by name inside such a path it makes only while
+the path is there: the directory of a solver built for one run is not made
+again once it has been removed. Two places still make a directory and
+record it in two steps, and a signal or a limit that comes between the two
+leaves it: the directory an external SAT solver is run in (`oak-sat-*`)
+and the work directory of `oak prove --explore` (`oak-explore-*`).
+
+Found after the review. The making and the record were two steps
+everywhere, and the command that ends removes what is recorded and exits.
+A command whose own compilation was still under way when a limit expired
+or a signal came made a directory after that removal, or between the
+making and the record: `oak prove --solver self --timeout 3s` left an
+`oak-build-*` directory in the temporary directory once in some hundreds
+of runs, when the limit expired a moment before the solver's build stage
+began.
+
 A process group is ended as a whole. Where the system can miss a process
 that is being forked while its group is signaled (Darwin does; Linux
 delivers the signal to both sides of the fork), a group that oak ends is
