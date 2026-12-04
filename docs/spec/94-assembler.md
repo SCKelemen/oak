@@ -8794,6 +8794,21 @@ native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
+**A value of a refinement (2026-12-04).** A refinement is its base
+(`20-types.md` §12): the C backend passes `S: type = u64 where value <
+4` in one register. Its declaration has the shape of a sum type of one
+variant whose payload is the base, and the lane laid a value of it out
+as one (`adtLayoutOf`): a tag and a payload, sixteen bytes in two
+registers. A unit with a parameter of the type took its next parameter
+from the register after, where the C backend's caller had passed
+nothing: `second: (g: S, x: u64): u64 = x` was proven against a model of
+the same layout and returned what `x2` held. The lane and its callers
+in C agree on no value of the type, so a function that takes, holds, or
+returns one is left to the C backend ("a value of the refinement S"),
+and the verifier reads no refinement as a sum type (`namedType`). The
+verified profile had refused such a program already, its caller being
+the C backend's. Pinned: `compiler/e2e_native_refinement_value_test.go`.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
