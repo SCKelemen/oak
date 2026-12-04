@@ -78,11 +78,14 @@ func FindSolver() (string, bool) {
 // untrusted text: it is parsed for the two verdict lines and integer
 // model lines and nothing else.
 func RunSolver(solver string, cnf asm.CNF, timeout time.Duration) (SATOutcome, error) {
-	dir, err := os.MkdirTemp("", "oak-sat-")
+	// Made and recorded in one step, so a signal or a time limit that ends
+	// the process cannot fall between the two and leave the directory
+	// (docs/spec/115-tooling.md §1, "What an ended command leaves").
+	dir, remove, err := childproc.MkdirScratch("", "oak-sat-")
 	if err != nil {
 		return SATOutcome{}, err
 	}
-	defer childproc.Scratch(dir)()
+	defer remove()
 	cnfPath := filepath.Join(dir, "obligation.cnf")
 	proofPath := filepath.Join(dir, "obligation.lrat")
 	if err := os.WriteFile(cnfPath, []byte(cnf.Text), 0o600); err != nil {

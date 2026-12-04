@@ -329,12 +329,12 @@ func Compile(model *compiler.SemanticModel, opts Options) (*CompiledExplorer, er
 	ownWorkDir := false
 	var removeScratch func()
 	if workDir == "" {
-		workDir, err = os.MkdirTemp("", "oak-explore-*")
+		// Made and recorded in one step, as in prove.RunSolver.
+		workDir, removeScratch, err = childproc.MkdirScratch("", "oak-explore-*")
 		if err != nil {
 			return nil, fmt.Errorf("explore: create temp dir: %w", err)
 		}
 		ownWorkDir = true
-		removeScratch = childproc.Scratch(workDir)
 	} else if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return nil, fmt.Errorf("explore: create work dir %s: %w", workDir, err)
 	}

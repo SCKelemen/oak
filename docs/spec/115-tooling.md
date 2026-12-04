@@ -145,10 +145,7 @@ scratch is being removed that step waits for the exit. So a scratch path
 is made before the end began, and is removed with the rest, or it is not
 made. What a command makes by name inside such a path it makes only while
 the path is there: the directory of a solver built for one run is not made
-again once it has been removed. Two places still make a directory and
-record it in two steps, and a signal or a limit that comes between the two
-leaves it: the directory an external SAT solver is run in (`oak-sat-*`)
-and the work directory of `oak prove --explore` (`oak-explore-*`).
+again once it has been removed.
 
 Found after the review. The making and the record were two steps
 everywhere, and the command that ends removes what is recorded and exits.

@@ -156,6 +156,30 @@ var scratchPlaces = []scratchPlace{
 		env = append(env, "OAK_CC="+quickCompiler(t), "OAKCACHE=off", "OAKPROOFCACHE=off")
 		return startOak(t, t.TempDir(), env, append(args, file)...), nil
 	}},
+	// The directory an external SAT solver is run in (prove.RunSolver) and
+	// the work directory of the explorer (explore.Compile).
+	{name: "prove/external SAT solver directory", pattern: "oak-sat-", nth: 1, limited: true, start: func(t *testing.T, env []string, limit time.Duration) (*oakProcess, []string) {
+		args := []string{"prove", "--solver", "sat"}
+		if limit != 0 {
+			args = append(args, "--timeout", limit.String())
+		}
+		law, err := filepath.Abs(filepath.Join("prove", "testdata", "scalar-conversions.oak"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return startOak(t, t.TempDir(), append(env, "OAK_SAT_SOLVER="+slowCompiler(t)), append(args, law)...), nil
+	}},
+	{name: "prove/explorer work directory", pattern: "oak-explore-*", nth: 1, limited: true, start: func(t *testing.T, env []string, limit time.Duration) (*oakProcess, []string) {
+		args := []string{"prove", "--explore"}
+		if limit != 0 {
+			args = append(args, "--timeout", limit.String())
+		}
+		protocol := filepath.Join(t.TempDir(), "tpc3_safe.oak")
+		if err := os.WriteFile(protocol, []byte(cliTwoPhaseCommitSource(3, false)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return startOak(t, t.TempDir(), env, append(args, protocol)...), nil
+	}},
 	// What a build keeps in the cache beside its entry: the manifest of
 	// the front end, and the memo of the compiler's own digest.
 	{name: "build/front-end manifest", pattern: ".frontend-", nth: 1, start: startBuildForScratch(cacheOfItsOwn)},
@@ -362,6 +386,8 @@ func TestScratchPlacesNameThePatternsOfTheTree(t *testing.T) {
 		".self-":            {filepath.Join("buildcache", "frontend.go")},
 		".pending-*":        {filepath.Join("testrunner", "engine.go")},
 		".campaign-*":       {filepath.Join("testrunner", "campaign.go")},
+		"oak-sat-":          {filepath.Join("prove", "sat.go")},
+		"oak-explore-*":     {filepath.Join("prove", "explore", "explore.go")},
 	}
 	for _, place := range scratchPlaces {
 		source, known := sources[place.pattern]
