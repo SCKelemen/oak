@@ -18,7 +18,24 @@ import (
 // function to the C backend, and the program has its value.
 func TestE2ENativeRefinementNamedLikeABuiltinIsLeftToC(t *testing.T) {
 	requireArm64Host(t)
-	for _, name := range []string{"u8", "u8_trunc_u32", "u8_bits_i8", "u8_saturating_u32", "u32_saturating_add"} {
+	// One or more of each family the lane reads by name (asm
+	// nativeBuiltinSpelling): the scalars, the conversion rows, the
+	// arithmetic family, the float intrinsics, the atomics, and the
+	// builtins over aggregates. A sweep of every lower-case string of
+	// `nativegen/`, `asm/`'s lowering, `typechecker/` and `semir/` as a
+	// refinement's name (1,399 the checker takes) found no other name
+	// with a proven unit or a value other than 42.
+	for _, name := range []string{
+		"u8", "i64", "byte", "rune",
+		"u8_trunc_u32", "u8_bits_i8", "u8_saturating_u32", "u32_bits_f32", "f32_round_i32",
+		"u32_saturating_add", "u8_trapping_sub", "i64_saturating_mul",
+		"sqrt", "abs", "min", "max", "fma", "is_nan", "total_order",
+		// `span`, `view`, `subslice` and the atomics are in the lane's
+		// list too; the borrow checker (the first three) and the checker
+		// (the atomics) refuse a program that constructs a refinement
+		// under one of them.
+		"len", "assert",
+	} {
 		t.Run(name, func(t *testing.T) {
 			source := fmt.Sprintf(`%[1]s: type = u32 where value > 5
 f: (x: u32): u32 = u32(%[1]s(x))

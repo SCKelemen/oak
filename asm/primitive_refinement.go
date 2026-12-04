@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -42,6 +43,13 @@ func NativePrimitiveRefinement(source ast.Node, functions map[string]*ast.Functi
 func nativeBuiltinSpelling(name string) bool {
 	switch name {
 	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "Bool", "byte", "rune":
+		return true
+	case "len", "assert", "span", "view", "subslice":
+		// Read by name too. A refinement's one scalar argument is not
+		// what any of them takes today, which is no reason to rely on it.
+		return true
+	}
+	if _, atomic := semir.LookupAtomicBuiltin(name); atomic {
 		return true
 	}
 	if _, _, _, conversion := typechecker.ConversionParts(name); conversion {

@@ -8822,7 +8822,11 @@ value > 5` was lowered as the truncation and its unit proven against an
 Oak body read the same way: 300 came out as 44. The check now takes
 every name the lane reads as a builtin (`nativeBuiltinSpelling`: the
 scalars, the named conversions, the checked arithmetic family, the
-float intrinsics). Pinned:
+float intrinsics, the atomics, and `len`, `assert`, `span`, `view`,
+`subslice`), and every function of `nativegen/` that starts a lowering
+asks it, the unused entry `Compile` included, which did not
+(`nativegen/call_by_name_sites_test.go` holds both, and the list of the
+lane's functions that read a call by its name). Pinned:
 `compiler/e2e_native_refinement_named_conversion_test.go`,
 `prove/refinement_named_like_a_primitive_test.go`
 (over `u32` and `u16`, beside the same program under another name and,
