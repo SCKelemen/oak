@@ -8816,6 +8816,44 @@ backend. Both lanes share the reading. Pinned:
 widths, both orders, a caller the verifier reads and one that is
 trusted).
 
+**A refinement named like a primitive (2026-12-04).** A refinement may
+carry a primitive's name (`u8: type = u32 where value > 5`); in a type
+position the name is still the primitive, and the call `u8(x)` is the
+refinement's construction, which the checker marks
+(`ast.CallRefinement`). The lowering of a theorem took the construction
+by its guard and so had its value, but gave the call the width of its
+spelling where a context asked for the operand's own width
+(`operandContract`): `u32(u8(x))` was widened from 8 bits, so `oak prove`
+decided `f(x) < 256` for `f: (x: u32): u32 = u32(u8(x))`, which is false
+at 300, and refuted `f(x) == x`, which holds. A construction now has its
+base's width, signedness, and kind wherever a call is read: its
+contract, whether it is a float, a constant index through it, and, where
+no guard was handed over, the constructor's own case, which refuses it.
+The Go serializer of the lowering written in Oak (`asm/syntax.go`)
+leaves a theorem with a construction to the Go lowering, as it does one
+under any other name. No call is read by its spelling once the checker
+has marked it: a constant index through a construction (`t[u8(1)]`,
+whose predicate fails) was read as the constant, and the theorem
+decided where the program traps. The functions of `asm/` that read a
+call or a type by its name are listed with what keeps a refinement from
+each (`asm/call_by_name_sites_test.go`); one that is not listed fails
+the test. On the native lane a refinement under a primitive's name
+left the function to the C backend (`NativePrimitiveRefinement`); one
+under a conversion's name did not, so `u8_trunc_u32: type = u32 where
+value > 5` was lowered as the truncation and its unit proven against an
+Oak body read the same way: 300 came out as 44. The check now takes
+every name the lane reads as a builtin (`nativeBuiltinSpelling`: the
+scalars, the named conversions, the checked arithmetic family, the
+float intrinsics, the atomics, and `len`, `assert`, `span`, `view`,
+`subslice`), and every function of `nativegen/` that starts a lowering
+asks it, the unused entry `Compile` included, which did not
+(`nativegen/call_by_name_sites_test.go` holds both, and the list of the
+lane's functions that read a call by its name). Pinned:
+`compiler/e2e_native_refinement_named_conversion_test.go`,
+`prove/refinement_named_like_a_primitive_test.go`
+(over `u32` and `u16`, beside the same program under another name and,
+over `u16`, the enumeration of every value).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

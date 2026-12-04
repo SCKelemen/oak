@@ -109,7 +109,14 @@ const (
 	// into (nativegen joinArmTypes), where it had its first arm's. The
 	// lane's code for such a body changed and a verdict stored before is
 	// of the code that cut the wider arm; none is read.
-	verdictCacheNamespace     = "verdict-cache-34-conditional-arm-type"
+	//
+	// 35: a construction of a refinement is read by the checker's mark
+	// or its guard and never by its spelling (asm refinementCall), and a
+	// refinement under any name the lane reads as a builtin leaves the
+	// unit to its Oak body (asm NativePrimitiveRefinement). A verdict
+	// stored before may be of a unit proven against a body read by the
+	// spelling; none is read.
+	verdictCacheNamespace     = "verdict-cache-35-refinement-call"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
