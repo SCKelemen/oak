@@ -5004,6 +5004,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	if len(expectedType) > 0 {
 		expected = expectedType[0]
 	}
+	reported := len(tc.Diagnostics())
 	scrutineeType := tc.checkExpression(expr.Scrutinee)
 	if scrutineeType == nil {
 		return nil
@@ -5039,7 +5040,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	// A match that stands for a `try` is the lowering's text: what the
 	// function's result and the operand are is judged before its arms
 	// are read, and said at the `try` (propagation.go).
-	if expr.Try.Lowered() && !tc.tryPropagates(expr, scrutineeType, analysis) {
+	if expr.Try.Lowered() && !tc.tryPropagates(expr, scrutineeType, analysis, tc.hasErrorsSince(reported)) {
 		// The value of the block is the function's result all the same:
 		// what holds the try has nothing more to say.
 		return tc.callable.result

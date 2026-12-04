@@ -57,8 +57,13 @@ func (tc *TypeChecker) enterCallable(result Type) callable {
 // function's result and the operand are types the try propagates through.
 // It reports what is not, and returns false: the arms are then not read,
 // since nothing in them is the program's but the rest of the block, which
-// has no binding to stand on.
-func (tc *TypeChecker) tryPropagates(expr *ast.MatchExpression, operand Type, analysis MatchAnalysis) bool {
+// has no binding to stand on. operandFailed says that the operand did not
+// check and has said why: the try has nothing to add to that (failed.go).
+func (tc *TypeChecker) tryPropagates(expr *ast.MatchExpression, operand Type, analysis MatchAnalysis, operandFailed bool) bool {
+	if operandFailed {
+		tc.markFailed(expr)
+		return false
+	}
 	pair := expr.Try
 	written := "Result[…]"
 	leaves := "what " + pair.Err + " carries"
