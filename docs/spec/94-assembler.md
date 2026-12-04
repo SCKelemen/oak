@@ -8814,8 +8814,12 @@ of another variant stands. A range that cuts through a leaf, and a
 callee's leaf where none of the caller's starts, fail closed as before.
 The model is the one a load had: a leaf is zero where its tag does not
 hold. Pinned: `asm/shared_offset_leaves_test.go`,
-`compiler/e2e_native_shared_offset_test.go`. The verdict cache's namespace
-moved (33).
+`compiler/e2e_native_shared_offset_test.go`. On the standard library four
+units that were trusted for a load inside a field are proven
+(`varint_ok`, `varint_value`, `varint_signed_ok`, `varint_signed_value`),
+no other verdict moved, and the object is 144 bytes smaller (458,984),
+the proven units taking their optimized bodies. The verdict cache's
+namespace moved (33).
 
 **The verified profile (2026-09-14).** `oak build --verified` holds a
 program to the verified native profile: every body the program reaches is
