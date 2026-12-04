@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -110,7 +112,9 @@ func writeStandIn(t *testing.T, dir, name string) string {
 // An outsidePlace is one call that starts a program, with a command that
 // reaches it.
 type outsidePlace struct {
-	name string
+	// command is the command of oak, and call the call: the row is
+	// named by the two.
+	command, call string
 	// at is the question the program is held at, and nth which time it
 	// is asked.
 	at  string
@@ -123,19 +127,25 @@ type outsidePlace struct {
 	// needs says why the call cannot be reached on this machine, or
 	// nothing.
 	needs func() string
-	// hangup is set for a command that is ended by SIGHUP as well.
-	hangup bool
 	// silent is set for a command that prints what it found only when it
 	// is done: ended, it has printed nothing.
 	silent bool
 }
 
-// hangup is the third signal a command takes, with the status a shell
-// reports for a command it killed.
-var hangup = struct {
+// name names the row.
+func (place outsidePlace) name() string { return place.command + "/" + place.call }
+
+// endings are the signals a command takes, each with the status a shell
+// reports for a command it killed. The supervisor's own list is held to
+// this one (TestEveryCommandThatTakesSignalsIsEndedAtEveryCallItReaches).
+var endings = []struct {
 	sig    syscall.Signal
 	status int
-}{syscall.SIGHUP, 129}
+}{
+	{syscall.SIGTERM, 143},
+	{syscall.SIGINT, 130},
+	{syscall.SIGHUP, 129},
+}
 
 // onDarwin says that a call is reached on macOS alone.
 func onDarwin() string {
@@ -220,26 +230,64 @@ func startRefinement(t *testing.T, env []string, _ time.Duration) *oakProcess {
 	return startOak(t, t.TempDir(), env, "protocol", "--conform", "Slots", "--against", module, "--out-dir", filepath.Join(dir, "refinement"), protocol)
 }
 
+// The calls, as the rows and the table of the commands name them.
+const (
+	callRunnerCompiler = "the C compiler of the Metal runner"
+	callRunnerProbe    = "the Metal runner asked for a device"
+	callRunnerCheck    = "the Metal runner checking kernels"
+	callRunnerName     = "the Metal runner asked for the device's name"
+	callRunnerLaunch   = "the Metal runner launching a kernel"
+	callJavaVersion    = "Java asked for its version"
+	callTLC            = "TLC"
+	callLean           = "Lean"
+	callDriverVersion  = "the C driver asked for its version"
+)
+
+// startMetalTest runs `oak test` on a package with a launch, with a home
+// of its own, as startMetalCheck runs a build. The test program is built
+// with the C compiler of the test's own path, by name, so that the `cc`
+// the command finds on its path is the runner's alone.
+func startMetalTest(runner bool) func(t *testing.T, env []string, limit time.Duration) *oakProcess {
+	return func(t *testing.T, env []string, _ time.Duration) *oakProcess {
+		home := t.TempDir()
+		env = append(env, "HOME="+home, "OAKCACHE=off")
+		args := []string{"test"}
+		if runner {
+			writeStandIn(t, metalRunnerDir(t, home), "oak_metal_run")
+		} else {
+			compiler, err := exec.LookPath("cc")
+			if err != nil {
+				t.Skip("no C compiler on the path")
+			}
+			tools := t.TempDir()
+			writeStandIn(t, tools, "cc")
+			env = append(env, "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+			args = append(args, "--cc", compiler)
+		}
+		return startOak(t, t.TempDir(), env, append(args, "--run", "LaunchRelu", kernelPackage(t))...)
+	}
+}
+
 var outsidePlaces = []outsidePlace{
 	// The Metal runner (codegen/metal/gpu): the C compiler that builds
 	// it, its probe of the device when it is first asked for, its check
 	// of a package's kernels, its probe for the device's name, and a
-	// launch.
-	{name: "build/the C compiler of the Metal runner", at: "-fobjc-arc", nth: 1, start: startMetalCheck(false), needs: onDarwin},
-	{name: "build/the Metal runner asked for a device", at: "--probe", nth: 1, start: startMetalCheck(true), needs: onDarwin},
-	{name: "build/the Metal runner checking kernels", at: "--check", nth: 1, start: startMetalCheck(true), needs: onDarwin},
-	{name: "build/the Metal runner asked for the device's name", at: "--probe", nth: 2, start: startMetalCheck(true), needs: onDarwin},
-	{name: "test/the Metal runner launching a kernel", at: "launch.json", nth: 1, needs: onDarwin, start: func(t *testing.T, env []string, _ time.Duration) *oakProcess {
-		home := t.TempDir()
-		writeStandIn(t, metalRunnerDir(t, home), "oak_metal_run")
-		return startOak(t, t.TempDir(), append(env, "HOME="+home, "OAKCACHE=off"), "test", "--run", "LaunchRelu", kernelPackage(t))
-	}},
+	// launch. A build reaches the first four, and a test with a launch
+	// all but the check.
+	{command: "build", call: callRunnerCompiler, at: "-fobjc-arc", nth: 1, start: startMetalCheck(false), needs: onDarwin},
+	{command: "build", call: callRunnerProbe, at: "--probe", nth: 1, start: startMetalCheck(true), needs: onDarwin},
+	{command: "build", call: callRunnerCheck, at: "--check", nth: 1, start: startMetalCheck(true), needs: onDarwin},
+	{command: "build", call: callRunnerName, at: "--probe", nth: 2, start: startMetalCheck(true), needs: onDarwin},
+	{command: "test", call: callRunnerCompiler, at: "-fobjc-arc", nth: 1, start: startMetalTest(false), needs: onDarwin},
+	{command: "test", call: callRunnerProbe, at: "--probe", nth: 1, start: startMetalTest(true), needs: onDarwin},
+	{command: "test", call: callRunnerName, at: "--probe", nth: 2, start: startMetalTest(true), needs: onDarwin},
+	{command: "test", call: callRunnerLaunch, at: "launch.json", nth: 1, start: startMetalTest(true), needs: onDarwin},
 	// Java and TLC, for a module outside the normal form
 	// (compiler/protocol_refine.go).
-	{name: "protocol/Java asked for its version", at: "-version", nth: 1, start: startRefinement, hangup: true, silent: true},
-	{name: "protocol/TLC", at: "tlc2.TLC", nth: 1, start: startRefinement, hangup: true, silent: true},
+	{command: "protocol", call: callJavaVersion, at: "-version", nth: 1, start: startRefinement, silent: true},
+	{command: "protocol", call: callTLC, at: "tlc2.TLC", nth: 1, start: startRefinement, silent: true},
 	// Lean, for `:lean check` in a session (repl/leancheck.go).
-	{name: "repl/Lean", at: "env lean", nth: 1, start: func(t *testing.T, env []string, _ time.Duration) *oakProcess {
+	{command: "repl", call: callLean, at: "env lean", nth: 1, start: func(t *testing.T, env []string, _ time.Duration) *oakProcess {
 		tools, lean := t.TempDir(), t.TempDir()
 		writeStandIn(t, tools, "lake")
 		if err := os.WriteFile(filepath.Join(lean, "lakefile.toml"), []byte("name = \"stand-in\"\n"), 0o644); err != nil {
@@ -257,7 +305,7 @@ var outsidePlaces = []outsidePlace{
 	// starts the tool of the developer directory that its environment
 	// names; the row names a directory of its own there, for the command
 	// alone, whose tool is the stand-in.
-	{name: "prove/the C driver asked for its version", at: "--version", nth: 1, limited: true, needs: func() string {
+	{command: "prove", call: callDriverVersion, at: "--version", nth: 1, limited: true, needs: func() string {
 		if _, reason := compilerLauncher(); reason != "" {
 			return reason
 		}
@@ -381,12 +429,11 @@ func endedWithItsCommand(t *testing.T, command *oakProcess, program int, told ti
 
 func TestProgramEndsWithTheCommandThatStartedIt(t *testing.T) {
 	for _, place := range outsidePlaces {
-		signals := interruptions
-		if place.hangup {
-			signals = append(append(signals[:0:0], signals...), hangup)
-		}
-		for _, c := range signals {
-			t.Run(fmt.Sprintf("%s/%s", place.name, c.sig), func(t *testing.T) {
+		for _, c := range endings {
+			t.Run(fmt.Sprintf("%s/%s", place.name(), c.sig), func(t *testing.T) {
+				// A signal that this process ignores, as under nohup, the
+				// command ignores as well.
+				skipIgnored(t, c.sig)
 				if place.needs != nil {
 					if reason := place.needs(); reason != "" {
 						t.Skip(reason)
@@ -422,7 +469,7 @@ func TestProgramEndsWithTheCommandThatStartedIt(t *testing.T) {
 		if !place.limited {
 			continue
 		}
-		t.Run(place.name+"/--timeout", func(t *testing.T) {
+		t.Run(place.name()+"/--timeout", func(t *testing.T) {
 			if place.needs != nil {
 				if reason := place.needs(); reason != "" {
 					t.Skip(reason)
@@ -467,7 +514,7 @@ func TestOutsidePlacesNameTheQuestionsOfTheTree(t *testing.T) {
 	for _, place := range outsidePlaces {
 		question, known := asked[place.at]
 		if !known {
-			t.Errorf("%s: no source is named for the question %q", place.name, place.at)
+			t.Errorf("%s: no source is named for the question %q", place.name(), place.at)
 			continue
 		}
 		text, err := os.ReadFile(question[0])
@@ -475,7 +522,185 @@ func TestOutsidePlacesNameTheQuestionsOfTheTree(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !strings.Contains(string(text), question[1]) {
-			t.Errorf("%s: %s asks no program %s", place.name, question[0], question[1])
+			t.Errorf("%s: %s asks no program %s", place.name(), question[0], question[1])
+		}
+	}
+}
+
+// reached says, for every command of oak that takes signals, which of the
+// calls above it reaches: each pair has its rows. A command that reaches
+// none starts only the programs that the tests of the signals hold already
+// (the C compiler, the program, the solver, the test program).
+var reached = map[string][]string{
+	"build":    {callRunnerCompiler, callRunnerProbe, callRunnerCheck, callRunnerName},
+	"test":     {callRunnerCompiler, callRunnerProbe, callRunnerName, callRunnerLaunch},
+	"prove":    {callDriverVersion},
+	"protocol": {callJavaVersion, callTLC},
+	"repl":     {callLean},
+	"run":      nil,
+	"install":  nil,
+}
+
+// entries are the functions through which the files of a command reach
+// the calls: each with the calls it leads to, and the files that call it
+// with the command each belongs to ("" for a file of the function's own
+// package, which is no command's).
+var entries = []struct {
+	function string
+	calls    []string
+	callers  map[string]string
+}{
+	{"gpu.Available(", []string{callRunnerCompiler, callRunnerProbe}, map[string]string{"build_cmd.go": "build", "testrunner/launches.go": "test"}},
+	{"gpu.Runner(", []string{callRunnerCompiler, callRunnerProbe}, nil},
+	{"gpu.Device(", []string{callRunnerName}, map[string]string{"build_cmd.go": "build", "testrunner/launches.go": "test"}},
+	{"gpu.Check(", []string{callRunnerCheck}, map[string]string{"build_cmd.go": "build"}},
+	{"gpu.Run(", []string{callRunnerLaunch}, map[string]string{"testrunner/launches.go": "test"}},
+	{"CheckRefinement(", []string{callJavaVersion, callTLC}, map[string]string{"compiler/protocol_refine.go": "", "internal/protocolcmd/protocolcmd.go": "protocol"}},
+	{"RunRefinement(", []string{callJavaVersion, callTLC}, map[string]string{"compiler/protocol_refine.go": ""}},
+	{"LocateTLC(", []string{callJavaVersion}, map[string]string{"compiler/protocol_refine.go": ""}},
+	{".LeanCheck(", []string{callLean}, map[string]string{"repl/repl.go": "repl"}},
+	{"runLean(", []string{callLean}, map[string]string{"repl/leancheck.go": ""}},
+	{"oakSolverCCReport(", []string{callDriverVersion}, map[string]string{"oaksolver.go": "prove"}},
+	{"oakSolverCCIdentity(", []string{callDriverVersion}, map[string]string{"oaksolver.go": "prove"}},
+	{"oakSolverBinary(", []string{callDriverVersion}, map[string]string{"oaksolver.go": "prove", "prove_cmd.go": "prove"}},
+	// The solver is asked for by these, and they by the files of `oak
+	// prove` alone.
+	{"runOakSolver(", []string{callDriverVersion}, map[string]string{"oaksolver.go": "prove", "prove_cmd.go": "prove"}},
+	{"runOakSATWithin(", []string{callDriverVersion}, map[string]string{"oaksolver.go": "prove", "prove_evidence.go": "prove", "prove_cert_cli.go": "prove", "prove_sat.go": "prove"}},
+	{"runOakClausesWithin(", []string{callDriverVersion}, map[string]string{"oaksolver.go": "prove", "prove_sat.go": "prove"}},
+	{"runOakLRAT(", []string{callDriverVersion}, map[string]string{"oaksolver.go": "prove", "prove_evidence.go": "prove", "prove_cert_cli.go": "prove", "prove_sat.go": "prove"}},
+}
+
+// listOf reads the names in the first list of a file's text that a
+// pattern finds: what stands between its braces, by commas.
+func listOf(t *testing.T, file string, pattern *regexp.Regexp) []string {
+	t.Helper()
+	text, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := pattern.FindSubmatch(text)
+	if found == nil {
+		t.Fatalf("%s has no list that %s finds", file, pattern)
+	}
+	var names []string
+	for _, name := range strings.Split(string(found[1]), ",") {
+		if name = strings.Trim(strings.TrimSpace(name), `"`); name != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// The rows above are not the ones that happened to be written. The
+// signals are the supervisor's own list and the session's; the commands
+// are the ones that take signals; each command has a row for every call
+// it reaches, at every signal; and the files that call the functions
+// which lead to a call are the ones the table knows. A command that gains
+// a signal, a call, or a way to a call without a row fails here.
+func TestEveryCommandThatTakesSignalsIsEndedAtEveryCallItReaches(t *testing.T) {
+	// The signals.
+	var taken []string
+	for _, c := range endings {
+		taken = append(taken, map[syscall.Signal]string{syscall.SIGTERM: "syscall.SIGTERM", syscall.SIGINT: "syscall.SIGINT", syscall.SIGHUP: "syscall.SIGHUP"}[c.sig])
+	}
+	sort.Strings(taken)
+	supervisor := listOf(t, filepath.Join("internal", "childproc", "childproc_unix.go"), regexp.MustCompile(`var endSignals = \[\]os\.Signal\{([^}]*)\}`))
+	if strings.Join(supervisor, " ") != strings.Join(taken, " ") {
+		t.Errorf("the supervisor takes %v and the rows end a command by %v", supervisor, taken)
+	}
+	session := listOf(t, filepath.Join("internal", "replcmd", "replcmd.go"), regexp.MustCompile(`range \[\]os\.Signal\{([^}]*)\}`))
+	for i, name := range session {
+		if name == "os.Interrupt" {
+			session[i] = "syscall.SIGINT"
+		}
+	}
+	sort.Strings(session)
+	if strings.Join(session, " ") != strings.Join(taken, " ") {
+		t.Errorf("a session takes %v and the rows end one by %v", session, taken)
+	}
+
+	// The commands: the ones the supervisor is asked to end, and the
+	// session, which asks for its signals itself.
+	commands := append(listOf(t, "app.go", regexp.MustCompile(`for _, name := range \[\]string\{([^}]*)\}`)), "repl")
+	sort.Strings(commands)
+	var known []string
+	for command := range reached {
+		known = append(known, command)
+	}
+	sort.Strings(known)
+	if strings.Join(commands, " ") != strings.Join(known, " ") {
+		t.Errorf("the commands that take signals are %v and the table says what %v reach", commands, known)
+	}
+
+	// A row for every call a command reaches, and no row for another.
+	rows := map[string]bool{}
+	for _, place := range outsidePlaces {
+		rows[place.name()] = true
+		reaches := false
+		for _, call := range reached[place.command] {
+			reaches = reaches || call == place.call
+		}
+		if !reaches {
+			t.Errorf("the row %s is of a call the table does not say %s reaches", place.name(), place.command)
+		}
+	}
+	for command, calls := range reached {
+		for _, call := range calls {
+			if !rows[command+"/"+call] {
+				t.Errorf("%s reaches %q and has no row for it", command, call)
+			}
+		}
+	}
+
+	// The ways to a call: the files that call each function.
+	texts := map[string][]string{}
+	for _, path := range linkedGoFiles(t) {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var code []string
+		for _, line := range strings.Split(string(text), "\n") {
+			statement, _, _ := strings.Cut(line, "//")
+			code = append(code, statement)
+		}
+		texts[filepath.ToSlash(path)] = code
+	}
+	for _, entry := range entries {
+		callers := map[string]bool{}
+		for path, code := range texts {
+			for _, statement := range code {
+				if strings.Contains(statement, entry.function) {
+					callers[path] = true
+					break
+				}
+			}
+		}
+		for path := range callers {
+			command, known := entry.callers[path]
+			if !known {
+				t.Errorf("%s calls %s) and the table names no command for it: say which command the file belongs to, and give that command a row for %v", path, entry.function, entry.calls)
+				continue
+			}
+			if command == "" {
+				continue
+			}
+			for _, call := range entry.calls {
+				reaches := false
+				for _, has := range reached[command] {
+					reaches = reaches || has == call
+				}
+				if !reaches {
+					t.Errorf("%s, a file of %s, calls %s) and the table does not say that %s reaches %q", path, command, entry.function, command, call)
+				}
+			}
+		}
+		for path := range entry.callers {
+			if !callers[path] {
+				t.Errorf("the table says %s calls %s) and it does not: take the file off", path, entry.function)
+			}
 		}
 	}
 }
