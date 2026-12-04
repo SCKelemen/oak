@@ -246,3 +246,57 @@ func sortedNames(names map[string]bool) []string {
 	sort.Strings(sorted)
 	return sorted
 }
+
+// TestZeroValueOfAMovedPayloadIsWalkedInItsOrder: storage declared
+// without a value holds the first variant with a zero payload, and the
+// payload is the one the first variant's result gives. A refinement that
+// zero does not satisfy and a function type are looked for in that
+// payload (OAK-T0602, OAK-T0801), and not in the argument the
+// declaration's order would put there: First[u32, Pos] held a Pos that is
+// 0 and was accepted, and First[Pos, u32], whose zero payload is a u32,
+// was refused.
+func TestZeroValueOfAMovedPayloadIsWalkedInItsOrder(t *testing.T) {
+	const declarations = `
+Pos: type = u8 where value >= u8(1)
+
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+One[A, B]: type =
+  | Swap: A => One[B, A]
+  | Nothing
+
+Plain[A, B]: type =
+  | Left: A
+  | Right: B
+`
+	for _, c := range []struct {
+		name, declaration, code string // code "" for a declaration that is accepted
+	}{
+		{"a refinement in the payload the result gives", "r: First[u32, Pos]", CodeRefinementShape},
+		{"a refinement in the argument the order gives", "r: First[Pos, u32]", ""},
+		{"an array of them", "a: [2]First[u32, Pos]", CodeRefinementShape},
+		{"a function in the payload the result gives", "r: One[u32, (u32) -> u32]", CodeCallableInitializer},
+		{"a function in the argument the order gives", "r: One[(u32) -> u32, u32]", ""},
+		// Each parameter at its own place: as it was.
+		{"a refinement first, in the declaration's order", "r: Plain[Pos, u32]", CodeRefinementShape},
+		{"a refinement second, in the declaration's order", "r: Plain[u32, Pos]", ""},
+		{"a function first, in the declaration's order", "r: Plain[(u32) -> u32, u32]", CodeCallableInitializer},
+	} {
+		for _, compiledLanes := range []bool{true, false} {
+			tc, _ := checkIndexedSourceOf(t, declarations, "main: (): i32 {\n  "+c.declaration+"\n  0\n}\n", compiledLanes)
+			var codes []string
+			for _, d := range tc.Diagnostics() {
+				codes = append(codes, d.Code)
+			}
+			want := []string(nil)
+			if c.code != "" {
+				want = []string{c.code}
+			}
+			if !reflect.DeepEqual(codes, want) {
+				t.Errorf("%s (compiled lanes %v): %s gives %v, want %v: %v", c.name, compiledLanes, c.declaration, codes, want, tc.Errors())
+			}
+		}
+	}
+}
