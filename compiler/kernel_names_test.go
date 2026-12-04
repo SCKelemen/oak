@@ -102,6 +102,21 @@ var kernelNamePlaces = []kernelNamePlace{
 		want: 25,
 	},
 	{
+		// The float intrinsics are among the words: `min`, `sqrt` and the
+		// rest are functions of the program here, and are called as such
+		// (kernel_callee_test.go).
+		place: "a helper", refused: oakKeywords + " main int uint",
+		kernel: func(n int, w string) (string, string) {
+			name := fmt.Sprintf("k%d", n)
+			return fmt.Sprintf("%s: (zq_a: u32, zq_b: []u32): u32 = zq_a * 2 + zq_b[1] + len(zq_b)\n%s: (zq_g: u32, zq_x: []u32, zq_y: [*]u32): () (kernel) = {\n  zq_g < len(zq_y) ? { zq_y[zq_g] = %s(zq_x[zq_g], zq_x) + 3 }\n}\n", w, name, w), name
+		},
+		call: func(n int, w, name, out string) string { return name + "(0, view(&zq_x), span(&" + out + "))" },
+		args: func(n int, w string) map[string]gpu.Arg {
+			return map[string]gpu.Arg{"zq_x": u32s(5, 9, 12), "zq_y": u32s(0)}
+		},
+		want: 25,
+	},
+	{
 		place: "a record's field", refused: oakKeywords,
 		kernel: func(n int, w string) (string, string) {
 			name := fmt.Sprintf("k%d", n)
@@ -405,49 +420,66 @@ func TestE2ETwoNamesOfAKernelAreTwoOnTheHostAndOnDevice(t *testing.T) {
 	}
 }
 
+// kernelHostPrograms are two programs of one kernel a name. The names are
+// words of the device's language (`float`, `class`, `double`, `min`), a
+// builtin of Oak, under which a function is compiled with an internal
+// spelling (`assert`, ast.BuiltinShadowName), a name outside ASCII, and
+// in a program of its own `main`, which a file may give a kernel where
+// it declares no entry point.
+func kernelHostPrograms() (sources []string, names [][]string) {
+	body := ": (zq_g: u32, zq_x: []u32, zq_y: [*]u32): () (kernel) = {\n  zq_g < len(zq_y) ? { zq_y[zq_g] = zq_x[zq_g] + 1 }\n}\n"
+	names = [][]string{{"float", "class", "double", "min", "relu", "assert", "größe"}, {"main"}}
+	for i, list := range names {
+		var source strings.Builder
+		for _, name := range list {
+			source.WriteString(name + body)
+		}
+		if i == 0 {
+			source.WriteString("main: (): i32 = 0\n")
+		}
+		sources = append(sources, source.String())
+	}
+	return sources, names
+}
+
 // TestAKernelIsAskedForByItsOwnName holds the descriptor to the host's
 // side of a launch: a kernel whose name is a word of the device is asked
 // for by that name, with no `entry` in its descriptor, and one outside
 // ASCII by its C spelling, which the descriptor states. A kernel declared
-// under the name of a builtin of Oak (`assert`) is compiled under an
-// internal spelling (ast.BuiltinShadowName), and is named and asked for
-// as the program names it all the same.
+// under the name of a builtin of Oak is named and asked for as the
+// program names it all the same.
 func TestAKernelIsAskedForByItsOwnName(t *testing.T) {
-	body := ": (zq_g: u32, zq_x: []u32, zq_y: [*]u32): () (kernel) = {\n  zq_g < len(zq_y) ? { zq_y[zq_g] = zq_x[zq_g] + 1 }\n}\n"
-	names := []string{"float", "class", "double", "min", "relu", "assert", "größe"}
-	var source strings.Builder
-	for _, name := range names {
-		source.WriteString(name + body)
-	}
-	source.WriteString("main: (): i32 = 0\n")
-	result, err := New().WithSource("hosts.oak", source.String()).EmitMetal().Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range names {
-		k := kernelNamed(t, result, name)
-		want := name
-		if name == "größe" {
-			want = "gr_U0000f6_U0000dfe"
+	sources, lists := kernelHostPrograms()
+	for i, source := range sources {
+		result, err := New().WithSource("hosts.oak", source).EmitMetal().Get()
+		if err != nil {
+			t.Fatal(err)
 		}
-		if k.Entry() != want {
-			t.Errorf("the kernel %s is asked for as %q, want %q", name, k.Entry(), want)
+		for _, name := range lists[i] {
+			k := kernelNamed(t, result, name)
+			want := name
+			if name == "größe" {
+				want = "gr_U0000f6_U0000dfe"
+			}
+			if k.Entry() != want {
+				t.Errorf("the kernel %s is asked for as %q, want %q", name, k.Entry(), want)
+			}
+			if !strings.Contains(result.Source, `[[host_name("`+want+`")]] kernel void `+metal.Function(name)+"(") {
+				t.Errorf("the Metal does not give the kernel %s the host name %q", name, want)
+			}
+			line := "// oak-kernel " + name + ": "
+			at := strings.Index(result.Source, line)
+			if at < 0 {
+				t.Fatalf("no descriptor for %s", name)
+			}
+			descriptor, _, _ := strings.Cut(result.Source[at:], "\n")
+			if hasEntry := strings.Contains(descriptor, "; entry "); hasEntry != (want != name) {
+				t.Errorf("the descriptor of %s: %s", name, descriptor)
+			}
 		}
-		if !strings.Contains(result.Source, `[[host_name("`+want+`")]] kernel void `+metal.Function(name)+"(") {
-			t.Errorf("the Metal does not give the kernel %s the host name %q", name, want)
+		if !strings.Contains(result.Source, fmt.Sprintf("// The text needs Metal language version %d.%d or later.", metal.LanguageVersion[0], metal.LanguageVersion[1])) {
+			t.Error("the emitted file does not state the language version it needs")
 		}
-		line := "// oak-kernel " + name + ": "
-		at := strings.Index(result.Source, line)
-		if at < 0 {
-			t.Fatalf("no descriptor for %s", name)
-		}
-		descriptor, _, _ := strings.Cut(result.Source[at:], "\n")
-		if hasEntry := strings.Contains(descriptor, "; entry "); hasEntry != (want != name) {
-			t.Errorf("the descriptor of %s: %s", name, descriptor)
-		}
-	}
-	if !strings.Contains(result.Source, fmt.Sprintf("// The text needs Metal language version %d.%d or later.", metal.LanguageVersion[0], metal.LanguageVersion[1])) {
-		t.Error("the emitted file does not state the language version it needs")
 	}
 }
 
@@ -459,22 +491,21 @@ func TestE2EAKernelIsAskedForByItsOwnNameOnDevice(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	body := ": (zq_g: u32, zq_x: []u32, zq_y: [*]u32): () (kernel) = {\n  zq_g < len(zq_y) ? { zq_y[zq_g] = zq_x[zq_g] + 1 }\n}\n"
-	names := []string{"float", "class", "double", "min", "relu", "assert", "größe"}
-	var source strings.Builder
-	for _, name := range names {
-		source.WriteString(name + body)
-	}
-	source.WriteString("main: (): i32 = 0\n")
-	result := emitKernels(t, source.String())
-	for _, name := range names {
-		out, err := gpu.Run(ctx, result.Source, kernelNamed(t, result, name), 1, map[string]gpu.Arg{"zq_x": u32s(5), "zq_y": u32s(0)})
+	sources, lists := kernelHostPrograms()
+	for i, source := range sources {
+		result, err := New().WithSource("hosts.oak", source).EmitMetal().Get()
 		if err != nil {
-			t.Errorf("the kernel %s: %v", name, err)
-			continue
+			t.Fatal(err)
 		}
-		if got := binary.LittleEndian.Uint32(out.Spans["zq_y"]); out.Fault != 0 || got != 6 {
-			t.Errorf("the kernel %s: the device has fault %d and %d, want 6", name, out.Fault, got)
+		for _, name := range lists[i] {
+			out, err := gpu.Run(ctx, result.Source, kernelNamed(t, result, name), 1, map[string]gpu.Arg{"zq_x": u32s(5), "zq_y": u32s(0)})
+			if err != nil {
+				t.Errorf("the kernel %s: %v", name, err)
+				continue
+			}
+			if got := binary.LittleEndian.Uint32(out.Spans["zq_y"]); out.Fault != 0 || got != 6 {
+				t.Errorf("the kernel %s: the device has fault %d and %d, want 6", name, out.Fault, got)
+			}
 		}
 	}
 }
