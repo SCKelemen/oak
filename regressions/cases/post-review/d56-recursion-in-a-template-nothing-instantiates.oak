@@ -1,0 +1,34 @@
+// A generic function is a template: it is never checked or lowered as it
+// is declared, and each instance is a function of its own
+// (docs/spec/20-types.md section 11.2). So a call cycle of a template
+// that nothing instantiates is no cycle of the program
+// (docs/spec/85-discipline.md section 2), where the template stands in a
+// body as where it stands in the package. `count` calls itself outside
+// tail position and nothing calls it: `f` returns its argument and the
+// program exits 42. Found after the review: the discipline analysis read
+// the declaration with the body around it, as a function of that body,
+// and every command refused the program (OAK-D0101), `oak prove` among
+// them.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/recursion.body.never.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+// prove: refuted|open adds_one
+f: (x: u32): u32 {
+  count[T]: (v: T, n: u32): T {
+    n == u32(0) ? { v } | {
+      w: T = count(v, n - u32(1))
+      w
+    }
+  }
+  x
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+adds_one: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

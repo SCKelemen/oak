@@ -1,0 +1,32 @@
+// The payload of a variant whose result names a parameter at another place
+// takes the argument of that place (docs/spec/30-adts-patterns.md section
+// 9.4): in Rel[u8, i64] the payload of `Swap: A => Rel[B, A]` is an i64, and
+// 256 is read back as 256. Found after the review: the instance was laid out
+// with the argument the declaration's order gives, a u8, and a compiled lane
+// stored the value in it.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/scalar/u8-i64-first-value-a-u8-lacks.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[u8, i64]): i64 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  r: Rel[u8, i64] = .Swap(256)
+  get(r) == 256 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

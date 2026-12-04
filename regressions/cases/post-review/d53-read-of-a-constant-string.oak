@@ -1,0 +1,19 @@
+// A constant initializer may read a constant binding declared before it
+// (docs/spec/60-effects-allocation.md section 10a). The compiled lanes
+// write static storage from the values of scalars, and a string is the
+// address and the length of its bytes, which they write where the literal
+// stands: a read of an earlier string is a value they do not hold, and
+// they refuse the binding (OAK-T0501). Found after the review: `oak vet`
+// accepted the program and every build refused it
+// (docs/spec/90-backend.md section 5b). Whether such a read should build
+// is not settled.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/first-look/g1.oak
+// frontend: reject OAK-T0501
+first: string = "ab"
+second: string = first
+
+main: (): i32 {
+  len(second) == 2 ? 42 | 1
+}

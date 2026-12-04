@@ -82,15 +82,13 @@ func (tc *TypeChecker) zeroContainsCallable(typ Type) (string, bool) {
 			// Abstract each type argument to callable-storage presence.
 			// This finite state space terminates even for F[F[T]], while
 			// revisiting F with a changed argument cannot hide a callable.
-			next := make(map[string]bool)
+			callable := make([]bool, len(def.TypeParams))
 			key := name + ":"
-			for i, parameter := range def.TypeParams {
-				callable := false
+			for i := range def.TypeParams {
 				if i < len(args) {
-					_, callable = visit(args[i], path, bindings)
+					_, callable[i] = visit(args[i], path, bindings)
 				}
-				next[parameter] = callable
-				if callable {
+				if callable[i] {
 					key += "1"
 				} else {
 					key += "0"
@@ -105,6 +103,20 @@ func (tc *TypeChecker) zeroContainsCallable(typ Type) (string, bool) {
 			context = key
 			defer func() { context = previous }()
 			for _, variant := range def.Variants {
+				// A payload takes the arguments in the order its
+				// variant's result names the parameters
+				// (payload_arguments.go): the payload of
+				// `Swap: A => One[B, A]` in One[u32, (u32) -> u32] is the
+				// function.
+				places := ResultArgumentPlaces(def.TypeParams, variant.ResultIndices)
+				next := make(map[string]bool, len(def.TypeParams))
+				for i, parameter := range def.TypeParams {
+					place := i
+					if places != nil {
+						place = places[i]
+					}
+					next[parameter] = callable[place]
+				}
 				// Keep parameter names symbolic; bindings carry only the
 				// storage property, never infinitely expanding types.
 				payload := tc.instantiatedVariantPayload(name, variant, nil)

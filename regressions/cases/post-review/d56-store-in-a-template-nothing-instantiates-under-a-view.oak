@@ -1,0 +1,30 @@
+// A call respects the views its caller holds: a function that writes an
+// array of the package may not be called while a view of the array is
+// live (docs/spec/50-borrowing.md). What a function writes is what its
+// body and its callees write. A generic function that its body declares
+// and nothing instantiates writes nothing (docs/spec/20-types.md section
+// 11.2): `main` holds a view of `table`, calls `f`, and the program
+// exits 42. Found after the review: the summary of what a function
+// writes read the declaration of `unused` with the body around it, so
+// the call of `f` was refused (OAK-B0103) for a store no lane performs.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/global-array-store.body.never.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+table: [2]u32 = [2]u32{ 40, 2 }
+
+f: (x: u32): u32 {
+  unused[T]: (v: T): T {
+    table[0] = u32(1)
+    v
+  }
+  x
+}
+
+main: (): i32 {
+  held: []u32 = view(&table)
+  got: u32 = f(held[0])
+  i32_bits_u32(got + held[1])
+}

@@ -1,0 +1,25 @@
+// A division by zero traps where it is evaluated (docs/spec/20-types.md
+// section 11.1), and a divisor that is a literal is no exception: the
+// checker accepts `7 / 0`, and the program stops in Oak's trap. Found
+// after the review: the C backend folded an operator over literals with
+// the interpreter and left the ones the interpreter gives no value to the
+// C compiler, as `( 7 / 0 )`, which is undefined behavior in C. The C
+// compiler warned, the built program gave one value at `--opt 0` and
+// another, or none, above it, and the sanitizer reported a division by
+// zero, while `oak build --native` trapped and `oak prove` said the body
+// traps.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f5-literal-division-by-zero-in-a-body.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// native: trap
+// prove: refuted|open quotient_is_itself
+quotient: (): u32 = 7 / 0
+
+quotient_is_itself: theorem () { quotient() == quotient() }
+
+main: (): i32 {
+  i32_bits_u32(quotient()) + 42
+}

@@ -101,7 +101,26 @@ func specializedInstantiationDeclarations(tc *typechecker.TypeChecker, templates
 		}
 		valid := true
 		for _, variant := range template.Variants {
-			payload, ok := typechecker.SubstituteTypeAST(variant.Payload, bindings)
+			// The payload takes the instance's arguments in the order the
+			// variant's result names the parameters, which the checker
+			// reads off the declaration: a construction and an arm are
+			// typed that way, so the declaration every stage is handed
+			// states that payload (docs/spec/90-backend.md section 5c).
+			// With `Swap: A => Rel[B, A]`, Rel_u8_i64 holds an i64 for
+			// Swap. It held the u8 the declaration's order gives, and a
+			// compiled lane stored 300 in it as 44.
+			payloadBindings := bindings
+			if variant != nil && variant.Name != nil {
+				if moved, isMoved := tc.MovedPayloadArguments(instantiation, variant.Name.Value); isMoved {
+					payloadBindings = make(map[string]ast.Expression, len(moved))
+					for i, parameter := range template.TypeParams {
+						if parameter != nil && parameter.Name != nil {
+							payloadBindings[parameter.Name.Value] = argumentExpressionOf(moved[i])
+						}
+					}
+				}
+			}
+			payload, ok := typechecker.SubstituteTypeAST(variant.Payload, payloadBindings)
 			if !ok {
 				valid = false
 				break

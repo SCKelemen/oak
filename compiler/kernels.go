@@ -83,7 +83,7 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 			// A function named as a value (bound to a helper's function
 			// parameter) is reached too: its loops are the kernel's.
 			if f := functions[name]; f != nil && f.Body != nil {
-				walkNodes(f.Body, func(n ast.Node) {
+				walkLoweredNodes(f.Body, func(n ast.Node) {
 					if call, ok := n.(*ast.InvocationExpression); ok {
 						for _, a := range call.Arguments {
 							if id, ok := a.(*ast.Identifier); ok && functions[id.Value] != nil {
@@ -108,7 +108,7 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 		if fn.Kernel || fn.Body == nil {
 			continue
 		}
-		walkNodes(fn.Body, func(n ast.Node) {
+		walkLoweredNodes(fn.Body, func(n ast.Node) {
 			switch v := n.(type) {
 			case *ast.InvocationExpression:
 				if id, ok := v.Function.(*ast.Identifier); ok && (id.Value == "lane" || id.Value == "barrier" || id.Value == "simd_shuffle_xor") {

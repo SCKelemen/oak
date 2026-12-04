@@ -62,6 +62,9 @@ func (comp Compilation) inlineCheckedCalls(tree *SyntaxTree, newChecker func() *
 			return err
 		}
 		sourceCheck.diagnostics = append(sourceCheck.diagnostics, tc.Diagnostics()...)
+		if comp.typedObserver != nil {
+			comp.typedObserver(source.Root, tc)
+		}
 		// Operator calls must have their resolved names before their borrow
 		// effects are checked, just as in the ordinary semantic pipeline.
 		rewriteOperatorCalls(source.Root, tc, moved)

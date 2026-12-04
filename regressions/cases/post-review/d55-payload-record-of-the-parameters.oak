@@ -1,0 +1,39 @@
+// A payload that is a record of the parameters, `Pair: Two[A, B] => Rel[B,
+// A]`, is a Two[i64, u8] in Rel[u8, i64], and the checker records that
+// instance with Rel[u8, i64]. Found after the review: the instance was laid
+// out with the argument the declaration's order gives, a Two[u8, i64], and the
+// build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/payload/record-of-the-parameters.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Two[X, Y]: type = struct { x: X, y: Y }
+
+Opt[U]: type =
+  | Some: U
+  | None
+
+Rel[A, B]: type =
+  | Both: B          => Rel[A, B]
+  | Pair: Two[A, B]  => Rel[B, A]
+  | Maybe: Opt[A]    => Rel[B, A]
+  | Row: [2]A        => Rel[B, A]
+
+get: (r: Rel[u8, i64]): i64 = r ?
+  | .Pair(p) => p.x + i64(p.y)
+  | _ => 0
+
+probe: (): i32 {
+  r: Rel[u8, i64] = .Pair(Two { x: 300, y: 7 })
+  get(r) == 307 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

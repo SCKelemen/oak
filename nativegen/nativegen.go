@@ -6464,14 +6464,18 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		}
 		return scalar{}, unsupported("a call to %s", ident.Value)
 	case *ast.MatchExpression:
-		whenTrue, _, ok := boolConditional(e)
-		if !ok {
-			if len(e.Arms) == 0 {
-				return scalar{}, unsupported("a match without arms")
-			}
-			return g.typeOf(e.Arms[0].Body, hint)
+		if len(e.Arms) == 0 {
+			return scalar{}, unsupported("a match without arms")
 		}
-		return g.typeOf(whenTrue, hint)
+		first := e.Arms[0].Body
+		if whenTrue, _, ok := boolConditional(e); ok {
+			first = whenTrue
+		}
+		typ, err := g.typeOf(first, hint)
+		if err != nil {
+			return scalar{}, err
+		}
+		return g.joinArmTypes(e, first, typ, hint)
 	case *ast.BlockExpression:
 		if r := e.Result(); r != nil {
 			return g.typeOf(r, hint)
@@ -6479,6 +6483,45 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		return scalar{}, unsupported("a block without a result")
 	}
 	return scalar{}, unsupported("%T", expr)
+}
+
+// joinArmTypes is the type of a conditional whose first arm has the type
+// typ: the type every arm widens into (docs/spec/20-types.md section
+// 11.1). The arms of `c ? n | x` with an i32 `n` and an i64 `x` are an
+// i64: read at the first arm's type the conditional cut `x` to 32 bits
+// and extended what was left. A literal takes the type of the arms beside
+// it, and an arm with no type of its own (one that leaves the function)
+// has no say. Arms neither of which widens into the other are outside the
+// subset.
+func (g *generator) joinArmTypes(match *ast.MatchExpression, first ast.Expression, typ scalar, hint *scalar) (scalar, error) {
+	literal := func(arm ast.Expression) bool {
+		if prefix, isPrefix := arm.(*ast.PrefixExpression); isPrefix {
+			arm = prefix.Right
+		}
+		_, isLiteral := arm.(*ast.IntegerLiteral)
+		return isLiteral
+	}
+	settled := !literal(first)
+	for _, arm := range match.Arms {
+		if arm == nil || arm.Body == nil || arm.Body == first || literal(arm.Body) {
+			continue
+		}
+		other, err := g.typeOf(arm.Body, hint)
+		if err != nil {
+			continue
+		}
+		switch {
+		case other == typ, other.bits == typ.bits && other.signed == typ.signed && other.isBool == typ.isBool &&
+			other.isFloat == typ.isFloat && other.isVec == typ.isVec && other.lanes == typ.lanes && other.laneFloat == typ.laneFloat:
+		case !settled, implicitlyWidens(typ, other), floatWidens(typ, other):
+			typ = other
+		case implicitlyWidens(other, typ), floatWidens(other, typ):
+		default:
+			return scalar{}, unsupported("a conditional whose arms are %s and %s", typ.name, other.name)
+		}
+		settled = true
+	}
+	return typ, nil
 }
 
 // ---- the body -------------------------------------------------------------

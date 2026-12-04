@@ -1,0 +1,29 @@
+// In Rel[[2]u8, [4]u8] the payload of Swap is the array of four, its length is
+// 4 and its last element is read. Found after the review: the instance was
+// laid out with the argument the declaration's order gives, the array of two.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/composite/two-arrays.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[[2]u8, [4]u8]): u32 = r ?
+  | .Both(b) => u32(b[0])
+  | .Swap(s) => len(s) * u32(100) + u32(s[3])
+
+probe: (): i32 {
+  r: Rel[[2]u8, [4]u8] = .Swap([1, 2, 3, 9])
+  get(r) == u32(409) ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

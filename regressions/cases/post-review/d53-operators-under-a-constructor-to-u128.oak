@@ -1,0 +1,27 @@
+// Each binding widens an operation of a narrower type, which wraps in
+// that type before the constructor widens it (docs/spec/20-types.md
+// section 11.1): a difference below zero, a product, a negation, a shift
+// and a sum beside a `u128`. Found after the review: the C backend wrote
+// each initializer as a C constant expression, in which the operation is
+// made in `int`: -1, a signed overflow that the C compiler warned of, -1,
+// 256 and 257 where the language gives 255, 1, 255, 0 and 1. The quotient
+// of a widened sum was 150 where it is 22.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f3-operators-inside-a-cast-to-u128.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided each_wraps
+a: u128 = u128(u8(1) - u8(2))
+b: u128 = u128(u16(65535) * u16(65535))
+c: u128 = u128(-u8(1))
+d: u128 = u128(u8(128) << u8(1))
+e: u128 = (u8(255) + u8(1)) + u128(1)
+f: u128 = u128(u8(200) + u8(100)) / u128(2)
+
+each_wraps: theorem () { a == u128(255) && b == u128(1) && c == u128(255) && d == u128(0) && e == u128(1) && f == u128(22) }
+
+main: (): i32 {
+  (a == u128(255) ? i32(1) | i32(0)) + (b == u128(1) ? i32(2) | i32(0)) + (c == u128(255) ? i32(4) | i32(0)) + (d == u128(0) ? i32(8) | i32(0)) + (e == u128(1) ? i32(16) | i32(0)) + (f == u128(22) ? i32(11) | i32(0))
+}

@@ -1,14 +1,18 @@
-// A result that names the parameters in exchanged places gives the payload one
-// type by its equations and another by the instance's arguments, i64 and u8,
-// and a compiled lane lays out one: the instance is refused for the compiled
-// lanes (docs/spec/90-backend.md section 5b), and the interpreter runs the
-// program with the checker's type. Found after the review: `oak vet` accepted
-// it, the built program stored 300 as 44 on the C lane and natively, and `oak
-// prove --solver go` decided that it is 300.
+// A result that names the parameters in exchanged places gives the payload the
+// argument of the place it names: in Rel[u8, i64] the payload of Swap is an
+// i64, the instance is laid out with it, and 300 is read back on every lane
+// (docs/spec/30-adts-patterns.md section 9.4). Found after the review: the
+// instance was laid out with the u8 of the declaration's order, the built
+// program stored 300 as 44 on the C lane and natively, and `oak prove --solver
+// go` decided that it is 300. Until the layout followed the result the
+// compiled lanes were refused the instance (OAK-T0304).
 // finding: library-language-requests-2026-11 D54
 // roadmap: A12, A13
 // probe: fixes/probes/batch10/indexed-constructors/hand/payload/e01-exchanged-narrower-member.oak
-// frontend: reject OAK-T0304
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
 // prove: decided|proved|open holds
 // prove: refuted|open fails
 Rel[A, B]: type =

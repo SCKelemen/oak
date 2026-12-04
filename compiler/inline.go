@@ -708,7 +708,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	if body == nil || body.Block == nil || len(body.Block.Statements) == 0 || body.Block.DeferredFrom > 0 {
 		return nil
 	}
-	if !discipline.InlineHelperShape(fn, in.functions) {
+	if !discipline.DeclaredHelperShape(fn, in.functions) {
 		return nil
 	}
 	for _, p := range fn.Parameters {

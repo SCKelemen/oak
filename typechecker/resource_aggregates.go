@@ -54,14 +54,12 @@ func (tc *TypeChecker) resourcePathsAndTypes(root string, typ Type, resourceType
 		}
 		active[name] = true
 		defer delete(active, name)
-		bindings := make(map[string]Type, len(def.TypeParams))
-		for i, parameter := range def.TypeParams {
-			if i < len(args) {
-				bindings[parameter] = args[i]
-			}
-		}
 		for _, variant := range def.Variants {
-			payload := tc.instantiatedVariantPayload(name, variant, bindings)
+			// The payload a value of the instance holds: under the
+			// arguments as the variant's result names the parameters
+			// (payload_arguments.go). A resource in the payload of
+			// `Swap: A => One[B, A]` is the second argument's.
+			payload := tc.instantiatedVariantPayload(name, variant, tc.payloadBindings(def, variant, args))
 			if payload == nil {
 				continue
 			}
@@ -113,11 +111,5 @@ func (tc *TypeChecker) payloadTypeOfVariant(typ Type, variantName string) Type {
 	if !found || variant == nil {
 		return nil
 	}
-	bindings := make(map[string]Type, len(def.TypeParams))
-	for i, parameter := range def.TypeParams {
-		if i < len(args) {
-			bindings[parameter] = args[i]
-		}
-	}
-	return tc.instantiatedVariantPayload(name, variant, bindings)
+	return tc.instantiatedVariantPayload(name, variant, tc.payloadBindings(def, variant, args))
 }

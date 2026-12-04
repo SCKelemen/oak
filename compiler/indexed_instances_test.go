@@ -596,17 +596,23 @@ main: (): i32 {
 		}
 	}
 
+	// A payload whose parameter the variant's result does not bind has no
+	// type at an instance, and the compiled lanes have nothing to lay it
+	// out with (docs/spec/90-backend.md section 5b). The program that
+	// held this code before, a result that names a parameter at another
+	// place, is laid out with the payload the checker types and built
+	// (TestPayloadOfAnInstanceIsTheCheckersType).
 	const payload = `Rel[A, B]: type =
-  | Both: B => Rel[A, B]
-  | Swap: A => Rel[B, A]
+  | Both: B  => Rel[A, B]
+  | Twice: B => Rel[A, A]
 
-get: (r: Rel[u8, i64]): i64 = r ?
-  | .Both(b) => b
-  | .Swap(s) => s
+tag: (r: Rel[i64, i64]): i32 = r ?
+  | .Both(b) => 42
+  | .Twice(t) => 2
 
 main: (): i32 {
-  r: Rel[u8, i64] = .Swap(300)
-  get(r) == 300 ? 42 | 1
+  r: Rel[i64, i64] = .Both(7)
+  tag(r)
 }
 `
 	for _, lane := range []struct {
@@ -622,8 +628,11 @@ main: (): i32 {
 			t.Errorf("%s of the payload: phase %q, codes %v; want values and %s alone", lane.name, phase, found, typechecker.CodeIndexedPayloadLayout)
 		}
 	}
-	// The interpreter stores the payload the checker typed: 300, not the
-	// 44 the compiled lanes kept of it.
+	// A check that generates no code keeps the program, and the
+	// interpreter runs it.
+	if err := New().WithSource("main.oak", payload).Check().Err(); err != nil {
+		t.Errorf("a check that generates no code refuses the program: %v", err)
+	}
 	if got := interpretCheckedCompilation(t, New().WithSource("main.oak", payload)); got != 42 {
 		t.Errorf("the interpreter gave %d for the program a compiled lane is refused, want 42", got)
 	}
@@ -808,15 +817,18 @@ fill_one: (into: c.Ptr): () = c.extern("fill_one")
 	}
 }
 
-// TestPayloadOfAnInstanceIsOneTypeOrRefused compares, for each variant an
+// TestPayloadOfAnInstanceIsTheCheckersType compares, for each variant an
 // instance has, the payload type the checker gives a construction and an
 // arm (typechecker.VariantPayload, the declared payload under the
 // equations of the variant's result) with the payload type the instance's
-// declaration lays the variant out with. They differ only where a result
-// names a parameter at another place than its own, and every instance
-// where they differ is refused for the compiled lanes (OAK-T0304): such
-// an instance built and stored the checker's value in the layout's type.
-func TestPayloadOfAnInstanceIsOneTypeOrRefused(t *testing.T) {
+// declaration states, the one every stage behind the checker is handed:
+// a backend lays the instance out with it, and a theorem decider
+// quantifies over it. They are one type. Where a result names a parameter
+// at another place than its own, that is another type than the
+// instance's arguments give in the declaration's order: the declaration
+// stated that one, a compiled lane stored the checker's value in it, and
+// a decider tried its values for a payload of the other.
+func TestPayloadOfAnInstanceIsTheCheckersType(t *testing.T) {
 	const moved = `Two[X, Y]: type = struct { x: X, y: Y }
 P: type = struct { x: u8, y: u8 }
 Opt[U]: type =
@@ -829,10 +841,15 @@ Rel[A, B]: type =
   | Twice: A         => Rel[A, A]
   | Pair: Two[A, B]  => Rel[B, A]
   | Fixed: i64       => Rel[B, A]
+
+Tri[A, B, C]: type =
+  | Keep: A  => Tri[A, B, C]
+  | Left: A  => Tri[B, C, A]
+  | Right: A => Tri[C, A, B]
 `
 	cases := []struct {
 		kind, instance string
-		differ         []string // the variants whose two payload types differ
+		moved          []string // the variants whose payload is another type than the declaration's order gives
 	}{
 		{"an exchanged parameter, narrower by the arguments", "Rel[u8, i64]", []string{"Swap", "Pair"}},
 		{"an exchanged parameter, wider by the arguments", "Rel[i64, u8]", []string{"Swap", "Pair"}},
@@ -844,61 +861,66 @@ Rel[A, B]: type =
 		{"an index that is another instance", "Rel[Opt[i64], u8]", []string{"Swap", "Pair"}},
 		{"arguments of one type", "Rel[i64, i64]", nil},
 		{"arguments of one record", "Rel[P, P]", nil},
+		{"three parameters, two results that turn them", "Tri[u8, u16, u32]", []string{"Left", "Right"}},
+		{"three parameters of one type", "Tri[u8, u8, u8]", nil},
 	}
 	counted := 0
 	for _, c := range cases {
 		source := moved + "\nuse: (r: " + c.instance + "): i32 = 0\nmain: (): i32 = 0\n"
-		model, err := New().WithSource("main.oak", source).Check().Get()
-		if err != nil {
-			t.Errorf("%s: %s is refused by a check that generates no code: %v", c.kind, c.instance, err)
-			continue
-		}
-		tc := model.TypeChecker
-		var differ []string
-		for _, instance := range markedInstances(t, model, ProofSpecializations(model.Tree.Root, tc)) {
-			if instance.spelled != c.instance {
+		for _, compilation := range []struct {
+			name string
+			comp Compilation
+		}{
+			{"a check that generates no code", New().WithSource("main.oak", source)},
+			{"a compilation held to the compiled lanes", New().WithSource("main.oak", source).WithCodegenChecks()},
+		} {
+			model, err := compilation.comp.Check().Get()
+			if err != nil {
+				t.Errorf("%s: %s is refused by %s: %v", c.kind, c.instance, compilation.name, err)
 				continue
 			}
-			for _, variant := range instance.declaration.Variants {
-				checked, has := tc.VariantPayload(instance.symbol, variant.Name.Value)
-				if !has {
-					if !variant.Excluded && variant.Payload != nil {
-						t.Errorf("%s.%s: the instance has the variant and the checker gives its payload no type", c.instance, variant.Name.Value)
-					}
+			tc := model.TypeChecker
+			templates := indexedTemplates(model.Tree.Root)
+			var differ []string
+			for _, instance := range markedInstances(t, model, ProofSpecializations(model.Tree.Root, tc)) {
+				if instance.spelled != c.instance {
 					continue
 				}
-				laid := tc.SourceSpellingOfTypeExpression(variant.Payload)
-				if tc.SourceSpelling(checked) != laid {
-					differ = append(differ, variant.Name.Value)
+				template := templates[strings.SplitN(c.instance, "[", 2)[0]]
+				positional := map[string]ast.Expression{}
+				for i, parameter := range template.TypeParams {
+					positional[parameter.Name.Value] = typeArgumentsOf(t, model.Tree.Root)[i]
+				}
+				for i, variant := range instance.declaration.Variants {
+					checked, has := tc.VariantPayload(instance.symbol, variant.Name.Value)
+					if !has {
+						if !variant.Excluded && variant.Payload != nil {
+							t.Errorf("%s.%s: the instance has the variant and the checker gives its payload no type", c.instance, variant.Name.Value)
+						}
+						continue
+					}
+					stated := tc.SourceSpellingOfTypeExpression(variant.Payload)
+					if tc.SourceSpelling(checked) != stated {
+						t.Errorf("%s.%s: the payload is %s by the checker and %s in the declaration every stage is handed", c.instance, variant.Name.Value, tc.SourceSpelling(checked), stated)
+					}
+					byPosition, ok := typechecker.SubstituteTypeAST(template.Variants[i].Payload, positional)
+					if ok && tc.SourceSpellingOfTypeExpression(byPosition) != stated {
+						differ = append(differ, variant.Name.Value)
+					}
 				}
 			}
-		}
-		if !reflect.DeepEqual(differ, c.differ) {
-			t.Errorf("%s: the two payload types of %s differ for %v, want %v", c.kind, c.instance, differ, c.differ)
-		}
-		counted += len(differ)
-		_, err = New().WithSource("main.oak", source).WithCodegenChecks().Check().Get()
-		refused := false
-		if failure, isDiagnostics := err.(*DiagnosticError); isDiagnostics {
-			for _, d := range failure.Diagnostics {
-				if d.Code != typechecker.CodeIndexedPayloadLayout {
-					t.Errorf("%s: refused for another reason: %s", c.kind, d.PlainText())
-				}
-				refused = true
+			if !reflect.DeepEqual(differ, c.moved) {
+				t.Errorf("%s (%s): the payloads of %s that are not the declaration's order are %v, want %v", c.kind, compilation.name, c.instance, differ, c.moved)
 			}
-		} else if err != nil {
-			t.Errorf("%s: %v", c.kind, err)
-		}
-		if refused != (len(c.differ) != 0) {
-			t.Errorf("%s: the compiled lanes refuse %s: %v; its payload types differ for %v", c.kind, c.instance, refused, c.differ)
+			counted += len(differ)
 		}
 	}
-	if counted != 16 {
-		t.Errorf("%d variants with two payload types, want 16", counted)
+	if counted != 36 {
+		t.Errorf("%d payloads in another order than the declaration's, want 36", counted)
 	}
 
-	// No program of the generated table has such an instance: each result
-	// there names a parameter at its own place, or the payload names none.
+	// No program of the generated table has an instance whose declaration
+	// states another payload than the checker types.
 	for _, program := range indexedsums.Programs() {
 		model, err := indexedCompilation(t, program, program.Source()).Check().Get()
 		if err != nil {
@@ -908,9 +930,354 @@ Rel[A, B]: type =
 		for _, instance := range markedInstances(t, model, ProofSpecializations(model.Tree.Root, tc)) {
 			for _, variant := range instance.declaration.Variants {
 				if checked, has := tc.VariantPayload(instance.symbol, variant.Name.Value); has && tc.SourceSpelling(checked) != tc.SourceSpellingOfTypeExpression(variant.Payload) {
-					t.Errorf("%s: %s.%s is %s by its result and %s by the arguments", program.Name, instance.spelled, variant.Name.Value, tc.SourceSpelling(checked), tc.SourceSpellingOfTypeExpression(variant.Payload))
+					t.Errorf("%s: %s.%s is %s by its result and %s in its declaration", program.Name, instance.spelled, variant.Name.Value, tc.SourceSpelling(checked), tc.SourceSpellingOfTypeExpression(variant.Payload))
 				}
 			}
 		}
+	}
+}
+
+// typeArgumentsOf returns the arguments of the application that the one
+// parameter of the function `use` is declared with.
+func typeArgumentsOf(t *testing.T, root *ast.Program) []ast.Expression {
+	t.Helper()
+	for _, statement := range root.Statements {
+		function, isFunction := statement.(*ast.FunctionStatement)
+		if !isFunction || function.Name == nil || function.Name.Value != "use" || len(function.Parameters) != 1 {
+			continue
+		}
+		_, args, ok := flattenGenericApplication(function.Parameters[0].Type)
+		if !ok {
+			t.Fatalf("the parameter of use is declared with no application")
+		}
+		return args
+	}
+	t.Fatal("the program has no function use of one parameter")
+	return nil
+}
+
+// TestMovedPayloadGivesTheCheckersValueOnEveryLane: a value constructed
+// with a payload at the boundary of the type the declaration's order
+// would give, or held by storage declared without a value, is read back
+// as the checker typed it by the interpreter, the C backend and the
+// native backend.
+func TestMovedPayloadGivesTheCheckersValueOnEveryLane(t *testing.T) {
+	const declarations = `Two[X, Y]: type = struct { x: X, y: Y }
+P: type = struct { x: u8, y: u8 }
+Opt[U]: type =
+  | Some: U
+  | None
+
+Rel[A, B]: type =
+  | Both: B          => Rel[A, B]
+  | Swap: A          => Rel[B, A]
+  | Pair: Two[A, B]  => Rel[B, A]
+  | Maybe: Opt[A]    => Rel[B, A]
+
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+Tri[A, B, C]: type =
+  | Keep: A  => Tri[A, B, C]
+  | Left: A  => Tri[B, C, A]
+  | Right: A => Tri[C, A, B]
+
+`
+	cases := []struct{ name, body string }{
+		{"a narrower type by the declaration's order", "get: (r: Rel[u8, i64]): i64 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 {\n  r: Rel[u8, i64] = .Swap(300)\n  get(r) == 300 ? 42 | 1\n}\n"},
+		{"another signedness", "get: (r: Rel[u8, i8]): i64 = r ?\n  | .Swap(s) => i64(s)\n  | _ => 0\nmain: (): i32 {\n  r: Rel[u8, i8] = .Swap(-1)\n  get(r) == -1 ? 42 | 1\n}\n"},
+		{"the first value a u16 does not hold", "get: (r: Rel[u16, u32]): u32 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 {\n  r: Rel[u16, u32] = .Swap(65536)\n  get(r) == u32(65536) ? 42 | 1\n}\n"},
+		{"the first value an i32 does not hold", "get: (r: Rel[i32, i64]): i64 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 {\n  r: Rel[i32, i64] = .Swap(2147483648)\n  get(r) == 2147483648 ? 42 | 1\n}\n"},
+		{"an integer where the order gives a Bool", "get: (r: Rel[Bool, i64]): i64 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 {\n  r: Rel[Bool, i64] = .Swap(2)\n  get(r) == 2 ? 42 | 1\n}\n"},
+		{"a u32 where the order gives an array", "get: (r: Rel[[4]u8, u32]): u32 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 {\n  r: Rel[[4]u8, u32] = .Swap(70000)\n  get(r) == u32(70000) ? 42 | 1\n}\n"},
+		{"an array where the order gives a u32", "get: (r: Rel[u32, [4]u8]): u32 = r ?\n  | .Swap(s) => u32(s[0]) + u32(s[3])\n  | _ => 0\nmain: (): i32 {\n  r: Rel[u32, [4]u8] = .Swap([40, 0, 0, 2])\n  get(r) == u32(42) ? 42 | 1\n}\n"},
+		{"a u32 where the order gives a record", "get: (r: Rel[P, u32]): u32 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 {\n  r: Rel[P, u32] = .Swap(70000)\n  get(r) == u32(70000) ? 42 | 1\n}\n"},
+		{"a u8 where the order gives an instance", "get: (r: Rel[Opt[i64], u8]): u8 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 {\n  r: Rel[Opt[i64], u8] = .Swap(200)\n  get(r) == u8(200) ? 42 | 1\n}\n"},
+		{"a record of the parameters", "get: (r: Rel[u8, i64]): i64 = r ?\n  | .Pair(p) => p.x + i64(p.y)\n  | _ => 0\nmain: (): i32 {\n  r: Rel[u8, i64] = .Pair(Two { x: 300, y: 7 })\n  get(r) == 307 ? 42 | 1\n}\n"},
+		{"an instance of the parameter", "get: (r: Rel[u8, i64]): i64 = r ?\n  | .Maybe(o) => (o ?\n    | .Some(v) => v\n    | .None => 0)\n  | _ => 0\nmain: (): i32 {\n  o: Opt[i64] = .Some(300)\n  r: Rel[u8, i64] = .Maybe(o)\n  get(r) == 300 ? 42 | 1\n}\n"},
+		{"three parameters turned", "get: (r: Tri[u8, u16, u32]): u32 = r ?\n  | .Keep(k) => u32(k)\n  | .Left(l) => l\n  | .Right(g) => u32(g)\nmain: (): i32 {\n  l: Tri[u8, u16, u32] = .Left(70000)\n  g: Tri[u8, u16, u32] = .Right(65535)\n  get(l) == u32(70000) && get(g) == u32(65535) ? 42 | 1\n}\n"},
+		{"storage without a value, a longer array", "count: (r: First[[2]u8, [4]u8]): u32 = r ?\n  | .Swap(s) => len(s) + u32(s[3])\n  | .Both(b) => u32(0)\nmain: (): i32 {\n  r: First[[2]u8, [4]u8]\n  count(r) == u32(4) ? 42 | 1\n}\n"},
+		{"storage without a value, a record", "sum: (r: First[u32, P]): u32 = r ?\n  | .Swap(s) => u32(s.x) + u32(s.y) + u32(1)\n  | .Both(b) => u32(0)\nmain: (): i32 {\n  r: First[u32, P]\n  sum(r) == u32(1) ? 42 | 1\n}\n"},
+		{"storage without a value, far past the order's payload", "peek: (r: First[[1]u8, [64]u8]): u32 = r ?\n  | .Swap(s) => u32(s[63])\n  | .Both(b) => u32(1)\nmain: (): i32 {\n  r: First[[1]u8, [64]u8]\n  peek(r) == u32(0) ? 42 | 1\n}\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			name := "moved_" + strings.NewReplacer(" ", "_", ",", "", "'", "").Replace(c.name)
+			checkOnEveryLane(t, name, func() Compilation { return New().WithSource("main.oak", declarations+c.body) }, 42, false)
+		})
+	}
+}
+
+// TestMovedPayloadOfADeclarationInAPackage: the order of a payload is
+// asked by the declaration's name, and a declaration of a nested module
+// or of an imported package has another name than the one its results
+// spell. Each gives the checker's value on the interpreter, the C
+// backend and the native backend, for a payload that is constructed and
+// for the zero payload of storage declared without a value, in the
+// package and in the program that names it. A build that laid the
+// instances out in the declaration's order gave 44, and read past the
+// zero payload.
+func TestMovedPayloadOfADeclarationInAPackage(t *testing.T) {
+	const manifest = "module example.com/moved\noak 0.1.0\n"
+	const use = `mine: (r: %[1]sRel[u8, i64]): i64 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  r: %[1]sRel[u8, i64] = .Swap(300)
+  z: %[1]sRel[i64, u8] = .Swap(200)
+  w: i64 = z ?
+    | .Both(b) => i64(b)
+    | .Swap(s) => i64(s)
+  q: %[1]sRel[u16, u32] = .Swap(65536)
+  f: %[1]sFirst[[2]u8, [4]u8]
+  moved: Bool = %[1]sget(r) == 300 && mine(r) == 300 && w == 200 && %[1]sfirst[u16, u32](q) == u32(65536)
+  zero: Bool = %[1]scount(f) == u32(4) && %[1]szero() == u32(4)
+  moved && zero ? 30 | 44
+}
+
+main: (): i32 = probe()
+`
+	const declarations = `%[1]spub Rel[A, B]: type =
+%[1]s  | Both: B => Rel[A, B]
+%[1]s  | Swap: A => Rel[B, A]
+
+%[1]spub get: (r: Rel[u8, i64]): i64 = r ?
+%[1]s  | .Both(b) => b
+%[1]s  | .Swap(s) => s
+
+%[1]spub first[X, Y]: (r: Rel[X, Y]): Y = r ?
+%[1]s  | .Both(b) => b
+%[1]s  | .Swap(s) => s
+
+%[1]spub First[A, B]: type =
+%[1]s  | Swap: A => First[B, A]
+%[1]s  | Both: B => First[A, B]
+
+%[1]spub count: (r: First[[2]u8, [4]u8]): u32 = r ?
+%[1]s  | .Swap(s) => len(s) + u32(s[3])
+%[1]s  | .Both(b) => u32(0)
+
+%[1]spub zero: (): u32 {
+%[1]s  r: First[[2]u8, [4]u8]
+%[1]s  count(r)
+%[1]s}
+`
+	cases := []struct {
+		name    string
+		files   map[string]string
+		program string // the directory of the program, below the module's
+	}{
+		{"a nested module", map[string]string{
+			"oak.mod":  manifest,
+			"main.oak": "module m {\n" + fmt.Sprintf(declarations, "  ") + "}\n\n" + fmt.Sprintf(use, "m."),
+		}, ""},
+		{"an imported package", map[string]string{
+			"oak.mod":      manifest,
+			"rel/rel.oak":  "package rel\n\n" + fmt.Sprintf(declarations, ""),
+			"app/main.oak": "package main\n\nimport(\"example.com/moved/rel\")\n\n" + fmt.Sprintf(use, "rel."),
+		}, "app"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			name := "moved_in_" + strings.NewReplacer(" ", "_").Replace(c.name)
+			checkOnEveryLane(t, name, func() Compilation {
+				return New().WithPackageDir(filepath.Join(writeModule(t, c.files), c.program))
+			}, 30, false)
+		})
+	}
+}
+
+// TestLayoutOfAMovedPayloadIsOneForEveryReader: the size of an instance
+// whose result moves a parameter is the size of the declaration every
+// stage is handed, for the layout builtins a program asks, for the
+// record that holds the instance, and for the type the API layouts place
+// from its syntax.
+func TestLayoutOfAMovedPayloadIsOneForEveryReader(t *testing.T) {
+	const source = `Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+Wide: type = struct { r: Rel[u8, i64], k: u32 }
+Narrow: type = struct { r: Rel[i64, u8], k: u32 }
+Far: type = struct { r: One[[1]u8, [64]u8] }
+
+use: (a: Rel[u8, i64], b: Rel[i64, u8], c: One[[1]u8, [64]u8]): i32 = 0
+
+main: (): i32 {
+  a: i32 = size_of[Rel[u8, i64]]() == u32(16) ? 0 | 1
+  b: i32 = size_of[Rel[i64, u8]]() == u32(8) ? 0 | 2
+  c: i32 = align_of[Rel[i64, u8]]() == u32(4) ? 0 | 4
+  d: i32 = size_of[Far]() == u32(68) ? 0 | 8
+  e: i32 = size_of[Wide]() == u32(24) ? 0 | 16
+  f: i32 = size_of[Narrow]() == u32(12) ? 0 | 32
+  g: i32 = offset_of[Narrow](k) == u32(8) ? 0 | 64
+  a + b + c + d + e + f + g == 0 ? 42 | a + b + c + d + e + f + g
+}
+`
+	comp := func() Compilation { return New().WithSource("main.oak", source) }
+	if _, code, abnormal := buildAndRunFrom(t, "moved_layout", comp()); abnormal || code != 42 {
+		t.Errorf("the layout builtins of the built program: exit %d (abnormal %v), want 42", code, abnormal)
+	}
+	model, err := comp().WithCodegenChecks().Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The API layouts place an application from its syntax.
+	resolver := newAPILayoutResolver(model.Tree.Root, model.Tree.Root, model.TypeChecker, comp().options)
+	var parameters []*ast.FunctionParameter
+	for _, statement := range model.Tree.Root.Statements {
+		if function, isFunction := statement.(*ast.FunctionStatement); isFunction && function.Name != nil && function.Name.Value == "use" {
+			parameters = function.Parameters
+		}
+	}
+	want := []uint32{16, 8, 68}
+	if len(parameters) != len(want) {
+		t.Fatalf("use has %d parameters", len(parameters))
+	}
+	for i, parameter := range parameters {
+		application, isApplication := parameter.Type.(*ast.IndexExpression)
+		if !isApplication {
+			t.Fatalf("parameter %d is declared with a %T", i, parameter.Type)
+		}
+		layout, placed, err := resolver.placeGenericApplication(application)
+		if err != nil || !placed || layout.Size != want[i] {
+			t.Errorf("the API layout of parameter %d: size %d (placed %v, %v), want %d", i, layout.Size, placed, err, want[i])
+		}
+	}
+}
+
+// TestDerivedFunctionsOfAMovedPayload: derive writes its functions from
+// the declaration of the instance, and the payload it compares is the
+// one the arm binds. In the declaration's order it compared a
+// Two[u8, i64] where the arm bound a Two[i64, u8], and the program was
+// refused for code the compiler wrote.
+func TestDerivedFunctionsOfAMovedPayload(t *testing.T) {
+	const source = `Two[X, Y]: type = struct { x: X, y: Y }
+
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+  | Pair: Two[A, B] => Rel[B, A]
+
+same: (a: Rel[u8, u64], b: Rel[u8, u64]): Bool = derive.equal
+hash: (e: Rel[u8, u64]): u64 = derive.hash
+
+main: (): i32 {
+  a: Rel[u8, u64] = .Pair(Two { x: 300, y: 7 })
+  b: Rel[u8, u64] = .Pair(Two { x: 44, y: 7 })
+  c: Rel[u8, u64] = .Pair(Two { x: 300, y: 7 })
+  s: Rel[u8, u64] = .Swap(300)
+  u: Rel[u8, u64] = .Swap(44)
+  (same(a, c) && !same(a, b) && !same(s, u) && same(s, s) && hash(s) != hash(u) && hash(a) == hash(c)) ? 42 | 1
+}
+`
+	comp := func() Compilation { return New().WithSource("main.oak", source) }
+	if err := comp().WithCodegenChecks().Check().Err(); err != nil {
+		t.Fatalf("the program is refused: %v", err)
+	}
+	if got := interpretCheckedCompilation(t, comp()); got != 42 {
+		t.Errorf("interpreted %d, want 42", got)
+	}
+	if _, code, abnormal := buildAndRunFrom(t, "moved_derive", comp()); abnormal || code != 42 {
+		t.Errorf("compiled exit=(%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
+
+// TestLayoutsOfTheCorpusThatMoved: an instance whose declaration states
+// another payload than the instance's arguments give in the declaration's
+// order is one whose layout is another since instances are laid out by
+// their results (docs/spec/90-backend.md section 5c). Among the programs
+// of the repository, the standard library, the examples, the models in
+// Oak and the regression suites, those are in the cases of D55 and in the
+// four cases of D54 that stated the compiled lanes' refusal of such an
+// instance: no program that a compiled lane built before has one, so no
+// layout that existed moved.
+func TestLayoutsOfTheCorpusThatMoved(t *testing.T) {
+	root := ".."
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if name := entry.Name(); path != root && strings.HasPrefix(name, ".") {
+				return filepath.SkipDir // a checkout's own directories hold no program of the tree
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".oak") {
+			return nil
+		}
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if indexedConstructor.Match(text) {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(paths)
+	refusedBefore := map[string]bool{
+		"d54-payload-array-by-the-arguments.oak":                 true,
+		"d54-payload-narrower-by-the-arguments.oak":              true,
+		"d54-payload-of-another-signedness-by-the-arguments.oak": true,
+		"d54-payload-record-of-parameters-by-the-arguments.oak":  true,
+	}
+	programs, instances, moved := 0, 0, 0
+	for _, path := range paths {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model, err := New().WithSource(filepath.Base(path), string(text)).Check().Get()
+		if err != nil {
+			continue // a case the language refuses, or one that needs a package
+		}
+		programs++
+		tc := model.TypeChecker
+		templates := indexedTemplates(model.Tree.Root)
+		for _, instantiation := range tc.ADTInstantiations() {
+			template := templates[instantiation.ADT]
+			if template == nil {
+				continue
+			}
+			instances++
+			for _, variant := range template.Variants {
+				if variant == nil || variant.Name == nil {
+					continue
+				}
+				if _, isMoved := tc.MovedPayloadArguments(instantiation, variant.Name.Value); !isMoved {
+					continue
+				}
+				taken, _ := tc.MovedPayloadArguments(instantiation, variant.Name.Value)
+				same := true
+				for i := range taken {
+					same = same && taken[i] == instantiation.Args[i]
+				}
+				if same {
+					continue // the moved arguments are one type: the payload is what it was
+				}
+				moved++
+				base := filepath.Base(path)
+				if !strings.HasPrefix(base, "d55-") && !refusedBefore[base] {
+					t.Errorf("%s: the payload of %s in %s is laid out in another order than the declaration's, and the program is no case of D55", filepath.ToSlash(path), variant.Name.Value, instantiation.MangledName())
+				}
+			}
+		}
+	}
+	t.Logf("%d programs, %d instances of indexed sum types, %d payloads in another order than the declaration's", programs, instances, moved)
+	if programs < 60 || instances < 60 || moved < 30 {
+		t.Errorf("%d programs, %d instances of indexed sum types, %d payloads in another order: fewer than the corpus holds", programs, instances, moved)
 	}
 }

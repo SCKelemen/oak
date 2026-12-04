@@ -1,0 +1,27 @@
+// A type that contains itself by value has no size (OAK-T0902), and an
+// argument of a generic type is contained only where the declaration stores
+// it. Which argument a payload stores is read off its variant's result: with
+// `Swap: A => One[B, A]` a One[u32, Node] holds a Node, so `Node: type =
+// struct { next: One[u32, Node], k: u32 }` holds itself, and is refused for
+// every command. Found after the review, when the instance came to be laid out
+// by its results: the check paired a parameter with the argument at its own
+// place and found no cycle, the compiled lanes refused the program for another
+// reason (OAK-R0305), and `oak prove` built the zero value of a Node without
+// end and died of a stack overflow.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/struct-contains-itself-through-the-moved-payload.oak
+// frontend: reject OAK-T0902
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+Node: type = struct { next: One[u32, Node], k: u32 }
+
+probe: (): u32 {
+  n: Node
+  n.k
+}
+
+is_zero: theorem () { probe() == u32(0) }
+
+main: (): i32 = 42

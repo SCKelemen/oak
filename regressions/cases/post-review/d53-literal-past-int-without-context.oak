@@ -1,0 +1,18 @@
+// A literal that no context gives a type is an `int`, and is held to the
+// range of `int` like a literal that a context types
+// (docs/spec/25-type-inference.md section 3a): where `int` has 32 bits,
+// `4294967295 > 0` is refused at the literal. Found after the review: the
+// checker held such a literal to that range only under an arithmetic
+// operator, and each lane read this one at a width of its own. The C
+// lane and the interpreter read 64 bits and the native lane 32:
+// `oak build` exited with 42 and `oak build --native` with 7, and
+// `oak prove` decided the theorem.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f7-literal-past-int-compared-native-differs.oak
+// frontend: reject OAK-T1501
+above: (): Bool = 4294967295 > 0
+
+is_above: theorem () { above() }
+
+main: (): i32 = above() ? 42 | 7

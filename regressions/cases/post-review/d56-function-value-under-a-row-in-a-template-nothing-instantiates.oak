@@ -1,0 +1,32 @@
+// A function value is held to the effect row of the position it enters
+// (docs/spec/60-effects-allocation.md section 2a), and effects are
+// judged after specialization, over the functions the program has
+// (section 2). A generic function that nothing instantiates binds
+// nothing (docs/spec/20-types.md section 11.2): `unused` binds `loud`,
+// which orders memory accesses, to a type whose row allows no effect,
+// and the program exits 42. Found after the review: the row checks read
+// the declaration with the body around it, and every command refused
+// the program (OAK-E0105) for a binding no lane makes.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A10, A12
+// probe: fixes/probes/batch10/templates-of-a-body/generated/effect-row.body.never.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+loud: (a: u32): u32 {
+  arm64.dmb_ishld()
+  a
+}
+
+f: (x: u32): u32 {
+  unused[T]: (v: T): T {
+    quiet: (u32) -> u32 effects { } = loud
+    v
+  }
+  x
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

@@ -113,6 +113,23 @@ func lowerTry(program *ast.Program) error {
 			}
 			return e, nil
 		})
+		// A function declared inside a body is a function of its own as
+		// well, generic or not (docs/spec/10-syntax.md section 3): a try
+		// in its body returns from it. The loop above lowers the functions
+		// of the package, a generic one among them, since an instance is
+		// a copy of what the lowering leaves. A function of a body was
+		// lowered nowhere, so its try was one "the rule does not cover":
+		// `q: u32 = try half(n)` in a function that returns a Result was
+		// refused (OAK-M0401) as a try that does not return from the
+		// function, where the same function at package level builds.
+		walkSyntax(reflect.ValueOf(fn.Body), func(node any) bool {
+			if declared, isFunction := node.(*ast.FunctionStatement); isFunction && declared.Body != nil {
+				if kind, propagates := tryKindOf(declared.ReturnType); propagates {
+					declared.Body = l.lowerTail(declared.Body, kind)
+				}
+			}
+			return true
+		})
 	}
 	// Whatever is left is a try the rule does not cover.
 	_ = transformSyntax(reflect.ValueOf(program), func(e ast.Expression) (ast.Expression, error) {
