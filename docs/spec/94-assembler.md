@@ -8936,6 +8936,77 @@ the constant at `i8` and `i16`; asserted, as a Bool, and selecting a
 value; three comparisons at a value below, at, and above the constant;
 a caller the verifier reads and one that is trusted).
 
+**The inputs of a witness (2026-12-04).** A loop the verifier does not
+prove is run on concrete inputs, on both sides, and the unit is
+"witness-checked" where the runs agree. The inputs were a grid: every
+scalar parameter drawn from one set of nineteen small non-negative
+values (0 to 81), whatever its type. So a signed parameter was never
+negative on a witness, none was above 81, and a constant the body
+compares with was among them only by chance: a lane that compared an
+`i8` with -4 wrongly agreed with its Oak body on all 293 inputs that ran
+("A negative constant in a narrow comparison"), and the wrong program
+was built. After the grid the witness now runs the edges
+(`loopWitnessEdgeInputs`): for each integer parameter, at its own width,
+the edges of its type (all ones and the value below, the top bit and the
+value below it) and the integer constants of the body and its callees
+(`witnessConstants`: literals, negated ones, and expressions of
+literals folded) with their neighbours, each in three inputs of the
+grid in the parameter's place. The constants a comparison or a pattern
+reads are drawn first, whatever their size, since they decide a branch;
+then the others, nearest zero first, up to sixteen in all; where a body
+holds more, its line says how many were not drawn ("; k constants of
+the body were not drawn"), and how many of those a comparison reads
+where the compared ones alone pass the limit (", c of them compared").
+The callees are the ones the body reaches, call by call. The line also
+says how many of the agreeing inputs stand at an edge or a constant
+("(e of them at an edge or a constant of the body)"), and where such
+inputs were made and none ran to an end, each driving a loop past the
+unrolling budget or trapping on both sides, it says that ("(none of the
+m at an edge or a constant of the body ran to an end)"): the unit's
+agreement is then the grid's alone. They run under a
+work allowance of their own, so a body that spends the grid's on a few
+inputs still runs them; an input that drives a loop past the unrolling
+budget ends without a verdict, as before. With the lane's fault put
+back, that unit is refused at `a=252, n=1`. "Witness-checked" remains
+agreement on inputs, not proof: what it now says is that the inputs
+reach the type's edges and the body's own constants, one parameter at a
+time. The two witnesses that look for a trap on one side alone
+(`oakTrapsWhereMachineYields`, `machineTrapsWhereOakYields`) still draw
+from the grid, 48 inputs and 6 runs: a unit that traps on the machine
+for a negative or a large input where Oak yields a value, in a body the
+verifier does not otherwise read, is not seen by them. That is the next
+step. Pinned: `asm/loop_witness_edges_test.go`.
+
+**The operand of a named conversion (2026-12-04).** A named conversion
+`{T}_{row}_{S}` states its operand's type, and the checker types the
+operand by it (`20-types.md` §11.3.4). The lane typed the operand by the
+target (`convert`, `convertOp`): under a float target an integer literal
+had no integer type to take and was an `i32`, so
+`f32_round_u64(18446744073709551614)` converted the low 32 bits as
+signed, -2.0 where the value is 2^64; every literal of 2^31 or more
+under `u32`, `u64` and `i64` rows to `f32` and `f64` was wrong. Where
+the verifier reads the unit it refused; in a function with an effect,
+whose unit is trusted, the wrong value was built. The operand is now
+lowered at the type the name states, on both lanes. A literal below
+2^31, a typed local, a constant, and a literal in a constructor were
+right and are unchanged. Pinned:
+`compiler/e2e_native_named_conversion_literal_test.go` (22 literals
+across seven rows, each against the same value from a typed local; a
+caller the verifier reads and one that is trusted).
+
+**The first integer register of a function with a float result
+(2026-12-04).** A function with a float or a vector result returns in
+`v0` (`fa0` on RV64), so `x0` (`a0`) is to it an argument register like
+any other, and a call in it that passes an integer writes it. Both lanes
+left the first integer register out of such a function's clobbers, as
+the place of its result, whatever the result's kind, and the lane's own
+check of its lowering refused the body: "write to undeclared register
+w0". A build that stopped, on programs every other lane builds: a float
+result through a generic callee, a constructor, or any call that takes
+an integer. The register is left out only where the result is an
+integer's. Pinned: `compiler/e2e_native_float_result_call_test.go`
+(both lanes).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

@@ -1,0 +1,30 @@
+// The checker reads the body of an arm that a match rules out as it reads
+// any arm (docs/spec/35-pattern-analysis.md section 7.1), so a call there
+// is what it is anywhere: under a local `uint` that holds a function,
+// `uint(5)` is the constructor of the type
+// (docs/spec/83-modules.md section 3.4), which the compiled lanes have no
+// lowering for, and the call is refused (OAK-T1105,
+// docs/spec/90-backend.md section 5b). While the checker left such an arm
+// unread the call had no binding, the C backend wrote it as a call of the
+// name, which is the local, in code that never runs, and the program
+// built. The arm the checker still leaves unread is held by
+// d58-call-of-a-function-value-in-the-arm-of-another-instance.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-binding/regress/X7-unlowered-name-beside-a-function-value-in-an-arm-the-narrowing-rules-out.oak
+// frontend: reject OAK-T1105
+Opt: type = None | Some: u32
+
+seven: (v: u32): u32 = v + 7
+
+ruled_out: (o: Opt): u32 {
+  uint: (u32) -> u32 = seven
+  o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => uint(5)) | .None => u32(7)
+}
+
+covered: (o: Opt): u32 {
+  uint: (u32) -> u32 = seven
+  o ? .Some(k) => k + 2 | .None => u32(7) | .None => uint(5)
+}
+
+main: (): i32 = i32(u8_trunc_u32(ruled_out(.Some(20)) + covered(.Some(18))))

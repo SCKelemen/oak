@@ -1,0 +1,41 @@
+// A value is stored as the type the checker gave it. A program may name a
+// refinement like a builtin type: a call of the name is then the checked
+// construction of the refinement, and where a type is written the name is
+// the builtin's (docs/spec/20-types.md section 12). So a local whose type
+// is inferred from the construction holds the refinement, which is stored
+// as its base, here 64 bits, and every lane keeps the value. Found after
+// the review: the lowering spelled the local's type by the refinement's
+// name, the C backend read the builtin, and the local was declared at the
+// 32 bits of `uint`. Every build cut 4294967303 to 7, and `oak prove`
+// decided the theorem that says the value is kept
+// (docs/spec/90-backend.md section 6a).
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/callee-by-binding/findings/F1-inferred-local-of-a-refinement-named-uint.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided keeps
+// prove: refuted|open cuts
+uint: type = u64 where value > 5
+int: type = i64 where value > 5
+
+seed: u64 = 4294967303
+signed: i64 = 4294967303
+
+wide: (x: u64): u64 {
+  y := uint(x)
+  u64(y)
+}
+
+long: (x: i64): i64 {
+  y := int(x)
+  i64(y)
+}
+
+keeps: theorem () { wide(seed) == 4294967303 && long(signed) == 4294967303 }
+
+cuts: theorem () { wide(seed) == 7 }
+
+main: (): i32 = wide(seed) == 4294967303 && long(signed) == 4294967303 ? 42 | (wide(seed) == 7 ? 7 | 3)

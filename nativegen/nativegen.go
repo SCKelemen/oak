@@ -3262,8 +3262,14 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		}
 	}
 	if g.hasCalls {
+		// x0 is the result's register where the result is an integer; a
+		// function with a float or a vector result returns in v0, and a
+		// call in it writes x0 as an argument like any other: left out
+		// of the clobbers, `movz w0, #16` before `bl` was a write to an
+		// undeclared register and the lane's own check refused the body.
+		integerResult := g.result != nil && !g.result.isFloat && !g.result.isVec
 		for r := regIndex; r <= 7; r++ {
-			if !(g.result != nil && r == 0) {
+			if !(integerResult && r == 0) {
 				out.Clobbers = append(out.Clobbers, xr(r))
 			}
 		}
@@ -7516,11 +7522,11 @@ func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 			return r, nil
 		}
 		if target, isConv := scalars[ident.Value]; isConv && len(e.Arguments) == 1 && ident.Value != "byte" {
-			return g.convert(e.Arguments[0], target, "")
+			return g.convert(e.Arguments[0], target, "", nil)
 		}
-		if targetName, op, _, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
+		if targetName, op, sourceName, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
 			// The {target}_{op}_{source} family typeOf admitted.
-			return g.convert(e.Arguments[0], scalars[targetName], op)
+			return g.convert(e.Arguments[0], scalars[targetName], op, namedSource(sourceName))
 		}
 		if typechecker.FloatIntrinsicName(ident.Value) {
 			if _, shadowed := g.functions[ident.Value]; !shadowed {
@@ -8910,12 +8916,31 @@ func (g *generator) prefix(e *ast.PrefixExpression, typ scalar) (int, error) {
 	return 0, unsupported("prefix operator %s", e.Operator)
 }
 
+// namedSource is the type a named conversion states for its operand, nil
+// where the lane does not place it.
+func namedSource(name string) *scalar {
+	if s, placed := scalars[name]; placed {
+		return &s
+	}
+	return nil
+}
+
 // convert lowers `T(x)`: the operand's bits at the new width — a widening
 // of a signed operand sign-extends, everything else truncates or zero-fills.
-func (g *generator) convert(operand ast.Expression, target scalar, op string) (int, error) {
+//
+// A named conversion `{T}_{row}_{S}` states its operand's type, and the
+// checker types the operand by it (docs/spec/20-types.md §11.3.4): named
+// is S, and the operand is lowered at it. Read by the target instead, an
+// integer literal under a float target had no integer type to take and
+// was an i32: `f32_round_u64(18446744073709551614)` converted the low 32
+// bits as signed, -2.0.
+func (g *generator) convert(operand ast.Expression, target scalar, op string, named *scalar) (int, error) {
 	source, err := g.typeOf(operand, &target)
 	if err != nil {
 		return 0, err
+	}
+	if named != nil && !source.isVec && !named.isVec && source.isFloat == named.isFloat {
+		source = *named
 	}
 	if op == "" && !source.isFloat && !target.isFloat && !source.isVec && !target.isVec && !target.signed {
 		// A plain constructor over a constant is the constant at the

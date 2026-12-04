@@ -125,11 +125,15 @@ func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaratio
 		if t.Name == "int" {
 			return nil
 		}
-		// A refinement constructor can share a primitive spelling. In an
-		// annotation that spelling selects the primitive, so carry the checked
-		// representation through lowering without reinterpreting the name.
-		if carrier := normalizePrimitiveName(t.Name); carrier != t.Name ||
-			t.Refinement != "" && conversionPrimitives[normalizePrimitiveName(t.Refinement)] != 0 {
+		// A refinement constructor can share a builtin type's spelling. In
+		// an annotation that spelling selects the builtin, so carry the
+		// checked representation through lowering without reinterpreting
+		// the name: the base, which the value is stored as
+		// (StorageSpelling). The names were those of the sized scalars
+		// alone, and a refinement under `uint`, `int`, `uptr` or `ptr`
+		// kept its own: the binding was declared at the target's width,
+		// and a wider base was cut.
+		if carrier := normalizePrimitiveName(t.Name); carrier != t.Name || t.StorageSpelling() != t.String() {
 			return &ast.Identifier{Token: stmt.Token, Value: carrier}
 		}
 	case *FunctionType:
