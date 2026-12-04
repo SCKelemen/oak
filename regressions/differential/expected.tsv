@@ -375,6 +375,7 @@ cases/post-review/d55-theorem-over-a-moved-payload-is-not-refuted.oak	built	42	e
 cases/post-review/d55-theorem-over-a-moved-payload-of-another-signedness.oak	built	42	e3b0c44298
 cases/post-review/d55-theorem-over-a-refined-payload-is-not-refuted.oak	built	42	e3b0c44298
 cases/post-review/d55-theorem-over-three-parameters-turned.oak	built	42	e3b0c44298
+cases/post-review/d55-view-in-a-moved-payload.oak	refused-oak	-	-
 cases/post-review/d55-zero-payload-beside-a-function-argument.oak	built	42	e3b0c44298
 cases/post-review/d55-zero-payload-beside-a-refined-argument.oak	built	42	e3b0c44298
 cases/post-review/d55-zero-payload-in-an-array-and-a-field.oak	built	30	e3b0c44298

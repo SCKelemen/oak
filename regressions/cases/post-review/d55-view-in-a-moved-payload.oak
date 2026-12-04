@@ -1,0 +1,28 @@
+// A type argument is storage where the declaration stores it
+// (docs/spec/50-borrowing.md), and which argument a payload stores is read off
+// its variant's result: with `Swap: A => One[B, A]` the payload of One[u32,
+// []u8] is the view. A function may not return a value that holds a view of
+// its own local, nor store one in an aggregate without a proven lifetime
+// (OAK-B0109), for every command. Found after the review, when the instance
+// came to be laid out by its results: the borrow checker's judgments paired a
+// parameter with the argument at its own place and found no borrow in the
+// instance, `oak vet` accepted the program, and it was built and read through
+// a view of a frame that had returned.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/view-in-the-moved-payload.oak
+// frontend: reject OAK-B0109
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+leak: (): One[u32, []u8] {
+  a: [4]u8 = [1, 2, 3, 4]
+  r: One[u32, []u8] = .Swap(view(&a))
+  r
+}
+
+main: (): i32 {
+  r: One[u32, []u8] = leak()
+  r ?
+    | .Swap(v) => (v[0] == u8(1) ? 42 | 1)
+}

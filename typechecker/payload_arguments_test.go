@@ -417,3 +417,68 @@ Plain[A, B]: type =
 		}
 	}
 }
+
+// TestBorrowStorageOfAMovedPayloadIsAsked: the borrow checker asks two
+// judgments whether a value holds a borrow and where
+// (ContainsBorrowStorage, BorrowPaths; docs/spec/50-borrowing.md), and a
+// type argument is storage only where the declaration stores it. Which
+// argument a payload stores is read off its variant's result
+// (docs/spec/30-adts-patterns.md section 9.4): with `Swap: A => One[B, A]`
+// the payload of One[u32, []u8] is the view. Both judgments paired a
+// parameter with the argument at its own place, found no borrow in that
+// instance, and a function returned it with a view of its own local.
+//
+// The first judgment goes on counting the argument at the parameter's own
+// place, so that nothing it refused is admitted: One[[]u8, u32] holds no
+// view in any value, and is storage to it as it was. The second lists
+// the paths of a value, which are the payloads the result gives.
+func TestBorrowStorageOfAMovedPayloadIsAsked(t *testing.T) {
+	tc, _ := checkIndexedSourceOf(t, `
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+Tri[A, B, C]: type =
+  | Turn: A => Tri[B, A, i64]
+  | Last: C
+
+Plain[A, B]: type =
+  | Hold: A
+`, `
+use: (a: One[u32, []u8], b: One[[]u8, u32], c: Tri[u8, []u8, i64], d: Tri[[]u8, u8, u32], e: Plain[[]u8, u32], f: Plain[u32, []u8]): i32 = 0
+main: (): i32 = 0
+`, false)
+	if errors := tc.Errors(); len(errors) != 0 {
+		t.Fatalf("the program was rejected: %v", errors)
+	}
+	u8 := tc.resolveInPackageScope(&ast.Identifier{Value: "u8"})
+	u32 := tc.resolveInPackageScope(&ast.Identifier{Value: "u32"})
+	i64 := tc.resolveInPackageScope(&ast.Identifier{Value: "i64"})
+	view := &ArrayType{ElementType: u8, IsSlice: true}
+	span := &ArrayType{ElementType: u8, IsSpan: true}
+	for _, c := range []struct {
+		name     string
+		instance *GenericType
+		stores   bool
+		paths    []BorrowPath
+	}{
+		{"a view in the payload the result gives", &GenericType{Name: "One", TypeArgs: []Type{u32, view}}, true, []BorrowPath{{Path: "$Swap"}}},
+		{"a span in the payload the result gives", &GenericType{Name: "One", TypeArgs: []Type{u32, span}}, true, []BorrowPath{{Path: "$Swap", Span: true}}},
+		{"a view at the parameter's own place", &GenericType{Name: "One", TypeArgs: []Type{view, u32}}, true, nil},
+		{"no borrow at either place", &GenericType{Name: "One", TypeArgs: []Type{u32, u8}}, false, nil},
+		// Turn names A second and fixes the third index.
+		{"three parameters, the payload the result gives", &GenericType{Name: "Tri", TypeArgs: []Type{u8, view, i64}}, true, []BorrowPath{{Path: "$Turn"}}},
+		{"three parameters, a view in the payload without a result", &GenericType{Name: "Tri", TypeArgs: []Type{u8, u8, view}}, true, []BorrowPath{{Path: "$Last"}}},
+		{"three parameters, no borrow", &GenericType{Name: "Tri", TypeArgs: []Type{u8, u8, i64}}, false, nil},
+		// Each parameter at its own place: as it was.
+		{"a view in a payload, in the declaration's order", &GenericType{Name: "Plain", TypeArgs: []Type{view, u32}}, true, []BorrowPath{{Path: "$Hold"}}},
+		{"a view that is a phantom", &GenericType{Name: "Plain", TypeArgs: []Type{u32, view}}, false, nil},
+	} {
+		if got := tc.Env().ContainsBorrowStorage(c.instance); got != c.stores {
+			t.Errorf("%s: %s stores a borrow: %v, want %v", c.name, c.instance, got, c.stores)
+		}
+		paths, complete := tc.Env().BorrowPaths(c.instance)
+		if !complete || !reflect.DeepEqual(paths, c.paths) {
+			t.Errorf("%s: the borrow paths of %s are %v (complete %v), want %v", c.name, c.instance, paths, complete, c.paths)
+		}
+	}
+}

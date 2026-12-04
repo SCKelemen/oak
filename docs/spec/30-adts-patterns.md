@@ -442,7 +442,13 @@ The payload is that type wherever it is written down for an instance:
   that is `E`, which the declaration's order takes for a phantom. The
   argument at the parameter's own place is held to the judgment too,
   since an instance that excludes the variant lays its payload out in
-  the declaration's order.
+  the declaration's order;
+- in the two judgments the borrow checker asks of a type, whether a
+  value of it holds a borrow and at which paths (`50-borrowing.md`):
+  a type argument is storage where the declaration stores it, and in
+  `One[u32, []u8]` the payload of `Swap` is the view. A value of that
+  instance may not be returned with a view of a local in it, nor be
+  stored where a borrow may not be (`OAK-B0109`).
 
 That the representation follows the typing is not a rule of this
 section. The typed program defines the meaning before a backend chooses
