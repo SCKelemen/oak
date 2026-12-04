@@ -308,7 +308,7 @@ var bodiesOfEveryKind = []struct {
 }{
 	{"a theorem", loopedWide0 + "holds0: theorem () {\n  r := wide0()\n  a := [r, r]\n  a[1] + 1 == 4294967338\n}\nmain: (): i32 = 42\n", false},
 	{"a quantifier", "holds0: theorem () {\n  forall (x: u8) {\n    r := x\n    r == x\n  }\n}\nmain: (): i32 = 42\n", false},
-	{"a method", loopedWide0 + "Side0: type = Left0 | Right0\nfn (s: Side0) weigh0(v: i64): i64 {\n  r := wide0()\n  a := [r, v]\n  a[1] + 1\n}\nmain: (): i32 {\n  s: Side0 = .Left0\n  q: i64 = 4294967337\n  s[weigh0](q) == 4294967338 ? 42 | 7\n}\n", false},
+	{"a method", loopedWide0 + "Side0: type = | Left0 | Right0\nfn (s: Side0) weigh0(v: i64) -> i64 {\n  r := wide0()\n  a := [r, v]\n  a[1] + 1\n}\nlw0: (q: i64): i64 {\n  s: Side0 = Side0.Left0\n  y: i64 = s.weigh0(q)\n  y\n}\nmain: (): i32 = lw0(4294967337) == 4294967338 ? 42 | 7\n", false},
 	{"a module", "module m0 {\n  wide1: (): i64 {\n    n: u32 = 0\n    while n < 1 {\n      n = n + 1\n    }\n    4294967337\n  }\n  pub keep: (v: i64): i64 {\n    r := wide1()\n    a := [r, v]\n    a[1] + 1\n  }\n}\nmain: (): i32 = m0.keep(4294967337) == 4294967338 ? 42 | 7\n", false},
 	{"an instance of a generic function", "id0[T]: (v: T): T {\n  r := v\n  a := [r, r]\n  a[1]\n}\nmain: (): i32 = id0[i64](4294967337) == 4294967337 ? 42 | 7\n", false},
 	{"a kernel", "bump0: (gid: u32, out: [*]u32): () (kernel) = {\n  r := gid\n  out[gid] = r + u32(1)\n}\nmain: (): i32 {\n  cells: [4]u32 = [4]u32{ 0, 0, 0, 0 }\n  bump0(u32(2), span(&cells))\n  cells[2] == u32(3) ? 42 | 1\n}\n", false},
