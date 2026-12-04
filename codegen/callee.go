@@ -54,9 +54,11 @@ import (
 // earlier arms cover (OAK-T0203, OAK-T0202); the arm is still part of
 // the program the emitter is handed, and is written, as code that never
 // runs. A call in it is read by its spelling (untypedBuiltin), which is
-// all there is of it: read as a declaration's, `u32(0)` in such an arm
-// was written as a call of the name, and the C compiler stopped on a
-// program that built before.
+// all there is of it, and is written as it was before the emitter read
+// bindings: as the builtin's where a case of the emitter takes it, and
+// as a call of the name where none does (writtenCallee). Read as a
+// declaration's, `u32(0)` in such an arm was written as a call of the
+// name, and the C compiler stopped on a program that built before.
 //
 // That second answer is for the arms the checker does not check, and for
 // nothing else. It goes when the checker types every arm (library request
@@ -123,6 +125,38 @@ func declaredCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 		return nil, false
 	}
 	if _, builtin := builtinCallee(call); builtin {
+		return nil, false
+	}
+	callee, named := call.Function.(*ast.Identifier)
+	return callee, named
+}
+
+// untypedCall reports a call that carries no binding: one in an arm the
+// checker does not check (builtinCallee).
+func untypedCall(call *ast.InvocationExpression) bool {
+	return call != nil && call.CheckedBinding == ast.CallUnresolved
+}
+
+// writtenCallee returns the name the emitter writes as the callee of a
+// call that no case of a builtin took: the name of a declaration
+// (declaredCallee), and the name of a call the checker did not type,
+// whatever it is spelled like.
+//
+// Nothing checked the second. An arm the checker does not check holds
+// what the parser accepts: a builtin's name with any number of arguments,
+// a float intrinsic whose operand has no recorded type, the name of a
+// primitive type under which a local holds a function. No case of the
+// emitter takes such a call, and the emitter has always written it as a
+// call of the name, which C looks up; beside a declaration of the name
+// the program built. Written as the name for what the emitter cannot
+// emit, `uint(5)` in such an arm beside a local `uint` that holds a
+// function stopped the C compiler on a program that built before. It
+// goes with the second answer of builtinCallee (library request D60).
+func writtenCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
+	if callee, declared := declaredCallee(call); declared {
+		return callee, true
+	}
+	if !untypedCall(call) {
 		return nil, false
 	}
 	callee, named := call.Function.(*ast.Identifier)

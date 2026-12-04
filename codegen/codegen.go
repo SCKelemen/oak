@@ -5647,7 +5647,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			// the bracketed signature, spelled from the extern prototype
 			// table exactly as a c.Fn call is.
 			cg.emitMessageSendCallee(signature)
-		} else if ident, ok := builtinCallee(e); ok {
+		} else if ident, ok := builtinCallee(e); ok && !untypedCall(e) {
 			// A builtin that none of the cases above took is one of the
 			// two that are a call of a runtime helper, or one the backend
 			// has no C for. Its name is the builtin's and is never looked
@@ -5663,12 +5663,16 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 				return
 			}
 			cg.output.WriteString(helper)
-		} else if ident, ok := declaredCallee(e); ok && cg.foreignFnLocals[ident.Value] != nil {
+		} else if ident, ok := writtenCallee(e); ok && cg.foreignFnLocals[ident.Value] != nil {
 			// A call through a foreign function pointer (docs/spec/92-ffi.md
 			// section 2.10): the opaque pointer cast to the annotated
 			// signature, spelled from the extern prototype table.
 			cg.emitForeignFunctionCallee(cg.foreignFnLocals[ident.Value], e.Function, tc)
-		} else if ident, ok := declaredCallee(e); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
+		} else if ident, ok := builtinCallee(e); ok && runtimeBuiltins[ident.Value] != "" {
+			// The same two in an arm the checker does not check, where the
+			// call has no binding and is read by its spelling.
+			cg.output.WriteString(runtimeBuiltins[ident.Value])
+		} else if ident, ok := writtenCallee(e); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
 			// Calls to program functions use the mangled C name; calls to
 			// extern bindings use Oak's declaration of the validated
 			// foreign symbol (docs/spec/92-ffi.md section 2.3). A local of the same name — a
