@@ -355,7 +355,15 @@ trap. The operands must share one of those types: `OAK-T0605` rejects a
 width or integer/float mismatch (there is no implicit promotion) and any
 operand the message could not print (records, views, strings — assert on a
 field or element, or use `assert` with a `Bool`). The interpreter evaluates
-both forms with the same message; the Lean extraction models them as the
+both forms with the same message: it names an operand as the type the
+checker recorded for the call reads it, so a `u64` of 2^63 or more is the
+unsigned number in a session as in the built program (until 2026-12-04 the
+interpreter named the 64 bits it holds, signed: `got -6` for
+18446744073709551610), and a `u128` is in decimal in the built program as
+in a session (until the same day a hosted build printed its two halves in
+hexadecimal, `got 0x0000000000000000fffffffffffffffa`;
+`docs/notes/library-language-requests-2026-11.md`, D64). The Lean
+extraction models them as the
 trap alone (`none` when the comparison fails), not the printed values. The
 `testing` prelude's `test_check_eq_*`/`test_check_ne_*` are the counterpart
 for property tests (`110-testing.md`): the failure keeps its invariant id as

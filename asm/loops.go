@@ -1059,7 +1059,7 @@ func (lo *oakLowering) readOnlyLoopHeader(expr ast.Expression) bool {
 		if callee := lo.functions[name.Value]; callee != nil {
 			return lo.pureCall(callee, map[string]bool{}, true)
 		}
-		return finiteApplicationBuiltin(name.Value, call)
+		return !lo.refinementCall(call) && finiteApplicationBuiltin(name.Value, call)
 	}, nil)
 }
 
@@ -4169,6 +4169,242 @@ func loopWitnessInputs(fn *Function, sig *ast.FunctionStatement) []map[string]ui
 	return inputs
 }
 
+// loopWitnessEdgeInputs are the witness inputs the grid does not hold. The
+// grid draws every scalar from one set of small non-negative values,
+// whatever its type, so on it a signed parameter is never negative and a
+// comparison with a constant of the body is taken one way only: a lane
+// that compared an i8 with -4 wrongly agreed with the Oak body on all of
+// it (docs/spec/94-assembler.md §9, "The inputs of a witness"). For each
+// integer parameter these are the edges of its type (all ones, the top
+// bit set and the value below it, the value below all ones) and the
+// integer constants the body and its callees hold, with their
+// neighbours, at the parameter's width; each stands in three inputs of
+// the grid in the parameter's place, the others as the grid has them.
+// A loop the value drives past the unrolling budget ends its run without
+// a verdict, as on the grid.
+func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[string]uint64) []map[string]uint64 {
+	if len(grid) == 0 {
+		return nil
+	}
+	// Three inputs of the grid to stand in: small values that differ.
+	var templates []map[string]uint64
+	for _, at := range []int{1, len(grid) / 3, 2 * len(grid) / 3} {
+		if at < len(grid) {
+			templates = append(templates, grid[at])
+		}
+	}
+	constants, _, _ := witnessConstants(fn, sig)
+	var inputs []map[string]uint64
+	seen := map[string]bool{}
+	for _, param := range sig.Parameters {
+		if param == nil || param.Name == nil {
+			continue
+		}
+		name := param.Name.Value
+		if _, inGrid := grid[0][name]; !inGrid {
+			continue // a span, a vector, or a composite: its leaves are the grid's
+		}
+		text := typeText(param.Type)
+		width, _, ok := contractBits(param.Type)
+		if !ok || width < 8 || text == "Bool" || text == "f32" || text == "f64" {
+			continue
+		}
+		m := mask(width)
+		values := []uint64{m, m - 1, m >> 1, m>>1 + 1}
+		for _, c := range constants {
+			values = append(values, uint64(c)&m, uint64(c-1)&m, uint64(c+1)&m)
+		}
+		for _, v := range values {
+			for _, template := range templates {
+				if template[name] == v {
+					continue
+				}
+				env := make(map[string]uint64, len(template))
+				for k, value := range template {
+					env[k] = value
+				}
+				env[name] = v
+				key := describeEnv(sortedNames(env), env)
+				if !seen[key] {
+					seen[key] = true
+					inputs = append(inputs, env)
+				}
+			}
+		}
+	}
+	return inputs
+}
+
+// witnessConstantLimit bounds the constants of a body the edge inputs are
+// made from.
+const witnessConstantLimit = 16
+
+// witnessConstants are the integer constants of the body and its callees
+// the edge inputs are made from: a literal, a negated one, and an
+// expression of literals folded. The ones a comparison or a pattern
+// reads come first, since they decide a branch on a value that may come
+// from a parameter, in the order of their value, nearest zero first;
+// then the others the same way, while the limit has room. dropped is how
+// many the limit left out and droppedCompared how many of those a
+// comparison reads, which a witnessed unit's line says.
+func witnessConstants(fn *Function, sig *ast.FunctionStatement) (constants []int64, dropped, droppedCompared int) {
+	deciding, other := map[int64]bool{}, map[int64]bool{}
+	var fold func(e ast.Expression) (int64, bool)
+	fold = func(e ast.Expression) (int64, bool) {
+		switch x := e.(type) {
+		case *ast.IntegerLiteral:
+			return x.Value, true
+		case *ast.PrefixExpression:
+			if v, ok := fold(x.Right); ok && x.Operator == "-" {
+				return -v, true
+			}
+		case *ast.InfixExpression:
+			l, lok := fold(x.Left)
+			r, rok := fold(x.Right)
+			if lok && rok {
+				switch x.Operator {
+				case "+":
+					return l + r, true
+				case "-":
+					return l - r, true
+				case "*":
+					return l * r, true
+				}
+			}
+		}
+		return 0, false
+	}
+	visit := func(body ast.Node) {
+		if body == nil {
+			return
+		}
+		walkASTNodes(body, func(n ast.Node) {
+			switch x := n.(type) {
+			case *ast.InfixExpression:
+				switch x.Operator {
+				case "==", "!=", "<", "<=", ">", ">=":
+					for _, side := range []ast.Expression{x.Left, x.Right} {
+						if v, ok := fold(side); ok {
+							deciding[v] = true
+						}
+					}
+				}
+			case *ast.LiteralPattern:
+				if v, ok := fold(x.Value); ok {
+					deciding[v] = true
+				}
+			}
+			if e, isExpr := n.(ast.Expression); isExpr {
+				if v, ok := fold(e); ok {
+					other[v] = true
+				}
+			}
+		})
+	}
+	// The body, then the callees it reaches: fn.Callees holds every
+	// function of the program, and the constants of one the body never
+	// calls say nothing of its branches.
+	reached := map[string]bool{}
+	pending := []ast.Node{}
+	if sig.Body != nil {
+		pending = append(pending, sig.Body)
+	}
+	for len(pending) > 0 {
+		body := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		visit(body)
+		walkASTNodes(body, func(n ast.Node) {
+			call, isCall := n.(*ast.InvocationExpression)
+			if !isCall {
+				return
+			}
+			ident, isIdent := call.Function.(*ast.Identifier)
+			if !isIdent || reached[ident.Value] {
+				return
+			}
+			if callee := fn.Callees[ident.Value]; callee != nil && callee.Body != nil {
+				reached[ident.Value] = true
+				pending = append(pending, callee.Body)
+			}
+		})
+	}
+	magnitude := func(v int64) uint64 {
+		if v < 0 {
+			return uint64(-v)
+		}
+		return uint64(v)
+	}
+	ordered := func(set map[int64]bool) []int64 {
+		values := make([]int64, 0, len(set))
+		for v := range set {
+			values = append(values, v)
+		}
+		sort.Slice(values, func(i, j int) bool {
+			if magnitude(values[i]) != magnitude(values[j]) {
+				return magnitude(values[i]) < magnitude(values[j])
+			}
+			return values[i] < values[j]
+		})
+		return values
+	}
+	for v := range deciding {
+		delete(other, v)
+	}
+	constants = append(ordered(deciding), ordered(other)...)
+	if len(constants) > witnessConstantLimit {
+		dropped = len(constants) - witnessConstantLimit
+		if len(deciding) > witnessConstantLimit {
+			droppedCompared = len(deciding) - witnessConstantLimit
+		}
+		constants = constants[:witnessConstantLimit]
+	}
+	return constants, dropped, droppedCompared
+}
+
+// witnessConstantsNote says, in a unit's verdict, that constants of its
+// body were not among the witness inputs.
+func witnessConstantsNote(fn *Function, sig *ast.FunctionStatement, lowering *oakLowering) string {
+	return witnessEdgesNote(lowering) + witnessUndrawnNote(fn, sig)
+}
+
+// witnessEdgesNote says how many of the agreeing inputs stand at an edge
+// of a parameter's type or at a constant of the body, and says so where
+// such inputs were made and none ran to an end (each drove a loop past
+// the unrolling budget, or trapped on both sides): the unit's agreement
+// is then the grid's alone. A unit with no integer parameter of its own
+// has no such inputs and no note.
+func witnessEdgesNote(lowering *oakLowering) string {
+	switch {
+	case lowering == nil || lowering.edgeWitnesses == 0:
+		return ""
+	case lowering.edgeWitnessesRan == 0:
+		return fmt.Sprintf(" (none of the %d at an edge or a constant of the body ran to an end)", lowering.edgeWitnesses)
+	}
+	return fmt.Sprintf(" (%d of them at an edge or a constant of the body)", lowering.edgeWitnessesRan)
+}
+
+func witnessUndrawnNote(fn *Function, sig *ast.FunctionStatement) string {
+	_, dropped, compared := witnessConstants(fn, sig)
+	switch {
+	case compared > 0:
+		// The ones that decide a branch did not all fit: the weaker line.
+		return fmt.Sprintf("; %d constants of the body were not drawn, %d of them compared", dropped, compared)
+	case dropped > 0:
+		return fmt.Sprintf("; %d constants of the body were not drawn", dropped)
+	}
+	return ""
+}
+
+// sortedNames are an input's names in order.
+func sortedNames(env map[string]uint64) []string {
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // coupling is one Oak loop variable paired with a register: r = a*x + b.
 type coupling struct {
 	event int // event index
@@ -4467,7 +4703,21 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	// unit functions. The induction can still prove a loop independently.
 	work := 0
 	started := time.Now()
-	for _, env := range loopWitnessInputs(fn, sig) {
+	// The grid first, as before, then the inputs at the edges of each
+	// parameter's type and at the body's own constants
+	// (loopWitnessEdgeInputs), under an allowance of their own: a body
+	// that spends the grid's on a few inputs still runs its edges.
+	inputs := loopWitnessInputs(fn, sig)
+	edgesFrom := len(inputs)
+	inputs = append(inputs, loopWitnessEdgeInputs(fn, sig, inputs)...)
+	allowance := witnessWorkBudget
+	lowering.edgeWitnesses = len(inputs) - edgesFrom
+	lowering.edgeWitnessesRan = 0
+	for at := 0; at < len(inputs); at++ {
+		env := inputs[at]
+		if at == edgesFrom {
+			allowance = work + witnessWorkBudget
+		}
 		if !lowering.inDomain(env) {
 			continue // a union tag outside its variants: not a well-typed input
 		}
@@ -4475,7 +4725,11 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 		// their number: a body whose callees unroll their loops on every
 		// input (add_bits spent three minutes here) stops after a few,
 		// a cheap body runs every input.
-		if work > witnessWorkBudget {
+		if work > allowance {
+			if at < edgesFrom {
+				at = edgesFrom - 1 // on to the edges
+				continue
+			}
 			break
 		}
 		inputStarted := time.Now()
@@ -4548,6 +4802,9 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in package global %s: asm leaves %d, Oak leaves %d", fn.Name, describeEnv(names, env), cell, got, want)}, true
 		}
 		checked++
+		if at >= edgesFrom {
+			lowering.edgeWitnessesRan++
+		}
 	}
 	if os.Getenv("OAK_VERIFY_TRACE") != "" {
 		fmt.Fprintf(os.Stderr, "verify %s: the witness pass (%d inputs, %d work) took %s\n", fn.Name, checked, work, time.Since(started).Round(time.Millisecond))
@@ -4606,7 +4863,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		if checked == 0 {
 			return trusted(reason + ", no completed witness")
 		}
-		return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on %d concrete inputs (evidence, not proof: %s)", fn.Name, checked, reason)}
+		return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on %d concrete inputs%s (evidence, not proof: %s)", fn.Name, checked, witnessConstantsNote(fn, sig, lowering), reason)}
 	}
 	reachSymbol := func(k int) *term { return paramTerm(fmt.Sprintf("reach#%d", k+1), 1) }
 	widthOfName := func(name string) int {
@@ -5891,7 +6148,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		}
 		loopsNote = fmt.Sprintf("%d %s coupled inductively", len(oakLoops), shape)
 	}
-	witnessNote := fmt.Sprintf(", %d concrete inputs agree", checked)
+	witnessNote := fmt.Sprintf(", %d concrete inputs agree%s", checked, witnessConstantsNote(fn, sig, lowering))
 	if asmTerm == nil {
 		witnessNote = ""
 	}

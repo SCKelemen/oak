@@ -1,0 +1,27 @@
+// A slice in the body of a function literal is lowered as it is in the
+// body of a function (docs/spec/90-backend.md section 6a). Found after
+// the review: the lowering did not enter a literal's body, and the C
+// backend has no form for a slice it is not handed lowered: it wrote a
+// comment where the slice stood (`i32 s = /* TODO ... */ ;`), `oak vet`
+// accepted the program and every build stopped in the C compiler, where
+// the same body in a function builds.
+// finding: library-language-requests-2026-11 D63
+// roadmap: A13
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/slice__local.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+middle: (seed: i64): i64 {
+  g := fn(q: i64): i64 {
+    a: [4]u8 = [1, 2, 3, 4]
+    s := a[1:3]
+    i64(s[0]) + i64(len(s)) + q
+  }
+  g(seed)
+}
+
+gives: theorem () { middle(38) == 42 }
+
+main: (): i32 = i32_trunc_i64(middle(38))

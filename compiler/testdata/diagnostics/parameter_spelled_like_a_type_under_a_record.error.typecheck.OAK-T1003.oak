@@ -1,0 +1,8 @@
+Box[Q]: type = struct { v: Q }
+Plain[u8, B]: type =
+  | Hold: Box[u8]
+  | Other: B
+main: (): i32 = {
+  r: Plain[u16, u32] = .Hold(Box { v: 300 })
+  0
+}

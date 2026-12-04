@@ -74,7 +74,7 @@ argument, a return, an array element). They are asserted by
 | `OAK-T0902` | A type stores itself by value, directly or through the types it stores, and so has no finite size (`40-records.md` §13a). For the compiled lanes: a type declared as its own name, `X: type = X`, which a command that generates no code keeps (`90-backend.md` §5). |
 | `OAK-T1001` | A name has no binding in scope. The label of a uniform call that finds no function is one: `v.norm()` names `norm` as the plain call `norm(v)` does (`10-syntax.md` §13). For the compiled lanes: the name of a type where a value is evaluated or assigned, which a command that generates no code takes as it did (`90-backend.md` §5b). |
 | `OAK-T1002` | A type position names no type. For the compiled lanes: the name of a value where a type is written, which a command that generates no code reads as the type of the value (`90-backend.md` §5b). |
-| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). The rule is the same in a function that holds an early return, whose lowering spells bindings apart (`10-syntax.md` §2e). |
+| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). A type parameter of a sum type that is spelled like a type in scope repeats one where a payload applies a record template to it, since the record's instance is named by its arguments' spelling and the parameter cannot be told from the type there (`20-types.md` §11.0b). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). The rule is the same in a function that holds an early return, whose lowering spells bindings apart (`10-syntax.md` §2e). |
 | `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is, and a type, a constant or another declaration's parameter where a view or a span takes its region (`20-types.md` §11.0a). |
 | `OAK-T1101` | A value's type is not the type its position requires: a binding, an argument, a return, an assignment, a match arm, an element, an index, a field of a literal, a literal pattern. |
 | `OAK-T1102` | A condition (`if`, `while`, `c ? a \| b`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
@@ -1181,6 +1181,16 @@ build` and `oak run`, after `oak vet` had accepted the program. It is an
 internal error of the inlining phase now (§13.1), and the report holds the
 first of the errors as the program reads them.
 
+A second had the same form one stage later. A build removes identity
+operators from the checked program and checks the result once more
+(`90-backend.md` §16a). A program that this check refuses was accepted by
+the first, so the rewrite is wrong and the program is not. It was printed
+as `optimizer failed`, with the checker's diagnostic about text the
+program did not write (`literal -1 does not fit in type u8` for `-(0 +
+1)`), from `oak build`, `oak build --native` and `oak run`, after `oak
+vet` had accepted the program. It is an internal error of the
+optimization phase now (§13.2).
+
 ### 13.1 A compiler panic (`OAK-I0001`)
 
 An invariant the compiler does not check shows up as a panic in its
@@ -1224,6 +1234,39 @@ reports it the same way (`internal/ice`, `internal/cliapp`):
 detects and reports as a diagnostic. The boundary is in the commands: a
 program that calls the compiler's packages directly sees their panics.
 
+### 13.2 A rewritten program that the second check does not confirm
+
+The check a build makes of the program its rewrites left
+(`90-backend.md` §16a) can fail in two ways, and each is the compiler's:
+the checker refuses the rewritten program, or it gives an expression of a
+rewritten declaration another type than the first check gave it. Either
+is reported as §13.1 says, in the optimization phase, and `<what failed>`
+is one of:
+
+```text
+the optimizer rewrote the program into one that the type checker refuses, and the program as written is accepted: <rewrites> in <declaration>, refused at <place> with <code>
+the optimizer rewrote the program into one that the type checker types otherwise, and the program as written is accepted: <rewrites> in <declaration>, the expression at <place> was checked as <type> and is <type> in the rewritten program
+```
+
+- `<rewrites>` are the transforms and their rules, as the optimization
+  report names them: `source.canonical.integer.v1 (add-zero, mul-one)`.
+- `<declaration>` is the declaration that was rewritten and holds the
+  place, by the name the program gave it. Where the place is in no
+  rewritten declaration, the first three of them are named.
+- `<place>` is where the program reads it: the file, where the source has
+  one, the line and the column.
+- `<code>` is the code of the first diagnostic of the check, and ` (and N
+  more)` follows when there are more. The words of that diagnostic are
+  not printed: they are about the rewritten text, which the program does
+  not hold.
+
+No program of the regression corpus, of the result differential or of
+the table of rewrites reaches this report: the two suites fail a build
+that ends on an internal error whatever their recorded files say
+(`regressions/differential_run_test.go`), and
+`TestNoRowOfTheRewriteTableReachesTheOptimizersFailure` holds the table.
+`oak vet` makes no rewrite and cannot reach it.
+
 ## 14. Design test
 
 For every new checker feature ask:
@@ -1239,6 +1282,108 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-04: a rewrite keeps the type of what it leaves
+
+A build removes identity operators after the check and kept the operand
+beside the zero or the one whenever the two had one width. The guard of
+2026-12-03 left a literal operand under its operator and no other. Three
+more kinds of operand have their type from what the rewrite removed, or
+from the position of the operator, and `oak build`, `oak build --native`
+and `oak run` refused, under `optimizer failed`, programs that `oak vet`
+accepts (requests note, D57). No code is new and none is renumbered: the
+programs build, and what was printed as `optimizer failed` is the
+compiler's own failure.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; `OAK-T0603` or `OAK-T1101` in a build, under `optimizer failed` | accepted | An identity operator whose other operand is refined: `q := s + 0`, `q := s * 1` or `q := s << 0` with `s: Small`, followed by `q = 9` or `q = q + 5`. The operator reads the operand at its base (`20-types.md` §12), so `q` is a base value; the rewrite left `q := s`, a refined binding. |
+| accepted by `oak vet`; `OAK-T1101` in a build, under `optimizer failed` | accepted | An identity operator between a fixed-width zero or one and a machine-sized operand: `q := i32(0) + n` with `n: int`, `u32(0) + n` with `n: uint`, `u64(1) * n` with `n: uptr`, where `q` or the operator then stands where the fixed-width type is expected. The rewrite compared widths and left `q := n`. |
+| accepted by `oak vet`; `OAK-T0000` in a build, under `optimizer failed` | accepted | An identity operator whose other operand is a conditional that the zero or the one types, over arms of two types: `u32(0) + (c ? a \| b)` with `a: u8` and `b: u32`, or with a refined and a base name. The conditional is a `u32` because each arm is held to one (`20-types.md` §3.1); standing alone it is no value. |
+| `optimizer failed`, with the diagnostics of the checker | `OAK-I0001`, in the optimization phase | Any program that the check of the rewritten program refuses, or types otherwise than the first check (§13.2). No program of the tree reaches it. |
+| accepted by `oak vet`; `OAK-I0001` in a build, in the inlining phase ("the source inliner changed a type at the boundary of a call") | accepted | A call of a small helper with an integer literal for a parameter of a fixed-width type whose name the program also gives a refinement: `h(3)` for `h: (k: u8): u16` under `u8: type = u16 where value > 5`. The expansion wrote the literal as `u8(3)`, the construction of the refinement, where the parameter is the builtin `u8`. The same where the helper's body constructs the refinement from its parameter (`f: (x: u8): u8 = u8(x)` under `u8: type = byte where value > 5`): `f(200)` is 200, and `f(3)` stops in the trap of the construction. |
+| accepted by `oak vet`; `OAK-I0001` in a build, in the inlining phase ("the source inliner expanded a call into code that the type checker refuses") | accepted | A call of a small helper whose value nothing reads and whose tail takes its type from the declared result: `_ = one()` for `one: (): u64 = 4294967295`, for a tail `^3` at an unsigned type, `1 << 40` at `u64`, or a conditional of such literals. The same for a call that is a statement of its own, and for a tail that is an array of such literals. The expansion put the tail where nothing types it. The tail initializes a temporary of the declared result, and where the result is no scalar the call stays (`90-backend.md` §12). |
+
+An identity whose other operand is a conditional of integers is left as
+the program wrote it whatever its arms are, and so is one whose operand
+has another type than the operator's (`90-backend.md` §16a).
+
+One program changes its value and no diagnostic. An identity whose zero
+or one is the construction of a refinement that the program names like a
+builtin type, `x + u8(0)` under `u8: type = u16 where value > 5`, stops
+in a trap on every lane, as the language says of a construction outside
+its predicate (`20-types.md` §12). A build removed the operand by the
+spelling of its callee, and the built program had the value of `x`,
+where `oak prove --solver go` says that the body traps.
+
+### 2026-12-04: a type parameter is read by its scope
+
+A type parameter spelled like a builtin type, or like a type the program
+declares, is the parameter inside its declaration (`20-types.md` §11.0b).
+Three judgments read it by its spelling and looked at no argument of an
+instance; a generic function's signature, and its body where it has a
+constraint, were read that way too (requests note, D59). No code is new.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-B0109` | A value of a sum type whose payload names such a parameter, at an argument that holds a borrow, where a borrow may not go: returned from the function that owns what it is of, stored in an aggregate without a proven lifetime, read through a parameter. `Plain[[]u16, u32]` with `Plain[u8, B]: type = \| Hold: u8`. It was built, and read through a view of a frame that had returned. |
+| accepted | `OAK-T0602` | Storage declared without a value of such a sum type whose first variant's payload is the parameter, at a refinement that zero does not satisfy: `r: Plain[Pos, u32]`. Every lane held a `Pos` that is 0. |
+| accepted | `OAK-T0801` | The same storage at a function type, `r: Plain[(u32) -> u32, u32]`, in a function and in a binding of the package. The built program called a function that is no function. |
+| `OAK-R0305`, `OAK-T0901` | accepted | A generic function whose signature applies a generic record to its parameter, the parameter spelled `int`, `uint`, `ptr`, `uptr` or `string` (`OAK-R0305`: the record at the builtin type has no layout) or `any` or `never` (`OAK-T0901`): `wrap[int]: (x: int): Box[int]`. The same text under another name was accepted. |
+| accepted | `OAK-T1003` | A sum type whose payload applies a record template, at any depth, to a parameter of the sum type that is spelled like a type in scope: `Hold: Box[u8]` in `Plain[u8, B]`. A record's instance is named by the spelling of its arguments, so the record over the parameter is the record at that type, and the payload held what that holds whatever the argument of an instance was: a function returned `Plain[[]u16, u32]` with a view of its own local in the record, and every lane built it. The parameter alone, an array, a view, a span, a function type and a generic sum type over it are accepted under the same name. |
+| `OAK-T0103`, `OAK-T1101`, `OAK-T1104` | accepted | A generic function with a constraint whose parameter is spelled like a builtin type, `area[u8: HasSide]: (s: u8): Area = Area { n: s.side * s.side }`: its body is checked once against the constraint, and was checked with the byte in the parameter's place. |
+
+### 2026-12-04: an arm does not narrow a name that its body may change
+
+Inside a constructor arm the name a match inspects is read as that
+constructor (`30-adts-patterns.md` §8). The narrowing was kept whatever
+the body did to the name (requests note, D61). An arm whose body assigns
+the name, stores through it or takes its address, or calls a function
+where the name is a binding of the package, does not narrow it, and a
+binding that took the narrowing with its value (`p := o`) is held to the
+same rule in its own scope. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted; the built program trapped | `OAK-T0201` | A match on the name, after the body of the enclosing arm gave it another value, that has no arm for the constructor it was given: `o ? .Some(k) => { o = .None; o ? .Some(j) => j + 2 }`. |
+| a warning `OAK-T0203` on the arm that is taken | accepted, with no warning | The same match with every arm written. |
+| accepted | `OAK-T0201` | A match that leaves an arm out in a body that assigns the name after it, or assigns it the constructor it had: the finer rule that would admit it is not settled (`30-adts-patterns.md` §8). |
+
+`OAK-T0201` for such a match says why the name is not narrowed: that the
+arm around the match matched it as the constructor, that it is not read
+as that constructor there, and the line and column where it is given
+another value, with a label at that place; for a name that a call may
+assign it says so. Without it "uncovered case: .None" reads as the
+compiler's mistake to an author who wrote the one arm the arm around
+left possible.
+
+### 2026-12-04: the body of an arm that a match rules out is checked
+
+An arm that earlier arms cover (`OAK-T0202`), or that the scrutinee's
+refinement makes impossible (`OAK-T0203`), is semantically `never` and
+stays out of the type of its match. Its body is an expression of the
+program all the same, which every lane writes, and the checker left it
+unread (requests note, D60). It is checked as the body of any other arm
+(`35-pattern-analysis.md` §7.1). No code is new and none is renumbered;
+the two warnings stay. Every row but the last is a program that `oak vet`
+accepted, with the warning, and that is refused with the code the same
+body has in an arm that counts.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; the C compiler stopped in every build | `OAK-T1001`, `OAK-T1201`, `OAK-T1103`, `OAK-T0201`, `OAK-M0401` and the other codes of the type checker, in the `typecheck` phase | The body of an arm that is ruled out names what nothing declares, calls a function with the wrong arguments, joins operands no operator takes, holds a match that is not exhaustive or a `try` in a function that does not propagate. |
+| accepted by `oak vet`; the C compiler stopped in every build | `OAK-T0000`, `OAK-T1101`, `OAK-B0111` | In such an arm: a store through a read-only view, a view handed to a parameter that is a span, a buffer handed back twice. The borrow rules that the type checker's own records carry were not applied to a body it had not read. |
+| accepted and built | `OAK-T1101` | The body of such an arm has another type than its match, where C converts one to the other: a `u64` for a `u32`. |
+| accepted and built | `OAK-B0109` | A block in such an arm whose value borrows what the block declares (`50-borrowing.md`). The view was read after the block had ended. |
+| accepted by `oak vet`; the C compiler stopped in every build | accepted, built | A well-typed body in such an arm that the checker's records give its form: a member of a library (`arm64.rev32(k)`), the construction of a refinement (`Above(k)`), a call of a generic function. |
+
+An operator in such an arm was written as C's operator. The arm was taken
+where the scrutinee was assigned after an enclosing arm narrowed it, which
+the narrowing did not see (the entry above), and there a division by zero
+was undefined behavior in the built program (0 at `--opt 0`, 1 at
+`--opt 1` and `2`, a trap natively), where it traps in an arm that counts.
+It is the checked division now, and traps on every lane. The same arm is
+where the view of the row above was read past its block.
 
 ### 2026-12-04: a template declared in a body is read by no stage
 
@@ -1277,6 +1422,7 @@ declares a function (`90-backend.md` §9). The function around a generic
 function that a body declares has a Lean extraction and is a WebAssembly
 module, where each emitter refused the statement (`95-extraction.md` §4,
 `91-wasm.md` §2.2).
+
 ### 2026-12-04: an instance is laid out by its results
 
 | Was | Is | Condition |

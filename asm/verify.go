@@ -5922,6 +5922,11 @@ type oakLowering struct {
 	// in the subset is inlined (inlineCall). Nil outside the theorem decider.
 	functions map[string]*ast.FunctionStatement
 	inlining  map[string]bool // callees on the inlining stack, against recursion
+	// edgeWitnesses is how many witness inputs of a loop proof stand at
+	// an edge of a parameter's type or at a constant of the body
+	// (loopWitnessEdgeInputs), and edgeWitnessesRan how many of them ran
+	// to an end and agreed: what the unit's line says of them.
+	edgeWitnesses, edgeWitnessesRan int
 	// guards are the program's refinements (Guard); a construction lowers
 	// to its argument with the predicate as a trap obligation. Nil outside
 	// the theorem decider.
@@ -6257,6 +6262,12 @@ func (lo *oakLowering) namedType(name string) (*oakType, bool) {
 		return typ, true
 	}
 	if adt, isADT := lo.adts[name]; isADT {
+		if adt.Refinement != nil {
+			// A refinement is its base, not a sum type of one variant;
+			// oakTypeOf reads it by its guard where the decider handed
+			// one over, and nothing else models it.
+			return nil, false
+		}
 		typ := &oakType{kind: oakADT, name: name}
 		for i, variant := range adt.Variants {
 			v := oakVariant{name: variant.Name.Value, tag: int64(i), excluded: variant.Excluded}
@@ -9819,7 +9830,7 @@ func (lo *oakLowering) constantIndexValue(expr ast.Expression) (int64, bool) {
 			}
 		}
 	case *ast.InvocationExpression:
-		if ident, isIdent := e.Function.(*ast.Identifier); isIdent && len(e.Arguments) == 1 {
+		if ident, isIdent := e.Function.(*ast.Identifier); isIdent && len(e.Arguments) == 1 && !lo.refinementCall(e) {
 			switch ident.Value {
 			case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 				return lo.constantIndexValue(e.Arguments[0])
@@ -11077,6 +11088,11 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		if !isIdent || len(e.Arguments) != 1 {
 			return nil, "a call", false
 		}
+		if lo.refinementCall(e) {
+			// One the guards above did not take: it is not a primitive's
+			// constructor, whatever it is called.
+			return nil, fmt.Sprintf("a construction of %s", ident.Value), false
+		}
 		target := ""
 		switch ident.Value {
 		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
@@ -11924,6 +11940,18 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 				// when this call has exactly one scalar argument.
 				return contractBits(callee.ReturnType)
 			}
+			// A construction of a refinement has its base's width, whatever
+			// the refinement is called: `u8: type = u32 where value > 5`
+			// makes `u8(x)` a u32, and read by its spelling the call was 8
+			// bits wide where lower gave it the base's value. The checker
+			// marks the call; one it marks that has no guard here has no
+			// contract.
+			if guard, isGuard := lo.guards[ident.Value]; isGuard && len(e.Arguments) == 1 {
+				return contractBits(guard.Base)
+			}
+			if lo.refinementCall(e) {
+				return 0, false, false
+			}
 			if target, op, _, isConv := typechecker.ConversionParts(ident.Value); isConv {
 				if op == "checked" {
 					return 0, false, false // a Result[target, Overflow] (checkedValue)
@@ -11963,6 +11991,25 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		}
 	}
 	return 0, false, false
+}
+
+// refinementCall reports a construction of a refinement: a call the
+// checker marked as one, or one whose name is among the program's
+// refinements where the decider handed them over (guards). Such a call is
+// never read by its spelling: a refinement may carry a primitive's name.
+func (lo *oakLowering) refinementCall(call *ast.InvocationExpression) bool {
+	if call.CheckedBinding == ast.CallRefinement {
+		return true
+	}
+	ident, isIdent := call.Function.(*ast.Identifier)
+	if !isIdent || lo == nil {
+		return false
+	}
+	if _, isFunction := lo.functions[ident.Value]; isFunction {
+		return false
+	}
+	_, isGuard := lo.guards[ident.Value]
+	return isGuard
 }
 
 // boolConditional recognizes the two-armed Bool match the front end
@@ -14325,6 +14372,9 @@ func (lo *oakLowering) checkedForm(e *ast.InvocationExpression) (name, result st
 		return "", "", false
 	}
 	if _, isFunction := lo.functions[ident.Value]; isFunction {
+		return "", "", false
+	}
+	if lo.refinementCall(e) {
 		return "", "", false
 	}
 	if prim, op, _, isArithmetic := typechecker.ArithmeticParts(ident.Value); isArithmetic && op == "checked" && len(e.Arguments) == 2 {

@@ -789,6 +789,15 @@ func (f recordField) mentionsFloat() bool {
 // adtLayoutOf places a tagged union as a synthetic record: the u32 tag,
 // then every payload at the union's offset (semir.TaggedUnionLayout).
 func (g *generator) adtLayoutOf(name string, adt *ast.ADTType) (*recordLayout, error) {
+	if adt.Refinement != nil {
+		// A refinement is its base (docs/spec/20-types.md section 12): a
+		// scalar the C backend passes in one register. Its declaration
+		// has the shape of a sum type of one variant, and laid out as
+		// one it was a tag and a payload in two registers: a unit took
+		// its next parameter from the register after, where nothing was
+		// passed.
+		return nil, unsupported("a value of the refinement %s", name)
+	}
 	if len(adt.TypeParams) > 0 {
 		return nil, unsupported("the generic type %s", name)
 	}
@@ -2469,6 +2478,9 @@ func (lane Lane) machineOptIRRegionGlobals() map[optir.RegionID]machine.OptIRReg
 // constant globals (docs/spec/90-backend.md §8a); tc is the checker that
 // typed the program.
 func Compile(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
+	if name := asm.NativePrimitiveRefinement(fn, functions, adts); name != "" {
+		return nil, unsupported("the refinement %s shadows a native primitive", name)
+	}
 	group := standaloneSiblingTargets(fn, functions)
 	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, "")
 	if err == nil {
@@ -3250,8 +3262,14 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		}
 	}
 	if g.hasCalls {
+		// x0 is the result's register where the result is an integer; a
+		// function with a float or a vector result returns in v0, and a
+		// call in it writes x0 as an argument like any other: left out
+		// of the clobbers, `movz w0, #16` before `bl` was a write to an
+		// undeclared register and the lane's own check refused the body.
+		integerResult := g.result != nil && !g.result.isFloat && !g.result.isVec
 		for r := regIndex; r <= 7; r++ {
-			if !(g.result != nil && r == 0) {
+			if !(integerResult && r == 0) {
 				out.Clobbers = append(out.Clobbers, xr(r))
 			}
 		}
@@ -6346,7 +6364,16 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 			}
 			return scalar{}, unsupported("arithmetic on %s", name)
 		}
-		// A literal-only expression carries no record: the context types it.
+		// A literal-only expression carries no record: the context types
+		// it, as it types a literal. Beside a typed operand a literal-only
+		// one takes that operand's type (typechecker.checkInfixExpression):
+		// `7 | x` over a u64 `x` is a u64, where the left operand's own
+		// reading made it an i32.
+		if literalOnly(e.Left) && !literalOnly(e.Right) {
+			if right, err := g.typeOf(e.Right, hint); err == nil {
+				return right, nil
+			}
+		}
 		left, err := g.typeOf(e.Left, hint)
 		if err == nil {
 			return left, nil
@@ -6461,14 +6488,18 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		}
 		return scalar{}, unsupported("a call to %s", ident.Value)
 	case *ast.MatchExpression:
-		whenTrue, _, ok := boolConditional(e)
-		if !ok {
-			if len(e.Arms) == 0 {
-				return scalar{}, unsupported("a match without arms")
-			}
-			return g.typeOf(e.Arms[0].Body, hint)
+		if len(e.Arms) == 0 {
+			return scalar{}, unsupported("a match without arms")
 		}
-		return g.typeOf(whenTrue, hint)
+		first := e.Arms[0].Body
+		if whenTrue, _, ok := boolConditional(e); ok {
+			first = whenTrue
+		}
+		typ, err := g.typeOf(first, hint)
+		if err != nil {
+			return scalar{}, err
+		}
+		return g.joinArmTypes(e, first, typ, hint)
 	case *ast.BlockExpression:
 		if r := e.Result(); r != nil {
 			return g.typeOf(r, hint)
@@ -6476,6 +6507,45 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		return scalar{}, unsupported("a block without a result")
 	}
 	return scalar{}, unsupported("%T", expr)
+}
+
+// joinArmTypes is the type of a conditional whose first arm has the type
+// typ: the type every arm widens into (docs/spec/20-types.md section
+// 11.1). The arms of `c ? n | x` with an i32 `n` and an i64 `x` are an
+// i64: read at the first arm's type the conditional cut `x` to 32 bits
+// and extended what was left. A literal takes the type of the arms beside
+// it, and an arm with no type of its own (one that leaves the function)
+// has no say. Arms neither of which widens into the other are outside the
+// subset.
+func (g *generator) joinArmTypes(match *ast.MatchExpression, first ast.Expression, typ scalar, hint *scalar) (scalar, error) {
+	literal := func(arm ast.Expression) bool {
+		if prefix, isPrefix := arm.(*ast.PrefixExpression); isPrefix {
+			arm = prefix.Right
+		}
+		_, isLiteral := arm.(*ast.IntegerLiteral)
+		return isLiteral
+	}
+	settled := !literal(first)
+	for _, arm := range match.Arms {
+		if arm == nil || arm.Body == nil || arm.Body == first || literal(arm.Body) {
+			continue
+		}
+		other, err := g.typeOf(arm.Body, hint)
+		if err != nil {
+			continue
+		}
+		switch {
+		case other == typ, other.bits == typ.bits && other.signed == typ.signed && other.isBool == typ.isBool &&
+			other.isFloat == typ.isFloat && other.isVec == typ.isVec && other.lanes == typ.lanes && other.laneFloat == typ.laneFloat:
+		case !settled, implicitlyWidens(typ, other), floatWidens(typ, other):
+			typ = other
+		case implicitlyWidens(other, typ), floatWidens(other, typ):
+		default:
+			return scalar{}, unsupported("a conditional whose arms are %s and %s", typ.name, other.name)
+		}
+		settled = true
+	}
+	return typ, nil
 }
 
 // ---- the body -------------------------------------------------------------
@@ -7164,7 +7234,7 @@ func (g *generator) conditionBranch(expr ast.Expression, target string, jumpIfFa
 				if leftOK && !rightOK {
 					// A named constant, or a folded conversion: the compare
 					// immediate, as a literal's.
-					if c, isConst := g.constantOperand(infix.Right, operand); isConst {
+					if c, isConst := g.constantOperand(infix.Right, operand); isConst && !narrowNegative(c, operand) {
 						if immediate, encodable := g.addSubImmediate(c); encodable {
 							right, rightOK = immediate, true
 						}
@@ -7452,11 +7522,11 @@ func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 			return r, nil
 		}
 		if target, isConv := scalars[ident.Value]; isConv && len(e.Arguments) == 1 && ident.Value != "byte" {
-			return g.convert(e.Arguments[0], target, "")
+			return g.convert(e.Arguments[0], target, "", nil)
 		}
-		if targetName, op, _, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
+		if targetName, op, sourceName, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
 			// The {target}_{op}_{source} family typeOf admitted.
-			return g.convert(e.Arguments[0], scalars[targetName], op)
+			return g.convert(e.Arguments[0], scalars[targetName], op, namedSource(sourceName))
 		}
 		if typechecker.FloatIntrinsicName(ident.Value) {
 			if _, shadowed := g.functions[ident.Value]; !shadowed {
@@ -8248,6 +8318,9 @@ func (g *generator) sourceOperand(expr ast.Expression, typ scalar, mnemonic stri
 	if v, isConst := g.constantOperand(expr, typ); isConst {
 		switch mnemonic {
 		case "add", "sub", "cmp":
+			if mnemonic == "cmp" && narrowNegative(v, typ) {
+				break // compared as the register holds it: see narrowNegative
+			}
 			if immediate, encodable := g.addSubImmediate(v); encodable {
 				return immediate, -1, false, nil
 			}
@@ -8335,6 +8408,17 @@ func (g *generator) addSubImmediate(value uint64) (asm.Immediate, bool) {
 		return asm.Immediate{Value: int64(value >> 12), Shift: 12}, true
 	}
 	return asm.Immediate{}, false
+}
+
+// narrowNegative reports a constant of a signed type narrower than its
+// register that is negative: constantOperand gives its bits at the
+// type's width, 252 for an i8 -4, and the register holds the value
+// extended by its sign (constant, normalize), 0xfffffffc. A sum or a
+// difference is normalized after it, so the bits serve as its immediate;
+// a comparison reads the register as it is, and against the bits as an
+// immediate `-4 == -4` was false.
+func narrowNegative(v uint64, typ scalar) bool {
+	return typ.signed && typ.bits < 32 && typ.bits > 0 && v>>uint(typ.bits-1)&1 == 1
 }
 
 // constantOperand reads a constant expression's value at a type: a
@@ -8629,8 +8713,8 @@ func isArrangement(vec string) bool {
 func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 	left, errL := g.typeOf(e.Left, nil)
 	right, errR := g.typeOf(e.Right, nil)
-	leftTyped := errL == nil && !isLiteral(e.Left)
-	rightTyped := errR == nil && !isLiteral(e.Right)
+	leftTyped := errL == nil && !isLiteral(e.Left) && !literalOnly(e.Left)
+	rightTyped := errR == nil && !isLiteral(e.Right) && !literalOnly(e.Right)
 	switch {
 	case leftTyped && rightTyped && (implicitlyWidens(left, right) || floatWidens(left, right)):
 		return right, nil
@@ -8640,6 +8724,24 @@ func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 		return right, nil
 	}
 	return g.typeOf(e.Left, nil)
+}
+
+// literalOnly reports an integer expression built from literals alone, as
+// the checker reads one (typechecker.literalOnlyWalk): it has no type of
+// its own and takes its context's.
+func literalOnly(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return true
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "+") && literalOnly(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			return literalOnly(e.Left) && literalOnly(e.Right)
+		}
+	}
+	return false
 }
 
 func isLiteral(expr ast.Expression) bool {
@@ -8814,12 +8916,31 @@ func (g *generator) prefix(e *ast.PrefixExpression, typ scalar) (int, error) {
 	return 0, unsupported("prefix operator %s", e.Operator)
 }
 
+// namedSource is the type a named conversion states for its operand, nil
+// where the lane does not place it.
+func namedSource(name string) *scalar {
+	if s, placed := scalars[name]; placed {
+		return &s
+	}
+	return nil
+}
+
 // convert lowers `T(x)`: the operand's bits at the new width — a widening
 // of a signed operand sign-extends, everything else truncates or zero-fills.
-func (g *generator) convert(operand ast.Expression, target scalar, op string) (int, error) {
+//
+// A named conversion `{T}_{row}_{S}` states its operand's type, and the
+// checker types the operand by it (docs/spec/20-types.md §11.3.4): named
+// is S, and the operand is lowered at it. Read by the target instead, an
+// integer literal under a float target had no integer type to take and
+// was an i32: `f32_round_u64(18446744073709551614)` converted the low 32
+// bits as signed, -2.0.
+func (g *generator) convert(operand ast.Expression, target scalar, op string, named *scalar) (int, error) {
 	source, err := g.typeOf(operand, &target)
 	if err != nil {
 		return 0, err
+	}
+	if named != nil && !source.isVec && !named.isVec && source.isFloat == named.isFloat {
+		source = *named
 	}
 	if op == "" && !source.isFloat && !target.isFloat && !source.isVec && !target.isVec && !target.signed {
 		// A plain constructor over a constant is the constant at the

@@ -1,0 +1,30 @@
+// The body of an arm is not narrowed where it assigns the name anywhere
+// in it (docs/spec/30-adts-patterns.md section 8): an assignment below a
+// match, in the body of a loop, reaches the match on the next turn. The
+// match has every arm, none is reported, and the program exits 42: 40
+// from the first turn and 2 from the second. Found after the review: the
+// arm `.None` was reported as impossible (OAK-T0203) and was taken on
+// the second turn.
+// finding: library-language-requests-2026-11 D61
+// roadmap: A9
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/findings/N5-assigned-in-a-loop.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Opt: type = None | Some: u32
+
+f: (seed: Opt): u32 {
+  o: Opt = seed
+  n: u32 = 0
+  o ? .Some(k) => {
+    i: u32 = 0
+    while i < 2 {
+      o ? .Some(j) => { n = n + j; o = .None } | .None => { n = n + u32(2) }
+      i = i + 1
+    }
+  } | .None => { }
+  n
+}
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
