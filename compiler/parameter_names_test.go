@@ -199,6 +199,25 @@ main: (): i32 {
 
 main: (): i32 = same(u16(300)) == u16(300) ? 42 | 1
 `},
+	{"function: a record applied to the parameter in the signature", "", `Box[Q]: type = struct { v: Q }
+
+wrap[%P%]: (x: %P%): Box[%P%] = Box { v: x }
+
+main: (): i32 {
+  b: Box[u16] = wrap(u16(300))
+  b.v == u16(300) ? 42 | 1
+}
+`},
+	{"function: a body checked against a constraint", "", `HasSide: type = { side: u32 }
+
+Square: type = struct { side: u32 }
+
+Area: type = struct { n: u32 }
+
+area[%P%: HasSide]: (s: %P%): Area = Area { n: s.side * s.side }
+
+main: (): i32 = area(Square { side: 6 }).n == u32(36) ? 42 | 1
+`},
 }
 
 // refusalCodesOf are the codes `oak vet` refuses source with, each once
