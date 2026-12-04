@@ -1,0 +1,23 @@
+// A binding that takes its type from a narrowed name takes the narrowing
+// with the value, and is held to the rule of the name in its own scope
+// (docs/spec/30-adts-patterns.md section 8): where a statement after its
+// declaration assigns it, it is a binding of the sum type, and a match on
+// it needs every arm (OAK-T0201). Found after the review: `p := o` kept
+// the narrowed type as the type it was declared with, `p = .None` was
+// accepted, the match with the one arm `.Some` was accepted as exhaustive
+// with no diagnostic, and the built program trapped.
+// finding: library-language-requests-2026-11 D61
+// roadmap: A9
+// probe: fixes/probes/batch10/narrowing-ends-at-an-assignment/ways/c01-copy-of-the-narrowed-name-assigned.oak
+// frontend: reject OAK-T0201
+Opt: type = None | Some: u32
+
+f: (seed: Opt): u32 {
+  seed ? .Some(k) => {
+    p := seed
+    p = .None
+    p ? .Some(j) => j + 2
+  } | .None => u32(7)
+}
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))

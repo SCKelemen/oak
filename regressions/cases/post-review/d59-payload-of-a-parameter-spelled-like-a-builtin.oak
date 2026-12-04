@@ -1,0 +1,36 @@
+// A type parameter spelled like a builtin type is the parameter inside its
+// declaration: the payload of Hold in Plain[u16, i64] is a `u16`, and 300 is
+// a value of it and no value of a byte. Every lane gives it back, and the
+// provers' domain for the payload is the `u16`'s: `fits_a_byte` does not
+// hold. This was so before the repair of the judgments beside it, and stays
+// so.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/../indexed-instance-layout/spelling-probes/p1-parameter-value.position.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_300
+// prove: refuted|open is_44
+// prove: refuted|open fits_a_byte
+Plain[u8, B]: type =
+  | Hold: u8
+  | Other: B
+
+read: (r: Plain[u16, i64]): u16 = r ?
+  | .Hold(s) => s
+  | .Other(o) => u16(0)
+
+probe: (): u16 {
+  r: Plain[u16, i64] = .Hold(300)
+  read(r)
+}
+
+is_300: theorem () { probe() == u16(300) }
+
+is_44: theorem () { probe() == u16(44) }
+
+fits_a_byte: theorem (r: Plain[u16, i64]) { read(r) < u16(256) }
+
+main: (): i32 = probe() == u16(300) ? 42 | 1
