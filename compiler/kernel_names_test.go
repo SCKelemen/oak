@@ -511,3 +511,103 @@ func TestE2EAKernelIsAskedForByItsOwnNameOnDevice(t *testing.T) {
 		}
 	}
 }
+
+// TestE2EKernelsOfTwoPackagesAreAskedForApart builds a program whose root
+// and whose imported package each declare a kernel named `class`, the
+// package one named `main` beside it, and the root one that fuses its
+// own. The four are one file of Metal. A kernel of a package has the name
+// its package gives it (docs/spec/83-modules.md section 7), which no
+// kernel of another package has, and a kernel as it is fused is a helper
+// with no host name: so every host name of the file is one kernel's, the
+// device compiles the file, and it knows each kernel by the name its
+// descriptor gives.
+func TestE2EKernelsOfTwoPackagesAreAskedForApart(t *testing.T) {
+	module := writeModule(t, map[string]string{
+		"oak.mod": "module example.com/two\noak 0.1.0\n",
+		"kern/kern.oak": `package kern
+
+pub main: (gid: u32, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[gid] + 1 }
+}
+
+pub class: (gid: u32, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[gid] + 2 }
+}
+`,
+		"main.oak": `package main
+
+import("example.com/two/kern")
+
+class: (gid: u32, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[gid] + 3 }
+}
+
+both: (gid: u32, x: []u32, y: [*]u32): () (kernel) = {
+  class(gid, x, y)
+}
+
+main: (): i32 {
+  x: [1]u32 = [5]
+  y: [1]u32 = [0]
+  kern.main(0, view(&x), span(&y))
+  a: u32 = y[0]
+  kern.class(0, view(&x), span(&y))
+  b: u32 = y[0]
+  class(0, view(&x), span(&y))
+  c: u32 = y[0]
+  both(0, view(&x), span(&y))
+  a == 6 && b == 7 && c == 8 && y[0] == 8 ? 42 | 1
+}
+`,
+	})
+	result, err := New().WithPackageDir(module).EmitMetal().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Kernels) != 4 {
+		t.Fatalf("the program has %d kernels, want four: %+v", len(result.Kernels), result.Kernels)
+	}
+	hosts := map[string]string{}
+	wants := map[string]uint32{}
+	for _, k := range result.Kernels {
+		if earlier, taken := hosts[k.Entry()]; taken {
+			t.Errorf("the kernels %s and %s are both asked for as %s", earlier, k.Name, k.Entry())
+		}
+		hosts[k.Entry()] = k.Name
+		if !strings.Contains(result.Source, `[[host_name("`+k.Entry()+`")]] kernel void `+metal.Function(k.Name)+"(") {
+			t.Errorf("the Metal does not give the kernel %s the host name %q", k.Name, k.Entry())
+		}
+		switch {
+		case strings.HasSuffix(k.Name, "__main"):
+			wants[k.Name] = 6
+		case strings.HasSuffix(k.Name, "__class"):
+			wants[k.Name] = 7
+		case k.Name == "class" || k.Name == "both":
+			wants[k.Name] = 8
+		default:
+			t.Errorf("a kernel named %s", k.Name)
+		}
+	}
+	if n := strings.Count(result.Source, "[[host_name("); n != len(result.Kernels) {
+		t.Errorf("%d host names in a file of %d kernels: a helper, or a kernel as it is fused, carries one", n, len(result.Kernels))
+	}
+	skipInShort(t)
+	if code, abnormal := buildPackageAndRun(t, New().WithPackageDir(module)); abnormal || code != 42 {
+		t.Errorf("compiled exit=(%d, abnormal=%v), want 42", code, abnormal)
+	}
+	if reason := gpu.Available(); reason != "" {
+		t.Skip(reason)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for _, k := range result.Kernels {
+		out, err := gpu.Run(ctx, result.Source, k, 1, map[string]gpu.Arg{"x": u32s(5), "y": u32s(0)})
+		if err != nil {
+			t.Errorf("the kernel %s: %v", k.Name, err)
+			continue
+		}
+		if got := binary.LittleEndian.Uint32(out.Spans["y"]); out.Fault != 0 || got != wants[k.Name] {
+			t.Errorf("the kernel %s, asked for as %s: the device has fault %d and %d, want %d", k.Name, k.Entry(), out.Fault, got, wants[k.Name])
+		}
+	}
+}
