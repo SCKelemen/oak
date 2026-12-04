@@ -674,7 +674,7 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 			if converted {
 				// The scalar crosses in its carrier and is the kernel's
 				// own type from the first line of the body.
-				crossed := name + "__in"
+				crossed := Crossed(p.Name.Value)
 				args = append(args, fmt.Sprintf("constant %s& %s [[buffer(%d)]]", msl, crossed, next))
 				prologue = append(prologue, fmt.Sprintf("  %s %s = %s;", scalarMSL[t.element], name, em.fromCarrier(t.element, crossed)))
 			} else {

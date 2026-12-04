@@ -92,6 +92,13 @@ func lengthOf(spelled string) string {
 	return spelled + lengthSuffix
 }
 
+// Crossed is the parameter in which a scalar crosses to the device where
+// it crosses in another type than it has in the kernel (boundary.go): a
+// Bool, which the first line of the body reads into the scalar's own name.
+func Crossed(scalar string) string {
+	return Value(scalar) + "__in"
+}
+
 // Field is the parameter that carries one field of a record parameter:
 // the record crosses as its fields, each a buffer of its own.
 func Field(parameter, field string) string {
