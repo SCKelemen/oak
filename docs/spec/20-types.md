@@ -647,12 +647,13 @@ parameter (§11.0b).
 
 Every stage reads the name so: the type the checker gives the position,
 the layout of a record and of a tagged union with such a field or payload
-(`40-records.md` §6), the number `size_of` returns, and the member and
-the layout agreement the C backend emits. The checker's list of the names
-is the one place that says which names these are
-(`typechecker.BuiltinType`), and a stage that places or spells a type by
-the name it is written with asks it before it looks for a declaration of
-the name. A field annotated `u32` beside
+(`40-records.md` §6), the number `size_of` returns, the bytes the size
+limit of the compiled lanes counts for a type (`90-backend.md` §6b), and
+the member and the layout agreement the C backend emits. The checker's
+list of the names is the one place that says which names these are
+(`typechecker.BuiltinType`), and a stage that places, counts or spells a
+type by the name it is written with asks it before it looks for a
+declaration of the name. A field annotated `u32` beside
 `u32: type = u64 where value > 5` is four bytes wide, in the model and in
 the emitted struct. A record with a field `held: int` is the same record
 with and without `int: type = i64` beside it: today it is refused either

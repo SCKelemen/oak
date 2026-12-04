@@ -1288,9 +1288,10 @@ here, newest first (section 2.2, item 5).
 Where a type is written, a name of a builtin type is read as the builtin,
 whatever the program declares under it (`20-types.md` §11.0c, which states
 what the stages do today and decides nothing about the name). The layout
-model and the C backend's placement of a field and of a payload asked the
-program's declarations first: a refinement of the name, and for the four
-names of the target's width a record or a sum type of the name. The
+model, the count of the size limit and the C backend's placement of a
+field and of a payload asked the program's declarations first: a
+refinement of the name, and for the four names of the target's width a
+record or a sum type of the name. The
 member the backend emitted was the builtin's and the numbers of the
 layout agreement were the declaration's, so the C compiler stopped on
 programs `oak vet` accepts (requests note, D70). No code is new and none
@@ -1303,6 +1304,8 @@ is renumbered.
 | accepted by `oak vet`; every build stops in the C compiler | `OAK-R0305` for the record and `OAK-R0303` for its size, from `oak vet` and every build | A record, or an instance of a generic record, with a field annotated `int`, `uint`, `ptr` or `uptr`, beside a type declared under the name: `int: type = i64`. The record has these codes without the declaration |
 | accepted, and built | `OAK-R0305`, `OAK-R0303` | The same record beside a declaration of the size the name is stored at: `int: type = i32 where value > 5`, `uint: type = struct { a: u32 }`. The field was the builtin's, placed by the declaration's numbers, and the declaration was a way past the refusal the record has without it |
 | `OAK-R0305` or `OAK-R0303` with nothing about the declaration | the same code and line, with a note that two types are spelled so in the program, where the other is declared, and which of the two the position is read as | Such a record in a program that declares a type under the name |
+| `OAK-R0306`, for a type under the limit | accepted | An array whose element is annotated with a builtin type's name, beside a refinement declared under the name over a wider base: `[576460752303423488]u8`, 2^59 bytes, beside `u8: type = u64 where value > 5` was counted as 2^62 |
+| accepted, and built with a type over the limit that nothing lays out, or stopped in the C compiler (`array is too large`) | `OAK-R0306` | The same beside a refinement over a narrower base: `[144115188075855872]u64`, 2^60 bytes, beside `u64: type = u8 where value > 5` was counted as 2^57 |
 
 ### 2026-12-04: a call means what the checker bound it to
 
