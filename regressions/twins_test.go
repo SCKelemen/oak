@@ -328,6 +328,41 @@ func TestTwinsThatAreNotMade(t *testing.T) {
 	}
 }
 
+// TestTwinAddsNoNameTheProgramDeclares holds the function a twin adds to
+// names the program has not taken: a program may declare a refinement
+// under the spelling of a builtin type, and there the spelling is the
+// builtin where a type is written and the refinement's construction where
+// it is called, so a function written `(): u32 { ... u32(0) }` is refused
+// (regressions/twins/README.md, "The declaration that is added").
+func TestTwinAddsNoNameTheProgramDeclares(t *testing.T) {
+	const refined = "u32: type = u64 where value < 4\n\nsame: (x: u64): u64 = (x * u32(1)) + (u32(0) | x) - x\n\nmain: (): i32 = same(42) == u64(42) ? 42 | 7\n"
+	added := twinOf(t, refined, TwinLocalFunction)
+	if !strings.Contains(added.Source, "twin_unused_1: (): u16 {\n  same: (x: u64): u64 = u64(93)\n  u16(0)\n}\n") {
+		t.Errorf("the function added beside a refinement named u32 is not written with u16:\n%s", added.Source)
+	}
+	if strings.Contains(added.Note, "(): u32") {
+		t.Errorf("the note names the builtin the program declares a name for:\n%s", added.Note)
+	}
+	// A function whose result is spelled like the program's own type is
+	// not copied: the constant the suite writes for it is that type's
+	// construction.
+	const result = "u32: type = u64 where value < 4\n\nlow: (x: u64): u32 = 1\n\nmain: (): i32 = low(7) == 1 ? 42 | 7\n"
+	twins, none := makeTwins("cases/twins/program.oak", result, DefaultTwinSeed)
+	for _, twin := range twins {
+		if twin.Transformation == TwinLocalFunction {
+			t.Errorf("a function whose result is spelled like a type the program declares is copied:\n%s", twin.Source)
+		}
+	}
+	if why := none[TwinLocalFunction]; !strings.Contains(why, "no function of the package") {
+		t.Errorf("%s says %q, want that no function of the package is copied", TwinLocalFunction, why)
+	}
+	// A program that declares no such name is written as before.
+	plain := twinOf(t, "same: (x: u64): u64 = x\n\nmain: (): i32 = same(42) == u64(42) ? 42 | 7\n", TwinLocalFunction)
+	if !strings.Contains(plain.Source, "twin_unused_1: (): u32 {\n  same: (x: u64): u64 = u64(93)\n  u32(0)\n}\n") {
+		t.Errorf("the function added to a program that declares no builtin's name is not written with u32:\n%s", plain.Source)
+	}
+}
+
 // TestTwinRecordFormats holds the ledger and the findings file to their
 // formats.
 func TestTwinRecordFormats(t *testing.T) {

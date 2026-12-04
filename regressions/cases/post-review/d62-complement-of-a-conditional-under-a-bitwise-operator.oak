@@ -1,0 +1,35 @@
+// A bitwise operator between two conditionals of `u32` arms where a `u64`
+// is expected, or between one and a literal, is a `u64`, and the
+// complement over it is the complement of a `u64`
+// (docs/spec/90-backend.md section 7). The C backend writes `&`, `|` and
+// `^` as C's own operators, which have the type C gives their operands:
+// that is right for them, since no bit above the narrower type is set,
+// and the complement converts its operand to its own type before it is
+// applied. Found on 2026-12-04: the complement was applied to the
+// operand as C types it, so each function below gave the complement of
+// 32 bits widened with zeros from the built program, where the native
+// lane and both provers gave the value at `u64`. The last one is the
+// form the finding was first seen in: the rewrite that removes `0 | x`
+// leaves the conditional under the complement.
+// finding: library-language-requests-2026-11 D62
+// roadmap: A4, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/findings/C2-complement-of-a-literal-left-or/c1-which-width.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided wide
+// prove: refuted|open narrow
+or_itself: (c: Bool, n: u32, m: u32): u64 = ^((c ? n | m) | (c ? n | m))
+and_itself: (c: Bool, n: u32, m: u32): u64 = ^((c ? n | m) & (c ? n | m))
+xor_literal: (c: Bool, n: u32, m: u32): u64 = ^((c ? n | m) ^ 1)
+literal_or: (c: Bool, n: u32, m: u32): u64 = ^(3 | (c ? n | m))
+zero_or: (c: Bool, n: u32, m: u32): u64 = ^(0 | (c ? n | m))
+
+probe: (): i32 = (or_itself(true, 4294967290, 3) == u64(18446744069414584325) ? i32(20) | i32(0)) + (and_itself(true, 4294967290, 3) == u64(18446744069414584325) ? i32(10) | i32(0)) + (xor_literal(true, 4294967290, 3) == u64(18446744069414584324) ? i32(8) | i32(0)) + (literal_or(true, 4294967290, 3) == u64(18446744069414584324) ? i32(3) | i32(0)) + (zero_or(true, 4294967290, 3) == u64(18446744069414584325) ? i32(1) | i32(0))
+
+wide: theorem () { probe() == 42 }
+
+narrow: theorem () { or_itself(true, 4294967290, 3) == u64(5) }
+
+main: (): i32 = probe()

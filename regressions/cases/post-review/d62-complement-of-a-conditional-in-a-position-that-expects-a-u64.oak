@@ -1,0 +1,57 @@
+// The type a position expects reaches a conditional under a complement
+// from every position that expects one: an annotated binding, an
+// argument, a field, an element, either operand of a wider operator, the
+// other side of a comparison, an assignment and a return. In each the
+// complement of a conditional of `u32` arms is the complement of the
+// `u64` the position expects (docs/spec/90-backend.md section 7). Found on
+// 2026-12-04: in every one of them the C backend applied the complement
+// to the conditional as C types it, and the built program held the
+// complement of 32 bits, where the native lane and both provers held the
+// other.
+// finding: library-language-requests-2026-11 D62
+// roadmap: A4, A18
+// probe: fixes/probes/batch10/operator-over-a-widened-operand/findings/d62-positions.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided wide
+// prove: refuted|open narrow
+Holder: type = struct { f: u64 }
+
+take: (v: u64): u64 = v
+
+bound: (c: Bool, n: u32, m: u32): u64 {
+  x: u64 = ^(c ? n | m)
+  x
+}
+argument: (c: Bool, n: u32, m: u32): u64 = take(^(c ? n | m))
+field: (c: Bool, n: u32, m: u32): u64 {
+  s: Holder = Holder { f: ^(c ? n | m) }
+  s.f
+}
+element: (c: Bool, n: u32, m: u32): u64 {
+  ys: [1]u64 = [^(c ? n | m)]
+  ys[0]
+}
+wider: (c: Bool, n: u32, m: u32, w: u64): u64 = w + ^(c ? n | m)
+wider_left: (c: Bool, n: u32, m: u32, w: u64): u64 = ^(c ? n | m) + w
+compared: (c: Bool, n: u32, m: u32, w: u64): Bool = w == ^(c ? n | m)
+assigned: (c: Bool, n: u32, m: u32, w: u64): u64 {
+  x: u64 = w
+  x = ^(c ? n | m)
+  x
+}
+returned: (c: Bool, n: u32, m: u32): u64 {
+  return ^(c ? n | m)
+}
+
+is: (v: u64): Bool = v == u64(18446744069414584325)
+
+probe: (): i32 = (is(bound(true, 4294967290, 3)) ? i32(1) | i32(0)) + (is(argument(true, 4294967290, 3)) ? i32(2) | i32(0)) + (is(field(true, 4294967290, 3)) ? i32(3) | i32(0)) + (is(element(true, 4294967290, 3)) ? i32(4) | i32(0)) + (is(wider(true, 4294967290, 3, 0)) ? i32(5) | i32(0)) + (is(wider_left(true, 4294967290, 3, 0)) ? i32(6) | i32(0)) + (compared(true, 4294967290, 3, 18446744069414584325) ? i32(7) | i32(0)) + (is(assigned(true, 4294967290, 3, 0)) ? i32(8) | i32(0)) + (is(returned(true, 4294967290, 3)) ? i32(6) | i32(0))
+
+wide: theorem () { probe() == 42 }
+
+narrow: theorem () { bound(true, 4294967290, 3) == u64(5) }
+
+main: (): i32 = probe()

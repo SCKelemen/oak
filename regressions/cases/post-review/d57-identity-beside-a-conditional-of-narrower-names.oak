@@ -1,0 +1,28 @@
+// A binding inferred from `u32(0) + (c ? a | b)` over two `u8` names is a
+// `u32`: the conditional is a `u32` beside the zero, each arm widened
+// (docs/spec/20-types.md section 3.1), and the sum below it does not wrap
+// at 256. Found after the review: every lane built the program and gave
+// 300, and the check a build makes of the rewritten program had accepted
+// another one. The rewrite that removes identity operators left `q := c ?
+// a | b`, which that check typed `u8`, with `q + 200` a `u8` sum of 44;
+// the lanes read the types of the first check and did not follow it.
+// The identity is left as the program wrote it.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/c3-conditional-of-narrow-names-under-wide-zero.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_wide
+// prove: refuted|open wraps
+picked: (c: Bool, a: u8, b: u8): u32 {
+  q := u32(0) + (c ? a | b)
+  q + 200
+}
+
+is_wide: theorem () { picked(true, 100, 1) == u32(300) && picked(false, 100, 1) == u32(201) }
+
+wraps: theorem () { picked(true, 100, 1) == u32(44) }
+
+main: (): i32 = picked(true, 100, 1) == u32(300) ? 42 | 7
