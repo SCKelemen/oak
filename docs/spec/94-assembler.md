@@ -8797,6 +8797,73 @@ native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
+**The flag of a joined return (2026-12-04).** A function without a value,
+or with a scalar one, whose returns stand in conditionals of two paths is
+joined by the lowering (docs/spec/10-syntax.md section 15): each return
+sets a flag, and a test of the flag follows the conditional. The Oak side
+of the verifier joined the flag as it joins any local, `has > i ? (x == i
+? 1 : done) : done`, a conditional that holds the flag before it twice.
+The terms are shared, so that is one more node for each return; every
+reading of a term as a tree, and every rewrite that does not keep the
+sharing, is twice the size for each. A body of sixteen such returns took
+the native build a minute, one of twenty passed 3 GB in eight minutes,
+and one of ninety did not end. Three things changed, none of them what is proven:
+
+- **One conditional for a shared second arm** (`iteTerm`). `c ? (g ? a :
+  d) : d` is built as `(c and g) ? a : d`, for every term and not for the
+  flag alone: the two are equal on every assignment
+  (`asm/conditional_shared_else_test.go`, which also holds that a chain of
+  forty such links grows by a constant for each).
+- **A path is read whole before it is split** (`sourceTrapProof.onPath`).
+  The trap-domain obligation decides each machine end on its path, and
+  split the path on every conditional among its facts, to a depth of
+  eight: 255 walks for an end whose trap did not turn on any of them.
+  The path is read first with its conditionals as facts, as the leaf of
+  a split already reads them, and split only where that does not prove
+  it.
+- **What is normalized once is kept** (`sourceTrapProof`, `guardChain`,
+  `pruneUnderFactsIn`, `respellIn`). The walks of one proof share a
+  canonical table and a respelling memo, and the converse direction
+  reads the machine trap's ends once for a body and not once for each
+  source trap. `canonicalMemo` and `canonicalLinear` are functions of
+  their term alone, so a table that is kept gives what a fresh one gave.
+
+Sixteen returns build in six seconds and thirty-two in twenty-four, each
+unit proven as before (`compiler/e2e_native_guarded_returns_test.go`).
+Ninety build, proven, in seven minutes and 3.2 GB: the decisions of the
+stores' values, one for each store over the stores before it, are what
+is left, and they are not bounded as a whole. The allowance of the path
+walks (`trapWorkLimit`) still counts the nodes it is handed and not the
+ones it builds. On the standard library no verdict moved and the object
+is the same bytes. The verdict cache's namespace moved (32).
+
+**Leaves at one offset (2026-12-04).** The payloads of a union's variants
+share their bytes, so the leaves of a by-reference record may stand at one
+offset, each under its tag. Where a caller hands such a record on to a
+callee, the verifier built the callee's parameter from one leaf for each
+offset, the last the layout named: for `Both: i64` beside a record whose
+first field is an `i64`, the callee's `Both` was the record's field under
+the record's tag, which is zero where the value is a `Both`. The unit of a
+function that hands a sum type on (`same: (a: Rel, b: Rel): Bool =
+derive.equal` calls the derived function) was refused with a
+counterexample the machine code does not have; where the widths differed
+it was left trusted. The callee's leaf is now the bytes the record holds
+there (`leafBytes`): every leaf of the caller's that stands in the range,
+under its guards, a wider one's bytes there and narrower ones placed, as a
+load reads them. A load of a range inside a leaf, which was outside the
+subset ("a load from a record argument cutting through a field"), is the
+leaf's bytes there: a derived function reads a `u8` payload where an `i64`
+of another variant stands. A range that cuts through a leaf, and a
+callee's leaf where none of the caller's starts, fail closed as before.
+The model is the one a load had: a leaf is zero where its tag does not
+hold. Pinned: `asm/shared_offset_leaves_test.go`,
+`compiler/e2e_native_shared_offset_test.go`. On the standard library four
+units that were trusted for a load inside a field are proven
+(`varint_ok`, `varint_value`, `varint_signed_ok`, `varint_signed_value`),
+no other verdict moved, and the object is 144 bytes smaller (458,984),
+the proven units taking their optimized bodies. The verdict cache's
+namespace moved (33).
+
 **The verified profile (2026-09-14).** `oak build --verified` holds a
 program to the verified native profile: every body the program reaches is
 lowered by the native backend and carries a proven verdict — none
