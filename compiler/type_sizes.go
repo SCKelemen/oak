@@ -244,6 +244,20 @@ func (m *layoutModel) extent(typeExpr ast.Expression) typeExtent {
 	if !isName {
 		return unknown
 	}
+	// A name the checker reads as a builtin type is counted as that type,
+	// whatever the program declares under it (docs/spec/20-types.md
+	// section 11.0c): an element annotated `u64` is eight bytes beside
+	// `u64: type = u8 where value > 5`, as it is in the type every lane
+	// builds. Counted as the refinement's base, an array of such elements
+	// passed the limit at an eighth of its size and the C compiler
+	// stopped on it, and an array of bytes beside a refinement named
+	// `u8` over a `u64` was refused at an eighth of the limit.
+	if typechecker.BuiltinType(name.Value) {
+		if rep, ok := m.primitive(name.Value); ok {
+			return sized(uint64(rep.Size), uint64(rep.Alignment))
+		}
+		return unknown
+	}
 	if base, isRefinement := m.refinements[name.Value]; isRefinement {
 		if m.measuring[name.Value] {
 			return unknown
