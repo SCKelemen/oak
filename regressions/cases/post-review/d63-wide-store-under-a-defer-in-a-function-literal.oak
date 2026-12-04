@@ -1,0 +1,31 @@
+// A store through an index wider than 64 bits is out of bounds wherever
+// the index is not below the length, in the body of a function literal
+// as in the body of a function, and where a `defer` runs the store as
+// where it is a statement (docs/spec/90-backend.md section 6a). Found
+// after the review: the lowering did not enter a literal's body, the C
+// backend cut the index to 64 bits before the bounds check, and a store
+// through 2^64 + 1 wrote element 1 where the same body in a function
+// traps.
+// finding: library-language-requests-2026-11 D63
+// roadmap: A13
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/rows/b2-wide-index-store-out-of-bounds-in-a-function-literal.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/rows/c5-wide-store-under-a-defer-in-a-function-literal.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// native: trap
+// prove: refuted|open writes_the_second
+big: (): u128 = u128(18446744073709551615) + u128(2)
+
+write: (j: u128): u8 {
+  g := fn(k: u128): u8 {
+    a: [4]u8 = [1, 2, 3, 4]
+    defer a[k] = 9
+    a[1]
+  }
+  g(j)
+}
+
+writes_the_second: theorem () { write(big()) == 2 }
+
+main: (): i32 = i32(write(big())) + 40

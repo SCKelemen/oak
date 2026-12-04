@@ -61,6 +61,14 @@ func TestE2EAssertEqNamesBothValues(t *testing.T) {
 		{"bool", `assert_eq(u32(1) < u32(2), false)`, "got true, want false"},
 		{"f64", `assert_eq(0.1 + 0.2, 0.3)`, "got 0.30000000000000004, want 0.29999999999999999"},
 		{"ne", `assert_ne(u8(7), u8(7))`, "got 7, want anything but 7"},
+		// An integer is named in decimal in its own signedness, at every
+		// width. A u128 was two halves in hexadecimal until 2026-12-04,
+		// where a session names the decimal value.
+		{"u64_top", `assert_eq(u64(18446744073709551610), u64(5))`, "got 18446744073709551610, want 5"},
+		{"u128_small", `assert_eq(u128(7), u128(0))`, "got 7, want 0"},
+		{"u128_of_a_u64", `assert_eq(u128(u64(18446744073709551610)), u128(5))`, "got 18446744073709551610, want 5"},
+		{"u128_top", `assert_eq(u128(0) - u128(1), u128(18446744073709551615) * u128(18446744073709551615))`, "got 340282366920938463463374607431768211455, want 340282366920938463426481119284349108225"},
+		{"u128_ne", `assert_ne(u128(0) - u128(1), u128(0) - u128(1))`, "got 340282366920938463463374607431768211455, want anything but 340282366920938463463374607431768211455"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

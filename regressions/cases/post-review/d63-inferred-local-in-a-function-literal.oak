@@ -1,0 +1,59 @@
+// The body of a function literal is lowered as the body of a function is
+// (docs/spec/90-backend.md section 6a): a local whose type is inferred
+// takes the annotation that spells its checked type, in a literal as
+// anywhere. Found after the review, behind a row another change's agent
+// sent: the lowering had no case for a function literal, the local had no
+// annotation, and the C backend declared it `i32`, its default. A 64-bit
+// value was cut to 32 bits, an unsigned one at or above 2^31 was compared
+// as a negative one, a float lost its fraction and a 128-bit value its
+// high bits, in every build, while `oak prove` in both modes decided the
+// theorem that says each is kept: a decided theorem that every build
+// contradicted.
+// finding: library-language-requests-2026-11 D63
+// roadmap: A13
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/rows/l6-function-literal-inferred-local-of-an-i64.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/local-u32__local.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/local-f64__local.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/local-u128__local.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+big: (): u128 = u128(18446744073709551615) + u128(2)
+
+wide: (seed: i64): i64 {
+  g := fn(q: i64): i64 {
+    r := q
+    r + 1
+  }
+  g(seed)
+}
+
+unsigned: (seed: u32): i64 {
+  g := fn(w: u32): i64 {
+    r := w
+    r < 5 ? 1 | 2
+  }
+  g(seed)
+}
+
+fraction: (seed: f64): i64 {
+  g := fn(x: f64): i64 {
+    r := x
+    i64_trunc_f64(r * 4.0)
+  }
+  g(seed)
+}
+
+widest: (seed: u128): i64 {
+  g := fn(k: u128): i64 {
+    r := k
+    r > 5 ? 1 | 2
+  }
+  g(seed)
+}
+
+kept: theorem () { wide(4294967337) == 4294967338 && unsigned(4000000000) == 2 && fraction(1.25) == 5 && widest(big()) == 1 }
+
+main: (): i32 = wide(4294967337) == 4294967338 && unsigned(4000000000) == 2 && fraction(1.25) == 5 && widest(big()) == 1 ? 42 | 7

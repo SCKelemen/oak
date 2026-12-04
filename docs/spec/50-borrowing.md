@@ -375,6 +375,15 @@ increment admits exactly the lexical case the escape rule can already prove:
 - A span field taken from an existing span *binding* is not admitted (it
   would be a second exclusive path); take it from the owner directly.
 
+A value of a sum type is a borrow where a payload stores one, and a
+payload that names a type parameter stores what the instance's argument
+is: `Plain[[]u8, u32]` with `Hold: A` holds a view. The parameter is read
+by its declaration's scope and not by its spelling (`20-types.md` §11.0b):
+under `Plain[u8, B]` with `Hold: u8` the payload of `Plain[[]u8, u32]` is
+the view as well, and the escape rules above hold for it (`OAK-B0109`).
+Which argument a payload takes where a constructor's result moves a
+parameter is `30-adts-patterns.md` §9.4.
+
 In the C backend a view or span field is the `{base, len}` struct the views
 already lower to, placed by the natural layout with the emitted `offsetof`
 and `sizeof` assertions. The interpreter stores the view object in the

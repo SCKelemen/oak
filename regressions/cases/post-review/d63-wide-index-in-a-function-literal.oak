@@ -1,0 +1,29 @@
+// An index wider than 64 bits is out of bounds wherever its value is not
+// below the length, in the body of a function literal as in the body of
+// a function: the lowering saturates it before the sequence helper takes
+// it as a 64-bit number (docs/spec/90-backend.md section 6a). Found
+// after the review: the lowering did not enter a literal's body, the C
+// backend cut the index to 64 bits before the bounds check, and an index
+// of 2^64 + 1 read element 1: every build gave a value where the same
+// body in a function traps and the interpreter says the index is out of
+// bounds.
+// finding: library-language-requests-2026-11 D63
+// roadmap: A13
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/rows/b3-wide-index-in-a-function-literal-with-a-theorem.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// native: trap
+// prove: refuted|open reads_the_second
+big: (): u128 = u128(18446744073709551615) + u128(2)
+
+read: (j: u128): u8 {
+  g := fn(v: [4]u8, k: u128): u8 {
+    v[k]
+  }
+  g([1, 2, 3, 4], j)
+}
+
+reads_the_second: theorem () { read(big()) == 2 }
+
+main: (): i32 = i32(read(big())) + 40

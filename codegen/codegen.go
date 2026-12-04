@@ -4193,19 +4193,33 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 		cg.write("#else\n    oak_report(\"assertion failed (assert_ne; values need a hosted build)\", file, line);\n#endif\n")
 		cg.write("    __builtin_trap();\n  }\n}\n")
 	}
-	// u128 has no printf conversion: the message spells both values as
-	// two 64-bit hexadecimal halves.
+	// u128 has no printf conversion, so the helper writes the digits of
+	// both values itself: in decimal, as every integer is named
+	// (docs/spec/85-discipline.md section 5). 39 digits hold 2^128 - 1.
+	// Until 2026-12-04 it printed the two halves in hexadecimal, where the
+	// interpreter names the decimal value.
+	const u128Digits = "    u128 values[2] = { got, want };\n" +
+		"    char text[2][40];\n" +
+		"    const char *shown[2];\n" +
+		"    for (int side = 0; side < 2; side++) {\n" +
+		"      char *digit = text[side] + 39;\n" +
+		"      *digit = 0;\n" +
+		"      do { *--digit = (char)('0' + (int)(values[side] % 10)); values[side] /= 10; } while (values[side] != 0);\n" +
+		"      shown[side] = digit;\n" +
+		"    }\n"
 	cg.write("#if defined(__SIZEOF_INT128__)\n")
 	cg.write("static inline void oak_assert_eq_u128(u128 got, u128 want, const char *file, u32 line) {\n")
 	cg.write("  if (!(got == want)) {\n")
 	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
-	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got 0x%016llx%016llx, want 0x%016llx%016llx\\n\", file, (unsigned)line, (unsigned long long)(got >> 64), (unsigned long long)got, (unsigned long long)(want >> 64), (unsigned long long)want);\n")
+	cg.write(u128Digits)
+	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got %s, want %s\\n\", file, (unsigned)line, shown[0], shown[1]);\n")
 	cg.write("#else\n    oak_report(\"assertion failed (assert_eq; values need a hosted build)\", file, line);\n#endif\n")
 	cg.write("    __builtin_trap();\n  }\n}\n")
 	cg.write("static inline void oak_assert_ne_u128(u128 got, u128 want, const char *file, u32 line) {\n")
 	cg.write("  if (got == want) {\n")
 	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
-	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got 0x%016llx%016llx, want anything but 0x%016llx%016llx\\n\", file, (unsigned)line, (unsigned long long)(got >> 64), (unsigned long long)got, (unsigned long long)(want >> 64), (unsigned long long)want);\n")
+	cg.write(u128Digits)
+	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got %s, want anything but %s\\n\", file, (unsigned)line, shown[0], shown[1]);\n")
 	cg.write("#else\n    oak_report(\"assertion failed (assert_ne; values need a hosted build)\", file, line);\n#endif\n")
 	cg.write("    __builtin_trap();\n  }\n}\n")
 	cg.write("#endif\n")
@@ -5269,28 +5283,13 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist. C promotes a u8 or u16 operand to int
-		// before complementing, so `~x` is negative and widens to
-		// 2^64 - 1: the result is narrowed back to the operand's type,
-		// where Oak's complement is total (the checker recorded it). A
-		// literal-only operand is an int or a long in C whatever type the
-		// checker gave it, so its complement is narrowed back at u32 and
-		// u64 too: beside a u32, `^4294967295` is 0, and C's complement of
-		// that long is -4294967296, which a comparison would read as it is.
+		// unary ^ does not exist. It is applied at the type the checker
+		// recorded for it, whatever type C gives its operand, and without
+		// a record the emission fails closed, as a shift's does
+		// (emitComplement).
 		if operator == "^" {
-			width, known := "", false
-			if tc != nil {
-				width, known = tc.ArithmeticType(e.Token)
-			}
-			narrowed := width == "u8" || width == "u16" ||
-				((width == "u32" || width == "u64") && cg.literalOnly.Is(e.Right))
-			if known && narrowed {
-				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
-				cg.emitExpressionFragment(e.Right, tc)
-				cg.output.WriteString(" ))")
-				return
-			}
-			operator = "~"
+			cg.emitComplement(e, tc)
+			return
 		}
 		cg.output.WriteString(operator)
 		cg.output.WriteString("( ")

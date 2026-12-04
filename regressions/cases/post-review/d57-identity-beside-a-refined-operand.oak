@@ -1,0 +1,27 @@
+// An operator reads a refined operand at its base and its value is a base
+// value (docs/spec/20-types.md section 12): `q := s + 0` with `s: Small`
+// is a `u16`, and the 9 assigned to it next is a `u16` like any other.
+// Found after the review: `oak vet` accepted the program and `oak build`,
+// `oak build --native` and `oak run` said `optimizer failed: literal 9 is
+// outside the refinement Small`. The rewrite that removes identity
+// operators replaced `s + 0` with its operand, and the check of the
+// rewritten program read `q := s`, a refined binding.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/h2-refined-plus-zero.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_base
+Small: type = u16 where value < 4
+
+widened: (s: Small): u16 {
+  q := s + 0
+  q = 9
+  q + 30
+}
+
+is_base: theorem () { widened(3) == u16(39) }
+
+main: (): i32 = widened(3) == u16(39) ? 42 | 7
