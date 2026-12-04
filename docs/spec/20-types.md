@@ -764,7 +764,13 @@ leave. The lowerings of an early return and of `try` rewrite it
 (`83-modules.md` §7), its clauses declare and use effect names
 (`60-effects-allocation.md` §2c), and the source inliner copies it with
 the body of a helper that declares it and judges the helper by all it
-copies (`90-backend.md` §12). The checker reads the declaration where it
+copies (`90-backend.md` §12). So a helper is expanded into its callers
+less often for a template in its body: where the template holds a loop, a
+local of its type parameter, a pattern or anything else the inliner does
+not splice, the helper stays a call, and the C emitted for a program that
+declares a template nothing instantiates is not always the C of the
+program without the declaration. Which calls are expanded is all that
+differs. The checker reads the declaration where it
 stands for two rules, stated below: a template with a constraint is
 checked against its contract there, and a template that reads a binding
 of the function around it is refused there for the compiled lanes
