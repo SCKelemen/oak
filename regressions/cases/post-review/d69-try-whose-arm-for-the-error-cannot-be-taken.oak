@@ -1,0 +1,32 @@
+// The arms of the match a `try` is lowered to are the lowering's, and
+// the warning for an arm that is ruled out is not issued for them
+// (docs/spec/35-pattern-analysis.md section 10): a `try` whose operand
+// an enclosing arm has narrowed to `Ok` is accepted without a
+// diagnostic. Found after the review: the arm for `Err` was reported at
+// the `try` as an arm to remove (OAK-T0203), and the strict profile
+// refused the program for it.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A22
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/warning/w2-operand-an-arm-narrowed.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Result[A, E]: type = | Ok: A | Err: E
+
+narrowed: (r: Result[u32, u32]): Result[u32, u32] {
+  r ? | .Ok(seen) => {
+    q: u32 = try r
+    .Ok(q + seen - seen)
+  } | .Err(e) => .Err(e)
+}
+
+val: (r: Result[u32, u32]): u32 = r ? | .Ok(v) => v | .Err(e) => e + 100
+
+gives: theorem () { val(narrowed(.Ok(42))) == 42 && val(narrowed(.Err(7))) == 107 }
+
+misses: theorem () { val(narrowed(.Ok(42))) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(val(narrowed(.Ok(42)))))

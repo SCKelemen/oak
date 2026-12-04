@@ -1,0 +1,44 @@
+// A value of type `never` where a sum type is expected, in each place a
+// value stands: a typed declaration, an argument, a field, an element, a
+// payload, an assignment, a store and a return
+// (docs/spec/90-backend.md section 5d). Found after the review: `oak vet`
+// accepted each and every build stopped in the C compiler at all of them
+// but the field.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A13
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/neverwide/call.argument.sum.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Opt: type = None | Some: u32
+
+Box: type = struct { held: Opt }
+
+Hold: type = Nothing | Held: Opt
+
+stop: (): never = stop()
+
+rd: (v: Opt): u32 effects { } = v ? .Some(w) => w | .None => 0
+
+places: (k: u32): Opt {
+  x: Opt = stop()
+  y: u32 = rd(stop())
+  b := Box { held: stop() }
+  a: [2]Opt = [stop(), .Some(k)]
+  o: Hold = .Held(stop())
+  x = stop()
+  a[0] = stop()
+  b.held = stop()
+  return stop()
+}
+
+f: (k: u32): u32 = k > 100 ? rd(places(k)) | k
+
+gives: theorem () { f(42) == 42 }
+
+misses: theorem () { f(42) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(f(42)))

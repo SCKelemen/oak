@@ -1,0 +1,35 @@
+// In an instance of a generic function the arm for a variant that the
+// instance's indices exclude is the arm of another instance
+// (docs/spec/35-pattern-analysis.md section 7.1). The arm for `Err` that
+// a `try` is lowered to is one, over a `Result` whose instance at
+// `u32` has no `Err`: the program builds, and nothing is reported for
+// an arm the lowering wrote (docs/spec/10-syntax.md section 2d). Found
+// after the review: the arm was reported at the `try` as an arm to
+// remove (OAK-T0203), and the strict profile refused the program for it.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A22
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/warning/w1-indexed-sum-in-an-instance.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Result[T]: type = | Ok: u32 => Result[u32] | Err: Bool => Result[Bool]
+
+half: (n: u32): Result[u32] = .Ok(n / 2)
+
+g[T]: (n: u32, also: T): Result[u32] {
+  q: u32 = try half(n)
+  .Ok(q + 1)
+}
+
+f: (n: u32): Result[u32] = g(n, u8(3))
+
+val: (r: Result[u32]): u32 = r ? | .Ok(v) => v
+
+gives: theorem () { val(f(82)) == 42 }
+
+misses: theorem () { val(f(82)) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(val(f(82))))

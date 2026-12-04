@@ -1,0 +1,33 @@
+// A match whose arms are all ruled out has the type `never`, and a
+// binding of it that no position types is a binding of type `never`
+// (docs/spec/35-pattern-analysis.md section 7.1, docs/spec/20-types.md
+// section 3.2). The program names `never` nowhere. Found after the
+// review: the C backend declared the binding with a carrier whose typedef
+// it wrote only for a program with a function spelled `never`, and every
+// build stopped in the C compiler on `oak_never`; a record given by the
+// arm was assigned to the carrier.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/hand/a2.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided sum
+Only[T]: type = | A: u32 => Only[u32]
+
+Pair: type = struct { a: u32, b: u32 }
+
+f: (e: Only[Bool], k: u32): u32 {
+  x := e ? .A(j) => j + k
+  x
+}
+
+g: (e: Only[Bool], k: u32): u32 {
+  x := (e ? .A(j) => Pair { a: j, b: k })
+  k
+}
+
+sum: theorem (a: u8) { a + 0 == a }
+
+main: (): i32 = 42
