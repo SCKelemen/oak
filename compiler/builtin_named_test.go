@@ -270,8 +270,9 @@ func checkBuiltinNamed(t *testing.T) []builtinNamedResult {
 	return results
 }
 
-// builtinNamedCode is the code of a refusal, or the verdict as it is.
-var builtinNamedCode = regexp.MustCompile(`OAK-[A-Z][0-9]+`)
+// builtinNamedCode is the code of a refusal and the line and column it is
+// placed at, or the verdict as it is.
+var builtinNamedCode = regexp.MustCompile(`OAK-[A-Z][0-9]+\]: [0-9]+:[0-9]+`)
 
 // TestATypeUnderABuiltinsNameIsReadOnceByEveryStage holds the table of
 // library request D70 (internal/builtinnamed): a type declared under the
@@ -280,10 +281,16 @@ var builtinNamedCode = regexp.MustCompile(`OAK-[A-Z][0-9]+`)
 // Whether a declaration may take such a name is not settled, and the test
 // holds nothing about which of the two the name should mean. It holds
 // that every stage reads the name as the type checker does: a row is
-// refused where its reading is refused, with the same code, and a row
-// that is accepted is emitted as its reading is, but for the name, so the
-// C compiler takes the one where it takes the other. No row reaches the
-// compiler's own failure.
+// refused where its reading is refused, with the same code at the same
+// line and column, and a row that is accepted is emitted as its reading
+// is, but for the name, so the C compiler takes the one where it takes the
+// other. No row reaches the compiler's own failure.
+//
+// What the comparison cannot see is a row whose reading fails as it does:
+// `size_of[uint]()` was written by its Oak spelling beside every kind of
+// declaration and beside none, and the C compiler stopped on each. The
+// table is run on the commands for that (`oak vet`, a build, a native
+// build, `oak run`, both provers), which this test does not do.
 //
 // Four spellings run by default. The whole table runs on request:
 //
@@ -296,7 +303,7 @@ func TestATypeUnderABuiltinsNameIsReadOnceByEveryStage(t *testing.T) {
 		name := result.row.Name
 		code := func(verdict string) string {
 			if found := builtinNamedCode.FindString(verdict); found != "" {
-				return found
+				return strings.Replace(found, "]:", " at", 1)
 			}
 			return verdict
 		}
