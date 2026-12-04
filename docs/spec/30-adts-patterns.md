@@ -260,6 +260,18 @@ x ?
   | .None    => ...
 ```
 
+The narrowing is a fact about the value the scrutinee held when the match ran, and it lasts while the scrutinee holds that value. Where a match inspects a name, the body of the arm reads the name as that constructor: a match on it there needs no arm for another constructor, and reports one written for it as impossible (`OAK-T0203`). An arm whose body may give the name another value does not narrow it. The body may give it one where it
+
+- assigns the name, anywhere in it: in a loop, in a conditional, in a function it declares;
+- stores through the name or takes its address;
+- calls a function, where the name is a binding of the package, which the function may assign.
+
+A match on the name in such a body is a match on the sum type: it needs every arm, and no arm of it is reported as impossible. A field or an element that a match inspects (`b.o ? ...`, `a[0] ? ...`) is not narrowed at all.
+
+**Not settled:** a finer rule. The narrowing could be kept up to the assignment, and taken up again after an assignment of the constructor the name had (`o = .Some(k + 2)`), which needs the order of the statements and what a loop repeats. Until that is settled the rule is the one above: a body that assigns the name after its last match on it, or assigns it the constructor it had, writes every arm of that match (`OAK-T0201` otherwise).
+
+Found after the review. The narrowing was kept whatever the body did to the name. After `o = .None` in the arm `.Some(k)`, a match on `o` with the one arm `.Some(j)` was accepted as exhaustive and trapped when it ran, and an arm `.None` was reported as impossible and was the one taken, on every lane.
+
 For GADT-style constructors, matching may additionally introduce constructor-specific propositions/equalities into the arm's proof context. Those facts restrict the reachable semantic case space described by `35-pattern-analysis.md`.
 
 This extends ordinary ADT matching rather than creating separate GADT match syntax.

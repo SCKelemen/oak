@@ -113,7 +113,7 @@ Inside `.Some(v)`:
 - `v` has the constructor payload type `T`;
 - the constructor fact may be consumed by later refinement/proof machinery.
 
-If an enclosing context already proves that a scrutinee can only have one constructor, an arm for another constructor is **impossible**, not merely redundant.
+If an enclosing context already proves that a scrutinee can only have one constructor, an arm for another constructor is **impossible**, not merely redundant. An enclosing arm proves it of a name only where its body cannot give the name another value (`30-adts-patterns.md` §8).
 
 Conceptually, if `x` is already refined to `.Some`, then:
 
