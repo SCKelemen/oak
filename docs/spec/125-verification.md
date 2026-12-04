@@ -882,8 +882,13 @@ with no type from its context is an `int` (`25-type-inference.md` §3a). In
 the exhaustive rung its arithmetic wraps at that target's `int` width, and
 a binding inferred from it holds an `int` of that width: after
 `x := 2147483647`, `x + 1 > x` is `refuted`, as it is false in the built
-program. The bit-level rungs take fixed-width scalars only, so a body with
-such an integer stays with the exhaustive rung or is `open`.
+program. A literal that the `int` of the target does not hold and that no
+context types is refused where the package is checked (`OAK-T1501`,
+`25-type-inference.md` §3a), so no theorem is asked about `x := 2147483648`
+or `x := c ? 2147483648 | 1`; until 2026-12-03 the checker accepted both,
+every lane that built them stored the binding wrapped, and the rung refuted
+`x > 0` for it. The bit-level rungs take fixed-width scalars only, so a body
+with such an integer stays with the exhaustive rung or is `open`.
 
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
 It uses the Oak solver's theorem stream, variable orders and verdict
