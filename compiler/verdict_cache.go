@@ -87,7 +87,12 @@ const (
 	// 30: the payloads of a union's variants at one place of a span's
 	// element have one memory, named for the first (asm leafMemory). A
 	// verdict stored before names a memory for each; none is read.
-	verdictCacheNamespace     = "verdict-cache-30-union-span-place"
+	//
+	// 31: a variant an instance of an indexed sum type excludes is outside
+	// the tag domain of a parameter (asm recordTagDomains). The mark is a
+	// function of the key, and a verdict stored before judged the unit at
+	// the excluded tag too; none is read.
+	verdictCacheNamespace     = "verdict-cache-31-excluded-variant"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
