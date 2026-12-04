@@ -1066,7 +1066,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// refusal was the last thing a build said: a program with another
 		// error is told that one first, as before.
 		if comp.codegenChecks {
-			if err := comp.gate(valueTypesPhase, staticInitializerRefusals(tc), tree.Modules); err != nil {
+			if err := comp.gate(valueTypesPhase, staticInitializerRefusals(tree.Root, tc), tree.Modules); err != nil {
 				return nil, err
 			}
 		}

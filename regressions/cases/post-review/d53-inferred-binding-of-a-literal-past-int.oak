@@ -1,0 +1,15 @@
+// A binding inferred from a literal is an `int`, and the literal is held
+// to the range of `int` (docs/spec/25-type-inference.md section 3a):
+// where `int` has 32 bits, `y := 4294967295` is refused. Found after the
+// review: the checker accepted it and every lane cut the value to -1, the
+// C lane with a warning of the C compiler, so the function gave false.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f7-literal-past-int-bound-is-cut.oak
+// frontend: reject OAK-T1501
+above: (): Bool {
+  y := 4294967295
+  y > 0
+}
+
+main: (): i32 = above() ? 42 | 7

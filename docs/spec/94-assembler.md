@@ -2872,7 +2872,10 @@ canonical rewrites (`compiler/canonical.go`, `canonical_integer.go`)
 change the tree after the check, and only by putting an operand the
 checker typed in the place of an operator whose checked type is the
 operand's (`x + 0` becomes `x`, `b == true` becomes `b`); every node left
-keeps the type the checker gave it. The operator-definition rewrite
+keeps the type the checker gave it. An integer operand is put there only
+where it owns that type: one that has it from the zero or the one beside
+it, as the literal of `u64(0) + 4294967295` has, stays under its
+operator (`90-backend.md`, the table of source rules). The operator-definition rewrite
 replaces an infix node with a new invocation, which has no entry, over
 the operands, which keep theirs. The native lane's own rewrites copy
 before they change anything. *Independence.* The lowering has always read

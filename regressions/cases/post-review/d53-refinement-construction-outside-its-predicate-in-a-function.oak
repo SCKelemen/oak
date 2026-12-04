@@ -1,0 +1,21 @@
+// The checked construction of a refinement traps for a value outside its
+// predicate, the same trap as a failed `assert`
+// (docs/spec/20-types.md section 12). In a function the checker accepts
+// it and the program stops where it is evaluated, on every lane; the same
+// construction in a top-level initializer is refused where the program is
+// checked. A control: this trapped before and after.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f8-refinement-construction-outside-its-predicate-in-a-function.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// native: trap
+// prove: refuted|open stays
+u8: type = u16 where value < 300
+
+outside: (): u16 = u8(300)
+
+stays: theorem () { outside() == outside() }
+
+main: (): i32 = outside() == 300 ? 30 | 7

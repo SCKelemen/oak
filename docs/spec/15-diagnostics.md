@@ -345,7 +345,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0303` | `typechecker.CodeZeroExcludedVariant` | Storage declared without a value would hold a variant its type excludes: the first variant of an instance of an indexed ADT whose result does not inhabit that instance. | §5, `30-adts-patterns.md` §9 |
 | `OAK-T0304` | `typechecker.CodeIndexedPayloadLayout` | For the compiled lanes: an instance of an indexed ADT has a variant whose payload is one type by the equations of its result and another by the instance's arguments, and a compiled lane lays out one. | §5, `90-backend.md` §5b |
 | `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage. For the compiled lanes: a function declared inside a body reads a binding of the function around it, or a literal reads such a binding that holds a function value. | `60-effects-allocation.md` §11, `90-backend.md` §5b |
-| `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant: an error for the compiled lanes, which run no initializer at load, and a warning of a check that generates no code. For the compiled lanes also: a top-level binding without a written type whose type they have no width for, `k := 42` (`90-backend.md` §5b, §6a). | `60-effects-allocation.md` §10a, `90-backend.md` §5b |
+| `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant: an error for the compiled lanes, which run no initializer at load, and a warning of a check that generates no code. For the compiled lanes also: a top-level binding without a written type whose type they have no width for, `k := 42`, and a constant initializer that has no value, `q: u32 = u32(7) / zero` with `zero: u32 = 0` (`90-backend.md` §5b, §6a). | `60-effects-allocation.md` §10a, `90-backend.md` §5b |
 | `OAK-T0502` | `typechecker.CodeMeasuredConstant` | A measured constant is malformed: a range that is not an integer type's, a pinned value outside it, or an assignment to it. | `60-effects-allocation.md` §10b |
 | `OAK-T0601` | `typechecker.CodeEqualityUndefined` | `==` or `!=` on a type without an equality. | `30-adts-patterns.md` §14.1 |
 | `OAK-T0602` | `typechecker.CodeRefinementShape` | A refinement declaration is outside the shape: a base that is not a machine integer, or a predicate that is not `Bool`. | `20-types.md` §12 |
@@ -1051,10 +1051,11 @@ the same token: an assertion that failed in a copy stopped the program
 with `assertion failed at inline:check:2:2`, and `--lines` wrote `#line 2
 "inline:check:2"` (`90-backend.md` §10).
 
-The code generator's own refusals of a top-level initializer
-(`OAK-T0501`: one it cannot evaluate, `does not fold`) are at the binding,
-in the file that declares it, and name a member of a package as the
-program wrote it; they named `main_sgeo__next` at a line of no file.
+The refusal of a top-level initializer that has no value (`OAK-T0501`:
+`does not fold`), which is made in the code generator's words
+(`90-backend.md` §5b), is at the binding, in the file that declares it,
+and names a member of a package as the program wrote it; the code
+generator named `main_sgeo__next` at a line of no file.
 
 A cause inside the standard library names the library's file,
 `<stdlib>/<file>`, and the line and column of that file, whether the
@@ -1236,6 +1237,47 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-03: a literal that no context types is held to the range of `int`
+
+A literal with no context is an `int` (`25-type-inference.md` §3a), and
+the checker held it to the range of `int` only where an operator passed
+`int` down to it. Elsewhere the lanes read it at widths of their own: the
+program that exits with 42 where `4294967295 > 0` holds exited with 42
+built through C and with 7 built natively, with the theorem decided
+(requests note, D53). A binding inferred from such a literal,
+`x := 3000000000`, was accepted as well, and every command stored it
+wrapped at the width of `int`: the built program, a session and
+`oak prove`, which refuted `x > 0` for it. The type a context gives a
+literal stays the literal's as well: the rewrite that removes identity
+operators took the context of a literal away, and a build refused
+programs that `oak vet` accepts. No code is new.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-T1501` | A literal that `int` does not hold where the checker gives it the type `int` for want of a context: the first operand of a comparison between literals, wherever it stands (a body, an assertion, a theorem, an operand of `&&`), a literal under a minus (the negated value is what must fit: `-2147483648` is an `int`), the initializer of an inferred binding, an element of an inferred list, an arm of an inferred conditional, an operand of `assert_eq` or `assert_ne` beside an `int`, a discarded value, an argument of a method whose parameter is an `int`. The diagnostic stands at the literal and says `literal 4294967295 does not fit in type int`, as it did under an arithmetic operator. A literal that a context types in the end is held to that type, as it was. |
+| `OAK-R0302` | `OAK-T1501` | A claim over a negated literal past the range of `int` that nothing gives a type, `static_assert(-4294967295 < 0)`. It was a claim that cannot be decided, a negation with two values (`40-records.md` §6b). |
+| `OAK-T0501`, for the compiled lanes | `OAK-T1501` | A top-level binding without a written type whose literal `int` does not hold, `k := 4294967295`: the checker's refusal comes before the last gate's, which asks for a type annotation (`90-backend.md` §5b). |
+| accepted by `oak vet`; `OAK-T1501` or `OAK-T1103` in a build, under `optimizer failed` | accepted | An identity operator (`+ 0`, `- 0`, `* 1`, `/ 1`, `\| 0`, `^ 0`, a shift by zero) whose other operand takes its type from the zero or the one: `-(0 + 1)` beside a `u8`, `(u32(0) \| ^4294967294) == u32(1)`, `u64(1) * 4294967295 == u64(0) + 4294967295`, `y := u64(0) + 5` followed by `y > u64(1)`. The rewrite that removes identities kept the operand and removed what typed it, and the check of the rewritten program read a negated literal, a complement of an `int`, a literal held to `int`, a binding that is an `int`. The identity is left as written (`25-type-inference.md` §3a). |
+
+### 2026-12-03: a constant initializer that has no value
+
+`oak vet` accepted a top-level binding whose initializer has the form of a
+constant and no value, and every build refused it: the checker evaluates
+no initializer, and the code generator found the failure when it came to
+the declaration (requests note, D53). No code is new.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; `OAK-T0501` from the code generator in a build | `OAK-T0501`, for the compiled lanes, in the `values` phase | A top-level binding whose constant initializer has no value (`60-effects-allocation.md` §10a, `90-backend.md` §5b): a division or a remainder by a constant zero, a shift by a constant count of the width, a float truncated outside its target, and a read of an earlier constant that is a string, a record, an array, a view of a list or a function. `oak vet` and every build print one diagnostic for a binding, at its place, in the code generator's words, once the other gates have passed. A check that generates no code reports nothing, as it did. |
+| accepted by `oak vet`; refused by the C compiler in a build | `OAK-T0501`, for the compiled lanes, in the `values` phase | A top-level binding whose initializer reads a value of `uint`, `uptr` or `ptr` from an earlier binding, alone or under `&`, `\|` or `^`: `second: uint = first`. The generated C named the type, which it does not declare (`use of undeclared identifier 'uint'`). |
+
+The text of one refusal changes with no change of code. The operators of
+a `u128` binding are evaluated before they are written
+(`90-backend.md` §8a), so one that traps is told as every other is:
+`global big does not fold for later initializers: shift count out of
+range: 200` is `global initializer (u128(1) << (u128(100) + u128(100)))
+does not fold: shift count out of range: 200`.
 
 ### 2026-12-03: instances of indexed sum types
 
