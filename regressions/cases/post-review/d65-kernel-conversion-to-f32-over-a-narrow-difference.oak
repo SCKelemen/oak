@@ -1,17 +1,32 @@
 // An operator in a kernel has its value at the type the checker recorded
 // for it on the device as on the host (docs/spec/56-kernels.md section
-// 2). The argument of `f32_round_u32` is a `u32`, so `(c ? n | m) - m`
-// with `n, m: u8` is a `u32` difference there, each arm checked against
-// that type (docs/spec/20-types.md section 3.1): 3 - 5 is 4294967294,
-// and the conversion is the float of that. This program runs the kernel
-// on the host, and one of `u16` arms under `f32_round_u64`, and exits 42.
-// Found on 2026-12-04: the emitted Metal was `((float)((c ? n : m) -
-// m))`. Metal promotes two `uchar` to `int`, the difference is the `int`
-// -2, and the device stored -2.0. Every other reader of such a difference
-// converts it to an unsigned type first, which is why a narrow pair was
-// right everywhere else. The corpus has no lane on the device: this case
-// holds the host's values, and compiler/kernel_operator_width_test.go
-// holds the device to them.
+// 2). The argument of `f32_round_u64` is a `u64`, so `(c ? n | m) - m`
+// with `n, m: u8` is a `u64` difference there, each arm checked against
+// that type (docs/spec/20-types.md section 3.1): 3 - 5 is
+// 18446744073709551614, and the conversion is the float of that, 2^64.
+// This program runs the kernel on the host, and one of `u16` arms, and
+// exits 42. Found on 2026-12-04: the emitted Metal was `((float)((c ? n
+// : m) - m))`. Metal promotes two `uchar`, and two `ushort`, to `int`,
+// the difference is the `int` -2, and the device stored -2.0. Every
+// other reader of such a difference converts it to an unsigned type
+// first, which is why a narrow pair was right everywhere else. The
+// corpus has no lane on the device: this case holds the host's values,
+// and compiler/kernel_operator_width_test.go holds the device to them,
+// and to the row the defect was found at: `u8` arms under
+// `f32_round_u32`, where the difference is 4294967294.
+//
+// Both kernels are under `f32_round_u64`. A case of the corpus that
+// calls `f32_round_u32` on a `u32` brings an instruction form into the
+// census of the native lane that it holds for the value programs and
+// not for the corpus (asm/census/README.md, "The builtin operations").
+//
+// `main` writes the two floats as literals and converts no integer
+// literal. On 2026-12-04 the native lane converts an integer literal of
+// 2^31 or more to a float from its low 32 bits read as signed:
+// `f32_round_u64(18446744073709551614)` is -2.0 there and 2^64 on the
+// interpreter and the C lanes, and a native build that verifies `main`
+// refuses it. That defect is not this case's: do not state the floats
+// by such a conversion while it stands.
 // finding: library-language-requests-2026-11 D65
 // roadmap: A4, A18
 // probe: fixes/probes/batch10/kernel-operator-at-the-checkers-type/before-d4bc3dd23.tsv
@@ -23,7 +38,7 @@ bytes: (gid: u32, sel: u32, a: []u8, b: []u8, y: [*]f32): () (kernel) = {
     c: Bool = sel != 0
     n: u8 = a[gid]
     m: u8 = b[gid]
-    y[gid] = f32_round_u32((c ? n | m) - m)
+    y[gid] = f32_round_u64((c ? n | m) - m)
   }
 }
 
@@ -41,9 +56,9 @@ main: (): i32 {
   five: [1]u8 = [5]
   wide_three: [1]u16 = [3]
   wide_five: [1]u16 = [5]
-  low: [1]f32 = [0.0]
-  high: [1]f32 = [0.0]
-  bytes(0, 1, view(&three), view(&five), span(&low))
-  words(0, 1, view(&wide_three), view(&wide_five), span(&high))
-  low[0] == f32_round_u32(4294967294) && high[0] == f32_round_u64(18446744073709551614) ? 42 | 1
+  of_bytes: [1]f32 = [0.0]
+  of_words: [1]f32 = [0.0]
+  bytes(0, 1, view(&three), view(&five), span(&of_bytes))
+  words(0, 1, view(&wide_three), view(&wide_five), span(&of_words))
+  of_bytes[0] == 18446744073709551616.0 && of_words[0] == 18446744073709551616.0 ? 42 | 1
 }

@@ -55,10 +55,17 @@ product: (gid: u32, sel: u32, a: []u32, b: []u32, y: [*]u64): () (kernel) = {
 }
 
 main: (): i32 {
-  high: [1]u32 = [4294967290]
+  // The two large operands are named. Written as the one element of an
+  // array literal, a number stands between brackets, where the census of
+  // the native lane reads an array's length, and it leaves a program
+  // with a long array out (asm/census/README.md, "What the census does
+  // not see").
+  top: u32 = 4294967290
+  mid: u32 = 2147483648
+  high: [1]u32 = [top]
   three: [1]u32 = [3]
   five: [1]u32 = [5]
-  half: [1]u32 = [2147483648]
+  half: [1]u32 = [mid]
   flipped: [1]u64 = [0]
   added: [1]u64 = [0]
   taken: [1]u64 = [0]
