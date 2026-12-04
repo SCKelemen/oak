@@ -1,0 +1,50 @@
+// A value is stored as the type the checker gave it, in the body of a
+// function literal as in the body of a function: the lowering writes the
+// annotation of an inferred local and the shape of a bare list literal in
+// every body, and asks one rule for the name that spells a checked type
+// (docs/spec/90-backend.md section 6a). A refinement declared under the
+// name of a builtin type is spelled by its base, so a local of a
+// literal's body that holds one, and a list of them, keep the value on
+// every lane. Found where two changes met: the lowering did not enter a
+// literal's body, so the local had no annotation and was declared `i32`
+// (library request D63); entered and spelled by the refinement's name,
+// the local was declared at the 32 bits of `uint` and the list's
+// elements were bytes. Either way every build cut the value, and `oak
+// prove` decided the theorem that says it is kept.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/callee-by-binding/literal/r1-inferred-local-of-a-refinement-named-uint-in-a-function-literal.oak
+// probe: fixes/probes/batch10/callee-by-binding/literal/r2-list-of-a-refinement-named-u8-in-a-function-literal.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided keeps
+// prove: refuted|open cuts
+uint: type = u64 where value > 5
+u8: type = u16 where value > 5
+
+seed: u64 = 4294967303
+small: u16 = 300
+
+wide: (x: u64): u64 {
+  g := fn(v: u64): u64 {
+    y := uint(v)
+    u64(y)
+  }
+  g(x)
+}
+
+listed: (x: u16): u16 {
+  g := fn(v: u16): u16 {
+    a := [u8(v), u8(v)]
+    u16(a[1])
+  }
+  g(x)
+}
+
+keeps: theorem () { wide(seed) == 4294967303 && listed(small) == 300 }
+
+cuts: theorem () { wide(seed) == 7 || listed(small) == 44 }
+
+main: (): i32 = wide(seed) == 4294967303 && listed(small) == 300 ? 42 | (wide(seed) == 7 ? 7 | 3)

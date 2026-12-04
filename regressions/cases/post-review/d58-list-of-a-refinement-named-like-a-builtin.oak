@@ -1,0 +1,41 @@
+// The elements of a list are stored as the type the checker gave them. A
+// refinement named like a builtin type is constructed by a call of the
+// name and is the builtin where a type is written
+// (docs/spec/20-types.md section 12), so a list of constructions that no
+// annotation types holds the refinement, stored as its base: two 16-bit
+// elements here, and every lane reads back the 300 it wrote. Found after
+// the review: the C backend spelled the element's type by the
+// refinement's name and read the builtin, so the elements were bytes,
+// every build read 44, and `oak prove` decided the theorem that says 300
+// (docs/spec/90-backend.md section 6a). The same under the name of every
+// builtin type.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/callee-by-binding/findings/F2-list-of-a-refinement-named-u8.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+// prove: refuted|open cut
+u8: type = u16 where value > 5
+i32: type = i64 where value > 5
+
+seed: u16 = 300
+far: i64 = 4294967303
+
+narrow: (): u16 {
+  a := [u8(seed), u8(seed)]
+  u16(a[1])
+}
+
+distant: (): i64 {
+  a := [i32(far), i32(far)]
+  i64(a[0])
+}
+
+kept: theorem () { narrow() == 300 && distant() == 4294967303 }
+
+cut: theorem () { narrow() == 44 }
+
+main: (): i32 = narrow() == 300 && distant() == 4294967303 ? 42 | (narrow() == 44 ? 44 | 7)

@@ -161,11 +161,11 @@ func StoreFrontend(m FrontendManifest) error {
 	if err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp(shard, ".frontend-")
+	work, removeWork, err := childproc.MkdirScratch(shard, ".frontend-")
 	if err != nil {
 		return err
 	}
-	defer childproc.Scratch(work)()
+	defer removeWork()
 	staged := filepath.Join(work, "manifest.json")
 	if err := os.WriteFile(staged, data, 0o600); err != nil {
 		return err
@@ -281,11 +281,11 @@ func storeSelfDigestMemo(root string) {
 	if err != nil {
 		return
 	}
-	work, err := os.MkdirTemp(root, ".self-")
+	work, removeWork, err := childproc.MkdirScratch(root, ".self-")
 	if err != nil {
 		return
 	}
-	defer childproc.Scratch(work)()
+	defer removeWork()
 	staged := filepath.Join(work, "self.memo")
 	if err := os.WriteFile(staged, data, 0o600); err != nil {
 		return

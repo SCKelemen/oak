@@ -196,8 +196,8 @@ func (cg *CodeGenerator) checkedResultName(target string) string {
 // emitArithmeticCall routes an arithmetic-function invocation to its
 // helper. Reports whether handled.
 func (cg *CodeGenerator) emitArithmeticCall(call *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
-	ident, isIdent := call.Function.(*ast.Identifier)
-	if !isIdent || len(call.Arguments) != 2 {
+	ident, isBuiltin := builtinCallee(call)
+	if !isBuiltin || len(call.Arguments) != 2 {
 		return false
 	}
 	prim, op, _, ok := typechecker.ArithmeticParts(ident.Value)

@@ -80,7 +80,7 @@ argument, a return, an array element). They are asserted by
 | `OAK-T1102` | A condition (`if`, `while`, `c ? a \| b`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
 | `OAK-T1103` | An operator's operands are outside its domain, such as mixed widths, mixed signedness, signed bitwise operands or non-`Bool` logic. |
 | `OAK-T1104` | A value is indexed or sliced, or a field of it is named, read or assigned, and its type has neither elements nor fields. |
-| `OAK-T1105` | A conversion between numeric types is not one that its form performs: a constructor that would narrow or change signedness, a narrowing whose source is not wider, a reinterpretation at another width, a rounding that would widen (`20-types.md` §11.1, §11.3.4). |
+| `OAK-T1105` | A conversion between numeric types is not one that its form performs: a constructor that would narrow or change signedness, a narrowing whose source is not wider, a reinterpretation at another width, a rounding that would widen (`20-types.md` §11.1, §11.3.4). For the compiled lanes: a call the checker types as a builtin constructor they have no lowering for, of `int`, `uint`, `ptr`, `uptr` or `string` (`90-backend.md` §5b). |
 | `OAK-T1106` | For the compiled lanes: a store is made into a value that has no name. The root of its place is a call, a conditional, a match, a block or a literal, and no step from it to the stored element or field selects through a span, so the store reaches no binding (`90-backend.md` §5b). |
 | `OAK-T1107` | A checked conversion or a checked arithmetic function stands where the type the program calls `Result` lacks the variant `Ok` or `Err` that the form is made of, or the type it calls `Overflow` its variant `Overflow` (`20-types.md` §11.1). |
 | `OAK-T1201` | A call passes the wrong number of arguments. |
@@ -372,7 +372,7 @@ cases is a small tree with one of these defects.
 | `OAK-T1102` | `typechecker.CodeConditionNotBool` | A condition is not `Bool`. | §2 |
 | `OAK-T1103` | `typechecker.CodeOperandTypes` | The operands of an operator are outside its domain. | §2 |
 | `OAK-T1104` | `typechecker.CodeNotIndexable` | A value is indexed or sliced, or a field of it is named, and its type has neither elements nor fields. For the compiled lanes: a method named in brackets after a value of a sum type (`90-backend.md` §5b). | §2 |
-| `OAK-T1105` | `typechecker.CodeConversion` | A conversion between numeric types is not one that its form performs. | §2, `20-types.md` §11.1, §11.3.4 |
+| `OAK-T1105` | `typechecker.CodeConversion` | A conversion between numeric types is not one that its form performs. For the compiled lanes: a builtin constructor they have no lowering for (`90-backend.md` §5b). | §2, `20-types.md` §11.1, §11.3.4 |
 | `OAK-T1106` | `typechecker.CodeStoreIntoValue` | For the compiled lanes: a store whose place is not rooted in a name and crosses no span, so that it reaches no binding. | §2, `90-backend.md` §5b, §8 |
 | `OAK-T1107` | `typechecker.CodeCheckedResult` | A checked form stands where the type the program calls `Result` lacks the variant `Ok` or `Err`, or the type it calls `Overflow` its variant `Overflow`. | §2, `20-types.md` §11.1 |
 | `OAK-T1201` | `typechecker.CodeArgumentCount` | A call passes the wrong number of arguments. | §2 |
@@ -1318,6 +1318,40 @@ is a program `oak vet` accepted and no lane built, which is built.
 | accepted by `oak vet`; the C compiler stopped in every build | accepted, built | A value of type `never` (a call of a function that does not return, a read of a binding of one, a match whose arms make none) where a record, a sum type, an array, a view, a string or a function value is expected: an argument, an element, a payload, a result, an arm, an assignment, a store. The same in the body of a function literal, of a function declared in a body and of an instance of a generic function, in the argument of a helper the inliner expands, of a method and of a deferred call, and in the arm of a match that no position types. |
 | accepted by `oak vet`; the code generator stopped in every build, with no code (`this match on a sum type is the value of an expression the C backend has no statement position for`) | accepted, built | A match on a sum type whose value is `never`, in an argument, a field, an element, a payload or a store: a match whose arms are all ruled out, or whose arms each call a function that does not return. |
 | accepted by `oak vet`; the C compiler stopped in every build on `oak_never` | accepted, built | A binding of type `never` in a program none of whose functions is declared to return `never`: the binding of a match whose arms are all ruled out and that no position types. |
+### 2026-12-04: a call means what the checker bound it to
+
+The checker writes on each call what its callee resolved to, a builtin, a
+declaration of the program or the construction of a refinement
+(`ast.CallBinding`), and a stage behind it that read the callee's
+spelling had a program of its own wherever the two part (requests note,
+D58). No code is new and none is renumbered. `OAK-T1105` gains a
+condition for the compiled lanes; a code of its own for it is asked of the
+maintainer, since the condition is no conversion that its form does not
+perform.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted; the build stopped in the C compiler | `OAK-T1105`, for the compiled lanes | A call the checker types as the constructor of `int`, `uint`, `ptr` or `uptr`, with no declaration of the name: `y := uint(n)` was `call to undeclared function 'uint'`, and `int(n)` the same of `oak_id_int`. `oak prove` decides a theorem that reaches the call, as it did (`90-backend.md` §5b). |
+| accepted; built to the value of the binding | `OAK-T1105`, for the compiled lanes | The same call under a local, a parameter or the binder of an arm of that name that holds a function: `uint := fn(x: u32): u32 = x + 37`, then `uint(5)`. Every build gave 42, the function's value, and `oak prove` decided the theorem that says the call is the conversion, 5 (`83-modules.md` §3.4). |
+| accepted; the build stopped in the C compiler | `OAK-T1105`, for the compiled lanes | The same call under a binding of that name that holds a scalar: `called object type 'u32' is not a function`. |
+| accepted; built | `OAK-T1105`, for the compiled lanes | An identity over such a call, `x + uint(0)`, `x * int(1)`: a rewrite removed the call before a backend read it. |
+| accepted; the build stopped in the C compiler | `OAK-T1105`, for the compiled lanes | `string(s)` over a string: `call to undeclared function 'oak_id_string'`. A theorem that reaches the call stays open, as it did: the interpreter has no builtin of the name. |
+| `OAK-T0501`, for the compiled lanes | `OAK-T1105`, for the compiled lanes | A top-level binding whose initializer is such a call, `g: uint = uint(5)`: the call is refused where the checker types it, before the gate of static initializers is asked (`90-backend.md` §5b). |
+| accepted; the build stopped in the C compiler | `OAK-K0101` | `lane(G)`, `barrier()` or `simd_shuffle_xor(v, off)` in a program that declares no kernel, for every command: `call to undeclared function 'lane'`. A theorem that reached the call was open (`56-kernels.md` §2a). |
+| accepted; the Metal emitter wrote a cast | `OAK-K0101` | The construction of a refinement declared under the name of a builtin type, in a kernel or in a helper it reaches: `u8: type = u16 where value > 5`, then `out[gid] = u16(u8(x[gid]))`. On a device the kernel stored 44 for 300; the host realization stored 300. Under a name of its own the construction was `OAK-K0101` already, as no function of the program; both say now that it is the construction of a refinement (`56-kernels.md` §2). |
+
+Four kinds of program keep their codes and change what they compute or
+state. A value of a refinement declared under the name of a builtin type
+is stored as its base by every build, in an inferred local, in the
+elements of a list and in a temporary, where it was stored as the builtin
+of its name and cut (`90-backend.md` §6a). The Lean extraction states the
+construction of such a refinement with its predicate, where it stated the
+builtin's conversion, and gives a theorem whose parameter is annotated
+with the name no hypothesis (`95-extraction.md` §4). The refusal of a
+builtin constructor is reported at the callee, once for a call. And a
+call of one of the three kernel builtins outside a kernel is refused in
+the words of what the function is: a helper of a kernel, or a function of
+a program that declares none.
 
 ### 2026-12-04: a rewrite keeps the type of what it leaves
 

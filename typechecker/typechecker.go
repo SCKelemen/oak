@@ -43,6 +43,35 @@ func (t *PrimitiveType) String() string {
 	return t.Name
 }
 
+// StorageSpelling is the name that spells the type for a stage that reads
+// the spelling back as a type: a backend that declares storage from an
+// annotation the lowering wrote, or from the type the checker recorded
+// for an expression.
+//
+// A value of a refinement is spelled by the refinement's name, which that
+// stage finds among the program's declarations. A program may declare a
+// refinement under a name the resolver gives a meaning without a
+// declaration (BuiltinTypeName): `uint: type = u64 where value > 5`. A
+// call of the name constructs the refinement (docs/spec/20-types.md
+// section 12), and where a type is written the name is the builtin's, for
+// the checker and for every stage that reads a type. So such a value is
+// not spelled by its refinement's name, which would be read as the
+// builtin: it is spelled by its base, the type it is stored as. Spelled
+// `uint`, an inferred local of the refinement above was declared 32 bits
+// wide, every build cut the value it held, and `oak prove` decided a
+// theorem the built program contradicts.
+//
+// It is the one place that says which of the two names a spelling
+// carries. The checker asks it where it writes an annotation for the
+// lowering (typeExpressionFor, LoweredDeclarationAnnotation), and the C
+// backend where it spells a recorded type (codegen.checkedTypeExpression).
+func (t *PrimitiveType) StorageSpelling() string {
+	if t.Refinement != "" && !namesWithoutDeclaration[t.Refinement] {
+		return t.Refinement
+	}
+	return t.Name
+}
+
 // normalizePrimitiveName folds the surface aliases onto their carriers so
 // alias and carrier are one type: byte = u8, rune = u32 (70-strings §9).
 func normalizePrimitiveName(name string) string {
@@ -3336,6 +3365,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			return nil
 		}
 		if constructorType := tc.checkPrimitiveConstructor(ident.Value, expr.Arguments, expr); constructorType != nil {
+			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
 			return constructorType
 		}
 		if refused() {
@@ -3367,6 +3397,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		}
 		// Check if this is a Castable constructor: string(x), byte(x), etc.
 		if castableType := tc.checkCastableConstructor(ident.Value, expr.Arguments, expr); castableType != nil {
+			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
 			return castableType
 		}
 		if refused() {
@@ -3954,7 +3985,11 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
 	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
+	// The call is the builtin's under its plain name too: the callee was
+	// the name applied to a type when the binding was reset, and every
+	// stage behind the checker reads the binding and not the spelling.
 	expr.Function = &ast.Identifier{Token: callee.Token, Value: name}
+	expr.CheckedBinding = ast.CallIntrinsic
 	return &ArrayType{Length: -1, IsSlice: name == "view_as", IsSpan: name == "span_as", ElementType: prim}
 }
 
@@ -7309,7 +7344,7 @@ func (tc *TypeChecker) checkUnsafeBlock(stmt *ast.UnsafeBlock) {
 func typeExpressionFor(t Type, tok token.Token) ast.Expression {
 	switch t := t.(type) {
 	case *PrimitiveType:
-		return &ast.Identifier{Token: tok, Value: t.String()}
+		return &ast.Identifier{Token: tok, Value: t.StorageSpelling()}
 	case *BoolType:
 		return &ast.Identifier{Token: tok, Value: "Bool"}
 	case *RecordType:

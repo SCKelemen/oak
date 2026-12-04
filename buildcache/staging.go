@@ -109,24 +109,31 @@ func Deliver(source, destination string, perm os.FileMode) error {
 		}
 		return writeAll(out, in)
 	}
+	// Recorded as scratch where it is made, for the length of the copy: a
+	// command that a signal ends meanwhile does not return from here, and
+	// would leave the new name beside the output (internal/childproc).
+	// Once renamed the name is gone, and the deferred removal finds
+	// nothing.
 	var out *os.File
-	for try := 0; ; try++ {
-		// O_EXCL: the name is this delivery's alone, and the kernel applies
-		// the umask to perm.
-		name := filepath.Join(filepath.Dir(destination), ".oak-"+rand.Text()+".tmp")
-		out, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-		if err == nil {
-			break
+	_, removeOut, err := childproc.MakeScratch(".oak-*.tmp", func() (string, error) {
+		for try := 0; ; try++ {
+			// O_EXCL: the name is this delivery's alone, and the kernel
+			// applies the umask to perm.
+			name := filepath.Join(filepath.Dir(destination), ".oak-"+rand.Text()+".tmp")
+			created, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+			if err == nil {
+				out = created
+				return name, nil
+			}
+			if !errors.Is(err, fs.ErrExist) || try == 100 {
+				return "", err
+			}
 		}
-		if !errors.Is(err, fs.ErrExist) || try == 100 {
-			return fmt.Errorf("%s: %w", destination, cause(err))
-		}
+	})
+	if err != nil {
+		return fmt.Errorf("%s: %w", destination, cause(err))
 	}
-	// Recorded as scratch for the length of the copy: a command that a
-	// signal ends meanwhile does not return from here, and would leave the
-	// new name beside the output (internal/childproc). Once renamed the
-	// name is gone, and the deferred removal finds nothing.
-	defer childproc.Scratch(out.Name())()
+	defer removeOut()
 	err = writeAll(out, in)
 	if err == nil {
 		err = os.Rename(out.Name(), destination)

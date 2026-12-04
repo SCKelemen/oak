@@ -5,6 +5,8 @@ import (
 	"sort"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -124,4 +126,116 @@ func (tc *TypeChecker) noteBuiltinNamedCallee(expr *ast.InvocationExpression) {
 		return
 	}
 	reported[len(reported)-1].AddHelp(fmt.Sprintf("this package declares %s, so %s(...) calls that declaration; the builtin %s is not reachable in a package that declares the name", name, name, name))
+}
+
+// BuiltinWithoutLowering reports a builtin the checker types by its name
+// that the compiled lanes have no lowering for, and says what they lack
+// (docs/spec/90-backend.md section 5b). The interpreter runs the first
+// four, so `oak prove` decides theorems that use them and a session
+// evaluates them; a build that reached one stopped in the C compiler, or,
+// where a binding of the body had the name, called the binding.
+//
+//   - `int`, `uint`, `ptr` and `uptr`: the constructors of the four types
+//     whose width is the target's. A binding of such a type is declared at
+//     the target's width, and what the names lower to is not settled
+//     (docs/notes/v1-roadmap-2026-11.md section 6, Q4), so the C backend
+//     has no conversion of their name.
+//   - `string`: the constructor the checker types for an argument that is
+//     a string already. No lane runs it.
+//
+// It is the one list of them. The checker refuses a call of one for a
+// compilation held to what the code generator lowers
+// (refuseBuiltinWithoutLowering). The C backend has no case for one, and
+// writes for a builtin's call it has no case for a name of its own that
+// stops the C compiler (OAK_UNSUPPORTED_BUILTIN_CALL, codegen/codegen.go):
+// a test over every name the checker types holds that no program `oak vet`
+// accepts reaches it (compiler.TestACallMeansWhatTheCheckerBoundIt), so
+// that neither list can fall behind the other.
+func BuiltinWithoutLowering(name string) (lacks string, without bool) {
+	switch name {
+	case "int", "uint", "ptr", "uptr":
+		return "a conversion to " + name + ": a binding of the type is declared at the target's width, and what the name lowers to is not settled", true
+	case "string":
+		return "the constructor of a string: it is the identity of a value that is a string already, and no lane lowers it", true
+	}
+	return "", false
+}
+
+// refuseBuiltinWithoutLowering refuses, for the compiled lanes, a call the
+// checker has just typed as the builtin of its name where those lanes
+// have no lowering for the builtin (BuiltinWithoutLowering;
+// docs/spec/90-backend.md section 5b).
+//
+// The call has a meaning: the checker types it, and a command that
+// generates no code runs it. The C backend had no case for it and wrote
+// the callee's name as it stood, which C then looked up in the scope the
+// backend had written: with no declaration of the name the C compiler
+// stopped on a program `oak vet` had accepted, and under a local that
+// holds a function and is named `uint` the build called the local, where
+// the checker, the interpreter and both provers had read the conversion.
+// `oak prove` decided a theorem about that program which the built
+// program contradicts. Which of the two the call means there is not
+// settled either (docs/spec/83-modules.md section 3.4), so the compiled
+// lanes run neither: `oak vet` and every build say so at the call, in
+// the same words.
+//
+// before is the number of diagnostics there were when the call began to
+// be typed: a call that has an error of its own is told that, and not
+// this as well. The checker types a call more than once, the argument of
+// a constructor again against the constructed type, an initializer again
+// for the binding, a body again for each specialization of a template,
+// and a rule that has reported its error does not report it again: so
+// the call is remembered by where it stands, and is refused once.
+func (tc *TypeChecker) refuseBuiltinWithoutLowering(name string, call *ast.InvocationExpression, before int) {
+	if !tc.CompiledLaneChecks() {
+		return
+	}
+	lacks, without := BuiltinWithoutLowering(name)
+	if !without {
+		return
+	}
+	// At the name: the diagnostic says what the name is here.
+	var at ast.Node = call
+	if !absent(call.Function) {
+		at = call.Function
+	}
+	d := diagnostic.NewDiagnosticFromNodeWithCode(at, "typechecker", CodeConversion,
+		fmt.Sprintf("[type error] %s(...) is the builtin constructor here, and the compiled lanes have no lowering for it", name))
+	place := callPlace{d.Package, d.File, d.Range}
+	if tc.hasErrorsSince(before) {
+		if tc.valueTypes.ruledOut == nil {
+			tc.valueTypes.ruledOut = make(map[callPlace]bool)
+		}
+		tc.valueTypes.ruledOut[place] = true
+		return
+	}
+	if tc.valueTypes.ruledOut[place] {
+		return
+	}
+	for _, earlier := range tc.Diagnostics() {
+		if earlier.Code == d.Code && earlier.Range == d.Range && earlier.Title == d.Title &&
+			earlier.Package == d.Package && earlier.File == d.File {
+			return
+		}
+	}
+	d.AddNote("the compiled lanes lack " + lacks + "; a command that generates no code evaluates the call (docs/spec/90-backend.md section 5b)")
+	switch name {
+	case "string":
+		d.AddHelp("write the string itself: the constructor of a string returns its argument")
+	default:
+		// Both forms are ones every lane builds; a value of a stated
+		// width does not flow into a binding of the machine-sized type,
+		// so the help does not say to annotate one with it.
+		fixed := tc.FixedWidthName(name)
+		d.AddHelp("a literal takes the type from an annotation, `n: " + name + " = 5`; a value of a stated width, " + fixed + " on this target, is constructed on every lane by " + fixed + "(...)")
+	}
+	tc.noteCompiledLaneRefusal(d)
+	tc.diagnostics.AddDiagnostic(d)
+}
+
+// callPlace is where a call stands in the program: the file of its
+// package and the extent of its callee.
+type callPlace struct {
+	pkg, file string
+	extent    lsp.Range
 }

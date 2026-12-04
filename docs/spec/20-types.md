@@ -1655,6 +1655,48 @@ predicate (`none`, the trap, otherwise), and gives a theorem over a
 refined parameter the predicate as a hypothesis (`125-verification.md`
 §5).
 
+**A refinement under the name of a builtin type.** A function may not
+take the name of a primitive type (`OAK-T1003`, `83-modules.md` §3.4).
+Nothing refuses a type that does: `u8: type = u16 where value < 300` is
+accepted, and the compiler's own tests declare it
+(`compiler/e2e_refinement_globals_test.go`). The name then means two
+things by where it stands. A call of it, `u8(x)`, is the construction of
+the refinement, in every scope. Where a type is written, `x: u8`, a
+parameter, a result, a field, an element, a payload, a type argument, it
+is the builtin, so no annotation names the refinement: a value of it is
+held by a binding whose type is inferred, and flows to its base.
+
+Every stage reads which of the two a call is from the checker
+(`ast.CallBinding`), never from the callee's name, and holds the value as
+its base, never as the builtin of its name: the interpreter, the C
+backend (`90-backend.md` §5b, §6a), the evaluation of top-level
+initializers (`60-effects-allocation.md` §10a), the Lean extraction
+(`95-extraction.md` §4). A kernel has no construction of a refinement
+under any name (`56-kernels.md` §2). Stages that read the name first had
+each a program of their own: the C backend declared an inferred local of
+`uint: type = u64 where value > 5` at the builtin's 32 bits, and the
+elements of a list of the `u8` above as bytes; the extraction stated
+`u32(u8(x))` as the builtin's conversions, a definition under which a
+theorem that is false of the program holds; the Metal emitter stored 44
+for 300 on the device.
+
+Whether a type may take the name of a builtin type at all is **not
+settled**, and a program that declares one is refused today where it does
+not name the type at all. What the compiler writes for a program it writes
+with the builtin's name, as a call: the zero of the cell an early return
+stores to, in a function whose result is the builtin, and the conversions
+of the code generated for `derive.hash`. Both are the refinement's
+construction in such a program, and both are refused for every command
+(`OAK-T1101`, "expected type u8 ..., got u8 ..."; `OAK-T1103`), whether or
+not the program constructs the refinement. So is an instance of a generic
+type or function at such a refinement: the checker spells the argument by
+the refinement's name and reads the builtin back (`OAK-T1101`). A type
+that is another type under such a name, `int: type = i64`, is accepted and
+then ignored where the name is written; a record field or a payload
+annotated with it stops a build in the C compiler on the layout
+agreement, where the name's builtin and its declaration disagree about a
+size.
+
 Static discharge: when the facts in scope prove the predicate of the
 argument, the construction is emitted as a plain conversion with no guard.
 The predicate is read by shape, and each shape is discharged by a law the

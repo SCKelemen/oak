@@ -1,0 +1,48 @@
+// A parameter may take the name of a primitive type, of a storage format
+// or of a float intrinsic and hold a function
+// (docs/spec/83-modules.md section 3.4). In the arm of a variant that an
+// instance of a generic function excludes, which the checker leaves to
+// the instance that has the variant
+// (docs/spec/35-pattern-analysis.md section 7.1), a call of that name has
+// no binding, and no case of the C backend takes it: the name of a
+// machine-sized type has no lowering, a storage format no constructor,
+// and a float intrinsic there no recorded type. The backend writes such a
+// call as a call of the name (docs/spec/90-backend.md section 5b), which
+// is the value in scope, in code that never runs, and the program builds,
+// as it did. Found while this change was in the gate, with the call of
+// every name of the callee table moved into an arm the checker left
+// unread and the emitted C compared with the emitter's before the change:
+// read as a builtin's wherever it is spelled like one, such a call was
+// written as the name the backend writes for what it cannot emit, and
+// every build of a program `oak vet` accepts stopped in the C compiler.
+// In an arm the checker reads, the first two calls are the constructors
+// and are refused
+// (d58-machine-sized-constructor-in-an-arm-a-match-rules-out).
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-binding/excluded-arm/e3-machine-sized-name-beside-a-function-value-in-the-arm-of-an-excluded-variant.oak
+// probe: fixes/probes/batch10/callee-by-binding/regress/X10-names-without-a-case-beside-function-values-in-arms-the-checker-does-not-type.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is
+Expr[T]: type =
+  | Int: u32   => Expr[u32]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+seven: (v: u32): u32 = v + 7
+
+machine_sized[T]: (e: Expr[T], uint: (u32) -> u32): u32 = e ? .Int(k) => k + 2 | .Flag(b) => uint(5) | .Id(x) => 9
+
+storage_format[T]: (e: Expr[T], f16: (u32) -> u32): u32 = e ? .Int(k) => k + 2 | .Flag(b) => f16(5) | .Id(x) => 9
+
+intrinsic[T]: (e: Expr[T], sqrt: (u32) -> u32): u32 = e ? .Int(k) => k + 2 | .Flag(b) => sqrt(5) | .Id(x) => 9
+
+is: theorem () { machine_sized[u32](.Int(12), seven) == 14 && storage_format[u32](.Int(12), seven) == 14 && intrinsic[u32](.Int(12), seven) == 14 }
+
+main: (): i32 {
+  e: Expr[u32] = .Int(12)
+  i32(u8_trunc_u32(machine_sized[u32](e, seven) + storage_format[u32](e, seven) + intrinsic[u32](e, seven)))
+}

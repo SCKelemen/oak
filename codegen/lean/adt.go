@@ -538,6 +538,13 @@ func (em *emitter) totalScalarLeaf(e ast.Expression, depth int) bool {
 		if !ok || len(x.Arguments) != 1 || em.functions[id.Value] != nil {
 			return false
 		}
+		// The construction of a refinement fails where the predicate
+		// does, whatever the refinement is named: one declared under a
+		// builtin type's name is no conversion (em.call), and a helper
+		// that makes one is not total.
+		if x.CheckedBinding == ast.CallRefinement {
+			return false
+		}
 		switch id.Value {
 		case "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64":
 			return em.totalScalarLeaf(x.Arguments[0], depth-1)

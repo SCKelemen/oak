@@ -682,7 +682,9 @@ and compares: every span must be the same bytes and the fault word zero.
 A difference fails the target as `device divergence: launch 2 of axpy:
 span y element 1: device 2.75, host 2.5`, the first differing element
 spelled in the element's type; a fault the host did not raise fails it
-too. The result carries `launches`, the number recorded, and `device`,
+too. The replay covers the launches the host finished: one on which the
+host traps ends the case there, with no record, and the device is not
+asked whether it faults (`56-kernels.md` §3 names the test that asks). The result carries `launches`, the number recorded, and `device`,
 the GPU's name — or `skipped: <reason>` where there is none (not macOS,
 no C compiler, no device), in which case the host run alone decides and
 the target still passes. `--device=false` records and counts without

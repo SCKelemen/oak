@@ -1,0 +1,25 @@
+// The names of the primitive types are types in every scope, and a call
+// of one constructs it (docs/spec/83-modules.md section 3.4). The
+// compiled lanes have no lowering for the constructors of `int`, `uint`,
+// `ptr` and `uptr`: a binding of such a type is declared at the target's
+// width, and what the names lower to is not settled. They refuse the
+// call, at the callee, and `oak vet` says what a build says
+// (OAK-T1105, docs/spec/90-backend.md section 5b); a command that
+// generates no code evaluates the conversion. Found after the review:
+// `oak vet` accepted the program, the C backend wrote the call as a call
+// of the name, and every build stopped in the C compiler on an undeclared
+// function. An identity over such a call, `x + uint(0)`, built, because a
+// rewrite removed the call first.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-binding/rows/R2-uint-with-no-declaration.oak
+// probe: fixes/probes/batch10/callee-by-binding/rows/R3-uint-zero-beside-an-operand.oak
+// frontend: reject OAK-T1105
+// prove: decided converts
+sum: (x: u32): u32 = x + uint(5)
+
+same: (x: u32): u32 = x + uint(0)
+
+converts: theorem () { sum(37) == 42 && same(42) == 42 }
+
+main: (): i32 = sum(37) == 42 && same(42) == 42 ? 42 | 7
