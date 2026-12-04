@@ -620,7 +620,9 @@ var integerPositions = []position{
 	{name: "arm-of-a-match", place: with(lines("o: Opt[$T] = .Some(y)", "o ?", "  | .Some(v) => $E", "  | .None => y"), both(using("y"), needing("option")))},
 	{name: "index", small: true, place: with(lines("t[$E]"), using("t"))},
 	{name: "shift-count", small: true, place: func(t scalar, e, twin, tag string) placed {
-		if t.signed {
+		if t.signed || !t.constructible() {
+			// A shift of a `uint` by a name has no C either
+			// (docs/notes/v1-roadmap-2026-11.md section 6, Q4).
 			return placed{}
 		}
 		return placed{lines: []string{"y << " + paren(e)}, params: []string{"y"}}
@@ -807,7 +809,10 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 	// removed operand has: the type it is written at, or the operator's
 	// where it is the construction of a refinement of that type.
 	twinOf := of
-	if s.refinement != "" || s.instance != "" {
+	if s.refinement != "" || s.instance != "" && s.instance != "namesake" {
+		// At its namesake the parameter is the narrower builtin, and the
+		// operand is a zero of that type, as the narrower constructor
+		// writes it.
 		twinOf = t.name
 	}
 	removed, twinRemoved := "0", "z_"+twinOf
