@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -33,6 +34,7 @@ var (
 	once        sync.Once
 	runnerPath  string
 	unavailable string
+	deviceName  string
 )
 
 // Available reports why kernels cannot run on this machine's device, or ""
@@ -88,17 +90,41 @@ func build() {
 		unavailable = fmt.Sprintf("no Metal device: %s", strings.TrimSpace(string(out)))
 		return
 	}
+	name, version, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	if reason := LanguageReason(version); reason != "" {
+		unavailable = reason
+		return
+	}
+	deviceName = name
 	runnerPath = binary
+}
+
+// LanguageReason says why a system whose Metal framework compiles at the
+// reported language version (major.minor, as the runner's probe prints it)
+// cannot take the emitted kernels, or "" when it can. The emitted text
+// needs metal.LanguageVersion: the runner compiles with the framework's
+// default options, and a framework older than that is refused here, by
+// name, and not left to its compiler's message about an attribute.
+func LanguageReason(reported string) string {
+	need := metal.LanguageVersion
+	majorText, minorText, ok := strings.Cut(strings.TrimSpace(reported), ".")
+	major, majorErr := strconv.Atoi(majorText)
+	minor, minorErr := strconv.Atoi(minorText)
+	if !ok || majorErr != nil || minorErr != nil {
+		return fmt.Sprintf("the Metal runner does not say which language version it compiles at (%q), and the emitted kernels need %d.%d or later (docs/spec/56-kernels.md section 5)", reported, need[0], need[1])
+	}
+	if major < need[0] || major == need[0] && minor < need[1] {
+		return fmt.Sprintf("this system's Metal compiles language version %d.%d, and the emitted kernels need %d.%d or later (docs/spec/56-kernels.md section 5)", major, minor, need[0], need[1])
+	}
+	return ""
 }
 
 // Device names the GPU the runner uses.
 func Device() (string, error) {
-	runner, err := Runner()
-	if err != nil {
+	if _, err := Runner(); err != nil {
 		return "", err
 	}
-	out, err := exec.Command(runner, "--probe").Output()
-	return strings.TrimSpace(string(out)), err
+	return deviceName, nil
 }
 
 // Check compiles the emitted Metal source on the device and returns the

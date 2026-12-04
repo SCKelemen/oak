@@ -26,3 +26,19 @@ func TestRunnerProbeAndCheck(t *testing.T) {
 		t.Fatal("an invalid kernel must be reported")
 	}
 }
+
+// The emitted kernels need a language version (metal.LanguageVersion), and
+// a system whose framework compiles at an older one is refused by name,
+// with no device asked.
+func TestLanguageVersionIsHeldWithoutADevice(t *testing.T) {
+	for _, reported := range []string{"2.2", "2.3", "2.10", "3.0", "4.0", "4.1", "10.0", " 4.0\n"} {
+		if reason := LanguageReason(reported); reason != "" {
+			t.Errorf("language version %q is refused: %s", reported, reason)
+		}
+	}
+	for _, reported := range []string{"1.0", "1.2", "2.0", "2.1", "0.0", "", "4", "four.zero", "2.x"} {
+		if reason := LanguageReason(reported); reason == "" {
+			t.Errorf("language version %q is taken, and the emitted kernels need 2.2", reported)
+		}
+	}
+}
