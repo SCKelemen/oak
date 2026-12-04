@@ -441,6 +441,14 @@ var calleeRowsOutsideTheRule = map[string]string{
 // row `oak vet` refuses is refused by the code generator in the same
 // phase with the same codes.
 //
+// What the C cannot say: where the builtin is itself emitted as a call of
+// a helper with the row's arguments, a conversion or a checked operation
+// beside a function of the body or of the package, the two twins are one
+// program up to the names, and the comparison holds for either reading.
+// Close to six hundred rows are so. The interpreter's value tells the two
+// readings apart there, and the table that runs through the commands
+// builds those rows.
+//
 // Before the emitter read the binding, the rows that hold a function in a
 // local, a parameter or the binder of an arm named `int`, `uint`, `ptr`
 // or `uptr` called that function in the built program, where the checker
