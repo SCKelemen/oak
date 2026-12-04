@@ -349,3 +349,71 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// TestValueTypeOfAMovedPayloadIsAsked: a type argument that a generic
+// declaration puts in a field or a payload must be a value type, and an
+// argument it puts nowhere is a phantom (docs/spec/20-types.md sections
+// 3.2 and 9). Which argument a payload takes is read off its variant's
+// result (docs/spec/30-adts-patterns.md section 9.4): with
+// `Swap: A => One[B, A]` the payload of One[u32, E] is the second
+// argument. The judgment paired a parameter with the argument at its own
+// place, took that second argument for a phantom, and One[u32, E] with a
+// struct E without fields passed `oak vet` and stopped in the C compiler
+// on a payload no compiled lane lays out.
+//
+// The argument at the parameter's own place stays held: an instance that
+// excludes the variant lays its payload out in the declaration's order
+// (docs/spec/90-backend.md section 5c), as Tri[E, u8, u32] does here.
+func TestValueTypeOfAMovedPayloadIsAsked(t *testing.T) {
+	const declarations = `
+E: type = struct { }
+
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+Tri[A, B, C]: type =
+  | Turn: A => Tri[B, A, i64]
+  | Last: C
+
+Plain[A, B]: type =
+  | Hold: A
+`
+	const everyCommand, compiledLanes, accepted = "every command", "the compiled lanes", ""
+	for _, c := range []struct {
+		name, instance string
+		refused        string // which commands are refused the instance (OAK-T0901)
+	}{
+		{"a zero-sized struct in the payload the result gives", "One[u32, E]", compiledLanes},
+		{"a zero-sized struct at the parameter's own place", "One[E, u32]", compiledLanes},
+		{"any in the payload the result gives", "One[u32, any]", everyCommand},
+		{"any at the parameter's own place", "One[any, u32]", everyCommand},
+		{"value types at both places", "One[u32, u8]", accepted},
+		// Turn names A second and fixes the third index: Tri[_, _, i64]
+		// has the variant, and its payload is the second argument.
+		{"three parameters, the payload the result gives", "Tri[u8, E, i64]", compiledLanes},
+		// Tri[E, u8, u32] excludes Turn, whose payload is laid out in the
+		// declaration's order: the first argument.
+		{"three parameters, an instance that excludes the variant", "Tri[E, u8, u32]", compiledLanes},
+		{"three parameters, value types", "Tri[u8, u16, i64]", accepted},
+		// Each parameter at its own place: as it was.
+		{"a zero-sized struct in a payload, in the declaration's order", "Plain[E, u32]", compiledLanes},
+		{"a zero-sized struct that is a phantom", "Plain[u32, E]", accepted},
+		{"any in a payload, in the declaration's order", "Plain[any, u32]", everyCommand},
+		{"any that is a phantom", "Plain[u32, any]", accepted},
+	} {
+		for _, lanes := range []bool{true, false} {
+			tc, _ := checkIndexedSourceOf(t, declarations, "use: (r: "+c.instance+"): i32 = 0\nmain: (): i32 = 0\n", lanes)
+			var codes []string
+			for _, d := range tc.Diagnostics() {
+				codes = append(codes, d.Code)
+			}
+			want := []string(nil)
+			if c.refused == everyCommand || (c.refused == compiledLanes && lanes) {
+				want = []string{CodeNotValueType}
+			}
+			if !reflect.DeepEqual(codes, want) {
+				t.Errorf("%s (compiled lanes %v): %s gives %v, want %v: %v", c.name, lanes, c.instance, codes, want, tc.Errors())
+			}
+		}
+	}
+}

@@ -1245,6 +1245,8 @@ here, newest first (section 2.2, item 5).
 | `OAK-T0602` | accepted | The same storage where the argument the declaration's order gives holds the refinement and the payload does not: `r: First[Pos, u32]`. |
 | accepted | `OAK-T0801` | The same storage where the payload its result gives is a function type: `r: One[u32, (u32) -> u32]`. It passed `oak vet` and stopped the build in the C compiler. |
 | `OAK-T0801` | accepted | The same storage where the argument the declaration's order gives is the function type and the payload is not: `r: One[(u32) -> u32, u32]`. |
+| `OAK-T0304`, for the compiled lanes | `OAK-T0901`, for the compiled lanes | An instance whose variant's result gives its payload an argument that no compiled lane represents: `One[u32, E]` for `Swap: A => One[B, A]` and a struct `E` without fields. The value-type judgment (`20-types.md` §3.2) asks the argument at the place the result names the parameter, and no longer takes it for a phantom. Before `OAK-T0304` the instance was accepted and laid out with the `u32`. |
+| accepted by a command that generates no code; `OAK-R0305` for the compiled lanes | `OAK-T0901` | The same instance at an argument the language gives no representation: `One[u32, any]`. |
 
 `OAK-T0304` keeps its condition, a payload that is one type by the
 equations of its result and another in the layout, and what is left of

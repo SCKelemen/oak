@@ -434,7 +434,15 @@ The payload is that type wherever it is written down for an instance:
 - in the layouts an API snapshot records for a type that holds the
   instance;
 - in the walks that look for a resource in what a value holds
-  (`50-borrowing.md` §9).
+  (`50-borrowing.md` §9);
+- in the judgment of which type arguments must be value types
+  (`20-types.md` §3.2 and §9): an argument that becomes the type of a
+  payload must be one, and it is the argument at the place the result
+  names the parameter. In `One[u32, E]`, with `Swap: A => One[B, A]`,
+  that is `E`, which the declaration's order takes for a phantom. The
+  argument at the parameter's own place is held to the judgment too,
+  since an instance that excludes the variant lays its payload out in
+  the declaration's order.
 
 That the representation follows the typing is not a rule of this
 section. The typed program defines the meaning before a backend chooses

@@ -385,6 +385,7 @@ cases/post-review/d55-zero-payload-length-in-an-initializer.oak	refused-oak	-	-
 cases/post-review/d55-zero-payload-outside-its-refinement.oak	refused-oak	-	-
 cases/post-review/d55-zero-payload-read-at-its-last-element.oak	built	42	e3b0c44298
 cases/post-review/d55-zero-payload-read-far-past-the-order.oak	built	42	e3b0c44298
+cases/post-review/d55-zero-sized-argument-in-a-moved-payload.oak	refused-oak	-	-
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
