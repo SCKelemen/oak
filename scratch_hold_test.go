@@ -105,6 +105,14 @@ func scratchNamed(pattern, name string) bool {
 	return len(name) > len(prefix)+len(suffix) && strings.HasPrefix(name, prefix) && strings.HasSuffix(name, suffix)
 }
 
+// scratchPattern reports whether a place that gives childproc the pattern
+// given is one that pattern names: the same pattern, or, for a pattern that
+// begins with a star, one that ends as it does (a place whose names begin
+// with something of the run, such as a key).
+func scratchPattern(pattern, given string) bool {
+	return given == pattern || (strings.HasPrefix(pattern, "*") && strings.HasSuffix(given, pattern))
+}
+
 // reached is childproc.TestPoint.
 func (h *scratchHold) reached(point, what string) {
 	switch point {
@@ -122,7 +130,7 @@ func (h *scratchHold) reached(point, what string) {
 	// The path of the hold: the nth of the pattern, where it is about to
 	// be made or where it has been.
 	mine := false
-	if (h.kind == holdMaking && point == childproc.PointMaking && what == h.pattern) ||
+	if (h.kind == holdMaking && point == childproc.PointMaking && scratchPattern(h.pattern, what)) ||
 		(h.kind != holdMaking && point == childproc.PointMade && scratchNamed(h.pattern, filepath.Base(what))) {
 		h.mu.Lock()
 		h.seen++

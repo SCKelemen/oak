@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/SCKelemen/oak/codegen/metal/gpu"
 )
 
 // A command that is ended where it makes a scratch path leaves nothing
@@ -54,6 +56,9 @@ type scratchPlace struct {
 	start func(t *testing.T, env []string, limit time.Duration) (*oakProcess, []string)
 	// limited is set for a command that takes --timeout.
 	limited bool
+	// needs says why the place cannot be reached on this machine, or
+	// nothing.
+	needs func() string
 }
 
 // scratchHolds are the kinds of hold a place is ended at.
@@ -114,6 +119,59 @@ var scratchPlaces = []scratchPlace{
 	{name: "prove/private solver build", pattern: "build-", nth: 1, start: startPrivateSolverForScratch, limited: true},
 	{name: "prove/private solver staging directory", pattern: "oak-build-", nth: 1, start: startPrivateSolverForScratch, limited: true},
 	{name: "prove/private solver work directory", pattern: "oak-build-", nth: 2, start: startPrivateSolverForScratch, limited: true},
+	// The file a verdict of the native lane is written through, in the
+	// verdict cache.
+	{name: "build/native verdict", pattern: "*.tmp", nth: 1, start: func(t *testing.T, env []string, _ time.Duration) (*oakProcess, []string) {
+		app := writeApp(t, "wait", waitingProgram)
+		verdicts := t.TempDir()
+		env = append(env, "OAK_CC="+quickCompiler(t), "OAKCACHE=off", "OAKPROOFCACHE="+verdicts)
+		return startOak(t, t.TempDir(), env, "build", "--native", "-o", filepath.Join(t.TempDir(), "out"), app), []string{verdicts}
+	}},
+	// The directories of a Metal check and of a Metal run, where the
+	// machine has a device (docs/spec/56-kernels.md section 9).
+	{name: "build/Metal check directory", pattern: "oak-metal-check-", nth: 1, needs: gpu.Available, start: func(t *testing.T, env []string, _ time.Duration) (*oakProcess, []string) {
+		pkg := kernelPackage(t)
+		outputs := t.TempDir()
+		env = append(env, "OAK_CC="+quickCompiler(t), "OAKCACHE=off")
+		return startOak(t, t.TempDir(), env, "build", "--metal", filepath.Join(outputs, "kernels.metal"), "--metal-check", "-o", filepath.Join(outputs, "out"), pkg), nil
+	}},
+	{name: "test/Metal run directory", pattern: "oak-metal-run-", nth: 1, needs: gpu.Available, start: func(t *testing.T, env []string, _ time.Duration) (*oakProcess, []string) {
+		return startOak(t, t.TempDir(), append(env, "OAKCACHE=off"), "test", "--run", "LaunchRelu", kernelPackage(t)), nil
+	}},
+}
+
+// kernelPackage writes a package with a kernel and a test that launches
+// it.
+func kernelPackage(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "kernels")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"kernels.oak": `package main
+clamp_relu: (x: f32): f32 = x < 0.0 ? 0.0 | x
+relu: (gid: u32, x: []f32, y: [*]f32): () (kernel) = {
+  gid < len(y) ? { y[gid] = clamp_relu(x[gid]) }
+}
+main: (): i32 = 0
+`,
+		"a_test.oak": `package main
+import(testing)
+LaunchRelu: (): () {
+  x: [4]f32 = [-1.0, 2.0, -3.0, 4.0]
+  y: [4]f32 = [0.0, 0.0, 0.0, 0.0]
+  test_launch(relu, 4, view(&x), span(&y))
+  test_check(y[0] == 0.0 && y[1] == 2.0 && y[2] == 0.0 && y[3] == 4.0, u32(1))
+}
+`,
+		"oak.mod": "module example.com/launch\noak 0.1.0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
 }
 
 // scratchLeft lists what is named as pattern names a path below the
@@ -186,6 +244,11 @@ func TestCommandEndedWhereItMakesScratchLeavesNothing(t *testing.T) {
 		for _, point := range scratchHolds {
 			for _, c := range interruptions {
 				t.Run(fmt.Sprintf("%s/%s/%s", place.name, point, c.sig), func(t *testing.T) {
+					if place.needs != nil {
+						if reason := place.needs(); reason != "" {
+							t.Skip(reason)
+						}
+					}
 					command, watched, held := place.heldAt(t, point, 0)
 					if !held {
 						t.Fatalf("the command ended before it made %s: %s", place.pattern, command.outcome())
@@ -225,27 +288,36 @@ func TestCommandEndedWhereItMakesScratchLeavesNothing(t *testing.T) {
 // The patterns of the rows are the ones the commands give childproc: a row
 // whose pattern no place uses would hold nothing and pass.
 func TestScratchPlacesNameThePatternsOfTheTree(t *testing.T) {
-	sources := map[string]string{
-		"oak-build-":  "cbuild.go",
-		".oak-*.tmp":  filepath.Join("buildcache", "staging.go"),
-		".entry-":     filepath.Join("buildcache", "buildcache.go"),
-		"oak-run-":    "run_cmd.go",
-		"oak-test-*":  filepath.Join("testrunner", "native.go"),
-		"oak-solver-": "oaksolver.go",
-		"build-":      "oaksolver.go",
+	// The file that gives childproc a path of the pattern, with how it
+	// writes the pattern where that is not the pattern in quotes.
+	sources := map[string][2]string{
+		"oak-build-":       {"cbuild.go"},
+		".oak-*.tmp":       {filepath.Join("buildcache", "staging.go")},
+		".entry-":          {filepath.Join("buildcache", "buildcache.go")},
+		"oak-run-":         {"run_cmd.go"},
+		"oak-test-*":       {filepath.Join("testrunner", "native.go")},
+		"oak-solver-":      {"oaksolver.go"},
+		"build-":           {"oaksolver.go"},
+		"*.tmp":            {filepath.Join("compiler", "verdict_cache.go"), `key+".*.tmp"`},
+		"oak-metal-check-": {filepath.Join("codegen", "metal", "gpu", "gpu.go")},
+		"oak-metal-run-":   {filepath.Join("codegen", "metal", "gpu", "gpu.go")},
 	}
 	for _, place := range scratchPlaces {
-		file, known := sources[place.pattern]
+		source, known := sources[place.pattern]
 		if !known {
 			t.Errorf("%s: no source is named for the pattern %q", place.name, place.pattern)
 			continue
 		}
-		text, err := os.ReadFile(file)
+		written := source[1]
+		if written == "" {
+			written = fmt.Sprintf("%q", place.pattern)
+		}
+		text, err := os.ReadFile(source[0])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(text), fmt.Sprintf("Scratch(%q", place.pattern)) && !strings.Contains(string(text), fmt.Sprintf(", %q)", place.pattern)) {
-			t.Errorf("%s: %s gives childproc no path of the pattern %q", place.name, file, place.pattern)
+		if !strings.Contains(string(text), "Scratch("+written) && !strings.Contains(string(text), ", "+written+")") {
+			t.Errorf("%s: %s gives childproc no path of the pattern %q", place.name, source[0], place.pattern)
 		}
 	}
 }
