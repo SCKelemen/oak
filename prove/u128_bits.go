@@ -1516,34 +1516,96 @@ func (lo *u128Lowerer) lowerPrefix(e *ast.PrefixExpression, expectedW int, expec
 			return nil, "logical not on non-Bool", false
 		}
 		return &u128Slot{kind: uSlotScalar, term: uNot(op.term), width: 1, signed: false}, "", true
-	case "^", "~":
-		w, s := expectedW, expectedSigned
-		if cw, cs, _, ok := lo.checkedTypeInfo(e); ok && cw > 0 {
-			w, s = cw, cs
-		}
-		op, reason, ok := lo.lowerExpr(e.Right, w, s)
-		if !ok {
-			return nil, reason, false
-		}
-		if op.kind != uSlotScalar || op.width <= 1 {
-			return nil, "bitwise not on non-integer", false
-		}
-		return &u128Slot{kind: uSlotScalar, term: uNot(op.term), width: op.width, signed: op.signed}, "", true
-	case "-":
-		w, s := expectedW, expectedSigned
-		if cw, cs, _, ok := lo.checkedTypeInfo(e); ok && cw > 0 {
-			w, s = cw, cs
-		}
-		op, reason, ok := lo.lowerExpr(e.Right, w, s)
-		if !ok {
-			return nil, reason, false
-		}
-		if op.kind != uSlotScalar || op.width <= 1 {
-			return nil, "negation on non-integer", false
-		}
-		return &u128Slot{kind: uSlotScalar, term: uNeg(op.term), width: op.width, signed: op.signed}, "", true
+	case "^", "~", "-":
+		return lo.lowerArithmeticPrefix(e, expectedW, expectedSigned)
 	}
 	return nil, fmt.Sprintf("unsupported prefix operator %s", e.Operator), false
+}
+
+// lowerArithmeticPrefix lowers a complement or a negation at the width of
+// the operation, which is the checker's type for it, and not always its
+// operand's. The checker hands its expected type down through the
+// operator to a conditional, match, or block operand. That operand then
+// has the type, its arms widened one by one (docs/spec/20-types.md §3.1;
+// docs/spec/94-assembler.md §8, "A conditional is typed by its context").
+// So `-(c ? n | m)` over u8 in a u128 result is a 128-bit negation: the
+// build gives 2^128-6 at n = 6. Taken at the arms' 8 bits it was 250, and
+// `-(c ? n | m) < u128(256)` was decided. An operand of its own type keeps
+// it: `-n` over u8 is an 8-bit negation, widened after. Without the
+// checker's record, a context-typed operand narrower than its context has
+// no width to work at, and the operation is not lowered (asm's
+// oakLowering.contextTyped).
+func (lo *u128Lowerer) lowerArithmeticPrefix(e *ast.PrefixExpression, expectedW int, expectedSigned bool) (*u128Slot, string, bool) {
+	w, s := expectedW, expectedSigned
+	cw, cs, _, recorded := lo.checkedTypeInfo(e)
+	recorded = recorded && cw > 1
+	if recorded {
+		w, s = cw, cs
+	}
+	op, reason, ok := lo.lowerExpr(e.Right, w, s)
+	if !ok {
+		return nil, reason, false
+	}
+	if op.kind != uSlotScalar || op.width <= 1 {
+		if e.Operator == "-" {
+			return nil, "negation on non-integer", false
+		}
+		return nil, "bitwise not on non-integer", false
+	}
+	width, signed := op.width, op.signed
+	switch {
+	case recorded && op.width > cw:
+		return nil, fmt.Sprintf("the operand of %s was lowered at %d bits, wider than the checker's %d-bit type of the operation", e.String(), op.width, cw), false
+	case recorded:
+		width, signed = cw, cs
+	case lo.contextTyped(e.Right) && (expectedW <= 0 || op.width < expectedW):
+		return nil, u128ContextTypedReason, false
+	}
+	// A widening keeps the value: the checker widens within one
+	// signedness only (u8 to i16 is OAK-T1101).
+	term := uExtend(op.term, width, op.signed)
+	if e.Operator == "-" {
+		term = uNeg(term)
+	} else {
+		term = uNot(term)
+	}
+	return &u128Slot{kind: uSlotScalar, term: term, width: width, signed: signed}, "", true
+}
+
+// u128ContextTypedReason is why an operation over a context-typed operand
+// is not lowered without the checker's record (asm's contextTypedReason).
+const u128ContextTypedReason = "a conditional or block operand the checker types by its context (the checker's types are not attached)"
+
+// contextTyped reports an operand whose type the checker takes from the
+// expected type of its context rather than from the operand itself, as
+// asm's oakLowering.contextTyped does: a conditional or match, a block
+// whose result is one, or one reached through a negation or complement,
+// or through the left operand of an arithmetic, bitwise, or shift
+// operator (the right one when the left is built of literals, which is
+// then checked second). With the checker's record of its type, nothing
+// is.
+func (lo *u128Lowerer) contextTyped(expr ast.Expression) bool {
+	if _, _, _, recorded := lo.checkedTypeInfo(expr); recorded {
+		return false
+	}
+	switch e := expr.(type) {
+	case *ast.MatchExpression:
+		return true
+	case *ast.BlockExpression:
+		result := e.Result()
+		return result != nil && lo.contextTyped(result)
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "^" || e.Operator == "~") && lo.contextTyped(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			if typechecker.IsLiteralOnlyExpression(e.Left) && !typechecker.IsLiteralOnlyExpression(e.Right) {
+				return lo.contextTyped(e.Right)
+			}
+			return lo.contextTyped(e.Left)
+		}
+	}
+	return false
 }
 
 func (lo *u128Lowerer) lowerInfix(e *ast.InfixExpression, expectedW int, expectedSigned bool) (*u128Slot, string, bool) {
@@ -2152,10 +2214,11 @@ func (lo *u128Lowerer) lowerCall(call *ast.InvocationExpression, expectedW int, 
 		args[i] = slot
 	}
 	retW, retS := expectedW, expectedSigned
+	declared := false
 	if callee.ReturnType != nil {
 		if retIdent, ok := callee.ReturnType.(*ast.Identifier); ok {
 			if w, s, scalar := u128ScalarInfo(retIdent.Value); scalar {
-				retW, retS = w, s
+				retW, retS, declared = w, s, true
 			}
 		}
 	}
@@ -2172,6 +2235,17 @@ func (lo *u128Lowerer) lowerCall(call *ast.InvocationExpression, expectedW int, 
 	lo.locals = savedLocals
 	if !ok {
 		return nil, fmt.Sprintf("call to %s: %s", name, reason), false
+	}
+	// The body's value widens to the declared result type, as each argument
+	// widens to its parameter's above (docs/spec/20-types.md §3.1). The
+	// caller sees a value of that type, and an operation over the call works
+	// at its width: `-f(n)` over `f: (n: u8): u128 = n` is a 128-bit
+	// negation. Read at the body's 8 bits, `-f(n) < u128(256)` was decided.
+	if declared && res.kind == uSlotScalar && res.width != retW {
+		if res.width > retW {
+			return nil, fmt.Sprintf("call to %s: its body was lowered at %d bits, wider than its %d-bit result type", name, res.width, retW), false
+		}
+		res = &u128Slot{kind: uSlotScalar, term: uExtend(res.term, retW, res.signed), width: retW, signed: retS}
 	}
 	return res, "", true
 }
