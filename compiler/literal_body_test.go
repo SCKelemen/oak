@@ -122,6 +122,27 @@ var literalBodies = []literalBody{
 		[]string{"p := Pair0 { a: [q, q][1], b: 1 }", "p.a + p.b"}, "4294967338"},
 	{"variant-payload", "the lowering of a variant's payload",
 		[]string{"h: Wide0 = .Held0([q, q][1])", "h ? .Held0(n) => n + 1"}, "4294967338"},
+	// A refinement declared under the name of a builtin type
+	// (literalBodyDeclares): a call of the name constructs it, and where
+	// a type is written the name is the builtin's (docs/spec/20-types.md
+	// section 12). The annotation the lowering writes for a local of it,
+	// and the element type of a list of it, is its base
+	// (docs/spec/90-backend.md section 6a, library request D58), in a
+	// literal's body as in a function's: spelled by the refinement's
+	// name, the local was declared at the 32 bits of the builtin and cut
+	// 4294967337 to 41, and without an annotation, as a literal's body
+	// was left, it was an i32 and cut it the same.
+	{"local-of-a-refinement-named-like-a-builtin", "the annotation of an inferred local of a refinement declared under a builtin type's name",
+		[]string{"r := int(q)", "i64(r) + 1"}, "4294967338"},
+	{"list-of-a-refinement-named-like-a-builtin", "the shape of a bare list literal of a refinement declared under a builtin type's name",
+		[]string{"a := [int(q), int(q)]", "i64(a[1]) + 1"}, "4294967338"},
+}
+
+// literalBodyDeclares is what a body's program declares beside what every
+// row declares.
+var literalBodyDeclares = map[string][]string{
+	"local-of-a-refinement-named-like-a-builtin": {"int: type = i64 where value > 5"},
+	"list-of-a-refinement-named-like-a-builtin":  {"int: type = i64 where value > 5"},
 }
 
 // literalHolder is a way the body stands in a program: the declarations
@@ -249,6 +270,7 @@ func (r literalRow) source() string {
 		twinParams, twinBody = r.holder.twin(block)
 	}
 	declarations := append([]string{}, literalBodyTop...)
+	declarations = append(declarations, literalBodyDeclares[r.body.name]...)
 	declarations = append(declarations,
 		"Pair0: type = struct { a: i64, b: i64 }",
 		"Wide0: type = Held0: i64",

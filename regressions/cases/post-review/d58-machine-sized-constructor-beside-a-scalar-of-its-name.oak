@@ -1,0 +1,25 @@
+// A binding that holds no function is never called, so it does not take
+// a call of its name: beside a parameter `uint` that is a `u32`,
+// `uint(5)` is the construction of the type
+// (docs/spec/83-modules.md section 3.4). The compiled lanes have no
+// lowering for that constructor and refuse the call (OAK-T1105,
+// docs/spec/90-backend.md section 5b); a command that generates no code
+// evaluates it. Found after the review: `oak vet` accepted the program,
+// the C backend wrote the call as a call of the name, which C resolved to
+// the parameter, and every build stopped in the C compiler: the called
+// object is no function.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-binding/rows/R5-uint-under-a-parameter-that-holds-a-scalar.oak
+// frontend: reject OAK-T1105
+// prove: decided constructs
+sum: (uint: u32): u32 = uint + u32(0) + 37
+
+made: (uint: u32): uint = uint(5)
+
+constructs: theorem () { made(9) == 5 && sum(5) == 42 }
+
+main: (): i32 {
+  m := made(9)
+  i32(u8_trunc_u32(sum(5)))
+}
