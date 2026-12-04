@@ -992,7 +992,12 @@ on this list model. Source-to-CNF correctness and native compilation of the chec
 separate proof obligations.
 `--cnf dir` writes every bit-level
 obligation's clauses as DIMACS (`name.cnf`) for any solver or checker to
-read; the clause engine agrees with the diagram engine input for input over
+read. A directory that cannot be made, and a file of clauses that cannot
+be written in it, end the command with one line on standard error and
+exit status 2, before any row is printed, as a projection of `--lean`
+that cannot be written does; the command used to print the error on
+standard output and exit with the status of its theorems. The clause
+engine agrees with the diagram engine input for input over
 the corpus (`prove/lrat_test.go`), the two checkers accept and refuse the
 same certificates (`lrat_twin_test.go`), and the solver written in Oak
 agrees with brute force over random 3-SAT and refutes the pigeonhole

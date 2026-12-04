@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -281,10 +282,17 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		// The certificate rung (prove_sat.go): the clauses of every
 		// bit-level obligation, a SAT solver when one is installed, and its
 		// certificate checked twice before a row changes.
+		// A path of --cnf that is one of the command's inputs, and one
+		// that cannot be written, end the command here, as a projection
+		// of --lean that cannot be written does below.
 		var refusal *outpath.Refusal
-		results, refusal = certificateRung(model, results, *solver == "sat", *cnfDir, read, *conflicts, infoOut)
-		if refusal != nil {
+		results, err = certificateRung(model, results, *solver == "sat", *cnfDir, read, *conflicts, infoOut)
+		if errors.As(err, &refusal) {
 			fmt.Fprintln(stderr, refusal)
+			return 2
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2
 		}
 	}
