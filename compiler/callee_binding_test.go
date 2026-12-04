@@ -579,44 +579,114 @@ func TestACallMeansWhatTheCheckerBoundIt(t *testing.T) {
 }
 
 // calleeAudit counts, in the tree a build hands the emitter, the calls
-// whose callee is a name, by what the checker bound them to. A call no
-// checker bound is counted under its callee: among the calls the checker
-// typed, or among those it recorded no type for.
+// whose callee is a name, by what the checker bound them to. A call
+// without a binding is counted under its callee, by what it is: one the
+// rewrite of an operator wrote; one the checker did not type, in an arm
+// of a match in an instance of a generic function; another the checker
+// did not type; or one it typed and did not bind.
 type calleeAudit struct {
 	bound      map[string]int
+	operators  map[string]int
+	instances  map[string]int
 	unresolved map[string]int
 	untyped    map[string]int
+	misspelled map[string]int
 }
 
+func newCalleeAudit() *calleeAudit {
+	return &calleeAudit{bound: map[string]int{}, operators: map[string]int{}, instances: map[string]int{},
+		unresolved: map[string]int{}, untyped: map[string]int{}, misspelled: map[string]int{}}
+}
+
+// Where a call stands, for the audit: the one arm the checker does not
+// check is an arm of a match in an instance of a generic function.
+const (
+	outsideAnInstance = iota
+	inAnInstance
+	inAnArmOfAnInstance
+)
+
 func auditCallees(program *ast.Program, tc *typechecker.TypeChecker, audit *calleeAudit) {
-	walkSyntax(reflect.ValueOf(program), func(node any) bool {
-		if fn, isFunction := node.(*ast.FunctionStatement); isFunction && len(fn.TypeParams) != 0 {
-			// The declaration of a template, which a body keeps beside
-			// its instances: no checker types it and no lane lowers it.
-			return false
-		}
-		call, isCall := node.(*ast.InvocationExpression)
-		if !isCall {
-			return true
-		}
-		callee, named := call.Function.(*ast.Identifier)
-		if !named {
-			return true
-		}
-		audit.bound[calleeBindingNames[call.CheckedBinding]]++
-		if call.CheckedBinding == ast.CallUnresolved {
+	var walk func(root reflect.Value, where int)
+	walk = func(root reflect.Value, where int) {
+		walkSyntax(root, func(node any) bool {
+			switch node := node.(type) {
+			case *ast.FunctionStatement:
+				if len(node.TypeParams) != 0 {
+					// The declaration of a template, which a body keeps
+					// beside its instances: no checker types it and no
+					// lane lowers it.
+					return false
+				}
+				if _, isInstance := ast.InstanceNamed(node.Name.Value); isInstance && where == outsideAnInstance {
+					walk(reflect.ValueOf(node), inAnInstance)
+					return false
+				}
+			case *ast.MatchArm:
+				if where == inAnInstance && node.Body != nil {
+					walk(reflect.ValueOf(node.Body), inAnArmOfAnInstance)
+					return false
+				}
+			}
+			call, isCall := node.(*ast.InvocationExpression)
+			if !isCall {
+				return true
+			}
+			callee, named := call.Function.(*ast.Identifier)
+			if !named {
+				return true
+			}
+			audit.bound[calleeBindingNames[call.CheckedBinding]]++
+			if call.CheckedBinding != ast.CallUnresolved {
+				return true
+			}
+			spelled := ast.SourceSpelling(callee.Value)
+			if written, resolved := tc.OperatorCallee(call.Token); resolved && written == callee.Value {
+				// The checker resolved the operator at this place to the
+				// function, and the rewrite wrote the call of it. The
+				// emitter reads the name it wrote, so that name is no
+				// builtin's.
+				if builtinSpelling(callee.Value) {
+					audit.misspelled[callee.Value]++
+				}
+				audit.operators[spelled]++
+				return true
+			}
 			typed := tc.Env().CheckedExpressionType(call) != nil
 			if tok, positioned := ast.ExpressionToken(call); positioned && !typed {
 				_, typed = tc.ExpressionTypeAt(tok)
 			}
-			if typed {
-				audit.unresolved[ast.SourceSpelling(callee.Value)]++
-			} else {
-				audit.untyped[ast.SourceSpelling(callee.Value)]++
+			switch {
+			case typed:
+				audit.unresolved[spelled]++
+			case where == inAnArmOfAnInstance:
+				audit.instances[spelled]++
+			default:
+				audit.untyped[spelled]++
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
+	walk(reflect.ValueOf(program), outsideAnInstance)
+}
+
+// held reports what of an audit the emitter cannot read right: the calls
+// without a binding that are neither the rewrite of an operator's nor in
+// an arm of a match in an instance of a generic function, where the one
+// arm the checker does not check stands.
+func (audit *calleeAudit) held() []string {
+	var out []string
+	for name, count := range audit.unresolved {
+		out = append(out, fmt.Sprintf("%d calls of %s that the checker typed carry no binding", count, name))
+	}
+	for name, count := range audit.untyped {
+		out = append(out, fmt.Sprintf("%d calls of %s that the checker did not type stand outside every arm of a match in an instance of a generic function", count, name))
+	}
+	for name, count := range audit.misspelled {
+		out = append(out, fmt.Sprintf("%d calls that the rewrite of an operator wrote are spelled %s, a builtin's name,", count, name))
+	}
+	sort.Strings(out)
+	return out
 }
 
 // builtinSpelling reports a name the checker gives a meaning in a call
@@ -629,29 +699,39 @@ func builtinSpelling(name string) bool {
 
 // The emitter reads what a call is a call of from the checker's binding
 // (codegen/callee.go), so every call it is handed has to carry one, or be
-// a call no builtin's name can be mistaken for. This lowers every case of
+// one of the two it is known to read without. This lowers every case of
 // the regression corpus the front end accepts, and the program that
 // imports the whole library, as a build does, and reads every call whose
 // callee is a name.
 //
-// A call without a binding is one of two. A pass wrote it behind the
-// checker: one pass does, the rewrite of an operator the program binds to
-// a function, which writes a call of that function
-// (compiler/operators.go) that the emitter reads as a call of a
-// declaration. Or the checker did not type it: it types no arm of a match
-// that its narrowing rules out or that earlier arms cover, and the arm is
-// still handed to the emitter, which reads a call in it by its spelling
-// (codegen.untypedBuiltin). No call the checker typed is without a
-// binding and spelled like a builtin: the emitter would read it by a
-// spelling where the checker had a scope, which is how a builtin's call
-// was lost before the checker's rewrites of a layout query and of a
-// reinterpretation carried their binding.
+// A pass writes one call behind the checker without a binding: the
+// rewrite of an operator the program binds to a function writes a call of
+// that function (compiler/operators.go), which the emitter reads as a
+// call of a declaration. The checker resolved the operator, and is asked
+// here that it did.
+//
+// The checker leaves one call untyped: a call in the arm of a variant
+// that an instance of a generic function excludes, which is the arm of
+// another instance (docs/spec/35-pattern-analysis.md section 7.1). The arm
+// is still handed to the emitter, which reads a call in it by its
+// spelling (codegen.untypedBuiltin). It left more: the body of every arm
+// that a match rules out, until it checked them (library request D60).
+// What is told here of such a call is where it stands, in an arm of a
+// match in an instance of a generic function; that the instance excludes
+// the arm's variant is the checker's to know.
+//
+// No other call reaches the emitter without a binding. One the checker
+// typed would be read by a spelling where the checker had a scope, which
+// is how a builtin's call was lost before the checker's rewrites of a
+// layout query and of a reinterpretation carried their binding. One it
+// did not type anywhere else is a place the checker leaves unread that
+// nothing says it does.
 func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 	cases, err := regressions.LoadCases(libraryMarkCorpus)
 	if err != nil {
 		t.Fatal(err)
 	}
-	audit := &calleeAudit{bound: map[string]int{}, unresolved: map[string]int{}, untyped: map[string]int{}}
+	audit := newCalleeAudit()
 	programs, refused := 0, 0
 	lower := func(comp Compilation) bool {
 		comp.options.InlineHelpers = true
@@ -680,80 +760,122 @@ func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 	if !lower(New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source}).WithImportsBeforeUse()) {
 		t.Errorf("the program that imports the %d packages of the library does not lower", packages)
 	}
-	for name, count := range audit.unresolved {
-		if builtinSpelling(name) {
-			t.Errorf("%d calls of %s that the checker typed reach the emitter without a binding, and the name is a builtin's: the emitter reads such a call by its spelling", count, name)
-		}
+	for _, what := range audit.held() {
+		t.Errorf("%s and reach the emitter, which reads such a call by its spelling (codegen/callee.go)", what)
 	}
 	if audit.bound["intrinsic"] == 0 || audit.bound["package"] == 0 || audit.bound["value"] == 0 {
 		t.Errorf("the corpus and the library hold no call of some binding: %v", audit.bound)
 	}
-	t.Logf("%d programs of the corpus (%d not lowered) and the library: calls by binding %v; typed and without a binding, by callee: %v; not typed, by callee: %v",
-		programs, refused, audit.bound, audit.unresolved, audit.untyped)
+	if len(audit.operators) == 0 {
+		t.Error("the corpus and the library hold no operator that the program binds to a function: the call a pass writes without a binding is no longer shown")
+	}
+	if len(audit.instances) == 0 {
+		t.Error("the corpus holds no call in the arm of a variant that an instance of a generic function excludes: the call the checker does not type is no longer shown")
+	}
+	t.Logf("%d programs of the corpus (%d not lowered) and the library: calls by binding %v; without a binding, by callee: written by the rewrite of an operator %v, not typed in an arm of an instance of a generic function %v",
+		programs, refused, audit.bound, audit.operators, audit.instances)
 }
 
-// The checker types no arm of a match that its narrowing rules out
-// (OAK-T0203) or that earlier arms cover (OAK-T0202): the arm is accepted,
-// with a warning, and nothing in it has a type or a binding. It is still
-// part of the program a build is handed, and is written as code that
-// never runs. A builtin's call in such an arm builds, as it did: the
-// emitter reads a call the checker did not type by its spelling
-// (codegen/callee.go). Read by the binding alone, `u32(0)` there was a
-// call of a declaration, written as a call of the name, and every build
-// of a program `oak vet` accepts stopped in the C compiler; the sweep of
-// the tree's emitted C found it in two programs.
+// An arm of a match that the scrutinee's narrowing rules out (OAK-T0203)
+// or that earlier arms cover (OAK-T0202) is accepted, with a warning, and
+// is part of the program a build is handed: the emitter writes it, as
+// code that never runs. The checker checks its body as the body of any
+// arm (docs/spec/35-pattern-analysis.md section 7.1, library request
+// D60), so a call in it carries what the checker bound it to, and the
+// emitter reads that (codegen/callee.go).
 //
-// A call there that no case of the emitter takes is a call of the name,
-// as it was: nothing checked the arm, so it may hold the name of a
-// primitive type the lanes have no lowering for, the name of a storage
-// format, or a float intrinsic whose operand has no recorded type, and
-// beside a value of that name that holds a function the program built.
-// Read as a builtin's, such a call was written as the name for what the
-// emitter cannot emit, and the C compiler stopped. Every name of the
-// table of this file under every kind of declaration, with its call in
-// such an arm as a statement, as the initializer of a local, as an
-// operand, as an argument and beside an identity, is emitted as the
-// emitter wrote it before it read bindings: 134,923 programs, compared
-// once with that emitter's C. Eleven differ, `len(subslice(v, a, b))`,
-// where that emitter wrote a name the C compiler stops on and this one
-// writes the length. The programs here are one of each kind that built
-// before and stopped in the C compiler meanwhile.
-func TestACallInAnArmTheCheckerDoesNotTypeIsBuilt(t *testing.T) {
-	for _, c := range []struct{ name, source string }{
-		{"a constructor in an arm the narrowing rules out",
-			"Opt: type = None | Some: u32\nf: (o: Opt): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => u32(0)) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
-		{"a length and a conversion in an arm the narrowing rules out",
-			"Opt: type = None | Some: u32\nf: (o: Opt, v: [4]u8): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => len(v) + u32_trunc_u64(u64(k))) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40), [1, 2, 3, 4])))\n"},
-		{"a constructor in an arm that earlier arms cover",
-			"Opt: type = None | Some: u32\nf: (o: Opt): u32 = o ? .Some(k) => k + 2 | .None => u32(7) | .None => u32(0)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
-		{"the name of a machine-sized type beside a local that holds a function",
-			"Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\nf: (o: Opt): u32 {\n  uint: (u32) -> u32 = seven\n  o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => uint(5)) | .None => u32(7)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
-		{"the name of a string beside a local that holds a function",
-			"Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\nf: (o: Opt): u32 {\n  string: (u32) -> u32 = seven\n  o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => string(5)) | .None => u32(7)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
-		{"the name of a storage format beside a local that holds a function, in an arm that earlier arms cover",
-			"Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\nf: (o: Opt): u32 {\n  f16: (u32) -> u32 = seven\n  o ? .Some(k) => k + 2 | .None => u32(7) | .None => f16(5)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
-		{"a float intrinsic's name beside a parameter that holds a function",
-			"Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\nf: (o: Opt, sqrt: (u32) -> u32): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => sqrt(5)) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40), seven)))\n"},
+// The checker used to leave the body of such an arm unread. A call in it
+// had no type and no binding, and an emitter that reads bindings had
+// nothing to read: `u32(0)` there was written as a call of the name, and
+// every build of a program `oak vet` accepts stopped in the C compiler,
+// where the same program had built while the emitter compared spellings.
+// So the emitter reads a call without a binding by its spelling, and was
+// held to the old emitter's C for the call of every name of the table of
+// this file, under every kind of declaration, in five positions of such
+// an arm: 134,923 programs, compared once. With these arms checked that
+// comparison has no subject left in them: read again, no program of the
+// 134,923 that `oak vet` accepts holds a call of its name without a
+// binding. What holds them now is the checker's rule, with this test and
+// the table's calls in such an arm on this side of it
+// (TestACallOfTheTableInAnArmThatIsNeverTakenIsBound). The emitter's
+// reading by spelling stays for the one arm the checker still leaves
+// unread (TestACallInTheArmOfAnotherInstanceIsBuilt).
+//
+// The programs are the ones that showed the defect, one of each kind. In
+// four the call is bound and built. Three were accepted while their arm
+// went unread and are refused now, as the same call is in an arm that is
+// taken: under a local that holds a function, the name of a primitive
+// type is still the type's (docs/spec/83-modules.md section 3.4), and the
+// call is the constructor, which the compiled lanes have no lowering for
+// or the type has none of.
+func TestACallInAnArmThatIsNeverTakenIsBound(t *testing.T) {
+	const preamble = "Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\n"
+	for _, c := range []struct {
+		name string
+		// source declares f, whose match holds the call in an arm that is
+		// never taken, and taken is the same with the call in an arm that
+		// is: the two are refused alike.
+		source, taken string
+		// callee is the name called in the arm and bound what the checker
+		// binds the call to.
+		callee, bound string
+		// code and says are the refusal of a program the checker refuses.
+		code, says string
+	}{
+		{name: "a constructor in an arm the narrowing rules out",
+			source: "f: (o: Opt): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => u32(0)) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
+			callee: "u32", bound: "intrinsic"},
+		{name: "a length and a conversion in an arm the narrowing rules out",
+			source: "f: (o: Opt, v: [4]u8): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => len(v) + u32_trunc_u64(u64(k))) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40), [1, 2, 3, 4])))\n",
+			callee: "len", bound: "intrinsic"},
+		{name: "a constructor in an arm that earlier arms cover",
+			source: "f: (o: Opt): u32 = o ? .Some(k) => k + 2 | .None => u32(7) | .None => u32(0)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
+			callee: "u32", bound: "intrinsic"},
+		{name: "a float intrinsic's name beside a parameter that holds a function",
+			source: "f: (o: Opt, sqrt: (u32) -> u32): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => sqrt(5)) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40), seven)))\n",
+			callee: "sqrt", bound: "value"},
+		{name: "the name of a machine-sized type beside a local that holds a function",
+			source: "f: (o: Opt): u32 {\n  uint: (u32) -> u32 = seven\n  o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => uint(5)) | .None => u32(7)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
+			taken:  "f: (o: Opt): u32 {\n  uint: (u32) -> u32 = seven\n  o ? .Some(k) => k + 2 | .None => uint(5)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
+			code:   "OAK-T1105", says: "uint(...) is the builtin constructor here, and the compiled lanes have no lowering for it"},
+		{name: "the name of a string beside a local that holds a function",
+			source: "f: (o: Opt): u32 {\n  string: (u32) -> u32 = seven\n  o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => string(5)) | .None => u32(7)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
+			taken:  "f: (o: Opt): u32 {\n  string: (u32) -> u32 = seven\n  o ? .Some(k) => k + 2 | .None => string(5)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
+			code:   "OAK-T0000", says: "does not implement Castable[string]"},
+		{name: "the name of a storage format beside a local that holds a function, in an arm that earlier arms cover",
+			source: "f: (o: Opt): u32 {\n  f16: (u32) -> u32 = seven\n  o ? .Some(k) => k + 2 | .None => u32(7) | .None => f16(5)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
+			taken:  "f: (o: Opt): u32 {\n  f16: (u32) -> u32 = seven\n  o ? .Some(k) => k + 2 | .None => f16(5)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n",
+			code:   "OAK-T0000", says: "f16 has no constructor"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			comp := calleeCompilation(t.TempDir(), c.source)
+			comp := calleeCompilation(t.TempDir(), preamble+c.source)
 			vetted, err := comp.WithCodegenChecks().SemanticModel().Get()
+			if c.code != "" {
+				if err == nil {
+					t.Fatalf("`oak vet` accepts the program, want %s: the body of the arm is no longer checked, or the call there is no longer the builtin's", c.code)
+				}
+				if got := calleeRefusal(err); !strings.Contains(got, c.code) || !strings.Contains(err.Error(), c.says) {
+					t.Fatalf("`oak vet` refuses the program with %s, want %s, %q:\n%v", got, c.code, c.says, err)
+				}
+				_, twin := calleeCompilation(t.TempDir(), preamble+c.taken).WithCodegenChecks().SemanticModel().Get()
+				if twin == nil {
+					t.Fatal("`oak vet` accepts the same call in an arm that is taken")
+				}
+				if got, want := calleeRefusal(err), calleeRefusal(twin); got != want {
+					t.Fatalf("the call is refused with %s in the arm that is never taken and with %s in one that is", got, want)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("`oak vet` refuses the program: %v", err)
 			}
-			// The arm is one the checker did not type: a call in it has
-			// no binding.
-			unbound := 0
-			walkSyntax(reflect.ValueOf(vetted.Tree.Root), func(node any) bool {
-				if call, isCall := node.(*ast.InvocationExpression); isCall && call.CheckedBinding == ast.CallUnresolved {
-					if _, named := call.Function.(*ast.Identifier); named {
-						unbound++
-					}
-				}
-				return true
-			})
-			if unbound == 0 {
-				t.Fatal("every call of the program has a binding: the case no longer has an arm the checker does not type, and shows nothing")
+			audit := newCalleeAudit()
+			auditCallees(vetted.Tree.Root, vetted.TypeChecker, audit)
+			for _, what := range audit.held() {
+				t.Errorf("%s: the body of an arm is not checked", what)
+			}
+			if got := bindingsOf(vetted.Tree.Root, c.callee); got != c.bound {
+				t.Errorf("the calls of %s are bound to %s, want %s", c.callee, got, c.bound)
 			}
 			emitted, err := comp.EmitC().Get()
 			if err != nil {
@@ -762,11 +884,273 @@ func TestACallInAnArmTheCheckerDoesNotTypeIsBuilt(t *testing.T) {
 			if name := codegen.FailClosedName(emitted); name != "" {
 				t.Fatalf("the emitted C holds %s", name)
 			}
-			if _, code, abnormal := buildAndRunFrom(t, "untyped_arm", comp); abnormal || code != 42 {
+			if _, code, abnormal := buildAndRunFrom(t, "never_taken_arm", comp); abnormal || code != 42 {
 				t.Fatalf("the built program exits (%d, %v), want 42", code, abnormal)
 			}
 		})
 	}
+}
+
+// One arm the checker leaves unread. In an instance of a generic
+// function, the arm for a variant that the instance's indices exclude is
+// the arm of another instance: the template writes it for the instance
+// that has the variant, where it is checked, and in the instance that
+// excludes it nothing in it has a type or a binding
+// (docs/spec/35-pattern-analysis.md section 7.1). The arm is part of the
+// function a build is handed, and what a lane writes for it is not
+// settled; the C backend writes it, as code that never runs.
+//
+// A call in it is read by its spelling, as the emitter read every call
+// before it read bindings (codegen/callee.go): a builtin's call there
+// builds. With that answer taken out, `u32(7)` in such an arm is written
+// as a call of the name, and every build of a program `oak vet` accepts,
+// which builds without this change, stops in the C compiler: `call to
+// undeclared function 'oak_id_u32'`. A call there that no case of the
+// emitter takes is a call of the name, as it was: beside a parameter
+// `uint` that holds a function, `uint(5)` is the parameter's call, in
+// code that never runs, where the same call in an arm the checker reads
+// is the constructor and is refused (OAK-T1105).
+//
+// Each program is held from both sides: the instance holds a call the
+// checker did not type, which is why the emitter still reads a spelling,
+// and the program builds and gives its value. A program that no longer
+// holds such a call says that the arm is checked, or is no longer handed
+// to a lane: the emitter's answer for a call without a binding goes then,
+// with this test.
+func TestACallInTheArmOfAnotherInstanceIsBuilt(t *testing.T) {
+	const preamble = "Expr[T]: type =\n  | Int: u32   => Expr[u32]\n  | Flag: Bool => Expr[Bool]\n  | Id: T      => Expr[T]\n\nseven: (v: u32): u32 = v + 7\n\n"
+	for _, c := range []struct {
+		name, source string
+		// untyped are the names called in the arm of the instance at u32.
+		untyped []string
+	}{
+		{"a constructor",
+			"eval[T]: (e: Expr[T]): u32 = e ? .Int(k) => k + 2 | .Flag(b) => u32(7) | .Id(x) => 9\nmain: (): i32 {\n  e: Expr[u32] = .Int(40)\n  i32(u8_trunc_u32(eval[u32](e)))\n}\n",
+			[]string{"u32"}},
+		{"a length and a conversion",
+			"eval[T]: (e: Expr[T], v: [4]u8): u32 = e ? .Int(k) => k + 2 | .Flag(b) => len(v) + u32_trunc_u64(u64(3)) | .Id(x) => 9\nmain: (): i32 {\n  e: Expr[u32] = .Int(40)\n  i32(u8_trunc_u32(eval[u32](e, [1, 2, 3, 4])))\n}\n",
+			[]string{"len", "u32_trunc_u64", "u64"}},
+		{"a constructor, where the program has the instance that has the variant as well",
+			"eval[T]: (e: Expr[T]): u32 = e ? .Int(k) => k + 2 | .Flag(b) => u32(7) | .Id(x) => 9\nmain: (): i32 {\n  e: Expr[u32] = .Int(33)\n  flag: Expr[Bool] = .Flag(true)\n  i32(u8_trunc_u32(eval[u32](e) + eval[Bool](flag)))\n}\n",
+			[]string{"u32"}},
+		{"the name of a machine-sized type beside a parameter that holds a function",
+			"eval[T]: (e: Expr[T], uint: (u32) -> u32): u32 = e ? .Int(k) => k + 2 | .Flag(b) => uint(5) | .Id(x) => 9\nmain: (): i32 {\n  e: Expr[u32] = .Int(40)\n  i32(u8_trunc_u32(eval[u32](e, seven)))\n}\n",
+			[]string{"uint"}},
+		{"the name of a storage format and of a float intrinsic beside parameters that hold functions",
+			"eval[T]: (e: Expr[T], f16: (u32) -> u32, sqrt: (u32) -> u32): u32 = e ? .Int(k) => k + 2 | .Flag(b) => f16(5) + sqrt(5) | .Id(x) => 9\nmain: (): i32 {\n  e: Expr[u32] = .Int(40)\n  i32(u8_trunc_u32(eval[u32](e, seven, seven)))\n}\n",
+			[]string{"f16", "sqrt"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			comp := calleeCompilation(t.TempDir(), preamble+c.source)
+			lowering := comp.WithCodegenChecks()
+			lowering.options.InlineHelpers = true
+			lowered, err := lowering.Lower().Get()
+			if err != nil {
+				t.Fatalf("the program is refused: %v", err)
+			}
+			audit := newCalleeAudit()
+			auditCallees(lowered.Root, lowered.Model.TypeChecker, audit)
+			for _, what := range audit.held() {
+				t.Errorf("%s", what)
+			}
+			for _, name := range c.untyped {
+				if audit.instances[name] == 0 {
+					t.Fatalf("the instance holds no call of %s that the checker did not type (%v): the arm of another instance is checked, or is no longer handed to the emitter, and the emitter's answer for a call without a binding can go (codegen/callee.go)", name, audit.instances)
+				}
+			}
+			emitted, err := comp.EmitC().Get()
+			if err != nil {
+				t.Fatalf("the code generator refuses the program: %v", err)
+			}
+			if name := codegen.FailClosedName(emitted); name != "" {
+				t.Fatalf("the emitted C holds %s", name)
+			}
+			if _, code, abnormal := buildAndRunFrom(t, "arm_of_another_instance", comp); abnormal || code != 42 {
+				t.Fatalf("the built program exits (%d, %v), want 42", code, abnormal)
+			}
+		})
+	}
+}
+
+// neverTaken is the row's program with the statement that holds its call
+// moved into an arm of a match that is never taken: the third arm of a
+// match whose second covers it, or, ruledOut, the arm that a match inside
+// a constructor's arm has for the other constructor. The second result
+// says why a row has no such program.
+func neverTaken(row calleebinding.Row, ruledOut bool) (string, string) {
+	name := row.Spelling.Name
+	lines := strings.Split(row.Source(calleebinding.AsWritten), "\n")
+	at, found := -1, 0
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " ")
+		holds := false
+		switch row.Position {
+		case calleebinding.Statement:
+			// `name[T]: (` declares a generic function of the name.
+			holds = strings.HasPrefix(trimmed, name+"(") || strings.HasPrefix(trimmed, name+"[") && !strings.Contains(trimmed, "]: (")
+		default:
+			holds = strings.HasPrefix(trimmed, "y0 := "+name+"(") || strings.HasPrefix(trimmed, "y0 := "+name+"[") ||
+				strings.HasPrefix(trimmed, "y0: ") && (strings.Contains(trimmed, " = "+name+"(") || strings.Contains(trimmed, " = "+name+"["))
+		}
+		if holds {
+			at = i
+			found++
+		}
+	}
+	switch {
+	case found == 0:
+		return "", "no line holds the call"
+	case found > 1:
+		return "", "several lines hold the call"
+	}
+	line := lines[at]
+	trimmed := strings.TrimLeft(line, " ")
+	pad := line[:len(line)-len(trimmed)]
+	moved := []string{
+		pad + "sel0: Sel0 = .On0(1)",
+		pad + "pick0: u32 = sel0 ? .On0(k0) => 1 | .Off0 => 2 | .Off0 => {",
+		pad + "  " + trimmed,
+		pad + "  3",
+		pad + "}",
+	}
+	if ruledOut {
+		moved[1] = pad + "pick0: u32 = sel0 ? .Off0 => 2 | .On0(k0) => (sel0 ? .On0(j0) => 1 | .Off0 => {"
+		moved[4] = pad + "})"
+	}
+	rest := lines[at+1:]
+	if row.Position != calleebinding.Statement {
+		// The line after reads the local the moved statement declares.
+		if len(rest) == 0 {
+			return "", "nothing reads the local"
+		}
+		rest = append([]string{pad + "pick0 == 1 ? 1 | 3"}, rest[1:]...)
+	}
+	var all []string
+	all = append(all, "Sel0: type = Off0 | On0: u32", "")
+	all = append(all, lines[:at]...)
+	all = append(all, moved...)
+	all = append(all, rest...)
+	return strings.Join(all, "\n"), ""
+}
+
+// The call of every name of the table of this file, under every kind of
+// declaration, as a statement of an arm that is never taken (the
+// initializer of a local of the arm where the table has no statement of
+// the name), in an arm that earlier arms cover and in an arm the
+// narrowing rules out. A program `oak vet` accepts is lowered as a build
+// lowers it, and every call of it whose callee is a name carries a
+// binding: in these arms the emitter is handed nothing it would have to
+// read by a spelling (TestACallInAnArmThatIsNeverTakenIsBound). What the
+// emitter writes for a call that carries a binding is held by the table
+// itself, where the call stands in code that runs; the emitter does not
+// know which arm is taken.
+//
+// OAK_CALLEE_BINDING_ARMS names a file to write the rows to, one line a
+// program: the row, the arm, what the lowering says of the program and
+// the bindings of the calls of the row's name, and the same two for the
+// row as the table has it, with its call where it runs.
+func TestACallOfTheTableInAnArmThatIsNeverTakenIsBound(t *testing.T) {
+	type program struct {
+		row      calleebinding.Row
+		ruledOut bool
+	}
+	var programs []program
+	var match *regexp.Regexp
+	if pattern := os.Getenv("OAK_CALLEE_BINDING_ROWS"); pattern != "" {
+		match = regexp.MustCompile(pattern)
+	}
+	for _, spelling := range calleebinding.Spellings() {
+		for _, kind := range calleebinding.Kinds() {
+			// A function literal of the table counts its calls in a
+			// binding of the package where its call is a statement, which
+			// the checker refuses of a literal: its row is the one with a
+			// local.
+			positions := []calleebinding.Position{calleebinding.Statement, calleebinding.InferInit, calleebinding.LocalInit}
+			if kind == calleebinding.LocalLiteral {
+				positions = []calleebinding.Position{calleebinding.InferInit, calleebinding.LocalInit, calleebinding.Statement}
+			}
+			for _, position := range positions {
+				row := calleebinding.Row{Spelling: spelling, Kind: kind, Position: position}
+				if !row.Applies() {
+					continue
+				}
+				if match == nil || match.MatchString(row.ID()) {
+					programs = append(programs, program{row, false}, program{row, true})
+				}
+				break
+			}
+		}
+	}
+	type outcome struct {
+		vet, bindings string
+		held          []string
+	}
+	lower := func(dir, source, name string) outcome {
+		comp := calleeCompilation(dir, source).WithCodegenChecks()
+		comp.options.InlineHelpers = true
+		lowered, err := guarded(func() (*LoweredProgram, error) { return comp.Lower().Get() })
+		if err != nil {
+			return outcome{vet: calleeRefusal(err)}
+		}
+		audit := newCalleeAudit()
+		auditCallees(lowered.Root, lowered.Model.TypeChecker, audit)
+		return outcome{vet: "accepted", bindings: bindingsOf(lowered.Root, name), held: audit.held()}
+	}
+	outcomes := make([]outcome, len(programs))
+	taken := make([]outcome, len(programs))
+	eachRow(t, len(programs), func(i int, dir string) {
+		row := programs[i].row
+		source, why := neverTaken(row, programs[i].ruledOut)
+		if why != "" {
+			outcomes[i] = outcome{vet: why}
+			return
+		}
+		outcomes[i] = lower(dir, source, row.Spelling.Name)
+		if os.Getenv("OAK_CALLEE_BINDING_ARMS") != "" {
+			taken[i] = lower(dir, row.Source(calleebinding.AsWritten), row.Spelling.Name)
+		}
+	})
+	arm := func(ruledOut bool) string {
+		if ruledOut {
+			return "ruled out"
+		}
+		return "covered"
+	}
+	counts := map[string]int{}
+	var lines []string
+	for i, got := range outcomes {
+		id, kind := programs[i].row.ID(), arm(programs[i].ruledOut)
+		lines = append(lines, strings.Join([]string{id, kind, got.vet, got.bindings, taken[i].vet, taken[i].bindings}, "\t"))
+		switch {
+		case got.vet == "accepted":
+			counts[kind+", accepted"]++
+			if strings.Contains(got.bindings, "intrinsic") {
+				counts[kind+", accepted, a builtin's call"]++
+			}
+		case strings.HasPrefix(got.vet, "refused"):
+			counts[kind+", refused"]++
+		default:
+			counts[kind+", "+got.vet]++
+		}
+		for _, what := range got.held {
+			t.Errorf("%s, in an arm that is %s: %s and reach the emitter, which reads a call by its binding", id, kind, what)
+		}
+	}
+	if out := os.Getenv("OAK_CALLEE_BINDING_ARMS"); out != "" {
+		if err := os.WriteFile(out, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if match == nil {
+		// The table shows nothing of an arm it has no accepted program in.
+		for _, kind := range []string{"covered", "ruled out"} {
+			if counts[kind+", accepted"] < 10000 || counts[kind+", accepted, a builtin's call"] < 2000 {
+				t.Errorf("an arm that is %s: %d programs are accepted and %d of them call a builtin there; the table no longer shows what a call in such an arm is bound to",
+					kind, counts[kind+", accepted"], counts[kind+", accepted, a builtin's call"])
+			}
+		}
+	}
+	t.Logf("%d programs: %v", len(programs), counts)
 }
 
 // typeFacts is what the compiler says of one row of the second table of
