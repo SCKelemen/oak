@@ -24,6 +24,7 @@ import (
 	"sync"
 
 	"github.com/SCKelemen/oak/codegen/metal"
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 //go:embed runner.m.txt
@@ -108,11 +109,13 @@ func Check(ctx context.Context, source string) error {
 	if err != nil {
 		return err
 	}
-	dir, err := os.MkdirTemp("", "oak-metal-check-")
+	// Scratch, recorded where it is made: a signal or a limit that ends
+	// the command here removes it (internal/childproc).
+	dir, remove, err := childproc.MkdirScratch("", "oak-metal-check-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	path := filepath.Join(dir, "kernels.metal")
 	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
 		return err
@@ -177,11 +180,12 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 	if err != nil {
 		return Result{}, err
 	}
-	dir, err := os.MkdirTemp("", "oak-metal-run-")
+	// Scratch, recorded where it is made, as Check's.
+	dir, remove, err := childproc.MkdirScratch("", "oak-metal-run-")
 	if err != nil {
 		return Result{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer remove()
 	m := manifest{Source: filepath.Join(dir, "kernels.metal"), Kernel: k.Entry(), Threads: uint64(grid), Threadgroup: k.Threadgroup}
 	if k.Threadgroup > 0 {
 		m.Threads = uint64(grid) * uint64(k.Threadgroup)
