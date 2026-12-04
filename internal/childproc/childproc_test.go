@@ -165,7 +165,7 @@ func commandRole(scenario string) int {
 		unwindDelay = time.Hour
 	}
 	switch scenario {
-	case "group", "foreground", "stubborn", "hurry", "nohup", "pool", "busy", "checkpoint", "unwaited", "made", "making", "ending", "twice":
+	case "group", "foreground", "stubborn", "hurry", "nohup", "pool", "busy", "checkpoint", "unwaited", "made", "making", "ending", "twice", "latewrite", "keepwriting":
 		// Deferred first, as a command does, so that it runs last.
 		defer HandleSignals()()
 	}
@@ -292,6 +292,49 @@ func commandRole(scenario string) int {
 		fmt.Println("busy")
 		for started := time.Now(); time.Since(started) < childLife; {
 			time.Sleep(time.Millisecond)
+		}
+	case "latewrite", "keepwriting":
+		// Busy in its own code while the process ends, and writing a file
+		// by name into its scratch directory while the sweep removes it:
+		// after what was in the directory has been removed, and before
+		// the directory is. A removal of the directory by the sweep is
+		// taken in those two steps here, which are os.RemoveAll's, so that
+		// the write can be put between them: the first removal alone
+		// ("latewrite"), or every one ("keepwriting"), which also counts
+		// the removals in a file beside the directory.
+		scratch := os.Getenv(scratchEnv)
+		write, written := make(chan struct{}), make(chan struct{})
+		system, passes := removeAll, 0
+		removeAll = func(path string) error {
+			if path != scratch || (scenario == "latewrite" && passes > 0) {
+				return system(path)
+			}
+			passes++
+			_ = os.WriteFile(filepath.Join(windowDir(), "passes"), []byte(strconv.Itoa(passes)), 0o600)
+			entries, err := os.ReadDir(path)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if err := os.RemoveAll(filepath.Join(path, entry.Name())); err != nil {
+					return err
+				}
+			}
+			write <- struct{}{}
+			<-written
+			return os.Remove(path)
+		}
+		fmt.Println("busy")
+		for started := time.Now(); time.Since(started) < childLife; {
+			select {
+			case <-write:
+				if err := os.WriteFile(filepath.Join(scratch, "late"), []byte("late\n"), 0o600); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				written <- struct{}{}
+			default:
+				time.Sleep(time.Millisecond)
+			}
 		}
 	case "unwaited":
 		// As `oak test` keeps a worker: started, and not waited for while
@@ -973,6 +1016,54 @@ func TestScratchRecordedTwiceGoesWithTheSweep(t *testing.T) {
 		t.Errorf("exit status %d, want 143", status)
 	}
 	scratchGone(t, r)
+}
+
+// A command that is busy in its own code can write a file by name into a
+// recorded directory while the sweep removes it. A write that lands after
+// the directory's entries were removed and before the directory is makes
+// that removal fail, on a directory that is not empty; the sweep removes
+// the directory again, and nothing is left.
+func TestSweepRemovesADirectoryWrittenIntoMeanwhile(t *testing.T) {
+	r := startCommand(t, "latewrite")
+	r.line("busy")
+	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 143 {
+		t.Errorf("exit status %d, want 143", status)
+	}
+	if left, err := os.ReadDir(r.scratch); err == nil {
+		var names []string
+		for _, entry := range left {
+			names = append(names, entry.Name())
+		}
+		t.Errorf("the scratch directory is still there, with %v", names)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the scratch directory: %v", err)
+	}
+}
+
+// A command that keeps writing into a recorded directory, at every removal
+// of it, is not waited for: the sweep removes the directory sweepPasses
+// times and the process exits with its status. What the last write made
+// stays in the directory.
+func TestSweepDoesNotWaitForACommandThatKeepsWriting(t *testing.T) {
+	r := startCommand(t, "keepwriting")
+	r.line("busy")
+	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if status := r.exit(); status != 143 {
+		t.Errorf("exit status %d, want 143", status)
+	}
+	passes, err := os.ReadFile(filepath.Join(filepath.Dir(r.scratch), "passes"))
+	if err != nil || string(passes) != strconv.Itoa(sweepPasses) {
+		t.Errorf("the sweep removed the directory %q times (%v), want %d", passes, err, sweepPasses)
+	}
+	left, err := os.ReadDir(r.scratch)
+	if err != nil || len(left) != 1 || left[0].Name() != "late" {
+		t.Errorf("the scratch directory holds %v (%v), want the file of the last write alone", left, err)
+	}
 }
 
 // recorded is how many times path is recorded.

@@ -93,6 +93,16 @@ var (
 	removeAll = os.RemoveAll
 )
 
+// sweepPasses is how many times the sweep removes a path whose removal
+// fails. A command that is busy in its own code runs on while the process
+// ends, and may write a file by name into a recorded directory while the
+// directory is removed: a write that lands after the directory's entries
+// were removed, and before the directory is, makes that removal fail on a
+// directory that is not empty. The next pass removes what was written. The
+// number bounds a path that cannot be removed at all, and a command that
+// keeps writing.
+const sweepPasses = 4
+
 // child is one running program.
 type child struct {
 	cmd *exec.Cmd
@@ -318,7 +328,11 @@ func (s *supervisor) end(sig os.Signal, code int) {
 	// sweep.
 	s.mu.Lock()
 	for path := range s.scratch {
-		_ = removeAll(path)
+		for pass := 0; pass < sweepPasses; pass++ {
+			if removeAll(path) == nil {
+				break
+			}
+		}
 	}
 	testPoint(PointSwept, "")
 	os.Exit(code)
