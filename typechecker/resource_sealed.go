@@ -198,6 +198,12 @@ func (tc *TypeChecker) checkSealedResourceConstruction(program *ast.Program, mod
 				case *ast.ADTType:
 					return
 				case *ast.FunctionStatement:
+					// A template declared in a body constructs nothing:
+					// its instances do, each a function of its own that
+					// is visited as one (DeclaresTemplate).
+					if !topFunctions[n] && DeclaresTemplate(n) {
+						return
+					}
 					fn = nil
 					if topFunctions[n] {
 						fn = n
