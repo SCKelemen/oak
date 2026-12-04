@@ -1,30 +1,42 @@
-// The checker types no arm of a match that its narrowing rules out or
-// that earlier arms cover: the arm is accepted with a warning
-// (docs/spec/35-pattern-analysis.md section 10), and nothing in it has a
-// type or a binding. It is still part of the program a build is handed
-// and is written as code that never runs, so a builtin's call in it
-// builds: the C backend reads a call the checker did not type by its
-// spelling (docs/spec/90-backend.md section 5b). Found while this change
-// was in the gate, by the sweep of the tree's emitted C: read by the
-// checker's binding alone, `u32(0)` and `len(v)` in such an arm were calls
-// of a declaration, written as calls of the name, and every build of a
-// program `oak vet` accepts stopped in the C compiler, where the same
-// program built before.
+// In an instance of a generic function, the arm for a variant that the
+// instance's indices exclude is the arm of another instance: it is
+// checked in the instance that has the variant, and in the instance that
+// excludes it nothing in it has a type or a binding
+// (docs/spec/35-pattern-analysis.md section 7.1). It is still part of the
+// function a build is handed and is written as code that never runs, so a
+// builtin's call in it builds: the C backend reads a call the checker did
+// not type by its spelling (docs/spec/90-backend.md section 5b). Found
+// while this change was in the gate, by the sweep of the tree's emitted
+// C, in an arm that a match ruled out, which the checker left unread
+// then: read by the checker's binding alone, `u32(0)` and `len(v)` in
+// such an arm were calls of a declaration, written as calls of the name,
+// and every build of a program `oak vet` accepts stopped in the C
+// compiler, where the same program built before. The checker reads those
+// arms now, and this is the arm it still leaves: with the reading by
+// spelling taken out, every build of this program stops in the C
+// compiler.
 // finding: library-language-requests-2026-11 D58
 // roadmap: A13
-// probe: fixes/probes/batch10/callee-by-binding/regress/X1-constructor-in-an-arm-the-narrowing-rules-out.oak
-// probe: fixes/probes/batch10/callee-by-binding/regress/X5-length-in-an-arm-the-narrowing-rules-out.oak
+// probe: fixes/probes/batch10/callee-by-binding/excluded-arm/e1-constructor-in-the-arm-of-an-excluded-variant.oak
+// probe: fixes/probes/batch10/callee-by-binding/excluded-arm/e2-length-in-the-arm-of-an-excluded-variant.oak
 // frontend: accept
 // build: exit 42
 // sanitize: clean
 // native: exit 42
 // prove: decided is
-Opt: type = None | Some: u32
+Expr[T]: type =
+  | Int: u32   => Expr[u32]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
 
-ruled_out: (o: Opt, v: [4]u8): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => len(v) + u32_trunc_u64(u64(k)) + u32(0)) | .None => u32(7)
+constructed[T]: (e: Expr[T]): u32 = e ? .Int(k) => k + 2 | .Flag(b) => u32(7) | .Id(x) => 9
 
-covered: (o: Opt): u32 = o ? .Some(k) => k + 2 | .None => u32(7) | .None => u32(0)
+measured[T]: (e: Expr[T], v: [4]u8): u32 = e ? .Int(k) => k + 2 | .Flag(b) => len(v) + u32_trunc_u64(u64(3)) | .Id(x) => 9
 
-is: theorem () { ruled_out(.Some(18), [1, 2, 3, 4]) == 20 && covered(.Some(20)) == 22 }
+is: theorem () { constructed[u32](.Int(18)) == 20 && measured[u32](.Int(20), [1, 2, 3, 4]) == 22 }
 
-main: (): i32 = i32(u8_trunc_u32(ruled_out(.Some(18), [1, 2, 3, 4]) + covered(.Some(20))))
+main: (): i32 {
+  a: Expr[u32] = .Int(18)
+  b: Expr[u32] = .Int(20)
+  i32(u8_trunc_u32(constructed[u32](a) + measured[u32](b, [1, 2, 3, 4])))
+}
