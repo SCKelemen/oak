@@ -789,6 +789,15 @@ func (f recordField) mentionsFloat() bool {
 // adtLayoutOf places a tagged union as a synthetic record: the u32 tag,
 // then every payload at the union's offset (semir.TaggedUnionLayout).
 func (g *generator) adtLayoutOf(name string, adt *ast.ADTType) (*recordLayout, error) {
+	if adt.Refinement != nil {
+		// A refinement is its base (docs/spec/20-types.md section 12): a
+		// scalar the C backend passes in one register. Its declaration
+		// has the shape of a sum type of one variant, and laid out as
+		// one it was a tag and a payload in two registers: a unit took
+		// its next parameter from the register after, where nothing was
+		// passed.
+		return nil, unsupported("a value of the refinement %s", name)
+	}
 	if len(adt.TypeParams) > 0 {
 		return nil, unsupported("the generic type %s", name)
 	}
@@ -2469,6 +2478,9 @@ func (lane Lane) machineOptIRRegionGlobals() map[optir.RegionID]machine.OptIRReg
 // constant globals (docs/spec/90-backend.md §8a); tc is the checker that
 // typed the program.
 func Compile(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
+	if name := asm.NativePrimitiveRefinement(fn, functions, adts); name != "" {
+		return nil, unsupported("the refinement %s shadows a native primitive", name)
+	}
 	group := standaloneSiblingTargets(fn, functions)
 	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, "")
 	if err == nil {
@@ -6346,7 +6358,16 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 			}
 			return scalar{}, unsupported("arithmetic on %s", name)
 		}
-		// A literal-only expression carries no record: the context types it.
+		// A literal-only expression carries no record: the context types
+		// it, as it types a literal. Beside a typed operand a literal-only
+		// one takes that operand's type (typechecker.checkInfixExpression):
+		// `7 | x` over a u64 `x` is a u64, where the left operand's own
+		// reading made it an i32.
+		if literalOnly(e.Left) && !literalOnly(e.Right) {
+			if right, err := g.typeOf(e.Right, hint); err == nil {
+				return right, nil
+			}
+		}
 		left, err := g.typeOf(e.Left, hint)
 		if err == nil {
 			return left, nil
@@ -6461,14 +6482,18 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		}
 		return scalar{}, unsupported("a call to %s", ident.Value)
 	case *ast.MatchExpression:
-		whenTrue, _, ok := boolConditional(e)
-		if !ok {
-			if len(e.Arms) == 0 {
-				return scalar{}, unsupported("a match without arms")
-			}
-			return g.typeOf(e.Arms[0].Body, hint)
+		if len(e.Arms) == 0 {
+			return scalar{}, unsupported("a match without arms")
 		}
-		return g.typeOf(whenTrue, hint)
+		first := e.Arms[0].Body
+		if whenTrue, _, ok := boolConditional(e); ok {
+			first = whenTrue
+		}
+		typ, err := g.typeOf(first, hint)
+		if err != nil {
+			return scalar{}, err
+		}
+		return g.joinArmTypes(e, first, typ, hint)
 	case *ast.BlockExpression:
 		if r := e.Result(); r != nil {
 			return g.typeOf(r, hint)
@@ -6476,6 +6501,45 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 		return scalar{}, unsupported("a block without a result")
 	}
 	return scalar{}, unsupported("%T", expr)
+}
+
+// joinArmTypes is the type of a conditional whose first arm has the type
+// typ: the type every arm widens into (docs/spec/20-types.md section
+// 11.1). The arms of `c ? n | x` with an i32 `n` and an i64 `x` are an
+// i64: read at the first arm's type the conditional cut `x` to 32 bits
+// and extended what was left. A literal takes the type of the arms beside
+// it, and an arm with no type of its own (one that leaves the function)
+// has no say. Arms neither of which widens into the other are outside the
+// subset.
+func (g *generator) joinArmTypes(match *ast.MatchExpression, first ast.Expression, typ scalar, hint *scalar) (scalar, error) {
+	literal := func(arm ast.Expression) bool {
+		if prefix, isPrefix := arm.(*ast.PrefixExpression); isPrefix {
+			arm = prefix.Right
+		}
+		_, isLiteral := arm.(*ast.IntegerLiteral)
+		return isLiteral
+	}
+	settled := !literal(first)
+	for _, arm := range match.Arms {
+		if arm == nil || arm.Body == nil || arm.Body == first || literal(arm.Body) {
+			continue
+		}
+		other, err := g.typeOf(arm.Body, hint)
+		if err != nil {
+			continue
+		}
+		switch {
+		case other == typ, other.bits == typ.bits && other.signed == typ.signed && other.isBool == typ.isBool &&
+			other.isFloat == typ.isFloat && other.isVec == typ.isVec && other.lanes == typ.lanes && other.laneFloat == typ.laneFloat:
+		case !settled, implicitlyWidens(typ, other), floatWidens(typ, other):
+			typ = other
+		case implicitlyWidens(other, typ), floatWidens(other, typ):
+		default:
+			return scalar{}, unsupported("a conditional whose arms are %s and %s", typ.name, other.name)
+		}
+		settled = true
+	}
+	return typ, nil
 }
 
 // ---- the body -------------------------------------------------------------
@@ -8643,8 +8707,8 @@ func isArrangement(vec string) bool {
 func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 	left, errL := g.typeOf(e.Left, nil)
 	right, errR := g.typeOf(e.Right, nil)
-	leftTyped := errL == nil && !isLiteral(e.Left)
-	rightTyped := errR == nil && !isLiteral(e.Right)
+	leftTyped := errL == nil && !isLiteral(e.Left) && !literalOnly(e.Left)
+	rightTyped := errR == nil && !isLiteral(e.Right) && !literalOnly(e.Right)
 	switch {
 	case leftTyped && rightTyped && (implicitlyWidens(left, right) || floatWidens(left, right)):
 		return right, nil
@@ -8654,6 +8718,24 @@ func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 		return right, nil
 	}
 	return g.typeOf(e.Left, nil)
+}
+
+// literalOnly reports an integer expression built from literals alone, as
+// the checker reads one (typechecker.literalOnlyWalk): it has no type of
+// its own and takes its context's.
+func literalOnly(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return true
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "+") && literalOnly(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			return literalOnly(e.Left) && literalOnly(e.Right)
+		}
+	}
+	return false
 }
 
 func isLiteral(expr ast.Expression) bool {

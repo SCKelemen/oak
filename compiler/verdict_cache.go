@@ -104,7 +104,42 @@ const (
 	// leafBytes), and a range inside a leaf is read (asm recordBytes). A
 	// verdict stored before is the trusted one for such a body; none is
 	// read.
-	verdictCacheNamespace     = "verdict-cache-33-shared-offset-leaves"
+	//
+	// 34: a conditional in value position has the type every arm widens
+	// into (nativegen joinArmTypes), where it had its first arm's. The
+	// lane's code for such a body changed and a verdict stored before is
+	// of the code that cut the wider arm; none is read.
+	//
+	// 35: a construction of a refinement is read by the checker's mark
+	// or its guard and never by its spelling (asm refinementCall), and a
+	// refinement under any name the lane reads as a builtin leaves the
+	// unit to its Oak body (asm NativePrimitiveRefinement). A verdict
+	// stored before may be of a unit proven against a body read by the
+	// spelling; none is read.
+	//
+	// 36: a value of a refinement is not laid out as a sum type of one
+	// variant (nativegen adtLayoutOf, asm namedType): a function that
+	// takes, holds, or returns one is left to the C backend. A verdict
+	// stored before may be of a unit proven against that layout; none is
+	// read.
+	//
+	// 37: an operator the checker left no record for has its typed
+	// operand's type where the other operand is built from literals
+	// alone (nativegen literalOnly), where it had its left operand's.
+	// The lane's code for such a body changed; none stored before is
+	// read.
+	//
+	// 38: a helper whose result is a builtin the lane does not place, or
+	// one the checker types by its context, is not expanded in its
+	// caller (nativegen aggregateHelper). The lane's code for such a
+	// caller changed; none stored before is read.
+	//
+	// 39: a constant that is negative at a signed type narrower than its
+	// register is not a comparison's immediate (nativegen
+	// narrowNegative): it is compared extended, as the register holds a
+	// value of the type. The lane's code for such a comparison changed;
+	// none stored before is read.
+	verdictCacheNamespace     = "verdict-cache-39-narrow-negative-compare"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
