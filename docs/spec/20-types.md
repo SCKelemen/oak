@@ -1615,8 +1615,7 @@ things by where it stands. A call of it, `u8(x)`, is the construction of
 the refinement, in every scope. Where a type is written, `x: u8`, a
 parameter, a result, a field, an element, a payload, a type argument, it
 is the builtin, so no annotation names the refinement: a value of it is
-held by a binding whose type is inferred, and flows to its base. A
-refinement that is declared and never constructed changes nothing.
+held by a binding whose type is inferred, and flows to its base.
 
 Every stage reads which of the two a call is from the checker
 (`ast.CallBinding`), never from the callee's name, and holds the value as
@@ -1633,14 +1632,21 @@ theorem that is false of the program holds; the Metal emitter stored 44
 for 300 on the device.
 
 Whether a type may take the name of a builtin type at all is **not
-settled**. So is what an instance of a generic type or function at such a
-refinement is: the checker refuses one, because it spells the argument by
-the refinement's name and reads the builtin back (`OAK-T1101`, "expected
-u8 ..., got u8 ..."), for every command. A type that is another type under
-such a name, `int: type = i64`, is accepted and then ignored where the
-name is written; a record field, a payload or a type argument annotated
-with it stops a build in the C compiler on the layout agreement, where
-the name's builtin and its declaration disagree about a size.
+settled**, and a program that declares one is refused today where it does
+not name the type at all. What the compiler writes for a program it writes
+with the builtin's name, as a call: the zero of the cell an early return
+stores to, in a function whose result is the builtin, and the conversions
+of the code generated for `derive.hash`. Both are the refinement's
+construction in such a program, and both are refused for every command
+(`OAK-T1101`, "expected type u8 ..., got u8 ..."; `OAK-T1103`), whether or
+not the program constructs the refinement. So is an instance of a generic
+type or function at such a refinement: the checker spells the argument by
+the refinement's name and reads the builtin back (`OAK-T1101`). A type
+that is another type under such a name, `int: type = i64`, is accepted and
+then ignored where the name is written; a record field or a payload
+annotated with it stops a build in the C compiler on the layout
+agreement, where the name's builtin and its declaration disagree about a
+size.
 
 Static discharge: when the facts in scope prove the predicate of the
 argument, the construction is emitted as a plain conversion with no guard.
