@@ -811,6 +811,20 @@ meaning without a declaration, under every kind of declaration that can
 take the name, to one reading by the checker, the interpreter and the
 emitted C.
 
+One call has no binding for the emitter to read: a call the checker did
+not type. The checker types no arm of a match that its narrowing rules
+out or that earlier arms cover; it accepts the arm with a warning
+(`OAK-T0203`, `OAK-T0202`; `35-pattern-analysis.md` §10). The arm is part
+of the program a build is handed, and the C backend writes it, as code
+that never runs. A call in such an arm is read by its spelling, as a
+builtin's where the name is one the checker gives a meaning without a
+declaration: that is all there is of the call, and `u32(0)` or `len(v)`
+there builds. Nothing else in such an arm is checked either. A name that
+nothing declares, the construction of a refinement and a call of a
+member of a compiler-known library there pass `oak vet`, and the build
+stops in the C compiler. Whether the body of an arm the checker rules out
+is checked, and whether a backend writes it, is **not settled**.
+
 Three more are held in the same way, at the last gate of a compilation
 held to the code generator: at the binding, in the `values` phase, once
 its other gates have passed (`compiler/static_initializers.go`). The code
