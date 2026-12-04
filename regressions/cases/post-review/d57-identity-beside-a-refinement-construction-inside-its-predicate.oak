@@ -1,0 +1,21 @@
+// Inside its predicate the construction of a refinement is its argument,
+// read at the base (docs/spec/20-types.md section 12): under `u32: type =
+// u64 where value < 4`, `x * u32(1)` and `u32(0) | x` are `x`. The
+// refinement is named like a builtin type, and its construction is
+// evaluated, not removed as the conversion it is spelled like: the case
+// stands beside the one whose construction traps, and builds as it did.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/v3-refinement-inside-its-predicate.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_x
+u32: type = u64 where value < 4
+
+same: (x: u64): u64 = (x * u32(1)) + (u32(0) | x) - x
+
+is_x: theorem () { same(42) == u64(42) }
+
+main: (): i32 = same(42) == u64(42) ? 42 | 7

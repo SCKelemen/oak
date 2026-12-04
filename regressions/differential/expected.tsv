@@ -459,9 +459,12 @@ cases/post-review/d57-identity-beside-a-conditional-of-a-refined-and-a-base-name
 cases/post-review/d57-identity-beside-a-conditional-of-narrower-names.oak	built	42	e3b0c44298
 cases/post-review/d57-identity-beside-a-conditional-of-two-widths.oak	built	42	e3b0c44298
 cases/post-review/d57-identity-beside-a-refined-operand.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-beside-a-refinement-construction-inside-its-predicate.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-beside-a-refinement-construction-that-traps.oak	built	trap	e3b0c44298
 cases/post-review/d57-identity-beside-a-uint-and-a-uptr.oak	built	42	e3b0c44298
 cases/post-review/d57-identity-beside-an-int.oak	built	42	e3b0c44298
 cases/post-review/d57-identity-times-one-of-a-refined-operand.oak	built	42	e3b0c44298
+cases/post-review/d57-inlined-literal-beside-a-refinement-named-like-its-type.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
