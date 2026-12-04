@@ -8797,6 +8797,46 @@ native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
+**The flag of a joined return (2026-12-04).** A function without a value,
+or with a scalar one, whose returns stand in conditionals of two paths is
+joined by the lowering (docs/spec/10-syntax.md section 15): each return
+sets a flag, and a test of the flag follows the conditional. The Oak side
+of the verifier joined the flag as it joins any local, `has > i ? (x == i
+? 1 : done) : done`, a conditional that holds the flag before it twice.
+The terms are shared, so that is one more node for each return; every
+reading of a term as a tree, and every rewrite that does not keep the
+sharing, is twice the size for each. A body of sixteen such returns took
+the native build a minute, one of twenty passed 3 GB in eight minutes,
+and one of ninety did not end. Three things changed, none of them what is proven:
+
+- **One conditional for a shared second arm** (`iteTerm`). `c ? (g ? a :
+  d) : d` is built as `(c and g) ? a : d`, for every term and not for the
+  flag alone: the two are equal on every assignment
+  (`asm/conditional_shared_else_test.go`, which also holds that a chain of
+  forty such links grows by a constant for each).
+- **A path is read whole before it is split** (`sourceTrapProof.onPath`).
+  The trap-domain obligation decides each machine end on its path, and
+  split the path on every conditional among its facts, to a depth of
+  eight: 255 walks for an end whose trap did not turn on any of them.
+  The path is read first with its conditionals as facts, as the leaf of
+  a split already reads them, and split only where that does not prove
+  it.
+- **What is normalized once is kept** (`sourceTrapProof`, `guardChain`,
+  `pruneUnderFactsIn`, `respellIn`). The walks of one proof share a
+  canonical table and a respelling memo, and the converse direction
+  reads the machine trap's ends once for a body and not once for each
+  source trap. `canonicalMemo` and `canonicalLinear` are functions of
+  their term alone, so a table that is kept gives what a fresh one gave.
+
+Sixteen returns build in six seconds and thirty-two in twenty-four, each
+unit proven as before (`compiler/e2e_native_guarded_returns_test.go`).
+Ninety build, proven, in seven minutes and 3.2 GB: the decisions of the
+stores' values, one for each store over the stores before it, are what
+is left, and they are not bounded as a whole. The allowance of the path
+walks (`trapWorkLimit`) still counts the nodes it is handed and not the
+ones it builds. On the standard library no verdict moved and the object
+is the same bytes. The verdict cache's namespace moved (32).
+
 **The verified profile (2026-09-14).** `oak build --verified` holds a
 program to the verified native profile: every body the program reaches is
 lowered by the native backend and carries a proven verdict — none

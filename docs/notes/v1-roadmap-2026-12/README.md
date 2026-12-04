@@ -450,3 +450,51 @@ In the night of 2026-12-03:
 - **`tools-modules.md`**: a file given alone takes its directory's
   route through the compiler, so the nested module builds; in the gate
   (#1343).
+
+In the morning of 2026-12-04:
+
+- **`language-types.md`, `language-memory.md`, `backends-c.md`**:
+  four classes more, found in the night, of one root: a stage knows a
+  callee or a type by its spelling where the checker bound the name
+  to a declaration of the program. The optimizer's identity rewrite
+  removes an operand that traps (`x + u8(0)` with `u8` a refinement
+  that excludes 0); a local of function type named `int`, `uint` or
+  `uptr` is called by every build and read as the conversion by the
+  checker and both provers; an inferred local or the elements of an
+  inferred list of a refinement declared under a builtin type's name
+  are stored at the builtin's width (44 for 300 under `u8`); and a
+  view escapes the borrow checker in a payload whose type parameter
+  is spelled like a builtin type or a declared one, so safe code
+  reaches undefined behavior on the default build in a second way. **31 of 43 classes
+  are closed.** The
+  class of the excluded tag (#1353) and the narrow sum (#1354) are
+  closed. The changes for operators over literals (#1350), the layout
+  of an indexed instance (#1348) and a generic function declared in
+  a body (#1351) went through the gate as a stack and did not land:
+  one test failed, of the first, which knew a constructor by its
+  spelling under a refinement named `u8`; repaired, and in the gate
+  again. Q74 is new: whether a declaration other than a function may
+  take a primitive type's name, which six failures of that night
+  stand on. Q71 has three points more.
+- **`backends-native.md`**: the reader of #1340's mark (#1353) and
+  the repair of the narrow sum (#1354) landed, and the cost of two
+  paths in the verifier is repaired (#1356): the case of 90
+  conditionals that did not end builds, proven, in eight to ten
+  minutes. No counter holds the cost between 16 returns and 90, so
+  the gate builds that case once in every chain. In the gate: a
+  repair of the verifier's model of a record argument, which moves
+  four verdicts of the library from trusted to proven.
+- **`tools-cli.md`, `tools-modules.md`**: a file given alone takes
+  its directory's route through the compiler (#1343): of 2,169
+  one-file programs the two differed in an `oak vet` verdict for 13
+  and in an `oak prove` verdict for 65, and differ for 12 after, the
+  test files of `examples`. It refuses two things that built as a
+  file and that its own table did not hold; the gate's sweeps found
+  them. Q73 is new: what a file given alone is, the manifest above
+  it first.
+- **`release.md`**: for two and a half hours of the night the host
+  held every freshly built program six to eight seconds before its
+  first run; the gate runs twelve programs at once in the steps that
+  build and run since, and `oak test`'s liveness limit, which is
+  wall time, fails under such a wait. A chain that passes every step
+  but one test lands nothing.
