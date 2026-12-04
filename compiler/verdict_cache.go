@@ -104,7 +104,12 @@ const (
 	// leafBytes), and a range inside a leaf is read (asm recordBytes). A
 	// verdict stored before is the trusted one for such a body; none is
 	// read.
-	verdictCacheNamespace     = "verdict-cache-33-shared-offset-leaves"
+	//
+	// 34: a conditional in value position has the type every arm widens
+	// into (nativegen joinArmTypes), where it had its first arm's. The
+	// lane's code for such a body changed and a verdict stored before is
+	// of the code that cut the wider arm; none is read.
+	verdictCacheNamespace     = "verdict-cache-34-conditional-arm-type"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

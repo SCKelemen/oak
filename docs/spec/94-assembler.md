@@ -8797,6 +8797,25 @@ native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
+**The type of a conditional's arms (2026-12-04).** The arms of a
+conditional widen into its type (`20-types.md` §11.1): `c ? n | x` with
+an `i32` `n` and an `i64` `x` is an `i64`. In value position the lane
+read a conditional at its first arm's type (`typeOf`), lowered every arm
+at that type and widened the result: the wider arm was cut to the first
+arm's width and what was left extended, so `4294967294` came out as `-2`.
+A function whose body is such a conditional returns each arm on its own
+path and was right; the expansion of a call with literal arguments, and a
+local declared with the conditional, were not. Where the verifier reads
+the unit the build was refused ("asm yields 7, Oak yields 42"); in a unit
+that is trusted the wrong value was built. The type is now the one every
+arm widens into (`joinArmTypes`): a literal arm takes the type of the
+arms beside it, an arm without a type of its own has no say, and arms
+neither of which widens into the other leave the function to the C
+backend. Both lanes share the reading. Pinned:
+`compiler/e2e_native_conditional_arm_width_test.go` (every pair of
+widths, both orders, a caller the verifier reads and one that is
+trusted).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
