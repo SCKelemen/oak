@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -258,34 +259,55 @@ func (b *beside) holds(command *oakProcess, own bool) heldCommand {
 
 // fullPipe returns the two ends of a pipe that holds all it can: the next
 // write to it waits for a reader.
+//
+// Darwin gives a pipe more room when it is written to, up to 64 KiB, and
+// may put that off while the system is short of memory for pipes: a pipe
+// that was full with less could then take what the command writes. Such a
+// pipe is not used; a row that gets none after a few tries skips itself.
 func fullPipe(t *testing.T) (read, write *os.File) {
 	t.Helper()
-	var ends [2]int
-	if err := syscall.Pipe(ends[:]); err != nil {
-		t.Fatal(err)
-	}
-	syscall.CloseOnExec(ends[0])
-	syscall.CloseOnExec(ends[1])
-	if err := syscall.SetNonblock(ends[1], true); err != nil {
-		t.Fatal(err)
-	}
-	// Lines of nothing, and then single bytes: a pipe refuses a write
-	// that is longer than the room it has left.
-	for _, filler := range [][]byte{[]byte(strings.Repeat("\n", 1024)), []byte("\n")} {
-		for {
-			_, err := syscall.Write(ends[1], filler)
-			if err == syscall.EAGAIN {
-				break
-			}
-			if err != nil && err != syscall.EINTR {
-				t.Fatal(err)
+	const grown = 64 << 10
+	for try := 0; ; try++ {
+		var ends [2]int
+		if err := syscall.Pipe(ends[:]); err != nil {
+			t.Fatal(err)
+		}
+		syscall.CloseOnExec(ends[0])
+		syscall.CloseOnExec(ends[1])
+		if err := syscall.SetNonblock(ends[1], true); err != nil {
+			t.Fatal(err)
+		}
+		// Lines of nothing, and then single bytes: a pipe refuses a write
+		// that is longer than the room it has left.
+		held := 0
+		for _, filler := range [][]byte{[]byte(strings.Repeat("\n", 1024)), []byte("\n")} {
+			for {
+				n, err := syscall.Write(ends[1], filler)
+				if err == syscall.EAGAIN {
+					break
+				}
+				if err != nil && err != syscall.EINTR {
+					t.Fatal(err)
+				}
+				if n > 0 {
+					held += n
+				}
 			}
 		}
+		if runtime.GOOS == "darwin" && held < grown {
+			_ = syscall.Close(ends[0])
+			_ = syscall.Close(ends[1])
+			if try == 4 {
+				t.Skipf("the system gives a pipe %d bytes where it holds %d when it has grown: a command that writes to it might not wait", held, grown)
+			}
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		if err := syscall.SetNonblock(ends[1], false); err != nil {
+			t.Fatal(err)
+		}
+		return os.NewFile(uintptr(ends[0]), "the read end"), os.NewFile(uintptr(ends[1]), "the write end")
 	}
-	if err := syscall.SetNonblock(ends[1], false); err != nil {
-		t.Fatal(err)
-	}
-	return os.NewFile(uintptr(ends[0]), "the read end"), os.NewFile(uintptr(ends[1]), "the write end")
 }
 
 // A startedPlace is one command of the table, with a command line that
