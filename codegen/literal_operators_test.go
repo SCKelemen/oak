@@ -70,15 +70,16 @@ func TestAnOperatorOverLiteralsIsWrittenAsTheLanguageEvaluatesIt(t *testing.T) {
 		{"a minus over a float sum", "f: (): f64 = -(1.5 + 2.5)\n", "return -( ( ((f64)0x1.8p+00) + ((f64)0x1.4p+01) ) ) ;"},
 		{"a minus over a typed operand", "f: (x: i32): i32 = -x\n", "return oak_neg_i32( x ) ;"},
 		{"the least int with no context", "f: (): Bool = -2147483648 < 0\n", "return ( -( 2147483648 ) < 0 ) ;"},
-		// A complement of literals alone: narrowed to its type.
-		{"a complement of a long at u32", "f: (): Bool = u32(0) == ^4294967295\n", "return ( ((u32)( 0 )) == ((u32)~( 4294967295 )) ) ;"},
-		{"a complement of zero at u32", "f: (): u32 = ^0\n", "return ((u32)~( 0 )) ;"},
-		{"a complement at u64", "f: (): u64 = ^5\n", "return ((u64)~( 5 )) ;"},
-		{"a complement at u8", "f: (): u8 = ^5\n", "return ((u8)~( 5 )) ;"},
-		{"a complement of a typed operand", "f: (x: u32): u32 = ^x\n", "return ~( x ) ;"},
-		{"a complement of a complement", "f: (): u32 = ^^4294967295\n", "return ~( ((u32)~( 4294967295 )) ) ;"},
-		{"a complement beside a long", "f: (): Bool = u32(4294967295) == (^0 | 4294967295)\n", "return ( ((u32)( 4294967295 )) == ( ((u32)~( 0 )) | 4294967295 ) ) ;"},
-		{"a complement at u128", "f: (): u128 = ^5\n", "return ~( ((u128)5ULL) ) ;"},
+		// A complement: its operand converted to its type, and the result
+		// narrowed to it (operator_width.go).
+		{"a complement of a long at u32", "f: (): Bool = u32(0) == ^4294967295\n", "return ( ((u32)( 0 )) == ((u32)~((u32)( 4294967295 ))) ) ;"},
+		{"a complement of zero at u32", "f: (): u32 = ^0\n", "return ((u32)~((u32)( 0 ))) ;"},
+		{"a complement at u64", "f: (): u64 = ^5\n", "return ((u64)~((u64)( 5 ))) ;"},
+		{"a complement at u8", "f: (): u8 = ^5\n", "return ((u8)~((u8)( 5 ))) ;"},
+		{"a complement of a typed operand", "f: (x: u32): u32 = ^x\n", "return ((u32)~((u32)( x ))) ;"},
+		{"a complement of a complement", "f: (): u32 = ^^4294967295\n", "return ((u32)~((u32)( ((u32)~((u32)( 4294967295 ))) ))) ;"},
+		{"a complement beside a long", "f: (): Bool = u32(4294967295) == (^0 | 4294967295)\n", "return ( ((u32)( 4294967295 )) == ( ((u32)~((u32)( 0 ))) | 4294967295 ) ) ;"},
+		{"a complement at u128", "f: (): u128 = ^5\n", "return ((u128)~((u128)( ((u128)5ULL) ))) ;"},
 		// What folded before still does.
 		{"a sum past u8", "f: (): u8 = 255 + 1\n", "return ((u8)(0)) ;"},
 		{"the least i8 by minus one", "f: (): i8 = (-127 - 1) / -1\n", "return ((i8)(-128)) ;"},
