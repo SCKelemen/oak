@@ -520,27 +520,27 @@ initializer; a zero or null code pointer is not a function value
 
 **The binding holds the value the language gives its initializer.** A
 scalar the program wrote as one literal, or as a constructor of a
-fixed-width integer type over one literal (`u8(200)`, `i64(-5)`, the form
-a table's elements are written in), is written into the generated C as
-the program wrote it: the checker holds the literal to the range of the
-type, and the conversion is exact. Every other scalar, an operator, any
-other constructor, a conversion, a read of an earlier constant, in a
-binding of a scalar, in a field of a record or in an element of an array,
-is **evaluated by the compiler**: by the interpreter, the first witness of every operator's and
-every conversion's bit-exact semantics, at the types the checker recorded,
-and emitted as the literal of its value (hex float, storage bits, or
-integer; `90-backend.md` §8a). The differential tests hold the interpreter
-to the C helpers, so the constant is the value the same expression has in
-a function. No operation of an initializer is left for the C compiler to
-evaluate, since C's arithmetic is not the language's: an operator wraps in
-the width of its own operands (`20-types.md` §11.1), and C promotes a
-narrow operand to `int` first. The backend evaluated an initializer only
-when it held a conversion or a read of a constant, or an operator of one
-of eight integer types or `Bool`, and wrote the rest as C constant
-expressions, an operator or a constructor of a `u128` binding among them:
-`x: u128 = u128(u8(200) + u8(100))` was 300 in every built program, where
-the sum is 44, which is what the initializers after `x`, the native lane
-and `oak prove` read.
+fixed-width integer type over one literal (`u8(200)`, `i64(-5)`, the form a
+table's elements are written in), is written into the generated C as the
+program wrote it: the checker holds the literal to the range of the type,
+and the conversion is exact. Every other scalar, an operator, any other
+constructor, a conversion, a read of an earlier constant, in a binding of a
+scalar, in a field of a record or in an element of an array, is **evaluated
+by the compiler**: by the interpreter, the first witness of every
+operator's and every conversion's bit-exact semantics, at the types the
+checker recorded, and emitted as the literal of its value (hex float,
+storage bits, or integer; `90-backend.md` §8a). The differential tests hold
+the interpreter to the C helpers, so the constant is the value the same
+expression has in a function. No operation of an initializer is left for
+the C compiler to evaluate, since C's arithmetic is not the language's: an
+operator wraps in the width of its own operands (`20-types.md` §11.1), and
+C promotes a narrow operand to `int` first. The backend evaluated an
+initializer only when it held a conversion or a read of a constant, or an
+operator of one of eight integer types or `Bool`, and wrote the rest as C
+constant expressions, an operator or a constructor of a `u128` binding
+among them: `x: u128 = u128(u8(200) + u8(100))` was 300 in every built
+program, where the sum is 44, which is what the initializers after `x`, the
+native lane and `oak prove` read.
 
 An operator the program binds to a function is a call of the function
 (`10-syntax.md` §14) and no arithmetic over constants: `c: Vec = p + q`
