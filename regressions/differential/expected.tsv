@@ -341,6 +341,10 @@ cases/post-review/d53-package-binding-without-a-value.oak	refused-oak	-	-
 cases/post-review/d53-read-of-a-constant-record.oak	refused-oak	-	-
 cases/post-review/d53-read-of-a-constant-string.oak	refused-oak	-	-
 cases/post-review/d53-read-of-a-uint-constant.oak	refused-oak	-	-
+cases/post-review/d53-refinement-construction-of-literals-in-a-function.oak	built	42	e3b0c44298
+cases/post-review/d53-refinement-construction-outside-its-predicate-in-a-function.oak	built	trap	e3b0c44298
+cases/post-review/d53-refinement-named-like-a-builtin-inside-its-predicate.oak	built	42	e3b0c44298
+cases/post-review/d53-refinement-named-like-a-builtin-outside-its-predicate.oak	refused-oak	-	-
 cases/post-review/d53-remainder-by-a-constant-zero-in-an-array.oak	refused-oak	-	-
 cases/post-review/d53-shift-by-a-constant-count-of-the-width.oak	refused-oak	-	-
 cases/post-review/d53-shift-of-a-u128-past-the-width.oak	refused-oak	-	-
