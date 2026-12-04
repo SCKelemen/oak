@@ -816,11 +816,19 @@ not type. The checker types no arm of a match that its narrowing rules
 out or that earlier arms cover; it accepts the arm with a warning
 (`OAK-T0203`, `OAK-T0202`; `35-pattern-analysis.md` §10). The arm is part
 of the program a build is handed, and the C backend writes it, as code
-that never runs. A call in such an arm is read by its spelling, as a
-builtin's where the name is one the checker gives a meaning without a
-declaration: that is all there is of the call, and `u32(0)` or `len(v)`
-there builds. Nothing else in such an arm is checked either. A name that
-nothing declares, the construction of a refinement and a call of a
+that never runs. A call in such an arm is read by its spelling, which is
+all there is of the call, and is written as it was before the backend
+read bindings. It is the builtin's where the name is one the checker
+gives a meaning without a declaration and a case of the backend takes
+the call: `u32(0)` or `len(v)` there builds. It is a call of the name
+where no case takes it, and C looks the name up: the name of a primitive
+type the lanes have no lowering for, the name of a storage format, a
+float intrinsic, whose operand has no recorded type there, and a
+builtin's name with other arguments than the builtin takes. Beside a
+local, a parameter or the binder of an arm of that name that holds a
+function the program builds, as it did; without one the build stops in
+the C compiler. Nothing else in such an arm is checked either. A name
+that nothing declares, the construction of a refinement and a call of a
 member of a compiler-known library there pass `oak vet`, and the build
 stops in the C compiler. Whether the body of an arm the checker rules out
 is checked, and whether a backend writes it, is **not settled**.
