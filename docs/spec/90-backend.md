@@ -3271,16 +3271,25 @@ a machine integer type is none. A program may name a refinement like a
 builtin type (`u8: type = u16 where value > 5`), and `u8(0)` is then the
 checked construction of the refinement, which traps outside its predicate
 (`20-types.md` §12): `x + u8(0)` stops the program on every lane, and
-until 2026-12-04 a build removed the operand and its trap. The other
-operand is kept once, whatever it does: a division that traps, a
-construction that traps, a call that writes.
+until 2026-12-04 a build removed the operand and its trap. A type
+parameter may be spelled like a builtin type as well
+(`same[u8]: (x: u8): u16 = x + u8(0)`), and inside the function the name
+is the parameter: the passes read each specialized copy, in which the
+checker resolved the call to the conversion or the construction of what
+instantiates it, so the identity is removed at `u16` and stays, and
+traps, at a refinement whose predicate excludes zero. The other operand
+is kept once, whatever it does: a division that traps, a construction
+that traps, a call that writes.
 
 The inliner knows one conversion by its spelling: it writes an integer
 literal that stands for a parameter of a fixed-width type `P` as `P(a)`.
 Where the program names a refinement `P` it does not, and the literal
 initializes a temporary declared `P`: the checker reads the name as the
 builtin type where a type is written and `P(a)` as the construction of the
-refinement, so the conversion it would write is none.
+refinement, so the conversion it would write is none. It writes nothing
+inside a generic function: it expands a call that the check of the
+unchanged program resolved to a function of the package, and a call in a
+generic function is resolved in its instances.
 
 An identity that does not pass is left as the program wrote it. Nothing
 is written in its place: a conversion around the operand (`u64(5)` for
@@ -3308,7 +3317,8 @@ own, or that has a type of its own which is not the operator's, at every
 integer type, at Bool and at the floats, in every position an operator
 stands in; an operand that stops the program or writes, which an
 identity keeps once; and a removed operand that is spelled like a
-conversion and is the construction of a refinement. `TestNoRowOfTheRewriteTableReachesTheOptimizersFailure` holds
+conversion and is the construction of a refinement, or the conversion
+to a type parameter of that name. `TestNoRowOfTheRewriteTableReachesTheOptimizersFailure` holds
 that the check a build makes accepts every row `oak vet` accepts, and
 `TestWhatIsTypedAloneKeepsItsTypeInEveryPosition` holds the second
 condition to the checker by experiment.
