@@ -728,6 +728,10 @@ type TypeChecker struct {
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
 	// knows — can still spell a subexpression's type (codegen/sequence.go).
 	expressionTypes map[tokenKey]Type
+	// neverFlows records, by position, the type each expression of type
+	// never was expected at where that is another type: what its position
+	// holds, which a lane cannot read off the expression (never_flow.go).
+	neverFlows map[tokenKey]Type
 	// intDefaults holds the literals the checker last gave the type int
 	// because no context types them, and that int does not hold, until
 	// they are reported; intDefaultsReported the places already reported
@@ -2241,6 +2245,10 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 				tc.expressionTypes[positionKey(tok)] = result
 			}
 		}
+		// An expression that does not return stands where a value is
+		// expected: what the position holds is recorded with it
+		// (never_flow.go).
+		tc.noteNeverFlow(expr, result, expectedType)
 	}()
 	var expected Type
 	if len(expectedType) > 0 {
@@ -5013,6 +5021,10 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	armsBefore := tc.deadSnapshot()
 	armsAfter := armsBefore
 	var waiting []armScope
+	// makeNoValue are the bodies of the arms that count and are of type
+	// never: where no position types the match, they stand where the
+	// other arms put a value (never_flow.go).
+	var makeNoValue []ast.Expression
 	for armIndex, arm := range expr.Arms {
 		// Create a new scoped environment for this match arm to support type narrowing
 		armEnv := NewEnclosedTypeEnvironment(tc.env)
@@ -5063,6 +5075,9 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		armType := tc.checkArmBody(expr, armScope{arm: arm, env: armEnv, narrowed: narrowedType}, armsBefore, statementPosition, expected)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		armTypes = append(armTypes, armType)
+		if _, never := armType.(*NeverType); never {
+			makeNoValue = append(makeNoValue, arm.Body)
+		}
 
 		// Restore environment
 		tc.env = oldEnv
@@ -5079,6 +5094,15 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		tc.env = outer
 	}
 	tc.restoreDead(armsAfter)
+	if expected == nil && !statementPosition {
+		// The match is a value of the type its other arms give it: an
+		// arm that makes none stands where that value would.
+		if into := valueTypeOfArms(returnType); into != nil {
+			for _, body := range makeNoValue {
+				tc.noteNeverFlowInto(body, into)
+			}
+		}
+	}
 
 	// Expected typing keeps branch-local widening, shape satisfaction, and
 	// never elimination out of the runtime representation. A mismatch already

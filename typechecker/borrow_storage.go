@@ -18,6 +18,9 @@ type borrowTypeInfo struct {
 	expressions  map[ast.Expression]Type
 	declarations map[*ast.VariableDeclaration]Type
 	simdCalls    map[*ast.InvocationExpression]string
+	// neverFlows holds, for an expression of type never that stands where
+	// a value of another type is expected, that type (never_flow.go).
+	neverFlows map[ast.Expression]Type
 	// localFunctions holds the checked signature of each function declared
 	// inside a body, by its declaration: its name is its body's
 	// (docs/spec/10-syntax.md section 3).

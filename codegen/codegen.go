@@ -229,6 +229,14 @@ type CodeGenerator struct {
 	liftedLiterals strings.Builder
 	liftedCount    int
 	liftedOffset   int
+	// neverCarrierNamed says that the emitted C names the carrier of a
+	// value of type never, neverCarrierWritten that its typedef stands
+	// with the scalars, and neverCarrierOffset is where the typedef is
+	// spliced when a body named the carrier and the scalars were written
+	// without it (codegen/never.go).
+	neverCarrierNamed   bool
+	neverCarrierWritten bool
+	neverCarrierOffset  int
 	// local is what the emitter keeps about the functions declared inside
 	// bodies (codegen/local_functions.go).
 	local localFunctionState
@@ -292,6 +300,9 @@ type localContainer struct {
 	// and span, so an element that is itself a container (a row of a
 	// [N][M]T grid) classifies through the same path.
 	elementType ast.Expression
+	// never says that the local's own type is never: it is declared as
+	// the carrier, and nothing is stored in it (codegen/never.go).
+	never bool
 }
 
 type containerKind int
@@ -577,6 +588,10 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 			helpers.WriteString(cg.sliceHelpers[name])
 		}
 		output = output[:sliceHelperOffset] + helpers.String() + output[sliceHelperOffset:]
+	}
+	if cg.neverCarrierNamed && !cg.neverCarrierWritten && cg.neverCarrierOffset > 0 {
+		// Before both splices above, so that neither moves it.
+		output = output[:cg.neverCarrierOffset] + neverCarrierTypedef + output[cg.neverCarrierOffset:]
 	}
 	if len(cg.globalErrors) > 0 {
 		// A refusal names a function as the program does
@@ -952,7 +967,14 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	if programReturnsNever(program) && !cg.headerItems {
 		// The uninhabited bottom carrier, emitted once and only when some
 		// function (Oak-bodied or asm-backed) is declared never to return.
-		cg.write("typedef u8 oak_never; /* uninhabited Oak bottom carrier */\n")
+		cg.write(neverCarrierTypedef)
+		cg.neverCarrierWritten = true
+	} else if !cg.headerItems {
+		// A program whose functions all return can still hold a value of
+		// type never: a binding of a match whose arms are all ruled out,
+		// a function declared in a body. The carrier is written here when
+		// a body names it (codegen/never.go).
+		cg.neverCarrierOffset = cg.output.Len()
 	}
 	cg.write("typedef uint16_t u16;\n")
 	cg.write("typedef uint32_t u32;\n")
@@ -983,7 +1005,8 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 		// An item of its own in a header: the scalars above are then one
 		// text in every header, whatever the program declares.
 		endNever := cg.headerItem()
-		cg.write("typedef u8 oak_never; /* uninhabited Oak bottom carrier */\n\n")
+		cg.write(neverCarrierTypedef + "\n")
+		cg.neverCarrierWritten = true
 		endNever()
 	}
 	if usesFloats {
@@ -5201,6 +5224,18 @@ func (cg *CodeGenerator) emitCondition(expr ast.Expression, tc *typechecker.Type
 
 // emitExpressionFragment emits a fragment of an expression (no return statement)
 func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typechecker.TypeChecker) {
+	// An expression that does not return, where a value is expected, is
+	// written with the trap and the value its position needs
+	// (codegen/never.go).
+	if into, flows := cg.neverFlow(expr, tc); flows {
+		cg.emitNeverFlow(expr, into, tc)
+		return
+	}
+	cg.emitExpressionAsWritten(expr, tc)
+}
+
+// emitExpressionAsWritten emits the fragment itself.
+func (cg *CodeGenerator) emitExpressionAsWritten(expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
 		if e.CheckedU128 {
@@ -6086,7 +6121,7 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 		case "()":
 			return "void"
 		case "never":
-			return "oak_never"
+			return cg.neverCarrier()
 		default:
 			// c-library boundary types carry their C spellings
 			// (docs/spec/92-ffi.md section 2.1).
@@ -6919,7 +6954,13 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		cg.localTypes = make(map[string]localContainer)
 	}
 	if stmt.Type != nil {
-		cg.localTypes[varName] = cg.classifyContainer(stmt.Type)
+		info := cg.classifyContainer(stmt.Type)
+		if name, isName := stmt.Type.(*ast.Identifier); isName && name.Value == "never" {
+			// The binding of a value that is never made
+			// (codegen/never.go).
+			info.never = true
+		}
+		cg.localTypes[varName] = info
 	} else if _, known := cg.localTypes[varName]; !known {
 		// An inferred binding is a local too: the sequencing pass
 		// (codegen/sequence.go) tells locals from globals by this table.
@@ -7123,6 +7164,10 @@ func zeroInitializerFor(cType string) string {
 
 // emitAssignmentStatement emits an assignment statement
 func (cg *CodeGenerator) emitAssignmentStatement(stmt *ast.AssignmentStatement, tc *typechecker.TypeChecker) {
+	if stmt.Name != nil && cg.storesNothing(stmt.Name.Value, stmt.Value, tc) {
+		cg.emitStatementExpression(stmt.Value, tc)
+		return
+	}
 	value := cg.sequence(stmt.Value, tc)
 	cg.write("  ")
 	cg.emitExpressionFragment(stmt.Name, tc)
