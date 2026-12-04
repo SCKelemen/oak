@@ -481,11 +481,11 @@ func compiledWitnesses(comp compiler.Compilation, results []prove.Result, cases 
 	if len(decided) == 0 {
 		return "", nil
 	}
-	dir, err := os.MkdirTemp("", "oak-witness-")
+	dir, removeDir, err := childproc.MkdirScratch("", "oak-witness-")
 	if err != nil {
 		return "", err
 	}
-	defer childproc.Scratch(dir)()
+	defer removeDir()
 	binary := filepath.Join(dir, "program")
 	host := oaktarget.Host()
 	skipped := prove.WitnessPlan{Skipped: map[string]string{}}
@@ -645,12 +645,12 @@ func selfProve(target string, o proveOptions, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2
 		}
-		dir, err := os.MkdirTemp("", "oak-witness-")
+		dir, removeDir, err := childproc.MkdirScratch("", "oak-witness-")
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2
 		}
-		defer childproc.Scratch(dir)()
+		defer removeDir()
 		run.Env = append(run.Env, "OAK_PROVE_WITNESS=1", "OAK_PROVE_COMPILER="+compilerPath,
 			"OAK_PROVE_WITNESS_SOURCE="+filepath.Join(dir, "witness.oak"), "OAK_PROVE_WITNESS_BINARY="+filepath.Join(dir, "witness"))
 	}
@@ -902,11 +902,10 @@ func selfMissingRows(rows string, model *compiler.SemanticModel) []string {
 // snapshotLawSource gives the self-hosted shell the exact bytes checked by
 // the frontend, in a private temporary directory. The caller owns cleanup.
 func snapshotLawSource(source []byte) (string, func(), error) {
-	dir, err := os.MkdirTemp("", "oak-prove-source-")
+	dir, cleanup, err := childproc.MkdirScratch("", "oak-prove-source-")
 	if err != nil {
 		return "", nil, err
 	}
-	cleanup := childproc.Scratch(dir)
 	path := filepath.Join(dir, "law.oak")
 	if err := os.WriteFile(path, source, 0o600); err != nil {
 		cleanup()
