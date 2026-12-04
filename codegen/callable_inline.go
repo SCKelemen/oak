@@ -26,7 +26,11 @@ func functionValueUses(program *ast.Program) map[string]bool {
 				used[node.Value] = true
 				return
 			case *ast.FunctionStatement:
-				walk(reflect.ValueOf(node.Body))
+				// A template declared in a body names no function as a
+				// value: its instances do (templateOfBody).
+				if !templateOfBody(node) {
+					walk(reflect.ValueOf(node.Body))
+				}
 				return
 			case *ast.FunctionLiteral:
 				walk(reflect.ValueOf(node.Body))

@@ -784,13 +784,73 @@ the borrow checker, discipline analysis, lowering, and codegen run: every
 safety gate sees only ordinary functions and runs on every instantiation.
 The declaration of a template that is declared inside a body stays in the
 body beside its specializations (below), and it is still no function of
-the program: the effect analysis does not read it, and what it calls is
-performed by a specialization or by nothing (`60-effects-allocation.md`
-§2). The discipline analysis still reads the declaration with the body
-around it, so a loop or a recursion in a template that nothing
-instantiates is reported (`OAK-D0103`, `OAK-D0101`), and a loop of one
-that is instantiated is reported twice. That is a defect of the analysis
-and no rule (`docs/notes/library-language-requests-2026-11.md`, D48).
+the program. **No stage after the checker reads it**: not its signature,
+whose types are over its type parameters, and not its body, which no
+checker typed. What the declaration holds is read in each specialization,
+where there is one, and is no part of the program where there is none. A
+call cycle or a loop in it is none of the program's (`85-discipline.md`
+§2 and §3); what it calls is performed by a specialization or by nothing,
+and a function value in it enters no position (`60-effects-allocation.md`
+§2 and §2a); a borrow, a store, a claim, a match and a local in it are
+checked, decided, lowered and laid out in the specialization
+(`50-borrowing.md`, `40-records.md` §6b, `90-backend.md` §5a and §6b);
+and no emitter writes anything for it (`90-backend.md` §9,
+`95-extraction.md` §4, `56-kernels.md` §2, `91-wasm.md` §2.2). So a template
+declared in a body is, to every stage, what the same template of the
+package is, and a program that declares one and never instantiates it is
+the program without the declaration. A stage asks one question of a
+function statement it meets in a body, whether it declares a template
+(`typechecker.DeclaresTemplate`), and reads nothing of one that does.
+
+The stages before the checker read a template as they read any
+declaration, in a body as at package level: there the declaration is all
+there is of the function, and a specialization is a copy of what they
+leave. The lowerings of an early return and of `try` rewrite it
+(`10-syntax.md` §2e and §2d), the reserved spellings are refused in it
+(`83-modules.md` §7), its clauses declare and use effect names
+(`60-effects-allocation.md` §2c), and the source inliner copies it with
+the body of a helper that declares it and judges the helper by all it
+copies (`90-backend.md` §12). So a helper is expanded into its callers
+less often for a template in its body: where the template holds a loop, a
+local of its type parameter, a pattern or anything else the inliner does
+not splice, the helper stays a call, and the C emitted for a program that
+declares a template nothing instantiates is not always the C of the
+program without the declaration. Which calls are expanded is all that
+differs. The checker reads the declaration where it
+stands for two rules, stated below: a template with a constraint is
+checked against its contract there, and a template that reads a binding
+of the function around it is refused there for the compiled lanes
+(`OAK-T0401`).
+
+Each stage after the checker that walks a body used to read the
+declaration, most of them as a function of that body
+(`docs/notes/library-language-requests-2026-11.md`, D56). The discipline
+analysis refused a recursion in a template that nothing instantiates
+(`OAK-D0101`), refused every template of a body whose own call is a tail
+call, recorded its loops for the function around it (`OAK-D0103`), and
+counted a call in it among the calls of the function it names, so that a
+function whose only call of itself is a tail call was no loop. The layout
+checks refused a generic sum type at the template's own parameter
+(`OAK-R0305`), a claim over it (`OAK-R0302`), a local over the size limit
+(`OAK-R0306`), a match the code generator does not lower (`OAK-C0301`)
+and a type of a body that the declaration alone names (`OAK-C0303`). The
+borrow checker checked the declaration without types (`OAK-B0000` for
+`view(&a)` over a local `[2]T`) and counted its stores for the callers of
+the function around it (`OAK-B0103`). The row checks held a function
+value in it to its row (`OAK-E0105`). The C backend defined `[2]T` in its
+signature over a C type that nothing declares, and made a function of
+the unit of a function declared inside it: both passed `oak vet` and
+stopped in the C compiler. The Lean extraction, the WebAssembly backend
+and the Metal emitter had no case for the statement and left the function
+around it outside their subsets.
+
+One difference is left, and **not settled**. A generic function of the
+package that holds an unsafe block is fixed at its first instantiation
+(`25-type-inference.md` §7): a second one at another type is refused. One
+declared in a body is not held to that, and every lane runs it at each
+type it is called at. Which of the two holds for a generic function
+declared in a body is the maintainer's; the programs keep running.
+
 Call sites are rewritten to a call of the instance by name. The checker
 and every stage after it find what a callee means by looking its spelling
 up where the call stands: among the builtins, which are told from a

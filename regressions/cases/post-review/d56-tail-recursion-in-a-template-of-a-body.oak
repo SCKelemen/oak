@@ -1,0 +1,34 @@
+// An instance of a generic function declared in a body that reads
+// nothing of that body is a function of the program
+// (docs/spec/20-types.md section 11.2), and a function of the program
+// whose only call of itself is a tail call is lowered to a loop
+// (docs/spec/85-discipline.md section 2). `down` is instantiated at
+// `u32` and at `u8`, each instance is a loop, and the program exits 42.
+// Found after the review: the discipline analysis read the declaration
+// as a function of the body around it, and a function of a body that
+// calls itself is not lowered, so every command refused the program
+// (OAK-D0101) in every state, instantiated or not, where the same
+// generic function at package level builds.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/tail.body.twice.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+// prove: refuted|open adds_one
+f: (x: u32): u32 {
+  down[T]: (v: T, n: u32): T {
+    n == u32(0) ? v | down(v, n - u32(1))
+  }
+  first: u32 = down(x, u32(2))
+  small: u8 = u8(7)
+  second: u8 = down(small, u32(2))
+  first + u32(second) - u32(7)
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+adds_one: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

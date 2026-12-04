@@ -983,6 +983,16 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 			return em.block(block.Block.Statements, lines, oakType{kind: "unit"})
 		}
 		return em.fail("statement %s is outside the kernel subset", s.Expression.String())
+	case *ast.FunctionStatement:
+		// A template declared in the body is no statement of it: the
+		// checker has made each call of it a call of an instance, which is
+		// a function of the program (docs/spec/20-types.md section 11.2).
+		// A helper that a kernel reaches was outside the subset for a
+		// generic function its body declares, called or not, where the
+		// same generic function at package level left it in.
+		if typechecker.DeclaresTemplate(s) {
+			return nil
+		}
 	}
 	return em.fail("statement %s is outside the kernel subset", stmt.String())
 }

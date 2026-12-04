@@ -185,7 +185,12 @@ written, `T` must be the payload's type: the synthesized binding carries
 it, and the checker reports `try binds a: u64, but the payload is u32` at
 the name. A function literal with a declared `Result` or `Option` return
 type is a function of its own: a `try` in its body propagates from the
-literal (`compiler/e2e_feature_pass_test.go`). The return type is read as
+literal (`compiler/e2e_feature_pass_test.go`). So is a function declared
+inside a body, generic or not (§3): a `try` in the tail block of its body
+propagates from it. The lowering used to visit the functions of the
+package and the literals, and a `try` in a function declared in a body
+was refused as one that does not return from the function (`OAK-M0401`),
+where the same function at package level builds. The return type is read as
 spelled — `Result[…]` or `Option[…]` — not through a nominal alias. The
 generated binders are `oak_try_err_N` and `oak_try_ok_N`, numbered per
 declaration; a program that spells the same name is not captured, since

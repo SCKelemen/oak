@@ -1547,7 +1547,19 @@ symbol.
 An instance of a generic function that reads the body it is declared in
 is a function declared inside that body (`20-types.md` §11.2): the checker
 places it after its template, and the emitter makes a function of the
-unit of it like any other. The template itself emits nothing.
+unit of it like any other. The template itself emits nothing, and no pass
+of the emitter reads it: the types its signature and its body write are
+no types of the program, a function or a type it declares is declared by
+no lane, a binding of the package it assigns is a constant where nothing
+else assigns it (§8a), and the helpers and headers it would need are
+written for its instances. The passes used to read the declaration. The
+one that collects the types the program writes took `[2]T` in the
+signature of a generic function of a body for an array type and defined
+it over `oak_T`, which nothing declares, and the one that finds the
+functions declared in bodies entered the template and made a function of
+the unit of a function declared there: `oak vet` accepted both programs
+and the C compiler stopped on `unknown type name 'oak_T'`, the first
+with instances as without.
 
 A capturing closure requires an explicit environment representation whose storage lifetime has been established by ownership/effect analysis.
 
@@ -1978,7 +1990,16 @@ or aggregate member) is not forced inline: an indirect call need not have a
 compile-time-known target. Direct source inlining and ordinary C optimization
 remain available. The shape judgment is the
 discipline analyzer's call-graph and loop walk (`InlineHelperShape`), so the
-backend and the recursion policy share one authority.
+backend and the recursion policy share one authority. A generic function
+that the helper's body declares is no part of the helper for the mark: the
+judgment is of the checked program, where no stage reads the declaration
+(`20-types.md` §11.2), and a loop in a generic function that nothing
+instantiates used to keep the function around it from the mark. The source
+transformation below is of the program before it is specialized and copies
+the declaration with the body, so it judges the helper by all of its body
+(`DeclaredHelperShape`): a helper that declares a generic function with a
+loop, a local of its type parameter or a pattern in it is not spliced,
+where the same helper without the declaration is.
 
 **Inlining as a source transformation.** The code-emitting stages
 (`EmitC`, `EmitNative`, `EmitExecutable`, `EmitNativeObject`) splice

@@ -1257,6 +1257,44 @@ constraint, were read that way too (requests note, D59). No code is new.
 | accepted | `OAK-T1003` | A sum type whose payload applies a record template, at any depth, to a parameter of the sum type that is spelled like a type in scope: `Hold: Box[u8]` in `Plain[u8, B]`. A record's instance is named by the spelling of its arguments, so the record over the parameter is the record at that type, and the payload held what that holds whatever the argument of an instance was: a function returned `Plain[[]u16, u32]` with a view of its own local in the record, and every lane built it. The parameter alone, an array, a view, a span, a function type and a generic sum type over it are accepted under the same name. |
 | `OAK-T0103`, `OAK-T1101`, `OAK-T1104` | accepted | A generic function with a constraint whose parameter is spelled like a builtin type, `area[u8: HasSide]: (s: u8): Area = Area { n: s.side * s.side }`: its body is checked once against the constraint, and was checked with the byte in the parameter's place. |
 
+### 2026-12-04: a template declared in a body is read by no stage
+
+A generic function, and a function with an extensible-record parameter,
+is a template: it is checked and emitted as its instances, and a template
+declared inside a body stays in the body beside them (`20-types.md`
+§11.2). The stages after the checker read the declaration, most of them
+as a function of the body around it, and each printed a code for it that
+the same template at package level does not make it print (requests note,
+D56). No code is new and none is renumbered. Every row is a program that
+is accepted where a code was printed for it, and a diagnostic about a
+template with instances is made for each instance and no longer once more
+for the declaration.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-D0101` | accepted | A call of itself in a generic function declared in a body that nothing instantiates; and one in tail position, in every state: the instance is a function of the program and a loop (`85-discipline.md` §2). A function that the declaration names as a value, where a call through a function value would close a cycle through it. |
+| a record `OAK-D0102`, and calls in the emitted C | no record, a loop | A function whose only call of itself is a tail call, and whose body declares a generic function that names it and that nothing instantiates. At `--opt 0` a deep recursion ended the built program on a signal. |
+| a record `OAK-D0103` | no record | A loop in the declaration, and a loop bounded by a binding of the package that the declaration alone assigns (`85-discipline.md` §3). The strict profile rejected the program. |
+| `OAK-R0305` | accepted | A generic sum type at the template's own parameter, `o: Opt[T]`, in its signature or in a local, with instances and without. |
+| `OAK-R0302` | accepted | A claim over the template's own parameter, `static_assert(size_of[T]() <= u32(8))`, with instances and without. |
+| `OAK-R0306`, `OAK-C0301`, `OAK-C0303` | accepted | In a template that nothing instantiates: a local over the size limit, a match that binds under a nested variant, and the only use of a type that the body around it declares. |
+| `OAK-B0000` | accepted | A view or a span of a local whose type is over the template's parameter, `view(&a)` with `a: [2]T`, with instances and without. |
+| `OAK-B0102` | accepted | A conflict of borrows in a template that nothing instantiates: the borrow checker checked the declaration as a function, without types. |
+| `OAK-B0103` | accepted | A call of a function, under a view of an array of the package, where only a template that the function declares and nothing instantiates stores to the array. |
+| a record `OAK-B0123` | no record | An unsafe block that makes a device register, in a template that nothing instantiates. |
+| `OAK-E0105` | accepted | A function value bound under an effect row in a template that nothing instantiates (`60-effects-allocation.md` §2a). |
+| `OAK-K0101` | accepted | A helper that a kernel reaches and that declares a generic function: for the statement, and for a `lane()` in a declaration that nothing instantiates (`56-kernels.md` §2). |
+| `OAK-M0401` | accepted | A `try` in the tail block of a function declared in a body that returns a `Result` or an `Option`, generic or not (`10-syntax.md` §2d). |
+
+Two kinds of program that `oak vet` accepted and the C compiler stopped
+now build, and neither prints a diagnostic: a generic function of a body
+with an array, a view or a span of its own parameter in its signature,
+and a generic function of a body that nothing instantiates and that
+declares a function (`90-backend.md` §9). The function around a generic
+function that a body declares has a Lean extraction and is a WebAssembly
+module, where each emitter refused the statement (`95-extraction.md` §4,
+`91-wasm.md` §2.2).
+
 ### 2026-12-04: an instance is laid out by its results
 
 | Was | Is | Condition |
@@ -1421,9 +1459,11 @@ meaning.
 | accepted | `OAK-M0103` | A package clause that names no package (`package Main`, a name that holds `__`) or stands twice, in a file that imports no package by path. Nothing read the clause. |
 | accepted | `OAK-M0305` | A generic package clause, `package main[T]`, on such a file: a generic package is not the root of a build. |
 | `OAK-T1002`, `unknown type type` | accepted | A record shape with a type member, the signature of a sealed import (`83-modules.md` §6.3), in such a file. |
-| accepted | `OAK-M0112` | Such a file below an `oak.mod` that does not parse, or whose `steady` entry names no function of the file's package. The manifest was not read. |
+| accepted | `OAK-M0112` | Such a file below an `oak.mod` that does not parse, whose `steady` entry names no function of the file's package, or that requires a module the build cannot locate. The manifest was not read, and its requirements are resolved before anything asks what the file imports: a file that imports nothing is refused in a project whose dependencies are not fetched. |
 | accepted | refused by the profile of the manifest above the file | A warning of such a file in a module whose manifest says `profile strict` (`85-discipline.md` §1). |
 | accepted | `OAK-T1003` | A declaration of such a file under a name of the core prelude (`Option`, `Result`), in a file that names `is_valid_utf8` or `str_from_utf8`: the builtin loads `utf8`, and that the prelude (`83-modules.md` §9). A name of the prelude that such a file uses without a declaration is accepted, where it was `OAK-T1002`. Whether the builtin should bring the prelude is not settled. |
+| accepted | `OAK-M0118` | A fluent builder call (`.append_text`, `.append_u64`, `.finish_text`) without `import("strings")`, in a file that imports no package by path and names `is_valid_utf8` or `str_from_utf8`: with the library package the builtin loads, the sugar resolves to packages (`83-modules.md` §9). The same call without the builtin is the flat function of `import(std)`, as it was. |
+| `OAK-T1002`, `unknown type` | `OAK-M0117` | A type that only a standard library package exports (`TextBuilder`), in a file that imports no package by path, does not import `std`, and names `is_valid_utf8` or `str_from_utf8`: with a library package loaded the diagnostic names the import to add (`83-modules.md` §3.4). |
 | `OAK-M0112`, `steady entry ... names a package this module does not contain` | accepted | A file that imports a package by path, in a module whose manifest has a `steady` entry for the package of the file's directory. The file was the package `<module>/repl`. |
 | none: a plain error (`import: unsupported module "host"`, `import: only unaliased import(std) and import(testing) are supported`) | accepted, or the loader's diagnostic for the import (`OAK-M0101`, `OAK-M0102`, `OAK-M0107`, `OAK-M0111`) | A file that imports a package by path, on `oak prove`, `oak prove --explore`, `oak mod api` and the single-file mode, which compiled every file without the loader. |
 | a place without a file, `3:5:` | `main.oak:3:5:`, the file as the command was given it | Every diagnostic of the phases after the loader, for a file that imports no package by path. A file that imports one was named already (section 2). |

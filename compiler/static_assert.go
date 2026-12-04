@@ -204,6 +204,12 @@ func (d *staticAsserts) walk(v reflect.Value) {
 			return
 		}
 		if function, isFunction := v.Interface().(*ast.FunctionStatement); isFunction {
+			// A template declared in a body is not a program either: its
+			// claims are decided in its specializations, where
+			// `size_of[T]()` has a value (templateOfBody).
+			if templateOfBody(function) {
+				return
+			}
 			if body, isBody := function.Body.(*ast.BlockExpression); isBody && body != nil && body.Block != nil {
 				d.bodies[body.Block] = true
 			}

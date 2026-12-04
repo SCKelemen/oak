@@ -226,6 +226,15 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 			case *ast.UnsafeBlock:
 				walk(value.Body)
 			case *ast.FunctionStatement:
+				// What a template declared in the body reads and writes
+				// is read and written by its instances, which are
+				// functions of their own (typechecker.DeclaresTemplate): a
+				// store to a global owner in a generic function that
+				// nothing instantiates made every caller of the function
+				// around it one that writes the owner.
+				if typechecker.DeclaresTemplate(value) {
+					return
+				}
 				unhide := hide(parameterNames(value)...)
 				walk(value.Body)
 				unhide()
