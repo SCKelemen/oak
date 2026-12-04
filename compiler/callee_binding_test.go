@@ -405,17 +405,6 @@ func eachRow(t *testing.T, count int, ask func(i int, dir string)) {
 	group.Wait()
 }
 
-// calleeRowsOutsideTheRule are the rows a defect of another stage keeps
-// from what the rule says, each with the defect. The defect is repaired
-// where its stage is (the source inliner, with the rewrites after the
-// check), on a change that lands beside this one in an order nobody
-// fixed: a recorded row may fail as recorded or hold the rule, and the
-// test says which, so that the record goes once every row holds it.
-var calleeRowsOutsideTheRule = map[string]string{
-	"u32_checked_add/package-fn/statement": "a helper whose tail is a variant of a generic sum, called where nothing reads its value: the source inliner puts the tail there without the type its declared result gave it, the check of the expanded program refuses it, and every build of a program `oak vet` accepts ends on OAK-I0001, under any name",
-	"u8_checked_u32/package-fn/statement":  "the same defect of the source inliner",
-}
-
 // A call means what the checker bound it to, in the emitted C as in the
 // interpreter (docs/spec/83-modules.md section 3.4, library request D58).
 //
@@ -488,14 +477,9 @@ func TestACallMeansWhatTheCheckerBoundIt(t *testing.T) {
 	}
 
 	counts := map[string]int{}
-	outside, held := map[string]bool{}, map[string]bool{}
 	for i, row := range rows {
 		f := facts[i]
 		fail := func(format string, args ...any) {
-			if _, recorded := calleeRowsOutsideTheRule[row.ID()]; recorded {
-				outside[row.ID()] = true
-				return
-			}
 			t.Errorf("%s: %s\n  oak vet: %s; bound: %s; interpreted: %s; emitted: %s\n%s", row.ID(), fmt.Sprintf(format, args...),
 				f.vet, f.binding, f.interpreted, f.emitted, row.Source(calleebinding.AsWritten))
 		}
@@ -554,20 +538,9 @@ func TestACallMeansWhatTheCheckerBoundIt(t *testing.T) {
 			fail("the checker bound the call to the %s, and the interpreter gives %s", reading, f.interpreted)
 			continue
 		}
-		if _, recorded := calleeRowsOutsideTheRule[row.ID()]; recorded {
-			held[row.ID()] = true
-		}
 	}
 	if os.Getenv("OAK_CALLEE_BINDING_ROWS") != "" {
 		return
-	}
-	for id := range calleeRowsOutsideTheRule {
-		switch {
-		case held[id]:
-			t.Logf("%s holds the rule: its line of calleeRowsOutsideTheRule can go", id)
-		case !outside[id]:
-			t.Errorf("%s is recorded as a row outside the rule and the table has no such row", id)
-		}
 	}
 	// The table is the rule's evidence only while it holds both readings.
 	for _, want := range []string{"refused", "intrinsic builtin", "value declared", "package declared", "refinement declared"} {
