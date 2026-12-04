@@ -208,6 +208,15 @@ func TestSessionNamesAnUnsignedOperandOfAFailedAssertion(t *testing.T) {
 		{"assert_eq(widen(18446744073709551610), u128(5))", "assertion failed: got 18446744073709551610, want 5"},
 		{"assert_eq(u128(0) - u128(1), widen(18446744073709551610))", "assertion failed: got 340282366920938463463374607431768211455, want 18446744073709551610"},
 		{"assert_ne(u128(0) - u128(1), u128(0) - u128(1))", "assertion failed: got 340282366920938463463374607431768211455, want anything but 340282366920938463463374607431768211455"},
+		// The machine-sized types. The checker records the fixed-width name
+		// of the operands' type at the call (typechecker.assertOperandName):
+		// `uptr` is recorded as u64 on this target and `uint` as u32, `byte`
+		// as u8 and `rune` as u32, so the name that reaches the interpreter
+		// is never one of theirs, and object.UnsignedWidth has no case for
+		// them.
+		{"assert_eq(uptr(18446744073709551610), uptr(5))", "assertion failed: got 18446744073709551610, want 5"},
+		{"assert_eq(uint(4294967290), uint(5))", "assertion failed: got 4294967290, want 5"},
+		{"assert_eq(byte(250), byte(5))", "assertion failed: got 250, want 5"},
 		// A signed operand is named as it was.
 		{"assert_eq(i64(-6), i64(5))", "assertion failed: got -6, want 5"},
 		{"assert_eq(i8(-128), i8(127))", "assertion failed: got -128, want 127"},
