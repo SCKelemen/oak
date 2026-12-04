@@ -4363,7 +4363,27 @@ func witnessConstants(fn *Function, sig *ast.FunctionStatement) (constants []int
 
 // witnessConstantsNote says, in a unit's verdict, that constants of its
 // body were not among the witness inputs.
-func witnessConstantsNote(fn *Function, sig *ast.FunctionStatement) string {
+func witnessConstantsNote(fn *Function, sig *ast.FunctionStatement, lowering *oakLowering) string {
+	return witnessEdgesNote(lowering) + witnessUndrawnNote(fn, sig)
+}
+
+// witnessEdgesNote says how many of the agreeing inputs stand at an edge
+// of a parameter's type or at a constant of the body, and says so where
+// such inputs were made and none ran to an end (each drove a loop past
+// the unrolling budget, or trapped on both sides): the unit's agreement
+// is then the grid's alone. A unit with no integer parameter of its own
+// has no such inputs and no note.
+func witnessEdgesNote(lowering *oakLowering) string {
+	switch {
+	case lowering == nil || lowering.edgeWitnesses == 0:
+		return ""
+	case lowering.edgeWitnessesRan == 0:
+		return fmt.Sprintf(" (none of the %d at an edge or a constant of the body ran to an end)", lowering.edgeWitnesses)
+	}
+	return fmt.Sprintf(" (%d of them at an edge or a constant of the body)", lowering.edgeWitnessesRan)
+}
+
+func witnessUndrawnNote(fn *Function, sig *ast.FunctionStatement) string {
 	_, dropped, compared := witnessConstants(fn, sig)
 	switch {
 	case compared > 0:
@@ -4691,6 +4711,8 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	edgesFrom := len(inputs)
 	inputs = append(inputs, loopWitnessEdgeInputs(fn, sig, inputs)...)
 	allowance := witnessWorkBudget
+	lowering.edgeWitnesses = len(inputs) - edgesFrom
+	lowering.edgeWitnessesRan = 0
 	for at := 0; at < len(inputs); at++ {
 		env := inputs[at]
 		if at == edgesFrom {
@@ -4780,6 +4802,9 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in package global %s: asm leaves %d, Oak leaves %d", fn.Name, describeEnv(names, env), cell, got, want)}, true
 		}
 		checked++
+		if at >= edgesFrom {
+			lowering.edgeWitnessesRan++
+		}
 	}
 	if os.Getenv("OAK_VERIFY_TRACE") != "" {
 		fmt.Fprintf(os.Stderr, "verify %s: the witness pass (%d inputs, %d work) took %s\n", fn.Name, checked, work, time.Since(started).Round(time.Millisecond))
@@ -4838,7 +4863,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		if checked == 0 {
 			return trusted(reason + ", no completed witness")
 		}
-		return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on %d concrete inputs%s (evidence, not proof: %s)", fn.Name, checked, witnessConstantsNote(fn, sig), reason)}
+		return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on %d concrete inputs%s (evidence, not proof: %s)", fn.Name, checked, witnessConstantsNote(fn, sig, lowering), reason)}
 	}
 	reachSymbol := func(k int) *term { return paramTerm(fmt.Sprintf("reach#%d", k+1), 1) }
 	widthOfName := func(name string) int {
@@ -6123,7 +6148,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		}
 		loopsNote = fmt.Sprintf("%d %s coupled inductively", len(oakLoops), shape)
 	}
-	witnessNote := fmt.Sprintf(", %d concrete inputs agree%s", checked, witnessConstantsNote(fn, sig))
+	witnessNote := fmt.Sprintf(", %d concrete inputs agree%s", checked, witnessConstantsNote(fn, sig, lowering))
 	if asmTerm == nil {
 		witnessNote = ""
 	}

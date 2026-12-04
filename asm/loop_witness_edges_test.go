@@ -146,10 +146,10 @@ func TestWitnessConstantsDrawTheComparedOnesFirst(t *testing.T) {
 	if dropped == 0 {
 		t.Errorf("no constant is counted as left out: %v", constants)
 	}
-	if note := witnessConstantsNote(fn, spec); note != fmt.Sprintf("; %d constants of the body were not drawn", dropped) {
+	if note := witnessUndrawnNote(fn, spec); note != fmt.Sprintf("; %d constants of the body were not drawn", dropped) {
 		t.Errorf("the note is %q for %d constants left out", note, dropped)
 	}
-	if note := witnessConstantsNote(&Function{}, callee); note != "" {
+	if note := witnessUndrawnNote(&Function{}, callee); note != "" {
 		t.Errorf("a body all of whose constants are drawn has the note %q", note)
 	}
 	// More compared constants than the limit: the line says how many of
@@ -166,7 +166,25 @@ func TestWitnessConstantsDrawTheComparedOnesFirst(t *testing.T) {
 	if _, _, compared := witnessConstants(&Function{}, wide); compared != 3 {
 		t.Errorf("%d compared constants counted as left out, want 3", compared)
 	}
-	if note := witnessConstantsNote(&Function{}, wide); !strings.Contains(note, ", 3 of them compared") {
+	if note := witnessUndrawnNote(&Function{}, wide); !strings.Contains(note, ", 3 of them compared") {
 		t.Errorf("the note does not say the compared ones: %q", note)
+	}
+}
+
+// A unit's line says how many of its agreeing inputs stand at an edge or
+// a constant of the body, and says so where such inputs were made and
+// none ran to an end: its agreement is then the grid's alone.
+func TestWitnessLineSaysWhatTheEdgesDid(t *testing.T) {
+	for _, tc := range []struct {
+		made, ran int
+		want      string
+	}{
+		{0, 0, ""},
+		{24, 0, " (none of the 24 at an edge or a constant of the body ran to an end)"},
+		{24, 9, " (9 of them at an edge or a constant of the body)"},
+	} {
+		if got := witnessEdgesNote(&oakLowering{edgeWitnesses: tc.made, edgeWitnessesRan: tc.ran}); got != tc.want {
+			t.Errorf("%d made, %d ran: %q, want %q", tc.made, tc.ran, got, tc.want)
+		}
 	}
 }

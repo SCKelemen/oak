@@ -5922,6 +5922,11 @@ type oakLowering struct {
 	// in the subset is inlined (inlineCall). Nil outside the theorem decider.
 	functions map[string]*ast.FunctionStatement
 	inlining  map[string]bool // callees on the inlining stack, against recursion
+	// edgeWitnesses is how many witness inputs of a loop proof stand at
+	// an edge of a parameter's type or at a constant of the body
+	// (loopWitnessEdgeInputs), and edgeWitnessesRan how many of them ran
+	// to an end and agreed: what the unit's line says of them.
+	edgeWitnesses, edgeWitnessesRan int
 	// guards are the program's refinements (Guard); a construction lowers
 	// to its argument with the predicate as a trap obligation. Nil outside
 	// the theorem decider.
