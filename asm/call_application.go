@@ -293,7 +293,7 @@ func (lo *oakLowering) pureCallWithMemo(callee *ast.FunctionStatement, visiting 
 		if nested := lo.functions[ident.Value]; nested != nil {
 			return lo.pureCallWithMemo(nested, visiting, allowReadOnlyViews, memo)
 		}
-		return lo.externs[ident.Value] == nil && finiteApplicationBuiltin(ident.Value, node)
+		return lo.externs[ident.Value] == nil && !lo.refinementCall(node) && finiteApplicationBuiltin(ident.Value, node)
 	}
 
 	return record(lo.pureCallBody(callee.Body, locals, allowReadOnlyViews, call))
