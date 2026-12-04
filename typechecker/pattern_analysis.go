@@ -440,5 +440,8 @@ func (tc *TypeChecker) emitMatchAnalysisDiagnostics(expr *ast.MatchExpression, a
 		d.AddNote("uncovered case: " + witness)
 	}
 	d.Data = map[string]interface{}{"counterexamples": missing}
+	// The name may have been matched by the arm around this match and
+	// given another value since (narrowing.go).
+	tc.noteEndedNarrowing(d, expr)
 	d.AddHelp("add an arm covering the missing case, or add a wildcard/binding arm when a catch-all is intentional")
 }

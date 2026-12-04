@@ -1,0 +1,47 @@
+// A name keeps its meaning in a declaration that has no such parameter: the
+// payload `u8` of Plain, whose parameters are A and B, is the byte, though
+// the declaration above it has a parameter spelled `u8`, and a record
+// template that a payload applies resolves its own fields, so `tag` is a
+// byte too. Held while the judgments about a parameter of that spelling were
+// repaired: the answer is for the name the declaration wrote, not for the
+// spelling.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/other-direction/o1 and o2
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_700
+// prove: refuted|open is_444
+Box[Q]: type = struct { v: Q, tag: u8 }
+
+Other[u8]: type =
+  | Wrap: Box[u16]
+  | Keep: u8
+
+Plain[A, B]: type =
+  | Hold: u8
+  | Rest: A
+
+probe: (): u16 {
+  r: Plain[u16, u32] = .Hold(200)
+  o: Other[u16] = .Keep(300)
+  w: Other[u32] = .Wrap(Box { v: 100, tag: 100 })
+  low: u16 = r ?
+    | .Hold(s) => u16(s)
+    | .Rest(a) => a
+  kept: u16 = o ?
+    | .Keep(k) => k
+    | .Wrap(b) => u16(0)
+  boxed: u16 = w ?
+    | .Wrap(b) => b.v + u16(b.tag)
+    | .Keep(k) => u16(0)
+  low + kept + boxed
+}
+
+is_700: theorem () { probe() == u16(700) }
+
+is_444: theorem () { probe() == u16(444) }
+
+main: (): i32 = probe() == u16(700) ? 42 | 1

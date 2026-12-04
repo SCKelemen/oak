@@ -292,6 +292,22 @@ view, and no parameter has that type), whose signature stands on more than
 one line, or that has an effect clause, is not copied. A program whose
 functions are all so has no such twin.
 
+A program may declare a name of its own under the spelling of a builtin
+type: a refinement (`u32: type = u64 where value < 4`), a function, a
+binding. Where a type is written the spelling is then still the builtin's,
+and a call of it is the program's declaration: the construction of the
+refinement, the call of the function (`docs/spec/90-backend.md` section
+16a; whether a declaration may take such a name is not settled). The
+function the suite adds names a builtin type twice, as its result and as
+the constructor of its value, and the constant it writes for a copied body
+is a constructor as well. In such a program that text is a function whose
+value is not of its result's type, and the checker refuses it
+(`OAK-T1101`), so the twin would not mean what the program means. The
+suite therefore writes the added function with the first of `u32`, `u16`,
+`u8`, `u64`, `i32`, `i16`, `i8`, `i64` that the program declares no name
+for, and does not copy a function whose constant it would write by a name
+the program declares. Nine programs of the corpus declare such a name.
+
 `unused-package-function` goes the other way: for a name under which only
 bodies declare functions, a function of the package with the first one's
 signature and another body. It is made for a program that imports nothing,

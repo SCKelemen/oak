@@ -787,6 +787,13 @@ func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, strin
 			}
 			return w.node(synCall, uint32(cf.index), w.list(args), uint32(len(args)), 0, 0, 0, cf.ret), "", true
 		}
+		// A construction of a refinement keeps the theorem with the Go
+		// lowering, whatever the refinement is called: read by its
+		// spelling, `u8(x)` over `u8: type = u32 where value > 5` was the
+		// constructor of the primitive.
+		if w.lo.refinementCall(e) {
+			return 0, fmt.Sprintf("a construction of the refinement %s", ident.Value), false
+		}
 		if ident.Value == "view" {
 			// view(&local): an alias of an array symbol's leaves.
 			var name *ast.Identifier

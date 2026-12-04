@@ -620,6 +620,11 @@ func (tc *TypeChecker) resolveRecordTemplateApplication(expr ast.Expression) (Ty
 		}
 		args = append(args, arg)
 	}
+	// In a payload of a sum type, an argument that is a parameter of the
+	// sum spelled like a type in scope has no instance of its own here:
+	// the declaration is refused, and resolved as it was
+	// (sum_instances.go).
+	tc.refuseRecordOfAmbiguousParameter(expr, name, args)
 	// An argument the template stores in a field is the type of a value
 	// (docs/spec/20-types.md section 3.2).
 	admitted, restricted := tc.requireValueTypeArguments(expr, name, args)

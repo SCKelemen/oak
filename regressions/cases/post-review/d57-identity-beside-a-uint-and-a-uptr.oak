@@ -1,0 +1,27 @@
+// A sum of a `u32` and a `uint` is a `u32`, and a product of a `u64` and
+// a `uptr` a `u64`: each has the type of its fixed-width operand, and
+// goes where that type is expected. Found after the review: `oak vet`
+// accepted the program and every build said `optimizer failed: expected
+// type u32, got uint` and `expected return type u64, got uptr`. The
+// rewrite that removes identity operators compared widths and left the
+// machine-sized operand in the place of the operator.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/r2-uint-beside-u32.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_fixed
+take: (v: u32): u32 = v
+
+narrow: (n: uint): u32 {
+  q := u32(0) + n
+  take(q)
+}
+
+wide: (n: uptr): u64 = u64(1) * n
+
+is_fixed: theorem () { narrow(40) == u32(40) && wide(2) == u64(2) }
+
+main: (): i32 = narrow(40) == u32(40) && wide(2) == u64(2) ? 42 | 7
