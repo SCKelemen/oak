@@ -310,7 +310,9 @@ depends on it asks that judgment:
 
 - a construction of an excluded variant is refused (`OAK-T0302`);
 - a match does not need its arm, and an arm written for it is reported as
-  impossible (`OAK-T0203`);
+  impossible (`OAK-T0203`). Its body is checked like any other arm's,
+  except in an instance of a generic function, where it is the arm of the
+  instance that has the variant (`35-pattern-analysis.md` §7.1);
 - every stage behind the checker is handed the instance with the variant
   marked (`90-backend.md` §5c). A stage that reads the mark considers the
   values the type has, and no others: a prover quantifying over a
