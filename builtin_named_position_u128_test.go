@@ -118,3 +118,47 @@ main: (): i32 = h(0, u128(1)) ? 7 | 42
 		})
 	}
 }
+
+// The name in a callee's parameter, under a closed theorem: beside
+// `u128: type = u8 where value > 5`, `take(300)` holds 300 and is true,
+// and `narrow(300)`, which asks for 44, is false. forDecider restated
+// every callee by the annotation's spelling, so `take` became `(k: u8)`;
+// the default mode's deferred bit-level rung handed the u128 problem to
+// the Go u128 decider, which bound 300 at 8 bits and refuted `kept`,
+// while `--solver go` decided it at its exhaustive rung. The row is the
+// one at
+// reviews/v1-2026-11/fixes/probes/batch10/alias-under-a-builtin-types-name/prover-refutes-u128.
+func TestU128CalleeNamedLikeABuiltinIsTheBuiltin(t *testing.T) {
+	src := `u128: type = u8 where value > 5
+pub take: (k: u128): Bool = k == 300
+pub narrow: (k: u128): Bool = k == 44
+row: (): Bool {
+  take(300)
+}
+kept: theorem () { row() }
+direct: theorem () { take(300) }
+wrapped: theorem () { narrow(300) }
+main: (): i32 = (row() && !narrow(300)) ? 42 | 7
+`
+	path := filepath.Join(t.TempDir(), "callee.oak")
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := oak(t, "run", path); code != 42 {
+		t.Fatalf("the program exits %d, not 42:\n%s", code, out)
+	}
+	want := map[string]string{"kept": "decided", "direct": "decided", "wrapped": "refuted"}
+	verdictRow := regexp.MustCompile(`(?m)^(decided|proved|refuted|open|pending)\s+([A-Za-z0-9_]+):`)
+	for _, mode := range [][]string{nil, {"--solver", "go"}, {"--solver", "sat", "--cross", "none"}} {
+		_, text := oak(t, append(append([]string{"prove"}, mode...), path)...)
+		got := map[string]string{}
+		for _, m := range verdictRow.FindAllStringSubmatch(text, -1) {
+			got[m[2]] = m[1]
+		}
+		for theorem, verdict := range want {
+			if got[theorem] != verdict {
+				t.Errorf("%v: %s is %q, want %s:\n%s", mode, theorem, got[theorem], verdict, text)
+			}
+		}
+	}
+}
