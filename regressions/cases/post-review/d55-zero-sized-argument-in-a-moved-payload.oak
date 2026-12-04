@@ -1,0 +1,32 @@
+// A type argument that a declaration puts in a payload must be a value type,
+// and one it puts nowhere is a phantom (docs/spec/20-types.md sections 3.2 and
+// 9). With `Swap: A => One[B, A]` the payload of One[u32, E] is the second
+// argument, E, a struct without fields, which no compiled lane represents: the
+// compiled lanes are refused the instance (OAK-T0901), and `oak prove` runs
+// the program. Found after the review, when the instance came to be laid out
+// by its results: the judgment paired a parameter with the argument at its own
+// place and took the second argument for a phantom, `oak vet` accepted the
+// program, and the build stopped in the C compiler on the payload.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/zero-sized-argument-in-the-moved-payload.oak
+// frontend: reject OAK-T0901
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+E: type = struct { }
+
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+use: (r: One[u32, E]): i32 = r ?
+  | .Swap(s) => 42
+
+probe: (): i32 {
+  r: One[u32, E]
+  use(r)
+}
+
+holds: theorem () { probe() == 42 }
+fails: theorem () { probe() == 1 }
+
+main: (): i32 = probe()

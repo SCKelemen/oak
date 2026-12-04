@@ -83,7 +83,7 @@ func checkArrayLengths(root *ast.Program, tc *typechecker.TypeChecker) []*diagno
 				}
 			}
 		}
-		walkNodes(statement, func(node ast.Node) {
+		walkLoweredNodes(statement, func(node ast.Node) {
 			switch expression := node.(type) {
 			case *ast.InvocationExpression:
 				check.call(expression)

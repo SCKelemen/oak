@@ -861,9 +861,24 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 	}
 	clone.TypeParams = nil
 	clone.Name = &ast.Identifier{Token: template.Name.Token, Value: mangled}
-	for _, variant := range clone.Variants {
+	for i, variant := range clone.Variants {
 		if variant.Payload != nil {
-			substituted, ok := typechecker.SubstituteTypeAST(variant.Payload, bindings)
+			// The payload takes the arguments in the order the variant's
+			// result names the parameters, as the checker types the
+			// binder of the arm this declaration is derived into
+			// (typechecker.ResultArgumentPlaces,
+			// docs/spec/30-adts-patterns.md section 9). In the
+			// declaration's order the derived code compared a
+			// Two[u8, i64] where the arm bound a Two[i64, u8], and the
+			// program was refused for code the compiler wrote.
+			payloadBindings := bindings
+			if places := typechecker.VariantArgumentPlaces(template, template.Variants[i]); places != nil {
+				payloadBindings = make(map[string]ast.Expression, len(bindings))
+				for j, param := range template.TypeParams {
+					payloadBindings[param.Name.Value] = args[places[j]]
+				}
+			}
+			substituted, ok := typechecker.SubstituteTypeAST(variant.Payload, payloadBindings)
 			if !ok {
 				return "", false
 			}

@@ -1,10 +1,10 @@
 Rel[A, B]: type =
   | Both: B => Rel[A, B]
-  | Swap: A => Rel[B, A]
-get: (r: Rel[u8, i64]): i64 = r ?
-  | .Both(b) => b
-  | .Swap(s) => s
+  | Twice: B => Rel[A, A]
+tag: (r: Rel[i64, i64]): i32 = r ?
+  | .Both(b) => 1
+  | .Twice(t) => 2
 main: (): i32 = {
-  r: Rel[u8, i64] = .Swap(300)
-  get(r) == 300 ? 0 | 1
+  r: Rel[i64, i64] = .Both(7)
+  tag(r) == 1 ? 0 | 1
 }

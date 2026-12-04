@@ -1,0 +1,30 @@
+// A float operation of an initializer is made at the width of its type,
+// with one rounding for each operation (docs/spec/20-types.md section
+// 11.3.3): at `f32`, 16777216.0 + 1.0 is 16777216.0 again, and at `f64`
+// the same sum is exact. The compiler evaluates the initializer and
+// writes the literal of its value (docs/spec/60-effects-allocation.md
+// section 10a, docs/spec/90-backend.md section 8a). Found after the
+// review: the C backend wrote a float operation of literals as a C
+// constant expression and left its evaluation to the C compiler, which
+// may make it in a wider format than the type's. No wrong value was seen
+// on the hosts the tree builds for; the case holds the values.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/table/rows/r1103.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided narrow_chain
+// prove: decided wide_chain
+a: f32 = 16777216.0 + 1.0 + 1.0
+b: f64 = 16777216.0 + 1.0 + 1.0
+c: Bool = 0.1 + 0.2 == 0.3
+d: f64 = -(1.0 / 0.0)
+
+narrow_chain: theorem () { a == 16777216.0 }
+
+wide_chain: theorem () { b == 16777218.0 }
+
+main: (): i32 {
+  (a == 16777216.0 ? i32(20) | i32(0)) + (b == 16777218.0 ? i32(10) | i32(0)) + (c ? i32(0) | i32(8)) + (d < 0.0 ? i32(4) | i32(0))
+}

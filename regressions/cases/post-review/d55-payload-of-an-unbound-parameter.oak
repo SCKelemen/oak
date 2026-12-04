@@ -1,0 +1,31 @@
+// A payload that names a parameter its result does not bind, `Twice: B =>
+// Rel[A, A]`: the equations of the result give the payload no type at an
+// instance, no construction of the variant is typed, and a compiled lane has
+// nothing to lay it out with, so the compiled lanes are refused the instance
+// (OAK-T0304, docs/spec/90-backend.md section 5b). `oak prove` runs the
+// program. Found after the review, as what is left of the refusal once an
+// instance is laid out by its results; whether the declaration is an error is
+// not settled.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/payload-of-an-unbound-parameter.oak
+// frontend: reject OAK-T0304
+// prove: decided|proved|open is_42
+// prove: refuted|open is_two
+Rel[A, B]: type =
+  | Both: B  => Rel[A, B]
+  | Twice: B => Rel[A, A]
+
+tag: (r: Rel[i64, i64]): i32 = r ?
+  | .Both(b) => 42
+  | .Twice(t) => 2
+
+probe: (): i32 {
+  r: Rel[i64, i64] = .Both(7)
+  tag(r)
+}
+
+is_42: theorem () { probe() == 42 }
+is_two: theorem () { probe() == 2 }
+
+main: (): i32 = probe()

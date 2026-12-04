@@ -1,4 +1,5 @@
 import(std)
+import("strings")
 
 main: (): i32 {
   // Runtime input remains in caller-owned storage.
@@ -14,8 +15,8 @@ main: (): i32 {
   written: u32 = 0
   true ? {
     destination: [*]u8 = span(&output)
-    builder: TextBuilder = text_builder().append_text(destination, source).append_u64(destination, u64(42))
-    written = text_result_value(builder.finish_text())
+    builder: strings.TextBuilder = strings.text_builder().append_text(destination, source).append_u64(destination, u64(42))
+    written = strings.text_result_value(builder.finish_text())
   }
   result_bytes: []u8 = output[0:written]
   result: string = str_from_utf8(result_bytes)

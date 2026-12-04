@@ -50,9 +50,10 @@ checker's fact"). The provers still read the spelling
 (`docs/notes/library-language-requests-2026-11.md`, D46). The
 declaration of a generic function declared in a body stays in the body
 beside its instances and is never typed, so its calls carry no record.
-No stage reads it for what it calls: a template performs nothing, and the
-effect analysis reads its instances, which the checker types
-(`60-effects-allocation.md` §2).
+No stage after the checker reads it, for what it calls or for anything
+else: a template performs nothing, and every stage reads its instances,
+which the checker types (`20-types.md` §11.2, `60-effects-allocation.md`
+§2).
 
 A declaration that takes a library's name takes it for every member. So
 `arm64.rev32(x)` under a record type `arm64`, or under a binding whose

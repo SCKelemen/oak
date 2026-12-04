@@ -1,0 +1,25 @@
+// A theorem over a parameter of Rel[i64, u8] that holds: the payload of Swap
+// is a u8. Found after the review: `oak prove` refuted it with `Swap = 256`, a
+// payload the type does not have, because the declaration stated the i64 of
+// the declaration's order.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/quantified/true-theorem-wider-order.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open every_tiny
+// prove: refuted|open some_not_tiny
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+tiny: (r: Rel[i64, u8]): Bool = r ?
+  | .Both(b) => true
+  | .Swap(s) => i64(s) <= 255
+
+every_tiny: theorem (r: Rel[i64, u8]) { tiny(r) }
+some_not_tiny: theorem (r: Rel[i64, u8]) { !tiny(r) }
+
+main: (): i32 = 42

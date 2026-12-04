@@ -5,6 +5,14 @@
 // substitutes the arguments into every payload and touches nothing else.
 // Up to four variants and four arguments; tags, ground types, and
 // arguments are bytes. Every law is decided at the bit level.
+//
+// The template of this model states no constructor result, so each
+// parameter stands for the argument at its own place, as in the Lean
+// model. A variant that states a result takes the arguments in the order
+// the result names the parameters (docs/spec/30-adts-patterns.md section
+// 9.4): that order is modeled at the end of the file, with the law that
+// it is this substitution for a result that names each parameter at its
+// own place.
 
 // A template: count variants, each a tag, whether it carries a payload,
 // and the payload as a parameter index (is_param) or a ground type name.
@@ -81,5 +89,50 @@ subst_payload_ground: theorem (args: Args, name: u8) { subst_payload(args, false
 // agree at the variant referencing the parameter — which their equality
 // implies, so this is the Lean law with a weaker premise.
 instantiate_injective_on_used: theorem (t: Template, args1: Args, args2: Args, i: u8) { !(i < t.count && i < u8(4) && template_payload_at(t, i) && template_is_param_at(t, i) && template_ref_at(t, i) < args1.len && template_ref_at(t, i) < args2.len && template_ref_at(t, i) < u8(4) && ground_at(instantiate(args1, t), i) == ground_at(instantiate(args2, t), i)) || arg_at(args1, template_ref_at(t, i)) == arg_at(args2, template_ref_at(t, i)) }
+
+// The arguments a variant's payload takes (docs/spec/30-adts-patterns.md
+// section 9.4; typechecker.ResultArgumentPlaces). The result of a variant
+// has one index for each parameter of the template, a parameter reference
+// or a ground type. A parameter takes the argument at the first place
+// where the result names it, and the argument at its own place where the
+// result does not name it.
+Indices: type = struct { is_param: [4]Bool, ref: [4]u8, len: u8 }
+
+index_is_param_at: (r: Indices, j: u8): Bool = j == u8(0) ? { r.is_param[u32(0)] } | { j == u8(1) ? { r.is_param[u32(1)] } | { j == u8(2) ? { r.is_param[u32(2)] } | { r.is_param[u32(3)] } } }
+index_ref_at: (r: Indices, j: u8): u8 = j == u8(0) ? { r.ref[u32(0)] } | { j == u8(1) ? { r.ref[u32(1)] } | { j == u8(2) ? { r.ref[u32(2)] } | { r.ref[u32(3)] } } }
+
+// names: the result names parameter k at place j.
+names: (r: Indices, j: u8, k: u8): Bool = j < r.len && j < u8(4) && index_is_param_at(r, j) && index_ref_at(r, j) == k
+
+// place_of: the first place where the result names parameter k, or k
+// itself where it names it nowhere.
+place_of: (r: Indices, k: u8): u8 = names(r, u8(0), k) ? { u8(0) } | { names(r, u8(1), k) ? { u8(1) } | { names(r, u8(2), k) ? { u8(2) } | { names(r, u8(3), k) ? { u8(3) } | { k } } } }
+
+// in_order: the result names each parameter at its own place, which is
+// what a variant without a result returns.
+in_order: (r: Indices): Bool = (u8(0) >= r.len || (r.is_param[u32(0)] && r.ref[u32(0)] == u8(0))) && (u8(1) >= r.len || (r.is_param[u32(1)] && r.ref[u32(1)] == u8(1))) && (u8(2) >= r.len || (r.is_param[u32(2)] && r.ref[u32(2)] == u8(2))) && (u8(3) >= r.len || (r.is_param[u32(3)] && r.ref[u32(3)] == u8(3)))
+
+// subst_placed: a parameter reference becomes the argument at the place
+// the result gives it; a ground type is itself.
+subst_placed: (args: Args, r: Indices, is_param: Bool, ref: u8): u8 = is_param ? { arg_at(args, place_of(r, ref)) } | { ref }
+
+// place_names_the_parameter: a parameter that takes another place than
+// its own is named there by the result.
+place_names_the_parameter: theorem (r: Indices, k: u8) { place_of(r, k & u8(3)) == (k & u8(3)) || names(r, place_of(r, k & u8(3)), k & u8(3)) }
+
+// place_is_the_first: no earlier place names the parameter.
+place_is_the_first: theorem (r: Indices, k: u8, j: u8) { !((j & u8(3)) < place_of(r, k & u8(3)) && names(r, j & u8(3), k & u8(3)) && names(r, place_of(r, k & u8(3)), k & u8(3))) }
+
+// place_in_order: under a result that names each parameter at its own
+// place, every parameter takes the argument at its own place.
+place_in_order: theorem (r: Indices, k: u8) { !in_order(r) || place_of(r, k & u8(3)) == (k & u8(3)) }
+
+// subst_placed_in_order: under such a result the substitution is
+// substPayload, the substitution of the template above.
+subst_placed_in_order: theorem (args: Args, r: Indices, is_param: Bool, ref: u8) { !in_order(r) || subst_placed(args, r, is_param, ref & u8(3)) == subst_payload(args, is_param, ref & u8(3)) }
+
+// subst_placed_exchanged: under a result that exchanges two parameters,
+// each takes the other's argument.
+subst_placed_exchanged: theorem (args: Args) { subst_placed(args, Indices { is_param: [4]Bool{ true, true, false, false }, ref: [4]u8{ 1, 0, 0, 0 }, len: u8(2) }, true, u8(0)) == arg_at(args, u8(1)) && subst_placed(args, Indices { is_param: [4]Bool{ true, true, false, false }, ref: [4]u8{ 1, 0, 0, 0 }, len: u8(2) }, true, u8(1)) == arg_at(args, u8(0)) }
 
 main: (): i32 = 0

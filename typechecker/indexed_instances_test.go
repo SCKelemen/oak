@@ -38,7 +38,13 @@ Cell[X]: type = struct { e: Expr[X], k: u32 }
 
 func checkIndexedSource(t *testing.T, source string, compiledLanes bool) (*TypeChecker, *ast.Program) {
 	t.Helper()
-	p := parser.New(layout.New(scanner.New(indexedDeclarations + source)))
+	return checkIndexedSourceOf(t, indexedDeclarations, source, compiledLanes)
+}
+
+// checkIndexedSourceOf checks source after the given declarations.
+func checkIndexedSourceOf(t *testing.T, declarations, source string, compiledLanes bool) (*TypeChecker, *ast.Program) {
+	t.Helper()
+	p := parser.New(layout.New(scanner.New(declarations + source)))
 	program := p.ParseProgram()
 	if errors := p.Errors(); len(errors) != 0 {
 		t.Fatalf("the case does not parse: %v", errors)
@@ -288,21 +294,44 @@ func TestStaticBindingOfAnInstanceIsToldOneThing(t *testing.T) {
 	}
 }
 
-// TestIndexedPayloadLayoutIsTheCompiledLanes: a result that names a
-// parameter at another place than its own gives the variant one payload
-// type by its equations and another by the instance's arguments. The
-// compiled lanes lay out the second and are refused the instance; a check
-// that generates no code keeps the program, which the interpreter runs
-// with the first.
-func TestIndexedPayloadLayoutIsTheCompiledLanes(t *testing.T) {
+// TestMovedPayloadIsLaidOutOnTheCompiledLanes: a result that names a
+// parameter at another place than its own gives the payload the argument
+// of that place, and an instance is laid out with it
+// (payload_arguments.go). The compiled lanes were refused such an
+// instance while it was laid out with the argument the declaration's
+// order gives (OAK-T0304). What the refusal still holds is a payload that
+// names a parameter its result does not bind: the equations give it no
+// type at an instance. A check that generates no code keeps that program.
+func TestMovedPayloadIsLaidOutOnTheCompiledLanes(t *testing.T) {
+	const loose = `
+Loose[A, B]: type =
+  | Both: B  => Loose[A, B]
+  | Twice: B => Loose[A, A]
+`
+	accepted := map[string]string{
+		"a narrower member":                "get: (r: Rel[u8, i64]): i64 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
+		"a wider member":                   "get: (r: Rel[i64, u8]): u8 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
+		"another signedness":               "get: (r: Rel[u8, i8]): i8 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
+		"nothing uses it":                  "keep: (r: Rel[u8, i64]): Rel[u8, i64] = r\nmain: (): i32 = 0\n",
+		"an array for a u32":               "keep: (r: Rel[[4]u8, u32]): Rel[[4]u8, u32] = r\nmain: (): i32 = 0\n",
+		"an instance for u8":               "keep: (r: Rel[Opt[i64], u8]): Rel[Opt[i64], u8] = r\nmain: (): i32 = 0\n",
+		"in a record's field":              "W: type = struct { r: Rel[u8, i64] }\nmain: (): i32 = 0\n",
+		"the arguments are one type":       "get: (r: Rel[i64, i64]): i64 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
+		"a parameter twice, where it fits": "get: (r: Rel[i64, i64]): i64 = r ?\n  | .Twice(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
+		"each parameter at its own place":  "get: (e: Expr[i64]): i64 = e ?\n  | .Int(n) => n\n  | .Id(v) => v\nmain: (): i32 = 0\n",
+		"an unbound parameter, excluded":   loose + "keep: (r: Loose[u8, i64]): Loose[u8, i64] = r\nmain: (): i32 = 0\n",
+	}
+	for name, source := range accepted {
+		for _, compiledLanes := range []bool{true, false} {
+			tc, _ := checkIndexedSource(t, source, compiledLanes)
+			if errors := tc.Errors(); len(errors) != 0 {
+				t.Errorf("%s (compiled lanes %v): rejected: %v", name, compiledLanes, errors)
+			}
+		}
+	}
 	refused := map[string]string{
-		"a narrower member":   "get: (r: Rel[u8, i64]): i64 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
-		"a wider member":      "get: (r: Rel[i64, u8]): u8 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
-		"another signedness":  "get: (r: Rel[u8, i8]): i8 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
-		"nothing uses it":     "keep: (r: Rel[u8, i64]): Rel[u8, i64] = r\nmain: (): i32 = 0\n",
-		"an array for a u32":  "keep: (r: Rel[[4]u8, u32]): Rel[[4]u8, u32] = r\nmain: (): i32 = 0\n",
-		"an instance for u8":  "keep: (r: Rel[Opt[i64], u8]): Rel[Opt[i64], u8] = r\nmain: (): i32 = 0\n",
-		"in a record's field": "W: type = struct { r: Rel[u8, i64] }\nmain: (): i32 = 0\n",
+		"an unbound parameter":            loose + "keep: (r: Loose[i64, i64]): Loose[i64, i64] = r\nmain: (): i32 = 0\n",
+		"an unbound parameter in a match": loose + "tag: (r: Loose[u8, u8]): i32 = r ?\n  | .Both(b) => 1\n  | .Twice(t) => 2\nmain: (): i32 = 0\n",
 	}
 	for name, source := range refused {
 		tc, _ := checkIndexedSource(t, source, true)
@@ -317,20 +346,12 @@ func TestIndexedPayloadLayoutIsTheCompiledLanes(t *testing.T) {
 		if found[0].Range.Start.Line == 0 && found[0].Range.Start.Character == 0 {
 			t.Errorf("%s: the refusal has no place: %s", name, found[0].Title)
 		}
+		if text := found[0].Title + "\n" + adviceOf(found[0]); !strings.Contains(text, "does not name B") || strings.Contains(text, "defect of the compiler") {
+			t.Errorf("%s: the refusal does not say which parameter the result leaves unbound:\n%s", name, text)
+		}
 		kept, _ := checkIndexedSource(t, source, false)
 		if errors := kept.Errors(); len(errors) != 0 {
 			t.Errorf("%s: a check that generates no code refuses the program: %v", name, errors)
-		}
-	}
-	accepted := map[string]string{
-		"the arguments are one type":       "get: (r: Rel[i64, i64]): i64 = r ?\n  | .Swap(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
-		"a parameter twice, where it fits": "get: (r: Rel[i64, i64]): i64 = r ?\n  | .Twice(s) => s\n  | _ => 0\nmain: (): i32 = 0\n",
-		"each parameter at its own place":  "get: (e: Expr[i64]): i64 = e ?\n  | .Int(n) => n\n  | .Id(v) => v\nmain: (): i32 = 0\n",
-	}
-	for name, source := range accepted {
-		tc, _ := checkIndexedSource(t, source, true)
-		if errors := tc.Errors(); len(errors) != 0 {
-			t.Errorf("%s: rejected: %v", name, errors)
 		}
 	}
 }

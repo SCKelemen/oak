@@ -113,6 +113,75 @@ main: (): i32 = 0
 	}
 }
 
+// The declaration the C backend builds for an instance states, for each
+// variant the instance has, the payload a construction and an arm are
+// checked against, and the instance is laid out with it: a result that
+// names a parameter at another place than its own gives the payload the
+// argument of that place (docs/spec/90-backend.md section 5c). The
+// backend substituted the arguments in the declaration's order, which
+// makes the payload of Swap in Rel[u8, i64] a u8 and Rel[i64, u8] sixteen
+// bytes.
+func TestInstanceWhoseResultMovesAParameterIsLaidOutAsItIsTyped(t *testing.T) {
+	const source = `
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+Tri[A, B, C]: type =
+  | Keep: A  => Tri[A, B, C]
+  | Left: A  => Tri[B, C, A]
+  | Right: A => Tri[C, A, B]
+
+use: (r: Rel[u8, i64], w: Rel[i64, u8], t: Tri[u8, u16, u32]): i32 = 0
+
+main: (): i32 = 0
+`
+	p := parser.New(layout.New(scanner.New(source)))
+	program := p.ParseProgram()
+	if errors := p.Errors(); len(errors) != 0 {
+		t.Fatalf("parse: %v", errors)
+	}
+	tc := typechecker.New(object.NewEnvironment())
+	tc.CheckProgram(program)
+	if errors := tc.Errors(); len(errors) != 0 {
+		t.Fatalf("typecheck: %v", errors)
+	}
+	cg := New("main", tc)
+	output, err := cg.Generate(lowering.LowerProgram(program, tc), tc)
+	if err != nil {
+		t.Fatalf("code generation: %v", err)
+	}
+	for symbol, payloads := range map[string]map[string]string{
+		"Rel_u8_i64":     {"Both": "i64", "Swap": "i64"},
+		"Rel_i64_u8":     {"Both": "u8", "Swap": "u8"},
+		"Tri_u8_u16_u32": {"Keep": "u8", "Left": "u32", "Right": "u16"},
+	} {
+		declaration := cg.adtTypes[symbol]
+		if declaration == nil {
+			t.Fatalf("the backend built no declaration of %s", symbol)
+		}
+		for _, variant := range declaration.Variants {
+			stated := tc.SourceSpellingOfTypeExpression(variant.Payload)
+			if stated != payloads[variant.Name.Value] {
+				t.Errorf("%s.%s is declared with a payload %s, want %s", symbol, variant.Name.Value, stated, payloads[variant.Name.Value])
+			}
+			checked, has := tc.VariantPayload(symbol, variant.Name.Value)
+			if !has || tc.SourceSpelling(checked) != stated {
+				t.Errorf("%s.%s: the checker types the payload %v and the backend declares %s", symbol, variant.Name.Value, checked, stated)
+			}
+		}
+	}
+	for _, text := range []string{
+		"sizeof(oak_Rel_u8_i64) == 16u",
+		"sizeof(oak_Rel_i64_u8) == 8u",
+		"sizeof(oak_Tri_u8_u16_u32) == 8u",
+	} {
+		if !strings.Contains(output, text) {
+			t.Errorf("the emitted C lacks %q", text)
+		}
+	}
+}
+
 // A qualified constructor of a generic sum type names the template, and
 // the checker's record says which instance it constructs. A template has
 // no constructor in the generated C, so without that record the emitter

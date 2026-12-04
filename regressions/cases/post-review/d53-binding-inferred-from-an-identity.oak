@@ -1,0 +1,24 @@
+// A binding inferred from an operator has the operator's type: `y :=
+// u64(0) + 5` is a `u64`, with a literal or a conditional of literals for
+// the other operand (docs/spec/25-type-inference.md section 3a). Found
+// after the review: `oak vet` accepted the program and every build said
+// `optimizer failed: cannot mix signed and unsigned types: int and u64`.
+// A rewrite that removes identity operators left `y := 5`, and the check
+// of the rewritten program made `y` an `int`.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/left/optimizer-identity/o6-inferred-from-identity-small.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_above
+above: (c: Bool): Bool {
+  y := u64(0) + 5
+  z := u64(0) + (c ? 5 | 6)
+  y > u64(1) && z > u64(1)
+}
+
+is_above: theorem () { above(true) && above(false) }
+
+main: (): i32 = above(true) ? 42 | 7

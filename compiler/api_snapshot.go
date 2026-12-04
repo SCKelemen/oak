@@ -1705,7 +1705,18 @@ func (r *apiLayoutResolver) placeGenericApplication(application *ast.IndexExpres
 		if variant == nil || variant.Name == nil || variant.Payload == nil || unitPayload(variant.Payload) {
 			continue
 		}
-		payloadType, ok := typechecker.SubstituteTypeAST(variant.Payload, bindings)
+		// The payload takes the arguments in the order the variant's
+		// result names the parameters, as in the declaration of the
+		// instance that the backends lay out
+		// (docs/spec/90-backend.md section 5c).
+		payloadBindings := bindings
+		if moved, isMoved := r.checker.MovedPayloadArgumentSyntax(name, variant.Name.Value, arguments); isMoved {
+			payloadBindings = make(map[string]ast.Expression, len(moved))
+			for i, parameter := range template.TypeParams {
+				payloadBindings[parameter.Name.Value] = moved[i]
+			}
+		}
+		payloadType, ok := typechecker.SubstituteTypeAST(variant.Payload, payloadBindings)
 		if !ok {
 			return semir.Representation{}, false, fmt.Errorf("generic union %q variant %q cannot be specialized", name, variant.Name.Value)
 		}

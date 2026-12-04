@@ -117,6 +117,10 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 			}
 			return 0, false
 		}
+		if lo.refinementCall(e) {
+			// A refinement's base is an integer, whatever it is called.
+			return 0, false
+		}
 		switch ident.Value {
 		case "f32":
 			return 32, true

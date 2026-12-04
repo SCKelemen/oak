@@ -169,10 +169,25 @@ f: (x: u32): u32 effects { } {
 	}
 }
 
-// templateOfBodyCase names the cases of the corpus written for the
-// declaration of a template that is not read (D48 of
-// docs/notes/library-language-requests-2026-11.md).
-const templateOfBodyCase = "post-review/d48-"
+// templateOfBodyCases name the cases of the corpus written for the
+// declaration of a template that is not read: D48 of
+// docs/notes/library-language-requests-2026-11.md, for the effect
+// analysis, and D56, for every other stage after the checker. A case of
+// D56 holds in its template what a stage looked for, and two of them hold
+// what the effect analysis would have read by its spelling: a claim over
+// the type parameter (`size_of[T]()`, a call through a value) and a call
+// of a function the template declares.
+var templateOfBodyCases = []string{"post-review/d48-", "post-review/d56-"}
+
+// writtenForATemplateOfABody reports a case of templateOfBodyCases.
+func writtenForATemplateOfABody(name string) bool {
+	for _, prefix := range templateOfBodyCases {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
 
 // templatesOfBodies counts, for one checked program, the templates
 // declared inside bodies, and returns the functions whose effects depend
@@ -302,7 +317,7 @@ func TestNoOtherProgramsEffectsMoveWithTheTemplatesOfBodies(t *testing.T) {
 		if len(moved) == 0 {
 			continue
 		}
-		if strings.HasPrefix(p.name, templateOfBodyCase) {
+		if writtenForATemplateOfABody(p.name) {
 			own++
 			continue
 		}
@@ -312,7 +327,7 @@ func TestNoOtherProgramsEffectsMoveWithTheTemplatesOfBodies(t *testing.T) {
 		t.Errorf("%d programs checked and %d templates of bodies found: the test shows nothing", checked, templates)
 	}
 	if own == 0 {
-		t.Errorf("no case under %s has a function whose effects depend on the declaration of a template: the comparison is not shown to tell", templateOfBodyCase)
+		t.Errorf("no case under %s has a function whose effects depend on the declaration of a template: the comparison is not shown to tell", strings.Join(templateOfBodyCases, " or "))
 	}
-	t.Logf("%d programs (the standard library and the cases of the corpus the front end accepts), %d functions, %d templates declared in bodies: the effects of no function depend on the declarations, but in %d cases under %s", checked, functions, templates, own, templateOfBodyCase)
+	t.Logf("%d programs (the standard library and the cases of the corpus the front end accepts), %d functions, %d templates declared in bodies: the effects of no function depend on the declarations, but in %d cases under %s", checked, functions, templates, own, strings.Join(templateOfBodyCases, " or "))
 }

@@ -1,0 +1,24 @@
+// A theorem over a parameter of Rel[u8, i8] that holds, and one that a
+// negative payload refutes: the payload of Swap is an i8. Found after the
+// review: the decider tried the u8s of the declaration's order.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/quantified/true-theorem-signedness.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open every_under
+// prove: refuted|open none_negative
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+under: (r: Rel[u8, i8]): Bool = r ?
+  | .Both(b) => true
+  | .Swap(s) => i64(s) < 128
+
+every_under: theorem (r: Rel[u8, i8]) { under(r) }
+none_negative: theorem (r: Rel[u8, i8]) { r ? | .Both(b) => true | .Swap(s) => i64(s) >= 0 }
+
+main: (): i32 = 42

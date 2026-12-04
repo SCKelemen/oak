@@ -41,6 +41,12 @@ func rewriteOperatorCalls(program *ast.Program, tc *typechecker.TypeChecker, mov
 		}
 		slot.Set(reflect.ValueOf(ast.Expression(call)))
 	}}
+	// The checker resolves an operator by its token, which a
+	// specialization shares with its template: the declaration of a
+	// template inside a body was rewritten with its instances, and what
+	// the rewrite wrote there was held to the record of moved names. No
+	// stage reads the declaration, so it stays as the program wrote it.
+	visitor.lowered = true
 	visitor.walk(reflect.ValueOf(program), false)
 }
 

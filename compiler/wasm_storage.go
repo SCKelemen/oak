@@ -52,6 +52,9 @@ func needsLinearStorage(model *SemanticModel) bool {
 		}
 		found := false
 		walkSyntax(reflect.ValueOf(fn.Body), func(node any) bool {
+			if templateOfBody(node) {
+				return false
+			}
 			if call, ok := node.(*ast.InvocationExpression); ok {
 				found = found || model.TypeChecker.Env().CheckedSIMDOperation(call) != ""
 				if id, ok := call.Function.(*ast.Identifier); ok && call.CheckedBinding == ast.CallIntrinsic {

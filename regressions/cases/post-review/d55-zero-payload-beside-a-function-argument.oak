@@ -1,0 +1,29 @@
+// Storage declared without a value at One[(u32) -> u32, u32]: the zero payload
+// is a u32. Found after the review: the declaration was refused (OAK-T0801)
+// for the argument the declaration's order puts in the payload.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/function-not-in-the-zero-payload.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open is_42
+// prove: refuted|open is_one
+One[A, B]: type =
+  | Swap: A => One[B, A]
+  | Nothing
+
+get: (r: One[(u32) -> u32, u32]): u32 = r ?
+  | .Swap(n) => n + u32(42)
+  | .Nothing => u32(1)
+
+probe: (): u32 {
+  r: One[(u32) -> u32, u32]
+  get(r)
+}
+
+is_42: theorem () { probe() == u32(42) }
+is_one: theorem () { probe() == u32(1) }
+
+main: (): i32 = probe() == u32(42) ? 42 | 1

@@ -431,7 +431,9 @@ func checkTypeSizes(root *ast.Program, tc *typechecker.TypeChecker, built target
 				check.instance = " in " + check.model.spelling(function.Name.Value)
 			}
 		}
-		walkNodes(statement, func(node ast.Node) {
+		// A template declared in a body is laid out through its instances
+		// too (templateOfBody).
+		walkLoweredNodes(statement, func(node ast.Node) {
 			switch declaration := node.(type) {
 			case *ast.VariableDeclaration:
 				check.binding(declaration)

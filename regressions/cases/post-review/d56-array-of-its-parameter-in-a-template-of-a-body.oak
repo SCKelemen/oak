@@ -1,0 +1,36 @@
+// A generic function may take an owned array of its own type parameter,
+// declared in a body as at package level: the type `[2]T` in its
+// signature is no type of the program, and each instance writes its own
+// (docs/spec/20-types.md section 11.2). `last` is instantiated at `u32`
+// and at `u8`, and the program exits 42. Found after the review: the C
+// backend's pass over the types the program writes left a generic
+// function of the package out and read the signature of one declared in
+// a body, and defined `[2]T` over a C type that nothing declares. `oak
+// vet` accepted the program, and `oak build`, `oak build --native` and
+// `oak run` stopped in the C compiler (`unknown type name 'oak_T'`), in
+// every state, instantiated or not.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/findings/c-compiler-stop-array-of-its-own-parameter.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+// prove: refuted|open adds_one
+f: (x: u32): u32 {
+  last[T]: (v: T, a: [2]T): T {
+    a[1]
+  }
+  wide: [2]u32 = [2]u32{ x, x }
+  first: u32 = last(x, wide)
+  small: u8 = u8(7)
+  narrow: [2]u8 = [2]u8{ small, small }
+  second: u8 = last(small, narrow)
+  first + u32(second) - u32(7)
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+adds_one: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))
