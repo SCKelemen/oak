@@ -573,6 +573,22 @@ func TestTwinsFiles(t *testing.T) {
 	for i, program := range programs {
 		source := string(read(filepath.FromSlash(program)))
 		twins, none := makeTwins(program, source, ledger.Seed)
+		// The twin that is a directory is, for a program in a module, the
+		// directory the program stands in (twinRun.lay): that holds the
+		// one file, or the directory would be another program.
+		if module, _, err := twinModuleOf(".", program); err != nil {
+			t.Fatal(err)
+		} else if module != nil {
+			entries, err := os.ReadDir(filepath.Dir(filepath.FromSlash(program)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if name := entry.Name(); !entry.IsDir() && strings.HasSuffix(name, ".oak") && name != filepath.Base(filepath.FromSlash(program)) {
+					t.Errorf("%s stands in a module beside %s: its directory is not the file alone, and %s builds that directory", program, name, TwinDirectory)
+				}
+			}
+		}
 		// One program in eight is given its twins a second time: enough
 		// to hold the tool to making the same twins of the same text.
 		if i%8 == 0 {
@@ -634,16 +650,17 @@ func TestTwinsFiles(t *testing.T) {
 	// The page has the list of the transformations as this package has it.
 	page := string(read(filepath.Join(TwinsDir, "README.md")))
 	for _, transformation := range twinTransformations {
-		if twinRewrites[transformation.Name] == nil && twinComposed[transformation.Name] == nil && transformation.Name != TwinSplit {
+		if twinRewrites[transformation.Name] == nil && twinComposed[transformation.Name] == nil && transformation.Name != TwinSplit && transformation.Name != TwinDirectory {
 			t.Errorf("the transformation %s has no rewrite", transformation.Name)
 		}
 		if row := fmt.Sprintf("| `%s` | %s | %s |", transformation.Name, transformation.Does, transformation.Keeps); !strings.Contains(page, row) {
 			t.Errorf("%s/README.md has no row that reads\n%s", TwinsDir, row)
 		}
 	}
-	// The split makes two files, and is not among the rewrites of one.
-	if len(twinRewrites)+len(twinComposed)+1 != len(twinTransformations) {
-		t.Errorf("%d rewrites, %d compositions and the split for %d transformations", len(twinRewrites), len(twinComposed), len(twinTransformations))
+	// The split makes two files, and the directory of one rewrites
+	// nothing: neither is among the rewrites of one file.
+	if len(twinRewrites)+len(twinComposed)+2 != len(twinTransformations) {
+		t.Errorf("%d rewrites, %d compositions, the split and the directory of one for %d transformations", len(twinRewrites), len(twinComposed), len(twinTransformations))
 	}
 
 	total := 0

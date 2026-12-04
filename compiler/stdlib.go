@@ -183,12 +183,12 @@ func splicedPrelude(imported, testing, core bool) (prelude string, spliced bool)
 //
 // The root of a package build has given the name up when its packages
 // were elaborated, where the loader keeps the root's renames
-// (moduleLoader.freeLanguageNames); this is the same rule for a file
-// compiled alone, which is the root of its program and has no loader.
+// (moduleLoader.freeLanguageNames); this is the same rule for a bare
+// source, which is the root of its program and has no loader.
 func yieldLanguageNames(tree *SyntaxTree, library *ast.Program, user []ast.Statement) {
 	ofRoot := func(node ast.Node) bool {
 		if tree.Modules == nil {
-			// A file compiled alone is the root package.
+			// A bare source is the root package.
 			return true
 		}
 		pkg, _ := diagnostic.NodeOrigin(node)

@@ -1,0 +1,23 @@
+// The block of a nested module may itself declare modules
+// (docs/spec/83-modules.md section 3.5): `inner` is a package of `outer`,
+// which is a package of the file, and the file imports nothing. Found
+// after the review with the case beside this one: given alone, the file
+// was refused with the fallback code.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/a02-module-two-levels.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+module outer {
+  module inner {
+    pub seven: (): u32 = u32(7)
+  }
+  pub g: (a: u32): u32 = a * inner.seven()
+}
+
+main: (): i32 = i32_bits_u32(outer.g(u32(6)))
+
+gives: theorem () { main() == i32(42) }

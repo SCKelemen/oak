@@ -1,0 +1,13 @@
+// A generic package is instantiated by the import that gives it its
+// arguments, and cannot be the root of a build
+// (docs/spec/83-modules.md section 6.7): OAK-M0305, at the clause. Found
+// after the review: given alone, the file was accepted by every command
+// and built, its parameters unread, while the directory that holds only
+// this file was refused.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/b04-clause-generic.oak
+// frontend: reject OAK-M0305
+package main[T]
+
+main: (): i32 = 42

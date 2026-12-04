@@ -131,7 +131,7 @@ zero: theorem (x: u8) {
 					t.Fatalf("oak %s: exit %d, want 1 and a rejection by the values phase with %d diagnostic(s):\n%s", command.name, status, len(tc.want), log)
 				}
 				for _, want := range tc.want {
-					if !strings.Contains(log, want) {
+					if want = placed(want, file); !strings.Contains(log, want) {
 						t.Errorf("oak %s: missing %q:\n%s", command.name, want, log)
 					}
 				}
@@ -191,8 +191,8 @@ func TestTypesTheLanguageRulesOutAreRefusedByEveryCommand(t *testing.T) {
 				{"prove", []string{"prove", file}, 2},
 			} {
 				status, log := oak(t, command.args...)
-				if status != command.status || !strings.Contains(log, "typecheck failed:\n") || strings.Count(log, "error[") != 1 || !strings.Contains(log, tc.want) {
-					t.Errorf("oak %s: exit %d, want %d and the typecheck phase with exactly %q:\n%s", command.name, status, command.status, tc.want, log)
+				if status != command.status || !strings.Contains(log, "typecheck failed:\n") || strings.Count(log, "error[") != 1 || !strings.Contains(log, placed(tc.want, file)) {
+					t.Errorf("oak %s: exit %d, want %d and the typecheck phase with exactly %q:\n%s", command.name, status, command.status, placed(tc.want, file), log)
 				}
 			}
 		})

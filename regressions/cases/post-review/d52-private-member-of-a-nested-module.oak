@@ -1,0 +1,13 @@
+// The file that declares a nested module sees only its exported members
+// (docs/spec/83-modules.md section 3.5): `g` is not `pub`, and `m.g` is
+// OAK-M0106. Found after the review: a file that imports no package by
+// path was refused for the module itself, with the fallback code.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/a05-module-private-member.oak
+// frontend: reject OAK-M0106
+module m {
+  g: (a: u32): u32 = a + u32(40)
+}
+
+main: (): i32 = i32_bits_u32(m.g(u32(3)))

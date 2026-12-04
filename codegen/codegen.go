@@ -78,6 +78,7 @@ type CodeGenerator struct {
 	packageName     string
 	sourceFile      string // Source file path for source location comments
 	sourceText      string // Full source text for UTF-8 to UTF-16 conversion
+	packageDir      string // The directory of the one file that sourceFile names (SetPackageDir)
 	abstractAliases map[string]string
 	sourceIndex     *lsp.PositionIndex
 	output          strings.Builder
@@ -329,6 +330,15 @@ func (cg *CodeGenerator) SetEntryFunction(name string) { cg.entryFunction = name
 // SetSourceFile sets the source file path for source location comments
 func (cg *CodeGenerator) SetSourceFile(file string) {
 	cg.sourceFile = file
+}
+
+// SetPackageDir says that the source file is the one file of a root
+// package given alone, and names the directory that holds it
+// (compiler.Compilation.WithFile). A token of that file names it as
+// SetSourceFile did, and a token of any other file of the program is
+// spelled relative to the directory, as in a build of the directory.
+func (cg *CodeGenerator) SetPackageDir(dir string) {
+	cg.packageDir = dir
 }
 
 // SetSourceText sets the full source text for UTF-8 to UTF-16 conversion
@@ -6501,18 +6511,35 @@ func (cg *CodeGenerator) lineFile(tok token.Token) string {
 // (docs/spec/83-modules.md section 7), so a multi-package program names the
 // assertion's own file rather than the root package's directory (F21); the
 // file is spelled relative to the compiled package directory when it lies
-// inside it. A token without a stamp (a single-source compilation) keeps
-// the compilation's source name. The tokens of a specialization carry the
-// instance after the file (`package#file|instance`), which token.Origin
-// leaves out: an assertion in a generic function names its file, not
+// inside it. A token without a stamp (a bare source) keeps the
+// compilation's source name, and so does a token of a helper the compiler
+// generates for a declaration of a bare source, a derived function or a
+// reader of a codec: its context names the helper and no package,
+// `#__derive_equal_Point` (compiler/derive.go, helperContext), and what
+// stands after the `#` is no file. The comment above such a helper named
+// it where a file stands, `// @source: __derive_equal_Point:-1:22`. The
+// tokens of a specialization carry the instance after the file
+// (`package#file|instance`), which token.Origin leaves out, and so do
+// those of a helper's copy in its caller (compiler/inline.go,
+// inlineContext): an assertion in a generic function names its file, not
 // `rings.oak|rings__mpsc_upublish_u32`.
 func (cg *CodeGenerator) tokenSourceFile(tok token.Token) string {
-	_, file := tok.Origin()
-	if file == "" {
+	pkg, file := tok.Origin()
+	if file == "" || pkg == "" {
 		return cg.sourceFile
 	}
-	if filepath.IsAbs(file) && cg.sourceFile != "" {
-		if rel, err := filepath.Rel(cg.sourceFile, file); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	dir := cg.sourceFile
+	if cg.packageDir != "" {
+		// The root package is one file given alone, and sourceFile names
+		// it as the command did: so does a token of it, a nested module's
+		// among them, as when the file compiled as a bare source.
+		if file == cg.sourceFile {
+			return file
+		}
+		dir = cg.packageDir
+	}
+	if filepath.IsAbs(file) && dir != "" {
+		if rel, err := filepath.Rel(dir, file); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return rel
 		}
 	}

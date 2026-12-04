@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -166,6 +168,26 @@ main: (): i32 {
 	for _, want := range []string{`"placed.oak", 2 )`, `#line 2 "placed.oak"`} {
 		if !strings.Contains(emitted, want) {
 			t.Errorf("the emitted C lacks %s: the assertion of the copy and its line are the helper's, in the program's file", want)
+		}
+	}
+
+	// The same text as a file given alone, which is loaded as a package
+	// (WithFile): its tokens name their file, a copy's the helper's, and
+	// the emitted C names the file as the command did.
+	file := filepath.Join(t.TempDir(), "placed.oak")
+	if err := os.WriteFile(file, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	emitted, err = New().WithFile(file, source).WithLineDirectives().EmitC().Get()
+	if err != nil {
+		t.Fatalf("EmitC of the file: %v", err)
+	}
+	if strings.Contains(emitted, "inline:") {
+		t.Errorf("the emitted C of the file names a place no source has:\n%s", linesContaining(emitted, "inline:"))
+	}
+	for _, want := range []string{sourceNameLiteralForTest(file) + ", 2 )", "#line 2 " + sourceNameLiteralForTest(file)} {
+		if !strings.Contains(emitted, want) {
+			t.Errorf("the emitted C of the file lacks %s", want)
 		}
 	}
 }

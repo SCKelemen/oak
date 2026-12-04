@@ -62,8 +62,8 @@ main: (): i32 {
 				{"run", []string{"run", file}},
 			} {
 				status, log := oak(t, command.args...)
-				if status != 1 || !strings.HasPrefix(log, "values failed:\n") || strings.Count(log, "error[") != 1 || !strings.Contains(log, tc.want) {
-					t.Fatalf("oak %s: exit %d, want 1 and a rejection by the values phase with exactly %q:\n%s", command.name, status, tc.want, log)
+				if status != 1 || !strings.HasPrefix(log, "values failed:\n") || strings.Count(log, "error[") != 1 || !strings.Contains(log, placed(tc.want, file)) {
+					t.Fatalf("oak %s: exit %d, want 1 and a rejection by the values phase with exactly %q:\n%s", command.name, status, placed(tc.want, file), log)
 				}
 				// No backend ran.
 				for _, raw := range []string{"codegen:", "program.c", "C compilation", "native backend", "Built "} {
@@ -116,8 +116,8 @@ func TestUnitVariableNamedMainIsReportedByTheEntryPoint(t *testing.T) {
 	} {
 		t.Run(command.name, func(t *testing.T) {
 			status, log := oak(t, command.args...)
-			if status != 1 || strings.Count(log, "error[") != 1 || !strings.HasPrefix(log, command.want) {
-				t.Fatalf("exit %d, want 1 and exactly\n%s\ngot\n%s", status, command.want, log)
+			if status != 1 || strings.Count(log, "error[") != 1 || !strings.HasPrefix(log, placed(command.want, file)) {
+				t.Fatalf("exit %d, want 1 and exactly\n%s\ngot\n%s", status, placed(command.want, file), log)
 			}
 			for _, raw := range []string{"codegen:", "C compilation", "native backend", "Built "} {
 				if strings.Contains(log, raw) {

@@ -1328,7 +1328,12 @@ therefore check one program, and a theorem in a test file names what a test
 names: the package's private functions, the helpers the test files declare,
 and `import(testing)`. A directory without test files loads through the
 module loader as before. A single file is still checked alone: `oak prove
-x_test.oak` does not see the package the file belongs to.
+x_test.oak` does not see the package the file belongs to. It is the root
+package of that one file, loaded as `oak build` and `oak vet` load it
+(`115-tooling.md` §1), so it may import a package by path and declare
+nested modules; it used to be compiled without the loader, and a file that
+imported a package was refused in one line (`import: unsupported module
+"host"`) where its directory was decided.
 
 The rows, the summary and the exit status are §4's, so a refuted theorem in
 a test file makes `oak prove <directory>` exit 1. A package whose test build
