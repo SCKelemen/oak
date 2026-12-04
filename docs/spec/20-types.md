@@ -593,17 +593,32 @@ parameter's name first. Outside the declaration the spelling means what
 it means there: in a sibling declaration without such a parameter, and in
 the fields of a record template that a payload applies, `u8` is the byte.
 
-Whether a parameter may take the spelling of a builtin type or of a
-declared type at all is **not settled**. `83-modules.md` §3.4 says that
-an identifier means one thing "in this order of existence and never of
-precedence (Oak has no shadowing)", and a function under the name of a
-primitive type is refused (`OAK-T1003`); a type parameter under one is
-accepted by every command, and so is one under the name of a declared
-type. Until that is decided the checker's one answer is the answer of
-every judgment. One shape is not covered: a record template applied in a
-payload to a parameter of such a spelling (`Hold: Box[u8]` in
-`Plain[u8, B]`) is the instance the spelling names, since an instance is
-named by its arguments' spellings.
+One form cannot be given the parameter's meaning, and is refused where
+the declaration stands, for every command (`OAK-T1003`): a record
+template applied, in a payload of a sum type, to a parameter of that sum
+type that is spelled like a type in scope, at any depth (`Hold: Box[u8]`,
+`Hold: [4]Box[u8]`, `Hold: Box[Opt[u8]]` in `Plain[u8, B]`). An instance
+of a record is named by the spelling of its arguments (§11.2), and its
+fields are resolved from that spelling, so the record over the parameter
+and the record over the byte are one instance, the byte's: the payload
+would hold what that holds whatever the argument of an instance of the
+sum type is. The parameter alone, an array, a view, a span, a function
+type and a generic sum type over it have no such name and are the
+parameter's; a generic record that declares the parameter itself
+(`Rec[u8]: type = struct { v: Box[u8] }`) is resolved at each instance
+with the parameter replaced, and is accepted. The refusal names the
+parameter, the type of its spelling and the record; under another name
+the declaration is the one it reads as.
+
+That refusal is the narrow form of a question that is **not settled**:
+whether a parameter may take the spelling of a builtin type or of a
+declared type at all. `83-modules.md` §3.4 says that an identifier means
+one thing "in this order of existence and never of precedence (Oak has no
+shadowing)", and a function under the name of a primitive type is
+refused (`OAK-T1003`); a type parameter under one is accepted by every
+command but for the form above, and so is one under the name of a
+declared type. Until that is decided the checker's one answer is the
+answer of every judgment.
 
 ### 11.1 Explicit integer conversions
 
