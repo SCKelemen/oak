@@ -4193,7 +4193,7 @@ func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[
 			templates = append(templates, grid[at])
 		}
 	}
-	constants, _ := witnessConstants(fn, sig)
+	constants, _, _ := witnessConstants(fn, sig)
 	var inputs []map[string]uint64
 	seen := map[string]bool{}
 	for _, param := range sig.Parameters {
@@ -4245,8 +4245,9 @@ const witnessConstantLimit = 16
 // reads come first, since they decide a branch on a value that may come
 // from a parameter, in the order of their value, nearest zero first;
 // then the others the same way, while the limit has room. dropped is how
-// many the limit left out, which a witnessed unit's line says.
-func witnessConstants(fn *Function, sig *ast.FunctionStatement) (constants []int64, dropped int) {
+// many the limit left out and droppedCompared how many of those a
+// comparison reads, which a witnessed unit's line says.
+func witnessConstants(fn *Function, sig *ast.FunctionStatement) (constants []int64, dropped, droppedCompared int) {
 	deciding, other := map[int64]bool{}, map[int64]bool{}
 	var fold func(e ast.Expression) (int64, bool)
 	fold = func(e ast.Expression) (int64, bool) {
@@ -4352,15 +4353,23 @@ func witnessConstants(fn *Function, sig *ast.FunctionStatement) (constants []int
 	constants = append(ordered(deciding), ordered(other)...)
 	if len(constants) > witnessConstantLimit {
 		dropped = len(constants) - witnessConstantLimit
+		if len(deciding) > witnessConstantLimit {
+			droppedCompared = len(deciding) - witnessConstantLimit
+		}
 		constants = constants[:witnessConstantLimit]
 	}
-	return constants, dropped
+	return constants, dropped, droppedCompared
 }
 
 // witnessConstantsNote says, in a unit's verdict, that constants of its
 // body were not among the witness inputs.
 func witnessConstantsNote(fn *Function, sig *ast.FunctionStatement) string {
-	if _, dropped := witnessConstants(fn, sig); dropped > 0 {
+	_, dropped, compared := witnessConstants(fn, sig)
+	switch {
+	case compared > 0:
+		// The ones that decide a branch did not all fit: the weaker line.
+		return fmt.Sprintf("; %d constants of the body were not drawn, %d of them compared", dropped, compared)
+	case dropped > 0:
 		return fmt.Sprintf("; %d constants of the body were not drawn", dropped)
 	}
 	return ""

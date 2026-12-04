@@ -8955,7 +8955,9 @@ grid in the parameter's place. The constants a comparison or a pattern
 reads are drawn first, whatever their size, since they decide a branch;
 then the others, nearest zero first, up to sixteen in all; where a body
 holds more, its line says how many were not drawn ("; k constants of
-the body were not drawn"). They run under a
+the body were not drawn"), and how many of those a comparison reads
+where the compared ones alone pass the limit (", c of them compared").
+The callees are the ones the body reaches, call by call. They run under a
 work allowance of their own, so a body that spends the grid's on a few
 inputs still runs them; an input that drives a loop past the unrolling
 budget ends without a verdict, as before. With the lane's fault put

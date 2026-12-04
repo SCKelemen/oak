@@ -2,6 +2,7 @@ package asm
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -111,7 +112,10 @@ func TestWitnessConstantsDrawTheComparedOnesFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	fn := &Function{Callees: map[string]*ast.FunctionStatement{"g": callee, "h": apart}}
-	constants, dropped := witnessConstants(fn, spec)
+	constants, dropped, compared := witnessConstants(fn, spec)
+	if compared != 0 {
+		t.Errorf("%d compared constants are counted as left out of two", compared)
+	}
 	if len(constants) != witnessConstantLimit {
 		t.Fatalf("%d constants, want %d: %v", len(constants), witnessConstantLimit, constants)
 	}
@@ -147,5 +151,22 @@ func TestWitnessConstantsDrawTheComparedOnesFirst(t *testing.T) {
 	}
 	if note := witnessConstantsNote(&Function{}, callee); note != "" {
 		t.Errorf("a body all of whose constants are drawn has the note %q", note)
+	}
+	// More compared constants than the limit: the line says how many of
+	// the ones that decide a branch were not drawn.
+	many := "m: (a: i32) -> i32 = {\n  r: i32 = 0\n"
+	for k := 0; k < witnessConstantLimit+3; k++ {
+		many += fmt.Sprintf("  r = r + (a == %d ? 1 | 0)\n", 1000+k)
+	}
+	many += "  r\n}"
+	wide, err := parseSignatureWithBody(many)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, compared := witnessConstants(&Function{}, wide); compared != 3 {
+		t.Errorf("%d compared constants counted as left out, want 3", compared)
+	}
+	if note := witnessConstantsNote(&Function{}, wide); !strings.Contains(note, ", 3 of them compared") {
+		t.Errorf("the note does not say the compared ones: %q", note)
 	}
 }
