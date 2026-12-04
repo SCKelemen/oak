@@ -277,6 +277,7 @@ var integerOperands = []operand{
 	{name: "name-plus-conditional", text: always("(x + (c ? 10 | 3))"), params: []string{"c", "x"}, owned: true},
 	{name: "negated-name", text: always("-x"), params: []string{"x"}, owned: true},
 	{name: "conditional-of-names", text: always("(c ? x | y)"), params: []string{"c", "x", "y"}, owned: true, everywhere: true},
+	{name: "conditional-of-blocks-of-names", text: always("(c ? { x } | { y })"), params: []string{"c", "x", "y"}, owned: true},
 	{name: "constructor", text: constructed("$T($A)"), small: func(t scalar) string { return t.name + "(1)" }, owned: true},
 	{name: "identity-inside", text: constructed("($T(0) + x)"), params: []string{"x"}, owned: true},
 	{name: "call", text: always("id_$T(x)"), params: []string{"x"}, needs: []string{"id"}, owned: true, everywhere: true},
@@ -954,6 +955,9 @@ func inlineRows() []Row {
 		{rule: "tail", name: "complement-of-a-literal", declare: nullary("^3", unsigned), call: calling("")},
 		{rule: "tail", name: "conditional-of-literals", declare: func(t scalar, name string) (string, bool) {
 			return name + ": (c: Bool): " + t.name + " = c ? " + t.top + " | 3", true
+		}, call: func(t scalar, name string) string { return name + "(c)" }, params: []string{"c"}},
+		{rule: "tail", name: "conditional-of-blocks", declare: func(t scalar, name string) (string, bool) {
+			return name + ": (c: Bool): " + t.name + " = c ? { " + t.top + " } | { 3 }", true
 		}, call: func(t scalar, name string) string { return name + "(c)" }, params: []string{"c"}},
 		{rule: "tail", name: "narrower-name", declare: func(t scalar, name string) (string, bool) {
 			return name + ": (v: " + t.narrow + "): " + t.name + " = v", narrow(t)
