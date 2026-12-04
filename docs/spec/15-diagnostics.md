@@ -74,7 +74,7 @@ argument, a return, an array element). They are asserted by
 | `OAK-T0902` | A type stores itself by value, directly or through the types it stores, and so has no finite size (`40-records.md` §13a). For the compiled lanes: a type declared as its own name, `X: type = X`, which a command that generates no code keeps (`90-backend.md` §5). |
 | `OAK-T1001` | A name has no binding in scope. The label of a uniform call that finds no function is one: `v.norm()` names `norm` as the plain call `norm(v)` does (`10-syntax.md` §13). For the compiled lanes: the name of a type where a value is evaluated or assigned, which a command that generates no code takes as it did (`90-backend.md` §5b). |
 | `OAK-T1002` | A type position names no type. For the compiled lanes: the name of a value where a type is written, which a command that generates no code reads as the type of the value (`90-backend.md` §5b). |
-| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). The rule is the same in a function that holds an early return, whose lowering spells bindings apart (`10-syntax.md` §2e). |
+| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. A function declared under the name of a primitive type repeats one: the type is in scope in every package (`83-modules.md` §3.4). A type parameter of a sum type that is spelled like a type in scope repeats one where a payload applies a record template to it, since the record's instance is named by its arguments' spelling and the parameter cannot be told from the type there (`20-types.md` §11.0b). So does a declaration under a name of the standard library that is spliced into the program unqualified (`83-modules.md` §9). The rule is the same in a function that holds an early return, whose lowering spells bindings apart (`10-syntax.md` §2e). |
 | `OAK-T1004` | A type is applied to arguments its declaration does not take: too many, too few, none for a generic type, any for a type that takes none, a type where a constant is declared or a constant where a type is, and a type, a constant or another declaration's parameter where a view or a span takes its region (`20-types.md` §11.0a). |
 | `OAK-T1101` | A value's type is not the type its position requires: a binding, an argument, a return, an assignment, a match arm, an element, an index, a field of a literal, a literal pattern. |
 | `OAK-T1102` | A condition (`if`, `while`, `c ? a \| b`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
@@ -1240,6 +1240,23 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-04: a type parameter is read by its scope
+
+A type parameter spelled like a builtin type, or like a type the program
+declares, is the parameter inside its declaration (`20-types.md` §11.0b).
+Three judgments read it by its spelling and looked at no argument of an
+instance; a generic function's signature, and its body where it has a
+constraint, were read that way too (requests note, D59). No code is new.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-B0109` | A value of a sum type whose payload names such a parameter, at an argument that holds a borrow, where a borrow may not go: returned from the function that owns what it is of, stored in an aggregate without a proven lifetime, read through a parameter. `Plain[[]u16, u32]` with `Plain[u8, B]: type = \| Hold: u8`. It was built, and read through a view of a frame that had returned. |
+| accepted | `OAK-T0602` | Storage declared without a value of such a sum type whose first variant's payload is the parameter, at a refinement that zero does not satisfy: `r: Plain[Pos, u32]`. Every lane held a `Pos` that is 0. |
+| accepted | `OAK-T0801` | The same storage at a function type, `r: Plain[(u32) -> u32, u32]`, in a function and in a binding of the package. The built program called a function that is no function. |
+| `OAK-R0305`, `OAK-T0901` | accepted | A generic function whose signature applies a generic record to its parameter, the parameter spelled `int`, `uint`, `ptr`, `uptr` or `string` (`OAK-R0305`: the record at the builtin type has no layout) or `any` or `never` (`OAK-T0901`): `wrap[int]: (x: int): Box[int]`. The same text under another name was accepted. |
+| accepted | `OAK-T1003` | A sum type whose payload applies a record template, at any depth, to a parameter of the sum type that is spelled like a type in scope: `Hold: Box[u8]` in `Plain[u8, B]`. A record's instance is named by the spelling of its arguments, so the record over the parameter is the record at that type, and the payload held what that holds whatever the argument of an instance was: a function returned `Plain[[]u16, u32]` with a view of its own local in the record, and every lane built it. The parameter alone, an array, a view, a span, a function type and a generic sum type over it are accepted under the same name. |
+| `OAK-T0103`, `OAK-T1101`, `OAK-T1104` | accepted | A generic function with a constraint whose parameter is spelled like a builtin type, `area[u8: HasSide]: (s: u8): Area = Area { n: s.side * s.side }`: its body is checked once against the constraint, and was checked with the byte in the parameter's place. |
+
 ### 2026-12-04: an arm does not narrow a name that its body may change
 
 Inside a constructor arm the name a match inspects is read as that
@@ -1329,6 +1346,7 @@ declares a function (`90-backend.md` §9). The function around a generic
 function that a body declares has a Lean extraction and is a WebAssembly
 module, where each emitter refused the statement (`95-extraction.md` §4,
 `91-wasm.md` §2.2).
+
 ### 2026-12-04: an instance is laid out by its results
 
 | Was | Is | Condition |
