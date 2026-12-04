@@ -207,6 +207,7 @@ func TestSessionNamesAnUnsignedOperandOfAFailedAssertion(t *testing.T) {
 		{"assert_eq(u8(250), u8(5))", "assertion failed: got 250, want 5"},
 		{"assert_eq(widen(18446744073709551610), u128(5))", "assertion failed: got 18446744073709551610, want 5"},
 		{"assert_eq(u128(0) - u128(1), widen(18446744073709551610))", "assertion failed: got 340282366920938463463374607431768211455, want 18446744073709551610"},
+		{"assert_ne(u128(0) - u128(1), u128(0) - u128(1))", "assertion failed: got 340282366920938463463374607431768211455, want anything but 340282366920938463463374607431768211455"},
 		// A signed operand is named as it was.
 		{"assert_eq(i64(-6), i64(5))", "assertion failed: got -6, want 5"},
 		{"assert_eq(i8(-128), i8(127))", "assertion failed: got -128, want 127"},
