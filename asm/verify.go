@@ -1314,6 +1314,15 @@ func iteTerm(cond, left, right *term) *term {
 	if cond.width > 1 && cond.kind != termCmp && !booleanValued(cond, map[*term]bool{}) {
 		cond = cmpTerm("ne", cond, constTerm(0, cond.width))
 	}
+	// A conditional inside the first arm of another with the same second
+	// arm is one conditional: `c ? (g ? a : d) : d` is `(c and g) ? a : d`.
+	// The flag of a joined return is built this way, once for each
+	// conditional with a return (`has > i ? (x == i ? 1 : done) : done`),
+	// and holding d twice at each made a term whose reading as a tree
+	// doubles with every one of them.
+	if left.kind == termIte && left.right == right && left.width == right.width {
+		return iteTerm(binaryTerm("and", truncate(cond, 1), truncate(left.cond, 1)), left.left, right)
+	}
 	return &term{kind: termIte, width: left.width, cond: cond, left: left, right: right}
 }
 
@@ -5096,13 +5105,24 @@ func (x *pathExecutor) recordBytes(leaves []compositeLeaf, offset, size int64) (
 		if end <= offset || leaf.offset >= offset+size {
 			continue
 		}
-		if leaf.offset < offset || end > offset+size {
-			return nil, false
-		}
 		t := leaf.guarded(x.leafInput(leaf.name, leaf.width), func(name string) *term { return x.leafInput(name, 32) })
-		placed := zeroExtend(t, int(size)*8)
-		if shift := (leaf.offset - offset) * 8; shift > 0 {
-			placed = binaryTerm("shl", placed, constTerm(uint64(shift), int(size)*8))
+		var placed *term
+		switch {
+		case leaf.offset >= offset && end <= offset+size:
+			placed = zeroExtend(t, int(size)*8)
+			if shift := (leaf.offset - offset) * 8; shift > 0 {
+				placed = binaryTerm("shl", placed, constTerm(uint64(shift), int(size)*8))
+			}
+		case leaf.offset <= offset && end >= offset+size && leaf.width%8 == 0:
+			// The range is inside the leaf: its bytes there. A union's
+			// narrow payload is read where a wider one of another variant
+			// stands.
+			if shift := (offset - leaf.offset) * 8; shift > 0 {
+				t = binaryTerm("shr", t, constTerm(uint64(shift), leaf.width))
+			}
+			placed = truncate(t, int(size)*8)
+		default:
+			return nil, false
 		}
 		if value == nil {
 			value = placed
@@ -7725,19 +7745,60 @@ func (x *pathExecutor) unpackFrameAggregate(state *symbolicState, typ *oakType, 
 	})
 }
 
+// leafBytes is what a by-reference record holds where a leaf of width bits
+// stands at offset. The payloads of a union's variants share their bytes,
+// so more than one of the record's leaves may stand there, each under its
+// tags: the bytes are whichever the tags select, as recordBytes reads
+// them. A leaf that holds the whole range gives its bits there; leaves
+// inside the range are placed in it; one the range cuts through, or no
+// leaf that starts at the offset, fails closed.
+func (x *pathExecutor) leafBytes(leaves []compositeLeaf, offset int64, width int) (*term, bool) {
+	size := (int64(width) + 7) / 8
+	var value *term
+	starts := false
+	for _, leaf := range leaves {
+		end := leaf.offset + (int64(leaf.width)+7)/8
+		if end <= offset || leaf.offset >= offset+size {
+			continue
+		}
+		t := leaf.guarded(x.leafInput(leaf.name, leaf.width), func(tag string) *term { return x.leafInput(tag, 32) })
+		var placed *term
+		switch {
+		case leaf.offset == offset && leaf.width == width:
+			placed = t
+		case leaf.offset <= offset && end >= offset+size && leaf.width > width:
+			if shift := (offset - leaf.offset) * 8; shift > 0 {
+				t = binaryTerm("shr", t, constTerm(uint64(shift), leaf.width))
+			}
+			placed = truncate(t, width)
+		case leaf.offset >= offset && end <= offset+size && width%8 == 0:
+			placed = zeroExtend(t, width)
+			if shift := (leaf.offset - offset) * 8; shift > 0 {
+				placed = binaryTerm("shl", placed, constTerm(uint64(shift), width))
+			}
+		default:
+			return nil, false
+		}
+		starts = starts || leaf.offset == offset
+		if value == nil {
+			value = placed
+		} else {
+			value = binaryTerm("or", value, placed)
+		}
+	}
+	return value, value != nil && starts
+}
+
 // aggregateAtOffset builds a callee's aggregate parameter from the leaves
 // of a caller's by-reference record argument at a byte offset inside it:
 // every leaf of the parameter's type, at its relative offset, is the
-// caller's leaf at offset plus that, of the same width, under the caller
-// leaf's union guards. A gap or a width that differs fails closed.
+// caller's bytes at offset plus that (leafBytes): the caller's leaf there
+// under its union guards, or, where the payloads of a union's variants
+// share the offset, whichever the tags select. A gap fails closed.
 func (x *pathExecutor) aggregateAtOffset(lo *oakLowering, param *ast.FunctionParameter, typ *oakType, record compositeArg, offset int64) (*oakValue, string, bool) {
 	relative, reason, ok := x.typeLeaves(param.Type, typ, "", 0)
 	if !ok {
 		return nil, reason, false
-	}
-	byOffset := map[int64]compositeLeaf{}
-	for _, leaf := range record.leaves {
-		byOffset[leaf.offset] = leaf
 	}
 	byName := map[string]compositeLeaf{}
 	for _, leaf := range relative {
@@ -7750,12 +7811,12 @@ func (x *pathExecutor) aggregateAtOffset(lo *oakLowering, param *ast.FunctionPar
 			missing = "a leaf the layout lacks: " + name
 			return nil
 		}
-		owner, present := byOffset[offset+rel.offset]
-		if !present || owner.width != leafType.width {
+		value, held := x.leafBytes(record.leaves, offset+rel.offset, leafType.width)
+		if !held {
 			missing = fmt.Sprintf("no caller leaf of width %d at offset %d", leafType.width, offset+rel.offset)
 			return nil
 		}
-		return owner.guarded(x.leafInput(owner.name, owner.width), func(tag string) *term { return x.leafInput(tag, 32) })
+		return value
 	})
 	if !built {
 		if missing == "" {

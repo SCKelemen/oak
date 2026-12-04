@@ -176,6 +176,23 @@ func respell(t *term) *term {
 	return t
 }
 
+// respellIn is respell over the caller's memo, for a caller that respells
+// many terms which share their subterms (the paths of one trap proof:
+// trap_domain.go). canonicalLinear is a function of its term alone, so a
+// pass that finds a term in the memo has what a pass over a fresh memo
+// would build, and it is the one node each time: what is built on it is
+// found again by the tables keyed by node.
+func respellIn(t *term, memo map[*term]*term) *term {
+	for i := 0; i < respellPasses; i++ {
+		next := canonicalLinear(t, memo)
+		if equalTerms(next, t) {
+			return next
+		}
+		t = next
+	}
+	return t
+}
+
 // canonicalLinear respells a term so that subterms equal modulo their
 // width read the same: a linear subterm becomes its normal form written
 // out in one fixed order over its atoms (each atom respelled first, a
