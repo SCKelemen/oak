@@ -99,6 +99,25 @@ func startPrivateSolverForScratch(t *testing.T, env []string, limit time.Duratio
 	return startOak(t, t.TempDir(), env, append(args, file)...), nil
 }
 
+// scratchStandIn is the solver that never answers, built once for the rows
+// that need a solver in the cache (newSilentSolver): the test that runs
+// the rows sets it.
+var scratchStandIn *silentSolver
+
+// startSilentSolverForScratch runs `oak prove` with args where the command
+// finds a solver in its cache and starts it: the stand-in that never
+// answers.
+func startSilentSolverForScratch(args ...string) func(t *testing.T, env []string, limit time.Duration) (*oakProcess, []string) {
+	return func(t *testing.T, env []string, limit time.Duration) (*oakProcess, []string) {
+		standIn := scratchStandIn
+		command := append([]string{"prove"}, args...)
+		if limit != 0 {
+			command = append(command, "--timeout", limit.String())
+		}
+		return startOak(t, t.TempDir(), append(env, standIn.env...), append(command, standIn.laws)...), nil
+	}
+}
+
 var scratchPlaces = []scratchPlace{
 	{name: "build/staging directory", pattern: "oak-build-", nth: 1, start: startBuildForScratch(cacheOff)},
 	{name: "build/work directory", pattern: "oak-build-", nth: 2, start: startBuildForScratch(cacheOff)},
@@ -119,6 +138,40 @@ var scratchPlaces = []scratchPlace{
 	{name: "prove/private solver build", pattern: "build-", nth: 1, start: startPrivateSolverForScratch, limited: true},
 	{name: "prove/private solver staging directory", pattern: "oak-build-", nth: 1, start: startPrivateSolverForScratch, limited: true},
 	{name: "prove/private solver work directory", pattern: "oak-build-", nth: 2, start: startPrivateSolverForScratch, limited: true},
+	// What `oak prove` makes beside its solver: the copy of the law file
+	// that the prover written in Oak reads, the file its workers are
+	// canceled through, and the directories of the two kinds of witness.
+	{name: "prove/source snapshot", pattern: "oak-prove-source-", nth: 1, start: startPrivateSolverForScratch, limited: true},
+	{name: "prove/cancellation file", pattern: "oak-cancel-*", nth: 1, start: startSilentSolverForScratch(), limited: true},
+	{name: "prove/witness directory of the shell", pattern: "oak-witness-", nth: 1, start: startSilentSolverForScratch("--solver", "self", "--witness"), limited: true},
+	{name: "prove/witness directory", pattern: "oak-witness-", nth: 1, limited: true, start: func(t *testing.T, env []string, limit time.Duration) (*oakProcess, []string) {
+		file := filepath.Join(t.TempDir(), "law.oak")
+		if err := os.WriteFile(file, []byte(solverLaw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{"prove", "--witness"}
+		if limit != 0 {
+			args = append(args, "--timeout", limit.String())
+		}
+		env = append(env, "OAK_CC="+quickCompiler(t), "OAKCACHE=off", "OAKPROOFCACHE=off")
+		return startOak(t, t.TempDir(), env, append(args, file)...), nil
+	}},
+	// What a build keeps in the cache beside its entry: the manifest of
+	// the front end, and the memo of the compiler's own digest.
+	{name: "build/front-end manifest", pattern: ".frontend-", nth: 1, start: startBuildForScratch(cacheOfItsOwn)},
+	{name: "build/digest memo", pattern: ".self-", nth: 1, start: startBuildForScratch(cacheOfItsOwn)},
+	// The files a result of `oak test` is written through: the replay
+	// artifact of a failing property, beside the sources, and the state of
+	// a campaign.
+	{name: "test/replay artifact", pattern: ".pending-*", nth: 1, start: func(t *testing.T, env []string, _ time.Duration) (*oakProcess, []string) {
+		pkg := signalTestPackage(t, failingPropertySource)
+		return startOak(t, t.TempDir(), append(env, "OAKCACHE=off"), "test", "--timeout", "30m", "--build-timeout", "30m", pkg), []string{pkg}
+	}},
+	{name: "test/campaign state", pattern: ".campaign-*", nth: 1, start: func(t *testing.T, env []string, _ time.Duration) (*oakProcess, []string) {
+		pkg := signalTestPackage(t, passingPropertySource)
+		state := filepath.Join(t.TempDir(), "campaign")
+		return startOak(t, t.TempDir(), append(env, "OAKCACHE=off"), "test", "--timeout", "30m", "--build-timeout", "30m", "--workers", "2", "--runs", "1000000", "--campaign", state, pkg), []string{state}
+	}},
 	// The file a verdict of the native lane is written through, in the
 	// verdict cache.
 	{name: "build/native verdict", pattern: "*.tmp", nth: 1, start: func(t *testing.T, env []string, _ time.Duration) (*oakProcess, []string) {
@@ -240,6 +293,7 @@ func (place scratchPlace) nothingOfScratch(t *testing.T, command *oakProcess, wa
 }
 
 func TestCommandEndedWhereItMakesScratchLeavesNothing(t *testing.T) {
+	scratchStandIn = newSilentSolver(t)
 	for _, place := range scratchPlaces {
 		for _, point := range scratchHolds {
 			for _, c := range interruptions {
@@ -291,16 +345,23 @@ func TestScratchPlacesNameThePatternsOfTheTree(t *testing.T) {
 	// The file that gives childproc a path of the pattern, with how it
 	// writes the pattern where that is not the pattern in quotes.
 	sources := map[string][2]string{
-		"oak-build-":       {"cbuild.go"},
-		".oak-*.tmp":       {filepath.Join("buildcache", "staging.go")},
-		".entry-":          {filepath.Join("buildcache", "buildcache.go")},
-		"oak-run-":         {"run_cmd.go"},
-		"oak-test-*":       {filepath.Join("testrunner", "native.go")},
-		"oak-solver-":      {"oaksolver.go"},
-		"build-":           {"oaksolver.go"},
-		"*.tmp":            {filepath.Join("compiler", "verdict_cache.go"), `key+".*.tmp"`},
-		"oak-metal-check-": {filepath.Join("codegen", "metal", "gpu", "gpu.go")},
-		"oak-metal-run-":   {filepath.Join("codegen", "metal", "gpu", "gpu.go")},
+		"oak-build-":        {"cbuild.go"},
+		".oak-*.tmp":        {filepath.Join("buildcache", "staging.go")},
+		".entry-":           {filepath.Join("buildcache", "buildcache.go")},
+		"oak-run-":          {"run_cmd.go"},
+		"oak-test-*":        {filepath.Join("testrunner", "native.go")},
+		"oak-solver-":       {"oaksolver.go"},
+		"build-":            {"oaksolver.go"},
+		"*.tmp":             {filepath.Join("compiler", "verdict_cache.go"), `key+".*.tmp"`},
+		"oak-metal-check-":  {filepath.Join("codegen", "metal", "gpu", "gpu.go")},
+		"oak-metal-run-":    {filepath.Join("codegen", "metal", "gpu", "gpu.go")},
+		"oak-prove-source-": {"prove_cmd.go"},
+		"oak-cancel-*":      {"oaksolver.go"},
+		"oak-witness-":      {"prove_cmd.go"},
+		".frontend-":        {filepath.Join("buildcache", "frontend.go")},
+		".self-":            {filepath.Join("buildcache", "frontend.go")},
+		".pending-*":        {filepath.Join("testrunner", "engine.go")},
+		".campaign-*":       {filepath.Join("testrunner", "campaign.go")},
 	}
 	for _, place := range scratchPlaces {
 		source, known := sources[place.pattern]
