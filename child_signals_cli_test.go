@@ -111,8 +111,28 @@ type oakProcess struct {
 	seen map[int]string
 }
 
+// An oakStart says how a command is started where a test needs more than
+// startOak gives it.
+type oakStart struct {
+	// signals names the signals the command is started ignoring and those
+	// it is started with at their default, for the command alone
+	// (startSignalsEnv). Empty, the command has what the test process has.
+	signals string
+	// errors, when set, is the command's standard error, which the test
+	// then does not read.
+	errors *os.File
+}
+
 // startOak runs `oak args...` with env added to the environment.
 func startOak(t *testing.T, tmp string, env []string, args ...string) *oakProcess {
+	t.Helper()
+	return startOakAs(t, oakStart{}, tmp, env, args...)
+}
+
+// startOakAs runs `oak args...` as how says, with env added to the
+// environment. The process is the oak command whatever its command line
+// is (standsInEnv).
+func startOakAs(t *testing.T, how oakStart, tmp string, env []string, args ...string) *oakProcess {
 	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
@@ -123,9 +143,15 @@ func startOak(t *testing.T, tmp string, env []string, args ...string) *oakProces
 		p.before[name] = true
 	}
 	p.cmd = exec.Command(executable, args...)
-	p.cmd.Env = append(append(os.Environ(), "TMPDIR="+tmp), env...)
+	p.cmd.Env = append(append(os.Environ(), "TMPDIR="+tmp, standsInEnv+"=1"), env...)
+	if how.signals != "" {
+		p.cmd.Env = append(p.cmd.Env, startSignalsEnv+"="+how.signals)
+	}
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	p.cmd.Stderr = &p.stderr
+	if how.errors != nil {
+		p.cmd.Stderr = how.errors
+	}
 	// Pipes of the test's own: Wait then closes nothing a reader still
 	// needs, and standard input stays open for as long as the test holds it.
 	stdin, stdinWrite, err := os.Pipe()
