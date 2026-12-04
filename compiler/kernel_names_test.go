@@ -423,12 +423,13 @@ func TestE2ETwoNamesOfAKernelAreTwoOnTheHostAndOnDevice(t *testing.T) {
 // kernelHostPrograms are two programs of one kernel a name. The names are
 // words of the device's language (`float`, `class`, `double`, `min`), a
 // builtin of Oak, under which a function is compiled with an internal
-// spelling (`assert`, ast.BuiltinShadowName), a name outside ASCII, and
-// in a program of its own `main`, which a file may give a kernel where
-// it declares no entry point.
+// spelling (`assert`, ast.BuiltinShadowName), two names outside ASCII,
+// one of which is spelled with two underscores together, and in a
+// program of its own `main`, which a file may give a kernel where it
+// declares no entry point.
 func kernelHostPrograms() (sources []string, names [][]string) {
 	body := ": (zq_g: u32, zq_x: []u32, zq_y: [*]u32): () (kernel) = {\n  zq_g < len(zq_y) ? { zq_y[zq_g] = zq_x[zq_g] + 1 }\n}\n"
-	names = [][]string{{"float", "class", "double", "min", "relu", "assert", "größe"}, {"main"}}
+	names = [][]string{{"float", "class", "double", "min", "relu", "assert", "größe", "a_é"}, {"main"}}
 	for i, list := range names {
 		var source strings.Builder
 		for _, name := range list {
@@ -458,8 +459,8 @@ func TestAKernelIsAskedForByItsOwnName(t *testing.T) {
 		for _, name := range lists[i] {
 			k := kernelNamed(t, result, name)
 			want := name
-			if name == "größe" {
-				want = "gr_U0000f6_U0000dfe"
+			if spelled, outside := map[string]string{"größe": "gr_U0000f6_U0000dfe", "a_é": "a__U0000e9"}[name]; outside {
+				want = spelled
 			}
 			if k.Entry() != want {
 				t.Errorf("the kernel %s is asked for as %q, want %q", name, k.Entry(), want)

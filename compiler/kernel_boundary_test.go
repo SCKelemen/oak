@@ -481,7 +481,9 @@ func TestE2EKernelTypesCrossOnDevice(t *testing.T) {
 // empty window at the buffer's start (docs/spec/56-kernels.md section 3):
 // the window's length is zero from then on, and an index into it fails
 // its own check. Until 2026-12-04 the length was the count the check had
-// refused, and the device read through it with no second fault.
+// refused, and the device read through it with no second fault: under a
+// guard against the window's length, which discharges the access, past
+// the end of the buffer.
 const kernelWindowProgram = `
 win_len: (gid: u32, n: u32, x: []u32, y: [*]u32): () (kernel) = {
   gid < len(y) ? {
@@ -495,6 +497,11 @@ win_read: (gid: u32, n: u32, i: u32, x: []u32, y: [*]u32): () (kernel) = {
     w: []u32 = subslice(x, 4, n)
     y[gid] = w[i] + 1000
   }
+}
+
+win_guarded: (gid: u32, n: u32, x: []u32, y: [*]u32): () (kernel) = {
+  w: []u32 = subslice(x, 0, n)
+  gid < len(y) ? { y[gid] = gid < len(w) ? w[gid] + 1000 | 9 }
 }
 `
 
@@ -527,6 +534,9 @@ func TestAFailedWindowIsEmpty(t *testing.T) {
 		"static inline uint oak_subslice(uint start, thread uint& n, uint len, device atomic_uint* fault) {\n  if ((ulong)start + (ulong)n > (ulong)len) { oak_raise(fault, 4u); n = 0u; return 0u; }\n  return start;\n}",
 		"uint $#w = $n;\n    device const uint* $w = $x + oak_subslice(4u, $#w, $#x, oak_fault);",
 		"$y[$gid] = ($#w + 1000u);",
+		// Under a guard against the window's length the read is the raw
+		// load: the length is all that stands between it and the buffer.
+		"$y[$gid] = (($gid < $#w) ? ($w[$gid] + 1000u) : 9u);",
 	} {
 		if want = metalText(want); !strings.Contains(result.Source, want) {
 			t.Errorf("the Metal does not hold %q:\n%s", want, result.Source)
@@ -575,6 +585,59 @@ func TestE2EAFailedWindowOnTheHostAndOnDevice(t *testing.T) {
 		stored := binary.LittleEndian.Uint32(out.Spans["y"])
 		if (out.Fault != 0) != r.traps || stored != r.stored {
 			t.Errorf("%s with n = %d, i = %d: the device has fault %d and stored %d; the host traps: %v, and an empty window stores %d", r.kernel, r.n, r.i, out.Fault, stored, r.traps, r.stored)
+		}
+	}
+}
+
+// TestE2EAGuardedReadOfAFailedWindow launches sixteen positions over a
+// view of eight elements. Each reads its element of a window under a
+// guard against the window's length, which is the raw load, and stores 9
+// where the guard does not hold. With a count of 8 the window is the
+// buffer: eight elements and eight nines. With a count of 100 the host
+// traps at the window, and the device raises the fault and finds the
+// window empty at every position. Until 2026-12-04 the guard held at all
+// sixteen, and positions 8 to 15 loaded what lies past the end of the
+// buffer.
+func TestE2EAGuardedReadOfAFailedWindow(t *testing.T) {
+	skipInShort(t)
+	for _, r := range []struct {
+		n     uint32
+		traps bool
+	}{{8, false}, {100, true}} {
+		source := kernelWindowProgram + fmt.Sprintf("main: (): i32 {\n  x: [8]u32 = [10, 20, 30, 40, 50, 60, 70, 80]\n  y: [10]u32 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n  win_guarded(0, %d, view(&x), span(&y))\n  win_guarded(7, %d, view(&x), span(&y))\n  win_guarded(9, %d, view(&x), span(&y))\n  y[0] == 1010 && y[7] == 1080 && y[9] == 9 ? 42 | 1\n}\n", r.n, r.n, r.n)
+		code, abnormal := buildAndRun(t, fmt.Sprintf("kernel_window_guarded_%d", r.n), source)
+		switch {
+		case r.traps && !abnormal:
+			t.Errorf("a count of %d: the host exits %d and does not trap", r.n, code)
+		case !r.traps && (abnormal || code != 42):
+			t.Errorf("a count of %d: the host exit=(%d, abnormal=%v), want 42", r.n, code, abnormal)
+		}
+	}
+	if reason := gpu.Available(); reason != "" {
+		t.Skip(reason)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	result, err := New().WithSource("window.oak", kernelWindowProgram+"main: (): i32 = 0\n").EmitMetal().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nines := []uint32{9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9}
+	for _, r := range []struct {
+		n     uint32
+		fault bool
+		want  []uint32
+	}{
+		{8, false, append([]uint32{1010, 1020, 1030, 1040, 1050, 1060, 1070, 1080}, nines[:8]...)},
+		{100, true, nines},
+	} {
+		out, err := gpu.Run(ctx, result.Source, kernelNamed(t, result, "win_guarded"), 16, map[string]gpu.Arg{"n": u32s(r.n), "x": u32s(10, 20, 30, 40, 50, 60, 70, 80), "y": u32s(make([]uint32, 16)...)})
+		if err != nil {
+			t.Errorf("a count of %d: %v", r.n, err)
+			continue
+		}
+		if got := out.Spans["y"]; (out.Fault != 0) != r.fault || string(got) != string(u32s(r.want...)) {
+			t.Errorf("a count of %d: the device has fault %d and stored %x, want a fault: %v, and %x", r.n, out.Fault, got, r.fault, []byte(u32s(r.want...)))
 		}
 	}
 }
