@@ -1,0 +1,31 @@
+// The value of a block may not borrow what the block declares
+// (docs/spec/50-borrowing.md, OAK-B0109), in every arm of a match, one
+// that is reported as impossible among them
+// (docs/spec/35-pattern-analysis.md section 7.1). The scrutinee is
+// assigned after the enclosing arm narrowed it, which the narrowing does
+// not see, so the arm for the constructor that was assigned is reported
+// (OAK-T0203) and is the one taken. Found after the review: the checker
+// left that arm unread, the rule for a block's value was not applied in
+// it, the program was accepted and exited 42 at every optimization
+// level, and a sanitized build reported a stack-use-after-scope where
+// the view was read.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A7, A9
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/howbad/V-view-of-a-blocks-local-read-in-the-arm-that-runsu.oak
+// frontend: reject OAK-B0109
+Opt: type = None | Some: u32
+
+churn: (n: u32): u32 effects { } {
+  b: [8]u8 = [8]u8{ 9, 9, 9, 9, 9, 9, 9, 9 }
+  u32(b[n % 8])
+}
+
+f: (seed: Opt, k: u32): u32 {
+  o: Opt = seed
+  o ? .Some(i) => {
+    o = .None
+    o ? .Some(j) => j | .None => { s: []u8 = (k > 1 ? { a: [4]u8 = [4]u8{ 1, 42, 3, 4 }; view(&a) } | { b: [4]u8 = [4]u8{ 5, 6, 7, 8 }; view(&b) }); c: u32 = churn(k); u32(s[1]) + c - c }
+  } | .None => u32(7)
+}
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(1), 40)))

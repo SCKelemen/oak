@@ -169,7 +169,7 @@ the body `b` is a `Bool`, which is `T` in the instance at `Bool` and is no `T` i
 
 **Not settled:** what a lane writes for the arm of an excluded variant in the instance that excludes it. Each lane writes it today, at the instance's types: an evaluator whose arms give a `u32` and a record is accepted, and the C compiler stops on the record returned for a `u32`.
 
-Found after the review. The checker left the body of an arm that is ruled out unread, and each lane wrote it as it is spelled: a name that nothing declares, a member of a library or the construction of a refinement in such an arm stopped the C compiler in a program `oak vet` had accepted and a prover had decided a theorem about, and a division there was C's division, with no trap on a zero divisor.
+Found after the review. The checker left the body of an arm that is ruled out unread, and each lane wrote it as it is spelled: a name that nothing declares, a member of a library or the construction of a refinement in such an arm stopped the C compiler in a program `oak vet` had accepted and a prover had decided a theorem about; a division there was C's division, with no trap on a zero divisor; and a block there could yield a view of its own local.
 
 ## 8. Counterexamples
 

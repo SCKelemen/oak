@@ -471,6 +471,7 @@ cases/post-review/d60-store-through-a-view-in-an-arm-earlier-arms-cover.oak	refu
 cases/post-review/d60-undeclared-name-in-an-arm-earlier-arms-cover.oak	refused-oak	-	-
 cases/post-review/d60-undeclared-name-in-an-arm-of-an-excluded-variant.oak	refused-oak	-	-
 cases/post-review/d60-undeclared-name-in-an-arm-the-narrowing-rules-out.oak	refused-oak	-	-
+cases/post-review/d60-view-of-a-blocks-local-in-an-arm-that-is-reported-and-runs.oak	refused-oak	-	-
 cases/post-review/d60-wider-value-in-an-arm-the-narrowing-rules-out.oak	refused-oak	-	-
 cases/post-review/d61-both-arms-after-the-name-is-assigned.oak	built	42	e3b0c44298
 cases/post-review/d61-copy-of-the-narrowed-name-assigned.oak	refused-oak	-	-

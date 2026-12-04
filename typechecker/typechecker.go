@@ -4984,7 +4984,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	armTypes := []Type{}
 	armsBefore := tc.deadSnapshot()
 	armsAfter := armsBefore
-	var waiting []ruledOutArm
+	var waiting []armScope
 	for armIndex, arm := range expr.Arms {
 		// Create a new scoped environment for this match arm to support type narrowing
 		armEnv := NewEnclosedTypeEnvironment(tc.env)
@@ -5019,7 +5019,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 				// names.
 				narrowedType = patternType
 			}
-			ruledOut := ruledOutArm{arm: arm, env: armEnv, narrowed: narrowedType}
+			ruledOut := armScope{arm: arm, env: armEnv, narrowed: narrowedType}
 			if expected == nil && !statementPosition {
 				// No position types the match: the arm waits for the
 				// type the arms that count give it.
@@ -5032,7 +5032,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			continue
 		}
 
-		armType := tc.checkArmBody(expr, ruledOutArm{arm: arm, env: armEnv, narrowed: narrowedType}, armsBefore, statementPosition, expected)
+		armType := tc.checkArmBody(expr, armScope{arm: arm, env: armEnv, narrowed: narrowedType}, armsBefore, statementPosition, expected)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		armTypes = append(armTypes, armType)
 

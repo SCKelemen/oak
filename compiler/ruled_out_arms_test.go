@@ -247,3 +247,60 @@ main: (): i32 {
 		t.Fatalf("the evaluator exits %d (abnormally: %t), want 42", code, abnormal)
 	}
 }
+
+// TestAMatchOfArmsThatAreAllRuledOut holds a match no arm of which
+// counts. Over an instance of an indexed sum type that has no variant,
+// coverage is vacuous (docs/spec/35-pattern-analysis.md section 6) and an
+// arm written for the excluded variant is impossible, so the match has
+// the type never. Its arm is checked all the same: against the type of
+// the position where one types the match, in statement position where
+// the match is a statement, and with no expected type where nothing
+// types it.
+func TestAMatchOfArmsThatAreAllRuledOut(t *testing.T) {
+	const only = "Only[T]: type = | A: u32 => Only[u32]\n"
+	for _, row := range []struct{ name, function, refused, holds string }{
+		{name: "typed by the result", holds: "oak_div_u32(",
+			function: "f: (e: Only[Bool], k: u32): u32 = e ? .A(j) => j / k\n"},
+		{name: "typed by the result, a name that nothing declares", refused: "OAK-T1001",
+			function: "f: (e: Only[Bool], k: u32): u32 = e ? .A(j) => nothing_declares_this(j) + k\n"},
+		{name: "a statement", holds: "oak_div_u32(",
+			function: "f: (e: Only[Bool], k: u32): u32 {\n  n: u32 = k\n  e ? .A(j) => { n = n / j }\n  n\n}\n"},
+		{name: "a statement, a name that nothing declares", refused: "OAK-T1001",
+			function: "f: (e: Only[Bool], k: u32): u32 {\n  n: u32 = k\n  e ? .A(j) => { n = nothing_declares_this(j) }\n  n\n}\n"},
+		{name: "typed by nothing, a name that nothing declares", refused: "OAK-T1001",
+			function: "f: (e: Only[Bool], k: u32): u32 {\n  x := e ? .A(j) => nothing_declares_this(j) + k\n  u32(7)\n}\n"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			source := only + row.function + "main: (): i32 = 42\n"
+			comp := New().WithSource("alone.oak", source)
+			said := refusedWith(t, comp)
+			if row.refused != "" {
+				if said == nil {
+					t.Fatalf("accepted; the body is refused with %s in any arm\n%s", row.refused, source)
+				}
+				for _, line := range said {
+					if !strings.HasPrefix(line, row.refused+" ") {
+						t.Errorf("refused with %q, want %s alone", line, row.refused)
+					}
+				}
+				return
+			}
+			if said != nil {
+				t.Fatalf("refused: %s\n%s", strings.Join(said, "; "), source)
+			}
+			emitted, err := comp.EmitC().Get()
+			if err != nil {
+				t.Fatalf("the check accepts the program and the emitter refuses it: %v", err)
+			}
+			if f := emittedFunction(t, emitted, "f"); !strings.Contains(f, row.holds) {
+				t.Fatalf("the C emitted for f does not hold %q:\n%s", row.holds, f)
+			}
+			if testing.Short() {
+				return
+			}
+			if _, code, abnormal := buildAndRunFrom(t, "alone", comp); abnormal || code != 42 {
+				t.Fatalf("the program exits %d (abnormally: %t), want 42", code, abnormal)
+			}
+		})
+	}
+}

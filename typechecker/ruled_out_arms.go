@@ -17,9 +17,9 @@ import "github.com/SCKelemen/oak/ast"
 // declares, and with the scrutinee as the variant the pattern names, so
 // nothing in it follows from the impossibility.
 
-// ruledOutArm is an arm with the scope its pattern was checked in and the
+// armScope is an arm with the scope its pattern was checked in and the
 // type its scrutinee has inside it.
-type ruledOutArm struct {
+type armScope struct {
 	arm      *ast.MatchArm
 	env      *TypeEnvironment
 	narrowed Type
@@ -29,7 +29,7 @@ type ruledOutArm struct {
 // caller has entered, and returns its type: never for a body that did not
 // check. Arms are alternatives: each starts from the facts live before
 // the match, and the caller joins what each leaves dead.
-func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked ruledOutArm, armsBefore []bool, statementPosition bool, expected Type) Type {
+func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked armScope, armsBefore []bool, statementPosition bool, expected Type) Type {
 	arm, armEnv := checked.arm, checked.env
 	tc.restoreDead(armsBefore)
 	// Capture the pattern's own binders before installing a narrowed
