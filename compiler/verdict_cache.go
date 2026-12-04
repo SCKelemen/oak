@@ -149,7 +149,12 @@ const (
 	// name states (nativegen convert), where it was typed by the target.
 	// The lane's code for an integer literal under a float target
 	// changed; none stored before is read.
-	verdictCacheNamespace     = "verdict-cache-41-named-conversion-operand"
+	//
+	// 42: a function with a float or a vector result declares its first
+	// integer register clobbered where a call writes it (nativegen).
+	// Bodies the lane's check refused are units now; none stored before
+	// is read.
+	verdictCacheNamespace     = "verdict-cache-42-float-result-clobber"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
