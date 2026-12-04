@@ -29,12 +29,17 @@ const (
 	helperEnv  = "OAK_CHILDPROC_TEST"
 	scratchEnv = "OAK_CHILDPROC_TEST_SCRATCH"
 	markerEnv  = "OAK_CHILDPROC_TEST_MARKER"
+	// startEnv names the signals a command of these tests is started
+	// ignoring and those it is started with at their default, by number:
+	// "ignore=1 default=2" (startAsAsked).
+	startEnv = "OAK_CHILDPROC_TEST_START"
 	// A child that nothing ends leaves on its own after childLife, so a
 	// failed test cannot leave one behind for long.
 	childLife = time.Minute
 )
 
 func TestMain(m *testing.M) {
+	startAsAsked()
 	if role := os.Getenv(helperEnv); role != "" {
 		kind, argument, _ := strings.Cut(role, ":")
 		switch kind {
@@ -48,6 +53,62 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+// startAsAsked gives the process the signal dispositions that startEnv
+// asks for and puts its own image in its place again, as the child of a
+// shell does before it becomes the command. What a process was started
+// ignoring is read while the package is initialized (ignoredAtStart), so
+// a command that is to have been started ignoring a signal has to be
+// started that way: ignoring it from here on would be too late. A signal
+// that is ignored when an image is replaced is ignored in the new one,
+// and one that is caught goes back to its default. It returns only when
+// the environment asks for nothing.
+func startAsAsked() {
+	spec := os.Getenv(startEnv)
+	if spec == "" {
+		return
+	}
+	fail := func(err error) {
+		fmt.Fprintf(os.Stderr, "%s=%q: %v\n", startEnv, spec, err)
+		os.Exit(2)
+	}
+	var caught []os.Signal
+	for _, part := range strings.Fields(spec) {
+		how, list, _ := strings.Cut(part, "=")
+		for _, text := range strings.Split(list, ",") {
+			number, err := strconv.Atoi(text)
+			if err != nil {
+				fail(err)
+			}
+			if how == "ignore" {
+				signal.Ignore(syscall.Signal(number))
+			} else {
+				// The runtime leaves SIGINT and SIGHUP ignored in a
+				// process that was started ignoring them; caught, they
+				// are at their default in the next image.
+				caught = append(caught, syscall.Signal(number))
+			}
+		}
+	}
+	if len(caught) != 0 {
+		signal.Notify(make(chan os.Signal, 1), caught...)
+	}
+	if err := os.Unsetenv(startEnv); err != nil {
+		fail(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		fail(err)
+	}
+	fail(syscall.Exec(executable, os.Args, os.Environ()))
+}
+
+// startedIgnoring are the signals a scenario's command is started
+// ignoring: SIGHUP as under nohup, SIGINT as in the background of a shell
+// without job control, and SIGINT again where something notes it before
+// the command asks for its signals, as the command-line library does for
+// every command of oak.
+var startedIgnoring = map[string]syscall.Signal{"nohup": syscall.SIGHUP, "background": syscall.SIGINT, "noted": syscall.SIGINT}
 
 // self is this test binary in another role.
 func self(role string) *exec.Cmd {
@@ -157,15 +218,16 @@ func commandRole(scenario string) int {
 	case "hurry":
 		// Only a second signal can cut this grace period short.
 		killDelay = time.Hour
-	case "nohup":
-		signal.Ignore(syscall.SIGHUP)
+	case "noted":
+		// From here on os/signal no longer reports SIGINT as ignored.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGINT, syscall.SIGTERM)
 	case "ending":
 		// The end waits for this command to be unwound, however long the
 		// machine takes to run it.
 		unwindDelay = time.Hour
 	}
 	switch scenario {
-	case "group", "foreground", "stubborn", "hurry", "nohup", "pool", "busy", "checkpoint", "unwaited", "made", "making", "ending", "twice", "latewrite", "keepwriting":
+	case "group", "foreground", "stubborn", "hurry", "nohup", "background", "noted", "pool", "busy", "checkpoint", "unwaited", "made", "making", "ending", "twice", "latewrite", "keepwriting":
 		// Deferred first, as a command does, so that it runs last.
 		defer HandleSignals()()
 	}
@@ -193,7 +255,7 @@ func commandRole(scenario string) int {
 		err = RunForeground(self("child:plain"))
 	case "stubborn", "hurry":
 		err = Run(self("child:stubborn"))
-	case "nohup":
+	case "nohup", "background", "noted":
 		err = Run(self("child:plain"))
 	case "pool":
 		// As the prover runs its solver: children started together, their
@@ -463,6 +525,23 @@ func startCommand(t *testing.T, scenario string) *running {
 	r := &running{t: t, scratch: filepath.Join(dir, "scratch"), marker: filepath.Join(dir, "marker"), lines: make(chan string, 64)}
 	r.cmd = self("command:" + scenario)
 	r.cmd.Env = append(r.cmd.Env, scratchEnv+"="+r.scratch, markerEnv+"="+r.marker)
+	// The command is started ignoring the signal its scenario names, and
+	// with SIGINT and SIGHUP at their default otherwise, whatever this
+	// process was started with: under nohup, or in the background of a
+	// shell, a command would be started ignoring one of them, and would
+	// be right not to end on it.
+	var start []string
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP} {
+		switch {
+		case startedIgnoring[scenario] == sig:
+			start = append(start, "ignore="+strconv.Itoa(int(sig)))
+		case StartedIgnoring(sig):
+			start = append(start, "default="+strconv.Itoa(int(sig)))
+		}
+	}
+	if len(start) != 0 {
+		r.cmd.Env = append(r.cmd.Env, startEnv+"="+strings.Join(start, " "))
+	}
 	r.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	r.cmd.Stdout = nil
 	stdout, err := r.cmd.StdoutPipe()
@@ -765,24 +844,32 @@ func TestSecondSignalSkipsTheGrace(t *testing.T) {
 	scratchGone(t, r)
 }
 
-// A signal the process was told to ignore (nohup) stays ignored.
+// A signal the process was started ignoring stays ignored: SIGHUP as
+// under nohup, SIGINT as in the background of a shell without job
+// control, and SIGINT that something has noted since, which os/signal no
+// longer reports as ignored. The command and its child go on, and a
+// second, different signal ends them as it ends any command.
 func TestIgnoredSignalStaysIgnored(t *testing.T) {
-	r := startCommand(t, "nohup")
-	child, _, _ := r.child()
-	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGHUP); err != nil {
-		t.Fatal(err)
-	}
-	time.Sleep(300 * time.Millisecond)
-	if !alive(r.cmd.Process.Pid) || !alive(child) {
-		t.Fatal("an ignored SIGHUP ended the command or its child")
-	}
-	sent := time.Now()
-	if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	endWithin(t, sent, time.Second, child)
-	if status := r.exit(); status != 143 {
-		t.Errorf("exit status %d, want 143", status)
+	for scenario, sig := range startedIgnoring {
+		t.Run(scenario, func(t *testing.T) {
+			r := startCommand(t, scenario)
+			child, _, _ := r.child()
+			if err := syscall.Kill(r.cmd.Process.Pid, sig); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(300 * time.Millisecond)
+			if !alive(r.cmd.Process.Pid) || !alive(child) {
+				t.Fatalf("the command was started ignoring %s, and it ended the command or its child", sig)
+			}
+			sent := time.Now()
+			if err := syscall.Kill(r.cmd.Process.Pid, syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			endWithin(t, sent, time.Second, child)
+			if status := r.exit(); status != 143 {
+				t.Errorf("exit status %d, want 143", status)
+			}
+		})
 	}
 }
 
