@@ -761,6 +761,11 @@ type TypeChecker struct {
 	layoutQueries          map[tokenKey]LayoutQuery
 	checkingSpecialization bool
 	instantiationDepth     int
+	// changedByFunctions are the locals that a function declared in the
+	// body being checked, or a literal there, captures and assigns
+	// (narrowing.go). It is emptied where a function of the package
+	// begins.
+	changedByFunctions map[string]bool
 	// instanceBodies counts the functions being checked that are
 	// instances of a generic function: the copies this checker makes,
 	// and the ones a validating checker is handed by name
@@ -6263,6 +6268,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	if _, instance := tc.specializationNames[stmt.Name.Value]; instance {
 		tc.instanceBodies++
 		defer func() { tc.instanceBodies-- }()
+	}
+	if !tc.insideBody() {
+		tc.changedByFunctions = nil
 	}
 
 	// Extern bindings have no Oak body: validate the boundary signature and

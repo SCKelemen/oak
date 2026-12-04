@@ -31,6 +31,18 @@ import (
 // its address, or the name is a binding of the package and the piece
 // calls a function, which may assign it.
 func (tc *TypeChecker) narrowedNameMayChange(name string, body ast.Node) bool {
+	if writesName(name, body) {
+		return true
+	}
+	// A call may run a function that assigns the name: any function,
+	// for a binding of the package, and for a local a function of its
+	// body that captures it (noteNamesFunctionsChange).
+	return (tc.bindingOfThePackage(name) || tc.changedByFunctions[name]) && tc.containsProgramCall(body)
+}
+
+// writesName reports whether a piece of syntax assigns a name, stores
+// through it or takes its address, anywhere in it.
+func writesName(name string, body ast.Node) bool {
 	changes := false
 	var walk func(value reflect.Value)
 	walk = func(value reflect.Value) {
@@ -65,10 +77,28 @@ func (tc *TypeChecker) narrowedNameMayChange(name string, body ast.Node) bool {
 		}
 	}
 	walk(reflect.ValueOf(body))
-	if changes {
-		return true
+	return changes
+}
+
+// noteNamesFunctionsChange records the bindings of the function around
+// a function value that the value's body assigns: a function declared
+// inside a body, or a literal, that captures a local and writes it. The
+// compiled lanes refuse the capture (closures.go); a command that
+// generates no code runs the function in the environment it was declared
+// in, where a call of it changes the local. A local so recorded is not
+// narrowed by an arm that calls a function.
+func (tc *TypeChecker) noteNamesFunctionsChange(fn *ast.FunctionLiteral) {
+	if fn == nil || fn.Body == nil || !tc.insideBody() {
+		return
 	}
-	return tc.bindingOfThePackage(name) && tc.containsProgramCall(body)
+	for _, name := range tc.closureCaptures(fn, tc.enclosingBinding) {
+		if writesName(name, fn.Body) {
+			if tc.changedByFunctions == nil {
+				tc.changedByFunctions = map[string]bool{}
+			}
+			tc.changedByFunctions[name] = true
+		}
+	}
 }
 
 // rootOfTarget is the name a store goes through: `b` in `b.o = v` and in
