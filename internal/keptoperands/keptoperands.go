@@ -571,7 +571,14 @@ var integerPositions = []position{
 	{name: "generic-argument", core: true, place: with(lines("gid($E)"), needing("generic"))},
 
 	{name: "name-compared-with-it", place: with(lines("y < $E"), both(using("y"), yielding("Bool")))},
-	{name: "compared-with-a-constructor", place: with(lines("$E > $T(3)"), yielding("Bool"))},
+	{name: "compared-with-a-constructor", place: func(t scalar, e, twin, tag string) placed {
+		if !t.constructible() {
+			// `int(3)` and `uint(3)` have no C
+			// (docs/notes/v1-roadmap-2026-11.md section 6, Q4).
+			return placed{}
+		}
+		return placed{lines: []string{e + " > " + t.name + "(3)"}, result: "Bool"}
+	}},
 	{name: "compared-with-a-literal", place: with(lines("$E > 3"), yielding("Bool"))},
 	{name: "plus-a-name", place: with(lines("$E + y"), using("y"))},
 	{name: "name-plus-it", place: with(lines("y + $E"), using("y"))},
@@ -728,6 +735,11 @@ func integerRows() []Row {
 							continue
 						}
 						if s.special() && !specialOperands[k.name] {
+							continue
+						}
+						if p.name == "asserted" && len(k.top) != 0 {
+							// The assertion states the operator twice, and
+							// an operand that writes is not the same twice.
 							continue
 						}
 						if k.traps && (!stops(t, p) || !s.core) {
@@ -1096,6 +1108,11 @@ func boolRows() []Row {
 					}
 					if p.name == "function-with-a-type-parameter-named-Bool" && !strings.ContainsAny(strings.Join(k.params, " "), "bcd") {
 						// Nothing but a Bool parameter instantiates it.
+						continue
+					}
+					if p.name == "asserted" && len(k.top) != 0 {
+						// The assertion states the operator twice, and an
+						// operand that writes is not the same twice.
 						continue
 					}
 					// An operand that names no integer is one row, at u8.
