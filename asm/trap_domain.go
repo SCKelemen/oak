@@ -930,6 +930,7 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
 	never := machineTrap.kind == termConst && machineTrap.value&1 == 0
 	proof := sourceTrapProof{source: machineTrap, splitDisjunctions: true, work: &trapWork{limit: trapWorkLimit}}
+	chain := newGuardChain()
 	missed := notTerm(machineTrap)
 	for k, trap := range source.traps {
 		trap = truncate(trap, 1)
@@ -944,7 +945,7 @@ func oakTrapsCovered(fn *Function, source *oakLowering, machineTrap *term) (stri
 				}
 				continue
 			}
-			if guardChainCovers(lifted, machineTrap) {
+			if chain.covers(lifted, machineTrap) {
 				if trace {
 					fmt.Fprintf(os.Stderr, "verify %s: source trap %d covered along the machine's guard chain\n", fn.Name, k)
 				}
@@ -1490,9 +1491,56 @@ func splitTrapFacts(facts []*term, spell func(*term) *term) []*term {
 // itself holds. Only the identity of terms and the negation of a
 // comparison are used.
 func guardChainCovers(path, machineTrap *term) bool {
-	table, boolean := newCanonicalTable(), map[*term]bool{}
-	normalize := func(t *term) *term { return respell(canonicalMemo(truncate(t, 1), table, boolean)) }
-	facts := newTrapFacts(conjunctsOf(normalize(path)))
+	return newGuardChain().covers(path, machineTrap)
+}
+
+// guardChain holds what guardChainCovers reads of a machine trap between
+// the paths it is asked about: the ends' conjuncts, normalized, and the
+// tables they were normalized over. A body's source traps are each asked
+// against the one machine trap (oakTrapsCovered), and normalizing its ends
+// again for each was the ends' size once for every source trap. The
+// normal form is a function of the term alone, so the ends read once are
+// the ends read each time.
+type guardChain struct {
+	table   *canonicalTable
+	boolean map[*term]bool
+	spelled map[*term]*term
+	ends    map[*term][][]*term
+	over    map[*term]bool
+}
+
+func newGuardChain() *guardChain {
+	return &guardChain{table: newCanonicalTable(), boolean: map[*term]bool{}, spelled: map[*term]*term{}, ends: map[*term][][]*term{}, over: map[*term]bool{}}
+}
+
+func (g *guardChain) normalize(t *term) *term {
+	return respellIn(canonicalMemo(g.table.bitOf(t), g.table, g.boolean), g.spelled)
+}
+
+// endsOf is the machine trap's ends, each the normalized conjuncts of one
+// disjunct; it reports false when there are more than sourceTrapPathLimit.
+func (g *guardChain) endsOf(machineTrap *term) ([][]*term, bool) {
+	if ends, seen := g.ends[machineTrap]; seen {
+		return ends, !g.over[machineTrap]
+	}
+	var ends [][]*term
+	for _, end := range disjunctsOf(truncate(machineTrap, 1)) {
+		var parts []*term
+		for _, part := range conjunctsOf(end) {
+			parts = append(parts, g.normalize(part))
+		}
+		ends = append(ends, parts)
+		if len(ends) > sourceTrapPathLimit {
+			g.ends[machineTrap], g.over[machineTrap] = nil, true
+			return nil, false
+		}
+	}
+	g.ends[machineTrap] = ends
+	return ends, true
+}
+
+func (g *guardChain) covers(path, machineTrap *term) bool {
+	facts := newTrapFacts(conjunctsOf(g.normalize(path)))
 	if facts.contradictory() {
 		return true
 	}
@@ -1500,18 +1548,17 @@ func guardChainCovers(path, machineTrap *term) bool {
 		parts []*term
 		ids   []int
 	}
-	var ends []guardEnd
-	for _, end := range disjunctsOf(truncate(machineTrap, 1)) {
-		var e guardEnd
-		for _, part := range conjunctsOf(end) {
-			part = normalize(part)
-			e.parts = append(e.parts, part)
+	read, within := g.endsOf(machineTrap)
+	if !within {
+		return false
+	}
+	ends := make([]guardEnd, 0, len(read))
+	for _, parts := range read {
+		e := guardEnd{parts: parts}
+		for _, part := range parts {
 			e.ids = append(e.ids, facts.predicate(part))
 		}
 		ends = append(ends, e)
-		if len(ends) > sourceTrapPathLimit {
-			return false
-		}
 	}
 	negates := func(a, b *term) bool {
 		if a.kind == termBinary && a.op == "xor" && a.right.kind == termConst && a.right.value == 1 && facts.predicate(a.left) == facts.predicate(b) {
@@ -1652,9 +1699,42 @@ type sourceTrapProof struct {
 	// path's nodes and the source's, each time); nil is unlimited.
 	work        *trapWork
 	sourceNodes int
+	// canon is the one canonical table of the proof's paths: the ends of
+	// a scope share the terms of the body before them, and a table for
+	// each path, and one more for each fact of it, normalized that shared
+	// part once for every fact of every end (a body of n conditionals
+	// with a return has that many ends of that many facts each).
+	// canonicalMemo is a function of its term alone, so one table gives
+	// the terms a table for each gave.
+	canon     *canonicalTable
+	canonBool map[*term]bool
+	spelled   map[*term]*term
+	// whole reads a path without splitting on its conditionals (onPath).
+	whole bool
 }
 
+// respell is respellIn over the proof's memo.
+func (p *sourceTrapProof) respell(t *term) *term { return respellIn(t, p.spelled) }
+
+// onPath reports whether the source trap holds on the path. The path is
+// read whole first, its open conditionals as facts like any other, and
+// case by case on them (walk) only where that does not prove it: a
+// conditional the trap does not turn on (`not (has > 0 and x == 0)`, one
+// for each guarded return the path passed) doubled the cases of every end
+// to the limit, 255 walks an end where the first proves it.
 func (p *sourceTrapProof) onPath(path *term, depth int) bool {
+	if depth == 0 {
+		p.whole = true
+		proven := p.walk(path, 0)
+		p.whole = false
+		if proven {
+			return true
+		}
+	}
+	return p.walk(path, depth)
+}
+
+func (p *sourceTrapProof) walk(path *term, depth int) bool {
 	if depth == 0 {
 		p.pathsLeft = sourceTrapPathLimit
 	}
@@ -1673,15 +1753,18 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 	// Respelled before pruning: the machine's index masks and the Oak
 	// side's meet only once both are in the one spelling, and the facts
 	// are read from the respelled path.
-	cmemo, cbool := newCanonicalTable(), map[*term]bool{}
-	path = respell(canonicalMemo(truncate(path, 1), cmemo, cbool))
+	if p.canon == nil {
+		p.canon, p.canonBool, p.spelled = newCanonicalTable(), map[*term]bool{}, map[*term]*term{}
+	}
+	cmemo, cbool := p.canon, p.canonBool
+	path = p.respell(canonicalMemo(cmemo.bitOf(path), cmemo, cbool))
 	oak := p.normalized[depth]
 	if oak == nil {
 		input := p.source
 		if depth > 0 {
 			input = p.normalized[depth-1]
 		}
-		oak = respell(canonicalMemo(truncate(input, 1), cmemo, cbool))
+		oak = p.respell(canonicalMemo(cmemo.bitOf(input), cmemo, cbool))
 		p.normalized[depth] = oak
 	}
 	// Each conjunct of the path is settled by the others (a call
@@ -1702,8 +1785,8 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 			if !p.work.charge(inner) {
 				return false
 			}
-			facts[i] = respell(canonicalMemo(notTerm(truncate(inner.left, 1)), cmemo, cbool))
-			facts = append(facts, respell(canonicalMemo(notTerm(truncate(inner.right, 1)), cmemo, cbool)))
+			facts[i] = p.respell(canonicalMemo(notTerm(truncate(inner.left, 1)), cmemo, cbool))
+			facts = append(facts, p.respell(canonicalMemo(notTerm(truncate(inner.right, 1)), cmemo, cbool)))
 			i-- // the replacement may itself be a negated disjunction
 		}
 		facts = conjunctsOf(conjoinAll(facts))
@@ -1722,17 +1805,17 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 		if !p.work.charge(facts[i]) {
 			return false
 		}
-		facts[i] = respell(canonicalMemo(truncate(newTrapFacts(others).settle(facts[i]), 1), cmemo, cbool))
+		facts[i] = p.respell(canonicalMemo(truncate(newTrapFacts(others).settle(facts[i]), 1), cmemo, cbool))
 	}
 	facts = conjunctsOf(conjoinAll(facts))
 	for i, fact := range facts {
-		if fact.kind == termIte && depth < sourceTrapSplitDepth {
+		if fact.kind == termIte && depth < sourceTrapSplitDepth && !p.whole {
 			rest := make([]*term, 0, len(facts))
 			rest = append(rest, facts[:i]...)
 			rest = append(rest, facts[i+1:]...)
 			taken := append(append([]*term{}, rest...), truncate(fact.cond, 1), truncate(fact.left, 1))
 			skipped := append(append([]*term{}, rest...), notTerm(truncate(fact.cond, 1)), truncate(fact.right, 1))
-			return p.onPath(conjoinAll(taken), depth+1) && p.onPath(conjoinAll(skipped), depth+1)
+			return p.walk(conjoinAll(taken), depth+1) && p.walk(conjoinAll(skipped), depth+1)
 		}
 	}
 	for i, fact := range facts {
@@ -1748,7 +1831,7 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 			}
 		}
 		if others != nil {
-			facts[i] = respell(canonicalMemo(truncate(pruneUnderFacts(others, []*term{fact})[0], 1), cmemo, cbool))
+			facts[i] = p.respell(canonicalMemo(truncate(pruneUnderFactsIn(others, []*term{fact}, cmemo, cbool)[0], 1), cmemo, cbool))
 		}
 	}
 	path = facts[0]
@@ -1768,11 +1851,11 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 	if known.contradictory() {
 		return true
 	}
-	pruned := pruneUnderFacts(path, []*term{oak})[0]
+	pruned := pruneUnderFactsIn(path, []*term{oak}, cmemo, cbool)[0]
 	// The pruner's match is bounded by sameTermBudget. Use full structural
 	// identity for conditionals whose page-table indices exceed that limit.
-	settled := known.settle(respell(canonicalMemo(truncate(pruned, 1), cmemo, cbool)))
-	traps := disjunctsOf(respell(canonicalMemo(truncate(settled, 1), cmemo, cbool)))
+	settled := known.settle(p.respell(canonicalMemo(cmemo.bitOf(pruned), cmemo, cbool)))
+	traps := disjunctsOf(p.respell(canonicalMemo(cmemo.bitOf(settled), cmemo, cbool)))
 	// A source trap is a conjunction (its guards and the bound); it holds
 	// on the path when each conjunct does.
 	for _, trap := range traps {
@@ -1801,7 +1884,7 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 		alternative := append([]*term{}, facts...)
 		for _, part := range parts {
 			alternative[i] = truncate(part, 1)
-			if !p.onPath(conjoinAll(alternative), depth+1) {
+			if !p.walk(conjoinAll(alternative), depth+1) {
 				return false
 			}
 		}
