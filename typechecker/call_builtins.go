@@ -223,7 +223,11 @@ func (tc *TypeChecker) refuseBuiltinWithoutLowering(name string, call *ast.Invoc
 	case "string":
 		d.AddHelp("write the string itself: the constructor of a string returns its argument")
 	default:
-		d.AddHelp("construct a type of a stated width, " + tc.FixedWidthName(name) + " on this target, and annotate the binding with " + name + " where the machine-sized type is meant")
+		// Both forms are ones every lane builds; a value of a stated
+		// width does not flow into a binding of the machine-sized type,
+		// so the help does not say to annotate one with it.
+		fixed := tc.FixedWidthName(name)
+		d.AddHelp("a literal takes the type from an annotation, `n: " + name + " = 5`; a value of a stated width, " + fixed + " on this target, is constructed on every lane by " + fixed + "(...)")
 	}
 	tc.noteCompiledLaneRefusal(d)
 	tc.diagnostics.AddDiagnostic(d)
