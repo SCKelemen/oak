@@ -56,9 +56,17 @@ func TestRowsAreDistinct(t *testing.T) {
 func TestProgramStatesBothFunctions(t *testing.T) {
 	for _, row := range CoreRows() {
 		source := row.Program()
-		for _, want := range []string{"\nsub1: (", "\ntwin1: (", "\npub a1: (", "\nt1: theorem () { a1(", "\nmain: (): i32 {\n  r: i32 = 42\n", "// " + row.Name + "\n"} {
+		for _, want := range []string{"\npub a1: (", "\nt1: theorem () { a1(", "\nmain: (): i32 {\n  r: i32 = 42\n", "// " + row.Name + "\n"} {
 			if !strings.Contains("\n"+source, want) {
 				t.Fatalf("%s: the program lacks %q:\n%s", row.Name, want, source)
+			}
+		}
+		// The subject is a function, or a generic one over a parameter
+		// that is spelled like a builtin type; the twin of a row that
+		// stops is its subject under another name.
+		for _, function := range []string{"sub1", "twin1"} {
+			if !strings.Contains("\n"+source, "\n"+function+": (") && !strings.Contains("\n"+source, "\n"+function+"[") {
+				t.Fatalf("%s: the program lacks %s:\n%s", row.Name, function, source)
 			}
 		}
 		if strings.ContainsAny(source, "$§") {

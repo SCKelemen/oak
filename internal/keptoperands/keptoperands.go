@@ -92,6 +92,10 @@ type body struct {
 	top   []string
 	// before are statements that stand first in the function.
 	before []string
+	// generic is the name of the function's type parameter where the
+	// function is generic: its first parameter, g, has that type, and
+	// the type the row's functions are called at instantiates it.
+	generic string
 }
 
 // scalar is a type of the table.
@@ -147,6 +151,8 @@ func shared(name string) string {
 		return fmt.Sprintf("S_%s: type = %s where value < 4", typ, typ)
 	case "record":
 		return fmt.Sprintf("P_%s: type = struct { v: %s }", typ, typ)
+	case "above":
+		return fmt.Sprintf("B_%s: type = %s where value > 5", typ, typ)
 	case "id":
 		return fmt.Sprintf("id_%s: (v: %s): %s = v", typ, typ, typ)
 	case "keep":
@@ -424,6 +430,16 @@ type spelling struct {
 	// machine-sized type of the operator's width. The checker reads the
 	// call as the constructor all the same.
 	local bool
+	// instance says that the subject is a generic function whose type
+	// parameter is spelled like a builtin type, the name the operand is
+	// constructed with: inside the function the name is the parameter
+	// (docs/spec/20-types.md section 11.2), and the operand is the
+	// conversion to whatever instantiates it. The instance is "type", the
+	// operator's type; "namesake", the builtin type the parameter is
+	// spelled like; "refinement", a refinement of the operator's type
+	// with the zero and the one inside its predicate; or "outside", one
+	// with them outside it, whose construction traps.
+	instance string
 }
 
 var spellings = []spelling{
@@ -439,6 +455,10 @@ var spellings = []spelling{
 	{name: "refinement-of-a-type-name", of: fixedWidthNarrow, refinement: "inside"},
 	{name: "refinement-of-a-type-name-outside-its-predicate", of: fixedWidthNarrow, refinement: "outside"},
 	{name: "constructor-under-a-local-of-its-name", of: func(t scalar) string { return t.platform }, local: true},
+	{name: "type-parameter-of-a-type-name-at-the-type", of: fixedWidthNarrow, instance: "type"},
+	{name: "type-parameter-of-a-type-name-at-its-namesake", of: fixedWidthNarrow, instance: "namesake"},
+	{name: "type-parameter-of-a-type-name-at-a-refinement", of: fixedWidthNarrow, instance: "refinement"},
+	{name: "type-parameter-of-a-type-name-at-a-refinement-outside-its-predicate", of: fixedWidthNarrow, instance: "outside"},
 }
 
 // fixedWidthNarrow is the narrower type of a fixed-width type, whose name
@@ -453,7 +473,11 @@ func fixedWidthNarrow(t scalar) string {
 // special reports a spelling under which the removed operand is no plain
 // constant. It is crossed with every identity, over a name and a literal,
 // where the operator is bound and where it is the function's value.
-func (s spelling) special() bool { return s.refinement != "" || s.local }
+func (s spelling) special() bool { return s.refinement != "" || s.local || s.instance != "" }
+
+// stopping reports a spelling under which the removed operand stops the
+// program: a construction outside its refinement's predicate.
+func (s spelling) stopping() bool { return s.refinement == "outside" || s.instance == "outside" }
 
 var (
 	specialOperands  = map[string]bool{"name": true, "literal": true}
@@ -696,7 +720,7 @@ func integerRows() []Row {
 					if s.special() && !specialPositions[p.name] {
 						continue
 					}
-					if s.refinement == "outside" && !stops(t, p) {
+					if s.stopping() && !stops(t, p) {
 						continue
 					}
 					for _, k := range integerOperands {
@@ -735,7 +759,7 @@ func (row Row) short() bool {
 	}
 	switch row.Pass {
 	case "integer":
-		if strings.Contains(row.Form, "refinement-of-a-type-name") {
+		if strings.Contains(row.Form, "refinement-of-a-type-name") || strings.Contains(row.Form, "type-parameter-of-a-type-name") {
 			// One identity with a zero that is no constant, on each side.
 			return row.Rule == "add-zero" && row.Position == "result"
 		}
@@ -766,7 +790,7 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 	// removed operand has: the type it is written at, or the operator's
 	// where it is the construction of a refinement of that type.
 	twinOf := of
-	if s.refinement != "" {
+	if s.refinement != "" || s.instance != "" {
 		twinOf = t.name
 	}
 	removed, twinRemoved := "0", "z_"+twinOf
@@ -798,7 +822,7 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 	row := Row{
 		Pass: "integer", Rule: f.rule, Form: f.name + "-" + s.name, Kept: k.name, Position: p.name, Type: t.name,
 		result: placedSubject.result,
-		Traps:  k.traps || s.refinement == "outside",
+		Traps:  k.traps || s.stopping(),
 	}
 	if row.result == "" {
 		row.result = t.name
@@ -823,6 +847,25 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 	case s.refinement != "":
 		row.Group = s.refinement + ":" + of + ":" + t.name
 		row.needs = append(row.needs, row.Group)
+	case s.instance != "":
+		// The subject is generic over a parameter spelled like the
+		// builtin type the operand is constructed with, and the row's
+		// functions are called at the instance: the first parameter of
+		// each is of the instance's type, and of the parameter's in the
+		// subject.
+		instance := param{"g", t.name, "0", "0"}
+		switch s.instance {
+		case "namesake":
+			instance = param{"g", of, "1", "1"}
+		case "refinement":
+			instance = param{"g", "S_" + t.name, "3", "3"}
+			row.needs = append(row.needs, "refined:"+t.name)
+		case "outside":
+			instance = param{"g", "B_" + t.name, "9", "9"}
+			row.needs = append(row.needs, "above:"+t.name)
+		}
+		row.params = append([]param{instance}, row.params...)
+		row.subject.generic = of
 	case s.local:
 		// A group of their own: the lanes are known not to agree on these
 		// rows (the compiled lanes call the local where no rewrite removes
@@ -860,6 +903,7 @@ func (b body) under(function, helper string) body {
 	for _, line := range b.lines {
 		out.lines = append(out.lines, own.Replace(line))
 	}
+	out.generic = b.generic
 	return out
 }
 
@@ -1023,6 +1067,12 @@ func boolRows() []Row {
 		{name: "generic-function", place: func(t scalar, e, twin, tag string) placed {
 			return placed{top: []string{"gen" + tag + "[U]: ($WPARAMS): Bool = " + e}, lines: []string{"gen" + tag + "($WARGS)"}}
 		}},
+		// A type parameter may be spelled like a builtin type, and inside
+		// the function the name is the parameter: the identity stands
+		// among operands of the parameter's type, instantiated at Bool.
+		{name: "function-with-a-type-parameter-named-Bool", place: func(t scalar, e, twin, tag string) placed {
+			return placed{top: []string{"gen" + tag + "[Bool]: ($PARAMS): Bool = " + e}, lines: []string{"gen" + tag + "($ARGS)"}}
+		}},
 		{name: "theorem", place: func(t scalar, e, twin, tag string) placed {
 			if !strings.HasPrefix(tag, "f") {
 				return placed{lines: []string{"d"}, params: []string{"d"}}
@@ -1037,6 +1087,10 @@ func boolRows() []Row {
 				for _, k := range operands {
 					kept, ok := k.text(t)
 					if !ok || p.closed && len(k.params) != 0 || k.traps && !stops(t, p) {
+						continue
+					}
+					if p.name == "function-with-a-type-parameter-named-Bool" && !strings.ContainsAny(strings.Join(k.params, " "), "bcd") {
+						// Nothing but a Bool parameter instantiates it.
 						continue
 					}
 					// An operand that names no integer is one row, at u8.
@@ -1195,6 +1249,22 @@ func inlineRows() []Row {
 			}
 			return placed{lines: []string{"q := " + t.name + "(0) + " + e, "q + 10"}}
 		}},
+		// The call stands in a generic function whose type parameter is
+		// spelled like the type of the helper's parameter and of its
+		// result, instantiated at the narrower type: inside it the name
+		// is the parameter, and a conversion written there by its
+		// spelling would be a conversion to the narrower type.
+		{name: "function-with-a-type-parameter-named-like-the-type", closed: true, place: func(t scalar, e, twin, tag string) placed {
+			if t.narrow == "" || !t.constructible() {
+				return placed{}
+			}
+			return placed{
+				top:    []string{"gen" + tag + "[" + t.name + "]: (w: " + t.name + "): Bool = " + e + " > 3"},
+				lines:  []string{"gen" + tag + "(z_" + t.narrow + ")"},
+				needs:  []string{"zero:" + t.narrow},
+				result: "Bool",
+			}
+		}},
 	}
 	var rows []Row
 	cross := func(types []scalar, helpers []helper, positions []position) {
@@ -1202,7 +1272,7 @@ func inlineRows() []Row {
 			for _, h := range helpers {
 				for _, p := range positions {
 					declared, ok := h.declare(t, "h§")
-					if !ok {
+					if !ok || p.closed && len(h.params) != 0 {
 						continue
 					}
 					exported, _ := h.declare(t, "H§")
@@ -1220,8 +1290,8 @@ func inlineRows() []Row {
 					for _, need := range append(append([]string{}, h.needs...), placedSubject.needs...) {
 						row.needs = append(row.needs, qualify(need, t))
 					}
-					row.subject = body{lines: placedSubject.lines, top: []string{declared}}
-					row.twin = body{lines: placedTwin.lines, top: []string{"pub " + exported}}
+					row.subject = body{lines: placedSubject.lines, top: append([]string{declared}, placedSubject.top...)}
+					row.twin = body{lines: placedTwin.lines, top: append([]string{"pub " + exported}, placedTwin.top...)}
 					row.name()
 					rows = append(rows, row)
 				}
@@ -1361,11 +1431,17 @@ func Source(rows []Row) string {
 				}
 				body[i] = fill(line)
 			}
+			head, own := name+number, params
+			if b.generic != "" {
+				// The first parameter is of the function's type parameter.
+				head += "[" + b.generic + "]"
+				own = strings.Join(append([]string{row.params[0].name + ": " + b.generic}, signature[1:]...), ", ")
+			}
 			if len(body) == 1 {
-				fmt.Fprintf(&out, "%s%s: (%s): %s = %s\n", name, number, params, row.result, body[0])
+				fmt.Fprintf(&out, "%s: (%s): %s = %s\n", head, own, row.result, body[0])
 				return
 			}
-			fmt.Fprintf(&out, "%s%s: (%s): %s {\n", name, number, params, row.result)
+			fmt.Fprintf(&out, "%s: (%s): %s {\n", head, own, row.result)
 			for _, line := range body {
 				out.WriteString("  ")
 				out.WriteString(line)
