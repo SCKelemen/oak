@@ -142,9 +142,9 @@ func TestAnArmTheMatchRulesOutIsChecked(t *testing.T) {
 }
 
 // armTheWarningMisnames is a function whose inner match has an arm the
-// analysis rules out and that runs: the scrutinee is assigned after the
-// enclosing arm narrowed it. checkedArm is the same body in an arm the
-// analysis keeps.
+// analysis ruled out while the narrowing was kept across an assignment,
+// and that runs: the scrutinee is assigned after the enclosing arm
+// matched it. checkedArm is the same body in the enclosing arm.
 const (
 	armTheWarningMisnames = `Opt: type = None | Some: u32
 f: (seed: Opt, a: PARAMETER, b: PARAMETER): PARAMETER {
@@ -166,10 +166,11 @@ main: (): i32 = i32(u8_trunc_u32(RESULT))
 )
 
 // TestAnArmTheWarningMisnamesRunsAsChecked holds the operators of an arm
-// that the analysis rules out and that runs all the same to what they
-// are in an arm it keeps. The narrowing of a scrutinee survives an
-// assignment to it, so the arm for the constructor that was assigned is
-// reported as impossible and is the one taken. Left unread, its division
+// that the analysis ruled out and that ran all the same to what they are
+// in an arm it keeps. The narrowing of a scrutinee survived an assignment
+// to it (narrowing_test.go), so the arm for the constructor that was
+// assigned was reported as impossible and was the one taken. Left unread,
+// its division
 // was C's: with a zero divisor the program gave 0 at one optimization
 // level, 1 at the others and a trap natively, and a sanitized build
 // reported undefined behavior, where the checked division traps.
