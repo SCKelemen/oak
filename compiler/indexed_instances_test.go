@@ -1113,18 +1113,25 @@ main: (): i32 {
 // another payload than the instance's arguments give in the declaration's
 // order is one whose layout is another since instances are laid out by
 // their results (docs/spec/90-backend.md section 5c). Among the programs
-// of the regression suites those are in the cases of D55 and in the four
-// cases of D54 that stated the compiled lanes' refusal of such an
+// of the repository, the standard library, the examples, the models in
+// Oak and the regression suites, those are in the cases of D55 and in the
+// four cases of D54 that stated the compiled lanes' refusal of such an
 // instance: no program that a compiled lane built before has one, so no
 // layout that existed moved.
 func TestLayoutsOfTheCorpusThatMoved(t *testing.T) {
-	root := filepath.Join("..", "regressions")
+	root := ".."
 	var paths []string
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() || !strings.HasSuffix(path, ".oak") {
+		if entry.IsDir() {
+			if name := entry.Name(); path != root && strings.HasPrefix(name, ".") {
+				return filepath.SkipDir // a checkout's own directories hold no program of the tree
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".oak") {
 			return nil
 		}
 		text, err := os.ReadFile(path)
