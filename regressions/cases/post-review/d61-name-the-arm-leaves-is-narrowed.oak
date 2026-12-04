@@ -1,0 +1,33 @@
+// Inside a constructor arm the name a match inspects is that constructor
+// (docs/spec/30-adts-patterns.md section 8): where the body assigns
+// another name, reads this one and compares it, a match on it needs the
+// one arm, and the program exits 42. Written with the change that ends
+// the narrowing where the body may change the name, which must leave
+// this one.
+// finding: library-language-requests-2026-11 D61
+// roadmap: A9
+// probe: fixes/probes/batch10/narrowing-ends-at-an-assignment/ways/w15-comparison-after-the-assignment.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is
+// prove: refuted|open is_not
+Opt: type = None | Some: u32
+
+same: (x: Opt): Opt = x
+
+f: (seed: Opt): u32 {
+  o: Opt = seed
+  other: Opt = .None
+  o ? .Some(k) => {
+    other = same(o)
+    o == .None ? u32(1) | (o ? .Some(j) => j + 2)
+  } | .None => u32(7)
+}
+
+is: theorem () { f(.Some(40)) == 42 && f(.None) == 7 }
+
+is_not: theorem () { f(.Some(40)) == 1 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))

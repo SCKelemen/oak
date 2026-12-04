@@ -1,0 +1,30 @@
+// A generic function's type parameter is the parameter in its signature,
+// whatever it is spelled like: `Box[int]` in the signature below applies the
+// record to the parameter, as `Box[T]` would, and is no instance at the
+// machine word. Found after the review: the signature was read with the
+// builtin types asked first, the record was instantiated at `int`, which has
+// no layout, and the function was refused (OAK-R0305) where the same text
+// with another name builds.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/rows-u8 and tables/vet-int.json, function-record-of-the-parameter
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_300
+// prove: refuted|open is_44
+Box[Q]: type = struct { v: Q }
+
+wrap[int]: (x: int): Box[int] = Box { v: x }
+
+probe: (): u16 {
+  b: Box[u16] = wrap(u16(300))
+  b.v
+}
+
+is_300: theorem () { probe() == u16(300) }
+
+is_44: theorem () { probe() == u16(44) }
+
+main: (): i32 = probe() == u16(300) ? 42 | 1

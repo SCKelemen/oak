@@ -1,0 +1,28 @@
+// A sum of an `i32` and an `int` is an `i32`, so a binding inferred from
+// `i32(0) + n` with `n: int` is an `i32` and goes where an `i32` is
+// expected. Found after the review: `oak vet` accepted the program and
+// `oak build`, `oak build --native` and `oak run` said `optimizer failed:
+// expected type i32, got int`. The rewrite that removes identity operators
+// compared the widths of the operator and of the operand it keeps, and
+// left `q := n`, an `int`.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/h1b-i32-beside-int-zero.oak
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/r8-int-inferred-generic.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_fixed
+take: (v: i32): i32 = v
+
+later[U]: (a: U, b: U): U = b
+
+fixed: (n: int): i32 {
+  q := i32(0) + n
+  take(q) + later(i32(1) * n, i32(2))
+}
+
+is_fixed: theorem () { fixed(40) == i32(42) }
+
+main: (): i32 = fixed(40)

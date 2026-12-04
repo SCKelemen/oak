@@ -1,0 +1,47 @@
+// A bare list literal in the body of a function literal takes the shape
+// its checked type spells, as it does in the body of a function
+// (docs/spec/90-backend.md section 6a): a view of its own storage where
+// no context types it. Found after the review: the lowering did not
+// enter a literal's body, so the literal had no shape and the C backend
+// wrote the brace initializer of an owned array wherever it stood: for a
+// local it declared `i32`, and in the middle of an expression. `oak vet`
+// accepted and every build stopped in the C compiler, where the same
+// body in a function builds.
+// finding: library-language-requests-2026-11 D63
+// roadmap: A13
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/list-local__local.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/list-operand__local.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/record-field__local.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+Pair: type = struct { a: i64, b: i64 }
+
+bound: (seed: i64): i64 {
+  g := fn(q: i64): i64 {
+    a := [q, q]
+    a[1] + 1
+  }
+  g(seed)
+}
+
+operand: (seed: i64): i64 {
+  g := fn(q: i64): i64 {
+    [q, q][1] + i64(len([q, q])) - 1
+  }
+  g(seed)
+}
+
+field: (seed: i64): i64 {
+  g := fn(q: i64): i64 {
+    p := Pair { a: [q, q][1], b: 1 }
+    p.a + p.b
+  }
+  g(seed)
+}
+
+gives: theorem () { bound(13) == 14 && operand(13) == 14 && field(13) == 14 }
+
+main: (): i32 = i32_trunc_i64(bound(13) + operand(13) + field(13))

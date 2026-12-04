@@ -1,0 +1,16 @@
+// The type of an arm that is ruled out stays out of the join of its
+// match, and the lanes write the arm's value where the match's value
+// goes: the body is held to the type of the match
+// (docs/spec/35-pattern-analysis.md section 7.1). A u64 for a u32 is the
+// mismatch it is in any arm. Found after the review: the checker left the
+// body unread, the program was accepted and built, and C cut the value to
+// 32 bits.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/generated/wider.narrowed.oak
+// frontend: reject OAK-T1101
+Opt: type = None | Some: u32
+
+f: (o: Opt, k: u32): u32 = o ? .Some(i) => (o ? .Some(j) => j + 2 | .None => u64(k)) | .None => u32(7)
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40), 40)))

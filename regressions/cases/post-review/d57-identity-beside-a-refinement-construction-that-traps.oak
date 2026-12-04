@@ -1,0 +1,24 @@
+// The construction of a refinement traps outside its predicate
+// (docs/spec/20-types.md section 12), and a program may name a refinement
+// like a builtin type: under `u8: type = u16 where value > 5`, `u8(0)` is
+// that construction, and `x + u8(0)` stops the program. Found after the
+// review: `oak vet` accepted the program, and `oak build` at every
+// level, `oak build --native` and `oak run` built a program that exits
+// with 42, while `oak prove --solver go` said that the body traps. The
+// rewrite that removes identity operators knew the conversion of a zero
+// by the spelling of its callee, and removed the operand with its trap.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/findings/F1-identity-removes-a-refinement-construction.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// native: trap
+// prove: refuted|open is_x
+u8: type = u16 where value > 5
+
+same: (x: u16): u16 = x + u8(0)
+
+is_x: theorem () { same(42) == u16(42) }
+
+main: (): i32 = same(42) == u16(42) ? 42 | 7

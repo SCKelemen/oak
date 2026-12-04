@@ -1052,6 +1052,42 @@ with the first element. The C compiler refuses that for most elements and
 takes a constant zero for a null pointer: `a := [u8(0), u8(7)]` built, and
 `a` was an empty view.
 
+**Every body.** The lowering writes these for every body of the program,
+and the body of a function literal is one. A backend lifts a literal to a
+function of the program (§9), and that function's body is the literal's
+as the lowering left it: its locals annotated, its list literals shaped,
+and an index, a slice bound and the index of a store that is wider than
+64 bits saturated before the sequence helper takes it (§8), as in the
+body of a function.
+
+The lowering used to pass a literal through as it was written, so nothing
+it does for a body was done for a literal's. A local whose type is
+inferred there had no annotation and was declared `i32`, a backend's
+default for a binding without one. With
+`g := fn(q: i64): i64 { r := q; r + 1 }` the C was `i32 r = q;`:
+`g(4294967337)` was 42 in every build, where `oak prove` in both modes
+decides that it is 4294967338. An unsigned value at or above 2^31 was
+compared as a negative one, a float lost its fraction, a 128-bit value
+its high bits, and a local of a sum type, an array or a string stopped the
+C compiler. A bare list literal was written as a brace initializer, and a
+slice as a comment, which stopped it too. An index of 2^64 + 1 read
+element 1, and a store through it wrote element 1, where the same body in
+a function traps.
+
+A literal that captures a local did not show any of this: the compiler
+makes a function of such a literal before the lowering runs
+(`60-effects-allocation.md` §11). By the time the lowering runs every
+other construct that holds a body is a function of the program or a
+statement the lowering has a case for: a method, a function of a module,
+an instance of a generic function, a kernel in its host form
+(`56-kernels.md` §2a), the setup, the threads and the check of a
+concurrent test (`110-testing.md`), the functions a protocol is projected
+into (`112-protocols.md`), and the statements a `defer`, an early `return`
+and a `try` are rewritten into, in a function and in a literal alike. One
+body stays as it is written: a generic function declared in a body, which
+is lowered as its instances and which no lane emits (`20-types.md`
+§11.2).
+
 Two bindings carry no annotation into a backend:
 
 - A binding of type `int`, the type of an integer literal with no context
@@ -1346,6 +1382,15 @@ element in place (`a.v[ oak_lv_idx(i, N) ]`). Scalar elements use
 the private `oak_0index` macro, which checks the index once. Its
 digit-prefixed suffix keeps the C name `oak_index` available to an Oak
 function named `index`.
+
+The helpers take an index and a bound as 64-bit numbers. An index, a slice
+bound, a bound of `subslice` and the index of a store whose type is wider
+than 64 bits is saturated to the largest 64-bit number before a helper
+takes it (`u64_saturating_u128`), by the lowering, so it is out of bounds
+wherever its value is: no sequence is that long. Cut to its low 64 bits
+instead, an index of 2^64 + 1 is 1 and passes the check. The lowering
+writes the saturation in every body, a function literal's among them
+(§6a).
 
 The thing indexed, sliced, measured or stored through need not be a name.
 Where the emitter cannot read the container off the way the expression is
@@ -2162,12 +2207,18 @@ boundaries, so the expanded program computes what the calls computed.
     any depth, since each arm of a conditional is checked against what the
     conditional is checked against (`20-types.md` §3.1);
   - a statement whose value nothing reads, and the body of a unit
-    function.
+    function, where the tail has its type by itself (§16a): a name, a
+    call, an operator over one. Nothing types what nothing reads, so a
+    tail that takes its type from `R` would stand there without it: the
+    literal of `one: (): u64 = 4294967295` in `_ = one()` is an `int`
+    that `int` does not hold.
 
   In every other place the tail first initializes a typed result
   temporary `__inl<N>_r: R`, and the temporary takes the call's place: an
   operand, a declaration or an assigned name of another type, the result
-  of a function of another type, a name whose declaration states no type.
+  of a function of another type, a name whose declaration states no type,
+  and a statement whose value nothing reads where the tail takes its type
+  from `R`.
   A temporary holds a builtin scalar or a refinement of one. A result of
   another type (a record, a sum, an array, a view) stays a call where the
   place does not hold it to `R`, as an aggregate argument does; so does a
@@ -2228,8 +2279,8 @@ The first source and native rules are:
 | Transform | Admission | Validation | Observable effect |
 | --- | --- | --- | --- |
 | `source.inline.leaf.v1` | the private-leaf, effect, evaluation-order, and borrow-shape decision above | the executable-oriented program passes ordinary checking | the call is beta-reduced; caller extent facts can remove checks in the helper body |
-| `source.canonical.bool.v1` | a built-in Bool identity after type checking and monomorphization; every non-literal operand remains exactly once, and no literal token is mutated | a fresh checker accepts the changed monomorphic program; the original specializing checker retains fact authority | double negation, `&&`/`\|\|` identities, and identity Bool comparisons are absent for every backend; literal negation waits for typed OptIR |
-| `source.canonical.integer.v1` | a zero/one identity whose checked result and retained operand have the same exact fixed-width integer type, and whose retained operand owns that type: a name, a call, an element or a field, and what is built from those. Floats, widening expressions, and user-defined operators are excluded, and so is an identity whose retained operand takes its type from the operand that would be removed (a literal, an operator between literals, a complement of one, a conditional or a block of them: `25-type-inference.md` §3a); the non-literal operand remains exactly once | the same cloned post-specialization recheck | redundant `+ 0`, `- 0`, `* 1`, `/ 1`, `\| 0`, `^ 0`, and shifts by zero are absent for every backend |
+| `source.canonical.bool.v1` | a built-in Bool identity after type checking and monomorphization whose retained operand has the operator's type by itself (§16a); every non-literal operand remains exactly once, and no literal token is mutated | a fresh checker accepts the changed monomorphic program and gives every scalar expression of a rewritten declaration the type it had (§16a); the original specializing checker retains fact authority | double negation, `&&`/`\|\|` identities, and identity Bool comparisons are absent for every backend; literal negation waits for typed OptIR |
+| `source.canonical.integer.v1` | a zero/one identity at a machine integer type whose retained operand has the operator's type by itself (§16a): the checker gave the two one type, which is its identity of types and no width (an `int` beside `i32(0)` and a refined operand, which an operator reads at its base, have another), and the operand has it whatever stands around it: a name, a call, an element or a field, and what is built from those. Floats, widening expressions, and user-defined operators are excluded, and so is an identity whose retained operand takes its type from the operand that would be removed or from the operator's position (a literal, an operator between literals, a complement of one, a conditional of integers: `25-type-inference.md` §3a, `20-types.md` §3.1); the non-literal operand remains exactly once | the same cloned post-specialization recheck | redundant `+ 0`, `- 0`, `* 1`, `/ 1`, `\| 0`, `^ 0`, and shifts by zero are absent for every backend |
 | `elide-guards` | the exact accesses carry checked extent facts | the guardless assembly passes the lane seam checker and the selected body passes the native validation policy | per-access bounds guards are absent only where independently admitted |
 | `optir-emit` | a verified post-GVN/DCE/LICM CFG changed at least one operation and lies in the selector's closed vocabulary | target-neutral strict coloring or an independently verified and materialized spill plan succeeds; the selected assembly passes the seam checker and receives a proven or witnessed semantic-verifier verdict, never a trusted one | generic SSA cleanup and invariant motion affect shipping AArch64 and RV64 code |
 | `share-record-bases` | a scheduled acyclic AArch64 body repeats the same two- or three-instruction record-span element-base materialization and provides a dead declared scratch | the rewritten body passes the seam checker and receives a non-trusted whole-body verdict | later stride materializations and multiplies disappear while memory operations remain fixed |
@@ -2734,7 +2785,8 @@ Executable-oriented compilation has an explicit specialization boundary.
 The leaf inliner validates original calls and transforms the source before
 specialization. Transforms that need concrete types and values run after the
 specializing checker has produced the monomorphic program. A changed
-post-specialization program is checked again before any backend consumes it.
+post-specialization program is checked again before any backend consumes it,
+and held to the types the first check gave it (§16a).
 The specializing checker remains the authority for template ownership,
 resource, extent, and per-expression facts: a post-specialization rewrite may
 reuse those checked nodes and facts, but a fresh check cannot manufacture their
@@ -3215,6 +3267,125 @@ The `--verified` profile is the end-to-end mode: every body natively
 lowered with a proven verdict, every layer-A rewrite applied decided or
 law-backed — the layer applies nothing else, and reports the sites it
 left as written — nothing left to C.
+
+## 16a. What a rewrite of the checked program leaves
+
+Every source rewrite of a build puts a part of an expression in the place
+of the whole: the tail of a helper where its call stood, an operand where
+its operator stood. An expression has its type from the position it stands
+in as well as from what it is. A literal takes the type its position
+expects (`25-type-inference.md` §3a). A conditional or a match is checked
+arm by arm against the type its position expects and is a value of that
+type, and only without a position a value of the type its arms share
+(`20-types.md` §3.1). An operator reads a refined operand at its base
+(`20-types.md` §12) and has the type of its wider operand, and the checker
+gives an operator between an `int` and an `i32` the type `i32`. So the
+part had its type inside the whole, and the whole stood in another
+position.
+
+**The rule.** A rewrite keeps the checked type of what it leaves: the part
+that stands where the whole stood has the type the checker gave the whole,
+and it has that type, and each of its parts its own, whatever stands
+around it. And what a rewrite removes does nothing: it is a constant by
+what the checker resolved it to, and not by how it is spelled. `oak vet`
+runs no rewrite. A rewrite that does not hold the rule makes a build read
+another program than the one `oak vet` accepted.
+
+The rewrites, with what each removes and what gave a type to what it
+keeps:
+
+| Rewrite | It matches | It leaves | What typed the part | How the rule is held |
+| --- | --- | --- | --- | --- |
+| `source.inline.leaf.v1`, an argument (`compiler/inline.go`, `expand`) | `h(a)`, a call of a private leaf helper `h: (p: P): R` | `a`, where the body reads `p` | the declared type `P` of the parameter | `a` initializes a temporary declared `P`; or it is a name the caller declares `P`; or it is an integer literal and `P` a fixed-width integer, and it is written `P(a)` |
+| `source.inline.leaf.v1`, the value (`rewriteSlot`, `hoister.walkCall`) | the same call | the tail expression of `h` | the declared result `R` | the tail stands only where the place is declared `R` (a declaration annotated `R`, or given that annotation; a name declared `R` that is assigned to; the result of a function that returns `R`; a temporary declared `R`), or where nothing reads it and it has its type by itself; elsewhere the call stays |
+| `source.canonical.bool.v1` (`compiler/canonical.go`, `booleanIdentity`) | `!!x`; `x && true`, `true && x`; `x \|\| false`, `false \|\| x`; `x == true`, `true == x`; `x != false`, `false != x` | `x` | nothing: the operands of these operators are read without a position | `keepsItsType` |
+| `source.canonical.integer.v1` (`compiler/canonical_integer.go`, `integerIdentity`) | `x + 0`, `0 + x`; `x - 0`; `x * 1`, `1 * x`; `x / 1`; `x \| 0`, `0 \| x`; `x ^ 0`, `0 ^ x`; `x << 0`, `x >> 0`; the zero or the one a literal, or the constructor of a machine integer type over it | `x` | the zero or the one, where it is read first; the position of the operator, where `x` is | `keepsItsType` |
+
+The inliner runs before the check of the program the backends read, so
+what it writes is checked; it holds the rule by where it puts a tail and
+an argument, and its seams hold it to that (§9). The two passes of
+identities run after that check. They ask one question, in one place
+(`keepsItsType`, `compiler/rewritten_types.go`), before they replace an
+operator by its operand:
+
+1. The checker gave the operator and the operand one type. One type is
+   the checker's identity of types and not a width: an `int` beside
+   `i32(0)` is an operand of an `i32` sum, and a refined operand beside a
+   zero is an operand of a sum at its base.
+2. The operand has that type whatever stands around it. A name, a call
+   (a constructor and a conversion are calls), an element and a field
+   have; so have a comparison and a Boolean operator, whose operands no
+   position types; so has an arithmetic or bitwise operator whose
+   operand the checker reads first has, since that operand types the
+   other; and so has a conditional of Bools whose arms have, since a
+   Bool flows to no other type and a position that accepts one expects
+   a Bool or nothing. A literal, a sign or a complement over one, an
+   operator between literals and a conditional of integers have not: a
+   position that accepts an integer may expect any wider one of its
+   signedness.
+
+What an identity removes is a literal `true`, `false`, zero or one, or
+the builtin conversion of a zero or a one: a call the checker resolved to
+the conversion (`ast.CallIntrinsic`). A callee that is only spelled like
+a machine integer type is none. A program may name a refinement like a
+builtin type (`u8: type = u16 where value > 5`), and `u8(0)` is then the
+checked construction of the refinement, which traps outside its predicate
+(`20-types.md` §12): `x + u8(0)` stops the program on every lane, and
+until 2026-12-04 a build removed the operand and its trap. A type
+parameter may be spelled like a builtin type as well
+(`same[u8]: (x: u8): u16 = x + u8(0)`), and inside the function the name
+is the parameter (`20-types.md` §11.0b): the passes read each specialized copy, in which the
+checker resolved the call to the conversion or the construction of what
+instantiates it, so the identity is removed at `u16` and stays, and
+traps, at a refinement whose predicate excludes zero. The other operand
+is kept once, whatever it does: a division that traps, a construction
+that traps, a call that writes.
+
+The inliner knows one conversion by its spelling: it writes an integer
+literal that stands for a parameter of a fixed-width type `P` as `P(a)`.
+Where the program names a refinement `P` it does not, and the literal
+initializes a temporary declared `P`: the checker reads the name as the
+builtin type where a type is written and `P(a)` as the construction of the
+refinement, so the conversion it would write is none. It writes nothing
+inside a generic function: it expands a call that the check of the
+unchanged program resolved to a function of the package, and a call in a
+generic function is resolved in its instances.
+
+An identity that does not pass is left as the program wrote it. Nothing
+is written in its place: a conversion around the operand (`u64(5)` for
+the 5 of `u64(0) + 5`) would be a node the first checker never read, and
+that checker stays the authority for what a backend reads by position
+(§16). What the rule gives up is an identity whose operand its position
+would have taken as it is: one over a conditional of integers,
+`(c ? a | b) + 0`, where the position of the sum expects the type of `a`
+and `b` or expects nothing, and one over a refined or a machine-sized
+operand where the position is declared with the operator's type
+(`r: u16 = s + 0`). No program of the tree has either: the C emitted for
+the tree is the same, byte for byte, as it was before the rule.
+
+**The check.** The check a build makes of the rewritten program
+(§16) holds the rule from outside. It asks two things: that the checker
+accepts the rewritten program, and that every expression of a
+declaration a rewrite changed, whose type is an integer, a float or a
+Bool, has in that check the type the first check gave it. The second is
+what an acceptance alone does not show: `q := u32(0) + (c ? a | b)`
+over two `u8` names, rewritten to `q := c ? a | b`, is accepted, with
+`q` a `u8` and the `q + 200` below it a `u8` sum. A failure of either is
+the compiler's own, an internal error of the optimization phase
+(`15-diagnostics.md` §13.2), and no backend runs.
+
+The table of these rewrites is `internal/keptoperands`: for each
+identity and each way the inliner binds a parameter or seats a tail, an
+operator over an operand that its position types, that has a type of its
+own, or that has a type of its own which is not the operator's, at every
+integer type, at Bool and at the floats, in every position an operator
+stands in; an operand that stops the program or writes, which an
+identity keeps once; and a removed operand that is spelled like a
+conversion and is the construction of a refinement, or the conversion
+to a type parameter of that name. `TestNoRowOfTheRewriteTableReachesTheOptimizersFailure` holds
+that the check a build makes accepts every row `oak vet` accepts, and
+`TestWhatIsTypedAloneKeepsItsTypeInEveryPosition` holds the second
+condition to the checker by experiment.
 
 ## 17. Names a rewrite moves
 

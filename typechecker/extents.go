@@ -2387,6 +2387,10 @@ func fitsUnsignedExclusive(bound int64, bits int) bool {
 // its trailing increment under an upper bound (lowerBoundsSurviving), the
 // increment only raising it.
 func (tc *TypeChecker) enterDeclarationFacts(decl *ast.VariableDeclaration, rest []ast.Statement) {
+	// A binding that took a narrowed type from its initializer keeps it
+	// only where the rest of the block cannot change the binding
+	// (narrowing.go).
+	tc.widenBindingThatMayChange(decl, rest)
 	facts := tc.declarationFacts(decl)
 	if len(facts) == 0 {
 		return

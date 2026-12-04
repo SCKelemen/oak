@@ -181,6 +181,15 @@ it, and the check a build makes of the rewritten program refused, as
 `u64(1) * 4294967295 == u64(0) + 4294967295`, and `y := u64(0) + 5`
 followed by `y > u64(1)`.
 
+A literal is one case of a rule that holds for every rewrite of the
+checked program (`90-backend.md` §16a): a rewrite leaves a part in the
+place of the whole only where the checker gave both one type and the part
+has that type whatever stands around it. A conditional takes its type
+from its context as a literal does, arm by arm, so `u32(0) + (c ? a | b)`
+over two narrower names stays as it is written; and an operand whose type
+is not the operator's stays under its operator, a refined operand and an
+`int` beside `i32(0)` among them.
+
 Formally: literal typing is a checked coercion at elaboration time, not a
 subtyping rule. The elaborated program contains only precisely typed
 constants, so later phases (lowering, the C backend, and the machine-integer
