@@ -1,6 +1,7 @@
 package calleebinding
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,7 +46,10 @@ func TestRowsCoverEverySpellingAndKind(t *testing.T) {
 // id<TAB>expected`, and OAK_CALLEE_BINDING_WRITE the directory the programs
 // go to: a program of one row is the row's own, whose main returns what
 // the row gives, and a program of several returns how many of its rows did
-// not give the value expected of them.
+// not give the value expected of them. A row that cannot stand in one
+// program with the rows listed before it (Compatible) goes to a program
+// beside theirs, named after it, and written.tsv in the directory lists
+// the programs as they were written, in the form of the list.
 func TestWritePrograms(t *testing.T) {
 	list, dir := os.Getenv("OAK_CALLEE_BINDING_LIST"), os.Getenv("OAK_CALLEE_BINDING_WRITE")
 	if list == "" || dir == "" {
@@ -74,17 +78,22 @@ func TestWritePrograms(t *testing.T) {
 		if !known {
 			t.Fatalf("%s names the row %q, which the table lacks", list, cells[1])
 		}
-		if batches[cells[0]] == nil {
-			batches[cells[0]] = &batch{}
-			order = append(order, cells[0])
+		name := cells[0]
+		for beside := 1; ; beside++ {
+			if batches[name] == nil {
+				batches[name] = &batch{}
+				order = append(order, name)
+			}
+			if Compatible(batches[name].rows, row) {
+				break
+			}
+			name = fmt.Sprintf("%s-%d", cells[0], beside)
 		}
 		expected, _ := strconv.Atoi(cells[2])
-		b := batches[cells[0]]
-		if !Compatible(b.rows, row) {
-			t.Fatalf("%s: the row %s cannot stand in one program with the rows before it", cells[0], cells[1])
-		}
+		b := batches[name]
 		b.rows, b.expected = append(b.rows, row), append(b.expected, expected)
 	}
+	var written strings.Builder
 	for _, name := range order {
 		b := batches[name]
 		source := Program(b.rows, b.expected)
@@ -94,6 +103,12 @@ func TestWritePrograms(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name+".oak"), []byte(source), 0o644); err != nil {
 			t.Fatal(err)
 		}
+		for i, row := range b.rows {
+			fmt.Fprintf(&written, "%s\t%s\t%d\n", name, row.ID(), b.expected[i])
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "written.tsv"), []byte(written.String()), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	t.Logf("%d programs written to %s", len(order), dir)
 }
