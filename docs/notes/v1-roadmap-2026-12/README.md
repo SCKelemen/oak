@@ -407,3 +407,44 @@ In the evening of 2026-12-03:
 - **`tools-modules.md`**: a file given alone that declares a nested
   module and imports no package is refused with the fallback code,
   where the same file as a directory builds; in work.
+
+In the night of 2026-12-03:
+
+- **`language-types.md`, `backends-c.md`**: indexed sum types are
+  assessed (#1340): an instance's declaration says which variants it
+  excludes; the zero value that is an excluded variant is refused
+  (`OAK-T0303`); the payload laid out at another type is refused on
+  the compiled lanes (`OAK-T0304`), and the provers still decide a
+  false theorem over such an instance, with the layout repair in the
+  fix effort's gate (#1348); the third class waits for the
+  native-validation session's readers. Four classes more, all of
+  operators over literals: a constant initializer that the C compiler
+  evaluates (300 for 44), an operator in a body that is undefined
+  behavior in the emitted C (`7 / 0`), a narrow sum the native lane
+  folds at the outer width, and a literal past `int` under a
+  comparison. **29 of 39 classes are closed.** Safe code reaches
+  undefined behavior on the default build again; in work. Q71 (indexed
+  sum types) and Q72 (what `oak vet` and a build agree on at a
+  top-level binding) are new.
+- **`performance.md`**: the front end's cost on long generated code
+  landed (#1335): of 300 cells the ones over 4 GB go from nine to
+  three. Left: a function whose result is a sum type or a record.
+- **`backends-native.md`**: two changes of the verifier landed: a
+  store of a sum-type value through a span is decided, so the first of
+  the three programs the lane refused builds (#1347), and sixteen
+  bodies that convert a float to a narrow integer are proven where
+  they were trusted (#1346). In the gate: the reader of #1340's mark,
+  which closes the class of the refuted true theorem, and the repair
+  of the narrow sum folded at the outer width. The lane's verified
+  path doubles its work with each conditional of two paths in one
+  function, and a build of 90 does not end; no budget stops the
+  verifier there.
+- **`release.md`, `proof-lean.md`**: the gate passed over 222 tests by
+  the word `Lean` in their name from its first day, and
+  `TestLeanStdlibExtract` failed on the tip from #1306 to #1344: the
+  Lean proofs of the library's sort, search, dedup and slices were
+  about text the compiler no longer emitted. The gate runs the 222
+  with the toolchain out of reach since.
+- **`tools-modules.md`**: a file given alone takes its directory's
+  route through the compiler, so the nested module builds; in the gate
+  (#1343).
