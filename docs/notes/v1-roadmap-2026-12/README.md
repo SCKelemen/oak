@@ -498,3 +498,48 @@ In the morning of 2026-12-04:
   build and run since, and `oak test`'s liveness limit, which is
   wall time, fails under such a wait. A chain that passes every step
   but one test lands nothing.
+
+In the afternoon of 2026-12-04:
+
+- **Every inventory with a gate**: twelve classes more, found by day
+  and each run on the tip before it was written down. **35 of 55
+  classes are closed.** The stack that had not landed is in: operators
+  over literals (#1350), the layout of an indexed instance (#1348), a
+  generic function declared in a body (#1351), the follow-up of a
+  file and its directory (#1355), with a repair of the native
+  verifier's model (#1360).
+- **`language-types.md`, `language-memory.md`**: an arm of a match
+  that the checker reports unreachable was not checked, and when the
+  scrutinee was assigned in between it is the arm that runs: **safe
+  code reaches undefined behavior on the default build** (C's own
+  division, and a read of storage whose scope has ended). Every arm
+  is checked by a change for the next chain (#1359); narrowing that
+  ends where the name is assigned is in work. Q75 is new: what the
+  checker does with code it has judged cannot run.
+- **`backends-c.md`**: the C emitter complements a widened operand at
+  its own width (5 for the 64-bit value on the default build); the
+  lowering does not enter the body of a function literal (an inferred
+  64-bit local is cut to 32 bits on every build); the Metal emitter
+  and the Lean extraction read a refinement's constructor by its
+  spelling. Each has a repair written or in work.
+- **`backends-native.md`**: five classes of the lane, four found by a
+  front-end table that runs every lane: a conditional typed by its
+  first arm, an operator typed by a literal on its left, a helper
+  expanded without its result type, a refinement's value laid out as a
+  sum type (a proven unit wrong at the boundary to C), and **a
+  refinement named like a conversion, for which `--verified` built a
+  wrong program with a `proven` unit**. Four of the five have
+  repairs in the gate; the fifth is written. A unit whose type or
+  width the verifier does not know is to be left to C.
+- **`prover.md`**: **`oak prove` decides a false theorem on the
+  default path in two new classes**: its Go half reads a constructor
+  by its spelling (both engines agree), and at `u128` it applies a
+  minus at its operand's width. The half of the first that is in
+  `asm/` is repaired and in the gate; the rest is on branches of the
+  prover session, eight in all, which wait on the owner's word.
+- **`tools-cli.md`**: a session prints a large unsigned value as a
+  negative number; a small change is written.
+- **`release.md`**: a chain lost one test because a change to an
+  example had not been searched for its readers; a stack is landed
+  layer by layer, each merged to the tree the chain gated; the gate
+  builds the native case of ninety conditionals once in every chain.
