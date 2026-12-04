@@ -21,6 +21,9 @@ package typechecker
 // (adt-patterns-records F5).
 
 import (
+	"fmt"
+	"sort"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/object"
 )
@@ -187,6 +190,12 @@ func (tc *TypeChecker) markParameterNames(expr ast.Expression, parameters map[st
 				walk(t.Left)
 				walk(t.Right)
 			}
+		case *ast.RecordLiteral:
+			if t != nil {
+				for _, field := range t.FieldOrder {
+					walk(field.Value)
+				}
+			}
 		}
 	}
 	if len(parameters) != 0 {
@@ -196,6 +205,67 @@ func (tc *TypeChecker) markParameterNames(expr ast.Expression, parameters map[st
 		for _, name := range marked {
 			delete(tc.sums.parameterNames, name)
 		}
+	}
+}
+
+// builtinTypeSpellings are the names parseTypeExpression reads as a type
+// of the language without a declaration.
+var builtinTypeSpellings = map[string]bool{
+	"i8": true, "i16": true, "i32": true, "i64": true,
+	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
+	"f32": true, "f64": true, "f16": true, "bf16": true, "f8e4m3": true, "f8e5m2": true,
+	"int": true, "uint": true, "ptr": true, "uptr": true,
+	"byte": true, "rune": true, "string": true, "Bool": true, "never": true, "any": true,
+}
+
+// refuseRecordOfAmbiguousParameter refuses the application of the record
+// template name to args, written at application in a payload of the sum
+// type whose declaration is being resolved, where an argument mentions a
+// parameter of that sum type which is spelled like a type in scope
+// (docs/spec/20-types.md section 11.0b).
+//
+// A record instance is named by the spelling of its arguments, and its
+// fields are resolved from that spelling: `Box[u8]` over a parameter
+// spelled `u8` and `Box[u8]` over the byte are one instance, the byte's.
+// So the payload `Hold: Box[u8]` of `Plain[u8, B]` cannot be given the
+// parameter's meaning, and read as the byte's record it held no borrow,
+// no refinement and no function whatever the instance's argument was: a
+// function returned `Plain[[]u16, u32]` with a view of its own local in
+// the record. The declaration is refused where it stands, on the side
+// that fails closed; under another name for the parameter it is the
+// declaration it reads as. A generic sum applied to a parameter is no
+// instance until it has its arguments, and an array, a view, a span and a
+// function type have no name: those are the parameter's.
+func (tc *TypeChecker) refuseRecordOfAmbiguousParameter(application ast.Expression, name string, args []Type) {
+	if len(tc.sums.parameters) == 0 || len(tc.sums.parameterNames) == 0 {
+		return
+	}
+	parameters := make([]string, 0, len(tc.sums.parameters))
+	for parameter := range tc.sums.parameters {
+		parameters = append(parameters, parameter)
+	}
+	sort.Strings(parameters)
+	for _, parameter := range parameters {
+		what := ""
+		switch {
+		case builtinTypeSpellings[parameter]:
+			what = "the builtin type " + parameter
+		case tc.declaresTypeNamed(parameter):
+			what = "the type " + parameter + " that the program declares"
+		default:
+			continue
+		}
+		outer := tc.sums.parameters
+		tc.sums.parameters = map[string]bool{parameter: true}
+		mentioned := tc.mentionsTemplateParameter(args...)
+		tc.sums.parameters = outer
+		if !mentioned {
+			continue
+		}
+		d := tc.addTypeDiagnostic(application, CodeRedeclared, fmt.Sprintf("type parameter %s cannot be told from %s where the record %s is applied to it: a record's instance is named by the spelling of its arguments", parameter, what, name))
+		d.AddNote(fmt.Sprintf("%s over the parameter and over %s would be one instance, the one at %s, and this payload would hold what that holds whatever the argument of an instance is. The parameter alone, an array, a view, a span, a function type and a generic sum type over it are the parameter's under this name (docs/spec/20-types.md section 11.0b)", application.String(), what, what))
+		d.AddHelp(fmt.Sprintf("give the parameter %s a name that no type in scope has", parameter))
+		return
 	}
 }
 

@@ -346,3 +346,85 @@ main: (): i32 {
 		}
 	}
 }
+
+// typesOverAParameter are types a payload may write over the parameter
+// %P% of its sum type. The ones that apply a record template to it have
+// no instance of their own under a spelling that a type in scope has: a
+// record's instance is named by the spelling of its arguments, so the
+// record over the parameter and the record over that type are one
+// (typechecker/sum_instances.go, refuseRecordOfAmbiguousParameter). The
+// others are the parameter's under any name.
+var typesOverAParameter = []struct {
+	shape  string
+	record bool
+}{
+	{"%P%", false},
+	{"Opt[%P%]", false},
+	{"[]%P%", false},
+	{"[4]%P%", false},
+	{"[*]%P%", false},
+	{"(%P%) -> %P%", false},
+	{"Opt[[4]%P%]", false},
+	{"{ a: %P% }", false},
+	{"Box[%P%]", true},
+	{"Box[Box[%P%]]", true},
+	{"Box[Opt[%P%]]", true},
+	{"Opt[Box[%P%]]", true},
+	{"[4]Box[%P%]", true},
+	{"Box[[4]%P%]", true},
+	{"[]Box[%P%]", true},
+	{"Box[(%P%) -> %P%]", true},
+	{"Two[%P%, B]", true},
+}
+
+func TestRecordOfAParameterSpelledLikeATypeInScopeIsRefused(t *testing.T) {
+	const shared = "Pos: type = u8 where value >= u8(1)\nBox[Q]: type = struct { v: Q }\nOpt[Q]: type =\n  | Some: Q\n  | None\nTwo[Q, R]: type = struct { a: Q, b: R }\n"
+	places := []struct {
+		name, declaration string
+		instance          func(x string) string
+	}{
+		{"sum", "Plain[%P%, B]: type =\n  | Hold: %C%\n", func(x string) string { return "Plain[" + x + ", u32]" }},
+		{"indexed", "One[%P%, B]: type =\n  | Swap: %C% => One[B, %P%]\n", func(x string) string { return "One[u32, " + x + "]" }},
+	}
+	judgments := []struct{ name, x, body string }{
+		{"a borrow", "[]u16", "\nmake: (): %T% {\n  r: %T%\n  r\n}\n\nmain: (): i32 = 42\n"},
+		{"a refinement that zero does not satisfy", "Pos", "\nmain: (): i32 {\n  r: %T%\n  0\n}\n"},
+		{"a function", "(u32) -> u32", "\nmain: (): i32 {\n  r: %T%\n  0\n}\n"},
+	}
+	contains := func(codes []string, code string) bool {
+		for _, c := range codes {
+			if c == code {
+				return true
+			}
+		}
+		return false
+	}
+	refused, same := 0, 0
+	for _, place := range places {
+		for _, over := range typesOverAParameter {
+			for _, judgment := range judgments {
+				text := shared + strings.ReplaceAll(place.declaration, "%C%", over.shape) + strings.ReplaceAll(judgment.body, "%T%", place.instance(judgment.x))
+				name := place.name + ", a payload " + strings.ReplaceAll(over.shape, "%P%", "P") + ", " + judgment.name
+				for _, spelling := range parameterSpellings {
+					control := refusalCodesOf(t, spelling.declaration+strings.ReplaceAll(text, "%P%", "Own"))
+					named := refusalCodesOf(t, spelling.declaration+strings.ReplaceAll(text, "%P%", spelling.name))
+					if contains(control, "OAK-T1003") {
+						t.Errorf("%s, the parameter under a name of its own: codes %v, and no name is repeated", name, control)
+						continue
+					}
+					switch {
+					case over.record && !contains(named, "OAK-T1003"):
+						t.Errorf("%s, the parameter spelled %s: codes %v, want OAK-T1003: the record over the parameter is the record at the type of that spelling", name, spelling.name, named)
+					case !over.record && !reflect.DeepEqual(named, control):
+						t.Errorf("%s, the parameter spelled %s: codes %v, where the same text with a name of its own gives %v", name, spelling.name, named, control)
+					case over.record:
+						refused++
+					default:
+						same++
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d programs refused for a record over a parameter spelled like a type in scope, %d pairs with one verdict", refused, same)
+}
