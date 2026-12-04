@@ -27,7 +27,9 @@ import (
 // This test reads the emitter's source and builds nothing. It holds three
 // things:
 //
-//   - builtinCallee answers from the checker's binding.
+//   - builtinCallee answers from the checker's binding. A call the checker
+//     did not type has none, an arm of a match that it rules out is not
+//     typed, and there alone the call's spelling is read (untypedBuiltin).
 //   - No place outside callee.go reads the callee of a call as a name: the
 //     field `Function` is not asserted to an identifier there. Every other
 //     read of the field is recorded, by the function that makes it, with
@@ -102,6 +104,51 @@ type calleeSites struct {
 	misused []string
 }
 
+// answersFromTheBinding reports that a function switches on the binding
+// the checker wrote on a call and answers for two of them: the builtin's
+// (ast.CallIntrinsic), and no binding at all (ast.CallUnresolved), which
+// is a call the checker did not type, and there only through
+// untypedBuiltin.
+func answersFromTheBinding(fn *ast.FuncDecl) bool {
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		choice, isSwitch := n.(*ast.SwitchStmt)
+		if !isSwitch {
+			return true
+		}
+		tag, isSelector := choice.Tag.(*ast.SelectorExpr)
+		if !isSelector || tag.Sel.Name != "CheckedBinding" {
+			return true
+		}
+		intrinsic, unresolved, other := false, false, false
+		for _, stmt := range choice.Body.List {
+			clause := stmt.(*ast.CaseClause)
+			for _, value := range clause.List {
+				selector, named := value.(*ast.SelectorExpr)
+				switch {
+				case named && selector.Sel.Name == "CallIntrinsic":
+					intrinsic = true
+				case named && selector.Sel.Name == "CallUnresolved":
+					ast.Inspect(clause, func(inner ast.Node) bool {
+						if call, isCall := inner.(*ast.CallExpr); isCall && calledName(call) == "untypedBuiltin" {
+							unresolved = true
+						}
+						return true
+					})
+				default:
+					other = true
+				}
+			}
+			if clause.List == nil {
+				other = true
+			}
+		}
+		found = intrinsic && unresolved && !other
+		return false
+	})
+	return found
+}
+
 func calledName(call *ast.CallExpr) string {
 	switch fun := call.Fun.(type) {
 	case *ast.Ident:
@@ -151,18 +198,7 @@ func readCalleeSites(t *testing.T, dir string) calleeSites {
 			name := fn.Name.Name
 			if own {
 				if name == "builtinCallee" {
-					ast.Inspect(fn.Body, func(n ast.Node) bool {
-						binary, isBinary := n.(*ast.BinaryExpr)
-						if !isBinary || binary.Op != token.NEQ {
-							return true
-						}
-						left, isLeft := binary.X.(*ast.SelectorExpr)
-						right, isRight := binary.Y.(*ast.SelectorExpr)
-						if isLeft && isRight && left.Sel.Name == "CheckedBinding" && right.Sel.Name == "CallIntrinsic" {
-							sites.asks = true
-						}
-						return true
-					})
+					sites.asks = answersFromTheBinding(fn)
 				}
 				continue
 			}
@@ -263,7 +299,7 @@ func readCalleeSites(t *testing.T, dir string) calleeSites {
 func TestTheCalleeIsReadInOnePlace(t *testing.T) {
 	sites := readCalleeSites(t, ".")
 	if !sites.asks {
-		t.Error("builtinCallee no longer reads the checker's binding (CheckedBinding != ast.CallIntrinsic): a builtin's call is the call the checker bound to the builtin, never the call that is spelled like one")
+		t.Error("builtinCallee no longer answers from the checker's binding: a builtin's call is the call the checker bound to the builtin (ast.CallIntrinsic), and a call that is spelled like one only where the checker typed nothing (ast.CallUnresolved, through untypedBuiltin)")
 	}
 	for _, place := range sites.asserted {
 		t.Errorf("%s reads the callee of a call as a name: ask builtinCallee or declaredCallee (callee.go), which read what the checker bound the call to", place)
@@ -303,11 +339,19 @@ func TestTheCalleeRecordRefuses(t *testing.T) {
 		}
 	}
 	write("callee.go", `func builtinCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
-	if call == nil || call.CheckedBinding != ast.CallIntrinsic {
+	callee, named := call.Function.(*ast.Identifier)
+	if !named {
 		return nil, false
 	}
-	callee, named := call.Function.(*ast.Identifier)
-	return callee, named
+	switch call.CheckedBinding {
+	case ast.CallIntrinsic:
+		return callee, true
+	case ast.CallUnresolved:
+		if untypedBuiltin(callee.Value) {
+			return callee, true
+		}
+	}
+	return nil, false
 }
 `)
 	write("emit.go", `func asserts(call *ast.InvocationExpression) bool {
@@ -342,5 +386,43 @@ func walks(call *ast.InvocationExpression) { walk(call.Function) }
 	}
 	if want := map[string]int{"asserts": 1, "switches": 1, "walks": 1}; fmt.Sprint(sites.reads) != fmt.Sprint(want) {
 		t.Errorf("reads of the field: got %v, want %v", sites.reads, want)
+	}
+
+	// An accessor that takes a spelling for a builtin whatever the checker
+	// bound, or that answers for a binding of the program, is none.
+	for name, text := range map[string]string{
+		"by the spelling alone": `func builtinCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
+	callee, named := call.Function.(*ast.Identifier)
+	return callee, named && untypedBuiltin(callee.Value)
+}
+`,
+		"for a value of the program": `func builtinCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
+	callee, _ := call.Function.(*ast.Identifier)
+	switch call.CheckedBinding {
+	case ast.CallIntrinsic, ast.CallValue:
+		return callee, true
+	case ast.CallUnresolved:
+		return callee, untypedBuiltin(callee.Value)
+	}
+	return nil, false
+}
+`,
+		"for every call without a binding": `func builtinCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
+	callee, _ := call.Function.(*ast.Identifier)
+	switch call.CheckedBinding {
+	case ast.CallIntrinsic, ast.CallUnresolved:
+		return callee, true
+	}
+	return nil, false
+}
+`,
+	} {
+		other := t.TempDir()
+		if err := os.WriteFile(filepath.Join(other, "callee.go"), []byte("package codegen\n\n"+text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if readCalleeSites(t, other).asks {
+			t.Errorf("an accessor that answers %s is taken for one that answers from the binding", name)
+		}
 	}
 }

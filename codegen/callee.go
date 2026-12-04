@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // What a call is a call of (docs/spec/83-modules.md section 3.4,
@@ -45,15 +46,51 @@ import (
 // checker typed the call by a builtin's own rule (ast.CallIntrinsic), or a
 // pass behind the checker wrote the call as a builtin's and marked it
 // (lowering.go: core_index, core_slice). A call that is spelled like a
-// builtin and bound to something else is no builtin's, and a call no
-// checker typed is none either. The name comes as the callee's node, for
-// the places that read its position.
+// builtin and bound to something else is no builtin's. The name comes as
+// the callee's node, for the places that read its position.
+//
+// One call has no binding to read: a call the checker did not type. The
+// checker types no arm of a match that its narrowing rules out or that
+// earlier arms cover (OAK-T0203, OAK-T0202); the arm is still part of
+// the program the emitter is handed, and is written, as code that never
+// runs. A call in it is read by its spelling (untypedBuiltin), which is
+// all there is of it: read as a declaration's, `u32(0)` in such an arm
+// was written as a call of the name, and the C compiler stopped on a
+// program that built before.
+//
+// That second answer is for the arms the checker does not check, and for
+// nothing else. It goes when the checker types every arm (library request
+// D60): a call the checker typed always has a binding then, and no
+// spelling is left for the emitter to read.
 func builtinCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
-	if call == nil || call.CheckedBinding != ast.CallIntrinsic {
+	if call == nil {
 		return nil, false
 	}
 	callee, named := call.Function.(*ast.Identifier)
-	return callee, named
+	if !named {
+		return nil, false
+	}
+	switch call.CheckedBinding {
+	case ast.CallIntrinsic:
+		return callee, true
+	case ast.CallUnresolved:
+		// For an arm the checker does not check, and to go with D60.
+		if untypedBuiltin(callee.Value) {
+			return callee, true
+		}
+	}
+	return nil, false
+}
+
+// untypedBuiltin reports a name the checker gives a meaning in a call
+// without a declaration of the program: the spelling of a builtin. It is
+// asked of a call that carries no binding, and of no other. A function of
+// the program under such a spelling has the internal name
+// (docs/spec/83-modules.md section 3.4), so a call a pass wrote behind
+// the checker for one, the operator rewrite's, is spelled otherwise.
+func untypedBuiltin(name string) bool {
+	return typechecker.CallBuiltinName(name) || typechecker.ConstructorTypeName(name) ||
+		typechecker.LayoutQueryName(name) || typechecker.FloatIntrinsicName(name) || coercionBuiltin(name)
 }
 
 // builtinCall reports whether call is a call of one of the builtins named.
@@ -83,6 +120,9 @@ func declaredCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 	}
 	switch call.CheckedBinding {
 	case ast.CallIntrinsic, ast.CallRefinement, ast.CallLibrary:
+		return nil, false
+	}
+	if _, builtin := builtinCallee(call); builtin {
 		return nil, false
 	}
 	callee, named := call.Function.(*ast.Identifier)
