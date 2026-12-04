@@ -264,7 +264,7 @@ The narrowing is a fact about the value the scrutinee held when the match ran, a
 
 - assigns the name, anywhere in it: in a loop, in a conditional, in a function it declares;
 - stores through the name or takes its address;
-- calls a function, where the name is a binding of the package, which the function may assign.
+- calls a function, where the name is a binding of the package, which the function may assign, or a local that a function declared in the same body captures and assigns (a command that generates no code runs such a function in the environment it was declared in; the compiled lanes refuse the capture, `60-effects-allocation.md` §11).
 
 A match on the name in such a body is a match on the sum type: it needs every arm, and no arm of it is reported as impossible. A field or an element that a match inspects (`b.o ? ...`, `a[0] ? ...`) is not narrowed at all.
 

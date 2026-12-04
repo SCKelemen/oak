@@ -265,3 +265,45 @@ main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
 		})
 	}
 }
+
+// TestANameAFunctionOfTheBodyAssignsIsNotNarrowed holds the one way a
+// local changes without the arm writing it: a function declared in the
+// body captures the local and assigns it, and the arm calls a function.
+// The compiled lanes refuse the capture (OAK-T0401), and a literal that
+// captures a local is refused by every command. A command that generates
+// no code runs the declared function in the environment it was declared
+// in, and there the match with one arm was accepted and its evaluation
+// failed, so a theorem about it was left open. The match is refused as
+// not exhaustive for those commands too.
+func TestANameAFunctionOfTheBodyAssignsIsNotNarrowed(t *testing.T) {
+	for _, row := range []narrowedName{
+		{name: "a function declared before the match", source: `Opt: type = None | Some: u32
+f: (seed: Opt): u32 {
+  o: Opt = seed
+  clear: (): () { o = .None }
+  o ? .Some(k) => { clear(); INNER } | .None => u32(7)
+}
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			// As a command that generates no code checks the program.
+			_, err := New().WithSource("narrowed.oak", row.with(oneArm)).Check().Get()
+			if err == nil {
+				t.Fatalf("a match with the one arm .Some is accepted after a call that assigns the name\n%s", row.with(oneArm))
+			}
+			refusal, coded := err.(*DiagnosticError)
+			if !coded {
+				t.Fatalf("the check stopped without a diagnostic: %v", err)
+			}
+			for _, line := range saidBy(refusal.Diagnostics) {
+				if !strings.HasPrefix(line, "OAK-T0201 ") {
+					t.Errorf("refused with %q, want OAK-T0201 alone", line)
+				}
+			}
+			if _, err := New().WithSource("narrowed.oak", row.with(bothArms)).Check().Get(); err != nil {
+				t.Fatalf("the match with both arms is refused: %v", err)
+			}
+		})
+	}
+}
