@@ -905,7 +905,10 @@ func (lo *u128Lowerer) bindParam(prefix string, typeExpr ast.Expression) (*u128S
 		}
 		return slot, pred, "", true
 	}
-	if rec, isRec := lo.decls.Records[ident.Value]; isRec {
+	// Nor is a record a program declares under a builtin type's name what
+	// an annotation of the name is: written as a type, the name is the
+	// builtin (docs/spec/20-types.md section 11.0c).
+	if rec, isRec := lo.decls.Records[ident.Value]; isRec && !primitiveTypeSpelling(ident.Value) {
 		fields := make(map[string]*u128Slot, len(rec.FieldOrder))
 		order := make([]string, 0, len(rec.FieldOrder))
 		var hyp *u128Term
@@ -972,7 +975,7 @@ func (lo *u128Lowerer) zeroSlotOfType(typeExpr ast.Expression) (*u128Slot, strin
 		lo.recordTrap(uNot(pred))
 		return slot, "", true
 	}
-	if rec, isRec := lo.decls.Records[ident.Value]; isRec {
+	if rec, isRec := lo.decls.Records[ident.Value]; isRec && !primitiveTypeSpelling(ident.Value) {
 		fields := make(map[string]*u128Slot, len(rec.FieldOrder))
 		order := make([]string, 0, len(rec.FieldOrder))
 		for _, f := range rec.FieldOrder {
