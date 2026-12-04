@@ -581,6 +581,20 @@ func TestAnUnreadTailKeepsTheTypeOfItsResult(t *testing.T) {
 			checkOnEveryLane(t, "unread_"+tc.name, func() Compilation { return New().WithSource("unread.oak", source) }, 42, false)
 		})
 	}
+	// A call that is a statement of its own is unread as a discarded one
+	// is, and a tail that is no scalar has no temporary to go through:
+	// its call stays. Each of these ended every build on an internal
+	// error of the inlining phase.
+	for _, tc := range []struct{ name, helper, statement string }{
+		{"a_statement_of_its_own", "h: (): u64 = 18446744073709551610", "h()"},
+		{"an_array_of_literals", "h: (): [3]u64 = [18446744073709551610, 2, 3]", "_ = h()"},
+		{"a_difference_at_the_edge_of_i64", "h: (): i64 = -(9223372036854775807) - 1", "_ = h()"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := tc.helper + "\nf: (): i32 {\n  " + tc.statement + "\n  42\n}\nmain: (): i32 = f()\n"
+			checkOnEveryLane(t, "unread_"+tc.name, func() Compilation { return New().WithSource("unread.oak", source) }, 42, false)
+		})
+	}
 	// A tail that stops the program stops it where nothing reads it.
 	t.Run("a_quotient_by_zero", func(t *testing.T) {
 		const source = "h: (v: u32, w: u32): u32 = v / w\nf: (x: u32): i32 {\n  _ = h(x, 0)\n  42\n}\nmain: (): i32 = f(7)\n"
