@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/SCKelemen/clix/v2"
 
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/internal/outpath"
 )
 
 // options are the flags of `oak protocol`.
@@ -76,7 +78,11 @@ func protocol(stdout, stderr io.Writer, o options, path string) int {
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 			return 2
 		}
-		return conform(o.conform, o.against, path, conformOptions{json: o.json, tlc: o.tlc, againstCfg: o.againstCfg, mapping: renames, outDir: o.outDir}, stdout, stderr)
+		mappingFile := ""
+		if spec := strings.TrimSpace(o.mapping); strings.HasPrefix(spec, "@") {
+			mappingFile = strings.TrimPrefix(spec, "@")
+		}
+		return conform(o.conform, o.against, path, conformOptions{json: o.json, tlc: o.tlc, againstCfg: o.againstCfg, mapping: renames, mappingFile: mappingFile, outDir: o.outDir}, stdout, stderr)
 	}
 	if o.tla == "" || path == "" {
 		fmt.Fprintln(stderr, "usage: oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak\n       oak protocol --conform Name --against module.tla [--json] file.oak")
@@ -101,6 +107,17 @@ func protocol(stdout, stderr io.Writer, o options, path string) int {
 		if err != nil {
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 			return 1
+		}
+		// The command read one file, the source, and writes neither the
+		// configuration nor the module over it (internal/outpath): both
+		// are asked about before either is written.
+		read := &outpath.Inputs{}
+		read.Add(outpath.Source, path)
+		for _, out := range []outpath.Output{outpath.Flag("--cfg", o.cfg), outpath.Flag("-o", o.output)} {
+			if err := read.Check(out); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
 		}
 		if o.cfg != "" {
 			if err := os.WriteFile(o.cfg, []byte(compiler.ProtocolTLCConfigDeclared(decl, compiler.ProtocolDeclarationsOf(tree.Root), theorems)), 0o644); err != nil {
@@ -128,7 +145,9 @@ type conformOptions struct {
 	tlc        bool
 	againstCfg string
 	mapping    map[string]string
-	outDir     string
+	// mappingFile is the file of `--map @file`, which the command read.
+	mappingFile string
+	outDir      string
 }
 
 // conform implements `oak protocol --conform Name --against module.tla
@@ -174,6 +193,32 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 					return 2
 				}
 				handCfg = string(text)
+			}
+			if opts.outDir != "" {
+				// The check writes four modules into the directory it is
+				// given. None is written over a file the command read
+				// (internal/outpath): the source, the hand-written module
+				// and its configuration, the file of a mapping. One of the
+				// four is the hand-written module under its own name, and
+				// in the directory that module lies in that is the file
+				// the command read, written with the text read from it.
+				read := &outpath.Inputs{}
+				read.Add(outpath.Source, path)
+				read.AddNamed("--against", against)
+				read.AddNamed("--against-cfg", opts.againstCfg)
+				read.AddNamed("--map", opts.mappingFile)
+				if planned, err := compiler.ProtocolRefinement(decl, string(module), compiler.RecordDeclarations(tree.Root), opts.mapping, handCfg); err == nil {
+					for i, name := range compiler.RefinementFiles(planned) {
+						file := filepath.Join(opts.outDir, name)
+						if i == 0 && outpath.Same(file, against) {
+							continue
+						}
+						if err := read.Check(outpath.Derived("the module", file, "--out-dir "+opts.outDir)); err != nil {
+							fmt.Fprintln(stderr, err)
+							return 2
+						}
+					}
+				}
 			}
 			ref, err := compiler.CheckRefinement(nil, decl, string(module), compiler.RecordDeclarations(tree.Root), opts.mapping, handCfg, opts.outDir)
 			if err != nil {
