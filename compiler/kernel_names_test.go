@@ -389,7 +389,8 @@ func TestTwoNamesOfAKernelAreTwoInItsMetal(t *testing.T) {
 // TestE2ETwoNamesOfAKernelAreTwoOnTheHostAndOnDevice runs the pairs: the
 // interpreter, the C realization and the device store 107, the outer
 // name's 100 and the inner one's 7. Until 2026-12-04 the device stored 14
-// for the first four pairs.
+// for the first seven pairs: the four of `class` and `n_len`, and `min`,
+// `uint` and `kernel` with their underscore.
 func TestE2ETwoNamesOfAKernelAreTwoOnTheHostAndOnDevice(t *testing.T) {
 	skipInShort(t)
 	source := kernelNamePairsProgram()
