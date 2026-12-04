@@ -8,6 +8,7 @@
 // probe: fixes/probes/batch10/indexed-constructors/hand/inferred/i01-inferred-local.oak
 // frontend: accept
 // build: exit 42
+// native: exit 42
 // sanitize: clean
 // prove: decided|proved|open holds
 // prove: refuted|open fails

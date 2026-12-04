@@ -6041,6 +6041,12 @@ type oakVariant struct {
 	name    string
 	tag     int64
 	payload *oakType // nil for a bare variant
+	// excluded: no value of the type is this variant (ast.ADTVariant.
+	// Excluded, set by the checker on an instance of an indexed sum
+	// type). It keeps its tag and its place; a well-typed input never
+	// holds it (recordTagDomains, tagsNameVariants). False where the
+	// checker has not decided, so an unknown variant is a possible one.
+	excluded bool
 }
 
 // oakValue is a value of an oakType: a term at a scalar leaf, the fields
@@ -6233,7 +6239,7 @@ func (lo *oakLowering) namedType(name string) (*oakType, bool) {
 	if adt, isADT := lo.adts[name]; isADT {
 		typ := &oakType{kind: oakADT, name: name}
 		for i, variant := range adt.Variants {
-			v := oakVariant{name: variant.Name.Value, tag: int64(i)}
+			v := oakVariant{name: variant.Name.Value, tag: int64(i), excluded: variant.Excluded}
 			if i < len(adt.TagValues) {
 				v.tag = int64(adt.TagValues[i])
 			}
@@ -7489,6 +7495,12 @@ func (lo *oakLowering) recordTagDomains(typ *oakType, prefix string) {
 	case oakADT:
 		tags := make([]int64, 0, len(typ.variants))
 		for _, v := range typ.variants {
+			// A variant the instance excludes is no value of it
+			// (docs/spec/30-adts-patterns.md §9): its tag is outside the
+			// domain, and so are the inputs its payload would hold.
+			if v.excluded {
+				continue
+			}
 			tags = append(tags, v.tag)
 			if v.payload != nil {
 				lo.recordTagDomains(v.payload, prefix+"."+v.name)
@@ -7529,7 +7541,9 @@ func (lo *oakLowering) domainCondition() *term {
 			}
 		}
 		if member == nil {
-			continue
+			// Every variant is excluded: the type has no value, and no
+			// input is inside the domain.
+			member = constTerm(0, 1)
 		}
 		if cond == nil {
 			cond = member
