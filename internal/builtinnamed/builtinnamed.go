@@ -172,6 +172,9 @@ var PositionDescriptions = map[string]string{
 	"size-of-a-record": "the annotation of a field of a record whose size is asked",
 	"size-limit":       "the element type of an array whose size is at the limit of the compiled lanes",
 
+	"global":      "the annotation of a global that has an initializer",
+	"zero-global": "the annotation of a global that has none, and is zeroed",
+
 	"binder-of-a-local":     "the name a match binds to a local of the type",
 	"binder-of-a-parameter": "the name a match binds to a parameter of the type",
 	"binder-of-a-result":    "the name a match binds to the result of a call of the type",
@@ -392,7 +395,56 @@ func Rows() []Row {
 	}
 	rows = append(rows, sameSizeRows()...)
 	rows = append(rows, limitRows()...)
+	rows = append(rows, globalRows()...)
 	return append(rows, binderRows()...)
+}
+
+// GlobalPositions lists the two forms of a global's annotation.
+func GlobalPositions() []string { return []string{"global", "zero-global"} }
+
+// zero is a Bool expression: the expression of the spelling's type holds
+// the zero a global without an initializer has.
+func (s Spelling) zero(e string) string {
+	switch {
+	case s.Name == "ptr":
+		return e + " == " + e
+	case s.Name == "Bool":
+		return "!" + e
+	case s.Small == "7.0":
+		return e + " == 0.0"
+	case s.NoConversion:
+		return "f32(" + e + ") == 0.0"
+	}
+	return e + " == 0"
+}
+
+// globalRows lists the rows of a global: its annotation is a position a
+// type is written in, read by the backend where it chooses the global's
+// initializer. Each is written for the builtin, with and without an
+// initializer, and its twin and reading rename the declaration alone.
+func globalRows() []Row {
+	var rows []Row
+	for _, kind := range []string{Alias, Refinement, Struct, Sum} {
+		for _, s := range Spellings() {
+			for _, position := range GlobalPositions() {
+				text := func(declared string) string {
+					global, check := fmt.Sprintf("g: %s = %s\n", s.Name, s.Small), s.Same("g")
+					if position == "zero-global" {
+						global, check = fmt.Sprintf("g: %s\n", s.Name), s.zero("g")
+					}
+					return declaration(kind, declared, s.Base) + global +
+						"row: (): Bool {\n  " + check + "\n}\nkept: theorem () { row() }\nmain: (): i32 = row() ? 42 | 7\n"
+				}
+				twin := text(Own(s.Name))
+				rows = append(rows, Row{
+					Name: strings.Join([]string{kind, s.Name, position, AsBuiltin}, "."),
+					Kind: kind, Spelling: s.Name, Position: position, Form: AsBuiltin, Base: s.Base,
+					Named: text(s.Name), Twin: twin, Reading: twin,
+				})
+			}
+		}
+	}
+	return rows
 }
 
 // binder is a builtin type with a declaration that cannot hold one of its
