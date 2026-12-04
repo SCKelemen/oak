@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // The oak command and the programs it starts, under signals
@@ -141,6 +143,25 @@ func startOakAs(t *testing.T, how oakStart, tmp string, env []string, args ...st
 	p := &oakProcess{t: t, tmp: tmp, before: map[string]bool{}, seen: map[int]string{}, lines: make(chan string, 256), exited: make(chan struct{}), drained: make(chan struct{})}
 	for _, name := range p.entries() {
 		p.before[name] = true
+	}
+	if how.signals == "" {
+		// A command of a test is started with SIGINT and SIGHUP at their
+		// default whatever the test process was started with. Under
+		// nohup, or in the background of a shell, the command would be
+		// started ignoring one of them and would be right not to end on
+		// it (docs/spec/115-tooling.md section 1, "A signal the command
+		// was started ignoring"); the rows that end a command by that
+		// signal run there all the same.
+		var defaults []string
+		for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGHUP} {
+			if childproc.StartedIgnoring(sig) {
+				defaults = append(defaults, strconv.Itoa(int(sig)))
+				t.Logf("this process was started ignoring %s: the command is started with it at its default", sig)
+			}
+		}
+		if len(defaults) != 0 {
+			how.signals = "default=" + strings.Join(defaults, ",")
+		}
 	}
 	p.cmd = exec.Command(executable, args...)
 	p.cmd.Env = append(append(os.Environ(), "TMPDIR="+tmp, standsInEnv+"=1"), env...)

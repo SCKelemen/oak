@@ -53,9 +53,12 @@ func Start(in io.Reader, out, errOut io.Writer) error {
 	signals := make(chan os.Signal, 4)
 	var handled []os.Signal
 	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
-		// A signal the command was started ignoring stays ignored (SIGHUP
-		// under nohup).
-		if !signal.Ignored(sig) {
+		// A signal the command was started ignoring stays ignored (SIGINT
+		// in the background of a shell, SIGHUP under nohup). What it was
+		// started with is asked of the supervisor, which read it before
+		// anything had noted a signal: os/signal reports a signal as
+		// ignored only until then.
+		if !childproc.StartedIgnoring(sig) {
 			handled = append(handled, sig)
 		}
 	}

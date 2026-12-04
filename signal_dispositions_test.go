@@ -12,10 +12,10 @@ import (
 // A command is started with the signal dispositions of whatever started
 // it: a shell without job control starts a command of the background
 // ignoring SIGINT and SIGQUIT, and nohup starts its command ignoring SIGHUP
-// (docs/spec/115-tooling.md section 1, "Signals"). A test that says what
-// a command does with a signal it was started ignoring has to start it
-// that way, and for the command alone: the test process keeps what it was
-// started with, and so does every other command it starts.
+// (docs/spec/115-tooling.md section 1, "A signal the command was started
+// ignoring"). A test that says what a command does with a signal it was
+// started ignoring has to start it that way, and for the command alone:
+// the test process keeps what it was started with.
 //
 // So the process that stands in for oak gives itself the dispositions
 // that startSignalsEnv asks for and then puts its own image in its place

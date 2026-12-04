@@ -21,17 +21,21 @@ import (
 	"github.com/SCKelemen/oak/internal/stats"
 )
 
-// A signal the command was started ignoring stays ignored
-// (docs/spec/115-tooling.md section 1, "Signals").
+// A SIGINT or a SIGHUP the command was started ignoring stays ignored
+// (docs/spec/115-tooling.md section 1, "A signal the command was started
+// ignoring").
 //
 // Found on 2026-12-04 beside the rows of the programs a command starts: a
 // command that was started ignoring SIGINT ended on SIGINT. A shell
 // without job control starts a command of the background that way, so
 // that the interrupt key of the terminal ends what is in the foreground
-// and nothing else; `oak build ... &` in a script was ended by that key.
-// The command-line library notes SIGINT and SIGTERM for every command
-// before the command runs, and a signal that is noted is no longer
-// ignored.
+// and nothing else; an `oak build` that a script had put in the
+// background was ended by that key. The command-line library notes SIGINT
+// and SIGTERM for every command before the command runs, and a signal
+// that is noted is no longer ignored. What the process was started
+// ignoring is now read before anything notes a signal
+// (childproc.StartedIgnoring), and a process that was started ignoring
+// SIGINT does not enter through the library's entry point (main.go).
 //
 // The table is every command of oak that can be held, started with each of
 // SIGINT, SIGTERM, SIGHUP and SIGQUIT ignored and with each at its
@@ -44,7 +48,10 @@ import (
 // its exit status is the one it has without the signal.
 //
 // Every cell says what the command did. A cell the chapter speaks of
-// fails when the command did something else.
+// fails when the command did something else. The chapter does not name
+// SIGQUIT: the runtime ends a process on it with a stack dump whatever
+// the process was started with, and those cells say what happened and
+// hold nothing.
 
 // startSignals are the signals of the table: the three a command ends on,
 // and SIGQUIT, which a shell without job control has a command of the
@@ -615,8 +622,8 @@ const (
 	// it is doing", ends its programs, removes its scratch, and exits
 	// with 128 plus the signal's number.
 	saidEnds
-	// saidStays: "A signal the command was started ignoring ... stays
-	// ignored."
+	// saidStays: a SIGINT or a SIGHUP the command was started ignoring
+	// stays ignored.
 	saidStays
 	// asTheLibrary is a command that starts no program, sent SIGINT or
 	// SIGTERM at its default: the chapter gives the statuses (130, 143),
@@ -638,12 +645,16 @@ func (s said) String() string {
 	}[s]
 }
 
-// chapter is what the chapter says of the place's cell.
+// chapter is what the chapter says of the place's cell. What a command
+// was started with is kept for SIGINT and SIGHUP. The language runtime
+// takes SIGTERM whatever the process was started with, before a line of
+// oak has run, so a command that was started ignoring SIGTERM does what
+// it does with SIGTERM at its default, and the chapter says so.
 func (place startedPlace) chapter(sig syscall.Signal, ignored bool) said {
 	switch {
 	case sig == syscall.SIGQUIT:
 		return saidNothing
-	case ignored:
+	case ignored && sig != syscall.SIGTERM:
 		return saidStays
 	case place.ends:
 		return saidEnds
@@ -698,9 +709,17 @@ const (
 // sends it sig once it waits, and says what it did. A command that is to
 // end on the signal is waited for; any other is looked at after
 // besideLife and then let go.
-func (place startedPlace) run(t *testing.T, sig syscall.Signal, ignored bool, expects said) cell {
+//
+// With after set the command is started ignoring that signal instead and
+// is sent it first: sig is the second, different signal, and comes when
+// the command has been seen to go on for besideLife.
+func (place startedPlace) run(t *testing.T, sig syscall.Signal, ignored bool, expects said, after syscall.Signal) cell {
 	t.Helper()
-	held := place.start(t, oakStart{signals: startedWith(sig, ignored)})
+	dispositions := startedWith(sig, ignored)
+	if after != 0 {
+		dispositions = startedWith(after, true)
+	}
+	held := place.start(t, oakStart{signals: dispositions})
 	if sig == syscall.SIGQUIT && held.program != 0 {
 		// What becomes of a program whose command is gone without a word
 		// is the watchdog's affair, which starts a quarter of a second
@@ -711,13 +730,20 @@ func (place startedPlace) run(t *testing.T, sig syscall.Signal, ignored bool, ex
 	if expects == saidEnds || expects == asKilled {
 		patience = 30 * time.Second
 	}
-	var c cell
-	var told time.Time
+	send := held.signal
 	if place.group {
-		told = held.signalGroup(sig)
-	} else {
-		told = held.signal(sig)
+		send = held.signalGroup
 	}
+	if after != 0 {
+		send(after)
+		select {
+		case <-held.exited:
+			t.Fatalf("the command was started ignoring %s and ended on it: %s", after, held.outcome())
+		case <-time.After(besideLife):
+		}
+	}
+	var c cell
+	told := send(sig)
 	select {
 	case <-held.exited:
 		c.onSignal, c.lived = true, time.Since(told)
@@ -789,53 +815,65 @@ func TestSignalAtTheStartOfEveryCommand(t *testing.T) {
 				}
 				t.Run(fmt.Sprintf("%s/%s/%s", place.name(), sig, how), func(t *testing.T) {
 					t.Parallel()
-					expects := place.chapter(sig, ignored)
-					got := place.run(t, sig, ignored, expects)
-					t.Logf("%s; %s", got, expects)
-					// One line for whoever counts the cells.
-					verdict := "the chapter does not say"
-					defer func() {
-						t.Logf("cell\t%s\t%s\t%s\t%s\t%s", place.name(), sig, how, expects, verdict)
-					}()
-					fail := func(format string, args ...any) {
-						verdict = "not as the chapter says"
-						t.Errorf(format, args...)
-					}
-					if expects != saidNothing {
-						verdict = "as the chapter says"
-					}
-					number := 128 + int(sig)
-					switch expects {
-					case saidEnds:
-						if !got.onSignal || got.status != number {
-							fail("the command is to end on %s with exit status %d", sig, number)
-						}
-						if got.program != "" && got.program != programEnded {
-							fail("the program the command started is to end with it: it %s", got.program)
-						}
-					case saidStays:
-						own := place.own(t)
-						if got.onSignal || got.killedBy != 0 || got.status != own {
-							fail("the command was started ignoring %s and is to go on, with the exit status it has without the signal, %d", sig, own)
-						}
-						if got.program != "" && got.program != programLetGo {
-							fail("the program the command started is to go on as well: it %s", got.program)
-						}
-					case asTheLibrary:
-						if got.onSignal || got.status != number {
-							fail("the command is to return and then exit with status %d", number)
-						}
-					case asKilled:
-						if !got.onSignal || got.killedBy != sig {
-							fail("%s is to kill the command", sig)
-						}
-					}
-					if expects != saidNothing && len(got.left) != 0 {
-						fail("left in the temporary directory: %v", got.left)
-					}
+					place.cell(t, sig, how, place.chapter(sig, ignored), ignored, 0)
 				})
 			}
 		}
+		// A second, different signal: a command that goes on after the
+		// SIGINT it was started ignoring does with SIGTERM what a command
+		// does that was started with both at their default.
+		t.Run(place.name()+"/terminated/after_an_interrupt_it_ignores", func(t *testing.T) {
+			t.Parallel()
+			place.cell(t, syscall.SIGTERM, "after an interrupt it ignores", place.chapter(syscall.SIGTERM, false), false, syscall.SIGINT)
+		})
+	}
+}
+
+// cell runs one cell of the place, says what the command did, and fails
+// where the chapter says something else.
+func (place startedPlace) cell(t *testing.T, sig syscall.Signal, how string, expects said, ignored bool, after syscall.Signal) {
+	t.Helper()
+	got := place.run(t, sig, ignored, expects, after)
+	// One line for whoever counts the cells.
+	verdict := "the chapter does not say"
+	if expects != saidNothing {
+		verdict = "as the chapter says"
+	}
+	defer func() {
+		t.Logf("cell\t%s\t%s\t%s\t%s\t%s\t%s", place.name(), sig, how, expects, verdict, got)
+	}()
+	fail := func(format string, args ...any) {
+		verdict = "not as the chapter says"
+		t.Errorf(format, args...)
+	}
+	number := 128 + int(sig)
+	switch expects {
+	case saidEnds:
+		if !got.onSignal || got.status != number {
+			fail("the command is to end on %s with exit status %d", sig, number)
+		}
+		if got.program != "" && got.program != programEnded {
+			fail("the program the command started is to end with it: it %s", got.program)
+		}
+	case saidStays:
+		own := place.own(t)
+		if got.onSignal || got.killedBy != 0 || got.status != own {
+			fail("the command was started ignoring %s and is to go on, with the exit status it has without the signal, %d", sig, own)
+		}
+		if got.program != "" && got.program != programLetGo {
+			fail("the program the command started is to go on as well: it %s", got.program)
+		}
+	case asTheLibrary:
+		if got.onSignal || got.status != number {
+			fail("the command is to return and then exit with status %d", number)
+		}
+	case asKilled:
+		if !got.onSignal || got.killedBy != sig {
+			fail("%s is to kill the command", sig)
+		}
+	}
+	if expects != saidNothing && len(got.left) != 0 {
+		fail("left in the temporary directory: %v", got.left)
 	}
 }
 
@@ -891,5 +929,59 @@ func TestEveryCommandIsStartedWithEverySignal(t *testing.T) {
 	sort.Strings(taken)
 	if strings.Join(supervised, " ") != strings.Join(taken, " ") {
 		t.Errorf("the commands that end on a signal are %v and the rows take %v to", supervised, taken)
+	}
+}
+
+// What the process was started ignoring is read in one place, and the
+// places that note a signal are the three that ask it: each is named here
+// with what it asks. os/signal reports a signal as ignored only until
+// something has noted it, so a second reader, or a place that notes a
+// signal without asking, is how a command comes to end on a signal it was
+// started ignoring.
+func TestSignalsAreNotedWhereTheRecordIsAsked(t *testing.T) {
+	// The calls of os/signal each file makes, and what the file asks.
+	notes := map[string]struct {
+		calls []string
+		asks  string
+	}{
+		"internal/childproc/childproc.go": {[]string{"Ignored", "Notify"}, "StartedIgnoring(sig)"},
+		"internal/replcmd/replcmd.go":     {[]string{"Notify", "Reset", "Stop"}, "childproc.StartedIgnoring(sig)"},
+		"main.go":                         {[]string{"Notify", "Stop"}, "childproc.StartedIgnoring(os.Interrupt)"},
+	}
+	call := regexp.MustCompile(`\bsignal\.(Notify|NotifyContext|Ignore|Ignored|Reset|Stop)\(`)
+	for _, path := range linkedGoFiles(t) {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]bool{}
+		var code []string
+		for _, line := range strings.Split(string(text), "\n") {
+			statement, _, _ := strings.Cut(line, "//")
+			code = append(code, statement)
+			for _, match := range call.FindAllStringSubmatch(statement, -1) {
+				found[match[1]] = true
+			}
+		}
+		var calls []string
+		for name := range found {
+			calls = append(calls, name)
+		}
+		sort.Strings(calls)
+		path = filepath.ToSlash(path)
+		note, named := notes[path]
+		switch {
+		case len(calls) == 0 && !named:
+		case !named:
+			t.Errorf("%s calls signal.%s and is not among the files that may: a signal the process was started ignoring is asked of childproc.StartedIgnoring, and a place that notes one is named here with what it asks", path, strings.Join(calls, ", signal."))
+		case strings.Join(calls, " ") != strings.Join(note.calls, " "):
+			t.Errorf("%s calls signal.%v and the table says %v", path, calls, note.calls)
+		case !strings.Contains(strings.Join(code, "\n"), note.asks):
+			t.Errorf("%s notes signals and does not ask %s", path, note.asks)
+		}
+		delete(notes, path)
+	}
+	for path := range notes {
+		t.Errorf("the table names %s, which is no file the command links", path)
 	}
 }
