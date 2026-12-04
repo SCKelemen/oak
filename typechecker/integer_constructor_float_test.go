@@ -152,6 +152,10 @@ func TestIntegerConstructorFloatDiagnosticNamesAdmittedConversions(t *testing.T)
 			for _, source := range floatOperandTypes {
 				t.Run(fmt.Sprintf("%s %s of %s", model.name, target, source), func(t *testing.T) {
 					tc := NewWithPlatformSizes(object.NewEnvironment(), model.intSize, model.ptrSize)
+					// The spellings are the language's. The compiled lanes
+					// have no lowering for the constructor of a
+					// target-width type and refuse it (BuiltinWithoutLowering).
+					tc.SetCompiledLaneChecks(false)
 					trunc, saturating, checked := tc.integerOfFloatSpellings(target, source)
 					// checked is {fixed}_checked_{source}(...): Result[fixed, Overflow].
 					fixed, _, _ := strings.Cut(checked, "_")
@@ -228,6 +232,11 @@ func TestIntegerConstructorStillWidensIntegers(t *testing.T) {
 			t.Run(target+" of "+source, func(t *testing.T) {
 				input := "x: " + source + " = 1\ny: " + target + " = " + target + "(x)\n"
 				tc := setupTypeChecker(input)
+				// The widening rule is the language's, and is asked without
+				// the restrictions of the compiled lanes: those have no
+				// lowering for the constructor of a target-width type and
+				// refuse the call for that (BuiltinWithoutLowering).
+				tc.SetCompiledLaneChecks(false)
 				tc.CheckProgram(parseSyntaxSpec(t, input))
 
 				from, to := integers[source], integers[target]

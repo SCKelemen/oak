@@ -40,6 +40,24 @@ const (
 	CodeKernelIndependence = "OAK-K0104"
 )
 
+// reportKernelBuiltins reports each call of `lane`, `barrier` or
+// `simd_shuffle_xor` in a function that is no kernel: the three belong to
+// a kernel body (docs/spec/56-kernels.md section 2a, OAK-K0101). The call
+// is the builtin's where the checker bound it so (ast.CallIntrinsic); a
+// function or a binding of the program under one of the names is called
+// by a name of its own (docs/spec/83-modules.md section 3.4).
+func reportKernelBuiltins(fn *ast.FunctionStatement, name string, report func(code string, node ast.Node, format string, args ...interface{})) {
+	walkLoweredNodes(fn.Body, func(n ast.Node) {
+		call, isCall := n.(*ast.InvocationExpression)
+		if !isCall || call.CheckedBinding != ast.CallIntrinsic {
+			return
+		}
+		if id, ok := call.Function.(*ast.Identifier); ok && (id.Value == "lane" || id.Value == "barrier" || id.Value == "simd_shuffle_xor") {
+			report(CodeKernelSubset, call, "%s() belongs to a kernel body; %s is a helper, which runs for one lane at a time and has no group", id.Value, name)
+		}
+	})
+}
+
 // analyzeKernels checks every kernel in the specialized program.
 func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	var kernels []*ast.FunctionStatement
@@ -52,12 +70,26 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 			kernels = append(kernels, fn)
 		}
 	}
-	if len(kernels) == 0 {
-		return nil
-	}
 	var diags []*diagnostic.Diagnostic
 	report := func(code string, node ast.Node, format string, args ...interface{}) {
 		diags = append(diags, diagnostic.NewDiagnosticFromNodeWithCode(node, "compiler", code, fmt.Sprintf(format, args...)))
+	}
+	if len(kernels) == 0 {
+		// A program without a kernel has no kernel body for a lane or a
+		// barrier to belong to (docs/spec/56-kernels.md section 2a): a
+		// call of one of the three builtins is in a function that is no
+		// kernel, as it is in a helper. The rule was asked only of a
+		// program that declares a kernel, so `oak vet` accepted
+		// `lane(64)` in a program without one, no backend had a lowering
+		// for the call, and the build stopped in the C compiler; the
+		// interpreter does not know the name either.
+		functions, order := effectFunctions(program)
+		for _, name := range order {
+			if fn := functions[name]; fn != nil && fn.Body != nil {
+				reportKernelBuiltins(fn, name, report)
+			}
+		}
+		return diags
 	}
 	// Reach and effects come from the effect analysis' call facts, so the
 	// loop and effect rules are reported even when the emitter rejects.
@@ -108,16 +140,10 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 		if fn.Kernel || fn.Body == nil {
 			continue
 		}
+		reportKernelBuiltins(fn, name, report)
 		walkLoweredNodes(fn.Body, func(n ast.Node) {
-			switch v := n.(type) {
-			case *ast.InvocationExpression:
-				if id, ok := v.Function.(*ast.Identifier); ok && (id.Value == "lane" || id.Value == "barrier" || id.Value == "simd_shuffle_xor") {
-					report(CodeKernelSubset, v, "%s() belongs to a kernel body; %s is a helper, which runs for one lane at a time and has no group", id.Value, name)
-				}
-			case *ast.VariableDeclaration:
-				if v.Threadgroup {
-					report(CodeKernelSubset, v, "threadgroup memory belongs to a kernel body; %s is a helper", name)
-				}
+			if v, isDeclaration := n.(*ast.VariableDeclaration); isDeclaration && v.Threadgroup {
+				report(CodeKernelSubset, v, "threadgroup memory belongs to a kernel body; %s is a helper", name)
 			}
 		})
 	}

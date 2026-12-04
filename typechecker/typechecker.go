@@ -3302,6 +3302,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			return nil
 		}
 		if constructorType := tc.checkPrimitiveConstructor(ident.Value, expr.Arguments, expr); constructorType != nil {
+			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
 			return constructorType
 		}
 		if refused() {
@@ -3333,6 +3334,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		}
 		// Check if this is a Castable constructor: string(x), byte(x), etc.
 		if castableType := tc.checkCastableConstructor(ident.Value, expr.Arguments, expr); castableType != nil {
+			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
 			return castableType
 		}
 		if refused() {
