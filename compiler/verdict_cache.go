@@ -139,7 +139,12 @@ const (
 	// narrowNegative): it is compared extended, as the register holds a
 	// value of the type. The lane's code for such a comparison changed;
 	// none stored before is read.
-	verdictCacheNamespace     = "verdict-cache-39-narrow-negative-compare"
+	//
+	// 40: a loop's witness runs, after the grid, the edges of each
+	// integer parameter's type and the constants of the body (asm
+	// loopWitnessEdgeInputs). A witnessed verdict stored before says
+	// agreement on the grid alone; none is read.
+	verdictCacheNamespace     = "verdict-cache-40-witness-edges"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
