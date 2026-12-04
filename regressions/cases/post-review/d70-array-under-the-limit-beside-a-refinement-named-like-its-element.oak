@@ -1,0 +1,19 @@
+// The size limit of the compiled lanes counts a type as every lane builds
+// it (docs/spec/90-backend.md section 6b): an array of bytes is one byte
+// an element beside a refinement declared under `u8`, since the name
+// written as a type is the builtin (docs/spec/20-types.md section 11.0c).
+// Found after the review: the count read the element as the refinement's
+// base, eight bytes, and refused an array of 2^59 bytes as one of 2^62
+// (OAK-R0306: "the type [576460752303423488]u8 is 4611686018427387904
+// bytes"). The array is the element of a view that nothing allocates.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+u8: type = u64 where value > 5
+
+pub take: (v: [][576460752303423488]u8): u32 = len(v)
+
+main: (): i32 = 42
