@@ -7228,7 +7228,7 @@ func (g *generator) conditionBranch(expr ast.Expression, target string, jumpIfFa
 				if leftOK && !rightOK {
 					// A named constant, or a folded conversion: the compare
 					// immediate, as a literal's.
-					if c, isConst := g.constantOperand(infix.Right, operand); isConst {
+					if c, isConst := g.constantOperand(infix.Right, operand); isConst && !narrowNegative(c, operand) {
 						if immediate, encodable := g.addSubImmediate(c); encodable {
 							right, rightOK = immediate, true
 						}
@@ -8312,6 +8312,9 @@ func (g *generator) sourceOperand(expr ast.Expression, typ scalar, mnemonic stri
 	if v, isConst := g.constantOperand(expr, typ); isConst {
 		switch mnemonic {
 		case "add", "sub", "cmp":
+			if mnemonic == "cmp" && narrowNegative(v, typ) {
+				break // compared as the register holds it: see narrowNegative
+			}
 			if immediate, encodable := g.addSubImmediate(v); encodable {
 				return immediate, -1, false, nil
 			}
@@ -8399,6 +8402,17 @@ func (g *generator) addSubImmediate(value uint64) (asm.Immediate, bool) {
 		return asm.Immediate{Value: int64(value >> 12), Shift: 12}, true
 	}
 	return asm.Immediate{}, false
+}
+
+// narrowNegative reports a constant of a signed type narrower than its
+// register that is negative: constantOperand gives its bits at the
+// type's width, 252 for an i8 -4, and the register holds the value
+// extended by its sign (constant, normalize), 0xfffffffc. A sum or a
+// difference is normalized after it, so the bits serve as its immediate;
+// a comparison reads the register as it is, and against the bits as an
+// immediate `-4 == -4` was false.
+func narrowNegative(v uint64, typ scalar) bool {
+	return typ.signed && typ.bits < 32 && typ.bits > 0 && v>>uint(typ.bits-1)&1 == 1
 }
 
 // constantOperand reads a constant expression's value at a type: a
