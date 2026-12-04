@@ -620,6 +620,54 @@ command but for the form above, and so is one under the name of a
 declared type. Until that is decided the checker's one answer is the
 answer of every judgment.
 
+### 11.0c A builtin type's name where a type is written
+
+This section states what every stage does today with a name that is a
+builtin type's and that a program also declares a type under. It decides
+neither question the name raises: whether a declaration may take a
+builtin type's name at all is road map decision Q74 (the question §11.0b
+leaves open for a type parameter, `83-modules.md` §3.4), and what the
+four names of the target's width (`int`, `uint`, `ptr`, `uptr`) are in a
+record is road map decision Q4.
+
+A builtin type needs no declaration: the integer widths, the
+floating-point formats, `Bool`, `byte`, `rune`, `string`, `never`, `any`,
+the unit, and the four names of the target's width. A program can today
+declare a type under such a name as well: a type that is another type
+(`int: type = i64`), a refinement, a struct, a sum type. Written alone
+where a type stands, the name is then read as the builtin type, whatever
+the program declares under it: in the annotation of a field, of a
+payload, of a parameter, of a result and of a local, in the element type
+of an array, in an argument of a generic record or of a generic call, and
+in the argument of `size_of`. The declaration is what its own
+constructors make and match: a call of a refinement's name (§12), a
+record literal of a struct's name, a variant of a sum type's. Inside a
+declaration that has a type parameter of the name, the name is the
+parameter (§11.0b).
+
+Every stage reads the name so: the type the checker gives the position,
+the layout of a record and of a tagged union with such a field or payload
+(`40-records.md` §6), the number `size_of` returns, and the member and
+the layout agreement the C backend emits. The checker's list of the names
+is the one place that says which names these are
+(`typechecker.BuiltinType`), and a stage that places or spells a type by
+the name it is written with asks it before it looks for a declaration of
+the name. A field annotated `u32` beside
+`u32: type = u64 where value > 5` is four bytes wide, in the model and in
+the emitted struct. A record with a field `held: int` is the same record
+with and without `int: type = i64` beside it: today it is refused either
+way (`OAK-R0305`, the name has no established placement), and where the
+program declares a type under the name the diagnostic names the
+declaration and says which of the two types of that spelling the position
+is read as.
+
+`internal/builtinnamed` holds this reading with a table: each kind of
+declaration under each such spelling in each position a type is written
+in, written once for the declaration and once for the builtin, each
+beside the same program with the declaration under a name of its own.
+The table holds that the stages agree, and nothing about what the name
+should mean.
+
 ### 11.1 Explicit integer conversions
 
 Implicit conversion is limited to value-preserving widening within one

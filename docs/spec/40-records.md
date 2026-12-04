@@ -165,6 +165,12 @@ and a `u32` is 48 bytes; the emitted layout assertions (§6a) and
 `static_assert(size_of[T]())` (§6b) both see the same numbers
 (`compiler/e2e_u128_test.go`).
 
+A field's type is placed as the name it is written with is read where a
+type stands (`20-types.md` §11.0c): the name of a builtin type is placed
+as that type, whatever the program declares under the name, by the model
+and by the C backend alike, so that the member and the numbers of the
+layout agreement (§6a) are of one type.
+
 The following is **specification pseudocode, not Oak source syntax**. It does not introduce `for`, `place`, `align_up`, or mutable assignment as Oak language constructs.
 
 ```text

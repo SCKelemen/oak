@@ -1283,6 +1283,27 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-04: a builtin type's name is placed as it is checked
+
+Where a type is written, a name of a builtin type is read as the builtin,
+whatever the program declares under it (`20-types.md` §11.0c, which states
+what the stages do today and decides nothing about the name). The layout
+model and the C backend's placement of a field and of a payload asked the
+program's declarations first: a refinement of the name, and for the four
+names of the target's width a record or a sum type of the name. The
+member the backend emitted was the builtin's and the numbers of the
+layout agreement were the declaration's, so the C compiler stopped on
+programs `oak vet` accepts (requests note, D70). No code is new and none
+is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; every build stops in the C compiler (`'oak_layout_size_Record' declared as an array with a negative size`, or `'oak_union_layout_...'`) | accepted | A field, an array field, a payload or an argument of a generic record annotated with a builtin type's name, beside a refinement declared under the name whose base has another size: `held: u32` beside `u32: type = u64 where value > 5`. And a payload annotated `int`, `uint`, `ptr` or `uptr` beside any type declared under the name |
+| `static_assert` fails | accepted | `static_assert(size_of[Record]() == 8)` for the record above: the model answered 16 |
+| accepted by `oak vet`; every build stops in the C compiler | `OAK-R0305` for the record and `OAK-R0303` for its size, from `oak vet` and every build | A record, or an instance of a generic record, with a field annotated `int`, `uint`, `ptr` or `uptr`, beside a type declared under the name: `int: type = i64`. The record has these codes without the declaration |
+| accepted, and built | `OAK-R0305`, `OAK-R0303` | The same record beside a declaration of the size the name is stored at: `int: type = i32 where value > 5`, `uint: type = struct { a: u32 }`. The field was the builtin's, placed by the declaration's numbers, and the declaration was a way past the refusal the record has without it |
+| `OAK-R0305` or `OAK-R0303` with nothing about the declaration | the same code and line, with a note that two types are spelled so in the program, where the other is declared, and which of the two the position is read as | Such a record in a program that declares a type under the name |
+
 ### 2026-12-04: a rewrite keeps the type of what it leaves
 
 A build removes identity operators after the check and kept the operand
