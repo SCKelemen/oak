@@ -176,8 +176,8 @@ it resolves both and before it reads the arms of the match
   (and, for `try e` as a block's value, the variant `Ok` or `Some` with a
   payload);
 - the operand is a sum type with the two variants of the pair and no
-  third, `Ok` or `Some` carrying a payload and the other carrying one or
-  none as the pair has it;
+  third that a value of its type can be, `Ok` or `Some` carrying a
+  payload and the other carrying one or none as the pair has it;
 - what the operand's `Err` carries flows to what the `Err` of the
   function's result carries (and the payloads of `Ok` or `Some` likewise,
   for `try e` as a block's value).
