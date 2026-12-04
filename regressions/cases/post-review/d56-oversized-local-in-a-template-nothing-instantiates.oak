@@ -5,6 +5,9 @@
 // 42. Found after the review: the size check left a generic function of
 // the package to its instances and measured the locals of one declared in
 // a body, so `oak vet` and every build refused the program (OAK-R0306).
+// The local is three arrays of 2^20 elements, one in another: no array of
+// the case is longer than the census of instruction forms lowers
+// (asm/census/README.md, "What the census does not see").
 // finding: library-language-requests-2026-11 D56
 // roadmap: A12, A13
 // probe: fixes/probes/batch10/templates-of-a-body/generated/oversize.body.never.oak
@@ -14,7 +17,7 @@
 // prove: decided keeps_its_argument
 f: (x: u32): u32 {
   unused[T]: (v: T): T {
-    huge: [1152921504606846976]u8
+    huge: [1048576][1048576][1048576]u8
     v
   }
   x
