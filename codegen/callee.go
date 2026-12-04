@@ -27,9 +27,14 @@ import (
 // whatever the C scope held under `uint`: the local that holds a function,
 // in a program every lane but the built one read as the conversion, and
 // nothing at all without the local, where the C compiler stopped. The
-// passes around the emission asked their own tables the same way, and a
-// call under a binding of a builtin's name was held in a temporary, kept
-// out of a leaf, or given a helper it did not use.
+// passes around the emission asked their own tables the same way. Under a
+// parameter named `len` that holds a scalar, the builtin's `len(v)` beside
+// another call was held in a temporary, as the call of a function is. And
+// a refinement named like a checked operation, `u32_checked_add: type =
+// u32 where value > 5`, made the emitter ask for that operation's helper:
+// in a program that declares no `Result` and no `Overflow` it wrote the
+// name it writes for what it cannot emit, and the C compiler stopped on a
+// program `oak vet` accepts.
 //
 // This file is the one place the emitter reads the callee of a call as a
 // name. Every other place asks one of the two questions here, and
