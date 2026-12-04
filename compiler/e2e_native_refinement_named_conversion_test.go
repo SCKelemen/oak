@@ -15,7 +15,8 @@ import (
 // the verifier, reading the Oak body the same way, proved it: 300 came
 // out as 44 with a proven unit (docs/spec/94-assembler.md §9, "A
 // refinement named like a primitive"). Every such name leaves the
-// function to the C backend, and the program has its value.
+// function to the C backend, and the program has its value, or its trap
+// where the value is outside the predicate.
 func TestE2ENativeRefinementNamedLikeABuiltinIsLeftToC(t *testing.T) {
 	requireArm64Host(t)
 	// One or more of each family the lane reads by name (asm
@@ -59,6 +60,17 @@ main: (): i32 = f(u32(300)) == u32(300) ? 42 | 7
 			}
 			if code, abnormal := runNativeLane(t, "refined", source); abnormal || code != 42 {
 				t.Errorf("the native lane gives %d, want 42 (abnormal %v)\n%s", code, abnormal, report())
+			}
+			// Outside the predicate the construction traps, and the trap
+			// survives: read as the builtin, the construction of 3 was a
+			// value and the program went on.
+			outside := fmt.Sprintf(`%[1]s: type = u32 where value > 5
+seed: u32 = 3
+f: (): u32 = u32(%[1]s(seed))
+main: (): i32 = f() == u32(3) ? 42 | 7
+`, name)
+			if code, abnormal := runNativeLane(t, "refined_outside", outside); !abnormal {
+				t.Errorf("outside the predicate the native lane gives %d; want the construction's trap", code)
 			}
 		})
 	}
