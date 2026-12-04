@@ -812,26 +812,51 @@ take the name, to one reading by the checker, the interpreter and the
 emitted C.
 
 One call has no binding for the emitter to read: a call the checker did
-not type. The checker types no arm of a match that its narrowing rules
-out or that earlier arms cover; it accepts the arm with a warning
-(`OAK-T0203`, `OAK-T0202`; `35-pattern-analysis.md` §10). The arm is part
-of the program a build is handed, and the C backend writes it, as code
-that never runs. A call in such an arm is read by its spelling, which is
-all there is of the call, and is written as it was before the backend
-read bindings. It is the builtin's where the name is one the checker
-gives a meaning without a declaration and a case of the backend takes
-the call: `u32(0)` or `len(v)` there builds. It is a call of the name
-where no case takes it, and C looks the name up: the name of a primitive
-type the lanes have no lowering for, the name of a storage format, a
-float intrinsic, whose operand has no recorded type there, and a
-builtin's name with other arguments than the builtin takes. Beside a
-local, a parameter or the binder of an arm of that name that holds a
-function the program builds, as it did; without one the build stops in
-the C compiler. Nothing else in such an arm is checked either. A name
-that nothing declares, the construction of a refinement and a call of a
-member of a compiler-known library there pass `oak vet`, and the build
-stops in the C compiler. Whether the body of an arm the checker rules out
-is checked, and whether a backend writes it, is **not settled**.
+not type. The checker checks the body of every arm of a match but one,
+the arms it reports as never taken among them (`OAK-T0203`, `OAK-T0202`;
+`35-pattern-analysis.md` §7.1), so a call in an arm that a match rules
+out is bound like any other and is written as what it was bound to. The
+one arm left is the arm of another instance: in an instance of a generic
+function, the arm for a variant that the instance's indices exclude is
+checked in the instance that has the variant, and in the instance that
+excludes it nothing in it has a type or a binding. That arm is part of
+the function a build is handed, and the C backend writes it, as code
+that never runs:
+
+```oak
+Expr[T]: type =
+  | Int: u32   => Expr[u32]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+eval[T]: (e: Expr[T]): u32 = e ? .Int(k) => k + 2 | .Flag(b) => u32(7) | .Id(x) => 9
+```
+
+In `eval[u32]` the call `u32(7)` has no binding. A call in such an arm
+is read by its spelling, which is all there is of the call, and is
+written as it was before the backend read bindings. It is the builtin's
+where the name is one the checker gives a meaning without a declaration
+and a case of the backend takes the call: `u32(7)` or `len(v)` there
+builds, and read by the binding alone it was a call of the name, on
+which the C compiler stopped (`call to undeclared function
+'oak_id_u32'`). It is a call of the name where no case takes it, and C
+looks the name up: the name of a primitive type the lanes have no
+lowering for, the name of a storage format, a float intrinsic, whose
+operand has no recorded type there, and a builtin's name with other
+arguments than the builtin takes. Beside a parameter of that name that
+holds a function the program builds, as it did, and `uint(5)` there is
+the parameter's call, where the same call in an arm the checker reads is
+refused (`OAK-T1105`); without one the build stops in the C compiler.
+Nothing else in that arm is checked either. What a lane writes for the
+arm of an excluded variant in the instance that excludes it is **not
+settled** (`35-pattern-analysis.md` §7.1), and the reading by spelling
+goes when no lane is handed the arm, or when it is checked. One more
+call carries no binding and is no such call: the rewrite of an operator
+that the program binds to a function writes a call of that function
+(`10-syntax.md` §14), which is read as the call of a declaration that it
+is. `compiler/callee_binding_test.go` holds every call a build hands the
+backend to these two: a call without a binding is the rewrite of an
+operator's, or stands in an instance of a generic function.
 
 Three more are held in the same way, at the last gate of a compilation
 held to the code generator: at the binding, in the `values` phase, once
