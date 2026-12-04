@@ -80,6 +80,10 @@ func childRole(kind string) int {
 	case "print":
 		fmt.Println("printed")
 		return 0
+	case "printboth":
+		fmt.Println("printed")
+		fmt.Fprintln(os.Stderr, "said")
+		return 0
 	case "sigkill":
 		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		time.Sleep(childLife)
@@ -827,6 +831,13 @@ func TestRunReportsTheChildsOwnEnd(t *testing.T) {
 	}
 	if _, err := Output(self("child:print")); err == nil {
 		t.Error("Output accepted a command whose Stdout was set")
+	}
+	both, err := CombinedOutput(quiet("child:printboth"))
+	if err != nil || !strings.Contains(string(both), "printed\n") || !strings.Contains(string(both), "said\n") {
+		t.Errorf("CombinedOutput: %q, %v", both, err)
+	}
+	if _, err := CombinedOutput(self("child:print")); err == nil {
+		t.Error("CombinedOutput accepted a command whose Stdout was set")
 	}
 	if err := Run(exec.Command(filepath.Join(t.TempDir(), "missing"))); err == nil {
 		t.Error("Run started a program that does not exist")

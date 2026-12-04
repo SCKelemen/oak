@@ -12,6 +12,7 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/repl"
 )
@@ -62,5 +63,8 @@ func Start(in io.Reader, out, errOut io.Writer) error {
 		signal.Notify(signals, handled...)
 		defer signal.Stop(signals)
 	}
-	return cliapp.Status(repl.Run(repl.Options{In: in, Out: out, Err: errOut, Signals: signals}))
+	// A signal that ends the session ends the process through
+	// internal/childproc, which ends the program the session started
+	// (Lean, for `:lean check`) before it exits.
+	return cliapp.Status(repl.Run(repl.Options{In: in, Out: out, Err: errOut, Signals: signals, Exit: childproc.Exit}))
 }

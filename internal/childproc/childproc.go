@@ -649,6 +649,21 @@ func Output(cmd *exec.Cmd) ([]byte, error) {
 	return stdout.Bytes(), err
 }
 
+// CombinedOutput runs cmd with Run and returns its standard output and its
+// standard error together, as cmd.CombinedOutput does.
+func CombinedOutput(cmd *exec.Cmd) ([]byte, error) {
+	if cmd.Stdout != nil {
+		return nil, errors.New("childproc: Stdout already set")
+	}
+	if cmd.Stderr != nil {
+		return nil, errors.New("childproc: Stderr already set")
+	}
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	err := Run(cmd)
+	return output.Bytes(), err
+}
+
 // RunForeground runs the user's program: cmd is started in this process's
 // own process group, so that it keeps the terminal oak was given and a
 // Ctrl-C or Ctrl-Z there reaches it as it reaches oak, and it is waited
