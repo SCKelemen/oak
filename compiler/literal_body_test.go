@@ -112,6 +112,10 @@ var literalBodies = []literalBody{
 		[]string{"q > 5 ? {\n  return i64(v[k])\n} | {\n  r := q\n}", "7"}, "trap"},
 	{"store-under-a-defer", "the lowering of a store that a defer runs",
 		[]string{"a: [4]u8 = [1, 2, 3, 4]", "defer a[k] = 9", "i64(a[1])"}, "trap"},
+	{"function-of-the-body", "the lowering of a function the body declares",
+		[]string{"deep0: (p: i64): i64 {\n  t := p\n  t + 1\n}", "deep0(q)"}, "4294967338"},
+	{"unsafe-block", "the lowering of an unsafe block",
+		[]string{"n: i64 = 0", "unsafe {\n  t := q\n  n = [t, t][1] + 1\n}", "n"}, "4294967338"},
 	{"record-field", "the lowering of the value of a record literal's field",
 		[]string{"p := Pair0 { a: [q, q][1], b: 1 }", "p.a + p.b"}, "4294967338"},
 	{"variant-payload", "the lowering of a variant's payload",
@@ -290,8 +294,8 @@ var (
 	cLineDirective = regexp.MustCompile(`(?m)^#line .*\n?`)
 	cSpaces        = regexp.MustCompile(`[ \t]+`)
 	// The names the backend makes up: a temporary it holds a value in,
-	// a function it lifts a literal to.
-	cMadeUpName = regexp.MustCompile(`\boak__seq_\d+\b|\boak_0lit_\d+\b|\bdefer_result_\d+__`)
+	// a function it lifts a literal or a function of a body to.
+	cMadeUpName = regexp.MustCompile(`\boak__seq_\d+\b|\boak_0lit_\d+\b|\boak_0local_\d+\b|\bdefer_result_\d+__`)
 )
 
 // butForNames is the text of a C body without what does not tell two
@@ -337,6 +341,10 @@ type literalFacts struct {
 	// line of the nearest one that differs.
 	same    bool
 	differs string
+	// declared counts the C texts, but for names, of the functions the
+	// backend lifted functions of a body to: a function the row's body
+	// declares is one of them in the twin and one in the holder.
+	declared int
 }
 
 func factsOfLiteralRow(dir string, row literalRow) literalFacts {
@@ -368,11 +376,16 @@ func factsOfLiteralRow(dir string, row literalRow) literalFacts {
 	}
 	want := butForNames(twin)
 	var names []string
+	lifted := map[string]bool{}
 	for name := range bodies {
 		if name != "oak_twin0" {
 			names = append(names, name)
 		}
+		if strings.HasPrefix(name, "oak_0local_") {
+			lifted[butForNames(bodies[name])] = true
+		}
 	}
+	facts.declared = len(lifted)
 	sort.Strings(names)
 	best := -1
 	for _, name := range names {
@@ -465,6 +478,12 @@ func TestALiteralsBodyIsEmittedAsItsTwins(t *testing.T) {
 		// against it.
 		if row.holder.literal && !facts.same {
 			t.Errorf("%s (%s): the C of the literal's body is not the C of the same body in a function of the package: %s", row.id(), row.body.does, facts.differs)
+			holds = false
+		}
+		// A function the body declares is lifted once for the twin and
+		// once for each literal: one C text, but for names.
+		if row.holder.literal && facts.declared > 1 {
+			t.Errorf("%s (%s): a function the body declares is written as %d C texts, in the literal and in the function of the package", row.id(), row.body.does, facts.declared)
 			holds = false
 		}
 		if holds {
