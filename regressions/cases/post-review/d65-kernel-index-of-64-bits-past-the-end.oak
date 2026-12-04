@@ -1,0 +1,31 @@
+// An index past the end of a buffer is a trap, on the host where the
+// thread meets it and on the device as a nonzero fault word
+// (docs/spec/56-kernels.md section 3). This kernel reads `x[i]` with
+// `i: u64`, which the checker does not prove in range. The program reads
+// the element at 1 of four and then the element at 2^32 + 1, and traps.
+// Found on 2026-12-04: on the device the index went to the check as a
+// `uint`, which drops its high half, so the launch read the element at 1
+// with the fault word at zero, where the host traps. A Launch target
+// (docs/spec/110-testing.md) did not say so: it replays on the device
+// only a launch the host finished. The same held of an `i64` index, of a
+// fixed array of the body, and of a window's start and count. The corpus
+// has no lane on the device: this case holds the host's trap, and
+// compiler/kernel_operator_width_test.go holds the device's fault.
+// finding: library-language-requests-2026-11 D65
+// roadmap: A4, A18
+// probe: fixes/probes/batch10/kernel-operator-at-the-checkers-type/findings/m2-device-cuts-a-64-bit-index-and-a-window-to-32-bits/kernels.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+read: (gid: u32, i: u64, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[i] }
+}
+
+main: (): i32 {
+  x: [4]u32 = [10, 20, 30, 40]
+  y: [1]u32 = [0]
+  read(0, 1, view(&x), span(&y))
+  first: u32 = y[0]
+  read(0, 4294967297, view(&x), span(&y))
+  first == 20 && y[0] == 20 ? 7 | 1
+}

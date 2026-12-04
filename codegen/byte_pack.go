@@ -65,7 +65,7 @@ func (cg *CodeGenerator) matchBytePack(expr *ast.InfixExpression, tc *typechecke
 			return bytePack{}, false
 		}
 		cast, ok := packed.(*ast.InvocationExpression)
-		if !ok || len(cast.Arguments) != 1 || !bytePackName(cast.Function, width) {
+		if !ok || len(cast.Arguments) != 1 || !builtinCall(cast, width) {
 			return bytePack{}, false
 		}
 		var container, index ast.Expression
@@ -173,7 +173,7 @@ func (cg *CodeGenerator) emitBytePack(expr *ast.InfixExpression, tc *typechecker
 // bytePackLiteral reads a width-typed literal constructor `u32(K)`.
 func bytePackLiteral(expr ast.Expression, width string) (int64, bool) {
 	call, ok := expr.(*ast.InvocationExpression)
-	if !ok || len(call.Arguments) != 1 || !bytePackName(call.Function, width) {
+	if !ok || len(call.Arguments) != 1 || !builtinCall(call, width) {
 		return 0, false
 	}
 	literal, ok := call.Arguments[0].(*ast.IntegerLiteral)
@@ -183,14 +183,9 @@ func bytePackLiteral(expr ast.Expression, width string) (int64, bool) {
 	return literal.Value, true
 }
 
-func bytePackName(expr ast.Expression, name string) bool {
-	id, ok := expr.(*ast.Identifier)
-	return ok && id.Value == name
-}
-
 func bytePackConstant(expr ast.Expression, width string, value int64) bool {
 	call, ok := expr.(*ast.InvocationExpression)
-	if !ok || len(call.Arguments) != 1 || !bytePackName(call.Function, width) {
+	if !ok || len(call.Arguments) != 1 || !builtinCall(call, width) {
 		return false
 	}
 	literal, ok := call.Arguments[0].(*ast.IntegerLiteral)

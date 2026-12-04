@@ -1281,6 +1281,11 @@ func (cg *CodeGenerator) equalityHelper(expr *ast.InfixExpression, tc *typecheck
 // typeExpressionOf spells a checked scalar type as the AST the C type
 // mapping reads; the equality functions need it for array elements only.
 func typeExpressionOf(typ typechecker.Type) ast.Expression {
+	if primitive, isPrimitive := typ.(*typechecker.PrimitiveType); isPrimitive {
+		if spelled, ok := checkedTypeExpression(primitive); ok {
+			return spelled
+		}
+	}
 	return &ast.Identifier{Value: typ.String()}
 }
 
@@ -1815,7 +1820,7 @@ func (cg *CodeGenerator) blockLeaves(block *ast.BlockStatement) bool {
 			return false
 		}
 		if call, isCall := last.Expression.(*ast.InvocationExpression); isCall {
-			if callee, isIdent := call.Function.(*ast.Identifier); isIdent && callee.Value == "test_launch" {
+			if builtinCall(call, "test_launch") {
 				return false
 			}
 		}
@@ -2532,7 +2537,7 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 			}
 			return
 		}
-		id, ok := call.Function.(*ast.Identifier)
+		id, ok := builtinCallee(call)
 		if !ok || id.Value != "view_as" && id.Value != "span_as" {
 			return
 		}
@@ -2705,14 +2710,14 @@ func (cg *CodeGenerator) spelledContainerOf(expr ast.Expression) localContainer 
 		return cg.classifyContainer(literal.Type)
 	}
 	if call, ok := expr.(*ast.InvocationExpression); ok {
-		if id, ok := call.Function.(*ast.Identifier); ok {
+		if id, ok := builtinCallee(call); ok {
 			switch id.Value {
 			case "str_from_utf8":
 				return localContainer{kind: containerString}
 			case "str_bytes":
 				return localContainer{kind: containerView, element: "u8"}
 			case "subslice":
-				if call.CheckedBinding == ast.CallIntrinsic && len(call.Arguments) == 3 {
+				if len(call.Arguments) == 3 {
 					// subslice returns its receiver's view or span type, including
 					// when the descriptor flows directly to len or another access.
 					info := cg.localContainerOf(call.Arguments[0])
@@ -2737,7 +2742,7 @@ func (cg *CodeGenerator) spelledContainerOf(expr ast.Expression) localContainer 
 		// the view or span of x's element type, so slicing or measuring it in
 		// expression position lowers through the same checked helpers a named
 		// view uses.
-		if id, ok := call.Function.(*ast.Identifier); ok && (id.Value == "view" || id.Value == "span") && len(call.Arguments) == 1 {
+		if id, ok := builtinCallee(call); ok && (id.Value == "view" || id.Value == "span") && len(call.Arguments) == 1 {
 			if source := ast.ViewedSpan(call); source != nil {
 				inner := cg.localContainerOf(source)
 				if inner.kind == containerSpan {
@@ -2771,7 +2776,7 @@ func (cg *CodeGenerator) spelledContainerOf(expr ast.Expression) localContainer 
 		// A call to a program function classifies by its declared return
 		// type: a region-indexed function returning a view
 		// (docs/spec/50-borrowing.md section 8c) is indexed like the view.
-		if id, ok := call.Function.(*ast.Identifier); ok && cg.programFunctions != nil {
+		if id, ok := declaredCallee(call); ok && cg.programFunctions != nil {
 			if fn, declared := cg.programFunctions[id.Value]; declared && fn.ReturnType != nil {
 				if info := cg.classifyContainer(fn.ReturnType); info.kind != containerUnknown {
 					return info
@@ -3142,7 +3147,7 @@ func (cg *CodeGenerator) emitStaticAsserts(program *ast.Program, tc *typechecker
 		if !ok || len(call.Arguments) != 1 {
 			continue
 		}
-		if ident, isIdent := call.Function.(*ast.Identifier); !isIdent || ident.Value != "static_assert" {
+		if !builtinCall(call, "static_assert") {
 			continue
 		}
 		if count == 0 {
@@ -4193,19 +4198,33 @@ func (cg *CodeGenerator) emitAssertValueHelpers() {
 		cg.write("#else\n    oak_report(\"assertion failed (assert_ne; values need a hosted build)\", file, line);\n#endif\n")
 		cg.write("    __builtin_trap();\n  }\n}\n")
 	}
-	// u128 has no printf conversion: the message spells both values as
-	// two 64-bit hexadecimal halves.
+	// u128 has no printf conversion, so the helper writes the digits of
+	// both values itself: in decimal, as every integer is named
+	// (docs/spec/85-discipline.md section 5). 39 digits hold 2^128 - 1.
+	// Until 2026-12-04 it printed the two halves in hexadecimal, where the
+	// interpreter names the decimal value.
+	const u128Digits = "    u128 values[2] = { got, want };\n" +
+		"    char text[2][40];\n" +
+		"    const char *shown[2];\n" +
+		"    for (int side = 0; side < 2; side++) {\n" +
+		"      char *digit = text[side] + 39;\n" +
+		"      *digit = 0;\n" +
+		"      do { *--digit = (char)('0' + (int)(values[side] % 10)); values[side] /= 10; } while (values[side] != 0);\n" +
+		"      shown[side] = digit;\n" +
+		"    }\n"
 	cg.write("#if defined(__SIZEOF_INT128__)\n")
 	cg.write("static inline void oak_assert_eq_u128(u128 got, u128 want, const char *file, u32 line) {\n")
 	cg.write("  if (!(got == want)) {\n")
 	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
-	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got 0x%016llx%016llx, want 0x%016llx%016llx\\n\", file, (unsigned)line, (unsigned long long)(got >> 64), (unsigned long long)got, (unsigned long long)(want >> 64), (unsigned long long)want);\n")
+	cg.write(u128Digits)
+	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got %s, want %s\\n\", file, (unsigned)line, shown[0], shown[1]);\n")
 	cg.write("#else\n    oak_report(\"assertion failed (assert_eq; values need a hosted build)\", file, line);\n#endif\n")
 	cg.write("    __builtin_trap();\n  }\n}\n")
 	cg.write("static inline void oak_assert_ne_u128(u128 got, u128 want, const char *file, u32 line) {\n")
 	cg.write("  if (got == want) {\n")
 	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
-	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got 0x%016llx%016llx, want anything but 0x%016llx%016llx\\n\", file, (unsigned)line, (unsigned long long)(got >> 64), (unsigned long long)got, (unsigned long long)(want >> 64), (unsigned long long)want);\n")
+	cg.write(u128Digits)
+	cg.write("    fprintf(stderr, \"oak: assertion failed at %s:%u: got %s, want anything but %s\\n\", file, (unsigned)line, shown[0], shown[1]);\n")
 	cg.write("#else\n    oak_report(\"assertion failed (assert_ne; values need a hosted build)\", file, line);\n#endif\n")
 	cg.write("    __builtin_trap();\n  }\n}\n")
 	cg.write("#endif\n")
@@ -5269,28 +5288,13 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist. C promotes a u8 or u16 operand to int
-		// before complementing, so `~x` is negative and widens to
-		// 2^64 - 1: the result is narrowed back to the operand's type,
-		// where Oak's complement is total (the checker recorded it). A
-		// literal-only operand is an int or a long in C whatever type the
-		// checker gave it, so its complement is narrowed back at u32 and
-		// u64 too: beside a u32, `^4294967295` is 0, and C's complement of
-		// that long is -4294967296, which a comparison would read as it is.
+		// unary ^ does not exist. It is applied at the type the checker
+		// recorded for it, whatever type C gives its operand, and without
+		// a record the emission fails closed, as a shift's does
+		// (emitComplement).
 		if operator == "^" {
-			width, known := "", false
-			if tc != nil {
-				width, known = tc.ArithmeticType(e.Token)
-			}
-			narrowed := width == "u8" || width == "u16" ||
-				((width == "u32" || width == "u64") && cg.literalOnly.Is(e.Right))
-			if known && narrowed {
-				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
-				cg.emitExpressionFragment(e.Right, tc)
-				cg.output.WriteString(" ))")
-				return
-			}
-			operator = "~"
+			cg.emitComplement(e, tc)
+			return
 		}
 		cg.output.WriteString(operator)
 		cg.output.WriteString("( ")
@@ -5439,7 +5443,8 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.emitExpressionFragment(e, tc)
 			cg.inCustodyWrap = false
 			cg.output.WriteString(", (")
-			cg.output.WriteString(cg.parseTypeExpression(cg.programFunctions[e.Function.(*ast.Identifier).Value].ReturnType))
+			transition, _ := declaredCallee(e)
+			cg.output.WriteString(cg.parseTypeExpression(cg.programFunctions[transition.Value].ReturnType))
 			cg.output.WriteString("){ ( ")
 			cg.emitExpressionFragment(operand, tc)
 			cg.output.WriteString(" ).base, ( ")
@@ -5481,8 +5486,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		// Sealed-boundary coercions are identities: the fresh abstract type is
 		// a typedef alias of its underlying type (docs/spec/83-modules.md
 		// section 6.3).
-		if callee, ok := e.Function.(*ast.Identifier); ok && len(e.Arguments) == 1 &&
-			(strings.HasPrefix(callee.Value, "__abstract_") || strings.HasPrefix(callee.Value, "__concrete_")) {
+		if coercion, builtin := builtinCallee(e); builtin && len(e.Arguments) == 1 && coercionBuiltin(coercion.Value) {
 			cg.emitExpressionFragment(e.Arguments[0], tc)
 			return
 		}
@@ -5519,7 +5523,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		if cg.emitFloatIntrinsicCall(e, tc) {
 			return
 		}
-		if ident, ok := e.Function.(*ast.Identifier); ok && !cg.isLocalName(ident.Value) {
+		if ident, ok := declaredCallee(e); ok && !cg.isLocalName(ident.Value) {
 			if fn, isVariadicCallee := cg.variadicCallee(ident.Value); isVariadicCallee {
 				cg.emitVariadicCall(fn, e, tc)
 				return
@@ -5528,7 +5532,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		if cg.emitIndirectVariadicCall(e, tc) {
 			return
 		}
-		if ident, ok := e.Function.(*ast.Identifier); ok {
+		if ident, isBuiltin := builtinCallee(e); isBuiltin {
 			// assert_eq / assert_ne name both values on failure; the checker
 			// recorded the operand type by position, which selects the
 			// printing helper (docs/spec/85-discipline.md section 5).
@@ -5642,14 +5646,32 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			// the bracketed signature, spelled from the extern prototype
 			// table exactly as a c.Fn call is.
 			cg.emitMessageSendCallee(signature)
-		} else if ident, ok := e.Function.(*ast.Identifier); ok && cg.foreignFnLocals[ident.Value] != nil {
+		} else if ident, ok := builtinCallee(e); ok && !untypedCall(e) {
+			// A builtin that none of the cases above took is one of the
+			// two that are a call of a runtime helper, or one the backend
+			// has no C for. Its name is the builtin's and is never looked
+			// up in a scope: written as it stood, `uint( 5 )` was a call of
+			// whatever the C scope held under `uint`, a local that holds a
+			// function among them, and stopped the C compiler without one.
+			// The checker refuses such a call for the compiled lanes where
+			// it types it (typechecker.BuiltinWithoutLowering), so no
+			// program `oak vet` accepts reaches the name written here.
+			helper := runtimeBuiltins[ident.Value]
+			if helper == "" {
+				cg.output.WriteString("OAK_UNSUPPORTED_BUILTIN_CALL")
+				return
+			}
+			cg.output.WriteString(helper)
+		} else if ident, ok := declaredCallee(e); ok && cg.foreignFnLocals[ident.Value] != nil {
 			// A call through a foreign function pointer (docs/spec/92-ffi.md
 			// section 2.10): the opaque pointer cast to the annotated
 			// signature, spelled from the extern prototype table.
 			cg.emitForeignFunctionCallee(cg.foreignFnLocals[ident.Value], e.Function, tc)
-		} else if ident, ok := e.Function.(*ast.Identifier); ok && runtimeBuiltins[ident.Value] != "" {
+		} else if ident, ok := builtinCallee(e); ok && runtimeBuiltins[ident.Value] != "" {
+			// The same two in the arm the checker does not check, where the
+			// call has no binding and is read by its spelling.
 			cg.output.WriteString(runtimeBuiltins[ident.Value])
-		} else if ident, ok := e.Function.(*ast.Identifier); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
+		} else if ident, ok := declaredCallee(e); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
 			// Calls to program functions use the mangled C name; calls to
 			// extern bindings use Oak's declaration of the validated
 			// foreign symbol (docs/spec/92-ffi.md section 2.3). A local of the same name — a
@@ -5669,7 +5691,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 		}
 		cg.output.WriteString("( ")
 		for i, arg := range e.Arguments {
-			if cg.localContainerOf(arg).kind == containerBuffer && cg.isExternCallee(e.Function) {
+			if cg.localContainerOf(arg).kind == containerBuffer && cg.isExternCallee(e) {
 				// A Buffer parameter of an extern binding is the pointer and
 				// the element count (section 2.8.5).
 				cg.output.WriteString("( ")
@@ -5700,7 +5722,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			}
 		}
 		// assert carries its source position so a trap can be attributed.
-		if ident, ok := e.Function.(*ast.Identifier); ok && ident.Value == "assert" && len(e.Arguments) == 1 {
+		if ident, ok := builtinCallee(e); ok && ident.Value == "assert" && len(e.Arguments) == 1 {
 			cg.output.WriteString(fmt.Sprintf(", %s, %d", sourceNameLiteral(cg.tokenSourceFile(ident.Token)), ident.Token.Line))
 		}
 		cg.output.WriteString(" )")
@@ -6673,7 +6695,7 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 		}
 	case *ast.ExpressionStatement:
 		if call, isCall := s.Expression.(*ast.InvocationExpression); isCall {
-			if callee, isIdent := call.Function.(*ast.Identifier); isIdent && callee.Value == "test_launch" {
+			if builtinCall(call, "test_launch") {
 				// A recorded kernel launch (docs/spec/110-testing.md,
 				// "Launch targets"): never a result, always a statement.
 				cg.emitTestLaunch(call, tc)
@@ -7524,7 +7546,7 @@ func (cg *CodeGenerator) emitRecordType(typeName string, recordLit *ast.RecordLi
 func (cg *CodeGenerator) inferLocalType(value ast.Expression) (string, bool) {
 	switch v := value.(type) {
 	case *ast.InvocationExpression:
-		callee, ok := v.Function.(*ast.Identifier)
+		callee, ok := declaredCallee(v)
 		if !ok {
 			return "", false
 		}

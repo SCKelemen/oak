@@ -10,13 +10,11 @@ import (
 // Only lowering marks these calls intrinsic. Source functions and callbacks
 // may use either name.
 func isCoreIndex(call *ast.InvocationExpression) bool {
-	id, ok := call.Function.(*ast.Identifier)
-	return ok && call.CheckedBinding == ast.CallIntrinsic && id.Value == "core_index" && len(call.Arguments) == 2
+	return builtinCall(call, "core_index") && len(call.Arguments) == 2
 }
 
 func isCoreSlice(call *ast.InvocationExpression) bool {
-	id, ok := call.Function.(*ast.Identifier)
-	return ok && call.CheckedBinding == ast.CallIntrinsic && id.Value == "core_slice" && (len(call.Arguments) == 2 || len(call.Arguments) == 3)
+	return builtinCall(call, "core_slice") && (len(call.Arguments) == 2 || len(call.Arguments) == 3)
 }
 
 // emitBorrowedSlice handles view/span subslicing with one evaluation per operand.

@@ -1,0 +1,27 @@
+// A conditional has the type its position expects, and each arm is held
+// to it (docs/spec/20-types.md section 3.1): beside `u32(0)`, `c ? a | b`
+// over a `u8` and a `u32` is a `u32`, with `a` widened. Found after the
+// review: `oak vet` accepted the program and `oak build`, `oak build
+// --native` and `oak run` said `optimizer failed: match expression has
+// branches with incompatible runtime types (semantic join u8 | u32 has no
+// implicit representation)`. The rewrite that removes identity operators
+// left the conditional where nothing types it, and there it is no value.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/c1-conditional-of-two-widths.oak
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/c6-conditional-of-two-widths-compared.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_wide
+picked: (c: Bool, a: u8, b: u32): u32 {
+  q := u32(0) + (c ? a | b)
+  q + 200
+}
+
+compared: (c: Bool, a: u8, b: u32): Bool = (u32(1) * (c ? b | a)) + 200 == u32(300)
+
+is_wide: theorem () { picked(true, 100, 1) == u32(300) && picked(false, 100, 1) == u32(201) && compared(false, 100, 1) }
+
+main: (): i32 = picked(true, 100, 1) == u32(300) && compared(false, 100, 1) ? 42 | 7

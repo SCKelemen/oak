@@ -1,0 +1,29 @@
+// Where a `u128` is expected the complement of a conditional of `u32` or
+// of `u64` arms is the complement of a `u128`: 2^128 - 1 - n
+// (docs/spec/90-backend.md section 7). The program asks it through the
+// sum, since no literal spells such a value: n + 1 more is 0 at `u128`
+// for the complement of n there, and for no other value. Found on
+// 2026-12-04: the C backend applied the complement to the conditional as
+// C types it, and the built program held the complement of 32 or of 64
+// bits; so did the native build, which leaves `u128` to the C it links.
+// A session answers with the value at `u128`.
+// finding: library-language-requests-2026-11 D62
+// roadmap: A4, A18
+// probe: fixes/probes/batch10/operator-over-a-widened-operand/findings/d62-u128.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+from_u32: (c: Bool, n: u32, m: u32): u128 = ^(c ? n | m)
+from_u64: (c: Bool, n: u64, m: u64): u128 = ^(c ? n | m)
+under_or: (c: Bool, n: u64, m: u64): u128 = ^((c ? n | m) | (c ? n | m))
+bound: (c: Bool, n: u64, m: u64): u128 {
+  x: u128 = ^(c ? n | m)
+  x
+}
+
+main: (): i32 {
+  a: u32 = 4294967290
+  b: u64 = 18446744073709551610
+  (from_u32(true, a, 3) + a + 1 == 0 ? i32(20) | i32(0)) + (from_u64(true, b, 3) + b + 1 == 0 ? i32(10) | i32(0)) + (under_or(true, b, 3) + b + 1 == 0 ? i32(8) | i32(0)) + (bound(true, b, 3) + b + 1 == 0 ? i32(4) | i32(0))
+}

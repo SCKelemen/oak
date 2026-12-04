@@ -49,7 +49,7 @@ func (cg *CodeGenerator) emitLayoutAgreement(tc *typechecker.TypeChecker) {
 		// The left side is the builtin's own lowering, so the assertion
 		// checks exactly what the emitted program computes.
 		callee := &ast.Identifier{Token: entry.Token, Value: entry.Query.Kind}
-		call := &ast.InvocationExpression{Token: entry.Token, Function: callee}
+		call := &ast.InvocationExpression{Token: entry.Token, Function: callee, CheckedBinding: ast.CallIntrinsic}
 		if entry.Query.Field != "" {
 			call.Arguments = []ast.Expression{&ast.Identifier{Token: entry.Token, Value: entry.Query.Field}}
 		}

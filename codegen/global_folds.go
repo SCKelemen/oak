@@ -319,7 +319,8 @@ func (f *GlobalFolds) eachScalar(expr ast.Expression, visit func(ast.Expression)
 // no type of their name.
 //
 // The constructor is the builtin conversion only where the checker says
-// so (ast.CallIntrinsic), and never by its spelling: a program may name a
+// so (ast.CallIntrinsic, read where every callee is, builtinCallee in
+// callee.go), and never by its spelling: a program may name a
 // refinement like a builtin type, `u8: type = u16 where value < 300`, and
 // `u8(300)` is then the checked constructor of that refinement
 // (ast.CallRefinement, docs/spec/20-types.md section 12). It is evaluated
@@ -335,8 +336,8 @@ func literalForm(expr ast.Expression) bool {
 	case *ast.PrefixExpression:
 		return signedLiteral(e, true)
 	case *ast.InvocationExpression:
-		constructed, named := e.Function.(*ast.Identifier)
-		if !named || len(e.Arguments) != 1 || e.CheckedBinding != ast.CallIntrinsic {
+		constructed, builtin := builtinCallee(e)
+		if !builtin || len(e.Arguments) != 1 {
 			return false
 		}
 		switch constructed.Value {

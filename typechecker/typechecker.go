@@ -43,6 +43,35 @@ func (t *PrimitiveType) String() string {
 	return t.Name
 }
 
+// StorageSpelling is the name that spells the type for a stage that reads
+// the spelling back as a type: a backend that declares storage from an
+// annotation the lowering wrote, or from the type the checker recorded
+// for an expression.
+//
+// A value of a refinement is spelled by the refinement's name, which that
+// stage finds among the program's declarations. A program may declare a
+// refinement under a name the resolver gives a meaning without a
+// declaration (BuiltinTypeName): `uint: type = u64 where value > 5`. A
+// call of the name constructs the refinement (docs/spec/20-types.md
+// section 12), and where a type is written the name is the builtin's, for
+// the checker and for every stage that reads a type. So such a value is
+// not spelled by its refinement's name, which would be read as the
+// builtin: it is spelled by its base, the type it is stored as. Spelled
+// `uint`, an inferred local of the refinement above was declared 32 bits
+// wide, every build cut the value it held, and `oak prove` decided a
+// theorem the built program contradicts.
+//
+// It is the one place that says which of the two names a spelling
+// carries. The checker asks it where it writes an annotation for the
+// lowering (typeExpressionFor, LoweredDeclarationAnnotation), and the C
+// backend where it spells a recorded type (codegen.checkedTypeExpression).
+func (t *PrimitiveType) StorageSpelling() string {
+	if t.Refinement != "" && !namesWithoutDeclaration[t.Refinement] {
+		return t.Refinement
+	}
+	return t.Name
+}
+
 // normalizePrimitiveName folds the surface aliases onto their carriers so
 // alias and carrier are one type: byte = u8, rune = u32 (70-strings §9).
 func normalizePrimitiveName(name string) string {
@@ -761,8 +790,26 @@ type TypeChecker struct {
 	layoutQueries          map[tokenKey]LayoutQuery
 	checkingSpecialization bool
 	instantiationDepth     int
-	extentFacts            []extentFact
-	provenIndices          map[tokenKey]bool
+	// changedByFunctions are the locals that a function declared in the
+	// body being checked, or a literal there, captures and assigns
+	// (narrowing.go). It is emptied where a function of the package
+	// begins.
+	changedByFunctions map[string]bool
+	// endedNarrowings are the names that the arms being checked matched
+	// and do not narrow, innermost last, and widenedBindings the
+	// bindings of the function being checked that took a narrowing with
+	// their value and lost it: what a match refused as not exhaustive
+	// is told about them (narrowing.go).
+	endedNarrowings []endedNarrowing
+	widenedBindings map[string]endedNarrowing
+	// instanceBodies counts the functions being checked that are
+	// instances of a generic function: the copies this checker makes,
+	// and the ones a validating checker is handed by name
+	// (AdoptSpecializationNames). An arm of a match in one may be the
+	// arm of another instance (ruled_out_arms.go).
+	instanceBodies int
+	extentFacts    []extentFact
+	provenIndices  map[tokenKey]bool
 	// auditElision keeps every proven access checked (SetElisionAudit).
 	auditElision bool
 	// declaredFunctions are the bindings inside bodies that are declared
@@ -3302,6 +3349,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			return nil
 		}
 		if constructorType := tc.checkPrimitiveConstructor(ident.Value, expr.Arguments, expr); constructorType != nil {
+			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
 			return constructorType
 		}
 		if refused() {
@@ -3333,6 +3381,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		}
 		// Check if this is a Castable constructor: string(x), byte(x), etc.
 		if castableType := tc.checkCastableConstructor(ident.Value, expr.Arguments, expr); castableType != nil {
+			tc.refuseBuiltinWithoutLowering(ident.Value, expr, beforeInvocation)
 			return castableType
 		}
 		if refused() {
@@ -3920,7 +3969,11 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
 	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
+	// The call is the builtin's under its plain name too: the callee was
+	// the name applied to a type when the binding was reset, and every
+	// stage behind the checker reads the binding and not the spelling.
 	expr.Function = &ast.Identifier{Token: callee.Token, Value: name}
+	expr.CheckedBinding = ast.CallIntrinsic
 	return &ArrayType{Length: -1, IsSlice: name == "view_as", IsSpan: name == "span_as", ElementType: prim}
 }
 
@@ -4964,12 +5017,16 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	analysis := tc.analyzeMatch(expr, scrutineeType)
 	tc.emitMatchAnalysisDiagnostics(expr, analysis)
 
-	// Type check only reachable arms and collect their result types.
-	// Redundant or refinement-impossible arms are semantically never and
-	// must not widen the result type or create cascaded body errors.
+	// Every arm is checked. An arm the analysis rules out (a redundant
+	// one, or one the scrutinee's refinement makes impossible) is
+	// semantically never: its type stays out of the join, so it does not
+	// widen the result. What stands in it is still an expression of the
+	// program, which every lane writes: it is checked as any other arm's,
+	// and its errors are errors (ruled_out_arms.go).
 	armTypes := []Type{}
 	armsBefore := tc.deadSnapshot()
 	armsAfter := armsBefore
+	var waiting []armScope
 	for armIndex, arm := range expr.Arms {
 		// Create a new scoped environment for this match arm to support type narrowing
 		armEnv := NewEnclosedTypeEnvironment(tc.env)
@@ -4988,54 +5045,37 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			tc.env = oldEnv
 			continue
 		}
+		// Type narrowing: use lattice narrowing
+		narrowedType := NarrowType(scrutineeType, arm.Pattern)
 		if armIndex < len(analysis.Arms) && !analysis.Arms[armIndex].Reachable {
 			armTypes = append(armTypes, &NeverType{})
+			if analysis.Arms[armIndex].Impossible {
+				if tc.armOfAnotherInstance(scrutineeType, arm.Pattern) {
+					// The arm is written for the instance that has the
+					// variant, and is checked there.
+					tc.env = oldEnv
+					continue
+				}
+				// The body is read as the arm of the sum type as it is
+				// declared: the scrutinee is the variant the pattern
+				// names.
+				narrowedType = patternType
+			}
+			ruledOut := armScope{arm: arm, env: armEnv, narrowed: narrowedType}
+			if expected == nil && !statementPosition {
+				// No position types the match: the arm waits for the
+				// type the arms that count give it.
+				waiting = append(waiting, ruledOut)
+			} else {
+				tc.checkArmBody(expr, ruledOut, armsBefore, statementPosition, expected)
+				armsAfter = unionDead(armsAfter, tc.deadSnapshot())
+			}
 			tc.env = oldEnv
 			continue
 		}
 
-		tc.restoreDead(armsBefore)
-		// Capture the pattern's own binders before installing a narrowed
-		// type for the original scrutinee.
-		shadowed := tc.hideBinderFacts(armEnv.store)
-
-		// Type narrowing: use lattice narrowing
-		narrowedType := NarrowType(scrutineeType, arm.Pattern)
-
-		// If pattern narrowed the type, bind it in the environment
-		// This allows the arm body to use the narrowed type
-		if narrowedVariant, ok := narrowedType.(*NarrowedADTVariantType); ok {
-			// The scrutinee is narrowed only where its original binding is
-			// visible. A payload of the same name keeps its payload type.
-			if ident, ok := expr.Scrutinee.(*ast.Identifier); ok {
-				if _, boundByPattern := armEnv.store[ident.Value]; !boundByPattern {
-					armEnv.SetType(ident.Value, narrowedVariant)
-				}
-			}
-		}
-
-		// Type check arm body expression with narrowed type context,
-		// inferring literals against the expected result type.
-		var armType Type
-		// Arms are alternatives: each starts from the facts live before the
-		// match, and the union of their kills applies afterwards.
-		armMark := tc.enterArmFacts(expr, arm)
-		if statementPosition {
-			armType = tc.checkExpressionContext(arm.Body, true)
-		} else if expected != nil {
-			armType = tc.checkExpression(arm.Body, expected)
-		} else {
-			armType = tc.checkExpression(arm.Body)
-		}
-		tc.popExtentFacts(armMark)
-		tc.restoreBinderFacts(shadowed)
+		armType := tc.checkArmBody(expr, armScope{arm: arm, env: armEnv, narrowed: narrowedType}, armsBefore, statementPosition, expected)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
-		if armType == nil {
-			// Unreachable or error - use never type
-			armType = &NeverType{}
-		} else if expected != nil && !tc.isAssignable(armType, expected) {
-			tc.addCodedError(whereValueEnds(arm.Body, armType, arm.Body), CodeTypeMismatch, "match arm: expected type %s, got %s", expected, armType)
-		}
 		armTypes = append(armTypes, armType)
 
 		// Restore environment
@@ -5044,8 +5084,15 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 
 	// Compute the semantic join, weakening only the separate alignment fact
 	// when every arm has the same view/span representation.
-	tc.restoreDead(armsAfter)
 	returnType := joinValueFlowTypes(armTypes...)
+	for _, ruledOut := range waiting {
+		outer := tc.env
+		tc.env = ruledOut.env
+		tc.checkArmBody(expr, ruledOut, armsBefore, false, valueTypeOfArms(returnType))
+		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
+		tc.env = outer
+	}
+	tc.restoreDead(armsAfter)
 
 	// Expected typing keeps branch-local widening, shape satisfaction, and
 	// never elimination out of the runtime representation. A mismatch already
@@ -6260,6 +6307,14 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	if tc.refusesRefinementName(stmt) {
 		return
 	}
+	if _, instance := tc.specializationNames[stmt.Name.Value]; instance {
+		tc.instanceBodies++
+		defer func() { tc.instanceBodies-- }()
+	}
+	if !tc.insideBody() {
+		tc.changedByFunctions = nil
+		tc.widenedBindings = nil
+	}
 
 	// Extern bindings have no Oak body: validate the boundary signature and
 	// register the declared type (docs/spec/92-ffi.md section 2.3). Nested
@@ -7239,7 +7294,7 @@ func (tc *TypeChecker) checkUnsafeBlock(stmt *ast.UnsafeBlock) {
 func typeExpressionFor(t Type, tok token.Token) ast.Expression {
 	switch t := t.(type) {
 	case *PrimitiveType:
-		return &ast.Identifier{Token: tok, Value: t.String()}
+		return &ast.Identifier{Token: tok, Value: t.StorageSpelling()}
 	case *BoolType:
 		return &ast.Identifier{Token: tok, Value: "Bool"}
 	case *RecordType:
@@ -7613,6 +7668,12 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 		if libraryType, isLibrary := tc.libraryQualifiedType(ident); isLibrary {
 			return libraryType
 		}
+		// A parameter of the sum type whose declaration is being resolved
+		// is the parameter, whatever else is spelled that way
+		// (sum_instances.go, templateParameter).
+		if parameter := tc.templateParameter(ident); parameter != nil {
+			return parameter
+		}
 		// Check if it's a primitive type
 		switch ident.Value {
 		case "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "u128", "f32", "f64", "f16", "bf16", "f8e4m3", "f8e5m2":
@@ -7820,6 +7881,12 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 	if ident, ok := expr.(*ast.Identifier); ok {
 		if libraryType, isLibrary := tc.libraryQualifiedType(ident); isLibrary {
 			return libraryType
+		}
+		// A parameter of the sum type whose declaration is being resolved
+		// is the parameter, whatever else is spelled that way
+		// (sum_instances.go, templateParameter).
+		if parameter := tc.templateParameter(ident); parameter != nil {
+			return parameter
 		}
 		// Check if it's a primitive type
 		switch ident.Value {

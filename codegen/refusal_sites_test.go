@@ -96,6 +96,8 @@ var failClosedNames = map[string]refusalPlace{
 	"OAK_UNSUPPORTED_ARRAY_EQUALITY_POSITION":          {1, notReached, "a container type that only inference names is placed ahead of the bodies"},
 	"OAK_UNSUPPORTED_ARRAY_TYPE_POSITION":              {1, notReached, "a container type that only inference names is placed ahead of the bodies"},
 	"OAK_UNSUPPORTED_BORROW_SOURCE":                    {2, refusedFirst, "the checker and the borrow checker, for every command (OAK-T0000, OAK-B0000)"},
+	"OAK_UNSUPPORTED_BUILTIN_CALL":                     {1, refusedFirst, "OAK-T1105 for the compiled lanes, where the checker types a call as a builtin they have no lowering for: the constructors of int, uint, ptr, uptr and string (typechecker.BuiltinWithoutLowering); OAK-K0101 for every command, for lane, barrier and simd_shuffle_xor in a function that is no kernel. The name stands where the emitter wrote the callee as it was spelled, for C to look up: a call the checker had bound to a builtin reached the C compiler as a call of an undeclared function, or of a local of that spelling (TestACallMeansWhatTheCheckerBoundIt)"},
+	"OAK_UNSUPPORTED_COMPLEMENT":                       {1, notReached, "the checker records the type of every complement it accepts"},
 	"OAK_UNSUPPORTED_CONVERSION":                       {3, notReached, "the conversion's name comes from the checker's table"},
 	"OAK_UNSUPPORTED_C_CALL":                           {2, refusedFirst, "OAK-F0103, OAK-F0106, and the checker's refusal of an unknown member of c (OAK-T0000)"},
 	"OAK_UNSUPPORTED_C_TYPE":                           {2, refusedFirst, "the checker, for every command: an unknown member of c (OAK-T0000)"},

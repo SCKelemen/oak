@@ -1,0 +1,38 @@
+// A local that holds a function may be named like a primitive type, and
+// what `uint(5)` means in its scope, a call of the local or the
+// construction of the type, is not settled
+// (docs/spec/83-modules.md section 3.4). The checker reads the
+// construction and every stage behind it reads the checker; the compiled
+// lanes have no lowering for that constructor and refuse the call
+// (OAK-T1105, docs/spec/90-backend.md section 5b), so no lane runs a
+// reading of its own. Found after the review: the C backend wrote the
+// call as a call of the name, which C resolved to the local, so every
+// build gave the function's 42, where the checker, the interpreter and
+// both decision procedures of `oak prove` read the conversion, 5: `oak
+// prove` decided a theorem the built program contradicts. The same under
+// a parameter and under the binder of an arm that holds a function.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/callee-by-binding/first-look/local-int.oak
+// probe: fixes/probes/batch10/callee-by-binding/first-look/param-uint.oak
+// probe: fixes/probes/batch10/callee-by-binding/first-look/binder-uint.oak
+// frontend: reject OAK-T1105
+Step: type = Some: (u32) -> u32 | None
+
+more: (x: u32): u32 = x + 37
+
+local: (): uint {
+  uint := fn(x: u32): u32 = x + 37
+  uint(5)
+}
+
+parameter: (uint: (u32) -> u32): uint = uint(5)
+
+binder: (s: Step): uint = s ? .Some(uint) => uint(5) | .None => 0
+
+main: (): i32 {
+  a := local()
+  b := parameter(more)
+  c := binder(.Some(more))
+  42
+}

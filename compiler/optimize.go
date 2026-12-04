@@ -1,6 +1,11 @@
 package compiler
 
 import (
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/typechecker"
@@ -35,11 +40,115 @@ func optimizeBeforeSpecialization(program *ast.Program, protocols []*ast.Protoco
 
 // optimizeAfterSpecialization runs transforms that benefit from concrete
 // generic bodies and checked operand facts. The caller re-typechecks every
-// changed program before a backend may consume it.
-func optimizeAfterSpecialization(program *ast.Program, tc *typechecker.TypeChecker) OptimizationReport {
-	decisions := canonicalizeBooleans(program, tc)
-	decisions = append(decisions, canonicalizeIntegers(program, tc)...)
-	return optimizationReport(decisions)
+// changed program before a backend may consume it, and holds the rewritten
+// declarations it is told of to the types the first check gave them
+// (rewrittenProgram.hold). unheld runs the passes without the rule of what
+// a rewrite may leave, as they ran before there was one: a test's.
+func optimizeAfterSpecialization(program *ast.Program, tc *typechecker.TypeChecker, unheld bool) (OptimizationReport, *rewrittenProgram) {
+	rewritten := &rewrittenProgram{unheld: unheld}
+	decisions := booleanIdentities.run(program, tc, rewritten)
+	decisions = append(decisions, integerIdentities.run(program, tc, rewritten)...)
+	return optimizationReport(decisions), rewritten
+}
+
+// canonicalRounds bounds reconsideration after a child rewrite exposes a
+// new parent rewrite. Every identity removes at least one operator, so the
+// bound affects optimization completeness only, never termination or
+// semantics.
+const canonicalRounds = 8
+
+// canonicalPass is one pass of identities over the specialized program:
+// which expressions it matches is the pass's own, and what it may leave in
+// their place is not.
+type canonicalPass struct {
+	transform OptimizationRule
+	// identity returns the operand that an identity keeps and the name of
+	// the rule, or nil for an expression that is no identity of the pass.
+	identity func(tc *typechecker.TypeChecker, expression ast.Expression) (operand ast.Expression, rule string)
+	// subject and facts are what a remark says was rewritten and why it
+	// was allowed.
+	subject string
+	facts   []string
+}
+
+type canonicalSummary struct {
+	count int
+	rules map[string]int
+}
+
+// run rewrites every identity of the pass in program whose operand may
+// stand where the operator stood, and notes each declaration it changed in
+// rewritten. A template declared in a body is rewritten in its
+// specializations, as one of the package is: a rewrite of the declaration
+// was counted for the function around it.
+func (pass canonicalPass) run(program *ast.Program, tc *typechecker.TypeChecker, rewritten *rewrittenProgram) []OptimizationDecision {
+	if program == nil || tc == nil {
+		return nil
+	}
+	summary := map[string]*canonicalSummary{}
+	var statement ast.Statement
+	function, changed := "", 0
+	visitor := &syntaxVisitor{lowered: true, expr: func(slot reflect.Value) {
+		expression, ok := slot.Interface().(ast.Expression)
+		if !ok || expression == nil {
+			return
+		}
+		operand, rule := pass.identity(tc, expression)
+		if operand == nil || operand == expression {
+			return
+		}
+		// The one rule of every rewrite that runs after the check
+		// (compiler/rewritten_types.go).
+		if !rewritten.unheld && !keepsItsType(tc, expression, operand) {
+			return
+		}
+		slot.Set(reflect.ValueOf(operand))
+		changed++
+		rewritten.note(statement, function, pass.transform, rule)
+		entry := summary[function]
+		if entry == nil {
+			entry = &canonicalSummary{rules: map[string]int{}}
+			summary[function] = entry
+		}
+		entry.count++
+		entry.rules[rule]++
+	}}
+	for _, statement = range program.Statements {
+		function = "<package>"
+		if declared, ok := statement.(*ast.FunctionStatement); ok && declared.Name != nil {
+			function = declared.Name.Value
+		}
+		stmtVal := reflect.ValueOf(statement)
+		for round := 0; round < canonicalRounds; round++ {
+			before := changed
+			visitor.walk(stmtVal, false)
+			if changed == before {
+				break
+			}
+		}
+	}
+	names := make([]string, 0, len(summary))
+	for name := range summary {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	out := make([]OptimizationDecision, 0, len(names))
+	for _, name := range names {
+		entry := summary[name]
+		rules := make([]string, 0, len(entry.rules))
+		for rule, count := range entry.rules {
+			rules = append(rules, fmt.Sprintf("%s=%d", rule, count))
+		}
+		sort.Strings(rules)
+		out = append(out, OptimizationDecision{
+			Kind:      opt.Passed,
+			Transform: pass.transform,
+			Function:  name,
+			Message:   fmt.Sprintf("canonicalized %d %s: %s; post-specialization program re-typechecked", entry.count, pass.subject, strings.Join(rules, ", ")),
+			Facts:     append([]string(nil), pass.facts...),
+		})
+	}
+	return out
 }
 
 // addPostSpecializationValidationTypes supplies the independent checker with
