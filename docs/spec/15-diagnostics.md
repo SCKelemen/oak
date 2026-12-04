@@ -1306,6 +1306,7 @@ is renumbered.
 | `OAK-R0305` or `OAK-R0303` with nothing about the declaration | the same code and line, with a note that two types are spelled so in the program, where the other is declared, and which of the two the position is read as | Such a record in a program that declares a type under the name |
 | `OAK-R0306`, for a type under the limit | accepted | An array whose element is annotated with a builtin type's name, beside a refinement declared under the name over a wider base: `[576460752303423488]u8`, 2^59 bytes, beside `u8: type = u64 where value > 5` was counted as 2^62 |
 | accepted, and built with a type over the limit that nothing lays out, or stopped in the C compiler (`array is too large`) | `OAK-R0306` | The same beside a refinement over a narrower base: `[144115188075855872]u64`, 2^60 bytes, beside `u64: type = u8 where value > 5` was counted as 2^57 |
+| accepted by `oak vet`; every build stops in the C compiler (`use of undeclared identifier 'uint'`) | accepted, and the built program returns the number the layout model answers | `size_of` or `align_of` of `uint`, `ptr` or `uptr` where the call runs, with or without a declaration under the name: the C backend wrote the query by its Oak spelling, and C has no type of those names (`40-records.md` §6b). `size_of[int]()` built, since C has one of that name |
 
 ### 2026-12-04: a call means what the checker bound it to
 

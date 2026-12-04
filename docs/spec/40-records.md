@@ -437,7 +437,10 @@ static_assert(align_of[Line]() == u32(64))
   `semir.RecordLayoutWithSpec` under the record's layout spec, and
   `semir.TaggedUnionLayout` for a tagged union. A machine-sized primitive
   (`int`, `uint`, `ptr`, `uptr`) has the width the target's data model
-  gives it (`20-types.md` §11). An array is its elements, a view and a
+  gives it (`20-types.md` §11), and the C backend writes a builtin over
+  one through the fixed-width type of that width, as it writes a
+  declaration of one: C has no type `uint`, `ptr` or `uptr`, and its
+  `int` is not Oak's by any rule. An array is its elements, a view and a
   span are a pointer and a `u32`, and an atomic cell is its carrier. A
   type the model cannot place (§6: a `string`, a record or a tagged union
   that holds one, an array of either; a machine-sized primitive inside an
