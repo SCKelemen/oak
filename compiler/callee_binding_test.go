@@ -762,6 +762,15 @@ func factsOfTypeRow(dir string, row calleebinding.TypeRow) typeFacts {
 // backend. The value is one the builtin's width would cut, or one inside
 // it.
 //
+// A row shows its place only while the program still has it when the
+// backend reads it. The rows of a temporary called a function that the
+// source inliner expands: no call was left to hold an argument for, and
+// the rows held on a compiler that declares the temporary with the
+// builtin of the refinement's name. They call functions with a loop
+// now, which the inliner leaves, and the test fails a row of a
+// temporary, of an inferred list and of an inferred binding of the
+// package whose emitted C does not declare the storage the row is about.
+//
 // A type parameter may be named like a builtin type as well,
 // `same[u8]: (x: u8): u8`: it is its argument at each instance, in an
 // annotation and in a call of the name alike. The table has rows for a

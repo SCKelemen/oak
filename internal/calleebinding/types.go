@@ -120,7 +120,7 @@ var TypeUseDescriptions = map[string]string{
 	"generic-payload":  "the payload of an instance of a generic sum type",
 	"package":          "a binding of the package annotated with the name",
 	"inferred-package": "a binding of the package whose type is inferred",
-	"inlined":          "a local of a helper the inliner expands",
+	"inlined":          "an inferred local of a small helper, which the C compiler is told to inline",
 	"try":              "the value of a propagation",
 	"sequenced":        "an argument that the backend holds in a temporary, before a call it does not expand",
 }
@@ -359,7 +359,12 @@ func (r TypeRow) Source(name string) string {
 		top = append(top, "held0 := "+constant)
 		body = []string{code("held0")}
 	case "inlined":
-		// A helper small enough for the inliner, with a local of its own.
+		// A small helper with a local of its own. The backend marks it
+		// for the C compiler to inline at every level; the source inliner
+		// leaves a helper of this shape, so the local is the helper's.
+		// (What the source inliner declares when it does expand a call
+		// has the written type of a parameter or of a result, which is
+		// the builtin wherever the name stands.)
 		helper := "get0: (): " + t.base + " {\n  y := " + made + "\n  " + t.base + "(y)\n}"
 		top = append(top, helper)
 		body = []string{"y: " + t.base + " = get0()", strings.ReplaceAll(code("y"), t.base+"(y)", "y")}
