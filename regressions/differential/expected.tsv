@@ -455,6 +455,13 @@ cases/post-review/d56-tail-recursion-in-a-template-of-a-body.oak	built	42	e3b0c4
 cases/post-review/d56-try-in-a-function-declared-in-a-body.oak	built	42	e3b0c44298
 cases/post-review/d56-type-of-a-body-named-by-a-template-nothing-instantiates.oak	built	42	e3b0c44298
 cases/post-review/d56-view-of-a-local-in-a-template-of-a-body.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-beside-a-conditional-of-a-refined-and-a-base-name.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-beside-a-conditional-of-narrower-names.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-beside-a-conditional-of-two-widths.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-beside-a-refined-operand.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-beside-a-uint-and-a-uptr.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-beside-an-int.oak	built	42	e3b0c44298
+cases/post-review/d57-identity-times-one-of-a-refined-operand.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
