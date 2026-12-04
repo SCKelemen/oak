@@ -14,12 +14,25 @@ import (
 // (OAK-T0203) and was the one taken. An arm whose body may give the name
 // another value does not narrow it.
 
-// narrowedName is a function whose outer arm narrows NAME to its first
-// constructor and whose body then matches NAME again with INNER.
+// narrowedName is a function whose outer arm narrows a name to its first
+// constructor and whose body then matches a name again where INNER
+// stands: the name itself, or a binding that took the narrowing with its
+// value.
 type narrowedName struct {
 	name string
 	// source has INNER where the second match stands.
 	source string
+	// matched is the name the second match inspects; o where it is
+	// empty.
+	matched string
+}
+
+// with puts a match in a row's source, on the name the row matches.
+func (row narrowedName) with(match string) string {
+	if row.matched != "" {
+		match = row.matched + strings.TrimPrefix(match, "o")
+	}
+	return strings.ReplaceAll(row.source, "INNER", match)
 }
 
 var namesThatChange = []narrowedName{
@@ -90,6 +103,56 @@ f: (seed: Opt[u32]): u32 {
 }
 main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
 `},
+	// A binding takes the narrowing with the value, and is held to the
+	// rule in its own scope.
+	{name: "a copy of the name, assigned", matched: "p", source: `Opt: type = None | Some: u32
+f: (o: Opt): u32 = o ? .Some(k) => {
+    p := o
+    p = .None
+    INNER
+  } | .None => u32(7)
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
+	{name: "a copy of a copy, assigned", matched: "q", source: `Opt: type = None | Some: u32
+f: (o: Opt): u32 = o ? .Some(k) => {
+    p := o
+    q := p
+    q = .None
+    INNER
+  } | .None => u32(7)
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
+	{name: "a copy through a conditional, assigned", matched: "p", source: `Opt: type = None | Some: u32
+f: (o: Opt): u32 = o ? .Some(k) => {
+    p := k > 1 ? o | o
+    p = .None
+    INNER
+  } | .None => u32(7)
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
+	{name: "a copy assigned after the match, in a loop", matched: "p", source: `Opt: type = None | Some: u32
+f: (o: Opt): u32 {
+  n: u32 = 0
+  o ? .Some(k) => {
+    p := o
+    i: u32 = 0
+    while i < 2 {
+      n = INNER
+      p = .None
+      i = i + 1
+    }
+  } | .None => { }
+  n
+}
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
+	{name: "a binder of the whole name, assigned", matched: "q", source: `Opt: type = None | Some: u32
+f: (o: Opt): u32 = o ? .Some(k) => (o ? q => {
+    q = .None
+    INNER
+  }) | .None => u32(7)
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
 }
 
 const (
@@ -107,17 +170,17 @@ const (
 func TestANameTheArmChangesIsNotNarrowed(t *testing.T) {
 	for _, row := range namesThatChange {
 		t.Run(row.name, func(t *testing.T) {
-			one := New().WithSource("narrowed.oak", strings.ReplaceAll(row.source, "INNER", oneArm))
+			one := New().WithSource("narrowed.oak", row.with(oneArm))
 			said := refusedWith(t, one)
 			if said == nil {
-				t.Fatalf("a match with the one arm .Some is accepted after the name is given another value\n%s", strings.ReplaceAll(row.source, "INNER", oneArm))
+				t.Fatalf("a match with the one arm .Some is accepted after the name is given another value\n%s", row.with(oneArm))
 			}
 			for _, line := range said {
 				if !strings.HasPrefix(line, "OAK-T0201 ") {
 					t.Errorf("refused with %q, want OAK-T0201 alone", line)
 				}
 			}
-			both := New().WithSource("narrowed.oak", strings.ReplaceAll(row.source, "INNER", bothArms))
+			both := New().WithSource("narrowed.oak", row.with(bothArms))
 			model, err := both.WithCodegenChecks().Check().Get()
 			if err != nil {
 				t.Fatalf("the match with both arms is refused: %v", err)
@@ -143,7 +206,7 @@ func TestANameTheArmChangesIsNotNarrowed(t *testing.T) {
 // reported. A comparison of the name, a call that takes it and an
 // assignment to another name change nothing.
 func TestANameTheArmLeavesIsNarrowed(t *testing.T) {
-	for _, row := range []struct{ name, source string }{
+	for _, row := range []narrowedName{
 		{name: "nothing is assigned", source: `Opt: type = None | Some: u32
 f: (o: Opt): u32 = o ? .Some(k) => (INNER) | .None => u32(7)
 main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
@@ -168,13 +231,20 @@ f: (): u32 {
 }
 main: (): i32 = i32(u8_trunc_u32(f()))
 `},
+		{name: "a copy of the name that nothing assigns", matched: "p", source: `Opt: type = None | Some: u32
+f: (o: Opt): u32 = o ? .Some(k) => {
+    p := o
+    INNER
+  } | .None => u32(7)
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			one := New().WithSource("narrowed.oak", strings.ReplaceAll(row.source, "INNER", oneArm))
+			one := New().WithSource("narrowed.oak", row.with(oneArm))
 			if said := refusedWith(t, one); said != nil {
 				t.Fatalf("the match with the one arm is refused: %s", strings.Join(said, "; "))
 			}
-			both := New().WithSource("narrowed.oak", strings.ReplaceAll(row.source, "INNER", bothArms))
+			both := New().WithSource("narrowed.oak", row.with(bothArms))
 			model, err := both.WithCodegenChecks().Check().Get()
 			if err != nil {
 				t.Fatalf("the match with both arms is refused: %v", err)
