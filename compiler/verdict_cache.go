@@ -122,7 +122,13 @@ const (
 	// takes, holds, or returns one is left to the C backend. A verdict
 	// stored before may be of a unit proven against that layout; none is
 	// read.
-	verdictCacheNamespace     = "verdict-cache-36-refinement-value"
+	//
+	// 37: an operator the checker left no record for has its typed
+	// operand's type where the other operand is built from literals
+	// alone (nativegen literalOnly), where it had its left operand's.
+	// The lane's code for such a body changed; none stored before is
+	// read.
+	verdictCacheNamespace     = "verdict-cache-37-literal-only-operand"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

@@ -6358,7 +6358,16 @@ func (g *generator) typeOf(expr ast.Expression, hint *scalar) (scalar, error) {
 			}
 			return scalar{}, unsupported("arithmetic on %s", name)
 		}
-		// A literal-only expression carries no record: the context types it.
+		// A literal-only expression carries no record: the context types
+		// it, as it types a literal. Beside a typed operand a literal-only
+		// one takes that operand's type (typechecker.checkInfixExpression):
+		// `7 | x` over a u64 `x` is a u64, where the left operand's own
+		// reading made it an i32.
+		if literalOnly(e.Left) && !literalOnly(e.Right) {
+			if right, err := g.typeOf(e.Right, hint); err == nil {
+				return right, nil
+			}
+		}
 		left, err := g.typeOf(e.Left, hint)
 		if err == nil {
 			return left, nil
@@ -8684,8 +8693,8 @@ func isArrangement(vec string) bool {
 func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 	left, errL := g.typeOf(e.Left, nil)
 	right, errR := g.typeOf(e.Right, nil)
-	leftTyped := errL == nil && !isLiteral(e.Left)
-	rightTyped := errR == nil && !isLiteral(e.Right)
+	leftTyped := errL == nil && !isLiteral(e.Left) && !literalOnly(e.Left)
+	rightTyped := errR == nil && !isLiteral(e.Right) && !literalOnly(e.Right)
 	switch {
 	case leftTyped && rightTyped && (implicitlyWidens(left, right) || floatWidens(left, right)):
 		return right, nil
@@ -8695,6 +8704,24 @@ func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
 		return right, nil
 	}
 	return g.typeOf(e.Left, nil)
+}
+
+// literalOnly reports an integer expression built from literals alone, as
+// the checker reads one (typechecker.literalOnlyWalk): it has no type of
+// its own and takes its context's.
+func literalOnly(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return true
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "+") && literalOnly(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			return literalOnly(e.Left) && literalOnly(e.Right)
+		}
+	}
+	return false
 }
 
 func isLiteral(expr ast.Expression) bool {
