@@ -82,7 +82,15 @@ func (cg *CodeGenerator) emitTestLaunch(call *ast.InvocationExpression, tc *type
 		cg.write(fmt.Sprintf("    typedef char %s[ (%s == %du) ? 1 : -1 ];\n", agreement, a.one, placed.Size))
 		cg.write(fmt.Sprintf("    (void)sizeof(%s);\n", agreement))
 	}
-	cg.write(fmt.Sprintf("    oak_test_host_launch_begin(%q, %sgrid);\n", kernelName.Value, prefix))
+	// The launch is recorded under the name the program gave the kernel,
+	// which is the name its descriptor has (codegen/metal): a kernel
+	// declared under a builtin's name is compiled under an internal
+	// spelling.
+	recorded := kernelName.Value
+	if declared, shadowed := ast.BuiltinShadowed(recorded); shadowed {
+		recorded = declared
+	}
+	cg.write(fmt.Sprintf("    oak_test_host_launch_begin(%q, %sgrid);\n", recorded, prefix))
 	for _, a := range args {
 		cg.write(fmt.Sprintf("    oak_test_host_launch_arg(%q, %q, %q, %s);\n", a.name, a.kind, a.element, a.expr))
 	}

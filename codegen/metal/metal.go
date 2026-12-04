@@ -585,7 +585,14 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 		return nil, "", em.fail("a kernel's first parameter is its grid position, a u32")
 	}
 	em.locals = map[string]oakType{}
-	desc := &Kernel{Name: fn.Name.Value}
+	// The kernel's name is the program's. A function declared under a
+	// builtin's name is compiled under an internal spelling
+	// (ast.BuiltinShadowName), which no host and no launch names.
+	kernelName := fn.Name.Value
+	if declared, shadowed := ast.BuiltinShadowed(kernelName); shadowed {
+		kernelName = declared
+	}
+	desc := &Kernel{Name: kernelName}
 	var args []string
 	next := 0
 	var prologue []string
@@ -693,7 +700,7 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 	var out strings.Builder
 	// The function is written under the emitter's prefix, and the host asks
 	// for it by the kernel's own name (names.go).
-	fmt.Fprintf(&out, "[[host_name(%q)]] kernel void %s(%s) {\n", HostName(fn.Name.Value), Function(fn.Name.Value), strings.Join(args, ", "))
+	fmt.Fprintf(&out, "[[host_name(%q)]] kernel void %s(%s) {\n", HostName(kernelName), Function(kernelName), strings.Join(args, ", "))
 	em.indent = "  "
 	body, err := em.functionBody(fn, oakType{kind: "unit"})
 	if err != nil {
