@@ -574,6 +574,37 @@ refuses the same mistakes as `OAK-T0602` (§12.1). A constraint is not a
 type application: it names a record shape or an interface (`10-syntax.md`
 §9), so a generic type's name there is `OAK-T0101`.
 
+### 11.0b The name of a type parameter
+
+Inside the declaration that has it, the name of a type parameter is the
+parameter: in a payload, a field, a parameter's type, a result, and in
+every type the declaration applies to it. That holds whatever else is
+spelled the same way, a builtin type (`Plain[u8, B]`, `same[int]`) or a
+type the program declares, and it holds for every judgment about the
+declaration and its instances: what a payload stores, what a value
+borrows (`50-borrowing.md` §8b), what storage declared without a value
+holds (`30-adts-patterns.md` §9.2), which types are value types, what an
+instance's layout is. The checker answers it in one place for the
+payloads a sum type's declaration records and for the type variables of a
+generic function (`typechecker/sum_instances.go`, `templateParameter`);
+an instance and a specialization are the declaration's syntax with each
+parameter replaced by its argument, and the replacement asks the
+parameter's name first. Outside the declaration the spelling means what
+it means there: in a sibling declaration without such a parameter, and in
+the fields of a record template that a payload applies, `u8` is the byte.
+
+Whether a parameter may take the spelling of a builtin type or of a
+declared type at all is **not settled**. `83-modules.md` §3.4 says that
+an identifier means one thing "in this order of existence and never of
+precedence (Oak has no shadowing)", and a function under the name of a
+primitive type is refused (`OAK-T1003`); a type parameter under one is
+accepted by every command, and so is one under the name of a declared
+type. Until that is decided the checker's one answer is the answer of
+every judgment. One shape is not covered: a record template applied in a
+payload to a parameter of such a spelling (`Hold: Box[u8]` in
+`Plain[u8, B]`) is the instance the spelling names, since an instance is
+named by its arguments' spellings.
+
 ### 11.1 Explicit integer conversions
 
 Implicit conversion is limited to value-preserving widening within one

@@ -116,7 +116,8 @@ func (tc *TypeChecker) withTemplateParameters(parameters map[string]bool, resolv
 // payload, and no argument was looked at: a view in such a payload held no
 // borrow and left the function that owned what it was of, storage declared
 // without a value held a refinement outside its predicate, and a function
-// that is no function was called (docs/spec/50-borrowing.md section 2a).
+// that is no function was called (docs/spec/20-types.md section 11.0b,
+// docs/spec/50-borrowing.md section 8b).
 // An instance resolves its payloads from the declaration's syntax with
 // the parameters replaced (SubstituteTypeAST, which asks the parameter's
 // name first), as a generic record and a generic function do, and was

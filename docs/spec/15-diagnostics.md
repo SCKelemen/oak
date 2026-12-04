@@ -1240,6 +1240,22 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-04: a type parameter is read by its scope
+
+A type parameter spelled like a builtin type, or like a type the program
+declares, is the parameter inside its declaration (`20-types.md` §11.0b).
+Three judgments read it by its spelling and looked at no argument of an
+instance; a generic function's signature, and its body where it has a
+constraint, were read that way too (requests note, D59). No code is new.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-B0109` | A value of a sum type whose payload names such a parameter, at an argument that holds a borrow, where a borrow may not go: returned from the function that owns what it is of, stored in an aggregate without a proven lifetime, read through a parameter. `Plain[[]u16, u32]` with `Plain[u8, B]: type = \| Hold: u8`. It was built, and read through a view of a frame that had returned. |
+| accepted | `OAK-T0602` | Storage declared without a value of such a sum type whose first variant's payload is the parameter, at a refinement that zero does not satisfy: `r: Plain[Pos, u32]`. Every lane held a `Pos` that is 0. |
+| accepted | `OAK-T0801` | The same storage at a function type, `r: Plain[(u32) -> u32, u32]`, in a function and in a binding of the package. The built program called a function that is no function. |
+| `OAK-R0305`, `OAK-T0901` | accepted | A generic function whose signature applies a generic record to its parameter, the parameter spelled `int`, `uint`, `ptr`, `uptr` or `string` (`OAK-R0305`: the record at the builtin type has no layout) or `any` or `never` (`OAK-T0901`): `wrap[int]: (x: int): Box[int]`. The same text under another name was accepted. |
+| `OAK-T0103`, `OAK-T1101`, `OAK-T1104` | accepted | A generic function with a constraint whose parameter is spelled like a builtin type, `area[u8: HasSide]: (s: u8): Area = Area { n: s.side * s.side }`: its body is checked once against the constraint, and was checked with the byte in the parameter's place. |
+
 ### 2026-12-04: an instance is laid out by its results
 
 | Was | Is | Condition |
