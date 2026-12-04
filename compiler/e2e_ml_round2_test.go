@@ -100,16 +100,17 @@ main: (): i32 = 0
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := result.Source[strings.Index(result.Source, "kernel void ordered"):]
+	body := result.Source[strings.Index(result.Source, kernelLine("ordered")):]
 	previous := -1
 	for _, line := range []string{
-		"float a = x[gid];",
-		"float p = (a * a);",
-		"float b = y[gid];",
-		"float q = (p * b);",
-		"float c = (x[gid] + y[gid]);",
-		"out[gid] = (q + c);",
+		"float $a = $x[$gid];",
+		"float $p = ($a * $a);",
+		"float $b = $y[$gid];",
+		"float $q = ($p * $b);",
+		"float $c = ($x[$gid] + $y[$gid]);",
+		"$out[$gid] = ($q + $c);",
 	} {
+		line = metalText(line)
 		at := strings.Index(body, line)
 		if at < 0 || at < previous {
 			t.Fatalf("statement %q missing or out of order in:\n%s", line, body)

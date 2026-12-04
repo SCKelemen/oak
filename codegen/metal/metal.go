@@ -26,7 +26,6 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
@@ -114,7 +113,8 @@ func Emit(program *ast.Program, tc *typechecker.TypeChecker) (*Result, error) {
 	out.WriteString("// docs/spec/56-kernels.md states the translation. Compile with Metal's\n")
 	out.WriteString("// safe math mode (MTLCompileOptions.mathMode = MTLMathModeSafe; on older\n")
 	out.WriteString("// SDKs fastMathEnabled = NO): Oak floating point is one rounding per\n")
-	out.WriteString("// operation, no contraction, no reassociation.\n//\n")
+	out.WriteString("// operation, no contraction, no reassociation.\n")
+	fmt.Fprintf(&out, "// The text needs Metal language version %d.%d or later.\n//\n", LanguageVersion[0], LanguageVersion[1])
 	out.WriteString("// Launch descriptors (one line per kernel; the host binds buffers by index\n")
 	out.WriteString("// and checks the fault word after the command buffer completes — a nonzero\n")
 	out.WriteString("// value is an Oak trap: the outputs are unspecified and the host traps):\n")
@@ -127,9 +127,15 @@ func Emit(program *ast.Program, tc *typechecker.TypeChecker) (*Result, error) {
 	if em.usesFit {
 		out.WriteString(fitHelper)
 	}
-	out.WriteString(em.structText.String())
-	out.WriteString(em.helperText.String())
-	out.WriteString(bodies.String())
+	// What follows the runtime holds the program's names, each under the
+	// emitter's prefix: a word that is neither that nor one the emitter
+	// writes of the device's language is a name the device could read as
+	// its own (names.go).
+	written := em.structText.String() + em.helperText.String() + bodies.String()
+	if bare := BareNames(written); len(bare) != 0 {
+		return nil, fmt.Errorf("metal: the emitted text holds %s, which is neither under the emitter's prefix nor a word of the device's language that the emitter writes", strings.Join(bare, ", "))
+	}
+	out.WriteString(written)
 	result.Source = out.String()
 	return result, nil
 }
@@ -154,8 +160,8 @@ func (k Kernel) descriptorLine() string {
 		parts = append(parts, fmt.Sprintf("threadgroup %d", k.Threadgroup))
 	}
 	if entry := k.Entry(); entry != k.Name {
-		// The function a host asks the library for, where it is not
-		// spelled as the kernel is named.
+		// The name a host asks the library for, where it is not the
+		// kernel's own: a name outside ASCII.
 		parts = append(parts, "entry "+entry)
 	}
 	return k.Name + ": " + strings.Join(parts, "; ")
@@ -362,7 +368,7 @@ func (em *emitter) returnType(fn *ast.FunctionStatement) (oakType, error) {
 // requireStruct emits the MSL struct of a record once: a buffer field is
 // a pointer and its length, a scalar field its scalar.
 func (em *emitter) requireStruct(t oakType) string {
-	name := ident(t.record)
+	name := Record(t.record)
 	if em.structDone[t.record] {
 		return name
 	}
@@ -373,11 +379,11 @@ func (em *emitter) requireStruct(t oakType) string {
 		msl := scalarMSL[f.typ.element]
 		switch f.typ.kind {
 		case "view":
-			fmt.Fprintf(&b, "  device const %s* %s;\n  uint %s_len;\n", msl, fieldIdent(f.name), fieldIdent(f.name))
+			fmt.Fprintf(&b, "  device const %s* %s;\n  uint %s;\n", msl, Value(f.name), Length(f.name))
 		case "span":
-			fmt.Fprintf(&b, "  device %s* %s;\n  uint %s_len;\n", msl, fieldIdent(f.name), fieldIdent(f.name))
+			fmt.Fprintf(&b, "  device %s* %s;\n  uint %s;\n", msl, Value(f.name), Length(f.name))
 		default:
-			fmt.Fprintf(&b, "  %s %s;\n", msl, fieldIdent(f.name))
+			fmt.Fprintf(&b, "  %s %s;\n", msl, Value(f.name))
 		}
 	}
 	b.WriteString("};\n\n")
@@ -558,7 +564,7 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 		if t.kind == "array" || t.kind == "func" {
 			return nil, "", em.fail("parameter %s: a kernel takes buffers, scalars, and records of those, got %s", p.Name.Value, t)
 		}
-		name := ident(p.Name.Value)
+		name := Value(p.Name.Value)
 		if t.kind == "record" && i > 0 {
 			// A record parameter is its fields, flattened into buffers, and
 			// rebuilt as a struct local for the body.
@@ -566,18 +572,18 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 			structName := em.requireStruct(t)
 			var init []string
 			for _, f := range em.records[t.record] {
-				fname := name + "__" + fieldIdent(f.name)
+				fname := Field(p.Name.Value, f.name)
 				msl := scalarMSL[f.typ.element]
 				switch f.typ.kind {
 				case "view":
-					args = append(args, fmt.Sprintf("device const %s* %s [[buffer(%d)]]", msl, fname, next), fmt.Sprintf("constant uint& %s_len [[buffer(%d)]]", fname, next+1))
+					args = append(args, fmt.Sprintf("device const %s* %s [[buffer(%d)]]", msl, fname, next), fmt.Sprintf("constant uint& %s [[buffer(%d)]]", lengthOf(fname), next+1))
 					desc.Params = append(desc.Params, Param{Name: p.Name.Value + "." + f.name, Kind: "view", Element: f.typ.element, Buffers: []int{next, next + 1}})
-					init = append(init, fname, fname+"_len")
+					init = append(init, fname, lengthOf(fname))
 					next += 2
 				case "span":
-					args = append(args, fmt.Sprintf("device %s* %s [[buffer(%d)]]", msl, fname, next), fmt.Sprintf("constant uint& %s_len [[buffer(%d)]]", fname, next+1))
+					args = append(args, fmt.Sprintf("device %s* %s [[buffer(%d)]]", msl, fname, next), fmt.Sprintf("constant uint& %s [[buffer(%d)]]", lengthOf(fname), next+1))
 					desc.Params = append(desc.Params, Param{Name: p.Name.Value + "." + f.name, Kind: "span", Element: f.typ.element, Buffers: []int{next, next + 1}})
-					init = append(init, fname, fname+"_len")
+					init = append(init, fname, lengthOf(fname))
 					next += 2
 				default:
 					args = append(args, fmt.Sprintf("constant %s& %s [[buffer(%d)]]", msl, fname, next))
@@ -609,11 +615,11 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 		msl := scalarMSL[t.element]
 		switch t.kind {
 		case "view":
-			args = append(args, fmt.Sprintf("device const %s* %s [[buffer(%d)]]", msl, name, next), fmt.Sprintf("constant uint& %s_len [[buffer(%d)]]", name, next+1))
+			args = append(args, fmt.Sprintf("device const %s* %s [[buffer(%d)]]", msl, name, next), fmt.Sprintf("constant uint& %s [[buffer(%d)]]", lengthOf(name), next+1))
 			desc.Params = append(desc.Params, Param{Name: p.Name.Value, Kind: "view", Element: t.element, Buffers: []int{next, next + 1}})
 			next += 2
 		case "span":
-			args = append(args, fmt.Sprintf("device %s* %s [[buffer(%d)]]", msl, name, next), fmt.Sprintf("constant uint& %s_len [[buffer(%d)]]", name, next+1))
+			args = append(args, fmt.Sprintf("device %s* %s [[buffer(%d)]]", msl, name, next), fmt.Sprintf("constant uint& %s [[buffer(%d)]]", lengthOf(name), next+1))
 			desc.Params = append(desc.Params, Param{Name: p.Name.Value, Kind: "span", Element: t.element, Buffers: []int{next, next + 1}})
 			next += 2
 		default:
@@ -629,7 +635,9 @@ func (em *emitter) kernel(fn *ast.FunctionStatement) (*Kernel, string, error) {
 		em.groupStoreErrors = em.groupStoreRestrictions(fn)
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "kernel void %s(%s) {\n", ident(fn.Name.Value), strings.Join(args, ", "))
+	// The function is written under the emitter's prefix, and the host asks
+	// for it by the kernel's own name (names.go).
+	fmt.Fprintf(&out, "[[host_name(%q)]] kernel void %s(%s) {\n", HostName(fn.Name.Value), Function(fn.Name.Value), strings.Join(args, ", "))
 	em.indent = "  "
 	body, err := em.functionBody(fn, oakType{kind: "unit"})
 	if err != nil {
@@ -658,7 +666,7 @@ func (em *emitter) requireHelper(fn *ast.FunctionStatement, subst map[string]str
 	// as metal::plus. Escape every component separately: escaped names
 	// contain no double underscore, so specialization tuples stay distinct.
 	// Fused helpers also use this namespace, beside their kernel entries.
-	name := "oak_helper__" + modules.Escape(fn.Name.Value)
+	name := Helper(fn.Name.Value)
 	keys := make([]string, 0, len(subst))
 	for k := range subst {
 		keys = append(keys, k)
@@ -735,13 +743,13 @@ func (em *emitter) helper(fn *ast.FunctionStatement, instance string, subst map[
 			return "", em.fail("parameter %s: fixed arrays are thread-private locals, not parameters; take a view", p.Name.Value)
 		}
 		em.locals[p.Name.Value] = t
-		name := ident(p.Name.Value)
+		name := Value(p.Name.Value)
 		msl := scalarMSL[t.element]
 		switch t.kind {
 		case "view":
-			args = append(args, fmt.Sprintf("device const %s* %s, uint %s_len", msl, name, name))
+			args = append(args, fmt.Sprintf("device const %s* %s, uint %s", msl, name, lengthOf(name)))
 		case "span":
-			args = append(args, fmt.Sprintf("device %s* %s, uint %s_len", msl, name, name))
+			args = append(args, fmt.Sprintf("device %s* %s, uint %s", msl, name, lengthOf(name)))
 		case "record":
 			args = append(args, fmt.Sprintf("%s %s", em.requireStruct(t), name))
 		default:
@@ -859,7 +867,7 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 			if err != nil {
 				return err
 			}
-			emit("%s %s = %s;", em.requireStruct(t), ident(s.Name.Value), term)
+			emit("%s %s = %s;", em.requireStruct(t), Value(s.Name.Value), term)
 			em.locals[s.Name.Value] = t
 			return nil
 		case "view", "span":
@@ -882,8 +890,8 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 				if s.Value != nil {
 					return em.fail("threadgroup memory %s is declared without an initializer; the lanes fill it", s.Name.Value)
 				}
-				em.arena = append(em.arena, fmt.Sprintf("  threadgroup %s %s[%d];", scalarMSL[t.element], ident(s.Name.Value), t.length))
-				emit("for (uint oak_z = oak_lid; oak_z < %du; oak_z += %du) { %s[oak_z] = (%s)0; }", t.length, em.groupSize, ident(s.Name.Value), scalarMSL[t.element])
+				em.arena = append(em.arena, fmt.Sprintf("  threadgroup %s %s[%d];", scalarMSL[t.element], Value(s.Name.Value), t.length))
+				emit("for (uint oak_z = oak_lid; oak_z < %du; oak_z += %du) { %s[oak_z] = (%s)0; }", t.length, em.groupSize, Value(s.Name.Value), scalarMSL[t.element])
 				emit("threadgroup_barrier(mem_flags::mem_threadgroup);")
 				em.locals[s.Name.Value] = t
 				return nil
@@ -898,13 +906,13 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 			return em.fail("declaration %s: a local is a scalar, a fixed array, or a window on a buffer", s.Name.Value)
 		}
 		if s.Value == nil {
-			emit("%s %s = (%s)0;", scalarMSL[t.element], ident(s.Name.Value), scalarMSL[t.element])
+			emit("%s %s = (%s)0;", scalarMSL[t.element], Value(s.Name.Value), scalarMSL[t.element])
 		} else {
 			term, err := em.expr(s.Value, t)
 			if err != nil {
 				return err
 			}
-			emit("%s %s = %s;", scalarMSL[t.element], ident(s.Name.Value), term)
+			emit("%s %s = %s;", scalarMSL[t.element], Value(s.Name.Value), term)
 			if em.inKernel && em.laneIndexed(s.Value) {
 				em.laneLocals[s.Name.Value] = true
 			}
@@ -920,7 +928,7 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 		if err != nil {
 			return err
 		}
-		emit("%s = %s;", ident(s.Name.Value), term)
+		emit("%s = %s;", Value(s.Name.Value), term)
 		return nil
 	case *ast.IndexAssignmentStatement:
 		if s.Target.Dot {
@@ -1229,7 +1237,7 @@ func (em *emitter) expr(expr ast.Expression, want oakType) (string, error) {
 		if t.kind != "scalar" && t.kind != "record" {
 			return "", em.fail("%s is a buffer and can only be indexed, measured with len, or passed on", e.Value)
 		}
-		return ident(e.Value), nil
+		return Value(e.Value), nil
 	case *ast.PrefixExpression:
 		return em.prefix(e, want)
 	case *ast.InfixExpression:
@@ -1252,7 +1260,7 @@ func (em *emitter) expr(expr ast.Expression, want oakType) (string, error) {
 					if f.typ.kind != "scalar" {
 						return "", em.fail("%s is a buffer field and can only be indexed, measured with len, windowed, or passed on", e.String())
 					}
-					return ident(base.Value) + "." + fieldIdent(f.name), nil
+					return Value(base.Value) + "." + Value(f.name), nil
 				}
 			}
 			return "", em.fail("%s has no field %s", rt.record, field.Value)
@@ -1399,7 +1407,7 @@ func (em *emitter) word(e ast.Expression, code int) (string, error) {
 // — a guard such as `gid < len(y)` or a canonical loop bound over a binding
 // of `len(x)` discharges it, and the access is then the raw load or store.
 func (em *emitter) element(buffer string, index ast.Expression, at token.Token) (string, error) {
-	return em.elementRef(ident(buffer), em.locals[buffer], index, at)
+	return em.elementRef(Value(buffer), em.locals[buffer], index, at)
 }
 
 // elementRef renders ref[index] for a rendered buffer reference. An index
@@ -1422,7 +1430,7 @@ func (em *emitter) elementRef(ref string, t oakType, index ast.Expression, at to
 
 // lengthOf is the length term of a named buffer or local array.
 func (em *emitter) lengthOf(name string) string {
-	return em.lengthRef(ident(name), em.locals[name])
+	return em.lengthRef(Value(name), em.locals[name])
 }
 
 // lengthRef is the length term of a rendered buffer reference.
@@ -1430,7 +1438,7 @@ func (em *emitter) lengthRef(ref string, t oakType) string {
 	if t.kind == "array" {
 		return fmt.Sprintf("%du", t.length)
 	}
-	return ref + "_len"
+	return lengthOf(ref)
 }
 
 // bufferRef resolves an expression naming a buffer — a local, or a buffer
@@ -1442,7 +1450,7 @@ func (em *emitter) bufferRef(e ast.Expression) (string, oakType, bool) {
 		if !ok || (!t.isBuffer() && t.kind != "array") {
 			return "", oakType{}, false
 		}
-		return ident(v.Value), t, true
+		return Value(v.Value), t, true
 	case *ast.IndexExpression:
 		if !v.Dot {
 			return "", oakType{}, false
@@ -1458,7 +1466,7 @@ func (em *emitter) bufferRef(e ast.Expression) (string, oakType, bool) {
 		}
 		for _, f := range em.records[rt.record] {
 			if f.name == field.Value && f.typ.isBuffer() {
-				return ident(base.Value) + "." + fieldIdent(f.name), f.typ, true
+				return Value(base.Value) + "." + Value(f.name), f.typ, true
 			}
 		}
 	}
@@ -1483,7 +1491,7 @@ func (em *emitter) bufferLocal(s *ast.VariableDeclaration, t oakType, emit func(
 		qualifier = "device"
 	}
 	msl := scalarMSL[t.element]
-	name := ident(s.Name.Value)
+	name := Value(s.Name.Value)
 	switch v := s.Value.(type) {
 	case *ast.Identifier, *ast.IndexExpression:
 		ref, src, ok := em.bufferRef(v)
@@ -1494,7 +1502,7 @@ func (em *emitter) bufferLocal(s *ast.VariableDeclaration, t oakType, emit func(
 			return em.fail("declaration %s: a span cannot alias the view %s", s.Name.Value, v.String())
 		}
 		emit("%s %s* %s = %s;", qualifier, msl, name, ref)
-		emit("uint %s_len = %s;", name, em.lengthRef(ref, src))
+		emit("uint %s = %s;", lengthOf(name), em.lengthRef(ref, src))
 		return nil
 	case *ast.InvocationExpression:
 		callee, ok := v.Function.(*ast.Identifier)
@@ -1516,8 +1524,8 @@ func (em *emitter) bufferLocal(s *ast.VariableDeclaration, t oakType, emit func(
 		if err != nil {
 			return err
 		}
-		emit("uint %s_len = %s;", name, count)
-		emit("%s %s* %s = %s + oak_subslice(%s, %s_len, %s, oak_fault);", qualifier, msl, name, ref, start, name, em.lengthRef(ref, src))
+		emit("uint %s = %s;", lengthOf(name), count)
+		emit("%s %s* %s = %s + oak_subslice(%s, %s, %s, oak_fault);", qualifier, msl, name, ref, start, lengthOf(name), em.lengthRef(ref, src))
 		return nil
 	}
 	return em.fail("declaration %s: a buffer local is subslice(buf, start, n) or a buffer name", s.Name.Value)
@@ -1526,7 +1534,7 @@ func (em *emitter) bufferLocal(s *ast.VariableDeclaration, t oakType, emit func(
 // arrayLocal emits a fixed-size thread-private array.
 func (em *emitter) arrayLocal(s *ast.VariableDeclaration, t oakType, emit func(string, ...interface{})) error {
 	msl := scalarMSL[t.element]
-	name := ident(s.Name.Value)
+	name := Value(s.Name.Value)
 	if s.Value == nil {
 		emit("%s %s[%d] = {0};", msl, name, t.length)
 		return nil
@@ -2219,47 +2227,12 @@ func floatLiteral(text string) string {
 	return t + "f"
 }
 
-var mslReserved = map[string]bool{
-	"kernel": true, "vertex": true, "fragment": true, "device": true, "constant": true, "thread": true,
-	"threadgroup": true, "half": true, "float": true, "int": true, "uint": true, "char": true, "uchar": true,
-	"short": true, "ushort": true, "long": true, "ulong": true, "bool": true, "void": true, "return": true,
-	"if": true, "else": true, "while": true, "for": true, "do": true, "break": true, "continue": true,
-	"switch": true, "case": true, "default": true, "struct": true, "class": true, "template": true,
-	"typename": true, "using": true, "namespace": true, "static": true, "inline": true, "const": true,
-	"auto": true, "new": true, "delete": true, "this": true, "true": true, "false": true, "metal": true,
-	"main": true, "sizeof": true, "union": true, "enum": true, "typedef": true, "volatile": true,
-	"operator": true, "private": true, "public": true, "protected": true, "virtual": true, "friend": true,
-	"atomic_uint": true, "as_type": true, "min": true, "max": true, "abs": true, "sqrt": true, "fma": true,
-	"floor": true, "ceil": true, "trunc": true, "round": true, "rint": true, "fmin": true, "fmax": true,
-	"isnan": true, "isinf": true, "isfinite": true, "isnormal": true, "copysign": true, "fabs": true,
-	"oak_fault": true, "oak_check": true, "oak_raise": true,
-}
-
-// ident renders an Oak name as an MSL identifier: reserved words and names
-// ending in _len (which the buffer lengths use) get a suffix, and a
-// character outside ASCII is spelled as the C backend spells it
-// (codegen.CSpelling, docs/spec/90-backend.md, "C identifier mangling"):
-// the Metal compiler refuses the characters a C compiler does, a zero
-// width joiner among them.
-func ident(name string) string {
-	if mslReserved[name] || strings.HasSuffix(name, "_len") || strings.HasPrefix(name, "oak_") {
-		return codegen.CSpelling(name + "_")
-	}
-	return codegen.CSpelling(strings.ReplaceAll(name, ".", "__"))
-}
-
-// fieldIdent renders the name of a record's field as the member of its
-// MSL struct. A field is written as the program names it, in the
-// characters MSL takes (codegen.CSpelling).
-func fieldIdent(name string) string {
-	return codegen.CSpelling(name)
-}
-
-// Entry is the name of the kernel's function in the Metal source, which
-// the host asks the compiled library for: the kernel's Oak name as ident
-// writes it.
+// Entry is the name a host asks the compiled library for: the kernel's
+// own name, or its C spelling where the name is outside ASCII (HostName).
+// The function in the source is written under the emitter's prefix
+// (Function) and carries Entry as its host name.
 func (k Kernel) Entry() string {
-	return ident(k.Name)
+	return HostName(k.Name)
 }
 
 // laneIndexed reports whether an index expression depends on lane(): it
