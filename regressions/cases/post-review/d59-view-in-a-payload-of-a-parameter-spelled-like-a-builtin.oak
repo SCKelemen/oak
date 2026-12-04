@@ -1,0 +1,27 @@
+// A type parameter may be spelled like a builtin type, and inside its
+// declaration the name is the parameter (docs/spec/20-types.md section
+// 11.0b): the payload of Hold in Plain[[]u16, u32] is the view. A function may
+// not return a value that holds a view of its own local (OAK-B0109,
+// docs/spec/50-borrowing.md section 8b), for every command. Found after
+// the review: the payloads a sum type's declaration records were resolved by
+// the name alone, the builtin types were asked first, and the borrow judgment
+// read the payload as a byte. `oak vet` accepted the program, and every lane
+// built it and read through a view of a frame that had returned.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/findings/f1 and rows-u8/sum-view-returned.named.oak
+// frontend: reject OAK-B0109
+Plain[u8, B]: type =
+  | Hold: u8
+
+leak: (): Plain[[]u16, u32] {
+  a: [4]u16 = [1, 2, 3, 4]
+  r: Plain[[]u16, u32] = .Hold(view(&a))
+  r
+}
+
+main: (): i32 {
+  r: Plain[[]u16, u32] = leak()
+  r ?
+    | .Hold(v) => (v[0] == u16(1) ? 42 | 1)
+}

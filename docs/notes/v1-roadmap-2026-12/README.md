@@ -543,3 +543,43 @@ In the afternoon of 2026-12-04:
   example had not been searched for its readers; a stack is landed
   layer by layer, each merged to the tree the chain gated; the gate
   builds the native case of ninety conditionals once in every chain.
+
+In the evening of 2026-12-04:
+
+- **Every inventory with a gate**: four classes more, each run on the
+  tip before it was written down, and a chain of thirteen changes
+  landed. **47 of 59 classes are closed.** Since then no change runs
+  the whole `compiler` package on its own branch: the host checks
+  every new executable one at a time, and the chain is that run.
+- **`language-types.md`, `language-memory.md`**: every arm of a match
+  is checked (#1359) and narrowing ends where the name may change
+  (#1363); a type parameter is read by its scope (#1358). **No way
+  for safe code to reach undefined behavior on the default build is
+  known on the tip.** One arm is still unread, that of a variant an
+  instance of a generic function excludes. Q76 and Q77 are new.
+- **`backends-c.md`**: the optimizer's rewrites keep the checker's
+  types (#1361), the lowering enters a function literal's body
+  (#1365), the complement is applied at the checker's type (#1366).
+  A callee and a storage type by the checker's binding are in the
+  gate (#1374). The Metal realization of a kernel applied an operator
+  at Metal's type and cut a 64-bit index before its check (#1373, in
+  the gate).
+- **`backends-native.md`**: the five classes of the day are closed
+  (#1367 to #1371) and a sixth, found that evening, with them (#1372:
+  a signed narrow value compared with a negative constant, in a unit
+  the witness check passed). A seventh is in the gate (#1377: an
+  integer literal converted to a float from its low 32 bits). **A
+  loop witness drew every input from one fixed set of nineteen small
+  values** (#1375 widens it), and **nothing of the lane's checks
+  reaches a function with an effect**.
+- **`prover.md`**: nine branches of the prover session wait on the
+  owner's word; the half of the forty-fifth class in `asm/` is
+  repaired (#1368).
+- **`tools-cli.md`**: a session and an assertion spell an unsigned
+  value unsigned (#1364). A command ended by a time limit or a signal
+  could leave a scratch directory behind (nineteen places; #1376, in
+  the gate).
+- **`release.md`**: a chain of four failed two tests that no name
+  pattern of their author's gate reached; before a chain the fix
+  effort runs the twins of the new cases and the census with its
+  switch on; a stack of thirteen was landed layer by layer.

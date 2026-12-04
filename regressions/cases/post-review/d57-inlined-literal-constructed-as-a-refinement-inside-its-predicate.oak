@@ -1,0 +1,27 @@
+// A parameter's annotation is a type position, where the name of a builtin
+// type is the builtin's also in a program that names a refinement like it
+// (docs/spec/20-types.md section 12): `f: (x: u8): u8` takes any `u8`, and
+// the `u8(x)` of its body constructs the refinement, which asks the
+// predicate of the value it is given. `f(200)` is 200. Found after the
+// review, by a program of another change: `oak vet` accepted the program
+// and `oak build`, `oak build --native` and `oak run` ended on an internal
+// error of the inlining phase, "the source inliner changed a type at the
+// boundary of a call: f inlined into main at 4:18: u8(200) stands for the
+// parameter and has type u8, not the declared type of parameter x u8". The
+// expansion wrote the literal inside the conversion of the parameter's
+// type by its spelling, and that is the refinement's construction.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/callee-by-binding/lean/E7-refinement-named-u8-over-byte-annotated-u8.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided at_two_hundred
+u8: type = byte where value > 5
+
+f: (x: u8): u8 = u8(x)
+
+at_two_hundred: theorem () { f(200) == 200 }
+
+main: (): i32 = f(200) == 200 ? 42 | 7

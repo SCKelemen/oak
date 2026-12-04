@@ -1,0 +1,21 @@
+// The control of d59-view-in-a-payload-of-a-parameter-spelled-like-a-builtin:
+// the same text with the parameter under a name of its own, refused before
+// and after (OAK-B0109).
+// finding: library-language-requests-2026-11 D59
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/rows-u8/sum-view-returned.control.oak
+// frontend: reject OAK-B0109
+Plain[Own, B]: type =
+  | Hold: Own
+
+leak: (): Plain[[]u16, u32] {
+  a: [4]u16 = [1, 2, 3, 4]
+  r: Plain[[]u16, u32] = .Hold(view(&a))
+  r
+}
+
+main: (): i32 {
+  r: Plain[[]u16, u32] = leak()
+  r ?
+    | .Hold(v) => (v[0] == u16(1) ? 42 | 1)
+}

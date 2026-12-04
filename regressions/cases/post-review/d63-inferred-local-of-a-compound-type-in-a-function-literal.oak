@@ -1,0 +1,46 @@
+// A local whose type is inferred in the body of a function literal takes
+// the annotation that spells its checked type, as it does in the body of
+// a function (docs/spec/90-backend.md section 6a). Found after the
+// review: the lowering did not enter a literal's body, the local had no
+// annotation, and the C backend declared it `i32`: with a sum type, an
+// array or a string for its type, `oak vet` accepted the program and
+// every build stopped in the C compiler (`initializing 'i32' with an
+// expression of incompatible type 'oak_Opt'`), where the same body in a
+// function builds.
+// finding: library-language-requests-2026-11 D63
+// roadmap: A13
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/rows/l1-function-literal-with-an-inferred-sum-local.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+Opt: type = None | Some: u32
+
+of_a_sum: (seed: Opt): i64 {
+  g := fn(o: Opt): i64 {
+    r := o
+    r ? .Some(n) => i64(n) + 2 | .None => 9
+  }
+  g(seed)
+}
+
+of_an_array: (seed: [4]u8): i64 {
+  g := fn(v: [4]u8): i64 {
+    r := v
+    i64(r[1])
+  }
+  g(seed)
+}
+
+of_a_string: (seed: i64): i64 {
+  g := fn(q: i64): i64 {
+    s := "hello"
+    i64(len(s)) + q
+  }
+  g(seed)
+}
+
+gives: theorem () { of_a_sum(.Some(3)) == 5 && of_an_array([1, 2, 3, 4]) == 2 && of_a_string(30) == 35 }
+
+main: (): i32 = i32_trunc_i64(of_a_sum(.Some(3)) + of_an_array([1, 2, 3, 4]) + of_a_string(30))

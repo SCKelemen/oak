@@ -1,0 +1,15 @@
+// An arm that earlier arms cover is reported (OAK-T0202) and stays out of
+// the type of its match, and its body is checked like any other arm's
+// (docs/spec/35-pattern-analysis.md section 7.1): a name that nothing
+// declares is an error there. Found after the review: the checker left
+// the body unread, `oak vet` accepted the program with the warning, and
+// every build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/generated/undeclared.covered.oak
+// frontend: reject OAK-T1001
+Opt: type = None | Some: u32
+
+f: (o: Opt, k: u32): u32 = o ? .Some(j) => j + 2 | .None => u32(7) | .None => nothing_declares_this(k) + 2
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40), 40)))

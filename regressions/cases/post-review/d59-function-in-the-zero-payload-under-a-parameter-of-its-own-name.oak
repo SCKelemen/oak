@@ -1,0 +1,20 @@
+// The control of
+// d59-function-in-the-zero-payload-under-a-parameter-spelled-like-a-builtin:
+// the same text with the parameter under a name of its own, refused before
+// and after (OAK-T0801).
+// finding: library-language-requests-2026-11 D59
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/findings/f7-sum-zero-payload-function-called.control.oak
+// frontend: reject OAK-T0801
+Plain[Own, B]: type =
+  | Hold: Own
+
+call: (r: Plain[(u32) -> u32, u32]): u32 = r ?
+  | .Hold(f) => f(u32(41)) + u32(1)
+
+probe: (): u32 {
+  r: Plain[(u32) -> u32, u32]
+  call(r)
+}
+
+main: (): i32 = probe() == u32(42) ? 42 | 1

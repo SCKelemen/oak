@@ -1,0 +1,29 @@
+// A conditional beside a typed zero is a value of the zero's type, with
+// each arm held to it (docs/spec/20-types.md section 3.1): a refined arm
+// flows to its base (section 12), so `u16(0) + (c ? s | b)` is a `u16`
+// and the binding inferred from it takes any `u16`. Found after the
+// review: `oak vet` accepted the program and every build said `optimizer
+// failed: match expression has branches with incompatible runtime types
+// (semantic join Small | u16 has no implicit representation)`. The
+// rewrite that removes identity operators left the conditional where
+// nothing types it.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/c5-conditional-of-refined-and-base.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_base
+Small: type = u16 where value < 4
+
+either: (c: Bool, s: Small, b: u16): u16 {
+  q := u16(0) + (c ? s | b)
+  r := q
+  q = 30
+  q + r
+}
+
+is_base: theorem () { either(true, 3, 9) == u16(33) && either(false, 3, 9) == u16(39) }
+
+main: (): i32 = either(true, 3, 9) == u16(33) && either(false, 3, 9) == u16(39) ? 42 | 7

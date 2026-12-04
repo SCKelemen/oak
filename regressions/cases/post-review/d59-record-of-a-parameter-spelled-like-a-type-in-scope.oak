@@ -1,0 +1,33 @@
+// A record's instance is named by the spelling of its arguments, so where a
+// sum type's parameter is spelled like a type in scope, a record template
+// applied to it in a payload cannot be told from the record at that type:
+// `Box[u8]` below would be the byte's record, and the payload would hold
+// what that holds whatever the argument of an instance is. The declaration
+// is refused where it stands (OAK-T1003, docs/spec/20-types.md section
+// 11.0b); the parameter alone, an array, a view and a generic sum type over
+// it are the parameter's under the same name. Found after the review: the
+// declaration was accepted, a function returned Plain[[]u16, u32] with a
+// view of its own local in the record, and every lane built the program and
+// read through the view.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/left-probes/l1-record-template-applied-to-the-parameter.named.oak
+// frontend: reject OAK-T1003
+Box[Q]: type = struct { v: Q }
+
+Plain[u8, B]: type =
+  | Hold: Box[u8]
+  | Other: B
+
+leak: (): Plain[[]u16, u32] {
+  a: [4]u16 = [1, 2, 3, 4]
+  r: Plain[[]u16, u32] = .Hold(Box { v: view(&a) })
+  r
+}
+
+main: (): i32 {
+  r: Plain[[]u16, u32] = leak()
+  r ?
+    | .Hold(b) => (b.v[0] == u16(1) ? 42 | 1)
+    | .Other(o) => 2
+}
