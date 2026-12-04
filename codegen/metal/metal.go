@@ -173,6 +173,15 @@ func (k Kernel) descriptorLine() string {
 // prelude is the fixed runtime every emitted file carries: the fault word,
 // the checked index, and the trapping integer operations. Unused functions
 // cost nothing.
+//
+// Every check yields zero where it fails (docs/spec/56-kernels.md section
+// 3). oak_subslice is handed the window's count by reference and leaves it
+// zero with the start: the count is the window's length from then on, and
+// a window that does not fit is an empty one at the buffer's start. Until
+// 2026-12-04 it left the count as it was given, so what followed the fault
+// read a length the check had refused: an index under the refused count
+// passed its own check and read past the window
+// (docs/notes/library-language-requests-2026-11.md, D68).
 const prelude = `// Oak runtime for kernels: traps raise the fault word and yield zero.
 static inline void oak_raise(device atomic_uint* fault, uint code) {
   atomic_store_explicit(fault, code, memory_order_relaxed);
@@ -181,8 +190,8 @@ static inline uint oak_check(uint index, uint len, device atomic_uint* fault) {
   if (index >= len) { oak_raise(fault, 1u); return 0u; }
   return index;
 }
-static inline uint oak_subslice(uint start, uint n, uint len, device atomic_uint* fault) {
-  if ((ulong)start + (ulong)n > (ulong)len) { oak_raise(fault, 4u); return 0u; }
+static inline uint oak_subslice(uint start, thread uint& n, uint len, device atomic_uint* fault) {
+  if ((ulong)start + (ulong)n > (ulong)len) { oak_raise(fault, 4u); n = 0u; return 0u; }
   return start;
 }
 #define OAK_DIV(T, U, W, MIN) \
