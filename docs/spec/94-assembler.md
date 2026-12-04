@@ -8794,6 +8794,27 @@ native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
+**A refinement named like a primitive (2026-12-04).** A refinement may
+carry a primitive's name (`u8: type = u32 where value > 5`); in a type
+position the name is still the primitive, and the call `u8(x)` is the
+refinement's construction, which the checker marks
+(`ast.CallRefinement`). The lowering of a theorem took the construction
+by its guard and so had its value, but gave the call the width of its
+spelling where a context asked for the operand's own width
+(`operandContract`): `u32(u8(x))` was widened from 8 bits, so `oak prove`
+decided `f(x) < 256` for `f: (x: u32): u32 = u32(u8(x))`, which is false
+at 300, and refuted `f(x) == x`, which holds. A construction now has its
+base's width, signedness, and kind wherever a call is read: its
+contract, whether it is a float, a constant index through it, and, where
+no guard was handed over, the constructor's own case, which refuses it.
+The Go serializer of the lowering written in Oak (`asm/syntax.go`)
+leaves a theorem with a construction to the Go lowering, as it does one
+under any other name. No call is read by its spelling once the checker
+has marked it. Pinned:
+`prove/refinement_named_like_a_primitive_test.go` (over `u32` and
+`u16`, beside the same program under another name and, over `u16`, the
+enumeration of every value).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
