@@ -113,7 +113,7 @@ func initializersWithoutAValue(root *ast.Program, tc *typechecker.TypeChecker) [
 		d := diagnostic.NewDiagnosticFromNodeWithCode(refusal.Declaration, "typechecker", typechecker.CodeGlobalInitializerNotConstant, refusal.Message)
 		switch refusal.Kind {
 		case codegen.FoldTraps:
-			d.AddNote("the initializer is one of the constant forms, and the operation has no result for these operands: it traps where a program evaluates it (docs/spec/20-types.md sections 11.1 and 11.3.4). Static storage holds the value of its initializer, which the compiler evaluates (docs/spec/60-effects-allocation.md section 10a); a command that generates no code evaluates the initializer when it loads the program, and stops there")
+			d.AddNote("the initializer is one of the constant forms, and the operation has no result for these operands: it traps where a program evaluates it (docs/spec/20-types.md sections 11.1, 11.3.4 and 12). Static storage holds the value of its initializer, which the compiler evaluates (docs/spec/60-effects-allocation.md section 10a); a command that generates no code evaluates the initializer when it loads the program, and stops there")
 			d.AddHelp("give the binding a value the operation has, or compute it in a function, where the trap names the line")
 		case codegen.FoldNotStorable:
 			d.AddNote("the initializer reads a constant binding whose value is no scalar, and the compiled lanes write static storage from the values of scalars: a string, a record, an array, a view and a function are written where their literal stands (docs/spec/60-effects-allocation.md section 10a); a command that generates no code runs the program with the binding")
