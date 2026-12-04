@@ -1,0 +1,33 @@
+// A call converts the value of its body to the declared result
+// (docs/spec/20-types.md section 3.1): `most()` is a `u64` whether or not
+// anything reads it, and `_ = most()` discards a `u64`. Found after the
+// review: `oak vet` accepted the program and `oak build`, `oak build
+// --native` and `oak run` ended on an internal error of the inlining
+// phase, "the source inliner expanded a call into code that the type
+// checker refuses ... literal 18446744073709551610 does not fit in type
+// int". The expansion of a small helper put its tail where the call
+// stood, and where nothing reads the value nothing typed the literal, the
+// complement or the arms of the conditional.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided ran
+most: (): u64 = 18446744073709551610
+
+low: (): u8 = ^3
+
+pick: (c: Bool): u32 = c ? 4294967290 | 3
+
+run: (c: Bool): i32 {
+  _ = most()
+  _ = low()
+  _ = pick(c)
+  42
+}
+
+ran: theorem () { run(true) == 42 && run(false) == 42 }
+
+main: (): i32 = run(true)

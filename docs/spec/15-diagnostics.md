@@ -1181,6 +1181,16 @@ build` and `oak run`, after `oak vet` had accepted the program. It is an
 internal error of the inlining phase now (§13.1), and the report holds the
 first of the errors as the program reads them.
 
+A second had the same form one stage later. A build removes identity
+operators from the checked program and checks the result once more
+(`90-backend.md` §16a). A program that this check refuses was accepted by
+the first, so the rewrite is wrong and the program is not. It was printed
+as `optimizer failed`, with the checker's diagnostic about text the
+program did not write (`literal -1 does not fit in type u8` for `-(0 +
+1)`), from `oak build`, `oak build --native` and `oak run`, after `oak
+vet` had accepted the program. It is an internal error of the
+optimization phase now (§13.2).
+
 ### 13.1 A compiler panic (`OAK-I0001`)
 
 An invariant the compiler does not check shows up as a panic in its
@@ -1224,6 +1234,39 @@ reports it the same way (`internal/ice`, `internal/cliapp`):
 detects and reports as a diagnostic. The boundary is in the commands: a
 program that calls the compiler's packages directly sees their panics.
 
+### 13.2 A rewritten program that the second check does not confirm
+
+The check a build makes of the program its rewrites left
+(`90-backend.md` §16a) can fail in two ways, and each is the compiler's:
+the checker refuses the rewritten program, or it gives an expression of a
+rewritten declaration another type than the first check gave it. Either
+is reported as §13.1 says, in the optimization phase, and `<what failed>`
+is one of:
+
+```text
+the optimizer rewrote the program into one that the type checker refuses, and the program as written is accepted: <rewrites> in <declaration>, refused at <place> with <code>
+the optimizer rewrote the program into one that the type checker types otherwise, and the program as written is accepted: <rewrites> in <declaration>, the expression at <place> was checked as <type> and is <type> in the rewritten program
+```
+
+- `<rewrites>` are the transforms and their rules, as the optimization
+  report names them: `source.canonical.integer.v1 (add-zero, mul-one)`.
+- `<declaration>` is the declaration that was rewritten and holds the
+  place, by the name the program gave it. Where the place is in no
+  rewritten declaration, the first three of them are named.
+- `<place>` is where the program reads it: the file, where the source has
+  one, the line and the column.
+- `<code>` is the code of the first diagnostic of the check, and ` (and N
+  more)` follows when there are more. The words of that diagnostic are
+  not printed: they are about the rewritten text, which the program does
+  not hold.
+
+No program of the regression corpus, of the result differential or of
+the table of rewrites reaches this report: the two suites fail a build
+that ends on an internal error whatever their recorded files say
+(`regressions/differential_run_test.go`), and
+`TestNoRowOfTheRewriteTableReachesTheOptimizersFailure` holds the table.
+`oak vet` makes no rewrite and cannot reach it.
+
 ## 14. Design test
 
 For every new checker feature ask:
@@ -1239,6 +1282,39 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-04: a rewrite keeps the type of what it leaves
+
+A build removes identity operators after the check and kept the operand
+beside the zero or the one whenever the two had one width. The guard of
+2026-12-03 left a literal operand under its operator and no other. Three
+more kinds of operand have their type from what the rewrite removed, or
+from the position of the operator, and `oak build`, `oak build --native`
+and `oak run` refused, under `optimizer failed`, programs that `oak vet`
+accepts (requests note, D57). No code is new and none is renumbered: the
+programs build, and what was printed as `optimizer failed` is the
+compiler's own failure.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; `OAK-T0603` or `OAK-T1101` in a build, under `optimizer failed` | accepted | An identity operator whose other operand is refined: `q := s + 0`, `q := s * 1` or `q := s << 0` with `s: Small`, followed by `q = 9` or `q = q + 5`. The operator reads the operand at its base (`20-types.md` §12), so `q` is a base value; the rewrite left `q := s`, a refined binding. |
+| accepted by `oak vet`; `OAK-T1101` in a build, under `optimizer failed` | accepted | An identity operator between a fixed-width zero or one and a machine-sized operand: `q := i32(0) + n` with `n: int`, `u32(0) + n` with `n: uint`, `u64(1) * n` with `n: uptr`, where `q` or the operator then stands where the fixed-width type is expected. The rewrite compared widths and left `q := n`. |
+| accepted by `oak vet`; `OAK-T0000` in a build, under `optimizer failed` | accepted | An identity operator whose other operand is a conditional that the zero or the one types, over arms of two types: `u32(0) + (c ? a \| b)` with `a: u8` and `b: u32`, or with a refined and a base name. The conditional is a `u32` because each arm is held to one (`20-types.md` §3.1); standing alone it is no value. |
+| `optimizer failed`, with the diagnostics of the checker | `OAK-I0001`, in the optimization phase | Any program that the check of the rewritten program refuses, or types otherwise than the first check (§13.2). No program of the tree reaches it. |
+| accepted by `oak vet`; `OAK-I0001` in a build, in the inlining phase ("the source inliner changed a type at the boundary of a call") | accepted | A call of a small helper with an integer literal for a parameter of a fixed-width type whose name the program also gives a refinement: `h(3)` for `h: (k: u8): u16` under `u8: type = u16 where value > 5`. The expansion wrote the literal as `u8(3)`, the construction of the refinement, where the parameter is the builtin `u8`. The same where the helper's body constructs the refinement from its parameter (`f: (x: u8): u8 = u8(x)` under `u8: type = byte where value > 5`): `f(200)` is 200, and `f(3)` stops in the trap of the construction. |
+| accepted by `oak vet`; `OAK-I0001` in a build, in the inlining phase ("the source inliner expanded a call into code that the type checker refuses") | accepted | A call of a small helper whose value nothing reads and whose tail takes its type from the declared result: `_ = one()` for `one: (): u64 = 4294967295`, for a tail `^3` at an unsigned type, `1 << 40` at `u64`, or a conditional of such literals. The same for a call that is a statement of its own, and for a tail that is an array of such literals. The expansion put the tail where nothing types it. The tail initializes a temporary of the declared result, and where the result is no scalar the call stays (`90-backend.md` §12). |
+
+An identity whose other operand is a conditional of integers is left as
+the program wrote it whatever its arms are, and so is one whose operand
+has another type than the operator's (`90-backend.md` §16a).
+
+One program changes its value and no diagnostic. An identity whose zero
+or one is the construction of a refinement that the program names like a
+builtin type, `x + u8(0)` under `u8: type = u16 where value > 5`, stops
+in a trap on every lane, as the language says of a construction outside
+its predicate (`20-types.md` §12). A build removed the operand by the
+spelling of its callee, and the built program had the value of `x`,
+where `oak prove --solver go` says that the body traps.
 
 ### 2026-12-04: a type parameter is read by its scope
 
