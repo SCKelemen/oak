@@ -517,6 +517,10 @@ cases/post-review/d63-list-literal-in-a-function-literal.oak	built	42	e3b0c44298
 cases/post-review/d63-slice-in-a-function-literal.oak	built	42	e3b0c44298
 cases/post-review/d63-wide-index-in-a-function-literal.oak	built	trap	e3b0c44298
 cases/post-review/d63-wide-store-under-a-defer-in-a-function-literal.oak	built	trap	e3b0c44298
+cases/post-review/d65-kernel-conversion-to-f32-over-a-narrow-difference.oak	built	42	e3b0c44298
+cases/post-review/d65-kernel-index-of-64-bits-past-the-end.oak	built	trap	e3b0c44298
+cases/post-review/d65-kernel-operator-over-a-conditional-where-a-u64-is-expected.oak	built	42	e3b0c44298
+cases/post-review/d65-kernel-window-of-64-bits-past-the-end.oak	built	trap	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
