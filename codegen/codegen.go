@@ -3109,6 +3109,20 @@ func (cg *CodeGenerator) emitLayoutBuiltin(ident *ast.Identifier, e *ast.Invocat
 			typeName = cg.parseTypeExpression(query.Type)
 		case query.Record:
 			typeName = cg.cTypeName(query.TypeName)
+		default:
+			// A name of the target's width (int, uint, ptr, uptr) is no
+			// type of C. The query is written through the fixed-width
+			// name the checker reads it as, which is how the layout model
+			// answers it (compiler/layout_queries.go, primitive) and how
+			// this backend writes the type wherever a declaration names
+			// it, so the built program returns what a static_assert
+			// decides. A name the table of field representations holds is
+			// a typedef of the support code and is written as it is.
+			if _, placed := semir.FieldRepresentations[query.TypeName]; !placed {
+				if fixed := tc.FixedWidthName(query.TypeName); fixed != "" {
+					typeName = fixed
+				}
+			}
 		}
 		switch query.Kind {
 		case "size_of":
