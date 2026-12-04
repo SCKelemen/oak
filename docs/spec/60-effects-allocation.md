@@ -526,24 +526,27 @@ scalar the program wrote as one literal, or as a constructor of a
 fixed-width integer type over one literal (`u8(200)`, `i64(-5)`, the form a
 table's elements are written in), is written into the generated C as the
 program wrote it: the checker holds the literal to the range of the type,
-and the conversion is exact. Every other scalar, an operator, any other
-constructor, a conversion, a read of an earlier constant, in a binding of a
-scalar, in a field of a record or in an element of an array, is **evaluated
-by the compiler**: by the interpreter, the first witness of every
-operator's and every conversion's bit-exact semantics, at the types the
-checker recorded, and emitted as the literal of its value (hex float,
-storage bits, or integer; `90-backend.md` §8a). The differential tests hold
-the interpreter to the C helpers, so the constant is the value the same
-expression has in a function. No operation of an initializer is left for
-the C compiler to evaluate, since C's arithmetic is not the language's: an
-operator wraps in the width of its own operands (`20-types.md` §11.1), and
-C promotes a narrow operand to `int` first. The backend evaluated an
-initializer only when it held a conversion or a read of a constant, or an
-operator of one of eight integer types or `Bool`, and wrote the rest as C
-constant expressions, an operator or a constructor of a `u128` binding
-among them: `x: u128 = u128(u8(200) + u8(100))` was 300 in every built
-program, where the sum is 44, which is what the initializers after `x`, the
-native lane and `oak prove` read.
+and the conversion is exact. That constructor is the builtin conversion as
+the checker resolved the call, never a call that is only spelled like one:
+a refinement may be named like a builtin type (`u8: type = u16 where value
+< 300`), and its construction is evaluated, which asks its predicate. Every
+other scalar, an operator, any other constructor, a conversion, a read of
+an earlier constant, in a binding of a scalar, in a field of a record or in
+an element of an array, is **evaluated by the compiler**: by the
+interpreter, the first witness of every operator's and every conversion's
+bit-exact semantics, at the types the checker recorded, and emitted as the
+literal of its value (hex float, storage bits, or integer; `90-backend.md`
+§8a). The differential tests hold the interpreter to the C helpers, so the
+constant is the value the same expression has in a function. No operation
+of an initializer is left for the C compiler to evaluate, since C's
+arithmetic is not the language's: an operator wraps in the width of its own
+operands (`20-types.md` §11.1), and C promotes a narrow operand to `int`
+first. The backend evaluated an initializer only when it held a conversion
+or a read of a constant, or an operator of one of eight integer types or
+`Bool`, and wrote the rest as C constant expressions, an operator or a
+constructor of a `u128` binding among them: `x: u128 = u128(u8(200) +
+u8(100))` was 300 in every built program, where the sum is 44, which is
+what the initializers after `x`, the native lane and `oak prove` read.
 
 An operator the program binds to a function is a call of the function
 (`10-syntax.md` §14) and no arithmetic over constants: `c: Vec = p + q`
@@ -586,10 +589,13 @@ evaluation:
   remainder by a constant zero (`20-types.md` §11.1), a shift by a
   constant count of the operand's width or more (`10-syntax.md` §3b; a
   count the program writes as a literal is the checker's `OAK-T1503`),
-  and a float outside the range of the integer type it is truncated to,
-  or a NaN (`20-types.md` §11.3.4). `zero: u32 = 0`, `q: u32 = u32(7) /
-  zero` says `global initializer (u32(7) / zero) does not fold: division
-  by zero`.
+  a float outside the range of the integer type it is truncated to, or a
+  NaN (`20-types.md` §11.3.4), and the checked construction of a
+  refinement whose predicate the value fails (`20-types.md` §12). `zero:
+  u32 = 0`, `q: u32 = u32(7) / zero` says `global initializer (u32(7) /
+  zero) does not fold: division by zero`; with `u8: type = u16 where value
+  < 300`, `stored := u8(300)` says `global initializer u8(300) does not
+  fold: assertion failed`.
 - A read of an earlier constant whose value is no scalar: a string, a
   record, an array, a view of a list or a function (`second: string =
   first`, `folds to STRING, which static storage cannot hold`). The
