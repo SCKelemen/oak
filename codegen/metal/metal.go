@@ -1584,6 +1584,19 @@ func (em *emitter) call(call *ast.InvocationExpression, want oakType) (string, e
 	}
 	name := callee.Value
 	args := call.Arguments
+	// What the call is, the checker says (ast.CallBinding), before any
+	// name below is read. A program may declare a refinement under the
+	// name of a builtin type, `u8: type = u16 where value > 5`, and
+	// `u8(x)` is then the checked construction of that refinement and no
+	// conversion (docs/spec/20-types.md section 12). A kernel has no
+	// construction of a refinement: under a name of its own the call is
+	// no function of the program and was refused below. Read by its name
+	// first, the one named like a builtin was emitted as the conversion
+	// to eight bits, without the predicate, and the device stored 44
+	// where the host realization of the same kernel stored 300.
+	if call.CheckedBinding == ast.CallRefinement {
+		return "", em.fail("the construction %s(...) of a refinement is outside the kernel subset", name)
+	}
 	switch {
 	case name == "len":
 		if len(args) != 1 {
