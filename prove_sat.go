@@ -202,8 +202,15 @@ func agreeSettled(r prove.Result, settled *asm.Decision) prove.Result {
 	case !proven && r.Status == prove.Refuted:
 		r.Detail += "; the certificate rung agrees (" + settled.Message + ")"
 	case r.Status == prove.Decided || r.Status == prove.Refuted:
+		// What the ladder said is read before the row is opened, and the
+		// fold went the other way: a decided row's obligation folded to a
+		// refutation, a refuted row's to a proof.
+		ladder, engine := "decided", "refutes"
+		if r.Status == prove.Refuted {
+			ladder, engine = "refuted", "proves"
+		}
 		r.Status = prove.Open
-		r.Detail = fmt.Sprintf("the certificate rung disagrees with the ladder: the ladder said %s (%s), the clause engine folds the obligation to %s", r.Status, r.Detail, settled.Message)
+		r.Detail = fmt.Sprintf("the certificate rung disagrees with the ladder: the ladder %s it (%s), the clause engine %s it (%s)", ladder, r.Detail, engine, settled.Message)
 	case proven:
 		r.Status = prove.Decided
 		r.Detail = settled.Message
