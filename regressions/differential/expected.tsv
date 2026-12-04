@@ -471,6 +471,7 @@ cases/post-review/d60-store-through-a-view-in-an-arm-earlier-arms-cover.oak	refu
 cases/post-review/d60-undeclared-name-in-an-arm-earlier-arms-cover.oak	refused-oak	-	-
 cases/post-review/d60-undeclared-name-in-an-arm-of-an-excluded-variant.oak	refused-oak	-	-
 cases/post-review/d60-undeclared-name-in-an-arm-the-narrowing-rules-out.oak	refused-oak	-	-
+cases/post-review/d60-view-of-a-blocks-local-in-an-arm-that-is-reported-and-runs.oak	refused-oak	-	-
 cases/post-review/d60-wider-value-in-an-arm-the-narrowing-rules-out.oak	refused-oak	-	-
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
