@@ -1257,6 +1257,58 @@ constraint, were read that way too (requests note, D59). No code is new.
 | accepted | `OAK-T1003` | A sum type whose payload applies a record template, at any depth, to a parameter of the sum type that is spelled like a type in scope: `Hold: Box[u8]` in `Plain[u8, B]`. A record's instance is named by the spelling of its arguments, so the record over the parameter is the record at that type, and the payload held what that holds whatever the argument of an instance was: a function returned `Plain[[]u16, u32]` with a view of its own local in the record, and every lane built it. The parameter alone, an array, a view, a span, a function type and a generic sum type over it are accepted under the same name. |
 | `OAK-T0103`, `OAK-T1101`, `OAK-T1104` | accepted | A generic function with a constraint whose parameter is spelled like a builtin type, `area[u8: HasSide]: (s: u8): Area = Area { n: s.side * s.side }`: its body is checked once against the constraint, and was checked with the byte in the parameter's place. |
 
+### 2026-12-04: an arm does not narrow a name that its body may change
+
+Inside a constructor arm the name a match inspects is read as that
+constructor (`30-adts-patterns.md` §8). The narrowing was kept whatever
+the body did to the name (requests note, D61). An arm whose body assigns
+the name, stores through it or takes its address, or calls a function
+where the name is a binding of the package, does not narrow it, and a
+binding that took the narrowing with its value (`p := o`) is held to the
+same rule in its own scope. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted; the built program trapped | `OAK-T0201` | A match on the name, after the body of the enclosing arm gave it another value, that has no arm for the constructor it was given: `o ? .Some(k) => { o = .None; o ? .Some(j) => j + 2 }`. |
+| a warning `OAK-T0203` on the arm that is taken | accepted, with no warning | The same match with every arm written. |
+| accepted | `OAK-T0201` | A match that leaves an arm out in a body that assigns the name after it, or assigns it the constructor it had: the finer rule that would admit it is not settled (`30-adts-patterns.md` §8). |
+
+`OAK-T0201` for such a match says why the name is not narrowed: that the
+arm around the match matched it as the constructor, that it is not read
+as that constructor there, and the line and column where it is given
+another value, with a label at that place; for a name that a call may
+assign it says so. Without it "uncovered case: .None" reads as the
+compiler's mistake to an author who wrote the one arm the arm around
+left possible.
+
+### 2026-12-04: the body of an arm that a match rules out is checked
+
+An arm that earlier arms cover (`OAK-T0202`), or that the scrutinee's
+refinement makes impossible (`OAK-T0203`), is semantically `never` and
+stays out of the type of its match. Its body is an expression of the
+program all the same, which every lane writes, and the checker left it
+unread (requests note, D60). It is checked as the body of any other arm
+(`35-pattern-analysis.md` §7.1). No code is new and none is renumbered;
+the two warnings stay. Every row but the last is a program that `oak vet`
+accepted, with the warning, and that is refused with the code the same
+body has in an arm that counts.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; the C compiler stopped in every build | `OAK-T1001`, `OAK-T1201`, `OAK-T1103`, `OAK-T0201`, `OAK-M0401` and the other codes of the type checker, in the `typecheck` phase | The body of an arm that is ruled out names what nothing declares, calls a function with the wrong arguments, joins operands no operator takes, holds a match that is not exhaustive or a `try` in a function that does not propagate. |
+| accepted by `oak vet`; the C compiler stopped in every build | `OAK-T0000`, `OAK-T1101`, `OAK-B0111` | In such an arm: a store through a read-only view, a view handed to a parameter that is a span, a buffer handed back twice. The borrow rules that the type checker's own records carry were not applied to a body it had not read. |
+| accepted and built | `OAK-T1101` | The body of such an arm has another type than its match, where C converts one to the other: a `u64` for a `u32`. |
+| accepted and built | `OAK-B0109` | A block in such an arm whose value borrows what the block declares (`50-borrowing.md`). The view was read after the block had ended. |
+| accepted by `oak vet`; the C compiler stopped in every build | accepted, built | A well-typed body in such an arm that the checker's records give its form: a member of a library (`arm64.rev32(k)`), the construction of a refinement (`Above(k)`), a call of a generic function. |
+
+An operator in such an arm was written as C's operator. The arm was taken
+where the scrutinee was assigned after an enclosing arm narrowed it, which
+the narrowing did not see (the entry above), and there a division by zero
+was undefined behavior in the built program (0 at `--opt 0`, 1 at
+`--opt 1` and `2`, a trap natively), where it traps in an arm that counts.
+It is the checked division now, and traps on every lane. The same arm is
+where the view of the row above was read past its block.
+
 ### 2026-12-04: a template declared in a body is read by no stage
 
 A generic function, and a function with an extensible-record parameter,

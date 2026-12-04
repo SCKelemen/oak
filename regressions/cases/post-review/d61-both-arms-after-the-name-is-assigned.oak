@@ -1,0 +1,31 @@
+// An arm whose body assigns the name it would narrow does not narrow it
+// (docs/spec/30-adts-patterns.md section 8): a match on the name after
+// the assignment has every arm, none is reported, and the arm for the
+// constructor that was assigned is taken: the program exits 42. Found
+// after the review: the narrowing was kept across the assignment, and
+// the arm `.None` was reported as impossible (OAK-T0203) on a program
+// that every lane ran through it.
+// finding: library-language-requests-2026-11 D61
+// roadmap: A9
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/findings/N3-well-typed-arm-ruled-out-runs.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided takes_the_arm
+// prove: refuted|open keeps_the_first
+Opt: type = None | Some: u32
+
+f: (seed: Opt): u32 {
+  o: Opt = seed
+  o ? .Some(k) => {
+    o = .None
+    o ? .Some(j) => j + 100 | .None => k + 2
+  } | .None => u32(7)
+}
+
+takes_the_arm: theorem () { f(.Some(40)) == 42 && f(.None) == 7 }
+
+keeps_the_first: theorem () { f(.Some(40)) == 140 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))

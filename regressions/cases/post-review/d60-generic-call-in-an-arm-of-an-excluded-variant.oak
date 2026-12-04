@@ -1,0 +1,29 @@
+// A call of a generic function is a call of its instance, which the
+// checker makes where it reads the call, in an arm that is ruled out as
+// in any other (docs/spec/35-pattern-analysis.md section 7.1): the
+// program builds and exits 42. Found after the review: the checker left
+// the arm unread, no instance was made, and every build of the program
+// `oak vet` had accepted stopped in the C compiler.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A12, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/generated/generic.excluded.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is
+// prove: refuted|open is_not
+same[T]: (x: T): T = x
+
+Expr[T]: type =
+  | Int: u32   => Expr[u32]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+f: (e: Expr[u32], k: u32): u32 = e ? .Int(j) => j + 2 | .Id(j) => j | .Flag(flag) => same(k) + 2
+
+is: theorem () { f(.Int(40), 40) == 42 && f(.Id(7), 40) == 7 }
+
+is_not: theorem () { f(.Int(40), 40) == 43 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Int(40), 40)))

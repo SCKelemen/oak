@@ -38,6 +38,9 @@ var closureBuiltins = map[string]bool{
 // generates no code evaluates the literal in its environment, as it did,
 // and what a capture means is not settled.
 func (tc *TypeChecker) checkClosureCaptures(fn *ast.FunctionLiteral) {
+	// What the literal assigns of the body around it, for every command
+	// (narrowing.go).
+	tc.noteNamesFunctionsChange(fn)
 	captures := tc.closureCaptures(fn, tc.literalCaptures)
 	compiledAlone := len(captures) == 0
 	if tc.CompiledLaneChecks() {
@@ -93,6 +96,11 @@ func (tc *TypeChecker) checkClosureCaptures(fn *ast.FunctionLiteral) {
 // (typechecker/local_instances.go), and each would be refused for the
 // same capture. The name of a type parameter is the function's own.
 func (tc *TypeChecker) checkLocalFunctionCaptures(stmt *ast.FunctionStatement) {
+	if stmt != nil && stmt.Name != nil && stmt.Body != nil {
+		// What the function assigns of the body around it, for every
+		// command (narrowing.go).
+		tc.noteNamesFunctionsChange(functionAsLiteral(stmt))
+	}
 	if stmt == nil || stmt.Name == nil || stmt.Body == nil || !tc.insideBody() || !tc.CompiledLaneChecks() || tc.checkingSpecialization {
 		return
 	}
