@@ -966,6 +966,87 @@ refusals counts. The qualified spelling wrote the constructor of the
 declaration there, which stops the C compiler as well, under a name that
 record did not know.
 
+## 5d. A value of type `never`
+
+`never` has no values, and `never <= T` flows in every expected position
+"because no runtime value is produced" (`20-types.md` §2 and §3): a call
+of a function that does not return is an argument, a field, an element, a
+payload, a result, an arm, the value of a binding. A lane that writes the
+program writes something where the value would stand, and what that is
+depends on what the position expects, which the expression does not say.
+
+**What the checker hands a lane.** Where the checker checks an expression
+of type `never` against an expected type that is another, it records
+that type with the expression (`typechecker/never_flow.go`,
+`NeverFlow`): by the node, and by its position where a pass after the
+check has made the node again. It does so in the one place every
+expression is checked, so the record is there for an arm, an argument, a
+field, an element, a payload, a result and an initializer alike, in an
+instance of a generic function (whose positions are its own), in the
+body of a function literal and of a function declared in a body, in an
+arm that the match rules out (`35-pattern-analysis.md` §7.1) and in the
+program that the inliner has expanded, which is the one that is checked.
+The passes that run after the check keep each node's position: the
+removal of an identity leaves the operand it keeps as it was, the
+rewrite of a bound operator keeps its operands, and the lowering makes
+each node again under its token.
+
+**What the C backend writes.** An expression of type `never` that stands
+where a value of type `T` is expected is
+
+```c
+( (void)( e ), __builtin_trap(), (T){0} )
+```
+
+the expression, for what it does before it fails to return; the trap of
+a failed runtime check, the one that stands after an exhaustive match
+(§15a), which ends the program with SIGTRAP on arm64 (exit status 133)
+and SIGILL on x86-64 (132, `115-tooling.md`); and the zero of `T`, which
+gives the C expression the type its position needs. No safe program
+reaches the trap: a function whose result is `never` has a body of type
+`never`, which is a call of such a function, a transfer of control, or a
+match none of whose arms can be taken. The zero is never read. `T` is
+spelled as the annotation of an inferred local of that type is (§6a): a
+scalar, a float, `u128`, `Bool`, a refinement at its carrier, a record,
+a sum type or an instance of one, an owned array, a view, a span, a
+string, and a function value as the pointer type it is. A position that
+expects `()` holds no value (§5b), and the expression stands there as it
+is written. A type the backend has no spelling for is refused at the
+expression, which the message quotes.
+
+A member of an expression that has no C expression of its own, a match
+on a sum type among them (§15), is held in a temporary before its
+statement. One of type `never` is declared with the type its position
+expects, and its arms are assigned as the arms of any match are. A
+binding whose own type is `never` (`x := stop()`, or a binding of a match
+whose arms are all ruled out and that no position types, `20-types.md`
+§3.2) is declared as the carrier `oak_never`, an unsigned byte that is
+never read as a value: nothing is stored in it but a value of type
+`never`, and what an arm that the match rules out would give it is
+evaluated and dropped. The carrier's typedef is written with the scalars
+when a function of the package is declared to return `never`, and
+otherwise where the emitted C first needs it, so a program that names
+`never` nowhere and holds such a binding is C.
+
+**The other lanes.** The interpreter evaluates the expression and has no
+value to place, so `oak prove` in both modes and the REPL need no record
+and decide a theorem over a function that holds such a value as before.
+The native lanes lower a call of a function declared to return `never`
+by its declaration and leave a body they do not lower to the C backend.
+
+Found after the review (requests note, D69). The C backend wrote the
+expression where the value would stand, as a value of the carrier, which
+C converts to a scalar and to nothing else. `f: (k: u32): Pair = k > 100
+? stop() | Pair { a: k, b: 0 }` was `( k > 100 ) ? oak_stop() :
+((oak_Pair){ ... })`, and every build of a program `oak vet` accepts
+stopped in the C compiler, for a record, a sum type, an array, a view or
+a function value at an argument, an element, a payload, a result, an
+arm, an assignment and a store. A match on a sum type whose value is
+`never` had no type for its temporary, and the build stopped on "no
+statement position". The typedef of the carrier was written by the
+spelling of the package's functions alone, so a binding of type `never`
+in a program without one stopped the C compiler on `oak_never`.
+
 ## 6. Records and structs
 
 A binding declared without a value is the zero of its type in every
