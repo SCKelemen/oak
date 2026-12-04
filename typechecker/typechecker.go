@@ -7613,6 +7613,12 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 		if libraryType, isLibrary := tc.libraryQualifiedType(ident); isLibrary {
 			return libraryType
 		}
+		// A parameter of the sum type whose declaration is being resolved
+		// is the parameter, whatever else is spelled that way
+		// (sum_instances.go, templateParameter).
+		if parameter := tc.templateParameter(ident); parameter != nil {
+			return parameter
+		}
 		// Check if it's a primitive type
 		switch ident.Value {
 		case "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "u128", "f32", "f64", "f16", "bf16", "f8e4m3", "f8e5m2":
@@ -7820,6 +7826,12 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 	if ident, ok := expr.(*ast.Identifier); ok {
 		if libraryType, isLibrary := tc.libraryQualifiedType(ident); isLibrary {
 			return libraryType
+		}
+		// A parameter of the sum type whose declaration is being resolved
+		// is the parameter, whatever else is spelled that way
+		// (sum_instances.go, templateParameter).
+		if parameter := tc.templateParameter(ident); parameter != nil {
+			return parameter
 		}
 		// Check if it's a primitive type
 		switch ident.Value {

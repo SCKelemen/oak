@@ -43,6 +43,10 @@ type sumInstances struct {
 	// arguments that are not all concrete. An application that mentions
 	// one of them is not an instance.
 	parameters map[string]bool
+	// parameterNames are the identifiers that stand for one of those
+	// parameters: the ones the declaration's own payloads write
+	// (templateParameter).
+	parameterNames map[*ast.Identifier]bool
 	// declaring is set while the program's type declarations are checked.
 	// An instance recorded then may precede its own declaration (a cycle
 	// between declarations falls back to source order) and waits in
@@ -96,13 +100,94 @@ func (tc *TypeChecker) withTemplateParameters(parameters map[string]bool, resolv
 	return resolve()
 }
 
+// templateParameter is what a name written in a type position stands for
+// when it is a parameter of the sum type whose declaration is being
+// resolved, and nil for any other name. A parameter stands for itself in
+// the payloads the declaration records (declaredPayloadType): a nominal
+// type of the parameter's name, under which every judgment that reads a
+// recorded payload finds the argument of an instance (the borrow storage
+// and paths, the walks of a zero value, the substitution of an open
+// application).
+//
+// Inside its declaration the name is the parameter whatever else is
+// spelled that way, so this is asked before the builtin types and before
+// the declared ones. Asked after them, a parameter spelled `u8`, or like a
+// struct or a refinement of the program, was that type in the recorded
+// payload, and no argument was looked at: a view in such a payload held no
+// borrow and left the function that owned what it was of, storage declared
+// without a value held a refinement outside its predicate, and a function
+// that is no function was called (docs/spec/50-borrowing.md section 2a).
+// An instance resolves its payloads from the declaration's syntax with
+// the parameters replaced (SubstituteTypeAST, which asks the parameter's
+// name first), as a generic record and a generic function do, and was
+// right.
+//
+// The answer is given for the identifiers the declaration wrote
+// (markParameterNames) and not for a spelling: while a payload is
+// resolved, a record template it applies resolves its own fields, and a
+// field written `u8` there is the byte.
+func (tc *TypeChecker) templateParameter(name *ast.Identifier) Type {
+	if name == nil || !tc.sums.parameterNames[name] {
+		return nil
+	}
+	return &ADTType{Name: name.Value}
+}
+
+// markParameterNames marks the identifiers of the type expression expr
+// that are spelled like one of parameters as standing for it, and returns
+// what takes the marks away again. The shapes are those a parameter is
+// substituted in (SubstituteTypeAST).
+func (tc *TypeChecker) markParameterNames(expr ast.Expression, parameters map[string]bool) func() {
+	var marked []*ast.Identifier
+	var walk func(ast.Expression)
+	walk = func(expr ast.Expression) {
+		switch t := expr.(type) {
+		case *ast.Identifier:
+			if t != nil && parameters[t.Value] && !tc.sums.parameterNames[t] {
+				if tc.sums.parameterNames == nil {
+					tc.sums.parameterNames = make(map[*ast.Identifier]bool)
+				}
+				tc.sums.parameterNames[t] = true
+				marked = append(marked, t)
+			}
+		case *ast.IndexExpression:
+			if t != nil {
+				walk(t.Left)
+				walk(t.Index)
+			}
+		case *ast.FunctionTypeExpression:
+			if t != nil {
+				for _, parameter := range t.Parameters {
+					walk(parameter)
+				}
+				walk(t.Return)
+			}
+		case *ast.InfixExpression:
+			if t != nil {
+				walk(t.Left)
+				walk(t.Right)
+			}
+		}
+	}
+	if len(parameters) != 0 {
+		walk(expr)
+	}
+	return func() {
+		for _, name := range marked {
+			delete(tc.sums.parameterNames, name)
+		}
+	}
+}
+
 // declaredPayloadType resolves a payload as the declaration stmt writes
 // it. In a generic sum the parameters stand for themselves.
 func (tc *TypeChecker) declaredPayloadType(stmt *ast.ADTType, payload ast.Expression) Type {
 	if len(stmt.TypeParams) == 0 {
 		return tc.parseTypeExpression(payload)
 	}
-	return tc.withTemplateParameters(sumParameters(stmt), func() Type {
+	parameters := sumParameters(stmt)
+	defer tc.markParameterNames(payload, parameters)()
+	return tc.withTemplateParameters(parameters, func() Type {
 		return tc.parseTypeExpression(payload)
 	})
 }
