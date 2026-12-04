@@ -212,3 +212,34 @@ LaunchUnderABuiltinsName: (): () {
 		}
 	}
 }
+
+// A Launch target with an empty span passes: the span has no elements on
+// the host and none on the device. Until 2026-12-04 the device's runner
+// handed back the bytes it binds for a buffer of none, and the target
+// failed: "span z has 16 bytes on the device, 0 on the host".
+func TestLaunchTargetWithAnEmptySpan(t *testing.T) {
+	files := map[string]string{
+		"kernels.oak": `package main
+fill: (gid: u32, z: [*]u32, y: [*]u32): () (kernel) = {
+  gid < len(z) ? { z[gid] = 7 }
+  gid < len(y) ? { y[gid] = len(z) + 1000 }
+}
+main: (): i32 = 0
+`,
+		"a_test.oak": `package main
+import(testing)
+LaunchFill: (): () {
+  z: [0]u32 = []
+  y: [1]u32 = [0]
+  test_launch(fill, 1, span(&z), span(&y))
+  test_check(y[0] == 1000, u32(1))
+}
+`,
+		"oak.mod": "module example.com/launchempty\noak 0.1.0\n",
+	}
+	dir := fixture(t, files)
+	code, results, stderr := runCLI(t, "--run", "LaunchFill", dir)
+	if code != 0 || len(results) != 1 || results[0].Status != "pass" || results[0].Kind != "launch" || results[0].Launches != 1 {
+		t.Fatalf("a launch with an empty span: exit %d, %+v\n%s", code, results, stderr)
+	}
+}

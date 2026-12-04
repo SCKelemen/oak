@@ -641,3 +641,113 @@ func TestE2EAGuardedReadOfAFailedWindow(t *testing.T) {
 		}
 	}
 }
+
+// An empty buffer crosses as an empty buffer: its length is zero on the
+// device, a guard against the length holds for no position, and a span
+// of no elements comes back with none. The device must be given a
+// buffer, so the runner binds a few bytes for one, and until 2026-12-04
+// it handed them back as the span: a Launch target with an empty span
+// failed, "span z has 16 bytes on the device, 0 on the host".
+func emptyBufferProgram() string {
+	var kernels, runs strings.Builder
+	tail := "42"
+	for i := len(boundaryTypes) - 1; i >= 0; i-- {
+		tail = fmt.Sprintf("(y_%s[0] == 1000 ? %s | %d)", strings.ToLower(boundaryTypes[i].name), tail, i+1)
+	}
+	for _, b := range boundaryTypes {
+		low := strings.ToLower(b.name)
+		fmt.Fprintf(&kernels, "e_%s: (gid: u32, x: []%s, z: [*]%s, y: [*]u64): () (kernel) = {\n  gid < len(z) ? { z[gid] = %s }\n  gid < len(y) ? { y[gid] = u64(len(x)) + u64(len(z)) * 100 + 1000 }\n}\n", low, b.name, b.name, b.typed(0))
+		fmt.Fprintf(&runs, "  x_%s: [0]%s = []\n  z_%s: [0]%s = []\n  y_%s: [1]u64 = [0]\n  e_%s(0, view(&x_%s), span(&z_%s), span(&y_%s))\n", low, b.name, low, b.name, low, low, low, low, low)
+	}
+	return kernels.String() + "main: (): i32 {\n" + runs.String() + "  " + tail + "\n}\n"
+}
+
+// TestE2EAnEmptyBufferIsEmptyOnTheHostAndOnDevice runs a kernel of each
+// type over an empty view and an empty span, at sixteen positions on the
+// device: the lengths are zero, nothing is stored, and the span comes
+// back with no bytes.
+func TestE2EAnEmptyBufferIsEmptyOnTheHostAndOnDevice(t *testing.T) {
+	skipInShort(t)
+	source := emptyBufferProgram()
+	if got := interpretChecked(t, source); got != 42 {
+		t.Errorf("interpreted %d, want 42 (a number is the first type whose kernel does not find its buffers empty)", got)
+	}
+	if code, abnormal := buildAndRun(t, "kernel_empty_buffers", source); abnormal || code != 42 {
+		t.Errorf("compiled exit=(%d, abnormal=%v), want 42 (a number is the first type whose kernel does not find its buffers empty)", code, abnormal)
+	}
+	if reason := gpu.Available(); reason != "" {
+		t.Skip(reason)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	result, err := New().WithSource("empty.oak", source).EmitMetal().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range boundaryTypes {
+		out, err := gpu.Run(ctx, result.Source, kernelNamed(t, result, "e_"+strings.ToLower(b.name)), 16, map[string]gpu.Arg{"x": {}, "z": {}, "y": u64s(0)})
+		if err != nil {
+			t.Errorf("%s: %v", b.name, err)
+			continue
+		}
+		if out.Fault != 0 || len(out.Spans["z"]) != 0 || string(out.Spans["y"]) != string(u64s(1000)) {
+			t.Errorf("%s: the device has fault %d, a span z of %d bytes and y = %x; want no fault, no byte and %x", b.name, out.Fault, len(out.Spans["z"]), out.Spans["y"], []byte(u64s(1000)))
+		}
+	}
+}
+
+// A failed check over an empty buffer. A check that fails yields zero,
+// and the access is made at element 0, which an empty buffer does not
+// have (docs/spec/56-kernels.md section 3): the host traps at the index,
+// and the device raises the fault and reads or stores into the buffer
+// that was bound for the empty one. What the launch reports is the
+// fault, and the span comes back with no element; until 2026-12-04 the
+// runner handed back the sixteen bytes it binds, the stored 7 in them.
+const emptyCheckProgram = `
+read_empty: (gid: u32, i: u32, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[i] + 1000 }
+}
+
+store_empty: (gid: u32, z: [*]u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? {
+    z[gid] = 7
+    y[gid] = 1000
+  }
+}
+`
+
+func TestE2EAFailedCheckOverAnEmptyBuffer(t *testing.T) {
+	skipInShort(t)
+	for name, call := range map[string]string{
+		"a read":  "read_empty(0, 0, view(&x), span(&y))",
+		"a store": "store_empty(0, span(&z), span(&y))",
+	} {
+		source := emptyCheckProgram + "main: (): i32 {\n  x: [0]u32 = []\n  z: [0]u32 = []\n  y: [1]u32 = [0]\n  " + call + "\n  y[0] == 1000 ? 42 | 1\n}\n"
+		if code, abnormal := buildAndRun(t, "kernel_empty_check", source); !abnormal {
+			t.Errorf("%s of element 0 of an empty buffer: the host exits %d and does not trap", name, code)
+		}
+	}
+	if reason := gpu.Available(); reason != "" {
+		t.Skip(reason)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	result, err := New().WithSource("empty.oak", emptyCheckProgram+"main: (): i32 = 0\n").EmitMetal().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := gpu.Run(ctx, result.Source, kernelNamed(t, result, "read_empty"), 1, map[string]gpu.Arg{"i": u32s(0), "x": {}, "y": u32s(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Fault == 0 {
+		t.Errorf("a read of element 0 of an empty view: the device raises no fault, and the host traps")
+	}
+	store, err := gpu.Run(ctx, result.Source, kernelNamed(t, result, "store_empty"), 1, map[string]gpu.Arg{"z": {}, "y": u32s(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Fault == 0 || len(store.Spans["z"]) != 0 {
+		t.Errorf("a store into element 0 of an empty span: the device has fault %d and hands back a span of %d bytes; the host traps, and the span has no element", store.Fault, len(store.Spans["z"]))
+	}
+}
