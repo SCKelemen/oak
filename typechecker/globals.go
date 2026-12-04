@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
@@ -278,6 +279,11 @@ func (tc *TypeChecker) StaticBindingsWithoutAType() []*diagnostic.Diagnostic {
 	return refusals
 }
 
+// sumBindingGivenInAFunction ends the reason of a variant that
+// initializes a top-level binding. A binding whose type has no zero value
+// is not told it (NonConstantInitializers).
+const sumBindingGivenInAFunction = ": a binding of a sum type is given its value in a function"
+
 // nonConstantInitializer is a top-level binding whose initializer is no
 // compile-time constant, with the part of the initializer that is none.
 type nonConstantInitializer struct {
@@ -308,11 +314,24 @@ func (tc *TypeChecker) NonConstantInitializers() []*diagnostic.Diagnostic {
 		}
 		d := diagnostic.NewDiagnosticFromNodeWithCode(decl, "typechecker", CodeGlobalInitializerNotConstant,
 			fmt.Sprintf("global %s has an initializer that is not a compile-time constant", name))
-		if initializer.because != "" {
-			d.AddNote(initializer.because)
+		// A binding whose type has no zero value is not given its value
+		// in a function either: without its initializer it is refused
+		// (OAK-T0303). It is told what is left to write, and not sent
+		// there (adviseStaticInstance).
+		because := initializer.because
+		withoutZero := tc.staticInstanceWithoutZero(decl)
+		if withoutZero != nil {
+			because = strings.TrimSuffix(because, sumBindingGivenInAFunction)
+		}
+		if because != "" {
+			d.AddNote(because)
 		}
 		d.AddNote("static storage is initialized before any code runs: literals, arithmetic over literals, primitive casts and conversions of constants, a read of a constant binding declared earlier, and record/array literals of these are admitted. The compiled lanes run no initializer at load; a command that generates no code runs this one when it loads the program (docs/spec/60-effects-allocation.md section 10a)")
-		d.AddHelp("initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor")
+		if withoutZero != nil {
+			tc.adviseStaticInstance(d, decl, withoutZero)
+		} else {
+			d.AddHelp("initialize at the top of main for runtime values — explicit boot-time initialization, never a hidden global constructor")
+		}
 		refusals = append(refusals, d)
 	}
 	return refusals
@@ -374,7 +393,7 @@ func (tc *TypeChecker) notConstantBecause(expr ast.Expression, binding string) s
 			}
 		}
 	case *ast.VariantExpression:
-		return "the initializer is a variant of a sum type, which is not one of the constant forms: a binding of a sum type is given its value in a function"
+		return "the initializer is a variant of a sum type, which is not one of the constant forms" + sumBindingGivenInAFunction
 	}
 	return ""
 }

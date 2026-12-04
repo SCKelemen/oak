@@ -741,7 +741,7 @@ x } )`, and a program `oak vet` had accepted stopped in the C compiler. A
 field of such a literal that is read (`{ a: 1 }.a`) is still the second
 kind of the row above.
 
-Three more restrictions are held in the same way. They are about the
+Four more restrictions are held in the same way. They are about the
 arguments of a generic declaration, of which the C backend emits each
 instantiation (§4, §5) and never the template:
 
@@ -750,6 +750,7 @@ instantiation (§4, §5) and never the template:
 | A value of a generic sum type that no position gives its arguments: an inferred binding, local or global (`x := Option.None`, `a := [Option.None, Option.None]`), the value a match inspects (`Option.None ? ...`), an expression evaluated for nothing | `OAK-T1005` | An instantiation to emit. The binding reached the C compiler as `oak_Option`. What the language says of the value is undecided (`30-adts-patterns.md` §2). |
 | A sum type declared with a const parameter, `Slot[N: u32]: type = \| Full: [N]u8 \| Empty` | `OAK-T1006` | An instance of it. None is specified (`20-types.md` §11.0), so the application `Slot[8]` is refused for every command and the declaration for these lanes. |
 | The instance of a generic sum type, record or function that applies `View` or `Span` to its own parameter: `Msg[u8]` for `Msg[R]: type = \| Data: View[u8, R] \| End` | `OAK-T1004` | A type for `View[u8, u8]`: a view takes a region (`20-types.md` §11.0a), and the payload reached the C compiler as `oak_View_u8_u8`. The interpreter never builds it and evaluates `m: Msg[u8] = .End`. Written directly, `View[u8, u8]` is an error for every command. |
+| An instance of an indexed sum type with a variant whose payload is one type by the equations of its result and another by the instance's arguments: `Rel[u8, i64]` for `Rel[A, B]: type = \| Both: B => Rel[A, B] \| Swap: A => Rel[B, A]`, where the payload `A` of `Swap` is an `i64` by its result and a `u8` by the arguments | `OAK-T0304` | A payload laid out by the equations: an instance is emitted with each payload under the instance's arguments in the declaration's order (§5c). The compiled lanes stored the checker's `i64` in the `u8`, 300 as 44, and where the two types are not both scalars the build stopped in the C compiler. The interpreter holds the payload as a value and runs the program. Which type the language means is not settled (`30-adts-patterns.md` §9.4). The diagnostic is where the program first writes the instance, and names both types. |
 
 The first diagnostic is at the binding, names the parameter and gives the
 annotation that determines it, `x: Option[u8] = .None`. A value is
@@ -839,6 +840,99 @@ does.
 A restriction goes when the lanes represent the value, or when the language
 decides against it: `20-types.md` §5.1 holds the open decision for the
 first two rows.
+
+## 5c. Instances of indexed sum types
+
+An instance of an indexed sum type (`30-adts-patterns.md` §9) excludes the
+variants whose results do not unify with it: no value of `Expr[i64]` is a
+`Flag` when `Flag` is declared to produce `Expr[Bool]`. The checker
+decides which (`30-adts-patterns.md` §9.1), and a stage behind the checker
+does not decide it again: it is handed the answer on the declaration of
+the instance.
+
+**What a stage is handed.** The declaration of an instance, under the
+instance's symbol (`Expr_i64`), is the template's with its parameters
+gone:
+
+- every variant of the template, in the template's order, so a variant's
+  tag is its tag in the template and in every other instance;
+- each payload under the instance's arguments (§5);
+- no result: an instance has no parameters for a result to name;
+- on each variant, `Excluded` (`ast.ADTVariant.Excluded`): true where no
+  value of the instance is that variant.
+
+`typechecker.VariantExcluded(symbol, variant)` is where the mark comes
+from, and it is the judgment that refuses the construction (`OAK-T0302`)
+and decides which arms a match needs, so the mark cannot say another
+thing than the checker did. The three places that build an instance's
+declaration set it: `specializedInstantiationDeclarations`
+(`compiler/optimize.go`), which is what the native lowering and its
+validator, the theorem decider (`ProofSpecializations`), the layout model
+and the checker that validates a rewritten program are handed; the C
+backend's own specialization (`codegen/mono.go`); and the Lean
+extraction's (`codegen/lean/adt.go`). `compiler/indexed_instances_test.go`
+holds the first, for every instance of the regression corpus and of the
+generated programs (`internal/indexedsums`), to what the checker answers
+when the program constructs the variant and when it matches it; the
+other two have a test beside them.
+
+**What the mark means.** A stage that considers the values of a type, a
+prover that quantifies over a parameter or a validator that checks a
+lowered body on every input, may leave the excluded variants out: a
+match that omits their arms is exhaustive, and no program makes such a
+value. Two things make that true and are part of the contract. Storage
+declared without a value is refused where its zero value would be an
+excluded variant (`OAK-T0303`, `30-adts-patterns.md` §9.2). And a value
+that comes from outside Oak is trusted to be a value of its type. An
+instance of a generic sum type is no boundary type: the checker refuses
+it as the result of an extern function, in a span or a record an extern
+writes, as borrowed or owned foreign memory and as an out-parameter
+(`OAK-F0101`, `OAK-F0104`, `OAK-F0112`). The way left is the parameter of
+an exported function, whose C caller is trusted with the variant as it is
+with the tag of any sum type (`92-ffi.md` §2.3).
+
+**What the mark does not claim.** It is false wherever the checker has
+not decided that the variant is excluded: on a declaration the program
+wrote, on an instance of a sum type that is not indexed, and for a symbol
+the checker did not record. A domain that lacks a tag the type has is how
+a false proof is made, so "not known" reads as "can be that variant", and
+a reader that does not know the mark sees what it saw.
+
+**The layout does not change.** An excluded variant keeps its tag, its
+member of the payload union and its constructor in the emitted C, so an
+instance is as large as before and `size_of`, the layout assertions and a
+C mirror of the union are unaffected. `Expr[Bool]` therefore still holds
+room for the `i64` of an `Int` it never is. Whether an instance may be
+laid out without the payloads of the variants it excludes is not decided:
+it would change the size and the alignment of such instances and what a
+C header says of them.
+
+**The checker reads the mark too.** The checker that validates a program
+the canonical rewrite changed (§16) is handed the declarations of the
+instances beside the templates. It takes a variant marked there as one
+the type lacks, so a match the first check accepted without the arm is
+accepted again. Before the mark the declaration carried the template's
+results as they were written, `Flag: Bool => Expr[Bool]` inside
+`Expr_i64`, and that checker refused it (`OAK-T0301`): a program with an
+instance of an indexed sum type and one identity the rewrite removes
+passed `oak vet` and did not build.
+
+**A constructor names its instance.** The checker records, for every
+constructor, the instance it was checked against, and a backend calls
+that instance's constructor (§5). The record was written only where the
+position expected an instance. A constructor that states its instance by
+its own result, where no position types it (`30-adts-patterns.md` §9.3),
+had none: the C backend wrote the constructor of the declaration, which
+it never emits, and for the shorthand found an instance by the variant's
+name among the declarations it had emitted, which is one instance only
+while the program names no other. The record is written wherever the
+checker gives a constructor an instance's type. Behind it the C backend
+fails closed by name for either spelling: a constructor of a generic sum
+type without a recorded instance is written as `OAK_UNRESOLVED_VARIANT`,
+which the generated C never declares and the record of the emitter's
+refusals counts. The qualified spelling wrote the constructor of the
+declaration there, which stops the C compiler as well, under a name that
+record did not know.
 
 ## 6. Records and structs
 

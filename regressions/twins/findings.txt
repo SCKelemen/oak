@@ -141,3 +141,30 @@ package handed to a function): a compiler from before that case gives
 the same two results for the two orders. Nothing is built wrongly; a
 program that is refused in one order of its declarations and built in
 another is the finding.
+
+finding: local-generic-over-a-generic-sum
+transformation: unused-local-generic
+transformation: add-then-reorder
+gave: refused-oak OAK-R0305
+where: docs/spec/10-syntax.md section 3; docs/spec/20-types.md section 11.2
+owner: the layout check of generic sum instantiations (compiler/record_layouts.go)
+A generic function declared in a body whose signature applies a generic
+sum type to the function's own type parameter (`value[X]: (e: Opt[X]):
+i32 = ...` inside a body) is refused by `oak vet` and by every build,
+whether or not anything calls it: `generic sum Opt[X] cannot be
+instantiated for code generation: type arguments must be named concrete
+types`. The same function declared in the package is accepted, and so is
+a function of a body over its parameter alone (`keep[X]: (x: X): X`).
+The layout check walks the signatures of the functions a body declares
+and takes the template's own `Opt[X]` for an application that no
+instance was recorded for (checkGenericSumInstantiations); it leaves a
+template of the package out, and not one of a body. A template is not
+emitted, its instances are (section 11.2), so nothing of it needs a
+layout. `oak prove` checks without that pass and decides the theorems
+of the twin. The refusal is older than the corpus case that shows it
+(cases/post-review/d54-generic-function-at-an-index-excluded-arm-
+omitted.oak, the first program of the list with a generic function over
+a generic sum type at its own parameter): a compiler from before that
+case refuses the same twin, and refuses the same function over a sum
+type that is not indexed. Nothing is built wrongly; a program that is
+refused when a function nothing calls is added to it is the finding.

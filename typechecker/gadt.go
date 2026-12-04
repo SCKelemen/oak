@@ -123,7 +123,9 @@ func (tc *TypeChecker) parseGenericTypeApplication(expr ast.Expression) (Type, b
 		tc.addError(expr, "cannot instantiate %s with these arguments", name)
 		return nil, true
 	}
-	tc.recordADTInstantiation(name, args)
+	if symbol, recorded := tc.recordADTInstantiation(name, args); recorded {
+		tc.noteWrittenInstance(name, symbol, expr)
+	}
 	return &GenericType{Name: name, TypeArgs: args}, true
 }
 
@@ -261,6 +263,13 @@ func (tc *TypeChecker) variantIndexBindings(
 	actual []Type,
 ) (map[string]Type, Substitution, bool) {
 	if adt == nil || variant == nil {
+		return nil, nil, false
+	}
+	// The declaration of an instance, handed to a checker that validates
+	// a rewritten program, says itself which variants it lacks
+	// (ast.ADTVariant.Excluded): the checker that made the instance
+	// decided it, by the equations below.
+	if variant.Excluded {
 		return nil, nil, false
 	}
 	if variant.ResultName != "" && variant.ResultName != adt.Name {
