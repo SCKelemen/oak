@@ -171,6 +171,21 @@ var literalHolders = []literalHolder{
 		return []string{"Hold0: type = Has0: (" + literalBodyTypes + ") -> i64"},
 			"{\n  h: Hold0 = .Has0(" + indentBody(literalWith(body), "  ") + ")\n  h ? .Has0(g) => g(" + literalBodyArgs + ")\n}"
 	}, nil, nil},
+	{"element", "a literal that is an element of a list", true, func(body string) ([]string, string) {
+		literal := indentBody(literalWith(body), "  ")
+		return nil, "{\n  fs := [" + literal + ", " + literal + "]\n  h := fs[1]\n  h(" + literalBodyArgs + ")\n}"
+	}, nil, nil},
+	{"returned-by-a-statement", "a literal that a return statement returns", true, func(body string) ([]string, string) {
+		return []string{"give0: (early: Bool): (" + literalBodyTypes + ") -> i64 {\n  early ? {\n    return " + indentBody(literalWith(body), "    ") + "\n  } | {\n  }\n  twin0\n}"},
+			"{\n  g := give0(true)\n  g(" + literalBodyArgs + ")\n}"
+	}, nil, nil},
+	{"arm-value", "a literal that is the value of an arm", true, func(body string) ([]string, string) {
+		return []string{"Way0: type = Near0 | Far0"},
+			"{\n  way: Way0 = .Near0\n  g: (" + literalBodyTypes + ") -> i64 = way ? .Near0 => " + indentBody(literalWith(body), "  ") + " | .Far0 => twin0\n  g(" + literalBodyArgs + ")\n}"
+	}, nil, nil},
+	{"assigned", "a literal assigned to a local", true, func(body string) ([]string, string) {
+		return nil, "{\n  g: (" + literalBodyTypes + ") -> i64 = twin0\n  g = " + indentBody(literalWith(body), "  ") + "\n  g(" + literalBodyArgs + ")\n}"
+	}, nil, nil},
 	{"nested", "a literal in the body of another", true, func(body string) ([]string, string) {
 		// The outer literal takes one parameter more, so that the two
 		// are two types: a call through a value of the outer's own type

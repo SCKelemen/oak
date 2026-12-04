@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/lowering"
 	"github.com/SCKelemen/oak/regressions"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -318,6 +319,29 @@ var bodiesOfEveryKind = []struct {
 	{"a return", loopedWide0 + "f0: (q: i64): i64 {\n  q > 5 ? {\n    r := wide0()\n    return [r, r][1] + 1\n  } | {\n    s := wide0()\n  }\n  7\n}\nmain: (): i32 = f0(4294967337) == 4294967338 ? 42 | 7\n", false},
 	{"a try", loopedWide0 + "Result[T, E]: type = | Ok: T | Err: E\nstep0: (v: i64): Result[i64, u32] {\n  n: u32 = 0\n  while n < 1 {\n    n = n + 1\n  }\n  .Ok(v)\n}\nf0: (q: i64): Result[i64, u32] {\n  s := wide0()\n  r := try step0([q, s][1])\n  .Ok(r + 1)\n}\nmain: (): i32 = f0(4294967337) ? .Ok(v) => (v == 4294967338 ? 42 | 7) | .Err(e) => 9\n", false},
 	{"an unsafe block", loopedWide0 + "f0: (q: i64): i64 {\n  n: i64 = 0\n  unsafe {\n    r := wide0()\n    n = [r, q][1] + 1\n  }\n  n\n}\nmain: (): i32 = f0(4294967337) == 4294967338 ? 42 | 7\n", false},
+}
+
+// A function literal that initializes a binding of the package reaches no
+// lane: a compilation that lowers for the code generator refuses the
+// binding, whose initializer is no constant (OAK-T0501,
+// docs/spec/90-backend.md section 8a). The lowering enters it all the
+// same, as it enters the value of any declaration: lowered without the
+// lanes' checks, nothing of the literal's body is left as the checker saw
+// it.
+func TestTheLoweringEntersALiteralThatInitializesAPackageBinding(t *testing.T) {
+	source := loopedWide0 + "g0: (i64) -> i64 = fn(q: i64): i64 {\n  r := wide0()\n  a := [r, q]\n  a[1] + 1\n}\nmain: (): i32 = g0(4294967337) == 4294967338 ? 42 | 7\n"
+	comp := New().WithFile(t.TempDir()+"/main.oak", source)
+	if _, err := comp.Lower().Get(); err == nil || !strings.Contains(err.Error(), "OAK-T0501") {
+		t.Errorf("a compilation that lowers for the code generator takes the binding (%v): the case is one of literal_body_test.go's holders then", err)
+	}
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatalf("the program does not check: %v", err)
+	}
+	lowered := lowering.LowerProgram(model.Tree.Root, model.TypeChecker)
+	left := newLoweringLeft()
+	whatTheLoweringLeft("a package binding's initializer", model.Tree.Root, lowered, model.TypeChecker, left)
+	left.report(t)
 }
 
 // loopedWide0 declares a function the source inliner leaves, so that a
