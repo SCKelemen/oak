@@ -164,6 +164,7 @@ var PositionDescriptions = map[string]string{
 	"conversion":       "the callee of a conversion",
 	"size-of":          "the type argument of size_of",
 	"size-of-a-record": "the annotation of a field of a record whose size is asked",
+	"size-limit":       "the element type of an array whose size is at the limit of the compiled lanes",
 }
 
 // Row is one row of the table.
@@ -368,7 +369,57 @@ func Rows() []Row {
 			}
 		}
 	}
-	return append(rows, sameSizeRows()...)
+	rows = append(rows, sameSizeRows()...)
+	return append(rows, limitRows()...)
+}
+
+// builtinSizes is the size in bytes each spelling is stored at on a 64-bit
+// target (semir.FieldRepresentations, and the fixed width of the four
+// names of the target's width).
+var builtinSizes = map[string]uint64{
+	"u8": 1, "u16": 2, "u32": 4, "u64": 8, "u128": 16,
+	"i8": 1, "i16": 2, "i32": 4, "i64": 8,
+	"int": 4, "uint": 4, "uptr": 8, "ptr": 8, "byte": 1, "rune": 4,
+	"f32": 4, "f64": 8, "f16": 2, "bf16": 2, "f8e4m3": 1, "f8e5m2": 1, "Bool": 4,
+}
+
+// limitRows lists the rows of the size limit of the compiled lanes
+// (docs/spec/90-backend.md section 5b): a type of 2^60 bytes or more is
+// refused wherever it is written. A row writes an array of 2^60 bytes,
+// counted with one of two element sizes, as the element of a view that a
+// function takes and nothing allocates: beside a refinement over a u128
+// the array is under the limit as it is built and over it counted as the
+// base, and beside a refinement over a u8 it is over the limit as it is
+// built and under it counted as the base.
+func limitRows() []Row {
+	var rows []Row
+	for _, s := range Spellings() {
+		size := builtinSizes[s.Name]
+		for _, base := range []struct {
+			name string
+			size uint64
+		}{{"u128", 16}, {"u8", 1}} {
+			if base.size == size {
+				continue
+			}
+			larger := size
+			if base.size > larger {
+				larger = base.size
+			}
+			length := (uint64(1) << 60) / larger
+			text := func(declared string) string {
+				return declaration(Refinement, declared, base.name) +
+					fmt.Sprintf("pub take: (v: [][%d]%s): u32 = len(v)\nmain: (): i32 = 42\n", length, s.Name)
+			}
+			twin := text(Own(s.Name))
+			rows = append(rows, Row{
+				Name: strings.Join([]string{Refinement + "-over-" + base.name, s.Name, "size-limit", AsBuiltin}, "."),
+				Kind: Refinement, Spelling: s.Name, Position: "size-limit", Form: AsBuiltin, Base: base.name,
+				Named: text(s.Name), Twin: twin, Reading: twin, Value: true,
+			})
+		}
+	}
+	return rows
 }
 
 // sameSize is a declaration that has the size of the builtin type it is
