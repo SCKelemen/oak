@@ -8807,7 +8807,19 @@ in C agree on no value of the type, so a function that takes, holds, or
 returns one is left to the C backend ("a value of the refinement S"),
 and the verifier reads no refinement as a sum type (`namedType`). The
 verified profile had refused such a program already, its caller being
-the C backend's. Pinned: `compiler/e2e_native_refinement_value_test.go`.
+the C backend's. The fault needs one side of a call in C, so every
+kind of type the lane places by a rule of its own goes through that
+boundary both ways, as a parameter before another one and as a result
+(`compiler/e2e_native_c_boundary_test.go`): sum types of one variant
+with and without a payload, of bare variants, of payloads of two
+widths; records of one field, of one byte, of two halves, with padding,
+of three words, and nested; an array of two words; `Bool`; the narrow
+integers of both signs; and a refinement. All have the C backend's
+value; the refinement by being left to it. Not in the table: floats and
+records of them, vectors, spans and views, and function values, whose
+functions the lane's marker for "the C backend's" does not reach or
+which have their own tests. Pinned:
+`compiler/e2e_native_refinement_value_test.go`.
 
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
