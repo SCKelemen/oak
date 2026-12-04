@@ -1,0 +1,26 @@
+// A call of a refinement's name constructs the refinement, and a field
+// annotated with the name is the builtin (docs/spec/20-types.md sections 12
+// and 11.0c): under `u128: type = u64 where value > 5` the field is a
+// `u128` and holds the constructed value widened. Found after the review:
+// the field was placed as the refinement's base, eight bytes, the member was
+// a `u128`, and every build stopped in the C compiler on the layout
+// agreement of a program `oak vet` accepts.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+u128: type = u64 where value > 5
+
+Record: type = struct { held: u128, other: u32 }
+
+row: (): Bool {
+  r: Record = Record { held: u128(4294967303), other: 1 }
+  r.held == 4294967303 && size_of[Record]() == 32
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

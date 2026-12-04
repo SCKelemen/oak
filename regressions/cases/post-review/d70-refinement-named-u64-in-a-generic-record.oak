@@ -1,0 +1,24 @@
+// An instance of a generic record at `u64` is the instance at the builtin
+// beside a refinement declared under that name (docs/spec/20-types.md
+// section 11.0c). Found after the review: the instance's field was placed as
+// the refinement's base, sixteen bytes, and every build stopped in the C
+// compiler on the layout agreement of a program `oak vet` accepts.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+u64: type = u128 where value > 5
+
+Box[T]: type = struct { v: T, other: u32 }
+
+row: (): Bool {
+  b: Box[u64] = Box { v: 18446744073709551610, other: 1 }
+  b.v > 5 && u128(b.v) == 18446744073709551610
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7
