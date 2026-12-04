@@ -113,6 +113,13 @@ func aggregateHelper(fn *ast.FunctionStatement) bool {
 	if !aggregate {
 		return false
 	}
+	// A result the checker types by its context (a literal, an expression
+	// of literals, a conditional or block of them) has in the helper the
+	// type the helper declares; in the caller's place it would take the
+	// caller's context instead. No aggregate is such a result.
+	if contextTypedResult(fn.Body) {
+		return false
+	}
 	statements := 1
 	if block, isBlock := fn.Body.(*ast.BlockExpression); isBlock {
 		if block.Block == nil {
@@ -131,6 +138,28 @@ func aggregateHelper(fn *ast.FunctionStatement) bool {
 		}
 	})
 	return !loops
+}
+
+// contextTypedResult reports a body whose value the checker types by its
+// context: an expression of literals alone, or a conditional or block
+// every result of which is one.
+func contextTypedResult(body ast.Expression) bool {
+	switch e := body.(type) {
+	case *ast.BlockExpression:
+		result := e.Result()
+		return result != nil && contextTypedResult(result)
+	case *ast.MatchExpression:
+		for _, arm := range e.Arms {
+			if arm == nil || arm.Body == nil || !contextTypedResult(arm.Body) {
+				return false
+			}
+		}
+		return len(e.Arms) > 0
+	}
+	if _, isFloat := body.(*ast.FloatLiteral); isFloat {
+		return true
+	}
+	return typechecker.IsLiteralOnlyExpression(body)
 }
 
 // instructionHelper reports a scalar function whose body is one expression
@@ -234,8 +263,12 @@ func isAggregateSyntax(typ ast.Expression) bool {
 	if isScalarSyntax(typ) {
 		return false
 	}
-	if _, isName := typ.(*ast.Identifier); isName {
-		return true
+	if name, isName := typ.(*ast.Identifier); isName {
+		// A builtin the lane does not place (u128, int, uint, a storage
+		// float) is not a record: read as one, a helper returning it was
+		// expanded, and its literal body stood in the caller without the
+		// type the helper gave it.
+		return !typechecker.BuiltinTypeName(name.Value)
 	}
 	if _, ok := asm.TypeApplicationName(typ); ok {
 		if index, isIndex := typ.(*ast.IndexExpression); !isIndex || index.Dot {
