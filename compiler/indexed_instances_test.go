@@ -1014,8 +1014,11 @@ Tri[A, B, C]: type =
 // asked by the declaration's name, and a declaration of a nested module
 // or of an imported package has another name than the one its results
 // spell. Each gives the checker's value on the interpreter, the C
-// backend and the native backend; a build that laid the instance out in
-// the declaration's order gave 44.
+// backend and the native backend, for a payload that is constructed and
+// for the zero payload of storage declared without a value, in the
+// package and in the program that names it. A build that laid the
+// instances out in the declaration's order gave 44, and read past the
+// zero payload.
 func TestMovedPayloadOfADeclarationInAPackage(t *testing.T) {
 	const manifest = "module example.com/moved\noak 0.1.0\n"
 	const use = `mine: (r: %[1]sRel[u8, i64]): i64 = r ?
@@ -1029,7 +1032,10 @@ probe: (): i32 {
     | .Both(b) => i64(b)
     | .Swap(s) => i64(s)
   q: %[1]sRel[u16, u32] = .Swap(65536)
-  %[1]sget(r) == 300 && mine(r) == 300 && w == 200 && %[1]sfirst[u16, u32](q) == u32(65536) ? 30 | 44
+  f: %[1]sFirst[[2]u8, [4]u8]
+  moved: Bool = %[1]sget(r) == 300 && mine(r) == 300 && w == 200 && %[1]sfirst[u16, u32](q) == u32(65536)
+  zero: Bool = %[1]scount(f) == u32(4) && %[1]szero() == u32(4)
+  moved && zero ? 30 | 44
 }
 
 main: (): i32 = probe()
@@ -1045,6 +1051,19 @@ main: (): i32 = probe()
 %[1]spub first[X, Y]: (r: Rel[X, Y]): Y = r ?
 %[1]s  | .Both(b) => b
 %[1]s  | .Swap(s) => s
+
+%[1]spub First[A, B]: type =
+%[1]s  | Swap: A => First[B, A]
+%[1]s  | Both: B => First[A, B]
+
+%[1]spub count: (r: First[[2]u8, [4]u8]): u32 = r ?
+%[1]s  | .Swap(s) => len(s) + u32(s[3])
+%[1]s  | .Both(b) => u32(0)
+
+%[1]spub zero: (): u32 {
+%[1]s  r: First[[2]u8, [4]u8]
+%[1]s  count(r)
+%[1]s}
 `
 	cases := []struct {
 		name    string
