@@ -1025,6 +1025,10 @@ func tagsNameVariants(v *oakValue) *term {
 		tag := v.fields["tag"].scalar
 		names := constTerm(0, 1)
 		for _, variant := range v.typ.variants {
+			// A variant the instance excludes names no value of it.
+			if variant.excluded {
+				continue
+			}
 			names = binaryTerm("or", names, truncate(cmpTerm("eq", tag, constTerm(uint64(variant.tag), 32)), 1))
 			if variant.payload != nil {
 				if payload, has := v.fields[variant.name]; has {
