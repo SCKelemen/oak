@@ -224,6 +224,7 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 		return Result{}, err
 	}
 	outputs := map[string]string{}
+	handed := map[string]int{}
 	for i, p := range k.Params {
 		switch p.Kind {
 		case "grid", "group":
@@ -250,6 +251,7 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 			if p.Kind == "span" {
 				spec.Out = filepath.Join(dir, fmt.Sprintf("out%d.bin", i))
 				outputs[p.Name] = spec.Out
+				handed[p.Name] = len(arg)
 			}
 			m.Buffers = append(m.Buffers, spec, bufferSpec{Index: p.Buffers[1], Kind: "len", Count: uint32(len(arg) / size)})
 		case "scalar":
@@ -279,6 +281,12 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return Result{}, err
+		}
+		// A span comes back at the length it was handed. The device must
+		// be given a buffer, so the runner binds a few bytes for a span
+		// of no elements, and writes the whole of them back.
+		if n := handed[name]; len(data) > n {
+			data = data[:n]
 		}
 		result.Spans[name] = data
 	}
