@@ -193,11 +193,17 @@ func TestTheTwoWaysIntoTheCommandAgree(t *testing.T) {
 		})
 	}
 	// The limit of `oak prove` ends the process through the supervisor,
-	// whichever way it came in.
+	// whichever way it came in. The solver is one that has no answer
+	// while the limit runs, so the limit is what ends the command,
+	// wherever it finds it.
 	t.Run("a time limit", func(t *testing.T) {
 		t.Parallel()
+		solver := new(besideSolverCache)
+		t.Cleanup(solver.remove)
+		solver.build(t)
 		for _, ignoring := range []bool{false, true} {
-			status, _, stderr := entered(t, ignoring, t.TempDir(), "", nil, "prove", "--solver", "go", "--timeout", time.Nanosecond.String(), path("laws/true.oak"))
+			env := append([]string{newBeside(t).env()}, solver.env...)
+			status, _, stderr := entered(t, ignoring, t.TempDir(), "", env, "prove", "--solver", "self", "--timeout", (2 * time.Second).String(), solver.laws)
 			if status != proveTimeoutStatus {
 				t.Errorf("started ignoring SIGINT: %v: exit status %d, want %d\n%s", ignoring, status, proveTimeoutStatus, stderr)
 			}

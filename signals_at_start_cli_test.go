@@ -357,8 +357,8 @@ func startBesideRun(t *testing.T, how oakStart) heldCommand {
 	return b.holds(startOakAs(t, how, t.TempDir(), env, "run", writeApp(t, "app", waitingProgram)), true)
 }
 
-// besideSolver is what gives the commands of `oak prove` a solver that
-// waits and then has no answer: the C compiler whose output is that
+// A besideSolverCache is what gives the commands of `oak prove` a solver
+// that waits and then has no answer: the C compiler whose output is that
 // solver, and a proof cache that holds it from the first command on
 // (newSilentSolver).
 type besideSolverCache struct {
@@ -368,7 +368,8 @@ type besideSolverCache struct {
 	laws string
 }
 
-var besideSolver besideSolverCache
+// besideSolver is the one of the table that is running.
+var besideSolver *besideSolverCache
 
 // build has a first command build the stand-in, which takes as long as
 // the solver's Oak sources take to compile.
@@ -826,7 +827,9 @@ var ownStatuses = struct {
 }{of: map[string]int{}}
 
 func TestSignalAtTheStartOfEveryCommand(t *testing.T) {
-	// The rows run beside each other, and are done before this runs.
+	// The rows run beside each other, and are done before the solver they
+	// share is removed.
+	besideSolver = new(besideSolverCache)
 	t.Cleanup(besideSolver.remove)
 	for _, place := range startedPlaces {
 		for _, sig := range startSignals {
