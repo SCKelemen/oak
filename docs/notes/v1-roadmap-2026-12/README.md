@@ -583,3 +583,54 @@ In the evening of 2026-12-04:
   pattern of their author's gate reached; before a chain the fix
   effort runs the twins of the new cases and the census with its
   switch on; a stack of thirteen was landed layer by layer.
+
+In the night of 2026-12-04:
+
+- **Every inventory with a gate**: six more changes landed, gated as
+  a chain of nineteen that passed every step, and two classes more
+  were found, each run on the tip's code before it was written down.
+  **53 of 61 classes are closed.**
+- **`backends-c.md`**: a call is read as the checker bound it and a
+  checked type is spelled by one rule, in the C emitter, the Lean
+  extraction and the Metal emitter (#1374: the forty-first,
+  forty-second and forty-sixth classes). The Metal realization of a
+  kernel writes a conditional and a block at the checker's type and
+  checks a 64-bit index in 64 bits (#1373). Two more of that
+  realization are open and in work: two locals of a kernel written
+  as one Metal name (14 for 107 on the device), and a buffer of
+  `Bool` that has four bytes an element on the host and one on the
+  device. Q78 is new: what a `Bool` is in memory.
+- **`backends-native.md`**: a loop witness draws the edges of a
+  parameter's type and the constants a comparison reads (#1375); a
+  named conversion's operand has the type its name states (#1377: an
+  integer literal was converted to a float from its low 32 bits); a
+  function with a float result declares the registers it writes
+  (#1378).
+- **`language-types.md`**: in work, each with its agent's table on
+  the tip: a value of type `never` that flows into an expected type
+  stops 141 of 323 generated programs that `oak vet` accepts; a
+  type declared under a primitive type's name is read as the
+  builtin where a type is written and as the declaration by two
+  readers of the layout (232 of 2,529 rows are not as the checker
+  reads them).
+- **`tools-cli.md`**: a scratch path is made and recorded in one
+  step, and a command that has begun to end makes none (#1376: 150
+  rows over 21 places). In work: nine calls of the commands start a
+  program outside the supervisor, so the program outlives a command
+  that was ended, and `oak protocol --conform` does not end on a
+  signal until its programs do (a repair is written, #1380); a
+  command writes its output over a file it has read in 121 of 260
+  cells of its agent's table.
+- **`release.md`**: the first chain run under the rule that a chain is a
+  change's whole run passed every step, nineteen changes in 103
+  minutes where the chain before took 153 beside the agents'
+  runs. Six changes landed in the chain's order, each squash held
+  to the chain's merge of its layer; a head that had moved after
+  its chain by tests and wording alone landed after its own test
+  file and the documentation tests ran on the merged tree. **The
+  gate had run the whole `compiler` and root packages with the
+  interrupt ignored**, so four subtests that send one had skipped
+  in every chain; repaired, and they pass on the tip. Five tables
+  of single programs released at once after the chain slowed
+  every run about three times: the host checks one new executable
+  at a time.
