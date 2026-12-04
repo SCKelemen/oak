@@ -59,6 +59,9 @@ type scratchPlace struct {
 	// needs says why the place cannot be reached on this machine, or
 	// nothing.
 	needs func() string
+	// holds are the kinds of hold the place is ended at; every kind,
+	// where there is none.
+	holds []string
 }
 
 // scratchHolds are the kinds of hold a place is ended at.
@@ -171,6 +174,25 @@ var scratchPlaces = []scratchPlace{
 		pkg := signalTestPackage(t, passingPropertySource)
 		state := filepath.Join(t.TempDir(), "campaign")
 		return startOak(t, t.TempDir(), append(env, "OAKCACHE=off"), "test", "--timeout", "30m", "--build-timeout", "30m", "--workers", "2", "--runs", "1000000", "--campaign", state, pkg), []string{state}
+	}},
+	// The directory in which a session has Lean check its statements
+	// (`:lean check`). A session that is let go behind the sweep reads its
+	// next line and makes no call that says how far it got, so it is not
+	// ended at that hold.
+	{name: "repl/Lean check directory", pattern: "oak-lean-trust-", nth: 1, holds: []string{holdMade, holdMaking}, start: func(t *testing.T, env []string, _ time.Duration) (*oakProcess, []string) {
+		tools, lean := t.TempDir(), t.TempDir()
+		if err := os.WriteFile(filepath.Join(tools, "lake"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(lean, "lakefile.toml"), []byte("name = \"stand-in\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"), "OAK_LEAN_DIR="+lean)
+		command := startOak(t, t.TempDir(), env, "repl")
+		if _, err := fmt.Fprintf(command.stdin, ":lean check %s\n", filepath.Join(t.TempDir(), "obligations.lean")); err != nil {
+			t.Fatal(err)
+		}
+		return command, nil
 	}},
 	// The file a verdict of the native lane is written through, in the
 	// verdict cache.
@@ -295,7 +317,11 @@ func (place scratchPlace) nothingOfScratch(t *testing.T, command *oakProcess, wa
 func TestCommandEndedWhereItMakesScratchLeavesNothing(t *testing.T) {
 	scratchStandIn = newSilentSolver(t)
 	for _, place := range scratchPlaces {
-		for _, point := range scratchHolds {
+		holds := scratchHolds
+		if place.holds != nil {
+			holds = place.holds
+		}
+		for _, point := range holds {
 			for _, c := range interruptions {
 				t.Run(fmt.Sprintf("%s/%s/%s", place.name, point, c.sig), func(t *testing.T) {
 					if place.needs != nil {
@@ -355,6 +381,7 @@ func TestScratchPlacesNameThePatternsOfTheTree(t *testing.T) {
 		"*.tmp":             {filepath.Join("compiler", "verdict_cache.go"), `key+".*.tmp"`},
 		"oak-metal-check-":  {filepath.Join("codegen", "metal", "gpu", "gpu.go")},
 		"oak-metal-run-":    {filepath.Join("codegen", "metal", "gpu", "gpu.go")},
+		"oak-lean-trust-":   {filepath.Join("repl", "leancheck.go")},
 		"oak-prove-source-": {"prove_cmd.go"},
 		"oak-cancel-*":      {"oaksolver.go"},
 		"oak-witness-":      {"prove_cmd.go"},

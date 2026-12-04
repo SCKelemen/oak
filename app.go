@@ -83,13 +83,14 @@ func newApp(opts ...clix.AppOption) *clix.App {
 	} {
 		root.AddCommand(cmd)
 	}
-	// build, run, install, prove and test start other programs (the C
-	// compiler, the program, the solver, the test program and its workers)
-	// and can be abandoned wherever they are: a signal ends them and
-	// everything they started (docs/spec/115-tooling.md section 1,
-	// "Signals"; internal/childproc). A signal that came before this point
-	// has canceled the context, and the command does not begin.
-	for _, name := range []string{"build", "run", "install", "prove", "test"} {
+	// build, run, install, prove, test and protocol start other programs
+	// (the C compiler, the program, the solver, the test program and its
+	// workers, Java and TLC) and can be abandoned wherever they are: a
+	// signal ends them and everything they started
+	// (docs/spec/115-tooling.md section 1, "Signals"; internal/childproc).
+	// A signal that came before this point has canceled the context, and
+	// the command does not begin.
+	for _, name := range []string{"build", "run", "install", "prove", "test", "protocol"} {
 		cmd := root.ResolvePath([]string{name})
 		run := cmd.Run
 		cmd.Run = func(ctx *clix.Context) error {

@@ -117,10 +117,11 @@ asks to keep stays).
 | `oak help [command...]` | `go help` | Usage and flags of a command, or a topic: `oak help environment`, `oak help exit-codes`. |
 | `oak autocomplete bash\|zsh\|fish\|powershell` | — | A shell completion script (`oak completion` is the same command). The script asks `oak` itself for candidates through a hidden command, so completion follows the installed command tree — commands, the flags in scope, values — and no name or description from it ever becomes shell code. |
 
-**Signals.** `oak build`, `oak run`, `oak install`, `oak prove` and `oak
-test` start other programs: the target's C compiler, the program, the
-solver, an external SAT solver, Lean, the test program and its resident
-workers. None of them outlives the command. On SIGINT,
+**Signals.** `oak build`, `oak run`, `oak install`, `oak prove`, `oak
+test` and `oak protocol` start other programs: the target's C compiler,
+the program, the solver, an external SAT solver, Lean, the test program
+and its resident workers, the runner of Metal kernels and the compiler
+that builds it, Java and TLC. None of them outlives the command. On SIGINT,
 SIGTERM or SIGHUP the command stops whatever it is doing. It sends the
 signal to every program it started and kills what is still running half a
 second later, or at once when a second signal arrives; it removes its
@@ -154,6 +155,21 @@ record it in two steps, and a signal or a limit that comes between the two
 leaves it: the directory an external SAT solver is run in (`oak-sat-*`)
 and the work directory of `oak prove --explore` (`oak-explore-*`).
 
+A command that is still at work in its own code may write a file by name
+into a scratch directory while that directory is being removed. A write
+that lands after the directory's entries were removed, and before the
+directory is, makes that removal fail on a directory that is not empty;
+the removal is then made again, four times at most, and the command does
+not wait for a writer that keeps writing: it exits, and what the last
+write made stays.
+
+**What an ended command ends.** Every program it started, whichever part
+of the command started it: each is started through the one supervisor,
+which knows it from its start, signals it, kills what is left of its
+process group and collects it. A session does the same for the program it
+starts (`:lean check`). The only programs started any other way are those
+of the bitwise checker, which no command reaches.
+
 Found after the review. The making and the record were two steps
 everywhere, and the command that ends removes what is recorded and exits.
 A command whose own compilation was still under way when a limit expired
@@ -166,6 +182,20 @@ call, which does not run for a command that is ended in its own code: the
 directory of a Metal check (`oak build --metal-check`), the directory of a
 Metal run (`oak test` with a launch), and the file a verdict of the native
 lane is written through.
+
+Found after that. Nine calls that a command reaches started a program
+without the supervisor: the compiler that builds the runner of Metal
+kernels and the runner's four runs (`oak build --metal-check`, `oak
+test`), the C driver asked for its version (`oak prove`, where the driver
+is the platform's compiler launcher), Lean in a session, and Java and TLC
+(`oak protocol --conform`). A signal or a time limit ended the command
+and left its program running to its own end. `oak protocol` took no
+signal of its own: on SIGINT and SIGTERM it ended when its program did,
+after as long as TLC's limit of five minutes, went on meanwhile and
+printed its report; SIGHUP killed it and left the program. It takes the
+three signals now as the other commands do, with the statuses it had, and
+prints nothing after one. A removal of the sweep that a late write made
+fail was not made again, and the directory stayed with the file in it.
 
 A process group is ended as a whole. Where the system can miss a process
 that is being forked while its group is signaled (Darwin does; Linux
@@ -233,7 +263,9 @@ anything ends the session with 130, as a second signal hurries the other
 commands. SIGTERM and SIGHUP end an interactive session with 143 and 129,
 the terminal left as it was found. A session that is not interactive ends
 on SIGINT, SIGTERM or SIGHUP as the other commands do, with 128 plus the
-signal's number.
+signal's number. A signal that ends a session ends the program the session
+had started for `:lean check`, and removes the directory that check was
+made in.
 
 ### 1a. Sanitizers
 

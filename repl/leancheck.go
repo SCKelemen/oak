@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // Verdict describes both elaboration and the theorem's transitive trust base.
@@ -82,11 +84,13 @@ func (s *Session) LeanCheck(text, path string) (*CheckReport, error) {
 	if err := os.WriteFile(absolute, []byte(text), 0o644); err != nil {
 		return nil, err
 	}
-	work, err := os.MkdirTemp("", "oak-lean-trust-")
+	// Scratch, recorded where it is made: a signal that ends the session
+	// while Lean runs removes it (internal/childproc).
+	work, removeWork, err := childproc.MkdirScratch("", "oak-lean-trust-")
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(work)
+	defer removeWork()
 	input := filepath.Join(work, "OakTrustInput.lean")
 	if err := os.WriteFile(input, []byte(text), 0o600); err != nil {
 		return nil, err
@@ -131,7 +135,10 @@ func runLean(ctx context.Context, lake, dir string, environment []string, args .
 	command.Env = append(os.Environ(), environment...)
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
-	err := command.Run()
+	// Lean is a child of the session, started through internal/childproc:
+	// it ends when a signal ends the session (docs/spec/115-tooling.md
+	// section 1, "The session").
+	err := childproc.Run(command)
 	return stdout.Bytes(), strings.TrimSpace(stderr.String()), err
 }
 
