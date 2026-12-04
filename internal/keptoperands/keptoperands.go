@@ -57,6 +57,18 @@ type Row struct {
 	// Core marks the rows of the short table, which a test checks by
 	// default.
 	Core bool
+	// Traps says that the row's program stops in Oak's trap: the operand
+	// the rewrite keeps, or the one it would remove, divides by zero,
+	// leaves a refinement or a range, or reads past an array. Such a
+	// program holds its subject alone, so that a trap a rewrite took away
+	// shows, and its theorem is one no prover may decide.
+	Traps bool
+	// Group names the rows a row may share a program with: the rows of
+	// its own group. A row that gives a builtin type's name to a
+	// refinement changes what that name constructs in the whole program,
+	// and the rows with a local named like a machine-sized type are kept
+	// together because the lanes do not agree on them.
+	Group string
 
 	needs   []string
 	params  []param
@@ -77,6 +89,8 @@ type param struct {
 type body struct {
 	lines []string
 	top   []string
+	// before are statements that stand first in the function.
+	before []string
 }
 
 // scalar is a type of the table.
@@ -140,6 +154,18 @@ func shared(name string) string {
 		return "gid[U]: (v: U): U = v"
 	case "option":
 		return "Opt[U]: type =\n  | Some: U\n  | None"
+	case "seven":
+		return fmt.Sprintf("seven_%s: (v: %s): %s = v + 7", typ, typ, typ)
+	case "inside", "outside":
+		// A refinement that takes the name of a builtin type: its
+		// construction is a checked call, which holds for the zero and
+		// the one inside the predicate and traps for them outside it
+		// (docs/spec/20-types.md section 12).
+		name, base, _ := strings.Cut(typ, ":")
+		if kind == "inside" {
+			return fmt.Sprintf("%s: type = %s where value < 4", name, base)
+		}
+		return fmt.Sprintf("%s: type = %s where value > 5", name, base)
 	case "yes":
 		return "yes: Bool = true"
 	case "no":
@@ -191,6 +217,14 @@ func parameter(name string, t scalar) param {
 		return param{"p", "P_" + t.name, fmt.Sprintf("P_%s{ v: %s }", t.name, t.top), ""}
 	case "bt":
 		return param{"bt", "[2]Bool", "[2]Bool{ true, false }", ""}
+	case "w":
+		return param{"w", t.name, zeroOf(t.name), zeroOf(t.name)}
+	case "v":
+		return param{"v", t.name, strconv.Itoa(t.bits), strconv.Itoa(t.bits)}
+	case "h":
+		return param{"h", "f64", "3.0", "3.0"}
+	case "e":
+		return param{"e", "f64", "1.0e30", "1.0e30"}
 	}
 	panic("keptoperands: no parameter " + name)
 }
@@ -220,6 +254,17 @@ type operand struct {
 	// alone, but for the three marked everywhere: where an operator
 	// stands matters to an operand that its position types.
 	owned, everywhere bool
+	// top are declarations of the operand's own, written once for the
+	// subject and once for the twin: $FN in them, and in the text, is
+	// the tag of the function that holds the operand.
+	top []string
+	// traps says that the operand stops the program for the row's
+	// arguments.
+	traps bool
+	// typ is the type the operand has by itself where that is not the
+	// row's: a bare zero or one beside it takes that type, and so does
+	// the operator.
+	typ func(t scalar) string
 }
 
 func always(format string) func(scalar) (string, bool) {
@@ -252,7 +297,19 @@ func constructed(format string) func(scalar) (string, bool) {
 	return func(t scalar) (string, bool) { return expand(format, t), t.constructible() }
 }
 
+// truncated writes the conversion of a float that traps outside the range
+// of its type. The machine-sized types have none, and at u128 a compiled
+// function traps on every input
+// (docs/notes/v1-roadmap-2026-11.md section 6, Q55).
+func truncated(format string) func(scalar) (string, bool) {
+	return func(t scalar) (string, bool) { return expand(format, t), t.constructible() && t.name != "u128" }
+}
+
 func fixed(text string) func(scalar) string { return func(scalar) string { return text } }
+
+func narrower(t scalar) string { return t.narrow }
+
+func machineSized(t scalar) string { return t.platform }
 
 // integerOperands are the shapes of an integer operand. The first group
 // takes its type from its position, the second has a type of its own, and
@@ -287,15 +344,30 @@ var integerOperands = []operand{
 	{name: "element", text: always("t[1]"), params: []string{"t"}, owned: true},
 	{name: "field", text: always("p.v"), params: []string{"p"}, needs: []string{"record"}, owned: true},
 
-	{name: "narrower-name", text: withNarrow("n"), params: []string{"n"}},
-	{name: "conditional-of-narrower-names", text: withNarrow("(c ? n | m)"), params: []string{"c", "n", "m"}},
+	// Operands that stop the program or change it. An identity keeps its
+	// operand once: a trap stays a trap, and a call that counts counts
+	// once.
+	{name: "quotient", text: always("(x / y)"), params: []string{"x", "y"}, owned: true},
+	{name: "quotient-by-zero", text: always("(x / w)"), params: []string{"x", "w"}, owned: true, traps: true},
+	{name: "remainder-by-zero", text: always("(x % w)"), params: []string{"x", "w"}, owned: true, traps: true},
+	{name: "shift-by-the-width", text: unsignedOnly("(x << v)"), params: []string{"x", "v"}, owned: true, traps: true},
+	{name: "element-past-the-array", text: always("t[x]"), params: []string{"t", "x"}, owned: true, traps: true},
+	{name: "refinement-construction", text: always("S_$T(y)"), params: []string{"y"}, needs: []string{"refined"}, owned: true},
+	{name: "refinement-construction-outside-its-predicate", text: always("S_$T(x)"), params: []string{"x"}, needs: []string{"refined"}, owned: true, traps: true},
+	{name: "conversion-of-a-float", text: truncated("$T_trunc_f64(h)"), params: []string{"h"}, owned: true},
+	{name: "conversion-of-a-float-past-its-range", text: truncated("$T_trunc_f64(e)"), params: []string{"e"}, owned: true, traps: true},
+	{name: "call-with-an-effect", text: always("bump$FN(x)"), params: []string{"x"}, owned: true,
+		top: []string{"c$FN: $T = 0", "bump$FN: (v: $T): $T {\n  c$FN = c$FN + 1\n  v + c$FN\n}"}},
+
+	{name: "narrower-name", text: withNarrow("n"), params: []string{"n"}, typ: narrower},
+	{name: "conditional-of-narrower-names", text: withNarrow("(c ? n | m)"), params: []string{"c", "n", "m"}, typ: narrower},
 	{name: "conditional-narrower-and-name", text: withNarrow("(c ? n | x)"), params: []string{"c", "n", "x"}},
 	{name: "conditional-name-and-narrower", text: withNarrow("(c ? x | n)"), params: []string{"c", "n", "x"}},
 	{name: "refined-name", text: always("s"), params: []string{"s"}, needs: []string{"refined"}},
 	{name: "conditional-of-refined-names", text: always("(c ? s | s)"), params: []string{"c", "s"}, needs: []string{"refined"}},
 	{name: "conditional-refined-and-name", text: always("(c ? s | y)"), params: []string{"c", "s", "y"}, needs: []string{"refined"}},
-	{name: "platform-name", text: withPlatform("i"), params: []string{"i"}},
-	{name: "conditional-of-platform-names", text: withPlatform("(c ? i | i)"), params: []string{"c", "i"}},
+	{name: "platform-name", text: withPlatform("i"), params: []string{"i"}, typ: machineSized},
+	{name: "conditional-of-platform-names", text: withPlatform("(c ? i | i)"), params: []string{"c", "i"}, typ: machineSized},
 }
 
 // form is one way a rule's operator is written.
@@ -348,6 +420,17 @@ type spelling struct {
 	// literal says that the operand is a bare literal.
 	literal bool
 	core    bool
+	// refinement says that the program gives the name the operand is
+	// constructed with to a refinement of the operator's type: "inside"
+	// where the zero and the one are inside its predicate, "outside"
+	// where they are not and the construction traps. The operand is then
+	// no constant, whatever it is spelled like.
+	refinement string
+	// local says that the function declares a local function value
+	// under the name the operand is constructed with, which is the
+	// machine-sized type of the operator's width. The checker reads the
+	// call as the constructor all the same.
+	local bool
 }
 
 var spellings = []spelling{
@@ -360,7 +443,39 @@ var spellings = []spelling{
 	}, core: true},
 	{name: "wider-constructor", of: func(t scalar) string { return t.wide }},
 	{name: "narrower-constructor", of: func(t scalar) string { return t.narrow }},
+	{name: "refinement-of-a-type-name", of: fixedWidthNarrow, refinement: "inside"},
+	{name: "refinement-of-a-type-name-outside-its-predicate", of: fixedWidthNarrow, refinement: "outside"},
+	{name: "constructor-under-a-local-of-its-name", of: func(t scalar) string { return t.platform }, local: true},
 }
+
+// fixedWidthNarrow is the narrower type of a fixed-width type, whose name
+// a refinement of the type can take.
+func fixedWidthNarrow(t scalar) string {
+	if !t.constructible() {
+		return ""
+	}
+	return t.narrow
+}
+
+// special reports a spelling under which the removed operand is no plain
+// constant. It is crossed with every identity, over a name and a literal,
+// where the operator is bound and where it is the function's value.
+func (s spelling) special() bool { return s.refinement != "" || s.local }
+
+var (
+	specialOperands  = map[string]bool{"name": true, "literal": true}
+	specialPositions = map[string]bool{"inferred-binding": true, "result": true}
+	// trapTypes are the types at which the table holds the rows that stop
+	// in a trap. Such a row is a program of its own on every lane, and
+	// which operand stops does not turn on the width: three unsigned
+	// types and three signed ones, in the position where the operator is
+	// the function's value.
+	trapTypes = map[string]bool{"u8": true, "u32": true, "u64": true, "i8": true, "i32": true, "i64": true}
+)
+
+// stops reports whether the table holds a row that stops in a trap at
+// this type and position.
+func stops(t scalar, p position) bool { return trapTypes[t.name] && p.name == "result" }
 
 // position is a place an operator can stand in.
 type position struct {
@@ -574,7 +689,7 @@ func integerRows() []Row {
 				continue
 			}
 			for _, s := range spellings {
-				if !s.core && f.rule != "add-zero" {
+				if !s.core && !s.special() && f.rule != "add-zero" {
 					continue
 				}
 				of := s.of(t)
@@ -585,8 +700,20 @@ func integerRows() []Row {
 					if !p.core && !(f.core && s.core) {
 						continue
 					}
+					if s.special() && !specialPositions[p.name] {
+						continue
+					}
+					if s.refinement == "outside" && !stops(t, p) {
+						continue
+					}
 					for _, k := range integerOperands {
 						if !p.core && k.owned && !k.everywhere {
+							continue
+						}
+						if s.special() && !specialOperands[k.name] {
+							continue
+						}
+						if k.traps && (!stops(t, p) || !s.core) {
 							continue
 						}
 						row, ok := integerRow(t, f, s, of, p, k)
@@ -615,6 +742,10 @@ func (row Row) short() bool {
 	}
 	switch row.Pass {
 	case "integer":
+		if strings.Contains(row.Form, "refinement-of-a-type-name") {
+			// One identity with a zero that is no constant, on each side.
+			return row.Rule == "add-zero" && row.Position == "result"
+		}
 		return row.Rule == "add-zero" && shortForms[row.Form]
 	case "bool":
 		return row.Type == "u8" && (row.Form == "true-right" || row.Form == "prefix" || row.Form == "equal-true-left")
@@ -638,16 +769,29 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 	if p.closed && len(k.params) != 0 {
 		return Row{}, false
 	}
-	removed, twinRemoved := "0", "z_"+of
-	needs := []string{"zero:" + of}
+	// The twin reads the zero or the one from a binding of the type the
+	// removed operand has: the type it is written at, or the operator's
+	// where it is the construction of a refinement of that type.
+	twinOf := of
+	switch {
+	case s.refinement != "":
+		twinOf = t.name
+	case s.literal && k.typ != nil:
+		// A bare zero or one beside an operand of another type than the
+		// row's has the operand's type.
+		twinOf = k.typ(t)
+	}
+	removed, twinRemoved := "0", "z_"+twinOf
+	needs := []string{"zero:" + twinOf}
 	if f.one {
-		removed, twinRemoved = "1", "o_"+of
-		needs = []string{"one:" + of}
+		removed, twinRemoved = "1", "o_"+twinOf
+		needs = []string{"one:" + twinOf}
 	}
 	if !s.literal {
 		removed = of + "(" + removed + ")"
 	}
-	subject, twin := f.write(kept, removed), f.write(kept, twinRemoved)
+	tagged := func(text, tag string) string { return strings.ReplaceAll(text, "$FN", tag) }
+	subject, twin := f.write(tagged(kept, "f§"), removed), f.write(tagged(kept, "g§"), twinRemoved)
 	placedSubject := p.place(t, "("+subject+")", "("+twin+")", "f§")
 	placedTwin := p.place(t, "("+twin+")", "("+twin+")", "g§")
 	if len(placedSubject.lines) == 0 {
@@ -656,6 +800,7 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 	row := Row{
 		Pass: "integer", Rule: f.rule, Form: f.name + "-" + s.name, Kept: k.name, Position: p.name, Type: t.name,
 		result: placedSubject.result,
+		Traps:  k.traps || s.refinement == "outside",
 	}
 	if row.result == "" {
 		row.result = t.name
@@ -672,6 +817,23 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 	}
 	row.subject = body{lines: placedSubject.lines, top: placedSubject.top}
 	row.twin = body{lines: placedTwin.lines, top: placedTwin.top}
+	for _, top := range k.top {
+		row.subject.top = append(row.subject.top, tagged(expand(top, t), "f§"))
+		row.twin.top = append(row.twin.top, tagged(expand(top, t), "g§"))
+	}
+	switch {
+	case s.refinement != "":
+		row.Group = s.refinement + ":" + of + ":" + t.name
+		row.needs = append(row.needs, row.Group)
+	case s.local:
+		// A group of their own: the lanes are known not to agree on these
+		// rows (the compiled lanes call the local where no rewrite removes
+		// the call), and a row that differs is run again alone with every
+		// row of its program.
+		row.Group = "local:" + of
+		row.needs = append(row.needs, "seven:"+t.name)
+		row.subject.before = []string{of + ": (" + t.name + ") -> " + t.name + " = seven_" + t.name}
+	}
 	row.name()
 	return row, true
 }
@@ -679,6 +841,28 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 func (row *Row) name() {
 	row.Name = strings.Join([]string{row.Pass, row.Rule, row.Form, row.Kept, row.Position, row.Type}, ".")
 	row.Core = row.short()
+	if row.Traps {
+		// The twin of a row that stops is its subject: a twin that stopped
+		// as well would hide a trap that a rewrite took out of the subject.
+		row.twin = row.subject.under("g§", "H§")
+	}
+}
+
+// under returns the body with its declarations under names of their own,
+// as the twin of the same text needs them.
+func (b body) under(function, helper string) body {
+	own := strings.NewReplacer("f§", function, "h§", helper)
+	var out body
+	for _, top := range b.top {
+		out.top = append(out.top, own.Replace(top))
+	}
+	for _, line := range b.before {
+		out.before = append(out.before, own.Replace(line))
+	}
+	for _, line := range b.lines {
+		out.lines = append(out.lines, own.Replace(line))
+	}
+	return out
 }
 
 func without(names []string, name string) []string {
@@ -701,7 +885,7 @@ func qualify(need string, t scalar) string {
 
 // parameters orders the parameters a row names, each once.
 func parameters(t scalar, names []string) []param {
-	order := []string{"c", "b", "d", "x", "y", "j", "n", "m", "s", "i", "t", "p", "bt"}
+	order := []string{"c", "b", "d", "x", "y", "j", "w", "v", "n", "m", "s", "i", "t", "p", "bt", "h", "e"}
 	wanted := map[string]bool{}
 	for _, name := range names {
 		wanted[name] = true
@@ -815,6 +999,10 @@ func boolRows() []Row {
 		{name: "conditional-of-comparisons", text: always("(c ? $A > y | y > x)"), params: []string{"c", "x", "y"}},
 		{name: "comparison-of-conditionals", text: always("((c ? x | 3) > (c ? 3 | y))"), params: []string{"c", "x", "y"}},
 		{name: "equality-of-refined-names", text: always("(s == s)"), params: []string{"s"}, needs: []string{"refined"}},
+		// Operands that stop the program or change it.
+		{name: "comparison-of-a-quotient-by-zero", text: always("((x / w) > y)"), params: []string{"x", "w", "y"}, traps: true},
+		{name: "call-with-an-effect", text: always("flag$FN(b)"), params: []string{"b"},
+			top: []string{"n$FN: u32 = 0", "flag$FN: (v: Bool): Bool {\n  n$FN = n$FN + 1\n  (n$FN & 1) == 1 ? v | !v\n}"}},
 	}
 	positions := []position{
 		{name: "typed-binding", core: true, place: lines("r: Bool = $E", "r")},
@@ -850,18 +1038,19 @@ func boolRows() []Row {
 			for _, p := range positions {
 				for _, k := range operands {
 					kept, ok := k.text(t)
-					if !ok || p.closed && len(k.params) != 0 {
+					if !ok || p.closed && len(k.params) != 0 || k.traps && !stops(t, p) {
 						continue
 					}
 					// An operand that names no integer is one row, at u8.
-					typed := strings.ContainsAny(strings.Join(k.params, ""), "xys") || strings.Contains(kept, t.top)
+					typed := strings.ContainsAny(strings.Join(k.params, ""), "xysw") || strings.Contains(kept, t.top)
 					if !typed && t.name != "u8" {
 						continue
 					}
-					subject, twin := f.write(kept), f.twin(kept)
+					tagged := func(text, tag string) string { return strings.ReplaceAll(text, "$FN", tag) }
+					subject, twin := f.write(tagged(kept, "f§")), f.twin(tagged(kept, "g§"))
 					placedSubject := p.place(t, "("+subject+")", "("+twin+")", "f§")
 					placedTwin := p.place(t, "("+twin+")", "("+twin+")", "g§")
-					row := Row{Pass: "bool", Rule: f.rule, Form: f.name, Kept: k.name, Position: p.name, Type: t.name, result: "Bool"}
+					row := Row{Pass: "bool", Rule: f.rule, Form: f.name, Kept: k.name, Position: p.name, Type: t.name, result: "Bool", Traps: k.traps}
 					if p.name == "condition" {
 						row.result = t.name
 					}
@@ -871,6 +1060,10 @@ func boolRows() []Row {
 					}
 					row.subject = body{lines: placedSubject.lines, top: placedSubject.top}
 					row.twin = body{lines: placedTwin.lines, top: placedTwin.top}
+					for _, top := range k.top {
+						row.subject.top = append(row.subject.top, tagged(expand(top, t), "f§"))
+						row.twin.top = append(row.twin.top, tagged(expand(top, t), "g§"))
+					}
 					row.name()
 					rows = append(rows, row)
 				}
@@ -1107,6 +1300,11 @@ func inlineRows() []Row {
 // returns Value when every row agrees, and otherwise the number of the
 // first row that does not.
 func Source(rows []Row) string {
+	for _, row := range rows[1:] {
+		if row.Group != rows[0].Group || row.Traps || rows[0].Traps {
+			panic("keptoperands: " + row.Name + " shares no program with " + rows[0].Name)
+		}
+	}
 	var out strings.Builder
 	declared := map[string]bool{}
 	var needs []string
@@ -1152,7 +1350,7 @@ func Source(rows []Row) string {
 				out.WriteString(fill(top))
 				out.WriteString("\n")
 			}
-			body := append([]string{}, b.lines...)
+			body := append(append([]string{}, b.before...), b.lines...)
 			for i, line := range body {
 				if strings.Contains(line, "$INNER") {
 					// A function of a body has parameters of its own: the
@@ -1234,14 +1432,7 @@ func (row Row) Program() string { return Source([]Row{row}) }
 func (row Row) Subject() string {
 	// The twin's declarations take the subject's text under names of
 	// their own.
-	own := strings.NewReplacer("f§", "g§", "h§", "H§")
-	row.twin = body{}
-	for _, top := range row.subject.top {
-		row.twin.top = append(row.twin.top, own.Replace(top))
-	}
-	for _, line := range row.subject.lines {
-		row.twin.lines = append(row.twin.lines, own.Replace(line))
-	}
+	row.twin = row.subject.under("g§", "H§")
 	return Source([]Row{row})
 }
 

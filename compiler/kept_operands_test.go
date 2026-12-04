@@ -19,8 +19,10 @@ const (
 	// every row, and anything else, or nothing, the short table.
 	envKeptOperands = "OAK_KEPTOPERANDS"
 	// envKeptOperandsOut names a file that takes one line for each row:
-	// its name, what a check without the rewrites says of its program,
-	// what the check a build makes says, and the rewrites that were made.
+	// its name and columns, what a check without the rewrites says of its
+	// program, what the check a build makes says, the rewrites that were
+	// made, the group of rows it may share a program with, and whether
+	// its program stops in a trap.
 	envKeptOperandsOut = "OAK_KEPTOPERANDS_OUT"
 	// envKeptOperandsJobs is how many rows are checked at a time.
 	envKeptOperandsJobs = "OAK_KEPTOPERANDS_JOBS"
@@ -216,8 +218,12 @@ func checkKeptOperands(t *testing.T, unheld bool) []keptOperandsResult {
 			if result.row.Core {
 				core = "short"
 			}
-			fmt.Fprintf(&out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", result.row.Name, result.row.Pass, result.row.Rule, result.row.Form,
-				result.row.Kept, result.row.Position, result.row.Type, core, result.vet, result.build, result.rewrites)
+			traps := ""
+			if result.row.Traps {
+				traps = "traps"
+			}
+			fmt.Fprintf(&out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", result.row.Name, result.row.Pass, result.row.Rule, result.row.Form,
+				result.row.Kept, result.row.Position, result.row.Type, core, result.vet, result.build, result.rewrites, result.row.Group, traps)
 		}
 		if err := os.WriteFile(path, []byte(out.String()), 0o644); err != nil {
 			t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -34,7 +35,19 @@ func TestRowsAreDistinct(t *testing.T) {
 	if short == 0 || short*8 > len(rows) {
 		t.Errorf("the short table has %d of %d rows", short, len(rows))
 	}
-	t.Logf("%d rows (%v), %d of them in the short table", len(rows), passes, short)
+	traps, grouped := 0, 0
+	for _, row := range rows {
+		if row.Traps {
+			traps++
+		}
+		if row.Group != "" {
+			grouped++
+		}
+	}
+	if traps == 0 || grouped == 0 {
+		t.Errorf("%d rows stop in a trap and %d give a type's name to a refinement; the table has both", traps, grouped)
+	}
+	t.Logf("%d rows (%v), %d of them in the short table, %d that stop in a trap, %d in a group of their own", len(rows), passes, short, traps, grouped)
 }
 
 // TestProgramStatesBothFunctions holds a row's program to its form: the
@@ -102,6 +115,8 @@ func TestWriteBatches(t *testing.T) {
 		}
 		if len(batches[batch]) == 0 {
 			order = append(order, batch)
+		} else if first := batches[batch][0]; first.Group != row.Group || first.Traps || row.Traps {
+			t.Fatalf("%s: %s and %s share no program: a row that stops in a trap stands alone, and a row shares a program with rows of its group", list, first.Name, row.Name)
 		}
 		batches[batch] = append(batches[batch], row)
 	}
@@ -117,10 +132,11 @@ func TestWriteBatches(t *testing.T) {
 }
 
 // TestWriteRows writes every row's program under the directory that
-// OAK_KEPTOPERANDS_KEEP names, with a list of the rows and their columns,
-// for a run of the lanes from outside the tree. It is skipped without the
-// variable, and where OAK_KEPTOPERANDS_BATCHES asks for programs of
-// several rows instead.
+// OAK_KEPTOPERANDS_KEEP names, or the rows that OAK_KEPTOPERANDS_ROWS
+// matches, with a list of the rows and their columns, for a run of the
+// lanes from outside the tree. It is skipped without the first variable,
+// and where OAK_KEPTOPERANDS_BATCHES asks for programs of several rows
+// instead.
 func TestWriteRows(t *testing.T) {
 	dir := os.Getenv("OAK_KEPTOPERANDS_KEEP")
 	if dir == "" || os.Getenv("OAK_KEPTOPERANDS_BATCHES") != "" {
@@ -129,8 +145,16 @@ func TestWriteRows(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "rows"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// OAK_KEPTOPERANDS_ROWS is a regular expression: only the rows whose
+	// names it matches are written.
+	only := regexp.MustCompile(os.Getenv("OAK_KEPTOPERANDS_ROWS"))
 	var list strings.Builder
-	rows := Rows()
+	var rows []Row
+	for _, row := range Rows() {
+		if only.MatchString(row.Name) {
+			rows = append(rows, row)
+		}
+	}
 	for _, row := range rows {
 		if err := os.WriteFile(filepath.Join(dir, "rows", row.Name+".oak"), []byte(row.Program()), 0o644); err != nil {
 			t.Fatal(err)
@@ -139,7 +163,11 @@ func TestWriteRows(t *testing.T) {
 		if row.Core {
 			short = "short"
 		}
-		fmt.Fprintf(&list, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", row.Name, row.Pass, row.Rule, row.Form, row.Kept, row.Position, row.Type, short)
+		traps := ""
+		if row.Traps {
+			traps = "traps"
+		}
+		fmt.Fprintf(&list, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", row.Name, row.Pass, row.Rule, row.Form, row.Kept, row.Position, row.Type, short, row.Group, traps)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "rows.tsv"), []byte(list.String()), 0o644); err != nil {
 		t.Fatal(err)
