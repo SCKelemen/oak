@@ -317,6 +317,17 @@ func (f *GlobalFolds) eachScalar(expr ast.Expression, visit func(ast.Expression)
 // the tables of a program are written in this form, one constructor for
 // each element. The constructors of the other names are evaluated: C has
 // no type of their name.
+//
+// The constructor is the builtin conversion only where the checker says
+// so (ast.CallIntrinsic), and never by its spelling: a program may name a
+// refinement like a builtin type, `u8: type = u16 where value < 300`, and
+// `u8(300)` is then the checked constructor of that refinement
+// (ast.CallRefinement, docs/spec/20-types.md section 12). It is evaluated
+// like every other scalar, so that the predicate is asked of the argument
+// and a binding outside it is refused. Read by its name, it was written
+// as it stood: the binding was accepted without the predicate being
+// asked, and one outside it went to the C compiler as a call in a static
+// initializer, which the C compiler refused.
 func literalForm(expr ast.Expression) bool {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.StringLiteral, *ast.FieldAccessorExpression:
@@ -325,7 +336,7 @@ func literalForm(expr ast.Expression) bool {
 		return signedLiteral(e, true)
 	case *ast.InvocationExpression:
 		constructed, named := e.Function.(*ast.Identifier)
-		if !named || len(e.Arguments) != 1 {
+		if !named || len(e.Arguments) != 1 || e.CheckedBinding != ast.CallIntrinsic {
 			return false
 		}
 		switch constructed.Value {

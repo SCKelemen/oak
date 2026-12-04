@@ -1359,19 +1359,23 @@ the C compiler** (`60-effects-allocation.md` §10a). A scalar the program
 wrote as one literal, or as a literal under one minus sign, is emitted as
 that literal: `200`, `-( 128 )`, `((f32)0x1.8p+00f)`. A constructor of a
 fixed-width integer type over such an integer literal is emitted as the
-conversion it is, which is exact: `u32(2048)` is `((u32)( 2048 ))`. Every
-other scalar, in a binding of a scalar, in a field of a record or in an
-element of an array or of a view of a list, is evaluated by the
+conversion it is, which is exact: `u32(2048)` is `((u32)( 2048 ))`. It is
+that conversion where the checker resolved the call to the builtin, and not
+by its spelling: the construction of a refinement that is named like a
+builtin type is evaluated, so that its predicate is asked, and written at
+its base (with `u8: type = u16 where value < 300`, `u8(257)` is
+`((u16)(257))` and `u8(300)` is refused, `60-effects-allocation.md` §10a).
+Every other scalar, in a binding of a scalar, in a field of a record or in
+an element of an array or of a view of a list, is evaluated by the
 interpreter at the types the checker recorded, and emitted as the literal
 of its value: `(u32(0xFFFF) << 16) | u32(0xFFFF)` is `((u32)(4294967295))`
-(R5), `u128(u8(200) + u8(100))` is the two words of 44,
-`((((u128)0ULL) << 64) | 44ULL)`, a float is its hexadecimal literal and a
-`Bool` is `oak_Bool_True` or `oak_Bool_False`. A folded
-integer is written with the fixed-width type the checker gives the scalar
-(`int` with C's own, which has its width on every target), and the C
-compiler converts it to the binding's as the language does. A `&`, `|` or
-`^` of literals, for which the checker records no type, is written as the
-plain literal of its value.
+(R5), `u128(u8(200) + u8(100))` is the two words of 44, `((((u128)0ULL) <<
+64) | 44ULL)`, a float is its hexadecimal literal and a `Bool` is
+`oak_Bool_True` or `oak_Bool_False`. A folded integer is written with the
+fixed-width type the checker gives the scalar (`int` with C's own, which
+has its width on every target), and the C compiler converts it to the
+binding's as the language does. A `&`, `|` or `^` of literals, for which
+the checker records no type, is written as the plain literal of its value.
 
 One evaluation (`codegen.FoldGlobals`, `codegen/global_folds.go`) reads
 the bindings in the order of the file and binds each that an initializer
