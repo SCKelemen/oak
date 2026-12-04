@@ -17,7 +17,8 @@ import (
 // (docs/spec/94-assembler.md §9, "A negative constant in a narrow
 // comparison"). The verifier refused the unit where it read it; a trusted
 // one would have trapped. Here: the comparisons against a folded negative
-// constant at i8 and i16, asserted, as a value, and selecting a value;
+// constant at i8 and i16 (and at i16 the constants whose bits take the
+// shifted immediate), asserted, as a value, and selecting a value;
 // under a caller the verifier reads and a trusted one.
 func TestE2ENativeNarrowNegativeConstantIsComparedExtended(t *testing.T) {
 	requireArm64Host(t)
@@ -64,6 +65,15 @@ func TestE2ENativeNarrowNegativeConstantIsComparedExtended(t *testing.T) {
 			}
 			count++
 		}
+	}
+	// At i16 the bits of a negative constant are an immediate only where
+	// their low twelve bits are zero (the shifted form): -4096 is 0xf000.
+	for i, k := range []int{-4096, -8192, -28672} {
+		fn := fmt.Sprintf("eq_i16_shifted_%d", i)
+		fmt.Fprintf(&functions, "%s: (y: i16): Bool = y == (i16(0) + (0 - %d))\n", fn, -k)
+		fmt.Fprintf(&checks, "  bad = bad + (%s(%d) == true ? 0 | 1)\n", fn, k)
+		fmt.Fprintf(&checks, "  bad = bad + (%s(%d) == false ? 0 | 1)\n", fn, k+1)
+		count += 2
 	}
 	const say = `write: (fd: c.Int32, data: c.Ptr, n: c.Size): c.Int64 effects { Host.Write } = c.extern("write")
 say: (): () effects { Host.Write } {
