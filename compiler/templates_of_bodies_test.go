@@ -312,11 +312,23 @@ func TestNoStageAfterTheCheckerReadsATemplateOfTheCorpus(t *testing.T) {
 
 // outcomeOfATemplateProgram is what the commands make of one program, as
 // far as one process can say it: what a check held to the code generator
-// reports, as `oak vet` asks for it; whether C is emitted; and the value
-// the interpreter gives main, which is the one `oak prove` and a session
-// compute with.
+// reports, as `oak vet` asks for it; whether C is emitted; the value the
+// interpreter gives main, which is the one `oak prove` and a session
+// compute with; and whether the program is a core WebAssembly module and
+// has a Lean extraction, two emitters that take a subset of the language.
 type outcomeOfATemplateProgram struct {
-	check, emitted, interpreted string
+	check, emitted, interpreted, wasm, lean string
+}
+
+// reasonOf is the last part of an error of an emitter, which names what
+// is outside its subset and not the function it met it in: an instance of
+// a body's template and one of the package's have different names.
+func reasonOf(err error) string {
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	if at := strings.LastIndex(line, ": "); at >= 0 {
+		line = line[at+2:]
+	}
+	return "refused: " + line
 }
 
 // codesOf reduces a refusal to its phase and its codes, and any other
@@ -366,6 +378,24 @@ func templateProgramOutcome(program bodytemplates.Program) outcomeOfATemplatePro
 	} else {
 		out.emitted = "emits C"
 	}
+	// Where nothing instantiates the template, the module is that of the
+	// program without the declaration, byte for byte; with instances,
+	// their names differ.
+	if module, err := comp().EmitWasm().Get(); err != nil {
+		out.wasm = reasonOf(err)
+	} else if program.Instances == 0 {
+		out.wasm = fmt.Sprintf("a module of %d bytes, %x", len(module.Bytes), sha256.Sum256(module.Bytes))
+	} else {
+		out.wasm = "a module"
+	}
+	// The extraction writes a block of one expression as that expression
+	// and any other as a do-block, and the declaration is a statement of
+	// its block: the two texts are of one function and are not compared.
+	if _, err := comp().EmitLean("Oak.Template").Get(); err != nil {
+		out.lean = reasonOf(err)
+	} else {
+		out.lean = "an extraction"
+	}
 	model, err := comp().Check().Get()
 	if err != nil {
 		out.interpreted = codesOf(err, true)
@@ -388,9 +418,16 @@ func templateProgramOutcome(program bodytemplates.Program) outcomeOfATemplatePro
 	return out
 }
 
-// differsFrom lists what an outcome differs in from its oracle's.
-func (o outcomeOfATemplateProgram) differsFrom(oracle outcomeOfATemplateProgram) []string {
+// differsFrom lists what an outcome differs in from its oracle's. subsets
+// says the two emitters that take a subset of the language are compared.
+func (o outcomeOfATemplateProgram) differsFrom(oracle outcomeOfATemplateProgram, subsets bool) []string {
 	var differs []string
+	if subsets && o.wasm != oracle.wasm {
+		differs = append(differs, fmt.Sprintf("the WebAssembly emitter: %s, not %s", o.wasm, oracle.wasm))
+	}
+	if subsets && o.lean != oracle.lean {
+		differs = append(differs, fmt.Sprintf("the Lean extraction: %s, not %s", o.lean, oracle.lean))
+	}
 	if o.check != oracle.check {
 		differs = append(differs, fmt.Sprintf("the check: %s, not %s", o.check, oracle.check))
 	}
@@ -433,7 +470,14 @@ func TestATemplateOfABodyIsReadAsThePackages(t *testing.T) {
 				continue
 			}
 			held++
-			differs := out.differsFrom(outcomes[oracle.name])
+			// A function declared in a body is outside the subset of the
+			// WebAssembly emitter and of the Lean extraction. The body
+			// whose template reads it declares one, and so does not its
+			// control, which declares that function at package level: the
+			// two emitters are held to the program without the declaration
+			// and to the function written at the type.
+			subsets := !(program.Place == bodytemplates.PlaceBound && oracle.name == program.Control)
+			differs := out.differsFrom(outcomes[oracle.name], subsets)
 			known, expected := knownTemplateDifferences[program.Name+" / "+oracle.name]
 			switch {
 			case len(differs) == 0 && expected:
@@ -472,7 +516,8 @@ var knownTemplateDifferences = map[string]string{
 	// and one of a body is instantiated at every type it is called at.
 	// Which of the two holds is not settled here: every lane runs the
 	// program of the body, so it keeps running.
-	"unsafe.body.twice / unsafe.package.twice": "a generic function of the package that holds an unsafe block is not instantiated at a second type (OAK-T0000), and one of a body is",
+	"unsafe.body.twice / unsafe.package.twice":         "a generic function of the package that holds an unsafe block is not instantiated at a second type (OAK-T0000), and one of a body is",
+	"assumption.body.twice / assumption.package.twice": "a generic function of the package that holds an unsafe block is not instantiated at a second type (OAK-T0000), and one of a body is",
 
 	// The capture rule reads a template where it is declared, whether or
 	// not anything instantiates it (docs/spec/20-types.md section 11.2,

@@ -855,6 +855,15 @@ var things = []thing{
 		},
 	},
 	{
+		name: "assumption", about: "an unsafe block that makes a device register, whose contract the borrow checker records as assumed",
+		body: []string{
+			"unsafe {",
+			"  reg := arm64.mmio_unsafe_rw_u64(u64(4096))",
+			"}",
+			"v",
+		},
+	},
+	{
 		name: "constraint", about: "a constraint on its parameter, which is checked where it is declared",
 		prelude: []string{
 			"Shape: type = { held: u32 }",
