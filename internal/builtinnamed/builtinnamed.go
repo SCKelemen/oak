@@ -45,7 +45,8 @@
 // a match binds is declared by the backend from the type of the value it
 // is bound to. The rows of the binders (BinderPositions) hold that this
 // type is the builtin too, with the value a local, a parameter, the result
-// of a call, an element, a field or a global.
+// of a call, an element, a field or a global, and a conditional or a local
+// without an annotation, whose type the checker alone gives.
 package builtinnamed
 
 import (
@@ -181,14 +182,21 @@ var PositionDescriptions = map[string]string{
 	"binder-of-an-element":  "the name a match binds to an element of an array of the type",
 	"binder-of-a-field":     "the name a match binds to a record's field of the type",
 	"binder-of-a-global":    "the name a match binds to a global of the type",
+
+	"binder-of-a-conditional":     "the name a match binds to a conditional over values of the type",
+	"binder-of-an-inferred-local": "the name a match binds to a local of the type that has no annotation",
 }
 
 // BinderPositions lists the values a match binds a name to. No annotation
 // writes the type of the bound name: the backend declares it from the type
-// of the value, so each is a position of its own.
+// of the value, so each is a position of its own. The first six are values
+// whose type an annotation of the program writes; the type of the last two
+// is the checker's alone, written by no annotation: a conditional has none,
+// and the annotation of a local without one is the checker's.
 func BinderPositions() []string {
 	return []string{"binder-of-a-local", "binder-of-a-parameter", "binder-of-a-result",
-		"binder-of-an-element", "binder-of-a-field", "binder-of-a-global"}
+		"binder-of-an-element", "binder-of-a-field", "binder-of-a-global",
+		"binder-of-a-conditional", "binder-of-an-inferred-local"}
 }
 
 // Row is one row of the table.
@@ -530,6 +538,14 @@ func binderProgram(d binder, position string) string {
 	case "binder-of-a-global":
 		fmt.Fprintf(&b, "g: %s = %s\n", d.name, d.value)
 		return row(arm("g"))
+	case "binder-of-a-conditional":
+		// Exported, and the condition a parameter, so that a build keeps
+		// the conditional.
+		fmt.Fprintf(&b, "pub take: (c: Bool, k: %s): Bool = %s\n", d.name, arm("(c ? k | k)"))
+		return row("take(true, " + d.value + ")")
+	case "binder-of-an-inferred-local":
+		fmt.Fprintf(&b, "pub give: (): %s = %s\n", d.name, d.value)
+		return row("k := give()", arm("k"))
 	}
 	panic("builtinnamed: no binder of " + position)
 }
