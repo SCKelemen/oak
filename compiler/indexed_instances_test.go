@@ -1108,3 +1108,88 @@ main: (): i32 {
 		t.Errorf("compiled exit=(%d, abnormal=%v), want 42", code, abnormal)
 	}
 }
+
+// TestLayoutsOfTheCorpusThatMoved: an instance whose declaration states
+// another payload than the instance's arguments give in the declaration's
+// order is one whose layout is another since instances are laid out by
+// their results (docs/spec/90-backend.md section 5c). Among the programs
+// of the regression suites those are in the cases of D55 and in the four
+// cases of D54 that stated the compiled lanes' refusal of such an
+// instance: no program that a compiled lane built before has one, so no
+// layout that existed moved.
+func TestLayoutsOfTheCorpusThatMoved(t *testing.T) {
+	root := filepath.Join("..", "regressions")
+	var paths []string
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".oak") {
+			return nil
+		}
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if indexedConstructor.Match(text) {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(paths)
+	refusedBefore := map[string]bool{
+		"d54-payload-array-by-the-arguments.oak":                 true,
+		"d54-payload-narrower-by-the-arguments.oak":              true,
+		"d54-payload-of-another-signedness-by-the-arguments.oak": true,
+		"d54-payload-record-of-parameters-by-the-arguments.oak":  true,
+	}
+	programs, instances, moved := 0, 0, 0
+	for _, path := range paths {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model, err := New().WithSource(filepath.Base(path), string(text)).Check().Get()
+		if err != nil {
+			continue // a case the language refuses, or one that needs a package
+		}
+		programs++
+		tc := model.TypeChecker
+		templates := indexedTemplates(model.Tree.Root)
+		for _, instantiation := range tc.ADTInstantiations() {
+			template := templates[instantiation.ADT]
+			if template == nil {
+				continue
+			}
+			instances++
+			for _, variant := range template.Variants {
+				if variant == nil || variant.Name == nil {
+					continue
+				}
+				if _, isMoved := tc.MovedPayloadArguments(instantiation, variant.Name.Value); !isMoved {
+					continue
+				}
+				taken, _ := tc.MovedPayloadArguments(instantiation, variant.Name.Value)
+				same := true
+				for i := range taken {
+					same = same && taken[i] == instantiation.Args[i]
+				}
+				if same {
+					continue // the moved arguments are one type: the payload is what it was
+				}
+				moved++
+				base := filepath.Base(path)
+				if !strings.HasPrefix(base, "d55-") && !refusedBefore[base] {
+					t.Errorf("%s: the payload of %s in %s is laid out in another order than the declaration's, and the program is no case of D55", filepath.ToSlash(path), variant.Name.Value, instantiation.MangledName())
+				}
+			}
+		}
+	}
+	t.Logf("%d programs, %d instances of indexed sum types, %d payloads in another order than the declaration's", programs, instances, moved)
+	if programs < 70 || instances < 80 || moved < 30 {
+		t.Errorf("%d programs, %d instances of indexed sum types, %d payloads in another order: fewer than the corpus holds", programs, instances, moved)
+	}
+}
