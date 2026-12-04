@@ -29,7 +29,11 @@ var namedLikeABuiltin = []string{"u8", "u32", "u64", "i8", "i16", "i32", "i64"}
 // refinement under a name of its own: the construction with its
 // predicate, and a theorem whose parameter is annotated with the builtin
 // has no hypothesis the program did not write.
-func TestLeanExtractsARefinementConstructionWhateverItsName(t *testing.T) {
+//
+// The two tests of the extraction start no toolchain: they read the text
+// the compiler extracts. A run that leaves out the tests that need Lean
+// selects them by that word in their names, so these two do not carry it.
+func TestTheExtractionStatesARefinementConstructionWhateverItsName(t *testing.T) {
 	for _, c := range []struct {
 		name, source, has string
 		// converts is a builtin conversion the source applies: every call
@@ -79,7 +83,7 @@ func TestLeanExtractsARefinementConstructionWhateverItsName(t *testing.T) {
 
 // A parameter annotated with a refinement under a name of its own still
 // carries the predicate as the theorem's hypothesis.
-func TestLeanKeepsTheHypothesisOfARefinedParameter(t *testing.T) {
+func TestTheExtractionKeepsTheHypothesisOfARefinedParameter(t *testing.T) {
 	text, err := New().WithSource("main.oak", "Above: type = u16 where value > 5\nabove: theorem (x: Above) { u16(x) > 5 }\nmain: (): i32 = 0\n").EmitLean("Oak.Named").Get()
 	if err != nil {
 		t.Fatal(err)
