@@ -335,6 +335,14 @@ func declarationAnnotation(t Type, tok token.Token) ast.Expression {
 // Type arguments alone are not storage: phantom parameters remain borrow-free.
 // GADT variants are considered conservatively, even when an index equation
 // might make a variant unreachable.
+//
+// Which argument a payload stores is read off its variant's result
+// (payload_arguments.go, docs/spec/30-adts-patterns.md section 9.4): with
+// `Swap: A => One[B, A]` the payload of One[u32, []u8] is the view, the
+// second argument, although the declaration never writes its second
+// parameter. Paired with the parameter of its own place alone, that
+// argument was no storage, and a function returned the instance with a view
+// of its own local in it.
 func (e *TypeEnvironment) ContainsBorrowStorage(typ Type) bool {
 	return e.containsBorrowStorage(typ, nil)
 }
@@ -441,8 +449,24 @@ func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]
 					return true
 				}
 				for i, arg := range args[:min(len(args), len(def.TypeParams))] {
-					if visit(arg, context) && payload(name, def, &def.TypeParams[i]) {
+					if !visit(arg, context) {
+						continue
+					}
+					if payload(name, def, &def.TypeParams[i]) {
 						return true
+					}
+					// A variant whose result names a parameter at this
+					// place gives that parameter this argument: the borrow
+					// is stored where the declaration stores the parameter.
+					for _, variant := range def.Variants {
+						if variant.ResultName != "" && variant.ResultName != def.Name {
+							continue
+						}
+						for parameter, place := range ResultArgumentPlaces(def.TypeParams, variant.ResultIndices) {
+							if place == i && parameter != i && payload(name, def, &def.TypeParams[parameter]) {
+								return true
+							}
+						}
 					}
 				}
 				return false
@@ -633,8 +657,22 @@ func (e *TypeEnvironment) BorrowPaths(typ Type) ([]BorrowPath, bool) {
 		}
 		for _, variant := range def.Variants {
 			if payload := info.payloads[name][variant.Name]; payload != nil {
+				// The payload is walked under the arguments in the order
+				// its variant's result names the parameters
+				// (payload_arguments.go): the view in One[u32, []u8], with
+				// `Swap: A => One[B, A]`, is a path of the value.
+				bound := next
+				if next != nil && len(args) == len(def.TypeParams) && (variant.ResultName == "" || variant.ResultName == def.Name) {
+					if places := ResultArgumentPlaces(def.TypeParams, variant.ResultIndices); places != nil {
+						moved := make([]Type, len(args))
+						for parameter, place := range places {
+							moved[parameter] = args[place]
+						}
+						bound = &borrowPathBindings{names: def.TypeParams, arguments: moved, outer: bindings, expansion: expansion}
+					}
+				}
 				parts = append(parts, "$"+variant.Name)
-				ok := visit(payload, next, &frame)
+				ok := visit(payload, bound, &frame)
 				parts = parts[:len(parts)-1]
 				if !ok {
 					return false

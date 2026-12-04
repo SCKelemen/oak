@@ -95,6 +95,12 @@ that loads after it multiplies is emitted loading after it multiplies
 compiler reorders afterward is behind the language's memory model and
 changes no result; the author's order is the program's order.
 
+The declaration of a generic function inside the body of a helper is no
+statement of that body: nothing is emitted for it, and what it holds is
+no part of the helper (`20-types.md` §11.2). A helper that a kernel
+reaches used to be refused for the statement, and once more for a
+`lane()` in a declaration that nothing instantiates (`OAK-K0101`).
+
 Inside the subset:
 
 | Oak | Metal Shading Language |

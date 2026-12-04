@@ -1,0 +1,23 @@
+// The checked construction of a refinement traps for a value outside its
+// predicate (docs/spec/20-types.md section 12), so a top-level binding
+// whose initializer is one has no value, and the compiled lanes refuse it
+// (OAK-T0501, docs/spec/60-effects-allocation.md section 10a): `oak vet`
+// as every build, at the binding, in the words of the evaluation. The
+// refinement here is named like a builtin type, and `u8(300)` is its
+// construction and no conversion to a byte. Found while this change was in
+// the gate: the evaluation read the constructor by its spelling and wrote
+// it as it stood, so `oak vet` accepted the program and the checked call
+// went into a static initializer, which the C compiler refused. Before
+// this change `oak vet` accepted it as well, and every build refused it
+// from the code generator.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f8-refinement-named-like-a-builtin-outside-its-predicate.oak
+// frontend: reject OAK-T0501
+u8: type = u16 where value < 300
+i8: type = i16 where value > -100 && value < 100
+
+stored := u8(300)
+below := i8(-120)
+
+main: (): i32 = stored == 300 && below == -120 ? 30 | 7

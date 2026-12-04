@@ -1,0 +1,22 @@
+// A top-level binding is static storage, and it holds the value of its
+// initializer, which the compiler evaluates
+// (docs/spec/60-effects-allocation.md section 10a). `u32(7) / zero` has
+// the form of a constant and no value: a division by zero traps where a
+// program evaluates it (docs/spec/20-types.md section 11.1). The compiled
+// lanes refuse the binding (OAK-T0501). Found after the review: the
+// checker judges the form of an initializer and evaluates none, so `oak
+// vet` accepted the program, and `oak build`, `oak build --native` and
+// `oak run` refused it when the code generator came to the declaration.
+// `oak vet` asks the code generator's own evaluation
+// (docs/spec/90-backend.md section 5b) and refuses the binding too, at its
+// place, in the generator's words.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch9/vet-and-build-agree/refusals/r2a-division-by-a-constant-zero.oak
+// frontend: reject OAK-T0501
+zero: u32 = 0
+q: u32 = u32(7) / zero
+
+main: (): i32 {
+  i32_bits_u32(q)
+}

@@ -219,6 +219,12 @@ A typed declaration without an initializer denotes the zero of its type
 (numeric zero, `false`, zero leaves for an aggregate); Oak performs no
 definite-assignment analysis, so there is nothing else to respect.
 
+The declaration of a generic function inside a body lowers to nothing: the
+checker has made each call of it a call of an instance, which is a function
+of the program ([generic functions](20-types.md#112-generic-functions-monomorphize)).
+The function around the declaration used to be outside the subset for the
+statement. A function declared in a body that is no template is outside it.
+
 `break` lowers through a fresh loop-carried `Bool` flag: the break sets it, every
 statement a break may skip runs under `!flag`, and the loop condition becomes
 `!flag && condition`, so the condition is not evaluated again after a break,

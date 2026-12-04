@@ -6,6 +6,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 var tokenType = reflect.TypeOf(token.Token{})
@@ -52,11 +53,15 @@ func syntaxHasReferences(typ reflect.Type) bool {
 // RecordLiteral and FunctionLiteral are traversed through their canonical
 // single-occurrence fields so counts and diagnostics never see duplicates or
 // depend on map iteration order.
+//
+// The walk does not enter the declaration of a template inside a body
+// (templateOfBody): the analyses of this package are of what a lane
+// lowers. walkDeclared enters it.
 func walkSyntax(root ast.Node, visit func(node ast.Node) bool) {
 	if root == nil {
 		return
 	}
-	walkValue(reflect.ValueOf(root), visit)
+	(&syntaxWalk{root: root, visit: visit}).value(reflect.ValueOf(root))
 }
 
 // walkSyntaxAll visits every AST node under root in deterministic pre-order.
@@ -67,7 +72,45 @@ func walkSyntaxAll(root ast.Node, visit func(node ast.Node)) {
 	})
 }
 
-func walkValue(v reflect.Value, visit func(ast.Node) bool) {
+// walkDeclared is walkSyntax over a tree no checker has specialized: a
+// template declared inside a body is entered like any function of a body,
+// since its declaration is all there is of the function.
+func walkDeclared(root ast.Node, visit func(node ast.Node) bool) {
+	if root == nil {
+		return
+	}
+	(&syntaxWalk{root: root, visit: visit, declared: true}).value(reflect.ValueOf(root))
+}
+
+// templateOfBody reports the declaration of a template met below the root
+// of a walk: a generic function, or a function with an extensible-record
+// parameter, declared inside a body (docs/spec/20-types.md section 11.2).
+// The checker replaces a template by its instances, and one declared in a
+// body stays in the body beside them, typed by no checker and lowered by
+// no lane. It has no stack and no loop of its own: a call cycle, a loop or
+// a store in it is the instance's, where an instance is made. The
+// analyses read it with the body around it, as a function of that body,
+// and so reported a recursion in a generic function that nothing
+// instantiates, refused one whose own call is a tail call (a function of
+// a body is not lowered to a loop), counted its loops for the function
+// around it and again for each instance, and took a binding of the
+// package for assigned where only the declaration assigned it.
+func templateOfBody(node ast.Node) bool {
+	fn, declared := node.(*ast.FunctionStatement)
+	return declared && typechecker.DeclaresTemplate(fn)
+}
+
+// syntaxWalk is one walk of walkSyntax or walkDeclared.
+type syntaxWalk struct {
+	// root is the node the walk was asked for. It is visited whatever it
+	// declares: a walk of a function statement is a walk of that function.
+	root  ast.Node
+	visit func(ast.Node) bool
+	// declared says the walk enters the templates declared in bodies.
+	declared bool
+}
+
+func (w *syntaxWalk) value(v reflect.Value) {
 	if !v.IsValid() {
 		return
 	}
@@ -76,13 +119,16 @@ func walkValue(v reflect.Value, visit func(ast.Node) bool) {
 		if v.IsNil() {
 			return
 		}
-		walkValue(v.Elem(), visit)
+		w.value(v.Elem())
 	case reflect.Pointer:
 		if v.IsNil() {
 			return
 		}
 		if node, ok := v.Interface().(ast.Node); ok {
-			if !visit(node) {
+			if !w.declared && node != w.root && templateOfBody(node) {
+				return
+			}
+			if !w.visit(node) {
 				return
 			}
 			// Handle AST structs that mirror children in two fields
@@ -91,67 +137,67 @@ func walkValue(v reflect.Value, visit func(ast.Node) bool) {
 			switch n := node.(type) {
 			case *ast.RecordLiteral:
 				if n.Extension != nil {
-					walkValue(reflect.ValueOf(n.Extension), visit)
+					w.value(reflect.ValueOf(n.Extension))
 				}
 				if n.TypeName != nil {
-					walkValue(reflect.ValueOf(n.TypeName), visit)
+					w.value(reflect.ValueOf(n.TypeName))
 				}
 				for _, val := range n.FieldValues {
 					if val != nil {
-						walkValue(reflect.ValueOf(val), visit)
+						w.value(reflect.ValueOf(val))
 					}
 				}
 				return
 			case *ast.FunctionLiteral:
 				if len(n.Parameters) > 0 {
 					for _, param := range n.Parameters {
-						walkValue(reflect.ValueOf(param), visit)
+						w.value(reflect.ValueOf(param))
 					}
 				} else {
 					for _, arg := range n.Arguments {
-						walkValue(reflect.ValueOf(arg), visit)
+						w.value(reflect.ValueOf(arg))
 					}
 				}
 				if n.ReturnType != nil {
-					walkValue(reflect.ValueOf(n.ReturnType), visit)
+					w.value(reflect.ValueOf(n.ReturnType))
 				}
 				if n.Body != nil {
-					walkValue(reflect.ValueOf(n.Body), visit)
+					w.value(reflect.ValueOf(n.Body))
 				}
 				return
 			}
 		}
 		elem := v.Elem()
 		if elem.Kind() == reflect.Struct {
-			walkStructFields(elem, visit)
+			w.fields(elem)
 			return
 		}
-		walkValue(elem, visit)
+		w.value(elem)
 	case reflect.Struct:
 		// Handle value-stored AST nodes (such as ast.InvocationExpression
 		// whose Node methods have value receivers).
 		if v.CanInterface() {
 			if node, ok := v.Interface().(ast.Node); ok {
-				if !visit(node) {
+				if !w.visit(node) {
 					return
 				}
 			}
 		}
-		walkStructFields(v, visit)
+		w.fields(v)
 	case reflect.Slice:
 		for i := 0; i < v.Len(); i++ {
-			walkValue(v.Index(i), visit)
+			w.value(v.Index(i))
 		}
 	case reflect.Map:
 		iter := v.MapRange()
 		for iter.Next() {
-			walkValue(iter.Value(), visit)
+			w.value(iter.Value())
 		}
 	}
 }
 
-func walkStructFields(v reflect.Value, visit func(ast.Node) bool) {
+func (w *syntaxWalk) fields(v reflect.Value) {
 	for _, i := range syntaxFields(v.Type()) {
-		walkValue(v.Field(i), visit)
+		w.value(v.Field(i))
 	}
 }

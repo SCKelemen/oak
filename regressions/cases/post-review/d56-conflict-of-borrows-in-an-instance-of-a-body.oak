@@ -1,0 +1,24 @@
+// An instance of a generic function that reads the body it is declared
+// in is a function of that body (docs/spec/20-types.md section 11.2),
+// and is borrow-checked as one: `torn` calls `known`, which the body
+// declares before it, so its instance at `u32` stands in the body, and
+// its store to an array under a live span of it is refused (OAK-B0102).
+// The twin of `d56-conflict-of-borrows-in-a-template-nothing-instantiates`:
+// the declaration that is not checked is the template's, never an
+// instance's, wherever the instance stands.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// frontend: reject OAK-B0102
+f: (x: u32): u32 {
+  known: (w: u32): u32 = w
+  torn[T]: (v: T): T {
+    seen: u32 = known(u32(1))
+    a: [2]u32 = [2]u32{ seen, u32(2) }
+    s: [*]u32 = span(&a)
+    a[0] = u32(3)
+    s[1] == u32(2) ? v | v
+  }
+  torn(x)
+}
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

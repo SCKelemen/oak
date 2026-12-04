@@ -1,0 +1,27 @@
+// A field of a record, an element of an array and an element of a view of
+// a list are initializers like any other: each holds the value of its
+// expression (docs/spec/60-effects-allocation.md section 10a), and an
+// operator wraps in the width of its own operands (docs/spec/20-types.md
+// section 11.1). Found after the review: the C backend wrote a `u128`
+// field or element, and a comparison at `u128`, as a C constant
+// expression, in which a narrower operation is made in `int`: the field
+// was 300, the comparison false, and the elements 510 and the largest
+// `u128`.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/table/rows/r1316.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided holds
+P: type = struct { x: u128, ok: Bool }
+
+p: P = P { x: u128(u8(200) + u8(100)), ok: u128(u16(65535) + u16(1)) == u128(0) }
+t: [2]u128 = [u128(u8(255) * u8(2)), 1]
+v: []u128 = [u128(-u8(2)), 0]
+
+holds: theorem () { p.x == u128(44) && p.ok && t[0] == u128(254) }
+
+main: (): i32 {
+  (p.x == u128(44) ? i32(20) | i32(0)) + (p.ok ? i32(10) | i32(0)) + (t[0] == u128(254) ? i32(8) | i32(0)) + (v[0] == u128(254) ? i32(4) | i32(0))
+}

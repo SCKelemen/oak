@@ -2872,7 +2872,10 @@ canonical rewrites (`compiler/canonical.go`, `canonical_integer.go`)
 change the tree after the check, and only by putting an operand the
 checker typed in the place of an operator whose checked type is the
 operand's (`x + 0` becomes `x`, `b == true` becomes `b`); every node left
-keeps the type the checker gave it. The operator-definition rewrite
+keeps the type the checker gave it. An integer operand is put there only
+where it owns that type: one that has it from the zero or the one beside
+it, as the literal of `u64(0) + 4294967295` has, stays under its
+operator (`90-backend.md`, the table of source rules). The operator-definition rewrite
 replaces an infix node with a new invocation, which has no entry, over
 the operands, which keep theirs. The native lane's own rewrites copy
 before they change anything. *Independence.* The lowering has always read
@@ -8852,6 +8855,33 @@ is left, and they are not bounded as a whole. The allowance of the path
 walks (`trapWorkLimit`) still counts the nodes it is handed and not the
 ones it builds. On the standard library no verdict moved and the object
 is the same bytes. The verdict cache's namespace moved (32).
+
+**Leaves at one offset (2026-12-04).** The payloads of a union's variants
+share their bytes, so the leaves of a by-reference record may stand at one
+offset, each under its tag. Where a caller hands such a record on to a
+callee, the verifier built the callee's parameter from one leaf for each
+offset, the last the layout named: for `Both: i64` beside a record whose
+first field is an `i64`, the callee's `Both` was the record's field under
+the record's tag, which is zero where the value is a `Both`. The unit of a
+function that hands a sum type on (`same: (a: Rel, b: Rel): Bool =
+derive.equal` calls the derived function) was refused with a
+counterexample the machine code does not have; where the widths differed
+it was left trusted. The callee's leaf is now the bytes the record holds
+there (`leafBytes`): every leaf of the caller's that stands in the range,
+under its guards, a wider one's bytes there and narrower ones placed, as a
+load reads them. A load of a range inside a leaf, which was outside the
+subset ("a load from a record argument cutting through a field"), is the
+leaf's bytes there: a derived function reads a `u8` payload where an `i64`
+of another variant stands. A range that cuts through a leaf, and a
+callee's leaf where none of the caller's starts, fail closed as before.
+The model is the one a load had: a leaf is zero where its tag does not
+hold. Pinned: `asm/shared_offset_leaves_test.go`,
+`compiler/e2e_native_shared_offset_test.go`. On the standard library four
+units that were trusted for a load inside a field are proven
+(`varint_ok`, `varint_value`, `varint_signed_ok`, `varint_signed_value`),
+no other verdict moved, and the object is 144 bytes smaller (458,984),
+the proven units taking their optimized bodies. The verdict cache's
+namespace moved (33).
 
 **The verified profile (2026-09-14).** `oak build --verified` holds a
 program to the verified native profile: every body the program reaches is

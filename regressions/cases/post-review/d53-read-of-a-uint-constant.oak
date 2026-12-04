@@ -1,0 +1,18 @@
+// The width of `uint` is the target's. A binding of it that holds a
+// literal builds, and so does an operator over values of it, which the
+// checker records at the target's width. A value of the type that is read
+// from an earlier binding keeps the type's own name, for which the
+// compiled lanes have no constant (docs/spec/90-backend.md section 5b):
+// they refuse the binding (OAK-T0501). Found after the review: `oak vet`
+// accepted the program, and the build stopped in the C compiler (`use of
+// undeclared identifier 'uint'`). What `uint` lowers to is not settled.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/first-look/g5.oak
+// frontend: reject OAK-T0501
+first: uint = 30
+second: uint = first
+
+main: (): i32 {
+  second == 30 ? 42 | 1
+}

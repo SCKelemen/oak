@@ -1,0 +1,35 @@
+// The length of the zero payload at First[[2]u8, [4]u8], an array of four, in
+// the initializer of a binding of the package. A command that generates no
+// code runs the initializer when it loads the program, and the compiled lanes
+// refuse a call there (OAK-T0501, docs/spec/60-effects-allocation.md section
+// 10a), so the binding has the value `oak prove` computes: 4, the length the
+// checker types the binder with. Found after the review: `oak prove` decided
+// that the binding is 2, the length of the array the declaration's order
+// gives.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, A15
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/zero/length-in-an-initializer.oak
+// frontend: reject OAK-T0501
+// prove: decided|proved|open folded_is_four
+// prove: decided|proved|open agree
+// prove: refuted|open folded_is_two
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+count: (r: First[[2]u8, [4]u8]): u32 = r ?
+  | .Swap(s) => len(s)
+  | .Both(b) => u32(0)
+
+probe: (): u32 {
+  r: First[[2]u8, [4]u8]
+  count(r)
+}
+
+n: u32 = probe()
+
+folded_is_four: theorem () { n == u32(4) }
+folded_is_two: theorem () { n == u32(2) }
+agree: theorem () { n == probe() }
+
+main: (): i32 = n == u32(4) ? 42 | 1

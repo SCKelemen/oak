@@ -1,0 +1,28 @@
+// A minus is total in the type of its operand (docs/spec/20-types.md
+// section 11.1), and literals alone take that type from where they stand
+// (docs/spec/25-type-inference.md section 3a): `-(3 - 2)` beside a `u8`
+// is 255, and `-(-127 - 1)` beside an `i8` is -128. Found after the
+// review: the C backend folded the operand and left the minus to the C
+// compiler, which negates in `int` and keeps -1 and 128, so both
+// comparisons were false in the built program and true on the native
+// lane, and `oak prove` decided both theorems.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f5-minus-over-literals-compared.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided above_zero
+// prove: decided below_zero
+above: (): Bool = -(3 - 2) > u8(0)
+
+below: (): Bool = -(-127 - 1) < i8(0)
+
+above_zero: theorem () { above() }
+
+below_zero: theorem () { below() }
+
+main: (): i32 {
+  (above() ? 40 | 0) + (below() ? 2 | 0)
+}

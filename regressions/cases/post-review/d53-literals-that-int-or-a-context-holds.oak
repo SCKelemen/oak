@@ -1,0 +1,33 @@
+// The range rule for a literal without context refuses nothing that `int`
+// holds or that a context types (docs/spec/25-type-inference.md section
+// 3a). The least `int` is one constant, `-2147483648`, though 2147483648
+// is no `int`. The argument of a constructor is read once without a
+// context and then at the constructed type, and is held to that type
+// alone: `i64(-5000000000)`, `u64(4294967295 + 1)`. A typed operand types
+// the literal beside it. Written with the rule, so that it stays as
+// narrow as it is.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided holds
+least: (): Bool = -2147483648 < 0
+
+bound: (): Bool {
+  y := -2147483648
+  y < 0
+}
+
+negated: (): Bool = i64(-5000000000) < i64(0)
+
+sum: (): Bool = u64(4294967295 + 1) > u64(4294967295)
+
+peer: (x: u64): Bool = x > 4294967295 && 4294967295 < x
+
+holds: theorem () { least() && bound() && negated() && sum() && peer(u64(4294967296)) }
+
+main: (): i32 {
+  (least() ? 20 | 0) + (bound() ? 10 | 0) + (negated() ? 8 | 0) + (sum() ? 2 | 0) + (peer(u64(4294967296)) ? 2 | 0)
+}

@@ -1,0 +1,17 @@
+// An element of a constant array is evaluated like any other initializer
+// (docs/spec/60-effects-allocation.md section 10a), and a remainder by
+// zero has no value: it traps where a program evaluates it
+// (docs/spec/20-types.md section 11.1). The compiled lanes refuse the
+// binding that holds the element (OAK-T0501). Found after the review:
+// `oak vet` accepted the program and every build refused it
+// (docs/spec/90-backend.md section 5b).
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/first-look/f2.oak
+// frontend: reject OAK-T0501
+zero: u8 = 0
+table: [3]u8 = [1, u8(7) % zero, 3]
+
+main: (): i32 {
+  i32(table[0]) + i32(table[1]) + i32(table[2])
+}

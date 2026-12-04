@@ -1,0 +1,31 @@
+// In Rel[u32, P] the payload of Swap is the record P. Found after the review:
+// the instance was laid out with the argument the declaration's order gives, a
+// u32, and the build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/composite/u32-record.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+P: type = struct { x: u8, y: u8 }
+
+get: (r: Rel[u32, P]): u32 = r ?
+  | .Both(b) => u32(b.x)
+  | .Swap(s) => u32(s.x) * u32(256) + u32(s.y)
+
+probe: (): i32 {
+  r: Rel[u32, P] = .Swap(P { x: 2, y: 7 })
+  get(r) == u32(519) ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

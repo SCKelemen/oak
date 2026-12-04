@@ -1,0 +1,29 @@
+// derive.equal and derive.hash of an instance whose payloads the results move:
+// the functions are written from the payload the arm binds. Found after the
+// review: `derive` instantiated the payload in the declaration's order, and
+// the program was refused for code the compiler wrote ("expected Two[u8, u64],
+// got Two[u64, u8]").
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/derived-functions.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Two[X, Y]: type = struct { x: X, y: Y }
+
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+  | Pair: Two[A, B] => Rel[B, A]
+
+same: (a: Rel[u8, u64], b: Rel[u8, u64]): Bool = derive.equal
+hash: (e: Rel[u8, u64]): u64 = derive.hash
+
+main: (): i32 {
+  a: Rel[u8, u64] = .Pair(Two { x: 300, y: 7 })
+  b: Rel[u8, u64] = .Pair(Two { x: 44, y: 7 })
+  c: Rel[u8, u64] = .Pair(Two { x: 300, y: 7 })
+  s: Rel[u8, u64] = .Swap(300)
+  u: Rel[u8, u64] = .Swap(44)
+  (same(a, c) && !same(a, b) && !same(s, u) && same(s, s) && hash(s) != hash(u) && hash(a) == hash(c)) ? 42 | 1
+}

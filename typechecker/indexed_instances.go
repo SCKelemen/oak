@@ -406,19 +406,31 @@ func (tc *TypeChecker) includedVariants(sum string, instance Type) []string {
 // declared payload under the equations of the variant's result
 // (docs/spec/30-adts-patterns.md section 9), and the one the instance is
 // laid out with, the declared payload under the instance's arguments in
-// the declaration's order (docs/spec/30-adts-patterns.md section 1a).
-// They are one type wherever a result names each parameter at its own
-// place, and may differ where it names one at another place:
+// the order the variant takes them (payload_arguments.go,
+// docs/spec/90-backend.md section 5c).
+//
+// The order is read off the result, so the two are one type for every
+// parameter the result binds, where the result names it at its own place
+// and where it names it at another:
 //
 //	Rel[A, B]: type =
 //	  | Both: B => Rel[A, B]
 //	  | Swap: A => Rel[B, A]
 //
-// At Rel[u8, i64] the payload of Swap is an i64 by its result and a u8 by
-// the arguments. The compiled lanes stored the i64 in the u8. The
-// interpreter holds a payload as a value and has no layout, so `oak
-// prove` and a session keep the program (docs/spec/90-backend.md section
-// 5b).
+// At Rel[u8, i64] the payload of Swap is an i64 by its result, and the
+// instance is laid out with an i64. It was laid out with the u8 the
+// arguments give in the declaration's order, and this check refused the
+// instance.
+//
+// What is left is a payload that names a parameter its result does not
+// bind (`Twice: B => Rel[A, A]`). The equations give that payload no type
+// at an instance, so no construction of the variant is typed, and a
+// compiled lane has nothing to lay it out with but the argument at the
+// parameter's own place. The instance is refused for the compiled lanes;
+// `oak prove` and a session keep the program (docs/spec/90-backend.md
+// section 5b). A difference at a parameter the result does bind would be
+// a defect of the compiler, and is reported as one type against another,
+// as it was.
 func (tc *TypeChecker) checkIndexedPayloads() {
 	if !tc.CompiledLaneChecks() || len(tc.indexed.arguments) == 0 {
 		return
@@ -440,10 +452,6 @@ func (tc *TypeChecker) checkIndexedPayloads() {
 			if len(args) != len(declaration.TypeParams) {
 				continue
 			}
-			positional := make(map[string]Type, len(args))
-			for i, parameter := range declaration.TypeParams {
-				positional[parameter] = args[i]
-			}
 			reported := false
 			tc.inPackageScope(func() {
 				for _, variant := range declaration.Variants {
@@ -454,14 +462,25 @@ func (tc *TypeChecker) checkIndexedPayloads() {
 					if !reachable {
 						continue
 					}
+					taken, _ := tc.payloadArguments(declaration, variant, args)
+					laidOut := make(map[string]Type, len(taken))
+					for i, parameter := range declaration.TypeParams {
+						laidOut[parameter] = taken[i]
+					}
 					byResult := tc.instantiatedVariantPayload(name, variant, bindings)
-					byArguments := tc.instantiatedVariantPayload(name, variant, positional)
+					byLayout := tc.instantiatedVariantPayload(name, variant, laidOut)
 					// A payload neither reading gives a type is not one a
 					// construction or an arm can use.
-					if byResult == nil || byArguments == nil || latticeAtomIdentical(byResult, byArguments) {
+					if byResult == nil || byLayout == nil || latticeAtomIdentical(byResult, byLayout) {
 						continue
 					}
-					tc.reportIndexedPayload(symbol, template, variant, &GenericType{Name: name, TypeArgs: args}, byResult, byArguments)
+					unbound := ""
+					for _, parameter := range declaration.TypeParams {
+						if _, bound := bindings[parameter]; !bound && unbound == "" && typeSyntaxNames(variant.PayloadType, parameter) {
+							unbound = parameter
+						}
+					}
+					tc.reportIndexedPayload(symbol, template, variant, &GenericType{Name: name, TypeArgs: args}, byResult, byLayout, unbound)
 					reported = true
 					return
 				}
@@ -473,10 +492,32 @@ func (tc *TypeChecker) checkIndexedPayloads() {
 	}
 }
 
+// typeSyntaxNames reports a type expression that names the identifier.
+func typeSyntaxNames(expr ast.Expression, name string) bool {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		return e.Value == name
+	case *ast.IndexExpression:
+		return typeSyntaxNames(e.Left, name) || typeSyntaxNames(e.Index, name)
+	case *ast.InfixExpression:
+		return typeSyntaxNames(e.Left, name) || typeSyntaxNames(e.Right, name)
+	case *ast.FunctionTypeExpression:
+		for _, parameter := range e.Parameters {
+			if typeSyntaxNames(parameter, name) {
+				return true
+			}
+		}
+		return typeSyntaxNames(e.Return, name)
+	}
+	return false
+}
+
 // reportIndexedPayload reports one instance checkIndexedPayloads refuses,
 // where the program first wrote it, or at the variant when no application
-// of the program names it.
-func (tc *TypeChecker) reportIndexedPayload(symbol string, template *ast.ADTType, variant *object.ADTVariantDef, instance Type, byResult, byArguments Type) {
+// of the program names it. unbound is the parameter of the payload that
+// the variant's result does not bind, or "" for a difference that no
+// declaration accounts for.
+func (tc *TypeChecker) reportIndexedPayload(symbol string, template *ast.ADTType, variant *object.ADTVariantDef, instance Type, byResult, byLayout Type, unbound string) {
 	var at ast.Node
 	if written := tc.indexed.written[symbol]; written != nil {
 		at = written
@@ -488,16 +529,22 @@ func (tc *TypeChecker) reportIndexedPayload(symbol string, template *ast.ADTType
 		}
 	}
 	spelled := tc.SourceSpelling(instance)
+	result := variantResultString(tc.adtTypes[template.Name.Value], variant)
 	title := fmt.Sprintf("%s: the payload of %s is %s by its result %s and %s by the arguments of %s; a compiled lane lays out one payload for a variant (docs/spec/90-backend.md section 5b)",
-		spelled, variant.Name, tc.SourceSpelling(byResult), variantResultString(tc.adtTypes[template.Name.Value], variant), tc.SourceSpelling(byArguments), spelled)
+		spelled, variant.Name, tc.SourceSpelling(byResult), result, tc.SourceSpelling(byLayout), spelled)
 	d := diagnostic.NewDiagnosticFromNodeWithCode(at, "typechecker", CodeIndexedPayloadLayout, title)
 	for _, earlier := range tc.Diagnostics() {
 		if earlier.Code == CodeIndexedPayloadLayout && earlier.Title == d.Title {
 			return
 		}
 	}
-	d.AddNote(fmt.Sprintf("a construction and an arm of %s are typed by the equations of its result (docs/spec/30-adts-patterns.md section 9); the instance is laid out with the payload its arguments give in the declaration's order", variant.Name))
-	d.AddHelp("write the result with each parameter at its own place, or give the payload a type that names no parameter the result moves")
+	if unbound != "" {
+		d.AddNote(fmt.Sprintf("a construction and an arm of %s are typed by the equations of its result (docs/spec/30-adts-patterns.md section 9), and %s does not name %s: the payload has no type at an instance, and no construction of %s is typed. An instance is laid out with the payloads those equations give, and here they give none",
+			variant.Name, result, unbound, variant.Name))
+		d.AddHelp(fmt.Sprintf("name %s in the result of %s, or give the payload a type that names only parameters the result names", unbound, variant.Name))
+	} else {
+		d.AddNote(fmt.Sprintf("a construction and an arm of %s are typed by the equations of its result (docs/spec/30-adts-patterns.md section 9), and the instance is laid out with the payload they give (docs/spec/90-backend.md section 5c): the two differ here, which is a defect of the compiler", variant.Name))
+	}
 	tc.noteCompiledLaneRefusal(d)
 	tc.diagnostics.AddDiagnostic(d)
 }

@@ -306,7 +306,25 @@ var inlineShapeWork atomic.Uint64
 // sits in no call cycle) and contains no while statement. Together with a
 // size bound this is the shape the backend emits as a forced-inline helper,
 // so composing small named operations costs nothing at any optimization level.
+//
+// fn is a function of the checked program. A template its body declares is
+// no part of its shape (templateOfBody): the loop of a generic function
+// that nothing instantiates kept the function around it from being a
+// helper, where the same generic function at package level did not.
 func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
+	return inlineHelperShape(fn, functions, walkSyntax)
+}
+
+// DeclaredHelperShape is InlineHelperShape for a function of a program no
+// checker has specialized, which the source inliner asks before it copies
+// the function's body into a caller (compiler/inline.go). What is copied
+// is the body as it is declared, the templates it declares among the rest,
+// so the judgment is of all of it.
+func DeclaredHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
+	return inlineHelperShape(fn, functions, walkDeclared)
+}
+
+func inlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, walk func(ast.Node, func(ast.Node) bool)) bool {
 	if fn == nil || fn.Body == nil {
 		return false
 	}
@@ -315,7 +333,7 @@ func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.Func
 			return false
 		}
 	}
-	if bodyHasLoopOrIndirectCall(fn) {
+	if bodyHasLoopOrIndirectCall(fn, walk) {
 		return false
 	}
 	return len(collectCallEdges(fn, functions)) == 0
@@ -323,8 +341,10 @@ func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.Func
 
 // bodyHasLoopOrIndirectCall reports whether fn's body contains a while loop
 // or invokes a method, function literal, or function value (anything other
-// than a direct identifier call or field accessor).
-func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
+// than a direct identifier call or field accessor). walk is the walk of the
+// body: walkSyntax for the checked program, walkDeclared for a program no
+// checker has specialized.
+func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement, walk func(ast.Node, func(ast.Node) bool)) bool {
 	found := false
 	var localBuf [8]string
 	locals := localBuf[:0]
@@ -353,7 +373,7 @@ func bodyHasLoopOrIndirectCall(fn *ast.FunctionStatement) bool {
 		}
 	}
 	var visited uint64
-	walkSyntax(fn.Body, func(node ast.Node) bool {
+	walk(fn.Body, func(node ast.Node) bool {
 		if found {
 			return false
 		}
@@ -1346,7 +1366,10 @@ func buildCallGraph(program *ast.Program, tc *typechecker.TypeChecker) *callGrap
 			switch n := node.(type) {
 			case *ast.BlockStatement:
 				for _, stmt := range n.Statements {
-					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
+					// A template declared in the block is no function of
+					// it and no node of the graph: its instances are
+					// (templateOfBody).
+					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil && !templateOfBody(fnStmt) {
 						key := fmt.Sprintf("%s::%s@%d:%d", enclosing, fnStmt.Name.Value, fnStmt.Token.Line, fnStmt.Token.Column)
 						if _, seen := g.functions[key]; !seen {
 							g.order = append(g.order, key)
@@ -1367,6 +1390,13 @@ func buildCallGraph(program *ast.Program, tc *typechecker.TypeChecker) *callGrap
 				cur := scope
 				for _, stmt := range n.Statements {
 					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
+						if templateOfBody(fnStmt) {
+							// The name is in scope and names no function:
+							// the checker has made every call of it a call
+							// of an instance.
+							cur = &nameScope{name: fnStmt.Name.Value, outer: cur}
+							continue
+						}
 						cur = &nameScope{name: fnStmt.Name.Value, nestedKey: g.nestedKey[fnStmt], outer: cur}
 						g.nestedScope[fnStmt] = cur
 						if fnStmt.Body != nil {
@@ -1510,7 +1540,10 @@ func (g *callGraph) collectValueTargets(program *ast.Program) {
 				for _, stmt := range n.Statements {
 					if fnStmt, ok := stmt.(*ast.FunctionStatement); ok && fnStmt.Name != nil {
 						cur = &nameScope{name: fnStmt.Name.Value, nestedKey: g.nestedKey[fnStmt], outer: cur}
-						if fnStmt.Body != nil {
+						// A function named as a value in a template
+						// declared here is named by no lane: an instance
+						// names it, where there is one (templateOfBody).
+						if fnStmt.Body != nil && !templateOfBody(fnStmt) {
 							walk(fnStmt.Body, pushParams(cur, fnStmt.Receiver, fnStmt.Parameters))
 						}
 						continue

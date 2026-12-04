@@ -1,0 +1,45 @@
+// A generic function may name a generic sum type at its own type
+// parameter, in its signature and in its body: `Opt[T]` there is no
+// application of the sum type, and each instance names its own
+// (docs/spec/20-types.md section 11.2). `first` takes an `Opt[T]` and
+// holds one in a local, is instantiated at `u32` and at `u8`, and the
+// program exits 42; `unused` is never instantiated. Found after the
+// review: the layout check that every application of a generic sum has
+// an instance skipped a generic function of the package and read one
+// declared in a body, so `oak vet` and every build refused the program
+// (OAK-R0305, `generic sum Opt[T] cannot be instantiated for code
+// generation`) for `unused` as for `first`, where both build at package
+// level and `oak prove` decided a theorem of the refused program.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/sum-parameter.body.twice.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+// prove: refuted|open adds_one
+Opt[A]: type =
+  | Some: A
+  | None
+
+f: (x: u32): u32 {
+  unused[X]: (e: Opt[X]): i32 = i32(93)
+  first[T]: (v: T, o: Opt[T]): T {
+    kept: Opt[T] = o
+    kept ?
+      | .Some(w) => w
+      | .None => v
+  }
+  wide: Opt[u32] = .Some(x)
+  a: u32 = first(x, wide)
+  small: u8 = u8(7)
+  narrow: Opt[u8] = .Some(small)
+  b: u8 = first(small, narrow)
+  a + u32(b) - u32(7)
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+adds_one: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

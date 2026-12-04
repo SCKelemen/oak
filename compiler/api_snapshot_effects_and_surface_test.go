@@ -364,6 +364,29 @@ func TestAPISnapshotPublicStructABIFieldTypes(t *testing.T) {
 			wantLP64:  "size=20;align=4;packed=false;declared-align=0;f@0:16;n@16:4",
 			wantILP32: "size=20;align=4;packed=false;declared-align=0;f@0:16;n@16:4",
 		},
+		// An instance of an indexed sum type holds, for each variant, the
+		// payload under the arguments in the order the variant's result
+		// names the parameters (docs/spec/90-backend.md section 5c). In
+		// Rel[i64, u8] both payloads are a u8; in the declaration's
+		// order Swap held an i64 and the field was 16 bytes.
+		{
+			name:      "an instance whose result moves a parameter to the narrower argument",
+			source:    "pub Rel[A, B]: type =\n  | Both: B => Rel[A, B]\n  | Swap: A => Rel[B, A]\npub S: type = struct { f: Rel[i64, u8], n: u32 }",
+			wantLP64:  "size=12;align=4;packed=false;declared-align=0;f@0:8;n@8:4",
+			wantILP32: "size=12;align=4;packed=false;declared-align=0;f@0:8;n@8:4",
+		},
+		{
+			name:      "an instance whose result moves a parameter to the wider argument",
+			source:    "pub Rel[A, B]: type =\n  | Both: B => Rel[A, B]\n  | Swap: A => Rel[B, A]\npub S: type = struct { f: Rel[u8, i64], n: u32 }",
+			wantLP64:  "size=24;align=8;packed=false;declared-align=0;f@0:16;n@16:4",
+			wantILP32: "size=24;align=8;packed=false;declared-align=0;f@0:16;n@16:4",
+		},
+		{
+			name:      "an instance with one variant, whose payload is the second argument",
+			source:    "pub One[A, B]: type =\n  | Swap: A => One[B, A]\npub S: type = struct { f: One[[1]u8, [64]u8], n: u32 }",
+			wantLP64:  "size=72;align=4;packed=false;declared-align=0;f@0:68;n@68:4",
+			wantILP32: "size=72;align=4;packed=false;declared-align=0;f@0:68;n@68:4",
+		},
 	}
 
 	for _, tc := range tests {

@@ -1,0 +1,21 @@
+// A `&`, `|` or `^` of literals takes its type from its position, and its
+// value is a literal of that type: 8 and 15 here, at `uint` and `uptr`,
+// whose bindings hold literals (docs/spec/90-backend.md section 5b), and
+// 4660 in an array of `u16`. The program built before the compiler
+// evaluated every initializer, with the operator left to the C compiler,
+// and builds now with the value written as a literal
+// (docs/spec/90-backend.md section 8a): the case holds that the refusal
+// of a `uint` read from an earlier binding does not reach it.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/table/rows/r1841.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+a: uint = 12 & 10
+b: uptr = 12 | 3
+t: [2]u16 = [65535 & 4660, 1 | 2]
+
+main: (): i32 {
+  (a == 8 ? i32(20) | i32(0)) + (b == 15 ? i32(10) | i32(0)) + (t[0] == u16(4660) ? i32(8) | i32(0)) + (t[1] == u16(3) ? i32(4) | i32(0))
+}

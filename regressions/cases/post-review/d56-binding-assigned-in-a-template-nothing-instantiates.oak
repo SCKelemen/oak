@@ -1,0 +1,38 @@
+// A binding of the package that no code assigns is a constant: a loop it
+// bounds has a bound (docs/spec/85-discipline.md section 3), the C
+// backend emits it as one (docs/spec/90-backend.md section 8a), and a
+// theorem that reads it is decided. A generic function that nothing
+// instantiates assigns nothing (docs/spec/20-types.md section 11.2):
+// `unused` stores to `limit`, `f` counts to `limit`, and the program
+// exits 42. Found after the review: the declaration was read for its
+// stores by the discipline analysis, by the C backend and by the
+// provers' question of which bindings vary, so both provers left every
+// theorem about `f` open, where they decide it with `unused` at package
+// level.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/global-store.body.never.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+// prove: refuted|open adds_one
+limit: u32 = 3
+
+f: (x: u32): u32 {
+  unused[T]: (v: T): T {
+    limit = u32(5)
+    v
+  }
+  i: u32 = 0
+  while i < limit {
+    i = i + u32(1)
+  }
+  x + i - u32(3)
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+adds_one: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))
