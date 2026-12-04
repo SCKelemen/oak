@@ -354,6 +354,7 @@ cases/post-review/d55-payload-first-value-a-u8-lacks.oak	built	30	e3b0c44298
 cases/post-review/d55-payload-first-value-an-i32-lacks.oak	built	30	e3b0c44298
 cases/post-review/d55-payload-in-a-field.oak	built	30	e3b0c44298
 cases/post-review/d55-payload-in-a-generic-function.oak	built	30	e3b0c44298
+cases/post-review/d55-payload-in-a-generic-record.oak	built	30	e3b0c44298
 cases/post-review/d55-payload-in-another-sum.oak	built	30	e3b0c44298
 cases/post-review/d55-payload-instance-of-the-parameter.oak	built	30	e3b0c44298
 cases/post-review/d55-payload-instance-where-the-order-gives-a-u8.oak	built	30	e3b0c44298
