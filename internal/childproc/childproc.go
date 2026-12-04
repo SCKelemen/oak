@@ -460,6 +460,7 @@ func (s *supervisor) makeScratch(pattern string, create func() (string, error)) 
 	testPoint(PointMaking, pattern)
 	path, err := create()
 	if err != nil {
+		testPoint(PointUnmade, pattern)
 		return "", nil, err
 	}
 	testPoint(PointMade, path)
@@ -475,6 +476,9 @@ const (
 	// PointMade is where a scratch path has been made; it comes with the
 	// path.
 	PointMade = "made"
+	// PointUnmade is where a scratch path could not be made; it comes
+	// with the pattern.
+	PointUnmade = "unmade"
 	// PointLocking is where the supervisor's lock is about to be taken
 	// for a scratch path; it comes with the pattern.
 	PointLocking = "locking"
