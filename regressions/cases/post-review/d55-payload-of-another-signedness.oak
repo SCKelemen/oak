@@ -1,10 +1,10 @@
-// In Rel[u8, i8] the payload of Swap is an i8, and -1 is read back as -1.
+// In Rel[i8, u8] the payload of Swap is a u8, and 255 is read back as 255.
 // Found after the review: the instance was laid out with the argument the
-// declaration's order gives, a u8 of the same width, so the built program read
-// 255 and the C compiler printed nothing.
+// declaration's order gives, an i8 of the same width, so the built program
+// read -1 and the C compiler printed nothing.
 // finding: library-language-requests-2026-11 D55
 // roadmap: A12, A13
-// probe: fixes/probes/batch10/indexed-instance-layout/programs/scalar/u8-i8-negative.oak
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/scalar/i8-u8-above-an-i8.oak
 // frontend: accept
 // build: exit 30
 // sanitize: clean
@@ -15,13 +15,13 @@ Rel[A, B]: type =
   | Both: B => Rel[A, B]
   | Swap: A => Rel[B, A]
 
-get: (r: Rel[u8, i8]): i64 = r ?
+get: (r: Rel[i8, u8]): i64 = r ?
   | .Both(b) => i64(b)
   | .Swap(s) => i64(s)
 
 probe: (): i32 {
-  r: Rel[u8, i8] = .Swap(-1)
-  get(r) == -1 ? 30 | 44
+  r: Rel[i8, u8] = .Swap(255)
+  get(r) == 255 ? 30 | 44
 }
 
 holds: theorem () { probe() == 30 }
