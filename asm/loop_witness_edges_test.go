@@ -1,6 +1,7 @@
 package asm
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -89,21 +90,29 @@ func TestLoopWitnessEdgesHoldTheTypesEdgesAndTheBodysConstants(t *testing.T) {
 }
 
 // The constants are the body's and its callees', folded where they are
-// expressions of literals, the ones nearest zero first, and bounded.
-func TestWitnessConstantsAreFoldedAndBounded(t *testing.T) {
+// expressions of literals. The ones a comparison reads come first,
+// whatever their size, then the others nearest zero; what the limit
+// leaves out is counted, and a witnessed unit's line says it.
+func TestWitnessConstantsDrawTheComparedOnesFirst(t *testing.T) {
 	spec, err := parseSignatureWithBody(`f: (a: i32) -> i32 = {
-  a + (3 - 7) + -9 + 100 * 3 + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12
+  a > 70000 ? a + (3 - 7) + -9 + 100 * 3 + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 | 0
 }`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	callee, err := parseSignatureWithBody("g: (a: i32) -> i32 = a - 40000")
+	callee, err := parseSignatureWithBody("g: (a: i32) -> i32 = a == (0 - 40000) ? 1 | a - 50000")
 	if err != nil {
 		t.Fatal(err)
 	}
-	constants := witnessConstants(&Function{Callees: map[string]*ast.FunctionStatement{"g": callee}}, spec)
+	fn := &Function{Callees: map[string]*ast.FunctionStatement{"g": callee}}
+	constants, dropped := witnessConstants(fn, spec)
 	if len(constants) != witnessConstantLimit {
 		t.Fatalf("%d constants, want %d: %v", len(constants), witnessConstantLimit, constants)
+	}
+	// The compared ones lead: the callee's folded -40000 and the body's
+	// 70000, nearest zero first; then the small ones.
+	if constants[0] != -40000 || constants[1] != 70000 {
+		t.Errorf("the compared constants do not lead: %v", constants)
 	}
 	has := func(v int64) bool {
 		for _, c := range constants {
@@ -113,13 +122,21 @@ func TestWitnessConstantsAreFoldedAndBounded(t *testing.T) {
 		}
 		return false
 	}
-	// -4 is the folded difference; 3 and 7 are its literals.
-	for _, want := range []int64{1, 2, 3, -4, 4} {
+	for _, want := range []int64{0, 1, 2, 3, -4, 4} {
 		if !has(want) {
 			t.Errorf("the constants lack %d: %v", want, constants)
 		}
 	}
-	if has(40000) || has(300) {
-		t.Errorf("a constant far from zero is kept before the near ones: %v", constants)
+	if has(50000) || has(300) {
+		t.Errorf("a constant far from zero that nothing compares is kept before the near ones: %v", constants)
+	}
+	if dropped == 0 {
+		t.Errorf("no constant is counted as left out: %v", constants)
+	}
+	if note := witnessConstantsNote(fn, spec); note != fmt.Sprintf("; %d constants of the body were not drawn", dropped) {
+		t.Errorf("the note is %q for %d constants left out", note, dropped)
+	}
+	if note := witnessConstantsNote(&Function{}, callee); note != "" {
+		t.Errorf("a body all of whose constants are drawn has the note %q", note)
 	}
 }

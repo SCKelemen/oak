@@ -8950,15 +8950,24 @@ was built. After the grid the witness now runs the edges
 the edges of its type (all ones and the value below, the top bit and the
 value below it) and the integer constants of the body and its callees
 (`witnessConstants`: literals, negated ones, and expressions of
-literals folded; the eight nearest zero) with their neighbours, each in
-three inputs of the grid in the parameter's place. They run under a
+literals folded) with their neighbours, each in three inputs of the
+grid in the parameter's place. The constants a comparison or a pattern
+reads are drawn first, whatever their size, since they decide a branch;
+then the others, nearest zero first, up to sixteen in all; where a body
+holds more, its line says how many were not drawn ("; k constants of
+the body were not drawn"). They run under a
 work allowance of their own, so a body that spends the grid's on a few
 inputs still runs them; an input that drives a loop past the unrolling
 budget ends without a verdict, as before. With the lane's fault put
 back, that unit is refused at `a=252, n=1`. "Witness-checked" remains
 agreement on inputs, not proof: what it now says is that the inputs
 reach the type's edges and the body's own constants, one parameter at a
-time. Pinned: `asm/loop_witness_edges_test.go`.
+time. The two witnesses that look for a trap on one side alone
+(`oakTrapsWhereMachineYields`, `machineTrapsWhereOakYields`) still draw
+from the grid, 48 inputs and 6 runs: a unit that traps on the machine
+for a negative or a large input where Oak yields a value, in a body the
+verifier does not otherwise read, is not seen by them. That is the next
+step. Pinned: `asm/loop_witness_edges_test.go`.
 
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is

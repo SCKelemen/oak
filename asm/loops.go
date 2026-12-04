@@ -4193,7 +4193,7 @@ func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[
 			templates = append(templates, grid[at])
 		}
 	}
-	constants := witnessConstants(fn, sig)
+	constants, _ := witnessConstants(fn, sig)
 	var inputs []map[string]uint64
 	seen := map[string]bool{}
 	for _, param := range sig.Parameters {
@@ -4237,13 +4237,17 @@ func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[
 
 // witnessConstantLimit bounds the constants of a body the edge inputs are
 // made from.
-const witnessConstantLimit = 8
+const witnessConstantLimit = 16
 
-// witnessConstants are the integer constants the body and its callees
-// hold: a literal, a negated one, and an expression of literals folded,
-// in the order of their value, the ones nearest zero first.
-func witnessConstants(fn *Function, sig *ast.FunctionStatement) []int64 {
-	found := map[int64]bool{}
+// witnessConstants are the integer constants of the body and its callees
+// the edge inputs are made from: a literal, a negated one, and an
+// expression of literals folded. The ones a comparison or a pattern
+// reads come first, since they decide a branch on a value that may come
+// from a parameter, in the order of their value, nearest zero first;
+// then the others the same way, while the limit has room. dropped is how
+// many the limit left out, which a witnessed unit's line says.
+func witnessConstants(fn *Function, sig *ast.FunctionStatement) (constants []int64, dropped int) {
+	deciding, other := map[int64]bool{}, map[int64]bool{}
 	var fold func(e ast.Expression) (int64, bool)
 	fold = func(e ast.Expression) (int64, bool) {
 		switch x := e.(type) {
@@ -4274,9 +4278,24 @@ func witnessConstants(fn *Function, sig *ast.FunctionStatement) []int64 {
 			return
 		}
 		walkASTNodes(body, func(n ast.Node) {
+			switch x := n.(type) {
+			case *ast.InfixExpression:
+				switch x.Operator {
+				case "==", "!=", "<", "<=", ">", ">=":
+					for _, side := range []ast.Expression{x.Left, x.Right} {
+						if v, ok := fold(side); ok {
+							deciding[v] = true
+						}
+					}
+				}
+			case *ast.LiteralPattern:
+				if v, ok := fold(x.Value); ok {
+					deciding[v] = true
+				}
+			}
 			if e, isExpr := n.(ast.Expression); isExpr {
 				if v, ok := fold(e); ok {
-					found[v] = true
+					other[v] = true
 				}
 			}
 		})
@@ -4294,26 +4313,43 @@ func witnessConstants(fn *Function, sig *ast.FunctionStatement) []int64 {
 			visit(callee.Body)
 		}
 	}
-	values := make([]int64, 0, len(found))
-	for v := range found {
-		values = append(values, v)
-	}
 	magnitude := func(v int64) uint64 {
 		if v < 0 {
 			return uint64(-v)
 		}
 		return uint64(v)
 	}
-	sort.Slice(values, func(i, j int) bool {
-		if magnitude(values[i]) != magnitude(values[j]) {
-			return magnitude(values[i]) < magnitude(values[j])
+	ordered := func(set map[int64]bool) []int64 {
+		values := make([]int64, 0, len(set))
+		for v := range set {
+			values = append(values, v)
 		}
-		return values[i] < values[j]
-	})
-	if len(values) > witnessConstantLimit {
-		values = values[:witnessConstantLimit]
+		sort.Slice(values, func(i, j int) bool {
+			if magnitude(values[i]) != magnitude(values[j]) {
+				return magnitude(values[i]) < magnitude(values[j])
+			}
+			return values[i] < values[j]
+		})
+		return values
 	}
-	return values
+	for v := range deciding {
+		delete(other, v)
+	}
+	constants = append(ordered(deciding), ordered(other)...)
+	if len(constants) > witnessConstantLimit {
+		dropped = len(constants) - witnessConstantLimit
+		constants = constants[:witnessConstantLimit]
+	}
+	return constants, dropped
+}
+
+// witnessConstantsNote says, in a unit's verdict, that constants of its
+// body were not among the witness inputs.
+func witnessConstantsNote(fn *Function, sig *ast.FunctionStatement) string {
+	if _, dropped := witnessConstants(fn, sig); dropped > 0 {
+		return fmt.Sprintf("; %d constants of the body were not drawn", dropped)
+	}
+	return ""
 }
 
 // sortedNames are an input's names in order.
@@ -4779,7 +4815,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		if checked == 0 {
 			return trusted(reason + ", no completed witness")
 		}
-		return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on %d concrete inputs (evidence, not proof: %s)", fn.Name, checked, reason)}
+		return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on %d concrete inputs%s (evidence, not proof: %s)", fn.Name, checked, witnessConstantsNote(fn, sig), reason)}
 	}
 	reachSymbol := func(k int) *term { return paramTerm(fmt.Sprintf("reach#%d", k+1), 1) }
 	widthOfName := func(name string) int {
@@ -6064,7 +6100,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		}
 		loopsNote = fmt.Sprintf("%d %s coupled inductively", len(oakLoops), shape)
 	}
-	witnessNote := fmt.Sprintf(", %d concrete inputs agree", checked)
+	witnessNote := fmt.Sprintf(", %d concrete inputs agree%s", checked, witnessConstantsNote(fn, sig))
 	if asmTerm == nil {
 		witnessNote = ""
 	}
