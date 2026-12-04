@@ -86,6 +86,9 @@ func TypeNames() []TypeName {
 	}
 }
 
+// BaseCType is the C type the base of the row's declaration is stored as.
+func (t TypeName) BaseCType() string { return t.base }
+
 // The two declarations of the second table.
 const (
 	AsRefinement = "refinement"

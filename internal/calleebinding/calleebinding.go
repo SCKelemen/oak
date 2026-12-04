@@ -330,8 +330,9 @@ func capitalized(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-// refinementBase is the base of the refinement a row declares under a
-// name: a type that is not the name.
+// refinementBase is the base of the refinement a row declares under the
+// spelling's name: a type that is not the name. The twins of the row
+// declare the same type under another name.
 func refinementBase(name string) string {
 	if name == "u16" {
 		return "u32"
@@ -380,7 +381,7 @@ func (r Row) render(n int, nm names) text {
 		// builtin's conversion and a lane that constructs the refinement
 		// give one value where the predicate holds, and a trap tells them
 		// apart where it fails.
-		base := refinementBase(nm.declared)
+		base := refinementBase(s.Name)
 		seed := "30"
 		if r.Kind == RefinementTrap {
 			seed = "3"
@@ -498,9 +499,9 @@ func (r Row) render(n int, nm names) text {
 	case TypeSum:
 		t.shared = append(t.shared, nm.declared+": type = First"+capitalized(nm.declared)+" | Second"+capitalized(nm.declared))
 	case TypeAlias:
-		t.shared = append(t.shared, nm.declared+": type = "+refinementBase(nm.declared))
+		t.shared = append(t.shared, nm.declared+": type = "+refinementBase(s.Name))
 	case Refinement, RefinementTrap:
-		t.shared = append(t.shared, nm.declared+": type = "+refinementBase(nm.declared)+" where value > 5")
+		t.shared = append(t.shared, nm.declared+": type = "+refinementBase(s.Name)+" where value > 5")
 	case Module:
 		t.shared = append(t.shared, "module "+nm.declared+" {\n  pub keep: (v: u32): u32 = v\n}")
 	case TypeParameter:

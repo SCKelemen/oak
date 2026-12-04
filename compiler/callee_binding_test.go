@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/calleebinding"
 	"github.com/SCKelemen/oak/layout"
@@ -19,6 +20,7 @@ import (
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/regressions"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // calleeFacts is what the compiler says of one row of the table of
@@ -34,10 +36,14 @@ type calleeFacts struct {
 	// interpreted is what the interpreter gives for the row: 1, 2, 3, or
 	// what stopped it.
 	interpreted string
-	// emitted says which of the row's two twins the emitted C is, up to
-	// the names: "builtin", "declared", "both" where the two twins are one
-	// program, "neither", or "refused" with the codes.
+	// emitted says which of the row's two twins the function that holds
+	// the call is in the emitted C, up to the names: "builtin",
+	// "declared", "both" where the two twins are one program, "neither",
+	// or "refused" with the phase and the codes.
 	emitted string
+	// failClosed is the first name in the emitted C that the emitter wrote
+	// for something it could not emit, or "".
+	failClosed string
 }
 
 var calleeBindingNames = map[ast.CallBinding]string{
@@ -188,6 +194,64 @@ func cTokens(code string) []string {
 	return tokens
 }
 
+var (
+	// cRefinement is the definition of a refinement in emitted C: its
+	// base's typedef, followed by its guard.
+	cRefinement = regexp.MustCompile(`(?m)^typedef (\w+) (oak_\w+);\nstatic inline (oak_\w+) oak_refine_`)
+	// cRowFunction is the first line of the definition of a function a
+	// row is made of: the row itself, the function that holds the call
+	// where the row calls one, and an instance of it.
+	cRowFunction = regexp.MustCompile(`^(?:OAK_INLINE |OAK_PRIVATE )?(.*\boak_(row|inner|tail)0\w*\(.*\) \{)$`)
+	// cRowBinding is the definition of the binding of the package a row
+	// initializes with its call.
+	cRowBinding = regexp.MustCompile(`^static .*\bg0\b.*=`)
+)
+
+// rowC is the part of emitted C that a row's call stands in: the
+// definition of the function that holds the call, without its linkage,
+// and of the binding of the package the row initializes with it. A
+// refinement is written as its base, which is what its name is in C.
+//
+// The rest of the unit is not compared. A declaration under a builtin's
+// name changes it in ways that are no part of what a call means: the
+// loader brings the library's validator in for a program that spells
+// is_valid_utf8, whatever the name is bound to, and a function whose local
+// or parameter has the name of a builtin it calls is no leaf to the
+// inliner, so it keeps its own linkage and its caller keeps the call
+// (discipline.InlineHelperShape).
+func rowC(code string) string {
+	for _, refinement := range cRefinement.FindAllStringSubmatch(code, -1) {
+		if refinement[2] == refinement[3] {
+			code = regexp.MustCompile(`\b`+regexp.QuoteMeta(refinement[2])+`\b`).ReplaceAllString(code, refinement[1])
+		}
+	}
+	// The function that holds the call: the one the row calls where it
+	// calls one, and the row itself otherwise.
+	functions := map[string]string{}
+	var bindings strings.Builder
+	holder, inside := "", false
+	for _, line := range strings.Split(code, "\n") {
+		switch {
+		case inside:
+			functions[holder] += line + "\n"
+			inside = line != "}"
+		case cRowBinding.MatchString(line):
+			bindings.WriteString(line + "\n")
+		default:
+			if definition := cRowFunction.FindStringSubmatch(line); definition != nil {
+				holder, inside = definition[2], true
+				functions[holder] += definition[1] + "\n"
+			}
+		}
+	}
+	for _, name := range []string{"inner", "tail", "row"} {
+		if text := functions[name]; text != "" {
+			return bindings.String() + text
+		}
+	}
+	return bindings.String()
+}
+
 // sameUpToNames reports whether two C texts are one program up to the
 // names: the same tokens, with one name of the first standing wherever
 // one name of the second does, and a member's name only where a member's
@@ -273,6 +337,7 @@ func factsOfRow(dir string, row calleebinding.Row) calleeFacts {
 		facts.emitted = calleeRefusal(err)
 		return facts
 	}
+	facts.failClosed = codegen.FailClosedName(emitted)
 	builtin, builtinErr := emit(row.Source(calleebinding.BuiltinTwin))
 	declared, declaredErr := emit(row.Source(calleebinding.DeclaredTwin))
 	if dump := os.Getenv("OAK_CALLEE_BINDING_DUMP"); dump != "" {
@@ -282,8 +347,8 @@ func factsOfRow(dir string, row calleebinding.Row) calleeFacts {
 		_ = os.WriteFile(name+".builtin.c", []byte(builtin), 0o644)
 		_ = os.WriteFile(name+".declared.c", []byte(declared), 0o644)
 	}
-	isBuiltin := builtinErr == nil && sameUpToNames(emitted, builtin)
-	isDeclared := declaredErr == nil && sameUpToNames(emitted, declared)
+	isBuiltin := builtinErr == nil && sameUpToNames(rowC(emitted), rowC(builtin))
+	isDeclared := declaredErr == nil && sameUpToNames(rowC(emitted), rowC(declared))
 	switch {
 	case isBuiltin && isDeclared:
 		facts.emitted = "both"
@@ -300,16 +365,75 @@ func factsOfRow(dir string, row calleebinding.Row) calleeFacts {
 	return facts
 }
 
-// TestCalleeBindingFacts writes what the compiler says of every row of the
-// table to the file OAK_CALLEE_BINDING_OUT names, one line a row, and the
-// programs to the directory OAK_CALLEE_BINDING_PROGRAMS names. With
-// OAK_CALLEE_BINDING_ROWS, a regular expression, only the rows whose name
-// matches.
-func TestCalleeBindingFacts(t *testing.T) {
-	out := os.Getenv("OAK_CALLEE_BINDING_OUT")
-	if out == "" {
-		t.Skip("set OAK_CALLEE_BINDING_OUT to a file for the table of rows")
+// eachRow runs ask for the rows numbered below count, a few at a time, and
+// hands each a directory of its own.
+func eachRow(t *testing.T, count int, ask func(i int, dir string)) {
+	t.Helper()
+	var group sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	root := t.TempDir()
+	for i := 0; i < count; i++ {
+		group.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer group.Done()
+			defer func() { <-slots }()
+			dir := filepath.Join(root, fmt.Sprint(i))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Error(err)
+				return
+			}
+			ask(i, dir)
+		}()
 	}
+	group.Wait()
+}
+
+// calleeRowsOutsideTheRule are the rows a defect of another stage keeps
+// from what the rule says, each with the defect. A row that is recorded
+// and holds the rule again fails the test, so that the record goes with
+// the defect.
+var calleeRowsOutsideTheRule = map[string]string{
+	"u32_checked_add/package-fn/statement": "the source inliner expands a helper that returns the shorthand variant `.Ok(12)` of a generic sum into code the checker refuses (OAK-I0001), under any name: `oak vet` accepts the program and every build stops",
+	"u8_checked_u32/package-fn/statement":  "the same defect of the source inliner",
+}
+
+// A call means what the checker bound it to, in the emitted C as in the
+// interpreter (docs/spec/83-modules.md section 3.4, library request D58).
+//
+// Each row of internal/calleebinding calls a name the checker gives a
+// meaning without a declaration, where the program declares something
+// under that name: a local, a parameter, the binder of an arm, a function
+// of the body or of the package, a type, a refinement, a module, a type
+// parameter, a method, a field, a variant. Every spelling the checker
+// knows, under every kind, in the positions a call can stand in. For each
+// row the test asks three stages that do not consult each other: the
+// checker, for what it bound the call to; the interpreter, which `oak
+// prove` and a session evaluate with, for the value; and the C backend,
+// for the function that holds the call, which is compared with the same
+// function of the row's two twins. One twin declares the row's
+// declaration under another name, so its call can only be the builtin's;
+// the other spells the callee that way too, so its call can only be the
+// declaration's.
+//
+// The rule: a row `oak vet` accepts is one the code generator accepts,
+// its C holds no name the emitter writes for what it cannot emit, and the
+// three stages agree, the builtin for a call the checker bound to the
+// builtin and the declaration for a call it bound to the declaration. A
+// row `oak vet` refuses is refused by the code generator in the same
+// phase with the same codes.
+//
+// Before the emitter read the binding, the rows that hold a function in a
+// local, a parameter or the binder of an arm named `int`, `uint`, `ptr`,
+// `uptr` or `string` called that function in the built program, where the
+// checker had typed the call as the builtin's constructor and `oak prove`
+// decided the theorem that says so.
+//
+// OAK_CALLEE_BINDING_OUT names a file to write the rows to, one line a
+// row, which is the table the commands are then run on
+// (OAK_CALLEE_BINDING_ROWS, a regular expression, keeps the rows whose
+// name matches).
+func TestACallMeansWhatTheCheckerBoundIt(t *testing.T) {
 	rows := calleebinding.Rows()
 	if pattern := os.Getenv("OAK_CALLEE_BINDING_ROWS"); pattern != "" {
 		match := regexp.MustCompile(pattern)
@@ -321,37 +445,105 @@ func TestCalleeBindingFacts(t *testing.T) {
 		}
 		rows = kept
 	}
-	lines := make([]string, len(rows))
-	var group sync.WaitGroup
-	slots := make(chan struct{}, 6)
-	for i, row := range rows {
-		group.Add(1)
-		slots <- struct{}{}
-		go func() {
-			defer group.Done()
-			defer func() { <-slots }()
-			dir := filepath.Join(t.TempDir(), fmt.Sprint(i))
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Error(err)
-				return
-			}
-			facts := factsOfRow(dir, row)
-			lines[i] = strings.Join([]string{row.ID(), row.Spelling.Family, facts.vet, facts.binding, facts.interpreted, facts.emitted}, "\t")
-		}()
-	}
-	group.Wait()
-	if err := os.WriteFile(out, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if programs := os.Getenv("OAK_CALLEE_BINDING_PROGRAMS"); programs != "" {
-		for _, row := range rows {
-			name := strings.NewReplacer("/", "__", "[", "_", "]", "_").Replace(row.ID())
-			if err := os.WriteFile(filepath.Join(programs, name+".oak"), []byte(row.Source(calleebinding.AsWritten)), 0o644); err != nil {
-				t.Fatal(err)
-			}
+	facts := make([]calleeFacts, len(rows))
+	eachRow(t, len(rows), func(i int, dir string) { facts[i] = factsOfRow(dir, rows[i]) })
+	if out := os.Getenv("OAK_CALLEE_BINDING_OUT"); out != "" {
+		var lines strings.Builder
+		for i, row := range rows {
+			f := facts[i]
+			fmt.Fprintf(&lines, "%s\t%s\t%s\t%s\t%s\t%s\n", row.ID(), row.Spelling.Family, f.vet, f.binding, f.interpreted, f.emitted)
+		}
+		if err := os.WriteFile(out, []byte(lines.String()), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
-	t.Logf("%d rows written to %s", len(rows), out)
+
+	counts := map[string]int{}
+	outside := map[string]bool{}
+	for i, row := range rows {
+		f := facts[i]
+		fail := func(format string, args ...any) {
+			if _, recorded := calleeRowsOutsideTheRule[row.ID()]; recorded {
+				outside[row.ID()] = true
+				return
+			}
+			t.Errorf("%s: %s\n  oak vet: %s; bound: %s; interpreted: %s; emitted: %s\n%s", row.ID(), fmt.Sprintf(format, args...),
+				f.vet, f.binding, f.interpreted, f.emitted, row.Source(calleebinding.AsWritten))
+		}
+		if f.vet != "accepted" {
+			counts["refused"]++
+			if f.emitted != f.vet {
+				fail("`oak vet` and the code generator do not refuse it alike")
+			}
+			continue
+		}
+		if strings.HasPrefix(f.emitted, "refused") {
+			fail("`oak vet` accepts it and the code generator refuses it")
+			continue
+		}
+		if f.failClosed != "" {
+			fail("`oak vet` accepts it and its C holds %s, which the emitter writes for what it cannot emit", f.failClosed)
+			continue
+		}
+		// What the checker bound the call to, and so what the other two
+		// stages give. A call the checker rewrote to another callee, the
+		// instance of a generic function or the conversion to a type
+		// parameter's argument, is no longer spelled as the row spells
+		// it: such a row declares a callable or a type under the name,
+		// and its call is the declaration's.
+		reading, value := "", ""
+		switch f.binding {
+		case "intrinsic":
+			reading, value = "builtin", "1"
+		case "value", "package", "self":
+			reading, value = "declared", "2"
+		case "refinement":
+			reading, value = "declared", "2"
+			if row.Kind == calleebinding.RefinementTrap {
+				value = "stopped: assertion failed"
+			}
+		case "-":
+			switch {
+			case row.Kind == calleebinding.GenericFn:
+				reading, value = "declared", "2"
+			case row.Kind == calleebinding.TypeParameter:
+				reading, value = "declared", f.interpreted
+			default:
+				// A claim the compiler decided and took out of the tree.
+				reading, value = "builtin", "1"
+			}
+		default:
+			fail("the calls of the name are bound in more ways than one")
+			continue
+		}
+		counts[f.binding+" "+reading]++
+		if f.emitted != reading && f.emitted != "both" {
+			fail("the checker bound the call to the %s, and the C of the function that holds it is not that twin's", reading)
+			continue
+		}
+		if f.interpreted != value {
+			fail("the checker bound the call to the %s, and the interpreter gives %s", reading, f.interpreted)
+			continue
+		}
+		if _, recorded := calleeRowsOutsideTheRule[row.ID()]; recorded {
+			t.Errorf("%s holds the rule and is recorded as a row that does not: take it out of calleeRowsOutsideTheRule", row.ID())
+		}
+	}
+	if os.Getenv("OAK_CALLEE_BINDING_ROWS") != "" {
+		return
+	}
+	for id := range calleeRowsOutsideTheRule {
+		if !outside[id] {
+			t.Errorf("%s is recorded as a row outside the rule and the table has no such failing row", id)
+		}
+	}
+	// The table is the rule's evidence only while it holds both readings.
+	for _, want := range []string{"refused", "intrinsic builtin", "value declared", "package declared", "refinement declared"} {
+		if counts[want] < 100 {
+			t.Errorf("%d rows are %q: the table no longer holds this reading in numbers", counts[want], want)
+		}
+	}
+	t.Logf("%d rows: %v", len(rows), counts)
 }
 
 // calleeAudit counts, in the tree a build hands the emitter, the calls
@@ -385,13 +577,30 @@ func auditCallees(program *ast.Program, audit *calleeAudit) {
 	})
 }
 
-// TestCalleeAuditCorpus reads every case of the regression corpus the
-// front end accepts, as a build lowers it, and counts the calls by their
+// builtinSpelling reports a name the checker gives a meaning in a call
+// without a declaration of the program.
+func builtinSpelling(name string) bool {
+	return typechecker.CallBuiltinName(name) || typechecker.ConstructorTypeName(name) ||
+		typechecker.LayoutQueryName(name) || typechecker.FloatIntrinsicName(name) ||
+		name == "core_index" || name == "core_slice"
+}
+
+// The emitter reads what a call is a call of from the checker's binding
+// (codegen/callee.go), so every call it is handed has to carry one, or be
+// a call no builtin's name can be mistaken for. This lowers every case of
+// the regression corpus the front end accepts, and the program that
+// imports the whole library, as a build does, and reads every call whose
+// callee is a name.
+//
+// A call without a binding is one a pass wrote behind the checker. One
+// pass does: the rewrite of an operator the program binds to a function
+// writes a call of that function (compiler/operators.go), which the
+// emitter reads as a call of a declaration. No call without a binding is
+// spelled like a builtin: the emitter would write it as a call of a name
+// in scope, which is how a builtin's call was lost before the checker's
+// rewrites of a layout query and of a reinterpretation carried their
 // binding.
-func TestCalleeAuditCorpus(t *testing.T) {
-	if os.Getenv("OAK_CALLEE_AUDIT") == "" {
-		t.Skip("set OAK_CALLEE_AUDIT=1 for the count of calls by binding over the corpus and the library")
-	}
+func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 	cases, err := regressions.LoadCases(libraryMarkCorpus)
 	if err != nil {
 		t.Fatal(err)
@@ -422,8 +631,16 @@ func TestCalleeAuditCorpus(t *testing.T) {
 		}
 	}
 	source, packages := libraryMarkLibrarySource()
-	if !lower(New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source + "\nmain: (): i32 = 0\n"})) {
+	if !lower(New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": source}).WithImportsBeforeUse()) {
 		t.Errorf("the program that imports the %d packages of the library does not lower", packages)
+	}
+	for name, count := range audit.unresolved {
+		if builtinSpelling(name) {
+			t.Errorf("%d calls of %s reach the emitter without a binding, and the name is a builtin's: the emitter reads such a call as a call of a declaration of the program", count, name)
+		}
+	}
+	if audit.bound["intrinsic"] == 0 || audit.bound["package"] == 0 || audit.bound["value"] == 0 {
+		t.Errorf("the corpus and the library hold no call of some binding: %v", audit.bound)
 	}
 	t.Logf("%d programs of the corpus (%d not lowered) and the library: calls by binding %v; without a binding, by callee: %v", programs, refused, audit.bound, audit.unresolved)
 }
@@ -433,12 +650,23 @@ func TestCalleeAuditCorpus(t *testing.T) {
 type typeFacts struct {
 	// vet and interpreted are as in calleeFacts.
 	vet, interpreted string
-	// emitted compares the emitted C with that of the same program under
-	// a name that is no builtin type's: "same", "differs", or "refused"
-	// with the codes; "-" for a row that writes the name where a type
-	// stands, whose program under another name is another program.
+	// emitted compares the function that holds the value with that of the
+	// same program under a name that is no builtin type's: "same",
+	// "differs", or "refused" with the codes; "-" for a row that writes
+	// the name where a type stands, whose program under another name is
+	// another program.
 	emitted string
+	// stored are the C types the function declares the value's storage
+	// with: its temporaries, the elements of its list, the binding of the
+	// package.
+	stored []string
 }
+
+var (
+	cTemporary = regexp.MustCompile(`(?m)^\s*(\w+) oak__seq_\d+ =`)
+	cElements  = regexp.MustCompile(`\(\((\w+)\[\]\)\{|\{ \((\w+)\[\]\)\{`)
+	cPackage   = regexp.MustCompile(`(?m)^static (?:const )?(\w+) held0\b`)
+)
 
 func factsOfTypeRow(dir string, row calleebinding.TypeRow) typeFacts {
 	var facts typeFacts
@@ -459,40 +687,73 @@ func factsOfTypeRow(dir string, row calleebinding.TypeRow) typeFacts {
 		return guarded(func() (string, error) { return calleeCompilation(dir, text).EmitC().Get() })
 	}
 	emitted, err := emit(source)
-	switch {
-	case err != nil:
+	if err != nil {
 		facts.emitted = calleeRefusal(err)
-	case calleebinding.Written(row.Use):
+		return facts
+	}
+	for _, pattern := range []*regexp.Regexp{cTemporary, cElements, cPackage} {
+		for _, found := range pattern.FindAllStringSubmatch(emitted, -1) {
+			for _, typ := range found[1:] {
+				if typ != "" {
+					facts.stored = append(facts.stored, typ)
+				}
+			}
+		}
+	}
+	if calleebinding.Written(row.Use) {
 		facts.emitted = "-"
+		return facts
+	}
+	twin, twinErr := emit(row.Source(calleebinding.Twin))
+	switch {
+	case twinErr != nil:
+		facts.emitted = "differs (the twin does not build)"
+	case sameUpToNames(rowC(emitted), rowC(twin)):
+		facts.emitted = "same"
 	default:
-		twin, twinErr := emit(row.Source(calleebinding.Twin))
-		switch {
-		case twinErr != nil:
-			facts.emitted = "differs (the twin does not build)"
-		case sameUpToNames(emitted, twin):
-			facts.emitted = "same"
-		default:
-			facts.emitted = "differs"
-		}
-		if dump := os.Getenv("OAK_CALLEE_BINDING_DUMP"); dump != "" {
-			name := filepath.Join(dump, strings.NewReplacer("/", "__").Replace(row.ID()))
-			_ = os.WriteFile(name+".oak", []byte(source), 0o644)
-			_ = os.WriteFile(name+".c", []byte(emitted), 0o644)
-			_ = os.WriteFile(name+".twin.c", []byte(twin), 0o644)
-		}
+		facts.emitted = "differs"
+	}
+	if dump := os.Getenv("OAK_CALLEE_BINDING_DUMP"); dump != "" {
+		name := filepath.Join(dump, strings.NewReplacer("/", "__").Replace(row.ID()))
+		_ = os.WriteFile(name+".oak", []byte(source), 0o644)
+		_ = os.WriteFile(name+".c", []byte(emitted), 0o644)
+		_ = os.WriteFile(name+".twin.c", []byte(twin), 0o644)
 	}
 	return facts
 }
 
-// TestCalleeTypeFacts writes what the compiler says of every row of the
-// second table to the file OAK_CALLEE_TYPES_OUT names, and the programs,
-// numbered, with their index, to the directory OAK_CALLEE_TYPES_PROGRAMS
-// names.
-func TestCalleeTypeFacts(t *testing.T) {
-	out := os.Getenv("OAK_CALLEE_TYPES_OUT")
-	if out == "" {
-		t.Skip("set OAK_CALLEE_TYPES_OUT to a file for the table of rows")
-	}
+// A value is stored as the type the checker gave it, whatever the type is
+// called (docs/spec/20-types.md section 12, library request D58).
+//
+// A program may declare a type under the name of a builtin type. A call of
+// a refinement's name constructs the refinement, and where a type is
+// written the name is the builtin's, so the type of such a value is not
+// its spelling. Each row of the second table of internal/calleebinding
+// declares a refinement, or a type that is another type, under a builtin
+// type's name, and holds a value of it in one place: a local, a parameter,
+// a result, a field, an element, a payload, a binding of the package, a
+// local of a helper, the value of a propagation, a temporary of the
+// backend. The value is one the builtin's width would cut, or one inside
+// it.
+//
+// The rule: a row `oak vet` refuses is refused by the code generator
+// alike. A row it accepts keeps its value in the interpreter, and the C
+// backend declares the storage with the base of the refinement: the
+// function that holds the value is the one the same program has under a
+// name that is no builtin's, where the two programs are one, and the
+// temporaries, the elements of a list and a binding of the package are
+// declared with the base's C type.
+//
+// Before the rule was one place, an inferred local of a refinement named
+// `uint`, `int`, `uptr` or `ptr` was declared at the target's width, and
+// the elements of a list of a refinement under any builtin type's name
+// with the builtin's type: every build cut the value, and `oak prove`
+// decided the theorem that says it is kept.
+//
+// OAK_CALLEE_TYPES_OUT names a file to write the rows to, and
+// OAK_CALLEE_TYPES_PROGRAMS a directory for their programs, numbered, with
+// an index.
+func TestAValueIsStoredAsTheCheckerTypedIt(t *testing.T) {
 	rows := calleebinding.TypeRows()
 	if pattern := os.Getenv("OAK_CALLEE_BINDING_ROWS"); pattern != "" {
 		match := regexp.MustCompile(pattern)
@@ -504,27 +765,17 @@ func TestCalleeTypeFacts(t *testing.T) {
 		}
 		rows = kept
 	}
-	lines := make([]string, len(rows))
-	var group sync.WaitGroup
-	slots := make(chan struct{}, 6)
-	for i, row := range rows {
-		group.Add(1)
-		slots <- struct{}{}
-		go func() {
-			defer group.Done()
-			defer func() { <-slots }()
-			dir := filepath.Join(t.TempDir(), fmt.Sprint(i))
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Error(err)
-				return
-			}
-			facts := factsOfTypeRow(dir, row)
-			lines[i] = strings.Join([]string{row.ID(), row.Declared, facts.vet, facts.interpreted, facts.emitted}, "\t")
-		}()
-	}
-	group.Wait()
-	if err := os.WriteFile(out, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+	facts := make([]typeFacts, len(rows))
+	eachRow(t, len(rows), func(i int, dir string) { facts[i] = factsOfTypeRow(dir, rows[i]) })
+	if out := os.Getenv("OAK_CALLEE_TYPES_OUT"); out != "" {
+		var lines strings.Builder
+		for i, row := range rows {
+			f := facts[i]
+			fmt.Fprintf(&lines, "%s\t%s\t%s\t%s\t%s\t%s\n", row.ID(), row.Declared, f.vet, f.interpreted, f.emitted, strings.Join(f.stored, ","))
+		}
+		if err := os.WriteFile(out, []byte(lines.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if programs := os.Getenv("OAK_CALLEE_TYPES_PROGRAMS"); programs != "" {
 		var index strings.Builder
@@ -539,5 +790,55 @@ func TestCalleeTypeFacts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Logf("%d rows written to %s", len(rows), out)
+
+	counts := map[string]int{}
+	for i, row := range rows {
+		f := facts[i]
+		fail := func(format string, args ...any) {
+			t.Errorf("%s: %s\n  oak vet: %s; interpreted: %s; emitted: %s; stored as: %v\n%s", row.ID(), fmt.Sprintf(format, args...),
+				f.vet, f.interpreted, f.emitted, f.stored, row.Source(row.Type.Name))
+		}
+		if f.vet != "accepted" {
+			counts["refused"]++
+			if f.emitted != f.vet {
+				fail("`oak vet` and the code generator do not refuse it alike")
+			}
+			continue
+		}
+		counts[row.Declared+" "+row.Use]++
+		if strings.HasPrefix(f.emitted, "refused") {
+			fail("`oak vet` accepts it and the code generator refuses it")
+			continue
+		}
+		if f.interpreted != "1" {
+			fail("the interpreter does not keep the value")
+		}
+		if row.Declared != calleebinding.AsRefinement {
+			continue
+		}
+		switch row.Use {
+		case "inferred-local", "inlined", "sequenced":
+			if f.emitted != "same" {
+				fail("the function that holds the value is not the one the program has under a name that is no builtin type's")
+			}
+		}
+		base := row.Type.BaseCType()
+		for _, stored := range f.stored {
+			if stored != base {
+				fail("the storage is declared %s, and the base of the refinement is %s", stored, base)
+			}
+		}
+		if (row.Use == "inferred-element" || row.Use == "inferred-package") && len(f.stored) == 0 {
+			fail("the emitted C declares no storage this test knows for the value")
+		}
+	}
+	if os.Getenv("OAK_CALLEE_BINDING_ROWS") != "" {
+		return
+	}
+	for _, want := range []string{"refused", "refinement inferred-local", "refinement inferred-element", "refinement inlined", "refinement sequenced", "refinement inferred-package"} {
+		if counts[want] < 20 {
+			t.Errorf("%d rows are %q: the table no longer holds this place in numbers", counts[want], want)
+		}
+	}
+	t.Logf("%d rows: %v", len(rows), counts)
 }
