@@ -307,3 +307,82 @@ main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
 		})
 	}
 }
+
+// TestARefusedMatchSaysWhereTheNarrowingEnded holds what the diagnostic
+// tells an author who wrote the one arm for the constructor the arm
+// around matched. "uncovered case: .None" is true by the rule and reads
+// as a mistake of the compiler's; the diagnostic says that the name was
+// matched as .Some, that it is not read as that constructor, and where
+// it is given another value, with a label at that place. A name that a
+// call may assign has no such place and is told of the call.
+func TestARefusedMatchSaysWhereTheNarrowingEnded(t *testing.T) {
+	for _, row := range []struct {
+		name, source string
+		// says are pieces of the note, and line the line the label
+		// stands at; 0 for a narrowing a call ends.
+		says []string
+		line int
+	}{
+		{name: "the name is assigned the constructor it had", line: 5,
+			says: []string{"o was matched as .Some by the arm around this match", "assigned at line 5, column 5", "section 8"},
+			source: `Opt: type = None | Some: u32
+f: (seed: Opt): u32 {
+  o: Opt = seed
+  o ? .Some(k) => {
+    o = .Some(k + 2)
+    o ? .Some(j) => j
+  } | .None => u32(7)
+}
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
+		{name: "a copy is assigned", line: 4,
+			says: []string{"p took the value of a name that an arm had matched as .Some", "assigned at line 4, column 5"},
+			source: `Opt: type = None | Some: u32
+f: (o: Opt): u32 = o ? .Some(k) => {
+    p := o
+    p = .None
+    p ? .Some(j) => j + 2
+  } | .None => u32(7)
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))
+`},
+		{name: "a binding of the package and a call",
+			says: []string{"o was matched as .Some by the arm around this match", "a call in its scope may assign it"},
+			source: `Opt: type = None | Some: u32
+o: Opt
+reset: (): () { o = .None }
+f: (): u32 {
+  o = .Some(40)
+  o ? .Some(k) => { reset(); o ? .Some(j) => j + 2 } | .None => u32(7)
+}
+main: (): i32 = i32(u8_trunc_u32(f()))
+`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			_, err := New().WithSource("narrowed.oak", row.source).WithCodegenChecks().Check().Get()
+			refusal, coded := err.(*DiagnosticError)
+			if !coded || len(refusal.Diagnostics) != 1 || refusal.Diagnostics[0].Code != "OAK-T0201" {
+				t.Fatalf("want one OAK-T0201, got %v", err)
+			}
+			d := refusal.Diagnostics[0]
+			var notes []string
+			for _, advice := range d.Advice {
+				notes = append(notes, advice.Message)
+			}
+			told := strings.Join(notes, "\n")
+			for _, piece := range row.says {
+				if !strings.Contains(told, piece) {
+					t.Errorf("the diagnostic does not say %q:\n%s", piece, told)
+				}
+			}
+			labelled := 0
+			for _, label := range d.Labels {
+				if strings.Contains(label.Message, "is given another value here") {
+					labelled = int(label.Range.Start.Line) + 1
+				}
+			}
+			if labelled != row.line {
+				t.Errorf("the place the name changes is labelled at line %d, want %d", labelled, row.line)
+			}
+		})
+	}
+}
