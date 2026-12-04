@@ -267,7 +267,12 @@ func checkGenericSumInstantiations(root *ast.Program, tc *typechecker.TypeChecke
 				instance = " in " + model.spelling(function.Name.Value)
 			}
 		}
-		walkNodes(statement, func(node ast.Node) {
+		// A generic function declared in a body is a template as one of
+		// the package is, and its `Opt[T]` is no application: the walk
+		// took it for one without an instance, and refused every such
+		// function that names a generic sum at its own parameter, with
+		// instances and without (templateOfBody).
+		walkLoweredNodes(statement, func(node ast.Node) {
 			switch declaration := node.(type) {
 			case *ast.VariableDeclaration:
 				at := declaration.Token

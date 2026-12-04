@@ -3195,6 +3195,10 @@ type syntaxVisitor struct {
 	// identifier node): package-scoped tag schemas rename through it. at
 	// is the token the name was written at, when the node has one.
 	tag func(name *string, at *token.Token)
+	// lowered says the walk is a stage's after the checker, over what a
+	// lane lowers: it does not enter the declaration of a template inside
+	// a body (templateOfBody).
+	lowered bool
 }
 
 var (
@@ -3231,6 +3235,9 @@ func (sv *syntaxVisitor) walk(v reflect.Value, label bool) {
 			if sv.ident != nil {
 				sv.ident(v.Interface().(*ast.Identifier), label)
 			}
+			return
+		}
+		if sv.lowered && v.Type().Elem() == functionStmtType && templateOfBody(v.Interface()) {
 			return
 		}
 		sv.walk(v.Elem(), label)

@@ -531,7 +531,10 @@ func checkEffectRows(program *ast.Program, functions map[string]*ast.FunctionSta
 				}
 			}
 		}
-		walkNodes(root, func(n ast.Node) {
+		// A function value of a template declared in the body enters no
+		// position: the positions are those of its instances
+		// (templateOfBody).
+		walkLoweredNodes(root, func(n ast.Node) {
 			switch v := n.(type) {
 			case *ast.InvocationExpression:
 				// The parameters an argument enters: those of the function
@@ -956,17 +959,17 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 	return uses
 }
 
-// templateOfBody reports a template declared inside a body: a generic
-// function, or a function with an extensible-record parameter. The
-// analysis does not read it. Effects are judged after specialization, over
-// the concrete call graph (docs/spec/60-effects-allocation.md section 2):
-// a template is never checked or emitted as it is declared, and each
-// specialization is a function of its own that carries the template's
-// clauses (docs/spec/20-types.md section 11.2). A template of the package
-// is gone from the checked program. One declared inside a body stays there
-// beside its instances, and no lane lowers it: what its declaration calls
-// is performed by an instance, where one is made, and by nothing where
-// none is. An instance that reads nothing of the body is a function of the
+// The declaration of a template inside a body is not read
+// (templateOfBody, compiler/templates_of_bodies.go). Effects are judged
+// after specialization, over the concrete call graph
+// (docs/spec/60-effects-allocation.md section 2): a template is never
+// checked or emitted as it is declared, and each specialization is a
+// function of its own that carries the template's clauses
+// (docs/spec/20-types.md section 11.2). A template of the package is gone
+// from the checked program. One declared inside a body stays there beside
+// its instances, and no lane lowers it: what its declaration calls is
+// performed by an instance, where one is made, and by nothing where none
+// is. An instance that reads nothing of the body is a function of the
 // program and a node of the call graph; one that reads the body is a
 // function declared in the body, and is read with it like any other.
 //
@@ -974,10 +977,6 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 // what it calls, since no checker types it: a barrier in a template that
 // nothing instantiates was charged to the function around it, which
 // declared `effects { }` and was refused for an effect no lane performs.
-func templateOfBody(node any) bool {
-	fn, declared := node.(*ast.FunctionStatement)
-	return declared && typechecker.DeclaresTemplate(fn)
-}
 
 // collectBodyFacts walks one body for direct callees and calls through values.
 func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.FunctionStatement) {
