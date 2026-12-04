@@ -640,8 +640,24 @@ func VariableGlobalValues(program *ast.Program) map[string]bool {
 	return assignedOrAddressed(program, false)
 }
 
+// A store or a borrow in a template declared inside a body is one of its
+// instances, each a function of its own, and none of the program where
+// nothing instantiates the template (templateOfBody): a binding that only
+// such a declaration assigned was emitted as a variable, not folded by the
+// native backend, and left a theorem that reads it open.
 func assignedOrAddressed(program *ast.Program, includeReadOnlyViews bool) map[string]bool {
 	mutated := map[string]bool{}
+	if program == nil {
+		return mutated
+	}
+	// The functions of the program are read whatever they declare: a tree
+	// no checker has specialized still holds its templates there.
+	ofProgram := make(map[*ast.FunctionStatement]bool, len(program.Statements))
+	for _, statement := range program.Statements {
+		if fn, isFunction := statement.(*ast.FunctionStatement); isFunction {
+			ofProgram[fn] = true
+		}
+	}
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {
 		switch v.Kind() {
@@ -650,6 +666,10 @@ func assignedOrAddressed(program *ast.Program, includeReadOnlyViews bool) map[st
 				return
 			}
 			switch node := v.Interface().(type) {
+			case *ast.FunctionStatement:
+				if !ofProgram[node] && templateOfBody(node) {
+					return
+				}
 			case *ast.InvocationExpression:
 				fn, direct := node.Function.(*ast.Identifier)
 				if !includeReadOnlyViews && direct && fn.Value == "view" && len(node.Arguments) == 1 {
