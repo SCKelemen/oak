@@ -4,8 +4,8 @@
 // borrow builtin and its construction borrows nothing. The borrow checker
 // reads what a call is from the checker. Found after the review: it read
 // the callee's spelling, took `subslice(seed)` for the builtin and refused
-// it by the builtin's rule ("subslice() expects 3 arguments", OAK-B0000),
-// and `str_bytes(seed)` as a string view that is bound to no name
+// it by the builtin's rule ("subslice() expects exactly three arguments",
+// OAK-B0000), and `str_bytes(seed)` as a string view of no tracked source
 // (OAK-B0109), in a program that every lane builds when the two types have
 // names of their own. A refinement named `view` or `span` was refused the
 // same way.
