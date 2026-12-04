@@ -415,8 +415,10 @@ In the night of 2026-12-03:
   excludes; the zero value that is an excluded variant is refused
   (`OAK-T0303`); the payload laid out at another type is refused on
   the compiled lanes (`OAK-T0304`), and the provers still decide a
-  false theorem over such an instance, with the layout repair in the
-  fix effort's gate (#1348); the third class waits for the
+  false theorem over such an instance, with the layout repair in work
+  (#1348: taken out of the gate the same night, when its own agent
+  found that it let a borrow escape through a moved payload; the tip
+  refuses that instance); the third class waits for the
   native-validation session's readers. Four classes more, all of
   operators over literals: a constant initializer that the C compiler
   evaluates (300 for 44), an operator in a body that is undefined
