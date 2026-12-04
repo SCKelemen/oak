@@ -166,11 +166,10 @@ func (cg *CodeGenerator) reaches(expr ast.Expression, room int) bool {
 		if room <= 0 {
 			return true
 		}
-		if callee, named := x.Function.(*ast.Identifier); named {
-			if typeOperandCalls[callee.Value] {
-				return false
-			}
-		} else if cg.reaches(x.Function, room) {
+		if callee, builtin := builtinCallee(x); builtin && typeOperandCalls[callee.Value] {
+			return false
+		}
+		if !namedCallee(x) && cg.reaches(x.Function, room) {
 			return true
 		}
 		for _, arg := range x.Arguments {
@@ -316,14 +315,17 @@ func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typech
 		// section 2.2).
 		return totalRead
 	}
-	ident, ok := call.Function.(*ast.Identifier)
+	// A call of a declaration of the program, a function or a value that
+	// holds one, may do anything. What is left is a builtin, by the
+	// checker's binding and not by the callee's spelling or the names in
+	// scope: under a local named like a builtin that holds no function the
+	// call is the builtin's (docs/spec/83-modules.md section 3.4), and it
+	// was held in a temporary as the call of a function is.
+	ident, ok := builtinCallee(call)
 	if !ok {
 		return effectfulCall
 	}
 	name := ident.Value
-	if cg.isLocalName(name) || cg.programFunctions[name] != nil {
-		return effectfulCall
-	}
 	if _, atomic := semir.LookupAtomicBuiltin(name); atomic || runtimeBuiltins[name] != "" {
 		return effectfulCall
 	}
@@ -406,7 +408,7 @@ func (cg *CodeGenerator) writeRoot(arg ast.Expression) (string, bool) {
 			}
 		}
 	case *ast.InvocationExpression:
-		if ident, ok := a.Function.(*ast.Identifier); ok && (ident.Value == "span" || ident.Value == "span_as" || ident.Value == "subslice") && len(a.Arguments) >= 1 {
+		if builtinCall(a, "span", "span_as", "subslice") && len(a.Arguments) >= 1 {
 			return cg.writeRoot(a.Arguments[0])
 		}
 	case *ast.Identifier:
@@ -600,11 +602,10 @@ func (s *sequencer) height(expr ast.Expression) int {
 	}
 	switch x := expr.(type) {
 	case *ast.InvocationExpression:
-		callee, named := x.Function.(*ast.Identifier)
-		if named && typeOperandCalls[callee.Value] {
+		if callee, builtin := builtinCallee(x); builtin && typeOperandCalls[callee.Value] {
 			break
 		}
-		if !named {
+		if !namedCallee(x) {
 			under(x.Function)
 		}
 		for _, arg := range x.Arguments {
@@ -1085,8 +1086,11 @@ func (cg *CodeGenerator) groupOf(expr ast.Expression) []ast.Expression {
 // whose callee was replaced by a temporary is one the emitter no longer
 // knows.
 func (cg *CodeGenerator) calleeOperand(call *ast.InvocationExpression) ast.Expression {
+	if namedCallee(call) {
+		return nil
+	}
 	switch fn := call.Function.(type) {
-	case *ast.Identifier, *ast.FieldAccessorExpression:
+	case *ast.FieldAccessorExpression:
 		return nil
 	case *ast.IndexExpression:
 		if fn.Dot {
@@ -1189,7 +1193,7 @@ func (s *sequencer) sequence(expr ast.Expression) ast.Expression {
 		rebuilt.Seq, rebuilt.Low, rebuilt.High = members[0], members[1], members[2]
 		return &rebuilt
 	case *ast.InvocationExpression:
-		if id, ok := e.Function.(*ast.Identifier); ok {
+		if id, ok := builtinCallee(e); ok {
 			if spec, atomic := semir.LookupAtomicBuiltin(id.Value); atomic && spec.Kind != semir.AtomicBuiltinFence && len(e.Arguments) > 0 && atomicPathShape(e.Arguments[0]) {
 				return s.sequenceAtomic(e)
 			}

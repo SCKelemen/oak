@@ -324,8 +324,8 @@ func literalForm(expr ast.Expression) bool {
 	case *ast.PrefixExpression:
 		return signedLiteral(e, true)
 	case *ast.InvocationExpression:
-		constructed, named := e.Function.(*ast.Identifier)
-		if !named || len(e.Arguments) != 1 {
+		constructed, builtin := builtinCallee(e)
+		if !builtin || len(e.Arguments) != 1 {
 			return false
 		}
 		switch constructed.Value {
