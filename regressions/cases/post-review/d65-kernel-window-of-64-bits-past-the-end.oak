@@ -1,0 +1,33 @@
+// A window that does not fit its buffer is a trap, on the host and on
+// the device as a nonzero fault word (docs/spec/56-kernels.md section 3:
+// `start + n <= len` is checked in 64 bits). This kernel takes the
+// window's start and count as `u64`. The program takes the window of one
+// element at 3 of four, then a window of 2^32 + 1 elements at 0, and
+// traps. Found on 2026-12-04: on the device the count went to a `uint`
+// local and the start to a `uint` parameter, which drop their high
+// halves, so the launch made a window of one element, and a window at 0
+// for a start of 2^32, each with the fault word at zero, where the host
+// traps. The corpus has no lane on the device: this case holds the
+// host's trap, and compiler/kernel_operator_width_test.go holds the
+// device's fault.
+// finding: library-language-requests-2026-11 D65
+// roadmap: A4, A18
+// probe: fixes/probes/batch10/kernel-operator-at-the-checkers-type/findings/m2-device-cuts-a-64-bit-index-and-a-window-to-32-bits/kernels.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+head: (gid: u32, s: u64, n: u64, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? {
+    w: []u32 = subslice(x, s, n)
+    y[gid] = w[0]
+  }
+}
+
+main: (): i32 {
+  x: [4]u32 = [10, 20, 30, 40]
+  y: [1]u32 = [0]
+  head(0, 3, 1, view(&x), span(&y))
+  last: u32 = y[0]
+  head(0, 0, 4294967297, view(&x), span(&y))
+  last == 40 && y[0] == 10 ? 7 | 1
+}

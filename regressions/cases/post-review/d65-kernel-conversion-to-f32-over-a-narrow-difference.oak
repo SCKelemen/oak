@@ -1,0 +1,49 @@
+// An operator in a kernel has its value at the type the checker recorded
+// for it on the device as on the host (docs/spec/56-kernels.md section
+// 2). The argument of `f32_round_u32` is a `u32`, so `(c ? n | m) - m`
+// with `n, m: u8` is a `u32` difference there, each arm checked against
+// that type (docs/spec/20-types.md section 3.1): 3 - 5 is 4294967294,
+// and the conversion is the float of that. This program runs the kernel
+// on the host, and one of `u16` arms under `f32_round_u64`, and exits 42.
+// Found on 2026-12-04: the emitted Metal was `((float)((c ? n : m) -
+// m))`. Metal promotes two `uchar` to `int`, the difference is the `int`
+// -2, and the device stored -2.0. Every other reader of such a difference
+// converts it to an unsigned type first, which is why a narrow pair was
+// right everywhere else. The corpus has no lane on the device: this case
+// holds the host's values, and compiler/kernel_operator_width_test.go
+// holds the device to them.
+// finding: library-language-requests-2026-11 D65
+// roadmap: A4, A18
+// probe: fixes/probes/batch10/kernel-operator-at-the-checkers-type/before-d4bc3dd23.tsv
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+bytes: (gid: u32, sel: u32, a: []u8, b: []u8, y: [*]f32): () (kernel) = {
+  gid < len(y) ? {
+    c: Bool = sel != 0
+    n: u8 = a[gid]
+    m: u8 = b[gid]
+    y[gid] = f32_round_u32((c ? n | m) - m)
+  }
+}
+
+words: (gid: u32, sel: u32, a: []u16, b: []u16, y: [*]f32): () (kernel) = {
+  gid < len(y) ? {
+    c: Bool = sel != 0
+    n: u16 = a[gid]
+    m: u16 = b[gid]
+    y[gid] = f32_round_u64((c ? n | m) - m)
+  }
+}
+
+main: (): i32 {
+  three: [1]u8 = [3]
+  five: [1]u8 = [5]
+  wide_three: [1]u16 = [3]
+  wide_five: [1]u16 = [5]
+  low: [1]f32 = [0.0]
+  high: [1]f32 = [0.0]
+  bytes(0, 1, view(&three), view(&five), span(&low))
+  words(0, 1, view(&wide_three), view(&wide_five), span(&high))
+  low[0] == f32_round_u32(4294967294) && high[0] == f32_round_u64(18446744073709551614) ? 42 | 1
+}

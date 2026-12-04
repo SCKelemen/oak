@@ -5274,28 +5274,13 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist. C promotes a u8 or u16 operand to int
-		// before complementing, so `~x` is negative and widens to
-		// 2^64 - 1: the result is narrowed back to the operand's type,
-		// where Oak's complement is total (the checker recorded it). A
-		// literal-only operand is an int or a long in C whatever type the
-		// checker gave it, so its complement is narrowed back at u32 and
-		// u64 too: beside a u32, `^4294967295` is 0, and C's complement of
-		// that long is -4294967296, which a comparison would read as it is.
+		// unary ^ does not exist. It is applied at the type the checker
+		// recorded for it, whatever type C gives its operand, and without
+		// a record the emission fails closed, as a shift's does
+		// (emitComplement).
 		if operator == "^" {
-			width, known := "", false
-			if tc != nil {
-				width, known = tc.ArithmeticType(e.Token)
-			}
-			narrowed := width == "u8" || width == "u16" ||
-				((width == "u32" || width == "u64") && cg.literalOnly.Is(e.Right))
-			if known && narrowed {
-				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
-				cg.emitExpressionFragment(e.Right, tc)
-				cg.output.WriteString(" ))")
-				return
-			}
-			operator = "~"
+			cg.emitComplement(e, tc)
+			return
 		}
 		cg.output.WriteString(operator)
 		cg.output.WriteString("( ")

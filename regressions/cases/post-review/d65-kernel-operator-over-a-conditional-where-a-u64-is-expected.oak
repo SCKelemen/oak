@@ -1,0 +1,71 @@
+// A kernel is a function, and its Metal realization computes what its C
+// realization computes (docs/spec/56-kernels.md). A conditional that
+// stands where a type is expected has each arm checked against that type
+// (docs/spec/20-types.md section 3.1), so under a store into a `u64`
+// element `(c ? n | m) + (c ? n | m)` with `n, m: u32` is a `u64` sum:
+// 8589934580 for n = 4294967290. This program runs four such kernels on
+// the host, the complement, the sum, the difference and the product, and
+// exits 42 where each has its value at `u64`. Found on 2026-12-04: the
+// emitted Metal was `((c ? n : m) + (c ? n : m))`, the sum of two `uint`,
+// which wraps at 32 bits, and the complement was the complement of 32
+// bits; the device stored 4294967284 and 5, and a Launch target
+// (docs/spec/110-testing.md) said `device divergence`. The corpus has no
+// lane on the device: this case holds the host's values, and
+// compiler/kernel_operator_width_test.go holds the device to them.
+// finding: library-language-requests-2026-11 D65
+// roadmap: A4, A18
+// probe: fixes/probes/batch10/operator-over-a-widened-operand/findings/m1-metal-kernel-applies-an-operator-at-the-operands-type/kernels.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+flip: (gid: u32, sel: u32, a: []u32, b: []u32, y: [*]u64): () (kernel) = {
+  gid < len(y) ? {
+    c: Bool = sel != 0
+    n: u32 = a[gid]
+    m: u32 = b[gid]
+    y[gid] = ^(c ? n | m)
+  }
+}
+
+sum: (gid: u32, sel: u32, a: []u32, b: []u32, y: [*]u64): () (kernel) = {
+  gid < len(y) ? {
+    c: Bool = sel != 0
+    n: u32 = a[gid]
+    m: u32 = b[gid]
+    y[gid] = (c ? n | m) + (c ? n | m)
+  }
+}
+
+difference: (gid: u32, sel: u32, a: []u32, b: []u32, y: [*]u64): () (kernel) = {
+  gid < len(y) ? {
+    c: Bool = sel != 0
+    n: u32 = a[gid]
+    m: u32 = b[gid]
+    y[gid] = (c ? n | m) - m
+  }
+}
+
+product: (gid: u32, sel: u32, a: []u32, b: []u32, y: [*]u64): () (kernel) = {
+  gid < len(y) ? {
+    c: Bool = sel != 0
+    n: u32 = a[gid]
+    m: u32 = b[gid]
+    y[gid] = (c ? n | m) * (c ? n | m)
+  }
+}
+
+main: (): i32 {
+  high: [1]u32 = [4294967290]
+  three: [1]u32 = [3]
+  five: [1]u32 = [5]
+  half: [1]u32 = [2147483648]
+  flipped: [1]u64 = [0]
+  added: [1]u64 = [0]
+  taken: [1]u64 = [0]
+  squared: [1]u64 = [0]
+  flip(0, 1, view(&high), view(&three), span(&flipped))
+  sum(0, 1, view(&high), view(&three), span(&added))
+  difference(0, 1, view(&three), view(&five), span(&taken))
+  product(0, 1, view(&half), view(&three), span(&squared))
+  flipped[0] == 18446744069414584325 && added[0] == 8589934580 && taken[0] == 18446744073709551614 && squared[0] == 4611686018427387904 ? 42 | 1
+}
