@@ -359,3 +359,37 @@ func TestCsOwnOperatorsHaveTheValueOfTheRecordedType(t *testing.T) {
 		}
 	}
 }
+
+// TestAComplementCountsForTheTwoCastsItIs holds the depth of one C
+// expression (docs/spec/90-backend.md section 15a) with the complement as
+// it is written: `((T)~((T)( x )))` is a cast inside a cast, and counts for
+// two. A run of complements is evaluated into temporaries, and no statement
+// nests more of them than the bound allows at that count.
+func TestAComplementCountsForTheTwoCastsItIs(t *testing.T) {
+	complement, conversion := &ast.PrefixExpression{Operator: "^"}, &ast.InvocationExpression{}
+	if got, want := operandLevels(complement), 2*operandLevels(conversion); got != want {
+		t.Fatalf("a complement counts for %d levels, want the %d of two conversions", got, want)
+	}
+	most := maxOperandDepth / operandLevels(complement)
+	for _, tc := range []struct {
+		name, signature, operand string
+		nested                   int
+	}{
+		{"of a u8", "f: (x: u8): u8", "x", 1001},
+		{"of a conditional where a u64 is expected", "f: (c: Bool, n: u32, m: u32): u64", "(c ? n | m)", 101},
+	} {
+		source := tc.signature + " = " + strings.Repeat("^", tc.nested) + tc.operand + "\nmain: (): i32 = 0\n"
+		code, _ := checkedOperators(t, source)
+		total := 0
+		for _, statement := range strings.Split(functionBody(t, code, "f"), ";") {
+			nested := strings.Count(statement, "~")
+			total += nested
+			if nested > most {
+				t.Errorf("%d complements %s: one statement nests %d of them, more than %d:\n  %s", tc.nested, tc.name, nested, most, statement)
+			}
+		}
+		if total != tc.nested {
+			t.Errorf("%d complements %s: the C holds %d", tc.nested, tc.name, total)
+		}
+	}
+}

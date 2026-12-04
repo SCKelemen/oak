@@ -2677,7 +2677,9 @@ clang 23.1 read 1,100 nested parentheses and end on a signal at 1,200;
 they read 350 nested casts `((u32)( x ))` and at 400 report `stack nearly
 exhausted` and end the same way, and they read 150 nested checked indexes
 of an owned array and not 200 (the index helper is a macro that puts five
-levels around its operand).
+levels around its operand). A complement `((u8)~((u8)( x )))` is a cast
+inside a cast (§7) and counts as two: they read 190 of them nested and not
+200.
 Both refuse brackets nested deeper than 2,048; the clang of zig 0.16 reads
 every form up to that limit. A chain of `else if` ends Apple clang between
 3,000 and 5,000 links. Under blocks nested as deep as the bracket limit

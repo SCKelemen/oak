@@ -107,7 +107,13 @@ func operandLevels(expr ast.Expression) int {
 		// `oak_add_u32( a, b )`, `( a && b )`.
 		return 1
 	case *ast.PrefixExpression:
-		// `!( a )`, `oak_neg_i32( a )`, `((u8)~( a ))`.
+		if e.Operator == "^" {
+			// `((u8)~((u8)( a )))` is a cast inside a cast (emitComplement).
+			// The two clangs read 190 of them nested and not 200, where
+			// they read 350 casts.
+			return 8
+		}
+		// `!( a )`, `oak_neg_i32( a )`.
 		return 3
 	case *ast.IndexExpression:
 		if e.Dot {
