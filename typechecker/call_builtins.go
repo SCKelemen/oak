@@ -5,6 +5,8 @@ import (
 	"sort"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -143,8 +145,12 @@ func (tc *TypeChecker) noteBuiltinNamedCallee(expr *ast.InvocationExpression) {
 //
 // It is the one list of them. The checker refuses a call of one for a
 // compilation held to what the code generator lowers
-// (refuseBuiltinWithoutLowering), and the C backend writes no C for one
-// (codegen.lowersBuiltin), so that neither can fall behind the other.
+// (refuseBuiltinWithoutLowering). The C backend has no case for one, and
+// writes for a builtin's call it has no case for a name of its own that
+// stops the C compiler (OAK_UNSUPPORTED_BUILTIN_CALL, codegen/codegen.go):
+// a test over every name the checker types holds that no program `oak vet`
+// accepts reaches it (compiler.TestACallMeansWhatTheCheckerBoundIt), so
+// that neither list can fall behind the other.
 func BuiltinWithoutLowering(name string) (lacks string, without bool) {
 	switch name {
 	case "int", "uint", "ptr", "uptr":
@@ -174,16 +180,44 @@ func BuiltinWithoutLowering(name string) (lacks string, without bool) {
 // the same words.
 //
 // before is the number of diagnostics there were when the call began to
-// be typed: a call the builtin's own rule has refused is told that, once.
+// be typed: a call that has an error of its own is told that, and not
+// this as well. The checker types a call more than once, the argument of
+// a constructor again against the constructed type, an initializer again
+// for the binding, a body again for each specialization of a template,
+// and a rule that has reported its error does not report it again: so
+// the call is remembered by where it stands, and is refused once.
 func (tc *TypeChecker) refuseBuiltinWithoutLowering(name string, call *ast.InvocationExpression, before int) {
-	if !tc.CompiledLaneChecks() || tc.hasErrorsSince(before) {
+	if !tc.CompiledLaneChecks() {
 		return
 	}
 	lacks, without := BuiltinWithoutLowering(name)
 	if !without {
 		return
 	}
-	d := tc.addTypeDiagnostic(call, CodeConversion, fmt.Sprintf("[type error] %s(...) is the builtin constructor here, and the compiled lanes have no lowering for it", name))
+	// At the name: the diagnostic says what the name is here.
+	var at ast.Node = call
+	if !absent(call.Function) {
+		at = call.Function
+	}
+	d := diagnostic.NewDiagnosticFromNodeWithCode(at, "typechecker", CodeConversion,
+		fmt.Sprintf("[type error] %s(...) is the builtin constructor here, and the compiled lanes have no lowering for it", name))
+	place := callPlace{d.Package, d.File, d.Range}
+	if tc.hasErrorsSince(before) {
+		if tc.valueTypes.ruledOut == nil {
+			tc.valueTypes.ruledOut = make(map[callPlace]bool)
+		}
+		tc.valueTypes.ruledOut[place] = true
+		return
+	}
+	if tc.valueTypes.ruledOut[place] {
+		return
+	}
+	for _, earlier := range tc.Diagnostics() {
+		if earlier.Code == d.Code && earlier.Range == d.Range && earlier.Title == d.Title &&
+			earlier.Package == d.Package && earlier.File == d.File {
+			return
+		}
+	}
 	d.AddNote("the compiled lanes lack " + lacks + "; a command that generates no code evaluates the call (docs/spec/90-backend.md section 5b)")
 	switch name {
 	case "string":
@@ -192,4 +226,12 @@ func (tc *TypeChecker) refuseBuiltinWithoutLowering(name string, call *ast.Invoc
 		d.AddHelp("construct a type of a stated width, " + tc.FixedWidthName(name) + " on this target, and annotate the binding with " + name + " where the machine-sized type is meant")
 	}
 	tc.noteCompiledLaneRefusal(d)
+	tc.diagnostics.AddDiagnostic(d)
+}
+
+// callPlace is where a call stands in the program: the file of its
+// package and the extent of its callee.
+type callPlace struct {
+	pkg, file string
+	extent    lsp.Range
 }
