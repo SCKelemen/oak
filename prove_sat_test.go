@@ -91,6 +91,53 @@ func TestProveFailsWhenTheClausesCannotBeWritten(t *testing.T) {
 	}
 }
 
+// --solver self writes no clauses, so --cnf with it is refused as --json
+// and --require certificate are, before anything is read: the flag used
+// to be taken and ignored, and the command exited 0 with no directory
+// made. The other solvers write the directory.
+func TestProveRefusesClausesFromTheSelfHostedSolver(t *testing.T) {
+	const source = "align_down: theorem (x: u64) { ((x >> u64(3)) << u64(3)) <= x }\nmain: (): i32 = 0\n"
+	dir := t.TempDir()
+	laws := filepath.Join(dir, "laws.oak")
+	if err := os.WriteFile(laws, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const want = "oak prove: --cnf is not supported with --solver self\n"
+	for _, cross := range []string{"none", "go"} {
+		cnf := filepath.Join(dir, "self-"+cross)
+		var out, errOut bytes.Buffer
+		status := oakCLI(&out, &errOut, "prove", "--solver", "self", "--cross", cross, "--cnf", cnf, laws)
+		if status != 2 || errOut.String() != want || out.Len() != 0 {
+			t.Errorf("--solver self --cross %s --cnf: status %d, standard error %q, standard output %q; want 2, %q and no row", cross, status, errOut.String(), out.String(), want)
+		}
+		if _, err := os.Lstat(cnf); err == nil {
+			t.Errorf("--solver self --cross %s --cnf made %s", cross, cnf)
+		}
+	}
+	// The refusals this one stands beside, in its form.
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--json"}, "oak prove: --json is not supported with --solver self\n"},
+		{[]string{"--require", "certificate"}, "oak prove: --require certificate is not supported with --solver self\n"},
+	} {
+		var out, errOut bytes.Buffer
+		args := append(append([]string{"prove", "--solver", "self"}, c.args...), laws)
+		if status := oakCLI(&out, &errOut, args...); status != 2 || errOut.String() != c.want || out.Len() != 0 {
+			t.Errorf("oak %s: status %d, standard error %q, standard output %q; want 2 and %q", strings.Join(args, " "), status, errOut.String(), out.String(), c.want)
+		}
+	}
+	cnf := filepath.Join(dir, "go")
+	var out, errOut bytes.Buffer
+	if status := oakCLI(&out, &errOut, "prove", "--solver", "go", "--cnf", cnf, laws); status != 0 {
+		t.Fatalf("--solver go --cnf: status %d\n%s%s", status, out.String(), errOut.String())
+	}
+	if _, err := os.Stat(filepath.Join(cnf, "align_down.cnf")); err != nil {
+		t.Errorf("--solver go --cnf wrote no clauses: %v", err)
+	}
+}
+
 // --cnf writes one DIMACS file per bit-level obligation.
 func TestCertificateRungWritesClauses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cnf")

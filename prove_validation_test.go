@@ -37,7 +37,14 @@ func TestProveRejectsInvalidSourceBeforeResults(t *testing.T) {
 						t.Fatal(err)
 					}
 					var out, errs bytes.Buffer
-					code := oakCLI(&out, &errs, "prove", "--solver", mode, "--cross", cross, "--lean", lean, "--witness", "--cnf", cnf, file)
+					args := []string{"prove", "--solver", mode, "--cross", cross, "--lean", lean, "--witness"}
+					if mode != "self" {
+						// The self-hosted solver writes no clauses, and --cnf
+						// with it is refused before the source is read
+						// (TestProveRefusesClausesFromTheSelfHostedSolver).
+						args = append(args, "--cnf", cnf)
+					}
+					code := oakCLI(&out, &errs, append(args, file)...)
 					if code != 2 || out.Len() != 0 || !strings.Contains(errs.String(), c.diagnostic) {
 						t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errs.String())
 					}

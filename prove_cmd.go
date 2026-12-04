@@ -208,6 +208,14 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "oak prove: --require certificate is not supported with --solver self")
 			return 2
 		}
+		if *cnfDir != "" {
+			// The prover written in Oak writes no clauses, and its
+			// cross-check runs the rung without a directory: the flag was
+			// taken and ignored, and the command exited 0 with nothing
+			// written.
+			fmt.Fprintln(stderr, "oak prove: --cnf is not supported with --solver self")
+			return 2
+		}
 		// The prover written in Oak (prove/solver/shell.oak): the file to
 		// the rows, with the Go ladder as the cross-check when asked.
 		return selfProve(target, o, stdout, stderr)

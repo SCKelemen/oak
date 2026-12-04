@@ -996,7 +996,10 @@ read. A directory that cannot be made, and a file of clauses that cannot
 be written in it, end the command with one line on standard error and
 exit status 2, before any row is printed, as a projection of `--lean`
 that cannot be written does; the command used to print the error on
-standard output and exit with the status of its theorems. The clause
+standard output and exit with the status of its theorems. `--solver self`
+writes no clauses, and `--cnf` with it is a usage error (exit status 2,
+`--cnf is not supported with --solver self`), as `--json` and `--require
+certificate` are; it used to be taken and ignored. The clause
 engine agrees with the diagram engine input for input over
 the corpus (`prove/lrat_test.go`), the two checkers accept and refuse the
 same certificates (`lrat_twin_test.go`), and the solver written in Oak
