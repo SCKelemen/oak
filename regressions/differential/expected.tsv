@@ -541,6 +541,7 @@ cases/post-review/d70-refinement-named-u16-in-an-array-field.oak	built	42	e3b0c4
 cases/post-review/d70-refinement-named-u32-in-a-field.oak	built	42	e3b0c44298
 cases/post-review/d70-refinement-named-u64-in-a-generic-record.oak	built	42	e3b0c44298
 cases/post-review/d70-refinement-of-the-stored-size-named-int-in-a-field.oak	refused-oak	-	-
+cases/post-review/d70-size-of-a-name-of-the-targets-width.oak	built	42	e3b0c44298
 cases/post-review/d70-size-of-a-record-beside-a-refinement-named-like-its-field.oak	built	42	e3b0c44298
 cases/post-review/d70-size-of-a-record-beside-a-type-named-uptr.oak	refused-oak	-	-
 cases/post-review/d70-struct-named-string-in-a-field.oak	refused-oak	-	-
