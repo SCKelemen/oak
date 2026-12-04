@@ -268,9 +268,11 @@ The narrowing is a fact about the value the scrutinee held when the match ran, a
 
 A match on the name in such a body is a match on the sum type: it needs every arm, and no arm of it is reported as impossible. A field or an element that a match inspects (`b.o ? ...`, `a[0] ? ...`) is not narrowed at all.
 
+A binding that takes its type from a narrowed name takes the narrowing with the value: `p := o` inside the arm, and a binder that binds the narrowed scrutinee whole (`o ? q => ...`). It is held to the same rule in its own scope: where a statement after its declaration in its block, or the body of its arm, may give it another value, it is a binding of the sum type.
+
 **Not settled:** a finer rule. The narrowing could be kept up to the assignment, and taken up again after an assignment of the constructor the name had (`o = .Some(k + 2)`), which needs the order of the statements and what a loop repeats. Until that is settled the rule is the one above: a body that assigns the name after its last match on it, or assigns it the constructor it had, writes every arm of that match (`OAK-T0201` otherwise).
 
-Found after the review. The narrowing was kept whatever the body did to the name. After `o = .None` in the arm `.Some(k)`, a match on `o` with the one arm `.Some(j)` was accepted as exhaustive and trapped when it ran, and an arm `.None` was reported as impossible and was the one taken, on every lane.
+Found after the review. The narrowing was kept whatever the body did to the name. After `o = .None` in the arm `.Some(k)`, a match on `o` with the one arm `.Some(j)` was accepted as exhaustive and trapped when it ran, and an arm `.None` was reported as impossible and was the one taken, on every lane. A copy kept the narrowed type as the type it was declared with, and `p = .None` was an assignment to it like any other.
 
 For GADT-style constructors, matching may additionally introduce constructor-specific propositions/equalities into the arm's proof context. Those facts restrict the reachable semantic case space described by `35-pattern-analysis.md`.
 

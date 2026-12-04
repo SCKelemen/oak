@@ -1246,8 +1246,9 @@ Inside a constructor arm the name a match inspects is read as that
 constructor (`30-adts-patterns.md` §8). The narrowing was kept whatever
 the body did to the name (requests note, D61). An arm whose body assigns
 the name, stores through it or takes its address, or calls a function
-where the name is a binding of the package, does not narrow it. No code
-is new and none is renumbered.
+where the name is a binding of the package, does not narrow it, and a
+binding that took the narrowing with its value (`p := o`) is held to the
+same rule in its own scope. No code is new and none is renumbered.
 
 | Was | Is | Condition |
 | --- | --- | --- |
