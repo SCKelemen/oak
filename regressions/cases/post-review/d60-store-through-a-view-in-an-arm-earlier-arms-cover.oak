@@ -1,0 +1,14 @@
+// The rules the type checker applies to a store hold in an arm that is
+// ruled out (docs/spec/35-pattern-analysis.md section 7.1,
+// docs/spec/50-borrowing.md): a store through a read-only view is refused
+// there. Found after the review: the checker left the arm unread, `oak
+// vet` accepted the program, and every build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/generated/view-store.covered.oak
+// frontend: reject OAK-T0000
+Opt: type = None | Some: u32
+
+f: (o: Opt, k: u32): u32 = o ? .Some(j) => j + 2 | .None => u32(7) | .None => { a: [4]u8 = [4]u8{ 1, 2, 3, 4 }; v: []u8 = view(&a); v[0] = 77; u32(a[0]) + k }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40), 40)))
