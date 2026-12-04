@@ -306,7 +306,7 @@ value is not of its result's type, and the checker refuses it
 suite therefore writes the added function with the first of `u32`, `u16`,
 `u8`, `u64`, `i32`, `i16`, `i8`, `i64` that the program declares no name
 for, and does not copy a function whose constant it would write by a name
-the program declares. Nine programs of the corpus declare such a name.
+the program declares. Twelve of the suite's programs declare such a name.
 
 `unused-package-function` goes the other way: for a name under which only
 bodies declare functions, a function of the package with the first one's
