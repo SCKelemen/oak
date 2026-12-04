@@ -942,6 +942,11 @@ func inlineRows() []Row {
 		}, call: calling("0")},
 		{rule: "argument", name: "literal-to-an-identity", declare: unary("k + 0"), call: calling("$A")},
 		{rule: "argument", name: "name-to-an-identity", declare: unary("k * 1"), call: calling("x"), params: []string{"x"}},
+		{rule: "argument", name: "literal-read-twice", declare: unary("k + k"), call: calling("$A")},
+		{rule: "argument", name: "literal-to-a-refined-parameter", declare: func(t scalar, name string) (string, bool) {
+			return name + ": (k: S_" + t.name + "): " + t.name + " = k + 10", true
+		}, call: calling("3"), needs: []string{"refined"}},
+		{rule: "argument", name: "literal-through-a-helper", declare: unary("id_$T(k) + 10"), call: calling("$A"), needs: []string{"id"}},
 		// What stands for the call: the helper's tail.
 		{rule: "tail", name: "literal", declare: nullary("$A", nil), call: calling("")},
 		{rule: "tail", name: "negated-literal", declare: nullary("-3", signed), call: calling("")},
@@ -997,35 +1002,97 @@ func inlineRows() []Row {
 		}},
 	}
 	var rows []Row
-	for _, t := range integers {
-		for _, h := range helpers {
-			for _, p := range positions {
-				declared, ok := h.declare(t, "h§")
-				if !ok {
-					continue
+	cross := func(types []scalar, helpers []helper, positions []position) {
+		for _, t := range types {
+			for _, h := range helpers {
+				for _, p := range positions {
+					declared, ok := h.declare(t, "h§")
+					if !ok {
+						continue
+					}
+					exported, _ := h.declare(t, "H§")
+					subject, twin := h.call(t, "h§"), h.call(t, "H§")
+					placedSubject := p.place(t, subject, twin, "f§")
+					placedTwin := p.place(t, twin, twin, "g§")
+					if len(placedSubject.lines) == 0 {
+						continue
+					}
+					row := Row{Pass: "inline", Rule: h.rule, Form: "call", Kept: h.name, Position: p.name, Type: t.name, result: placedSubject.result}
+					if row.result == "" {
+						row.result = t.name
+					}
+					row.params = parameters(t, append(append([]string{}, h.params...), placedSubject.params...))
+					for _, need := range append(append([]string{}, h.needs...), placedSubject.needs...) {
+						row.needs = append(row.needs, qualify(need, t))
+					}
+					row.subject = body{lines: placedSubject.lines, top: []string{declared}}
+					row.twin = body{lines: placedTwin.lines, top: []string{"pub " + exported}}
+					row.name()
+					rows = append(rows, row)
 				}
-				exported, _ := h.declare(t, "H§")
-				subject, twin := h.call(t, "h§"), h.call(t, "H§")
-				placedSubject := p.place(t, subject, twin, "f§")
-				placedTwin := p.place(t, twin, twin, "g§")
-				if len(placedSubject.lines) == 0 {
-					continue
-				}
-				row := Row{Pass: "inline", Rule: h.rule, Form: "call", Kept: h.name, Position: p.name, Type: t.name, result: placedSubject.result}
-				if row.result == "" {
-					row.result = t.name
-				}
-				row.params = parameters(t, append(append([]string{}, h.params...), placedSubject.params...))
-				for _, need := range append(append([]string{}, h.needs...), placedSubject.needs...) {
-					row.needs = append(row.needs, qualify(need, t))
-				}
-				row.subject = body{lines: placedSubject.lines, top: []string{declared}}
-				row.twin = body{lines: placedTwin.lines, top: []string{"pub " + exported}}
-				row.name()
-				rows = append(rows, row)
 			}
 		}
 	}
+	cross(integers, helpers, positions)
+
+	// The floats: a float literal takes the float type of its position
+	// as an integer literal takes an integer type
+	// (docs/spec/20-types.md section 11.3.2).
+	cross(floats, []helper{
+		{rule: "argument", name: "literal", declare: unary("k"), call: calling("$A")},
+		{rule: "argument", name: "sum-of-literals", declare: unary("k"), call: calling("$A + 1.5")},
+		{rule: "argument", name: "conditional-of-literals", declare: unary("k"), call: calling("c ? $A | 3.5"), params: []string{"c"}},
+		{rule: "argument", name: "name", declare: unary("k"), call: calling("x"), params: []string{"x"}},
+		{rule: "argument", name: "literal-to-a-sum", declare: unary("k + 1.5"), call: calling("$A")},
+		{rule: "tail", name: "literal", declare: nullary("$A", nil), call: calling("")},
+		{rule: "tail", name: "sum-of-literals", declare: nullary("$A + 1.5", nil), call: calling("")},
+		{rule: "tail", name: "conditional-of-literals", declare: func(t scalar, name string) (string, bool) {
+			return name + ": (c: Bool): " + t.name + " = c ? " + t.top + " | 3.5", true
+		}, call: func(t scalar, name string) string { return name + "(c)" }, params: []string{"c"}},
+	}, []position{
+		{name: "typed-binding", place: lines("r: $T = $E", "r")},
+		{name: "inferred-binding", place: lines("q := $E", "q + 1.5")},
+		{name: "result", place: lines("$E")},
+		{name: "compared-with-a-name", place: with(lines("$E > y"), both(using("y"), yielding("Bool")))},
+		{name: "plus-a-literal", place: lines("$E + 1.5")},
+		{name: "negated", place: lines("-$E")},
+	})
+
+	// Bool: a helper over a Bool and one that yields one, whose parts
+	// compare integers.
+	boolean := func(body string, params ...string) func(t scalar, helper string) (string, bool) {
+		return func(t scalar, helper string) (string, bool) {
+			var signature []string
+			for _, p := range params {
+				typ := "Bool"
+				if p == "v" || p == "w" {
+					typ = t.name
+				}
+				signature = append(signature, p+": "+typ)
+			}
+			return helper + ": (" + strings.Join(signature, ", ") + "): Bool = " + expand(body, t), true
+		}
+	}
+	cross([]scalar{integers[0], integers[3], integers[7]}, []helper{
+		{rule: "argument", name: "bool-literal", declare: boolean("k", "k"), call: calling("true")},
+		{rule: "argument", name: "comparison-of-names", declare: boolean("k", "k"), call: calling("x > y"), params: []string{"x", "y"}},
+		{rule: "argument", name: "comparison-of-literals", declare: boolean("k", "k"), call: calling("$A > 3")},
+		{rule: "argument", name: "conditional-of-bool-literals", declare: boolean("k", "k"), call: calling("c ? true | false"), params: []string{"c"}},
+		{rule: "argument", name: "bool-to-an-identity", declare: boolean("k && true", "k"), call: calling("b"), params: []string{"b"}},
+		{rule: "argument", name: "bool-literal-to-an-identity", declare: boolean("k == true", "k"), call: calling("true")},
+		{rule: "tail", name: "comparison-of-parameters", declare: boolean("v > w", "v", "w"), call: calling("x, y"), params: []string{"x", "y"}},
+		{rule: "tail", name: "comparison-with-a-literal", declare: boolean("v > 3", "v"), call: calling("$A")},
+		{rule: "tail", name: "comparison-of-literals", declare: boolean("$A > 3"), call: calling("")},
+		{rule: "tail", name: "conditional-of-comparisons", declare: boolean("k ? v > 3 | v < 3", "k", "v"), call: calling("c, $A"), params: []string{"c"}},
+	}, []position{
+		{name: "typed-binding", place: with(lines("r: Bool = $E", "r"), yielding("Bool"))},
+		{name: "inferred-binding", place: with(lines("q := $E", "q"), yielding("Bool"))},
+		{name: "result", place: with(lines("$E"), yielding("Bool"))},
+		{name: "condition", place: with(lines("$E ? y | 3"), using("y"))},
+		{name: "conjunct", place: with(lines("$E && d"), both(using("d"), yielding("Bool")))},
+		{name: "negated", place: with(lines("!$E"), yielding("Bool"))},
+		{name: "bool-identity", place: with(lines("q := $E && true", "q"), yielding("Bool"))},
+	})
 	return rows
 }
 
