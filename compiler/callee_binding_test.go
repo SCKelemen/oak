@@ -702,6 +702,18 @@ func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 // call of a declaration, written as a call of the name, and every build
 // of a program `oak vet` accepts stopped in the C compiler; the sweep of
 // the tree's emitted C found it in two programs.
+//
+// A call there that no case of the emitter takes is a call of the name,
+// as it was: nothing checked the arm, so it may hold the name of a
+// primitive type the lanes have no lowering for, the name of a storage
+// format, or a float intrinsic whose operand has no recorded type, and
+// beside a value of that name that holds a function the program built.
+// Read as a builtin's, such a call was written as the name for what the
+// emitter cannot emit, and the C compiler stopped. Every name of the
+// table of this file under every kind of declaration, with its call in
+// such an arm, is emitted as the emitter wrote it before it read
+// bindings (31,478 programs, compared once with that emitter's C); the
+// programs here are one of each kind that differed.
 func TestACallInAnArmTheCheckerDoesNotTypeIsBuilt(t *testing.T) {
 	for _, c := range []struct{ name, source string }{
 		{"a constructor in an arm the narrowing rules out",
@@ -710,6 +722,14 @@ func TestACallInAnArmTheCheckerDoesNotTypeIsBuilt(t *testing.T) {
 			"Opt: type = None | Some: u32\nf: (o: Opt, v: [4]u8): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => len(v) + u32_trunc_u64(u64(k))) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40), [1, 2, 3, 4])))\n"},
 		{"a constructor in an arm that earlier arms cover",
 			"Opt: type = None | Some: u32\nf: (o: Opt): u32 = o ? .Some(k) => k + 2 | .None => u32(7) | .None => u32(0)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
+		{"the name of a machine-sized type beside a local that holds a function",
+			"Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\nf: (o: Opt): u32 {\n  uint: (u32) -> u32 = seven\n  o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => uint(5)) | .None => u32(7)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
+		{"the name of a string beside a local that holds a function",
+			"Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\nf: (o: Opt): u32 {\n  string: (u32) -> u32 = seven\n  o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => string(5)) | .None => u32(7)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
+		{"the name of a storage format beside a local that holds a function, in an arm that earlier arms cover",
+			"Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\nf: (o: Opt): u32 {\n  f16: (u32) -> u32 = seven\n  o ? .Some(k) => k + 2 | .None => u32(7) | .None => f16(5)\n}\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
+		{"a float intrinsic's name beside a parameter that holds a function",
+			"Opt: type = None | Some: u32\nseven: (v: u32): u32 = v + 7\nf: (o: Opt, sqrt: (u32) -> u32): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => sqrt(5)) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40), seven)))\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			comp := calleeCompilation(t.TempDir(), c.source)

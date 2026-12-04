@@ -1,0 +1,48 @@
+// A local, a parameter or the binder of an arm may take the name of a
+// primitive type, of a storage format or of a float intrinsic and hold a
+// function (docs/spec/83-modules.md section 3.4). In an arm of a match
+// that the checker does not type (docs/spec/35-pattern-analysis.md
+// section 10) a call of that name has no binding, and no case of the C
+// backend takes it: the name of a machine-sized type has no lowering, a
+// storage format no constructor, and a float intrinsic there no recorded
+// type. The backend writes such a call as a call of the name
+// (docs/spec/90-backend.md section 5b), which is the value in scope, in
+// code that never runs, and the program builds, as it did. Found while
+// this change was in the gate, with the call of every name of the callee
+// table moved into such an arm and the emitted C compared with the
+// emitter's before the change: read as a builtin's wherever it is
+// spelled like one, such a call was written as the name the backend
+// writes for what it cannot emit, and every build of a program `oak vet`
+// accepts stopped in the C compiler. When the checker types such an arm
+// (library request D60), the first two calls here are the constructors
+// and are refused, and this case records that instead.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-binding/regress/X10-names-without-a-case-beside-function-values-in-arms-the-checker-does-not-type.oak
+// probe: fixes/probes/batch10/callee-by-binding/regress/X7-unlowered-name-beside-a-function-value-in-an-arm-the-narrowing-rules-out.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is
+Opt: type = None | Some: u32
+
+seven: (v: u32): u32 = v + 7
+
+machine_sized: (o: Opt): u32 {
+  uint: (u32) -> u32 = seven
+  o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => uint(5)) | .None => u32(7)
+}
+
+storage_format: (o: Opt): u32 {
+  f16: (u32) -> u32 = seven
+  o ? .Some(k) => k + 2 | .None => u32(7) | .None => f16(5)
+}
+
+intrinsic: (o: Opt, sqrt: (u32) -> u32): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => sqrt(5)) | .None => u32(7)
+
+third: (o: Opt): u32 = intrinsic(o, seven)
+
+is: theorem () { machine_sized(.Some(12)) == 14 && storage_format(.Some(12)) == 14 && third(.Some(12)) == 14 }
+
+main: (): i32 = i32(u8_trunc_u32(machine_sized(.Some(12)) + storage_format(.Some(12)) + third(.Some(12))))
