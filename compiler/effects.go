@@ -1023,6 +1023,19 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 			if f.callsBuiltin(inv, id, functions) && f.perform("", id.Value) {
 				return true
 			}
+			switch inv.CheckedBinding {
+			case ast.CallIntrinsic, ast.CallRefinement:
+				// A plain builtin, a conversion (assert, span, u32, ...)
+				// and the checked construction of a refinement carry no
+				// effect, and reach no function of the program. The
+				// binding is asked before the body's own scope of
+				// function values: beside a value that is named like a
+				// primitive type and holds a function, `u8(5)` is the
+				// conversion (docs/spec/83-modules.md section 3.4), and
+				// was charged as a call through the value, whose effects
+				// nothing knows (OAK-E0103).
+				return true
+			}
 			if row, local := f.localRows[id]; local {
 				if row == nil {
 					f.unknownSites = append(f.unknownSites, "a call through the function value "+id.Value)
@@ -1032,13 +1045,6 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 						f.carried[key] = id.Value
 					}
 				}
-				return true
-			}
-			switch inv.CheckedBinding {
-			case ast.CallIntrinsic, ast.CallRefinement:
-				// A plain builtin, a conversion (assert, span, u32, ...)
-				// and the checked construction of a refinement carry no
-				// effect, and reach no function of the program.
 				return true
 			}
 		}
