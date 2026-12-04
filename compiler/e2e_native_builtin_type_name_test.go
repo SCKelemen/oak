@@ -75,3 +75,35 @@ func TestE2ENativeBuiltinTypeNameIsNotADeclaration(t *testing.T) {
 		}
 	}
 }
+
+// The same for a fixed-width name under a plain alias: `u8: type = u16`
+// leaves a parameter `x: u8` a u8. The lane's table of composites held
+// the alias under its name, and the lane's check looked the parameter's
+// type up there before it took the width: "record parameter x arrives
+// in x0, not w0", a build that stopped. No composite is published under
+// a builtin's name: the function is a unit of the lane and the program
+// has its value.
+func TestE2ENativeFixedWidthNameUnderAnAliasIsTheWidth(t *testing.T) {
+	requireArm64Host(t)
+	for _, c := range []struct{ name, alias string }{{"u8", "u16"}, {"u16", "u8"}, {"u32", "u8"}, {"i64", "u8"}} {
+		t.Run(c.name, func(t *testing.T) {
+			source := c.name + ": type = " + c.alias + "\npub take: (x: " + c.name + "): Bool = x == 7\nmain: (): i32 = take(7) ? 42 | 7\n"
+			var msgs []string
+			comp := New().WithSource("alias.oak", source).WithNativeBodies().WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+				if d.Source == "native" {
+					msgs = append(msgs, d.Message)
+				}
+			})
+			report := func() string { return strings.Join(msgs, "\n") }
+			if _, err := comp.SemanticModel().Get(); err != nil {
+				t.Fatalf("the native lane must build the program: %v\n%s", err, report())
+			}
+			if !strings.Contains(report(), "asm unit take: proven") {
+				t.Errorf("take is not a proven unit of the lane:\n%s", report())
+			}
+			if code, abnormal := runNativeLane(t, "alias", source); abnormal || code != 42 {
+				t.Errorf("the native lane gives %d, want 42 (abnormal %v)\n%s", code, abnormal, report())
+			}
+		})
+	}
+}
