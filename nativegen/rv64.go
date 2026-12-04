@@ -1625,8 +1625,8 @@ func (g *rvGenerator) expr(expr ast.Expression, hint *scalar) (int, error) {
 		if target, isConv := scalars[ident.Value]; isConv && len(e.Arguments) == 1 && ident.Value != "byte" {
 			return g.convert(e.Arguments[0], target)
 		}
-		if targetName, op, _, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
-			return g.convertOp(e.Arguments[0], scalars[targetName], op)
+		if targetName, op, sourceName, isConv := typechecker.ConversionParts(ident.Value); isConv && len(e.Arguments) == 1 {
+			return g.convertOp(e.Arguments[0], scalars[targetName], op, namedSource(sourceName))
 		}
 		if typechecker.FloatIntrinsicName(ident.Value) {
 			if _, shadowed := g.functions[ident.Value]; !shadowed {
@@ -2012,15 +2012,19 @@ func (g *rvGenerator) prefix(e *ast.PrefixExpression, typ scalar) (int, error) {
 // convert lowers `T(x)`, `T_trunc_S(x)`, `T_bits_S(x)`: the operand in its
 // own form, adapted to the target's.
 func (g *rvGenerator) convert(operand ast.Expression, target scalar) (int, error) {
-	return g.convertOp(operand, target, "")
+	return g.convertOp(operand, target, "", nil)
 }
 
 // convertOp lowers a conversion with its operation name ("" for a
 // constructor, else trunc/bits/round/saturating).
-func (g *rvGenerator) convertOp(operand ast.Expression, target scalar, op string) (int, error) {
+// named is the operand type a named conversion states (generator.convert).
+func (g *rvGenerator) convertOp(operand ast.Expression, target scalar, op string, named *scalar) (int, error) {
 	source, err := g.typeOf(operand, &target)
 	if err != nil {
 		return 0, err
+	}
+	if named != nil && !source.isVec && !named.isVec && source.isFloat == named.isFloat {
+		source = *named
 	}
 	r, err := g.expr(operand, &source)
 	if err != nil {
