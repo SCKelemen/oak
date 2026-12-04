@@ -683,13 +683,15 @@ var things = []thing{
 		name: "global-store", about: "a store to a binding of the package that bounds a loop of the function around it",
 		prelude: []string{"limit: u32 = 3"},
 		body:    []string{"limit = u32(3)", "v"},
+		// The loop is bounded where the binding is a constant: with `<=`
+		// the counter is shown not to wrap by the bound's value.
 		around: []string{
 			"i: u32 = 0",
-			"while i < limit {",
+			"while i <= limit {",
 			"  i = i + u32(1)",
 			"}",
 		},
-		value: "$V + i - u32(3)",
+		value: "$V + i - u32(4)",
 	},
 	{
 		name: "function-value", about: "a function of the package as a value, which closes a cycle of calls through function values",
