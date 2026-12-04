@@ -8794,6 +8794,25 @@ native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
+**A literal-only operand (2026-12-04).** An operand built from literals
+alone has no type of its own; beside a typed operand it takes that
+operand's (`25-type-inference.md`). For an operator the checker left no
+record for, the lane typed the expression by its left operand
+(`typeOf`), and a bare literal with no context reads `i32`: `q := 7 | x`
+over a `u64` `x` made `q` a 32-bit local, and a value past 32 bits lost
+its upper half; `(0 | ^3)` beside a `u16` was compared signed at 32 bits
+(`operandType`, which took only a bare literal for untyped). The unit
+of the first is trusted, its inferred local being one the verifier does
+not type, so the wrong value was built; the second was refused. The
+lane now reads a literal-only expression as the checker does
+(`literalOnly`, the rule of `typechecker.literalOnlyWalk`): beside a
+typed operand the operator has that operand's type, and a literal-only
+side of a comparison is untyped as a bare literal is. Pinned:
+`compiler/e2e_native_literal_left_operand_test.go` (four operators, a
+literal and a difference of literals on either side, at `u64` and
+`u16`, bound without an annotation, over a conditional, and under a
+comparison; a caller the verifier reads and one that is trusted).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
