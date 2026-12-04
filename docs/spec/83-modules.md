@@ -335,19 +335,21 @@ a binding of function type is what a call of its name means, and the name
 of a primitive type is a type in every scope, which the call constructs.
 Which holds is **not settled**. The checker reads the construction: it
 asks the forms of a builtin's name before it asks any scope, and writes
-what it read on the call (`ast.CallBinding`). The stages behind it read
-that, and no stage reads the call as a call of the value: the interpreter
-and `oak prove` evaluate the conversion, and the C backend takes what a
-call is a call of from the binding (`90-backend.md` §5b). It read the
-callee's spelling, had no conversion of the four names whose width is the
-target's, and wrote the name for the C compiler to look up, so the built
-program called the value, and it alone. For `int`, `uint`, `ptr` and
-`uptr` the compiled lanes have no lowering of the builtin, and refuse the
-call the checker types as one (`OAK-T1105`), with or without a binding of
-the name; a command that generates no code runs it. Under every other
-primitive type's name the built program has the checker's value: `u8(x)`
-beside a local `u8` that holds a function is the conversion on every
-lane.
+what it read on the call (`ast.CallBinding`). The interpreter, which
+`oak prove` and a session run, evaluates the conversion as well, and the
+C backend takes what a call is a call of from the checker's binding
+(`90-backend.md` §5b). It read the callee's spelling, had no conversion
+of the four names whose width is the target's, and wrote the name for
+the C compiler to look up, so the built program called the value, and it
+alone. For `int`, `uint`, `ptr` and `uptr` the compiled lanes have no
+lowering of the builtin, and refuse the call the checker types as one
+(`OAK-T1105`), with or without a binding of the name; a command that
+generates no code runs it. Under every other primitive type's name the
+built program has the checker's value: `u8(x)` beside a local `u8` that
+holds a function is the conversion on every lane. `string` is the one
+name of which the interpreter has no builtin: `string(s)` beside a value
+of that name that holds a function is a call of the value there, where
+the checker reads the constructor and the compiled lanes refuse the call.
 
 A type, unlike a function or a value, takes the call: a refinement
 declared under the name of a primitive type is what a call of the name
