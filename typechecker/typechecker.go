@@ -773,6 +773,10 @@ type TypeChecker struct {
 	// is told about them (narrowing.go).
 	endedNarrowings []endedNarrowing
 	widenedBindings map[string]endedNarrowing
+	// callable is the function whose body is being checked, with the
+	// result its declaration gave it: what a `try` in the body leaves it
+	// with (propagation.go).
+	callable callable
 	// instanceBodies counts the functions being checked that are
 	// instances of a generic function: the copies this checker makes,
 	// and the ones a validating checker is handed by name
@@ -3182,9 +3186,13 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	outerFacts := tc.enterCallableFacts(fn.Parameters, paramTypes)
 	var returnType Type
 	if typed {
+		outerCallable := tc.enterCallable(declaredReturn)
 		returnType = tc.checkBlockExpression(fn.Body, declaredReturn)
+		tc.callable = outerCallable
 	} else {
+		outerCallable := tc.enterCallable(nil)
 		returnType = tc.checkBlockExpression(fn.Body)
+		tc.callable = outerCallable
 	}
 	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
@@ -4962,9 +4970,14 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		return nil
 	}
 	// No position types the value a match inspects: a constructor written
-	// there takes no instantiation (inferred_arguments.go).
-	tc.requireDeterminedArguments(expr.Scrutinee, "match scrutinee", scrutineeType, nil)
-	tc.requireTypedAccessor(expr.Scrutinee, "match scrutinee", scrutineeType)
+	// there takes no instantiation (inferred_arguments.go). The value a
+	// `try` inspects is its operand (propagation.go).
+	inspected := "match scrutinee"
+	if expr.Try.Lowered() {
+		inspected = "try operand"
+	}
+	tc.requireDeterminedArguments(expr.Scrutinee, inspected, scrutineeType, nil)
+	tc.requireTypedAccessor(expr.Scrutinee, inspected, scrutineeType)
 	// Record the scrutinee's concrete type for the backend
 	// (typechecker/mono.go): matches over Option[i32] dispatch on the
 	// monomorphized type; matches over binding locals resolve without
@@ -4980,6 +4993,14 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	}
 
 	analysis := tc.analyzeMatch(expr, scrutineeType)
+	// A match that stands for a `try` is the lowering's text: what the
+	// function's result and the operand are is judged before its arms
+	// are read, and said at the `try` (propagation.go).
+	if expr.Try.Lowered() && !tc.tryPropagates(expr, scrutineeType, analysis) {
+		// The value of the block is the function's result all the same:
+		// what holds the try has nothing more to say.
+		return tc.callable.result
+	}
 	tc.emitMatchAnalysisDiagnostics(expr, analysis)
 
 	// Every arm is checked. An arm the analysis rules out (a redundant
@@ -6443,6 +6464,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 
 	// Parse return type
 	returnType := tc.parseTypeExpressionInEnv(stmt.ReturnType, funcEnv)
+	// The result as the declaration gave it: nil where it gave none, or
+	// one that did not resolve and has said why (propagation.go).
+	declaredResult := returnType
 	if returnType == nil {
 		returnType = &UnitType{}
 	}
@@ -6491,7 +6515,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	savedLoopDepth := tc.loopDepth
 	tc.loopDepth = 0
 	outerFacts := tc.enterCallableFacts(stmt.Parameters, paramTypes)
+	outerCallable := tc.enterCallable(declaredResult)
 	bodyType := tc.checkExpression(stmt.Body, returnType)
+	tc.callable = outerCallable
 	tc.selfSignature = outerSelf
 	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
