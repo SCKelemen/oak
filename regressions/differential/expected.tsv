@@ -466,6 +466,7 @@ cases/post-review/d58-list-of-a-refinement-named-like-a-builtin.oak	built	42	e3b
 cases/post-review/d58-machine-sized-constructor-beside-a-function-of-its-name.oak	refused-oak	-	-
 cases/post-review/d58-machine-sized-constructor-beside-a-scalar-of-its-name.oak	refused-oak	-	-
 cases/post-review/d58-refinement-named-like-a-builtin-in-a-kernel.oak	refused-oak	-	-
+cases/post-review/d58-refinement-named-like-a-checked-operation.oak	built	42	e3b0c44298
 cases/post-review/d58-temporary-of-a-refinement-named-like-a-builtin.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
