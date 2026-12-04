@@ -102,3 +102,56 @@ func TestUntypedBodyReasonsAreAllListed(t *testing.T) {
 		t.Errorf("reasons that speak of an unknown type or width and are not in untypedBodyReasons:\n%s", strings.Join(missing, "\n"))
 	}
 }
+
+// Each of the reasons, reached: a body handed to the verifier without the
+// checker's types, for which the lowering gives that reason and
+// UntypedBody says so. The machine side only writes a result; what is
+// held is the reason the Oak side declines the body for. Some of the
+// bodies are ones the checker would refuse: the verifier is handed
+// bodies, not programs, and these are the shortest that reach each
+// reason.
+func TestEachUntypedBodyReasonIsReached(t *testing.T) {
+	reached := map[string]bool{}
+	for _, c := range []struct{ decl, body, reason string }{
+		{"f: (a: u64) -> u64", "{\n  q := 7 | a\n  q + 10\n}", "an inferred local without an unambiguous source primitive type"},
+		{"f: () -> Bool", "7 > 3", "a comparison with no parameter operand (its width is unknown)"},
+		{"f: (a: u8, b: Bool) -> u16", "-(b ? a | a)", contextTypedReason},
+		{"f: (c: Bool, x: f64) -> f64", "(c ? 1.5 | 2.5) + x", floatLiteralCompositeReason},
+		{"f: () -> u16", "1.5", "a float literal outside a float context"},
+		{"f: (c: u16) -> u32", "^u16_checked_add(c, c)", "a negation or complement of an operand of unknown type"},
+		{"f: (c: u16) -> u32", "u16_checked_add(c, c) + 1", "an arithmetic operand with unknown result width"},
+		{"f: () -> f32", "f32(7 + 1)", "from an operand of unknown width"},
+	} {
+		write := "  mov w0, wzr"
+		switch {
+		case strings.HasSuffix(c.decl, "u64"):
+			write = "  mov x0, xzr"
+		case strings.HasSuffix(c.decl, "f64"):
+			write = "  fmov d0, xzr"
+		case strings.HasSuffix(c.decl, "f32"):
+			write = "  fmov s0, wzr"
+		}
+		unit, errs := ParseUnit("v.oakasm", c.decl+" = {\n"+write+"\n  ret\n}\n")
+		if len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		sig, err := parseSignature(c.decl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec, err := parseSignatureWithBody(c.decl + " = " + c.body)
+		if err != nil {
+			t.Fatalf("%s: %v", c.body, err)
+		}
+		verdict := Verify(unit.Functions[0], sig, spec.Body)
+		if got, untyped := UntypedBody(verdict); !untyped || got != c.reason {
+			t.Errorf("%s = %s: want the reason %q, got %q (%v): %s", c.decl, c.body, c.reason, got, untyped, verdict.Message)
+		}
+		reached[c.reason] = true
+	}
+	for _, reason := range untypedBodyReasons {
+		if !reached[reason] {
+			t.Errorf("no body here reaches %q", reason)
+		}
+	}
+}

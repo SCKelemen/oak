@@ -9026,8 +9026,10 @@ reading "left to the C backend (the verifier does not type its body:
 …)"; a caller, whose reason is its callee's body, stays the lane's. The
 checker knows the types the verifier lacks; handing them to both the
 lane and the verifier is the repair that gives these functions back.
-Pinned: `asm/untyped_body_test.go` (the list, and that every reason of
-the lowering that speaks of an unknown type or width is in it),
+Pinned: `asm/untyped_body_test.go` (the list; a body that reaches each
+of the eight reasons where the verifier is handed it without the
+checker's types; and that every reason of the lowering that speaks of
+an unknown type or width is in the list),
 `compiler/e2e_native_untyped_body_test.go`.
 
 **The flag of a joined return (2026-12-04).** A function without a value,
