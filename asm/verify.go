@@ -1314,6 +1314,15 @@ func iteTerm(cond, left, right *term) *term {
 	if cond.width > 1 && cond.kind != termCmp && !booleanValued(cond, map[*term]bool{}) {
 		cond = cmpTerm("ne", cond, constTerm(0, cond.width))
 	}
+	// A conditional inside the first arm of another with the same second
+	// arm is one conditional: `c ? (g ? a : d) : d` is `(c and g) ? a : d`.
+	// The flag of a joined return is built this way, once for each
+	// conditional with a return (`has > i ? (x == i ? 1 : done) : done`),
+	// and holding d twice at each made a term whose reading as a tree
+	// doubles with every one of them.
+	if left.kind == termIte && left.right == right && left.width == right.width {
+		return iteTerm(binaryTerm("and", truncate(cond, 1), truncate(left.cond, 1)), left.left, right)
+	}
 	return &term{kind: termIte, width: left.width, cond: cond, left: left, right: right}
 }
 
