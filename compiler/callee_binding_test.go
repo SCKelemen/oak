@@ -442,10 +442,12 @@ var calleeRowsOutsideTheRule = map[string]string{
 // phase with the same codes.
 //
 // Before the emitter read the binding, the rows that hold a function in a
-// local, a parameter or the binder of an arm named `int`, `uint`, `ptr`,
-// `uptr` or `string` called that function in the built program, where the
-// checker had typed the call as the builtin's constructor and `oak prove`
-// decided the theorem that says so.
+// local, a parameter or the binder of an arm named `int`, `uint`, `ptr`
+// or `uptr` called that function in the built program, where the checker
+// had typed the call as the builtin's constructor and `oak prove` decided
+// the theorem that says so. Under `string` the built program called the
+// function as well, and so does the interpreter, which has no builtin of
+// that name.
 //
 // OAK_CALLEE_BINDING_OUT names a file to write the rows to, one line a
 // row, which is the table the commands are then run on
