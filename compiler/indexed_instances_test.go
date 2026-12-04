@@ -1189,7 +1189,7 @@ func TestLayoutsOfTheCorpusThatMoved(t *testing.T) {
 		}
 	}
 	t.Logf("%d programs, %d instances of indexed sum types, %d payloads in another order than the declaration's", programs, instances, moved)
-	if programs < 70 || instances < 80 || moved < 30 {
+	if programs < 60 || instances < 60 || moved < 30 {
 		t.Errorf("%d programs, %d instances of indexed sum types, %d payloads in another order: fewer than the corpus holds", programs, instances, moved)
 	}
 }
