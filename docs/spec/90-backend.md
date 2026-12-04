@@ -1161,6 +1161,42 @@ with the first element. The C compiler refuses that for most elements and
 takes a constant zero for a null pointer: `a := [u8(0), u8(7)]` built, and
 `a` was an empty view.
 
+**Every body.** The lowering writes these for every body of the program,
+and the body of a function literal is one. A backend lifts a literal to a
+function of the program (§9), and that function's body is the literal's
+as the lowering left it: its locals annotated, its list literals shaped,
+and an index, a slice bound and the index of a store that is wider than
+64 bits saturated before the sequence helper takes it (§8), as in the
+body of a function.
+
+The lowering used to pass a literal through as it was written, so nothing
+it does for a body was done for a literal's. A local whose type is
+inferred there had no annotation and was declared `i32`, a backend's
+default for a binding without one. With
+`g := fn(q: i64): i64 { r := q; r + 1 }` the C was `i32 r = q;`:
+`g(4294967337)` was 42 in every build, where `oak prove` in both modes
+decides that it is 4294967338. An unsigned value at or above 2^31 was
+compared as a negative one, a float lost its fraction, a 128-bit value
+its high bits, and a local of a sum type, an array or a string stopped the
+C compiler. A bare list literal was written as a brace initializer, and a
+slice as a comment, which stopped it too. An index of 2^64 + 1 read
+element 1, and a store through it wrote element 1, where the same body in
+a function traps.
+
+A literal that captures a local did not show any of this: the compiler
+makes a function of such a literal before the lowering runs
+(`60-effects-allocation.md` §11). By the time the lowering runs every
+other construct that holds a body is a function of the program or a
+statement the lowering has a case for: a method, a function of a module,
+an instance of a generic function, a kernel in its host form
+(`56-kernels.md` §2a), the setup, the threads and the check of a
+concurrent test (`110-testing.md`), the functions a protocol is projected
+into (`112-protocols.md`), and the statements a `defer`, an early `return`
+and a `try` are rewritten into, in a function and in a literal alike. One
+body stays as it is written: a generic function declared in a body, which
+is lowered as its instances and which no lane emits (`20-types.md`
+§11.2).
+
 Two bindings carry no annotation into a backend:
 
 - A binding of type `int`, the type of an integer literal with no context
@@ -1442,6 +1478,15 @@ element in place (`a.v[ oak_lv_idx(i, N) ]`). Scalar elements use
 the private `oak_0index` macro, which checks the index once. Its
 digit-prefixed suffix keeps the C name `oak_index` available to an Oak
 function named `index`.
+
+The helpers take an index and a bound as 64-bit numbers. An index, a slice
+bound, a bound of `subslice` and the index of a store whose type is wider
+than 64 bits is saturated to the largest 64-bit number before a helper
+takes it (`u64_saturating_u128`), by the lowering, so it is out of bounds
+wherever its value is: no sequence is that long. Cut to its low 64 bits
+instead, an index of 2^64 + 1 is 1 and passes the check. The lowering
+writes the saturation in every body, a function literal's among them
+(§6a).
 
 The thing indexed, sliced, measured or stored through need not be a name.
 Where the emitter cannot read the container off the way the expression is
