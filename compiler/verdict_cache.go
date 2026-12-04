@@ -92,7 +92,13 @@ const (
 	// the tag domain of a parameter (asm recordTagDomains). The mark is a
 	// function of the key, and a verdict stored before judged the unit at
 	// the excluded tag too; none is read.
-	verdictCacheNamespace     = "verdict-cache-31-excluded-variant"
+	//
+	// 32: a conditional inside the first arm of another with the same
+	// second arm is built as one conditional (asm iteTerm), and a trap
+	// path is read whole before it is split. No verdict of the library
+	// moved, but a verdict's text names the forms the terms took; none
+	// stored before is read.
+	verdictCacheNamespace     = "verdict-cache-32-joined-return-flag"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
