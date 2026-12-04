@@ -270,6 +270,8 @@ A match on the name in such a body is a match on the sum type: it needs every ar
 
 A binding that takes its type from a narrowed name takes the narrowing with the value: `p := o` inside the arm, and a binder that binds the narrowed scrutinee whole (`o ? q => ...`). It is held to the same rule in its own scope: where a statement after its declaration in its block, or the body of its arm, may give it another value, it is a binding of the sum type.
 
+A match refused for an arm it leaves out says where the narrowing of its name ended: the assignment, by line and column, or the call (`15-diagnostics.md`, the change list).
+
 **Not settled:** a finer rule. The narrowing could be kept up to the assignment, and taken up again after an assignment of the constructor the name had (`o = .Some(k + 2)`), which needs the order of the statements and what a loop repeats. Until that is settled the rule is the one above: a body that assigns the name after its last match on it, or assigns it the constructor it had, writes every arm of that match (`OAK-T0201` otherwise).
 
 Found after the review. The narrowing was kept whatever the body did to the name. After `o = .None` in the arm `.Some(k)`, a match on `o` with the one arm `.Some(j)` was accepted as exhaustive and trapped when it ran, and an arm `.None` was reported as impossible and was the one taken, on every lane. A copy kept the narrowed type as the type it was declared with, and `p = .None` was an assignment to it like any other.

@@ -1,9 +1,11 @@
 package typechecker
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
 )
 
 // Inside a constructor arm the scrutinee is known to be that constructor
@@ -31,22 +33,37 @@ import (
 // its address, or the name is a binding of the package and the piece
 // calls a function, which may assign it.
 func (tc *TypeChecker) narrowedNameMayChange(name string, body ast.Node) bool {
-	if writesName(name, body) {
-		return true
+	_, changes := tc.whatChangesNarrowedName(name, body)
+	return changes
+}
+
+// whatChangesNarrowedName is narrowedNameMayChange with the place: the
+// assignment, the store or the address-of that the piece holds, and nil
+// where it is a call that may assign the name.
+func (tc *TypeChecker) whatChangesNarrowedName(name string, body ast.Node) (at ast.Node, changes bool) {
+	if write := writeOfName(name, body); write != nil {
+		return write, true
 	}
 	// A call may run a function that assigns the name: any function,
 	// for a binding of the package, and for a local a function of its
 	// body that captures it (noteNamesFunctionsChange).
-	return (tc.bindingOfThePackage(name) || tc.changedByFunctions[name]) && tc.containsProgramCall(body)
+	return nil, (tc.bindingOfThePackage(name) || tc.changedByFunctions[name]) && tc.containsProgramCall(body)
 }
 
 // writesName reports whether a piece of syntax assigns a name, stores
 // through it or takes its address, anywhere in it.
 func writesName(name string, body ast.Node) bool {
-	changes := false
+	return writeOfName(name, body) != nil
+}
+
+// writeOfName is the first place, in the order of the text, where a
+// piece of syntax assigns a name, stores through it or takes its
+// address, and nil where it does none of them.
+func writeOfName(name string, body ast.Node) ast.Node {
+	var write ast.Node
 	var walk func(value reflect.Value)
 	walk = func(value reflect.Value) {
-		if changes {
+		if write != nil {
 			return
 		}
 		switch value.Kind() {
@@ -57,12 +74,17 @@ func writesName(name string, body ast.Node) bool {
 			if value.Kind() == reflect.Pointer {
 				switch node := value.Interface().(type) {
 				case *ast.AssignmentStatement:
-					changes = node.Name != nil && node.Name.Value == name
+					if node.Name != nil && node.Name.Value == name {
+						write = node
+					}
 				case *ast.IndexAssignmentStatement:
-					changes = rootOfTarget(node.Target) == name
+					if rootOfTarget(node.Target) == name {
+						write = node
+					}
 				case *ast.PrefixExpression:
-					operand, named := node.Right.(*ast.Identifier)
-					changes = node.Operator == "&" && named && operand.Value == name
+					if operand, named := node.Right.(*ast.Identifier); node.Operator == "&" && named && operand.Value == name {
+						write = node
+					}
 				}
 			}
 			walk(value.Elem())
@@ -77,7 +99,7 @@ func writesName(name string, body ast.Node) bool {
 		}
 	}
 	walk(reflect.ValueOf(body))
-	return changes
+	return write
 }
 
 // noteNamesFunctionsChange records the bindings of the function around
@@ -151,8 +173,12 @@ func (tc *TypeChecker) widenBindingThatMayChange(decl *ast.VariableDeclaration, 
 		return
 	}
 	for _, statement := range rest {
-		if tc.narrowedNameMayChange(decl.Name.Value, statement) {
+		if at, changes := tc.whatChangesNarrowedName(decl.Name.Value, statement); changes {
 			tc.env.SetType(decl.Name.Value, sumTypeOf(narrowed))
+			if tc.widenedBindings == nil {
+				tc.widenedBindings = map[string]endedNarrowing{}
+			}
+			tc.widenedBindings[decl.Name.Value] = endedNarrowing{name: decl.Name.Value, constructor: narrowed.VariantName, at: at, copied: true}
 			return
 		}
 	}
@@ -162,16 +188,73 @@ func (tc *TypeChecker) widenBindingThatMayChange(decl *ast.VariableDeclaration, 
 // bound a narrowed scrutinee whole the sum type, where the arm's body
 // may give them another value.
 func (tc *TypeChecker) widenBindersThatMayChange(armEnv *TypeEnvironment, body ast.Expression) {
-	var widened []string
+	var widened []endedNarrowing
 	for name, scheme := range armEnv.store {
 		if scheme == nil {
 			continue
 		}
-		if _, isNarrowed := scheme.Type.(*NarrowedADTVariantType); isNarrowed && tc.narrowedNameMayChange(name, body) {
-			widened = append(widened, name)
+		narrowed, isNarrowed := scheme.Type.(*NarrowedADTVariantType)
+		if !isNarrowed {
+			continue
+		}
+		if at, changes := tc.whatChangesNarrowedName(name, body); changes {
+			widened = append(widened, endedNarrowing{name: name, constructor: narrowed.VariantName, at: at, copied: true})
 		}
 	}
-	for _, name := range widened {
-		armEnv.SetType(name, sumTypeOf(armEnv.store[name].Type.(*NarrowedADTVariantType)))
+	for _, ended := range widened {
+		armEnv.SetType(ended.name, sumTypeOf(armEnv.store[ended.name].Type.(*NarrowedADTVariantType)))
+		tc.endedNarrowings = append(tc.endedNarrowings, ended)
 	}
+}
+
+// endedNarrowing is a name that would read as one constructor and does
+// not: the arm that matched it, or the scope of a binding that took the
+// narrowing with its value, may give it another value.
+type endedNarrowing struct {
+	name, constructor string
+	// at is the assignment, the store or the address-of that may change
+	// the name, and nil where it is a call.
+	at ast.Node
+	// copied says the name is a binding that took the narrowing with
+	// its value, and not the name the arm matched.
+	copied bool
+}
+
+// noteEndedNarrowing says, on a match that is refused as not exhaustive,
+// that the name it inspects is not narrowed where the author may expect
+// it to be, and where the narrowing ended. An author who wrote the one
+// arm for the constructor the enclosing arm matched reads "uncovered
+// case" for a constructor that arm excluded; the cause is the
+// assignment, which the diagnostic names.
+func (tc *TypeChecker) noteEndedNarrowing(d *diagnostic.Diagnostic, expr *ast.MatchExpression) {
+	scrutinee, named := expr.Scrutinee.(*ast.Identifier)
+	if !named || d == nil {
+		return
+	}
+	var ended *endedNarrowing
+	for i := len(tc.endedNarrowings) - 1; i >= 0 && ended == nil; i-- {
+		if tc.endedNarrowings[i].name == scrutinee.Value {
+			ended = &tc.endedNarrowings[i]
+		}
+	}
+	if ended == nil {
+		if widened, recorded := tc.widenedBindings[scrutinee.Value]; recorded {
+			ended = &widened
+		}
+	}
+	if ended == nil {
+		return
+	}
+	spelled := ast.SourceSpelling(ended.name)
+	what := fmt.Sprintf("%s was matched as .%s by the arm around this match", spelled, ended.constructor)
+	if ended.copied {
+		what = fmt.Sprintf("%s took the value of a name that an arm had matched as .%s", spelled, ended.constructor)
+	}
+	if ended.at == nil {
+		d.AddNote(what + ", and is not read as that constructor here: a call in its scope may assign it, and the narrowing ends where the name may change (docs/spec/30-adts-patterns.md section 8)")
+		return
+	}
+	at := diagnostic.NodeToRange(ended.at)
+	d.AddNote(fmt.Sprintf("%s, and is not read as that constructor here: it is assigned at line %d, column %d, and the narrowing ends where the name may change (docs/spec/30-adts-patterns.md section 8)", what, at.Start.Line+1, at.Start.Character+1))
+	d.AddSecondary(at, fmt.Sprintf("%s is given another value here", spelled))
 }

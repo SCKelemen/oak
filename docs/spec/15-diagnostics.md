@@ -1256,6 +1256,14 @@ same rule in its own scope. No code is new and none is renumbered.
 | a warning `OAK-T0203` on the arm that is taken | accepted, with no warning | The same match with every arm written. |
 | accepted | `OAK-T0201` | A match that leaves an arm out in a body that assigns the name after it, or assigns it the constructor it had: the finer rule that would admit it is not settled (`30-adts-patterns.md` §8). |
 
+`OAK-T0201` for such a match says why the name is not narrowed: that the
+arm around the match matched it as the constructor, that it is not read
+as that constructor there, and the line and column where it is given
+another value, with a label at that place; for a name that a call may
+assign it says so. Without it "uncovered case: .None" reads as the
+compiler's mistake to an author who wrote the one arm the arm around
+left possible.
+
 ### 2026-12-04: the body of an arm that a match rules out is checked
 
 An arm that earlier arms cover (`OAK-T0202`), or that the scrutinee's

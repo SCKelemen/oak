@@ -31,6 +31,9 @@ type armScope struct {
 // the match, and the caller joins what each leaves dead.
 func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked armScope, armsBefore []bool, statementPosition bool, expected Type) Type {
 	arm, armEnv := checked.arm, checked.env
+	// What the body is told about a narrowing that ended is told for
+	// the body alone (narrowing.go).
+	defer func(mark int) { tc.endedNarrowings = tc.endedNarrowings[:mark] }(len(tc.endedNarrowings))
 	tc.restoreDead(armsBefore)
 	// Capture the pattern's own binders before installing a narrowed
 	// type for the original scrutinee.
@@ -48,8 +51,12 @@ func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked armScope,
 		if ident, ok := expr.Scrutinee.(*ast.Identifier); ok {
 			// A name the body may give another value is not narrowed
 			// (narrowing.go).
-			if _, boundByPattern := armEnv.store[ident.Value]; !boundByPattern && !tc.narrowedNameMayChange(ident.Value, arm.Body) {
-				armEnv.SetType(ident.Value, narrowedVariant)
+			if _, boundByPattern := armEnv.store[ident.Value]; !boundByPattern {
+				if at, changes := tc.whatChangesNarrowedName(ident.Value, arm.Body); changes {
+					tc.endedNarrowings = append(tc.endedNarrowings, endedNarrowing{name: ident.Value, constructor: narrowedVariant.VariantName, at: at})
+				} else {
+					armEnv.SetType(ident.Value, narrowedVariant)
+				}
 			}
 		}
 	}
