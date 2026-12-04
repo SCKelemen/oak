@@ -191,6 +191,10 @@ type Compilation struct {
 	// unrepairedNames names the passes a test runs without their repair
 	// (compiler/moved_names.go). Never set by a command.
 	unrepairedNames map[string]bool
+	// rewritesUnheld runs the rewrites after the check without their rule
+	// (compiler/rewritten_types.go), so that a test can show what the
+	// check of the rewritten program then finds. Never set by a command.
+	rewritesUnheld bool
 	// codegenChecks holds the program to what the code generator lowers
 	// (compiler/match_lowering.go, compiler/value_types.go,
 	// docs/spec/90-backend.md §5a): set by Lower, and by WithCodegenChecks
@@ -897,7 +901,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// one of the expression nodes it already typed.
 		if comp.options.InlineHelpers {
 			ice.Enter(ice.Optimize)
-			post := optimizeAfterSpecialization(tree.Root, tc)
+			post, rewritten := optimizeAfterSpecialization(tree.Root, tc, comp.rewritesUnheld)
 			if len(post.Remarks) != 0 {
 				// A canonical rewrite also requires fresh loan checking.
 				sourceCheck.unchanged = nil
@@ -913,12 +917,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				checked.AdoptLayoutQueries(tc)
 				checked.AdoptSpecializationNames(tc)
 				checkTypes(checked, candidate)
-				if errors := diagnosticErrors(checked.Diagnostics()); len(errors) != 0 {
-					if err := comp.gate("optimizer", errors, tree.Modules); err != nil {
-						return nil, err
-					}
-					return nil, fmt.Errorf("compiler: post-specialization optimizer produced an invalid program")
-				}
+				// The program was accepted before the rewrites: a check
+				// that refuses the rewritten one, or types a rewritten
+				// declaration otherwise, has found the compiler wrong, and
+				// the compilation stops there as the compiler's own
+				// failure (compiler/rewritten_types.go).
+				rewritten.hold(tc, checked, comp.names)
 				optimizations = mergeOptimizationReports(optimizations, post)
 			}
 		}

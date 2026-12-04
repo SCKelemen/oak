@@ -1,0 +1,83 @@
+// The body of a function literal is lowered wherever the literal stands
+// (docs/spec/90-backend.md section 6a): bound to a local, passed as an
+// argument, returned from a function, stored in a field or in a variant,
+// in the body of another literal. Found after the review: the lowering
+// had no case for a function literal, so a local whose type is inferred
+// in its body was declared `i32` by the C backend, and a 64-bit value was
+// cut in every build while `oak prove` decided that it is kept. A literal
+// that captures a local was the one that held: the compiler makes a
+// function of it before the lowering runs
+// (docs/spec/60-effects-allocation.md section 11).
+// finding: library-language-requests-2026-11 D63
+// roadmap: A13
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/rows/w3-inferred-i64-in-a-function-literal-passed-as-an-argument.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/local-i64__returned.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/local-i64__field.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/local-i64__payload.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/local-i64__nested.oak
+// probe: fixes/probes/batch10/lowering-enters-a-function-literal/table/local-i64__capturing.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+Box: type = struct { run: (i64) -> i64 }
+
+Hold: type = Has: (i64) -> i64
+
+apply: (g: (i64) -> i64, q: i64): i64 = g(q)
+
+make: (): (i64) -> i64 = fn(q: i64): i64 {
+  r := q
+  r + 1
+}
+
+passed: (seed: i64): i64 = apply(fn(q: i64): i64 {
+  r := q
+  r + 1
+}, seed)
+
+returned: (seed: i64): i64 {
+  g := make()
+  g(seed)
+}
+
+stored: (seed: i64): i64 {
+  b: Box = Box { run: fn(q: i64): i64 {
+    r := q
+    r + 1
+  } }
+  h := b.run
+  h(seed)
+}
+
+held: (seed: i64): i64 {
+  h: Hold = .Has(fn(q: i64): i64 {
+    r := q
+    r + 1
+  })
+  h ? .Has(g) => g(seed)
+}
+
+nested: (seed: i64): i64 {
+  g := fn(q: i64, z: u8): i64 {
+    h := fn(p: i64): i64 {
+      r := p
+      r + 1
+    }
+    h(q)
+  }
+  g(seed, 0)
+}
+
+capturing: (seed: i64): i64 {
+  c: i64 = 1
+  apply(fn(q: i64): i64 {
+    r := q
+    r + c
+  }, seed)
+}
+
+kept: theorem () { passed(4294967337) == 4294967338 && returned(4294967337) == 4294967338 && stored(4294967337) == 4294967338 && held(4294967337) == 4294967338 && nested(4294967337) == 4294967338 && capturing(4294967337) == 4294967338 }
+
+main: (): i32 = passed(4294967337) == 4294967338 && returned(4294967337) == 4294967338 && stored(4294967337) == 4294967338 && held(4294967337) == 4294967338 && nested(4294967337) == 4294967338 && capturing(4294967337) == 4294967338 ? 42 | 7

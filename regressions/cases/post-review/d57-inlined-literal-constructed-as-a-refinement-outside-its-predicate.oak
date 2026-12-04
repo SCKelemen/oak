@@ -1,0 +1,25 @@
+// The construction of a refinement traps outside its predicate
+// (docs/spec/20-types.md section 12), also where the value is a literal
+// that a call hands to a parameter of the builtin type the refinement is
+// named like: with `u8: type = byte where value > 5` and `f: (x: u8): u8 =
+// u8(x)`, `f(3)` stops the program. Found after the review, beside the
+// case whose literal is inside the predicate: `oak vet` accepted the
+// program and every build ended on an internal error of the inlining
+// phase, so nothing reached the trap. The literal now initializes a
+// temporary of the parameter's type, and the body constructs the
+// refinement from it.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/findings/F4-neighbours/e7-outside.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// native: trap
+// prove: refuted|open at_three
+u8: type = byte where value > 5
+
+f: (x: u8): u8 = u8(x)
+
+at_three: theorem () { f(3) == 3 }
+
+main: (): i32 = f(3) == 3 ? 42 | 7

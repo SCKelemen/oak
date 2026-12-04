@@ -195,6 +195,8 @@ func TestIntegerCanonicalizationKeepsAnOperandThatItsPeerTypes(t *testing.T) {
 
 // What owns its type is kept by the rewrite as before: a name, a call, an
 // element, and what is built from them, with a literal beside them or not.
+// A conditional of integers is none of them: it has the type its position
+// expects (compiler/rewritten_types.go), so the shift of `h` stays.
 func TestIntegerCanonicalizationStillRewritesWhatOwnsItsType(t *testing.T) {
 	const source = `P: type = struct { v: u32 }
 id: (x: u32): u32 = x
@@ -206,7 +208,8 @@ f: (x: u32, t: [2]u32, p: P, c: Bool): u32 {
   g: u32 = p.v ^ u32(0)
   h: u32 = (c ? x | b) << u32(0)
   k: u32 = -x - u32(0)
-  a + b + d + e + g + h + k
+  m: u32 = (x + (c ? 1 | 2)) / u32(1)
+  a + b + d + e + g + h + k + m
 }
 main: (): i32 = 0
 `
@@ -218,8 +221,11 @@ main: (): i32 = 0
 	}
 	for _, remark := range model.Optimizations.Remarks {
 		if remark.Transform == OptimizationCanonicalInteger && remark.Function == "f" {
-			if !strings.Contains(remark.Message, "canonicalized 7 fixed-width integer expression(s)") {
+			if !strings.Contains(remark.Message, "canonicalized 7 fixed-width integer expression(s): add-zero=2, div-one=1, mul-one=1, or-zero=1, sub-zero=1, xor-zero=1;") {
 				t.Fatalf("the rewrite of f: %s", remark.Message)
+			}
+			if body := functionNamed(t, model.Tree.Root, "f").Body.String(); !strings.Contains(body, " << ") {
+				t.Fatalf("the shift of a conditional by zero was rewritten: %s", body)
 			}
 			return
 		}

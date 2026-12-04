@@ -320,6 +320,14 @@ func eval(node ast.Node, env *object.Environment, tail bool) object.Object {
 		if len(args) == 1 && isAbrupt(args[0]) {
 			return args[0]
 		}
+		// assert_eq and assert_ne name both values where they fail, each as
+		// its type reads it: the checker recorded the operands' type at the
+		// callee (docs/spec/85-discipline.md section 5).
+		if id, named := node.Function.(*ast.Identifier); named && node.CheckedBinding == ast.CallIntrinsic && (id.Value == "assert_eq" || id.Value == "assert_ne") {
+			if operandType, recorded := env.ArithmeticWidth(id.Token); recorded {
+				return evalAssertValues(id.Value, id.Value == "assert_eq", args, operandType)
+			}
+		}
 		return call(function, args, env.Evaluation(), tail)
 
 	case *ast.IndexExpression:
@@ -677,10 +685,10 @@ func builtinFunctions() map[string]object.BuiltinFunction {
 		// assert_eq / assert_ne (docs/spec/85-discipline.md section 5): a
 		// failure names both values, exactly as the compiled helper does.
 		"assert_eq": func(args ...object.Object) object.Object {
-			return evalAssertValues("assert_eq", true, args)
+			return evalAssertValues("assert_eq", true, args, "")
 		},
 		"assert_ne": func(args ...object.Object) object.Object {
-			return evalAssertValues("assert_ne", false, args)
+			return evalAssertValues("assert_ne", false, args, "")
 		},
 		"is_valid_utf8": func(args ...object.Object) object.Object {
 			// docs/spec/70-strings.md: validate bytes against the well-formed
