@@ -460,6 +460,13 @@ cases/post-review/d56-tail-recursion-in-a-template-of-a-body.oak	built	42	e3b0c4
 cases/post-review/d56-try-in-a-function-declared-in-a-body.oak	built	42	e3b0c44298
 cases/post-review/d56-type-of-a-body-named-by-a-template-nothing-instantiates.oak	built	42	e3b0c44298
 cases/post-review/d56-view-of-a-local-in-a-template-of-a-body.oak	built	42	e3b0c44298
+cases/post-review/d63-function-literal-wherever-it-stands.oak	built	42	e3b0c44298
+cases/post-review/d63-inferred-local-in-a-function-literal.oak	built	42	e3b0c44298
+cases/post-review/d63-inferred-local-of-a-compound-type-in-a-function-literal.oak	built	42	e3b0c44298
+cases/post-review/d63-list-literal-in-a-function-literal.oak	built	42	e3b0c44298
+cases/post-review/d63-slice-in-a-function-literal.oak	built	42	e3b0c44298
+cases/post-review/d63-wide-index-in-a-function-literal.oak	built	trap	e3b0c44298
+cases/post-review/d63-wide-store-under-a-defer-in-a-function-literal.oak	built	trap	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
