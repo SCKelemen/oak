@@ -1,0 +1,27 @@
+// Storage declared without a value at First[u32, Pos]: the zero payload is a
+// Pos, a u8 that is at least 1, and zero is none (OAK-T0602). Found after the
+// review: the check looked in the u32 the declaration's order gives, `oak vet`
+// accepted the declaration, and every lane held a Pos that is 0, which `oak
+// prove` decided.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, B4
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/refinement-in-the-zero-payload.oak
+// frontend: reject OAK-T0602
+Pos: type = u8 where value >= u8(1)
+
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+get: (r: First[u32, Pos]): u8 = r ?
+  | .Swap(s) => u8(s)
+  | .Both(b) => u8(1)
+
+probe: (): u8 {
+  r: First[u32, Pos]
+  get(r)
+}
+
+is_zero: theorem () { probe() == u8(0) }
+
+main: (): i32 = probe() >= u8(1) ? 42 | 1

@@ -1,0 +1,23 @@
+// An instance of a generic function declared in a body is a function of
+// its own, and its call cycle is the program's
+// (docs/spec/20-types.md section 11.2, docs/spec/85-discipline.md section
+// 2): `f` instantiates `count` at `u32`, the instance calls itself outside
+// tail position, and the program is refused (OAK-D0101), as it is with
+// `count` at package level. The twin of
+// `d56-recursion-in-a-template-nothing-instantiates`: the declaration that
+// is not read is the template's, never an instance's.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/recursion.body.once.oak
+// frontend: reject OAK-D0101
+f: (x: u32): u32 {
+  count[T]: (v: T, n: u32): T {
+    n == u32(0) ? { v } | {
+      w: T = count(v, n - u32(1))
+      w
+    }
+  }
+  count(x, u32(2))
+}
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

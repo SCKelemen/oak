@@ -1,0 +1,33 @@
+// An instance whose result moves a parameter, as a field of a generic record:
+// Holder[u8, i64] names Rel[u8, i64], and a generic function over Holder[X, Y]
+// reads the payload of Swap, an i64. Found after the review, with the payload
+// at the boundary: every compiled lane gave 44, and `oak prove` left the
+// theorem open, since its two readings of the program disagreed.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/position/field-of-a-generic-record.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+Holder[X, Y]: type = struct { r: Rel[X, Y], k: u32 }
+
+get[X, Y]: (h: Holder[X, Y]): Y = h.r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  h: Holder[u8, i64] = Holder { r: .Swap(300), k: 7 }
+  get[u8, i64](h) == 300 && h.k == u32(7) ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

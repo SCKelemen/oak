@@ -1,0 +1,32 @@
+// The checked construction of a refinement returns its argument where the
+// predicate holds (docs/spec/20-types.md section 12), in a function as in
+// an initializer, whether the refinement is named like a builtin type or
+// has a name of its own, and whether the argument is a literal, a negated
+// literal or an operator between literals, which is folded at the base
+// (docs/spec/90-backend.md section 7). A control beside the cases of a
+// construction in an initializer: these built and gave their values
+// before and after.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f8-refinement-construction-of-literals-in-a-function.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided holds
+// prove: refuted|open fails
+u8: type = u16 where value < 300
+Small: type = i16 where value > -100 && value < 100
+
+named: (): u16 = u8(257)
+summed: (): u16 = u8(200 + 57)
+own: (): i16 = Small(-42)
+own_sum: (): i16 = Small(40 + 2)
+
+probe: (): i32 = (named() == 257 ? i32(30) | i32(0)) + (summed() == 257 ? i32(10) | i32(0)) + (own() == -42 ? i32(1) | i32(0)) + (own_sum() == 42 ? i32(1) | i32(0))
+
+holds: theorem () { probe() == 42 }
+
+fails: theorem () { probe() == 7 }
+
+main: (): i32 = probe()

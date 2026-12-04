@@ -1,10 +1,13 @@
-// The same at an index that is an array, u32 by the result and [4]u8 by the
-// arguments. Found after the review: `oak vet` accepted it and the build
+// The same at an argument that is an array: in Rel[[4]u8, u32] the payload of
+// Swap is a u32. Found after the review: `oak vet` accepted it and the build
 // stopped in the C compiler on an incompatible type.
 // finding: library-language-requests-2026-11 D54
 // roadmap: A12, A13
 // probe: fixes/probes/batch10/indexed-constructors/hand/payload/e09-composite-index-array.oak
-// frontend: reject OAK-T0304
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
 // prove: decided|proved|open holds
 // prove: refuted|open fails
 Rel[A, B]: type =

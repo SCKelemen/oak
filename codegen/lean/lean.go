@@ -1284,6 +1284,17 @@ func (em *emitter) statementInner(stmt ast.Statement, lines *[]string) error {
 		return fmt.Errorf("expression statement %s is outside the extracted subset", s.Expression.String())
 	case *ast.BlockStatement:
 		return em.block(s.Statements, lines)
+	case *ast.FunctionStatement:
+		// A template declared in the body is no statement of it: the
+		// checker has made each call of it a call of an instance, which is
+		// a function of the program and is extracted as one where the
+		// extraction reaches it (docs/spec/20-types.md section 11.2). The
+		// function around a generic function that a body declares was
+		// outside the subset, where the same generic function at package
+		// level left it in.
+		if typechecker.DeclaresTemplate(s) {
+			return nil
+		}
 	}
 	return fmt.Errorf("statement %T is outside the extracted subset", stmt)
 }

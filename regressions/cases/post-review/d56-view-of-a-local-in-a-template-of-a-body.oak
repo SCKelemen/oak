@@ -1,0 +1,34 @@
+// A generic function is borrow-checked as its instances, where its
+// parameters and locals have types (docs/spec/20-types.md section 11.2,
+// docs/spec/50-borrowing.md). `second` takes a view of a local array of
+// its own parameter, is instantiated at `u32` and at `u8`, and the
+// program exits 42. Found after the review: the borrow checker checked a
+// generic function declared in a body as it is declared, where `a` has
+// no type, and refused `view(&a)` as a borrow of no owner (OAK-B0000,
+// the fallback code) on every command, in every state, instantiated or
+// not, where the same generic function at package level builds.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/borrow.body.twice.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+// prove: refuted|open adds_one
+f: (x: u32): u32 {
+  second[T]: (v: T): T {
+    a: [2]T = [2]T{ v, v }
+    s: []T = view(&a)
+    s[1]
+  }
+  first: u32 = second(x)
+  small: u8 = u8(7)
+  other: u8 = second(small)
+  first + u32(other) - u32(7)
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+adds_one: theorem (x: u8) { f(u32(x)) == u32(x) + u32(1) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

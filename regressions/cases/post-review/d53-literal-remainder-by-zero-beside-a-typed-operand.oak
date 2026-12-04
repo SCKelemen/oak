@@ -1,0 +1,27 @@
+// A remainder by zero traps (docs/spec/20-types.md section 11.1) wherever
+// the operation stands: here its operands are literals alone, the divisor
+// is a difference that is zero, and the remainder is the right operand of
+// a sum with a typed operand. Found after the review: the sum went
+// through its total helper and the remainder was left to the C compiler as
+// `( 7 % ((u8)(0)) )`, undefined behavior in C, in every position an
+// expression can stand in: an operand, an argument, an index, a shift
+// count and a condition.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f5-remainder-by-zero-beside-a-typed-operand.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// native: trap
+// prove: refuted|open sum_is_itself
+table: [4]u8 = [10, 20, 30, 40]
+
+sum: (x: u8): u8 = x + (7 % (2 - 2))
+
+pick: (): u8 = table[7 / 0]
+
+sum_is_itself: theorem () { sum(u8(1)) == sum(u8(1)) }
+
+main: (): i32 {
+  i32(sum(u8(1))) + i32(pick())
+}

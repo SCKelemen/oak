@@ -564,6 +564,15 @@ func (tc *TypeChecker) noteTypeDeclarations(declarations map[string]*ast.ADTType
 // distinguishes identities and adds no storage (docs/spec/20-types.md
 // section 9). A name with no recorded declaration is assumed to hold every
 // argument.
+//
+// The question is asked of an argument's place. A constructor result that
+// names a parameter at another place than its own gives the payload the
+// argument of that place (docs/spec/30-adts-patterns.md section 9.4), so
+// the place a payload fills is read off the result, as the layout reads it
+// (ResultArgumentPlaces). Paired by position alone, the judgment took the
+// payload's argument for a phantom: One[u32, E], with
+// `Swap: A => One[B, A]` and a struct E without fields, passed `oak vet`
+// and stopped in the C compiler on the payload no compiled lane lays out.
 func (tc *TypeChecker) typeParameterHoldsValue(name string, index int) bool {
 	declaration := tc.valueTypes.declarations[name]
 	if declaration == nil || index < 0 || index >= len(declaration.TypeParams) {
@@ -591,6 +600,9 @@ func (tc *TypeChecker) heldTypeParameters(name string, visiting map[string]bool)
 			positions[parameter.Name.Value] = i
 		}
 	}
+	// places are the places the variant being walked takes its parameters'
+	// arguments from, nil for the declaration's order.
+	var places []int
 	var walk func(expr ast.Expression)
 	walk = func(expr ast.Expression) {
 		switch e := expr.(type) {
@@ -600,6 +612,9 @@ func (tc *TypeChecker) heldTypeParameters(name string, visiting map[string]bool)
 			}
 			if position, isParameter := positions[e.Value]; isParameter {
 				held[position] = true
+				if places != nil {
+					held[places[position]] = true
+				}
 			}
 		case *ast.RecordLiteral:
 			if e == nil {
@@ -645,8 +660,18 @@ func (tc *TypeChecker) heldTypeParameters(name string, visiting map[string]bool)
 		if variant == nil {
 			continue
 		}
+		// The payload of a variant whose result names a parameter at
+		// another place takes the argument of that place
+		// (payload_arguments.go): in One[u32, E], with
+		// `Swap: A => One[B, A]`, the payload is the second argument,
+		// which the declaration's order takes for a phantom. That
+		// argument is held. So is the one at the parameter's own place:
+		// an instance that excludes the variant lays its payload out in
+		// the declaration's order (docs/spec/90-backend.md section 5c).
+		places = VariantArgumentPlaces(declaration, variant)
 		walk(variant.Literal)
 		walk(variant.Payload)
+		places = nil
 	}
 	if len(visiting) == 1 {
 		// Only an answer computed from the outside is complete; one computed

@@ -1,0 +1,29 @@
+// Storage declared without a value at One[[1]u8, [64]u8], whose one variant
+// holds the array of 64: element 63 is read. Found after the review: the
+// instance was eight bytes, a tag and one byte, the built program read 62
+// bytes past it with no bounds check, since the checker had proven the index,
+// and gave a value the source cannot give.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/zero/read-far-past-the-order.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open is_zero
+// prove: refuted|open is_one
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+peek: (r: One[[1]u8, [64]u8]): u32 = r ?
+  | .Swap(s) => u32(s[63])
+
+probe: (): u32 {
+  r: One[[1]u8, [64]u8]
+  peek(r)
+}
+
+is_zero: theorem () { probe() == u32(0) }
+is_one: theorem () { probe() == u32(1) }
+
+main: (): i32 = probe() == u32(0) ? 42 | 1

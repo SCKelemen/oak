@@ -159,6 +159,14 @@ func lowerFunctionStatement(fn *ast.FunctionStatement, tc *typechecker.TypeCheck
 	if fn.ExternSymbol != "" {
 		return fn
 	}
+	// A template is lowered as its instances: the checker has replaced
+	// every template of the package by them, and left one declared inside
+	// a body in the body beside them, typed by nothing
+	// (typechecker.DeclaresTemplate, docs/spec/20-types.md section 11.2).
+	// No lane emits the declaration, so it stays as it is written.
+	if typechecker.DeclaresTemplate(fn) {
+		return fn
+	}
 	// A kernel with lanes, threadgroup memory, or barriers runs on the host
 	// in its host form (docs/spec/56-kernels.md section 2a): the body
 	// once per lane per position, phase by phase. The kernel analysis has

@@ -492,30 +492,36 @@ static_assert(align_of[Line]() == u32(64))
   `static_assert(i64(2147483647 + 1) == i64(2147483648))`; `255 + 1`
   beside a `u8` is 0. A negated literal in a constructor,
   `i64(-5000000000)`, is one constant of the constructor's type. Three
-  operations on literals alone do not have one value: the C backend emits
-  them as they are written, and the C compiler computes them in C's
-  types. A claim decided with one value could be contradicted by a
-  program that computes the other, so the claim cannot be decided, and
-  the diagnostic says which operation it is and what to write, a type on
-  one literal:
-  - A negation whose result does not fit its type. `-4294967295 < 0`,
-    where nothing gives the literal a type: it is an `int`, 32 bits in a
-    build, and wraps to 1, and the emitted C computes -4294967295.
-    `-(-128)` and `-(127 + 1)` beside an `i8`: -128 in Oak, 128 in the
-    emitted C. A negation of anything but zero at an unsigned type, as
-    the checker already rejects `u8(-1)`: `-(1 - 127)` beside a `u8` is
-    126 in Oak and -130 in the emitted C.
+  operations on literals alone are not decided in a claim. When the rule
+  was made they did not have one value: the C backend emitted them as
+  they were written, and the C compiler computed them in C's types. A
+  claim decided with one value could be contradicted by a program that
+  computed the other, so the claim cannot be decided, and the diagnostic
+  says which operation it is and what to write, a type on one literal:
+  - A negation whose result does not fit its type. `-(-128)` and
+    `-(127 + 1)` beside an `i8`: -128 in Oak, 128 in the emitted C. A
+    negation of anything but zero at an unsigned type, as the checker
+    already rejects `u8(-1)`: `-(1 - 127)` beside a `u8` is 126 in Oak
+    and was -130 in the emitted C. A negated literal that nothing gives a
+    type, `-4294967295 < 0`, was the first of these (an `int`, 32 bits in
+    a build, it wrapped to 1 where the emitted C computed -4294967295);
+    the checker refuses it since 2026-12-03, as a literal that does not
+    fit `int` (`25-type-inference.md` §3a).
   - A complement at `u32` in a claim that writes a literal above
     2147483647, outside a constructor and outside arithmetic. The literal
-    makes the emitted C compute in a `long`, where the complement is a
-    negative number: `u32(0) == ^4294967295` is 0 == 0 in Oak and
+    made the emitted C compute in a `long`, where the complement is a
+    negative number: `u32(0) == ^4294967295` is 0 == 0 in Oak and was
     0 == -4294967296 in the emitted C. `u32(4294967295) == ^0` is decided.
   - Arithmetic, a shift, a sign or a complement on literals alone at
     `u128`, which the interpreter computes in 64 bits.
 
-  Each is a difference between lanes rather than a rule about claims:
-  the same expression in a function has one value in the interpreter and
-  another in the program the C backend emits.
+  Each was a difference between lanes rather than a rule about claims:
+  the same expression in a function had one value in the interpreter and
+  another in the program the C backend emitted. The C backend computes
+  the first two as the interpreter does since 2026-12-03 (`90-backend.md`
+  §7), so a function has one value for them on every lane. The claims are
+  refused as before; whether a claim over them is decided now is not
+  settled, and refusing decides nothing wrongly.
 - A claim that holds is not part of the program. Its statement is removed
   once it is decided, so no lane has to know the form: the native lanes
   lower a function that states a claim, and the WebAssembly profile

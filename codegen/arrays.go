@@ -158,7 +158,8 @@ func (cg *CodeGenerator) arrayEqualityName(element string, length int64) string 
 // the result type of every function, declared at package level or inside
 // a body, and of every typed function literal: the one position that
 // writes its type as a word ahead of a name the type does not hold
-// (codegen/function_types.go).
+// (codegen/function_types.go). The declaration of a template inside a body
+// is no position: nothing of it is emitted (templateOfBody).
 func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCall func(*ast.InvocationExpression), visitResult func(ast.Expression)) {
 	var walkStmt func(stmt ast.Statement)
 	var walkExpr func(expr ast.Expression)
@@ -235,6 +236,12 @@ func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCa
 			walkExpr(s.Target)
 			walkExpr(s.Value)
 		case *ast.FunctionStatement:
+			// The types a template declared in a body writes are over its
+			// type parameters, and are no types of the program: each
+			// instance writes its own (templateOfBody).
+			if templateOfBody(s) {
+				return
+			}
 			if s.Receiver != nil && s.Receiver.Type != nil {
 				visit(s.Receiver.Type)
 			}
