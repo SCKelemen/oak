@@ -124,6 +124,9 @@ func Emit(program *ast.Program, tc *typechecker.TypeChecker) (*Result, error) {
 	out.WriteString("\n#include <metal_stdlib>\nusing namespace metal;\n")
 	out.WriteString("#pragma METAL fp math_mode(safe)\n#pragma METAL fp contract(off)\n\n")
 	out.WriteString(prelude)
+	if em.usesFit {
+		out.WriteString(fitHelper)
+	}
 	out.WriteString(em.structText.String())
 	out.WriteString(em.helperText.String())
 	out.WriteString(bodies.String())
@@ -206,6 +209,26 @@ static inline float oak_fmax(float a, float b) { return (isnan(a) || isnan(b)) ?
 
 `
 
+// fitHelper is the one function of the runtime that a file carries only
+// where a kernel needs it: the 32 bits of an index, a window's start or a
+// window's count whose recorded type is 64 bits wide.
+//
+// A length is a uint on the device, and the checked index and the window
+// take a uint (oak_check, oak_subslice). Metal converts a ulong argument to
+// that parameter by dropping its high half, so an index of 2^32 + 1 passed
+// the check as 1 and read that element, where the C realization checks the
+// index in 64 bits and traps (docs/notes/library-language-requests-2026-11.md,
+// D65). A value of 2^32 or more is past the end of every buffer: it raises
+// the fault its place raises and yields zero, as the check it is handed to
+// does. A negative i64 is such a value as a ulong, as it is to the C
+// realization.
+const fitHelper = `static inline uint oak_fit(ulong value, uint code, device atomic_uint* fault) {
+  if (value > 0xFFFFFFFFuL) { oak_raise(fault, code); return 0u; }
+  return (uint)value;
+}
+
+`
+
 type emitter struct {
 	tc        *typechecker.TypeChecker
 	env       *typechecker.TypeEnvironment
@@ -246,6 +269,9 @@ type emitter struct {
 	scratch    int
 	hoist      *[]string
 	inKernel   bool
+	// usesFit says that a body handed a 64-bit index, start or count to a
+	// 32-bit check, and the file carries fitHelper.
+	usesFit bool
 	// per-function state
 	current string
 	locals  map[string]oakType
@@ -904,7 +930,7 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 		if !ok || (t.kind != "span" && t.kind != "array") {
 			return em.fail("store into %s: not a span, a span field, or a local array", s.Target.Left.String())
 		}
-		index, err := em.expr(s.Target.Index, oakType{kind: "scalar", element: "u32"})
+		target, err := em.elementRef(ref, t, s.Target.Index, s.Target.Token)
 		if err != nil {
 			return err
 		}
@@ -918,10 +944,10 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 			}
 			// Uniform control and values, or an explicit lane-0 guard,
 			// make one writer equivalent to the host's lane loop.
-			emit("if (oak_lid == 0u) { %s = %s; }", em.elementRef(ref, t, index, s.Target.Token), value)
+			emit("if (oak_lid == 0u) { %s = %s; }", target, value)
 			return nil
 		}
-		emit("%s = %s;", em.elementRef(ref, t, index, s.Target.Token), value)
+		emit("%s = %s;", target, value)
 		return nil
 	case *ast.WhileStatement:
 		cond, err := em.expr(s.Condition, oakType{kind: "scalar", element: "Bool"})
@@ -1235,11 +1261,7 @@ func (em *emitter) expr(expr ast.Expression, want oakType) (string, error) {
 		if !ok {
 			return "", em.fail("%s is not a buffer (index a named buffer, a buffer field, or a local array)", e.Left.String())
 		}
-		index, err := em.expr(e.Index, oakType{kind: "scalar", element: "u32"})
-		if err != nil {
-			return "", err
-		}
-		return em.elementRef(ref, t, index, e.Token), nil
+		return em.elementRef(ref, t, e.Index, e.Token)
 	case *ast.RecordLiteral:
 		t, ok := em.checkedTypeOf(e)
 		if !ok || t.kind != "record" {
@@ -1341,20 +1363,51 @@ func (em *emitter) atRecordedType(e ast.Expression, term string, parts ...ast.Ex
 	return term, nil
 }
 
+// word writes an index, a window's start or a window's count for the 32-bit
+// parameter or local it is handed to. One whose recorded type is 64 bits
+// wide goes through oak_fit, which raises the fault of the given code for a
+// value that 32 bits do not hold (fitHelper); every other one is written as
+// it was, and the check it is handed to reads all of it.
+//
+// The width is the checker's for the expression, a local's declared type
+// first (typeOf). An expression without one is written as it was: a
+// literal that no record names is typed here as a u32.
+func (em *emitter) word(e ast.Expression, code int) (string, error) {
+	term, err := em.expr(e, oakType{kind: "scalar", element: "u32"})
+	if err != nil {
+		return "", err
+	}
+	if t, ok := em.typeOf(e); ok && t.kind == "scalar" && intWidth[t.element] == 64 {
+		em.usesFit = true
+		return fmt.Sprintf("oak_fit((ulong)%s, %du, oak_fault)", term, code), nil
+	}
+	return term, nil
+}
+
 // element renders buffer[index]: through the fault-raising check unless the
 // checker proved the access in range (typechecker/extents.go, Oak.Extents)
 // — a guard such as `gid < len(y)` or a canonical loop bound over a binding
 // of `len(x)` discharges it, and the access is then the raw load or store.
-func (em *emitter) element(buffer, index string, at token.Token) string {
+func (em *emitter) element(buffer string, index ast.Expression, at token.Token) (string, error) {
 	return em.elementRef(ident(buffer), em.locals[buffer], index, at)
 }
 
-// elementRef renders ref[index] for a rendered buffer reference.
-func (em *emitter) elementRef(ref string, t oakType, index string, at token.Token) string {
+// elementRef renders ref[index] for a rendered buffer reference. An index
+// the checker proved is written as it is, whatever its width; one that
+// goes through the check is handed to it by word.
+func (em *emitter) elementRef(ref string, t oakType, index ast.Expression, at token.Token) (string, error) {
 	if em.tc != nil && em.tc.IndexProven(at) {
-		return fmt.Sprintf("%s[%s]", ref, index)
+		term, err := em.expr(index, oakType{kind: "scalar", element: "u32"})
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s[%s]", ref, term), nil
 	}
-	return fmt.Sprintf("%s[oak_check(%s, %s, oak_fault)]", ref, index, em.lengthRef(ref, t))
+	term, err := em.word(index, 1)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s[oak_check(%s, %s, oak_fault)]", ref, term, em.lengthRef(ref, t)), nil
 }
 
 // lengthOf is the length term of a named buffer or local array.
@@ -1445,12 +1498,11 @@ func (em *emitter) bufferLocal(s *ast.VariableDeclaration, t oakType, emit func(
 		if t.kind == "span" && src.kind != "span" {
 			return em.fail("declaration %s: a span cannot window the view %s", s.Name.Value, v.Arguments[0].String())
 		}
-		u32 := oakType{kind: "scalar", element: "u32"}
-		start, err := em.expr(v.Arguments[1], u32)
+		start, err := em.word(v.Arguments[1], 4)
 		if err != nil {
 			return err
 		}
-		count, err := em.expr(v.Arguments[2], u32)
+		count, err := em.word(v.Arguments[2], 4)
 		if err != nil {
 			return err
 		}
