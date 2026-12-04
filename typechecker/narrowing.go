@@ -19,12 +19,18 @@ import (
 // arm `.Some(j)` was accepted as exhaustive and trapped when it ran, and
 // the arm `.None` was reported as impossible and was the one taken.
 
-// narrowedNameMayChange reports whether the body of an arm may give the
-// name the arm would narrow another value: the body assigns the name
-// anywhere in it (a loop and a function it declares included), stores
-// through it or takes its address, or the name is a binding of the
-// package and the body calls a function, which may assign it.
-func (tc *TypeChecker) narrowedNameMayChange(name string, body ast.Expression) bool {
+// A binding takes the narrowing with the value: `p := o` inside the arm,
+// and a binder that binds the narrowed scrutinee whole, read the
+// constructor too, and each is held to the same rule in its own scope.
+// The copy kept the narrowed type as the type it was declared with, and
+// `p = .None` was an assignment to it like any other.
+
+// narrowedNameMayChange reports whether a piece of a body may give a
+// narrowed name another value: it assigns the name anywhere in it (a
+// loop and a function it declares included), stores through it or takes
+// its address, or the name is a binding of the package and the piece
+// calls a function, which may assign it.
+func (tc *TypeChecker) narrowedNameMayChange(name string, body ast.Node) bool {
 	changes := false
 	var walk func(value reflect.Value)
 	walk = func(value reflect.Value) {
@@ -89,4 +95,53 @@ func (tc *TypeChecker) bindingOfThePackage(name string) bool {
 		}
 	}
 	return false
+}
+
+// sumTypeOf is the sum type a narrowed type is a variant of.
+func sumTypeOf(narrowed *NarrowedADTVariantType) Type {
+	if len(narrowed.TypeArgs) == 0 {
+		return &ADTType{Name: narrowed.ADTName}
+	}
+	return &GenericType{Name: narrowed.ADTName, TypeArgs: narrowed.TypeArgs}
+}
+
+// widenBindingThatMayChange gives a binding that took a narrowed type
+// from its initializer the sum type, where a statement after it in its
+// block may give it another value. rest are those statements.
+func (tc *TypeChecker) widenBindingThatMayChange(decl *ast.VariableDeclaration, rest []ast.Statement) {
+	if decl == nil || decl.Name == nil {
+		return
+	}
+	scheme, declared := tc.env.store[decl.Name.Value]
+	if !declared || scheme == nil {
+		return
+	}
+	narrowed, isNarrowed := scheme.Type.(*NarrowedADTVariantType)
+	if !isNarrowed {
+		return
+	}
+	for _, statement := range rest {
+		if tc.narrowedNameMayChange(decl.Name.Value, statement) {
+			tc.env.SetType(decl.Name.Value, sumTypeOf(narrowed))
+			return
+		}
+	}
+}
+
+// widenBindersThatMayChange gives the binders of an arm's pattern that
+// bound a narrowed scrutinee whole the sum type, where the arm's body
+// may give them another value.
+func (tc *TypeChecker) widenBindersThatMayChange(armEnv *TypeEnvironment, body ast.Expression) {
+	var widened []string
+	for name, scheme := range armEnv.store {
+		if scheme == nil {
+			continue
+		}
+		if _, isNarrowed := scheme.Type.(*NarrowedADTVariantType); isNarrowed && tc.narrowedNameMayChange(name, body) {
+			widened = append(widened, name)
+		}
+	}
+	for _, name := range widened {
+		armEnv.SetType(name, sumTypeOf(armEnv.store[name].Type.(*NarrowedADTVariantType)))
+	}
 }

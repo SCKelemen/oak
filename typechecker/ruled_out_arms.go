@@ -36,6 +36,10 @@ func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked ruledOutA
 	// type for the original scrutinee.
 	shadowed := tc.hideBinderFacts(armEnv.store)
 
+	// A binder that bound a narrowed scrutinee whole keeps the narrowing
+	// only where the body cannot change the binder (narrowing.go).
+	tc.widenBindersThatMayChange(armEnv, arm.Body)
+
 	// If pattern narrowed the type, bind it in the environment
 	// This allows the arm body to use the narrowed type
 	if narrowedVariant, ok := checked.narrowed.(*NarrowedADTVariantType); ok {
