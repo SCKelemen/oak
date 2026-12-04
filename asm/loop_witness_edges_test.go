@@ -95,7 +95,7 @@ func TestLoopWitnessEdgesHoldTheTypesEdgesAndTheBodysConstants(t *testing.T) {
 // leaves out is counted, and a witnessed unit's line says it.
 func TestWitnessConstantsDrawTheComparedOnesFirst(t *testing.T) {
 	spec, err := parseSignatureWithBody(`f: (a: i32) -> i32 = {
-  a > 70000 ? a + (3 - 7) + -9 + 100 * 3 + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 | 0
+  a > 70000 ? g(a) + (3 - 7) + -9 + 100 * 3 + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14 + 15 + 16 | 0
 }`)
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +104,13 @@ func TestWitnessConstantsDrawTheComparedOnesFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fn := &Function{Callees: map[string]*ast.FunctionStatement{"g": callee}}
+	// A function of the program the body does not reach: its constants
+	// are not the body's.
+	apart, err := parseSignatureWithBody("h: (a: i32) -> i32 = a == 5 ? 1 | 2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := &Function{Callees: map[string]*ast.FunctionStatement{"g": callee, "h": apart}}
 	constants, dropped := witnessConstants(fn, spec)
 	if len(constants) != witnessConstantLimit {
 		t.Fatalf("%d constants, want %d: %v", len(constants), witnessConstantLimit, constants)
@@ -121,6 +127,9 @@ func TestWitnessConstantsDrawTheComparedOnesFirst(t *testing.T) {
 			}
 		}
 		return false
+	}
+	if has(5) && constants[2] == 5 {
+		t.Errorf("a constant of a function the body does not reach is drawn as a compared one: %v", constants)
 	}
 	for _, want := range []int64{0, 1, 2, 3, -4, 4} {
 		if !has(want) {

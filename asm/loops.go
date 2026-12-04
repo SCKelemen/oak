@@ -4300,18 +4300,32 @@ func witnessConstants(fn *Function, sig *ast.FunctionStatement) (constants []int
 			}
 		})
 	}
+	// The body, then the callees it reaches: fn.Callees holds every
+	// function of the program, and the constants of one the body never
+	// calls say nothing of its branches.
+	reached := map[string]bool{}
+	pending := []ast.Node{}
 	if sig.Body != nil {
-		visit(sig.Body)
+		pending = append(pending, sig.Body)
 	}
-	names := make([]string, 0, len(fn.Callees))
-	for name := range fn.Callees {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		if callee := fn.Callees[name]; callee != nil && callee.Body != nil {
-			visit(callee.Body)
-		}
+	for len(pending) > 0 {
+		body := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		visit(body)
+		walkASTNodes(body, func(n ast.Node) {
+			call, isCall := n.(*ast.InvocationExpression)
+			if !isCall {
+				return
+			}
+			ident, isIdent := call.Function.(*ast.Identifier)
+			if !isIdent || reached[ident.Value] {
+				return
+			}
+			if callee := fn.Callees[ident.Value]; callee != nil && callee.Body != nil {
+				reached[ident.Value] = true
+				pending = append(pending, callee.Body)
+			}
+		})
 	}
 	magnitude := func(v int64) uint64 {
 		if v < 0 {
