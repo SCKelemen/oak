@@ -67,7 +67,10 @@ Rules, checked after specialization over the concrete call graph
   with the body around it, by the spelling of what it calls, so a barrier
   in a generic function that nothing instantiates made `effects { }` on
   the function around it fail (`OAK-E0107`) for an effect no lane
-  performs.
+  performs. A function value in the declaration enters no position
+  either: the row checks of §2a are of its specializations, and a value
+  bound in a template that nothing instantiates was held to the row of its
+  binding (`OAK-E0105`).
 - A call of an operation of the language that the semantic IR gives an
   effect performs the class of that effect: a machine member of `arm64`
   (`arm64.mmio_write_rw_u64`, `arm64.write_hcr_el2`, `arm64.isb`) and an

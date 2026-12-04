@@ -87,6 +87,26 @@ in each of them: `use` declared above the body's `pick` was read as
 calling it, where every lane calls the package's `pick`, and a recursion
 through the package's function was accepted.
 
+A generic function is a template and no function of the program: its
+instances are (`20-types.md` §11.2). The analysis is of the checked
+program, where a template of the package is gone and one declared inside
+a body stays in the body beside its instances. It reads the instances as
+the functions they are, a function of the program for an instance that
+reads nothing of the body and a function declared in the body for one
+that does, and it reads nothing of the declaration: a call in it is no
+call, a function it names as a value is named by no lane, a loop in it is
+no loop (§3), and a binding of the package it assigns is assigned by an
+instance or by nothing. The declaration used to be a function of its
+body for the analysis. A recursion in a generic function that nothing
+instantiates was refused (`OAK-D0101`); one whose own call is a tail call
+was refused in every state, since a function declared in a body is not
+lowered to a loop, where its instance is a function of the program and
+is; and a call of the function around it, in a declaration that nothing
+instantiates, was counted among that function's calls of itself, so a
+function whose only self call is a tail call was recorded (`OAK-D0102`)
+and left as calls, and a deep recursion ended a build at `--opt 0` on a
+signal where the same generic function at package level gives its value.
+
 Current enforcement:
 
 - Direct self tail recursion whose self calls all sit at lowerable tail
@@ -203,7 +223,10 @@ Every loop must have a statically evident bound (Power of Ten rule 2).
 Enforced: the canonical bounded counter shape is recognized as carrying its
 own bound (`Oak.BoundedLoop` proves such a loop runs at most `bound - i`
 iterations). Every other `while` records the obligation `OAK-D0103`
-(warning), which the strict profile rejects. The shape is all of:
+(warning), which the strict profile rejects. A loop is one of a function
+the program has: a loop in a generic function is recorded for each
+instance and never for the declaration, in a body as at package level
+(§2, `20-types.md` §11.2). The shape is all of:
 
 - **The condition** is `i < bound` or `i <= bound`, with the counter `i` a
   variable on the left.
