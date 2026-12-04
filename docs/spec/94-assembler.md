@@ -8591,6 +8591,48 @@ reading now.
 
 Pinned by `compiler/e2e_native_names_test.go`.
 
+**A sum type stored through a span (2026-12-03).** The verifier reads a
+span of records or of a sum type as one memory for each leaf of the
+element: `items.tag`, `items.Circle`, `items.Square` for `[*]Shape` with
+`Circle: i32 | Square: i32 | Empty`. The payloads of a sum type's variants
+share their bytes, so two of those memories were one place, and the two
+sides did not agree on it. The machine side finds a leaf by its place (the
+offset and the size of the access) and knew one leaf there, the first. The
+Oak side wrote a variant's value leaf by leaf: the payload to its
+variant's memory and zero to the others', which is the value's convention
+for an inactive variant. So a callee that stores `.Circle(6)` through its
+span parameter, lowered as it should be (the eight bytes of the value,
+filled with zero, then the tag and the payload, stored to the element
+under its bounds check), disagreed with its Oak body in `items.Square`,
+and its caller, which takes the callee at its Oak body and writes the
+result back to its own frame leaf by leaf, had the zero of the last leaf
+where the payload was: `asm yields 9, Oak yields 15`. A disagreement ends
+a build, so a program the C backend runs was refused. No wrong program was
+built, and a body that only reads such a span was proven before and is
+now.
+
+The leaves of one place and one width have one memory, named for the
+first (`recordSpanArg.leafMemory`), on both sides. A value written to an
+element, or written back to a caller's frame after a call
+(`frameBorrow.writeBack`), is written once for each place, as its leaves'
+terms joined with `or` (`leavesByPlace`): a value carries the active
+variant's payload and zero for the others, and a value read from memory
+carries the same bytes under each name. A variant without a payload
+therefore leaves zero in the shared bytes, which is what the lane's fill
+of the value does; a body that writes the tag alone and leaves the
+payload's bytes is a mismatch, not a proof. Variants whose payloads share
+bytes without sharing a place (a `u8` and a `u32` at one offset, or leaves
+inside one another) have no single memory. The machine side declines the
+store that covers them and the call summary declines the write-back, each
+with the reason, and the bodies are trusted and labeled so; before, such a
+program was refused as the others were.
+
+Pinned by `asm/union_span_store_test.go` (four stores proven; six that
+differ in the tag, in the payload, in which half is written or in what a
+variant without a payload leaves are mismatches) and
+`compiler/e2e_native_union_span_test.go`. The verdict cache's namespace
+moved (30).
+
 **Bounds on what is laid out (2026-12-02).** The lane's work on an array
 grows with the array where it writes the whole of it, and those places had
 no bound. Each has one now, a named constant of `nativegen` that is checked
