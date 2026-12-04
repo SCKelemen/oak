@@ -9062,7 +9062,10 @@ and are unchanged; a call of the name is still the declaration's
 ("A refinement named like a primitive"). Pinned:
 `compiler/e2e_native_builtin_type_name_test.go` (three names under a
 record, a sum type and a refinement, as a parameter, a local's type and
-a result, the caller in C), `prove/builtin_type_name_field_test.go`.
+a result, the caller in C), `asm/builtin_type_name_test.go` (ten
+builtin names beside a refinement, a record and a sum type under each:
+neither the name nor a record with a field of it is read; a fixed
+width is the builtin; a refinement under its own name is its base).
 
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
