@@ -477,11 +477,29 @@ func (rc *rowContext) recordTypeName(expr ast.Expression) string {
 	return ""
 }
 
-// A uniform free call has already been rewritten to an identifier. A
-// receiver method keeps its dot syntax and its resolved declaration key.
+// effectCallee names the function or the method of the program a call
+// reaches, or "" where it reaches none by its name: a uniform free call has
+// already been rewritten to an identifier, and a receiver method keeps its
+// dot syntax and its resolved declaration key.
+//
+// Which a call by name is, the checker says (ast.CallBinding). A builtin's
+// call, the construction of a refinement and a call through a value in
+// scope reach no function of the program, whatever the callee is spelled
+// like: the binder of an arm may carry the name of a function of the
+// package (docs/spec/83-modules.md section 3.4), and the row check then
+// held the arguments of a call through the binder to the rows of that
+// function's parameters, an OAK-E0105 for a call that performs nothing
+// the binder's type excludes. A call that carries no binding is read by
+// its name: one the rewrite of an operator wrote, which names a function
+// of the package, and one of a declaration the checker has not typed
+// (collectDeclaredEffectFacts).
 func effectCallee(call *ast.InvocationExpression) string {
 	if call.ResolvedMethod != "" {
 		return call.ResolvedMethod
+	}
+	switch call.CheckedBinding {
+	case ast.CallIntrinsic, ast.CallRefinement, ast.CallValue, ast.CallLibrary:
+		return ""
 	}
 	if id, ok := call.Function.(*ast.Identifier); ok {
 		return id.Value
@@ -1016,6 +1034,13 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 				}
 				return true
 			}
+			switch inv.CheckedBinding {
+			case ast.CallIntrinsic, ast.CallRefinement:
+				// A plain builtin, a conversion (assert, span, u32, ...)
+				// and the checked construction of a refinement carry no
+				// effect, and reach no function of the program.
+				return true
+			}
 		}
 		if name := effectCallee(inv); name != "" {
 			if functions[name] != nil {
@@ -1026,7 +1051,8 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 			} else if inv.ResolvedMethod != "" {
 				f.unknownSites = append(f.unknownSites, "the method "+name)
 			}
-			// Plain builtins and conversions (assert, span, u32, ...) carry no effect.
+			// A name of no function of the program, in a tree no checker
+			// typed: a plain builtin, which carries no effect.
 			return true
 		}
 		switch callee := inv.Function.(type) {
