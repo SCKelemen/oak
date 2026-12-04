@@ -1,5 +1,5 @@
-// The same instance as the payload of another sum type. Found after the
-// review, with the payload at the boundary.
+// An instance whose result moves a parameter, as the payload of another sum
+// type. Found after the review, with the payload at the boundary.
 // finding: library-language-requests-2026-11 D55
 // roadmap: A12, A13
 // probe: fixes/probes/batch10/indexed-instance-layout/programs/position/payload-of-another-sum.oak

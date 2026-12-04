@@ -1,5 +1,7 @@
-// The same storage as an element of an array and as a field of a record
-// declared without a value. Found after the review, with the local.
+// Storage declared without a value at First[[2]u8, [4]u8] as an element of an
+// array and as a field of a record: each holds the first variant with the
+// array of four. Found after the review, with the local: each held the array
+// of two the declaration's order gives.
 // finding: library-language-requests-2026-11 D55
 // roadmap: A9, A15
 // probe: fixes/probes/batch10/indexed-instance-layout/programs/zero/in-an-array-and-a-field.oak

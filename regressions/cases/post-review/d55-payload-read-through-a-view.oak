@@ -1,5 +1,5 @@
-// The same instance read through a view of an array. Found after the review,
-// with the payload at the boundary.
+// An instance whose result moves a parameter, read through a view of an array.
+// Found after the review, with the payload at the boundary.
 // finding: library-language-requests-2026-11 D55
 // roadmap: A12, A13
 // probe: fixes/probes/batch10/indexed-instance-layout/programs/position/view-element.oak

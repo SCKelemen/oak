@@ -1,0 +1,27 @@
+// A theorem over a parameter of Rel[u32, Pos] that holds: the payload of Swap
+// is a Pos, a u8 that is at least 1. Found after the review: `oak prove`
+// refuted it with `Swap = 0`, because the declaration stated the u32 of the
+// declaration's order and a decider tried its values.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/quantified/true-theorem-refined-payload.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open every_positive
+// prove: refuted|open some_zero
+Pos: type = u8 where value >= u8(1)
+
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+at_least_one: (r: Rel[u32, Pos]): Bool = r ?
+  | .Both(b) => true
+  | .Swap(s) => u8(s) >= u8(1)
+
+every_positive: theorem (r: Rel[u32, Pos]) { at_least_one(r) }
+some_zero: theorem (r: Rel[u32, Pos]) { !at_least_one(r) }
+
+main: (): i32 = 42

@@ -372,6 +372,7 @@ cases/post-review/d55-payload-u32-where-the-order-gives-an-array.oak	built	30	e3
 cases/post-review/d55-theorem-over-a-moved-payload-is-not-decided.oak	built	42	e3b0c44298
 cases/post-review/d55-theorem-over-a-moved-payload-is-not-refuted.oak	built	42	e3b0c44298
 cases/post-review/d55-theorem-over-a-moved-payload-of-another-signedness.oak	built	42	e3b0c44298
+cases/post-review/d55-theorem-over-a-refined-payload-is-not-refuted.oak	built	42	e3b0c44298
 cases/post-review/d55-theorem-over-three-parameters-turned.oak	built	42	e3b0c44298
 cases/post-review/d55-zero-payload-beside-a-function-argument.oak	built	42	e3b0c44298
 cases/post-review/d55-zero-payload-beside-a-refined-argument.oak	built	42	e3b0c44298
@@ -379,6 +380,7 @@ cases/post-review/d55-zero-payload-in-an-array-and-a-field.oak	built	30	e3b0c442
 cases/post-review/d55-zero-payload-is-a-function.oak	refused-oak	-	-
 cases/post-review/d55-zero-payload-is-a-record.oak	built	42	e3b0c44298
 cases/post-review/d55-zero-payload-is-the-longer-array.oak	built	42	e3b0c44298
+cases/post-review/d55-zero-payload-length-in-an-initializer.oak	refused-oak	-	-
 cases/post-review/d55-zero-payload-outside-its-refinement.oak	refused-oak	-	-
 cases/post-review/d55-zero-payload-read-at-its-last-element.oak	built	42	e3b0c44298
 cases/post-review/d55-zero-payload-read-far-past-the-order.oak	built	42	e3b0c44298

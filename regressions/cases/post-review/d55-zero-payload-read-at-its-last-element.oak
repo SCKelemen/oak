@@ -1,7 +1,8 @@
-// The last element of that zero payload is read: the checker proves the index
-// against the array of four. Found after the review: the storage held the
-// array of two, so the built program read past it and `oak prove` stopped on
-// the index.
+// Storage declared without a value at First[[2]u8, [4]u8] holds an array of
+// four as its zero payload, and the last element is read: the checker proves
+// the index against the array of four. Found after the review: the storage
+// held the array of two, so the built program read past it and `oak prove`
+// stopped on the index.
 // finding: library-language-requests-2026-11 D55
 // roadmap: A9, A15
 // probe: fixes/probes/batch10/indexed-instance-layout/programs/zero/index-past-the-order.oak
