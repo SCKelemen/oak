@@ -6203,6 +6203,18 @@ func (lo *oakLowering) oakTypeOf(expr ast.Expression) (*oakType, bool) {
 	}
 	switch e := expr.(type) {
 	case *ast.Identifier:
+		if typechecker.BuiltinTypeName(e.Value) {
+			// Where a type is written a builtin's name is the builtin,
+			// whatever the program declares under it: `int: type = u32
+			// where value > 5` makes `int(x)` a construction and leaves a
+			// field `f: int` the builtin. The fixed widths were taken
+			// above; the others (int, uint, ptr, uptr, u128, the storage
+			// floats, string, never, any) have no model here, and read
+			// through the guard a field of one was the refinement's base
+			// under its predicate: a theorem over the record assumed
+			// `value > 5` of a field that holds -3.
+			return nil, false
+		}
 		if guard, isRefinement := lo.guards[e.Value]; isRefinement {
 			// A refinement is its base (docs/spec/20-types.md section 12),
 			// a field of one included; the predicate is a construction's
@@ -6244,6 +6256,10 @@ func (lo *oakLowering) oakTypeOf(expr ast.Expression) (*oakType, bool) {
 func (lo *oakLowering) namedType(name string) (*oakType, bool) {
 	if typ, done := lo.types[name]; done {
 		return typ, typ != nil
+	}
+	if typechecker.BuiltinTypeName(name) {
+		// A builtin's name is not a declaration's (oakTypeOf).
+		return nil, false
 	}
 	if lo.types == nil {
 		lo.types = map[string]*oakType{}

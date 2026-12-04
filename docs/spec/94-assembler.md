@@ -9032,6 +9032,38 @@ checker's types; and that every reason of the lowering that speaks of
 an unknown type or width is in the list),
 `compiler/e2e_native_untyped_body_test.go`.
 
+**A builtin type's name where a type is written (2026-12-04).** Where
+a type is written, a builtin's name is the builtin, whatever the
+program declares under it (`typechecker.BuiltinTypeName`): with `uint:
+type = | A: u64 | B: u8` a parameter `f: uint` is a `uint`. Two readers
+here took the declaration instead, for the builtins they do not place
+as scalars of their own (`int`, `uint`, `ptr`, `uptr`, `u128`, the
+storage floats, `string`, `never`, `any`).
+The native lane resolved such a name through the program's records and
+sum types (`layoutOf`), so the parameter was the declared type, sixteen
+bytes in two registers, and the parameter after it was taken one
+register late; the verifier's `namedType` read the same declaration
+and proved the unit. `second: (f: uint, g: u64): u64 = g`, called from a
+function of the C backend's, returned what `x2` held: a proven unit and
+a wrong value. Under a refinement the lane was right only because a
+refinement's value is left to the C backend ("A value of a
+refinement").
+The theorem lowering read the name through the decider's guards
+(`oakTypeOf`), so with `int: type = u32 where value > 5` a field `f:
+int` was the refinement's base under its predicate, and a theorem over
+the record assumed `value > 5` of a field that holds -3: `r.f > 5` was
+decided.
+A builtin's name is now read through neither a guard nor a declaration
+in a type position: the lane leaves a function with a value of such a
+type to the C backend ("a value of the builtin type uint"), and the
+lowering has no model of the type, so a theorem over it is not decided
+by the Go ladder. The fixed-width names were taken before either reader
+and are unchanged; a call of the name is still the declaration's
+("A refinement named like a primitive"). Pinned:
+`compiler/e2e_native_builtin_type_name_test.go` (three names under a
+record, a sum type and a refinement, as a parameter, a local's type and
+a result, the caller in C), `prove/builtin_type_name_field_test.go`.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
