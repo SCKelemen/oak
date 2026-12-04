@@ -1212,10 +1212,13 @@ the checker held it to the range of `int` only where an operator passed
 `int` down to it. Elsewhere the lanes read it at widths of their own: the
 program that exits with 42 where `4294967295 > 0` holds exited with 42
 built through C and with 7 built natively, with the theorem decided
-(requests note, D53). The type a context gives a literal stays the
-literal's as well: the rewrite that removes identity operators took the
-context of a literal away, and a build refused programs that `oak vet`
-accepts. No code is new.
+(requests note, D53). A binding inferred from such a literal,
+`x := 3000000000`, was accepted as well, and every command stored it
+wrapped at the width of `int`: the built program, a session and
+`oak prove`, which refuted `x > 0` for it. The type a context gives a
+literal stays the literal's as well: the rewrite that removes identity
+operators took the context of a literal away, and a build refused
+programs that `oak vet` accepts. No code is new.
 
 | Was | Is | Condition |
 | --- | --- | --- |

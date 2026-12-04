@@ -162,10 +162,12 @@ widths of their own: the C lane and the interpreter in 64 bits, the native
 lane in 32, so that a program which exits with 42 where `4294967295 > 0`
 holds exited with 42 built through C and with 7 built natively, with the
 theorem that it holds decided; the inferred binding was cut to -1 on every
-lane, with a warning of the C compiler
+lane, with a warning of the C compiler, in a session and in `oak prove`,
+which were made to store it as the built program does
 (`docs/notes/library-language-requests-2026-11.md`, D53). Which type a
-literal without context has is road map decision Q4; both of its answers
-refuse these programs, and the range follows the answer.
+literal without context has is road map decision Q4. Both of its answers
+refuse these programs; a third, which typed such a literal wider than
+`int`, would bring them back, and the range follows the answer.
 
 The type a context gives a literal is the literal's in every later phase,
 and no rewrite of the checked program takes the context away. The rewrite
