@@ -2145,12 +2145,18 @@ boundaries, so the expanded program computes what the calls computed.
     any depth, since each arm of a conditional is checked against what the
     conditional is checked against (`20-types.md` §3.1);
   - a statement whose value nothing reads, and the body of a unit
-    function.
+    function, where the tail has its type by itself (§16a): a name, a
+    call, an operator over one. Nothing types what nothing reads, so a
+    tail that takes its type from `R` would stand there without it: the
+    literal of `one: (): u64 = 4294967295` in `_ = one()` is an `int`
+    that `int` does not hold.
 
   In every other place the tail first initializes a typed result
   temporary `__inl<N>_r: R`, and the temporary takes the call's place: an
   operand, a declaration or an assigned name of another type, the result
-  of a function of another type, a name whose declaration states no type.
+  of a function of another type, a name whose declaration states no type,
+  and a statement whose value nothing reads where the tail takes its type
+  from `R`.
   A temporary holds a builtin scalar or a refinement of one. A result of
   another type (a record, a sum, an array, a view) stays a call where the
   place does not hold it to `R`, as an aggregate argument does; so does a
@@ -3227,7 +3233,7 @@ keeps:
 | Rewrite | It matches | It leaves | What typed the part | How the rule is held |
 | --- | --- | --- | --- | --- |
 | `source.inline.leaf.v1`, an argument (`compiler/inline.go`, `expand`) | `h(a)`, a call of a private leaf helper `h: (p: P): R` | `a`, where the body reads `p` | the declared type `P` of the parameter | `a` initializes a temporary declared `P`; or it is a name the caller declares `P`; or it is an integer literal and `P` a fixed-width integer, and it is written `P(a)` |
-| `source.inline.leaf.v1`, the value (`rewriteSlot`, `hoister.walkCall`) | the same call | the tail expression of `h` | the declared result `R` | the tail stands only where the place is declared `R` (a declaration annotated `R`, or given that annotation; a name declared `R` that is assigned to; the result of a function that returns `R`; a temporary declared `R`) or where nothing reads it; elsewhere the call stays |
+| `source.inline.leaf.v1`, the value (`rewriteSlot`, `hoister.walkCall`) | the same call | the tail expression of `h` | the declared result `R` | the tail stands only where the place is declared `R` (a declaration annotated `R`, or given that annotation; a name declared `R` that is assigned to; the result of a function that returns `R`; a temporary declared `R`), or where nothing reads it and it has its type by itself; elsewhere the call stays |
 | `source.canonical.bool.v1` (`compiler/canonical.go`, `booleanIdentity`) | `!!x`; `x && true`, `true && x`; `x \|\| false`, `false \|\| x`; `x == true`, `true == x`; `x != false`, `false != x` | `x` | nothing: the operands of these operators are read without a position | `keepsItsType` |
 | `source.canonical.integer.v1` (`compiler/canonical_integer.go`, `integerIdentity`) | `x + 0`, `0 + x`; `x - 0`; `x * 1`, `1 * x`; `x / 1`; `x \| 0`, `0 \| x`; `x ^ 0`, `0 ^ x`; `x << 0`, `x >> 0`; the zero or the one a literal, or the constructor of a machine integer type over it | `x` | the zero or the one, where it is read first; the position of the operator, where `x` is | `keepsItsType` |
 

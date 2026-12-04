@@ -209,7 +209,16 @@ const (
 func (in *inliner) seat(cand *inlineCandidate, use slotUse) seatKind {
 	result := cand.fn.ReturnType
 	switch {
-	case use.unread:
+	case use.unread && cand.tailTypedAlone():
+		// Nothing reads the value, and no place types it: the tail stands
+		// as it is where it has its type by itself. A tail that takes its
+		// type from the declared result does not. The literal of
+		// `one: (): u64 = 4294967295` standing alone in `_ = one()` is an
+		// int that int does not hold, and `^3` there is the complement of
+		// an int: the check of the expanded program refused both, and
+		// every build of a program `oak vet` accepts ended on an internal
+		// error. Such a tail initializes a typed result temporary, like
+		// one in operand position, or the call stays.
 		return seatDirect
 	case result == nil:
 		// A helper that declares no result yields the unit value, which
@@ -226,6 +235,80 @@ func (in *inliner) seat(cand *inlineCandidate, use slotUse) seatKind {
 		return seatTemporary
 	}
 	return seatNone
+}
+
+// tailTypedAlone reports whether the helper's tail has its type whatever
+// stands around it, read from its syntax: the body is not checked where
+// it is spliced until the whole expansion is. It is the question the
+// rewrites after the check ask of the checker's records (typedAlone,
+// compiler/rewritten_types.go). A helper that yields no value has
+// nothing a place could type, and a tail of Bools has no other type to
+// take.
+func (cand *inlineCandidate) tailTypedAlone() bool {
+	if unitTypeSyntax(cand.fn.ReturnType) {
+		return true
+	}
+	result, named := cand.fn.ReturnType.(*ast.Identifier)
+	_, alone := syntaxTypedAlone(cand.body.Result(), named && result.Value == "Bool")
+	return alone
+}
+
+// syntaxTypedAlone answers, of an expression no checker has typed yet,
+// whether it is built from literals alone and whether it has a type of
+// its own: a name, a call, an element or a field, a comparison or a
+// Boolean operator, a record written with its type's name, and an
+// arithmetic or bitwise operator whose operand the checker reads first
+// has one. A literal has none, nor has a conditional, except one of
+// Bools (boolean).
+func syntaxTypedAlone(expression ast.Expression, boolean bool) (literalOnly, alone bool) {
+	switch e := expression.(type) {
+	case *ast.IntegerLiteral, *ast.FloatLiteral:
+		return true, false
+	case *ast.Identifier, *ast.InvocationExpression, *ast.IndexExpression, *ast.Boolean, *ast.StringLiteral, *ast.QuantifierExpression:
+		return false, true
+	case *ast.RecordLiteral:
+		return false, e.TypeName != nil
+	case *ast.PrefixExpression:
+		switch e.Operator {
+		case "!":
+			return false, true
+		case "-", "+", "^":
+			literalOnly, alone = syntaxTypedAlone(e.Right, boolean)
+			return literalOnly && e.Operator != "^", alone
+		}
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "==", "!=", "<", ">", "<=", ">=", "&&", "||":
+			return false, true
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			leftLiteral, leftAlone := syntaxTypedAlone(e.Left, boolean)
+			rightLiteral, rightAlone := syntaxTypedAlone(e.Right, boolean)
+			if leftLiteral && rightLiteral {
+				return true, false
+			}
+			if leftLiteral && !rightLiteral {
+				return false, rightAlone
+			}
+			return false, leftAlone
+		}
+	case *ast.MatchExpression:
+		if !boolean || len(e.Arms) == 0 {
+			return false, false
+		}
+		for _, arm := range e.Arms {
+			if arm == nil || arm.Body == nil {
+				return false, false
+			}
+			if _, armAlone := syntaxTypedAlone(arm.Body, boolean); !armAlone {
+				return false, false
+			}
+		}
+		return false, true
+	case *ast.BlockExpression:
+		_, alone = syntaxTypedAlone(e.Result(), boolean)
+		return false, alone
+	}
+	return false, false
 }
 
 // resultTemporary reports a declared result a typed temporary can hold: a
@@ -1114,7 +1197,7 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 			if x.tail == nil {
 				return hoisted, true
 			}
-			if !use.unread {
+			if !use.unread || kind == seatTemporary {
 				in.holdResult(e, cand, x.tail)
 			}
 			switch kind {

@@ -534,3 +534,65 @@ func TestALiteralArgumentIsNotWrittenAsARefinementsConstruction(t *testing.T) {
 		})
 	}
 }
+
+// A call converts the value of its body to the declared result
+// (docs/spec/20-types.md section 3.1), and the expansion of a helper puts
+// the helper's tail where the call stood. Where nothing reads the value
+// no place types it, so a tail that takes its type from the declared
+// result stood there without one: the literal of `one: (): u64 =
+// 4294967295` in `_ = one()` is an int that int does not hold, `^3` the
+// complement of an int, `1 << 40` a shift of an int. The check of the
+// expanded program refused each, and every build of a program `oak vet`
+// accepts ended on an internal error of the inlining phase. Such a tail
+// initializes a typed result temporary, and a tail that has its type by
+// itself stands as it did.
+func TestAnUnreadTailKeepsTheTypeOfItsResult(t *testing.T) {
+	for _, tc := range []struct {
+		name, helper, call string
+		// temporary says that the tail goes through a typed temporary.
+		temporary bool
+	}{
+		{"a_literal_past_int", "h: (): u64 = 4294967295", "h()", true},
+		{"a_complement_of_a_literal", "h: (): u8 = ^3", "h()", true},
+		{"a_sum_of_literals", "h: (): u32 = 4294967290 + 10", "h()", true},
+		{"a_shift_past_the_width_of_int", "h: (): u64 = 1 << 40", "h()", true},
+		{"a_conditional_of_literals", "h: (c: Bool): u32 = c ? 4294967290 | 3", "h(c)", true},
+		{"a_negated_literal_past_int", "h: (): i64 = -5000000000", "h()", true},
+		{"a_name", "h: (v: u64): u64 = v", "h(x)", false},
+		{"a_sum_of_a_name_and_a_literal", "h: (v: u64): u64 = v + 4294967295", "h(x)", false},
+		{"a_conditional_of_bools", "h: (c: Bool): Bool = c ? true | false", "h(c)", false},
+		{"a_comparison_of_literals", "h: (): Bool = 4294967295 > u64(1)", "h()", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := tc.helper + "\nf: (c: Bool, x: u64): i32 {\n  _ = " + tc.call + "\n  42\n}\nmain: (): i32 = f(true, 7)\n"
+			comp := New().WithSource("unread.oak", source)
+			comp.options.InlineHelpers = true
+			model, err := comp.Check().Get()
+			if err != nil {
+				t.Fatalf("the check with the rewrites: %v", err)
+			}
+			if _, expanded := decision(model.Optimizations, OptimizationInlineLeaf, opt.Passed, "f", "inlined h "); !expanded {
+				t.Fatalf("h is not expanded into f, so the program shows nothing: %v", model.Optimizations.Remarks)
+			}
+			body := functionNamed(t, model.Tree.Root, "f").Body.String()
+			if held := strings.Contains(body, inlinePrefix) && strings.Contains(body, "_r"); held != tc.temporary {
+				t.Errorf("a typed temporary holds the tail: %v, want %v: %s", held, tc.temporary, body)
+			}
+			checkOnEveryLane(t, "unread_"+tc.name, func() Compilation { return New().WithSource("unread.oak", source) }, 42, false)
+		})
+	}
+	// A tail that stops the program stops it where nothing reads it.
+	t.Run("a_quotient_by_zero", func(t *testing.T) {
+		const source = "h: (v: u32, w: u32): u32 = v / w\nf: (x: u32): i32 {\n  _ = h(x, 0)\n  42\n}\nmain: (): i32 = f(7)\n"
+		comp := func() Compilation { return New().WithSource("unread.oak", source) }
+		if said := interpreterStops(t, comp()); !strings.Contains(said, "division by zero") {
+			t.Errorf("the interpreter says %q, want a division by zero", said)
+		}
+		if _, code, abnormal := buildAndRunFrom(t, "unread_quotient", comp()); !abnormal {
+			t.Errorf("compiled exit=%d, want a trap", code)
+		}
+		if code, abnormal := buildNativeAndRun(t, "unread_quotient_native", comp()); !abnormal {
+			t.Errorf("native exit=%d, want a trap", code)
+		}
+	})
+}
