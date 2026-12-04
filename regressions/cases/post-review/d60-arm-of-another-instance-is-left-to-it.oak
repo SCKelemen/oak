@@ -1,0 +1,28 @@
+// In an instance of a generic function, the arm for a variant that the
+// instance's indices exclude is the arm of another instance: the template
+// writes it for the instance that has the variant, where its body is
+// typed by that variant's result (docs/spec/35-pattern-analysis.md
+// section 7.1, docs/spec/30-adts-patterns.md section 9.1). `.Flag(b) =>
+// b` is a Bool, which is T at Bool and no T at u32, and the evaluator is
+// accepted and gives its value at both. Written with the change that
+// checks the other arms a match rules out, which must not refuse this
+// one.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A12
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/hand/g1-evaluator-over-an-indexed-sum.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Expr[T]: type =
+  | Int: u32   => Expr[u32]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+eval[T]: (e: Expr[T]): T = e ? .Int(k) => k | .Flag(b) => b | .Id(x) => x
+
+main: (): i32 {
+  e: Expr[u32] = .Int(40)
+  flag: Expr[Bool] = .Flag(true)
+  i32(u8_trunc_u32(eval[u32](e))) + (eval[Bool](flag) ? 2 | 0)
+}

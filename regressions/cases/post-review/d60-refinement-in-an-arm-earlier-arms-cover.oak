@@ -1,0 +1,27 @@
+// The construction of a refinement takes its form from what the checker
+// records of it, in an arm that is ruled out as in any other
+// (docs/spec/35-pattern-analysis.md section 7.1): the program builds and
+// exits 42. Found after the review: the checker left the arm unread,
+// `oak vet` accepted the program, and every build stopped in the C
+// compiler (`call to undeclared function 'Above'`).
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/generated/refinement.covered.oak
+// probe: fixes/probes/batch10/callee-by-binding/regress/X4-refinement-in-an-arm-the-narrowing-rules-out.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is
+// prove: refuted|open is_not
+Above: type = u32 where value > 5
+
+Opt: type = None | Some: u32
+
+f: (o: Opt, k: u32): u32 = o ? .Some(j) => j + 2 | .None => u32(7) | .None => u32(Above(k))
+
+is: theorem () { f(.Some(40), 40) == 42 && f(.None, 40) == 7 }
+
+is_not: theorem () { f(.Some(40), 40) == 43 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40), 40)))

@@ -761,8 +761,14 @@ type TypeChecker struct {
 	layoutQueries          map[tokenKey]LayoutQuery
 	checkingSpecialization bool
 	instantiationDepth     int
-	extentFacts            []extentFact
-	provenIndices          map[tokenKey]bool
+	// instanceBodies counts the functions being checked that are
+	// instances of a generic function: the copies this checker makes,
+	// and the ones a validating checker is handed by name
+	// (AdoptSpecializationNames). An arm of a match in one may be the
+	// arm of another instance (ruled_out_arms.go).
+	instanceBodies int
+	extentFacts    []extentFact
+	provenIndices  map[tokenKey]bool
 	// auditElision keeps every proven access checked (SetElisionAudit).
 	auditElision bool
 	// declaredFunctions are the bindings inside bodies that are declared
@@ -4964,12 +4970,16 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 	analysis := tc.analyzeMatch(expr, scrutineeType)
 	tc.emitMatchAnalysisDiagnostics(expr, analysis)
 
-	// Type check only reachable arms and collect their result types.
-	// Redundant or refinement-impossible arms are semantically never and
-	// must not widen the result type or create cascaded body errors.
+	// Every arm is checked. An arm the analysis rules out (a redundant
+	// one, or one the scrutinee's refinement makes impossible) is
+	// semantically never: its type stays out of the join, so it does not
+	// widen the result. What stands in it is still an expression of the
+	// program, which every lane writes: it is checked as any other arm's,
+	// and its errors are errors (ruled_out_arms.go).
 	armTypes := []Type{}
 	armsBefore := tc.deadSnapshot()
 	armsAfter := armsBefore
+	var waiting []armScope
 	for armIndex, arm := range expr.Arms {
 		// Create a new scoped environment for this match arm to support type narrowing
 		armEnv := NewEnclosedTypeEnvironment(tc.env)
@@ -4988,54 +4998,37 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			tc.env = oldEnv
 			continue
 		}
+		// Type narrowing: use lattice narrowing
+		narrowedType := NarrowType(scrutineeType, arm.Pattern)
 		if armIndex < len(analysis.Arms) && !analysis.Arms[armIndex].Reachable {
 			armTypes = append(armTypes, &NeverType{})
+			if analysis.Arms[armIndex].Impossible {
+				if tc.armOfAnotherInstance(scrutineeType, arm.Pattern) {
+					// The arm is written for the instance that has the
+					// variant, and is checked there.
+					tc.env = oldEnv
+					continue
+				}
+				// The body is read as the arm of the sum type as it is
+				// declared: the scrutinee is the variant the pattern
+				// names.
+				narrowedType = patternType
+			}
+			ruledOut := armScope{arm: arm, env: armEnv, narrowed: narrowedType}
+			if expected == nil && !statementPosition {
+				// No position types the match: the arm waits for the
+				// type the arms that count give it.
+				waiting = append(waiting, ruledOut)
+			} else {
+				tc.checkArmBody(expr, ruledOut, armsBefore, statementPosition, expected)
+				armsAfter = unionDead(armsAfter, tc.deadSnapshot())
+			}
 			tc.env = oldEnv
 			continue
 		}
 
-		tc.restoreDead(armsBefore)
-		// Capture the pattern's own binders before installing a narrowed
-		// type for the original scrutinee.
-		shadowed := tc.hideBinderFacts(armEnv.store)
-
-		// Type narrowing: use lattice narrowing
-		narrowedType := NarrowType(scrutineeType, arm.Pattern)
-
-		// If pattern narrowed the type, bind it in the environment
-		// This allows the arm body to use the narrowed type
-		if narrowedVariant, ok := narrowedType.(*NarrowedADTVariantType); ok {
-			// The scrutinee is narrowed only where its original binding is
-			// visible. A payload of the same name keeps its payload type.
-			if ident, ok := expr.Scrutinee.(*ast.Identifier); ok {
-				if _, boundByPattern := armEnv.store[ident.Value]; !boundByPattern {
-					armEnv.SetType(ident.Value, narrowedVariant)
-				}
-			}
-		}
-
-		// Type check arm body expression with narrowed type context,
-		// inferring literals against the expected result type.
-		var armType Type
-		// Arms are alternatives: each starts from the facts live before the
-		// match, and the union of their kills applies afterwards.
-		armMark := tc.enterArmFacts(expr, arm)
-		if statementPosition {
-			armType = tc.checkExpressionContext(arm.Body, true)
-		} else if expected != nil {
-			armType = tc.checkExpression(arm.Body, expected)
-		} else {
-			armType = tc.checkExpression(arm.Body)
-		}
-		tc.popExtentFacts(armMark)
-		tc.restoreBinderFacts(shadowed)
+		armType := tc.checkArmBody(expr, armScope{arm: arm, env: armEnv, narrowed: narrowedType}, armsBefore, statementPosition, expected)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
-		if armType == nil {
-			// Unreachable or error - use never type
-			armType = &NeverType{}
-		} else if expected != nil && !tc.isAssignable(armType, expected) {
-			tc.addCodedError(whereValueEnds(arm.Body, armType, arm.Body), CodeTypeMismatch, "match arm: expected type %s, got %s", expected, armType)
-		}
 		armTypes = append(armTypes, armType)
 
 		// Restore environment
@@ -5044,8 +5037,15 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 
 	// Compute the semantic join, weakening only the separate alignment fact
 	// when every arm has the same view/span representation.
-	tc.restoreDead(armsAfter)
 	returnType := joinValueFlowTypes(armTypes...)
+	for _, ruledOut := range waiting {
+		outer := tc.env
+		tc.env = ruledOut.env
+		tc.checkArmBody(expr, ruledOut, armsBefore, false, valueTypeOfArms(returnType))
+		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
+		tc.env = outer
+	}
+	tc.restoreDead(armsAfter)
 
 	// Expected typing keeps branch-local widening, shape satisfaction, and
 	// never elimination out of the runtime representation. A mismatch already
@@ -6259,6 +6259,10 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// name (refinements.go).
 	if tc.refusesRefinementName(stmt) {
 		return
+	}
+	if _, instance := tc.specializationNames[stmt.Name.Value]; instance {
+		tc.instanceBodies++
+		defer func() { tc.instanceBodies-- }()
 	}
 
 	// Extern bindings have no Oak body: validate the boundary signature and
