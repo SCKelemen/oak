@@ -1167,7 +1167,10 @@ function of the program (§9), and that function's body is the literal's
 as the lowering left it: its locals annotated, its list literals shaped,
 and an index, a slice bound and the index of a store that is wider than
 64 bits saturated before the sequence helper takes it (§8), as in the
-body of a function.
+body of a function. The annotation and the shape are written by the one
+rule above in either: a local of a literal's body that holds a refinement
+declared under the name of a builtin type is declared by the
+refinement's base, and so are the elements of a list of them.
 
 The lowering used to pass a literal through as it was written, so nothing
 it does for a body was done for a literal's. A local whose type is
