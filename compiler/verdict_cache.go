@@ -83,7 +83,11 @@ const (
 	// 29: the Oak side lowers a float converted to an 8- or 16-bit
 	// integer (asm floatConversionTrapping). A verdict stored before is
 	// the trusted one for every such body; none is read.
-	verdictCacheNamespace     = "verdict-cache-29-narrow-float-conversion"
+	//
+	// 30: the payloads of a union's variants at one place of a span's
+	// element have one memory, named for the first (asm leafMemory). A
+	// verdict stored before names a memory for each; none is read.
+	verdictCacheNamespace     = "verdict-cache-30-union-span-place"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

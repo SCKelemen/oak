@@ -35,6 +35,55 @@ func leafBytes(leaf compositeLeaf) int64 {
 	return int64(leaf.width+7) / 8
 }
 
+// placedLeaf is the value of the bytes at one place of a composite: the
+// leaf the place is named for and the term its cell holds.
+type placedLeaf struct {
+	leaf  compositeLeaf
+	value *term
+}
+
+// leavesByPlace gives each place of a composite one value from the terms
+// of its leaves by name. The payloads of a tagged union's variants share
+// their bytes, so several leaves can name one place. A value carries the
+// active variant's payload and zero, or nothing, for the others, or (a
+// value read from memory) the same bytes under every name, so the bytes
+// at the place are the leaves' terms joined with `or`. Written one leaf
+// after another instead, the last leaf's zero took the place of the
+// payload (docs/spec/94-assembler.md §9, "A sum type stored through a
+// span"). The places come in the order of their first leaves. Leaves that
+// share bytes without sharing a place (two widths at one offset, or
+// offsets inside one another) have no single value here: ok is false with
+// the reason, and the caller declines.
+func leavesByPlace(leaves []compositeLeaf, terms map[string]*term) ([]placedLeaf, string, bool) {
+	var out []placedLeaf
+	at := map[int64]int{}
+	for _, leaf := range leaves {
+		t, has := terms[leaf.name]
+		if !has {
+			continue // a union payload's leaf the value does not carry
+		}
+		t = adaptWidth(t, leaf.width)
+		if k, seen := at[leaf.offset]; seen {
+			if out[k].leaf.width != leaf.width {
+				return nil, fmt.Sprintf("the leaves %s and %s, of %d and %d bits at one offset", out[k].leaf.name, leaf.name, out[k].leaf.width, leaf.width), false
+			}
+			out[k].value = binaryTerm("or", out[k].value, t)
+			continue
+		}
+		at[leaf.offset] = len(out)
+		out = append(out, placedLeaf{leaf: leaf, value: t})
+	}
+	for i := range out {
+		for j := i + 1; j < len(out); j++ {
+			a, b := out[i].leaf, out[j].leaf
+			if a.offset < b.offset+leafBytes(b) && b.offset < a.offset+leafBytes(a) {
+				return nil, fmt.Sprintf("the leaves %s and %s, whose bytes overlap at different offsets", a.name, b.name), false
+			}
+		}
+	}
+	return out, "", true
+}
+
 // frameArrayBudget bounds the array a summary binds element by element.
 const frameArrayBudget = 4096
 
@@ -166,15 +215,16 @@ func (b frameBorrow) writeBack(state *symbolicState, lo *oakLowering) (string, b
 			terms := map[string]*term{}
 			leafTerms(element, "", terms)
 			base := b.addr + int64(i)*b.elem
-			for _, leaf := range b.leaves {
-				t, has := terms[leaf.name]
-				if !has {
-					continue // a union payload's leaf the value does not carry
-				}
-				if b.exec != nil && b.exec.resultSpanStore(state, base+leaf.offset, leafBytes(leaf), adaptWidth(t, leaf.width)) {
+			placed, reason, ok := leavesByPlace(b.leaves, terms)
+			if !ok {
+				return fmt.Sprintf("the span parameter %s has %s", b.param, reason), false
+			}
+			for _, p := range placed {
+				leaf, t := p.leaf, p.value
+				if b.exec != nil && b.exec.resultSpanStore(state, base+leaf.offset, leafBytes(leaf), t) {
 					continue
 				}
-				state.storeSlot(base+leaf.offset, zeroExtend(adaptWidth(t, leaf.width), int(leafBytes(leaf))*8), leafBytes(leaf))
+				state.storeSlot(base+leaf.offset, zeroExtend(t, int(leafBytes(leaf))*8), leafBytes(leaf))
 			}
 			continue
 		}
