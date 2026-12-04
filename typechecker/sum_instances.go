@@ -126,11 +126,30 @@ func (tc *TypeChecker) withTemplateParameters(parameters map[string]bool, resolv
 // (markParameterNames) and not for a spelling: while a payload is
 // resolved, a record template it applies resolves its own fields, and a
 // field written `u8` there is the byte.
+//
+// A generic function's parameters are type variables of its signature's
+// environment, and of its body's where the body is checked against a
+// constraint (bindConstrainedTypeVars). The variable is the name's
+// meaning there before a builtin type is: read as the builtin type, a
+// record applied to such a parameter in a signature, `Box[int]` in
+// `wrap[int]: (x: int): Box[int]`, was an instance at the machine word,
+// which has no layout, and the function was refused where the same text
+// with another name is accepted.
 func (tc *TypeChecker) templateParameter(name *ast.Identifier) Type {
-	if name == nil || !tc.sums.parameterNames[name] {
+	if name == nil {
 		return nil
 	}
-	return &ADTType{Name: name.Value}
+	if tc.sums.parameterNames[name] {
+		return &ADTType{Name: name.Value}
+	}
+	if tc.env != nil {
+		if bound, exists := tc.env.GetType(name.Value); exists {
+			if variable, isVariable := bound.(*TypeVar); isVariable {
+				return variable
+			}
+		}
+	}
+	return nil
 }
 
 // markParameterNames marks the identifiers of the type expression expr
