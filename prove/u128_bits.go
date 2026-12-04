@@ -623,6 +623,7 @@ func theoremMentionsU128(sig *ast.FunctionStatement, functions map[string]*ast.F
 	found := false
 	visitedFn := map[string]bool{}
 	visitedRec := map[string]bool{}
+	visitedGuard := map[string]bool{}
 	var checkNode func(ast.Node)
 	checkNode = func(n ast.Node) {
 		if found || n == nil {
@@ -646,7 +647,14 @@ func theoremMentionsU128(sig *ast.FunctionStatement, functions map[string]*ast.F
 					visitedRec[x.Value] = true
 					checkNode(rec)
 				}
-				if g, ok := guards[x.Value]; ok {
+				if g, ok := guards[x.Value]; ok && !visitedGuard[x.Value] {
+					// A refinement may take the name of a primitive type
+					// (compiler/e2e_refinement_globals_test.go), its own
+					// base's among them. The checker gives the base of
+					// `u8: type = byte where value > 5` as u8, the guard's
+					// own name, and a walk that did not mark the guard
+					// visited never ended.
+					visitedGuard[x.Value] = true
 					checkNode(g.Base)
 					checkNode(g.Predicate)
 				}
