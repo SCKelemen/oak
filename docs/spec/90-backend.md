@@ -3295,9 +3295,13 @@ An identity that does not pass is left as the program wrote it. Nothing
 is written in its place: a conversion around the operand (`u64(5)` for
 the 5 of `u64(0) + 5`) would be a node the first checker never read, and
 that checker stays the authority for what a backend reads by position
-(§16). What the rule gives up is an identity over a conditional of
-integers, `(c ? a | b) + 0`, where the position of the sum happens to
-expect the type of `a` and `b`; no program of the tree has one.
+(§16). What the rule gives up is an identity whose operand its position
+would have taken as it is: one over a conditional of integers,
+`(c ? a | b) + 0`, where the position of the sum expects the type of `a`
+and `b` or expects nothing, and one over a refined or a machine-sized
+operand where the position is declared with the operator's type
+(`r: u16 = s + 0`). No program of the tree has either: the C emitted for
+the tree is the same, byte for byte, as it was before the rule.
 
 **The check.** The check a build makes of the rewritten program
 (§16) holds the rule from outside. It asks two things: that the checker
