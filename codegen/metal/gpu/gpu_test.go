@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +16,11 @@ func TestRunnerProbeAndCheck(t *testing.T) {
 	name, err := Device()
 	if err != nil || name == "" {
 		t.Fatalf("device: %q %v", name, err)
+	}
+	// The probe prints the language version on a line after the name;
+	// the name is the first line alone.
+	if strings.ContainsAny(name, "\r\n") {
+		t.Fatalf("the device's name holds more than its line: %q", name)
 	}
 	ctx := context.Background()
 	good := "#include <metal_stdlib>\nusing namespace metal;\nkernel void k(device float* y [[buffer(0)]], uint gid [[thread_position_in_grid]]) { y[gid] = 1.0f; }\n"

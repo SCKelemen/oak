@@ -35,7 +35,6 @@ var (
 	once        sync.Once
 	runnerPath  string
 	unavailable string
-	deviceName  string
 )
 
 // Available reports why kernels cannot run on this machine's device, or ""
@@ -91,12 +90,13 @@ func build() {
 		unavailable = fmt.Sprintf("no Metal device: %s", strings.TrimSpace(string(out)))
 		return
 	}
-	name, version, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	// The probe prints the device's name and, on a line of its own, the
+	// language version the framework compiles at.
+	_, version, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 	if reason := LanguageReason(version); reason != "" {
 		unavailable = reason
 		return
 	}
-	deviceName = name
 	runnerPath = binary
 }
 
@@ -122,10 +122,14 @@ func LanguageReason(reported string) string {
 
 // Device names the GPU the runner uses.
 func Device() (string, error) {
-	if _, err := Runner(); err != nil {
+	runner, err := Runner()
+	if err != nil {
 		return "", err
 	}
-	return deviceName, nil
+	out, err := exec.Command(runner, "--probe").Output()
+	// The name is the probe's first line; the language version follows it.
+	name, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return name, err
 }
 
 // Check compiles the emitted Metal source on the device and returns the
