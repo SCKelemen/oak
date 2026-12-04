@@ -122,7 +122,7 @@ var TypeUseDescriptions = map[string]string{
 	"inferred-package": "a binding of the package whose type is inferred",
 	"inlined":          "a local of a helper the inliner expands",
 	"try":              "the value of a propagation",
-	"sequenced":        "an argument of the base type that the backend holds in a temporary",
+	"sequenced":        "an argument that the backend holds in a temporary, before a call it does not expand",
 }
 
 // Written reports the uses that write the name where a type stands. In
@@ -151,7 +151,7 @@ var TypeParameterUseDescriptions = map[string]string{
 	"inferred-local":  "a local of a generic function whose type is inferred",
 	"constructor":     "the result of a call of the parameter's name inside a generic function",
 	"payload":         "the payload of a generic sum type",
-	"sequenced":       "an argument of the parameter's type that the backend holds in a temporary",
+	"sequenced":       "an argument of the parameter's type that the backend holds in a temporary, inside the instance",
 }
 
 // TypeRow is one row of the second table.
@@ -192,6 +192,17 @@ func TypeRows() []TypeRow {
 		}
 	}
 	return rows
+}
+
+// loopedIdentity declares a function that returns its argument after a
+// loop that runs once, and loopedFirst one that returns the first of its
+// two: the source inliner expands neither, so a call of one stays a call.
+func loopedIdentity(header, typ string) string {
+	return header + ": (v: " + typ + "): " + typ + " {\n  n: u32 = 0\n  while n < 1 {\n    n = n + 1\n  }\n  v\n}"
+}
+
+func loopedFirst(header, typ string) string {
+	return header + ": (a: " + typ + ", b: " + typ + "): " + typ + " {\n  n: u32 = 0\n  while n < 1 {\n    n = n + 1\n  }\n  a\n}"
 }
 
 // SameUnderAnotherName reports the rows whose program does not depend on
@@ -245,16 +256,15 @@ func (r TypeRow) parameterSource(name string) string {
 		top = append(top, "Maybe0["+name+"]: type = Missing0 | Present0: "+name)
 		body = []string{"s: Maybe0[" + t.base + "] = .Present0(" + value + ")", "s ? .Present0(v) => (" + code("v") + ") | .Missing0 => 3"}
 	case "sequenced":
-		// The second argument is of a type that is not the parameter's
-		// name: inside the function that name is the parameter.
-		counter := "u32"
-		if t.Name == counter {
-			counter = "u16"
-		}
-		top = append(top, "ticks0: "+counter+" = 0",
-			"tick0: (): "+counter+" {\n  ticks0 = ticks0 + 1\n  ticks0\n}",
-			"inner0["+name+"]: (a: "+name+", b: "+counter+"): "+name+" = a")
-		body = []string{"y: " + t.base + " = inner0(" + value + ", tick0())", code("y")}
+		// Inside the instance two arguments each call a function, so the
+		// backend holds the first, a value of the parameter's type, in a
+		// temporary (docs/spec/90-backend.md section 15). The functions
+		// called have a loop that runs once, which keeps them out of the
+		// source inliner's reach: an expanded call has no arguments to
+		// hold.
+		top = append(top, loopedIdentity("keep0[W]", "W"), loopedFirst("first0[W]", "W"),
+			"inner0["+name+"]: (p: "+name+"): "+name+" = first0(keep0(p), keep0(p))")
+		body = []string{"y: " + t.base + " = inner0(" + value + ")", code("y")}
 	}
 	declarations := append(top,
 		"row0: (): i32 {\n"+indent(body, "  ")+"}",
@@ -361,11 +371,12 @@ func (r TypeRow) Source(name string) string {
 	case "sequenced":
 		// Two arguments that each call a function: the backend holds the
 		// first in a temporary so that it is evaluated first
-		// (docs/spec/90-backend.md section 15).
-		top = append(top, "ticks0: u32 = 0",
-			"tick0: (): u32 {\n  ticks0 = ticks0 + 1\n  ticks0\n}",
-			"first0: (a: "+t.base+", b: u32): "+t.base+" = a")
-		body = []string{"y: " + t.base + " = first0(" + made + ", tick0())", strings.ReplaceAll(code("y"), t.base+"(y)", "y")}
+		// (docs/spec/90-backend.md section 15). The functions called have
+		// a loop that runs once, which keeps them out of the source
+		// inliner's reach: an expanded call has no arguments to hold, and
+		// the inliner declares its own with the parameter's written type.
+		top = append(top, loopedIdentity("keep0", t.base), loopedFirst("first0", t.base))
+		body = []string{"y: " + t.base + " = first0(" + made + ", keep0(" + t.base + "(1)))", strings.ReplaceAll(code("y"), t.base+"(y)", "y")}
 	}
 
 	declarations := append([]string{declaration}, top...)

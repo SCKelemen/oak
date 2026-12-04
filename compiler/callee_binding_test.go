@@ -849,11 +849,22 @@ func TestAValueIsStoredAsTheCheckerTypedIt(t *testing.T) {
 		if f.interpreted != "1" {
 			fail("the interpreter does not keep the value")
 		}
+		base := row.Type.BaseCType()
 		if row.Declared == calleebinding.AsTypeParameter {
 			// A type parameter is its argument at the instance, whatever
 			// it is named.
 			if f.emitted != "same" {
 				fail("the instance is not the one the program has with its type parameter under a name that is no builtin type's")
+			}
+			if row.Use == "sequenced" {
+				if len(f.stored) == 0 {
+					fail("the emitted C holds no temporary: the row shows nothing")
+				}
+				for _, stored := range f.stored {
+					if stored != base {
+						fail("a temporary is declared %s, and the instance is at %s", stored, base)
+					}
+				}
 			}
 			continue
 		}
@@ -866,14 +877,13 @@ func TestAValueIsStoredAsTheCheckerTypedIt(t *testing.T) {
 				fail("the function that holds the value is not the one the program has under a name that is no builtin type's")
 			}
 		}
-		base := row.Type.BaseCType()
 		for _, stored := range f.stored {
 			if stored != base {
 				fail("the storage is declared %s, and the base of the refinement is %s", stored, base)
 			}
 		}
-		if (row.Use == "inferred-element" || row.Use == "inferred-package") && len(f.stored) == 0 {
-			fail("the emitted C declares no storage this test knows for the value")
+		if (row.Use == "inferred-element" || row.Use == "inferred-package" || row.Use == "sequenced") && len(f.stored) == 0 {
+			fail("the emitted C declares no storage this test knows for the value: the row shows nothing")
 		}
 	}
 	if os.Getenv("OAK_CALLEE_BINDING_ROWS") != "" {
