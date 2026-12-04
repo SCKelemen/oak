@@ -56,9 +56,9 @@ import (
 // runs. A call in it is read by its spelling (untypedBuiltin), which is
 // all there is of it, and is written as it was before the emitter read
 // bindings: as the builtin's where a case of the emitter takes it, and
-// as a call of the name where none does (writtenCallee). Read as a
-// declaration's, `u32(0)` in such an arm was written as a call of the
-// name, and the C compiler stopped on a program that built before.
+// as a call of the name where none does (declaredCallee). Read as a
+// declaration's alone, `u32(0)` in such an arm was written as a call of
+// the name, and the C compiler stopped on a program that built before.
 //
 // That second answer is for the arms the checker does not check, and for
 // nothing else. It goes when the checker types every arm (library request
@@ -116,15 +116,30 @@ func builtinCall(call *ast.InvocationExpression, names ...string) bool {
 // declaration the name stands for is the scope's to say, as it is for any
 // name the emitter writes; that it is a declaration and no builtin is the
 // checker's, and is read here.
+//
+// A call the checker did not type (builtinCallee) has nothing to read
+// but its name, and is answered with it here as well, whatever it is
+// spelled like: each place then asks of the name what it asked before
+// the emitter read bindings. Nothing checked such a call. An arm the
+// checker does not check holds what the parser accepts: a builtin's name
+// with any number of arguments, a float intrinsic whose operand has no
+// recorded type, the name of a primitive type under which a local holds
+// a function, the name of a float intrinsic that a function of the
+// package takes. Where no case of the emitter takes the call it has
+// always been written as a call of the name, which C looks up, and an
+// inferred local it initializes has had the type of the function of
+// that name; beside a declaration of the name the program built.
+// Answered as a builtin's alone, `uint(5)` in such an arm beside a local
+// `uint` that holds a function was written as the name for what the
+// emitter cannot emit, and the C compiler stopped on a program that
+// built before. It goes with the second answer of builtinCallee
+// (library request D60).
 func declaredCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 	if call == nil {
 		return nil, false
 	}
 	switch call.CheckedBinding {
 	case ast.CallIntrinsic, ast.CallRefinement, ast.CallLibrary:
-		return nil, false
-	}
-	if _, builtin := builtinCallee(call); builtin {
 		return nil, false
 	}
 	callee, named := call.Function.(*ast.Identifier)
@@ -135,32 +150,6 @@ func declaredCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 // checker does not check (builtinCallee).
 func untypedCall(call *ast.InvocationExpression) bool {
 	return call != nil && call.CheckedBinding == ast.CallUnresolved
-}
-
-// writtenCallee returns the name the emitter writes as the callee of a
-// call that no case of a builtin took: the name of a declaration
-// (declaredCallee), and the name of a call the checker did not type,
-// whatever it is spelled like.
-//
-// Nothing checked the second. An arm the checker does not check holds
-// what the parser accepts: a builtin's name with any number of arguments,
-// a float intrinsic whose operand has no recorded type, the name of a
-// primitive type under which a local holds a function. No case of the
-// emitter takes such a call, and the emitter has always written it as a
-// call of the name, which C looks up; beside a declaration of the name
-// the program built. Written as the name for what the emitter cannot
-// emit, `uint(5)` in such an arm beside a local `uint` that holds a
-// function stopped the C compiler on a program that built before. It
-// goes with the second answer of builtinCallee (library request D60).
-func writtenCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
-	if callee, declared := declaredCallee(call); declared {
-		return callee, true
-	}
-	if !untypedCall(call) {
-		return nil, false
-	}
-	callee, named := call.Function.(*ast.Identifier)
-	return callee, named
 }
 
 // namedCallee reports whether the callee of call is a name, of a builtin

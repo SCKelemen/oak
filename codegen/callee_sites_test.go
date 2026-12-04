@@ -41,9 +41,10 @@ import (
 //   - A name declaredCallee returned is asked one thing: which declaration
 //     of the program it stands for. It is never compared with a builtin's
 //     spelling or looked up in a table of builtins; a builtin's name comes
-//     from builtinCallee alone. The same holds of a name writtenCallee
-//     returned, which is declaredCallee's and, in an arm the checker does
-//     not check, the name of a call that no case took.
+//     from builtinCallee alone. In an arm the checker does not check
+//     both answer with the name of a call, which is all there is of it,
+//     and the name the emitter writes for a builtin's call it cannot
+//     emit is written for a call the checker bound and no other.
 //
 // What it cannot hold: a place that is handed a name by another place
 // compares it as it likes (emitLayoutBuiltin is handed the callee of a
@@ -255,7 +256,7 @@ func readCalleeSites(t *testing.T, dir string) calleeSites {
 					}
 					call, isCall := node.Rhs[0].(*ast.CallExpr)
 					target, isIdent := node.Lhs[0].(*ast.Ident)
-					if isCall && isIdent && (calledName(call) == "declaredCallee" || calledName(call) == "writtenCallee") && target.Obj != nil {
+					if isCall && isIdent && calledName(call) == "declaredCallee" && target.Obj != nil {
 						declared[target.Obj] = true
 					}
 				case *ast.IndexExpr:
@@ -374,11 +375,6 @@ func compares(cg *CodeGenerator, call *ast.InvocationExpression) bool {
 	return ok && (id.Value == "len" || cg.programFunctions[id.Value] != nil)
 }
 
-func writes(cg *CodeGenerator, call *ast.InvocationExpression) bool {
-	id, ok := writtenCallee(call)
-	return ok && (runtimeBuiltins[id.Value] != "" || cg.foreignFnLocals[id.Value] != nil)
-}
-
 func walks(call *ast.InvocationExpression) { walk(call.Function) }
 `)
 	sites := readCalleeSites(t, dir)
@@ -388,8 +384,8 @@ func walks(call *ast.InvocationExpression) { walk(call.Function) }
 	if len(sites.asserted) != 2 || !strings.HasPrefix(sites.asserted[0], "asserts ") || !strings.HasPrefix(sites.asserted[1], "switches ") {
 		t.Errorf("want the assertion and the type switch reported, got %v", sites.asserted)
 	}
-	if len(sites.misused) != 2 || !strings.HasPrefix(sites.misused[0], "compares ") || !strings.HasPrefix(sites.misused[1], "writes ") {
-		t.Errorf("want the comparison of a declared name and the lookup of a written name among the builtins reported, and not their lookups among the declarations: got %v", sites.misused)
+	if len(sites.misused) != 1 || !strings.HasPrefix(sites.misused[0], "compares ") {
+		t.Errorf("want the comparison of a declared name reported, and not its lookup among the functions: got %v", sites.misused)
 	}
 	if want := map[string]int{"asserts": 1, "switches": 1, "walks": 1}; fmt.Sprint(sites.reads) != fmt.Sprint(want) {
 		t.Errorf("reads of the field: got %v, want %v", sites.reads, want)

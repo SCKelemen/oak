@@ -5663,7 +5663,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 				return
 			}
 			cg.output.WriteString(helper)
-		} else if ident, ok := writtenCallee(e); ok && cg.foreignFnLocals[ident.Value] != nil {
+		} else if ident, ok := declaredCallee(e); ok && cg.foreignFnLocals[ident.Value] != nil {
 			// A call through a foreign function pointer (docs/spec/92-ffi.md
 			// section 2.10): the opaque pointer cast to the annotated
 			// signature, spelled from the extern prototype table.
@@ -5672,7 +5672,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			// The same two in an arm the checker does not check, where the
 			// call has no binding and is read by its spelling.
 			cg.output.WriteString(runtimeBuiltins[ident.Value])
-		} else if ident, ok := writtenCallee(e); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
+		} else if ident, ok := declaredCallee(e); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {
 			// Calls to program functions use the mangled C name; calls to
 			// extern bindings use Oak's declaration of the validated
 			// foreign symbol (docs/spec/92-ffi.md section 2.3). A local of the same name — a

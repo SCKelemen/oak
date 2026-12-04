@@ -711,9 +711,13 @@ func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 // Read as a builtin's, such a call was written as the name for what the
 // emitter cannot emit, and the C compiler stopped. Every name of the
 // table of this file under every kind of declaration, with its call in
-// such an arm, is emitted as the emitter wrote it before it read
-// bindings (31,478 programs, compared once with that emitter's C); the
-// programs here are one of each kind that differed.
+// such an arm as a statement, as the initializer of a local, as an
+// operand, as an argument and beside an identity, is emitted as the
+// emitter wrote it before it read bindings: 134,923 programs, compared
+// once with that emitter's C. Eleven differ, `len(subslice(v, a, b))`,
+// where that emitter wrote a name the C compiler stops on and this one
+// writes the length. The programs here are one of each kind that built
+// before and stopped in the C compiler meanwhile.
 func TestACallInAnArmTheCheckerDoesNotTypeIsBuilt(t *testing.T) {
 	for _, c := range []struct{ name, source string }{
 		{"a constructor in an arm the narrowing rules out",
