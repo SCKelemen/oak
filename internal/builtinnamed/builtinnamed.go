@@ -384,7 +384,7 @@ var builtinSizes = map[string]uint64{
 }
 
 // limitRows lists the rows of the size limit of the compiled lanes
-// (docs/spec/90-backend.md section 5b): a type of 2^60 bytes or more is
+// (docs/spec/90-backend.md section 6b): a type of 2^60 bytes or more is
 // refused wherever it is written. A row writes an array of 2^60 bytes,
 // counted with one of two element sizes, as the element of a view that a
 // function takes and nothing allocates: beside a refinement over a u128
