@@ -1281,6 +1281,11 @@ func (cg *CodeGenerator) equalityHelper(expr *ast.InfixExpression, tc *typecheck
 // typeExpressionOf spells a checked scalar type as the AST the C type
 // mapping reads; the equality functions need it for array elements only.
 func typeExpressionOf(typ typechecker.Type) ast.Expression {
+	if primitive, isPrimitive := typ.(*typechecker.PrimitiveType); isPrimitive {
+		if spelled, ok := checkedTypeExpression(primitive); ok {
+			return spelled
+		}
+	}
 	return &ast.Identifier{Value: typ.String()}
 }
 

@@ -1800,10 +1800,22 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 // checkedTypeExpression spells a checked type as the type AST the C type
 // mapping reads: names for scalars, strings, records and sum types; the
 // parser's index forms for arrays, views and spans.
+//
+// It is the one place the emitter turns a type the checker recorded into
+// a type it declares storage with: a temporary, an inferred signature, the
+// element of a view it names ahead of the bodies, the operand of an
+// equality. A value of a refinement is spelled as the checker says a
+// stage that reads the spelling back must spell it
+// (typechecker.PrimitiveType.StorageSpelling): by the refinement's name,
+// and by its base where the program declared the refinement under the
+// name of a builtin type, which the mapping would read as the builtin.
+// Spelled by that name, a temporary that held a value of
+// `u8: type = u16 where value > 5` was declared a `u8`, and the elements
+// of a list of such values were stored as bytes.
 func checkedTypeExpression(typ typechecker.Type) (ast.Expression, bool) {
 	switch t := typ.(type) {
 	case *typechecker.PrimitiveType:
-		return &ast.Identifier{Value: t.String()}, true
+		return &ast.Identifier{Value: t.StorageSpelling()}, true
 	case *typechecker.SimdType, *typechecker.CType:
 		return &ast.Identifier{Value: t.String()}, true
 	case *typechecker.AtomicType:
