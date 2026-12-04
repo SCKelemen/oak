@@ -25,27 +25,81 @@ import (
 	"strings"
 )
 
-// The places a template is declared in.
+// The places a template is declared in. A place names the shape of the
+// function that uses the template and where the template stands: in that
+// function, or at package level beside it, which is the place's control.
 const (
-	// PlacePackage declares the template at package level: the control.
+	// PlacePackage declares the template at package level, beside a
+	// function whose body uses it: the control of PlaceBody.
 	PlacePackage = "package"
 	// PlaceBody declares it as a statement of the body that uses it.
 	PlaceBody = "body"
-	// PlaceArm declares it in the block of a conditional's arm.
-	PlaceArm = "arm"
-	// PlaceNested declares it in the body of a function that is declared
-	// in a body and is no template.
-	PlaceNested = "nested"
-	// PlaceLiteral declares it in the body of a function literal.
-	PlaceLiteral = "literal"
 	// PlacePackageReads is the control of PlaceBound: the template at
 	// package level, calling a function of the package.
 	PlacePackageReads = "package-reads"
 	// PlaceBound declares it as a statement of the body, calling a
 	// function the body declares before it. Its instances are functions
-	// of the body (typechecker/local_instances.go).
-	PlaceBound = "bound"
+	// of the body (typechecker/local_instances.go), so each is held to
+	// PlaceWritten as well: the body with the function written at the
+	// type in the template's place, which is no template.
+	PlaceBound   = "bound"
+	PlaceWritten = "written"
+	// PlaceArm declares it in the block of a conditional's arm, and
+	// PlacePackageArm is its control: the same conditional, with the
+	// template at package level.
+	PlacePackageArm = "package-arm"
+	PlaceArm        = "arm"
+	// PlaceNested declares it in the body of a function that is declared
+	// in a body and is no template.
+	PlacePackageNested = "package-nested"
+	PlaceNested        = "nested"
+	// PlaceLiteral declares it in the body of a function literal.
+	PlacePackageLiteral = "package-literal"
+	PlaceLiteral        = "literal"
 )
+
+// place is the shape of the function that uses a template, and where the
+// template stands.
+type place struct {
+	name string
+	// shape is the function that holds the uses: "flat" for the body of
+	// f, "arm", "nested" or "literal".
+	shape string
+	// local says the template is declared where it is used, and not at
+	// package level.
+	local bool
+	// reads says the template calls a function declared before it.
+	reads bool
+	// written says the function is written at the type it is called at,
+	// and is no template.
+	written bool
+	// control names the place this one is held to; a control names
+	// itself.
+	control string
+}
+
+var places = []place{
+	{name: PlacePackage, shape: "flat", control: PlacePackage},
+	{name: PlaceBody, shape: "flat", local: true, control: PlacePackage},
+	{name: PlacePackageReads, shape: "flat", reads: true, control: PlacePackageReads},
+	{name: PlaceBound, shape: "flat", local: true, reads: true, control: PlacePackageReads},
+	{name: PlaceWritten, shape: "flat", local: true, reads: true, written: true, control: PlaceWritten},
+	{name: PlacePackageArm, shape: "arm", control: PlacePackageArm},
+	{name: PlaceArm, shape: "arm", local: true, control: PlacePackageArm},
+	{name: PlacePackageNested, shape: "nested", control: PlacePackageNested},
+	{name: PlaceNested, shape: "nested", local: true, control: PlacePackageNested},
+	{name: PlacePackageLiteral, shape: "literal", control: PlacePackageLiteral},
+	{name: PlaceLiteral, shape: "literal", local: true, control: PlacePackageLiteral},
+}
+
+func placeOf(name string) place {
+	for _, p := range places {
+		if p.name == name {
+			return p
+		}
+	}
+	panic("bodytemplates: no place " + name)
+}
 
 // The states of a template.
 const (
@@ -59,6 +113,10 @@ const (
 	StateVia = "via"
 	// StateViaNever declares the other template and calls neither.
 	StateViaNever = "via-never"
+	// StateAbsent declares no template: the program of StateNever without
+	// the declaration, which a place that declares the template is held
+	// to as well.
+	StateAbsent = "absent"
 )
 
 // Theorem is one theorem of a program.
@@ -80,9 +138,20 @@ type Program struct {
 	About        string
 	Place, State string
 	// Control names the program this one must agree with on every
-	// command: the same thing in the same state, declared at package
-	// level. A control names itself.
+	// command: the same thing in the same state, in a function of the
+	// same shape, with the template declared at package level. A control
+	// names itself.
 	Control string
+	// Absent names the program without the declaration, which a program
+	// that instantiates nothing must agree with as well. It is empty for
+	// a program that instantiates the template.
+	Absent string
+	// Written names the program with the function written at the type in
+	// the template's place, which a program whose instance is a function
+	// of the body must agree with as well: nothing else differs between a
+	// generic function and the same function written at those types
+	// (docs/spec/20-types.md section 11.2). It is empty elsewhere.
+	Written string
 	// Source is the program's one file.
 	Source string
 	// Value is what main returns where the program builds.
@@ -148,6 +217,16 @@ type thing struct {
 	// states are the states the thing is generated in; every state when
 	// nil.
 	states []string
+	// instance is the type the first parameter takes where the template
+	// is called at u32; "u32" when empty.
+	instance string
+}
+
+func (t thing) instanceType() string {
+	if t.instance != "" {
+		return t.instance
+	}
+	return "u32"
 }
 
 func (t thing) typeParameters(name string) string {
@@ -179,20 +258,29 @@ func (t thing) resultType(name string) string {
 
 // template is the declaration of g: its header and its body, indented.
 // reads adds a call of a function declared before the template, which
-// binds the template to the body that declares both.
-func (t thing) template(indent string, reads bool) []string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%sg%s: (v: %s", indent, t.typeParameters("T"), t.firstType("T"))
-	for _, p := range t.parameters {
-		fmt.Fprintf(&b, ", %s: %s", p.name, strings.ReplaceAll(p.typ, "$T", "T"))
+// binds the template to the body that declares both. written writes the
+// function at the type it is called at, with no type parameter.
+func (t thing) template(indent string, reads, written bool) []string {
+	parameter, generic, first := "T", t.typeParameters("T"), t.firstType("T")
+	if written {
+		parameter, generic = t.instanceType(), ""
+		first = t.firstType(parameter)
+		if t.none {
+			first = parameter
+		}
 	}
-	fmt.Fprintf(&b, "): %s {", t.resultType("T"))
+	var b strings.Builder
+	fmt.Fprintf(&b, "%sg%s: (v: %s", indent, generic, first)
+	for _, p := range t.parameters {
+		fmt.Fprintf(&b, ", %s: %s", p.name, strings.ReplaceAll(p.typ, "$T", parameter))
+	}
+	fmt.Fprintf(&b, "): %s {", t.resultType(parameter))
 	lines := []string{b.String()}
 	if reads {
 		lines = append(lines, indent+"  seen: u32 = known(u32(1))")
 	}
 	for _, line := range t.body {
-		lines = append(lines, indent+"  "+strings.ReplaceAll(line, "$T", "T"))
+		lines = append(lines, indent+"  "+strings.ReplaceAll(line, "$T", parameter))
 	}
 	return append(lines, indent+"}")
 }
@@ -235,7 +323,7 @@ func (t thing) call(callee, arg, typ, id string) (before []string, value string)
 // variable x of type u32, and the value they give, which is x.
 func (t thing) uses(state, x string) (statements []string, value string) {
 	switch state {
-	case StateNever, StateViaNever:
+	case StateNever, StateViaNever, StateAbsent:
 		return nil, x
 	case StateOnce, StateVia:
 		callee := "g"
@@ -277,48 +365,57 @@ func indented(indent string, lines []string) []string {
 }
 
 // program writes the thing in a place and a state.
-func (t thing) program(place, state string) Program {
+func (t thing) program(at place, state string) Program {
 	p := Program{
-		Name:      t.name + "." + place + "." + state,
+		Name:      t.name + "." + at.name + "." + state,
 		Thing:     t.name,
 		About:     t.about,
-		Place:     place,
+		Place:     at.name,
 		State:     state,
 		Value:     42,
 		Instances: t.instances(state),
 		Theorems:  []Theorem{{"gives", true}, {"holds", true}, {"fails", false}},
 	}
-	control := PlacePackage
-	if place == PlaceBound || place == PlacePackageReads {
-		control = PlacePackageReads
+	p.Control = t.name + "." + at.control + "." + state
+	if state == StateAbsent {
+		// The program without the declaration is an oracle, held to none.
+		p.Control = p.Name
 	}
-	p.Control = t.name + "." + control + "." + state
-	reads := place == PlaceBound || place == PlacePackageReads
+	if at.local && !at.written && (state == StateNever || state == StateViaNever) {
+		p.Absent = t.name + "." + at.name + "." + StateAbsent
+	}
+	if at.name == PlaceBound && state == StateOnce {
+		p.Written = t.name + "." + PlaceWritten + "." + state
+	}
 	via := state == StateVia || state == StateViaNever
+	declared := state != StateAbsent
 
 	var lines []string
 	lines = append(lines, t.prelude...)
-	if place == PlacePackageReads {
+	if at.reads && !at.local {
 		lines = append(lines, "known: (w: u32): u32 = w")
 	}
 	declare := func(indent string) []string {
-		declared := t.template(indent, reads)
-		if via {
-			declared = append(declared, t.other(indent)...)
+		if !declared {
+			return nil
 		}
-		return declared
+		declaration := t.template(indent, at.reads, at.written)
+		if via {
+			declaration = append(declaration, t.other(indent)...)
+		}
+		return declaration
 	}
-	if place == PlacePackage || place == PlacePackageReads {
+	if !at.local {
 		lines = append(lines, declare("")...)
 	}
-	// holder writes the statements of the function that holds the calls,
+	// holder writes the statements of the function that holds the uses,
 	// over its parameter.
-	holder := func(indent, x string, local bool) []string {
+	holder := func(indent, x string) []string {
 		var held []string
-		if place == PlaceBound {
+		if at.reads && at.local {
 			held = append(held, indent+"known: (w: u32): u32 = w")
 		}
-		if local {
+		if at.local {
 			held = append(held, declare(indent)...)
 		}
 		held = append(held, indented(indent, t.around)...)
@@ -330,25 +427,23 @@ func (t thing) program(place, state string) Program {
 		return append(held, indent+value)
 	}
 	lines = append(lines, "f: (x: u32): u32"+t.clause+" {")
-	switch place {
-	case PlacePackage, PlacePackageReads:
-		lines = append(lines, holder("  ", "x", false)...)
-	case PlaceBody, PlaceBound:
-		lines = append(lines, holder("  ", "x", true)...)
-	case PlaceArm:
+	switch at.shape {
+	case "flat":
+		lines = append(lines, holder("  ", "x")...)
+	case "arm":
 		lines = append(lines, "  x < u32(4096) ? {")
-		lines = append(lines, holder("    ", "x", true)...)
+		lines = append(lines, holder("    ", "x")...)
 		lines = append(lines, "  } | {", "    x", "  }")
-	case PlaceNested:
+	case "nested":
 		lines = append(lines, "  inner: (y: u32): u32 {")
-		lines = append(lines, holder("    ", "y", true)...)
+		lines = append(lines, holder("    ", "y")...)
 		lines = append(lines, "  }", "  inner(x)")
-	case PlaceLiteral:
+	case "literal":
 		lines = append(lines, "  run: (u32) -> u32 = fn(y: u32): u32 {")
-		lines = append(lines, holder("    ", "y", true)...)
+		lines = append(lines, holder("    ", "y")...)
 		lines = append(lines, "  }", "  run(x)")
 	default:
-		panic("bodytemplates: no place " + place)
+		panic("bodytemplates: no shape " + at.shape)
 	}
 	lines = append(lines, "}")
 	result := "f(u32(42))"
@@ -730,15 +825,46 @@ var things = []thing{
 		arguments:  func(arg, typ, id string) string { return ", true" },
 	},
 	{
+		name: "effect-row", about: "a function value that performs an effect, bound to a type whose row allows none",
+		prelude: []string{"loud: (a: u32): u32 {\n  arm64.dmb_ishld()\n  a\n}"},
+		body: []string{
+			"quiet: (u32) -> u32 effects { } = loud",
+			"v",
+		},
+	},
+	{
+		name: "simd", about: "a vector operation, whose helper the C backend emits where the program uses it",
+		body: []string{
+			"lanes: simd.U8x16 = simd.splat_u8x16(u8(1))",
+			"simd.any_u8x16(simd.xor_u8x16(lanes, lanes)) ? v | v",
+		},
+	},
+	{
+		name: "atomic", about: "an atomic cell and its operations",
+		body: []string{
+			"cells: [1]Atomic[u32]",
+			"atomic_store_relaxed(cells[0], u32(1))",
+			"atomic_load_relaxed(cells[0]) == u32(1) ? v | v",
+		},
+	},
+	{
+		name: "string", about: "a string literal, which the C backend interns",
+		body: []string{
+			`text: string = "templates of bodies"`,
+			`text == "templates of bodies" ? v | v`,
+		},
+	},
+	{
 		name: "constraint", about: "a constraint on its parameter, which is checked where it is declared",
 		prelude: []string{
 			"Shape: type = { held: u32 }",
 			"Has: type = struct { held: u32 }",
 			"More: type = struct { held: u32, pad: u8 }",
 		},
-		generic: "[$T: Shape]",
-		result:  "u32",
-		body:    []string{"v.held"},
+		generic:  "[$T: Shape]",
+		instance: "Has",
+		result:   "u32",
+		body:     []string{"v.held"},
 		argument: func(arg, typ, id string) string {
 			if typ == "u32" {
 				return "Has { held: " + arg + " }"
@@ -753,10 +879,11 @@ var things = []thing{
 			"Has: type = struct { held: u32 }",
 			"More: type = struct { held: u32, pad: u8 }",
 		},
-		none:   true,
-		first:  "{ r | held: u32 }",
-		result: "u32",
-		body:   []string{"arm64.rev32(arm64.rev32(v.held))"},
+		none:     true,
+		instance: "Has",
+		first:    "{ r | held: u32 }",
+		result:   "u32",
+		body:     []string{"arm64.rev32(arm64.rev32(v.held))"},
 		argument: func(arg, typ, id string) string {
 			if typ == "u32" {
 				return "Has { held: " + arg + " }"
@@ -767,33 +894,48 @@ var things = []thing{
 	},
 }
 
-// Places are the places a template is declared in, the controls first.
-var Places = []string{PlacePackage, PlacePackageReads, PlaceBody, PlaceBound, PlaceArm, PlaceNested, PlaceLiteral}
+// Places are the places a template is declared in, each after its control.
+func Places() []string {
+	names := make([]string, len(places))
+	for i, p := range places {
+		names[i] = p.name
+	}
+	return names
+}
 
 // States are the states of a template.
-var States = []string{StateNever, StateOnce, StateTwice, StateVia, StateViaNever}
+var States = []string{StateNever, StateOnce, StateTwice, StateVia, StateViaNever, StateAbsent}
 
-// statesOf are the states a place is generated in: every state for the
-// control and for a statement of the body, and the two that differ most
-// for the other places.
-func statesOf(place string) []string {
-	switch place {
+// statesOf are the states a place is generated in: every state for a
+// statement of the body and its control, and the two that differ most for
+// the other places. A place that declares the template has its program
+// without the declaration besides.
+func statesOf(at place) []string {
+	var states []string
+	switch at.name {
 	case PlacePackage, PlaceBody:
-		return States
+		states = []string{StateNever, StateOnce, StateTwice, StateVia, StateViaNever}
+	case PlaceWritten:
+		return []string{StateOnce}
+	default:
+		states = []string{StateNever, StateOnce}
 	}
-	return []string{StateNever, StateOnce}
+	if at.local {
+		states = append(states, StateAbsent)
+	}
+	return states
 }
 
 // Programs returns every program, in a fixed order.
 func Programs() []Program {
 	var programs []Program
 	for _, t := range things {
-		for _, place := range Places {
-			for _, state := range statesOf(place) {
-				if t.states != nil && !contains(t.states, state) {
+		for _, at := range places {
+			for _, state := range statesOf(at) {
+				if t.states != nil && state != StateAbsent && !contains(t.states, state) {
 					continue
 				}
-				programs = append(programs, t.program(place, state))
+				programs = append(programs, t.program(at, state))
 			}
 		}
 	}
