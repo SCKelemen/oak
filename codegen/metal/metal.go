@@ -1285,16 +1285,60 @@ func (em *emitter) expr(expr ast.Expression, want oakType) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("(%s ? %s : %s)", cond, left, right), nil
+		return em.atRecordedType(e, fmt.Sprintf("(%s ? %s : %s)", cond, left, right), trueBody, falseBody)
 	case *ast.BlockExpression:
 		if e.Block != nil && len(e.Block.Statements) == 1 {
 			if es, ok := e.Block.Statements[0].(*ast.ExpressionStatement); ok {
-				return em.expr(es.Expression, want)
+				inner, err := em.expr(es.Expression, want)
+				if err != nil {
+					return "", err
+				}
+				return em.atRecordedType(e, inner, es.Expression)
 			}
 		}
 		return "", em.fail("block %s in value position is outside the kernel subset", e.String())
 	}
 	return "", em.fail("expression %s is outside the kernel subset", expr.String())
+}
+
+// atRecordedType writes a conditional or a block of an integer type at the
+// type the checker recorded for it (docs/spec/56-kernels.md section 2).
+//
+// Every other expression has in Metal the type the checker gave it: a name
+// is declared with it, a literal carries its suffix, a call returns it, and
+// an operator ends in a conversion to its own type or computes in it. A
+// conditional and a block do not. `c ? a : b` has in Metal the common type
+// of its arms, and a block the type of its value, where the checker's type
+// for either is the type its position expects, with each arm checked
+// against that type (docs/spec/20-types.md section 3.1): under a u64,
+// `(c ? n | m)` with n, m: u32 is a u64, and `(c ? n : m)` is a uint.
+// An operator reads its operands as Metal types them, so the sum of two
+// such conditionals was a uint sum, which wraps at 32 bits, where the C
+// realization calls the helper of the recorded type and adds at 64, and
+// their complement was the complement of 32 bits
+// (docs/notes/library-language-requests-2026-11.md, D65).
+//
+// The conversion is written where a part's own recorded type is not the
+// expression's: with every part at that type the expression is at it
+// already, and the text is what it was. Floats and Bool do not widen.
+// Where the checker recorded no type for the expression the emitter does
+// not take Metal's, nor the type its position asked for: the kernel is
+// refused by that message, as the C backend refuses a complement without a
+// record (codegen/operator_width.go).
+func (em *emitter) atRecordedType(e ast.Expression, term string, parts ...ast.Expression) (string, error) {
+	t, ok := em.checkedTypeOf(e)
+	if !ok {
+		return "", em.fail("%s has no recorded type, and Metal's type for it is not taken in its place", e.String())
+	}
+	if t.kind != "scalar" || !isInt(t.element) {
+		return term, nil
+	}
+	for _, part := range parts {
+		if own, known := em.typeOf(part); !known || own != t {
+			return fmt.Sprintf("((%s)%s)", scalarMSL[t.element], term), nil
+		}
+	}
+	return term, nil
 }
 
 // element renders buffer[index]: through the fault-raising check unless the
