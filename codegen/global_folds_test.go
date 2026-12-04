@@ -124,6 +124,13 @@ func TestAConstantInitializerIsWrittenAsTheValueTheLanguageGivesIt(t *testing.T)
 		{"a read of a byte", "a: byte = 200\nx: byte = a\n", "x", "((u8)(200))"},
 		{"a constructor of a rune", "x: rune = rune(65)\n", "x", "((u32)(65))"},
 		{"a constructor of a byte in an array", "t: [2]byte = [byte(200), 1]\n", "t", "{ { 200, 1 } }"},
+		// A refinement may be named like a builtin type. Its constructor is
+		// the checked construction and no conversion: it is evaluated,
+		// which asks the predicate, and written at the base. The builtin
+		// conversion beside it is written as the program wrote it.
+		{"a refinement named like a builtin", "u8: type = u16 where value < 300\nx := u8(257)\n", "x", "((u16)(257))"},
+		{"a refinement named like a builtin, over a negated literal", "i8: type = i16 where value > -300\nx := i8(-257)\n", "x", "((i16)(-257))"},
+		{"a refinement named like a builtin, in an array", "u8: type = u16 where value < 300\nt: [2]u16 = [u8(257), u16(258)]\n", "t", "{ { ((u16)(257)), ((u16)( 258 )) } }"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, err := foldedProgram(t, tc.declarations+"main: (): i32 = 0\n")
@@ -238,6 +245,9 @@ func TestAnInitializerWithoutAValueIsRefused(t *testing.T) {
 		{"a read of a uint", "a: uint = 30\nb: uint = a\n", "2:1: global initializer a folds to a value of type uint, which the C backend has no constant for", FoldNoWidth},
 		{"an and of two uptr", "a: uptr = 12\nb: uptr = 10\nc: uptr = a & b\n", "3:1: global initializer (a & b) folds to a value of type uptr, which the C backend has no constant for", FoldNoWidth},
 		{"a read of a ptr", "a: ptr = 7\nb: ptr = a\n", "2:1: global initializer a folds to a value of type ptr, which the C backend has no constant for", FoldNoWidth},
+		{"a refinement named like a builtin, outside its predicate", "u8: type = u16 where value < 300\nstored := u8(300)\n", "2:1: global initializer u8(300) does not fold: assertion failed", FoldTraps},
+		{"the same over a negated literal", "i8: type = i16 where value > -300\nstored := i8(-301)\n", "2:1: global initializer i8((-301)) does not fold: assertion failed", FoldTraps},
+		{"the same in an array element", "u8: type = u16 where value < 300\nt: [2]u16 = [u8(1), u8(300)]\n", "2:1: global initializer u8(300) does not fold: assertion failed", FoldTraps},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := tc.declarations + "main: (): i32 = 0\n"
