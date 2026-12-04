@@ -32,6 +32,9 @@ var callByNameSites = map[string]string{
 	// The Go twin of the serializer written in Oak.
 	"syntax.go syntaxWriter.exprNode":        "asks refinementCall before any builtin",
 	"syntax.go syntaxWriter.namedSourceType": "behind exprNode's conversion arm",
+	// The native lane: a refinement under a name read here leaves the
+	// function to the C backend and the unit to its Oak body.
+	"primitive_refinement.go nativeBuiltinSpelling": "the list of the names read",
 	// Classifications.
 	"call_application.go finiteApplicationBuiltin": "both callers ask refinementCall first",
 	// The scalar fragment reads only calls the checker marked intrinsic.

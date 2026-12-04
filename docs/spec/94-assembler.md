@@ -8815,7 +8815,16 @@ whose predicate fails) was read as the constant, and the theorem
 decided where the program traps. The functions of `asm/` that read a
 call or a type by its name are listed with what keeps a refinement from
 each (`asm/call_by_name_sites_test.go`); one that is not listed fails
-the test. Pinned: `prove/refinement_named_like_a_primitive_test.go`
+the test. On the native lane a refinement under a primitive's name
+left the function to the C backend (`NativePrimitiveRefinement`); one
+under a conversion's name did not, so `u8_trunc_u32: type = u32 where
+value > 5` was lowered as the truncation and its unit proven against an
+Oak body read the same way: 300 came out as 44. The check now takes
+every name the lane reads as a builtin (`nativeBuiltinSpelling`: the
+scalars, the named conversions, the checked arithmetic family, the
+float intrinsics). Pinned:
+`compiler/e2e_native_refinement_named_conversion_test.go`,
+`prove/refinement_named_like_a_primitive_test.go`
 (over `u32` and `u16`, beside the same program under another name and,
 over `u16`, the enumeration of every value).
 

@@ -1,6 +1,11 @@
 package asm
 
-import "github.com/SCKelemen/oak/ast"
+import (
+	"sort"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
+)
 
 // NativePrimitiveRefinement reports a source dependency whose constructor would
 // select a primitive conversion in the native subset. A refinement
@@ -10,14 +15,42 @@ func NativePrimitiveRefinement(source ast.Node, functions map[string]*ast.Functi
 	if len(adts) == 0 {
 		return ""
 	}
-	// The scalar contracts recognized by contractBits. Ordinary programs do
-	// not need a source walk, irrespective of their declaration count.
-	for _, name := range [...]string{"u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "Bool", "byte", "rune"} {
-		if decl := adts[name]; decl != nil && decl.Refinement != nil && usesNativeRefinement(source, name, functions) {
+	// The names the native subset reads as its own: the scalar contracts
+	// (contractBits), the named conversions and the checked arithmetic
+	// family, and the float intrinsics. A refinement under a conversion's
+	// name, `u8_trunc_u32: type = u32 where value > 5`, was lowered as
+	// the truncation and proven against a body read the same way.
+	// Ordinary programs declare no refinement under such a name and need
+	// no source walk, irrespective of their declaration count.
+	var names []string
+	for name, decl := range adts {
+		if decl != nil && decl.Refinement != nil && nativeBuiltinSpelling(name) {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if usesNativeRefinement(source, name, functions) {
 			return name
 		}
 	}
 	return ""
+}
+
+// nativeBuiltinSpelling reports a name a call is read by in the native
+// lowering or its verifier.
+func nativeBuiltinSpelling(name string) bool {
+	switch name {
+	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "Bool", "byte", "rune":
+		return true
+	}
+	if _, _, _, conversion := typechecker.ConversionParts(name); conversion {
+		return true
+	}
+	if _, _, _, arithmetic := typechecker.ArithmeticParts(name); arithmetic {
+		return true
+	}
+	return typechecker.FloatIntrinsicName(name)
 }
 
 func usesNativeRefinement(source ast.Node, name string, functions map[string]*ast.FunctionStatement) bool {

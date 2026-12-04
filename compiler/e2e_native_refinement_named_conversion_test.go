@@ -1,0 +1,48 @@
+package compiler
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/diagnostic"
+)
+
+// A refinement may carry the name of a builtin the native lane reads by
+// its spelling. Under a primitive's name the lane already left the
+// function to the C backend; under a conversion's, `u8_trunc_u32: type =
+// u32 where value > 5`, it lowered the construction as the truncation and
+// the verifier, reading the Oak body the same way, proved it: 300 came
+// out as 44 with a proven unit (docs/spec/94-assembler.md §9, "A
+// refinement named like a primitive"). Every such name leaves the
+// function to the C backend, and the program has its value.
+func TestE2ENativeRefinementNamedLikeABuiltinIsLeftToC(t *testing.T) {
+	requireArm64Host(t)
+	for _, name := range []string{"u8", "u8_trunc_u32", "u8_bits_i8", "u8_saturating_u32", "u32_saturating_add"} {
+		t.Run(name, func(t *testing.T) {
+			source := fmt.Sprintf(`%[1]s: type = u32 where value > 5
+f: (x: u32): u32 = u32(%[1]s(x))
+main: (): i32 = f(u32(300)) == u32(300) ? 42 | 7
+`, name)
+			var msgs []string
+			comp := New().WithSource("refined.oak", source).WithNativeBodies().WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+				if d.Source == "native" {
+					msgs = append(msgs, d.Message)
+				}
+			})
+			report := func() string { return strings.Join(msgs, "\n") }
+			if _, err := comp.SemanticModel().Get(); err != nil {
+				t.Fatalf("the native lane must build the program: %v\n%s", err, report())
+			}
+			if want := "the refinement " + name + " shadows a native primitive"; !strings.Contains(report(), want) {
+				t.Errorf("the report lacks %q:\n%s", want, report())
+			}
+			if strings.Contains(report(), "proven") {
+				t.Errorf("a unit over the refinement's construction is proven:\n%s", report())
+			}
+			if code, abnormal := runNativeLane(t, "refined", source); abnormal || code != 42 {
+				t.Errorf("the native lane gives %d, want 42 (abnormal %v)\n%s", code, abnormal, report())
+			}
+		})
+	}
+}
