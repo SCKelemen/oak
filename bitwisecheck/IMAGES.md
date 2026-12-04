@@ -58,8 +58,8 @@ installation/checking is added to object requests. The source proposal regular
 expression is initialized lazily.
 
 Image proof package: `c9452b2c3772ccf9367be36735063855b0cef5d1`.
-Image closure SHA-256: `7af2080ac27845a4bf5004a30f090e35cd862907b5c64d81606406fa55683bbf`.
-Object closure SHA-256: `7acffc463ef6553c8db1543f48884a1c1e1c079e7afd92d16f99266fbca278ea`.
+Image closure SHA-256: `b9a3cec56c240735e281bdb2c801a2f419b346377e1a4a9e28b63027235fd865`.
+Object closure SHA-256: `fb1dd5d070f584a62b64cd303c7de2ec6ac451072dcfd715bfb027d05d51bd6b`.
 Both identities include the signed-comparison and AArch64 branch-field proofs
 revised in `297d02fd`, and five theorems added without any deletion on
 2026-11-29: `cmn_neg_eq_cmp_zero` (#984); `movX_self`,
@@ -67,6 +67,17 @@ revised in `297d02fd`, and five theorems added without any deletion on
 `AssemblerSemantics.lean`; `word_load_after_store` and
 `elide_word_reload_iff` (#1020) in `AArch64SpillMemory.lean`. No definition,
 axiom or existing theorem changed.
+Both also include the additions of 2026-12-01 to `IntegerDivision.lean`
+(#1176), which moved neither pin when they landed: the theorems
+`unsignedPowerOfTwo`, `signedPowerOfTwo` and `unsignedByteDiv`, and the
+definitions `checkedByteDiv` and `loweredByteDiv` the last is stated over.
+Nothing was deleted, no axiom was added and no existing statement changed;
+the proof of `srem_eq_sub_sdiv_mul_8` gained a timeout for `bv_decide`. No
+other source of either closure changed between the two pins. The pins
+moved on 2026-12-04, after `lake build` of both closures' roots
+(`Oak.CheckedBundleAudit`, `Oak.BitwiseSourceObjectParity`,
+`Oak.BitwiseSourceImageParityAudit`) completed on the sources they name
+(Lean 4.33.1).
 Both identities intentionally roll over with the reviewed shared
 `Oak.ControlFlowPlan` dependency and compatible ARM64 plan aliases; the image
 roots and separate object/image admission contracts are unchanged.
