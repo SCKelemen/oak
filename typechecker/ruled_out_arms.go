@@ -31,10 +31,17 @@ type armScope struct {
 // the match, and the caller joins what each leaves dead.
 func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked armScope, armsBefore []bool, statementPosition bool, expected Type) Type {
 	arm, armEnv := checked.arm, checked.env
+	// What the body is told about a narrowing that ended is told for
+	// the body alone (narrowing.go).
+	defer func(mark int) { tc.endedNarrowings = tc.endedNarrowings[:mark] }(len(tc.endedNarrowings))
 	tc.restoreDead(armsBefore)
 	// Capture the pattern's own binders before installing a narrowed
 	// type for the original scrutinee.
 	shadowed := tc.hideBinderFacts(armEnv.store)
+
+	// A binder that bound a narrowed scrutinee whole keeps the narrowing
+	// only where the body cannot change the binder (narrowing.go).
+	tc.widenBindersThatMayChange(armEnv, arm.Body)
 
 	// If pattern narrowed the type, bind it in the environment
 	// This allows the arm body to use the narrowed type
@@ -42,8 +49,14 @@ func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked armScope,
 		// The scrutinee is narrowed only where its original binding is
 		// visible. A payload of the same name keeps its payload type.
 		if ident, ok := expr.Scrutinee.(*ast.Identifier); ok {
+			// A name the body may give another value is not narrowed
+			// (narrowing.go).
 			if _, boundByPattern := armEnv.store[ident.Value]; !boundByPattern {
-				armEnv.SetType(ident.Value, narrowedVariant)
+				if at, changes := tc.whatChangesNarrowedName(ident.Value, arm.Body); changes {
+					tc.endedNarrowings = append(tc.endedNarrowings, endedNarrowing{name: ident.Value, constructor: narrowedVariant.VariantName, at: at})
+				} else {
+					armEnv.SetType(ident.Value, narrowedVariant)
+				}
 			}
 		}
 	}

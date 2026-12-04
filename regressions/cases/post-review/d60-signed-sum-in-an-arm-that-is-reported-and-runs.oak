@@ -1,12 +1,13 @@
 // A signed sum wraps (docs/spec/20-types.md) in every arm of a match, one
 // that is reported as impossible among them
 // (docs/spec/35-pattern-analysis.md section 7.1). The scrutinee is
-// assigned after the enclosing arm narrowed it, so the arm for the
-// constructor that was assigned is reported (OAK-T0203) and is the one
-// taken: the program exits 42, and a sanitized build reports nothing.
-// Found after the review: the checker left that arm unread, the sum in it
-// was C's `+` on two `int32_t`, and a sanitized build reported a signed
-// integer overflow.
+// assigned after the enclosing arm matched it, and the arm for the
+// constructor that was assigned is the one taken: the program exits 42,
+// and a sanitized build reports nothing. Found after the review, while
+// the narrowing was kept across the assignment (D61): that arm was
+// reported as impossible (OAK-T0203), the checker left it unread, the sum
+// in it was C's `+` on two `int32_t`, and a sanitized build reported a
+// signed integer overflow.
 // finding: library-language-requests-2026-11 D60
 // roadmap: A9, A13
 // probe: fixes/probes/batch10/arm-the-checker-rules-out/howbad/L-signed-overflowu.oak

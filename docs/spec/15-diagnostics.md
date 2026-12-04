@@ -1240,6 +1240,30 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-04: an arm does not narrow a name that its body may change
+
+Inside a constructor arm the name a match inspects is read as that
+constructor (`30-adts-patterns.md` §8). The narrowing was kept whatever
+the body did to the name (requests note, D61). An arm whose body assigns
+the name, stores through it or takes its address, or calls a function
+where the name is a binding of the package, does not narrow it, and a
+binding that took the narrowing with its value (`p := o`) is held to the
+same rule in its own scope. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted; the built program trapped | `OAK-T0201` | A match on the name, after the body of the enclosing arm gave it another value, that has no arm for the constructor it was given: `o ? .Some(k) => { o = .None; o ? .Some(j) => j + 2 }`. |
+| a warning `OAK-T0203` on the arm that is taken | accepted, with no warning | The same match with every arm written. |
+| accepted | `OAK-T0201` | A match that leaves an arm out in a body that assigns the name after it, or assigns it the constructor it had: the finer rule that would admit it is not settled (`30-adts-patterns.md` §8). |
+
+`OAK-T0201` for such a match says why the name is not narrowed: that the
+arm around the match matched it as the constructor, that it is not read
+as that constructor there, and the line and column where it is given
+another value, with a label at that place; for a name that a call may
+assign it says so. Without it "uncovered case: .None" reads as the
+compiler's mistake to an author who wrote the one arm the arm around
+left possible.
+
 ### 2026-12-04: the body of an arm that a match rules out is checked
 
 An arm that earlier arms cover (`OAK-T0202`), or that the scrutinee's
@@ -1260,13 +1284,13 @@ body has in an arm that counts.
 | accepted and built | `OAK-B0109` | A block in such an arm whose value borrows what the block declares (`50-borrowing.md`). The view was read after the block had ended. |
 | accepted by `oak vet`; the C compiler stopped in every build | accepted, built | A well-typed body in such an arm that the checker's records give its form: a member of a library (`arm64.rev32(k)`), the construction of a refinement (`Above(k)`), a call of a generic function. |
 
-An operator in such an arm was written as C's operator. The arm is taken
-where the scrutinee is assigned after an enclosing arm narrowed it, which
-the narrowing does not see, and there a division by zero was undefined
-behavior in the built program (0 at `--opt 0`, 1 at `--opt 1` and `2`, a
-trap natively), where it traps in an arm that counts. It is the checked
-division now, and traps on every lane. The same arm is where the view of
-the row above was read past its block.
+An operator in such an arm was written as C's operator. The arm was taken
+where the scrutinee was assigned after an enclosing arm narrowed it, which
+the narrowing did not see (the entry above), and there a division by zero
+was undefined behavior in the built program (0 at `--opt 0`, 1 at
+`--opt 1` and `2`, a trap natively), where it traps in an arm that counts.
+It is the checked division now, and traps on every lane. The same arm is
+where the view of the row above was read past its block.
 
 ### 2026-12-04: a template declared in a body is read by no stage
 
