@@ -731,10 +731,46 @@ func lowerExpression(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expre
 			return e
 		}
 		return lowerFunctionBodyBlock(e, tc)
+	case *ast.FunctionLiteral:
+		return lowerFunctionLiteral(e, tc)
 	default:
 		// Other expressions don't need lowering
 		return expr
 	}
+}
+
+// lowerFunctionLiteral lowers the body of a function literal as the body
+// of a function is lowered: its statements one by one, and its last
+// statement as the value it is (lowerFunctionBodyBlock).
+//
+// The literal used to pass through as it was written, so nothing the
+// lowering does for a body was done for a literal's, and the backend,
+// which lifts the literal to a function of the program, was handed
+// statements no other body holds. An inferred local had no annotation
+// (typechecker.LoweredDeclarationAnnotation), and a backend declares a
+// local without one at its default: `r := q` over an `i64` was an `i32`,
+// cut in every build, where the interpreter and both decision procedures
+// of `oak prove` keep the value; over a sum type it stopped the C
+// compiler. A bare list literal had no shape
+// (typechecker.LoweredListLiteralShape). An index, a slice bound and the
+// index of a store wider than 64 bits were not saturated
+// (lowerSequenceBound), the backend cut them to 64 bits before the bounds
+// check, and an index of 2^64 + 1 read or wrote element 1 where the same
+// body in a function traps (docs/spec/90-backend.md section 6a).
+//
+// The copy is the lowering's: the checked tree keeps the literal as it was
+// written, as it keeps every statement the lowering copies.
+func lowerFunctionLiteral(literal *ast.FunctionLiteral, tc *typechecker.TypeChecker) ast.Expression {
+	if literal.Body == nil || len(literal.Body.Statements) == 0 {
+		return literal
+	}
+	lowered := *literal
+	lowered.Body = lowerFunctionBodyBlock(&ast.BlockExpression{
+		BaseNode: literal.Body.BaseNode,
+		Token:    literal.Body.Token,
+		Block:    literal.Body,
+	}, tc).Block
+	return &lowered
 }
 
 // lowerIndexExpression lowers arr[i] to core_index(arr, i)
