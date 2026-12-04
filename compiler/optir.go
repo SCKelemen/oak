@@ -640,6 +640,15 @@ func (lowerer *optIRLowerer) lowerBlock(block *ast.BlockStatement, region *optir
 }
 
 func (lowerer *optIRLowerer) lowerStatement(statement ast.Statement, region *optir.Region) (optir.Value, bool, error) {
+	// A template declared in the body is no statement of it: the checker
+	// has made each call of it a call of an instance, which is a function
+	// of the program and is lowered as one (templateOfBody). The function
+	// around a generic function that a body declares was outside the
+	// subset for the declaration, called or not, where the same generic
+	// function at package level left it in.
+	if templateOfBody(statement) {
+		return optir.Value{}, false, nil
+	}
 	if lowerer.profile.statements {
 		if value, produced, handled, err := lowerer.lowerProfileStatement(statement, region); handled {
 			return value, produced, err
