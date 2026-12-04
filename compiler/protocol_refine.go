@@ -275,6 +275,20 @@ func WriteRefinement(dir string, ref TLCRefinement, handModule string) error {
 
 func refinementModuleName(ref TLCRefinement) string { return ref.Module + "Refinement" }
 
+// RefinementFiles names the files WriteRefinement writes into its
+// directory for ref: the hand-written module, the refinement module and
+// its configuration, and the projection. A command that is given the
+// directory asks about each before the check writes them
+// (internal/outpath).
+func RefinementFiles(ref TLCRefinement) []string {
+	return []string{
+		ref.Module + ".tla",
+		refinementModuleName(ref) + ".tla",
+		refinementModuleName(ref) + ".cfg",
+		projectionModuleName(ref.Projection) + ".tla",
+	}
+}
+
 func projectionModuleName(projection string) string {
 	if match := tlaModuleName.FindStringSubmatch(projection); match != nil {
 		return match[1]
