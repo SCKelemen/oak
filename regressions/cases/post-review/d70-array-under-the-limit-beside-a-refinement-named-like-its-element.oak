@@ -4,8 +4,11 @@
 // written as a type is the builtin (docs/spec/20-types.md section 11.0c).
 // Found after the review: the count read the element as the refinement's
 // base, eight bytes, and refused an array of 2^59 bytes as one of 2^62
-// (OAK-R0306: "the type [576460752303423488]u8 is 4611686018427387904
-// bytes"). The array is the element of a view that nothing allocates.
+// (OAK-R0306: "the type [524288][1048576][1048576]u8 is
+// 4611686018427387904 bytes"). The array is the element of a view that
+// nothing allocates, and is written in three dimensions so that no
+// dimension is longer than the native lane's census lowers
+// (asm/census/README.md, "What the census does not see").
 // finding: library-language-requests-2026-11 D70
 // roadmap: A13
 // frontend: accept
@@ -14,6 +17,6 @@
 // native: exit 42
 u8: type = u64 where value > 5
 
-pub take: (v: [][576460752303423488]u8): u32 = len(v)
+pub take: (v: [][524288][1048576][1048576]u8): u32 = len(v)
 
 main: (): i32 = 42
