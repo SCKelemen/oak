@@ -7814,7 +7814,7 @@ func zeroTestOf(fact, value *term, cmemo *canonicalTable, cbool map[*term]bool) 
 	if fact.kind != termCmp || (fact.op != "eq" && fact.op != "ne") || fact.right.kind != termConst || fact.right.value != 0 {
 		return 0
 	}
-	if !equalTerms(canonicalMemo(truncate(fact.left, 1), cmemo, cbool), value) {
+	if !equalTerms(canonicalMemo(cmemo.bitOf(fact.left), cmemo, cbool), value) {
 		return 0
 	}
 	if fact.op == "eq" {
@@ -7867,8 +7867,14 @@ func pruneUnderFacts(premise *term, terms []*term) []*term {
 	// One canonical memo for the pass: the terms' Boolean nodes share
 	// their subgraph, and a canonicalization from scratch per node copied
 	// it once per node.
-	cmemo, cbool := newCanonicalTable(), map[*term]bool{}
-	premise = canonicalMemo(truncate(premise, 1), cmemo, cbool)
+	return pruneUnderFactsIn(premise, terms, newCanonicalTable(), map[*term]bool{})
+}
+
+// pruneUnderFactsIn is pruneUnderFacts over the caller's canonical table,
+// for a caller that prunes under many premises of the same terms (each
+// fact of a path under the others: trap_domain.go).
+func pruneUnderFactsIn(premise *term, terms []*term, cmemo *canonicalTable, cbool map[*term]bool) []*term {
+	premise = canonicalMemo(cmemo.bitOf(premise), cmemo, cbool)
 	var facts []*term
 	var collectFacts func(*term)
 	collectFacts = func(t *term) {
@@ -7878,14 +7884,14 @@ func pruneUnderFacts(premise *term, terms []*term) []*term {
 			return
 		}
 		if t.kind != termConst {
-			fact := canonicalMemo(truncate(t, 1), cmemo, cbool)
+			fact := canonicalMemo(cmemo.bitOf(t), cmemo, cbool)
 			facts = append(facts, fact)
 			// A comparison of a two-constant conditional is a fact about
 			// its condition: the machine's `((c ? 1 : 0) eq 0)` is `not c`,
 			// the Oak side's `((c ? 4 : 0) ne 0)` is `c`.
 			if cond, holds, ok := conditionOfConstantCompare(fact); ok {
 				if holds {
-					facts = append(facts, canonicalMemo(truncate(cond, 1), cmemo, cbool))
+					facts = append(facts, canonicalMemo(cmemo.bitOf(cond), cmemo, cbool))
 				} else {
 					facts = append(facts, canonicalMemo(notTerm(truncate(cond, 1)), cmemo, cbool))
 				}
@@ -7908,7 +7914,7 @@ func pruneUnderFacts(premise *term, terms []*term) []*term {
 		// mask. Mark it in progress before normalization so structural descent
 		// through that wrapper stops rather than recursing.
 		truthMemo[t] = knownTruth{}
-		normalized := canonicalMemo(truncate(t, 1), cmemo, cbool)
+		normalized := canonicalMemo(cmemo.bitOf(t), cmemo, cbool)
 		result := knownTruth{}
 		if normalized.kind == termConst {
 			result = knownTruth{value: normalized.value != 0, known: true}
