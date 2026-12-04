@@ -1047,7 +1047,7 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 		return em.block(s.Statements, lines, ret)
 	case *ast.ExpressionStatement:
 		if call, isCall := s.Expression.(*ast.InvocationExpression); isCall {
-			if id, isIdent := call.Function.(*ast.Identifier); isIdent && id.Value == "barrier" {
+			if builtinCall(call, "barrier") {
 				// The group's barrier (docs/spec/56-kernels.md section 2a).
 				if em.groupSize == 0 || !em.inKernel {
 					return em.fail("barrier() is a kernel body's; a helper has no group")
@@ -1063,7 +1063,7 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string, ret oakType, t
 			return em.returnValue(s.Expression, ret, lines)
 		}
 		if call, ok := s.Expression.(*ast.InvocationExpression); ok {
-			if callee, isIdent := call.Function.(*ast.Identifier); isIdent && callee.Value == "assert" && len(call.Arguments) == 1 {
+			if builtinCall(call, "assert") && len(call.Arguments) == 1 {
 				// A failed assertion is a trap: fault 5, and the thread
 				// leaves the function with a zero result.
 				cond, err := em.expr(call.Arguments[0], oakType{kind: "scalar", element: "Bool"})
@@ -1576,8 +1576,7 @@ func (em *emitter) bufferLocal(s *ast.VariableDeclaration, t oakType, emit func(
 		emit("uint %s = %s;", lengthOf(name), em.lengthRef(ref, src))
 		return nil
 	case *ast.InvocationExpression:
-		callee, ok := v.Function.(*ast.Identifier)
-		if !ok || callee.Value != "subslice" || len(v.Arguments) != 3 {
+		if !builtinCall(v, "subslice") || len(v.Arguments) != 3 {
 			break
 		}
 		ref, src, ok := em.bufferRef(v.Arguments[0])
@@ -1762,26 +1761,13 @@ var floatIntrinsics = map[string]string{
 	"is_nan": "isnan", "is_finite": "isfinite", "is_infinite": "isinf", "is_normal": "isnormal",
 }
 
-func (em *emitter) call(call *ast.InvocationExpression, want oakType) (string, error) {
-	callee, ok := call.Function.(*ast.Identifier)
-	if !ok {
-		return "", em.fail("call through %s is outside the kernel subset", call.Function.String())
-	}
-	name := callee.Value
+// builtin emits the call of a builtin of the language, by the builtin's
+// name. The name is builtinCallee's: the checker bound the call to the
+// builtin, so it is no function of the program where the call stands
+// (callee.go). This is the one place the tables of the builtins that the
+// emitter writes by name are looked up.
+func (em *emitter) builtin(call *ast.InvocationExpression, name string, want oakType) (string, error) {
 	args := call.Arguments
-	// What the call is, the checker says (ast.CallBinding), before any
-	// name below is read. A program may declare a refinement under the
-	// name of a builtin type, `u8: type = u16 where value > 5`, and
-	// `u8(x)` is then the checked construction of that refinement and no
-	// conversion (docs/spec/20-types.md section 12). A kernel has no
-	// construction of a refinement: under a name of its own the call is
-	// no function of the program and was refused below. Read by its name
-	// first, the one named like a builtin was emitted as the conversion
-	// to eight bits, without the predicate, and the device stored 44
-	// where the host realization of the same kernel stored 300.
-	if call.CheckedBinding == ast.CallRefinement {
-		return "", em.fail("the construction %s(...) of a refinement is outside the kernel subset", name)
-	}
 	switch {
 	case name == "len":
 		if len(args) != 1 {
@@ -1873,16 +1859,31 @@ func (em *emitter) call(call *ast.InvocationExpression, want oakType) (string, e
 	case name == "total_order" || name == "assert" || name == "subslice" || name == "view" || name == "span":
 		return "", em.fail("%s is outside the kernel subset", name)
 	}
-	if bound, isValue := em.fnSubst[name]; isValue {
-		// A call through a function-valued parameter, bound at the call
-		// site of this helper instance to a named function.
-		name = bound
+	return "", em.fail("call to %s is outside the kernel subset (not a function of the program)", name)
+}
+
+// call emits a call. What it is a call of, the checker says (callee.go),
+// before any name is read: a builtin of the language is written in the
+// builtin's own form, and every other call is a call of a function of the
+// program, the one the checker bound it to, or for a function parameter
+// of a helper the function bound to it at this instance of the helper.
+func (em *emitter) call(call *ast.InvocationExpression, want oakType) (string, error) {
+	if name, isBuiltin := builtinCallee(call); isBuiltin {
+		return em.builtin(call, name, want)
 	}
+	name, err := em.calledFunction(call)
+	if err != nil {
+		return "", err
+	}
+	args := call.Arguments
+	// The cooperative reductions are functions of the library, known by
+	// the names its package gives them, which no function of a program
+	// can have (docs/spec/83-modules.md section 7).
 	if isGroupTree(name) {
-		return em.groupTree(call)
+		return em.groupTree(call, name)
 	}
 	if isGroupLanes(name) {
-		return em.groupLanes(call)
+		return em.groupLanes(call, name)
 	}
 	target, known := em.functions[name]
 	if !known {
@@ -2001,11 +2002,7 @@ func (em *emitter) groupShape(fn *ast.FunctionStatement) (int64, []string, error
 		if !ok || failure != nil {
 			return
 		}
-		callee, ok := call.Function.(*ast.Identifier)
-		if !ok {
-			return
-		}
-		if callee.Value == "lane" && len(call.Arguments) == 1 {
+		if builtinCall(call, "lane") && len(call.Arguments) == 1 {
 			// lane(G) (docs/spec/56-kernels.md section 2a) names the group
 			// as a cooperative reduction's first argument does.
 			literal, isLiteral := call.Arguments[0].(*ast.IntegerLiteral)
@@ -2020,7 +2017,11 @@ func (em *emitter) groupShape(fn *ast.FunctionStatement) (int64, []string, error
 			size = literal.Value
 			return
 		}
-		spelled, arity, element, isGroup := groupCall(callee.Value)
+		callee, declared := declaredCallee(call)
+		if !declared {
+			return
+		}
+		spelled, arity, element, isGroup := groupCall(callee)
 		if !isGroup {
 			return
 		}
@@ -2059,12 +2060,11 @@ func (em *emitter) groupShape(fn *ast.FunctionStatement) (int64, []string, error
 // reads its partner's value before any thread writes, so the round sees the
 // values before it (Oak.Reduce.bfly), and lane 0's value is the result every
 // thread reads. The host computes the same order in reduce.lanes.
-func (em *emitter) groupLanes(call *ast.InvocationExpression) (string, error) {
+func (em *emitter) groupLanes(call *ast.InvocationExpression, name string) (string, error) {
 	if em.groupSize == 0 || !em.inKernel || em.hoist == nil {
 		return "", em.fail("reduce.group_lanes is called from a kernel body, as a statement's value")
 	}
-	callee := call.Function.(*ast.Identifier)
-	element := strings.TrimPrefix(callee.Value, groupLanesPrefix)
+	element := strings.TrimPrefix(name, groupLanesPrefix)
 	scalar := oakType{kind: "scalar", element: element}
 	u32 := oakType{kind: "scalar", element: "u32"}
 	xsRef, xsType, ok := em.bufferRef(call.Arguments[1])
@@ -2133,12 +2133,11 @@ func (em *emitter) groupLanes(call *ast.InvocationExpression) (string, error) {
 // present, doubling the stride — the binary-counter tree of reduce.tree
 // (Oak.Reduce.coop_eq_tree) — and every thread reads the result. The call
 // is a value; its lines go before the statement that holds it.
-func (em *emitter) groupTree(call *ast.InvocationExpression) (string, error) {
+func (em *emitter) groupTree(call *ast.InvocationExpression, name string) (string, error) {
 	if em.groupSize == 0 || !em.inKernel || em.hoist == nil {
 		return "", em.fail("reduce.group_tree is called from a kernel body, as a statement's value")
 	}
-	callee := call.Function.(*ast.Identifier)
-	element := strings.TrimPrefix(callee.Value, groupTreePrefix)
+	element := strings.TrimPrefix(name, groupTreePrefix)
 	scalar := oakType{kind: "scalar", element: element}
 	u32 := oakType{kind: "scalar", element: "u32"}
 	xsRef, xsType, ok := em.bufferRef(call.Arguments[1])
@@ -2207,9 +2206,9 @@ func (em *emitter) reachOrder(fn *ast.FunctionStatement) []string {
 		var callees []string
 		walk(f.Body, func(n ast.Node) {
 			if call, ok := n.(*ast.InvocationExpression); ok {
-				if id, ok := call.Function.(*ast.Identifier); ok {
-					if _, known := em.functions[id.Value]; known {
-						callees = append(callees, id.Value)
+				if name, declared := declaredCallee(call); declared {
+					if _, known := em.functions[name]; known {
+						callees = append(callees, name)
 					}
 				}
 				for _, a := range call.Arguments {
@@ -2326,7 +2325,7 @@ func (em *emitter) laneIndexed(e ast.Expression) bool {
 	walk(e, func(n ast.Node) {
 		switch v := n.(type) {
 		case *ast.InvocationExpression:
-			if id, ok := v.Function.(*ast.Identifier); ok && id.Value == "lane" {
+			if builtinCall(v, "lane") {
 				found = true
 			}
 		case *ast.Identifier:
