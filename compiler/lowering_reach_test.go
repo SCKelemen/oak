@@ -286,3 +286,70 @@ func TestTheLoweringEntersEveryBodyOfTheTree(t *testing.T) {
 		t.Logf("in %s: %s", holder, strings.Join(names, ", "))
 	}
 }
+
+// bodiesOfEveryKind are programs with a body in each construct that holds
+// one, beside the function literal and the three twins of
+// literal_body_test.go. Each body declares a local whose type is inferred
+// from a call the source inliner leaves (a function with a loop), and
+// most hold a bare list literal; the effects of a protocol's transition
+// are stores and declare nothing.
+//
+// By the time the lowering runs most of them are functions of the
+// program: a concurrent test is one function for its setup, each thread
+// and its check, a protocol is projected into the functions that step
+// it, a defer, an early return and a try are rewritten into the
+// statements they stand for, each before the check
+// (compiler/concurrent.go, compiler/protocols.go, compiler/try.go).
+var bodiesOfEveryKind = []struct {
+	holds  string
+	source string
+	// stores reports a body that can declare nothing.
+	stores bool
+}{
+	{"a theorem", loopedWide0 + "holds0: theorem () {\n  r := wide0()\n  a := [r, r]\n  a[1] + 1 == 4294967338\n}\nmain: (): i32 = 42\n", false},
+	{"a quantifier", "holds0: theorem () {\n  forall (x: u8) {\n    r := x\n    r == x\n  }\n}\nmain: (): i32 = 42\n", false},
+	{"a method", loopedWide0 + "Side0: type = Left0 | Right0\nfn (s: Side0) weigh0(v: i64): i64 {\n  r := wide0()\n  a := [r, v]\n  a[1] + 1\n}\nmain: (): i32 {\n  s: Side0 = .Left0\n  q: i64 = 4294967337\n  s[weigh0](q) == 4294967338 ? 42 | 7\n}\n", false},
+	{"a module", "module m0 {\n  wide1: (): i64 {\n    n: u32 = 0\n    while n < 1 {\n      n = n + 1\n    }\n    4294967337\n  }\n  pub keep: (v: i64): i64 {\n    r := wide1()\n    a := [r, v]\n    a[1] + 1\n  }\n}\nmain: (): i32 = m0.keep(4294967337) == 4294967338 ? 42 | 7\n", false},
+	{"an instance of a generic function", "id0[T]: (v: T): T {\n  r := v\n  a := [r, r]\n  a[1]\n}\nmain: (): i32 = id0[i64](4294967337) == 4294967337 ? 42 | 7\n", false},
+	{"a kernel", "bump0: (gid: u32, out: [*]u32): () (kernel) = {\n  r := gid\n  out[gid] = r + u32(1)\n}\nmain: (): i32 {\n  cells: [4]u32 = [4]u32{ 0, 0, 0, 0 }\n  bump0(u32(2), span(&cells))\n  cells[2] == u32(3) ? 42 | 1\n}\n", false},
+	{"a concurrent test", loopedWide0 + "cell0: [1]i64\nBumps0: concurrent {\n  setup {\n    r := wide0()\n    cell0[0] = r\n  }\n  thread { cell0[0] = cell0[0] + 1 }\n  thread { cell0[0] = cell0[0] + 1 }\n  check { cell0[0] <= 4294967339 }\n}\nmain: (): i32 = 42\n", false},
+	{"a protocol's effects", "import(std)\nQuantum0: protocol = {\n  data { budget: u32 }\n  init { budget: u32(2) }\n  initial Running\n  tick: Running -> Running when data.budget > u32(1) then { data.budget = data.budget - u32(1) }\n}\nmain: (): i32 = 42\n", true},
+	{"a defer", loopedWide0 + "counter0: i64 = 0\nbump0: (v: i64): () { counter0 = counter0 + v }\nf0: (q: i64): i64 {\n  defer bump0([q, q][1])\n  r := wide0()\n  r + 1\n}\nmain: (): i32 = f0(4294967337) == 4294967338 ? 42 | 7\n", false},
+	{"a return", loopedWide0 + "f0: (q: i64): i64 {\n  q > 5 ? {\n    r := wide0()\n    return [r, r][1] + 1\n  } | {\n    s := wide0()\n  }\n  7\n}\nmain: (): i32 = f0(4294967337) == 4294967338 ? 42 | 7\n", false},
+	{"a try", loopedWide0 + "Result[T, E]: type = | Ok: T | Err: E\nstep0: (v: i64): Result[i64, u32] {\n  n: u32 = 0\n  while n < 1 {\n    n = n + 1\n  }\n  .Ok(v)\n}\nf0: (q: i64): Result[i64, u32] {\n  s := wide0()\n  r := try step0([q, s][1])\n  .Ok(r + 1)\n}\nmain: (): i32 = f0(4294967337) ? .Ok(v) => (v == 4294967338 ? 42 | 7) | .Err(e) => 9\n", false},
+	{"an unsafe block", loopedWide0 + "f0: (q: i64): i64 {\n  n: i64 = 0\n  unsafe {\n    r := wide0()\n    n = [r, q][1] + 1\n  }\n  n\n}\nmain: (): i32 = f0(4294967337) == 4294967338 ? 42 | 7\n", false},
+}
+
+// loopedWide0 declares a function the source inliner leaves, so that a
+// local it initializes keeps the type the checker inferred and nothing
+// wrote.
+const loopedWide0 = "wide0: (): i64 {\n  n: u32 = 0\n  while n < 1 {\n    n = n + 1\n  }\n  4294967337\n}\n"
+
+// TestTheLoweringEntersEveryKindOfBody lowers a program for each
+// construct that holds a body and holds that the lowering left nothing of
+// it as the checker saw it.
+func TestTheLoweringEntersEveryKindOfBody(t *testing.T) {
+	for _, body := range bodiesOfEveryKind {
+		t.Run(body.holds, func(t *testing.T) {
+			comp := New().WithFile(t.TempDir()+"/main.oak", body.source)
+			comp.options.InlineHelpers = true
+			lowered, err := comp.Lower().Get()
+			if err != nil {
+				t.Fatalf("the program does not lower: %v", err)
+			}
+			left := newLoweringLeft()
+			whatTheLoweringLeft(body.holds, lowered.Model.Tree.Root, lowered.Root, lowered.Model.TypeChecker, left)
+			left.report(t)
+			inferred := 0
+			walkSyntax(reflect.ValueOf(lowered.Model.Tree.Root), func(node any) bool {
+				if declaration, isDeclaration := node.(*ast.VariableDeclaration); isDeclaration && declaration.Type == nil && declaration.Value != nil {
+					inferred++
+				}
+				return true
+			})
+			if inferred == 0 && !body.stores {
+				t.Errorf("the checked program holds no declaration whose type is inferred: the case shows nothing")
+			}
+		})
+	}
+}
