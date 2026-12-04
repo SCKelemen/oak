@@ -280,6 +280,11 @@ type ADTVariantDef struct {
 	Literal       Object   // optional literal tag
 	ResultName    string   // enclosing ADT name for an explicit indexed result
 	ResultIndices []string // constructor result indices in source order
+	// Excluded is the declaration's own statement that no value of the
+	// type is this variant (ast.ADTVariant.Excluded): the declaration of
+	// an instance of an indexed sum type, handed to a checker that
+	// validates a rewritten program.
+	Excluded bool
 }
 
 // A binding is one name in a scope.

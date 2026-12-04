@@ -359,6 +359,9 @@ func (tc *TypeChecker) adtInstantiationName(name string, args []Type, register b
 		return "", false
 	}
 	if tc.adtInstantiations[symbol] {
+		if register {
+			tc.noteIndexedInstance(name, symbol, args)
+		}
 		return symbol, true
 	}
 	if !register {
@@ -377,6 +380,7 @@ func (tc *TypeChecker) adtInstantiationName(name string, args []Type, register b
 		tc.adtInstantiations = make(map[string]bool)
 	}
 	tc.adtInstantiations[symbol] = true
+	tc.noteIndexedInstance(name, symbol, args)
 	tc.instantiateSumPayloads(inst, symbol, args)
 	return symbol, true
 }

@@ -1,0 +1,23 @@
+// The value a match inspects is a qualified constructor whose result fixes
+// every index. Found after the review: `oak vet` accepted it and the build
+// stopped in the C compiler on the constructor of the declaration.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A13
+// probe: fixes/probes/batch10/indexed-constructors/hand/inferred/i02-match-scrutinee.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+
+probe: (): i32 = Expr.Int(5) ?
+  | .Int(n) => (n == 5 ? 42 | 7)
+
+holds: theorem () { probe() == 42 }
+fails: theorem () { probe() == 7 }
+
+main: (): i32 = probe()
