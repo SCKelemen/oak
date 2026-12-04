@@ -789,6 +789,15 @@ func (f recordField) mentionsFloat() bool {
 // adtLayoutOf places a tagged union as a synthetic record: the u32 tag,
 // then every payload at the union's offset (semir.TaggedUnionLayout).
 func (g *generator) adtLayoutOf(name string, adt *ast.ADTType) (*recordLayout, error) {
+	if adt.Refinement != nil {
+		// A refinement is its base (docs/spec/20-types.md section 12): a
+		// scalar the C backend passes in one register. Its declaration
+		// has the shape of a sum type of one variant, and laid out as
+		// one it was a tag and a payload in two registers: a unit took
+		// its next parameter from the register after, where nothing was
+		// passed.
+		return nil, unsupported("a value of the refinement %s", name)
+	}
 	if len(adt.TypeParams) > 0 {
 		return nil, unsupported("the generic type %s", name)
 	}

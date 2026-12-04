@@ -8854,6 +8854,33 @@ lane's functions that read a call by its name). Pinned:
 (over `u32` and `u16`, beside the same program under another name and,
 over `u16`, the enumeration of every value).
 
+**A value of a refinement (2026-12-04).** A refinement is its base
+(`20-types.md` §12): the C backend passes `S: type = u64 where value <
+4` in one register. Its declaration has the shape of a sum type of one
+variant whose payload is the base, and the lane laid a value of it out
+as one (`adtLayoutOf`): a tag and a payload, sixteen bytes in two
+registers. A unit with a parameter of the type took its next parameter
+from the register after, where the C backend's caller had passed
+nothing: `second: (g: S, x: u64): u64 = x` was proven against a model of
+the same layout and returned what `x2` held. The lane and its callers
+in C agree on no value of the type, so a function that takes, holds, or
+returns one is left to the C backend ("a value of the refinement S"),
+and the verifier reads no refinement as a sum type (`namedType`). The
+verified profile had refused such a program already, its caller being
+the C backend's. The fault needs one side of a call in C, so every
+kind of type the lane places by a rule of its own goes through that
+boundary both ways, as a parameter before another one and as a result
+(`compiler/e2e_native_c_boundary_test.go`): sum types of one variant
+with and without a payload, of bare variants, of payloads of two
+widths; records of one field, of one byte, of two halves, with padding,
+of three words, and nested; an array of two words; `Bool`; the narrow
+integers of both signs; and a refinement. All have the C backend's
+value; the refinement by being left to it. Not in the table: floats and
+records of them, vectors, spans and views, and function values, whose
+functions the lane's marker for "the C backend's" does not reach or
+which have their own tests. Pinned:
+`compiler/e2e_native_refinement_value_test.go`.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

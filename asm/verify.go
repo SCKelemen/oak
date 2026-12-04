@@ -6257,6 +6257,12 @@ func (lo *oakLowering) namedType(name string) (*oakType, bool) {
 		return typ, true
 	}
 	if adt, isADT := lo.adts[name]; isADT {
+		if adt.Refinement != nil {
+			// A refinement is its base, not a sum type of one variant;
+			// oakTypeOf reads it by its guard where the decider handed
+			// one over, and nothing else models it.
+			return nil, false
+		}
 		typ := &oakType{kind: oakADT, name: name}
 		for i, variant := range adt.Variants {
 			v := oakVariant{name: variant.Name.Value, tag: int64(i), excluded: variant.Excluded}

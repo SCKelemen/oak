@@ -116,7 +116,13 @@ const (
 	// unit to its Oak body (asm NativePrimitiveRefinement). A verdict
 	// stored before may be of a unit proven against a body read by the
 	// spelling; none is read.
-	verdictCacheNamespace     = "verdict-cache-35-refinement-call"
+	//
+	// 36: a value of a refinement is not laid out as a sum type of one
+	// variant (nativegen adtLayoutOf, asm namedType): a function that
+	// takes, holds, or returns one is left to the C backend. A verdict
+	// stored before may be of a unit proven against that layout; none is
+	// read.
+	verdictCacheNamespace     = "verdict-cache-36-refinement-value"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
