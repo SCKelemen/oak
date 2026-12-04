@@ -534,3 +534,153 @@ var knownTemplateDifferences = map[string]string{
 	// two agree.
 	"constraint.body.via-never / constraint.body.absent": "a constrained generic function is checked where it is declared, and its call of another with its own parameter is refused there (OAK-T0104), as at package level",
 }
+
+// A function whose only call of itself is a tail call is lowered to a loop
+// (docs/spec/85-discipline.md section 2), and a generic function that its
+// body declares and nothing instantiates is no part of it. The analysis
+// counted the call of `spin` in the declaration of `unused` among `spin`'s
+// calls of itself: `spin` was then no loop for the analysis, which
+// recorded the cycle (OAK-D0102), and none for the C backend, which left
+// the calls, so a deep recursion ended a build at --opt 0 on a signal.
+func TestATemplateNothingInstantiatesLeavesTheLoopOfTheFunctionAroundIt(t *testing.T) {
+	const source = `spin: (n: u32, acc: u32): u32 {
+  unused[T]: (v: T): u32 = spin(u32(0), u32(0))
+  n == u32(0) ? acc | spin(n - u32(1), acc + u32(1))
+}
+
+main: (): i32 = i32_bits_u32(spin(u32(40), u32(2)))
+`
+	comp := func() Compilation { return New().WithSource("spin.oak", source) }
+	model, err := comp().WithCodegenChecks().Check().Get()
+	if err != nil {
+		t.Fatalf("the check: %v", err)
+	}
+	for _, d := range model.Diagnostics {
+		t.Errorf("the check records %s", d.PlainText())
+	}
+	c, err := comp().EmitC().Get()
+	if err != nil {
+		t.Fatalf("the build: %v", err)
+	}
+	_, definition, found := strings.Cut(c, "u32 oak_spin( u32 n, u32 acc ) {")
+	if !found {
+		t.Fatalf("the emitted C does not define spin:\n%s", c)
+	}
+	definition, _, _ = strings.Cut(definition, "\n}\n")
+	if !strings.Contains(definition, "while (1)") || strings.Contains(definition, "oak_spin(") {
+		t.Errorf("spin is not a loop in the emitted C:\n%s", definition)
+	}
+	checkOnEveryLane(t, "spin", comp, 42, false)
+}
+
+// A function declared inside a body is a function of its own, generic or
+// not (docs/spec/10-syntax.md section 3), and `x: T = try e` in the tail
+// block of its body leaves it with the error (section 2d). The lowering of
+// `try` visited the functions of the package and the function literals, so
+// a try in a function declared in a body was refused (OAK-M0401) as one
+// that does not return from the function. `step` and the two instances of
+// `keep` each propagate the error of `half`, which an odd number makes:
+// `f` gives its argument for an even one and the argument and 100 for an
+// odd one.
+func TestATryInAFunctionOfABodyLeavesThatFunction(t *testing.T) {
+	const source = `Result[A, E]: type = | Ok: A | Err: E
+
+half: (n: u32): Result[u32, u32] = n % u32(2) == u32(0) ? .Ok(n / u32(2)) | .Err(n)
+
+f: (x: u32): u32 {
+  step: (n: u32, v: u32): Result[u32, u32] {
+    q: u32 = try half(n)
+    .Ok(v + q - q)
+  }
+  keep[T]: (v: T, n: u32): Result[T, u32] {
+    q: u32 = try half(n)
+    .Ok(v)
+  }
+  plain: u32 = step(x, x) ? | .Ok(got) => got | .Err(lost) => lost + u32(100)
+  small: u8 = u8(7)
+  kept: u8 = keep(small, x) ? | .Ok(got) => got | .Err(lost) => u8(9)
+  wide: u32 = keep(x, x) ? | .Ok(got) => got - x | .Err(lost) => u32(2)
+  plain + u32(kept) + wide - u32(7)
+}
+
+main: (): i32 = i32_bits_u32(MAIN)
+`
+	for _, test := range []struct {
+		name, main string
+		want       int64
+	}{
+		{"every try yields its payload", "f(u32(42))", 42},
+		{"every try leaves its function with the error", "f(u32(7)) - u32(69)", 42},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			comp := func() Compilation {
+				return New().WithSource("try.oak", strings.Replace(source, "MAIN", test.main, 1))
+			}
+			checkOnEveryLane(t, "try_"+strings.ReplaceAll(test.name, " ", "_"), comp, test.want, false)
+		})
+	}
+	// A try that does not return from the function it stands in is still
+	// one the lowering has no meaning for, in a function of a body as in
+	// one of the package.
+	const loop = `Result[A, E]: type = | Ok: A | Err: E
+
+half: (n: u32): Result[u32, u32] = n % u32(2) == u32(0) ? .Ok(n / u32(2)) | .Err(n)
+
+f: (x: u32): u32 {
+  step: (n: u32): u32 {
+    q: u32 = try half(n)
+    q
+  }
+  step(x)
+}
+
+main: (): i32 = i32_bits_u32(f(u32(42)))
+`
+	if _, err := New().WithSource("try_loop.oak", loop).Check().Get(); err == nil || !strings.Contains(err.Error(), CodeTryShape) {
+		t.Errorf("a try in a function of a body that returns no Result: want %s, got %v", CodeTryShape, err)
+	}
+}
+
+// TestTheInstancesOfABodysTemplateGiveItsValueOnEveryLane builds, for each
+// thing a template's declaration can hold, the program that declares the
+// template as a statement of the body that uses it and instantiates it at
+// two types, or once where the thing has one instance: the interpreter,
+// the C backend and the native backend each give 42.
+func TestTheInstancesOfABodysTemplateGiveItsValueOnEveryLane(t *testing.T) {
+	programs := map[string]bodytemplates.Program{}
+	for _, program := range bodytemplates.Programs() {
+		if program.Place == bodytemplates.PlaceBody {
+			programs[program.Thing+"."+program.State] = program
+		}
+	}
+	built := 0
+	for _, thing := range bodytemplates.Things() {
+		var program bodytemplates.Program
+		for _, state := range []string{bodytemplates.StateTwice, bodytemplates.StateOnce, bodytemplates.StateNever} {
+			candidate, generated := programs[thing+"."+state]
+			if !generated {
+				continue
+			}
+			if _, err := New().WithSource(candidate.Name+".oak", candidate.Source).EmitC().Get(); err == nil {
+				program = candidate
+				break
+			}
+		}
+		if program.Name == "" {
+			t.Errorf("%s: no program with the template in a body builds", thing)
+			continue
+		}
+		built++
+		t.Run(program.Name, func(t *testing.T) {
+			t.Parallel()
+			comp := func() Compilation { return New().WithSource(program.Name+".oak", program.Source) }
+			// The interpreter has no foreign functions and no device
+			// registers: such a program is built and run.
+			compiledOnly := (thing == "extern" || thing == "assumption") && program.Instances != 0
+			checkOnEveryLane(t, strings.NewReplacer(".", "_", "-", "_").Replace(program.Name), comp, int64(program.Value), compiledOnly)
+		})
+	}
+	if built < 40 {
+		t.Errorf("%d things built: the test shows little", built)
+	}
+}
