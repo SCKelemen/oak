@@ -66,32 +66,32 @@ func newProveCommand() *clix.Command {
 	boolean := func(value *bool, name, usage string) {
 		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
 	}
-	str(&o.certify, "certify", "", "emit replayable JSON evidence for this theorem in a self-contained source file")
-	str(&o.replay, "replay", "", "with --certify, check this evidence file against the named theorem")
-	str(&o.require, "require", "none", "require independently verified proof evidence for every decided row: none or certificate (default none)")
-	str(&o.lean, "lean", "", "write the Lean projection of the theorems here")
+	str(&o.certify, "certify", "", "<theorem> emit replayable JSON evidence for this theorem in a self-contained source file")
+	str(&o.replay, "replay", "", "<file> with --certify, check this evidence file against the named theorem")
+	str(&o.require, "require", "none", "<mode> require independently verified proof evidence for every decided row: none or certificate (default none)")
+	str(&o.lean, "lean", "", "<file> write the Lean projection of the theorems here")
 	boolean(&o.check, "check", "run Lean on the projection (--lean) and report the statements it proves")
-	str(&o.leanBinary, "lean-binary", "lean", "the Lean executable --check runs (default lean)")
-	integer(&o.cases, "cases", prove.DefaultCases, fmt.Sprintf("largest parameter domain the exhaustive decider enumerates (default %d)", prove.DefaultCases))
-	integer(&o.conflicts, "conflicts", OakSATBudget, fmt.Sprintf("conflicts the certificate rung's solver may spend on one obligation (0: 200,000 or 100 per clause, whichever is larger; default %d)", OakSATBudget))
+	str(&o.leanBinary, "lean-binary", "lean", "<program> the Lean executable --check runs (default lean)")
+	integer(&o.cases, "cases", prove.DefaultCases, fmt.Sprintf("<n> largest parameter domain the exhaustive decider enumerates (default %d)", prove.DefaultCases))
+	integer(&o.conflicts, "conflicts", OakSATBudget, fmt.Sprintf("<n> conflicts the certificate rung's solver may spend on one obligation (0: 200,000 or 100 per clause, whichever is larger; default %d)", OakSATBudget))
 	fs.DurationVar(clix.DurationVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "timeout", Usage: fmt.Sprintf("stop after this long, such as 30s or 5m, with exit status %d and no verdict for what is undecided; the solver and every other program the command started end with it (default: no limit)", proveTimeoutStatus)},
+		FlagOptions: clix.FlagOptions{Name: "timeout", Usage: fmt.Sprintf("<duration> stop after this long, such as 30s or 5m, with exit status %d and no verdict for what is undecided; the solver and every other program the command started end with it (default: no limit)", proveTimeoutStatus)},
 		Value:       &o.timeout,
 	})
-	str(&o.solver, "solver", "oak", "the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), wasm (Oak bit-level solver under WASI), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak; default oak)")
-	str(&o.solverModule, "solver-module", "", "solver.wasm for --solver wasm (default: beside the oak executable)")
-	str(&o.cnf, "cnf", "", "write every bit-level obligation's clauses to this directory as DIMACS, one name.cnf per theorem")
-	str(&o.cross, "cross", "go", "with --solver oak, self or wasm, compare proof decisions with Go (go) or skip comparison (none); source validation always runs (default go)")
+	str(&o.solver, "solver", "oak", "<name> the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), wasm (Oak bit-level solver under WASI), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak; default oak)")
+	str(&o.solverModule, "solver-module", "", "<file> solver.wasm for --solver wasm (default: beside the oak executable)")
+	str(&o.cnf, "cnf", "", "<dir> write every bit-level obligation's clauses to this directory as DIMACS, one name.cnf per theorem")
+	str(&o.cross, "cross", "go", "<mode> with --solver oak, self or wasm, compare proof decisions with Go (go) or skip comparison (none); source validation always runs (default go)")
 	boolean(&o.witness, "witness", "also evaluate the exhaustively decided theorems in the compiled program")
-	str(&o.synthesize, "synthesize", "", "infer a checked inductive strengthening of this protocol theorem (one source file; --solver go)")
-	str(&o.candidates, "candidates", "", "with --synthesize or --certify, read a JSON array of candidate predicate strings")
-	integer(&o.synthesisRounds, "synthesis-rounds", 0, "candidate-pruning rounds (0: candidate count plus one; not an execution bound)")
+	str(&o.synthesize, "synthesize", "", "<theorem> infer a checked inductive strengthening of this protocol theorem (one source file; --solver go)")
+	str(&o.candidates, "candidates", "", "<file> with --synthesize or --certify, read a JSON array of candidate predicate strings")
+	integer(&o.synthesisRounds, "synthesis-rounds", 0, "<n> candidate-pruning rounds (0: candidate count plus one; not an execution bound)")
 	boolean(&o.synthesisJSON, "synthesis-json", "with --synthesize, print the structured evidence and candidate feedback")
 	boolean(&o.jsonOut, "json", "emit structured JSON proof verdicts to stdout")
 	boolean(&o.explore, "explore", "explore declared protocols with the compiled packed-state explorer")
-	integer(&o.maxStates, "max-states", explore.DefaultMaxStates, fmt.Sprintf("with --explore, maximum reachable states before failing closed as open (0: default %d)", explore.DefaultMaxStates))
+	integer(&o.maxStates, "max-states", explore.DefaultMaxStates, fmt.Sprintf("<n> with --explore, maximum reachable states before failing closed as open (0: default %d)", explore.DefaultMaxStates))
 	boolean(&o.deadlock, "deadlock", "with --explore, check for reachable deadlock states")
-	str(&o.replayTrace, "replay-trace", "", "with --explore, write verified counterexample trace and testrunner replay artifact(s) to this file or directory")
+	str(&o.replayTrace, "replay-trace", "", "<path> with --explore, write verified counterexample trace and testrunner replay artifact(s) to this file or directory")
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory or law file (default .)", Positional: true},
 		Value:       &target,
