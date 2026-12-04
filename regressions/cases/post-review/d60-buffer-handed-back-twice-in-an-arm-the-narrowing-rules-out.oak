@@ -1,0 +1,29 @@
+// A buffer is handed back once (docs/spec/50-borrowing.md, OAK-B0111), in
+// an arm that is ruled out as in any other
+// (docs/spec/35-pattern-analysis.md section 7.1). Found after the review:
+// the checker left the arm unread, so the second `c.disown` had no
+// record, `oak vet` accepted the program, and every build stopped in the
+// C compiler.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/howbad/H4u-buffer-released-twice-in-the-arm-that-runs.oak
+// frontend: reject OAK-B0111
+Opt: type = None | Some: u32
+
+malloc: (n: c.Size): c.Ptr = c.extern("malloc")
+
+free: (p: c.Ptr): () = c.extern("free")
+
+run: (o: Opt): u32 {
+  p: c.Ptr = malloc(c.Size(u32(64)))
+  unsafe {
+    b: Buffer[u8] = c.own[u8](p, u32(64))
+    o ? .Some(i) => {
+      o ? .Some(j) => { } | .None => { free(c.disown(b)) }
+    } | .None => { }
+    free(c.disown(b))
+  }
+  42
+}
+
+main: (): i32 = i32(u8_trunc_u32(run(.Some(1))))
