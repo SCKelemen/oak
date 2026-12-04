@@ -574,6 +574,52 @@ refuses the same mistakes as `OAK-T0602` (§12.1). A constraint is not a
 type application: it names a record shape or an interface (`10-syntax.md`
 §9), so a generic type's name there is `OAK-T0101`.
 
+### 11.0b The name of a type parameter
+
+Inside the declaration that has it, the name of a type parameter is the
+parameter: in a payload, a field, a parameter's type, a result, and in
+every type the declaration applies to it. That holds whatever else is
+spelled the same way, a builtin type (`Plain[u8, B]`, `same[int]`) or a
+type the program declares, and it holds for every judgment about the
+declaration and its instances: what a payload stores, what a value
+borrows (`50-borrowing.md` §8b), what storage declared without a value
+holds (`30-adts-patterns.md` §9.2), which types are value types, what an
+instance's layout is. The checker answers it in one place for the
+payloads a sum type's declaration records and for the type variables of a
+generic function (`typechecker/sum_instances.go`, `templateParameter`);
+an instance and a specialization are the declaration's syntax with each
+parameter replaced by its argument, and the replacement asks the
+parameter's name first. Outside the declaration the spelling means what
+it means there: in a sibling declaration without such a parameter, and in
+the fields of a record template that a payload applies, `u8` is the byte.
+
+One form cannot be given the parameter's meaning, and is refused where
+the declaration stands, for every command (`OAK-T1003`): a record
+template applied, in a payload of a sum type, to a parameter of that sum
+type that is spelled like a type in scope, at any depth (`Hold: Box[u8]`,
+`Hold: [4]Box[u8]`, `Hold: Box[Opt[u8]]` in `Plain[u8, B]`). An instance
+of a record is named by the spelling of its arguments (§11.2), and its
+fields are resolved from that spelling, so the record over the parameter
+and the record over the byte are one instance, the byte's: the payload
+would hold what that holds whatever the argument of an instance of the
+sum type is. The parameter alone, an array, a view, a span, a function
+type and a generic sum type over it have no such name and are the
+parameter's; a generic record that declares the parameter itself
+(`Rec[u8]: type = struct { v: Box[u8] }`) is resolved at each instance
+with the parameter replaced, and is accepted. The refusal names the
+parameter, the type of its spelling and the record; under another name
+the declaration is the one it reads as.
+
+That refusal is the narrow form of a question that is **not settled**:
+whether a parameter may take the spelling of a builtin type or of a
+declared type at all. `83-modules.md` §3.4 says that an identifier means
+one thing "in this order of existence and never of precedence (Oak has no
+shadowing)", and a function under the name of a primitive type is
+refused (`OAK-T1003`); a type parameter under one is accepted by every
+command but for the form above, and so is one under the name of a
+declared type. Until that is decided the checker's one answer is the
+answer of every judgment.
+
 ### 11.1 Explicit integer conversions
 
 Implicit conversion is limited to value-preserving widening within one
@@ -1605,6 +1651,48 @@ refinement as its base, states a construction as the value guarded by its
 predicate (`none`, the trap, otherwise), and gives a theorem over a
 refined parameter the predicate as a hypothesis (`125-verification.md`
 §5).
+
+**A refinement under the name of a builtin type.** A function may not
+take the name of a primitive type (`OAK-T1003`, `83-modules.md` §3.4).
+Nothing refuses a type that does: `u8: type = u16 where value < 300` is
+accepted, and the compiler's own tests declare it
+(`compiler/e2e_refinement_globals_test.go`). The name then means two
+things by where it stands. A call of it, `u8(x)`, is the construction of
+the refinement, in every scope. Where a type is written, `x: u8`, a
+parameter, a result, a field, an element, a payload, a type argument, it
+is the builtin, so no annotation names the refinement: a value of it is
+held by a binding whose type is inferred, and flows to its base.
+
+Every stage reads which of the two a call is from the checker
+(`ast.CallBinding`), never from the callee's name, and holds the value as
+its base, never as the builtin of its name: the interpreter, the C
+backend (`90-backend.md` §5b, §6a), the evaluation of top-level
+initializers (`60-effects-allocation.md` §10a), the Lean extraction
+(`95-extraction.md` §4). A kernel has no construction of a refinement
+under any name (`56-kernels.md` §2). Stages that read the name first had
+each a program of their own: the C backend declared an inferred local of
+`uint: type = u64 where value > 5` at the builtin's 32 bits, and the
+elements of a list of the `u8` above as bytes; the extraction stated
+`u32(u8(x))` as the builtin's conversions, a definition under which a
+theorem that is false of the program holds; the Metal emitter stored 44
+for 300 on the device.
+
+Whether a type may take the name of a builtin type at all is **not
+settled**, and a program that declares one is refused today where it does
+not name the type at all. What the compiler writes for a program it writes
+with the builtin's name, as a call: the zero of the cell an early return
+stores to, in a function whose result is the builtin, and the conversions
+of the code generated for `derive.hash`. Both are the refinement's
+construction in such a program, and both are refused for every command
+(`OAK-T1101`, "expected type u8 ..., got u8 ..."; `OAK-T1103`), whether or
+not the program constructs the refinement. So is an instance of a generic
+type or function at such a refinement: the checker spells the argument by
+the refinement's name and reads the builtin back (`OAK-T1101`). A type
+that is another type under such a name, `int: type = i64`, is accepted and
+then ignored where the name is written; a record field or a payload
+annotated with it stops a build in the C compiler on the layout
+agreement, where the name's builtin and its declaration disagree about a
+size.
 
 Static discharge: when the facts in scope prove the predicate of the
 argument, the construction is emitted as a plain conversion with no guard.

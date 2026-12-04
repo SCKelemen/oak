@@ -163,7 +163,7 @@ func (g *generator) selectConditionOf(cond ast.Expression, first bool) (selectCo
 		left, leftOK := g.simpleOperand(e.Left, operand, false)
 		right, rightOK := g.simpleOperand(e.Right, operand, true)
 		if leftOK && !rightOK {
-			if c, isConst := g.constantOperand(e.Right, operand); isConst && c < 4096 {
+			if c, isConst := g.constantOperand(e.Right, operand); isConst && c < 4096 && !narrowNegative(c, operand) {
 				right, rightOK = imm(int64(c)), true
 			}
 		}

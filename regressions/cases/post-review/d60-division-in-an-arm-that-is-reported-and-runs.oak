@@ -1,0 +1,32 @@
+// A division traps on a zero divisor (docs/spec/20-types.md) in every arm
+// of a match, one that is reported as impossible among them
+// (docs/spec/35-pattern-analysis.md section 7.1). The scrutinee is
+// assigned after the enclosing arm matched it, and the arm for the
+// constructor that was assigned is the one taken. Found after the
+// review, while the narrowing was kept across the assignment (D61): that
+// arm was reported as impossible (OAK-T0203), the checker left it unread
+// and the division in it was written as C's. The
+// program exited 0 at `--opt 0`, 1 at `--opt 1` and `--opt 2` and
+// under `oak run`, and trapped natively; a sanitized build reported
+// undefined behavior; both provers said the body traps.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/findings/N7-division-by-zero-in-the-arm-that-runs.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+// native: trap
+// prove: refuted|open at_zero
+Opt: type = None | Some: u32
+
+f: (seed: Opt, k: u32, z: u32): u32 {
+  o: Opt = seed
+  o ? .Some(i) => {
+    o = .None
+    o ? .Some(j) => j | .None => k / z
+  } | .None => u32(7)
+}
+
+at_zero: theorem () { f(.Some(1), 40, 0) == 0 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(1), 40, 0)))

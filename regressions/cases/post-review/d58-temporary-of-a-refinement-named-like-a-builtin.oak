@@ -1,0 +1,48 @@
+// A temporary of the backend is declared with the type the checker gave
+// the value it holds. Two arguments that each call a function are
+// evaluated left to right, so the C backend holds the first in a
+// temporary (docs/spec/90-backend.md section 15); where that argument is
+// a value of a refinement named like a builtin type, the temporary is
+// declared with the refinement's base (section 6a), and the call receives
+// the 300 that was constructed. Found after the review: the temporary was
+// declared with the builtin of the refinement's name, `u8 oak__seq_0`,
+// every build passed 44, and `oak prove` decided the theorem that says
+// 300. The functions called have a loop that runs once: the source
+// inliner leaves them, and the call keeps its arguments.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/callee-by-binding/findings/F3-temporary-of-a-refinement-named-u8-with-theorems.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+// prove: refuted|open cut
+u8: type = u16 where value > 5
+
+seed: u16 = 300
+
+count: (n: u32): u32 {
+  k: u32 = 0
+  while k < 1 {
+    k = k + 1
+  }
+  n + k
+}
+
+first: (a: u16, b: u32): u16 {
+  r: u16 = a
+  n: u32 = 0
+  while n < 1 {
+    n = n + 1
+  }
+  r
+}
+
+held: (): u16 = first(u8(seed), count(1))
+
+kept: theorem () { held() == 300 }
+
+cut: theorem () { held() == 44 }
+
+main: (): i32 = held() == 300 ? 42 | (held() == 44 ? 44 | 7)

@@ -1,0 +1,31 @@
+// The construction of a refinement is outside the kernel subset
+// (docs/spec/56-kernels.md section 2), whatever the refinement is named:
+// the kernel is refused for every command (OAK-K0101). A refinement named
+// like a builtin type is constructed by a call of the name
+// (docs/spec/20-types.md section 12), and the Metal emitter asks the
+// checker what a call is before it reads the callee's name. Found after
+// the review: under the builtin's name the emitter wrote the builtin's
+// cast, `((ushort)((uchar)x[gid]))`, without the predicate. On a device
+// the kernel stored 44 for 300 and raised no fault, where the host
+// realization of the same kernel stored 300; under a name of its own the
+// same construction was refused.
+// finding: library-language-requests-2026-11 D58
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/callee-by-binding/metal/M1-refinement-named-u8-in-a-kernel.oak
+// frontend: reject OAK-K0101
+u8: type = u16 where value > 5
+
+keep: (gid: u32, x: []u16, out: [*]u16): () (kernel) = {
+  gid < len(out) && gid < len(x) ? { out[gid] = u16(u8(x[gid])) }
+}
+
+main: (): i32 = {
+  xs: [2]u16 = [300, 7]
+  ys: [2]u16 = [0, 0]
+  g: u32 = 0
+  while g < 2 {
+    keep(g, view(&xs), span(&ys))
+    g = g + 1
+  }
+  ys[0] == 300 && ys[1] == 7 ? 42 | 1
+}

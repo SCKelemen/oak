@@ -1,0 +1,19 @@
+// An arm that the scrutinee's refinement makes impossible is reported
+// (OAK-T0203) and stays out of the type of its match, and its body is
+// checked like any other arm's (docs/spec/35-pattern-analysis.md section
+// 7.1): a name that nothing declares is an error there, for every command.
+// Found after the review: the checker left the body unread, `oak vet`
+// accepted the program with the warning, both provers decided the theorem,
+// and every build stopped in the C compiler on the name and on the string.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/generated/undeclared.narrowed.oak
+// probe: fixes/probes/batch10/callee-by-binding/regress/X6-ill-typed-body-in-an-arm-the-narrowing-rules-out.oak
+// frontend: reject OAK-T1001
+Opt: type = None | Some: u32
+
+f: (o: Opt): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => nothing_declares_this(k) + "text") | .None => u32(7)
+
+is: theorem () { f(.Some(40)) == 42 && f(.None) == 7 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))

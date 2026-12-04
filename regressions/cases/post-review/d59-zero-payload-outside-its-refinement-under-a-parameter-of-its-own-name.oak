@@ -1,0 +1,24 @@
+// The control of
+// d59-zero-payload-outside-its-refinement-under-a-parameter-spelled-like-a-builtin:
+// the same text with the parameter under a name of its own, refused before
+// and after (OAK-T0602).
+// finding: library-language-requests-2026-11 D59
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/findings/f6-sum-zero-payload-outside-its-refinement-read.control.oak
+// frontend: reject OAK-T0602
+Pos: type = u8 where value >= u8(1)
+
+Plain[Own, B]: type =
+  | Hold: Own
+
+at_least_one: (r: Plain[Pos, u32]): Bool = r ?
+  | .Hold(s) => u8(s) >= u8(1)
+
+probe: (): Bool {
+  r: Plain[Pos, u32]
+  at_least_one(r)
+}
+
+every: theorem (r: Plain[Pos, u32]) { at_least_one(r) }
+
+main: (): i32 = probe() ? 1 | 42

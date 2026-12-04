@@ -1,0 +1,25 @@
+// A binding of the package may be assigned by any function, so an arm
+// whose body calls one does not narrow it
+// (docs/spec/30-adts-patterns.md section 8): the match after `reset()`
+// has every arm, none is reported, and the program exits 42 through the
+// arm for the constructor `reset` assigned. Found after the review: the
+// narrowing was kept across the call and the arm `.None` was reported
+// as impossible (OAK-T0203).
+// finding: library-language-requests-2026-11 D61
+// roadmap: A9
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/findings/N4-package-binding-assigned-by-a-call.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Opt: type = None | Some: u32
+
+g: Opt
+
+reset: (): () { g = .None }
+
+f: (): u32 {
+  g = .Some(40)
+  g ? .Some(k) => { reset(); g ? .Some(j) => j + 100 | .None => k + 2 } | .None => u32(7)
+}
+
+main: (): i32 = i32(u8_trunc_u32(f()))

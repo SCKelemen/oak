@@ -41,7 +41,7 @@ func functionValueUses(program *ast.Program) map[string]bool {
 			case *ast.ADTType:
 				return // type fields do not evaluate function addresses
 			case *ast.InvocationExpression:
-				if _, direct := node.Function.(*ast.Identifier); !direct {
+				if !namedCallee(node) {
 					walk(reflect.ValueOf(node.Function))
 				}
 				for _, arg := range node.Arguments {
