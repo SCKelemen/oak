@@ -194,14 +194,17 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 				}
 				handCfg = string(text)
 			}
+			// One of the four modules the check writes is the hand-written
+			// module under its own name. In the directory that module lies
+			// in, that is the file the command was given: the check reads
+			// it where it lies and does not write it.
+			var given func(file string) bool
 			if opts.outDir != "" {
-				// The check writes four modules into the directory it is
+				given = func(file string) bool { return outpath.Same(file, against) }
+				// The check writes its modules into the directory it is
 				// given. None is written over a file the command read
 				// (internal/outpath): the source, the hand-written module
-				// and its configuration, the file of a mapping. One of the
-				// four is the hand-written module under its own name, and
-				// in the directory that module lies in that is the file
-				// the command read, written with the text read from it.
+				// and its configuration, the file of a mapping.
 				read := &outpath.Inputs{}
 				read.Add(outpath.Source, path)
 				read.AddNamed("--against", against)
@@ -210,7 +213,7 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 				if planned, err := compiler.ProtocolRefinement(decl, string(module), compiler.RecordDeclarations(tree.Root), opts.mapping, handCfg); err == nil {
 					for i, name := range compiler.RefinementFiles(planned) {
 						file := filepath.Join(opts.outDir, name)
-						if i == 0 && outpath.Same(file, against) {
+						if i == 0 && given(file) {
 							continue
 						}
 						if err := read.Check(outpath.Derived("the module", file, "--out-dir "+opts.outDir)); err != nil {
@@ -220,7 +223,7 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 					}
 				}
 			}
-			ref, err := compiler.CheckRefinement(nil, decl, string(module), compiler.RecordDeclarations(tree.Root), opts.mapping, handCfg, opts.outDir)
+			ref, err := compiler.CheckRefinementBeside(nil, decl, string(module), compiler.RecordDeclarations(tree.Root), opts.mapping, handCfg, opts.outDir, given)
 			if err != nil {
 				fmt.Fprintf(stderr, "oak protocol: refinement: %v\n", err)
 				return 2

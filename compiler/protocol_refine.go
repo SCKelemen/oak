@@ -37,6 +37,7 @@ type TLCRefinement struct {
 	Output     string `json:"output,omitempty"` // TLC's verdict and counterexample, when it ran
 	Reason     string `json:"reason,omitempty"` // why it did not run
 	Dir        string `json:"dir,omitempty"`    // where the modules were written
+	Kept       string `json:"kept,omitempty"`   // the hand-written module's file, where it lay in Dir already and was not written
 }
 
 var tlaModuleName = regexp.MustCompile(`(?m)^-+\s*MODULE\s+(\w+)\s*-+`)
@@ -259,6 +260,18 @@ func LocateTLC() (java, jar string, reason string) {
 // WriteRefinement writes the hand-written module and the generated modules
 // into dir, so TLC (or a reader) can run the check there.
 func WriteRefinement(dir string, ref TLCRefinement, handModule string) error {
+	_, err := writeRefinement(dir, ref, handModule, nil)
+	return err
+}
+
+// writeRefinement is WriteRefinement for a directory that may be the one
+// the hand-written module lies in. given reports whether a file is the
+// module that was given: that file is the copy the directory needs, and
+// it is not written. Its bytes would be the bytes read from it, and a
+// write truncates a file before it fills it, so a failure between the two
+// would lose the module. kept is the name of the file left as it is, or
+// empty.
+func writeRefinement(dir string, ref TLCRefinement, handModule string, given func(file string) bool) (kept string, err error) {
 	files := map[string]string{
 		ref.Module + ".tla":                           handModule,
 		refinementModuleName(ref) + ".tla":            ref.Refinement,
@@ -266,11 +279,16 @@ func WriteRefinement(dir string, ref TLCRefinement, handModule string) error {
 		projectionModuleName(ref.Projection) + ".tla": ref.Projection,
 	}
 	for name, text := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
-			return err
+		file := filepath.Join(dir, name)
+		if name == ref.Module+".tla" && given != nil && given(file) {
+			kept = name
+			continue
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			return kept, err
 		}
 	}
-	return nil
+	return kept, nil
 }
 
 func refinementModuleName(ref TLCRefinement) string { return ref.Module + "Refinement" }
@@ -363,6 +381,15 @@ func tail(text string, n int) string {
 // directory, run when TLC is present. The directory is kept, so the
 // generated modules are there to read or to run TLC on by hand.
 func CheckRefinement(ctx context.Context, decl *ast.ProtocolDeclaration, handModule string, records map[string]*ast.RecordLiteral, mapping map[string]string, handConfig, dir string) (TLCRefinement, error) {
+	return CheckRefinementBeside(ctx, decl, handModule, records, mapping, handConfig, dir, nil)
+}
+
+// CheckRefinementBeside is CheckRefinement for a directory a command was
+// given, which may be the one the hand-written module lies in. given
+// reports whether a file is that module: the check then reads it where it
+// is and does not write it (writeRefinement), and the report names it
+// (TLCRefinement.Kept).
+func CheckRefinementBeside(ctx context.Context, decl *ast.ProtocolDeclaration, handModule string, records map[string]*ast.RecordLiteral, mapping map[string]string, handConfig, dir string, given func(file string) bool) (TLCRefinement, error) {
 	ref, err := ProtocolRefinement(decl, handModule, records, mapping, handConfig)
 	if err != nil {
 		return TLCRefinement{}, err
@@ -375,9 +402,11 @@ func CheckRefinement(ctx context.Context, decl *ast.ProtocolDeclaration, handMod
 	} else if err := os.MkdirAll(dir, 0o755); err != nil {
 		return TLCRefinement{}, err
 	}
-	if err := WriteRefinement(dir, ref, handModule); err != nil {
+	kept, err := writeRefinement(dir, ref, handModule, given)
+	if err != nil {
 		return TLCRefinement{}, err
 	}
+	ref.Kept = kept
 	if ctx == nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), 5*time.Minute)

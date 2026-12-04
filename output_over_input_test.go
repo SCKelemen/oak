@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SCKelemen/clix/v2"
 
@@ -487,6 +488,9 @@ type outputCase struct {
 	inputs []string
 	// darwin says that the path is written on macOS alone.
 	darwin bool
+	// keeps is a file of the cell that the command leaves as it is, its
+	// modification time included, and says what the command prints of it.
+	keeps, says string
 }
 
 var outputCases = []outputCase{
@@ -601,9 +605,14 @@ var outputCases = []outputCase{
 	{name: "protocol --conform --out-dir: the directory of the hand-written module, under its own name",
 		args: []string{"protocol", "--conform", "Door", "--against", "Door.tla", "--tlc", "--out-dir", ".", "door.oak"}, cwd: "proto",
 		make: func(root string) error {
-			return os.Rename(filepath.Join(root, "proto/hand.tla"), filepath.Join(root, "proto/Door.tla"))
+			module := filepath.Join(root, "proto/Door.tla")
+			if err := os.Rename(filepath.Join(root, "proto/hand.tla"), module); err != nil {
+				return err
+			}
+			return os.Chtimes(module, longAgo, longAgo)
 		},
-		status: -1, inputs: []string{"proto/door.oak", "proto/Door.tla"}},
+		status: -1, inputs: []string{"proto/door.oak", "proto/Door.tla"},
+		keeps: "proto/Door.tla", says: "Door.tla is the module that was given: it is read where it lies and was not written"},
 	{name: "repl: :lean names a source the session imported",
 		args: []string{"repl"}, cwd: "over",
 		input:   "import(\"example.com/over/util\")\nutil.zero()\n:lean util/u.oak\n",
@@ -616,6 +625,9 @@ var outputCases = []outputCase{
 		args: []string{"repl"}, cwd: "over",
 		input: "import(\"example.com/over/util\")\nutil.zero()\n:lean fresh.lean\n", inputs: overInputs},
 }
+
+// longAgo is a modification time no command of a test gives a file.
+var longAgo = time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // previousSnapshot writes the API snapshot of the fixture's module beside
 // it and then raises the module's version, so that `oak mod pack
@@ -656,6 +668,17 @@ func TestNoCommandWritesOverWhatItReadByAPathNoFlagNames(t *testing.T) {
 					if strings.HasPrefix(change, in+": ") {
 						t.Errorf("%s: status %d, and an input is not what it was: %s\n%s%s", command, status, change, out, errs)
 					}
+				}
+			}
+			if c.keeps != "" {
+				// The file is not written at all: a write of the bytes
+				// that were read from it truncates it first.
+				info, err := os.Stat(filepath.Join(cell.root, c.keeps))
+				if err != nil || !info.ModTime().Equal(longAgo) {
+					t.Errorf("%s: %s was written (%v, modified %v)\n%s%s", command, c.keeps, err, info.ModTime(), out, errs)
+				}
+				if !strings.Contains(out, c.says) {
+					t.Errorf("%s does not say %q:\n%s%s", command, c.says, out, errs)
 				}
 			}
 			lines := refusalLines(errs)
