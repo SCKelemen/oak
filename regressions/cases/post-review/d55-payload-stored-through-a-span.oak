@@ -1,0 +1,34 @@
+// The same instance stored through a span and read back from the array. Found
+// after the review, with the payload at the boundary.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/position/span-element-stored.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+fill: (s: [*]Rel[u8, i64]): () {
+  s[0] = .Swap(300)
+  s[1] = .Swap(-1)
+}
+
+get: (r: Rel[u8, i64]): i64 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  a: [2]Rel[u8, i64] = [.Both(0), .Both(0)]
+  fill(span(&a))
+  (get(a[0]) == 300 && get(a[1]) == -1) ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

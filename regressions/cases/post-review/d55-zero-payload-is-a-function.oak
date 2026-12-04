@@ -1,0 +1,21 @@
+// Storage declared without a value at One[u32, (u32) -> u32]: the zero payload
+// is a function, which has no zero value (OAK-T0801). Found after the review:
+// `oak vet` accepted the declaration and the build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/function-in-the-zero-payload.oak
+// frontend: reject OAK-T0801
+One[A, B]: type =
+  | Swap: A => One[B, A]
+  | Nothing
+
+call: (r: One[u32, (u32) -> u32]): u32 = r ?
+  | .Swap(f) => f(u32(41))
+  | .Nothing => u32(1)
+
+probe: (): u32 {
+  r: One[u32, (u32) -> u32]
+  call(r)
+}
+
+main: (): i32 = probe() == u32(42) ? 42 | 1

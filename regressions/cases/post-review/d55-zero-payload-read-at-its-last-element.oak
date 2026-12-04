@@ -1,0 +1,30 @@
+// The last element of that zero payload is read: the checker proves the index
+// against the array of four. Found after the review: the storage held the
+// array of two, so the built program read past it and `oak prove` stopped on
+// the index.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, A15
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/zero/index-past-the-order.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open is_seven
+// prove: refuted|open is_zero
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+last: (r: First[[2]u8, [4]u8]): u32 = r ?
+  | .Swap(s) => u32(s[3]) + u32(7)
+  | .Both(b) => u32(0)
+
+probe: (): u32 {
+  r: First[[2]u8, [4]u8]
+  last(r)
+}
+
+is_seven: theorem () { probe() == u32(7) }
+is_zero: theorem () { probe() == u32(0) }
+
+main: (): i32 = probe() == u32(7) ? 42 | 1

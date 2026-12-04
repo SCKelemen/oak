@@ -1,0 +1,32 @@
+// The same storage as an element of an array and as a field of a record
+// declared without a value. Found after the review, with the local.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, A15
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/zero/in-an-array-and-a-field.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+Box: type = struct { r: First[[2]u8, [4]u8], k: u32 }
+
+count: (r: First[[2]u8, [4]u8]): u32 = r ?
+  | .Swap(s) => len(s) + u32(s[3])
+  | .Both(b) => u32(0)
+
+probe: (): i32 {
+  a: [3]First[[2]u8, [4]u8]
+  b: Box
+  both: Bool = count(a[2]) == u32(4) && count(b.r) == u32(4)
+  both ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

@@ -1,10 +1,13 @@
-// The same at arguments of one width and two signednesses, i8 by the result
-// and u8 by the arguments. Found after the review: the built program read -1
-// as 255, and the C compiler printed nothing.
+// The same at arguments of one width and two signednesses: the payload of Swap
+// in Rel[u8, i8] is an i8, and -1 is read back as -1. Found after the review:
+// the built program read -1 as 255, and the C compiler printed nothing.
 // finding: library-language-requests-2026-11 D54
 // roadmap: A12, A13
 // probe: fixes/probes/batch10/indexed-constructors/hand/payload/e04-exchanged-signedness.oak
-// frontend: reject OAK-T0304
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
 // prove: decided|proved|open holds
 // prove: refuted|open fails
 Rel[A, B]: type =
