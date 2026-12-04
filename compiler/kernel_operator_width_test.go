@@ -526,22 +526,11 @@ func TestE2EKernelFaultsOnDeviceWhereTheHostTraps(t *testing.T) {
 	}
 }
 
-// TestKernelConditionalWithoutARecordIsRefused holds the other side of
-// the rule: where the checker recorded no type for a conditional, the
-// emitter takes neither Metal's type for it nor the type its position
-// asks for. The checker records one for every conditional it accepts, so
-// the conditional of a checked kernel is copied here, where its record is
-// not found.
-func TestKernelConditionalWithoutARecordIsRefused(t *testing.T) {
-	const source = "k: (gid: u32, sel: u32, a: []u32, y: [*]u64): () (kernel) = {\n  gid < len(y) ? { y[gid] = (sel != 0 ? a[gid] | a[gid]) + 1 }\n}\nmain: (): i32 = 0\n"
-	model, err := New().WithSource("k.oak", source).Check().Get()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := metal.Emit(model.Tree.Root, model.TypeChecker); err != nil {
-		t.Fatalf("the kernel as it was checked: %v", err)
-	}
-	copied := 0
+// kernelStore is the first store into an element of the first kernel of a
+// checked program.
+func kernelStore(t *testing.T, model *SemanticModel) *ast.IndexAssignmentStatement {
+	t.Helper()
+	var found *ast.IndexAssignmentStatement
 	var visit func(node ast.Node)
 	visit = func(node ast.Node) {
 		switch n := node.(type) {
@@ -560,14 +549,8 @@ func TestKernelConditionalWithoutARecordIsRefused(t *testing.T) {
 				visit(arm.Body)
 			}
 		case *ast.IndexAssignmentStatement:
-			sum, isSum := n.Value.(*ast.InfixExpression)
-			if !isSum {
-				return
-			}
-			if conditional, isConditional := sum.Left.(*ast.MatchExpression); isConditional {
-				again := *conditional
-				sum.Left = &again
-				copied++
+			if found == nil {
+				found = n
 			}
 		}
 	}
@@ -576,11 +559,62 @@ func TestKernelConditionalWithoutARecordIsRefused(t *testing.T) {
 			visit(fn.Body)
 		}
 	}
-	if copied != 1 {
-		t.Fatalf("copied %d conditionals, want the one of the store", copied)
+	if found == nil {
+		t.Fatal("the kernel stores into no element")
 	}
-	_, err = metal.Emit(model.Tree.Root, model.TypeChecker)
-	if err == nil || !strings.Contains(err.Error(), "has no recorded type") {
-		t.Errorf("a conditional without a record: the emitter says %v, want a refusal that names it", err)
+	return found
+}
+
+// TestKernelExpressionWithoutARecordIsRefused holds the other side of the
+// rule: where the checker recorded no type for a conditional, or for an
+// index that goes through the check, the emitter takes neither Metal's
+// type for it nor the type its position asks for. The checker records one
+// for every expression it accepts but a literal that nothing types, so a
+// node of a checked kernel is copied here, where its record is not found.
+func TestKernelExpressionWithoutARecordIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, want string
+		// copy puts a copy of the node the case is about in its place.
+		copy func(t *testing.T, store *ast.IndexAssignmentStatement)
+	}{
+		{"a conditional", "y[gid] = (sel != 0 ? a[gid] | a[gid]) + 1", "has no recorded type, and Metal's type for it is not taken in its place",
+			func(t *testing.T, store *ast.IndexAssignmentStatement) {
+				sum, isSum := store.Value.(*ast.InfixExpression)
+				if !isSum {
+					t.Fatalf("the stored value is a %T, want the sum", store.Value)
+				}
+				conditional, isConditional := sum.Left.(*ast.MatchExpression)
+				if !isConditional {
+					t.Fatalf("the sum's left operand is a %T, want the conditional", sum.Left)
+				}
+				again := *conditional
+				sum.Left = &again
+			}},
+		{"an index that goes through the check", "y[gid] = a[i + 1]", "has no recorded type, and its width is not taken from Metal",
+			func(t *testing.T, store *ast.IndexAssignmentStatement) {
+				read, isRead := store.Value.(*ast.IndexExpression)
+				if !isRead {
+					t.Fatalf("the stored value is a %T, want the element", store.Value)
+				}
+				index, isSum := read.Index.(*ast.InfixExpression)
+				if !isSum {
+					t.Fatalf("the index is a %T, want the sum", read.Index)
+				}
+				again := *index
+				read.Index = &again
+			}},
+	} {
+		source := "k: (gid: u32, sel: u32, i: u64, a: []u32, y: [*]u64): () (kernel) = {\n  gid < len(y) ? { " + tc.body + " }\n}\nmain: (): i32 = 0\n"
+		model, err := New().WithSource("k.oak", source).Check().Get()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if _, err := metal.Emit(model.Tree.Root, model.TypeChecker); err != nil {
+			t.Fatalf("%s: the kernel as it was checked: %v", tc.name, err)
+		}
+		tc.copy(t, kernelStore(t, model))
+		if _, err := metal.Emit(model.Tree.Root, model.TypeChecker); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s without a record: the emitter says %v, want a refusal that names it", tc.name, err)
+		}
 	}
 }

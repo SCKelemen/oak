@@ -1370,14 +1370,24 @@ func (em *emitter) atRecordedType(e ast.Expression, term string, parts ...ast.Ex
 // it was, and the check it is handed to reads all of it.
 //
 // The width is the checker's for the expression, a local's declared type
-// first (typeOf). An expression without one is written as it was: a
-// literal that no record names is typed here as a u32.
+// first (typeOf). An integer literal that nothing types has no record: it
+// is an int to the checker (docs/spec/25-type-inference.md section 3a),
+// which 32 bits hold, and it is written as it was. For any other
+// expression without a recorded type the width is not known, and the
+// emitter does not take Metal's: the kernel is refused by that message.
 func (em *emitter) word(e ast.Expression, code int) (string, error) {
 	term, err := em.expr(e, oakType{kind: "scalar", element: "u32"})
 	if err != nil {
 		return "", err
 	}
-	if t, ok := em.typeOf(e); ok && t.kind == "scalar" && intWidth[t.element] == 64 {
+	t, ok := em.typeOf(e)
+	if !ok {
+		if _, literal := e.(*ast.IntegerLiteral); literal {
+			return term, nil
+		}
+		return "", em.fail("%s has no recorded type, and its width is not taken from Metal", e.String())
+	}
+	if t.kind == "scalar" && intWidth[t.element] == 64 {
 		em.usesFit = true
 		return fmt.Sprintf("oak_fit((ulong)%s, %du, oak_fault)", term, code), nil
 	}
