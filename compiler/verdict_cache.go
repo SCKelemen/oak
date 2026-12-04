@@ -133,7 +133,13 @@ const (
 	// one the checker types by its context, is not expanded in its
 	// caller (nativegen aggregateHelper). The lane's code for such a
 	// caller changed; none stored before is read.
-	verdictCacheNamespace     = "verdict-cache-38-expanded-helper-result"
+	//
+	// 39: a constant that is negative at a signed type narrower than its
+	// register is not a comparison's immediate (nativegen
+	// narrowNegative): it is compared extended, as the register holds a
+	// value of the type. The lane's code for such a comparison changed;
+	// none stored before is read.
+	verdictCacheNamespace     = "verdict-cache-39-narrow-negative-compare"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
