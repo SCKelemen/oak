@@ -1148,10 +1148,16 @@ A program that names `is_valid_utf8` or `str_from_utf8` loads `utf8`
 (`70-strings.md` §8), and with it the core prelude, whether it is given as
 a directory or as a file: a file given alone is a package build
 (`115-tooling.md` §1). So a file that imports nothing and calls the
-builtin may not declare `Option` or `Result`, and may name them. Whether a
-builtin should bring the prelude into a program that imports no library
-is not settled; a file given alone used to be built without it, and its
-directory with it.
+builtin may not declare `Option` or `Result`, and may name them. A library
+package is loaded in such a program, so its library sugar resolves to
+packages (above): a fluent builder call names `import("strings")`
+(`OAK-M0118`), where the same call in a program that loads no library
+package is the flat function of `import(std)`, and a type that only a
+library package exports is `OAK-M0117`, with the import to add, where it
+is an unknown type in a program that loads none. Whether a builtin should
+bring the prelude, and a package for the sugar, into a program that
+imports no library is not settled; a file given alone used to be built
+without either, and its directory with both.
 
 ## 10. Interaction with other chapters
 

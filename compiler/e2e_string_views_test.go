@@ -6,12 +6,17 @@ import (
 	"testing"
 )
 
+// The example imports a package by path, which a bare source may not hold
+// (OAK-M0119): it is loaded as a command loads a file given alone
+// (WithFile, internal/pkgargs), the root package of that one file, and
+// built and run by the helper buildAndRun itself goes through.
 func TestE2EStringViewsBuilderExample(t *testing.T) {
-	source, err := os.ReadFile("../examples/strings/runtime_utf8.oak")
+	const path = "../examples/strings/runtime_utf8.oak"
+	source, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, abnormal := buildAndRun(t, "runtime_utf8_builder", string(source))
+	_, code, abnormal := buildAndRunFrom(t, "runtime_utf8_builder", New().WithFile(path, string(source)))
 	if abnormal || code != 42 {
 		t.Fatalf("exit=(%d,%v)", code, abnormal)
 	}
