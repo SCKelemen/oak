@@ -390,11 +390,15 @@ func diagnosticPlace(d *diagnostic.Diagnostic) string {
 }
 
 // placeOfExpression is where an expression is, as a diagnostic about it
-// would say.
+// would say. It makes no diagnostic: the place alone is read, through the
+// record that puts a cause inside the spliced library in its file.
 func (n *diagnosticNames) placeOfExpression(expression ast.Expression) string {
-	d := diagnostic.NewDiagnosticFromNode(expression, "compiler", "")
-	n.finish([]*diagnostic.Diagnostic{d})
-	return diagnosticPlace(d)
+	at := &diagnostic.Diagnostic{Range: diagnostic.NodeToRange(expression)}
+	at.Package, at.File = diagnostic.NodeOrigin(expression)
+	if n != nil {
+		n.place(at)
+	}
+	return diagnosticPlace(at)
 }
 
 // spelledType is a checked type as a message spells it.
