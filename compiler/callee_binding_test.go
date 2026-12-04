@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,6 +46,18 @@ type calleeFacts struct {
 	// failClosed is the first name in the emitted C that the emitter wrote
 	// for something it could not emit, or "".
 	failClosed string
+	// unit names the emitted C of the row's program by its digest, or is
+	// "-" where the row is refused. Two compilers that give a row the
+	// same unit build the same program of it.
+	unit string
+}
+
+// unitDigest names emitted C by the beginning of its SHA-256, without
+// the directory the program was compiled in, which its line directives
+// name.
+func unitDigest(code, dir string) string {
+	sum := sha256.Sum256([]byte(strings.ReplaceAll(code, dir, "")))
+	return hex.EncodeToString(sum[:6])
 }
 
 var calleeBindingNames = map[ast.CallBinding]string{
@@ -332,12 +346,14 @@ func factsOfRow(dir string, row calleebinding.Row) calleeFacts {
 	emit := func(text string) (string, error) {
 		return guarded(func() (string, error) { return calleeCompilation(dir, text).EmitC().Get() })
 	}
+	facts.unit = "-"
 	emitted, err := emit(source)
 	if err != nil {
 		facts.emitted = calleeRefusal(err)
 		return facts
 	}
 	facts.failClosed = codegen.FailClosedName(emitted)
+	facts.unit = unitDigest(emitted, dir)
 	builtin, builtinErr := emit(row.Source(calleebinding.BuiltinTwin))
 	declared, declaredErr := emit(row.Source(calleebinding.DeclaredTwin))
 	if dump := os.Getenv("OAK_CALLEE_BINDING_DUMP"); dump != "" {
@@ -434,7 +450,8 @@ var calleeRowsOutsideTheRule = map[string]string{
 // OAK_CALLEE_BINDING_OUT names a file to write the rows to, one line a
 // row, which is the table the commands are then run on
 // (OAK_CALLEE_BINDING_ROWS, a regular expression, keeps the rows whose
-// name matches).
+// name matches). A line ends with the digest of the row's emitted C: two
+// compilers that agree on a line build the same program of the row.
 func TestACallMeansWhatTheCheckerBoundIt(t *testing.T) {
 	rows := calleebinding.Rows()
 	if pattern := os.Getenv("OAK_CALLEE_BINDING_ROWS"); pattern != "" {
@@ -453,7 +470,7 @@ func TestACallMeansWhatTheCheckerBoundIt(t *testing.T) {
 		var lines strings.Builder
 		for i, row := range rows {
 			f := facts[i]
-			fmt.Fprintf(&lines, "%s\t%s\t%s\t%s\t%s\t%s\n", row.ID(), row.Spelling.Family, f.vet, f.binding, f.interpreted, f.emitted)
+			fmt.Fprintf(&lines, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", row.ID(), row.Spelling.Family, f.vet, f.binding, f.interpreted, f.emitted, f.unit)
 		}
 		if err := os.WriteFile(out, []byte(lines.String()), 0o644); err != nil {
 			t.Fatal(err)
@@ -665,6 +682,8 @@ type typeFacts struct {
 	// with: its temporaries, the elements of its list, the binding of the
 	// package.
 	stored []string
+	// unit is as in calleeFacts.
+	unit string
 }
 
 var (
@@ -691,11 +710,13 @@ func factsOfTypeRow(dir string, row calleebinding.TypeRow) typeFacts {
 	emit := func(text string) (string, error) {
 		return guarded(func() (string, error) { return calleeCompilation(dir, text).EmitC().Get() })
 	}
+	facts.unit = "-"
 	emitted, err := emit(source)
 	if err != nil {
 		facts.emitted = calleeRefusal(err)
 		return facts
 	}
+	facts.unit = unitDigest(emitted, dir)
 	for _, pattern := range []*regexp.Regexp{cTemporary, cElements, cPackage} {
 		for _, found := range pattern.FindAllStringSubmatch(emitted, -1) {
 			for _, typ := range found[1:] {
@@ -776,7 +797,7 @@ func TestAValueIsStoredAsTheCheckerTypedIt(t *testing.T) {
 		var lines strings.Builder
 		for i, row := range rows {
 			f := facts[i]
-			fmt.Fprintf(&lines, "%s\t%s\t%s\t%s\t%s\t%s\n", row.ID(), row.Declared, f.vet, f.interpreted, f.emitted, strings.Join(f.stored, ","))
+			fmt.Fprintf(&lines, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", row.ID(), row.Declared, f.vet, f.interpreted, f.emitted, strings.Join(f.stored, ","), f.unit)
 		}
 		if err := os.WriteFile(out, []byte(lines.String()), 0o644); err != nil {
 			t.Fatal(err)
