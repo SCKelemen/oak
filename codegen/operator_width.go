@@ -49,8 +49,7 @@ import (
 )
 
 // emitComplement writes `^x` as `((T)~((T)( x )))`, where T is the type the
-// checker recorded for the complement (typechecker.recordNegation), and
-// reports false where it recorded none.
+// checker recorded for the complement (typechecker.recordNegation).
 //
 // The inner conversion is what applies C's `~` at T: without it the
 // operator complements the operand at the type C gives it, which is
@@ -60,18 +59,20 @@ import (
 // int to `~`, whose result is negative, and a literal is an int or a long
 // whatever type the checker gave it.
 //
-// The checker records a type for every complement it accepts, so the
-// answer is false only for syntax that was not checked where it stands.
-func (cg *CodeGenerator) emitComplement(e *ast.PrefixExpression, tc *typechecker.TypeChecker) bool {
-	if tc == nil {
-		return false
+// The checker records a type for every complement it accepts. Where there
+// is none the emitter does not guess one from the operand, which is the
+// reading this function replaces: it writes a name the generated C never
+// declares, as it does for a shift without a recorded width (refusals.go).
+func (cg *CodeGenerator) emitComplement(e *ast.PrefixExpression, tc *typechecker.TypeChecker) {
+	recorded, known := "", false
+	if tc != nil {
+		recorded, known = tc.ArithmeticType(e.Token)
 	}
-	recorded, known := tc.ArithmeticType(e.Token)
 	if !known {
-		return false
+		cg.output.WriteString("OAK_UNSUPPORTED_COMPLEMENT")
+		return
 	}
 	cg.output.WriteString(fmt.Sprintf("((%s)~((%s)( ", recorded, recorded))
 	cg.emitExpressionFragment(e.Right, tc)
 	cg.output.WriteString(" )))")
-	return true
 }

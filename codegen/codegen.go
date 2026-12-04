@@ -5270,13 +5270,12 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
 		// unary ^ does not exist. It is applied at the type the checker
-		// recorded for it, whatever type C gives its operand
+		// recorded for it, whatever type C gives its operand, and without
+		// a record the emission fails closed, as a shift's does
 		// (emitComplement).
 		if operator == "^" {
-			if cg.emitComplement(e, tc) {
-				return
-			}
-			operator = "~"
+			cg.emitComplement(e, tc)
+			return
 		}
 		cg.output.WriteString(operator)
 		cg.output.WriteString("( ")

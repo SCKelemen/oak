@@ -393,3 +393,38 @@ func TestAComplementCountsForTheTwoCastsItIs(t *testing.T) {
 		}
 	}
 }
+
+// TestAComplementWithoutARecordIsNotGuessed holds the other side of the
+// rule: where the checker recorded no type for a complement, the emitter
+// does not apply C's `~` at the type C gives the operand. The checker
+// records one for every complement it accepts, so the token of a checked
+// complement is moved here, where its record is not found.
+func TestAComplementWithoutARecordIsNotGuessed(t *testing.T) {
+	const source = "f: (c: Bool, n: u32, m: u32): u64 = ^(c ? n | m)\nmain: (): i32 = 0\n"
+	p := parser.New(scanner.New(source))
+	program := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parser errors: %v", p.Errors())
+	}
+	checker := typechecker.New(object.NewEnvironment())
+	checker.CheckProgram(program)
+	if errs := checker.Errors(); len(errs) != 0 {
+		t.Fatalf("the checker rejects the program: %v", errs)
+	}
+	complement, isPrefix := program.Statements[0].(*ast.FunctionStatement).Body.(*ast.PrefixExpression)
+	if !isPrefix {
+		t.Fatalf("the body of f is a %T, want the complement", program.Statements[0].(*ast.FunctionStatement).Body)
+	}
+	if _, known := checker.ArithmeticType(complement.Token); !known {
+		t.Fatal("the checker recorded no type for the complement it accepted")
+	}
+	complement.Token.Line += 1000
+	code, err := New("main", checker).Generate(lowering.LowerProgram(program, checker), checker)
+	if err != nil {
+		t.Fatalf("the generator refuses the program: %v", err)
+	}
+	body := functionBody(t, code, "f")
+	if name := FailClosedName(body); name != "OAK_UNSUPPORTED_COMPLEMENT" || strings.Contains(body, "~") {
+		t.Errorf("a complement without a record is written\n  %s\nwant the name the C compiler stops on, and no `~`", body)
+	}
+}
