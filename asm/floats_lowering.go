@@ -506,12 +506,6 @@ func (lo *oakLowering) floatConversionTrapping(target, source string, operand as
 		}
 		converted = floatTerm(op, targetBits, value)
 	case srcFloat:
-		if targetBits < 32 && lo.nans == nil {
-			// The asm verifier's machine side does not model the narrow
-			// saturation (docs/spec/94-assembler.md); the theorem decider
-			// takes it (floatToInteger).
-			return nil, fmt.Sprintf("conversion of a float to %s (the narrow saturation is not modeled)", target), false
-		}
 		value, reason, ok := lo.lower(operand, srcFloatWidth)
 		if !ok {
 			return nil, reason, false

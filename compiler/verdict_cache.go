@@ -79,7 +79,11 @@ const (
 	// 28: the Oak side writes a vector store through a derived span to the
 	// root span at start + i (asm simdStore). A verdict stored before
 	// logged the write at i; none is read.
-	verdictCacheNamespace     = "verdict-cache-28-vector-store-root"
+	//
+	// 29: the Oak side lowers a float converted to an 8- or 16-bit
+	// integer (asm floatConversionTrapping). A verdict stored before is
+	// the trusted one for every such body; none is read.
+	verdictCacheNamespace     = "verdict-cache-29-narrow-float-conversion"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

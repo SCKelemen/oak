@@ -2666,8 +2666,39 @@ native `total` — the accumulator in `d8`/`fs0`, the counter in
 mismatch and the swapped `v[i] + acc` evidence only (another
 application of `fadd`, which the witnesses cannot tell apart:
 `asm/float_loop_test.go`). What stays trusted: the rounding intrinsics
-(`floor`, `ceil`, `trunc`, `round`), a float converted to `u8` or `u16`
-(the narrow saturation), and a loop body that stores (`fill_f64`).
+(`floor`, `ceil`, `trunc`, `round`, `round_even`) and a loop body that
+stores (`fill_f64`). A float converted to a narrow integer was trusted
+until 2026-12-03 (below).
+
+**A float converted to a narrow integer (2026-12-03;
+`asm/floats_lowering.go`).** `fcvtzs` and `fcvtzu` saturate at the width
+of their result, 32 or 64 bits, so a conversion to `u8`, `i8`, `u16` or
+`i16` is the 32-bit conversion, in which every value of the target's
+range is exact, and then one more step. The saturating rows and the
+constructor clamp the 32-bit result to the target's range. The `trunc`
+rows trap on NaN and outside the target's open interval and keep the low
+bits. The Oak side stated both (`floatToInteger`, `truncRangeTrap`) for
+the theorem decider and declined them for the verifier, with the reason
+`the narrow saturation is not modeled`, from the day floats came to the
+lane, when the machine side had no reading of the clamp. It has had one
+since: the clamp is `cmp` and `csel` over the conversion's term and the
+narrowing is `and` or a sign extension, each an instruction the verifier
+reads everywhere else. So the sixteen bodies (two operations, four
+targets, two sources) were trusted although no instruction in them is
+without a model. The Oak side lowers them now.
+
+On the AArch64 lane all sixteen are proven: the saturating rows by the
+same term on both sides or at the bit level, the `trunc` rows with their
+trap domain. On the RV64 lane the `trunc` rows are proven and the
+saturating rows agree on every witness and are labeled evidence (the
+bit-level decision passes its node budget), where they were trusted. A
+body that clamps at another bound, clamps with the other signedness,
+converts with the other signedness, leaves a clamp out or narrows to
+another width is a mismatch with the input that shows it. A `trunc` body
+without its range check is not proven and its verdict says the trap
+domain is not, as for the 32-bit conversion
+(`asm/narrow_float_conversion_test.go`). The verdict cache's namespace
+moved (29): a stored verdict for such a body is the trusted one.
 
 **Mixed-width float operands (2026-12-01; `asm/floats_lowering.go`
 `lowerFloatOperands`, `nativegen` `floatWidens`).** An operator or a float
