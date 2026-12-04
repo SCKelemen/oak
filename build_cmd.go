@@ -493,9 +493,13 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	if o.output != "" || !fromPattern || emitC {
 		planned = append(planned, program...)
 	}
+	// Each path is asked about once, before the first write after it
+	// joined the list: the answer does not change while the build writes
+	// paths that are none of its inputs.
+	asked := 0
 	allowed := func() bool {
-		for _, out := range planned {
-			if err := read.Check(out); err != nil {
+		for ; asked < len(planned); asked++ {
+			if err := read.Check(planned[asked]); err != nil {
 				fmt.Fprintln(stderr, err)
 				return false
 			}
