@@ -96,6 +96,7 @@ var failClosedNames = map[string]refusalPlace{
 	"OAK_UNSUPPORTED_ARRAY_EQUALITY_POSITION":          {1, notReached, "a container type that only inference names is placed ahead of the bodies"},
 	"OAK_UNSUPPORTED_ARRAY_TYPE_POSITION":              {1, notReached, "a container type that only inference names is placed ahead of the bodies"},
 	"OAK_UNSUPPORTED_BORROW_SOURCE":                    {2, refusedFirst, "the checker and the borrow checker, for every command (OAK-T0000, OAK-B0000)"},
+	"OAK_UNSUPPORTED_COMPLEMENT":                       {1, notReached, "the checker records the type of every complement it accepts"},
 	"OAK_UNSUPPORTED_CONVERSION":                       {3, notReached, "the conversion's name comes from the checker's table"},
 	"OAK_UNSUPPORTED_C_CALL":                           {2, refusedFirst, "OAK-F0103, OAK-F0106, and the checker's refusal of an unknown member of c (OAK-T0000)"},
 	"OAK_UNSUPPORTED_C_TYPE":                           {2, refusedFirst, "the checker, for every command: an unknown member of c (OAK-T0000)"},
