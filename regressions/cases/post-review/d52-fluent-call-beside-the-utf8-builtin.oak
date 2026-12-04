@@ -1,0 +1,36 @@
+// A program that names is_valid_utf8 loads the standard library's utf8
+// (docs/spec/70-strings.md section 8, docs/spec/83-modules.md section 9),
+// and with a library package loaded a fluent builder call resolves to the
+// package that owns it and names that package's import: without
+// import("strings") the call is OAK-M0118, at the name after the dot, in
+// a file given alone as in a file of a directory. The same call without
+// the builtin is the flat function of import(std) and builds. Whether the
+// builtin should load a package for the program's sugar is not settled
+// (83-modules.md section 9); what is held here is that a file and its
+// directory are told one thing, and the answer is the one that refuses.
+// Found after the review, by a sweep of every file of the tree: a file
+// that imports no package by path was compiled against the flat prelude
+// alone, so `oak vet`, `oak build`, `oak run` and `oak prove` accepted
+// this file and the built program returned 42, while the directory that
+// holds only it was refused.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/r01-fluent-call-beside-the-utf8-builtin.oak
+// frontend: reject OAK-M0118
+import(std)
+
+main: (): i32 {
+  input: [2]u8
+  input[0] = u8(104)
+  input[1] = u8(105)
+  bytes: []u8 = view(&input)
+  assert(is_valid_utf8(bytes))
+  output: [16]u8
+  written: u32 = 0
+  true ? {
+    destination: [*]u8 = span(&output)
+    builder: TextBuilder = text_builder().append_u64(destination, u64(42))
+    written = text_result_value(builder.finish_text())
+  }
+  written == u32(2) ? 42 | 1
+}

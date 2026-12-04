@@ -98,7 +98,13 @@ const (
 	// path is read whole before it is split. No verdict of the library
 	// moved, but a verdict's text names the forms the terms took; none
 	// stored before is read.
-	verdictCacheNamespace     = "verdict-cache-32-joined-return-flag"
+	//
+	// 33: a record handed on to a callee holds, where the payloads of a
+	// union's variants share an offset, the leaf the tag selects (asm
+	// leafBytes), and a range inside a leaf is read (asm recordBytes). A
+	// verdict stored before is the trusted one for such a body; none is
+	// read.
+	verdictCacheNamespace     = "verdict-cache-33-shared-offset-leaves"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

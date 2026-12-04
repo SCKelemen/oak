@@ -298,6 +298,7 @@ cases/post-review/d50-type-name-as-an-argument.oak	refused-oak	-	-
 cases/post-review/d50-type-name-on-a-line-of-its-own.oak	refused-oak	-	-
 cases/post-review/d50-type-of-a-body-that-nothing-names.oak	built	42	e3b0c44298
 cases/post-review/d50-value-name-where-a-type-is-written.oak	refused-oak	-	-
+cases/post-review/d52-fluent-call-beside-the-utf8-builtin.oak	refused-oak	-	-
 cases/post-review/d52-generic-package-as-the-root.oak	refused-oak	-	-
 cases/post-review/d52-nested-module-declared-twice.oak	refused-oak	-	-
 cases/post-review/d52-nested-module-declares-a-type-the-root-uses.oak	built	42	e3b0c44298

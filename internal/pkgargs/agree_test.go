@@ -68,6 +68,11 @@ func TestFileAndItsDirectoryAgree(t *testing.T) {
 		{name: "steady entry that names no function", files: map[string]string{"oak.mod": manifest + "steady example.org/agree/p nosuch\n", "p/main.oak": "main: (): i32 = 42\n"}, code: compiler.CodeManifest, line: 3, column: 1, file: "oak.mod"},
 		{name: "steady entry of the file's package", files: map[string]string{"oak.mod": manifest + "steady example.org/agree/p work\n", "p/main.oak": "work: (): u32 = u32(42)\nmain: (): i32 = i32_bits_u32(work())\n"}},
 		{name: "strict profile above a loop without a bound", files: map[string]string{"oak.mod": manifest + "profile strict\n", "p/main.oak": "count: (n: u32): u32 {\n  i: u32 = n\n  while i != u32(0) {\n    i = i - u32(1)\n  }\n  i\n}\n\nmain: (): i32 = i32_bits_u32(count(u32(3))) + 42\n"}, code: "OAK-D0103", line: 3, column: 3},
+		// The loader resolves every requirement of the manifest before it
+		// looks at what the file imports. A file that imports nothing, in a
+		// project whose dependencies are not fetched, was checked alone;
+		// it is refused at the requirement now, as its directory is.
+		{name: "requirement the build cannot locate", files: map[string]string{"oak.mod": manifest + "require example.org/absent v1.0.0\n", "p/main.oak": "main: (): i32 = 42\n"}, code: compiler.CodeManifest, line: 3, column: 1, file: "oak.mod"},
 		// The file said "typecheck failed" where the directory says
 		// "modules failed", for one code at one place.
 		{name: "function under the name of a primitive type", files: map[string]string{"p/main.oak": "u8: (a: u32): u32 = a\n\nmain: (): i32 = 42\n"}, code: "OAK-T1003", line: 1, column: 1},
