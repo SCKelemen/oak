@@ -8827,7 +8827,8 @@ Ninety build, proven, in seven minutes and 3.2 GB: the decisions of the
 stores' values, one for each store over the stores before it, are what
 is left, and they are not bounded as a whole. The allowance of the path
 walks (`trapWorkLimit`) still counts the nodes it is handed and not the
-ones it builds.
+ones it builds. On the standard library no verdict moved and the object
+is the same bytes. The verdict cache's namespace moved (32).
 
 **The verified profile (2026-09-14).** `oak build --verified` holds a
 program to the verified native profile: every body the program reaches is
