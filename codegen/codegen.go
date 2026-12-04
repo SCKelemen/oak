@@ -2573,6 +2573,18 @@ func (cg *CodeGenerator) classifyContainer(typeExpr ast.Expression) localContain
 		if t.Value == "string" {
 			return localContainer{kind: containerString}
 		}
+		// A name the checker reads as a builtin type is that type where a
+		// type is written, whatever the program declares under it
+		// (docs/spec/20-types.md section 11.0c), and a builtin scalar is
+		// no container. Asked for a declaration of the name first, a
+		// local annotated `u64` beside `u64: type = u8 where value > 5`
+		// was classed as the refinement, and the name a match bound to it
+		// was declared with the refinement's C type: a byte for a value
+		// of 64 bits, on every lane, where both provers decide the value
+		// (requests note, D70).
+		if typechecker.BuiltinType(t.Value) {
+			return localContainer{kind: containerUnknown}
+		}
 		if _, isADT := cg.adtTypes[t.Value]; isADT {
 			return localContainer{kind: containerADT, adtName: t.Value}
 		}
