@@ -3920,7 +3920,11 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
 	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
+	// The call is the builtin's under its plain name too: the callee was
+	// the name applied to a type when the binding was reset, and every
+	// stage behind the checker reads the binding and not the spelling.
 	expr.Function = &ast.Identifier{Token: callee.Token, Value: name}
+	expr.CheckedBinding = ast.CallIntrinsic
 	return &ArrayType{Length: -1, IsSlice: name == "view_as", IsSpan: name == "span_as", ElementType: prim}
 }
 
