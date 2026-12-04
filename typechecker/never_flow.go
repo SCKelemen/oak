@@ -80,6 +80,17 @@ func (tc *TypeChecker) noteNeverFlowInto(expr ast.Expression, into Type) {
 	}
 }
 
+// noteNeverArgument records the flow of an argument of type never into
+// the type of its parameter, where the argument was not checked against
+// that type as it is now known: the argument of a method, which is
+// checked alone, and the argument of a generic function, whose parameter
+// is known once the whole call has bound the function's type parameters.
+func (tc *TypeChecker) noteNeverArgument(arg ast.Expression, argType, parameter Type) {
+	if _, never := argType.(*NeverType); never && parameter != nil {
+		tc.noteNeverFlowInto(arg, parameter)
+	}
+}
+
 // checkedNever reports whether the checker gave an expression the type
 // never.
 func (tc *TypeChecker) checkedNever(expr ast.Expression) bool {

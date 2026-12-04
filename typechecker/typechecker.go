@@ -3750,6 +3750,11 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// unified first; ordinary Oak assignability remains the fallback for concrete
 	// types (for example, numeric widening).
 	argTypes := make([]Type, len(expr.Arguments))
+	// parameterTypes are the types the arguments are held to, as the
+	// function declares them: an argument that does not return stands
+	// where a value of that type would, under what the whole call binds
+	// (never_flow.go).
+	parameterTypes := make([]Type, len(expr.Arguments))
 	bindings := make(Substitution)
 	unifier := NewUnifier()
 	validCall := !tc.hasErrorsSince(beforeCall)
@@ -3785,6 +3790,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		} else {
 			parameterType = fnType.Parameters[pos]
 		}
+		parameterTypes[i] = parameterType
 		expectedType := bindings.Apply(parameterType)
 		argType, held := tc.receiverType(arg, expectedType)
 		if !held {
@@ -3860,6 +3866,12 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	// use only after the entire call, including constraints, succeeds.
 	if validCall {
 		tc.stageMonomorphicBindings(bindings)
+	}
+
+	for i, arg := range expr.Arguments {
+		if parameterTypes[i] != nil {
+			tc.noteNeverArgument(arg, argTypes[i], bindings.Apply(parameterTypes[i]))
+		}
 	}
 
 	result = bindings.Apply(fnType.ReturnType)
@@ -4842,6 +4854,9 @@ func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName strin
 		if !tc.isAssignable(argType, expectedType) {
 			tc.addCodedError(arg, CodeTypeMismatch, "method %s argument %d: expected %s, got %s", methodName, i+1, expectedType, argType)
 		}
+		// The argument was checked against nothing: one that does not
+		// return stands where the parameter's value would (never_flow.go).
+		tc.noteNeverArgument(arg, argType, expectedType)
 	}
 
 	if len(tc.globalIndexNames) > 0 {

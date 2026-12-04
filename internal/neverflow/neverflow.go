@@ -393,6 +393,9 @@ func Passes() []Program {
 			{"generic-argument", "the argument of a generic function, which no declared type expects",
 				stop + "keep[X]: (v: X, k: u32): u32 = k\n",
 				"f: (k: u32): u32", []string{"k > 100 ? { x: " + T + " = stop(); keep(x, k) } | keep(" + V("k") + ", k)"}, "f(42)"},
+			{"generic-parameter", "the argument of a generic function, for a parameter whose type the whole call binds",
+				stop + "Wrapped[X]: type = | Inside: X | Empty\nunwrap[X]: (o: Wrapped[X], v: X): X = o ? .Inside(w) => w | .Empty => v\n",
+				"f: (k: u32): u32", []string{"k > 100 ? " + R("unwrap(stop(), "+V("k")+")") + " | " + R("unwrap(.Empty, "+V("k")+")")}, "f(42)"},
 			// A match that no position types: the arm that makes no value
 			// stands where the other arms give the match its type.
 			{"untyped-declaration", "an arm of a conditional that is the value of a binding without an annotation",

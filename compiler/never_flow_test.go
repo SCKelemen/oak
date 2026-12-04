@@ -131,6 +131,37 @@ func TestAValueOfTypeNeverIsWrittenWithTheTrapAndTheZeroOfItsPosition(t *testing
 		}
 	}
 	t.Logf("held: %v", held)
+
+	// The record is the checker's and the form the backend's, with every
+	// pass between them: each program of the passes list carries the trap
+	// where its value would stand. Two rows have no expression of type
+	// never left to write as a value: the helper whose body is a match of
+	// arms that are all ruled out is expanded into a declaration, whose
+	// arms the lowering assigns, and a conditional whose value is
+	// discarded is written as statements.
+	written := 0
+	for _, p := range neverflow.Passes() {
+		emitted, err := emitsOrRefuses(New().WithSource(p.Name+".oak", p.Source))
+		if err != nil {
+			continue
+		}
+		carries := strings.Contains(emitted, neverTrapEmitted)
+		switch p.Place {
+		case "inlined-body", "discarded-arm":
+			if carries {
+				t.Errorf("%s: the emitted C carries the trap, and the row is listed as one that has no value to write", p.Name)
+			}
+		default:
+			if !carries {
+				t.Errorf("%s: the emitted C does not carry %q:\n%s", p.Name, neverTrapEmitted, emittedFunction(t, emitted, "f"))
+				continue
+			}
+			written++
+		}
+	}
+	if written == 0 {
+		t.Error("no program of the passes list carries the trap")
+	}
 }
 
 // TestTheCarrierOfAValueOfTypeNeverIsDeclaredWhereTheCNamesIt holds the
