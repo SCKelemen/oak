@@ -580,13 +580,15 @@ func TestACallMeansWhatTheCheckerBoundIt(t *testing.T) {
 
 // calleeAudit counts, in the tree a build hands the emitter, the calls
 // whose callee is a name, by what the checker bound them to. A call no
-// checker bound is counted under its callee.
+// checker bound is counted under its callee: among the calls the checker
+// typed, or among those it recorded no type for.
 type calleeAudit struct {
 	bound      map[string]int
 	unresolved map[string]int
+	untyped    map[string]int
 }
 
-func auditCallees(program *ast.Program, audit *calleeAudit) {
+func auditCallees(program *ast.Program, tc *typechecker.TypeChecker, audit *calleeAudit) {
 	walkSyntax(reflect.ValueOf(program), func(node any) bool {
 		if fn, isFunction := node.(*ast.FunctionStatement); isFunction && len(fn.TypeParams) != 0 {
 			// The declaration of a template, which a body keeps beside
@@ -603,7 +605,15 @@ func auditCallees(program *ast.Program, audit *calleeAudit) {
 		}
 		audit.bound[calleeBindingNames[call.CheckedBinding]]++
 		if call.CheckedBinding == ast.CallUnresolved {
-			audit.unresolved[ast.SourceSpelling(callee.Value)]++
+			typed := tc.Env().CheckedExpressionType(call) != nil
+			if tok, positioned := ast.ExpressionToken(call); positioned && !typed {
+				_, typed = tc.ExpressionTypeAt(tok)
+			}
+			if typed {
+				audit.unresolved[ast.SourceSpelling(callee.Value)]++
+			} else {
+				audit.untyped[ast.SourceSpelling(callee.Value)]++
+			}
 		}
 		return true
 	})
@@ -624,20 +634,24 @@ func builtinSpelling(name string) bool {
 // imports the whole library, as a build does, and reads every call whose
 // callee is a name.
 //
-// A call without a binding is one a pass wrote behind the checker. One
-// pass does: the rewrite of an operator the program binds to a function
-// writes a call of that function (compiler/operators.go), which the
-// emitter reads as a call of a declaration. No call without a binding is
-// spelled like a builtin: the emitter would write it as a call of a name
-// in scope, which is how a builtin's call was lost before the checker's
-// rewrites of a layout query and of a reinterpretation carried their
-// binding.
+// A call without a binding is one of two. A pass wrote it behind the
+// checker: one pass does, the rewrite of an operator the program binds to
+// a function, which writes a call of that function
+// (compiler/operators.go) that the emitter reads as a call of a
+// declaration. Or the checker did not type it: it types no arm of a match
+// that its narrowing rules out or that earlier arms cover, and the arm is
+// still handed to the emitter, which reads a call in it by its spelling
+// (codegen.untypedBuiltin). No call the checker typed is without a
+// binding and spelled like a builtin: the emitter would read it by a
+// spelling where the checker had a scope, which is how a builtin's call
+// was lost before the checker's rewrites of a layout query and of a
+// reinterpretation carried their binding.
 func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 	cases, err := regressions.LoadCases(libraryMarkCorpus)
 	if err != nil {
 		t.Fatal(err)
 	}
-	audit := &calleeAudit{bound: map[string]int{}, unresolved: map[string]int{}}
+	audit := &calleeAudit{bound: map[string]int{}, unresolved: map[string]int{}, untyped: map[string]int{}}
 	programs, refused := 0, 0
 	lower := func(comp Compilation) bool {
 		comp.options.InlineHelpers = true
@@ -645,7 +659,7 @@ func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 		if err != nil {
 			return false
 		}
-		auditCallees(lowered.Root, audit)
+		auditCallees(lowered.Root, lowered.Model.TypeChecker, audit)
 		return true
 	}
 	for _, c := range cases {
@@ -668,13 +682,67 @@ func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 	}
 	for name, count := range audit.unresolved {
 		if builtinSpelling(name) {
-			t.Errorf("%d calls of %s reach the emitter without a binding, and the name is a builtin's: the emitter reads such a call as a call of a declaration of the program", count, name)
+			t.Errorf("%d calls of %s that the checker typed reach the emitter without a binding, and the name is a builtin's: the emitter reads such a call by its spelling", count, name)
 		}
 	}
 	if audit.bound["intrinsic"] == 0 || audit.bound["package"] == 0 || audit.bound["value"] == 0 {
 		t.Errorf("the corpus and the library hold no call of some binding: %v", audit.bound)
 	}
-	t.Logf("%d programs of the corpus (%d not lowered) and the library: calls by binding %v; without a binding, by callee: %v", programs, refused, audit.bound, audit.unresolved)
+	t.Logf("%d programs of the corpus (%d not lowered) and the library: calls by binding %v; typed and without a binding, by callee: %v; not typed, by callee: %v",
+		programs, refused, audit.bound, audit.unresolved, audit.untyped)
+}
+
+// The checker types no arm of a match that its narrowing rules out
+// (OAK-T0203) or that earlier arms cover (OAK-T0202): the arm is accepted,
+// with a warning, and nothing in it has a type or a binding. It is still
+// part of the program a build is handed, and is written as code that
+// never runs. A builtin's call in such an arm builds, as it did: the
+// emitter reads a call the checker did not type by its spelling
+// (codegen/callee.go). Read by the binding alone, `u32(0)` there was a
+// call of a declaration, written as a call of the name, and every build
+// of a program `oak vet` accepts stopped in the C compiler; the sweep of
+// the tree's emitted C found it in two programs.
+func TestACallInAnArmTheCheckerDoesNotTypeIsBuilt(t *testing.T) {
+	for _, c := range []struct{ name, source string }{
+		{"a constructor in an arm the narrowing rules out",
+			"Opt: type = None | Some: u32\nf: (o: Opt): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => u32(0)) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
+		{"a length and a conversion in an arm the narrowing rules out",
+			"Opt: type = None | Some: u32\nf: (o: Opt, v: [4]u8): u32 = o ? .Some(k) => (o ? .Some(j) => j + 2 | .None => len(v) + u32_trunc_u64(u64(k))) | .None => u32(7)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40), [1, 2, 3, 4])))\n"},
+		{"a constructor in an arm that earlier arms cover",
+			"Opt: type = None | Some: u32\nf: (o: Opt): u32 = o ? .Some(k) => k + 2 | .None => u32(7) | .None => u32(0)\nmain: (): i32 = i32(u8_trunc_u32(f(.Some(40))))\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			comp := calleeCompilation(t.TempDir(), c.source)
+			vetted, err := comp.WithCodegenChecks().SemanticModel().Get()
+			if err != nil {
+				t.Fatalf("`oak vet` refuses the program: %v", err)
+			}
+			// The arm is one the checker did not type: a call in it has
+			// no binding.
+			unbound := 0
+			walkSyntax(reflect.ValueOf(vetted.Tree.Root), func(node any) bool {
+				if call, isCall := node.(*ast.InvocationExpression); isCall && call.CheckedBinding == ast.CallUnresolved {
+					if _, named := call.Function.(*ast.Identifier); named {
+						unbound++
+					}
+				}
+				return true
+			})
+			if unbound == 0 {
+				t.Fatal("every call of the program has a binding: the case no longer has an arm the checker does not type, and shows nothing")
+			}
+			emitted, err := comp.EmitC().Get()
+			if err != nil {
+				t.Fatalf("the code generator refuses the program: %v", err)
+			}
+			if name := codegen.FailClosedName(emitted); name != "" {
+				t.Fatalf("the emitted C holds %s", name)
+			}
+			if _, code, abnormal := buildAndRunFrom(t, "untyped_arm", comp); abnormal || code != 42 {
+				t.Fatalf("the built program exits (%d, %v), want 42", code, abnormal)
+			}
+		})
+	}
 }
 
 // typeFacts is what the compiler says of one row of the second table of
