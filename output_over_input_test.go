@@ -104,7 +104,8 @@ FuzzExport: (data: []u8): () {
 var overInputs = []string{"over/p.oak", "over/util/u.oak", "over/oak.mod"}
 
 // outputRow is one path a command writes. X in args is the path under
-// test.
+// test. A row that the Oak assembler links names its target, so that the
+// table is the same on every host.
 type outputRow struct {
 	// name names the row; flags lists the flags of the live command tree
 	// whose value is the path, as "oak build --output"
@@ -147,7 +148,7 @@ var outputRows = []outputRow{
 	{name: "build --metal", flags: []string{"oak build --metal"},
 		args: []string{"build", "--emit-c", "--metal", outputX, "-o", "out.c", "."}, cwd: "over", src: "p.oak", inputs: overInputs, label: "--metal", refused: 1},
 	{name: "build --link oak -o", flags: []string{"oak build --output"},
-		args: []string{"build", "--link", "oak", "-o", outputX, "t.oak"}, cwd: "tiny", src: "t.oak", inputs: []string{"tiny/t.oak"}, label: "-o", refused: 1},
+		args: []string{"build", "--target", "darwin/arm64", "--link", "oak", "-o", outputX, "t.oak"}, cwd: "tiny", src: "t.oak", inputs: []string{"tiny/t.oak"}, label: "-o", refused: 1},
 	{name: "build --link oak -o, an object", flags: []string{"oak build --output"},
 		args: []string{"build", "--target", "freestanding/arm64", "--link", "oak", "-o", outputX, "t.oak"}, cwd: "tiny", src: "t.oak", inputs: []string{"tiny/t.oak"}, label: "-o", refused: 1},
 	{name: "build --target core/wasm32 -o", flags: []string{"oak build --output"},
@@ -522,7 +523,7 @@ var outputCases = []outputCase{
 			return os.WriteFile(filepath.Join(root, "over/over.c"), []byte("int x;\n"), 0o644)
 		}, inputs: overInputs},
 	{name: "build --link oak -o name.o is written as name, a source",
-		args: []string{"build", "--link", "oak", "-o", "t.oak.o", "t.oak"}, cwd: "tiny",
+		args: []string{"build", "--target", "darwin/arm64", "--link", "oak", "-o", "t.oak.o", "t.oak"}, cwd: "tiny",
 		refused: 1, line: "the executable t.oak of -o t.oak.o is a source file this command reads; nothing is written", inputs: []string{"tiny/t.oak"}},
 	{name: "build --link oak-image -o name is written as name.elf, a source",
 		args: []string{"build", "--target", "freestanding/arm64", "--link", "oak-image", "-o", "x", "x.elf"}, cwd: "tiny",
