@@ -1010,6 +1010,68 @@ Tri[A, B, C]: type =
 	}
 }
 
+// TestMovedPayloadOfADeclarationInAPackage: the order of a payload is
+// asked by the declaration's name, and a declaration of a nested module
+// or of an imported package has another name than the one its results
+// spell. Each gives the checker's value on the interpreter, the C
+// backend and the native backend; a build that laid the instance out in
+// the declaration's order gave 44.
+func TestMovedPayloadOfADeclarationInAPackage(t *testing.T) {
+	const manifest = "module example.com/moved\noak 0.1.0\n"
+	const use = `mine: (r: %[1]sRel[u8, i64]): i64 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  r: %[1]sRel[u8, i64] = .Swap(300)
+  z: %[1]sRel[i64, u8] = .Swap(200)
+  w: i64 = z ?
+    | .Both(b) => i64(b)
+    | .Swap(s) => i64(s)
+  q: %[1]sRel[u16, u32] = .Swap(65536)
+  %[1]sget(r) == 300 && mine(r) == 300 && w == 200 && %[1]sfirst[u16, u32](q) == u32(65536) ? 30 | 44
+}
+
+main: (): i32 = probe()
+`
+	const declarations = `%[1]spub Rel[A, B]: type =
+%[1]s  | Both: B => Rel[A, B]
+%[1]s  | Swap: A => Rel[B, A]
+
+%[1]spub get: (r: Rel[u8, i64]): i64 = r ?
+%[1]s  | .Both(b) => b
+%[1]s  | .Swap(s) => s
+
+%[1]spub first[X, Y]: (r: Rel[X, Y]): Y = r ?
+%[1]s  | .Both(b) => b
+%[1]s  | .Swap(s) => s
+`
+	cases := []struct {
+		name    string
+		files   map[string]string
+		program string // the directory of the program, below the module's
+	}{
+		{"a nested module", map[string]string{
+			"oak.mod":  manifest,
+			"main.oak": "module m {\n" + fmt.Sprintf(declarations, "  ") + "}\n\n" + fmt.Sprintf(use, "m."),
+		}, ""},
+		{"an imported package", map[string]string{
+			"oak.mod":      manifest,
+			"rel/rel.oak":  "package rel\n\n" + fmt.Sprintf(declarations, ""),
+			"app/main.oak": "package main\n\nimport(\"example.com/moved/rel\")\n\n" + fmt.Sprintf(use, "rel."),
+		}, "app"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			name := "moved_in_" + strings.NewReplacer(" ", "_").Replace(c.name)
+			checkOnEveryLane(t, name, func() Compilation {
+				return New().WithPackageDir(filepath.Join(writeModule(t, c.files), c.program))
+			}, 30, false)
+		})
+	}
+}
+
 // TestLayoutOfAMovedPayloadIsOneForEveryReader: the size of an instance
 // whose result moves a parameter is the size of the declaration every
 // stage is handed, for the layout builtins a program asks, for the
