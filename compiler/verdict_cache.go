@@ -92,7 +92,13 @@ const (
 	// the tag domain of a parameter (asm recordTagDomains). The mark is a
 	// function of the key, and a verdict stored before judged the unit at
 	// the excluded tag too; none is read.
-	verdictCacheNamespace     = "verdict-cache-31-excluded-variant"
+	//
+	// 33: a record handed on to a callee holds, where the payloads of a
+	// union's variants share an offset, the leaf the tag selects (asm
+	// leafBytes), and a range inside a leaf is read (asm recordBytes). A
+	// verdict stored before is the trusted one for such a body; none is
+	// read. (32 is the flag of a joined return's.)
+	verdictCacheNamespace     = "verdict-cache-33-shared-offset-leaves"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
