@@ -20,10 +20,14 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/prove"
 )
 
-func certificateRung(model *compiler.SemanticModel, results []prove.Result, run bool, cnfDir string, conflicts int, stdout io.Writer) []prove.Result {
+// read is what the command read: the file of each theorem's clauses under
+// --cnf is held to it before it is written (internal/outpath), and a
+// refusal ends the rung with the rows as they stand.
+func certificateRung(model *compiler.SemanticModel, results []prove.Result, run bool, cnfDir string, read *outpath.Inputs, conflicts int, stdout io.Writer) ([]prove.Result, *outpath.Refusal) {
 	// The solver: the one written in Oak (prove/solver/sat.oak) behind the
 	// clause engine written in Oak (prove/solver/cnf.oak), unless
 	// OAK_SAT_SOLVER names an external one, which then takes the Go clause
@@ -64,7 +68,12 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 			continue // not a bit-level obligation; the rung has nothing to say
 		}
 		if cnfDir != "" && cnf.Text != "" {
-			if err := os.WriteFile(filepath.Join(cnfDir, r.Name+".cnf"), []byte(cnf.Text), 0o644); err != nil {
+			file := filepath.Join(cnfDir, r.Name+".cnf")
+			var refusal *outpath.Refusal
+			if errors.As(read.Check(outpath.Derived("the clauses", file, "--cnf "+cnfDir)), &refusal) {
+				return results, refusal
+			}
+			if err := os.WriteFile(file, []byte(cnf.Text), 0o644); err != nil {
 				fmt.Fprintf(stdout, "oak prove: --cnf %s: %v\n", r.Name, err)
 			}
 		}
@@ -166,7 +175,7 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 	for _, i := range sourceChecked {
 		results[i].Detail += "; scalar source translation checked"
 	}
-	return results
+	return results, nil
 }
 
 // Check equivalence at every input before accepting the ordinary SAT result.

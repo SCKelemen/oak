@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/prove"
 	"github.com/SCKelemen/oak/prove/explore"
@@ -240,6 +241,20 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
 		return 2
 	}
+	// What the command read holds every path it writes
+	// (internal/outpath), and the paths that are known now are asked about
+	// before anything is written: the projection of --lean, and the file a
+	// debugging variable of the solver's shell names, which is opened for
+	// appending while the solver runs (runOakSolverWorkers). The files of
+	// --cnf are named after the theorems and asked about where they are
+	// written (certificateRung).
+	read := readOfTree(model.Tree)
+	for _, out := range []outpath.Output{outpath.Flag("--lean", *leanOut), outpath.Variable("OAK_SOLVER_DUMP", os.Getenv("OAK_SOLVER_DUMP"))} {
+		if err := read.Check(out); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
 	results, err := prove.TheoremsWith(model, *cases, (*solver == "oak" || *solver == "wasm"))
 	if err != nil {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
@@ -266,7 +281,12 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		// The certificate rung (prove_sat.go): the clauses of every
 		// bit-level obligation, a SAT solver when one is installed, and its
 		// certificate checked twice before a row changes.
-		results = certificateRung(model, results, *solver == "sat", *cnfDir, *conflicts, infoOut)
+		var refusal *outpath.Refusal
+		results, refusal = certificateRung(model, results, *solver == "sat", *cnfDir, read, *conflicts, infoOut)
+		if refusal != nil {
+			fmt.Fprintln(stderr, refusal)
+			return 2
+		}
 	}
 	if *solver == "oak" || *solver == "wasm" {
 		// The Oak solver (prove/solver/bdd.oak) decides the bit-level rung:
@@ -379,6 +399,10 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: lean: %v\n", err)
+			return 2
+		}
+		if err := read.Check(outpath.Flag("--lean", *leanOut)); err != nil {
+			fmt.Fprintln(stderr, err)
 			return 2
 		}
 		if err := os.WriteFile(*leanOut, []byte(text), 0o644); err != nil {
@@ -577,6 +601,13 @@ func selfProve(target string, o proveOptions, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
 		return 2
 	}
+	// The shell writes the projection of --lean, and this command names
+	// the path for it: the law file it read is not that path
+	// (internal/outpath). Asked before the solver is built or run.
+	if err := readOfTree(model.Tree).Check(outpath.Flag("--lean", o.lean)); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 	absolute, cleanup, err := snapshotLawSource(source)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
@@ -650,7 +681,7 @@ func selfProve(target string, o proveOptions, stdout, stderr io.Writer) int {
 			return 2
 		}
 		// Compare the shell's own decisions before any Lean promotion.
-		results = certificateRung(model, results, true, "", o.conflicts, io.Discard)
+		results, _ = certificateRung(model, results, true, "", nil, o.conflicts, io.Discard)
 		failed = !compareSelfProveRows(rows, results, report)
 		if o.lean != "" {
 			for _, r := range results {
