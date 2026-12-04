@@ -21,11 +21,15 @@ package metal
 //   - a value (a local, a parameter, a field): oak_id_<name>, the C
 //     backend's prefix and its spelling of the name (codegen.CSpelling,
 //     docs/spec/90-backend.md, "C identifier mangling");
-//   - the length of a buffer: the buffer's spelling and `__len`; the
-//     buffer of a record parameter's field: the parameter's spelling, `__`
-//     and the field's. No identifier of Oak holds `__`
-//     (docs/spec/83-modules.md section 7), so neither is the spelling of
-//     a value;
+//   - the length of a buffer: the buffer's spelling and `__len`; a scalar
+//     that crosses in another type: its spelling and `__in`; the buffer
+//     of a record parameter's field: the parameter's spelling, `__` and
+//     the field's. No identifier of Oak holds `__`
+//     (docs/spec/83-modules.md section 7), and the C spelling writes two
+//     underscores together only before the `U` of a character it escapes
+//     (`a_é` is `a__U0000e9`), which none of `len`, `in` and `oak_id_`
+//     begins with. So none of the three is the spelling of a value, and
+//     the two parts of a field's spelling are read apart in one way;
 //   - a record type, a kernel's function and a helper: oak_ty__,
 //     oak_kernel__ and oak_helper__ before the escaped name
 //     (modules.Escape, which is injective and writes no `__`).
