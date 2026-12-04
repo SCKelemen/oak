@@ -161,19 +161,12 @@ type Result struct {
 	Fault uint32
 }
 
-// ElementSize is the byte size of a kernel element or scalar type.
+// ElementSize is the byte size of a kernel element or scalar type in the
+// host's memory, which is what a launch hands the device: the layout
+// model's (metal.ElementSize). The emitted Metal reads an element at the
+// same size.
 func ElementSize(element string) (int, bool) {
-	switch element {
-	case "u8", "i8", "Bool":
-		return 1, true
-	case "u16", "i16":
-		return 2, true
-	case "u32", "i32", "f32":
-		return 4, true
-	case "u64", "i64":
-		return 8, true
-	}
-	return 0, false
+	return metal.ElementSize(element)
 }
 
 type bufferSpec struct {
