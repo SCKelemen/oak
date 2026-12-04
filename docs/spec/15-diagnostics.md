@@ -1301,10 +1301,19 @@ compiler's own failure.
 | accepted by `oak vet`; `OAK-T1101` in a build, under `optimizer failed` | accepted | An identity operator between a fixed-width zero or one and a machine-sized operand: `q := i32(0) + n` with `n: int`, `u32(0) + n` with `n: uint`, `u64(1) * n` with `n: uptr`, where `q` or the operator then stands where the fixed-width type is expected. The rewrite compared widths and left `q := n`. |
 | accepted by `oak vet`; `OAK-T0000` in a build, under `optimizer failed` | accepted | An identity operator whose other operand is a conditional that the zero or the one types, over arms of two types: `u32(0) + (c ? a \| b)` with `a: u8` and `b: u32`, or with a refined and a base name. The conditional is a `u32` because each arm is held to one (`20-types.md` §3.1); standing alone it is no value. |
 | `optimizer failed`, with the diagnostics of the checker | `OAK-I0001`, in the optimization phase | Any program that the check of the rewritten program refuses, or types otherwise than the first check (§13.2). No program of the tree reaches it. |
+| accepted by `oak vet`; `OAK-I0001` in a build, in the inlining phase ("the source inliner changed a type at the boundary of a call") | accepted | A call of a small helper with an integer literal for a parameter of a fixed-width type whose name the program also gives a refinement: `h(3)` for `h: (k: u8): u16` under `u8: type = u16 where value > 5`. The expansion wrote the literal as `u8(3)`, the construction of the refinement, where the parameter is the builtin `u8`. |
 
 An identity whose other operand is a conditional of integers is left as
 the program wrote it whatever its arms are, and so is one whose operand
 has another type than the operator's (`90-backend.md` §16a).
+
+One program changes its value and no diagnostic. An identity whose zero
+or one is the construction of a refinement that the program names like a
+builtin type, `x + u8(0)` under `u8: type = u16 where value > 5`, stops
+in a trap on every lane, as the language says of a construction outside
+its predicate (`20-types.md` §12). A build removed the operand by the
+spelling of its callee, and the built program had the value of `x`,
+where `oak prove --solver go` says that the body traps.
 
 ### 2026-12-04: a template declared in a body is read by no stage
 

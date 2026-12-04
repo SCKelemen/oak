@@ -3216,8 +3216,10 @@ position.
 **The rule.** A rewrite keeps the checked type of what it leaves: the part
 that stands where the whole stood has the type the checker gave the whole,
 and it has that type, and each of its parts its own, whatever stands
-around it. `oak vet` runs no rewrite. A rewrite that does not hold the
-rule makes a build read another program than the one `oak vet` accepted.
+around it. And what a rewrite removes does nothing: it is a constant by
+what the checker resolved it to, and not by how it is spelled. `oak vet`
+runs no rewrite. A rewrite that does not hold the rule makes a build read
+another program than the one `oak vet` accepted.
 
 The rewrites, with what each removes and what gave a type to what it
 keeps:
@@ -3252,6 +3254,24 @@ operator by its operand:
    position that accepts an integer may expect any wider one of its
    signedness.
 
+What an identity removes is a literal `true`, `false`, zero or one, or
+the builtin conversion of a zero or a one: a call the checker resolved to
+the conversion (`ast.CallIntrinsic`). A callee that is only spelled like
+a machine integer type is none. A program may name a refinement like a
+builtin type (`u8: type = u16 where value > 5`), and `u8(0)` is then the
+checked construction of the refinement, which traps outside its predicate
+(`20-types.md` §12): `x + u8(0)` stops the program on every lane, and
+until 2026-12-04 a build removed the operand and its trap. The other
+operand is kept once, whatever it does: a division that traps, a
+construction that traps, a call that writes.
+
+The inliner knows one conversion by its spelling: it writes an integer
+literal that stands for a parameter of a fixed-width type `P` as `P(a)`.
+Where the program names a refinement `P` it does not, and the literal
+initializes a temporary declared `P`: the checker reads the name as the
+builtin type where a type is written and `P(a)` as the construction of the
+refinement, so the conversion it would write is none.
+
 An identity that does not pass is left as the program wrote it. Nothing
 is written in its place: a conversion around the operand (`u64(5)` for
 the 5 of `u64(0) + 5`) would be a node the first checker never read, and
@@ -3276,7 +3296,9 @@ identity and each way the inliner binds a parameter or seats a tail, an
 operator over an operand that its position types, that has a type of its
 own, or that has a type of its own which is not the operator's, at every
 integer type, at Bool and at the floats, in every position an operator
-stands in. `TestNoRowOfTheRewriteTableReachesTheOptimizersFailure` holds
+stands in; an operand that stops the program or writes, which an
+identity keeps once; and a removed operand that is spelled like a
+conversion and is the construction of a refinement. `TestNoRowOfTheRewriteTableReachesTheOptimizersFailure` holds
 that the check a build makes accepts every row `oak vet` accepts, and
 `TestWhatIsTypedAloneKeepsItsTypeInEveryPosition` holds the second
 condition to the checker by experiment.

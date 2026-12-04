@@ -1572,7 +1572,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 			byName[p.Name.Value] = i
 			continue
 		}
-		if literal, isLiteral := literalArgument(arg, p.Type); isLiteral && !cand.assigned[p.Name.Value] {
+		if literal, isLiteral := literalArgument(arg, p.Type); isLiteral && !cand.assigned[p.Name.Value] && !in.refinedParameter(p.Type) {
 			// A literal argument to a parameter the callee never assigns
 			// substitutes directly, as an identifier does: the merged body
 			// then reads `v[u32(0) + u32(3)]` under `len(v) >= u32(0) + u32(8)`,
@@ -1580,6 +1580,14 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 			// would leave `len(v) >= t + 8`, which proves nothing about
 			// `v[t + 3]` since the sum may have wrapped). The literal is
 			// cloned at every use after the renaming below.
+			//
+			// Not where the program names a refinement like the
+			// parameter's type: `u8(3)` is then the construction of the
+			// refinement and no conversion to the parameter's `u8`, so
+			// the literal is copied into a typed temporary like any other
+			// argument. The expansion wrote the construction, and the
+			// check of its boundaries stopped every build of a program
+			// `oak vet` accepts.
 			temp := prefix + "arg" + strconv.Itoa(i)
 			rename[p.Name.Value] = temp
 			substitute[temp] = literal

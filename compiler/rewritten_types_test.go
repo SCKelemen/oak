@@ -10,6 +10,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/internal/ice"
+	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -396,6 +397,140 @@ same[U]: (v: U): U = v
 			case !tc.alone && same:
 				t.Errorf("`%s` has no type of its own by typedAlone, and the checker types it the same in %v: %s", tc.operand, accepted, strings.Join(types[accepted[0]], "; "))
 			}
+		})
+	}
+}
+
+// An identity removes a zero or a one: a literal, or the builtin
+// conversion of one. What is spelled like such a conversion and is none
+// stays where the program wrote it. A program may name a refinement like
+// a builtin type, and `u8(0)` is then the checked construction of the
+// refinement, which traps outside its predicate (docs/spec/20-types.md
+// section 12). The pass knew the conversion by the callee's spelling and
+// removed the operand with its trap: every built lane gave the value of
+// the other operand, where the program stops
+// (docs/notes/library-language-requests-2026-11.md, D57). The program
+// stops in the interpreter, through C and natively, at every name the
+// pass knows a machine integer by.
+func TestAnIdentityRemovesOnlyAConstant(t *testing.T) {
+	for _, tc := range []struct {
+		name, refinement, base, identity string
+	}{
+		{"a_sum_with_a_zero", "u8", "u16", "x + u8(0)"},
+		{"a_sum_with_a_zero_on_the_left", "u16", "u32", "u16(0) + x"},
+		{"a_difference", "u32", "u64", "x - u32(0)"},
+		{"a_product_with_a_one", "i8", "i16", "x * i8(1)"},
+		{"a_product_with_a_one_on_the_left", "i16", "i32", "i16(1) * x"},
+		{"a_quotient", "i32", "i64", "x / i32(1)"},
+		{"a_disjunction", "u8", "u64", "x | u8(0)"},
+		{"an_exclusive_disjunction", "u16", "u64", "u16(0) ^ x"},
+		{"a_shift", "u32", "u64", "x << u32(0)"},
+		{"a_machine_sized_name", "uint", "u32", "x + uint(0)"},
+		{"a_signed_machine_sized_name", "int", "i32", "x * int(1)"},
+		{"a_pointer_sized_name", "uptr", "u64", "x - uptr(0)"},
+		{"the_widest_name", "u128", "u64", "x | u128(0)"},
+		{"an_alias", "byte", "u8", "x + byte(0)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			program := func(predicate string) string {
+				return tc.refinement + ": type = " + tc.base + " where value " + predicate + "\n" +
+					"f: (x: " + tc.base + "): " + tc.base + " = " + tc.identity + "\n" +
+					"main: (): i32 = f(42) == " + tc.base + "(42) ? 42 | 7\n"
+			}
+			// Outside the predicate the construction stops the program,
+			// with the rewrites as without them.
+			outside := func() Compilation { return New().WithSource("constant.oak", program("> 5")) }
+			build := outside()
+			build.options.InlineHelpers = true
+			model, err := build.Check().Get()
+			if err != nil {
+				t.Fatalf("the check with the rewrites: %v", err)
+			}
+			if body := functionNamed(t, model.Tree.Root, "f").Body.String(); !strings.Contains(body, tc.refinement+"(") {
+				t.Errorf("the body of f lost the construction of %s: %s", tc.refinement, body)
+			}
+			t.Run("interpreter", func(t *testing.T) {
+				if said := interpreterStops(t, outside()); !strings.Contains(said, "assertion failed") {
+					t.Errorf("the interpreter says %q, want it to stop on the predicate", said)
+				}
+			})
+			t.Run("c", func(t *testing.T) {
+				if _, code, abnormal := buildAndRunFrom(t, "constant_"+tc.name, outside()); !abnormal {
+					t.Errorf("compiled exit=%d, want a trap", code)
+				}
+			})
+			t.Run("native", func(t *testing.T) {
+				if code, abnormal := buildNativeAndRun(t, "constant_"+tc.name+"_native", outside()); !abnormal {
+					t.Errorf("native exit=%d, want a trap", code)
+				}
+			})
+			// Inside it the construction is the zero or the one, and the
+			// program has the value of the other operand.
+			t.Run("inside", func(t *testing.T) {
+				checkOnEveryLane(t, "constant_inside_"+tc.name, func() Compilation { return New().WithSource("constant.oak", program("< 4")) }, 42, false)
+			})
+		})
+	}
+}
+
+// The builtin conversion of a zero or a one is removed as it was: the
+// checker says which call is one (ast.CallIntrinsic), and a local that is
+// spelled like a type does not change what the checker resolved.
+func TestAnIdentityStillRemovesTheConversionOfAConstant(t *testing.T) {
+	const source = `f: (x: u32, u8: u32): u32 {
+  a: u32 = x + u32(0)
+  b: u32 = u32(1) * a
+  c: u32 = b - u8(0)
+  c | u32(0)
+}
+main: (): i32 = f(42, 9) == u32(42) ? 42 | 7
+`
+	comp := New().WithSource("conversion.oak", source)
+	comp.options.InlineHelpers = true
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, remark := range model.Optimizations.Remarks {
+		if remark.Transform == OptimizationCanonicalInteger && remark.Function == "f" {
+			if !strings.Contains(remark.Message, "canonicalized 4 fixed-width integer expression(s): add-zero=1, mul-one=1, or-zero=1, sub-zero=1;") {
+				t.Fatalf("the rewrite of f: %s", remark.Message)
+			}
+			checkOnEveryLane(t, "conversion_of_a_constant", func() Compilation { return New().WithSource("conversion.oak", source) }, 42, false)
+			return
+		}
+	}
+	t.Fatalf("no identity of f was rewritten: %+v", model.Optimizations.Remarks)
+}
+
+// The inliner writes a literal argument inside the conversion of its
+// parameter's type, so that the body reads a constant
+// (compiler/inline.go, literalArgument). Where the program names a
+// refinement like that type the conversion is the refinement's
+// construction, and no value of the parameter's type: in a type position
+// `u8` is the builtin, and `u8(3)` constructs the refinement. The
+// expansion wrote the construction, and the check of its boundaries
+// stopped every build of a program `oak vet` accepts with an internal
+// error. Such a literal is copied into a typed temporary.
+func TestALiteralArgumentIsNotWrittenAsARefinementsConstruction(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+	}{
+		{"a_literal", "u8: type = u16 where value > 5\nh: (k: u8): u16 = u16(k) + 39\nf: (): u16 = h(3)\nmain: (): i32 = f() == u16(42) ? 42 | 7\n"},
+		{"a_literal_read_twice", "i16: type = i32 where value > 5\nh: (k: i16): i32 = i32(k) + i32(k) + 36\nf: (): i32 = h(3)\nmain: (): i32 = f() == i32(42) ? 42 | 7\n"},
+		{"a_literal_in_operand_position", "u32: type = u64 where value > 5\nh: (k: u32): u64 = u64(k) + 30\nf: (x: u64): u64 = x + h(3)\nmain: (): i32 = f(9) == u64(42) ? 42 | 7\n"},
+		{"a_conversion_as_written", "u8: type = u16 where value < 300\nh: (k: u16): u16 = k + 39\nf: (): u16 = h(u8(3))\nmain: (): i32 = f() == u16(42) ? 42 | 7\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comp := New().WithSource("literal.oak", tc.source)
+			report, err := comp.Optimizations().Get()
+			if err != nil {
+				t.Fatalf("the build's check: %v", err)
+			}
+			if _, expanded := decision(report, OptimizationInlineLeaf, opt.Passed, "f", "inlined h "); !expanded {
+				t.Errorf("h is not expanded into f, so the program shows nothing: %v", report.Remarks)
+			}
+			checkOnEveryLane(t, "literal_argument_"+tc.name, func() Compilation { return New().WithSource("literal.oak", tc.source) }, 42, false)
 		})
 	}
 }

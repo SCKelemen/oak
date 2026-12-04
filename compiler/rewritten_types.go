@@ -29,6 +29,13 @@ package compiler
 // checker never read, and that checker stays the authority for every fact
 // a backend reads by position (section 16).
 //
+// The other half of the rule is about what a rewrite removes: it does
+// nothing. The passes of identities remove a literal, or the builtin
+// conversion of one where the checker resolved the call to it
+// (integerConstant), and never a call that is only spelled like one: the
+// construction of a refinement that the program names like a builtin type
+// traps outside its predicate.
+//
 // The check a build makes of the rewritten program stays, and holds the
 // rule from outside (rewrittenProgram.hold): the rewritten program is
 // accepted, and every expression of a function that was rewritten has the

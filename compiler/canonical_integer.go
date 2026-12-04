@@ -102,13 +102,23 @@ func fixedWidthInteger(tc *typechecker.TypeChecker, infix *ast.InfixExpression) 
 
 // integerConstant reports the literal want, bare or inside the
 // constructor of a machine integer type.
+//
+// The constructor is the builtin conversion where the checker resolved
+// the call to it (ast.CallIntrinsic), and not wherever the callee is
+// spelled like a type. A program may name a refinement like a builtin
+// type, `u8: type = u16 where value > 5`, and `u8(0)` is then the checked
+// construction of the refinement, which traps outside its predicate
+// (docs/spec/20-types.md section 12). The pass knew the constructor by its
+// spelling and removed `x + u8(0)` with its trap: the built program gave
+// the value of `x` on every lane where the program without the rewrite
+// stops, and where `oak prove --solver go` says that the body traps.
 func integerConstant(tc *typechecker.TypeChecker, expression ast.Expression, want int64) bool {
 	switch value := expression.(type) {
 	case *ast.IntegerLiteral:
 		return value.Value == want
 	case *ast.InvocationExpression:
 		name, named := value.Function.(*ast.Identifier)
-		if !named || tc.FixedWidthName(name.Value) == "" || len(value.Arguments) != 1 {
+		if !named || value.CheckedBinding != ast.CallIntrinsic || tc.FixedWidthName(name.Value) == "" || len(value.Arguments) != 1 {
 			return false
 		}
 		literal, ok := value.Arguments[0].(*ast.IntegerLiteral)
