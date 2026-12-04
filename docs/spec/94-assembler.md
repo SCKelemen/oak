@@ -8873,7 +8873,8 @@ boundary both ways, as a parameter before another one and as a result
 (`compiler/e2e_native_c_boundary_test.go`): sum types of one variant
 with and without a payload, of bare variants, of payloads of two
 widths; records of one field, of one byte, of two halves, with padding,
-of three words, and nested; an array of two words; `Bool`; the narrow
+of three words, nested, and with a `Bool` field (four bytes on both
+sides); an array of two words; `Bool`; the narrow
 integers of both signs; and a refinement. All have the C backend's
 value; the refinement by being left to it. Not in the table: floats and
 records of them, vectors, spans and views, and function values, whose
