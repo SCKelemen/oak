@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/codegen/metal"
 	"github.com/SCKelemen/oak/codegen/metal/gpu"
 )
 
@@ -81,5 +82,133 @@ func TestLaunchDivergenceText(t *testing.T) {
 	text := describeDivergence(3, "axpy", launchArg{Name: "y", Kind: "span", Element: "f32", Out: host}, device)
 	if text != "launch 3 of axpy: span y element 1: device 2.75, host 2.5" {
 		t.Fatalf("divergence text: %q", text)
+	}
+	// A Bool has the host's size, and the text spells the whole of it: a
+	// device that left another byte of the element than the lowest
+	// differs in the text as it does in the bytes.
+	size, known := gpu.ElementSize("Bool")
+	if !known {
+		t.Fatal("a Bool has no size at the boundary")
+	}
+	host, device = make([]byte, 2*size), make([]byte, 2*size)
+	host[0], device[0], host[size] = 1, 1, 1
+	want := "launch 1 of flip: span z element 1: device 0, host 1"
+	if size > 1 {
+		device[size+1] = 1
+		want = "launch 1 of flip: span z element 1: device 256, host 1"
+	}
+	if text := describeDivergence(1, "flip", launchArg{Name: "z", Kind: "span", Element: "Bool", Out: host}, device); text != want {
+		t.Fatalf("divergence text of a Bool: %q, want %q", text, want)
+	}
+	// The harness records an element as the program wrote it, and the
+	// text counts and spells it as the type the descriptor has: a span of
+	// rune in elements of four bytes, not in bytes.
+	host, device = make([]byte, 8), make([]byte, 8)
+	binary.LittleEndian.PutUint32(host[4:], 0x1F600)
+	binary.LittleEndian.PutUint32(device[4:], 0x1F601)
+	copyRunes := metal.Kernel{Name: "copy_runes", Params: []metal.Param{{Name: "gid", Kind: "grid"}, {Name: "y", Kind: "span", Element: "u32", Buffers: []int{0, 1}}}}
+	recorded := launchArg{Name: "y", Kind: "span", Element: "rune", Out: host}
+	if text := describeDivergence(2, "copy_runes", describedAs(copyRunes, recorded), device); text != "launch 2 of copy_runes: span y element 1: device 128513, host 128512" {
+		t.Fatalf("divergence text of a rune: %q", text)
+	}
+}
+
+// A Launch target takes every type of a kernel across the boundary
+// (docs/spec/56-kernels.md section 5): the harness records the host's
+// memory, and the device reads each element at the size the host gives
+// it. Until 2026-12-04 a kernel with a Bool scalar or a Bool field could
+// not be launched ("scalar s takes 1 bytes, got 4": the harness recorded
+// the host's four bytes and the device's runner sized a Bool at one), and
+// a view or a span of Bool diverged, the device reading one byte an
+// element (docs/notes/library-language-requests-2026-11.md, D68).
+func TestLaunchTargetsTakeABool(t *testing.T) {
+	files := map[string]string{
+		"kernels.oak": `package main
+Flags: type = struct {
+  on: Bool
+  scale: u32
+}
+pick: (gid: u32, s: Bool, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = s ? x[gid] | 0 }
+}
+mask: (gid: u32, m: []Bool, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = m[gid] ? x[gid] | len(m) }
+}
+above: (gid: u32, x: []u32, z: [*]Bool): () (kernel) = {
+  gid < len(z) ? { z[gid] = x[gid] > 10 }
+}
+flip: (gid: u32, z: [*]Bool): () (kernel) = {
+  gid < len(z) ? { z[gid] = !z[gid] }
+}
+scaled: (gid: u32, f: Flags, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = f.on ? x[gid] * f.scale | 0 }
+}
+copy_runes: (gid: u32, x: []rune, y: [*]rune): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[gid] }
+}
+copy_bytes: (gid: u32, x: []byte, y: [*]byte): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[gid] }
+}
+assert: (gid: u32, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = x[gid] + 1 }
+}
+main: (): i32 = 0
+`,
+		"a_test.oak": `package main
+import(testing)
+LaunchBool: (): () {
+  x: [4]u32 = [5, 20, 7, 40]
+  y: [4]u32 = [0, 0, 0, 0]
+  on: Bool = true
+  test_launch(pick, 4, on, view(&x), span(&y))
+  test_check(y[0] == 5 && y[1] == 20 && y[2] == 7 && y[3] == 40, u32(1))
+  off: Bool = false
+  test_launch(pick, 4, off, view(&x), span(&y))
+  test_check(y[0] == 0 && y[1] == 0 && y[2] == 0 && y[3] == 0, u32(2))
+  m: [4]Bool = [true, true, false, true]
+  test_launch(mask, 4, view(&m), view(&x), span(&y))
+  test_check(y[0] == 5 && y[1] == 20 && y[2] == 4 && y[3] == 40, u32(3))
+  z: [4]Bool = [false, false, false, false]
+  test_launch(above, 4, view(&x), span(&z))
+  test_check(!z[0] && z[1] && !z[2] && z[3], u32(4))
+  test_launch(flip, 4, span(&z))
+  test_check(z[0] && !z[1] && z[2] && !z[3], u32(5))
+  f: Flags = Flags { on: true, scale: 3 }
+  test_launch(scaled, 4, f, view(&x), span(&y))
+  test_check(y[0] == 15 && y[1] == 60 && y[2] == 21 && y[3] == 120, u32(6))
+}
+LaunchAliases: (): () {
+  r: [3]rune = [97, 128512, 98]
+  s: [3]rune = [0, 0, 0]
+  test_launch(copy_runes, 3, view(&r), span(&s))
+  test_check(s[0] == 97 && s[1] == 128512 && s[2] == 98, u32(7))
+  b: [3]byte = [1, 200, 3]
+  c: [3]byte = [0, 0, 0]
+  test_launch(copy_bytes, 3, view(&b), span(&c))
+  test_check(c[0] == 1 && c[1] == 200 && c[2] == 3, u32(8))
+}
+LaunchUnderABuiltinsName: (): () {
+  x: [2]u32 = [5, 9]
+  y: [2]u32 = [0, 0]
+  test_launch(assert, 2, view(&x), span(&y))
+  test_check(y[0] == 6 && y[1] == 10, u32(9))
+}
+`,
+		"oak.mod": "module example.com/launchbool\noak 0.1.0\n",
+	}
+	dir := fixture(t, files)
+	for target, launches := range map[string]int{"LaunchBool": 6, "LaunchAliases": 2, "LaunchUnderABuiltinsName": 1} {
+		code, results, stderr := runCLI(t, "--run", target, dir)
+		if code != 0 || len(results) != 1 || results[0].Status != "pass" || results[0].Kind != "launch" || results[0].Launches != launches {
+			t.Errorf("%s: exit %d, %+v\n%s", target, code, results, stderr)
+			continue
+		}
+		if reason := gpu.Available(); reason == "" {
+			if strings.HasPrefix(results[0].Device, "skipped") || results[0].Device == "" {
+				t.Errorf("%s: with a device the launches replay on it: %+v", target, results[0])
+			}
+		} else if !strings.HasPrefix(results[0].Device, "skipped: ") {
+			t.Errorf("%s: without a device the result says why: %+v", target, results[0])
+		}
 	}
 }
