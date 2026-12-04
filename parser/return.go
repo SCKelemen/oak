@@ -87,6 +87,10 @@ type returnLowering struct {
 	// savesUnsafe is set while the returns of an unsafe block outside any
 	// loop are saved to the function's cell (return_blocks.go).
 	savesUnsafe bool
+	// body is the body being lowered and copies what its conditionals may
+	// still copy of it for the arms that go on (return_paths.go).
+	body   *ast.BlockStatement
+	copies *loweringCopies
 }
 
 // lowerReturns rewrites every `return` in a function body. annotated is
@@ -138,6 +142,7 @@ func (p *Parser) rewriteReturns(pending pendingReturnBody, depth *loweringDepth)
 			lr.dynamicNames[param.Name.Value] = true
 		}
 	}
+	lr.body, lr.copies = body, &loweringCopies{}
 	lr.protectReturnBindings(body)
 	lr.unwindSourceReturns(body, nil)
 	lr.prepareReturnBlockTail(body, lr.returnType)
@@ -353,7 +358,7 @@ func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred []returnD
 			if i < len(frame.block.DeferredAt) && frame.block.DeferredAt[i] > frame.statement {
 				continue
 			}
-			out = append(out, cloneStatement(d))
+			out = append(out, lr.copyStatement(d))
 		}
 	}
 	return append(out, &ast.BreakStatement{Token: ret.Token})
@@ -491,9 +496,16 @@ func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Stat
 			}
 			rest := block.Statements[i+1 : end : end]
 			if !owned {
-				rest = cloneStatements(rest)
+				rest = lr.copyStatements(rest)
 			}
-			rest = append(rest, k...)
+			// Where nothing of the block follows the statement, what
+			// follows the block is the rest as it is: a list of it made
+			// for each block of a row was the square of the row.
+			if len(rest) == 0 {
+				rest = k
+			} else {
+				rest = append(rest, k...)
+			}
 			lr.nestInStatement(stmt, rest, owned)
 			// A bare block that held a return is now the value of this
 			// block (return_blocks.go).
@@ -512,7 +524,7 @@ func (lr *returnLowering) nestBlockLevel(block *ast.BlockStatement, k []ast.Stat
 		if len(deferred) > 0 {
 			actions := deferred[:len(deferred):len(deferred)]
 			if !owned {
-				actions = cloneStatements(actions)
+				actions = lr.copyStatements(actions)
 			}
 			pending = append(actions, k...)
 		}
@@ -536,17 +548,23 @@ func (lr *returnLowering) nestInStatement(stmt ast.Statement, k []ast.Statement,
 	case *ast.BlockStatement:
 		lr.nestBlock(s, lr.blockContinuation(s, k), owned)
 	case *ast.IfStatement:
-		yes := k
+		// As for the arms of a conditional (nestInExpression): a branch
+		// every path of which returns takes nothing, and k is copied only
+		// where both branches go on.
+		yes, no := k, k
 		if s.Alternative != nil && len(k) > 0 {
-			if endsInReturn(s.Consequence) {
+			switch {
+			case blockAlwaysReturns(s.Consequence):
 				yes = nil
-			} else {
-				yes = cloneStatements(k)
+			case statementAlwaysReturns(s.Alternative):
+				no = nil
+			default:
+				yes = lr.copyStatements(k)
 			}
 		}
 		lr.nestBlock(s.Consequence, yes, owned)
 		if s.Alternative != nil {
-			lr.nestInStatement(s.Alternative, k, owned)
+			lr.nestInStatement(s.Alternative, no, owned)
 		}
 	case *ast.ExpressionStatement:
 		lr.nestInExpression(s.Expression, k, &s.Expression, owned)
@@ -569,17 +587,40 @@ func (lr *returnLowering) nestInExpression(expr ast.Expression, k []ast.Statemen
 		}
 		lr.nestBlock(e.Block, k, owned)
 	case *ast.MatchExpression:
+		// k goes to the arms that go on, and an arm every path of which
+		// returns takes nothing: what follows a return is unreachable
+		// (docs/spec/10-syntax.md section 2e). The last arm that goes on
+		// takes the statements of k themselves and every other one a copy,
+		// so a conditional with one such arm, a guard clause whichever of
+		// its branches returns, copies nothing. Handing k to the last arm
+		// whatever it held copied the rest of the body once for each
+		// return that stood in a second branch, and dropped the original.
+		last, goOn := -1, 0
+		if len(k) > 0 {
+			for i, arm := range e.Arms {
+				if arm != nil && !expressionAlwaysReturns(arm.Body) {
+					last = i
+					goOn++
+				}
+			}
+		}
+		// Where the copies for the other arms would be more than the body
+		// may copy, the conditional's returns are joined instead and k is
+		// not copied at all (return_paths.go).
+		if goOn > 1 && lr.joins(k, goOn-1) {
+			lr.joinArms(e, k, slot, owned)
+			break
+		}
 		for i, arm := range e.Arms {
 			if arm == nil {
 				continue
 			}
-			next := k
-			if len(k) > 0 && i < len(e.Arms)-1 {
-				if branch, ok := arm.Body.(*ast.BlockExpression); ok && endsInReturn(branch.Block) {
-					next = nil
-				} else {
-					next = cloneStatements(k)
-				}
+			var next []ast.Statement
+			switch {
+			case i == last:
+				next = k
+			case i < last && !expressionAlwaysReturns(arm.Body):
+				next = lr.copyStatements(k)
 			}
 			// The arm is a node between the conditional and its body.
 			if !lr.descend(1) {
@@ -690,12 +731,28 @@ func (lr *returnLowering) declare(body *ast.BlockStatement) {
 	}
 }
 
-func cloneStatements(statements []ast.Statement) []ast.Statement {
+// copyStatements deep-copies statements for a second place of the lowered
+// body: the deferred statements a return runs, the rest of a block for
+// another arm that goes on. Every copy the lowering of returns makes comes
+// through here or through copyStatement, which count the nodes copied
+// (Parser.copied): what a body's returns copy is held to the size of the
+// body by the tests of the lowering and of the compiler's counters.
+func (lr *returnLowering) copyStatements(statements []ast.Statement) []ast.Statement {
 	out := make([]ast.Statement, 0, len(statements))
 	for _, stmt := range statements {
-		out = append(out, cloneStatement(stmt))
+		out = append(out, lr.copyStatement(stmt))
 	}
 	return out
+}
+
+func (lr *returnLowering) copyStatement(stmt ast.Statement) ast.Statement {
+	var c cloner
+	cloned, ok := c.value(reflect.ValueOf(stmt)).Interface().(ast.Statement)
+	lr.p.copied += c.nodes
+	if !ok {
+		return stmt
+	}
+	return cloned
 }
 
 func cloneExpression(expr ast.Expression) ast.Expression {

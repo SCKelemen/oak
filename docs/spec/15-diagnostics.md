@@ -341,6 +341,8 @@ cases is a small tree with one of these defects.
 | `OAK-T0203` | `typechecker.CodeMatchImpossibleArm` | A match arm that a refinement makes impossible or unreachable. | `35-pattern-analysis.md` §10 |
 | `OAK-T0301` | `typechecker.CodeGADTResultInvalid` | A constructor result does not name the enclosing ADT with the declared number of indices. | §5, `30-adts-patterns.md` §9 |
 | `OAK-T0302` | `typechecker.CodeGADTResultMismatch` | The result equations of a constructor cannot inhabit the expected indexed ADT application. | §5 |
+| `OAK-T0303` | `typechecker.CodeZeroExcludedVariant` | Storage declared without a value would hold a variant its type excludes: the first variant of an instance of an indexed ADT whose result does not inhabit that instance. | §5, `30-adts-patterns.md` §9 |
+| `OAK-T0304` | `typechecker.CodeIndexedPayloadLayout` | For the compiled lanes: an instance of an indexed ADT has a variant whose payload is one type by the equations of its result and another by the instance's arguments, and a compiled lane lays out one. | §5, `90-backend.md` §5b |
 | `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage. For the compiled lanes: a function declared inside a body reads a binding of the function around it, or a literal reads such a binding that holds a function value. | `60-effects-allocation.md` §11, `90-backend.md` §5b |
 | `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant: an error for the compiled lanes, which run no initializer at load, and a warning of a check that generates no code. For the compiled lanes also: a top-level binding without a written type whose type they have no width for, `k := 42` (`90-backend.md` §5b, §6a). | `60-effects-allocation.md` §10a, `90-backend.md` §5b |
 | `OAK-T0502` | `typechecker.CodeMeasuredConstant` | A measured constant is malformed: a range that is not an integer type's, a pinned value outside it, or an assignment to it. | `60-effects-allocation.md` §10b |
@@ -700,10 +702,38 @@ Indexed ADT diagnostics use stable identities:
 - `OAK-T0301` — a constructor result does not name the enclosing ADT with the
   declared number of indices;
 - `OAK-T0302` — a constructor's result equations cannot inhabit the expected
-  indexed ADT application.
+  indexed ADT application;
+- `OAK-T0303` — storage declared without a value would hold a variant its
+  type excludes;
+- `OAK-T0304` — for the compiled lanes, an instance lays a variant out with
+  another payload type than the equations of its result give.
 
-The latter should name the constructor, its declared result, and the expected
+`OAK-T0302` should name the constructor, its declared result, and the expected
 application without exposing internal unification variables.
+
+`OAK-T0303` is at the declaration. It names the binding, the instance, the
+variant the zero value would be and, when the instance is inside the
+binding's type, the way to it (`b.e`, `a[]`, `h::Has`), and says to write an
+initializer; a note gives the rule that makes the zero value that variant
+(`30-adts-patterns.md` §2) and the variant's declared result, and the help
+line lists the variants the instance has. It is an error of the language,
+for every command: the interpreter builds the same zero value.
+
+A binding of the package is told to be declared in a function, and not to
+write an initializer: a variant of a sum type is no constant initializer
+for the compiled lanes (`OAK-T0501`), so that advice sent the program from
+one refusal to the other, and the advice of `OAK-T0501`, to give the
+binding its value at the top of `main`, sent it back. Both refusals of
+such a binding name the other, say that the compiled lanes have no
+top-level declaration of its type, and give the same two things to write
+(`30-adts-patterns.md` §9.2). `OAK-T0501` at a binding whose type has its
+zero value reads as it did.
+
+`OAK-T0304` is where the program first writes the instance. It names the
+instance, the variant, both payload types and where each comes from. It is
+a restriction of the compiled lanes (`90-backend.md` §5b), so a program
+whose only errors are of this kind fails the `values` phase, and `oak
+prove` and a session run it.
 
 ## 6. Borrowing and ownership diagnostics
 
@@ -1203,6 +1233,37 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-03: instances of indexed sum types
+
+No value of `Expr[Bool]` is an `Int` when `Int` is declared to produce
+`Expr[i64]` (`30-adts-patterns.md` §9). Two programs made such a value, or
+laid one out wrongly, and passed `oak vet`:
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted | `OAK-T0303`, for every command | Storage declared without a value whose zero value holds an instance of an indexed sum type that excludes its first variant: `a: [2]Expr[Bool]`, `e: Expr[Bool]`, a record or a sum type that holds one, a binding of the package, the same in the body of a generic function at such an index. The storage held the excluded variant: a match that omits its arm, which the checker accepts as exhaustive, ended the built program in a trap, and `oak prove` decided theorems about the value of the last arm. Storage of an instance that has its first variant, and storage with an initializer, are accepted as they were. |
+| accepted | `OAK-T0304`, for the compiled lanes | An instance of an indexed sum type with a variant whose result names a parameter at another place than its own and whose payload names that parameter: `Swap: A => Rel[B, A]` at `Rel[u8, i64]`. The checker types the payload by the result's equations, an `i64`, and the instance was laid out with the payload its arguments give, a `u8`: the compiled lanes stored 300 as 44, or stopped in the C compiler where the two types are not both scalars. A session and `oak prove` run the program with the checker's type, as they did. An instance for which the two types are one is accepted as it was. |
+
+Two kinds of program that `oak vet` accepted and no build built now
+build, and neither prints a diagnostic. A constructor whose result fixes
+every index, where no position types it (`x := Expr.Int(5)`, the value a
+match inspects, an element of an inferred array, an arm of a
+conditional), stopped in the C compiler on a constructor the program's C
+does not declare. A program with an instance of an indexed sum type and
+one identity the canonical rewrite removes (`b && true`) was refused by
+the build's own validation, with `OAK-T0301` at the declaration.
+
+A top-level binding of an instance that excludes its first variant has
+two refusals, by whether it has a value: `OAK-T0303` without one and, for
+the compiled lanes, `OAK-T0501` with one, since a variant of a sum type is
+no constant initializer (`60-effects-allocation.md` §10a). Each told the
+program to write what the other refuses: "write an initializer", and "a
+binding of a sum type is given its value in a function". Both now name
+the other, say that the compiled lanes have no top-level declaration of
+the type, and say what is left: the binding declared in a function, or
+static storage of a type that has its first variant. `OAK-T0501` reads as
+it did at every other binding.
 
 ### 2026-12-03: what `oak vet` accepts a build does not refuse
 

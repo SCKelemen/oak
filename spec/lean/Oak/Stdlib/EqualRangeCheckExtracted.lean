@@ -32,7 +32,7 @@ def observed_order (item : Ordering) (key : UInt8) (fuel : Nat) : Option (Orderi
 def range_order (i : UInt32) (bounds : SortRange) (fuel : Nat) : Option (Ordering) := do
   pure (if (decide (i < bounds.start)) then Ordering.Less else (if (decide (i < bounds.end_)) then Ordering.Equal else Ordering.Greater))
 
-def oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1 (items : Array Ordering) (key : UInt8) (bounds : SortRange) (i : UInt32) : Nat → Option (UInt32)
+def oak_apply__0spec_ucheck_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1 (items : Array Ordering) (key : UInt8) (bounds : SortRange) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
     let r2 ← (
@@ -44,21 +44,21 @@ def oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1
         pure false))
     if r2 then do
       let i := (i + (1 : UInt32))
-      oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1 items key bounds i fuel
+      oak_apply__0spec_ucheck_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1 items key bounds i fuel
     else pure i
 
-def oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder (items : Array Ordering) (key : UInt8) (bounds : SortRange) (fuel : Nat) : Option (RangeCheck) := do
+def oak_apply__0spec_ucheck_uequal_urange_uOrdering_uu8__compare__observed_uorder (items : Array Ordering) (key : UInt8) (bounds : SortRange) (fuel : Nat) : Option (RangeCheck) := do
   let r1 ← (
     if ((decide (bounds.start > bounds.end_)) || (decide (bounds.end_ > (items.size.toUInt32)))) then (do
       pure RangeCheck.InvalidBounds)
     else (do
       let i : UInt32 := (0 : UInt32)
-      let i ← oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1 items key bounds i fuel
+      let i ← oak_apply__0spec_ucheck_uequal_urange_uOrdering_uu8__compare__observed_uorder.loop1 items key bounds i fuel
       pure (if (i == (items.size.toUInt32)) then RangeCheck.Valid else (RangeCheck.Mismatch i))))
   pure r1
 
 def check_orders (items : Array Ordering) (bounds : SortRange) (fuel : Nat) : Option (RangeCheck) := do
-  let r1 ← oak_apply__check_uequal_urange_uOrdering_uu8__compare__observed_uorder items (0 : UInt8) bounds fuel
+  let r1 ← oak_apply__0spec_ucheck_uequal_urange_uOrdering_uu8__compare__observed_uorder items (0 : UInt8) bounds fuel
   pure r1
 
 end Oak.Stdlib.EqualRangeCheck

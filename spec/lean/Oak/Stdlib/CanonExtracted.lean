@@ -170,7 +170,7 @@ def plus (a : Float32) (b : Float32) (fuel : Nat) : Option (Float32) := do
 def lane_of (i : UInt32) (run : UInt32) (count : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure ((i / run) % count)
 
-def oak_apply__lanes_uf32__f__plus.loop1 (xs : Array Float32) (count : UInt32) (run : UInt32) (acc : Array Float32) (n : UInt32) (i : UInt32) : Nat → Option (Array Float32 × UInt32)
+def oak_apply__0spec_ulanes_uf32__f__plus.loop1 (xs : Array Float32) (count : UInt32) (run : UInt32) (acc : Array Float32) (n : UInt32) (i : UInt32) : Nat → Option (Array Float32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (i < n)) then do
@@ -179,10 +179,10 @@ def oak_apply__lanes_uf32__f__plus.loop1 (xs : Array Float32) (count : UInt32) (
       let r2 ← plus (acc.getD lane.toNat (Float32.ofBits 0)) (xs.getD i.toNat (Float32.ofBits 0)) fuel
       let acc := acc.setIfInBounds lane.toNat r2
       let i := (i + (1 : UInt32))
-      oak_apply__lanes_uf32__f__plus.loop1 xs count run acc n i fuel
+      oak_apply__0spec_ulanes_uf32__f__plus.loop1 xs count run acc n i fuel
     else pure (acc, i)
 
-def oak_apply__lanes_uf32__f__plus.loop3 (count : UInt32) (acc : Array Float32) (off : UInt32) (l : UInt32) : Nat → Option (Array Float32 × UInt32)
+def oak_apply__0spec_ulanes_uf32__f__plus.loop3 (count : UInt32) (acc : Array Float32) (off : UInt32) (l : UInt32) : Nat → Option (Array Float32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (l < count)) then do
@@ -197,37 +197,37 @@ def oak_apply__lanes_uf32__f__plus.loop3 (count : UInt32) (acc : Array Float32) 
         else (do
           pure acc))
       let l := (l + (1 : UInt32))
-      oak_apply__lanes_uf32__f__plus.loop3 count acc off l fuel
+      oak_apply__0spec_ulanes_uf32__f__plus.loop3 count acc off l fuel
     else pure (acc, l)
 
-def oak_apply__lanes_uf32__f__plus.loop2 (count : UInt32) (acc : Array Float32) (step : UInt32) : Nat → Option (Array Float32 × UInt32)
+def oak_apply__0spec_ulanes_uf32__f__plus.loop2 (count : UInt32) (acc : Array Float32) (step : UInt32) : Nat → Option (Array Float32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (step < (8 : UInt32))) then do
       let off : UInt32 := (count >>> (step + (1 : UInt32)))
       let acc ← (if (decide (off > (0 : UInt32))) then (do
           let l : UInt32 := (0 : UInt32)
-          let (acc, l) ← oak_apply__lanes_uf32__f__plus.loop3 count acc off l fuel
+          let (acc, l) ← oak_apply__0spec_ulanes_uf32__f__plus.loop3 count acc off l fuel
           pure acc)
         else (do
           pure acc))
       let step := (step + (1 : UInt32))
-      oak_apply__lanes_uf32__f__plus.loop2 count acc step fuel
+      oak_apply__0spec_ulanes_uf32__f__plus.loop2 count acc step fuel
     else pure (acc, step)
 
-def oak_apply__lanes_uf32__f__plus (xs : Array Float32) (zero : Float32) (count : UInt32) (run : UInt32) (fuel : Nat) : Option (Float32) := do
+def oak_apply__0spec_ulanes_uf32__f__plus (xs : Array Float32) (zero : Float32) (count : UInt32) (run : UInt32) (fuel : Nat) : Option (Float32) := do
   let () ← (if ((((decide (count >= (1 : UInt32))) && (decide (count <= (256 : UInt32)))) && ((count &&& (count - (1 : UInt32))) == (0 : UInt32))) && (decide (run >= (1 : UInt32)))) then pure () else none)
   let acc : Array Float32 := ((#[zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero] ++ #[zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero]) : Array Float32)
   let n : UInt32 := (xs.size.toUInt32)
   let i : UInt32 := (0 : UInt32)
-  let (acc, i) ← oak_apply__lanes_uf32__f__plus.loop1 xs count run acc n i fuel
+  let (acc, i) ← oak_apply__0spec_ulanes_uf32__f__plus.loop1 xs count run acc n i fuel
   let step : UInt32 := (0 : UInt32)
-  let (acc, step) ← oak_apply__lanes_uf32__f__plus.loop2 count acc step fuel
+  let (acc, step) ← oak_apply__0spec_ulanes_uf32__f__plus.loop2 count acc step fuel
   pure (acc.getD 0 (Float32.ofBits 0))
 
 def canonical_sum (values : Array Float32) (count : UInt32) (run : UInt32) (fuel : Nat) : Option (Float32) := do
   let zero : Float32 := (Float32.ofBits (0x00000000 : UInt32) /- 0.0 -/)
-  let r1 ← oak_apply__lanes_uf32__f__plus values zero count run fuel
+  let r1 ← oak_apply__0spec_ulanes_uf32__f__plus values zero count run fuel
   pure r1
 
 end Oak.Stdlib.Canon

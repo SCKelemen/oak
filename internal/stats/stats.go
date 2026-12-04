@@ -102,6 +102,23 @@ var (
 	// CBytes the bytes of C it produced (codegen.CodeGenerator.Generate).
 	CFunctions Counter
 	CBytes     Counter
+	// ReturnCopies is the syntax nodes the lowering of early returns
+	// copied: the rest of a block for each path after the first that goes
+	// on to it, and the deferred statements a return runs
+	// (parser: returnLowering.copyStatements).
+	ReturnCopies Counter
+	// ConditionDerivations is the conditions whose facts were derived: a
+	// comparison, a Bool binding, a conjunction and each of its operands
+	// (typechecker: factsFromConditionAs).
+	ConditionDerivations Counter
+	// CallChecks is the calls type checked, a call that is checked twice
+	// counted twice (typechecker: checkInvocationExpression).
+	CallChecks Counter
+	// ScopeSteps is the scopes passed on the way to a name's binding by
+	// the lookups that passed more than 8 of them
+	// (typechecker: TypeEnvironment.Get; discipline: nameScope.lookup;
+	// compiler: effectBinding.lookup).
+	ScopeSteps Counter
 )
 
 // counters gives each counter the name the line prints it under.
@@ -123,6 +140,10 @@ var counters = [...]struct {
 	{"inline-caller-scopes", &InlineCallerScopes},
 	{"c-functions", &CFunctions},
 	{"c-bytes", &CBytes},
+	{"return-copies", &ReturnCopies},
+	{"condition-derivations", &ConditionDerivations},
+	{"call-checks", &CallChecks},
+	{"scope-steps", &ScopeSteps},
 }
 
 // The two counts the Go runtime keeps for the process: the bytes and the

@@ -1,0 +1,36 @@
+// A value of an indexed sum type as an element of an array, matched without
+// the arm of the variant the instance excludes: no Expr[i64] is a Flag, the
+// match is exhaustive, and every lane gives each variant the instance has its
+// arm. Found after the review, as a position every lane already built.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-constructors/generated/array-element.omit.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+// prove: refuted|open fails_other
+// prove: decided|proved|open closed
+Expr[T]: type =
+  | Int: i64 => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T => Expr[T]
+
+value: (a: [2]Expr[i64]): i32 = a[1] ?
+  | .Int(p0) => 1
+  | .Id(p2) => 3
+
+run: (): i32 {
+  c0: [2]Expr[i64] = [.Int(7), .Int(7)]
+  c1: [2]Expr[i64] = [.Int(7), .Id(7)]
+  value(c0) + value(c1) * 16
+}
+
+holds: theorem (a: [2]Expr[i64]) { value(a) == 1 || value(a) == 3 }
+fails: theorem (a: [2]Expr[i64]) { value(a) != 1 }
+fails_other: theorem (a: [2]Expr[i64]) { value(a) == 1 }
+closed: theorem () { run() == 49 }
+
+main: (): i32 = run() == 49 ? 42 | 1

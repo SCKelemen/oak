@@ -185,20 +185,34 @@ func cloneStatement(stmt ast.Statement) ast.Statement {
 }
 
 func cloneValue(v reflect.Value) reflect.Value {
+	var c cloner
+	return c.value(v)
+}
+
+// cloner deep-copies syntax and counts the nodes it copied: the values it
+// reached through a pointer. A lowering that copies keeps the count
+// (returnLowering.copyStatements), so that what it copies can be held to
+// the size of the source (internal/stats: return-copies).
+type cloner struct {
+	nodes int
+}
+
+func (c *cloner) value(v reflect.Value) reflect.Value {
 	switch v.Kind() {
 	case reflect.Ptr:
 		if v.IsNil() {
 			return v
 		}
+		c.nodes++
 		out := reflect.New(v.Elem().Type())
-		out.Elem().Set(cloneValue(v.Elem()))
+		out.Elem().Set(c.value(v.Elem()))
 		return out
 	case reflect.Interface:
 		if v.IsNil() {
 			return v
 		}
 		out := reflect.New(v.Type()).Elem()
-		out.Set(cloneValue(v.Elem()))
+		out.Set(c.value(v.Elem()))
 		return out
 	case reflect.Struct:
 		out := reflect.New(v.Type()).Elem()
@@ -206,7 +220,7 @@ func cloneValue(v reflect.Value) reflect.Value {
 			if !out.Field(i).CanSet() {
 				continue
 			}
-			out.Field(i).Set(cloneValue(v.Field(i)))
+			out.Field(i).Set(c.value(v.Field(i)))
 		}
 		return out
 	case reflect.Slice:
@@ -215,7 +229,7 @@ func cloneValue(v reflect.Value) reflect.Value {
 		}
 		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 		for i := 0; i < v.Len(); i++ {
-			out.Index(i).Set(cloneValue(v.Index(i)))
+			out.Index(i).Set(c.value(v.Index(i)))
 		}
 		return out
 	case reflect.Map:
@@ -225,7 +239,7 @@ func cloneValue(v reflect.Value) reflect.Value {
 		out := reflect.MakeMapWithSize(v.Type(), v.Len())
 		iter := v.MapRange()
 		for iter.Next() {
-			out.SetMapIndex(iter.Key(), cloneValue(iter.Value()))
+			out.SetMapIndex(iter.Key(), c.value(iter.Value()))
 		}
 		return out
 	default:

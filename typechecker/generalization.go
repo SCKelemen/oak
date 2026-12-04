@@ -161,7 +161,7 @@ func functionCaptureFacts(fn *ast.FunctionLiteral, env *TypeEnvironment) General
 
 // methodSelectorFacts propagates authority carried by the method implementation
 // while keeping ordinary field selector names out of lexical binding lookup.
-func methodSelectorFacts(selector *ast.IndexExpression, env *TypeEnvironment, observe func(*TypeScheme)) GeneralizationFacts {
+func methodSelectorFacts(selector *ast.IndexExpression, env *TypeEnvironment, observe func(*TypeScheme), known receiverTypes) GeneralizationFacts {
 	if selector == nil || (!selector.Dot && selector.Token.Literal != ".") {
 		return GeneralizationFacts{}
 	}
@@ -169,7 +169,7 @@ func methodSelectorFacts(selector *ast.IndexExpression, env *TypeEnvironment, ob
 	if !ok {
 		return GeneralizationFacts{Barriers: GeneralizationUnknownAuthority}
 	}
-	receiverType := generalizationExpressionType(selector.Left, env)
+	receiverType := generalizationExpressionType(selector.Left, env, known)
 	adt, ok := receiverType.(*ADTType)
 	if !ok {
 		return GeneralizationFacts{Barriers: GeneralizationUnknownAuthority}
@@ -184,7 +184,16 @@ func methodSelectorFacts(selector *ast.IndexExpression, env *TypeEnvironment, ob
 	return GeneralizationFacts{Barriers: scheme.GeneralizationBarriers}
 }
 
-func generalizationExpressionType(expr ast.Expression, env *TypeEnvironment) Type {
+// receiverTypes is what one capture walk has found the calls it asked
+// about to be typed as, by the call. The type of a call through a selector
+// is asked of its receiver, and the receiver of `x.f().f().f()` is the
+// line before it: asked afresh for each call of the line, the first call
+// was typed once for every call after it, and 20,000 in a row took a
+// quarter of a minute. A walk reads one environment, so what it found for
+// a call it finds again.
+type receiverTypes map[*ast.InvocationExpression]Type
+
+func generalizationExpressionType(expr ast.Expression, env *TypeEnvironment, known receiverTypes) Type {
 	switch e := expr.(type) {
 	case *ast.Identifier:
 		if scheme, found := env.Get(e.Value); found && scheme != nil {
@@ -194,20 +203,33 @@ func generalizationExpressionType(expr ast.Expression, env *TypeEnvironment) Typ
 			return typ
 		}
 	case *ast.InvocationExpression:
-		if ident, ok := e.Function.(*ast.Identifier); ok {
-			if scheme, found := env.Get(ident.Value); found && scheme != nil {
-				if fn, ok := scheme.Monomorphic.Apply(scheme.Type).(*FunctionType); ok {
-					return fn.ReturnType
-				}
+		if typ, asked := known[e]; asked {
+			return typ
+		}
+		typ := generalizationCallType(e, env, known)
+		if known != nil {
+			known[e] = typ
+		}
+		return typ
+	}
+	return nil
+}
+
+// generalizationCallType is generalizationExpressionType for a call.
+func generalizationCallType(e *ast.InvocationExpression, env *TypeEnvironment, known receiverTypes) Type {
+	if ident, ok := e.Function.(*ast.Identifier); ok {
+		if scheme, found := env.Get(ident.Value); found && scheme != nil {
+			if fn, ok := scheme.Monomorphic.Apply(scheme.Type).(*FunctionType); ok {
+				return fn.ReturnType
 			}
 		}
-		if selector, ok := e.Function.(*ast.IndexExpression); ok {
-			if receiver, ok := generalizationExpressionType(selector.Left, env).(*ADTType); ok {
-				if method, ok := selector.Index.(*ast.Identifier); ok {
-					if scheme, found := env.Get(receiver.Name + "::" + method.Value); found && scheme != nil {
-						if fn, ok := scheme.Monomorphic.Apply(scheme.Type).(*FunctionType); ok {
-							return fn.ReturnType
-						}
+	}
+	if selector, ok := e.Function.(*ast.IndexExpression); ok {
+		if receiver, ok := generalizationExpressionType(selector.Left, env, known).(*ADTType); ok {
+			if method, ok := selector.Index.(*ast.Identifier); ok {
+				if scheme, found := env.Get(receiver.Name + "::" + method.Value); found && scheme != nil {
+					if fn, ok := scheme.Monomorphic.Apply(scheme.Type).(*FunctionType); ok {
+						return fn.ReturnType
 					}
 				}
 			}
@@ -300,6 +322,7 @@ func functionCaptureFactsIn(fn *ast.FunctionLiteral, env *TypeEnvironment, aroun
 		}
 	}
 	referenced := make(map[string]bool)
+	var receivers receiverTypes
 	var walkExpr func(ast.Expression)
 	var walkStmt func(ast.Statement)
 	var walkBlock func(*ast.BlockStatement, ...*ast.FunctionParameter)
@@ -345,7 +368,10 @@ func functionCaptureFactsIn(fn *ast.FunctionLiteral, env *TypeEnvironment, aroun
 					}
 					return
 				}
-				facts.Barriers |= methodSelectorFacts(selector, env, observe).Barriers
+				if receivers == nil {
+					receivers = make(receiverTypes)
+				}
+				facts.Barriers |= methodSelectorFacts(selector, env, observe, receivers).Barriers
 			}
 			// The bracket of a layout builtin holds a type, and the
 			// argument of offset_of a field name (docs/spec/40-records.md

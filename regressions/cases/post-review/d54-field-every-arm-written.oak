@@ -1,0 +1,40 @@
+// A theorem over a parameter of an indexed sum type, about a match on a field
+// of a record, with every arm written: no Expr[i64] is a Flag, so the theorem
+// that says the value is one an arm of the instance gives is true and is never
+// refuted. Found after the review: `oak prove` refuted it in its default mode
+// and with `--solver go`, with the tag of the excluded variant as the
+// counterexample.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-constructors/generated/field.every.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+// prove: refuted|open fails_other
+// prove: decided|proved|open closed
+Expr[T]: type =
+  | Int: i64 => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T => Expr[T]
+
+Box: type = struct { e: Expr[i64], k: u32 }
+
+value: (b: Box): i32 = b.e ?
+  | .Int(p0) => 1
+  | .Flag(p1) => 2
+  | .Id(p2) => 3
+
+run: (): i32 {
+  c0: Box = Box { e: .Int(7), k: 1 }
+  c1: Box = Box { e: .Id(7), k: 1 }
+  value(c0) + value(c1) * 16
+}
+
+holds: theorem (b: Box) { value(b) == 1 || value(b) == 3 }
+fails: theorem (b: Box) { value(b) != 1 }
+fails_other: theorem (b: Box) { value(b) == 1 }
+closed: theorem () { run() == 49 }
+
+main: (): i32 = run() == 49 ? 42 | 1

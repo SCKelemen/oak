@@ -76,8 +76,13 @@ func (cg *CodeGenerator) specializeADT(template *ast.ADTType, inst typechecker.I
 			Name:    variant.Name,
 			Payload: payload,
 			Literal: literal,
-			// Indexed results (GADTs) are a checker concept; representation
-			// is the enclosing instantiation.
+			// An indexed result (docs/spec/30-adts-patterns.md section 9)
+			// is not carried: the instance has no parameters. What it
+			// says of this instance is whether the instance has the
+			// variant, which the checker decided. The variant is emitted
+			// either way, so the tags and the layout are those of every
+			// instance (docs/spec/90-backend.md section 5c).
+			Excluded: cg.typeChecker != nil && variant.Name != nil && cg.typeChecker.VariantExcluded(specialized.Name.Value, variant.Name.Value),
 		})
 	}
 	return specialized, true

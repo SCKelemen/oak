@@ -1,0 +1,44 @@
+// A theorem over a parameter of an indexed sum type, about a match on the
+// payload of an instance of a generic sum type, with every arm written: no
+// Expr[i64] is a Flag, so the theorem that says the value is one an arm of the
+// instance gives is true and is never refuted. Found after the review: `oak
+// prove` refuted it in its default mode and with `--solver go`, with the tag
+// of the excluded variant as the counterexample.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-constructors/generated/payload-of-a-generic.every.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+// prove: refuted|open fails_other
+// prove: decided|proved|open closed
+Expr[T]: type =
+  | Int: i64 => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+  | Id: T => Expr[T]
+
+Opt[U]: type =
+  | Some: U
+  | None
+
+value: (o: Opt[Expr[i64]]): i32 = o ?
+  | .Some(e) => (e ?
+    | .Int(p0) => 1
+    | .Flag(p1) => 2
+    | .Id(p2) => 3)
+  | .None => 0
+
+run: (): i32 {
+  c0: Opt[Expr[i64]] = .Some(.Int(7))
+  c1: Opt[Expr[i64]] = .Some(.Id(7))
+  value(c0) + value(c1) * 16
+}
+
+holds: theorem (o: Opt[Expr[i64]]) { value(o) == 0 || value(o) == 1 || value(o) == 3 }
+fails: theorem (o: Opt[Expr[i64]]) { value(o) != 0 }
+fails_other: theorem (o: Opt[Expr[i64]]) { value(o) == 0 }
+closed: theorem () { run() == 49 }
+
+main: (): i32 = run() == 49 ? 42 | 1

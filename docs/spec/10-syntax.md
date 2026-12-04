@@ -312,6 +312,24 @@ find: (v: [*]u32, want: u32): u32 {
   other statement, its own name, its parameters and the names its body
   reads (`90-backend.md` §17). After `o ? .None => { return 0 } | .Some(k)
   => { }`, a declared `use: (): u32 = k` reads the package's `k`.
+- The rest of the block goes to the arms that go on, whichever they are:
+  `c ? { } | { return e }; rest` is `c ? { rest } | { e }`. An arm every
+  path of which returns takes nothing. Where more than one arm goes on,
+  as in `c ? { g ? { return e } }; rest`, each needs the rest: the last
+  takes the statements and every other one a copy, still without a flag.
+  A copy holds the conditionals after it, which copy in turn, so the
+  copies of one body are held to the size of the body (§15). Past that, a
+  conditional of a function without a value, or of one whose declared
+  result is a scalar (an integer or a float type, or `Bool`), is joined:
+  a return in it sets the flag and the cell as a return in an unsafe block
+  does, nothing is put into its arms, and after it the lowering places
+  `return__done ? { return return__value }`, which takes the rest once.
+  A function with any other result has its copies as before, without a
+  bound. Joined, it would need the cell, and its result may have no zero
+  value to declare the cell with (§2), or may be a view or a span, which
+  is not assigned to a binding that exists (`OAK-B0101`,
+  `50-borrowing.md` §4): whether such a function is to be joined, and
+  refused where the cell cannot stand, is not settled.
 - Expression operands evaluate in source order. If an operand returns, the
   function exits with its value. Earlier operand effects are visible and
   later operands are skipped. This applies to calls, aggregate elements and
@@ -1478,6 +1496,25 @@ tree, in nodes:
   allows the statements at its end. A file in which a line of operators
   stands over such a function is measured as a whole and held to the same
   depth.
+- A conditional that holds a return and has more than one arm that goes
+  on has the statements after it in each of those arms, a copy in every
+  one but the last (§2e), and a copy holds the conditionals after it,
+  which copy in turn. What the conditionals of one body copy is held to
+  the size of the body: all the copies together may hold as many nodes
+  as the body does when the first of them is asked for, so a lowered body
+  is at most twice what was written. The conditional whose copies would
+  pass that is joined through the function's flag and cell instead, and
+  so is every such conditional the lowering reaches after it in the body.
+  The test of the flag that follows a joined conditional takes what
+  follows as a guard clause does, five nodes down, and is held to the
+  limit above with the guard clauses of its function. This bounds a
+  function without a value and one whose declared result is a scalar.
+  **For a function with any other result nothing bounds the
+  copies**: n conditionals of two such arms, one after another, are 2^n
+  copies of the end of the body, and eighteen of them take `oak vet` a
+  minute and 5.7 GB. Bounding them means joining them, which refuses a
+  function whose result has no zero value or borrows; that is not
+  settled (§2e).
 
 **What the passes behind the parser may rely on.** The tree of a file is at
 most 4096 nodes deep where nothing stands in a long row, four for each
