@@ -1663,7 +1663,7 @@ func boundarySpanOperand(arg ast.Expression, env *typechecker.TypeEnvironment) (
 	if !isCall || len(call.Arguments) != 1 {
 		return nil, false, false
 	}
-	member, isLibrary := cLibraryMember(call)
+	member, isLibrary := cLibraryMember(call, env)
 	if !isLibrary || (member != "span_of" && member != "span_mut_of") {
 		return nil, false, false
 	}
@@ -1683,7 +1683,7 @@ func cStringOperand(arg ast.Expression, env *typechecker.TypeEnvironment) (opera
 	if !isCall || len(call.Arguments) != 1 {
 		return nil, false, false
 	}
-	if member, isLibrary := cLibraryMember(call); !isLibrary || member != "cstr" {
+	if member, isLibrary := cLibraryMember(call, env); !isLibrary || member != "cstr" {
 		return nil, false, false
 	}
 	if _, literal := call.Arguments[0].(*ast.StringLiteral); literal {
@@ -1703,7 +1703,7 @@ func cLibraryMemberCall(arg ast.Expression, member string, arity int, env *typec
 	if !isCall || len(call.Arguments) != arity {
 		return nil, false
 	}
-	if name, isLibrary := cLibraryMember(call); !isLibrary || name != member {
+	if name, isLibrary := cLibraryMember(call, env); !isLibrary || name != member {
 		return nil, false
 	}
 	return call, true

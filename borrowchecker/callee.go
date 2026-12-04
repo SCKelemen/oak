@@ -1,6 +1,9 @@
 package borrowchecker
 
-import "github.com/SCKelemen/oak/ast"
+import (
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
+)
 
 // What a call is a call of (docs/spec/83-modules.md section 3.4,
 // docs/spec/50-borrowing.md).
@@ -72,9 +75,31 @@ func builtinCall(call *ast.InvocationExpression, names ...string) bool {
 // the checker marked the call as the library's (ast.CallLibrary;
 // docs/spec/92-ffi.md section 2): under a binding named `c`, a local among
 // them, `c.span_of(v)` is a method of the binding's type or a function
-// `span_of` with the binding as its first argument.
-func cLibraryMember(call *ast.InvocationExpression) (string, bool) {
-	return call.LibraryMember("c")
+// `span_of` with the binding as its first argument. A call that carries
+// nothing of the checker's is read by its spelling, and is the library's
+// unless the environment binds `c`, as every such call was.
+func cLibraryMember(call *ast.InvocationExpression, env *typechecker.TypeEnvironment) (string, bool) {
+	if member, marked := call.LibraryMember("c"); marked {
+		return member, true
+	}
+	if call == nil || call.CheckedBinding != ast.CallUnresolved || call.ResolvedMethod != "" {
+		return "", false
+	}
+	access, dotted := call.Function.(*ast.IndexExpression)
+	if !dotted {
+		return "", false
+	}
+	library, isLibrary := access.Left.(*ast.Identifier)
+	member, isMember := access.Index.(*ast.Identifier)
+	if !isLibrary || !isMember || library.Value != "c" {
+		return "", false
+	}
+	if env != nil {
+		if _, bound := env.Get("c"); bound {
+			return "", false
+		}
+	}
+	return member.Value, true
 }
 
 // namedCallee reports whether the callee of call is a name, of a builtin
