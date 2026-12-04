@@ -354,7 +354,12 @@ end of every buffer, so the device faults where the C realization, which
 compares in 64 bits, traps; a negative `i64` is such a value on both. A
 file carries `oak_fit` only where one of its kernels needs it, every
 other index, start and count is written as it was, and an index the
-checker discharged is the raw access at any width.
+checker discharged is the raw access at any width. The width is the
+checker's for the expression. An integer literal that nothing types has no
+record and is an `int` (`25-type-inference.md` §3a), which 32 bits hold;
+any other index, start or count without a recorded type is refused
+(`OAK-K0101`, "has no recorded type"), as a conditional without one is
+(§2).
 
 Until 2026-12-04 a 64-bit index, start or count was converted by the call
 (`docs/notes/library-language-requests-2026-11.md`, D65). With
