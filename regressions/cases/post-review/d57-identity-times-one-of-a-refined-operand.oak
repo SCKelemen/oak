@@ -1,0 +1,29 @@
+// A product with one and a shift by zero of a refined operand are base
+// values, as every operator's result is (docs/spec/20-types.md section
+// 12), so a binding inferred from one takes a base value afterwards.
+// Found after the review: `oak vet` accepted the program and every build
+// said `optimizer failed: variable q has type Small, cannot assign u16`.
+// The rewrite that removes identity operators left `q := s` and `r := s`,
+// two refined bindings.
+// finding: library-language-requests-2026-11 D57
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/r4-refined-reassigned-sum.oak
+// probe: fixes/probes/batch10/optimizer-rewrites/first-look/r6-refined-shift.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_base
+Small: type = u16 where value < 4
+
+grown: (s: Small): u16 {
+  q := s * 1
+  q = q + 5
+  r := s << 0
+  r = 31
+  q + r
+}
+
+is_base: theorem () { grown(3) == u16(39) }
+
+main: (): i32 = grown(3) == u16(39) ? 42 | 7

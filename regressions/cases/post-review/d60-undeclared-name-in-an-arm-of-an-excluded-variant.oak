@@ -1,0 +1,20 @@
+// An arm for a variant that the scrutinee's instance of an indexed sum
+// type excludes is reported (OAK-T0203), and its body is checked like any
+// other arm's where the function is no instance of a generic one
+// (docs/spec/35-pattern-analysis.md section 7.1,
+// docs/spec/30-adts-patterns.md section 9.1): a name that nothing declares
+// is an error there. Found after the review: the checker left the body
+// unread, `oak vet` accepted the program with the warning, and every
+// build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D60
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/generated/undeclared.excluded.oak
+// frontend: reject OAK-T1001
+Expr[T]: type =
+  | Int: u32   => Expr[u32]
+  | Flag: Bool => Expr[Bool]
+  | Id: T      => Expr[T]
+
+f: (e: Expr[u32], k: u32): u32 = e ? .Int(j) => j + 2 | .Id(j) => j | .Flag(flag) => nothing_declares_this(k) + 2
+
+main: (): i32 = i32(u8_trunc_u32(f(.Int(40), 40)))

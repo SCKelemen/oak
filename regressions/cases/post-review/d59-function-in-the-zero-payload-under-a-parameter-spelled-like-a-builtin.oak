@@ -1,0 +1,22 @@
+// Storage declared without a value has no function to hold (OAK-T0801): the
+// zero payload of Plain[(u32) -> u32, u32] is a function, whatever the
+// parameter the payload names is spelled like. Found after the review: the
+// walk of the zero value read the payload the declaration records, a byte
+// for a parameter spelled `u8`; `oak vet` accepted the program, and built,
+// it called a function that is no function and ended on a signal.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/findings/f7-sum-zero-payload-function-called.named.oak
+// frontend: reject OAK-T0801
+Plain[u8, B]: type =
+  | Hold: u8
+
+call: (r: Plain[(u32) -> u32, u32]): u32 = r ?
+  | .Hold(f) => f(u32(41)) + u32(1)
+
+probe: (): u32 {
+  r: Plain[(u32) -> u32, u32]
+  call(r)
+}
+
+main: (): i32 = probe() == u32(42) ? 42 | 1

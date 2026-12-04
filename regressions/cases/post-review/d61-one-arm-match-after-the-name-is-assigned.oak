@@ -1,0 +1,23 @@
+// Inside a constructor arm the name a match inspects is that constructor
+// while it holds the value it had (docs/spec/30-adts-patterns.md section
+// 8): an arm whose body assigns the name does not narrow it, and a match
+// on it there needs every arm (OAK-T0201). Found after the review: the
+// narrowing was kept across the assignment, the match with the one arm
+// `.Some` was accepted as exhaustive with no diagnostic, the built
+// program trapped, the native lane refused it, and the provers disagreed
+// with each other.
+// finding: library-language-requests-2026-11 D61
+// roadmap: A9
+// probe: fixes/probes/batch10/arm-the-checker-rules-out/findings/N2-match-accepted-as-exhaustive-traps.oak
+// frontend: reject OAK-T0201
+Opt: type = None | Some: u32
+
+f: (seed: Opt): u32 {
+  o: Opt = seed
+  o ? .Some(k) => {
+    o = .None
+    o ? .Some(j) => j + 2
+  } | .None => u32(7)
+}
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))

@@ -1,0 +1,28 @@
+// Storage declared without a value holds the zero of its type, and a
+// refinement that zero does not satisfy has no such storage (OAK-T0602). The
+// zero payload of Plain[Pos, u32] is a Pos, whatever the parameter the
+// payload names is spelled like (docs/spec/20-types.md section 11.0b). Found
+// after the review: the walk of the zero value read the payload the
+// declaration records, which was a byte for a parameter spelled `u8`. Every
+// lane built the program with a Pos that is 0, and `oak prove` decided
+// `every` in the run that showed the stored value outside it.
+// finding: library-language-requests-2026-11 D59
+// roadmap: A9, A13
+// probe: fixes/probes/batch10/parameter-named-like-a-builtin/findings/f6-sum-zero-payload-outside-its-refinement-read.named.oak
+// frontend: reject OAK-T0602
+Pos: type = u8 where value >= u8(1)
+
+Plain[u8, B]: type =
+  | Hold: u8
+
+at_least_one: (r: Plain[Pos, u32]): Bool = r ?
+  | .Hold(s) => u8(s) >= u8(1)
+
+probe: (): Bool {
+  r: Plain[Pos, u32]
+  at_least_one(r)
+}
+
+every: theorem (r: Plain[Pos, u32]) { at_least_one(r) }
+
+main: (): i32 = probe() ? 1 | 42
