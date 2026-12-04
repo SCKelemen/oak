@@ -157,7 +157,11 @@ or a signal came made a directory after that removal, or between the
 making and the record: `oak prove --solver self --timeout 3s` left an
 `oak-build-*` directory in the temporary directory once in some hundreds
 of runs, when the limit expired a moment before the solver's build stage
-began.
+began. Three places recorded nothing, and removed their path in a deferred
+call, which does not run for a command that is ended in its own code: the
+directory of a Metal check (`oak build --metal-check`), the directory of a
+Metal run (`oak test` with a launch), and the file a verdict of the native
+lane is written through.
 
 A process group is ended as a whole. Where the system can miss a process
 that is being forked while its group is signaled (Darwin does; Linux
