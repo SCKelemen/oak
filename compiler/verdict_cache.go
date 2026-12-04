@@ -128,7 +128,12 @@ const (
 	// alone (nativegen literalOnly), where it had its left operand's.
 	// The lane's code for such a body changed; none stored before is
 	// read.
-	verdictCacheNamespace     = "verdict-cache-37-literal-only-operand"
+	//
+	// 38: a helper whose result is a builtin the lane does not place, or
+	// one the checker types by its context, is not expanded in its
+	// caller (nativegen aggregateHelper). The lane's code for such a
+	// caller changed; none stored before is read.
+	verdictCacheNamespace     = "verdict-cache-38-expanded-helper-result"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

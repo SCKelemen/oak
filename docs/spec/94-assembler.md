@@ -8900,6 +8900,23 @@ literal and a difference of literals on either side, at `u64` and
 `u16`, bound without an annotation, over a conditional, and under a
 comparison; a caller the verifier reads and one that is trusted).
 
+**The result of an expanded helper (2026-12-04).** The lane expands a
+small helper over aggregates in its caller (`aggregateHelper`), the
+callee's body in place of the call. It took every type name that is not
+a scalar it places for a record's, the builtins it does not place among
+them (`u128`, `int`, `uint`), so `pub H: (): u128 = 18446744073709551610`
+was a helper returning an aggregate, and its body stood in `H() > 3`
+without the type the helper gave it: two literals, compared signed at
+32 bits. The caller is trusted, its comparison having no operand the
+verifier types, and the wrong value was built; a helper with a record
+parameter and a literal body made the same comparison, which the
+verifier refused where it read the caller. A builtin's name is not an
+aggregate's (`typechecker.BuiltinTypeName`), and a helper whose result
+the checker types by its context (an expression of literals, or a
+conditional or block of them: `contextTypedResult`) is not expanded:
+the call stays, with the callee's declared type. Pinned:
+`compiler/e2e_native_expanded_helper_result_test.go`.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
