@@ -4169,6 +4169,163 @@ func loopWitnessInputs(fn *Function, sig *ast.FunctionStatement) []map[string]ui
 	return inputs
 }
 
+// loopWitnessEdgeInputs are the witness inputs the grid does not hold. The
+// grid draws every scalar from one set of small non-negative values,
+// whatever its type, so on it a signed parameter is never negative and a
+// comparison with a constant of the body is taken one way only: a lane
+// that compared an i8 with -4 wrongly agreed with the Oak body on all of
+// it (docs/spec/94-assembler.md §9, "The inputs of a witness"). For each
+// integer parameter these are the edges of its type (all ones, the top
+// bit set and the value below it, the value below all ones) and the
+// integer constants the body and its callees hold, with their
+// neighbours, at the parameter's width; each stands in three inputs of
+// the grid in the parameter's place, the others as the grid has them.
+// A loop the value drives past the unrolling budget ends its run without
+// a verdict, as on the grid.
+func loopWitnessEdgeInputs(fn *Function, sig *ast.FunctionStatement, grid []map[string]uint64) []map[string]uint64 {
+	if len(grid) == 0 {
+		return nil
+	}
+	// Three inputs of the grid to stand in: small values that differ.
+	var templates []map[string]uint64
+	for _, at := range []int{1, len(grid) / 3, 2 * len(grid) / 3} {
+		if at < len(grid) {
+			templates = append(templates, grid[at])
+		}
+	}
+	constants := witnessConstants(fn, sig)
+	var inputs []map[string]uint64
+	seen := map[string]bool{}
+	for _, param := range sig.Parameters {
+		if param == nil || param.Name == nil {
+			continue
+		}
+		name := param.Name.Value
+		if _, inGrid := grid[0][name]; !inGrid {
+			continue // a span, a vector, or a composite: its leaves are the grid's
+		}
+		text := typeText(param.Type)
+		width, _, ok := contractBits(param.Type)
+		if !ok || width < 8 || text == "Bool" || text == "f32" || text == "f64" {
+			continue
+		}
+		m := mask(width)
+		values := []uint64{m, m - 1, m >> 1, m>>1 + 1}
+		for _, c := range constants {
+			values = append(values, uint64(c)&m, uint64(c-1)&m, uint64(c+1)&m)
+		}
+		for _, v := range values {
+			for _, template := range templates {
+				if template[name] == v {
+					continue
+				}
+				env := make(map[string]uint64, len(template))
+				for k, value := range template {
+					env[k] = value
+				}
+				env[name] = v
+				key := describeEnv(sortedNames(env), env)
+				if !seen[key] {
+					seen[key] = true
+					inputs = append(inputs, env)
+				}
+			}
+		}
+	}
+	return inputs
+}
+
+// witnessConstantLimit bounds the constants of a body the edge inputs are
+// made from.
+const witnessConstantLimit = 8
+
+// witnessConstants are the integer constants the body and its callees
+// hold: a literal, a negated one, and an expression of literals folded,
+// in the order of their value, the ones nearest zero first.
+func witnessConstants(fn *Function, sig *ast.FunctionStatement) []int64 {
+	found := map[int64]bool{}
+	var fold func(e ast.Expression) (int64, bool)
+	fold = func(e ast.Expression) (int64, bool) {
+		switch x := e.(type) {
+		case *ast.IntegerLiteral:
+			return x.Value, true
+		case *ast.PrefixExpression:
+			if v, ok := fold(x.Right); ok && x.Operator == "-" {
+				return -v, true
+			}
+		case *ast.InfixExpression:
+			l, lok := fold(x.Left)
+			r, rok := fold(x.Right)
+			if lok && rok {
+				switch x.Operator {
+				case "+":
+					return l + r, true
+				case "-":
+					return l - r, true
+				case "*":
+					return l * r, true
+				}
+			}
+		}
+		return 0, false
+	}
+	visit := func(body ast.Node) {
+		if body == nil {
+			return
+		}
+		walkASTNodes(body, func(n ast.Node) {
+			if e, isExpr := n.(ast.Expression); isExpr {
+				if v, ok := fold(e); ok {
+					found[v] = true
+				}
+			}
+		})
+	}
+	if sig.Body != nil {
+		visit(sig.Body)
+	}
+	names := make([]string, 0, len(fn.Callees))
+	for name := range fn.Callees {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if callee := fn.Callees[name]; callee != nil && callee.Body != nil {
+			visit(callee.Body)
+		}
+	}
+	values := make([]int64, 0, len(found))
+	for v := range found {
+		values = append(values, v)
+	}
+	magnitude := func(v int64) uint64 {
+		if v < 0 {
+			return uint64(-v)
+		}
+		return uint64(v)
+	}
+	sort.Slice(values, func(i, j int) bool {
+		if magnitude(values[i]) != magnitude(values[j]) {
+			return magnitude(values[i]) < magnitude(values[j])
+		}
+		return values[i] < values[j]
+	})
+	if len(values) > witnessConstantLimit {
+		values = values[:witnessConstantLimit]
+	}
+	return values
+}
+
+// sortedNames are an input's names in order.
+func sortedNames(env map[string]uint64) []string {
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // coupling is one Oak loop variable paired with a register: r = a*x + b.
 type coupling struct {
 	event int // event index
@@ -4467,7 +4624,19 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	// unit functions. The induction can still prove a loop independently.
 	work := 0
 	started := time.Now()
-	for _, env := range loopWitnessInputs(fn, sig) {
+	// The grid first, as before, then the inputs at the edges of each
+	// parameter's type and at the body's own constants
+	// (loopWitnessEdgeInputs), under an allowance of their own: a body
+	// that spends the grid's on a few inputs still runs its edges.
+	inputs := loopWitnessInputs(fn, sig)
+	edgesFrom := len(inputs)
+	inputs = append(inputs, loopWitnessEdgeInputs(fn, sig, inputs)...)
+	allowance := witnessWorkBudget
+	for at := 0; at < len(inputs); at++ {
+		env := inputs[at]
+		if at == edgesFrom {
+			allowance = work + witnessWorkBudget
+		}
 		if !lowering.inDomain(env) {
 			continue // a union tag outside its variants: not a well-typed input
 		}
@@ -4475,7 +4644,11 @@ func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 		// their number: a body whose callees unroll their loops on every
 		// input (add_bits spent three minutes here) stops after a few,
 		// a cheap body runs every input.
-		if work > witnessWorkBudget {
+		if work > allowance {
+			if at < edgesFrom {
+				at = edgesFrom - 1 // on to the edges
+				continue
+			}
 			break
 		}
 		inputStarted := time.Now()

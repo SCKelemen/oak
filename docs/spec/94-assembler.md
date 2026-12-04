@@ -8936,6 +8936,30 @@ the constant at `i8` and `i16`; asserted, as a Bool, and selecting a
 value; three comparisons at a value below, at, and above the constant;
 a caller the verifier reads and one that is trusted).
 
+**The inputs of a witness (2026-12-04).** A loop the verifier does not
+prove is run on concrete inputs, on both sides, and the unit is
+"witness-checked" where the runs agree. The inputs were a grid: every
+scalar parameter drawn from one set of nineteen small non-negative
+values (0 to 81), whatever its type. So a signed parameter was never
+negative on a witness, none was above 81, and a constant the body
+compares with was among them only by chance: a lane that compared an
+`i8` with -4 wrongly agreed with its Oak body on all 293 inputs that ran
+("A negative constant in a narrow comparison"), and the wrong program
+was built. After the grid the witness now runs the edges
+(`loopWitnessEdgeInputs`): for each integer parameter, at its own width,
+the edges of its type (all ones and the value below, the top bit and the
+value below it) and the integer constants of the body and its callees
+(`witnessConstants`: literals, negated ones, and expressions of
+literals folded; the eight nearest zero) with their neighbours, each in
+three inputs of the grid in the parameter's place. They run under a
+work allowance of their own, so a body that spends the grid's on a few
+inputs still runs them; an input that drives a loop past the unrolling
+budget ends without a verdict, as before. With the lane's fault put
+back, that unit is refused at `a=252, n=1`. "Witness-checked" remains
+agreement on inputs, not proof: what it now says is that the inputs
+reach the type's edges and the body's own constants, one parameter at a
+time. Pinned: `asm/loop_witness_edges_test.go`.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
