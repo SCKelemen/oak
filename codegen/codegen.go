@@ -5669,7 +5669,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 			// signature, spelled from the extern prototype table.
 			cg.emitForeignFunctionCallee(cg.foreignFnLocals[ident.Value], e.Function, tc)
 		} else if ident, ok := builtinCallee(e); ok && runtimeBuiltins[ident.Value] != "" {
-			// The same two in an arm the checker does not check, where the
+			// The same two in the arm the checker does not check, where the
 			// call has no binding and is read by its spelling.
 			cg.output.WriteString(runtimeBuiltins[ident.Value])
 		} else if ident, ok := declaredCallee(e); ok && cg.programFunctions[ident.Value] != nil && !cg.isLocalName(ident.Value) {

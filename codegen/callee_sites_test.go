@@ -28,8 +28,9 @@ import (
 // things:
 //
 //   - builtinCallee answers from the checker's binding. A call the checker
-//     did not type has none, an arm of a match that it rules out is not
-//     typed, and there alone the call's spelling is read (untypedBuiltin).
+//     did not type has none, the arm of a variant that an instance of a
+//     generic function excludes is not typed in that instance, and there
+//     alone the call's spelling is read (untypedBuiltin).
 //   - No place outside callee.go reads the callee of a call as a name: the
 //     field `Function` is not asserted to an identifier there. Every other
 //     read of the field is recorded, by the function that makes it, with
@@ -41,7 +42,7 @@ import (
 //   - A name declaredCallee returned is asked one thing: which declaration
 //     of the program it stands for. It is never compared with a builtin's
 //     spelling or looked up in a table of builtins; a builtin's name comes
-//     from builtinCallee alone. In an arm the checker does not check
+//     from builtinCallee alone. In the arm the checker does not check
 //     both answer with the name of a call, which is all there is of it,
 //     and the name the emitter writes for a builtin's call it cannot
 //     emit is written for a call the checker bound and no other.

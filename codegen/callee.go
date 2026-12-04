@@ -50,20 +50,29 @@ import (
 // the callee's node, for the places that read its position.
 //
 // One call has no binding to read: a call the checker did not type. The
-// checker types no arm of a match that its narrowing rules out or that
-// earlier arms cover (OAK-T0203, OAK-T0202); the arm is still part of
-// the program the emitter is handed, and is written, as code that never
-// runs. A call in it is read by its spelling (untypedBuiltin), which is
-// all there is of it, and is written as it was before the emitter read
-// bindings: as the builtin's where a case of the emitter takes it, and
-// as a call of the name where none does (declaredCallee). Read as a
-// declaration's alone, `u32(0)` in such an arm was written as a call of
-// the name, and the C compiler stopped on a program that built before.
+// checker checks the body of every arm of a match but one. In an
+// instance of a generic function, the arm for a variant that the
+// instance's indices exclude is the arm of another instance: it is
+// checked in the instance that has the variant, and in this one nothing
+// in it has a type or a binding
+// (docs/spec/35-pattern-analysis.md section 7.1). The arm is still part
+// of the program the emitter is handed, and is written, as code that
+// never runs. A call in it is read by its spelling (untypedBuiltin),
+// which is all there is of it, and is written as it was before the
+// emitter read bindings: as the builtin's where a case of the emitter
+// takes it, and as a call of the name where none does (declaredCallee).
+// Read as a declaration's alone, `u32(0)` in such an arm was written as
+// a call of the name, and the C compiler stopped on a program that built
+// before.
 //
-// That second answer is for the arms the checker does not check, and for
-// nothing else. It goes when the checker types every arm (library request
-// D60): a call the checker typed always has a binding then, and no
-// spelling is left for the emitter to read.
+// That second answer is for the arm the checker does not check, and for
+// nothing else. What a lane writes for that arm is not settled (section
+// 7.1). The answer goes when no lane is handed the arm, or when it is
+// checked: a call the checker was handed always has a binding then, and
+// no spelling is left for the emitter to read. It was there for more
+// arms: the checker left the body of every arm that a match rules out
+// unread, the arms earlier arms cover and the arms the narrowing rules
+// out, until it checked them (library request D60).
 func builtinCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 	if call == nil {
 		return nil, false
@@ -76,7 +85,7 @@ func builtinCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 	case ast.CallIntrinsic:
 		return callee, true
 	case ast.CallUnresolved:
-		// For an arm the checker does not check, and to go with D60.
+		// For the arm the checker does not check, and to go with it.
 		if untypedBuiltin(callee.Value) {
 			return callee, true
 		}
@@ -117,23 +126,29 @@ func builtinCall(call *ast.InvocationExpression, names ...string) bool {
 // name the emitter writes; that it is a declaration and no builtin is the
 // checker's, and is read here.
 //
-// A call the checker did not type (builtinCallee) has nothing to read
-// but its name, and is answered with it here as well, whatever it is
-// spelled like: each place then asks of the name what it asked before
-// the emitter read bindings. Nothing checked such a call. An arm the
+// A call without a binding is answered with its name as well, and there
+// are two. One a pass wrote behind the checker: the rewrite of an
+// operator the program binds to a function writes a call of that
+// function of the package and does not mark it (compiler/operators.go).
+// It is a declaration's, and is read as one.
+//
+// The other the checker did not type (builtinCallee). It has nothing to
+// read but its name, and is answered with it here whatever it is spelled
+// like: each place then asks of the name what it asked before the
+// emitter read bindings. Nothing checked such a call. The arm the
 // checker does not check holds what the parser accepts: a builtin's name
 // with any number of arguments, a float intrinsic whose operand has no
-// recorded type, the name of a primitive type under which a local holds
-// a function, the name of a float intrinsic that a function of the
+// recorded type, the name of a primitive type under which a parameter
+// holds a function, the name of a float intrinsic that a function of the
 // package takes. Where no case of the emitter takes the call it has
 // always been written as a call of the name, which C looks up, and an
 // inferred local it initializes has had the type of the function of
 // that name; beside a declaration of the name the program built.
-// Answered as a builtin's alone, `uint(5)` in such an arm beside a local
-// `uint` that holds a function was written as the name for what the
-// emitter cannot emit, and the C compiler stopped on a program that
-// built before. It goes with the second answer of builtinCallee
-// (library request D60).
+// Answered as a builtin's alone, `uint(5)` in such an arm beside a
+// parameter `uint` that holds a function was written as the name for
+// what the emitter cannot emit, and the C compiler stopped on a program
+// that built before. This answer goes with the second answer of
+// builtinCallee.
 func declaredCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 	if call == nil {
 		return nil, false
@@ -146,8 +161,9 @@ func declaredCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 	return callee, named
 }
 
-// untypedCall reports a call that carries no binding: one in an arm the
-// checker does not check (builtinCallee).
+// untypedCall reports a call that carries no binding: one in the arm the
+// checker does not check (builtinCallee), or one the rewrite of an
+// operator wrote, whose name is no builtin's (declaredCallee).
 func untypedCall(call *ast.InvocationExpression) bool {
 	return call != nil && call.CheckedBinding == ast.CallUnresolved
 }
