@@ -1059,7 +1059,7 @@ func (lo *oakLowering) readOnlyLoopHeader(expr ast.Expression) bool {
 		if callee := lo.functions[name.Value]; callee != nil {
 			return lo.pureCall(callee, map[string]bool{}, true)
 		}
-		return finiteApplicationBuiltin(name.Value, call)
+		return !lo.refinementCall(call) && finiteApplicationBuiltin(name.Value, call)
 	}, nil)
 }
 
