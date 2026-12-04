@@ -433,7 +433,7 @@ type spelling struct {
 	// instance says that the subject is a generic function whose type
 	// parameter is spelled like a builtin type, the name the operand is
 	// constructed with: inside the function the name is the parameter
-	// (docs/spec/20-types.md section 11.2), and the operand is the
+	// (docs/spec/20-types.md section 11.0b), and the operand is the
 	// conversion to whatever instantiates it. The instance is "type", the
 	// operator's type; "namesake", the builtin type the parameter is
 	// spelled like; "refinement", a refinement of the operator's type

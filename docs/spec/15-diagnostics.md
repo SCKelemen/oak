@@ -1315,6 +1315,7 @@ in a trap on every lane, as the language says of a construction outside
 its predicate (`20-types.md` §12). A build removed the operand by the
 spelling of its callee, and the built program had the value of `x`,
 where `oak prove --solver go` says that the body traps.
+
 ### 2026-12-04: a type parameter is read by its scope
 
 A type parameter spelled like a builtin type, or like a type the program

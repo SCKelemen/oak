@@ -3274,7 +3274,7 @@ checked construction of the refinement, which traps outside its predicate
 until 2026-12-04 a build removed the operand and its trap. A type
 parameter may be spelled like a builtin type as well
 (`same[u8]: (x: u8): u16 = x + u8(0)`), and inside the function the name
-is the parameter: the passes read each specialized copy, in which the
+is the parameter (`20-types.md` §11.0b): the passes read each specialized copy, in which the
 checker resolved the call to the conversion or the construction of what
 instantiates it, so the identity is removed at `u16` and stays, and
 traps, at a refinement whose predicate excludes zero. The other operand
