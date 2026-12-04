@@ -1,0 +1,491 @@
+package compiler
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"reflect"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/internal/bodytemplates"
+	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/parser"
+	"github.com/SCKelemen/oak/regressions"
+	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/typechecker"
+)
+
+// A template is never checked or emitted as it is declared, and each
+// instance is a function of its own (docs/spec/20-types.md section 11.2). A
+// template of the package is gone from the checked program. One declared
+// inside a body stays in the body beside its instances, and every stage
+// that walks the body meets it. The tests here hold the stages after the
+// type checker to reading nothing of it: they are handed the same program
+// twice, as it is checked and with every template of a body emptied of its
+// parameters, its result and its body once the checker is done, and they
+// must give the same thing for both.
+
+// emptyTemplate is the syntax an emptied template takes its result type
+// and its body from.
+const emptyTemplate = "f: (): () {\n  g[T]: (): () {\n  }\n}\n"
+
+// templatesOfBodiesIn returns the templates declared inside the bodies of
+// a program, outermost first. What an outer one declares is not listed:
+// it goes with the outer one.
+func templatesOfBodiesIn(program *ast.Program) []*ast.FunctionStatement {
+	var found []*ast.FunctionStatement
+	for _, statement := range program.Statements {
+		fn, isFunction := statement.(*ast.FunctionStatement)
+		var root any = statement
+		if isFunction {
+			if fn.Body == nil {
+				continue
+			}
+			// A template of the package is read where no checker has
+			// replaced it by its instances; what it declares goes with it.
+			if typechecker.DeclaresTemplate(fn) {
+				continue
+			}
+			root = fn.Body
+		}
+		walkSyntax(reflect.ValueOf(root), func(node any) bool {
+			if template, declared := node.(*ast.FunctionStatement); declared && typechecker.DeclaresTemplate(template) {
+				found = append(found, template)
+				return false
+			}
+			return true
+		})
+	}
+	return found
+}
+
+// emptyTemplatesOfBodies takes out of every template declared in a body
+// what a stage could read of it: its parameters, its result and its body.
+// A function that is a template by an extensible-record parameter keeps
+// that parameter, which is what makes it one. It returns how many it
+// emptied.
+func emptyTemplatesOfBodies(t testing.TB, program *ast.Program) int {
+	t.Helper()
+	tree, err := New().WithSource("empty.oak", emptyTemplate).Parse().Get()
+	if err != nil {
+		t.Fatalf("the empty template does not parse: %v", err)
+	}
+	empties := templatesOfBodiesIn(tree.Root)
+	if len(empties) != 1 {
+		t.Fatalf("the empty template holds %d templates", len(empties))
+	}
+	templates := templatesOfBodiesIn(program)
+	for _, template := range templates {
+		empty := cloneSyntax(reflect.ValueOf(empties[0])).Interface().(*ast.FunctionStatement)
+		var kept []*ast.FunctionParameter
+		for _, parameter := range template.Parameters {
+			if record, isRecord := parameter.Type.(*ast.RecordLiteral); isRecord && record.Extension != nil {
+				kept = append(kept, parameter)
+			}
+		}
+		template.Parameters = kept
+		template.ReturnType = empty.ReturnType
+		template.Body = empty.Body
+	}
+	return len(templates)
+}
+
+// afterTheChecker is what the stages after the type checker give for one
+// program: what a check that generates no code reports, as `oak vet` asks
+// for it; the emitted C; the source-level optimizations made; and, where
+// the native lane is asked for, the C and the object it emits.
+type afterTheChecker struct {
+	check, c, optimizations, native string
+	// templates is the number of templates of bodies in the checked
+	// program, and -1 where the checker refused it.
+	templates int
+}
+
+// stagesAfterTheChecker runs the stages on comp. emptied says the
+// templates of bodies are emptied once the checker has accepted the
+// program, and native that the native lane is run as well, as `oak build
+// --native` runs it for an executable.
+func stagesAfterTheChecker(t testing.TB, comp Compilation, emptied, native bool) afterTheChecker {
+	t.Helper()
+	out := afterTheChecker{templates: -1}
+	comp.typedObserver = func(program *ast.Program, _ *typechecker.TypeChecker) {
+		out.templates = len(templatesOfBodiesIn(program))
+		if emptied {
+			emptyTemplatesOfBodies(t, program)
+		}
+	}
+	render := func(model *SemanticModel, err error) string {
+		if err != nil {
+			return "refused: " + err.Error()
+		}
+		var lines []string
+		for _, d := range model.Diagnostics {
+			lines = append(lines, d.PlainText())
+		}
+		return "accepted\n" + strings.Join(lines, "\n")
+	}
+	out.check = render(comp.WithCodegenChecks().Check().Get())
+	if c, err := comp.EmitC().Get(); err != nil {
+		out.c = "refused: " + err.Error()
+	} else {
+		out.c = c
+	}
+	if report, err := comp.Optimizations().Get(); err != nil {
+		out.optimizations = "refused: " + err.Error()
+	} else {
+		var remarks []string
+		for _, remark := range report.Remarks {
+			remarks = append(remarks, fmt.Sprintf("%v", remark))
+		}
+		sort.Strings(remarks)
+		out.optimizations = strings.Join(remarks, "\n")
+	}
+	if native {
+		if emitted, err := comp.WithNativeBodies().WithNativeAsm().WithEntryReachable().EmitNative(HostObjectFormat()).Get(); err != nil {
+			out.native = "refused: " + err.Error()
+		} else {
+			out.native = fmt.Sprintf("%s\nobject: %d bytes, %x", emitted.C, len(emitted.Object), sha256.Sum256(emitted.Object))
+		}
+	}
+	return out
+}
+
+// firstDifference is the first line two texts differ at.
+func firstDifference(a, b string) string {
+	left, right := strings.Split(a, "\n"), strings.Split(b, "\n")
+	for i := 0; i < len(left) || i < len(right); i++ {
+		var l, r string
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		if l != r {
+			return fmt.Sprintf("line %d:\n  as declared: %s\n  emptied:     %s", i+1, l, r)
+		}
+	}
+	return "nothing"
+}
+
+// readsOfTemplates compares the stages on a program as it is declared and
+// with its templates of bodies emptied, and returns one line for each
+// thing that differs, and the number of templates of bodies.
+func readsOfTemplates(t testing.TB, comp Compilation, native bool) (templates int, reads []string) {
+	t.Helper()
+	declared := stagesAfterTheChecker(t, comp, false, native)
+	if declared.templates <= 0 {
+		return declared.templates, nil
+	}
+	emptied := stagesAfterTheChecker(t, comp, true, native)
+	if declared.check != emptied.check {
+		reads = append(reads, "the check differs at "+firstDifference(declared.check, emptied.check))
+	}
+	if declared.c != emptied.c {
+		reads = append(reads, "the emitted C differs at "+firstDifference(declared.c, emptied.c))
+	}
+	if declared.optimizations != emptied.optimizations {
+		reads = append(reads, "the optimizations differ at "+firstDifference(declared.optimizations, emptied.optimizations))
+	}
+	if declared.native != emptied.native {
+		reads = append(reads, nativeLaneDiffers+firstDifference(declared.native, emptied.native))
+	}
+	return declared.templates, reads
+}
+
+const nativeLaneDiffers = "the native lane differs at "
+
+// nativeReachesThroughATemplate are the things whose template names a
+// function of the package that nothing else reaches. The native lane
+// lowers the bodies its entry point reaches, and its call graph draws an
+// edge for every identifier that names a function, the ones in the
+// declaration of a template among them (nativegen/callgraph.go,
+// BuildCallGraph: "sound over the program as written"). So a function
+// that only a template nothing instantiates calls or names is lowered,
+// verified and given a symbol, where the program without the declaration
+// leaves it to the C backend as an inline helper. No value moves. The
+// graph is the native lane's and is not changed here; the record leaves
+// when the graph leaves a template out.
+var nativeReachesThroughATemplate = map[string]string{
+	"try":            "half is called by the template alone",
+	"defer":          "bump is called by the template alone",
+	"effect-row":     "loud is named by the template alone",
+	"function-value": "step is named by the template alone",
+}
+
+// TestNoStageAfterTheCheckerReadsATemplateOfABody holds it for the
+// generated programs: a template that holds each thing a stage looks for,
+// in every place a body can declare one, never instantiated, instantiated
+// once, twice at two types, and from another template
+// (internal/bodytemplates).
+func TestNoStageAfterTheCheckerReadsATemplateOfABody(t *testing.T) {
+	compared := 0
+	for _, program := range bodytemplates.Programs() {
+		if program.Control == program.Name || program.State == bodytemplates.StateAbsent {
+			continue
+		}
+		comp := New().WithSource(program.Name+".oak", program.Source)
+		// The native lane verifies what it lowers: it is run for the
+		// template as a statement of the body that uses it.
+		native := runtime.GOARCH == "arm64" && program.Place == bodytemplates.PlaceBody
+		templates, reads := readsOfTemplates(t, comp, native)
+		if templates < 0 {
+			// The checker refuses the program, as it refuses its control:
+			// TestATemplateOfABodyIsReadAsThePackages holds the two alike.
+			continue
+		}
+		if templates == 0 {
+			t.Errorf("%s: no template of a body in the checked program", program.Name)
+			continue
+		}
+		compared++
+		_, reaches := nativeReachesThroughATemplate[program.Thing]
+		reaches = reaches && native && program.Instances == 0
+		reached := false
+		for _, read := range reads {
+			if reaches && strings.HasPrefix(read, nativeLaneDiffers) {
+				reached = true
+				continue
+			}
+			t.Errorf("%s: %s", program.Name, read)
+		}
+		if reaches && !reached {
+			t.Errorf("%s: the native lane gives the program what it gives it with the template emptied; the record of %q is to go", program.Name, program.Thing)
+		}
+	}
+	if compared < 300 {
+		t.Errorf("%d programs compared: the test shows little", compared)
+	}
+	t.Logf("%d programs with a template of a body: the stages after the checker give each what they give it with the template emptied", compared)
+}
+
+// TestNoStageAfterTheCheckerReadsATemplateOfTheCorpus holds it for every
+// case of the regression corpus that the front end accepts, and for the
+// program that imports the whole standard library.
+func TestNoStageAfterTheCheckerReadsATemplateOfTheCorpus(t *testing.T) {
+	cases, err := regressions.LoadCases(libraryMarkCorpus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type program struct {
+		name string
+		comp Compilation
+	}
+	library, packages := libraryMarkLibrarySource()
+	programs := []program{{
+		name: fmt.Sprintf("the standard library (%d packages)", packages),
+		comp: New().WithSessionSources(t.TempDir(), map[string]string{"main.oak": library}).WithImportsBeforeUse(),
+	}}
+	for _, c := range cases {
+		if !c.Frontend.Accept {
+			continue
+		}
+		comp, err := libraryMarkCompilation(c.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		programs = append(programs, program{name: c.Name, comp: comp})
+	}
+	with, templates := 0, 0
+	for _, p := range programs {
+		found, reads := readsOfTemplates(t, p.comp, false)
+		if found <= 0 {
+			continue
+		}
+		with++
+		templates += found
+		for _, read := range reads {
+			t.Errorf("%s: %s", p.name, read)
+		}
+	}
+	if with == 0 {
+		t.Errorf("no program of %d has a template of a body: the test shows nothing", len(programs))
+	}
+	t.Logf("%d programs, %d of them with %d templates of bodies: the stages after the checker give each what they give it with the templates emptied", len(programs), with, templates)
+}
+
+// outcomeOfATemplateProgram is what the commands make of one program, as
+// far as one process can say it: what a check held to the code generator
+// reports, as `oak vet` asks for it; whether C is emitted; and the value
+// the interpreter gives main, which is the one `oak prove` and a session
+// compute with.
+type outcomeOfATemplateProgram struct {
+	check, emitted, interpreted string
+}
+
+// codesOf reduces a refusal to its phase and its codes, and any other
+// error to its first line. counted adds, to each code, the number of
+// diagnostics that carry it.
+func codesOf(err error, counted bool) string {
+	refusal, coded := err.(*DiagnosticError)
+	if !coded {
+		line, _, _ := strings.Cut(err.Error(), "\n")
+		return "refused: " + line
+	}
+	return "refused in " + refusal.Phase + ": " + codesIn(refusal.Diagnostics, counted)
+}
+
+func codesIn(diagnostics []*diagnostic.Diagnostic, counted bool) string {
+	counts := map[string]int{}
+	for _, d := range diagnostics {
+		counts[d.Code]++
+	}
+	var codes []string
+	for code, n := range counts {
+		if counted && n > 1 {
+			code = fmt.Sprintf("%s x%d", code, n)
+		}
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return strings.Join(codes, " ")
+}
+
+func templateProgramOutcome(program bodytemplates.Program) outcomeOfATemplateProgram {
+	comp := func() Compilation { return New().WithSource(program.Name+".oak", program.Source) }
+	var out outcomeOfATemplateProgram
+	// The check says each thing once for each function it is about, so
+	// the number of its diagnostics is part of what it says: a template
+	// that was read was reported beside its instances.
+	if model, err := comp().WithCodegenChecks().Check().Get(); err != nil {
+		out.check = codesOf(err, true)
+	} else {
+		out.check = strings.TrimSpace("accepted " + codesIn(model.Diagnostics, true))
+	}
+	// A build expands helpers into their callers first, and a diagnostic
+	// about a helper is made once for each copy: the codes are compared,
+	// and not how many there are.
+	if _, err := comp().EmitC().Get(); err != nil {
+		out.emitted = codesOf(err, false)
+	} else {
+		out.emitted = "emits C"
+	}
+	model, err := comp().Check().Get()
+	if err != nil {
+		out.interpreted = codesOf(err, true)
+		return out
+	}
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
+	result := evaluator.Eval(model.Tree.Root, env)
+	if _, failed := result.(*object.Error); !failed {
+		result = evaluator.Eval(parser.New(layout.New(scanner.New("main()"))).ParseProgram(), env)
+	}
+	switch value := result.(type) {
+	case *object.Error:
+		out.interpreted = "the interpreter stops: " + value.Message
+	case *object.Integer:
+		out.interpreted = fmt.Sprintf("%d", value.Value)
+	default:
+		out.interpreted = "main gives " + result.Inspect()
+	}
+	return out
+}
+
+// differsFrom lists what an outcome differs in from its oracle's.
+func (o outcomeOfATemplateProgram) differsFrom(oracle outcomeOfATemplateProgram) []string {
+	var differs []string
+	if o.check != oracle.check {
+		differs = append(differs, fmt.Sprintf("the check: %s, not %s", o.check, oracle.check))
+	}
+	if o.emitted != oracle.emitted {
+		differs = append(differs, fmt.Sprintf("the emitter: %s, not %s", o.emitted, oracle.emitted))
+	}
+	if o.interpreted != oracle.interpreted {
+		differs = append(differs, fmt.Sprintf("the interpreter: %s, not %s", o.interpreted, oracle.interpreted))
+	}
+	return differs
+}
+
+// TestATemplateOfABodyIsReadAsThePackages holds every generated program
+// that declares its template inside a body to its oracles
+// (internal/bodytemplates): the same template at package level, in a
+// function of the same shape; the program without the declaration, where
+// nothing instantiates the template; and the function written at the
+// type in the template's place, where the instance is a function of the
+// body. A program that builds gives 42 in the interpreter.
+func TestATemplateOfABodyIsReadAsThePackages(t *testing.T) {
+	programs := bodytemplates.Programs()
+	outcomes := make(map[string]outcomeOfATemplateProgram, len(programs))
+	byName := make(map[string]bodytemplates.Program, len(programs))
+	for _, program := range programs {
+		byName[program.Name] = program
+		outcomes[program.Name] = templateProgramOutcome(program)
+	}
+	held, differ := 0, 0
+	for _, program := range programs {
+		out := outcomes[program.Name]
+		if out.emitted == "emits C" && out.interpreted != fmt.Sprint(program.Value) && !strings.HasPrefix(out.interpreted, "the interpreter stops") {
+			t.Errorf("%s: the interpreter gives %s for a program that builds; it states %d", program.Name, out.interpreted, program.Value)
+		}
+		for _, oracle := range []struct{ what, name string }{
+			{"the template at package level", program.Control},
+			{"the program without the declaration", program.Absent},
+			{"the function written at the type", program.Written},
+		} {
+			if oracle.name == "" || oracle.name == program.Name {
+				continue
+			}
+			held++
+			differs := out.differsFrom(outcomes[oracle.name])
+			known, expected := knownTemplateDifferences[program.Name+" / "+oracle.name]
+			switch {
+			case len(differs) == 0 && expected:
+				t.Errorf("%s agrees with %s (%s); the difference recorded for it is gone: %s", program.Name, oracle.name, oracle.what, known)
+			case len(differs) != 0 && !expected:
+				differ++
+				t.Errorf("%s differs from %s (%s):\n  %s", program.Name, oracle.name, oracle.what, strings.Join(differs, "\n  "))
+			}
+		}
+	}
+	if held < 500 {
+		t.Errorf("%d comparisons: the test shows little", held)
+	}
+	t.Logf("%d programs, %d comparisons with an oracle, %d recorded differences", len(programs), held, len(knownTemplateDifferences))
+}
+
+// knownTemplateDifferences are the programs that do not agree with an
+// oracle, each with the reason. None of them is a stage reading the
+// declaration of a template that nothing instantiates.
+var knownTemplateDifferences = map[string]string{
+	// An instance of a template that reads its body is a function declared
+	// in that body (docs/spec/20-types.md section 11.2), and is held to
+	// what a function declared in a body is held to. Each agrees with the
+	// function written at the type in its place.
+	"effect.bound.once / effect.package-reads.once": "a call of a function declared in a body is a call the effect analysis cannot follow (OAK-E0103), beside the effect the instance performs",
+	"tail.bound.once / tail.package-reads.once":     "a function declared in a body that calls itself is not lowered to a loop, in tail position either (OAK-D0101)",
+
+	// Two of the things a specialization does not carry, which the
+	// function written at the type is not refused for
+	// (docs/spec/20-types.md section 11.2, OAK-T1007).
+	"inner-function.bound.once / inner-function.written.once": "a generic function does not hold a function declared in its body yet (OAK-T1007)",
+	"inner-type.bound.once / inner-type.written.once":         "a generic function does not hold a type declared in its body yet (OAK-T1007); the function written at the type is refused for the compiled lanes alone (OAK-C0303)",
+
+	// A generic function of the package with an unsafe block is fixed at
+	// its first instantiation (docs/spec/25-type-inference.md section 7),
+	// and one of a body is instantiated at every type it is called at.
+	// Which of the two holds is not settled here: every lane runs the
+	// program of the body, so it keeps running.
+	"unsafe.body.twice / unsafe.package.twice": "a generic function of the package that holds an unsafe block is not instantiated at a second type (OAK-T0000), and one of a body is",
+
+	// The capture rule reads a template where it is declared, whether or
+	// not anything instantiates it (docs/spec/20-types.md section 11.2,
+	// docs/spec/60-effects-allocation.md section 11): what a template in
+	// the body of a function literal reads of the package's bindings is a
+	// capture of the literal, on every lane.
+	"global-array-store.literal.never / global-array-store.package-literal.never": "a function literal captures the binding of the package that a template in its body stores to (OAK-T0401)",
+	"global-array-store.literal.never / global-array-store.literal.absent":        "a function literal captures the binding of the package that a template in its body stores to (OAK-T0401)",
+	"global-array-store.literal.once / global-array-store.package-literal.once":   "a function literal captures the binding of the package that a template in its body stores to (OAK-T0401)",
+
+	// A generic function with a constraint is checked against its contract
+	// where it is declared (docs/spec/20-types.md section 11.2), at
+	// package level as in a body: the declaration is read by rule, and the
+	// two agree.
+	"constraint.body.via-never / constraint.body.absent": "a constrained generic function is checked where it is declared, and its call of another with its own parameter is refused there (OAK-T0104), as at package level",
+}
