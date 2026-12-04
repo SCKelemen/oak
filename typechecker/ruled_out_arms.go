@@ -42,7 +42,9 @@ func (tc *TypeChecker) checkArmBody(expr *ast.MatchExpression, checked ruledOutA
 		// The scrutinee is narrowed only where its original binding is
 		// visible. A payload of the same name keeps its payload type.
 		if ident, ok := expr.Scrutinee.(*ast.Identifier); ok {
-			if _, boundByPattern := armEnv.store[ident.Value]; !boundByPattern {
+			// A name the body may give another value is not narrowed
+			// (narrowing.go).
+			if _, boundByPattern := armEnv.store[ident.Value]; !boundByPattern && !tc.narrowedNameMayChange(ident.Value, arm.Body) {
 				armEnv.SetType(ident.Value, narrowedVariant)
 			}
 		}
