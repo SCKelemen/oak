@@ -396,6 +396,18 @@ func Passes() []Program {
 			{"generic-parameter", "the argument of a generic function, for a parameter whose type the whole call binds",
 				stop + "Wrapped[X]: type = | Inside: X | Empty\nunwrap[X]: (o: Wrapped[X], v: X): X = o ? .Inside(w) => w | .Empty => v\n",
 				"f: (k: u32): u32", []string{"k > 100 ? " + R("unwrap(stop(), "+V("k")+")") + " | " + R("unwrap(.Empty, "+V("k")+")")}, "f(42)"},
+			{"function-value-argument", "the argument of a call through a function value",
+				stop + "take: (v: " + T + "): u32 = " + F("v") + "\n",
+				"f: (k: u32): u32", []string{"h := take", "k > 100 ? h(stop()) | k"}, "f(42)"},
+			{"variadic-argument", "an argument of a variadic parameter",
+				stop + "count: (first: u32, rest: ..." + T + "): u32 = first + len(rest)\n",
+				"f: (k: u32): u32", []string{"k > 100 ? count(k, stop(), " + V("k") + ") | count(k - 1, " + V("k") + ")"}, "f(42)"},
+			{"nested-element", "an element of an array literal inside another",
+				stop,
+				"f: (k: u32): u32", []string{"k > 100 ? { a: [2][2]" + T + " = [[stop(), " + V("k") + "], [" + V("k") + ", " + V("k") + "]]; " + R("a[0][1]") + " } | k"}, "f(42)"},
+			{"view-literal-element", "an element of a list literal that is a view",
+				stop + "size: (v: []" + T + "): u32 effects { } = len(v)\n",
+				"f: (k: u32): u32", []string{"k > 100 ? size([stop(), " + V("k") + "]) | k"}, "f(42)"},
 			// A match that no position types: the arm that makes no value
 			// stands where the other arms give the match its type.
 			{"untyped-declaration", "an arm of a conditional that is the value of a binding without an annotation",
