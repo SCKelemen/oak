@@ -45,15 +45,16 @@ const (
 // a kernel body (docs/spec/56-kernels.md section 2a, OAK-K0101). The call
 // is the builtin's where the checker bound it so (ast.CallIntrinsic); a
 // function or a binding of the program under one of the names is called
-// by a name of its own (docs/spec/83-modules.md section 3.4).
-func reportKernelBuiltins(fn *ast.FunctionStatement, name string, report func(code string, node ast.Node, format string, args ...interface{})) {
+// by a name of its own (docs/spec/83-modules.md section 3.4). what says
+// what the function is instead.
+func reportKernelBuiltins(fn *ast.FunctionStatement, name, what string, report func(code string, node ast.Node, format string, args ...interface{})) {
 	walkLoweredNodes(fn.Body, func(n ast.Node) {
 		call, isCall := n.(*ast.InvocationExpression)
 		if !isCall || call.CheckedBinding != ast.CallIntrinsic {
 			return
 		}
 		if id, ok := call.Function.(*ast.Identifier); ok && (id.Value == "lane" || id.Value == "barrier" || id.Value == "simd_shuffle_xor") {
-			report(CodeKernelSubset, call, "%s() belongs to a kernel body; %s is a helper, which runs for one lane at a time and has no group", id.Value, name)
+			report(CodeKernelSubset, call, "%s() belongs to a kernel body; %s %s", id.Value, name, what)
 		}
 	})
 }
@@ -86,7 +87,7 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 		functions, order := effectFunctions(program)
 		for _, name := range order {
 			if fn := functions[name]; fn != nil && fn.Body != nil {
-				reportKernelBuiltins(fn, name, report)
+				reportKernelBuiltins(fn, name, "is no kernel, and the program declares none", report)
 			}
 		}
 		return diags
@@ -140,7 +141,7 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 		if fn.Kernel || fn.Body == nil {
 			continue
 		}
-		reportKernelBuiltins(fn, name, report)
+		reportKernelBuiltins(fn, name, "is a helper, which runs for one lane at a time and has no group", report)
 		walkLoweredNodes(fn.Body, func(n ast.Node) {
 			if v, isDeclaration := n.(*ast.VariableDeclaration); isDeclaration && v.Threadgroup {
 				report(CodeKernelSubset, v, "threadgroup memory belongs to a kernel body; %s is a helper", name)
