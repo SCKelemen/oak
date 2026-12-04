@@ -1,0 +1,23 @@
+// A type that a body declares and the program names is refused for the
+// compiled lanes, which have no place for it, and one that nothing names
+// is not emitted (docs/spec/90-backend.md section 5b). A generic
+// function that nothing instantiates names nothing
+// (docs/spec/20-types.md section 11.2): `unused` takes a `Pair`, the
+// only use of the type, and the program exits 42. Found after the
+// review: the check read the declaration of `unused` for the names of
+// types, and `oak vet` and every build refused the program (OAK-C0303).
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+f: (x: u32): u32 {
+  Pair: type = struct { a: u32, b: u32 }
+  unused[T]: (v: T, p: Pair): u32 = p.a
+  x
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

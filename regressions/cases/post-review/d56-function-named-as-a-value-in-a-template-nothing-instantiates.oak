@@ -1,0 +1,36 @@
+// A call through a function value may reach every function the program
+// uses as a value (docs/spec/85-discipline.md section 2). A generic
+// function that nothing instantiates uses none
+// (docs/spec/20-types.md section 11.2): `unused` binds `step` to a
+// local, and nothing else names `step` as a value, so the call through
+// `cb` in `through` reaches `same` alone, no call cycle stands, and the
+// program exits 42. Found after the review: the discipline analysis read
+// the declaration for the functions it names, took `step` for a target
+// of the call through `cb`, and refused the program on every command
+// (OAK-D0101, `recursion through [step through walk]`).
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/function-value.body.never.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+same: (a: u32): u32 = a
+
+through: (cb: (u32) -> u32, a: u32): u32 = cb(a) + u32(0)
+
+walk: (a: u32): u32 = through(same, a)
+
+step: (a: u32): u32 = walk(a)
+
+f: (x: u32): u32 {
+  unused[T]: (v: T): T {
+    p: (u32) -> u32 = step
+    v
+  }
+  step(x)
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

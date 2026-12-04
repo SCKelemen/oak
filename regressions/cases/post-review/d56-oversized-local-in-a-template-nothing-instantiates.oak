@@ -1,0 +1,25 @@
+// What a compiled lane cannot lay out is refused where a lane lays it
+// out (docs/spec/90-backend.md section 6b). A generic function that
+// nothing instantiates is laid out nowhere (docs/spec/20-types.md section
+// 11.2): `unused` declares a local of 2^60 bytes, and the program exits
+// 42. Found after the review: the size check left a generic function of
+// the package to its instances and measured the locals of one declared in
+// a body, so `oak vet` and every build refused the program (OAK-R0306).
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/oversize.body.never.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+f: (x: u32): u32 {
+  unused[T]: (v: T): T {
+    huge: [1152921504606846976]u8
+    v
+  }
+  x
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

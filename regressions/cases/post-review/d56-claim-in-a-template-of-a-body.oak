@@ -1,0 +1,30 @@
+// A claim in a generic function is decided in each instance, where
+// `size_of[T]()` has a value (docs/spec/40-records.md section 6b,
+// docs/spec/20-types.md section 11.2). `fits` claims that its parameter
+// is at most eight bytes, is instantiated at `u32` and at `u8`, and the
+// program exits 42. Found after the review: the pass that decides claims
+// left a generic function of the package to its instances and read one
+// declared in a body as it is declared, where the claim has no value, so
+// every command refused the program (OAK-R0302) in every state,
+// instantiated or not.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/generated/static-assert.body.twice.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided keeps_its_argument
+f: (x: u32): u32 {
+  fits[T]: (v: T): T {
+    static_assert(size_of[T]() <= u32(8))
+    v
+  }
+  first: u32 = fits(x)
+  small: u8 = u8(7)
+  second: u8 = fits(small)
+  first + u32(second) - u32(7)
+}
+
+keeps_its_argument: theorem (x: u8) { f(u32(x)) == u32(x) }
+
+main: (): i32 = i32_bits_u32(f(u32(42)))

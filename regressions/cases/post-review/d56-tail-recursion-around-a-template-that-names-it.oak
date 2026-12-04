@@ -1,0 +1,24 @@
+// A function whose only call of itself is a tail call is lowered to a
+// loop, and runs in one frame at every optimization level
+// (docs/spec/85-discipline.md section 2). A generic function that its
+// body declares and nothing instantiates is no part of it
+// (docs/spec/20-types.md section 11.2): `spin` counts three million
+// steps down, and the program exits 42 with the sanitizers at -O0 as it
+// does at the default level. Found after the review: the analysis
+// counted the call of `spin` in the declaration of `unused` among
+// `spin`'s calls of itself, so `spin` was no loop for the analysis and
+// for the C backend. The cycle was recorded (OAK-D0102), the calls
+// stayed calls, and a build at `--opt 0` ended on a signal where the
+// same program with `unused` at package level exits 42.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/templates-of-a-body/findings/tail-loop-lost-to-an-unread-template.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+spin: (n: u32, acc: u32): u32 {
+  unused[T]: (v: T): u32 = spin(u32(0), u32(0))
+  n == u32(0) ? acc | spin(n - u32(1), acc + u32(1))
+}
+
+main: (): i32 = i32_bits_u32(spin(u32(3000000), u32(2)) - u32(2999960))

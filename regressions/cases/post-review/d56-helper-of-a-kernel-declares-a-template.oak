@@ -1,0 +1,37 @@
+// A helper that a kernel calls is held to the kernel subset
+// (docs/spec/56-kernels.md): it has no lane, no loop without a bound and
+// no statement the emitters have no form for. A generic function that
+// the helper declares and nothing instantiates is no part of it
+// (docs/spec/20-types.md section 11.2): `scale` declares `unused`, which
+// asks for its lane and loops, `bump` stores `scale` of its position,
+// and the program exits 42. Found after the review: the kernel analysis
+// read the declaration with the helper around it and the Metal emitter
+// had no case for the statement, so every command refused the program
+// (OAK-K0101, twice: `lane() belongs to a kernel body` and `statement
+// ... is outside the kernel subset`), where it builds with `unused` at
+// package level.
+// finding: library-language-requests-2026-11 D56
+// roadmap: A12, A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+scale: (x: u32): u32 {
+  unused[T]: (v: T): u32 {
+    n: u32 = lane()
+    while n != u32(3) {
+      n = n + u32(1)
+    }
+    n
+  }
+  x + u32(1)
+}
+
+bump: (gid: u32, out: [*]u32): () (kernel) = {
+  out[gid] = scale(gid)
+}
+
+main: (): i32 {
+  cells: [4]u32 = [4]u32{ 0, 0, 0, 0 }
+  bump(u32(2), span(&cells))
+  cells[2] == u32(3) ? 42 | 1
+}
