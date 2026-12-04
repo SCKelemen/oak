@@ -4647,7 +4647,7 @@ func (tc *TypeChecker) labelSpelling(site, name string, visible func(string) boo
 		return name
 	}
 	// No table for the package. A program that was not elaborated as
-	// packages is a file compiled alone, whose tokens carry no package,
+	// packages is a bare source, whose tokens carry no package,
 	// and its functions spelled like a builtin carry the internal spelling
 	// all the same; a member of any other package has the internal name of
 	// its package.

@@ -22,10 +22,11 @@ import (
 //     whose name holds the sequence: `a__b.oak` was printed `a.b.oak`, a
 //     file that does not exist.
 //
-// Each program is given as the only file of a directory, and alone where a
-// file alone may hold it (an import of a package by its path makes a
-// package of the file), and the rejection is read as every command prints
-// it (DiagnosticError.Error).
+// Each program is given as the only file of a directory, as that file
+// alone, which is loaded as its directory is (WithFile), and as a bare
+// source where one may hold it (a bare source loads no package and holds
+// no nested module), and the rejection is read as every command prints it
+// (DiagnosticError.Error).
 func TestADiagnosticPrintsWhatTheProgramWrote(t *testing.T) {
 	for _, tc := range []struct {
 		name, file, source string
@@ -33,7 +34,8 @@ func TestADiagnosticPrintsWhatTheProgramWrote(t *testing.T) {
 		// rejection, and absent what the line must not hold.
 		code, want string
 		absent     []string
-		// packaged: the loader reads the program, alone or not.
+		// packaged: the program imports a package by its path or declares
+		// a nested module, which no bare source holds.
 		packaged bool
 	}{
 		{
@@ -98,11 +100,14 @@ func TestADiagnosticPrintsWhatTheProgramWrote(t *testing.T) {
 				how, file string
 				comp      Compilation
 			}
-			ways := []given{{"a directory", path, New().WithPackageDir(dir)}}
+			ways := []given{
+				{"a directory", path, New().WithPackageDir(dir)},
+				{"the file alone", path, New().WithFile(path, tc.source)},
+			}
 			if !tc.packaged {
 				ways = append(ways,
-					given{"alone", tc.file, New().WithSource(tc.file, tc.source)},
-					given{"alone, by its path", path, New().WithSource(path, tc.source)})
+					given{"a bare source", tc.file, New().WithSource(tc.file, tc.source)},
+					given{"a bare source, by its path", path, New().WithSource(path, tc.source)})
 			}
 			for _, given := range ways {
 				_, err := given.comp.WithCodegenChecks().Check().Get()
@@ -125,9 +130,9 @@ func TestADiagnosticPrintsWhatTheProgramWrote(t *testing.T) {
 				if !strings.HasSuffix(line, tc.want) {
 					t.Errorf("%s: the line is\n%s\nwant it to end in\n%s", given.how, line, tc.want)
 				}
-				// A source given alone under a bare name that the checker
-				// reports is placed without a file, as before: the place is
-				// held where a file is named.
+				// A bare source under a bare name that the checker reports
+				// is placed without a file, as before: the place is held
+				// where a file is named.
 				if place := "error[" + tc.code + "]: " + given.file + ":"; strings.Contains(line, ".oak:") && !strings.HasPrefix(line, place) {
 					t.Errorf("%s: the line is\n%s\nwant the file as it is called, %s", given.how, line, given.file)
 				}

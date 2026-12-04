@@ -1,0 +1,20 @@
+// A nested module has its own `pub` boundary: `pub(opaque)` hides a
+// type's definition from the file that declares the module as from anyone
+// (docs/spec/83-modules.md sections 3.5 and 6.2), so reading a field of
+// the type outside the module is OAK-M0110, at the field. Found after the
+// review: a file that imports no package by path was refused for the
+// module itself, with the fallback code at the module and not this one at
+// the field.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/a04-module-opaque-type.oak
+// frontend: reject OAK-M0110
+module geo {
+  pub(opaque) Vec: type = struct { x: u32, y: u32 }
+  pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }
+}
+
+main: (): i32 {
+  v: geo.Vec = geo.make(u32(10), u32(11))
+  i32_bits_u32(v.x)
+}

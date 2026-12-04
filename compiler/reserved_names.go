@@ -2,23 +2,24 @@ package compiler
 
 import "github.com/SCKelemen/oak/diagnostic"
 
-// The reserved identifiers of a file that compiles alone
+// The reserved identifiers of a bare source
 // (docs/spec/83-modules.md section 7).
 //
 // No source may write an identifier that contains `__`, the sequence that
 // joins a package to a member in the names the compiler makes, or one that
 // ends in a native ABI suffix. The loader asks that of every file of a
-// package before it elaborates (moduleLoader.elaborate). A file whose only
-// imports are the bootstrap modules never meets the loader, so the check
-// stage asks the rule of it, with the loader's own function
-// (reservedIdentifierDiagnostics) and on the file as it was written:
-// before a return is lowered (Compilation.Parse), and before a driver's
-// rewrites add the declarations they generate, whose names are the
-// compiler's to spell. The files `oak test` joins are held to it as one
-// file.
+// package before it elaborates (moduleLoader.elaborate), a file given
+// alone among them (WithFile). A bare source (WithSource) never meets the
+// loader, so the check stage asks the rule of it, with the loader's own
+// function (reservedIdentifierDiagnostics) and on the text as it was
+// written: before a return is lowered (Compilation.Parse), and before a
+// driver's rewrites add the declarations they generate, whose names are
+// the compiler's to spell. The files `oak test` joins are held to it as
+// one file.
 //
 // One kind of file is written by oak itself and is given to the compiler as
-// a file alone: the witness driver of the prover's shell, which holds the
+// a bare source (internal/pkgargs.GeneratedFile): the witness driver of
+// the prover's shell, which holds the
 // text of a program and, after it, the obligations the shell generated for
 // it, under the names the compiler gives such declarations
 // (prove/solver/witness.oak). WithGeneratedSource is the door for that
@@ -38,8 +39,7 @@ func (comp Compilation) WithGeneratedSource() Compilation {
 	return comp
 }
 
-// reservedNames are the reserved identifiers a file that compiles alone
-// spells: what the parse found before a return was lowered, or, for a file
+// reservedNames are the reserved identifiers a bare source spells: what the parse found before a return was lowered, or, for a file
 // without a candidate spelling at parse, what the parsed tree holds.
 func (comp Compilation) reservedNames(tree *SyntaxTree) []*diagnostic.Diagnostic {
 	if len(tree.returnSourceDiagnostics) != 0 {

@@ -91,9 +91,10 @@ main: (): i32 {
 ```
 
 Flags may precede or follow positional arguments, up to `--`. `oak build`,
-`oak run` and `oak vet` accept a source file or a package directory; a file
-that imports packages resolves them as a one-file package would, through the
-enclosing module and the standard library. The arguments after the file or
+`oak run`, `oak vet` and `oak prove` accept a source file or a package
+directory; a file is the root package of that one file, loaded as the
+directory that holds it is, so it resolves the packages it imports through
+the enclosing module and the standard library. The arguments after the file or
 package, and everything after `--`, go to the program
 (`oak run hello.oak -- -v`). The original `oak file.oak` form writes C beside
 the input. Running `oak` without arguments, or `oak repl`, starts the REPL.

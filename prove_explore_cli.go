@@ -12,6 +12,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/prove"
 	"github.com/SCKelemen/oak/prove/explore"
 	"github.com/SCKelemen/oak/token"
@@ -26,7 +27,7 @@ import (
 //   - 2: usage, compilation, explorer, or I/O error
 //   - 124: `--timeout` expired before verdicts completed
 func exploreProveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
-	comp := compiler.New()
+	var comp compiler.Compilation
 	if info, err := os.Stat(target); err == nil && info.IsDir() {
 		pkg, err := loadProofPackage(target)
 		if err != nil {
@@ -35,12 +36,14 @@ func exploreProveCommand(o proveOptions, target string, stdout, stderr io.Writer
 		}
 		comp = pkg.comp
 	} else {
-		source, err := os.ReadFile(target)
+		// A file is the root package of one file, as `oak prove` without
+		// --explore compiles it (internal/pkgargs).
+		file, err := pkgargs.Compilation(target)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2
 		}
-		comp = comp.WithSource(target, string(source))
+		comp = file
 	}
 
 	model, err := comp.Check().Get()

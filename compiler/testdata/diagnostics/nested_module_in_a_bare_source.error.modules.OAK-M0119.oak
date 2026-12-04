@@ -1,0 +1,5 @@
+module m {
+  pub g: (): u32 = u32(42)
+}
+
+main: (): i32 = i32_bits_u32(m.g())

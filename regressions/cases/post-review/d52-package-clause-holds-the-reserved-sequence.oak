@@ -1,0 +1,16 @@
+// The name of a package clause is a lowercase ASCII identifier without
+// the sequence `__`, which the compiler makes its own names with
+// (docs/spec/83-modules.md sections 2 and 7): `package a__b` is
+// OAK-M0103, in a file given alone as in a file of a directory, and the
+// refusal quotes the name as the program wrote it. Found after the
+// review: a file that imports no package by path compiled without the
+// package loader, and nothing read its clause, so every command accepted
+// the file and the built program returned 42, while the directory that
+// holds only this file was refused.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/b06-clause-reserved-name.oak
+// frontend: reject OAK-M0103
+package a__b
+
+main: (): i32 = 42

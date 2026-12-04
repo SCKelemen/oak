@@ -233,10 +233,12 @@ func TestTwins(t *testing.T) {
 // twinSessionReads reports a transformation whose twins the session can
 // read when it reads the original: the session takes its input in order,
 // one declaration after the other, so a twin whose declarations stand in
-// another order, or in two files, is not for it.
+// another order, or in two files, is not for it. Neither is the twin
+// that is a directory: the session reads a text, and the text is the
+// original's.
 func twinSessionReads(transformation string) bool {
 	switch transformation {
-	case TwinReverse, TwinShuffle, TwinSplit, TwinRenameReorder, TwinAddReorder:
+	case TwinReverse, TwinShuffle, TwinSplit, TwinRenameReorder, TwinAddReorder, TwinDirectory:
 		return false
 	}
 	return true
@@ -397,10 +399,12 @@ func (r *twinRun) hold(t *testing.T, item twinWork, lane, recorded, gave, log st
 }
 
 // lay writes a twin's files under dir and returns what `oak build` is
-// given: the file, for a twin of one file; the directory, for one of two.
-// A program that stands in a module is laid out in a copy of the module
-// and of the directories its manifest replaces dependencies with, beside
-// one another as they are.
+// given: the file, for a twin of one file; the directory, for one of two
+// and for the twin that is its file's directory. A program that stands in
+// a module is laid out in a copy of the module and of the directories its
+// manifest replaces dependencies with, beside one another as they are;
+// its directory there holds no other source (TestTwinsFiles), so the
+// directory is the file's own.
 func (r *twinRun) lay(dir string, item twinWork, made twin) (target string, err error) {
 	file := filepath.Join(dir, path.Base(item.program))
 	if item.module != nil {
@@ -414,12 +418,15 @@ func (r *twinRun) lay(dir string, item twinWork, made twin) (target string, err 
 			return "", err
 		}
 		file = filepath.Join(dir, path.Base(item.module.Root), inside)
-	} else if made.Second != "" {
+	} else if made.Second != "" || made.Directory {
 		// A package is a directory.
 		file = filepath.Join(dir, strings.TrimSuffix(path.Base(item.program), ".oak"), path.Base(item.program))
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return "", err
+	}
+	if made.Directory {
+		return filepath.Dir(file), os.WriteFile(file, []byte(made.Source), 0o644)
 	}
 	if made.Second == "" {
 		return file, os.WriteFile(file, []byte(made.Source), 0o644)
