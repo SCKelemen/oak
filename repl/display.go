@@ -3,7 +3,6 @@ package repl
 import (
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/object"
@@ -33,7 +32,7 @@ func (d displayer) value(val object.Object, typ typechecker.Type) string {
 	switch v := val.(type) {
 	case *object.Integer:
 		if bits := d.unsignedBits(typ); bits != 0 {
-			return strconv.FormatUint(uint64(v.Value)&(1<<(bits-1)<<1-1), 10)
+			return object.UnsignedDecimal(v.Value, bits)
 		}
 	case *object.Array:
 		array, isArray := typ.(*typechecker.ArrayType)
@@ -88,6 +87,10 @@ func (d displayer) unsignedBits(typ typechecker.Type) int {
 		case "u32", "rune":
 			return 32
 		case "u64":
+			return 64
+		case "u128":
+			// A u128 that is still an Integer: a u64 that widened, whose
+			// 64 bits are the value (object.UnsignedDecimal).
 			return 64
 		case "uint":
 			return d.intSize

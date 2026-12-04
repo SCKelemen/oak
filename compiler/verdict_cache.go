@@ -133,7 +133,28 @@ const (
 	// one the checker types by its context, is not expanded in its
 	// caller (nativegen aggregateHelper). The lane's code for such a
 	// caller changed; none stored before is read.
-	verdictCacheNamespace     = "verdict-cache-38-expanded-helper-result"
+	//
+	// 39: a constant that is negative at a signed type narrower than its
+	// register is not a comparison's immediate (nativegen
+	// narrowNegative): it is compared extended, as the register holds a
+	// value of the type. The lane's code for such a comparison changed;
+	// none stored before is read.
+	//
+	// 40: a loop's witness runs, after the grid, the edges of each
+	// integer parameter's type and the constants of the body (asm
+	// loopWitnessEdgeInputs). A witnessed verdict stored before says
+	// agreement on the grid alone; none is read.
+	//
+	// 41: the operand of a named conversion is lowered at the type the
+	// name states (nativegen convert), where it was typed by the target.
+	// The lane's code for an integer literal under a float target
+	// changed; none stored before is read.
+	//
+	// 42: a function with a float or a vector result declares its first
+	// integer register clobbered where a call writes it (nativegen).
+	// Bodies the lane's check refused are units now; none stored before
+	// is read.
+	verdictCacheNamespace     = "verdict-cache-42-float-result-clobber"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 

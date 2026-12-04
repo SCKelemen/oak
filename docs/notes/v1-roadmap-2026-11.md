@@ -132,13 +132,13 @@ entries, and the freeze keeps its questions in the register of §6.
 What to do, and in which order, is §5.
 
 **Since the inventory.** Everything above is the state at `98c4b0fb3`.
-By `bd06d635`, in the afternoon of 2026-12-04, with a row in §8 for
+By `e84b356e`, in the evening of 2026-12-04, with a row in §8 for
 each change that landed:
 
 - **Wrong verdicts and wrong values were found in twenty-five classes
   on 2026-12-01, in five more on 2026-12-02, in nine on 2026-12-03,
-  in four in the night after and in twelve on the day of 2026-12-04:
-  fifty-five. Thirty-five are closed,
+  in four in the night after and in sixteen on the day of 2026-12-04:
+  fifty-nine. Forty-seven are closed,
   and the verified miscompile is closed for the built program. Three
   are open in the prover and wait on the owner's word for branches of
   the prover session: the provers' half of the program's own `Result`,
@@ -162,8 +162,9 @@ each change that landed:
   folds at the width around it (257 for 1), and a literal that no
   context types, compared past the range of `int` (true on one
   lane and false on another). All four are closed (#1354 and
-  #1350). Four were found in the night of 2026-12-03 to 2026-12-04
-  and are open, each with a repair written. They have one root,
+  #1350). Four were found in the night of 2026-12-03 to 2026-12-04;
+  two are closed and two have their repair in the gate. They have
+  one root,
   which two stops of a build found the same night share: a stage
   of the compiler knows a callee or a type by its spelling, where
   the checker had bound the name to something the program declares.
@@ -176,23 +177,30 @@ each change that landed:
   to 44); and the borrow checker does not
   see a view in a payload whose type parameter is spelled like a
   type in scope, so that a function returns a view of its own local
-  array and the program builds. Twelve were found on the day of
+  array and the program builds (the first and the last of the four
+  are closed, #1361 and #1358). Sixteen were found on the day of
   2026-12-04, by the tables of the changes that repair those four
   and by the two sessions beside the fix effort when they were
-  asked about their side, and are open, eleven with a repair
-  written and one in work. Five are the native lane's: a
+  asked about their side: ten are closed, four have a repair in
+  the gate and two wait on the owner's word. Seven are the native
+  lane's: a
   conditional typed by its first arm, an operator typed by a
   literal on its left, a helper expanded without its result type
   (each 7 for 42 under a trusted caller), a refinement's value
   laid out as a sum type (a proven unit that is wrong at the
   boundary to C), and a refinement named like a conversion,
   lowered as the conversion, for which `oak build --verified`
-  builds a wrong program with a `proven` verdict. Two are the
+  builds a wrong program with a `proven` verdict; and, found in
+  the evening, a signed narrow value compared with a negative
+  constant wrongly in a unit the witness check passed (1 for 42),
+  and an integer literal converted to a float from its low 32 bits
+  in a function with an effect, which the lane never verifies
+  (-2.0 for 2^64). Two are the
   provers' Go half: a false theorem `decided` on the default path
   with both engines agreeing, where a constructor is read by its
   spelling, and another at `u128`, where a minus over a narrower
-  operand is lowered at the operand's width. Four are the front
-  end's: an arm of a match that the checker reports unreachable
+  operand is lowered at the operand's width. Six are the front
+  end's and the kernel emitter's: an arm of a match that the checker reports unreachable
   and does not check is the arm that runs when the scrutinee was
   assigned in between, and safe code reaches undefined behavior on
   the default build through it; the C emitter complements a
@@ -200,8 +208,13 @@ each change that landed:
   default build, where both provers decide the wide one); the
   lowering does not enter the body of a function literal (an
   inferred 64-bit local is cut to 32 bits on every build, and a
-  trap is lost); and the Metal emitter and the Lean extraction
-  read a refinement's constructor by its spelling. One is the
+  trap is lost); the Metal emitter and the Lean extraction
+  read a refinement's constructor by its spelling; the Metal
+  realization of a kernel applies an operator at the type Metal
+  gives its operands (the device has 4294967284 where the host
+  has 8589934580); and on the device a 64-bit index is cut to 32
+  bits before it is checked (it reads element 1 where the host
+  traps). One is the
   session's: a large unsigned value printed as a negative
   number.** Not one was in the review's
   battery or in any
@@ -227,7 +240,7 @@ each change that landed:
   written for the second of those two, in its first table, and one
   by the agent of the layout of indexed instances, when it was
   asked whether any place of its change reads a call or a type by
-  its spelling; and twelve on the day of 2026-12-04: five by the
+  its spelling; and sixteen on the day of 2026-12-04: five by the
   rows of the table of 85,625 that the optimizer's change runs on
   every lane (four of them faults of the native lane, which no
   change of that lane had been looking for), two by the first
@@ -237,7 +250,13 @@ each change that landed:
   beside the fix effort: the prover session when it was sent two
   rows of a front-end table, and the native-validation session
   when it was asked whether every path into its lowering passes
-  its one check.
+  its one check; and four in the evening: two by the agent of the
+  complement's change, on a lane its assignment did not list (the
+  Metal realization of a kernel), one by the fix effort, which
+  built the program in which the verifier does not decide a shape
+  that the native-validation session had read as a refusal, and
+  one by the agent of the Metal change when it lowered its cases
+  the way the census does.
   - An integer converted to `f32` was rounded twice in the interpreter
     and in both provers: a false theorem was `decided` on the default
     path, and a global's initializer was emitted with the wrong constant
@@ -648,12 +667,13 @@ each change that landed:
     the default mode says `open`. The same for `x * u32(1)`. Found
     by the agent of the change that holds the optimizer's rewrites
     to the checker's types, in its first programs; run by the fix
-    effort on the tip. Open: the repair is written (the pass asks
-    the checker's binding of the call) and its table of 85,625
-    rows has run on every lane. It lands after the native lane's
-    repair of a literal on the left of an operator (below), since
-    its rule keeps `0 | (c ? x | y)` where the tip removes it, and
-    that lane computes it wrongly.
+    effort on the tip. Closed (#1361): a rewrite leaves a part in
+    the place of the whole only where the checker gave both one
+    type, and what it removes is a constant by what the checker
+    bound it to; the rewritten program is checked again, and a
+    failure of that check is the compiler's own (`OAK-I0001`). A
+    table of 105,348 generated rows holds the rule in the tree,
+    and 85,625 of them ran on every lane.
   - **Found on 2026-12-04: a callee named like a machine-sized
     integer type is one thing to the checker and the provers and
     another to every build.** `uint: (u32) -> u32 = seven` in a
@@ -673,8 +693,11 @@ each change that landed:
     and stops in the C compiler ("call to undeclared function"),
     and `x + uint(0)` builds only because the rewrite above removes
     the call. Found by the same agent; run by the fix effort on the
-    tip. Open, in work: the C emitter takes the callee from the
-    checker's binding and refuses where it has no C.
+    tip. Open: its repair is in the gate (#1374: the C emitter
+    takes the callee from the checker's binding and refuses where
+    it has no C; by its agent's table of 1,493 rows on every lane,
+    130 built another value and 452 stopped in the C compiler,
+    and none does).
   - **Found on 2026-12-04: storage that holds a refinement declared
     under a builtin type's name has the builtin's width.** `uint:
     type = u64 where value > 5`; in a body `y := uint(x)` and then
@@ -696,8 +719,11 @@ each change that landed:
     the builtin, and the refinement's value there is `OAK-T1101`.
     Found by the agent of the change about the callee, in its
     first tables; both programs run by the fix effort on the tip.
-    Open, in work with it: one rule says how a checked type is
-    spelled for storage, and the lowering and the emitter ask it.
+    Open: in the gate with it (#1374: one rule says how a checked
+    type is spelled for storage, and the lowering and the emitter
+    ask it). In the body of a function literal it needs the
+    lowering's change too (#1365): with either alone such a local
+    is still cut.
   - **Found on 2026-12-04: a view escapes the borrow checker through
     a type parameter spelled like a type in scope.** A type
     parameter may take the name of a builtin type, and inside the
@@ -733,8 +759,8 @@ each change that landed:
     provers' domain and `size_of` are right on every lane. Found by
     the agent of the layout of indexed instances, when asked whether
     its change reads a type by its spelling; the three programs run
-    by the fix effort on the tip. Open: a repair is a pull request
-    (#1358) for the chain after the one that is running. It asks the
+    by the fix effort on the tip. Closed (#1358): a payload's type
+    is resolved by the
     declaration's own parameters first, by its agent's tables of
     899 pairs over 29 spellings and of 153 pairs over the types
     that take the parameter as an argument; and it refuses one
@@ -752,8 +778,11 @@ each change that landed:
     program is built and gives 7 where the C lane gives 42.** Found
     as a refusal by a row of the optimizer change's table and as a
     value by the native-validation session; run by the fix effort
-    on the tip. Open: that session's repair (the type every arm
-    widens into) is in the fix effort's gate.
+    on the tip. Closed (#1367): the conditional has the type every
+    arm widens into. Thirteen rows of another table that the lane
+    refused (an operator over a conditional of a narrower and an
+    `i64` arm) are proven on the tip now and give the checker's
+    value.
   - **Found on 2026-12-04: the provers' Go half reads a constructor
     by its spelling.** With `u8: type = u32 where value > 5` and
     `f: (x: u32): u32 = u32(u8(x))` the lowering gives the call the
@@ -768,8 +797,8 @@ each change that landed:
     (`decided` on the default path from `u32` up). Found by the
     prover session when it was sent two rows of a front-end table;
     run by the fix effort on the tip. Open: the half in `asm/` is
-    repaired by the native-validation session and in the gate (with
-    it alone the default mode says `open` where it decided); the
+    repaired (#1368; with it alone the default mode says `open`
+    where it decided); the
     half in `prove/` is on a branch of the prover session and waits
     on the owner's word.
   - **Found on 2026-12-04: the Metal emitter and the Lean
@@ -782,9 +811,9 @@ each change that landed:
     `u32(u8(x))`, well typed and without the predicate, and a
     theorem that is false of the program holds of the extracted
     definition (the text read on the tip; not checked in Lean).
-    Found by the agent of the callee's change. Open, in work with
-    it: Lean asks the binding, Metal refuses the construction
-    (`OAK-K0101`).
+    Found by the agent of the callee's change. Open: in the gate
+    with it (#1374): Lean asks the binding, Metal refuses the
+    construction (`OAK-K0101`).
   - **Found on 2026-12-04: `--verified` built a wrong program,
     proven, for a refinement named like a conversion.** With
     `u8_trunc_u32: type = u32 where value > 5` and `f: (x: u32):
@@ -796,10 +825,10 @@ each change that landed:
     check for a refinement named like a primitive held the scalar
     names only. Found by the native-validation session when it was
     asked whether every path into its lowering passes that check;
-    run by the fix effort on the tip. Open: its repair is in the
-    gate (the check takes every name the lane reads as a builtin;
+    run by the fix effort on the tip. Closed (#1368): the check
+    takes every name the lane reads as a builtin;
     by its sweep of 1,399 names declared as a refinement none is
-    proven and each gives the C lane's value).
+    proven and each gives the C lane's value.
   - **Found on 2026-12-04: a proven unit of the native lane is
     wrong at the boundary to C for a refinement's value.** The
     lane laid a value of a refinement out as a sum type of one
@@ -809,17 +838,23 @@ each change that landed:
     and the program gives 1 where the C lane gives 42.**
     `--verified` refuses the program. Found by a row of the
     optimizer change's table; read by the native-validation
-    session; run by the fix effort on the tip. Open: its repair is
-    in the gate (such a function is left to C; 18 other kinds of
-    type through the boundary both ways give C's value).
+    session; run by the fix effort on the tip. Closed (#1369): such
+    a function is left to C; 18 other kinds of
+    type through the boundary both ways give C's value. The layout
+    was wrong over a 64-bit base, where the parameter after the
+    refinement was read one register late, and happened to be C's
+    over a base of 32 bits or less; the rule leaves both to C until
+    a refinement is laid out as its base. It costs the library
+    nothing and the corpus four proven and two trusted units in
+    six programs.
   - **Found on 2026-12-04: the native lane types an operator by a
     bare literal on its left.** `q := 7 | x` over a `u64` is
     computed at 32 bits; the unit is `trusted` for its inferred
     local, and the program gives 7 where the C lane gives 42. The
     optimizer's repaired rule exposes it for `0 | (c ? x | y)`,
     which the tip removes. Found by the same table; run by the fix
-    effort on the tip. Open: the lane's repair is in the gate, and
-    the optimizer's change lands after it.
+    effort on the tip. Closed (#1370): a literal operand has its
+    peer's type.
   - **Found on 2026-12-04: an arm of a match that the checker
     reports unreachable is not checked, and it can be the arm that
     runs.** The checker types no arm that its narrowing rules out
@@ -840,10 +875,16 @@ each change that landed:
     callee's change (the unchecked arm, by its sweep of the tree's
     emitted C) and by the agent that was given it (the assignment,
     before its table); run by the fix effort on the tip with the
-    controls and under the sanitizers. Open: every arm is checked
-    (#1359, for the next chain; no program of the tree changes its
-    verdict), and narrowing ends where the name is assigned (a
-    second change, which refuses no program of the tree).
+    controls and under the sanitizers. Closed: every arm is checked
+    (#1359; no program of the tree changes its
+    verdict), and narrowing ends where the name may change (#1363:
+    an arm does not narrow a name its body assigns, stores through
+    or takes the address of, nor a binding of the package where
+    the body calls a function, and a copy that took the narrowing
+    with its value is held to the same rule; it refuses no program
+    of the tree, and the finer rule is Q75). One arm is still
+    unread: that of a variant an instance of a generic function
+    excludes.
   - **Found on 2026-12-04: the C emitter complements a widened
     operand at its own width.** `plain: (c: Bool, n: u32, m: u32):
     u64 = ^(c ? n | m)`: the checker records `u64` for the `^`, and
@@ -854,8 +895,12 @@ each change that landed:
     accepted rows it is the complement alone (48 rows); minus, the
     shifts and the infix operators go through helpers that convert
     their arguments. Found by a row of the optimizer change's
-    table; run by the fix effort on the tip. Open, in work: no
-    operator is applied at C's type for its operand.
+    table; run by the fix effort on the tip. Closed for the C
+    lanes (#1366): no operator is applied at C's type for its
+    operand. No program of the tree changes a value; the WASI lane
+    had the C emitter's value and follows it; the direct Wasm lane
+    refuses a conditional whose arms widen. The Metal realization
+    had the same fault (below).
   - **Found on 2026-12-04: at `u128` the provers' Go lowering
     applies a minus or a complement at its operand's width.** For
     `wide: (c: Bool, n: u8, m: u8): u128 = -(c ? n | m)` **`oak
@@ -871,9 +916,9 @@ each change that landed:
     for 18446744073709551610, and a session's `assert_eq` says
     `got -6` for such a `u64`; the value is right and what is
     shown is not. Found by the same table; run by the fix effort
-    on the tip. Open: a small change is written (one spelling of
+    on the tip. Closed (#1364): one spelling of
     an unsigned value for the session and the assertion's message,
-    and decimal digits for a `u128` in a built program's message).
+    and decimal digits for a `u128` in a built program's message.
   - **Found on 2026-12-04: the lowering does not enter the body of
     a function literal.** An inferred local there gets no
     annotation and is declared `i32` in the emitted C: `g := fn(q:
@@ -884,7 +929,11 @@ each change that landed:
     same body in a function of the package traps. No function
     literal of the tree has such a body. Found by the agent of the
     callee's change behind a row another agent had sent it; run by
-    the fix effort on the tip. Open, in work.
+    the fix effort on the tip. Closed (#1365): the lowering enters
+    a literal's body as it enters any body. 410 rows of 29 bodies
+    in 15 places a literal can stand are held to their twins, and
+    a test holds that no declaration of the corpus or the library
+    is left without its annotation.
   - **Found on 2026-12-04: the native lane expands a helper without
     its result type.** A `pub` helper with a `u128` or `uint`
     result and a literal body counted as "a small helper over
@@ -893,10 +942,75 @@ each change that landed:
     at 32 bits: 7 where the C lane gives 42, in a unit the
     verifier trusts with the words "its width is unknown". Found
     by the same table; read and repaired by the native-validation
-    session on a branch; run by the fix effort on the tip. Open:
-    the branch follows that session's four; and a unit whose type
-    or width the verifier does not know is to be left to C, not
-    built and trusted.
+    session; run by the fix effort on the tip. Closed (#1371). A
+    unit whose type or width the verifier does not know is still
+    to be left to C, not built and trusted.
+  - **Found on 2026-12-04: the Metal realization of a kernel applies
+    an operator at the type Metal gives its operands.** Under a
+    store into a `u64` element, `y[gid] = (n > m ? n | m) + (n > m
+    ? n | m)` with `n, m: u32`: the checker records the sum at
+    `u64` and the C realization calls the helper of that type; the
+    emitted Metal is the plain `+` between two `uint`. **The device
+    gives 4294967284 where the host gives 8589934580**, and
+    likewise for `-`, `*` and the complement; a difference of two
+    `u8` conditionals under a conversion to a float is -2 on the
+    device and 4294967294 on the host. `oak test` reports it where
+    a test launches the kernel on both; a launch on the device
+    alone has the narrow value and no word. By its agent's table,
+    81 of 2,078 kernels. Found by the agent of the complement's
+    change, on a lane its assignment did not list; run by the fix
+    effort on the tip. Open: its repair is in the gate (#1373: a
+    conditional and a block are written at the type the checker
+    recorded; no kernel of the tree changes its text).
+  - **Found on 2026-12-04: on the device a 64-bit index and a
+    window's bounds are cut to 32 bits before they are checked.**
+    `y[gid] = x[i]` with `i: u64` at 2^32 + 1 **reads element 1
+    with no fault where the host traps**; a window of 2^32 + 1
+    elements is a window of one, and a window at 2^32 a window at
+    0. No access leaves the buffer: the cut index is the one that
+    is checked. **The tree's own device check cannot see it**: `oak
+    test` replays on the device only a launch the host finished
+    (Q76). Found by the same agent in the first rows of its table;
+    run by the fix effort on the tip's code, on the host and on
+    the device. Open: in the gate with the one above (#1373).
+  - **Found on 2026-12-04: the native lane compares a signed narrow
+    value with a negative constant wrongly, in a unit the witness
+    check passed.** A folded negative constant was the immediate
+    of a comparison at `i8`, and at `i16` for the sixteen
+    constants that fit a shifted immediate, where the register
+    holds the value extended by its sign: `a == (3 - 7)` was never
+    true. Where the verifier reads the unit it refused the build
+    (six rows of the optimizer change's table). In a loop whose
+    count is a parameter the unit is only witness-checked, and
+    **`oak build --native` gave 1 for 42 with every other lane and
+    both provers at 42**; `--verified` refused it. The witness
+    passed because it draws a function's inputs from one fixed set
+    of nineteen values, 0 to 81, whatever the parameter's type: an
+    `i8` is never negative in a witness, and no constant of the
+    body is drawn. Found by the fix effort from the
+    native-validation session's reading of the refused rows; three
+    tables of 557 loops over negative, large and edge values, in
+    units the lane does not prove, found nothing else. Closed
+    (#1372). What the witness draws is in the gate (#1375: the
+    type's edges and the constants a comparison reads, with a line
+    that says how many were not drawn; it moves no verdict of the
+    library or the corpus, and for 21 witness-checked units of the
+    library, whose parameters are spans and records, the verdict
+    is still agreement on the fixed set).
+  - **Found on 2026-12-04: the native lane converts an integer
+    literal to a float from its low 32 bits read as signed.**
+    `f32_round_u64(18446744073709551614)` is -2.0 natively where
+    the interpreter and the C lanes give 2^64; `f64_round_u64` of
+    2^63 is 0. The lane typed a conversion's operand by the
+    target, and a literal under a float target had no type but its
+    spelling's. Where the verifier reads the unit it refuses the
+    build. **In a function with an effect the unit is never
+    verified, the build succeeds and the program prints the wrong
+    float.** Right for a literal under 2^31, a negative one, a
+    typed local and a global constant. Found by the agent of the
+    Metal change when it lowered its cases the way the census
+    does; run by the fix effort on the tip and on the chain's
+    merge. Open: its repair is in the gate (#1377).
 
   On the default path of `oak prove` a false theorem was `decided` in
   the first class, the tenth, the twelfth, the binder's and the later
@@ -914,9 +1028,9 @@ each change that landed:
   operators over literals until #1350, and still is where the
   provers follow the checker and a build does not: for a callee
   and for storage named like a builtin type (the forty-first and
-  forty-second), for the complement of a widened operand (the
-  fifty-first) and for an inferred local of a function literal
-  (the fifty-fourth). A
+  forty-second, whose repair is in the gate); it was for the
+  complement of a widened operand until #1366 and for an inferred
+  local of a function literal until #1365. A
   true one was
   `refuted` in the fifth, the tenth, the binder's, the later
   function's and the class that reaches an imported package, where the
@@ -1176,6 +1290,44 @@ each change that landed:
   each question put to a neighbour ("does your side read a name by
   its spelling", "does every path pass your one check") found a
   class within the hour.
+- **What the gate met in the evening of 2026-12-04.** The chain of
+  the native lane's four failed two tests of the whole `compiler`
+  package and passed every other step it ran. The two held an
+  instance that takes a refinement as a unit of the native lane,
+  which the third of the four leaves to C, and no name pattern of
+  that session's own gate reached them; they were repaired in the
+  test file (each program stands twice: with a record, where the
+  instance is a unit and the names are held, and with a
+  refinement, where what is left to C is listed). **The host checks
+  every new executable before its first run one at a time, about a
+  quarter of a second each: one queue for the machine.** Twelve
+  fresh programs started together came back a quarter of a second
+  apart, and what a job waits is the queue ahead of it; a second
+  run of the whole `compiler` package beside the gate's takes half
+  of the gate's. Since then no change runs the whole package, the
+  strict corpus or the full differential on its own branch: the
+  chain is that run, for a stack of changes that their authors
+  have merged on each other, and a change's own gate is what
+  launches no fresh program or a handful (the suites in process,
+  its tests and cases by name, and the readers of what it moves,
+  found by what they read and not by a name). The chain of the
+  evening held thirteen changes, eleven of which had not been run
+  through the whole package, and all thirteen landed; the one
+  after it holds nineteen. Before each, the fix effort ran what no
+  author had run on the new cases: their twins, which found two
+  that differed (a transformation's added function was written
+  with `u32` and is ill typed in a program that declares a name
+  under that spelling: the suite's fault, repaired in the suite),
+  and the census of instruction forms with its switch on, which no
+  author's run of that package had turned on. One test of the root
+  package failed in the chain of thirteen and is no change of
+  theirs: `oak prove --timeout` left a scratch directory of its
+  build when the limit expired as the build stage began. A
+  directory was made and recorded for removal in two steps, in
+  nineteen places of the commands; shown without timing by a test
+  that holds the command between the two, 42 of 48 rows left their
+  path. Its repair is in the gate (#1376). A commit's author
+  identity is checked before every push.
 - Programs that passed `oak vet` and failed in the C compiler: function
   values (#1228: 151 of 434 generated programs did, none does),
   identifiers outside ASCII (#1223), and a conditional, a match or a
@@ -1516,48 +1668,77 @@ each change that landed:
   does now; the three layers below did not stand on it. Each of
   the four was rechecked on the tip before it landed, and the
   fifth's tree on the tip is the one the chain gated.
-  **In its gate**: the native-validation session's stack of four,
-  each merged on the one below by its author: the conditional typed
-  by every arm, a refinement's call read by its binding in `asm/`
-  with the lane's check for every name it reads as a builtin, a
-  refinement's value left to C, and a literal operand typed by its
-  peer (the forty-fourth, forty-fifth in `asm/`, forty-seventh,
-  forty-eighth and forty-ninth classes above). By that session's
-  comparison none of the four moves a verdict line or a byte of the
-  library.
-  **For the chain after it**: a type parameter read by its scope
-  (#1358, the forty-third class) and every arm of a match checked
-  (#1359, the fiftieth), stacked.
-  **In work**: narrowing that ends where the name is assigned (the
-  other half of the fiftieth class); the lowering in the body of a
-  function literal (the fifty-fourth); the complement at the
-  checker's type in the C emitter (the fifty-first); the session's
-  spelling of an unsigned value (the fifty-third, written); the
-  native lane's expansion of a helper with its result type (the
-  fifty-fifth, written by the native-validation session), and its
-  rule that a unit whose type or width the verifier does not know
-  is left to C; the optimizer's rewrites against the checker's
-  types (a rewrite keeps the checked type of what it leaves, and
-  asks the checker's binding where it read a spelling: the
-  fortieth class above; and a build that stops, where the inliner
-  wrote a literal argument as the conversion of the parameter's
-  type by its spelling, so that with a refinement named `u8` a
-  program that `oak vet` accepts and both provers decide ends in
-  `OAK-I0001`; the failure of the check that follows the rewrites
-  gets a code of its own). And a callee and a storage type by the
-  checker's binding in the C emitter (the forty-first and
-  forty-second classes above, from a table of every spelling the
-  checker resolves to something the program did not declare
-  against every declaration that can take it; a refusal where the
-  checker bound a conversion the emitter has no C for; the Lean
-  extraction and the Metal emitter on the same rule, the
-  forty-sixth).
-  **Waiting on the owner's word**: eight branches of the prover
+  **Landed in the evening of 2026-12-04**, between 19:44 and
+  20:16, thirteen changes of one chain. Six layers of the native
+  lane, each merged on the one below by its author: the
+  conditional typed by every arm (#1367), a refinement's call read
+  by its binding in `asm/` with the lane's check for every name it
+  reads as a builtin (#1368), a refinement's value left to C
+  (#1369), a literal operand typed by its peer (#1370), an expanded
+  helper with its result type (#1371), and a narrow negative
+  constant kept out of a comparison's immediate (#1372). Every arm
+  of a match checked (#1359) and narrowing ended where the name
+  may change (#1363); a type parameter read by its scope (#1358);
+  the optimizer's rewrites held to the checker's types (#1361);
+  the lowering in the body of a function literal (#1365); an
+  unsigned value spelled unsigned by a session and an assertion
+  (#1364); the complement at the checker's type in the C emitter
+  (#1366). The chain passed every step but one test of the root
+  package (above). Each layer that stood on another was merged
+  with the tip from its side after the layer below was squashed,
+  with the files that conflicted taken from the chain's merge of
+  that layer or, where the tip had gained a line since, merged by
+  key; and the tip's tree after the thirteenth is the chain's last
+  merge but for two lines of documentation.
+  **In its gate**, a chain of nineteen on the tip before those
+  landings (the thirteen again, and six more): a callee and a
+  storage type by the checker's binding in the C emitter, with the
+  Lean extraction and the Metal emitter on the same rule (#1374:
+  the forty-first, forty-second and forty-sixth classes; its
+  emitter keeps one answer for a call without a binding, since one
+  arm is still unread); the Metal realization of a kernel at the
+  checker's type and a 64-bit index checked in 64 bits (#1373: the
+  fifty-sixth and fifty-seventh); three more layers of the native
+  lane: what a loop witness draws (#1375), a named conversion's
+  operand at the type its name states (#1377: the fifty-ninth),
+  and the registers a function with a float result declares
+  written (#1378: a build that stopped in the lane's own check);
+  and a scratch path made and recorded in one step (#1376).
+  **In work**: none of the day's classes. Ahead for the native
+  lane, by that session's list: the inputs of the two trap
+  witnesses, which still draw from the fixed set; edges for a
+  span's contents and a record's leaves; a witness for a unit the
+  verifier declines for an effect (below); and the rule that a
+  unit whose type or width the verifier does not know is left to
+  C.
+  **Waiting on the owner's word**: nine branches of the prover
   session, with the three older classes of the prover, the half of
-  the forty-fifth class that is in `prove/`, the fifty-second, and
+  the forty-fifth class that is in `prove/`, the fifty-second,
   a stack overflow of `oak prove` for a refinement named like its
-  own base beside a `u128` theorem.
-  **Not assigned**: the arm of a variant that an instance of a
+  own base beside a `u128` theorem, and the two places of `prove/`
+  that make a scratch directory and record it in two steps.
+  **Not assigned**: **nothing of the native lane's checks reaches
+  a function with an effect**: the verifier declines such a unit
+  at its first call made for an effect and the loop witness runs
+  only inside a loop proof, so a lowering fault there is silent
+  on `--native`, and what holds it is the values of the
+  differential and the twins (the fifty-ninth class was found
+  there; the library has no such unit and the corpus fourteen in
+  eleven programs, so the suites hardly look); eleven calls of the
+  commands start a program outside the supervisor that ends
+  children on a signal (the Metal runner's four, the bitwise
+  checker's two, Java and TLC, Lean in a session, a C driver asked
+  for its version); a function literal nested in a literal of its
+  own type that calls it is refused as a recursion through a
+  function value (`OAK-D0101`); `oak test` cannot launch a kernel
+  that takes a `Bool` scalar; a kernel's local named like a
+  keyword of Metal passes `oak vet` and the device rejects it; a
+  type that is another type under a primitive type's name stops
+  every build on the layout agreement where a field or a payload
+  is annotated with it; refinements named `span`, `view`,
+  `subslice` or `atomic_load_relaxed` are refused without a code
+  of their own; the direct Wasm lane refuses a conditional whose
+  arms widen; the arm of a variant that an instance of a
   generic function excludes, which the lanes write at the
   instance's types and which a C caller can reach through an
   exported function with a value the type forbids (it then runs
@@ -1855,10 +2036,10 @@ landed log of §8.
 
 | Gate | Requirement | State on 2026-12-01 |
 | --- | --- | --- |
-| G10 One semantics | The interpreter, the C lane at every optimization level, the native lane and the WASI lane agree on values and output over the corpus and over generated programs, checked on every commit. A verdict names the source body it judged. | **Does not hold.** Nothing compares lanes on every commit. What exists: the regression corpus, checked on the front end, the C lane, the sanitizers and `oak prove` when someone runs it; `tools/lanes` with 24 generated programs that have fixed seeds and no effects; and, in the tree and run by hand, the result differential (#1213: 1,256 programs, each held to a recorded result), the reviewers' nine programs, a suite that evaluates every builtin scalar operation at boundary inputs and at every combination of argument types on ten lanes (#1259, #1276: the compiled program at three levels, native, WASI, a global's initializer, the interpreter, three prover modes), and twins of 593 of the differential's programs (#1274). The fix effort's gate also runs the differential's programs on linux/arm64 and the lane matrix's Wasm lanes. No piece compares standard output between lanes, optimization levels are compared on one program, and the corpus's native lanes run in no CI job. Four silent wrong values on 2026-11-30 (#1102, #1112, #1116, #1118) and a use-after-scope read on 2026-12-01 were each found by a re-run, not by a test. Two more wrong values on 2026-12-01 (a folded global, closed by #1221; mixed float widths on the native lane and under `--verified`, closed by #1229) were found by the first pass of that suite. It compares one operation at a time: operations composed, `--verified` and `--link oak` as lanes, and vectors are not in it. A wrong value that every lane shares cannot be shown by comparing lanes; the twins compare a program with copies rewritten in ways the language says keep its meaning, and hold what they have found (the first section has it). They cannot find what no rewriting reaches: thirteen classes of the same kind were found on 2026-12-01 by reading the compiler for it, an audit of the tables that map a name to a declaration. Three of those are wrong values that only the built program has (an inlined helper's function, a reserved name in a file given alone, an instance spelled like a builtin). On 2026-12-03 a wrong value that both compiled lanes share and the interpreter does not (a payload of an indexed sum type laid out a byte wide: 44 for 300, with the native units `proven`) was found by the first programs of a change, not by a suite; and the corpus was run as a whole on the native lane for the first time (701 of 704 programs build for linux/arm64 and give the recorded result), which the fix effort's gate now does. That evening the tables of one change found four more that no suite holds, all of operators over literals: a constant initializer that the C compiler evaluates (300 for 44, on every compiled lane and under `oak run`), an operator in a body (of 721 rows, 35 wrong on the C lane at every level and 206 undefined in C), a literal past `int` under a comparison (true on the C lane, false natively), and a narrow sum that the native lane folds at the outer width (257 for 1). The value differential's constant lane holds one operation a row with typed operands, which is why it met none. The narrow sum is closed (#1354). In the night after, three more of one root (the first section; a stage knows a callee or a type by its spelling): no lane traps for `x + u8(0)` where `u8` is a refinement that excludes 0; a local of function type named `uint` is called by every built program and read as the conversion by the checker and both provers; an inferred local of a refinement named `uint` is stored in 32 bits (7 for 4294967303), and the elements of an inferred list of a refinement named `u8` in a byte (44 for 300). A fourth of that root is G11's. On the day of 2026-12-04 eight more, each run on the tip (the first section): five of the native lane (a conditional typed by its first arm, an operator typed by a literal on its left, a helper expanded without its result type, a refinement's value laid out as a sum type, and a refinement named like a conversion lowered as the conversion, **for which `--verified` built a wrong program with a `proven` unit**; four repairs in the gate and one written); the C emitter's complement of a widened operand at its own width (5 on the default build); an inferred local of a function literal cut to 32 bits on every build; and the Metal emitter's cast for a refinement's constructor (44 for 300 on the device). The three of operators over literals that were open are closed (#1350), and the payload laid out at another type (#1348). |
-| G11 Safe subset | No known way for safe code to reach undefined behavior. Emitted C is clean under AddressSanitizer and UndefinedBehaviorSanitizer over the corpus and the committed probe sets. A removed check is a discharged obligation. | **Does not hold, with no way known on the default build.** The one that was known on the morning of 2026-12-01 is closed: a view of an array that a block declares, yielded by the block and read after the block ended (`borrowing-ownership` F11), is refused since #1200. The 23 critical and high findings of the red team hold on the default build, both sanitizer recipes, `--native` and `--verified`, and 129 of its programs hold on the default build. The standing sanitizer run lacks `-O2` and the probe sets. Open: `borrowing-ownership` F7 (Q6); the machine operations that need no `unsafe`, and externs and trusted assembler units that are not recorded assumptions (Q24), so "safe code" is not yet checkable; in native validation a `proven` verdict needs the machine code to trap exactly where the Oak body traps since #1215, with the completeness of the trap collector audited and not proven; a simulated realization (`entropysim`, `replace io => iosim`) builds into a product since `73e74e6f`; a removed bounds check still rests on pattern matching. **Since 2026-12-03 ways are known on the default build again** (the first section): an operator over literals in a body whose fold has no value is undefined in the emitted C (`7 / 0`; the repair has been through the gate once), and a view of a local array leaves its function in a payload whose type parameter is spelled like a builtin type or a declared struct or refinement, which the borrow checker reads as that type, as two more judgments do: such a payload may be a function that was never stored, and the program calls it (found on 2026-12-04; its repair is #1358, for the next chain). The first is closed (#1350). **A third way was found the same day**: an arm of a match that the checker reports unreachable is not checked, and when the scrutinee was assigned in between it is the arm that runs: a division there is C's own (three results on three lanes, and the sanitizer's report), and a view of a block's local is read after the block has ended (#1359, for the next chain). |
-| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | **Does not hold.** The differential in the tree (#1213) holds 1,256 programs, and a test fails if one of them passes `oak vet` and fails in the C compiler; three did at the inventory. Kinds outside that list still do: `int(5)`, `uint(5)` and `uptr(7)` (Q4); more than 2,048 early returns in a row, which is the C compiler's limit on nested brackets; and one of the six conversions from a float to `u128` (Q55). The parser is bounded since #1220: nesting stops at 1,024 levels, a row of operators at 100,000 and a run of early returns at 32,768, each with a diagnostic where a Go stack overflow was, and a file is told of 20 syntax errors at most; the layout pass finds each bracket group once. Behind the parser nothing is bounded by a rule: the reviewers' 168 hostile inputs, timed again on 2026-12-03, each end within 20 s and 136 MB with no fatal error, and a 2,000-term expression passes `oak vet` and crashes the C compiler, and so do 2,049 early returns in a row. A type declared inside a body passes `oak vet` and stops in the C compiler (not assigned), and so do a call of a generic function with a shape constraint from above its declaration (right with #1285, before its gate), an anonymous record literal as a statement, two tail cycles whose names join to one C name, and a function with a body that is named like a layout builtin (each written up). A block arm that is indexed or stored through where it stands builds since #1234, and a store into a value with no name is refused where code is generated (`OAK-T1106`, Q60). A C failure still reaches the user as the C compiler's text. What closed since the review is in §8, each shape a diagnostic or a build now; every diagnostic has a place (#1145). On 2026-12-03: `oak vet` and a build agree on every refusal of a top-level binding but an initializer the emitter cannot evaluate (#1333; that one is in work); two shapes of indexed sum types pass `oak vet` and do not build, both in work (`x := Expr.Int(5)` stops in the C compiler, and the optimizer refuses a program that has an instance and an identity it rewrites); a file given alone that declares a nested module and imports no package is refused with the fallback code where its directory builds (in work); and the gate reads what the C compiler prints for the differential's programs, which is nothing (Q70). Since #1340 the two shapes of indexed sum types build. By the tables of the change in work, 309 of 1,960 generated initializers pass `oak vet` and do not build, and the optimizer's identity rewrite refuses a program the checker accepted in two more ways (in work). Since #1343 a file given alone and its directory are one program to `oak vet`, `oak build` and `oak prove`: of the tree's 2,253 one-file programs 12 differ, the test files of `examples`. On 2026-12-04: with a type declared under a primitive type's name, three stages took its constructor for the builtin's by the spelling (a fold of a global, which stopped a chain; the optimizer's identity rewrite; the inliner, where the build ends in `OAK-I0001`); `x + uint(5)` with no declaration of that name passes `oak vet` and stops in the C compiler (Q4); and by the table of the change about a generic function declared in a body, 19 of 1,404 generated programs pass `oak vet` and stop in the C compiler on the tip, and none with the change. That change landed (#1351), with #1350 and #1348. Found on 2026-12-04: an arm the checker rules out may hold anything, so `oak vet` accepts a program that stops in the C compiler (#1359); the narrowing of a scrutinee survives an assignment, so a match of one arm is accepted as exhaustive and traps (in work); and the loader knows the UTF-8 builtin and the library builder's calls by a spelling that a declaration of the program can take (Q73). |
-| G13 True verdicts | A false or trapping theorem is never reported settled, in any solver mode or file form. A corpus of false theorems is a release gate. Everything stated is checked: theorems in test files, laws, `static_assert`. | **Its first sentence held on everything that had been run until 2026-12-01, and failed in ten classes that day**, none of them in the review's battery (the first section lists them). On the default path a false theorem was `decided` once (#1221) and a true one `refuted` once (#1256); in the other classes `--solver self --cross none` settled a false theorem and the default mode said `open`. Nine are closed (#1262 closed two under the self mode, #1270 a claim about a NaN that the default mode settled), two more shapes of one of them since (#1281, the prover session's), and the span over a literal (#1277: of 134 programs tried, 42 true theorems were refuted). **Five are open on the default path**, each run by the fix effort: a type declared twice in a file given alone, decided against the built program (#1289, before its gate); an arm's binder with the name of a local, where a true theorem is refuted and a false one decided; the program's own `Result` with `Err` first; a function declared in a body after its use (right with #1285, before its gate); and a function named `utf8__valid` in a file given alone. The default mode takes a refutation of the Oak enumeration without asking the interpreter, and both bit-level deciders share one lowering of an Oak body, so neither cross-check sees the second of these. The battery is in the tree and runs in every solver mode, Wasm included where a runtime exists: 284 cases, none settled, and a true twin is never refuted (#1216, #1222, #1233, #1268). **It is a release gate** since #1217. `oak prove` states and refutes the laws of scalar functions, in the Oak shell too (#1224), and the build still consumes a refuted law (Q37). `--verified` verifies afresh since `98020e38`. **On 2026-12-03 two more classes are open on the default path**, both of indexed sum types (the first section): a true theorem over a parameter of an instance is refuted with the tag of a variant the instance excludes, and a theorem is decided about a zero value that is such a variant, where the built program traps. The second is closed since #1340, which refuses the declaration. A third was found in the night: a false theorem over an instance whose payload a result moves is `decided`, and a true one refuted (the thirty-fifth class, whose built program #1340 refuses; the repair, #1348, is in work again after it let a borrow escape through a moved payload and was taken out of the gate). For operators over literals a prover decides a theorem that a built program contradicts on 59 rows of a table of 721: there the verdict is the language's and the build is wrong (in work). The class of the excluded tag is closed since #1353. **On 2026-12-04 two more are open on the default path** (the forty-first and forty-second classes): `oak prove` decides a theorem that every built program contradicts for a local, a parameter or a binder of function type named `int`, `uint` or `uptr`, and for an inferred local or list of a refinement declared under a builtin type's name. In both the provers follow the checker, and the lowering or the C emitter reads a spelling. **Two classes in which `oak prove` decides a false theorem on the default path were found the same day**: the provers' Go half reads a constructor by its spelling (with a refinement named like a builtin both engines agree on a false theorem; four sites, the two in `asm/` repaired and in the gate, the two in `prove/` on a branch that waits on the owner's word), and at `u128` it applies a minus or a complement at its operand's width (on a branch that waits). The instance whose payload a result moves is closed (#1348), and operators over literals (#1350). `oak prove` ends in a stack overflow for a refinement named like its own base beside a `u128` theorem (a branch that waits). |
+| G10 One semantics | The interpreter, the C lane at every optimization level, the native lane and the WASI lane agree on values and output over the corpus and over generated programs, checked on every commit. A verdict names the source body it judged. | **Does not hold.** Nothing compares lanes on every commit. What exists: the regression corpus, checked on the front end, the C lane, the sanitizers and `oak prove` when someone runs it; `tools/lanes` with 24 generated programs that have fixed seeds and no effects; and, in the tree and run by hand, the result differential (#1213: 1,256 programs, each held to a recorded result), the reviewers' nine programs, a suite that evaluates every builtin scalar operation at boundary inputs and at every combination of argument types on ten lanes (#1259, #1276: the compiled program at three levels, native, WASI, a global's initializer, the interpreter, three prover modes), and twins of 593 of the differential's programs (#1274). The fix effort's gate also runs the differential's programs on linux/arm64 and the lane matrix's Wasm lanes. No piece compares standard output between lanes, optimization levels are compared on one program, and the corpus's native lanes run in no CI job. Four silent wrong values on 2026-11-30 (#1102, #1112, #1116, #1118) and a use-after-scope read on 2026-12-01 were each found by a re-run, not by a test. Two more wrong values on 2026-12-01 (a folded global, closed by #1221; mixed float widths on the native lane and under `--verified`, closed by #1229) were found by the first pass of that suite. It compares one operation at a time: operations composed, `--verified` and `--link oak` as lanes, and vectors are not in it. A wrong value that every lane shares cannot be shown by comparing lanes; the twins compare a program with copies rewritten in ways the language says keep its meaning, and hold what they have found (the first section has it). They cannot find what no rewriting reaches: thirteen classes of the same kind were found on 2026-12-01 by reading the compiler for it, an audit of the tables that map a name to a declaration. Three of those are wrong values that only the built program has (an inlined helper's function, a reserved name in a file given alone, an instance spelled like a builtin). On 2026-12-03 a wrong value that both compiled lanes share and the interpreter does not (a payload of an indexed sum type laid out a byte wide: 44 for 300, with the native units `proven`) was found by the first programs of a change, not by a suite; and the corpus was run as a whole on the native lane for the first time (701 of 704 programs build for linux/arm64 and give the recorded result), which the fix effort's gate now does. That evening the tables of one change found four more that no suite holds, all of operators over literals: a constant initializer that the C compiler evaluates (300 for 44, on every compiled lane and under `oak run`), an operator in a body (of 721 rows, 35 wrong on the C lane at every level and 206 undefined in C), a literal past `int` under a comparison (true on the C lane, false natively), and a narrow sum that the native lane folds at the outer width (257 for 1). The value differential's constant lane holds one operation a row with typed operands, which is why it met none. The narrow sum is closed (#1354). In the night after, three more of one root (the first section; a stage knows a callee or a type by its spelling): no lane traps for `x + u8(0)` where `u8` is a refinement that excludes 0; a local of function type named `uint` is called by every built program and read as the conversion by the checker and both provers; an inferred local of a refinement named `uint` is stored in 32 bits (7 for 4294967303), and the elements of an inferred list of a refinement named `u8` in a byte (44 for 300). A fourth of that root is G11's. On the day of 2026-12-04 eight more, each run on the tip (the first section): five of the native lane (a conditional typed by its first arm, an operator typed by a literal on its left, a helper expanded without its result type, a refinement's value laid out as a sum type, and a refinement named like a conversion lowered as the conversion, **for which `--verified` built a wrong program with a `proven` unit**; four repairs in the gate and one written); the C emitter's complement of a widened operand at its own width (5 on the default build); an inferred local of a function literal cut to 32 bits on every build; and the Metal emitter's cast for a refinement's constructor (44 for 300 on the device). The three of operators over literals that were open are closed (#1350), and the payload laid out at another type (#1348). In the evening the five of the native lane closed (#1367 to #1371), with the optimizer's rewrite (#1361), the complement on the C lanes (#1366) and the function literal's local (#1365). Four more were found, each run on the tip (the first section): the Metal realization of a kernel applies an operator at Metal's type and cuts a 64-bit index before its check (in the gate, #1373); the native lane compared a signed narrow value with a negative constant wrongly in a unit its witness check passed (closed, #1372), and it converts an integer literal to a float from its low 32 bits in a function with an effect, which nothing of its checks reaches (in the gate, #1377). A callee and storage named like a builtin type, and the Metal emitter's cast, are in the gate (#1374). |
+| G11 Safe subset | No known way for safe code to reach undefined behavior. Emitted C is clean under AddressSanitizer and UndefinedBehaviorSanitizer over the corpus and the committed probe sets. A removed check is a discharged obligation. | **Does not hold, with no way known on the default build.** The one that was known on the morning of 2026-12-01 is closed: a view of an array that a block declares, yielded by the block and read after the block ended (`borrowing-ownership` F11), is refused since #1200. The 23 critical and high findings of the red team hold on the default build, both sanitizer recipes, `--native` and `--verified`, and 129 of its programs hold on the default build. The standing sanitizer run lacks `-O2` and the probe sets. Open: `borrowing-ownership` F7 (Q6); the machine operations that need no `unsafe`, and externs and trusted assembler units that are not recorded assumptions (Q24), so "safe code" is not yet checkable; in native validation a `proven` verdict needs the machine code to trap exactly where the Oak body traps since #1215, with the completeness of the trap collector audited and not proven; a simulated realization (`entropysim`, `replace io => iosim`) builds into a product since `73e74e6f`; a removed bounds check still rests on pattern matching. **Since 2026-12-03 ways are known on the default build again** (the first section): an operator over literals in a body whose fold has no value is undefined in the emitted C (`7 / 0`; the repair has been through the gate once), and a view of a local array leaves its function in a payload whose type parameter is spelled like a builtin type or a declared struct or refinement, which the borrow checker reads as that type, as two more judgments do: such a payload may be a function that was never stored, and the program calls it (found on 2026-12-04; closed, #1358). The first is closed (#1350). **A third way was found the same day**: an arm of a match that the checker reports unreachable is not checked, and when the scrutinee was assigned in between it is the arm that runs: a division there is C's own (three results on three lanes, and the sanitizer's report), and a view of a block's local is read after the block has ended (closed: #1359 checks every arm, and #1363 ends the narrowing where the name may change). No way for safe code to reach undefined behavior on the default build is known on the tip. Left beside it: the arm of a variant that an instance of a generic function excludes is unread, and a C caller that hands an exported function a value the type forbids reaches it. |
+| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | **Does not hold.** The differential in the tree (#1213) holds 1,256 programs, and a test fails if one of them passes `oak vet` and fails in the C compiler; three did at the inventory. Kinds outside that list still do: `int(5)`, `uint(5)` and `uptr(7)` (Q4); more than 2,048 early returns in a row, which is the C compiler's limit on nested brackets; and one of the six conversions from a float to `u128` (Q55). The parser is bounded since #1220: nesting stops at 1,024 levels, a row of operators at 100,000 and a run of early returns at 32,768, each with a diagnostic where a Go stack overflow was, and a file is told of 20 syntax errors at most; the layout pass finds each bracket group once. Behind the parser nothing is bounded by a rule: the reviewers' 168 hostile inputs, timed again on 2026-12-03, each end within 20 s and 136 MB with no fatal error, and a 2,000-term expression passes `oak vet` and crashes the C compiler, and so do 2,049 early returns in a row. A type declared inside a body passes `oak vet` and stops in the C compiler (not assigned), and so do a call of a generic function with a shape constraint from above its declaration (right with #1285, before its gate), an anonymous record literal as a statement, two tail cycles whose names join to one C name, and a function with a body that is named like a layout builtin (each written up). A block arm that is indexed or stored through where it stands builds since #1234, and a store into a value with no name is refused where code is generated (`OAK-T1106`, Q60). A C failure still reaches the user as the C compiler's text. What closed since the review is in §8, each shape a diagnostic or a build now; every diagnostic has a place (#1145). On 2026-12-03: `oak vet` and a build agree on every refusal of a top-level binding but an initializer the emitter cannot evaluate (#1333; that one is in work); two shapes of indexed sum types pass `oak vet` and do not build, both in work (`x := Expr.Int(5)` stops in the C compiler, and the optimizer refuses a program that has an instance and an identity it rewrites); a file given alone that declares a nested module and imports no package is refused with the fallback code where its directory builds (in work); and the gate reads what the C compiler prints for the differential's programs, which is nothing (Q70). Since #1340 the two shapes of indexed sum types build. By the tables of the change in work, 309 of 1,960 generated initializers pass `oak vet` and do not build, and the optimizer's identity rewrite refuses a program the checker accepted in two more ways (closed since, #1361). Since #1343 a file given alone and its directory are one program to `oak vet`, `oak build` and `oak prove`: of the tree's 2,253 one-file programs 12 differ, the test files of `examples`. On 2026-12-04: with a type declared under a primitive type's name, three stages took its constructor for the builtin's by the spelling (a fold of a global, which stopped a chain; the optimizer's identity rewrite; the inliner, where the build ends in `OAK-I0001`); `x + uint(5)` with no declaration of that name passes `oak vet` and stops in the C compiler (Q4); and by the table of the change about a generic function declared in a body, 19 of 1,404 generated programs pass `oak vet` and stop in the C compiler on the tip, and none with the change. That change landed (#1351), with #1350 and #1348. Found on 2026-12-04: an arm the checker rules out could hold anything, so `oak vet` accepted a program that stopped in the C compiler (closed, #1359); the narrowing of a scrutinee survived an assignment, so a match of one arm was accepted as exhaustive and trapped (closed, #1363); and the loader knows the UTF-8 builtin and the library builder's calls by a spelling that a declaration of the program can take (Q73). The optimizer's two refusals of a program the checker accepted are closed (#1361), and a function literal whose body declares a local of a sum type, an array or a string, or holds a list literal or a slice, builds (#1365). Left: in the one arm that is still unread, of 112,611 generated programs that `oak vet` accepts about 7,900 hold a name the emitter writes for what it cannot emit and the code generator refuses 4,300 more; and a type that is another type under a primitive type's name stops every build on the layout agreement where a field or a payload is annotated with it. |
+| G13 True verdicts | A false or trapping theorem is never reported settled, in any solver mode or file form. A corpus of false theorems is a release gate. Everything stated is checked: theorems in test files, laws, `static_assert`. | **Its first sentence held on everything that had been run until 2026-12-01, and failed in ten classes that day**, none of them in the review's battery (the first section lists them). On the default path a false theorem was `decided` once (#1221) and a true one `refuted` once (#1256); in the other classes `--solver self --cross none` settled a false theorem and the default mode said `open`. Nine are closed (#1262 closed two under the self mode, #1270 a claim about a NaN that the default mode settled), two more shapes of one of them since (#1281, the prover session's), and the span over a literal (#1277: of 134 programs tried, 42 true theorems were refuted). **Five are open on the default path**, each run by the fix effort: a type declared twice in a file given alone, decided against the built program (#1289, before its gate); an arm's binder with the name of a local, where a true theorem is refuted and a false one decided; the program's own `Result` with `Err` first; a function declared in a body after its use (right with #1285, before its gate); and a function named `utf8__valid` in a file given alone. The default mode takes a refutation of the Oak enumeration without asking the interpreter, and both bit-level deciders share one lowering of an Oak body, so neither cross-check sees the second of these. The battery is in the tree and runs in every solver mode, Wasm included where a runtime exists: 284 cases, none settled, and a true twin is never refuted (#1216, #1222, #1233, #1268). **It is a release gate** since #1217. `oak prove` states and refutes the laws of scalar functions, in the Oak shell too (#1224), and the build still consumes a refuted law (Q37). `--verified` verifies afresh since `98020e38`. **On 2026-12-03 two more classes are open on the default path**, both of indexed sum types (the first section): a true theorem over a parameter of an instance is refuted with the tag of a variant the instance excludes, and a theorem is decided about a zero value that is such a variant, where the built program traps. The second is closed since #1340, which refuses the declaration. A third was found in the night: a false theorem over an instance whose payload a result moves is `decided`, and a true one refuted (the thirty-fifth class, whose built program #1340 refuses; the repair, #1348, is in work again after it let a borrow escape through a moved payload and was taken out of the gate). For operators over literals a prover decides a theorem that a built program contradicts on 59 rows of a table of 721: there the verdict is the language's and the build is wrong (in work). The class of the excluded tag is closed since #1353. **On 2026-12-04 two more are open on the default path** (the forty-first and forty-second classes): `oak prove` decides a theorem that every built program contradicts for a local, a parameter or a binder of function type named `int`, `uint` or `uptr`, and for an inferred local or list of a refinement declared under a builtin type's name. In both the provers follow the checker, and the lowering or the C emitter reads a spelling. **Two classes in which `oak prove` decides a false theorem on the default path were found the same day**: the provers' Go half reads a constructor by its spelling (with a refinement named like a builtin both engines agree on a false theorem; four sites, the two in `asm/` repaired (#1368), the two in `prove/` on a branch that waits on the owner's word), and at `u128` it applies a minus or a complement at its operand's width (on a branch that waits). The instance whose payload a result moves is closed (#1348), and operators over literals (#1350). `oak prove` ends in a stack overflow for a refinement named like its own base beside a `u128` theorem (a branch that waits). The repair of the forty-first and forty-second classes is in the gate (#1374); the complement and the function literal's local, where a decided theorem contradicted every build, are closed (#1366, #1365). Nine branches of the prover session wait. |
 | G14 Certified verdicts | Every settled row carries a certificate a kernel written in Oak checked. Caches hold certificates or are bound to the compiler's content hash, live in an owner-checked directory, and are never the only basis of a `--verified` build. | **Holds for one kind of row.** Only clause verdicts carry a certificate (LRAT, checked by a kernel in Go and one in Oak), and only under `--solver sat`, inside `--solver self` and with `--certify`. The default mode certifies 0 of 477 decided rows; `--solver self` 153 of 314. Diagram, enumeration, word-level, exploration and native `proven` verdicts carry none, and nobody is working on certificates for diagrams, which decide most rows. The cache sentence holds for `--verified`; a plain `--native` build still believes a verdict file its owner edited, and a solver planted in the user's own proof cache still runs. |
 | G15 Lean replaced | No claim in the v1 evidence statement cites Lean. `oak prove` and its statuses name no external tool. See Q1 for how much of `spec/lean` must be gone. | **Further away than at the review.** `spec/lean` went from 901 files and 11,261 theorems to 1,220 files and 17,030 theorems in two days; three quarters of the new theorems are library proofs over the extraction, and none has a completed CI run. 96 of 108 proved rows in `STATUS.md` cite Lean. The native corpus went from 264 theorems to 467, and decides in a second round trips that take hundreds of lines of Lean. The ledger of stage C0 has not started. |
 | G16 Model checkers replaced | Safety, liveness under fairness, deadlock and reachability are checked natively with replayable counterexample traces. TLC, Apalache and Stateright are not run by any workflow. | **Further away than at the review.** Five workflow jobs run TLC, Apalache or Stateright, where three did, and 28 modules that exist only in TLA+ were added for the library. Natively: safety, with a shortest path that is replayed before it is reported; two forms of liveness, with fairness per step name only and no lasso; no form for deadlock or reachability; traces are not yet replay artifacts of `oak test`; no compiled engine. The two unsound verdicts the review found are fixed and held by tests. |
@@ -2541,7 +2722,7 @@ replaces both with counts on every commit.
 Decisions only the owner can make, with the review's recommendation.
 Q19 to Q37 came out of the fixes: each is a place where a fix stopped short
 because the answer is a rule of the language. Q38 to Q47 came out of the
-inventory of 2026-12-01, and Q48 to Q75 out of the fixes and the
+inventory of 2026-12-01, and Q48 to Q77 out of the fixes and the
 findings of the same day and the three after it. Their recommendations are the fix effort's and the inventories',
 not the review's.
 
@@ -2665,8 +2846,10 @@ Q43, Q48 and Q59.
 | Q71 | Indexed sum types, from #1340, which made the stages behind the checker agree with it and settled none of these. (1) The zero value of an instance that excludes its first variant: `30-adts-patterns.md` §2 gives storage declared without a value the first variant, and §9 excludes that variant from `Expr[Bool]`; the declaration is refused on every command (`OAK-T0303`). (2) A top-level binding of such an instance has no declaration the compiled lanes accept: without a value it is (1), and with one a variant is no constant initializer (`OAK-T0501`, Q72). (3) A constructor that no position types, `x := Expr.Int(5)`: §2 says it is a value of its declaration with no argument given, and the checker types it `Expr[i64]` from its result; every lane builds it now, and the other choice is a refusal on the compiled lanes. (4) The payload of a variant whose result moves a parameter, `Swap: A => Rel[B, A]` at `Rel[u8, i64]`: §9 types it by the result's equations (an `i64`), §1a has the backend lay the instance out by substituting the parameters in the declared payload (a `u8`), and the Lean model of monomorphization proves that substitution; refused on the compiled lanes where the two differ (`OAK-T0304`), and at such an instance the provers still judge the positional payload (a false theorem decided, a true one refuted). (5) The layout of an instance keeps the payloads of the variants it excludes. (6) An exported function that takes an instance trusts its C caller for a variant the instance has, as every sum type trusts it for a tag. (7) A fixed index also binds the parameter of its place: `Cross: B => Rel[B, i64]` at `Rel[u8, i64]` is `OAK-T0302`, where "the first occurrence binds it" alone would admit it. | (1) Keep the refusal: a type that excludes its zero value has none, as a refinement that excludes zero has none (`OAK-T0602`). (2) follows from (1) and Q72. (3) Keep it built: the result fixes the instance. (4) The typing is the rule: `90-backend.md` §1 puts the typed program before a backend's choice of representation, and with the payload typed by position `Swap(x)` at `Rel[u8, i64]` would not be a `Rel[u8, i64]` by its own result. The positional substitution is its special case, where each parameter is named at its own place. The change in work (#1348) lays the instance out at the checker's type, which gives the provers the right domain too. It has to carry with it every judgment that pairs a parameter with an argument by position: the value types and the borrow storage were found only after the layout followed, and with them unrepaired a view in a moved payload escaped the borrow checker. (5) Keep the layout: dropping a payload changes `size_of` and a C mirror of the union. (6) and (7) Accept, and say both in the chapter. **Three points more from the second version of #1348**: (8) no sentence says by itself that the representation follows the typing; it is read from `90-backend.md` §1 and `30-adts-patterns.md` §10, and §1a describes a declaration whose variants state no result (recommendation: say it, as (4)). (9) A payload that names a parameter its result does not bind (`Twice: B => Rel[A, A]`): §9 lists existential indices among what `OAK-T0301` rejects, and such a parameter is one; the checker accepts the declaration and refuses every construction of the variant, and the compiled lanes are refused the instance, which is what `OAK-T0304` is left for (recommendation: refuse the declaration). (10) A variant an instance excludes keeps the declaration's order in the layout: it has no value, so no order is wrong for it, and this one keeps every size an instance had (recommendation: accept). |
 | Q72 | What `oak vet` and a build agree on at a top-level binding and around it, from #1333. (1) Whether a variant of a sum type whose payloads are constants is a constant initializer: `60-effects-allocation.md` §10a lists literals, arithmetic over literals, conversions of constants, a read of an earlier constant, and record and array literals of these; `arm64: Arm = Arm.Big` is refused by `oak vet` and on the compiled lanes (`OAK-T0501`), and `oak prove` decides theorems about it. (2) What a command that generates no code makes of an initializer the compiled lanes refuse: a session and `oak prove` run it when they load the program, so a theorem is decided about a program no lane builds. (3) Whether `oak vet` evaluates constant initializers: one that does not fold was found only by the code generator (in work). (4) `k := 42` at the top level is refused with the code generator's words until Q4 says what `int` lowers to. (5) Whether a recursion or an unbounded loop in a generic function of a body that nothing instantiates is the program's (`OAK-D0101`; in work). (6) A local that repeats a name below an early return is `OAK-T1003`, as without the return; two tests had held the opposite. (7) An error that only an inlined copy has is reported as the compiler's (`OAK-I0001`), not as a type error of the program. | (1) Yes, once the code generator emits it as static data; until then the refusal stands and says so. (2) Refuse it for `oak prove` too: a verdict about a program no lane builds is a verdict about nothing a user can run. (3) Yes: a constant is a value the checker can give. (4) With Q4. (5) No: a template is no function until it has an instance. (6) and (7) Accept. |
 | Q73 | What a file given alone is, from #1343, which sends every file through the loader so that a file and the directory that holds only it are one program. The chapters were silent on each; the side that refuses is implemented and a test holds it. (1) **The manifest above a file that imports nothing** judges the file now (its profile, its admissions, its steady entries, its link inputs) and its requirements are resolved for it, as for a file that imports a package and for the directory: a file below a manifest with a requirement the build cannot locate is refused (`OAK-M0112`) where it built. The other answer: a file given alone is outside every module. (2) A program that names `is_valid_utf8` or `str_from_utf8` loads the library's `utf8` and with it the core prelude, as a file now as it did as a directory: it may not declare `Option` or `Result`, and a fluent builder call in it needs `import("strings")` (`OAK-M0118`; one example of the tree). The loader knows both by a spelling: any identifier spelled like the builtin, a function or a local of the program too, loads the package, and any call `x.label(...)` with one of nine labels is the library builder's. Four programs of eleven written for it, in which the program's own declaration holds the name, are refused where their twins under another name give 42; each built as a file before #1343 and was refused as a directory. The other answer: a builtin that brings no names. (3) A file given alone takes none of the assembler units beside it (`OAK-C0401`), where its directory takes them and builds. (4) A package without a package clause under `oak test` and `oak prove <directory>` is one joined source and can hold neither a nested module nor an import of a package (`OAK-M0119`). (5) `oak prove --certify`, `--synthesize` and `--solver self` take one self-contained file and refuse the same two. (6) The single-file mode `oak file.oak` is kept. (7) A nested module whose name holds `__` is `OAK-M0116` from the loader, where a file alone said `OAK-M0108`; the chapter's sentence was corrected to what the loader does. | (1) Keep it: a file in a module's directory is of that module, and a command that reads no manifest for it would build what the module's profile refuses; decide it first, since it is the one that refuses programs which built. (2) Keep the load, have the loader ask what the name is bound to before it loads for it (the root of Q74's failures, in the loader), and make the advice of `OAK-M0118` say which import to add. (3) Take the units that pair with the file's own declarations, so that the file and its directory stay one program. (4) and (5) The loader for these too, with decision D-TI-1 of `tools-cli.md`: they are the last two ways a program reaches the compiler without it. (6) and (7) Accept. |
-| Q74 | Whether a declaration other than a function may take a primitive type's name. A function may not (`OAK-T1003`: a primitive type is a name in scope in every package, and its constructor is a call of that name; `10-syntax.md`). A type may: a refinement `u8: type = u16 where value > 5` is the program's type in a call (`u8(300)` is 300) and the builtin in a type position, so that `h: (y: u8): u16 = y` with `h(u8(300))` is `OAK-T1101`, "expected u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)"; a plain alias `u8: type = u16` is accepted and then ignored. A test of the tree declares one on purpose and holds that the spelling in an annotation still denotes the byte (`compiler/e2e_refinement_globals_test.go`). Four failures of the night of 2026-12-04 stand on it, each a stage that knew the constructor or the type by its spelling: a fold of a global in a change in the gate, the optimizer's identity rewrite (the fortieth class), the inliner (`OAK-I0001`), and the storage of an inferred local or list in the lowering and the C emitter (the forty-second: a local under the four names of Q4, the elements of a list under twenty names). A local, a parameter or a binder may take such a name as well; under `u8` every lane reads the constructor and the binding cannot be called, and under `int`, `uint` or `uptr` the built program calls it and the provers do not (the forty-first). So may a type parameter, `Plain[u8, B]`, and a type parameter may repeat the name of a struct or a refinement the program declares: inside the declaration the name is the parameter, and three judgments about a payload read it as the other type, so that a view escaped, a refinement held a value outside its predicate and a function that was never stored was called (the forty-third). `83-modules.md` §3.4 and §7 say that Oak has no shadowing, and §7 cites a sentence of `20-types.md` ("Oak does not allow shadowing") that the chapter does not hold; no chapter says it of a type or of a type parameter. On the day of 2026-12-04 the same spelling was found read by the provers' Go half (a false theorem decided on the default path: the forty-fifth class), by the native lane for a refinement named like a conversion (a wrong program built under `--verified`: the forty-seventh), and by the Metal emitter and the Lean extraction (the forty-sixth). A refinement may also be named like its own base (`u8: type = byte where …`: `oak prove` overflows its stack), and with `Octet: type = u8` beside `u8: type = Octet where …` the written `u8` is read as the program's declaration (`OAK-T0902`), where every annotation reads the builtin. | Refuse it for a type, a type parameter and a binding, as for a function, and refuse a type parameter that repeats a declared type: it is what "Oak has no shadowing" says, and one spelling that means two types in one scope is what `OAK-T1101` there reports and cannot explain. The changes in work make every stage ask the checker either way, so the refusal is not what closes the classes; it removes the programs in which the question arises. If it is kept, say in `20-types.md` which positions read the program's type. |
-| Q75 | What the checker does with code it has judged cannot run, from the fiftieth class. (1) An arm of a match that narrowing rules out (`OAK-T0203`) or that earlier arms cover (`OAK-T0202`) is a warning (`35-pattern-analysis.md` §10), and §7 says the compiler "should avoid cascading body diagnostics" from such an arm; the checker took that as checking nothing, so anything could stand there and every backend wrote it. The change for the next chain (#1359) checks the arm with its binders at the declared payload types and keeps the warning. Whether such an arm is an error is open. (2) Narrowing across an assignment: `30-adts-patterns.md` §8 says the scrutinee is known to be the arm's constructor inside the arm and says nothing of an assignment to it; the checker kept the narrowing, so the arm it had ruled out ran. The change in work ends the narrowing for a name the arm's body assigns (and for a copy that took the narrowing with its value); it refuses no program of the tree, and it refuses two shapes that run right today: the name assigned the constructor it had, and the name assigned after its last match. A finer rule (narrowing kept up to the assignment, and taken up again after an assignment of the same constructor) is open. (3) In an instance of a generic function the arm of a variant the instance's indices exclude is the arm of another instance; it is left unchecked there, and the lanes write it at the instance's types. | (1) Keep the warning and check the arm: a diagnostic about code that is wrong in itself is no cascade. Make the arm an error only if (2) is decided so that a ruled-out arm can never run. (2) The conservative rule now; the finer one when a program needs it, since it has to know the order of statements and of loops. (3) The lanes leave such an arm out, so that an excluded tag traps as any tag without an arm does. |
+| Q74 | Whether a declaration other than a function may take a primitive type's name. A function may not (`OAK-T1003`: a primitive type is a name in scope in every package, and its constructor is a call of that name; `10-syntax.md`). A type may: a refinement `u8: type = u16 where value > 5` is the program's type in a call (`u8(300)` is 300) and the builtin in a type position, so that `h: (y: u8): u16 = y` with `h(u8(300))` is `OAK-T1101`, "expected u8 (type 1 of the 2 spelled this way), got u8 (type 2 of the 2 spelled this way)"; a plain alias `u8: type = u16` is accepted and then ignored. A test of the tree declares one on purpose and holds that the spelling in an annotation still denotes the byte (`compiler/e2e_refinement_globals_test.go`). Four failures of the night of 2026-12-04 stand on it, each a stage that knew the constructor or the type by its spelling: a fold of a global in a change in the gate, the optimizer's identity rewrite (the fortieth class), the inliner (`OAK-I0001`), and the storage of an inferred local or list in the lowering and the C emitter (the forty-second: a local under the four names of Q4, the elements of a list under twenty names). A local, a parameter or a binder may take such a name as well; under `u8` every lane reads the constructor and the binding cannot be called, and under `int`, `uint` or `uptr` the built program calls it and the provers do not (the forty-first). So may a type parameter, `Plain[u8, B]`, and a type parameter may repeat the name of a struct or a refinement the program declares: inside the declaration the name is the parameter, and three judgments about a payload read it as the other type, so that a view escaped, a refinement held a value outside its predicate and a function that was never stored was called (the forty-third). `83-modules.md` §3.4 and §7 say that Oak has no shadowing, and §7 cites a sentence of `20-types.md` ("Oak does not allow shadowing") that the chapter does not hold; no chapter says it of a type or of a type parameter. On the day of 2026-12-04 the same spelling was found read by the provers' Go half (a false theorem decided on the default path: the forty-fifth class), by the native lane for a refinement named like a conversion (a wrong program built under `--verified`: the forty-seventh), and by the Metal emitter and the Lean extraction (the forty-sixth). A refinement may also be named like its own base (`u8: type = byte where …`: `oak prove` overflows its stack), and with `Octet: type = u8` beside `u8: type = Octet where …` the written `u8` is read as the program's declaration (`OAK-T0902`), where every annotation reads the builtin. In the evening of 2026-12-04: with `u32: type = u64 where value < 4` the function `f: (): u32 { u32(0) }` is refused for one name read as two types in one function ("expected return type u32 (type 1 of the 2 spelled this way), got u32 (type 2 of the 2 spelled this way)"), which is how the suite of twins came to write an ill-typed function into such a program; a type that is another type under such a name stops every build where a field or a payload is annotated with it; and five readers of a program had known such a name by its spelling (the integer rewrite and the inliner, the folds of constant initializers, the C emitter and the native lane, the provers), four of them repaired or in the gate. | Refuse it for a type, a type parameter and a binding, as for a function, and refuse a type parameter that repeats a declared type: it is what "Oak has no shadowing" says, and one spelling that means two types in one scope is what `OAK-T1101` there reports and cannot explain. The changes that have landed and the one in the gate make every stage ask the checker either way, so the refusal is not what closes the classes; it removes the programs in which the question arises. If it is kept, say in `20-types.md` which positions read the program's type. |
+| Q75 | What the checker does with code it has judged cannot run, from the fiftieth class. (1) An arm of a match that narrowing rules out (`OAK-T0203`) or that earlier arms cover (`OAK-T0202`) is a warning (`35-pattern-analysis.md` §10), and §7 says the compiler "should avoid cascading body diagnostics" from such an arm; the checker took that as checking nothing, so anything could stand there and every backend wrote it. #1359 checks the arm with its binders at the declared payload types and keeps the warning. Whether such an arm is an error is open. (2) Narrowing across an assignment: `30-adts-patterns.md` §8 says the scrutinee is known to be the arm's constructor inside the arm and says nothing of an assignment to it; the checker kept the narrowing, so the arm it had ruled out ran. #1363 ends the narrowing for a name the arm's body may give another value (and for a copy that took the narrowing with its value); it refuses no program of the tree, and it refuses two shapes that run right today: the name assigned the constructor it had, and the name assigned after its last match. A finer rule (narrowing kept up to the assignment, and taken up again after an assignment of the same constructor) is open. (3) In an instance of a generic function the arm of a variant the instance's indices exclude is the arm of another instance; it is left unchecked there, and the lanes write it at the instance's types. | (1) Keep the warning and check the arm: a diagnostic about code that is wrong in itself is no cascade. Make the arm an error only if (2) is decided so that a ruled-out arm can never run. (2) The conservative rule now; the finer one when a program needs it, since it has to know the order of statements and of loops. (3) The lanes leave such an arm out, so that an excluded tag traps as any tag without an arm does. |
+| Q76 | Whether a Launch target of `oak test` replays on the device a launch on which the host trapped, and compares the trap with the device's fault word. Today it replays only a launch the host finished, so the tree's own check could not see the fifty-seventh class (the device read an element where the host trapped). | Replay it and compare: a trap on the host and no fault on the device is a divergence like any other. |
+| Q77 | What type the operands of an operator are checked at. The checker gives the left operand the type the operator's position expects, and no chapter says so: under a `u64`, `(c ? n | m) + m` with `u32` names is a `u64` sum and `m + (c ? n | m)` a `u32` sum, and `^(c ? n | m)` is a 64-bit complement where `^n` is a 32-bit one. Every lane follows the checker's record since #1366 (the Metal realization with #1373, in the gate). | Write the rule in `25-type-inference.md` as the checker has it, or make it symmetric; either way one sentence, since three lanes each had their own reading until the checker's record was asked. |
 
 ## 7. Risks
 
@@ -3008,3 +3191,10 @@ of this note gives the counts.
 | A13, G12 | Not in the review (what #1333 left: a generic function declared in a body and never instantiated was read by the passes behind the checker) | No stage after the checker reads a generic function of a body as a function until it has an instance: one question (`typechecker.DeclaresTemplate`), asked by 27 places of an audit of 73 that had read the declaration and were wrong. A tail-recursive function keeps its loop beside such a declaration (the `--opt 0` build of 30,000,000 calls ended on a signal). By its agent's table of 1,404 generated programs a program with the template in a body and its twin at package level differ on some command for 351 of 570 on the tip and for 6 after; 19 that `oak vet` accepted stopped in the C compiler, and none does. | #1351 | the same chains; its agent's table before and after; the twins of #1350's new cases by the suite's update command, which found two that the layer below had not recorded; rechecked on the tip before it landed |
 | T2 | What #1343 left: an example it refuses, and its refusals without a test | `examples/strings/runtime_utf8.oak` names the builder by its package; a test of `internal/pkgargs` holds the refusals #1343 added; a corpus case for the fluent call beside the UTF-8 builtin; the chapter's sentence. A test of the `compiler` package that compiled the example as a bare source loads it as a command does. Five decisions for the owner in the pull request (the fifth: the loader knows the builtin and the builder's calls by a spelling that a declaration of the program can take). | #1355 | the fix effort's second chain of the stack, where the one failure was this layer's (the test above; repaired in the test, and the readers of the example run on the merged tree before it landed); rechecked on the tip |
 | E, NV | Landed by the native-validation session on the day of 2026-12-04, gated on the fix effort's chain with the stack | The verifier's model of a callee's record argument selects the leaf at an offset that two payloads share by the tag (#1360): `derive.equal` over a sum type with an `i64` payload beside a record was refused ("disagrees with its Oak body") and is proven; four `varint` units of the library go from trusted to proven and its object is 144 bytes smaller, with no other line moved (that session's comparison). | #1360 | the same chain (every step; the case of #1348 that the Linux native step had refused builds with 7 units proven); its tree on the tip is the chain's last merge but for the notes and #1355's test |
+| E, NV, G10 | Landed by the native-validation session in the evening of 2026-12-04, gated on the fix effort's chain of thirteen: five classes of the native lane found that day and one found that evening (the first section) | A conditional has the type every arm widens into (#1367). A refinement's call is read by its binding in `asm/`, and the lane's check for a refinement named like a builtin takes every name it reads as one (#1368). A function with a value of a refinement in its signature or a local is left to C (#1369: the layout was wrong over a 64-bit base; the library loses nothing, the corpus four proven and two trusted units in six programs). A literal operand has its peer's type (#1370). An expanded helper keeps its result type (#1371). A negative constant at a signed type narrower than 32 bits is no comparison's immediate (#1372). | #1367, #1368, #1369, #1370, #1371, #1372 | the chain of thirteen (every step but one test of the root package, which is no change of theirs: the first section); an earlier chain of the first four had failed two tests that held an instance over a refinement as a native unit, repaired in the test file; each squash is the chain's merge of its layer but for the files of a change that landed between |
+| A9, G11, G12 | Not in the review (the fiftieth class) | Every arm of a match is checked: an arm that narrowing rules out or that earlier arms cover is read with its binders at the declared payload types and held to the type of the match, and the warnings stay (#1359). An arm does not narrow a name its body assigns, stores through or takes the address of, nor a binding of the package where the body calls a function; a binding that took the narrowing with its value is held to the same rule; a refused match says where the narrowing ended (#1363). By its agent's table of 100 programs, 32 that `oak vet` accepted with a body it refuses elsewhere and 36 that no lane built are none. | #1359, #1363 | the same chain; #1359's own whole `compiler` package; for #1363 every string of the tree's tests that parses as a program, checked with the rule and without (638, none changes), and the fix effort's probes of the rule; each rechecked on the tip, #1363 after the tip was merged into its branch |
+| A7, G11 | Not in the review (the forty-third class) | A type parameter is the parameter whatever it is spelled like: where a payload's type is resolved for a judgment, the declaration's own parameters are asked before the builtin spellings and the declared types. A view no longer leaves its function through such a payload, and a refinement's zero payload and a function without a value are refused as their controls are. One form is refused (`OAK-T1003`): a record applied to such a parameter in a sum type's payload. By its agent's table 16 of 91 pairs differed on nine commands and none does. | #1358 | the same chain; its own whole `compiler` package; its three findings in an arm that #1359 checks and #1363 no longer narrows, 22 pairs, each as its control; rechecked on the tip after the tip was merged into its branch |
+| A13, A18, G10, G12 | Not in the review (the fortieth class, and two refusals of the optimizer) | A source rewrite leaves a part in the place of the whole only where the checker gave both one type, and what it removes is a constant by what the checker bound it to; the rewritten program is checked again, and a failure of that check is the compiler's own (`OAK-I0001`, exit status 70). A table of 105,348 generated rows runs in the tree; 85,625 of them ran on every lane, where they found five classes of other lanes. The suite of twins no longer writes its added function with a type name the program declares. | #1361 | the same chain, on top of the checker's changes and five native layers; its 158 rows that were not as stated natively run again on the chain's final tree, every built lane as stated; one commit of documentation over the chain's head |
+| A13, G10 | Not in the review (the fifty-fourth class) | The lowering enters the body of a function literal as it enters any body: an inferred local gets its annotation, a list literal its shape, an index wider than 64 bits its saturation. 410 rows of 29 bodies in 15 places a literal can stand are held to their twins, and a test holds that no declaration of the corpus or the library is left without an annotation. No target of the tree changes its emitted C. | #1365 | the same chain; 278 tests of the `compiler` package found by what they read; the twins of its cases; rechecked on the tip after the tip was merged into its branch |
+| T, G8 | Not in the review (the fifty-third class) | A session and an assertion's message spell an unsigned value unsigned, by the type the checker recorded; a built program's `u128` assertion prints decimal digits (28 golden files). | #1364 | the same chain; rechecked on the tip after the tip was merged into its branch |
+| A13, G10 | Not in the review (the fifty-first class) | The C emitter applies a complement at the type the checker recorded for it, as every other operator already was through its helper; a complement with no record is refused. Of 5,937 accepted rows of its agent's table 48 moved on the C lanes, all the complement; 208 targets of the tree gain the conversions in their C and none changes a value. | #1366 | the same chain; 232 tests found by what they read; the C compiler silent on the 208 programs; the tip's tree after it is the chain's last merge but for two lines of documentation |
