@@ -1114,15 +1114,16 @@ whose arms are all ruled out and that no position types, `20-types.md`
 never read as a value: nothing is stored in it but a value of type
 `never`, and what an arm that the match rules out would give it is
 evaluated and dropped. The carrier's typedef is written with the scalars
-when a function of the package is declared to return `never`, and
-otherwise where the emitted C first needs it, so a program that names
-`never` nowhere and holds such a binding is C.
+when a function of the package is declared to return `never` or the
+emitted C names the carrier, so a program that names `never` nowhere and
+holds such a binding is C.
 
 **The other lanes.** The interpreter evaluates the expression and has no
 value to place, so `oak prove` in both modes and the REPL need no record
 and decide a theorem over a function that holds such a value as before.
 The native lanes lower a call of a function declared to return `never`
-by its declaration and leave a body they do not lower to the C backend.
+by its declaration, without this record, and leave a body they do not
+lower to the C backend, which writes it as above.
 
 Found after the review (requests note, D69). The C backend wrote the
 expression where the value would stand, as a value of the carrier, which
