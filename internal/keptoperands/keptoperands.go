@@ -754,6 +754,11 @@ var (
 )
 
 func (row Row) short() bool {
+	if row.Pass == "inline" && strings.Contains(row.Kept, "refinement-named-like-its-type") {
+		// A literal the inliner binds beside a refinement named like the
+		// parameter's type, inside the predicate and outside it.
+		return row.Type == "u8" || row.Type == "i32"
+	}
 	if !shortTypes[row.Type] || !shortPositions[row.Position] {
 		return false
 	}
@@ -1137,7 +1142,24 @@ func inlineRows() []Row {
 		call    func(t scalar, name string) string
 		params  []string
 		needs   []string
+		// only names the positions the helper is crossed with, all of
+		// them when it is nil; group is the group of rows its program
+		// belongs to, for a helper whose program gives a builtin type's
+		// name to a refinement; traps says that the call stops the
+		// program.
+		only  map[string]bool
+		group func(t scalar) string
+		traps bool
 	}
+	// constructed is a helper whose parameter is of a builtin type and
+	// whose body constructs the refinement the program names like that
+	// type: where a type is written the name is the builtin's, and where
+	// it is called it is the refinement's construction, which asks the
+	// predicate of the value the literal has at the builtin type.
+	constructed := func(t scalar, name string) (string, bool) {
+		return name + ": (k: " + t.name + "): " + t.wide + " = " + t.name + "(k)", t.wide != "" && t.constructible()
+	}
+	namedLikeItsType := func(t scalar) string { return "outside:" + t.name + ":" + t.wide }
 	unary := func(body string) func(t scalar, name string) (string, bool) {
 		return func(t scalar, name string) (string, bool) {
 			return name + ": (k: " + t.name + "): " + t.name + " = " + expand(body, t), true
@@ -1193,6 +1215,10 @@ func inlineRows() []Row {
 			return name + ": (k: S_" + t.name + "): " + t.name + " = k + 10", true
 		}, call: calling("3"), needs: []string{"refined"}},
 		{rule: "argument", name: "literal-through-a-helper", declare: unary("id_$T(k) + 10"), call: calling("$A"), needs: []string{"id"}},
+		{rule: "argument", name: "literal-constructed-as-a-refinement-named-like-its-type", declare: constructed, call: calling("100"),
+			only: map[string]bool{"wider-result": true, "wider-binding": true}, group: namedLikeItsType},
+		{rule: "argument", name: "literal-constructed-as-a-refinement-named-like-its-type-outside-its-predicate", declare: constructed, call: calling("3"),
+			only: map[string]bool{"wider-result": true}, group: namedLikeItsType, traps: true},
 		// What stands for the call: the helper's tail.
 		{rule: "tail", name: "literal", declare: nullary("$A", nil), call: calling("")},
 		{rule: "tail", name: "negated-literal", declare: nullary("-3", signed), call: calling("")},
@@ -1275,6 +1301,9 @@ func inlineRows() []Row {
 					if !ok || p.closed && len(h.params) != 0 {
 						continue
 					}
+					if h.only != nil && !h.only[p.name] || h.traps && !trapTypes[t.name] {
+						continue
+					}
 					exported, _ := h.declare(t, "H§")
 					subject, twin := h.call(t, "h§"), h.call(t, "H§")
 					placedSubject := p.place(t, subject, twin, "f§")
@@ -1292,6 +1321,11 @@ func inlineRows() []Row {
 					}
 					row.subject = body{lines: placedSubject.lines, top: append([]string{declared}, placedSubject.top...)}
 					row.twin = body{lines: placedTwin.lines, top: append([]string{"pub " + exported}, placedTwin.top...)}
+					row.Traps = h.traps
+					if h.group != nil {
+						row.Group = h.group(t)
+						row.needs = append(row.needs, row.Group)
+					}
 					row.name()
 					rows = append(rows, row)
 				}
