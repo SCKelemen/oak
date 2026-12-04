@@ -259,6 +259,11 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 	// as an element index; the query travels position-keyed.
 	rewritten := &ast.Identifier{Token: callee.Token, Value: callee.Value}
 	expr.Function = rewritten
+	// The plain name is the query's: the callee was the name applied to a
+	// type when the binding was reset, and a stage behind the checker
+	// reads the binding, never the spelling, which a function of the
+	// program may have (docs/spec/83-modules.md section 3.4).
+	expr.CheckedBinding = ast.CallIntrinsic
 	if tc.layoutQueries == nil {
 		tc.layoutQueries = make(map[tokenKey]LayoutQuery)
 	}

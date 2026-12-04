@@ -234,12 +234,14 @@ func floatIntrinsicSpelling(name, width string) (string, bool) {
 // intrinsic (its width is recorded by the call's position). Reports whether
 // the call was one.
 func (cg *CodeGenerator) emitFloatIntrinsicCall(call *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
-	ident, isIdent := call.Function.(*ast.Identifier)
-	if !isIdent || !typechecker.FloatIntrinsicName(ident.Value) {
+	// The intrinsic steps aside for a binding of the program
+	// (docs/spec/20-types.md section 11.3.5), and the checker is the stage
+	// that knows whether one stands where the call does: a function of the
+	// package under the name is the callee of a call bound to it, and the
+	// intrinsic of one bound to the builtin.
+	ident, isBuiltin := builtinCallee(call)
+	if !isBuiltin || !typechecker.FloatIntrinsicName(ident.Value) {
 		return false
-	}
-	if cg.programFunctions[ident.Value] != nil {
-		return false // a program function of the same name shadows the intrinsic
 	}
 	width, recorded := tc.ArithmeticType(call.Token)
 	if !recorded || !typechecker.IsFloatName(width) {

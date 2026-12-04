@@ -66,6 +66,12 @@ type valueTypeState struct {
 	// compiled lanes: the ones a check with the restrictions off does not
 	// make (CompiledLaneRefusal).
 	refusals map[*diagnostic.Diagnostic]bool
+	// ruledOut holds the calls of a builtin the compiled lanes have no
+	// lowering for that had an error of their own when they were typed,
+	// by where they stand: such a call is not refused for the lanes as
+	// well when the checker types it again
+	// (refuseBuiltinWithoutLowering).
+	ruledOut map[callPlace]bool
 	// reportedAtApplication counts the applications being instantiated
 	// whose argument was reported where the application is written
 	// (instantiateApplication).

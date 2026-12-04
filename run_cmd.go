@@ -123,12 +123,12 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		if work != "" {
 			return nil
 		}
-		dir, err := os.MkdirTemp("", "oak-run-")
+		dir, remove, err := childproc.MkdirScratch("", "oak-run-")
 		if err != nil {
 			return err
 		}
 		work = dir
-		releaseWork = childproc.Scratch(work)
+		releaseWork = remove
 		binary = filepath.Join(work, "program")
 		return nil
 	}

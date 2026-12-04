@@ -32,8 +32,6 @@ type launchArg struct {
 }
 
 func (cg *CodeGenerator) emitTestLaunch(call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
-	kernelIdent, ok := call.Function.(*ast.Identifier)
-	_ = kernelIdent
 	if len(call.Arguments) < 2 {
 		cg.write("  OAK_UNSUPPORTED_LAUNCH;\n")
 		return
