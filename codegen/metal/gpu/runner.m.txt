@@ -4,9 +4,10 @@
 // the kernel, and writes the spans and the fault word back
 // (docs/spec/56-kernels.md section 9).
 //
-//   oak_metal_run --probe              prints the device name and, on a line of
-//                                      its own, the language version the
-//                                      framework compiles at (major.minor), exit 0
+//   oak_metal_run --probe              prints the device name, exit 0; standard
+//                                      error says which language version the
+//                                      framework compiles at,
+//                                      `oak_metal_run: language major.minor`
 //   oak_metal_run --check <src.metal>  compiles the source, exit 0 or 3 with the errors
 //   oak_metal_run <manifest.json>      runs one kernel launch
 //
@@ -35,9 +36,13 @@ int main(int argc, const char *argv[]) {
     if (!dev) { fprintf(stderr, "oak_metal_run: no Metal device\n"); return 4; }
     if (strcmp(argv[1], "--probe") == 0) {
       // The sources are compiled with the framework's default options, so
-      // their language version is the one a new options object has.
+      // their language version is the one a new options object has. It
+      // goes to standard error: standard output is the device's name and
+      // nothing else.
       NSUInteger version = (NSUInteger)[MTLCompileOptions new].languageVersion;
-      printf("%s\n%lu.%lu\n", dev.name.UTF8String, (unsigned long)(version >> 16), (unsigned long)(version & 0xffff));
+      printf("%s\n", dev.name.UTF8String);
+      fflush(stdout);
+      fprintf(stderr, "oak_metal_run: language %lu.%lu\n", (unsigned long)(version >> 16), (unsigned long)(version & 0xffff));
       return 0;
     }
     NSError *err = nil;

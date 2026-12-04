@@ -17,10 +17,10 @@ func TestRunnerProbeAndCheck(t *testing.T) {
 	if err != nil || name == "" {
 		t.Fatalf("device: %q %v", name, err)
 	}
-	// The probe prints the language version on a line after the name;
-	// the name is the first line alone.
-	if strings.ContainsAny(name, "\r\n") {
-		t.Fatalf("the device's name holds more than its line: %q", name)
+	// The probe says the language version on standard error; its standard
+	// output is the name and nothing else.
+	if strings.ContainsAny(name, "\r\n") || strings.Contains(name, "language") {
+		t.Fatalf("the device's name holds more than the name: %q", name)
 	}
 	ctx := context.Background()
 	good := "#include <metal_stdlib>\nusing namespace metal;\nkernel void k(device float* y [[buffer(0)]], uint gid [[thread_position_in_grid]]) { y[gid] = 1.0f; }\n"
@@ -46,5 +46,20 @@ func TestLanguageVersionIsHeldWithoutADevice(t *testing.T) {
 		if reason := LanguageReason(reported); reason == "" {
 			t.Errorf("language version %q is taken, and the emitted kernels need 2.2", reported)
 		}
+	}
+	// The version is read from the probe's lines in either order, and a
+	// probe that says none is refused.
+	for output, want := range map[string]string{
+		"A Device\noak_metal_run: language 4.0\n": "4.0",
+		"oak_metal_run: language 2.1\nA Device\n": "2.1",
+		"A Device\n":     "",
+		"language 4.0\n": "",
+	} {
+		if got := probedLanguage(output); got != want {
+			t.Errorf("the probe %q is read as language %q, want %q", output, got, want)
+		}
+	}
+	if LanguageReason(probedLanguage("A Device\n")) == "" {
+		t.Error("a probe that says no language version is taken")
 	}
 }

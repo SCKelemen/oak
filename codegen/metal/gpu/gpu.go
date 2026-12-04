@@ -90,14 +90,23 @@ func build() {
 		unavailable = fmt.Sprintf("no Metal device: %s", strings.TrimSpace(string(out)))
 		return
 	}
-	// The probe prints the device's name and, on a line of its own, the
-	// language version the framework compiles at.
-	_, version, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	if reason := LanguageReason(version); reason != "" {
+	if reason := LanguageReason(probedLanguage(string(out))); reason != "" {
 		unavailable = reason
 		return
 	}
 	runnerPath = binary
+}
+
+// probedLanguage is the language version among the lines of a probe: the
+// runner writes the device's name to standard output and
+// `oak_metal_run: language major.minor` to standard error.
+func probedLanguage(output string) string {
+	for _, line := range strings.Split(output, "\n") {
+		if version, said := strings.CutPrefix(strings.TrimSpace(line), "oak_metal_run: language "); said {
+			return version
+		}
+	}
+	return ""
 }
 
 // LanguageReason says why a system whose Metal framework compiles at the
@@ -127,9 +136,7 @@ func Device() (string, error) {
 		return "", err
 	}
 	out, err := exec.Command(runner, "--probe").Output()
-	// The name is the probe's first line; the language version follows it.
-	name, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
-	return name, err
+	return strings.TrimSpace(string(out)), err
 }
 
 // Check compiles the emitted Metal source on the device and returns the
