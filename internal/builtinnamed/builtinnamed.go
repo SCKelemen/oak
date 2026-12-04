@@ -40,6 +40,12 @@
 // one program but for the name, for every stage. Where the reading is not
 // the twin, the row and its twin are two programs, which is what the open
 // question is about and not a fault of a stage.
+//
+// A stage also gives a type to a name that no annotation writes: the name
+// a match binds is declared by the backend from the type of the value it
+// is bound to. The rows of the binders (BinderPositions) hold that this
+// type is the builtin too, with the value a local, a parameter, the result
+// of a call, an element, a field or a global.
 package builtinnamed
 
 import (
@@ -165,6 +171,21 @@ var PositionDescriptions = map[string]string{
 	"size-of":          "the type argument of size_of",
 	"size-of-a-record": "the annotation of a field of a record whose size is asked",
 	"size-limit":       "the element type of an array whose size is at the limit of the compiled lanes",
+
+	"binder-of-a-local":     "the name a match binds to a local of the type",
+	"binder-of-a-parameter": "the name a match binds to a parameter of the type",
+	"binder-of-a-result":    "the name a match binds to the result of a call of the type",
+	"binder-of-an-element":  "the name a match binds to an element of an array of the type",
+	"binder-of-a-field":     "the name a match binds to a record's field of the type",
+	"binder-of-a-global":    "the name a match binds to a global of the type",
+}
+
+// BinderPositions lists the values a match binds a name to. No annotation
+// writes the type of the bound name: the backend declares it from the type
+// of the value, so each is a position of its own.
+func BinderPositions() []string {
+	return []string{"binder-of-a-local", "binder-of-a-parameter", "binder-of-a-result",
+		"binder-of-an-element", "binder-of-a-field", "binder-of-a-global"}
 }
 
 // Row is one row of the table.
@@ -370,7 +391,137 @@ func Rows() []Row {
 		}
 	}
 	rows = append(rows, sameSizeRows()...)
-	return append(rows, limitRows()...)
+	rows = append(rows, limitRows()...)
+	return append(rows, binderRows()...)
+}
+
+// binder is a builtin type with a declaration that cannot hold one of its
+// values: a narrower base where there is one, and the other signedness or
+// an integer under a float's name where there is none. A Bool has no such
+// declaration, and a storage format of one byte none narrower.
+type binder struct {
+	name, base string
+	// value is an expression of the builtin type that names no type, and
+	// checks are what must hold of the name bound to it, each of which
+	// fails if the name is declared with the base's type. A ptr is
+	// compared with no literal: its bound name is compared with the value
+	// read again.
+	value  string
+	checks []string
+}
+
+func binders() []binder {
+	narrow := func(name string) binder { return binder{name, "u8", "300", []string{"%s == 300"}} }
+	format := func(name string) binder {
+		return binder{name, "u8", name + "_round_f32(7.0)", []string{"f32(%s) == 7.0"}}
+	}
+	return []binder{
+		{"u8", "i8", "250", []string{"%s > 5", "u32(%s) == 250"}},
+		narrow("u16"), narrow("u32"), narrow("u64"), narrow("u128"),
+		{"i8", "u8", "-6", []string{"%s < 0", "i32(%s) == -6"}},
+		narrow("i16"), narrow("i32"), narrow("i64"),
+		narrow("int"), narrow("uint"), narrow("uptr"),
+		{"ptr", "u8", "300", nil},
+		{"byte", "i8", "250", []string{"%s > 5", "u32(%s) == 250"}},
+		narrow("rune"),
+		{"f32", "u32", "1.5", []string{"%s == 1.5"}},
+		{"f64", "u64", "1.5", []string{"%s == 1.5"}},
+		format("f16"), format("bf16"), format("f8e4m3"), format("f8e5m2"),
+		{"Bool", "u8", "true", []string{"%s"}},
+	}
+}
+
+// binderProgram is the row of a binder without its declaration: a value
+// of the builtin type d.name in position, and a match that binds a name to
+// it and holds the checks of that name.
+func binderProgram(d binder, position string) string {
+	arm := func(scrutinee string) string {
+		check := "n == " + scrutinee
+		if len(d.checks) > 0 {
+			var checks []string
+			for _, c := range d.checks {
+				checks = append(checks, strings.ReplaceAll(c, "%s", "n"))
+			}
+			check = strings.Join(checks, " && ")
+		}
+		return fmt.Sprintf("%s ? n => (%s)", scrutinee, check)
+	}
+	// The record's second field is of a type the row's spelling is not.
+	other := "u32"
+	if d.name == "u32" {
+		other = "u16"
+	}
+	var b strings.Builder
+	row := func(body ...string) string {
+		b.WriteString("row: (): Bool {\n")
+		for _, line := range body {
+			b.WriteString("  " + line + "\n")
+		}
+		b.WriteString("}\nkept: theorem () { row() }\nmain: (): i32 = row() ? 42 | 7\n")
+		return b.String()
+	}
+	switch position {
+	case "binder-of-a-local":
+		return row(fmt.Sprintf("k: %s = %s", d.name, d.value), arm("k"))
+	case "binder-of-a-parameter":
+		// Exported, so that a build keeps the call and the parameter.
+		fmt.Fprintf(&b, "pub take: (k: %s): Bool = %s\n", d.name, arm("k"))
+		return row("take(" + d.value + ")")
+	case "binder-of-a-result":
+		fmt.Fprintf(&b, "pub give: (): %s = %s\n", d.name, d.value)
+		return row(arm("give()"))
+	case "binder-of-an-element":
+		return row(fmt.Sprintf("a: [2]%s = [%s, %s]", d.name, d.value, d.value), arm("a[1]"))
+	case "binder-of-a-field":
+		fmt.Fprintf(&b, "Record: type = struct { held: %s, other: %s }\n", d.name, other)
+		return row(fmt.Sprintf("r: Record = Record { held: %s, other: 1 }", d.value), arm("r.held"))
+	case "binder-of-a-global":
+		fmt.Fprintf(&b, "g: %s = %s\n", d.name, d.value)
+		return row(arm("g"))
+	}
+	panic("builtinnamed: no binder of " + position)
+}
+
+// binderRows lists the rows of the binders: each kind of declaration under
+// each spelling, over a base that cannot hold the value where there is
+// one, with the value in each position a match reads it from. Each is
+// written for the builtin, and its twin and reading rename the
+// declaration alone. A type parameter of the name has one row: inside the
+// declaration the value is of the parameter, and the bound name is of its
+// argument.
+func binderRows() []Row {
+	var rows []Row
+	for _, kind := range []string{Alias, Refinement, Struct, Sum} {
+		for _, d := range binders() {
+			for _, position := range BinderPositions() {
+				text := func(declared string) string {
+					return declaration(kind, declared, d.base) + binderProgram(d, position)
+				}
+				twin := text(Own(d.name))
+				rows = append(rows, Row{
+					Name: strings.Join([]string{kind + "-over-" + d.base, d.name, position, AsBuiltin}, "."),
+					Kind: kind, Spelling: d.name, Position: position, Form: AsBuiltin, Base: d.base,
+					Named: text(d.name), Twin: twin, Reading: twin,
+				})
+			}
+		}
+	}
+	for _, s := range Spellings() {
+		// The function yields the bound name, so that no type but the
+		// parameter is written inside the declaration: a Bool written
+		// there would be the parameter of that name.
+		text := func(p string) string {
+			return fmt.Sprintf("take[%s]: (k: %s): %s = k ? n => n\nrow: (): Bool {\n  take[%s](%s) == %s\n}\nkept: theorem () { row() }\nmain: (): i32 = row() ? 42 | 7\n",
+				p, p, p, s.Base, s.Big, s.Big)
+		}
+		twin := text(Own(s.Name))
+		rows = append(rows, Row{
+			Name: strings.Join([]string{Parameter, s.Name, "binder-of-a-parameter", AsDeclared}, "."),
+			Kind: Parameter, Spelling: s.Name, Position: "binder-of-a-parameter", Form: AsDeclared, Base: s.Base,
+			Named: text(s.Name), Twin: twin, Reading: twin,
+		})
+	}
+	return rows
 }
 
 // builtinSizes is the size in bytes each spelling is stored at on a 64-bit
