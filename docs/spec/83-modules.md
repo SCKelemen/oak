@@ -326,6 +326,36 @@ A diagnostic, the C symbol (`90-backend.md`, "C identifier mangling"), an
 API snapshot and the Lean extraction name the function as the program
 does.
 
+**A value named like a primitive type.** The internal name does not reach
+the names of the primitive types: a function may not take one, and a
+value may. `uint := fn(x: u32): u32 = x + 37` is accepted, and so are a
+parameter `int: (i32) -> i32` and the binder of an arm that holds a
+function. Two bullets above then speak of `uint(5)` in the value's scope:
+a binding of function type is what a call of its name means, and the name
+of a primitive type is a type in every scope, which the call constructs.
+Which holds is **not settled**. The checker reads the construction: it
+asks the forms of a builtin's name before it asks any scope, and writes
+what it read on the call (`ast.CallBinding`). The stages behind it read
+that, and no stage reads the call as a call of the value: the interpreter
+and `oak prove` evaluate the conversion, and the C backend takes what a
+call is a call of from the binding (`90-backend.md` §5b). It read the
+callee's spelling, had no conversion of the four names whose width is the
+target's, and wrote the name for the C compiler to look up, so the built
+program called the value, and it alone. For `int`, `uint`, `ptr` and
+`uptr` the compiled lanes have no lowering of the builtin, and refuse the
+call the checker types as one (`OAK-T1105`), with or without a binding of
+the name; a command that generates no code runs it. Under every other
+primitive type's name the built program has the checker's value: `u8(x)`
+beside a local `u8` that holds a function is the conversion on every
+lane.
+
+A type, unlike a function or a value, takes the call: a refinement
+declared under the name of a primitive type is what a call of the name
+constructs, and the name is the builtin where a type is written
+(`20-types.md` §12). A type parameter takes both: in `same[u8]: (x: u8):
+u8 = u8(x)` the name is the parameter, which is its argument at each
+instance, in the annotations and in the call.
+
 **A name that only the importing package declares is unbound.** The
 members of the build's root keep the names the program gave them in the
 flat program every later stage reads (section 7), and no other package may

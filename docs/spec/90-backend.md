@@ -774,6 +774,43 @@ runs each, as it did, and what the language says of each is not settled:
 | A field accessor that no position gives a function type, where it is evaluated for nothing (`.name` on a line of its own, `_ = .name`, a field of a record that stands as a statement), where a match inspects it, and in a binding inferred from an array of accessors, `fs := [.a, .b]` | `OAK-T1005` | A function to lower the accessor to: it is a function of one declared struct, which a position of a function type names (`10-syntax.md` §12). The accessor reached the C compiler as a marker. A binding inferred from an accessor alone is refused for every command, with the same code. |
 | A method the backend has no function for (§13): one whose receiver type is not the name of a declared type (`fn (v: []u8) total()`, a `[4]u8`, a `Box[u8]`, a function type, `()`); one that declares a type parameter; and one declared inside a body that a call names | `OAK-C0304` | The function. No call can name the first, since a method call is resolved for a value of a declared sum type (`10-syntax.md` §13), and the backend wrote a marker in its place. No instance of the second is made. The third is bound in the body's scope, where it hides a method the package declares for the receiver, and a session and `oak prove` call it; the backend wrote the call as a call of the package's function, so a build of a program that declares one called the package's method, and a build of a program that declares none stopped in the C compiler. Whether a method may be declared for a type that is no declared sum type, be generic, or stand inside a body is not settled. A method of a package for a named type that is no sum type, and a method of a body that no call names, are functions nothing calls: they build. |
 
+Two calls are held in the same way, where the checker types them. Each
+is a call the checker gives the meaning of a builtin and no compiled lane
+lowers (`typechecker.BuiltinWithoutLowering`); a command that generates no
+code evaluates the first, as it did:
+
+| What is written | Code | What the compiled lanes lack |
+| --- | --- | --- |
+| A call the checker types as the constructor of `int`, `uint`, `ptr` or `uptr`: `y := uint(n)`, `x + uint(5)`. With no declaration of the name, and under a local, a parameter or the binder of an arm of that name, which leaves the call the type's for the checker (`83-modules.md` §3.4) | `OAK-T1105` | A conversion to the type. A binding of one of the four is declared at the target's width (§6a), and what the names lower to is not settled (road map decision Q4), so the C backend has no cast of their name. It wrote the call as a call of the name, for the C compiler to look up. With no declaration, and under a binding that holds a scalar, the C compiler stopped on a program `oak vet` had accepted. Under a binding that holds a function the built program called the function, where the checker, the interpreter and both decision procedures of `oak prove` read the conversion: `oak prove` decided a theorem that the built program contradicts. `x + uint(0)` built, because a rewrite removed the call before a backend read it (§16); it is refused with the others. A constructor of a stated width is a cast and is not refused: `u32(n)`, `byte(n)`, `rune(n)`. |
+| `string(s)`, the constructor the checker types for an argument that is a string already | `OAK-T1105` | The identity. No lane lowers it, and the interpreter has no builtin of the name either: a theorem that reaches the call stays open, as it did. |
+
+The diagnostic is at the callee and names it: the call is the builtin
+constructor here, and the compiled lanes have no lowering for it. Its help
+gives the two forms every lane builds: a literal under an annotation of
+the type, `n: uint = 5`, and the constructor of the type of a stated width
+that the target gives the name, `u32(...)` for `uint`. A value of a stated
+width does not flow into a binding of the machine-sized type, so the
+compiled lanes convert no `u32` that is no literal to a `uint`, as
+before, when such a call stopped in the C compiler; road map decision Q4
+says what the names lower to. Of the programs that built, the refusal
+takes the identity, `x + uint(0)`. A call that has an error of its own is
+told that and not this as well. Which of the two readings `uint(5)` has under a
+binding of the name that holds a function is not settled (`83-modules.md`
+§3.4): the compiled lanes run neither, and the lanes that generate no code
+run the checker's.
+
+Behind the refusal the C backend still fails closed: a call the checker
+bound to a builtin that the emitter has no case for is written as a name
+no generated C declares, `OAK_UNSUPPORTED_BUILTIN_CALL`, and never as the
+callee was spelled. The emitter reads what a call is a call of from the
+checker's binding, in one place (`codegen/callee.go`), where it used to
+compare the callee's spelling with the builtins' names at each place that
+needed to know; `codegen/callee_sites_test.go` holds its sources to that,
+and `compiler/callee_binding_test.go` holds every name the checker gives a
+meaning without a declaration, under every kind of declaration that can
+take the name, to one reading by the checker, the interpreter and the
+emitted C.
+
 Three more are held in the same way, at the last gate of a compilation
 held to the code generator: at the binding, in the `values` phase, once
 its other gates have passed (`compiler/static_initializers.go`). The code
@@ -1021,6 +1058,31 @@ An array, a view or a span of any of these is declared the same way. An
 MMIO register handle has no type syntax (`arm64.` names instruction
 functions only); its binding is declared with its representation, the
 `u64` address.
+
+**Refinements.** A value of a refinement is declared by the refinement's
+name, `s := Slot(n)` as `Slot`, which a backend finds among the types of
+the program and stores as the base (`20-types.md` §12). One refinement is
+not spelled by its name: one the program declares under the name of a
+builtin type, `uint: type = u64 where value > 5`. A call of the name
+constructs the refinement, and where a type is written the name is the
+builtin's, for the checker and for every stage that reads a type. So the
+type of such a value is not its spelling, and it is declared with its
+base: `y := uint(x)` as `u64`, the elements of `a := [uint(x), uint(x)]`
+as `u64`, and so every type a backend spells from the checker's record of
+an expression, a temporary of §15 among them. The lowering wrote the
+refinement's name and the backend read the builtin: an inferred local of
+the refinement above was declared `u32`, the elements of a list of
+`u8: type = u16 where value > 5` were stored as bytes, every build cut the
+value, and `oak prove` decided the theorem that says it is kept.
+
+Which name spells a checked type is said in one place
+(`typechecker.PrimitiveType.StorageSpelling`). The checker asks it where it
+writes an annotation for the lowering, and the C backend where it spells a
+type the checker recorded (`codegen.checkedTypeExpression`).
+`compiler/type_spelling_sites_test.go` records every function of the
+checker, the lowering, the compiler and the emitters that returns type
+syntax for a checked type, with what it asks. Whether a type may take the
+name of a builtin type at all is not settled (`20-types.md` §12).
 
 **List literals.** A bare list literal reaches a backend as a typed one,
 by the same rule: the lowering writes the shape of its checked type onto

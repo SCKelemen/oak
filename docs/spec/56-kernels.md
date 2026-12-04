@@ -101,6 +101,17 @@ no part of the helper (`20-types.md` §11.2). A helper that a kernel
 reaches used to be refused for the statement, and once more for a
 `lane()` in a declaration that nothing instantiates (`OAK-K0101`).
 
+The construction of a refinement, `Slot(v)` (`20-types.md` §12), is
+outside the subset in a kernel and in a helper, whatever the refinement
+is named. The emitter asks the checker what a call is before it reads the
+callee's name (`ast.CallBinding`). A program may declare a refinement
+under the name of a builtin type, `u8: type = u16 where value > 5`, and
+the emitter took `u8(x[gid])` there for the conversion of the table
+below: it wrote the cast `(uchar)`, without the predicate, and on the
+device the kernel stored 44 for 300 and raised no fault, where its host
+realization stored 300. Under a name of its own the same construction
+was refused, as no function of the program.
+
 Inside the subset:
 
 | Oak | Metal Shading Language |
@@ -215,7 +226,18 @@ reverse_blocks: (gid: u32, x: []f32, out: [*]f32): () (kernel) = {
   belong to a kernel body, never a helper; a kernel with a barrier or a
   threadgroup array declares its group through `lane(G)`; a threadgroup
   array's initializer may not mention `lane()`; a local living across a
-  barrier is annotated and scalar.
+  barrier is annotated and scalar. A call of `lane`, `barrier` or
+  `simd_shuffle_xor` in a program that declares no kernel is in no kernel
+  body either, and is refused the same way for every command, at the
+  call: the rule was asked only of a program with a kernel, so `oak vet`
+  accepted `lane(64)` without one, no backend had a lowering for the
+  call, every build stopped in the C compiler on a function nothing
+  declares, and a theorem that reached the call stayed open. The rule is
+  of the calls the checker bound to the builtin: a function or a value
+  of the program under one of the three names is called by its name
+  (`83-modules.md` §3.4). Threadgroup memory in a program without a
+  kernel is not asked yet: `tile: [4]f32 (threadgroup)` in an ordinary
+  function of such a program is declared as an ordinary local.
 
 - **`simd_shuffle_xor(v, off)`** (increment (c)) is the value of the
   top-level scalar local `v` in lane `lane ^ off`, `off` an integer
