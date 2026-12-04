@@ -3262,8 +3262,14 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		}
 	}
 	if g.hasCalls {
+		// x0 is the result's register where the result is an integer; a
+		// function with a float or a vector result returns in v0, and a
+		// call in it writes x0 as an argument like any other: left out
+		// of the clobbers, `movz w0, #16` before `bl` was a write to an
+		// undeclared register and the lane's own check refused the body.
+		integerResult := g.result != nil && !g.result.isFloat && !g.result.isVec
 		for r := regIndex; r <= 7; r++ {
-			if !(g.result != nil && r == 0) {
+			if !(integerResult && r == 0) {
 				out.Clobbers = append(out.Clobbers, xr(r))
 			}
 		}

@@ -8994,6 +8994,19 @@ right and are unchanged. Pinned:
 across seven rows, each against the same value from a typed local; a
 caller the verifier reads and one that is trusted).
 
+**The first integer register of a function with a float result
+(2026-12-04).** A function with a float or a vector result returns in
+`v0` (`fa0` on RV64), so `x0` (`a0`) is to it an argument register like
+any other, and a call in it that passes an integer writes it. Both lanes
+left the first integer register out of such a function's clobbers, as
+the place of its result, whatever the result's kind, and the lane's own
+check of its lowering refused the body: "write to undeclared register
+w0". A build that stopped, on programs every other lane builds: a float
+result through a generic callee, a constructor, or any call that takes
+an integer. The register is left out only where the result is an
+integer's. Pinned: `compiler/e2e_native_float_result_call_test.go`
+(both lanes).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

@@ -559,9 +559,11 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 		out.Clobbers = append(out.Clobbers, rvReg(r))
 	}
 	resultRegs := 0
-	if g.result != nil {
+	if g.result != nil && !g.result.isFloat && !g.result.isVec {
+		// A float or a vector result returns in fa0 or v0: a0 is an
+		// argument register a call writes (generator.compile).
 		resultRegs = 1
-	} else if g.resultRecord != nil && !g.resultIndirect {
+	} else if g.result == nil && g.resultRecord != nil && !g.resultIndirect {
 		resultRegs = g.resultRecord.chunks()
 	}
 	if g.hasCalls {
