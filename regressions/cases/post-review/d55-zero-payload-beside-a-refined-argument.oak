@@ -1,0 +1,32 @@
+// Storage declared without a value at First[Pos, u32]: the zero payload is a
+// u32, and the refinement is the other argument's. Found after the review: the
+// declaration was refused (OAK-T0602) for the argument the declaration's order
+// puts in the payload.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, B4
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/readers/refinement-not-in-the-zero-payload.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open is_42
+// prove: refuted|open is_one
+Pos: type = u8 where value >= u8(1)
+
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+get: (r: First[Pos, u32]): u32 = r ?
+  | .Swap(s) => s + u32(42)
+  | .Both(b) => u32(1)
+
+probe: (): u32 {
+  r: First[Pos, u32]
+  get(r)
+}
+
+is_42: theorem () { probe() == u32(42) }
+is_one: theorem () { probe() == u32(1) }
+
+main: (): i32 = probe() == u32(42) ? 42 | 1

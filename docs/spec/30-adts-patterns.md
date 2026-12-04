@@ -31,7 +31,12 @@ C backend emits one specialized tagged union per instantiation
 declared payload types. `Oak.Monomorphization` (Lean) proves substitution
 preserves the variant count and every tag in order — so the tag-guarded
 dispatch laws of `Oak.ADTSemantics` transfer to every instantiation — and
-that payloads are substituted exactly; both models are restated in Oak and decided by `oak prove` (`spec/oak/adts.oak`, `spec/oak/mono.oak`; `125-verification.md` §6.3). Templates themselves are never
+that payloads are substituted exactly; both models are restated in Oak and decided by `oak prove` (`spec/oak/adts.oak`, `spec/oak/mono.oak`; `125-verification.md` §6.3). The
+parameters of a variant stand for the instantiation's arguments in the
+order the variant's result names them (§9.4), which is the declaration's
+order for a variant that states no result; the Lean model is of such
+variants, and `spec/oak/mono.oak` states the order of a result beside
+it. Templates themselves are never
 emitted. An argument that has no name of its own, an owned array, a view,
 a span or a function type, is identified by its spelling, and the
 instantiation is emitted like any other: `Opt[[4]u8]` is
@@ -49,7 +54,8 @@ at any depth: `Envelope[T]: type = Wrap: Box[Pair[T, u8]] | Empty`. Such an
 application is not an instantiation, and the declaration records none.
 Each instantiation of the template substitutes its arguments into the
 payload expression, by the substitution that instantiates a generic
-record's fields (`20-types.md` §11.2): `Envelope[u16]` holds a
+record's fields (`20-types.md` §11.2) and in the order the variant's
+result names the parameters (§9.4): `Envelope[u16]` holds a
 `Box[Pair[u16, u8]]`. Every instantiation those payloads name is recorded
 with it, whether or not the program constructs or matches the variant,
 because a union is laid out with all its payloads. A sum whose payload
@@ -136,7 +142,7 @@ reads and what the interpreter constructs — so a `[1]NameMonitor` or a
 `[N]NameState` array starts in the declaration's first state before the
 program writes it (`compiler/e2e_protocol_monitor_test.go`). The payload
 is the one the type has: for an instantiation, the declared payload under
-the instantiation's arguments, so an `Envelope[u16]` of §1a starts as
+the instantiation's arguments as the first variant takes them (§9.4), so an `Envelope[u16]` of §1a starts as
 `Wrap(Put(Pair { a: 0, b: 0 }))`, in the interpreter as in the backends.
 That zero payload must be a value of the payload's type: a first variant
 whose payload holds a refinement zero does not satisfy needs an explicit
@@ -396,46 +402,85 @@ Rel[A, B]: type =
 ```
 
 For `Rel[u8, i64]` the result of `Swap` gives `B = u8` and `A = i64`, and
-its payload `A` is an `i64`, in a construction and in an arm. §1a lays an
-instance out by substituting the instance's arguments for the parameters
-in the declaration's order, which makes that payload a `u8`. **Which of
-the two the language means is not settled.** What each part does today:
+its payload `A` is an `i64`. One rule says which argument of an instance
+a parameter stands for in the payload of a variant, and it is read off
+the declaration:
 
-- The checker types the payload by the equations, in a construction and
-  in an arm.
-- A compiled lane lays out one payload for a variant, so a compilation
-  that lowers for the code generator refuses an instance for which the
-  two types differ (`OAK-T0304`, `90-backend.md` §5b).
-- The interpreter holds a constructed value as the checker typed it:
-  `.Swap(300)` is read back as 300. A value no constructor made, the one
-  that storage declared without a value holds (§2), it builds from the
-  declaration's payload under the instance's arguments, by position.
-- The theorem deciders quantify over the instance's declaration, which
-  states the payload by position.
+> A parameter takes the argument at the first place where the variant's
+> result names it, and the argument at its own place where the result
+> does not name it.
 
-So `oak prove` and a session keep a program that a build refuses, and
-**a prover's verdict about such an instance is not to be relied on**.
-Three shapes are known, each on the default path:
+A variant without a result returns the declaration applied to its
+parameters in their order (§9), so each of its parameters takes the
+argument at its own place: that is the substitution of §1a, and the rule
+gives nothing else for a declaration no constructor of which states a
+result, and for every result that names each parameter at its own place
+(`Id: T => Expr[T]`).
 
-- A theorem over a parameter of the instance is decided although a value
-  of the type refutes it. With `.Swap(s) => s <= 255`, "every
-  `r: Rel[u8, i64]` is small" is decided, because the decider tries a
-  `u8` for the payload, and the interpreter finds `.Swap(300)` not small.
-- A theorem over a parameter that holds is refuted with a payload the
-  type does not have: at `Rel[i64, u8]`, where the payload is a `u8`,
-  the counterexample is `Swap = 256`.
-- A theorem about storage declared without a value is decided of a value
-  that is not of its type: where `Swap` is the first variant of
-  `Rel[[2]u8, [4]u8]`, the `len` of its payload is 2 to the provers and
-  4 by the type of its binder.
+The payload is that type wherever it is written down for an instance:
 
-They are open until the declaration of an instance and the checker give
-the payload one type.
+- in a construction and in an arm, which the checker types by the
+  equations of the result;
+- in the declaration of the instance that every stage behind the checker
+  is handed (`90-backend.md` §5c): a backend lays the instance out with
+  it, the layout builtins measure it, and a theorem decider quantifies
+  over it;
+- in the value that storage declared without one holds, where the first
+  variant is such a variant (§2): the interpreter and the backends build
+  the zero of that payload, and the checks of that zero value, a
+  refinement it does not satisfy (`OAK-T0602`) and a function type
+  (`OAK-T0801`), look in it;
+- in the declaration `derive` writes its functions from;
+- in the layouts an API snapshot records for a type that holds the
+  instance;
+- in the walks that look for a resource in what a value holds
+  (`50-borrowing.md` §9);
+- in the judgment of which type arguments must be value types
+  (`20-types.md` §3.2 and §9): an argument that becomes the type of a
+  payload must be one, and it is the argument at the place the result
+  names the parameter. In `One[u32, E]`, with `Swap: A => One[B, A]`,
+  that is `E`, which the declaration's order takes for a phantom. The
+  argument at the parameter's own place is held to the judgment too,
+  since an instance that excludes the variant lays its payload out in
+  the declaration's order;
+- in the two judgments the borrow checker asks of a type, whether a
+  value of it holds a borrow and at which paths (`50-borrowing.md`):
+  a type argument is storage where the declaration stores it, and in
+  `One[u32, []u8]` the payload of `Swap` is the view. A value of that
+  instance may not be returned with a view of a local in it, nor be
+  stored where a borrow may not be (`OAK-B0109`);
+- in the check that no type contains itself by value (`40-records.md`
+  §13a, `OAK-T0902`): an argument is contained where the declaration
+  stores it, so `Node: type = struct { next: One[u32, Node] }` holds
+  itself and has no size.
 
-The two types are one wherever a result names each parameter at its own
-place (`Id: T => Expr[T]`), wherever the payload names no parameter the
-result moves, and at an instance whose moved arguments are one type
-(`Rel[i64, i64]`).
+That the representation follows the typing is not a rule of this
+section. The typed program defines the meaning before a backend chooses
+a representation, and a backend preserves value semantics
+(`90-backend.md` §1); a representation may be chosen only where it
+preserves every observable operation (§10). An instance was laid out,
+and its declaration written, with the arguments in the declaration's
+order, which makes the payload of `Swap` a `u8`. A compiled lane stored
+the checker's `i64` in it, 300 as 44, and read past a payload that was
+shorter than the checker had typed it; a theorem over a parameter of the
+instance was decided although a constructed value refutes it, and one
+that holds was refuted with a payload the type does not have; and
+storage declared without a value held a payload of the other type, so a
+theorem about it was decided of a value that is not of its type.
+
+A variant an instance excludes (§9.1) has no value of the instance. It
+keeps, in the layout, the payload the declaration's order gives it, so
+an instance that had one size has it still.
+
+**A payload that names a parameter its result does not bind**
+(`Twice: B => Rel[A, A]`) has no type at an instance: the equations bind
+`A` and say nothing of `B`. §9 lists existential indices among what is
+rejected with `OAK-T0301` until they are specified, and such a parameter
+is one. The checker accepts the declaration all the same and types no
+construction of the variant (`OAK-T1101`), and a compiled lane, which
+has nothing to lay that payload out with, is refused the instance
+(`OAK-T0304`, `90-backend.md` §5b); `oak prove` and a session keep the
+program. **Whether the declaration is an error is not settled.**
 
 ## 10. Representation separation
 

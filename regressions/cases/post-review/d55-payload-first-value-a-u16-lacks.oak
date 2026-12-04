@@ -1,0 +1,29 @@
+// In Rel[u16, u32] the payload of Swap is a u32, and 65536 is read back as
+// 65536. Found after the review: the instance was laid out with the argument
+// the declaration's order gives, a u16, and the built program read 0.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/scalar/u16-u32-first-value-a-u16-lacks.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[u16, u32]): i64 = r ?
+  | .Both(b) => i64(b)
+  | .Swap(s) => i64(s)
+
+probe: (): i32 {
+  r: Rel[u16, u32] = .Swap(65536)
+  get(r) == 65536 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

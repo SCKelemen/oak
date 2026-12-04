@@ -343,7 +343,7 @@ cases is a small tree with one of these defects.
 | `OAK-T0301` | `typechecker.CodeGADTResultInvalid` | A constructor result does not name the enclosing ADT with the declared number of indices. | §5, `30-adts-patterns.md` §9 |
 | `OAK-T0302` | `typechecker.CodeGADTResultMismatch` | The result equations of a constructor cannot inhabit the expected indexed ADT application. | §5 |
 | `OAK-T0303` | `typechecker.CodeZeroExcludedVariant` | Storage declared without a value would hold a variant its type excludes: the first variant of an instance of an indexed ADT whose result does not inhabit that instance. | §5, `30-adts-patterns.md` §9 |
-| `OAK-T0304` | `typechecker.CodeIndexedPayloadLayout` | For the compiled lanes: an instance of an indexed ADT has a variant whose payload is one type by the equations of its result and another by the instance's arguments, and a compiled lane lays out one. | §5, `90-backend.md` §5b |
+| `OAK-T0304` | `typechecker.CodeIndexedPayloadLayout` | For the compiled lanes: an instance of an indexed ADT has a variant whose payload is one type by the equations of its result and another in the instance's layout, and a compiled lane lays out one. Since an instance is laid out by its results, that is a payload that names a parameter the result does not bind. | §5, `90-backend.md` §5b |
 | `OAK-T0401` | `typechecker.CodeClosureCaptureStorage` | A function literal captures a local in a shape that has no justified storage. For the compiled lanes: a function declared inside a body reads a binding of the function around it, or a literal reads such a binding that holds a function value. | `60-effects-allocation.md` §11, `90-backend.md` §5b |
 | `OAK-T0501` | `typechecker.CodeGlobalInitializerNotConstant` | A top-level initializer is not a compile-time constant: an error for the compiled lanes, which run no initializer at load, and a warning of a check that generates no code. For the compiled lanes also: a top-level binding without a written type whose type they have no width for, `k := 42`, and a constant initializer that has no value, `q: u32 = u32(7) / zero` with `zero: u32 = 0` (`90-backend.md` §5b, §6a). | `60-effects-allocation.md` §10a, `90-backend.md` §5b |
 | `OAK-T0502` | `typechecker.CodeMeasuredConstant` | A measured constant is malformed: a range that is not an integer type's, a pinned value outside it, or an assignment to it. | `60-effects-allocation.md` §10b |
@@ -707,7 +707,8 @@ Indexed ADT diagnostics use stable identities:
 - `OAK-T0303` — storage declared without a value would hold a variant its
   type excludes;
 - `OAK-T0304` — for the compiled lanes, an instance lays a variant out with
-  another payload type than the equations of its result give.
+  another payload type than the equations of its result give: a payload
+  that names a parameter the result does not bind.
 
 `OAK-T0302` should name the constructor, its declared result, and the expected
 application without exposing internal unification variables.
@@ -731,7 +732,8 @@ top-level declaration of its type, and give the same two things to write
 zero value reads as it did.
 
 `OAK-T0304` is where the program first writes the instance. It names the
-instance, the variant, both payload types and where each comes from. It is
+instance, the variant, both payload types and where each comes from, and
+a note names the parameter the result of the variant does not bind. It is
 a restriction of the compiled lanes (`90-backend.md` §5b), so a program
 whose only errors are of this kind fails the `values` phase, and `oak
 prove` and a session run it.
@@ -1237,6 +1239,25 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-04: an instance is laid out by its results
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-T0304`, for the compiled lanes | accepted | An instance of an indexed sum type with a variant whose result names a parameter at another place than its own and whose payload names that parameter: `Rel[u8, i64]` for `Swap: A => Rel[B, A]`. The instance is laid out with the payload the checker types, an `i64` (`30-adts-patterns.md` §9.4, `90-backend.md` §5c), and every lane builds it. |
+| accepted | `OAK-T0602` | Storage declared without a value whose first variant is such a variant, where the payload its result gives holds a refinement that zero does not satisfy: `r: First[u32, Pos]` with `Swap: A => First[B, A]` first. The check looked in the argument the declaration's order gives, a `u32`, and every lane held a `Pos` that is 0. |
+| `OAK-T0602` | accepted | The same storage where the argument the declaration's order gives holds the refinement and the payload does not: `r: First[Pos, u32]`. |
+| accepted | `OAK-T0801` | The same storage where the payload its result gives is a function type: `r: One[u32, (u32) -> u32]`. It passed `oak vet` and stopped the build in the C compiler. |
+| `OAK-T0801` | accepted | The same storage where the argument the declaration's order gives is the function type and the payload is not: `r: One[(u32) -> u32, u32]`. |
+| `OAK-T0304`, for the compiled lanes | `OAK-T0901`, for the compiled lanes | An instance whose variant's result gives its payload an argument that no compiled lane represents: `One[u32, E]` for `Swap: A => One[B, A]` and a struct `E` without fields. The value-type judgment (`20-types.md` §3.2) asks the argument at the place the result names the parameter, and no longer takes it for a phantom. Before `OAK-T0304` the instance was accepted and laid out with the `u32`. |
+| accepted by a command that generates no code; `OAK-R0305` for the compiled lanes | `OAK-T0901` | The same instance at an argument the language gives no representation: `One[u32, any]`. |
+| `OAK-T0304`, for the compiled lanes; accepted by a command that generates no code | `OAK-B0109` | A value of an instance whose variant's result gives its payload an argument that holds a borrow, `One[u32, []u8]` for `Swap: A => One[B, A]`, where a borrow may not be stored: returned from the function that owns what the view is of, or kept in an aggregate without a proven lifetime. The borrow checker's judgments of what a type stores (`50-borrowing.md`) ask the argument at the place the result names the parameter. Before `OAK-T0304`, `oak vet` accepted the program and the build stopped in the C compiler. |
+| `OAK-T0304`, for the compiled lanes; accepted by a command that generates no code | `OAK-T0902` | A type that contains itself by value through the payload a result gives an argument: `Node: type = struct { next: One[u32, Node], k: u32 }` for `Swap: A => One[B, A]`. The check of recursive value types (`40-records.md` §13a) follows the argument at the place the result names the parameter. Before `OAK-T0304` the program was accepted, with the payload laid out as the `u32` of the declaration's order. |
+
+`OAK-T0304` keeps its condition, a payload that is one type by the
+equations of its result and another in the layout, and what is left of
+it is a payload that names a parameter the result does not bind
+(`Twice: B => Rel[A, A]`): its note names the parameter.
 
 ### 2026-12-03: a literal that no context types is held to the range of `int`
 

@@ -1,0 +1,37 @@
+// In Rel[u8, Opt[i64]] the payload of Swap is an instance of another generic
+// sum type. Found after the review: the instance was laid out with the
+// argument the declaration's order gives, a u8, and the build stopped in the C
+// compiler.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/composite/u8-instance.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+Opt[U]: type =
+  | Some: U
+  | None
+
+get: (r: Rel[u8, Opt[i64]]): i64 = r ?
+  | .Both(b) => 0
+  | .Swap(s) => (s ?
+    | .Some(v) => v
+    | .None => 0)
+
+probe: (): i32 {
+  o: Opt[i64] = .Some(300)
+  r: Rel[u8, Opt[i64]] = .Swap(o)
+  get(r) == 300 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

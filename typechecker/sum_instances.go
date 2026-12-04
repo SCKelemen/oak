@@ -329,6 +329,15 @@ func (tc *TypeChecker) instantiateSumPayloads(inst Instantiation, symbol string,
 		}
 		return
 	}
+	// The payload of a variant whose result names a parameter at another
+	// place takes the instance's arguments in that order
+	// (payload_arguments.go), and which variants the instance has is a
+	// question of the results too: both wait until every type a result
+	// names is declared.
+	if tc.sums.declaring && tc.indexed.declarations[inst.ADT] {
+		tc.sums.pending = append(tc.sums.pending, pendingSumInstance{inst: inst, symbol: symbol, args: args})
+		return
+	}
 	spellings, ok := tc.sumArgumentSpellings(template, args)
 	if !ok {
 		return
@@ -337,9 +346,24 @@ func (tc *TypeChecker) instantiateSumPayloads(inst Instantiation, symbol string,
 		return
 	}
 	defer tc.leaveInstance(template)
+	declaration := tc.adtTypes[inst.ADT]
 	for _, variant := range template.Variants {
 		if variant == nil || variant.Name == nil || variant.Payload == nil {
 			continue
+		}
+		// The instances a payload names are recorded as the instance is
+		// laid out: under the arguments in the order this variant takes
+		// them. What is kept under the instance's symbol is the payload
+		// under its arguments in the declaration's order, which is what
+		// instancePayload looks up by, so a payload in another order is
+		// resolved and not kept there.
+		if candidate, found := tc.findADTVariant(inst.ADT, variant.Name.Value); found && declaration != nil {
+			if moved, isMoved := tc.payloadArguments(declaration, candidate, args); isMoved {
+				if movedSpellings, ok := tc.sumArgumentSpellings(template, moved); ok {
+					tc.resolveInstancePayload(variant.Payload, movedSpellings)
+				}
+				continue
+			}
 		}
 		if _, done := tc.sums.payloads[symbol][variant.Name.Value]; done {
 			continue

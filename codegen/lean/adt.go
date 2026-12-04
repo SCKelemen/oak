@@ -85,7 +85,19 @@ func specializeADT(tc *typechecker.TypeChecker, template *ast.ADTType, inst type
 		Name:     &ast.Identifier{Token: template.Name.Token, Value: inst.MangledName()},
 	}
 	for _, variant := range template.Variants {
-		payload, ok := typechecker.SubstituteTypeAST(variant.Payload, bindings)
+		// The payload takes the arguments in the order the variant's
+		// result names the parameters (docs/spec/90-backend.md section
+		// 5c), as in codegen/mono.go.
+		payloadBindings := bindings
+		if variant != nil && variant.Name != nil {
+			if moved, isMoved := tc.MovedPayloadArguments(inst, variant.Name.Value); isMoved {
+				payloadBindings = make(map[string]ast.Expression, len(moved))
+				for i, param := range template.TypeParams {
+					payloadBindings[param.Name.Value] = atomExpression(moved[i])
+				}
+			}
+		}
+		payload, ok := typechecker.SubstituteTypeAST(variant.Payload, payloadBindings)
 		if !ok {
 			return nil, false
 		}

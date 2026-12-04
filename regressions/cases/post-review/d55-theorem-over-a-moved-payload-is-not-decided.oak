@@ -1,0 +1,35 @@
+// A theorem over a parameter of Rel[u8, i64] that a constructed value refutes:
+// `.Swap(300)` is such a value, and the payload of Swap is not at most 255. A
+// decider quantifies over the declaration of the instance, which states the
+// i64. Found after the review: the declaration stated the u8 of the
+// declaration's order, `oak prove` decided the theorem at the bit level, and
+// the same run refuted the theorem about the constructed value.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/quantified/false-theorem-narrower-order.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open the_witness_is_not_small
+// prove: refuted|open every_small
+// prove: refuted|open the_witness_is_small
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+small: (r: Rel[u8, i64]): Bool = r ?
+  | .Both(b) => true
+  | .Swap(s) => s <= 255
+
+every_small: theorem (r: Rel[u8, i64]) { small(r) }
+
+witness: (): Bool {
+  r: Rel[u8, i64] = .Swap(300)
+  small(r)
+}
+
+the_witness_is_small: theorem () { witness() }
+the_witness_is_not_small: theorem () { !witness() }
+
+main: (): i32 = witness() ? 1 | 42

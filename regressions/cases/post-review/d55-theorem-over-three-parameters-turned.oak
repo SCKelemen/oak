@@ -1,0 +1,26 @@
+// Theorems over a parameter of Tri[u8, u16, Bool], where one result gives its
+// payload the Bool and another the u16. Found after the review, with the two
+// parameters.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A15, B4
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/quantified/theorem-over-three-parameters.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open every_fits
+// prove: refuted|open right_is_a_byte
+Tri[A, B, C]: type =
+  | Keep: A  => Tri[A, B, C]
+  | Left: A  => Tri[B, C, A]
+  | Right: A => Tri[C, A, B]
+
+fits: (r: Tri[u8, u16, Bool]): Bool = r ?
+  | .Keep(k) => i64(k) <= 255
+  | .Left(l) => true
+  | .Right(g) => i64(g) <= 65535
+
+every_fits: theorem (r: Tri[u8, u16, Bool]) { fits(r) }
+right_is_a_byte: theorem (r: Tri[u8, u16, Bool]) { r ? | .Keep(k) => true | .Left(l) => true | .Right(g) => i64(g) <= 255 }
+
+main: (): i32 = 42

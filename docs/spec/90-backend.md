@@ -750,7 +750,7 @@ instantiation (§4, §5) and never the template:
 | A value of a generic sum type that no position gives its arguments: an inferred binding, local or global (`x := Option.None`, `a := [Option.None, Option.None]`), the value a match inspects (`Option.None ? ...`), an expression evaluated for nothing | `OAK-T1005` | An instantiation to emit. The binding reached the C compiler as `oak_Option`. What the language says of the value is undecided (`30-adts-patterns.md` §2). |
 | A sum type declared with a const parameter, `Slot[N: u32]: type = \| Full: [N]u8 \| Empty` | `OAK-T1006` | An instance of it. None is specified (`20-types.md` §11.0), so the application `Slot[8]` is refused for every command and the declaration for these lanes. |
 | The instance of a generic sum type, record or function that applies `View` or `Span` to its own parameter: `Msg[u8]` for `Msg[R]: type = \| Data: View[u8, R] \| End` | `OAK-T1004` | A type for `View[u8, u8]`: a view takes a region (`20-types.md` §11.0a), and the payload reached the C compiler as `oak_View_u8_u8`. The interpreter never builds it and evaluates `m: Msg[u8] = .End`. Written directly, `View[u8, u8]` is an error for every command. |
-| An instance of an indexed sum type with a variant whose payload is one type by the equations of its result and another by the instance's arguments: `Rel[u8, i64]` for `Rel[A, B]: type = \| Both: B => Rel[A, B] \| Swap: A => Rel[B, A]`, where the payload `A` of `Swap` is an `i64` by its result and a `u8` by the arguments | `OAK-T0304` | A payload laid out by the equations: an instance is emitted with each payload under the instance's arguments in the declaration's order (§5c). The compiled lanes stored the checker's `i64` in the `u8`, 300 as 44, and where the two types are not both scalars the build stopped in the C compiler. The interpreter holds the payload as a value and runs the program. Which type the language means is not settled (`30-adts-patterns.md` §9.4). The diagnostic is where the program first writes the instance, and names both types. |
+| An instance of an indexed sum type with a variant whose payload names a parameter the variant's result does not bind: `Rel[i64, i64]` for `Rel[A, B]: type = \| Both: B => Rel[A, B] \| Twice: B => Rel[A, A]`, where the equations of the result of `Twice` bind `A` and give its payload `B` no type | `OAK-T0304` | A type to lay the payload out with: an instance is emitted with each payload under the arguments as the variant's result names the parameters (§5c), and this result names none for `B`. No construction of the variant is typed, so the interpreter runs the program without one. Whether such a declaration is an error is not settled (`30-adts-patterns.md` §9.4). The diagnostic is where the program first writes the instance, and names the parameter. Until an instance was laid out by its results, the code also refused every instance with a variant whose result names a parameter at another place than its own, `Rel[u8, i64]` for `Swap: A => Rel[B, A]`; those are built. |
 
 The first diagnostic is at the binding, names the parameter and gives the
 annotation that determines it, `x: Option[u8] = .None`. A value is
@@ -856,7 +856,9 @@ gone:
 
 - every variant of the template, in the template's order, so a variant's
   tag is its tag in the template and in every other instance;
-- each payload under the instance's arguments (§5);
+- each payload under the instance's arguments (§5), in the order the
+  variant's result names the parameters ("The payload of a variant"
+  below);
 - no result: an instance has no parameters for a result to name;
 - on each variant, `Excluded` (`ast.ADTVariant.Excluded`): true where no
   value of the instance is that variant.
@@ -898,10 +900,40 @@ the checker did not record. A domain that lacks a tag the type has is how
 a false proof is made, so "not known" reads as "can be that variant", and
 a reader that does not know the mark sees what it saw.
 
-**The layout does not change.** An excluded variant keeps its tag, its
-member of the payload union and its constructor in the emitted C, so an
-instance is as large as before and `size_of`, the layout assertions and a
-C mirror of the union are unaffected. `Expr[Bool]` therefore still holds
+**The payload of a variant.** A variant's payload is a type expression
+over the declaration's parameters, and which argument of the instance a
+parameter stands for is the variant's own matter
+(`30-adts-patterns.md` §9.4): the argument at the first place where the
+variant's result names the parameter, and the argument at the
+parameter's own place where the result does not name it. With
+`Swap: A => Rel[B, A]`, `Rel_u8_i64` states an `i64` for `Swap`. That is
+the type the checker gives a construction and an arm, so a backend lays
+out what the program stores, and a decider quantifies over the values
+the type has. `typechecker.ResultArgumentPlaces` is the rule, a function
+of the declaration alone, and every place that writes a payload down
+for an instance asks it: the three that build the declaration
+(`typechecker.MovedPayloadArguments`), the checker when it records the
+instances a payload names (`30-adts-patterns.md` §1a), when it looks
+into the zero value of storage declared without one and when it looks
+for a resource in a payload, the interpreter when it builds that zero
+value, the API layouts, and `derive`.
+`typechecker/payload_arguments_test.go` holds the rule to the checker's
+equations for every variant of the instances it names, and
+`compiler/indexed_instances_test.go` holds the declaration every stage
+is handed to the type of a construction. The declaration stated each
+payload under the arguments in the declaration's order: `Rel_u8_i64`
+held a `u8` for `Swap`, a compiled lane stored 300 in it as 44 and read
+past a payload shorter than the checker had typed it, and a decider
+tried the `u8`s for a payload that is an `i64`.
+
+**The layout of what compiled does not change.** A variant the instance
+excludes keeps the payload the declaration's order gives it: no value
+has it, and the union keeps its size. An excluded variant also keeps its
+tag, its member of the payload union and its constructor in the emitted
+C. So an instance that a compiled lane accepted is as large as before,
+and `size_of`, the layout assertions and a C mirror of the union are
+unaffected; the instances whose layout is another now are those the
+compiled lanes were refused (`OAK-T0304`). `Expr[Bool]` therefore still holds
 room for the `i64` of an `Int` it never is. Whether an instance may be
 laid out without the payloads of the variants it excludes is not decided:
 it would change the size and the alignment of such instances and what a

@@ -1,0 +1,36 @@
+// An instance whose result moves a parameter, read through a view of an array.
+// Found after the review, with the payload at the boundary.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/position/view-element.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+sum: (v: []Rel[u8, i64]): i64 {
+  total: i64 = 0
+  i: u32 = 0
+  while i < len(v) {
+    total = total + (v[i] ?
+      | .Both(b) => b
+      | .Swap(s) => s)
+    i = i + u32(1)
+  }
+  total
+}
+
+probe: (): i32 {
+  a: [2]Rel[u8, i64] = [.Swap(300), .Both(256)]
+  sum(view(&a)) == 556 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()
