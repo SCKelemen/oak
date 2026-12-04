@@ -33,7 +33,9 @@ type keptOperandsResult struct {
 	// vet` makes: the row's program is not Oak, and the table says so.
 	vet string
 	// build is "ok", "refused: " and the first error of the check a
-	// build makes, or "internal: " and the compiler's own failure.
+	// build makes, or "internal: " and the compiler's own failure. The
+	// phase of that failure is not kept: rows are checked several at a
+	// time, and the phase is one value for the process (internal/ice).
 	build string
 	// rewrites are the source rewrites the build's check made.
 	rewrites string
@@ -53,8 +55,9 @@ func firstErrorLine(err error) string {
 }
 
 // checkKeptOperandsRow checks one row's program as `oak vet` does and as
-// a build's front end does.
-func checkKeptOperandsRow(row keptoperands.Row) keptOperandsResult {
+// a build's front end does. unheld makes the second check with the
+// rewrites as they were before they had a rule (Compilation.rewritesUnheld).
+func checkKeptOperandsRow(row keptoperands.Row, unheld bool) keptOperandsResult {
 	result := keptOperandsResult{row: row, vet: "ok"}
 	source := row.Program()
 	compilation := func() Compilation {
@@ -64,7 +67,7 @@ func checkKeptOperandsRow(row keptoperands.Row) keptOperandsResult {
 	func() {
 		defer func() {
 			if value := recover(); value != nil {
-				result.vet = fmt.Sprintf("internal: in %s: %s", ice.Current(), strings.Join(strings.Fields(fmt.Sprint(value)), " "))
+				result.vet = "internal: " + strings.Join(strings.Fields(fmt.Sprint(value)), " ")
 				ice.Resume(outer)
 			}
 		}()
@@ -90,11 +93,13 @@ func checkKeptOperandsRow(row keptoperands.Row) keptOperandsResult {
 	func() {
 		defer func() {
 			if value := recover(); value != nil {
-				result.build = fmt.Sprintf("internal: in %s: %s", ice.Current(), strings.Join(strings.Fields(fmt.Sprint(value)), " "))
+				result.build = "internal: " + strings.Join(strings.Fields(fmt.Sprint(value)), " ")
 				ice.Resume(outer)
 			}
 		}()
-		report, err := compilation().Optimizations().Get()
+		build := compilation()
+		build.rewritesUnheld = unheld
+		report, err := build.Optimizations().Get()
 		if err != nil {
 			result.build = "refused: " + firstErrorLine(err)
 			return
@@ -127,50 +132,7 @@ func checkKeptOperandsRow(row keptoperands.Row) keptOperandsResult {
 //
 //	OAK_KEPTOPERANDS=all go test ./compiler -run TestNoRowOfTheRewriteTableReachesTheOptimizersFailure -count=1 -timeout 120m
 func TestNoRowOfTheRewriteTableReachesTheOptimizersFailure(t *testing.T) {
-	rows := keptoperands.CoreRows()
-	if os.Getenv(envKeptOperands) == "all" {
-		rows = keptoperands.Rows()
-	}
-	jobs := min(runtime.GOMAXPROCS(0), 6)
-	if text := os.Getenv(envKeptOperandsJobs); text != "" {
-		n, err := strconv.Atoi(text)
-		if err != nil || n < 1 {
-			t.Fatalf("%s=%q is not a number of rows to check at a time", envKeptOperandsJobs, text)
-		}
-		jobs = n
-	}
-	results := make([]keptOperandsResult, len(rows))
-	var wait sync.WaitGroup
-	next := make(chan int)
-	for worker := 0; worker < jobs; worker++ {
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			for index := range next {
-				results[index] = checkKeptOperandsRow(rows[index])
-			}
-		}()
-	}
-	for index := range rows {
-		next <- index
-	}
-	close(next)
-	wait.Wait()
-
-	if path := os.Getenv(envKeptOperandsOut); path != "" {
-		var out strings.Builder
-		for _, result := range results {
-			core := ""
-			if result.row.Core {
-				core = "short"
-			}
-			fmt.Fprintf(&out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", result.row.Name, result.row.Pass, result.row.Rule, result.row.Form,
-				result.row.Kept, result.row.Position, result.row.Type, core, result.vet, result.build, result.rewrites)
-		}
-		if err := os.WriteFile(path, []byte(out.String()), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	results := checkKeptOperands(t, false)
 
 	accepted, rewritten := 0, 0
 	failures := map[string][]string{}
@@ -207,5 +169,90 @@ func TestNoRowOfTheRewriteTableReachesTheOptimizersFailure(t *testing.T) {
 		list := failures[kind]
 		t.Errorf("%d rows that the check without the rewrites accepts are not accepted by the check a build makes (%s); the first %d:\n  %s",
 			len(list), kind, min(shown, len(list)), strings.Join(list[:min(shown, len(list))], "\n  "))
+	}
+}
+
+// checkKeptOperands checks the rows of the table, the short one or the
+// whole (envKeptOperands), some at a time, and writes the file that
+// envKeptOperandsOut names.
+func checkKeptOperands(t *testing.T, unheld bool) []keptOperandsResult {
+	t.Helper()
+	rows := keptoperands.CoreRows()
+	if os.Getenv(envKeptOperands) == "all" {
+		rows = keptoperands.Rows()
+	}
+	jobs := min(runtime.GOMAXPROCS(0), 6)
+	if text := os.Getenv(envKeptOperandsJobs); text != "" {
+		n, err := strconv.Atoi(text)
+		if err != nil || n < 1 {
+			t.Fatalf("%s=%q is not a number of rows to check at a time", envKeptOperandsJobs, text)
+		}
+		jobs = n
+	}
+	results := make([]keptOperandsResult, len(rows))
+	var wait sync.WaitGroup
+	next := make(chan int)
+	for worker := 0; worker < jobs; worker++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			for index := range next {
+				results[index] = checkKeptOperandsRow(rows[index], unheld)
+			}
+		}()
+	}
+	for index := range rows {
+		next <- index
+	}
+	close(next)
+	wait.Wait()
+	if path := os.Getenv(envKeptOperandsOut); path != "" {
+		if unheld {
+			path += ".unheld"
+		}
+		var out strings.Builder
+		for _, result := range results {
+			core := ""
+			if result.row.Core {
+				core = "short"
+			}
+			fmt.Fprintf(&out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", result.row.Name, result.row.Pass, result.row.Rule, result.row.Form,
+				result.row.Kept, result.row.Position, result.row.Type, core, result.vet, result.build, result.rewrites)
+		}
+		if err := os.WriteFile(path, []byte(out.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return results
+}
+
+// TestTheCheckOfTheRewrittenProgramFindsTheRowsTheRuleIsFor runs the
+// rewrites of the table as they were before they had a rule, and holds
+// that the check of the rewritten program does not rest on them being
+// right: it stops rows of both kinds, a rewritten program that the
+// checker refuses and one that it accepts and types otherwise, each as
+// the compiler's own failure, and no row is refused as if the program
+// were at fault.
+func TestTheCheckOfTheRewrittenProgramFindsTheRowsTheRuleIsFor(t *testing.T) {
+	refused, moved := 0, 0
+	var other []string
+	for _, result := range checkKeptOperands(t, true) {
+		switch {
+		case result.vet != "ok" || result.build == "ok":
+		case strings.HasPrefix(result.build, "internal: the optimizer rewrote the program into one that the type checker refuses, and the program as written is accepted: "):
+			refused++
+		case strings.HasPrefix(result.build, "internal: the optimizer rewrote the program into one that the type checker types otherwise, and the program as written is accepted: "):
+			moved++
+		default:
+			other = append(other, result.row.Name+": "+result.build)
+		}
+	}
+	t.Logf("without the rule the check stops %d rows that the checker refuses and %d that it types otherwise", refused, moved)
+	if refused == 0 || moved == 0 {
+		t.Errorf("without the rule the check stops %d rows that the checker refuses and %d that it types otherwise; the table has rows of both kinds", refused, moved)
+	}
+	if len(other) != 0 {
+		const shown = 12
+		t.Errorf("%d rows end some other way without the rule; the first %d:\n  %s", len(other), min(shown, len(other)), strings.Join(other[:min(shown, len(other))], "\n  "))
 	}
 }
