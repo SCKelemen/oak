@@ -16,12 +16,13 @@
 // typed it leaves another program than the one that was checked.
 //
 // A row is one operator in one position at one type. Its program states
-// the operator twice: in f as the rewrite matches it, and in g with the
-// zero, the one or the constant read from a binding of the package, which
-// no rewrite matches and which types its peer as the literal does. The
-// two are one value by the language, so a closed theorem says that f and g
-// agree, and main returns 42 when they do. Rows are numbered inside a
-// program, so that many rows can share one build (Source).
+// the operator twice: in the subject as the rewrite matches it, and in the
+// twin with the zero, the one or the constant read from a binding of the
+// package, which no rewrite matches and which types its peer as the
+// literal does. The two are one value by the language, so a closed
+// theorem says that they agree, and main returns 42 when they do. Rows are
+// numbered inside a program, so that many rows can share one build
+// (Source).
 package keptoperands
 
 import (
@@ -1029,11 +1030,11 @@ func inlineRows() []Row {
 }
 
 // Source writes one program that holds every given row: the declarations
-// they share once, then for the row numbered i (from 1) the subject f<i>,
-// the twin g<i>, the exported a<i> that says whether they agree for its
-// arguments, and the closed theorem t<i> that says they do. main returns
-// Value when every row agrees, and otherwise the number of the first row
-// that does not.
+// they share once, then for the row numbered i (from 1) the subject
+// sub<i>, the twin twin<i>, the exported a<i> that says whether they agree
+// for its arguments, and the closed theorem t<i> that says they do. main
+// returns Value when every row agrees, and otherwise the number of the
+// first row that does not.
 func Source(rows []Row) string {
 	var out strings.Builder
 	declared := map[string]bool{}
@@ -1106,9 +1107,9 @@ func Source(rows []Row) string {
 			out.WriteString("}\n")
 		}
 		fmt.Fprintf(&out, "// %s\n", row.Name)
-		write("f", row.subject)
-		write("g", row.twin)
-		fmt.Fprintf(&out, "pub a%s: (%s): Bool = f%s(%s) == g%s(%s)\n", number, params, number, args, number, args)
+		write("sub", row.subject)
+		write("twin", row.twin)
+		fmt.Fprintf(&out, "pub a%s: (%s): Bool = sub%s(%s) == twin%s(%s)\n", number, params, number, args, number, args)
 		check := fmt.Sprintf("a%s(%s)", number, strings.Join(first, ", "))
 		if strings.Join(first, ", ") != strings.Join(other, ", ") {
 			check += fmt.Sprintf(" && a%s(%s)", number, strings.Join(other, ", "))

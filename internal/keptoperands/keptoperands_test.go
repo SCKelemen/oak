@@ -43,7 +43,7 @@ func TestRowsAreDistinct(t *testing.T) {
 func TestProgramStatesBothFunctions(t *testing.T) {
 	for _, row := range CoreRows() {
 		source := row.Program()
-		for _, want := range []string{"\nf1: (", "\ng1: (", "\npub a1: (", "\nt1: theorem () { a1(", "\nmain: (): i32 {\n  r: i32 = 42\n", "// " + row.Name + "\n"} {
+		for _, want := range []string{"\nsub1: (", "\ntwin1: (", "\npub a1: (", "\nt1: theorem () { a1(", "\nmain: (): i32 {\n  r: i32 = 42\n", "// " + row.Name + "\n"} {
 			if !strings.Contains("\n"+source, want) {
 				t.Fatalf("%s: the program lacks %q:\n%s", row.Name, want, source)
 			}
@@ -63,7 +63,7 @@ func TestSourceNumbersItsRows(t *testing.T) {
 	}
 	source := Source(rows[:3])
 	for number := 1; number <= 3; number++ {
-		for _, want := range []string{fmt.Sprintf("\nf%d: (", number), fmt.Sprintf("\ng%d: (", number), fmt.Sprintf("\n%s: theorem () {", Theorem(number)), fmt.Sprintf(" ? r | %d\n", number)} {
+		for _, want := range []string{fmt.Sprintf("\nsub%d: (", number), fmt.Sprintf("\ntwin%d: (", number), fmt.Sprintf("\n%s: theorem () {", Theorem(number)), fmt.Sprintf(" ? r | %d\n", number)} {
 			if !strings.Contains(source, want) {
 				t.Errorf("the program of three rows lacks %q", want)
 			}
@@ -74,14 +74,57 @@ func TestSourceNumbersItsRows(t *testing.T) {
 	}
 }
 
+// TestWriteBatches writes programs of several rows each under the
+// directory that OAK_KEPTOPERANDS_KEEP names, as the file that
+// OAK_KEPTOPERANDS_BATCHES names lists them: one line for each row, the
+// name of its program, a tab and the name of the row, in the order the
+// rows are numbered in. It is skipped without the two variables.
+func TestWriteBatches(t *testing.T) {
+	dir, list := os.Getenv("OAK_KEPTOPERANDS_KEEP"), os.Getenv("OAK_KEPTOPERANDS_BATCHES")
+	if dir == "" || list == "" {
+		t.Skip("OAK_KEPTOPERANDS_KEEP and OAK_KEPTOPERANDS_BATCHES name no directory and no list")
+	}
+	text, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]Row{}
+	for _, row := range Rows() {
+		byName[row.Name] = row
+	}
+	var order []string
+	batches := map[string][]Row{}
+	for _, line := range strings.Split(strings.TrimSpace(string(text)), "\n") {
+		batch, name, found := strings.Cut(line, "\t")
+		row, known := byName[name]
+		if !found || !known {
+			t.Fatalf("%s: the line %q names no row", list, line)
+		}
+		if len(batches[batch]) == 0 {
+			order = append(order, batch)
+		}
+		batches[batch] = append(batches[batch], row)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "batches"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, batch := range order {
+		if err := os.WriteFile(filepath.Join(dir, "batches", batch+".oak"), []byte(Source(batches[batch])), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Logf("wrote %d programs to %s", len(order), filepath.Join(dir, "batches"))
+}
+
 // TestWriteRows writes every row's program under the directory that
 // OAK_KEPTOPERANDS_KEEP names, with a list of the rows and their columns,
 // for a run of the lanes from outside the tree. It is skipped without the
-// variable.
+// variable, and where OAK_KEPTOPERANDS_BATCHES asks for programs of
+// several rows instead.
 func TestWriteRows(t *testing.T) {
 	dir := os.Getenv("OAK_KEPTOPERANDS_KEEP")
-	if dir == "" {
-		t.Skip("OAK_KEPTOPERANDS_KEEP names no directory")
+	if dir == "" || os.Getenv("OAK_KEPTOPERANDS_BATCHES") != "" {
+		t.Skip("OAK_KEPTOPERANDS_KEEP names no directory, or OAK_KEPTOPERANDS_BATCHES names a list")
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "rows"), 0o755); err != nil {
 		t.Fatal(err)
