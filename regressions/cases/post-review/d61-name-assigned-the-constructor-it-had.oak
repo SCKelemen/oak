@@ -1,0 +1,23 @@
+// An arm whose body assigns the name it would narrow does not narrow it,
+// whatever is assigned (docs/spec/30-adts-patterns.md section 8): a
+// match on the name after `o = .Some(k + 2)` that has the one arm
+// `.Some` is refused as not exhaustive (OAK-T0201). A finer rule, which
+// would take the narrowing up again after an assignment of the same
+// constructor, is not settled, and this case records what the rule in
+// force does: the program was accepted and exited 42 before the
+// narrowing ended at an assignment.
+// finding: library-language-requests-2026-11 D61
+// roadmap: A9
+// probe: fixes/probes/batch10/narrowing-ends-at-an-assignment/ways/w13-reassigned-to-the-same-constructor.oak
+// frontend: reject OAK-T0201
+Opt: type = None | Some: u32
+
+f: (seed: Opt): u32 {
+  o: Opt = seed
+  o ? .Some(k) => {
+    o = .Some(k + 2)
+    o ? .Some(j) => j
+  } | .None => u32(7)
+}
+
+main: (): i32 = i32(u8_trunc_u32(f(.Some(40))))

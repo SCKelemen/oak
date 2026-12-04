@@ -102,10 +102,26 @@ func TestNativeLogNamesEachUnitOnce(t *testing.T) {
 		name, source string
 		// units are the names of the units and printed what the log calls
 		// each; left are the functions the native backend leaves to the C
-		// backend (a main that constructs a refinement).
+		// backend (one that takes a value of a refinement, and a main that
+		// constructs one).
 		units, printed, left []string
 	}{
-		{name: "a_function_and_an_instance_under_a_layout_querys_name", source: `of: type = u32 where value < 1000
+		{name: "a_function_and_an_instance_under_a_layout_querys_name", source: `of: type = struct { v: u32 }
+
+offset[T]: (x: T, n: u32): u32 = n + u32(1)
+
+offset_of: (n: u32): u32 = n + u32(2)
+
+main: (): i32 {
+  r: u32 = offset(of { v: u32(5) }, u32(30)) + offset_of(u32(9))
+  r == u32(42) ? 42 | 1
+}
+`,
+			units:   []string{ast.BuiltinShadowName("offset_of"), ast.InstanceName(generated("offset", "of")), "main"},
+			printed: []string{"offset_of", generated("offset", "of"), "main"}},
+		// The same at a refinement, a value of which the native backend
+		// leaves to the C backend with the function that takes it.
+		{name: "a_function_and_an_instance_under_a_layout_querys_name_at_a_refinement", source: `of: type = u32 where value < 1000
 
 offset[T]: (x: T, n: u32): u32 = n + u32(1)
 
@@ -116,9 +132,9 @@ main: (): i32 {
   r == u32(42) ? 42 | 1
 }
 `,
-			units:   []string{ast.BuiltinShadowName("offset_of"), ast.InstanceName(generated("offset", "of"))},
-			printed: []string{"offset_of", generated("offset", "of")},
-			left:    []string{"main"}},
+			units:   []string{ast.BuiltinShadowName("offset_of")},
+			printed: []string{"offset_of"},
+			left:    []string{"main", ast.InstanceName(generated("offset", "of"))}},
 		{name: "a_function_and_an_instance_under_a_plain_name", source: `pick[T]: (x: T, n: u32): u32 = n + u32(1)
 
 pick_u32: (n: u32): u32 = n + u32(2)
@@ -130,7 +146,19 @@ main: (): i32 {
 `,
 			units:   []string{ast.InstanceName(generated("pick", "u32")), "main", "pick_u32"},
 			printed: []string{generated("pick", "u32"), "main", "pick_u32"}},
-		{name: "an_instance_alone_under_a_layout_querys_name", source: `of: type = u32 where value < 1000
+		{name: "an_instance_alone_under_a_layout_querys_name", source: `of: type = struct { v: u32 }
+
+size[T]: (x: T, n: u32): u32 = n + u32(1)
+
+main: (): i32 {
+  size(of { v: u32(5) }, u32(41)) == u32(42) ? 42 | 1
+}
+`,
+			units:   []string{ast.InstanceName("size_of"), "main"},
+			printed: []string{"size_of", "main"}},
+		// The same at a refinement, a value of which the native backend
+		// leaves to the C backend with the function that takes it.
+		{name: "an_instance_alone_under_a_layout_querys_name_at_a_refinement", source: `of: type = u32 where value < 1000
 
 size[T]: (x: T, n: u32): u32 = n + u32(1)
 
@@ -138,9 +166,9 @@ main: (): i32 {
   size(of(u32(5)), u32(41)) == u32(42) ? 42 | 1
 }
 `,
-			units:   []string{ast.InstanceName("size_of")},
-			printed: []string{"size_of"},
-			left:    []string{"main"}},
+			units:   []string{},
+			printed: []string{},
+			left:    []string{"main", ast.InstanceName("size_of")}},
 		{name: "two_instances_of_one_function", source: `pick[T]: (x: T, n: u32): u32 = n + u32(1)
 
 main: (): i32 {
@@ -153,7 +181,23 @@ main: (): i32 {
 		// `both[a_b, c]` and `both[a, b_c]` are both spelled `both_a_b_c`:
 		// the second takes the generated spelling, which keeps every
 		// boundary between its arguments.
-		{name: "two_instances_whose_flat_spellings_are_one", source: `a_b: type = u32 where value < 1000
+		{name: "two_instances_whose_flat_spellings_are_one", source: `a_b: type = struct { v: u32 }
+c: type = struct { v: u32 }
+a: type = struct { v: u32 }
+b_c: type = struct { v: u32 }
+
+both[S, T]: (x: S, y: T, n: u32): u32 = n + u32(1)
+
+main: (): i32 {
+  r: u32 = both(a_b { v: u32(1) }, c { v: u32(2) }, u32(20)) + both(a { v: u32(1) }, b_c { v: u32(2) }, u32(20))
+  r == u32(42) ? 42 | 1
+}
+`,
+			units:   []string{ast.InstanceName("both_a_b_c"), ast.InstanceName(generated("both", "a", "b_c")), "main"},
+			printed: []string{"both_a_b_c", generated("both", "a", "b_c"), "main"}},
+		// The same at a refinement, a value of which the native backend
+		// leaves to the C backend with the function that takes it.
+		{name: "two_instances_whose_flat_spellings_are_one_at_a_refinement", source: `a_b: type = u32 where value < 1000
 c: type = u32 where value < 1000
 a: type = u32 where value < 1000
 b_c: type = u32 where value < 1000
@@ -165,9 +209,9 @@ main: (): i32 {
   r == u32(42) ? 42 | 1
 }
 `,
-			units:   []string{ast.InstanceName("both_a_b_c"), ast.InstanceName(generated("both", "a", "b_c"))},
-			printed: []string{"both_a_b_c", generated("both", "a", "b_c")},
-			left:    []string{"main"}},
+			units:   []string{},
+			printed: []string{},
+			left:    []string{"main", ast.InstanceName("both_a_b_c"), ast.InstanceName(generated("both", "a", "b_c"))}},
 		{name: "a_generic_function_under_a_builtins_name_beside_a_function", source: `len[T]: (x: T, n: u32): u32 = n + u32(1)
 
 len_u32: (n: u32): u32 = n + u32(2)
@@ -179,7 +223,23 @@ main: (): i32 {
 `,
 			units:   []string{ast.InstanceName(generated("len", "u32")), "len_u32", "main"},
 			printed: []string{generated("len", "u32"), "len_u32", "main"}},
-		{name: "a_generic_function_under_a_builtins_name_beside_an_instance", source: `b_c: type = u32 where value < 1000
+		{name: "a_generic_function_under_a_builtins_name_beside_an_instance", source: `b_c: type = struct { v: u32 }
+c: type = struct { v: u32 }
+
+len[T]: (x: T, n: u32): u32 = n + u32(1)
+
+len_b[T]: (x: T, n: u32): u32 = n + u32(2)
+
+main: (): i32 {
+  r: u32 = len(b_c { v: u32(5) }, u32(30)) + len_b(c { v: u32(5) }, u32(9))
+  r == u32(42) ? 42 | 1
+}
+`,
+			units:   []string{ast.InstanceName("len_b_c"), ast.InstanceName(generated("len_b", "c")), "main"},
+			printed: []string{"len_b_c", generated("len_b", "c"), "main"}},
+		// The same at a refinement, a value of which the native backend
+		// leaves to the C backend with the function that takes it.
+		{name: "a_generic_function_under_a_builtins_name_beside_an_instance_at_a_refinement", source: `b_c: type = u32 where value < 1000
 c: type = u32 where value < 1000
 
 len[T]: (x: T, n: u32): u32 = n + u32(1)
@@ -191,9 +251,9 @@ main: (): i32 {
   r == u32(42) ? 42 | 1
 }
 `,
-			units:   []string{ast.InstanceName("len_b_c"), ast.InstanceName(generated("len_b", "c"))},
-			printed: []string{"len_b_c", generated("len_b", "c")},
-			left:    []string{"main"}},
+			units:   []string{},
+			printed: []string{},
+			left:    []string{"main", ast.InstanceName("len_b_c"), ast.InstanceName(generated("len_b", "c"))}},
 		{name: "a_generic_function_under_a_layout_querys_name_beside_a_function", source: `size_of[T]: (x: T, n: u32): u32 = n + u32(1)
 
 size_of_u32: (n: u32): u32 = n + u32(2)
@@ -281,9 +341,13 @@ func TestVerifiedProfileNamesABodyAsTheProgramDoes(t *testing.T) {
 	//
 	// The bodies are two instances of one generic function, and a function
 	// spelled like a layout query beside the instance that has its
-	// spelling, `offset[T]` at `of`: four bodies, four names.
-	const source = `of: type = u32 where value < 1000
-
+	// spelling, `offset[T]` at `of`: four bodies, four names. `of` is a
+	// record, which the native backend takes, and then a refinement, a
+	// value of which it leaves to the C backend with the instance that
+	// takes it (docs/spec/94-assembler.md §9, "A value of a refinement"):
+	// three trusted bodies and two of the C backend's, each under the
+	// name the program gave it.
+	const body = `
 pub held[T]: (n: T, d: u32): u32 {
   zero: u32 = u32(0)
   d / zero
@@ -300,29 +364,44 @@ pub offset_of: (n: u32): u32 {
 }
 
 main: (): i32 {
-  u32(6) == u32(6) ? i32_bits_u32(u32(6) - u32(6)) | i32_bits_u32(held(u32(1), u32(2)) + held(u64(1), u32(2)) + offset(of(u32(1)), u32(2)) + offset_of(u32(1)))
+  u32(6) == u32(6) ? i32_bits_u32(u32(6) - u32(6)) | i32_bits_u32(held(u32(1), u32(2)) + held(u64(1), u32(2)) + offset(OF, u32(2)) + offset_of(u32(1)))
 }
 `
 	generated := modules.Specialization("offset", []string{"of"})
-	for _, arch := range []string{target.ArchArm64, target.ArchRiscv64} {
-		tgt := target.Target{OS: target.OSFreestanding, Arch: arch}
-		_, err := New().WithSource("verified.oak", source).WithTarget(tgt).WithVerifiedProfile().EmitExecutable().Get()
-		if err == nil {
-			t.Fatalf("%s: four trusted bodies linked under the verified profile", tgt)
-		}
-		for _, want := range []string{
-			"verified profile: 5 bodies are not proven",
+	programs := []struct {
+		name, source string
+		want         []string
+	}{
+		{"a record", "of: type = struct { v: u32 }\n" + strings.Replace(body, "OF", "of { v: u32(1) }", 1), []string{
+			"verified profile: 4 bodies are not proven",
 			"trusted: every path traps (4): " + generated + ", held_u32, held_u64, offset_of",
-			// main constructs the refinement, which the native backend
-			// leaves to the C backend.
-			"left to the C backend: a call to of (1): main",
-		} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s: refusal lacks %q:\n%s", tgt, want, err)
+		}},
+		{"a refinement", "of: type = u32 where value < 1000\n" + strings.Replace(body, "OF", "of(u32(1))", 1), []string{
+			"verified profile: 5 bodies are not proven",
+			"trusted: every path traps (3): held_u32, held_u64, offset_of",
+			// The instance and main are the C backend's, the instance for
+			// the value and main for it or for its call of the instance,
+			// as the lane words it.
+			"left to the C backend: a value of the refinement of (",
+			generated,
+			"main",
+		}},
+	}
+	for _, program := range programs {
+		for _, arch := range []string{target.ArchArm64, target.ArchRiscv64} {
+			tgt := target.Target{OS: target.OSFreestanding, Arch: arch}
+			_, err := New().WithSource("verified.oak", program.source).WithTarget(tgt).WithVerifiedProfile().EmitExecutable().Get()
+			if err == nil {
+				t.Fatalf("%s, %s: bodies that are not proven linked under the verified profile", program.name, tgt)
 			}
-		}
-		if internalName(err.Error()) {
-			t.Errorf("%s: the refusal shows an internal name:\n%s", tgt, err)
+			for _, want := range program.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%s, %s: refusal lacks %q:\n%s", program.name, tgt, want, err)
+				}
+			}
+			if internalName(err.Error()) {
+				t.Errorf("%s, %s: the refusal shows an internal name:\n%s", program.name, tgt, err)
+			}
 		}
 	}
 }

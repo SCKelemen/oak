@@ -8797,6 +8797,145 @@ native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
+**The type of a conditional's arms (2026-12-04).** The arms of a
+conditional widen into its type (`20-types.md` §11.1): `c ? n | x` with
+an `i32` `n` and an `i64` `x` is an `i64`. In value position the lane
+read a conditional at its first arm's type (`typeOf`), lowered every arm
+at that type and widened the result: the wider arm was cut to the first
+arm's width and what was left extended, so `4294967294` came out as `-2`.
+A function whose body is such a conditional returns each arm on its own
+path and was right; the expansion of a call with literal arguments, and a
+local declared with the conditional, were not. Where the verifier reads
+the unit the build was refused ("asm yields 7, Oak yields 42"); in a unit
+that is trusted the wrong value was built. The type is now the one every
+arm widens into (`joinArmTypes`): a literal arm takes the type of the
+arms beside it, an arm without a type of its own has no say, and arms
+neither of which widens into the other leave the function to the C
+backend. Both lanes share the reading. Pinned:
+`compiler/e2e_native_conditional_arm_width_test.go` (every pair of
+widths, both orders, a caller the verifier reads and one that is
+trusted).
+
+**A refinement named like a primitive (2026-12-04).** A refinement may
+carry a primitive's name (`u8: type = u32 where value > 5`); in a type
+position the name is still the primitive, and the call `u8(x)` is the
+refinement's construction, which the checker marks
+(`ast.CallRefinement`). The lowering of a theorem took the construction
+by its guard and so had its value, but gave the call the width of its
+spelling where a context asked for the operand's own width
+(`operandContract`): `u32(u8(x))` was widened from 8 bits, so `oak prove`
+decided `f(x) < 256` for `f: (x: u32): u32 = u32(u8(x))`, which is false
+at 300, and refuted `f(x) == x`, which holds. A construction now has its
+base's width, signedness, and kind wherever a call is read: its
+contract, whether it is a float, a constant index through it, and, where
+no guard was handed over, the constructor's own case, which refuses it.
+The Go serializer of the lowering written in Oak (`asm/syntax.go`)
+leaves a theorem with a construction to the Go lowering, as it does one
+under any other name. No call is read by its spelling once the checker
+has marked it: a constant index through a construction (`t[u8(1)]`,
+whose predicate fails) was read as the constant, and the theorem
+decided where the program traps. The functions of `asm/` that read a
+call or a type by its name are listed with what keeps a refinement from
+each (`asm/call_by_name_sites_test.go`); one that is not listed fails
+the test. On the native lane a refinement under a primitive's name
+left the function to the C backend (`NativePrimitiveRefinement`); one
+under a conversion's name did not, so `u8_trunc_u32: type = u32 where
+value > 5` was lowered as the truncation and its unit proven against an
+Oak body read the same way: 300 came out as 44. The check now takes
+every name the lane reads as a builtin (`nativeBuiltinSpelling`: the
+scalars, the named conversions, the checked arithmetic family, the
+float intrinsics, the atomics, and `len`, `assert`, `span`, `view`,
+`subslice`), and every function of `nativegen/` that starts a lowering
+asks it, the unused entry `Compile` included, which did not
+(`nativegen/call_by_name_sites_test.go` holds both, and the list of the
+lane's functions that read a call by its name). Pinned:
+`compiler/e2e_native_refinement_named_conversion_test.go`,
+`prove/refinement_named_like_a_primitive_test.go`
+(over `u32` and `u16`, beside the same program under another name and,
+over `u16`, the enumeration of every value).
+
+**A value of a refinement (2026-12-04).** A refinement is its base
+(`20-types.md` §12): the C backend passes `S: type = u64 where value <
+4` in one register. Its declaration has the shape of a sum type of one
+variant whose payload is the base, and the lane laid a value of it out
+as one (`adtLayoutOf`): a tag and a payload, sixteen bytes in two
+registers. A unit with a parameter of the type took its next parameter
+from the register after, where the C backend's caller had passed
+nothing: `second: (g: S, x: u64): u64 = x` was proven against a model of
+the same layout and returned what `x2` held. The lane and its callers
+in C agree on no value of the type, so a function that takes, holds, or
+returns one is left to the C backend ("a value of the refinement S"),
+and the verifier reads no refinement as a sum type (`namedType`). The
+verified profile had refused such a program already, its caller being
+the C backend's. The fault needs one side of a call in C, so every
+kind of type the lane places by a rule of its own goes through that
+boundary both ways, as a parameter before another one and as a result
+(`compiler/e2e_native_c_boundary_test.go`): sum types of one variant
+with and without a payload, of bare variants, of payloads of two
+widths; records of one field, of one byte, of two halves, with padding,
+of three words, and nested; an array of two words; `Bool`; the narrow
+integers of both signs; and a refinement. All have the C backend's
+value; the refinement by being left to it. Not in the table: floats and
+records of them, vectors, spans and views, and function values, whose
+functions the lane's marker for "the C backend's" does not reach or
+which have their own tests. Pinned:
+`compiler/e2e_native_refinement_value_test.go`.
+
+**A literal-only operand (2026-12-04).** An operand built from literals
+alone has no type of its own; beside a typed operand it takes that
+operand's (`25-type-inference.md`). For an operator the checker left no
+record for, the lane typed the expression by its left operand
+(`typeOf`), and a bare literal with no context reads `i32`: `q := 7 | x`
+over a `u64` `x` made `q` a 32-bit local, and a value past 32 bits lost
+its upper half; `(0 | ^3)` beside a `u16` was compared signed at 32 bits
+(`operandType`, which took only a bare literal for untyped). The unit
+of the first is trusted, its inferred local being one the verifier does
+not type, so the wrong value was built; the second was refused. The
+lane now reads a literal-only expression as the checker does
+(`literalOnly`, the rule of `typechecker.literalOnlyWalk`): beside a
+typed operand the operator has that operand's type, and a literal-only
+side of a comparison is untyped as a bare literal is. Pinned:
+`compiler/e2e_native_literal_left_operand_test.go` (four operators, a
+literal and a difference of literals on either side, at `u64` and
+`u16`, bound without an annotation, over a conditional, and under a
+comparison; a caller the verifier reads and one that is trusted).
+
+**The result of an expanded helper (2026-12-04).** The lane expands a
+small helper over aggregates in its caller (`aggregateHelper`), the
+callee's body in place of the call. It took every type name that is not
+a scalar it places for a record's, the builtins it does not place among
+them (`u128`, `int`, `uint`), so `pub H: (): u128 = 18446744073709551610`
+was a helper returning an aggregate, and its body stood in `H() > 3`
+without the type the helper gave it: two literals, compared signed at
+32 bits. The caller is trusted, its comparison having no operand the
+verifier types, and the wrong value was built; a helper with a record
+parameter and a literal body made the same comparison, which the
+verifier refused where it read the caller. A builtin's name is not an
+aggregate's (`typechecker.BuiltinTypeName`), and a helper whose result
+the checker types by its context (an expression of literals, or a
+conditional or block of them: `contextTypedResult`) is not expanded:
+the call stays, with the callee's declared type. Pinned:
+`compiler/e2e_native_expanded_helper_result_test.go`.
+
+**A negative constant in a narrow comparison (2026-12-04).** A value of
+a signed type narrower than its register sits there extended by its
+sign: an `i8` -4 is `0xfffffffc`. The AArch64 lane folds a constant
+operand to its bits at the type's width (`constantOperand`: 252), which
+serves as the immediate of a sum or a difference, the result being
+normalized after it, and not of a comparison, which reads the register
+as it is: `cmp w9, #252` against -4 is not equal, so
+`assert((y + (3 - 10)) == (y + (3 - 10)))` at `i8` trapped. The
+verifier refused such a unit ("the machine traps where Oak yields a
+value"); a trusted one would have trapped. A constant that is negative
+at a narrow signed type (`narrowNegative`) is no longer a comparison's
+immediate, in a branch, a value, or a select: it is materialized
+extended, as a literal is (`constant`). The RV64 lane compares
+registers and was right. Pinned:
+`compiler/e2e_native_narrow_signed_compare_test.go` (five spellings of
+the constant at `i8` and `i16`; asserted, as a Bool, and selecting a
+value; three comparisons at a value below, at, and above the constant;
+a caller the verifier reads and one that is trusted).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
