@@ -39,7 +39,10 @@ func canonicalizeBooleans(program *ast.Program, tc *typechecker.TypeChecker) []O
 		return nil
 	}
 	pass := &canonicalBooleanPass{tc: tc, summary: map[string]*canonicalBooleanSummary{}}
-	visitor := &syntaxVisitor{expr: pass.visit}
+	// A template declared in a body is rewritten in its specializations,
+	// as one of the package is: a rewrite of the declaration was counted
+	// for the function around it.
+	visitor := &syntaxVisitor{expr: pass.visit, lowered: true}
 	for _, statement := range program.Statements {
 		pass.function = "<package>"
 		if function, ok := statement.(*ast.FunctionStatement); ok && function.Name != nil {

@@ -1,0 +1,29 @@
+// In Rel[f32, f64] the payload of Swap is an f64, and 0.1 is read back as the
+// f64. Found after the review: the instance was laid out with the argument the
+// declaration's order gives, an f32, which holds another number for 0.1.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/scalar/f32-f64.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[f32, f64]): f64 = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  r: Rel[f32, f64] = .Swap(0.1)
+  get(r) == 0.1 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

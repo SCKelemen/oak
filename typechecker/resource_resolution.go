@@ -862,14 +862,8 @@ func (tc *TypeChecker) resourceTemplateStatesInType(typ Type, sealed map[string]
 		}
 		activeADTs[key] = true
 		defer delete(activeADTs, key)
-		bindings := make(map[string]Type, len(definition.TypeParams))
-		for i, parameter := range definition.TypeParams {
-			if i < len(arguments) {
-				bindings[parameter] = arguments[i]
-			}
-		}
 		for _, variant := range definition.Variants {
-			visit(tc.instantiatedVariantPayload(name, variant, bindings))
+			visit(tc.instantiatedVariantPayload(name, variant, tc.payloadBindings(definition, variant, arguments)))
 		}
 	}
 	visit(typ)

@@ -34,10 +34,14 @@ package codegen
 // which the checker refuses for the declared form as for a literal
 // (OAK-T0401, typechecker/closures.go): nothing reaches here that needs an
 // environment. A generic function declared inside a body is a template and
-// emits nothing; its instances are functions of the program. An extern
-// binding declared inside a body is a function of the unit as well: it has
-// no body, its foreign declaration is written with the unit's, and a call
-// of the name is a call of the C symbol (docs/spec/92-ffi.md section 2.3).
+// emits nothing; its instances are functions of the program, or of the
+// body where the template reads its body. Nothing of the declaration is
+// read (templateOfBody): not its signature, whose types are over its type
+// parameters, and not its body, where a function it declares would be
+// emitted over them. An extern binding declared inside a body is a
+// function of the unit as well: it has no body, its foreign declaration is
+// written with the unit's, and a call of the name is a call of the C
+// symbol (docs/spec/92-ffi.md section 2.3).
 
 import (
 	"fmt"
@@ -45,7 +49,31 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
+	"github.com/SCKelemen/oak/typechecker"
 )
+
+// templateOfBody reports the declaration of a template that a walk of a
+// body meets: a generic function, or a function with an extensible-record
+// parameter (docs/spec/20-types.md section 11.2). The checker has replaced
+// every template of the package by its instances and left this one in its
+// body beside them, so it is the one function statement the emitter reads
+// that no checker typed. Each pass over the program asks this of a function
+// statement inside a body, and reads nothing of one that is a template:
+// its instances are functions of the program, or of the body, and are read
+// as those.
+//
+// Two passes read it. The pass that collects the types written in the
+// program (walkTypePositions) took `[2]T` in the signature of a generic
+// function for an array type of the program, and defined it over a C type
+// `oak_T` that nothing declares: a generic function of a body with an
+// array, a view or a span of its own parameter in its signature stopped
+// every build in the C compiler, with instances and without. The pass that
+// makes functions of the unit of the declarations inside bodies
+// (withLocalFunctions) entered the template's body and made one of a
+// function declared there, whose types are the template's parameters.
+func templateOfBody(fn *ast.FunctionStatement) bool {
+	return typechecker.DeclaresTemplate(fn)
+}
 
 // localFunctionState is what the emitter keeps about the functions declared
 // inside bodies.
@@ -72,28 +100,13 @@ type localFunctionState struct {
 // the backend makes a function of the unit: a function with a body of its
 // own, and an extern binding, whose foreign declaration is written with
 // the unit's (docs/spec/92-ffi.md section 2.3). A template, generic or of
-// an extensible record, is instantiated by the checker.
+// an extensible record, is instantiated by the checker (templateOfBody): a
+// function with an extensible-record parameter is a template of that
+// parameter's type (docs/spec/40-records.md section 15), and declared
+// inside a body it was emitted as it stands, with a parameter of no C
+// type, and the build stopped in the C compiler.
 func emittedLocally(fn *ast.FunctionStatement) bool {
-	return fn != nil && fn.Name != nil && (fn.Body != nil || fn.ExternSymbol != "") && fn.Receiver == nil && len(fn.TypeParams) == 0 && !takesExtensibleRecord(fn)
-}
-
-// takesExtensibleRecord reports whether a function has a parameter whose
-// type is an extensible record, `{ r | name: u32 }`. Such a function is a
-// template of that parameter's type (docs/spec/40-records.md section 15):
-// the checker instantiates it for each record it is called with, as it
-// does a generic function, and the instances are functions of the program.
-// Declared inside a body it was emitted as it stands, with a parameter of
-// no C type, and the build stopped in the C compiler.
-func takesExtensibleRecord(fn *ast.FunctionStatement) bool {
-	for _, parameter := range fn.Parameters {
-		if parameter == nil {
-			continue
-		}
-		if record, isRecord := parameter.Type.(*ast.RecordLiteral); isRecord && record.Extension != nil {
-			return true
-		}
-	}
-	return false
+	return fn != nil && fn.Name != nil && (fn.Body != nil || fn.ExternSymbol != "") && fn.Receiver == nil && !templateOfBody(fn)
 }
 
 var (
@@ -132,7 +145,12 @@ func (cg *CodeGenerator) withLocalFunctions(program *ast.Program) *ast.Program {
 					cg.local.written[&unit] = fn
 					added = append(added, &unit)
 				}
-				if fn.Body != nil {
+				// What a template declares in its body is declared by its
+				// instances, which the checker refuses for it
+				// (OAK-T1007): the emitter made a function of the unit
+				// of a function declared in a template that nothing
+				// instantiates, over the template's type parameters.
+				if fn.Body != nil && !(inside && templateOfBody(fn)) {
 					find(reflect.ValueOf(&fn.Body).Elem(), true)
 				}
 				return

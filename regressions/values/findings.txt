@@ -27,8 +27,10 @@ input of `trunc` (`u128_trunc_f32(0.0)` among them), yields Err for every
 input of `checked`, and does not compile for `saturating` (the emitted C
 names `UINT128_MAX`, which nothing declares). The interpreter, and with
 it the REPL and two modes of `oak prove`, is right below 2^64 and clamps
-at 2^64 - 1 above it. A constant initializer holds a third value: the
-interpreter's, written into the C as a signed literal, so from 2^63 its
-upper half is ones. The lines record what each lane does until the
-decision is made; if the six are refused, the operations leave the table
-and the lines with them.
+at 2^64 - 1 above it. A constant initializer holds the interpreter's
+value: the compiler evaluates the initializer there and writes the result
+as a constant of the type (docs/spec/90-backend.md section 8a). Until
+2026-12-03 it wrote a signed literal, so from 2^63 the upper half was
+ones, a third value, on fifteen lines of `trunc`. The lines record what
+each lane does until the decision is made; if the six are refused, the
+operations leave the table and the lines with them.

@@ -1,0 +1,37 @@
+// A refinement may be named like a builtin type, and `Name(v)` is then its
+// checked construction and no conversion: the value is returned if the
+// predicate holds (docs/spec/20-types.md section 12). A top-level binding
+// holds the value of its initializer, which the compiler evaluates
+// (docs/spec/60-effects-allocation.md section 10a), so the predicate is
+// asked there, of a literal, of a negated literal and of an operator
+// between literals alike. Found while this change was in the gate: the
+// evaluation read a constructor of a fixed-width integer type over one
+// literal by its spelling and wrote it as it stood. The predicate was not
+// asked, and where the checker had not discharged it itself (`i8(-42)`)
+// the checked call went into a static initializer, which the C compiler
+// refused: a program that built before. What a call is, the checker says
+// (docs/spec/90-backend.md section 8a).
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f8-refinement-named-like-a-builtin-inside-its-predicate.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided holds
+// prove: refuted|open fails
+u8: type = u16 where value < 300
+i8: type = i16 where value > -100 && value < 100
+
+stored := u8(257)
+below := i8(-42)
+summed := u8(200 + 57)
+table: [2]u16 = [u8(1), u8(299)]
+
+probe: (): i32 = (stored == 257 ? i32(30) | i32(0)) + (below == -42 ? i32(10) | i32(0)) + (summed == 257 ? i32(1) | i32(0)) + (table[1] == 299 ? i32(1) | i32(0))
+
+holds: theorem () { probe() == 42 }
+
+fails: theorem () { probe() == 7 }
+
+main: (): i32 = probe()

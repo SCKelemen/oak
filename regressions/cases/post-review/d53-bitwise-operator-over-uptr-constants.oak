@@ -1,0 +1,18 @@
+// The width of `uptr` is the target's. The checker records no width for
+// `&`, `|` and `^`, so the value of one over two constants of the type
+// keeps the type's own name, for which the compiled lanes have no
+// constant (docs/spec/90-backend.md section 5b): they refuse the binding
+// (OAK-T0501). Found after the review: `oak vet` accepted the program,
+// and the build stopped in the C compiler (`use of undeclared identifier
+// 'uptr'`). What `uptr` lowers to is not settled.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/first-look/h6.oak
+// frontend: reject OAK-T0501
+first: uptr = 12
+second: uptr = 10
+both: uptr = first & second
+
+main: (): i32 {
+  both == 8 ? 42 | 1
+}

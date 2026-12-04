@@ -5105,13 +5105,24 @@ func (x *pathExecutor) recordBytes(leaves []compositeLeaf, offset, size int64) (
 		if end <= offset || leaf.offset >= offset+size {
 			continue
 		}
-		if leaf.offset < offset || end > offset+size {
-			return nil, false
-		}
 		t := leaf.guarded(x.leafInput(leaf.name, leaf.width), func(name string) *term { return x.leafInput(name, 32) })
-		placed := zeroExtend(t, int(size)*8)
-		if shift := (leaf.offset - offset) * 8; shift > 0 {
-			placed = binaryTerm("shl", placed, constTerm(uint64(shift), int(size)*8))
+		var placed *term
+		switch {
+		case leaf.offset >= offset && end <= offset+size:
+			placed = zeroExtend(t, int(size)*8)
+			if shift := (leaf.offset - offset) * 8; shift > 0 {
+				placed = binaryTerm("shl", placed, constTerm(uint64(shift), int(size)*8))
+			}
+		case leaf.offset <= offset && end >= offset+size && leaf.width%8 == 0:
+			// The range is inside the leaf: its bytes there. A union's
+			// narrow payload is read where a wider one of another variant
+			// stands.
+			if shift := (offset - leaf.offset) * 8; shift > 0 {
+				t = binaryTerm("shr", t, constTerm(uint64(shift), leaf.width))
+			}
+			placed = truncate(t, int(size)*8)
+		default:
+			return nil, false
 		}
 		if value == nil {
 			value = placed
@@ -7740,19 +7751,60 @@ func (x *pathExecutor) unpackFrameAggregate(state *symbolicState, typ *oakType, 
 	})
 }
 
+// leafBytes is what a by-reference record holds where a leaf of width bits
+// stands at offset. The payloads of a union's variants share their bytes,
+// so more than one of the record's leaves may stand there, each under its
+// tags: the bytes are whichever the tags select, as recordBytes reads
+// them. A leaf that holds the whole range gives its bits there; leaves
+// inside the range are placed in it; one the range cuts through, or no
+// leaf that starts at the offset, fails closed.
+func (x *pathExecutor) leafBytes(leaves []compositeLeaf, offset int64, width int) (*term, bool) {
+	size := (int64(width) + 7) / 8
+	var value *term
+	starts := false
+	for _, leaf := range leaves {
+		end := leaf.offset + (int64(leaf.width)+7)/8
+		if end <= offset || leaf.offset >= offset+size {
+			continue
+		}
+		t := leaf.guarded(x.leafInput(leaf.name, leaf.width), func(tag string) *term { return x.leafInput(tag, 32) })
+		var placed *term
+		switch {
+		case leaf.offset == offset && leaf.width == width:
+			placed = t
+		case leaf.offset <= offset && end >= offset+size && leaf.width > width:
+			if shift := (offset - leaf.offset) * 8; shift > 0 {
+				t = binaryTerm("shr", t, constTerm(uint64(shift), leaf.width))
+			}
+			placed = truncate(t, width)
+		case leaf.offset >= offset && end <= offset+size && width%8 == 0:
+			placed = zeroExtend(t, width)
+			if shift := (leaf.offset - offset) * 8; shift > 0 {
+				placed = binaryTerm("shl", placed, constTerm(uint64(shift), width))
+			}
+		default:
+			return nil, false
+		}
+		starts = starts || leaf.offset == offset
+		if value == nil {
+			value = placed
+		} else {
+			value = binaryTerm("or", value, placed)
+		}
+	}
+	return value, value != nil && starts
+}
+
 // aggregateAtOffset builds a callee's aggregate parameter from the leaves
 // of a caller's by-reference record argument at a byte offset inside it:
 // every leaf of the parameter's type, at its relative offset, is the
-// caller's leaf at offset plus that, of the same width, under the caller
-// leaf's union guards. A gap or a width that differs fails closed.
+// caller's bytes at offset plus that (leafBytes): the caller's leaf there
+// under its union guards, or, where the payloads of a union's variants
+// share the offset, whichever the tags select. A gap fails closed.
 func (x *pathExecutor) aggregateAtOffset(lo *oakLowering, param *ast.FunctionParameter, typ *oakType, record compositeArg, offset int64) (*oakValue, string, bool) {
 	relative, reason, ok := x.typeLeaves(param.Type, typ, "", 0)
 	if !ok {
 		return nil, reason, false
-	}
-	byOffset := map[int64]compositeLeaf{}
-	for _, leaf := range record.leaves {
-		byOffset[leaf.offset] = leaf
 	}
 	byName := map[string]compositeLeaf{}
 	for _, leaf := range relative {
@@ -7765,12 +7817,12 @@ func (x *pathExecutor) aggregateAtOffset(lo *oakLowering, param *ast.FunctionPar
 			missing = "a leaf the layout lacks: " + name
 			return nil
 		}
-		owner, present := byOffset[offset+rel.offset]
-		if !present || owner.width != leafType.width {
+		value, held := x.leafBytes(record.leaves, offset+rel.offset, leafType.width)
+		if !held {
 			missing = fmt.Sprintf("no caller leaf of width %d at offset %d", leafType.width, offset+rel.offset)
 			return nil
 		}
-		return owner.guarded(x.leafInput(owner.name, owner.width), func(tag string) *term { return x.leafInput(tag, 32) })
+		return value
 	})
 	if !built {
 		if missing == "" {
@@ -9773,7 +9825,7 @@ func (lo *oakLowering) constantIndexValue(expr ast.Expression) (int64, bool) {
 			}
 		}
 	case *ast.InvocationExpression:
-		if ident, isIdent := e.Function.(*ast.Identifier); isIdent && len(e.Arguments) == 1 {
+		if ident, isIdent := e.Function.(*ast.Identifier); isIdent && len(e.Arguments) == 1 && !lo.refinementCall(e) {
 			switch ident.Value {
 			case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 				return lo.constantIndexValue(e.Arguments[0])
@@ -11031,6 +11083,11 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		if !isIdent || len(e.Arguments) != 1 {
 			return nil, "a call", false
 		}
+		if lo.refinementCall(e) {
+			// One the guards above did not take: it is not a primitive's
+			// constructor, whatever it is called.
+			return nil, fmt.Sprintf("a construction of %s", ident.Value), false
+		}
 		target := ""
 		switch ident.Value {
 		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
@@ -11878,6 +11935,18 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 				// when this call has exactly one scalar argument.
 				return contractBits(callee.ReturnType)
 			}
+			// A construction of a refinement has its base's width, whatever
+			// the refinement is called: `u8: type = u32 where value > 5`
+			// makes `u8(x)` a u32, and read by its spelling the call was 8
+			// bits wide where lower gave it the base's value. The checker
+			// marks the call; one it marks that has no guard here has no
+			// contract.
+			if guard, isGuard := lo.guards[ident.Value]; isGuard && len(e.Arguments) == 1 {
+				return contractBits(guard.Base)
+			}
+			if lo.refinementCall(e) {
+				return 0, false, false
+			}
 			if target, op, _, isConv := typechecker.ConversionParts(ident.Value); isConv {
 				if op == "checked" {
 					return 0, false, false // a Result[target, Overflow] (checkedValue)
@@ -11917,6 +11986,25 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		}
 	}
 	return 0, false, false
+}
+
+// refinementCall reports a construction of a refinement: a call the
+// checker marked as one, or one whose name is among the program's
+// refinements where the decider handed them over (guards). Such a call is
+// never read by its spelling: a refinement may carry a primitive's name.
+func (lo *oakLowering) refinementCall(call *ast.InvocationExpression) bool {
+	if call.CheckedBinding == ast.CallRefinement {
+		return true
+	}
+	ident, isIdent := call.Function.(*ast.Identifier)
+	if !isIdent || lo == nil {
+		return false
+	}
+	if _, isFunction := lo.functions[ident.Value]; isFunction {
+		return false
+	}
+	_, isGuard := lo.guards[ident.Value]
+	return isGuard
 }
 
 // boolConditional recognizes the two-armed Bool match the front end
@@ -14279,6 +14367,9 @@ func (lo *oakLowering) checkedForm(e *ast.InvocationExpression) (name, result st
 		return "", "", false
 	}
 	if _, isFunction := lo.functions[ident.Value]; isFunction {
+		return "", "", false
+	}
+	if lo.refinementCall(e) {
 		return "", "", false
 	}
 	if prim, op, _, isArithmetic := typechecker.ArithmeticParts(ident.Value); isArithmetic && op == "checked" && len(e.Arguments) == 2 {

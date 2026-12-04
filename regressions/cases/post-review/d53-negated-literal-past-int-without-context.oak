@@ -1,0 +1,16 @@
+// A negated literal is one constant, and one that no context gives a type
+// is an `int` (docs/spec/25-type-inference.md section 3a): where `int`
+// has 32 bits, `-4294967295` does not fit and is refused. Found after the
+// review: the checker accepted it, the interpreter and the native lane
+// wrapped the negation in 32 bits, to 1, and the C lane negated a `long`:
+// `oak build` exited with 7 and `oak build --native` with 42, and
+// `oak prove` decided the theorem that the built program contradicted.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f7-negated-literal-past-int-c-differs.oak
+// frontend: reject OAK-T1501
+below: (): Bool = -4294967295 < 0
+
+not_below: theorem () { !below() }
+
+main: (): i32 = below() ? 7 | 42

@@ -244,6 +244,17 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 	// Precompute which type parameters of each generic ADT are actually stored
 	// by value, so phantom parameters (Idx[Node] storing only raw: u32) do not
 	// create false containment edges.
+	//
+	// The answer is asked of an argument's place. A constructor result that
+	// names a parameter at another place than its own gives the payload the
+	// argument of that place (docs/spec/30-adts-patterns.md section 9.4), so
+	// a parameter stored in such a payload makes the argument there stored,
+	// as the layout reads it (VariantArgumentPlaces). The argument at the
+	// parameter's own place stays stored: an instance that excludes the
+	// variant lays its payload out in the declaration's order. Paired by
+	// position alone, `Node: type = struct { next: One[u32, Node] }` with
+	// `Swap: A => One[B, A]` was no cycle, and the zero value of a Node,
+	// which holds a Node, never ended.
 	valueParams := make(map[string][]bool, len(decls))
 	var computeValueParams func(name string, visiting map[string]bool) []bool
 	computeValueParams = func(name string, visiting map[string]bool) []bool {
@@ -266,6 +277,9 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 				paramIdx[tp.Name.Value] = i
 			}
 		}
+		// places are the places the variant being walked takes its
+		// parameters' arguments from, nil for the declaration's order.
+		var places []int
 		var walk func(expr ast.Expression)
 		walk = func(expr ast.Expression) {
 			if expr == nil {
@@ -275,6 +289,9 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 			case *ast.Identifier:
 				if idx, ok := paramIdx[e.Value]; ok {
 					used[idx] = true
+					if places != nil {
+						used[places[idx]] = true
+					}
 				}
 			case *ast.RecordLiteral:
 				for _, f := range e.FieldOrder {
@@ -316,8 +333,10 @@ func (tc *TypeChecker) checkRecursiveValueTypes(program *ast.Program) {
 			if v == nil {
 				continue
 			}
+			places = VariantArgumentPlaces(decl, v)
 			walk(v.Literal)
 			walk(v.Payload)
+			places = nil
 		}
 		valueParams[name] = used
 		return used

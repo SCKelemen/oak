@@ -337,6 +337,18 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	if stmt == nil || stmt.Name == nil {
 		return
 	}
+	// A template declared inside a body is checked as its instances, as
+	// one of the package is (docs/spec/20-types.md section 11.2): the
+	// checker replaces a template by its instances and leaves the
+	// declaration of this one in the body beside them, typed by nothing
+	// (typechecker.DeclaresTemplate). Read as it is declared, its
+	// parameters and locals have no types here: `view(&a)` over a local
+	// `[2]T` was refused as a borrow of no owner (OAK-B0000), in a generic
+	// function that builds at package level, and a conflict of borrows in
+	// one that nothing instantiates was the program's.
+	if typechecker.DeclaresTemplate(stmt) {
+		return
+	}
 	// Extern bindings have no Oak body and their c.* signatures carry no
 	// borrowable owners: foreign pointers are opaque (docs/spec/92-ffi.md).
 	if stmt.ExternSymbol != "" {

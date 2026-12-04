@@ -218,7 +218,7 @@ func programUsesAtomics(program *ast.Program) bool {
 		case *ast.IndexAssignmentStatement:
 			return exprUses(s.Target) || exprUses(s.Value)
 		case *ast.FunctionStatement:
-			return exprUses(s.Body)
+			return !templateOfBody(s) && exprUses(s.Body)
 		case *ast.WhileStatement:
 			if exprUses(s.Condition) {
 				return true

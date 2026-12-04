@@ -541,7 +541,7 @@ func scanCalls(program *ast.Program, visit func(library, member string)) {
 				scanStmt(inner)
 			}
 		case *ast.FunctionStatement:
-			if s.ExternSymbol == "" {
+			if s.ExternSymbol == "" && !templateOfBody(s) {
 				scanExpr(s.Body)
 			}
 		}
