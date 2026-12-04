@@ -19,8 +19,11 @@ conventions (github.com/SCKelemen/clix): a long flag takes two dashes,
 `--target linux/riscv64` or `--target=linux/riscv64`, and a few have a
 one-letter short, `-o` for `--output`, `-l`/`-w` for `oak fmt`'s
 `--list`/`--write`, `-v` for `oak test`'s `--verbose`; shorts cluster
-(`-lw`). Flags may stand before or after positional arguments; `--` ends
-them, and everything after it is positional. The Go flag package's
+(`-lw`). A flag that takes a value says what it takes in the help of its
+command, after its name: `--metal <file>`, `--target <os/arch>`, `--runs
+<n>`; a flag that shows nothing there is a switch, and a word after it is
+not its value (section 1c). Flags may stand before or after positional
+arguments; `--` ends them, and everything after it is positional. The Go flag package's
 single-dash long spelling (`-target`) is retired: it is a usage error that
 names the two-dash spelling. Every command answers `-h`/`--help` and `oak
 help <command>` with its usage and flags, a group such as `oak mod` shows
@@ -85,7 +88,8 @@ offline unless this chapter says otherwise; external programs (the C
 compiler, Lean) are invoked with fixed argument lists and never through a
 shell. A command writes to the paths it names, the module cache, and the
 cache root and proof-cache directory (section 3); the runner for Metal
-kernels is kept under the user cache directory (`56-kernels.md` §9).
+kernels is kept under the user cache directory (`56-kernels.md` §9). It
+writes none of those paths over a file it read (section 1b).
 Anything else is scratch: a file or directory created under a fresh name,
 in the system temporary directory unless this chapter places it elsewhere,
 and removed before the command exits (a file that a debugging variable
@@ -281,6 +285,169 @@ an error in the program: exit status 1`. `oak test` fails the case with the
 report, and gives a sanitized case ten times the default timeout, at least
 20 seconds, unless `--timeout` is set.
 
+### 1b. A command does not write over what it read
+
+A command writes the paths it is asked to write, and never one of the
+files it read. Before it writes, replaces or removes a path, it asks one
+function, `Inputs.Check` of `internal/outpath`, whether the path is one
+of its inputs:
+
+- the sources and the assembler units of the packages it loaded and the
+  manifests it consulted, which the loader tells it of as it reads them;
+- the objects and archives that those manifests link (`83-modules.md`
+  4.6);
+- a file it was given alone, whatever the file is called;
+- a file that another flag names and the command reads: the snapshot of
+  `oak mod pack --previous`, and the module, the configuration and the
+  mapping file of `oak protocol --conform`.
+
+The answer is about the file and not about its name. A path is an input
+when it names the same file by any spelling: `p.oak`, `./p.oak`,
+`d/../p.oak`, the absolute path, `P.OAK` on a volume that ignores case, a
+symbolic link to the file and a hard link to it. A path that is a
+directory is refused when an input lies under it, by any spelling of the
+directory. A path at which nothing is replaces nothing.
+
+The path that is asked about is the path that is written, however the
+command came by it:
+
+| How the path is named | The paths |
+|---|---|
+| A flag names it. | `oak build -o`, `--header`, `--lean`, `--metal`; `oak protocol -o`, `--cfg`; `oak prove --lean`, in every mode of `--solver`; the trace file of `oak prove --explore --replay-trace`; `oak mod pack -o`. |
+| No flag names it. | What `oak build` names after the package when `-o` is absent (`prog`, `prog.c`, `prog.o`, `prog.wasm`, `out.wasm`), which for one file without the `.oak` suffix is the name of the file; the C that `oak file.oak` writes beside the file; the archive that `oak mod pack` names after the module and its version; the executable of `oak install` in `$OAKBIN`. |
+| The command makes it from a flag's value. | The executable of `--link oak -o name.o`, which is written as `name`, and the image of `--link oak-image -o name`, written as `name.elf`; the debug map `<output>.dSYM` that a `--debug` build on macOS removes and writes again; the replay artifact beside a trace file (the trace's name with `.replay.json` for its suffix) and each file of a trace directory; the file `<theorem>.cnf` of each theorem in the directory of `oak prove --cnf`; the four modules in the directory of `oak protocol --out-dir`. |
+| An environment variable names it. | `OAK_SOLVER_DUMP`, a debugging variable of the solver's shell, which appends to its file. It is not one of the variables `oak help environment` lists. |
+| A directive of a session names it. | `:lean <file>` and `:lean check [file]` of `oak repl`: the session's inputs are what its imports made it read. |
+
+A path that is refused is reported as a diagnostic with the code
+`OAK-C0501` (`15-diagnostics.md` §2.1), on one line of standard error. The
+line names the path as it was given and says which input it is, by that
+input's own name where the two differ:
+
+```text
+error[OAK-C0501]: --metal kernels.oak is a source file this command reads; nothing is written
+error[OAK-C0501]: -o alias is the source file p.oak, which this command reads; nothing is written
+error[OAK-C0501]: the default output prog is a source file this command reads; nothing is written
+error[OAK-C0501]: the executable t.oak of -o t.oak.o is a source file this command reads; nothing is written
+error[OAK-C0501]: the debug map ../prog.dSYM of -o ../prog is a directory that holds the manifest oak.mod, which this command reads; nothing is written
+```
+
+The command then writes nothing and removes nothing. A command that
+writes several files (`oak build --header h --lean l -o prog`) asks about
+each of them before it writes the first, once it has read its program,
+and its exit status is the one it has for a path it cannot write: 1, and
+2 from `oak prove`, whose 1 is a verdict. In a session the directive
+fails as any other input does. A build that the cache serves is held to
+what the recorded build read, so it is refused as the build that
+compiles is. Two things are narrower than the rule. The default name of a
+package that only a pattern reached is asked about when the build knows
+that the package is linked and not just checked (section 1), which is
+after a `--header`, `--lean` or `--metal` of the same command has been
+written. And `oak protocol --out-dir d` writes the hand-written module
+into `d` under its own name beside the three it generates: where `d` is
+the directory the module lies in, that file is the module itself, the
+bytes written are the bytes read, and it is not refused.
+
+A link to an input is refused whether the write would follow it or
+replace it. A file that is written in place (the C, the header, the Lean
+and Metal texts, an archive, a trace) follows a symbolic link and a hard
+link, and destroyed the input behind either. An executable is delivered
+by a rename (section 3.1), which replaced the link and left the input:
+that is refused too, so that the answer does not depend on how a command
+happens to write.
+
+What is not asked, because the path cannot be an input or is meant to
+be one:
+
+- `oak fmt -w`, `oak mod edit`, `oak mod tidy -w` and `oak mod vendor`
+  rewrite what they are given, which is what they are for.
+- `oak test --emit-fuzz-harness` creates its file and refuses a path at
+  which anything is; `oak mod init` refuses a directory that has an
+  `oak.mod`; the state of `oak test --campaign` and a replay artifact
+  under `testdata/oak/` are renamed into place under names that hold a
+  digest.
+- The caches (section 3) and scratch (section 1) are written under names
+  the command makes.
+
+**Not settled.** These are as they were, and each is the maintainer's to
+decide.
+
+- *An existing file that is no input is replaced without a word* by every
+  path of the table but `--emit-fuzz-harness`: `oak build -o notes.txt`
+  replaces `notes.txt`. Section 3.1 says so for an executable; no chapter
+  says it for the other outputs. `go build` refuses to replace a file that
+  is not an object file; a C compiler replaces it.
+- *A directory at `<output>.dSYM` that holds no input* and is no debug map
+  of an earlier build is removed with what it holds by `oak build --debug`
+  on macOS, before the new map is copied.
+- *`oak prove --cnf f` where `f` is a file* prints the error of the
+  directory on standard output, writes no clauses and exits with the
+  status of the theorems, 0 when all are decided. No chapter says that a
+  command which cannot write what it was asked for fails.
+- *`oak mod pack` carries every regular file of the module's tree*, the
+  archive of an earlier run among them when it lies in the tree, as the
+  default name does. Its inputs here are the manifests and the sources in
+  the archive and the snapshot of `--previous`; a carried file that is
+  neither is replaced as before, since the second `oak mod pack` in a
+  directory would otherwise be refused. That the archive of the second run
+  holds the first is a defect of its own.
+- *Three debugging variables of the native lane's verifier* name a file
+  that is created, appended to or truncated: `OAK_VERIFY_OBLIGATION_DUMP`,
+  `OAK_VERIFY_CONJUNCT_DUMP` and `OAK_VERIFY_CULPRIT_DUMP`. They are not
+  asked about.
+
+Found after the review. `oak build -o p.oak p.oak` replaced the source
+with the executable and `oak build --emit-c -o p.oak p.oak` with the C,
+each with exit status 0 and `Built p.oak -> p.oak`; `oak build --lean
+p.oak .`, `--header` and `--metal` replaced it and then reported the
+syntax of what they had written. `oak build --metal kernels.oak`, with no
+package named, took the file for the path to write and the working
+directory for the package. Of 260 commands that were run with a path set
+to a source of the package, a source of an imported package, the manifest,
+a directory, another file, a new path and six other spellings of the
+source, 121 left an input with other bytes or without the file, 86 of
+them with exit status 0: 77 of `oak build`, 17 of `oak prove`, 14 of `oak
+protocol`, 11 of `oak mod pack` and 2 of the single-file mode. One removed
+the package: `oak build --debug -o ../prog .` in a directory named
+`prog.dSYM`.
+
+### 1c. What a flag takes
+
+The help of a command lists each flag by its names and, for a flag that
+takes a value, by what the value is: `-o, --output <file>`, `--target
+<os/arch>`, `--runs <n>`. A switch shows no such word, and what follows a
+switch on a command line is an argument and not its value: `oak build
+--emit-c out.c` builds the package `out.c`. An argument can be given by
+its name as well, and is listed there with the word the ARGUMENTS section
+has for it: `--dir <dir>`.
+
+The word is part of the flag's declaration: the usage text of a flag that
+takes a value begins with it, `<file> output file: ...`, and the help
+prints it after the names and the rest of the text beside them. A flag of
+one name may take another kind of value in another command (`oak mod edit
+--require <path@version>`, `oak prove --require <mode>`), and each is shown
+as its own command declares it.
+
+The command-line library has no name for a flag's value. A row of its
+help is the flag's names and the usage text; a flag's declaration has no
+field for the word, and the row no hook that is given the flag. What the
+library does have is a style for each column of the row, a function from
+the text of the column to the text that is printed, and one for the usage
+line of the command, which it prints first. `internal/cliapp` installs
+three: the style of the usage line notes which command's help is being
+printed, the style of the names adds the word, and the style of the usage
+text leaves it out. A value name on the flag in the library would make
+the three unnecessary.
+
+`TestEveryFlagThatTakesAValueShowsIt` renders the help of every command
+and fails for a flag that takes a value and declares or shows no word for
+it, for a switch that shows one, and for an argument that is not shown by
+its name; `TestHelpShowsAValueNameEitherWay` holds `oak help build` to
+`oak build --help`.
+
+Found after the review, with section 1b: the help of `oak build` listed
+`--metal`, `--lean` and `-o, --output` as it lists a switch.
+
 ## 2. Module maintenance
 
 | Subcommand | Go counterpart | Chapter |
@@ -349,7 +516,9 @@ delivered. An output path that is absent or a regular file is replaced
 atomically, by a rename from a temporary file beside it that exists for the
 length of the copy (a symbolic link to a regular file is itself replaced),
 so a failed build leaves the previous output and two builds of one output
-never see each other's partial file. An output that is a device or a FIFO is
+never see each other's partial file. An output path that is one of the
+build's inputs is refused before the compile, a link to one included
+(section 1b). An output that is a device or a FIFO is
 written through and never replaced: `-o /dev/null` checks that a program
 compiles, and stores the executable for the next build. A directory is
 refused. The delivered file has the mode the C toolchain gives its own
