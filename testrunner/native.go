@@ -231,15 +231,14 @@ func failureValues(got, want uint64, kind uint64) (gotText, wantText string, wan
 }
 
 func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
-	dir, err := os.MkdirTemp("", "oak-test-*")
+	// The build directory is scratch, and so is everything in it: the
+	// test program and the report file of each case. Recorded where it is
+	// made, it goes with the command even when a signal ends the command
+	// where no function returns to remove it (internal/childproc).
+	dir, remove, err := childproc.MkdirScratch("", "oak-test-*")
 	if err != nil {
 		return nil, err
 	}
-	// The build directory is scratch, and so is everything in it: the
-	// test program and the report file of each case. Recorded, it goes
-	// with the command even when a signal ends the command where no
-	// function returns to remove it (internal/childproc).
-	remove := childproc.Scratch(dir)
 	keep := false
 	defer func() {
 		if !keep {

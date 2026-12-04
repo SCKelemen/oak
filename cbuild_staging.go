@@ -43,14 +43,14 @@ func compileCWithKey(stdout, stderr, linkNotes io.Writer, tgt target.Target, drv
 	// temporary directory, never beside the output: nothing appears in the
 	// output's directory while the C compiler runs, and nobody who can write
 	// that directory can replace what the cache is stored from.
-	stage, err := os.MkdirTemp("", "oak-build-")
+	// Recorded as scratch where it is made: a signal that finds the build
+	// in its own code, between the compile and the end of the delivery,
+	// ends the process without returning from here (internal/childproc).
+	stage, removeStage, err := childproc.MkdirScratch("", "oak-build-")
 	if err != nil {
 		return false, "", err
 	}
-	// Recorded as scratch: a signal that finds the build in its own code,
-	// between the compile and the end of the delivery, ends the process
-	// without returning from here (internal/childproc).
-	defer childproc.Scratch(stage)()
+	defer removeStage()
 	staged := filepath.Join(stage, stagedName(binary))
 	cached, exeKey, err := compileStaged(stdout, stderr, linkNotes, tgt, drv, code, object, inputs, staged)
 	if err != nil {

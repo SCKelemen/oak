@@ -305,6 +305,7 @@ func (s *supervisor) end(sig os.Signal, code int) {
 	for path := range s.scratch {
 		_ = os.RemoveAll(path)
 	}
+	testPoint(PointSwept, "")
 	os.Exit(code)
 }
 
@@ -414,6 +415,86 @@ func (s *supervisor) handles(sig os.Signal) bool {
 // files are removed. It does not return.
 func Exit(code int) {
 	super.end(endSignal, code)
+}
+
+// MkdirScratch makes a new directory for this process's own use, as
+// os.MkdirTemp(dir, pattern) does, records it as Scratch does, and returns
+// its path with the function that removes it, for the caller to defer:
+//
+//	work, remove, err := childproc.MkdirScratch("", "oak-build-")
+//	...
+//	defer remove()
+func MkdirScratch(dir, pattern string) (path string, remove func(), err error) {
+	return super.makeScratch(pattern, func() (string, error) { return os.MkdirTemp(dir, pattern) })
+}
+
+// CreateScratch makes a new file for this process's own use, as
+// os.CreateTemp(dir, pattern) does, records it as Scratch does, and returns
+// the open file with the function that removes it. Closing the file is the
+// caller's.
+func CreateScratch(dir, pattern string) (file *os.File, remove func(), err error) {
+	_, remove, err = super.makeScratch(pattern, func() (string, error) {
+		created, err := os.CreateTemp(dir, pattern)
+		if err != nil {
+			return "", err
+		}
+		file = created
+		return created.Name(), nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return file, remove, nil
+}
+
+// MakeScratch is for a file or a directory that neither os.MkdirTemp nor
+// os.CreateTemp makes as the caller needs it: create makes it and returns
+// its path, which is recorded as Scratch records one. pattern says how
+// create names what it makes, as the pattern of MkdirScratch does.
+func MakeScratch(pattern string, create func() (path string, err error)) (path string, remove func(), err error) {
+	return super.makeScratch(pattern, create)
+}
+
+// makeScratch makes a path with create and records it.
+func (s *supervisor) makeScratch(pattern string, create func() (string, error)) (string, func(), error) {
+	testPoint(PointMaking, pattern)
+	path, err := create()
+	if err != nil {
+		return "", nil, err
+	}
+	testPoint(PointMade, path)
+	testPoint(PointLocking, pattern)
+	return path, Scratch(path), nil
+}
+
+// The points of TestPoint.
+const (
+	// PointMaking is where a scratch path is about to be made; it comes
+	// with the pattern of the path's name.
+	PointMaking = "making"
+	// PointMade is where a scratch path has been made; it comes with the
+	// path.
+	PointMade = "made"
+	// PointLocking is where the supervisor's lock is about to be taken
+	// for a scratch path; it comes with the pattern.
+	PointLocking = "locking"
+	// PointSwept is where the process, ending, has removed the scratch
+	// paths it had recorded and is about to exit.
+	PointSwept = "swept"
+)
+
+// TestPoint is nil in the oak command. The tests of the commands set it in
+// the test binary that stands in for oak, before the command runs, and are
+// then told when the command or the process reaches one of the points
+// above: a test holds a command there, where nothing outside the process
+// could (the root package's scratch_window_cli_test.go).
+var TestPoint func(point, path string)
+
+// testPoint tells a test that set TestPoint where the process is.
+func testPoint(point, path string) {
+	if TestPoint != nil {
+		TestPoint(point, path)
+	}
 }
 
 // Scratch records path, a file or a directory tree this process made for
