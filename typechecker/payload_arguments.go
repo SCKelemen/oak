@@ -149,6 +149,22 @@ func (tc *TypeChecker) payloadArguments(declaration *object.ADTType, variant *ob
 	return moved, true
 }
 
+// payloadBindings binds the parameters of declaration for the payload of
+// variant in the instance at args: each to the argument the payload takes
+// for it (payloadArguments). It is what a reader of the payload
+// substitutes: the walks that look for a resource in a payload, with the
+// layout, look in the payload a value of the instance holds.
+func (tc *TypeChecker) payloadBindings(declaration *object.ADTType, variant *object.ADTVariantDef, args []Type) map[string]Type {
+	taken, _ := tc.payloadArguments(declaration, variant, args)
+	bindings := make(map[string]Type, len(declaration.TypeParams))
+	for i, parameter := range declaration.TypeParams {
+		if i < len(taken) {
+			bindings[parameter] = taken[i]
+		}
+	}
+	return bindings
+}
+
 // MovedPayloadArguments returns the arguments of the instance inst in the
 // order the payload of its variant takes them, and reports whether that
 // order is another than the declaration's. A stage that writes the

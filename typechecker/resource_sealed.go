@@ -67,14 +67,8 @@ func (a *typedResourceAnalysis) sealedValueTypes(typ Type) map[string]string {
 		}
 		adts[t.String()] = true
 		def := a.tc.adtTypes[name]
-		bindings := make(map[string]Type, len(args))
-		for i, parameter := range def.TypeParams {
-			if i < len(args) {
-				bindings[parameter] = args[i]
-			}
-		}
 		for _, variant := range def.Variants {
-			visit(a.tc.instantiatedVariantPayload(name, variant, bindings))
+			visit(a.tc.instantiatedVariantPayload(name, variant, a.tc.payloadBindings(def, variant, args)))
 		}
 	}
 	visit(typ)

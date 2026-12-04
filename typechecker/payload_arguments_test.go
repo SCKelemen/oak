@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/ast"
 )
 
 // TestResultArgumentPlaces holds the rule to its statement: a parameter
@@ -297,6 +299,53 @@ Plain[A, B]: type =
 			if !reflect.DeepEqual(codes, want) {
 				t.Errorf("%s (compiled lanes %v): %s gives %v, want %v: %v", c.name, compiledLanes, c.declaration, codes, want, tc.Errors())
 			}
+		}
+	}
+}
+
+// TestResourcePathsOfAMovedPayload: a resource held in the payload of a
+// variant is the path root.$Variant (docs/spec/50-borrowing.md section 9),
+// and the payload is the one a value of the instance holds. With
+// `Swap: A => One[B, A]`, a One[u32, H] holds an H and a One[H, u32] holds
+// none: the walk bound the parameters in the declaration's order and
+// found the resource in the instance that has none.
+func TestResourcePathsOfAMovedPayload(t *testing.T) {
+	tc, _ := checkIndexedSourceOf(t, `
+H: type = struct { fd: u32 }
+
+One[A, B]: type =
+  | Swap: A => One[B, A]
+  | Nothing
+
+Plain[A, B]: type =
+  | Left: A
+  | Right: B
+`, `
+use: (a: One[u32, H], b: One[H, u32], c: Plain[H, u32], d: Plain[u32, H]): i32 = 0
+main: (): i32 = 0
+`, false)
+	if errors := tc.Errors(); len(errors) != 0 {
+		t.Fatalf("the program was rejected: %v", errors)
+	}
+	resources := map[string]bool{"H": true}
+	h := tc.resolveInPackageScope(&ast.Identifier{Value: "H"})
+	u32 := tc.resolveInPackageScope(&ast.Identifier{Value: "u32"})
+	for _, c := range []struct {
+		instance  *GenericType
+		variant   string
+		paths     []string
+		payloadIs Type
+	}{
+		{&GenericType{Name: "One", TypeArgs: []Type{u32, h}}, "Swap", []string{"r.$Swap"}, h},
+		{&GenericType{Name: "One", TypeArgs: []Type{h, u32}}, "Swap", nil, u32},
+		{&GenericType{Name: "Plain", TypeArgs: []Type{h, u32}}, "Left", []string{"r.$Left"}, h},
+		{&GenericType{Name: "Plain", TypeArgs: []Type{u32, h}}, "Left", []string{"r.$Right"}, u32},
+	} {
+		if got := tc.resourcePathsOf("r", c.instance, resources); !reflect.DeepEqual(got, c.paths) {
+			t.Errorf("the resource paths of %s are %v, want %v", c.instance, got, c.paths)
+		}
+		if got := tc.payloadTypeOfVariant(c.instance, c.variant); got == nil || !latticeAtomIdentical(got, c.payloadIs) {
+			t.Errorf("the payload of %s in %s is %v, want %v", c.variant, c.instance, got, c.payloadIs)
 		}
 	}
 }
