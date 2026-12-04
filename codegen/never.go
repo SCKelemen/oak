@@ -85,11 +85,24 @@ func (cg *CodeGenerator) neverFlow(expr ast.Expression, tc *typechecker.TypeChec
 }
 
 // emitNeverFlow writes an expression of type never that stands where a
-// value of the type spelled by into is expected.
-func (cg *CodeGenerator) emitNeverFlow(expr, into ast.Expression, tc *typechecker.TypeChecker) {
+// value of another type is expected, and reports whether expr was one.
+// Inside the form the expression is written as it is, by the emitter that
+// called this: neverAsWritten says which expression that is.
+func (cg *CodeGenerator) emitNeverFlow(expr ast.Expression, tc *typechecker.TypeChecker) bool {
+	if cg.neverAsWritten != nil && cg.neverAsWritten == expr {
+		cg.neverAsWritten = nil
+		return false
+	}
+	into, flows := cg.neverFlow(expr, tc)
+	if !flows {
+		return false
+	}
 	cg.output.WriteString("( (void)( ")
-	cg.emitExpressionAsWritten(expr, tc)
+	cg.neverAsWritten = expr
+	cg.emitExpressionFragment(expr, tc)
+	cg.neverAsWritten = nil
 	cg.output.WriteString(" ), " + neverTrap + ", (" + cg.cTypeNameOf(into) + "){0} )")
+	return true
 }
 
 // cTypeNameOf is the C type name of a type written as type syntax: for a

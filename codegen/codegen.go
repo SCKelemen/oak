@@ -237,6 +237,9 @@ type CodeGenerator struct {
 	neverCarrierNamed   bool
 	neverCarrierWritten bool
 	neverCarrierOffset  int
+	// neverAsWritten is the expression of type never that emitNeverFlow
+	// is writing inside its form, as it is written (codegen/never.go).
+	neverAsWritten ast.Expression
 	// local is what the emitter keeps about the functions declared inside
 	// bodies (codegen/local_functions.go).
 	local localFunctionState
@@ -5232,15 +5235,9 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 	// An expression that does not return, where a value is expected, is
 	// written with the trap and the value its position needs
 	// (codegen/never.go).
-	if into, flows := cg.neverFlow(expr, tc); flows {
-		cg.emitNeverFlow(expr, into, tc)
+	if cg.emitNeverFlow(expr, tc) {
 		return
 	}
-	cg.emitExpressionAsWritten(expr, tc)
-}
-
-// emitExpressionAsWritten emits the fragment itself.
-func (cg *CodeGenerator) emitExpressionAsWritten(expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
 		if e.CheckedU128 {
