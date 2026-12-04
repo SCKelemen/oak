@@ -343,10 +343,13 @@ compiles is. Two things are narrower than the rule. The default name of a
 package that only a pattern reached is asked about when the build knows
 that the package is linked and not just checked (section 1), which is
 after a `--header`, `--lean` or `--metal` of the same command has been
-written. And `oak protocol --out-dir d` writes the hand-written module
-into `d` under its own name beside the three it generates: where `d` is
-the directory the module lies in, that file is the module itself, the
-bytes written are the bytes read, and it is not refused.
+written. And `oak protocol --out-dir d` puts the hand-written module into
+`d` under its own name, beside the three modules it generates. Where `d`
+is the directory the module lies in, that file is the module itself: the
+check reads it where it lies and does not write it, since a write of the
+bytes just read from a file truncates the file before it fills it, and
+the report says so (`Door.tla is the module that was given: it is read
+where it lies and was not written`).
 
 A link to an input is refused whether the write would follow it or
 replace it. A file that is written in place (the C, the header, the Lean
@@ -380,17 +383,14 @@ decide.
 - *A directory at `<output>.dSYM` that holds no input* and is no debug map
   of an earlier build is removed with what it holds by `oak build --debug`
   on macOS, before the new map is copied.
-- *`oak prove --cnf f` where `f` is a file* prints the error of the
-  directory on standard output, writes no clauses and exits with the
-  status of the theorems, 0 when all are decided. No chapter says that a
-  command which cannot write what it was asked for fails.
 - *`oak mod pack` carries every regular file of the module's tree*, the
   archive of an earlier run among them when it lies in the tree, as the
   default name does. Its inputs here are the manifests and the sources in
-  the archive and the snapshot of `--previous`; a carried file that is
-  neither is replaced as before, since the second `oak mod pack` in a
-  directory would otherwise be refused. That the archive of the second run
-  holds the first is a defect of its own.
+  the archive and the snapshot of `--previous`. So `oak mod pack -o
+  notes.txt` over a carried file that is no source still replaces it;
+  refusing every carried file would refuse the second `oak mod pack` in a
+  directory. And the archive of that second run holds the first, which is
+  a defect of its own.
 - *Three debugging variables of the native lane's verifier* name a file
   that is created, appended to or truncated: `OAK_VERIFY_OBLIGATION_DUMP`,
   `OAK_VERIFY_CONJUNCT_DUMP` and `OAK_VERIFY_CULPRIT_DUMP`. They are not
