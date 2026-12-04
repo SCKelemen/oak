@@ -648,12 +648,16 @@ parameter (§11.0b).
 Every stage reads the name so: the type the checker gives the position,
 the layout of a record and of a tagged union with such a field or payload
 (`40-records.md` §6), the number `size_of` returns, the bytes the size
-limit of the compiled lanes counts for a type (`90-backend.md` §6b), and
-the member and the layout agreement the C backend emits. The checker's
+limit of the compiled lanes counts for a type (`90-backend.md` §6b), the
+member and the layout agreement the C backend emits, and the type that
+backend gives a name no annotation writes one for: the name a match
+binds to a value of the type (`30-adts-patterns.md`) is a value of the
+builtin, whether the value is a local, a parameter, the result of a
+call, an element, a field or a global. The checker's
 list of the names is the one place that says which names these are
-(`typechecker.BuiltinType`), and a stage that places, counts or spells a
-type by the name it is written with asks it before it looks for a
-declaration of the name. A field annotated `u32` beside
+(`typechecker.BuiltinType`), and a stage that places, counts, classes or
+spells a type by the name it is written with asks it before it looks for
+a declaration of the name. A field annotated `u32` beside
 `u32: type = u64 where value > 5` is four bytes wide, in the model and in
 the emitted struct. A record with a field `held: int` is the same record
 with and without `int: type = i64` beside it: today it is refused either
@@ -664,7 +668,8 @@ is read as.
 
 `internal/builtinnamed` holds this reading with a table: each kind of
 declaration under each such spelling in each position a type is written
-in, written once for the declaration and once for the builtin, each
+in, written once for the declaration and once for the builtin, and in
+each position a match binds a name to a value of the type, each
 beside the same program with the declaration under a name of its own.
 The table holds that the stages agree, and nothing about what the name
 should mean.
