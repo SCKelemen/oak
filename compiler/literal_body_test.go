@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/codegen"
 )
 
 // The body of a function literal is lowered as the same body in a
@@ -491,4 +493,31 @@ func TestALiteralsBodyIsEmittedAsItsTwins(t *testing.T) {
 		}
 	}
 	t.Logf("%d rows of %d bodies in %d holders: %d hold", len(rows), len(literalBodies), len(literalHolders), held)
+}
+
+// An untyped literal, `fn(a) { ... }`, is lifted with the signature the
+// checker gave it, which the backend reads by the literal's node and, for
+// a literal that is not the checker's node, by its token
+// (codegen.signedFunctionLiteral). The literal a backend is handed is the
+// lowering's copy now: it keeps the token, so the signature is found, and
+// the C holds a lifted function and not the name the backend writes for a
+// literal it cannot sign.
+func TestAnUntypedLiteralKeepsItsSignatureWhenItIsLowered(t *testing.T) {
+	source := "apply: (g: (i32) -> i32, v: i32): i32 = g(v)\n" +
+		"main: (): i32 {\n" +
+		"  g := fn(a) {\n    r := a\n    r + 1\n  }\n" +
+		"  h := fn(a) { a + 2 }\n" +
+		"  apply(fn(a) {\n    s := a\n    s - 2\n  }, g(41) + h(0))\n" +
+		"}\n"
+	comp := New().WithFile(filepath.Join(t.TempDir(), "main.oak"), source)
+	code, err := comp.EmitC().Get()
+	if err != nil {
+		t.Fatalf("the program is not emitted: %v", err)
+	}
+	if name := codegen.FailClosedName(code); name != "" {
+		t.Fatalf("the emitted C holds %s", name)
+	}
+	if lifted := len(regexp.MustCompile(`(?m)^[A-Za-z_][^;{}]*\boak_0lit_\d+\([^;{}]*\) \{$`).FindAllString(code, -1)); lifted != 3 {
+		t.Fatalf("the emitted C defines %d lifted literals, want the program's three", lifted)
+	}
 }
