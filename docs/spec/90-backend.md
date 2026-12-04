@@ -1070,6 +1070,12 @@ instance of a generic function (whose positions are its own), in the
 body of a function literal and of a function declared in a body, in an
 arm that the match rules out (`35-pattern-analysis.md` §7.1) and in the
 program that the inliner has expanded, which is the one that is checked.
+Three positions hold a value and give the expression no expected type,
+or not the one the position has in the end, and each records the flow
+where its own check ends: the arm of a match that no position types
+(`x := c ? stop() | p`), with the type the other arms give the match;
+the argument of a method; and the argument of a generic function, with
+its parameter's type under what the whole call binds.
 The passes that run after the check keep each node's position: the
 removal of an identity leaves the operand it keeps as it was, the
 rewrite of a bound operator keeps its operands, and the lowering makes

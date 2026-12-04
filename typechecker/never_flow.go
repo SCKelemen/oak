@@ -25,6 +25,14 @@ import "github.com/SCKelemen/oak/ast"
 // check has made the node again (ast.ExpressionToken; the lowering keeps
 // each node's token, and an instance of a generic function has its own,
 // stamped with the instance's name).
+//
+// Three positions hold a value and hand the expression no expected type,
+// or not the one the position has in the end. Each records the flow where
+// its own check ends: the arm of a match that no position types, with the
+// type the other arms give the match (noteNeverFlowInto, from the match);
+// the argument of a method, which is checked alone; and the argument of a
+// generic function, with its parameter's type under what the whole call
+// binds (noteNeverArgument).
 
 // noteNeverFlow records that an expression whose type is never was checked
 // against an expected type that is another: its position holds a value of
