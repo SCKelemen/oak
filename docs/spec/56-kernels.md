@@ -403,6 +403,25 @@ Oak trap is unreachable; a host that reads them anyway has left the
 language. The C realization traps at the same conditions, on the thread
 that meets them.
 
+**What a failed check leaves.** A check that fails raises the fault word
+and yields zero, and the thread goes on: a failed index reads or stores
+element 0 of its buffer, a window that does not fit is empty (below), a
+value that does not fit 32 bits is 0. An access the checker discharged
+stands under a bound it derived from a length, and every length on the
+device is the buffer's own, or a window's, which is no greater. So no
+access of a faulted thread is past the end of a buffer that has an
+element. A buffer of no elements has no element 0, and the access is
+made all the same, into the buffer the host bound: the host binds, for
+every view and span, an empty one too, a buffer that holds at least one
+element (section 5).
+The device's runner binds sixteen bytes for an empty buffer and hands a
+span back at the length it was given (section 9); until 2026-12-04 it
+handed all sixteen back, and a Launch target with an empty span failed
+with a divergence of the runner's own, `span z has 16 bytes on the
+device, 0 on the host`, for a kernel that is right
+(`docs/notes/library-language-requests-2026-11.md`, D68). The C
+realization makes no such access: it traps at the index.
+
 **A window that does not fit is empty from then on.** Its check raises
 fault 4, and the window it yields begins at the buffer's start and has no
 element: `len(w)` is 0, an index into it fails its own check, as an index
@@ -498,7 +517,10 @@ Compilation.EmitMetal()`'s `Result.Kernels` for tools in Go. The host binds
 each view or span as a buffer of `element` values plus a `uint` length —
 `c.span_of`/`c.mut_span_of` (`92-ffi.md` section 2.5) are the Oak side of
 that boundary — scalars as single-value buffers, and a zeroed `uint` for
-the fault word; dispatches `grid` threads; checks the fault word.
+the fault word; dispatches `grid` threads; checks the fault word. A view
+or a span of no elements is bound as a buffer that holds at least one
+element and a length of zero: a trapping access is made at element 0
+(section 3).
 
 **The host asks for a kernel by its name.** A kernel's function carries
 `[[host_name("relu")]]` (Metal Shading Language Specification, §5.1.10),
@@ -920,8 +942,9 @@ writes the spans and the fault word back:
   `threadgroup` for a group kernel (§7) — with one argument per view, span,
   and scalar parameter by name (a record parameter's fields as
   `name.field`, as the descriptor spells them), and returns every span's
-  bytes and the fault word. A nonzero fault word is the trap (§3); the
-  spans of a faulted launch are not a result.
+  bytes, at the length the span was handed, and the fault word. A nonzero
+  fault word is the trap (§3); the spans of a faulted launch are not a
+  result.
 
 `compiler/e2e_kernels_gpu_test.go` runs the chapter's kernels on the
 device and checks them against what the C realization computed in the
