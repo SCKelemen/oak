@@ -51,19 +51,34 @@ func newCoverageNode(typ Type) *coverageNode {
 	}
 }
 
-func cloneCoverageNode(node *coverageNode) *coverageNode {
-	if node == nil {
-		return nil
+// coverageChange is one thing applyCoverage did to a coverage tree: a node
+// it marked full, a literal it recorded in a node, or a constructor it gave
+// a node of its own. A pattern is applied to the tree itself and its
+// changes are kept in a list, so the application of an arm that is not to
+// count (a malformed pattern, an impossible one, a redundant one) is taken
+// back change by change. The tree was copied for every arm instead, and a
+// match of 20,000 arms copied 200 million entries.
+type coverageChange struct {
+	node        *coverageNode
+	literal     string // recorded in node.literals
+	constructor string // given a node in node.constructors
+	full        bool   // node.full was set
+}
+
+// undoCoverage takes back the changes of one application, last first, and
+// leaves the tree as it was before it.
+func undoCoverage(changes []coverageChange) {
+	for i := len(changes) - 1; i >= 0; i-- {
+		change := changes[i]
+		switch {
+		case change.full:
+			change.node.full = false
+		case change.literal != "":
+			delete(change.node.literals, change.literal)
+		default:
+			delete(change.node.constructors, change.constructor)
+		}
 	}
-	clone := newCoverageNode(node.typ)
-	clone.full = node.full
-	for name, child := range node.constructors {
-		clone.constructors[name] = cloneCoverageNode(child)
-	}
-	for literal, covered := range node.literals {
-		clone.literals[literal] = covered
-	}
-	return clone
 }
 
 func (tc *TypeChecker) adtNameForCoverage(typ Type) (string, string, bool) {
@@ -119,12 +134,13 @@ func (tc *TypeChecker) literalMatchesCoverageType(typ Type, expr ast.Expression)
 	}
 }
 
-// applyCoverage applies one pattern to a cloned coverage tree.
+// applyCoverage applies one pattern to a coverage tree and appends what it
+// changed in the tree to changes (undoCoverage).
 // valid=false means ordinary pattern checking owns the diagnostic and no
 // coverage conclusion should be drawn from the malformed pattern.
 // possible=false means the pattern is well-formed but impossible under the
 // scrutinee's current refinement.
-func (tc *TypeChecker) applyCoverage(node *coverageNode, pattern ast.Pattern) (changed, possible, valid bool) {
+func (tc *TypeChecker) applyCoverage(node *coverageNode, pattern ast.Pattern, changes *[]coverageChange) (changed, possible, valid bool) {
 	if node == nil || pattern == nil {
 		return false, true, false
 	}
@@ -135,6 +151,7 @@ func (tc *TypeChecker) applyCoverage(node *coverageNode, pattern ast.Pattern) (c
 	switch p := pattern.(type) {
 	case *ast.WildcardPattern, *ast.BindingPattern:
 		node.full = true
+		*changes = append(*changes, coverageChange{node: node, full: true})
 		return true, true, true
 
 	case *ast.LiteralPattern:
@@ -152,6 +169,7 @@ func (tc *TypeChecker) applyCoverage(node *coverageNode, pattern ast.Pattern) (c
 			return false, true, true
 		}
 		node.literals[key] = true
+		*changes = append(*changes, coverageChange{node: node, literal: key})
 		return true, true, true
 
 	case *ast.VariantPattern:
@@ -186,15 +204,17 @@ func (tc *TypeChecker) applyCoverage(node *coverageNode, pattern ast.Pattern) (c
 			}
 			child = newCoverageNode(payloadType)
 			node.constructors[variant.Name] = child
+			*changes = append(*changes, coverageChange{node: node, constructor: variant.Name})
 		}
 		if !hasPayload {
 			if child.full {
 				return false, true, true
 			}
 			child.full = true
+			*changes = append(*changes, coverageChange{node: child, full: true})
 			return true, true, true
 		}
-		return tc.applyCoverage(child, p.Payload)
+		return tc.applyCoverage(child, p.Payload, changes)
 	default:
 		return false, true, false
 	}
@@ -351,9 +371,10 @@ func (tc *TypeChecker) analyzeMatch(expr *ast.MatchExpression, scrutineeType Typ
 		subject = ident.Value
 	}
 
+	var changes []coverageChange
 	for i, arm := range expr.Arms {
-		candidate := cloneCoverageNode(coverage)
-		changed, possible, valid := tc.applyCoverage(candidate, arm.Pattern)
+		changes = changes[:0]
+		changed, possible, valid := tc.applyCoverage(coverage, arm.Pattern, &changes)
 		state := MatchArmAnalysis{
 			Reachable:   true,
 			Refinements: tc.constructorRefinement(subject, arm.Pattern, scrutineeType),
@@ -375,8 +396,10 @@ func (tc *TypeChecker) analyzeMatch(expr *ast.MatchExpression, scrutineeType Typ
 			state.Reachable = false
 			state.Redundant = true
 			state.Reason = "earlier arms already cover every value matched by this pattern"
-		default:
-			coverage = candidate
+		}
+		if !valid || !possible || !changed {
+			// The arm does not count: the tree is as it was before it.
+			undoCoverage(changes)
 		}
 		analysis.Arms[i] = state
 	}

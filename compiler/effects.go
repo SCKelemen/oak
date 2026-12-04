@@ -20,6 +20,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/stats"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
@@ -103,6 +104,81 @@ type effectBinding struct {
 	// of an enclosing binding or of a function of the program.
 	pattern bool
 	outer   *effectBinding
+	// far is what a long walk from this binding found for a name: the
+	// binding of it, or nil where nothing binds it (lookup).
+	far map[string]*effectBinding
+	// names is the names bound by this binding and every binding made
+	// around it or under one around it: one set for all the bindings that
+	// share an outermost one.
+	names map[string]bool
+}
+
+// bind puts a binding of name inside b, which may be no binding at all.
+func (b *effectBinding) bind(name string, row effectSet, pattern bool) *effectBinding {
+	inner := &effectBinding{name: name, row: row, pattern: pattern, outer: b}
+	if b != nil {
+		inner.names = b.names
+	} else {
+		inner.names = make(map[string]bool)
+	}
+	inner.names[name] = true
+	return inner
+}
+
+// farEffectBinding is the number of bindings a lookup passes before what
+// it finds is kept in the binding it started from, and
+// countedEffectBinding the number it passes before they are counted
+// (internal/stats: scope-steps).
+const (
+	farEffectBinding     = 32
+	countedEffectBinding = 8
+)
+
+// lookup finds the nearest binding of name from b outward, or nil. The
+// binders of a row of matches, one in the arm of another, are a chain as
+// long as the row (docs/spec/10-syntax.md section 15), and every
+// identifier at its end walked it: the square of the row for the body.
+// Most identifiers name no function value and no binder, and a name that
+// no binding has (names) is bound nowhere, without a walk. For the rest, a
+// binding and what is around it never change once made, so what a walk
+// found from a binding is what every later walk from it finds: a walk
+// that passed more than farEffectBinding bindings leaves its answer where
+// it started, and a walk that comes to such a binding ends there.
+func (b *effectBinding) lookup(name string) *effectBinding {
+	if b == nil || !b.names[name] {
+		return nil
+	}
+	steps := 0
+	for cur := b; cur != nil; cur = cur.outer {
+		if cur.name == name {
+			b.keep(name, cur, steps)
+			return cur
+		}
+		if cur.far != nil {
+			if found, kept := cur.far[name]; kept {
+				b.keep(name, found, steps)
+				return found
+			}
+		}
+		steps++
+	}
+	b.keep(name, nil, steps)
+	return nil
+}
+
+// keep records what a walk of steps bindings from b found for name.
+func (b *effectBinding) keep(name string, found *effectBinding, steps int) {
+	if steps <= countedEffectBinding {
+		return
+	}
+	stats.ScopeSteps.Add(uint64(steps))
+	if steps <= farEffectBinding {
+		return
+	}
+	if b.far == nil {
+		b.far = make(map[string]*effectBinding)
+	}
+	b.far[name] = found
 }
 
 // isFunctionType reports whether a checked type is a function value's: an
@@ -148,7 +224,7 @@ func globalEffectBindings(program *ast.Program, tc *typechecker.TypeChecker) *ef
 	for _, stmt := range program.Statements {
 		if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Name != nil && bindsFunctionValue(decl, tc) {
 			row, _ := rowOf(decl.Type)
-			globals = &effectBinding{name: decl.Name.Value, row: row, outer: globals}
+			globals = globals.bind(decl.Name.Value, row, false)
 		}
 	}
 	return globals
@@ -787,7 +863,7 @@ func effectParameters(scope *effectBinding, params []*ast.FunctionParameter, row
 		if rows {
 			row, _ = rowOf(p.Type)
 		}
-		scope = &effectBinding{name: p.Name.Value, row: row, outer: scope}
+		scope = scope.bind(p.Name.Value, row, false)
 	}
 	return scope
 }
@@ -812,7 +888,7 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 				inner := effectParameters(scope, n.Parameters, true)
 				if len(n.Parameters) == 0 {
 					for _, arg := range n.Arguments {
-						inner = &effectBinding{name: arg.Value, outer: inner}
+						inner = inner.bind(arg.Value, nil, false)
 					}
 				}
 				walk(reflect.ValueOf(n.Body), inner)
@@ -825,7 +901,7 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 				if n.Name == nil {
 					return true
 				}
-				scope = &effectBinding{name: n.Name.Value, outer: scope}
+				scope = scope.bind(n.Name.Value, nil, false)
 				if typechecker.DeclaresTemplate(n) {
 					// A template is not read: no body runs it as it is
 					// declared (templateOfBody). Its name stays bound, so
@@ -840,7 +916,7 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 				inner := scope
 				walkSyntax(reflect.ValueOf(n.Pattern), func(node any) bool {
 					if binder, ok := node.(*ast.BindingPattern); ok && binder.Name != nil {
-						inner = &effectBinding{name: binder.Name.Value, pattern: true, outer: inner}
+						inner = inner.bind(binder.Name.Value, nil, true)
 					}
 					return true
 				})
@@ -853,14 +929,11 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 				if bindsFunctionValue(n, tc) {
 					walk(reflect.ValueOf(n.Value), scope)
 					row, _ := rowOf(n.Type)
-					scope = &effectBinding{name: n.Name.Value, row: row, outer: scope}
+					scope = scope.bind(n.Name.Value, row, false)
 					return false
 				}
 			case *ast.Identifier:
-				for b := scope; b != nil; b = b.outer {
-					if b.name != n.Value {
-						continue
-					}
+				if b := scope.lookup(n.Value); b != nil {
 					// A pattern binder hides whatever else has its name. It
 					// is no function value only where the checker typed
 					// this use as something else; a use the checker did
@@ -874,7 +947,6 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 						uses = make(map[*ast.Identifier]effectSet)
 					}
 					uses[n] = b.row
-					break
 				}
 			}
 			return true

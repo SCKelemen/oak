@@ -24,7 +24,7 @@ private theorem eq_test (r : Ordering) : (r == .Equal) = decide (r = .Equal) := 
 
 attribute [local simp] eq_test
 
-private abbrev byLoop := oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1
+private abbrev byLoop := oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder.loop1
 
 -- Read the answer from each loop's returned state, exactly as its public caller does.
 private def atIndex (a b : Array UInt32) (i : UInt32) (fuel : Nat) : Option Ordering :=
@@ -66,7 +66,7 @@ private theorem scans (a b : Array UInt32) (ha : a.size < 2^32) (hb : b.size < 2
   induction fuel generalizing i with
   | zero => omega
   | succ f ih =>
-    rw [matching_prefix_len_u32.loop1, byLoop, oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1,
+    rw [matching_prefix_len_u32.loop1, byLoop, oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder.loop1,
       tail_step]
     by_cases la : i.toNat < a.size <;> by_cases lb : i.toNat < b.size
     · have ra : i < a.size.toUInt32 := UInt32.lt_iff_toNat_lt.mpr (by omega)
@@ -87,11 +87,11 @@ private theorem scans (a b : Array UInt32) (ha : a.size < 2^32) (hb : b.size < 2
         | succ f =>
           by_cases lt : a[i.toNat] < b[i.toNat]
           · simp [eq, lt, Std.compare_eq_lt.mpr lt, fromLeanOrder,
-              oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1,
+              oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder.loop1,
               atIndex, atResult, ra, rb, Array.getD_eq_getD_getElem?, la, lb]
           · have gt := UInt32.lt_of_le_of_ne (by simpa [UInt32.le_iff_toNat_le, UInt32.lt_iff_toNat_lt] using lt) (Ne.symm eq)
             simp [eq, lt, Std.compare_eq_gt.mpr gt, fromLeanOrder,
-              oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1,
+              oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder.loop1,
               atIndex, atResult, ra, rb, Array.getD_eq_getD_getElem?, la, lb]
     · have endB : b.size = i.toNat := by omega
       have lt : b.size.toUInt32 < a.size.toUInt32 := UInt32.lt_iff_toNat_lt.mpr (by omega)
@@ -115,7 +115,7 @@ theorem order_spec (a b : Array UInt32) (fuel : Nat)
     slices_order_by_word a b fuel = some (fromLeanOrder (compare a b)) := by
   have run := scans a b ha hb fuel 0 (by simp) (by simp) (by simpa using hf)
   simpa [order_u32, matching_prefix_len_u32, slices_order_by_word,
-    oak_apply__order_uby_uu32_uu32__compare__length_uorder, atIndex, atResult, byLoop,
+    oak_apply__0spec_uorder_uby_uu32_uu32__compare__length_uorder, atIndex, atResult, byLoop,
     tailOrder, Array.compare_eq_compare_toList, Option.bind_assoc] using run
 
 end Oak.Stdlib.SlicesU32
