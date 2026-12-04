@@ -32,9 +32,12 @@ func TestSessionEvaluatesAtTheHostDataModel(t *testing.T) {
 		t.Fatalf("x + 1 > x at the largest %d-bit int: %+v %v, want false", intBits, outcome, err)
 	}
 	// A binding inferred from a literal past the range is refused: a literal
-	// that no context types is an int, and is held to the range of int
-	// (docs/spec/25-type-inference.md section 3a). The checker accepted it,
-	// and the session stored it wrapped, as the built program did
+	// with no context at all is an int, and the checker reports an error at
+	// the literal when the value does not fit its type
+	// (docs/spec/25-type-inference.md section 3a, OAK-T1501). The checker
+	// did not ask that of a literal it typed int for want of a context; #904
+	// made the session store such a binding wrapped, as the built program
+	// did, and this test held it to that
 	// (docs/notes/library-language-requests-2026-11.md, D53).
 	if _, err := session.Submit(fmt.Sprintf("past := %d", uint64(last)+1)); err == nil || !strings.Contains(err.Error(), "does not fit in type int") {
 		t.Fatalf("past, a binding of %d, must not fit a %d-bit int, got %v", uint64(last)+1, intBits, err)
