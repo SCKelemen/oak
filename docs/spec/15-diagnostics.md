@@ -1240,6 +1240,32 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-04: the body of an arm that a match rules out is checked
+
+An arm that earlier arms cover (`OAK-T0202`), or that the scrutinee's
+refinement makes impossible (`OAK-T0203`), is semantically `never` and
+stays out of the type of its match. Its body is an expression of the
+program all the same, which every lane writes, and the checker left it
+unread (requests note, D60). It is checked as the body of any other arm
+(`35-pattern-analysis.md` §7.1). No code is new and none is renumbered;
+the two warnings stay. Every row but the last is a program that `oak vet`
+accepted, with the warning, and that is refused with the code the same
+body has in an arm that counts.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; the C compiler stopped in every build | `OAK-T1001`, `OAK-T1201`, `OAK-T1103`, `OAK-T0201`, `OAK-M0401` and the other codes of the type checker, in the `typecheck` phase | The body of an arm that is ruled out names what nothing declares, calls a function with the wrong arguments, joins operands no operator takes, holds a match that is not exhaustive or a `try` in a function that does not propagate. |
+| accepted by `oak vet`; the C compiler stopped in every build | `OAK-T0000`, `OAK-T1101`, `OAK-B0111` | In such an arm: a store through a read-only view, a view handed to a parameter that is a span, a buffer handed back twice. The borrow rules that the type checker's own records carry were not applied to a body it had not read. |
+| accepted and built | `OAK-T1101` | The body of such an arm has another type than its match, where C converts one to the other: a `u64` for a `u32`. |
+| accepted by `oak vet`; the C compiler stopped in every build | accepted, built | A well-typed body in such an arm that the checker's records give its form: a member of a library (`arm64.rev32(k)`), the construction of a refinement (`Above(k)`), a call of a generic function. |
+
+An operator in such an arm was written as C's operator. The arm is taken
+where the scrutinee is assigned after an enclosing arm narrowed it, which
+the narrowing does not see, and there a division by zero was undefined
+behavior in the built program (0 at `--opt 0`, 1 at `--opt 1` and `2`, a
+trap natively), where it traps in an arm that counts. It is the checked
+division now, and traps on every lane.
+
 ### 2026-12-04: a template declared in a body is read by no stage
 
 A generic function, and a function with an extensible-record parameter,
