@@ -726,7 +726,7 @@ func factsOfTypeRow(dir string, row calleebinding.TypeRow) typeFacts {
 			}
 		}
 	}
-	if calleebinding.Written(row.Use) {
+	if !row.SameUnderAnotherName() {
 		facts.emitted = "-"
 		return facts
 	}
@@ -762,13 +762,23 @@ func factsOfTypeRow(dir string, row calleebinding.TypeRow) typeFacts {
 // backend. The value is one the builtin's width would cut, or one inside
 // it.
 //
+// A type parameter may be named like a builtin type as well,
+// `same[u8]: (x: u8): u8`: it is its argument at each instance, in an
+// annotation and in a call of the name alike. The table has rows for a
+// generic function and a generic sum type whose parameter is named so,
+// instantiated at a wider type: the parameter and the result, a local
+// annotated with the parameter, an inferred one, the call of the name,
+// the payload, a temporary.
+//
 // The rule: a row `oak vet` refuses is refused by the code generator
 // alike. A row it accepts keeps its value in the interpreter, and the C
 // backend declares the storage with the base of the refinement: the
 // function that holds the value is the one the same program has under a
 // name that is no builtin's, where the two programs are one, and the
 // temporaries, the elements of a list and a binding of the package are
-// declared with the base's C type.
+// declared with the base's C type. An instance of a function or of a sum
+// type whose parameter is named like a builtin type is the instance the
+// program has with the parameter under another name.
 //
 // Before the rule was one place, an inferred local of a refinement named
 // `uint`, `int`, `uptr` or `ptr` was declared at the target's width, and
@@ -839,6 +849,14 @@ func TestAValueIsStoredAsTheCheckerTypedIt(t *testing.T) {
 		if f.interpreted != "1" {
 			fail("the interpreter does not keep the value")
 		}
+		if row.Declared == calleebinding.AsTypeParameter {
+			// A type parameter is its argument at the instance, whatever
+			// it is named.
+			if f.emitted != "same" {
+				fail("the instance is not the one the program has with its type parameter under a name that is no builtin type's")
+			}
+			continue
+		}
 		if row.Declared != calleebinding.AsRefinement {
 			continue
 		}
@@ -861,7 +879,8 @@ func TestAValueIsStoredAsTheCheckerTypedIt(t *testing.T) {
 	if os.Getenv("OAK_CALLEE_BINDING_ROWS") != "" {
 		return
 	}
-	for _, want := range []string{"refused", "refinement inferred-local", "refinement inferred-element", "refinement inlined", "refinement sequenced", "refinement inferred-package"} {
+	for _, want := range []string{"refused", "refinement inferred-local", "refinement inferred-element", "refinement inlined", "refinement sequenced", "refinement inferred-package",
+		"type-parameter parameter", "type-parameter annotated-local", "type-parameter inferred-local", "type-parameter constructor", "type-parameter payload", "type-parameter sequenced"} {
 		if counts[want] < 20 {
 			t.Errorf("%d rows are %q: the table no longer holds this place in numbers", counts[want], want)
 		}

@@ -89,10 +89,14 @@ func TypeNames() []TypeName {
 // BaseCType is the C type the base of the row's declaration is stored as.
 func (t TypeName) BaseCType() string { return t.base }
 
-// The two declarations of the second table.
+// The declarations of the second table: a refinement and a type that is
+// another type, declared under the name, and a type parameter of the
+// name, which is its argument at each instance and no declaration of the
+// package.
 const (
-	AsRefinement = "refinement"
-	AsAlias      = "alias"
+	AsRefinement    = "refinement"
+	AsAlias         = "alias"
+	AsTypeParameter = "type-parameter"
 )
 
 // TypeUses lists the places that hold the value, in the order of the
@@ -132,6 +136,24 @@ func Written(use string) bool {
 	return true
 }
 
+// TypeParameterUses lists the places that hold a value of a type
+// parameter's type at an instance, in the order of the table. The
+// parameter is named like a builtin type and the instance is at a wider
+// type, so each place is one the builtin's width would cut.
+func TypeParameterUses() []string {
+	return []string{"parameter", "annotated-local", "inferred-local", "constructor", "payload", "sequenced"}
+}
+
+// TypeParameterUseDescriptions says what each place is.
+var TypeParameterUseDescriptions = map[string]string{
+	"parameter":       "the parameter and the result of a generic function",
+	"annotated-local": "a local of a generic function annotated with the parameter",
+	"inferred-local":  "a local of a generic function whose type is inferred",
+	"constructor":     "the result of a call of the parameter's name inside a generic function",
+	"payload":         "the payload of a generic sum type",
+	"sequenced":       "an argument of the parameter's type that the backend holds in a temporary",
+}
+
 // TypeRow is one row of the second table.
 type TypeRow struct {
 	Type     TypeName
@@ -154,8 +176,12 @@ func (r TypeRow) ID() string {
 func TypeRows() []TypeRow {
 	var rows []TypeRow
 	for _, typ := range TypeNames() {
-		for _, declared := range []string{AsRefinement, AsAlias} {
-			for _, use := range TypeUses() {
+		for _, declared := range []string{AsRefinement, AsAlias, AsTypeParameter} {
+			uses := TypeUses()
+			if declared == AsTypeParameter {
+				uses = TypeParameterUses()
+			}
+			for _, use := range uses {
 				for _, cut := range []bool{true, false} {
 					if cut && typ.big == "" {
 						continue
@@ -168,10 +194,82 @@ func TypeRows() []TypeRow {
 	return rows
 }
 
+// SameUnderAnotherName reports the rows whose program does not depend on
+// the name: under another name it is the same program, and the function
+// that holds the value is compared with that program's. A type parameter
+// is such a name wherever it stands.
+func (r TypeRow) SameUnderAnotherName() bool {
+	return r.Declared == AsTypeParameter || !Written(r.Use)
+}
+
+// parameterSource is the program of a row whose name is a type parameter:
+// a generic function, or a generic sum type, whose parameter is named so,
+// used at the row's wider type.
+func (r TypeRow) parameterSource(name string) string {
+	t := r.Type
+	numbered := func(text string) string { return strings.ReplaceAll(text, "@", "0") }
+	var top, body []string
+	for _, line := range t.top {
+		top = append(top, numbered(line))
+	}
+	stored, read := numbered(t.small), "false"
+	if r.Cut {
+		stored = numbered(t.big)
+		read = "$V == " + numbered(t.cut)
+	}
+	// The value: a binding of the package, which no fact of a body
+	// bounds, where the value is a literal; the expression itself where
+	// it is made of bindings.
+	value := stored
+	if t.literal || !r.Cut {
+		top = append(top, "seed0: "+t.base+" = "+stored)
+		value = "seed0"
+	}
+	code := func(read0 string) string {
+		return fmt.Sprintf("%s == %s ? 1 | (%s ? 2 | 3)", read0, stored, strings.ReplaceAll(read, "$V", read0))
+	}
+	switch r.Use {
+	case "parameter":
+		top = append(top, "inner0["+name+"]: (p: "+name+"): "+name+" = p")
+		body = []string{"y: " + t.base + " = inner0(" + value + ")", code("y")}
+	case "annotated-local":
+		top = append(top, "inner0["+name+"]: (p: "+name+"): "+name+" {\n  y: "+name+" = p\n  y\n}")
+		body = []string{"y: " + t.base + " = inner0(" + value + ")", code("y")}
+	case "inferred-local":
+		top = append(top, "inner0["+name+"]: (p: "+name+"): "+name+" {\n  y := p\n  y\n}")
+		body = []string{"y: " + t.base + " = inner0(" + value + ")", code("y")}
+	case "constructor":
+		top = append(top, "inner0["+name+"]: (p: "+name+"): "+name+" = "+name+"(p)")
+		body = []string{"y: " + t.base + " = inner0(" + value + ")", code("y")}
+	case "payload":
+		top = append(top, "Maybe0["+name+"]: type = Missing0 | Present0: "+name)
+		body = []string{"s: Maybe0[" + t.base + "] = .Present0(" + value + ")", "s ? .Present0(v) => (" + code("v") + ") | .Missing0 => 3"}
+	case "sequenced":
+		// The second argument is of a type that is not the parameter's
+		// name: inside the function that name is the parameter.
+		counter := "u32"
+		if t.Name == counter {
+			counter = "u16"
+		}
+		top = append(top, "ticks0: "+counter+" = 0",
+			"tick0: (): "+counter+" {\n  ticks0 = ticks0 + 1\n  ticks0\n}",
+			"inner0["+name+"]: (a: "+name+", b: "+counter+"): "+name+" = a")
+		body = []string{"y: " + t.base + " = inner0(" + value + ", tick0())", code("y")}
+	}
+	declarations := append(top,
+		"row0: (): i32 {\n"+indent(body, "  ")+"}",
+		"kept0: theorem () { row0() == 1 }",
+		"cut0: theorem () { row0() == 2 }")
+	return program(declarations, fmt.Sprintf("main: (): i32 = row0() + %d", Alone))
+}
+
 // Source is the row's program with its declaration under name: the row's
 // own, or another to read the same program without the builtin's name.
 // Its main returns Alone plus what the row's function returns.
 func (r TypeRow) Source(name string) string {
+	if r.Declared == AsTypeParameter {
+		return r.parameterSource(name)
+	}
 	t := r.Type
 	stored, read := t.small, "false"
 	if r.Cut {
