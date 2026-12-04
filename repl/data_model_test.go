@@ -31,14 +31,16 @@ func TestSessionEvaluatesAtTheHostDataModel(t *testing.T) {
 	if err != nil || outcome.Value == nil || outcome.Value.Inspect() != "false" {
 		t.Fatalf("x + 1 > x at the largest %d-bit int: %+v %v, want false", intBits, outcome, err)
 	}
-	// A binding inferred from a literal past the range holds an int too: the
-	// checker does not reject it, and the built program stores it wrapped.
-	if _, err := session.Submit(fmt.Sprintf("past := %d", uint64(last)+1)); err != nil {
-		t.Fatal(err)
+	// A binding inferred from a literal past the range is refused: a literal
+	// that no context types is an int, and is held to the range of int
+	// (docs/spec/25-type-inference.md section 3a). The checker accepted it,
+	// and the session stored it wrapped, as the built program did
+	// (docs/notes/library-language-requests-2026-11.md, D53).
+	if _, err := session.Submit(fmt.Sprintf("past := %d", uint64(last)+1)); err == nil || !strings.Contains(err.Error(), "does not fit in type int") {
+		t.Fatalf("past, a binding of %d, must not fit a %d-bit int, got %v", uint64(last)+1, intBits, err)
 	}
-	outcome, err = session.Submit("past")
-	if err != nil || outcome.Value == nil || outcome.Value.Inspect() != fmt.Sprint(-last-1) {
-		t.Fatalf("past, a binding of %d: %+v %v, want %d", uint64(last)+1, outcome, err, -last-1)
+	if _, err := session.Submit("past"); err == nil {
+		t.Fatal("the refused binding left a name behind")
 	}
 	// The literal range is the build's too.
 	if _, err := session.Submit(fmt.Sprintf("fits: int = %d", last)); err != nil {
