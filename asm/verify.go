@@ -14311,6 +14311,9 @@ func (lo *oakLowering) checkedForm(e *ast.InvocationExpression) (name, result st
 	if _, isFunction := lo.functions[ident.Value]; isFunction {
 		return "", "", false
 	}
+	if lo.refinementCall(e) {
+		return "", "", false
+	}
 	if prim, op, _, isArithmetic := typechecker.ArithmeticParts(ident.Value); isArithmetic && op == "checked" && len(e.Arguments) == 2 {
 		return ident.Value, prim, true
 	}

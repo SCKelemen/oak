@@ -8810,10 +8810,14 @@ no guard was handed over, the constructor's own case, which refuses it.
 The Go serializer of the lowering written in Oak (`asm/syntax.go`)
 leaves a theorem with a construction to the Go lowering, as it does one
 under any other name. No call is read by its spelling once the checker
-has marked it. Pinned:
-`prove/refinement_named_like_a_primitive_test.go` (over `u32` and
-`u16`, beside the same program under another name and, over `u16`, the
-enumeration of every value).
+has marked it: a constant index through a construction (`t[u8(1)]`,
+whose predicate fails) was read as the constant, and the theorem
+decided where the program traps. The functions of `asm/` that read a
+call or a type by its name are listed with what keeps a refinement from
+each (`asm/call_by_name_sites_test.go`); one that is not listed fails
+the test. Pinned: `prove/refinement_named_like_a_primitive_test.go`
+(over `u32` and `u16`, beside the same program under another name and,
+over `u16`, the enumeration of every value).
 
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
