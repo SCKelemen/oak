@@ -909,9 +909,10 @@ the type has. `typechecker.ResultArgumentPlaces` is the rule, a function
 of the declaration alone, and every place that writes a payload down
 for an instance asks it: the three that build the declaration
 (`typechecker.MovedPayloadArguments`), the checker when it records the
-instances a payload names (`30-adts-patterns.md` §1a) and when it looks
-into the zero value of storage declared without one, the interpreter
-when it builds that zero value, the API layouts, and `derive`.
+instances a payload names (`30-adts-patterns.md` §1a), when it looks
+into the zero value of storage declared without one and when it looks
+for a resource in a payload, the interpreter when it builds that zero
+value, the API layouts, and `derive`.
 `typechecker/payload_arguments_test.go` holds the rule to the checker's
 equations for every variant of the instances it names, and
 `compiler/indexed_instances_test.go` holds the declaration every stage

@@ -430,7 +430,11 @@ The payload is that type wherever it is written down for an instance:
   the zero of that payload, and the checks of that zero value, a
   refinement it does not satisfy (`OAK-T0602`) and a function type
   (`OAK-T0801`), look in it;
-- in the declaration `derive` writes its functions from.
+- in the declaration `derive` writes its functions from;
+- in the layouts an API snapshot records for a type that holds the
+  instance;
+- in the walks that look for a resource in what a value holds
+  (`50-borrowing.md` §9).
 
 That the representation follows the typing is not a rule of this
 section. The typed program defines the meaning before a backend chooses
