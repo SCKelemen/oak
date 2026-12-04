@@ -515,6 +515,15 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			}
 			continue
 		}
+		// A unit the verifier declined because it could not type the body
+		// is left to the C backend: the lane lowered it at types nothing
+		// checked (asm.UntypedBody).
+		if reason, untyped := asm.UntypedBody(job.proof); untyped {
+			because := "the verifier does not type its body: " + reason
+			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", fn.Name.Value, because)))
+			result.Fallbacks[fn.Name.Value] = because
+			continue
+		}
 		for _, reason := range setAsideReasons(job.report, fn.Name.Value, job.candidate) {
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", "native backend: "+reason))
 		}

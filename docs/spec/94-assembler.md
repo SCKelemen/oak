@@ -9007,6 +9007,28 @@ an integer. The register is left out only where the result is an
 integer's. Pinned: `compiler/e2e_native_float_result_call_test.go`
 (both lanes).
 
+**A body the verifier does not type (2026-12-04).** A unit the verifier
+declines is trusted, with its reason (§5). Among the reasons are those
+that say the verifier could not give an operand of the body a type or a
+width: an inferred local without an unambiguous source primitive type,
+a comparison with no parameter operand, a conditional or block the
+checker types by its context, a float literal outside a float context,
+a negation or an arithmetic operand of unknown type or width, a
+conversion from an operand of unknown width (`asm` `untypedBodyReasons`).
+Such a unit is not like one declined for a call it cannot follow or a
+budget: the lane lowered the body at a type of its own choosing, and
+nothing checked the choice. Three wrong values of the lane stood in
+such units ("A literal-only operand", "The result of an expanded
+helper"). A function whose unit is declined for one of these reasons in
+its own body is left to the C backend (`asm.UntypedBody`), the line
+reading "left to the C backend (the verifier does not type its body:
+…)"; a caller, whose reason is its callee's body, stays the lane's. The
+checker knows the types the verifier lacks; handing them to both the
+lane and the verifier is the repair that gives these functions back.
+Pinned: `asm/untyped_body_test.go` (the list, and that every reason of
+the lowering that speaks of an unknown type or width is in it),
+`compiler/e2e_native_untyped_body_test.go`.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
