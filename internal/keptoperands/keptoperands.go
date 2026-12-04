@@ -17,12 +17,13 @@
 //
 // A row is one operator in one position at one type. Its program states
 // the operator twice: in the subject as the rewrite matches it, and in the
-// twin with the zero, the one or the constant read from a binding of the
-// package, which no rewrite matches and which types its peer as the
-// literal does. The two are one value by the language, so a closed
-// theorem says that they agree, and main returns 42 when they do. Rows are
-// numbered inside a program, so that many rows can share one build
-// (Source).
+// twin with the zero or the one written so that no rewrite matches it and
+// its peer is typed as before: read from a binding of the package where
+// the subject constructs it, and a difference of literals where the
+// subject writes a bare literal. The two are one value by the language,
+// so a closed theorem says that they agree, and main returns 42 when they
+// do. Rows are numbered inside a program, so that many rows can share one
+// build (Source).
 package keptoperands
 
 import (
@@ -261,10 +262,6 @@ type operand struct {
 	// traps says that the operand stops the program for the row's
 	// arguments.
 	traps bool
-	// typ is the type the operand has by itself where that is not the
-	// row's: a bare zero or one beside it takes that type, and so does
-	// the operator.
-	typ func(t scalar) string
 }
 
 func always(format string) func(scalar) (string, bool) {
@@ -306,10 +303,6 @@ func truncated(format string) func(scalar) (string, bool) {
 }
 
 func fixed(text string) func(scalar) string { return func(scalar) string { return text } }
-
-func narrower(t scalar) string { return t.narrow }
-
-func machineSized(t scalar) string { return t.platform }
 
 // integerOperands are the shapes of an integer operand. The first group
 // takes its type from its position, the second has a type of its own, and
@@ -359,15 +352,15 @@ var integerOperands = []operand{
 	{name: "call-with-an-effect", text: always("bump$FN(x)"), params: []string{"x"}, owned: true,
 		top: []string{"c$FN: $T = 0", "bump$FN: (v: $T): $T {\n  c$FN = c$FN + 1\n  v + c$FN\n}"}},
 
-	{name: "narrower-name", text: withNarrow("n"), params: []string{"n"}, typ: narrower},
-	{name: "conditional-of-narrower-names", text: withNarrow("(c ? n | m)"), params: []string{"c", "n", "m"}, typ: narrower},
+	{name: "narrower-name", text: withNarrow("n"), params: []string{"n"}},
+	{name: "conditional-of-narrower-names", text: withNarrow("(c ? n | m)"), params: []string{"c", "n", "m"}},
 	{name: "conditional-narrower-and-name", text: withNarrow("(c ? n | x)"), params: []string{"c", "n", "x"}},
 	{name: "conditional-name-and-narrower", text: withNarrow("(c ? x | n)"), params: []string{"c", "n", "x"}},
 	{name: "refined-name", text: always("s"), params: []string{"s"}, needs: []string{"refined"}},
 	{name: "conditional-of-refined-names", text: always("(c ? s | s)"), params: []string{"c", "s"}, needs: []string{"refined"}},
 	{name: "conditional-refined-and-name", text: always("(c ? s | y)"), params: []string{"c", "s", "y"}, needs: []string{"refined"}},
-	{name: "platform-name", text: withPlatform("i"), params: []string{"i"}, typ: machineSized},
-	{name: "conditional-of-platform-names", text: withPlatform("(c ? i | i)"), params: []string{"c", "i"}, typ: machineSized},
+	{name: "platform-name", text: withPlatform("i"), params: []string{"i"}},
+	{name: "conditional-of-platform-names", text: withPlatform("(c ? i | i)"), params: []string{"c", "i"}},
 }
 
 // form is one way a rule's operator is written.
@@ -773,13 +766,8 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 	// removed operand has: the type it is written at, or the operator's
 	// where it is the construction of a refinement of that type.
 	twinOf := of
-	switch {
-	case s.refinement != "":
+	if s.refinement != "" {
 		twinOf = t.name
-	case s.literal && k.typ != nil:
-		// A bare zero or one beside an operand of another type than the
-		// row's has the operand's type.
-		twinOf = k.typ(t)
 	}
 	removed, twinRemoved := "0", "z_"+twinOf
 	needs := []string{"zero:" + twinOf}
@@ -787,7 +775,17 @@ func integerRow(t scalar, f form, s spelling, of string, p position, k operand) 
 		removed, twinRemoved = "1", "o_"+twinOf
 		needs = []string{"one:" + twinOf}
 	}
-	if !s.literal {
+	switch {
+	case s.literal:
+		// The twin of a bare zero or one is a difference of literals. It
+		// is typed as the literal is, by whatever types the literal, so
+		// the twin is a program wherever the subject is one; and no
+		// identity matches it, since its right operand is no zero.
+		twinRemoved, needs = "(1 - 1)", nil
+		if f.one {
+			twinRemoved = "(2 - 1)"
+		}
+	case !s.literal:
 		removed = of + "(" + removed + ")"
 	}
 	tagged := func(text, tag string) string { return strings.ReplaceAll(text, "$FN", tag) }
