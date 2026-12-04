@@ -115,8 +115,8 @@ func (cg *CodeGenerator) cTypeNameOf(spelled ast.Expression) string {
 }
 
 // neverCarrier is the C type of a binding or a temporary whose own type
-// is never and that no position types: the carrier, written once before
-// the first function when the emitted C names it (emitNeverCarrier).
+// is never and that no position types: the carrier, whose typedef is
+// written with the scalars when the emitted C names it (Generate).
 func (cg *CodeGenerator) neverCarrier() string {
 	cg.neverCarrierNamed = true
 	return "oak_never"
