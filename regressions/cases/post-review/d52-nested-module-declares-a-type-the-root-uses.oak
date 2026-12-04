@@ -1,0 +1,29 @@
+// A nested module exports a type, and the file that declares the module
+// names it as it names the type of any package: `geo.Vec` in a signature,
+// its fields where the type is transparent (docs/spec/83-modules.md
+// sections 3.4 and 3.5). The file imports nothing. Found after the review
+// with the case beside this one: given alone, the file was refused with
+// the fallback code, `undefined variable: geo` and `index expression not
+// supported for type: geo.Vec`.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/a03-module-type-used-by-root.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+module geo {
+  pub Vec: type = struct { x: u32, y: u32 }
+  pub make: (x: u32, y: u32): Vec = Vec { x: x, y: y }
+  pub total: (v: Vec): u32 = v.x + v.y
+}
+
+double: (v: geo.Vec): u32 = (v.x + v.y) * u32(2)
+
+main: (): i32 {
+  v: geo.Vec = geo.make(u32(10), u32(11))
+  i32_bits_u32(geo.total(v) + double(v) - u32(21))
+}
+
+gives: theorem () { main() == i32(42) }

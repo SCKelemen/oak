@@ -1,0 +1,21 @@
+// A literal beside a typed operand has that operand's type
+// (docs/spec/25-type-inference.md section 3a): both sides of this equality
+// are the `u64` 4294967295. Found after the review: `oak vet` accepted the
+// program and every build said `optimizer failed: literal 4294967295 does
+// not fit in type int`. A rewrite that removes identity operators kept
+// the two literals and removed the one and the zero that typed them, and
+// the check of the rewritten program read a comparison of two literals
+// that nothing types.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/left/optimizer-identity/o5-identities-both-sides-equal.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_same
+same: (): Bool = u64(1) * 4294967295 == u64(0) + 4294967295
+
+is_same: theorem () { same() }
+
+main: (): i32 = same() ? 42 | 7

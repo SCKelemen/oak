@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/internal/ice"
@@ -88,10 +87,13 @@ func (s *Server) checkPackage(dir string, overlay map[string]string) (model *com
 	return comp.SemanticModel().Get()
 }
 
-// checkSingleFile compiles one source file on its own, matching `oak vet <file>`
-// (internal/pkgargs.Compilation), behind the same panic-recovery boundary as
+// checkSingleFile compiles one source file as the root package of one file,
+// the compilation `oak vet <file>` makes of it (internal/pkgargs.Compilation,
+// compiler.Compilation.WithFile), behind the same panic-recovery boundary as
 // checkPackage. It is used as a fallback when a flat directory holds unrelated
 // `.oak` files with disagreeing package clauses (such as `stdlib/` or `examples/`).
+// The text is the open document's; the packages the file imports are read
+// with the other open documents overlaid.
 func (s *Server) checkSingleFile(path, text string, overlay map[string]string) (model *compiler.SemanticModel, err error) {
 	outer := ice.Current()
 	defer func() {
@@ -99,33 +101,7 @@ func (s *Server) checkSingleFile(path, text string, overlay map[string]string) (
 			model, err = nil, s.recovered(value, outer)
 		}
 	}()
-	single := compiler.New().WithSource(path, text)
-	if singleFileImportsPackages(single) {
-		return compiler.New().WithSessionSources(filepath.Dir(path), map[string]string{
-			path: text,
-		}).WithOverlay(overlay).SemanticModel().Get()
-	}
-	return single.SemanticModel().Get()
-}
-
-// singleFileImportsPackages reports whether a single-file compilation imports
-// anything beyond the bootstrap modules (std, testing). Mirrors
-// internal/pkgargs.importsPackages so the server and CLI agree on single files.
-func singleFileImportsPackages(single compiler.Compilation) bool {
-	tree, err := single.Parse().Get()
-	if err != nil || tree == nil || tree.Root == nil {
-		return false
-	}
-	for _, stmt := range tree.Root.Statements {
-		imp, ok := stmt.(*ast.ImportStatement)
-		if !ok {
-			continue
-		}
-		if imp.Alias != nil || imp.Path == nil || (imp.Path.Value != "std" && imp.Path.Value != "testing") {
-			return true
-		}
-	}
-	return false
+	return compiler.New().WithFile(path, text).WithOverlay(overlay).SemanticModel().Get()
 }
 
 // dirHasTestFiles reports whether dir contains any `*_test.oak` file on disk

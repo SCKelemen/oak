@@ -1,0 +1,29 @@
+// A complement is total in the type of its operand, and a literal takes
+// that type from the operand beside it (docs/spec/25-type-inference.md
+// section 3a): beside a `u32`, `^4294967295` is 0 and `^0 | 4294967295` is
+// 4294967295. Found after the review: the C backend narrowed C's
+// complement back at `u8` and `u16` and wrote it bare above them, where C
+// complements an `int` or a `long` to a negative number. Beside a literal
+// past C's `int` the comparison was made in a `long`, so both functions
+// gave false in the built program and true on the native lane, and
+// `oak prove` decided both theorems.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f5-complement-of-a-literal-beside-a-u32.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_zero
+// prove: decided is_most
+zero: (): Bool = u32(0) == ^4294967295
+
+most: (): Bool = u32(4294967295) == (^0 | 4294967295)
+
+is_zero: theorem () { zero() }
+
+is_most: theorem () { most() }
+
+main: (): i32 {
+  (zero() ? 40 | 0) + (most() ? 2 | 0)
+}

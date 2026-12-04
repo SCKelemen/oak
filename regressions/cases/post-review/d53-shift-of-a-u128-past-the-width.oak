@@ -1,0 +1,19 @@
+// A `u128` follows every rule of the other widths: a shift by a count
+// reaching 128 traps (docs/spec/20-types.md section 11), so this
+// initializer has no value and the compiled lanes refuse the binding
+// (OAK-T0501, docs/spec/60-effects-allocation.md section 10a). Found after
+// the review: `oak vet` accepted the program and every build refused it.
+// The code generator wrote the operators of a `u128` binding as C, and
+// found the trap only when it evaluated the binding for the initializers
+// after it (`does not fold for later initializers`); every initializer is
+// evaluated before it is written now, and `oak vet` asks the same
+// evaluation (docs/spec/90-backend.md sections 5b and 8a).
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13
+// probe: fixes/probes/batch10/initializer-does-not-fold/first-look/a1.oak
+// frontend: reject OAK-T0501
+big: u128 = u128(1) << (u128(100) + u128(100))
+
+main: (): i32 {
+  big == u128(0) ? 1 | 2
+}

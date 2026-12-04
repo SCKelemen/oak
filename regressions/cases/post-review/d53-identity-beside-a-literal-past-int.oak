@@ -1,0 +1,30 @@
+// A literal beside a typed operand has that operand's type, whatever the
+// range of `int` (docs/spec/25-type-inference.md section 3a): beside a
+// `u64` zero, 4294967295 is a `u64`. Written with the rule that holds a
+// literal without context to the range of `int`: a rewrite that removes
+// identity operators kept such a literal and removed the zero that typed
+// it, so the check of the rewritten program would have read a literal
+// past `int` that nothing types, in a program that every lane builds and
+// runs correctly. The rewrite leaves an identity whose kept operand has
+// its type from the operand it would remove.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/left/optimizer-identity/o2-sum-with-zero-both-sides.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided holds
+sum: (): Bool = (u64(0) + 4294967295) > (u64(0) + 1)
+
+negated: (): Bool = (i64(0) + -5000000000) < (i64(0) + 1)
+
+shifted: (): Bool = (4294967295 << u64(0)) > (u64(0) + 1)
+
+chosen: (c: Bool): Bool = (u64(0) + (c ? 4294967295 | 1)) > (u64(0) + 1)
+
+holds: theorem () { sum() && negated() && shifted() && chosen(true) && !chosen(false) }
+
+main: (): i32 {
+  (sum() ? 20 | 0) + (negated() ? 10 | 0) + (shifted() ? 8 | 0) + (chosen(true) ? 4 | 0)
+}

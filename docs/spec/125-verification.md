@@ -882,8 +882,13 @@ with no type from its context is an `int` (`25-type-inference.md` §3a). In
 the exhaustive rung its arithmetic wraps at that target's `int` width, and
 a binding inferred from it holds an `int` of that width: after
 `x := 2147483647`, `x + 1 > x` is `refuted`, as it is false in the built
-program. The bit-level rungs take fixed-width scalars only, so a body with
-such an integer stays with the exhaustive rung or is `open`.
+program. A literal that the `int` of the target does not hold and that no
+context types is refused where the package is checked (`OAK-T1501`,
+`25-type-inference.md` §3a), so no theorem is asked about `x := 2147483648`
+or `x := c ? 2147483648 | 1`; until 2026-12-03 the checker accepted both,
+every lane that built them stored the binding wrapped, and the rung refuted
+`x > 0` for it. The bit-level rungs take fixed-width scalars only, so a body
+with such an integer stays with the exhaustive rung or is `open`.
 
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
 It uses the Oak solver's theorem stream, variable orders and verdict
@@ -1323,7 +1328,12 @@ therefore check one program, and a theorem in a test file names what a test
 names: the package's private functions, the helpers the test files declare,
 and `import(testing)`. A directory without test files loads through the
 module loader as before. A single file is still checked alone: `oak prove
-x_test.oak` does not see the package the file belongs to.
+x_test.oak` does not see the package the file belongs to. It is the root
+package of that one file, loaded as `oak build` and `oak vet` load it
+(`115-tooling.md` §1), so it may import a package by path and declare
+nested modules; it used to be compiled without the loader, and a file that
+imported a package was refused in one line (`import: unsupported module
+"host"`) where its directory was decided.
 
 The rows, the summary and the exit status are §4's, so a refuted theorem in
 a test file makes `oak prove <directory>` exit 1. A package whose test build

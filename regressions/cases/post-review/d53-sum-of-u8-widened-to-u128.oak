@@ -1,0 +1,35 @@
+// An operator wraps in the width of its own operands
+// (docs/spec/20-types.md section 11.1): `u8(200) + u8(100)` is 44, and the
+// constructor widens 44. A top-level binding holds the value of its
+// initializer (docs/spec/60-effects-allocation.md section 10a), so `x` is
+// 44, which is what the same expression gives in a function. Found after
+// the review: the C backend wrote the initializer of a `u128` binding as
+// a C constant expression, `((u128)( ( ((u8)( 200 )) + ((u8)( 100 )) )
+// ))`, and C promotes the operands to `int`: `x` was 300 in every built
+// program, at every optimization level and natively, and `oak prove`
+// decided both theorems. The initializer is evaluated by the compiler and
+// written as the literal of its value (docs/spec/90-backend.md section
+// 8a).
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f1-cast-to-u128-of-a-narrower-sum.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided wraps
+// prove: decided agrees
+// prove: refuted|open holds_what_c_computes
+x: u128 = u128(u8(200) + u8(100))
+
+sum: (a: u8, b: u8): u128 = u128(a + b)
+
+wraps: theorem () { x == u128(44) }
+
+agrees: theorem () { x == sum(200, 100) }
+
+holds_what_c_computes: theorem () { x == u128(300) }
+
+main: (): i32 {
+  (x == u128(44) ? i32(40) | i32(0)) + (x == sum(200, 100) ? i32(2) | i32(0)) + (x == u128(300) ? i32(7) | i32(0))
+}

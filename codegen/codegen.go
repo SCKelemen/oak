@@ -64,8 +64,9 @@ type CodeGenerator struct {
 	// a plain operator rather than a helper call.
 	constantContext bool
 	// literalOnly answers which operands are built from literals alone,
-	// for the operators the generator folds or leaves plain
-	// (typechecker.LiteralOnly). The generator copies an operator it
+	// for the operators the generator folds, and writes as a total helper
+	// where they do not fold (typechecker.LiteralOnly; emitInfixExpression,
+	// emitMinusOverLiterals). The generator copies an operator it
 	// re-sequences and never rewrites one in place.
 	literalOnly typechecker.LiteralOnly
 	// inlineHelpers names the functions emitted as forced-inline helpers
@@ -77,6 +78,7 @@ type CodeGenerator struct {
 	packageName     string
 	sourceFile      string // Source file path for source location comments
 	sourceText      string // Full source text for UTF-8 to UTF-16 conversion
+	packageDir      string // The directory of the one file that sourceFile names (SetPackageDir)
 	abstractAliases map[string]string
 	sourceIndex     *lsp.PositionIndex
 	output          strings.Builder
@@ -137,16 +139,15 @@ type CodeGenerator struct {
 	// place in static storage; Generate reports the first (OAK-T0501 as an
 	// error at emission, ml finding F19).
 	globalErrors []error
-	// foldEnv holds the values of the constant globals emitted so far, so a
-	// later constant initializer may read them (codegen/globals.go).
+	// folds is the evaluation of the unit's constant initializers
+	// (codegen/global_folds.go), and foldEnv its environment, which holds
+	// the values of the constant globals: an operator over literals in a
+	// body is folded in it (foldLiteralOnly).
+	folds   *GlobalFolds
 	foldEnv *object.Environment
 	// constantGlobals names the globals emitted so far with constant
-	// initializers; foldTypeHint is the annotated type of the global whose
-	// initializer is being emitted, and foldGlobal its declaration, which
-	// a refusal of the initializer names.
+	// initializers.
 	constantGlobals map[string]bool
-	foldTypeHint    string
-	foldGlobal      *ast.VariableDeclaration
 	// recordLayouts holds the resolved natural layout of each emitted
 	// record type (semir.NaturalRecordLayout, the Oak.RecordLayoutRefinement
 	// transliteration), for nested-record placement and layout assertions.
@@ -329,6 +330,15 @@ func (cg *CodeGenerator) SetEntryFunction(name string) { cg.entryFunction = name
 // SetSourceFile sets the source file path for source location comments
 func (cg *CodeGenerator) SetSourceFile(file string) {
 	cg.sourceFile = file
+}
+
+// SetPackageDir says that the source file is the one file of a root
+// package given alone, and names the directory that holds it
+// (compiler.Compilation.WithFile). A token of that file names it as
+// SetSourceFile did, and a token of any other file of the program is
+// spelled relative to the directory, as in a build of the directory.
+func (cg *CodeGenerator) SetPackageDir(dir string) {
+	cg.packageDir = dir
 }
 
 // SetSourceText sets the full source text for UTF-8 to UTF-16 conversion
@@ -4932,16 +4942,19 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 	// overflow for `2147483647 + 1`), so it is folded here, as the
 	// interpreter evaluates it, to a constant of the recorded type, which
 	// stays a C constant expression.
-	if folded, ok := cg.foldLiteralOnly(expr, tc); ok {
+	if folded, ok := cg.foldLiteralOnly(expr, expr.Token, tc); ok {
 		cg.output.WriteString(folded)
 		return
 	}
 	// Fixed-width arithmetic routes through the total helpers (oak_add_u8
-	// and friends): the checker recorded the result width. Constant contexts
-	// and literal-only operands keep the plain operator so C integer constant
-	// expressions stay constant; an unrecorded expression also stays plain.
-	if helper, isArithmetic := arithmeticHelpers[expr.Operator]; isArithmetic && !cg.constantContext &&
-		!(cg.literalOnly.Is(expr.Left) && cg.literalOnly.Is(expr.Right)) {
+	// and friends): the checker recorded the result width. That includes an
+	// operator over literal-only operands that did not fold above: one whose
+	// evaluation traps (`7 / 0` and `7 % (2 - 2)` are accepted by the
+	// checker), where C's own operator has no defined behavior and the
+	// helper traps as the language says, and one at u128. A constant
+	// context keeps the plain operator, and so does an expression the
+	// checker recorded no width for.
+	if helper, isArithmetic := arithmeticHelpers[expr.Operator]; isArithmetic && !cg.constantContext {
 		// Floats keep the plain C operator: their rounding is fixed by the
 		// FP_CONTRACT pragma and the absence of fast-math, not by a helper.
 		if width, known := tc.ArithmeticType(expr.Token); known && !typechecker.IsFloatName(width) {
@@ -5240,26 +5253,38 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		operator := e.Operator
 		// Unary minus on a machine integer is total in its width: route
 		// through oak_neg_<type> (the checker recorded the width) except in
-		// constant contexts and on literal-only operands.
-		if operator == "-" && !cg.constantContext && !cg.literalOnly.Is(e.Right) {
-			if width, known := tc.ArithmeticType(e.Token); known {
-				cg.output.WriteString(fmt.Sprintf("oak_neg_%s( ", width))
-				cg.emitExpressionFragment(e.Right, tc)
-				cg.output.WriteString(" )")
+		// constant contexts. A minus over literal-only operands has the
+		// value the language gives it too (emitMinusOverLiterals).
+		if operator == "-" && !cg.constantContext {
+			if cg.emitMinusOverLiterals(e, tc) {
 				return
+			}
+			if !cg.literalOnly.Is(e.Right) {
+				if width, known := tc.ArithmeticType(e.Token); known {
+					cg.output.WriteString(fmt.Sprintf("oak_neg_%s( ", width))
+					cg.emitExpressionFragment(e.Right, tc)
+					cg.output.WriteString(" )")
+					return
+				}
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
 		// unary ^ does not exist. C promotes a u8 or u16 operand to int
 		// before complementing, so `~x` is negative and widens to
 		// 2^64 - 1: the result is narrowed back to the operand's type,
-		// where Oak's complement is total (the checker recorded it).
+		// where Oak's complement is total (the checker recorded it). A
+		// literal-only operand is an int or a long in C whatever type the
+		// checker gave it, so its complement is narrowed back at u32 and
+		// u64 too: beside a u32, `^4294967295` is 0, and C's complement of
+		// that long is -4294967296, which a comparison would read as it is.
 		if operator == "^" {
 			width, known := "", false
 			if tc != nil {
 				width, known = tc.ArithmeticType(e.Token)
 			}
-			if known && (width == "u8" || width == "u16") {
+			narrowed := width == "u8" || width == "u16" ||
+				((width == "u32" || width == "u64") && cg.literalOnly.Is(e.Right))
+			if known && narrowed {
 				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
 				cg.emitExpressionFragment(e.Right, tc)
 				cg.output.WriteString(" ))")
@@ -6486,18 +6511,35 @@ func (cg *CodeGenerator) lineFile(tok token.Token) string {
 // (docs/spec/83-modules.md section 7), so a multi-package program names the
 // assertion's own file rather than the root package's directory (F21); the
 // file is spelled relative to the compiled package directory when it lies
-// inside it. A token without a stamp (a single-source compilation) keeps
-// the compilation's source name. The tokens of a specialization carry the
-// instance after the file (`package#file|instance`), which token.Origin
-// leaves out: an assertion in a generic function names its file, not
+// inside it. A token without a stamp (a bare source) keeps the
+// compilation's source name, and so does a token of a helper the compiler
+// generates for a declaration of a bare source, a derived function or a
+// reader of a codec: its context names the helper and no package,
+// `#__derive_equal_Point` (compiler/derive.go, helperContext), and what
+// stands after the `#` is no file. The comment above such a helper named
+// it where a file stands, `// @source: __derive_equal_Point:-1:22`. The
+// tokens of a specialization carry the instance after the file
+// (`package#file|instance`), which token.Origin leaves out, and so do
+// those of a helper's copy in its caller (compiler/inline.go,
+// inlineContext): an assertion in a generic function names its file, not
 // `rings.oak|rings__mpsc_upublish_u32`.
 func (cg *CodeGenerator) tokenSourceFile(tok token.Token) string {
-	_, file := tok.Origin()
-	if file == "" {
+	pkg, file := tok.Origin()
+	if file == "" || pkg == "" {
 		return cg.sourceFile
 	}
-	if filepath.IsAbs(file) && cg.sourceFile != "" {
-		if rel, err := filepath.Rel(cg.sourceFile, file); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	dir := cg.sourceFile
+	if cg.packageDir != "" {
+		// The root package is one file given alone, and sourceFile names
+		// it as the command did: so does a token of it, a nested module's
+		// among them, as when the file compiled as a bare source.
+		if file == cg.sourceFile {
+			return file
+		}
+		dir = cg.packageDir
+	}
+	if filepath.IsAbs(file) && dir != "" {
+		if rel, err := filepath.Rel(dir, file); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return rel
 		}
 	}
@@ -7026,6 +7068,17 @@ func (cg *CodeGenerator) borrowedLiteralDeclaration(stmt *ast.VariableDeclaratio
 // `oak prove` and the REPL check. It refuses the binding by name instead
 // of declaring a `void`, or an `i32`, that the C compiler then refuses.
 func (cg *CodeGenerator) refuseBindingWithoutStorage(stmt *ast.VariableDeclaration) bool {
+	reason := bindingWithoutStorage(stmt)
+	if reason == "" {
+		return false
+	}
+	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: %s %s", stmt.Name.Token.Line, stmt.Name.Token.Column, stmt.Name.Value, reason))
+	return true
+}
+
+// bindingWithoutStorage is the reason a binding has nothing to declare, or
+// "" for one that has storage (refuseBindingWithoutStorage).
+func bindingWithoutStorage(stmt *ast.VariableDeclaration) string {
 	element := stmt.Type
 	for {
 		array, isIndex := element.(*ast.IndexExpression)
@@ -7053,11 +7106,7 @@ func (cg *CodeGenerator) refuseBindingWithoutStorage(stmt *ast.VariableDeclarati
 	if literal, isLiteral := stmt.Value.(*ast.RecordLiteral); stmt.Type == nil && isLiteral && literal.TypeName == nil && literal.CheckedTypeName == "" {
 		reason = "is bound to an anonymous record, which the C backend has no layout for; declare the shape as a struct and name it in the literal"
 	}
-	if reason == "" {
-		return false
-	}
-	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: %s %s", stmt.Name.Token.Line, stmt.Name.Token.Column, stmt.Name.Value, reason))
-	return true
+	return reason
 }
 
 // zeroInitializerFor is the C zero of a local by its C type: `= 0` for the

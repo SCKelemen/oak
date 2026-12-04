@@ -9,6 +9,7 @@
 // probe: fixes/probes/batch10/indexed-constructors/generated/parameter-of-two.wildcard.oak
 // frontend: accept
 // build: exit 41
+// native: exit 41
 // sanitize: clean
 // prove: decided|proved|open holds
 // prove: refuted|open fails

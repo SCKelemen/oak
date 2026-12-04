@@ -155,6 +155,9 @@ type Compilation struct {
 	// buildSnapshot belongs to one emission or BuildInputs call.
 	buildSnapshot *buildSourceSnapshot
 	sessionFiles  map[string]string
+	// rootFile is the file of a root package that is one file given alone
+	// (WithFile, compiler/modules.go), as the command named it.
+	rootFile string
 	// replaces overlays `replace` directives on the root manifest in memory
 	// (oak mod try, docs/spec/82-package-semver.md section 8).
 	replaces map[string]string
@@ -597,7 +600,7 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		p := parser.New(tokens)
 		// The identifiers the file spells are read before a return is
 		// lowered, as the loader reads a package's (parseSource): check
-		// holds a file that compiles alone to the reserved spellings
+		// holds a bare source to the reserved spellings
 		// (compiler/reserved_names.go).
 		root, original := parseWithSourceNameChecks(p, text.Text, text.Path, !comp.generatedSource)
 		if !comp.topLevelStatements {
@@ -637,11 +640,17 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		ice.Enter(ice.Elaborate)
 		tree.EntryFunction = comp.options.EntryFunction
 		if tree.Modules == nil {
-			// A file that compiles alone is the root package of one file
-			// (docs/spec/83-modules.md section 2), and a package declares a
-			// name once: the loader's rule for the files of a directory,
-			// asked here of the one file (compiler/redeclaration.go). The
-			// files `oak test` joins are one package too. The file is also
+			// A bare source has no loader (WithSource): the files `oak test`
+			// joins, a text a tool compiles. It is one package of one text,
+			// which loads no other: an import by path and a nested module
+			// are refused where they stand (bareSourceDiagnostics). Its
+			// declarations are one package's (docs/spec/83-modules.md
+			// section 2), and a package declares a name once: the loader's
+			// rule for the files of a directory, asked here of the one text
+			// (compiler/redeclaration.go). A file given alone is not such a
+			// source: it is loaded as its directory is (WithFile), and the
+			// loader holds it to these rules and to the ones that have no
+			// copy here. The source is also
 			// held to the place of its imports as each file of a package is
 			// (section 3.2, compiler/import_rules.go), and to the reserved
 			// spellings: no identifier of the source contains `__` or ends
@@ -649,7 +658,8 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// The rules are read off the file as written, before a driver's
 			// rewrites add to it: the names a rewrite generates are the
 			// compiler's to spell.
-			issues := redeclarationDiagnostics(tree.Root, tree.Source.Path)
+			issues := bareSourceDiagnostics(tree.Root, tree.Source.Path, !comp.joinedFiles)
+			issues = append(issues, redeclarationDiagnostics(tree.Root, tree.Source.Path)...)
 			if !comp.joinedFiles {
 				issues = append(issues, lateImportDiagnostics(tree.Root, tree.Source.Path)...)
 			}
@@ -671,7 +681,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			return nil, err
 		}
 		if tree.Modules == nil {
-			// A single file is the root package: its functions spelled like
+			// A bare source is the root package: its functions spelled like
 			// a builtin take their internal names before any stage reads
 			// the tree (compiler/builtin_shadow.go). The module loader does
 			// the same for the root of a package build.
@@ -1056,7 +1066,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// refusal was the last thing a build said: a program with another
 		// error is told that one first, as before.
 		if comp.codegenChecks {
-			if err := comp.gate(valueTypesPhase, staticInitializerRefusals(tc), tree.Modules); err != nil {
+			if err := comp.gate(valueTypesPhase, staticInitializerRefusals(tree.Root, tc), tree.Modules); err != nil {
 				return nil, err
 			}
 		}
@@ -1270,13 +1280,25 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		generator.SetTailGroups(lowered.Model.TailGroups)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
+		generator.SetPackageDir(rootFileDir(lowered.Model.Tree))
 		generator.SetLineDirectives(comp.options.LineDirectives)
 		generator.SetAbsoluteLinePaths(comp.options.DebugInfo)
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
 		generator.SetUtf8Validator(utf8Validator(lowered.Model.Tree.Modules))
-		generator.SetSourceText(lowered.Model.Tree.Source.Text)
+		// The text gives a token without an end position its range, read
+		// at the token's byte offsets (codegen.getSourceLocation): the
+		// fallback of a bare source. A package has no one text, and a file
+		// given alone is a package (WithFile): the C of the file is the C
+		// of the directory that holds only it, byte for byte, so the file
+		// is given no text, as the directory has none. With it, the comment
+		// above a helper the compiler derives named another place for the
+		// file (`// @source: main.oak:0:23`) than for the directory
+		// (`main.oak:-1:22`), neither of them one the program wrote.
+		if lowered.Model.Tree.Modules == nil {
+			generator.SetSourceText(lowered.Model.Tree.Source.Text)
+		}
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
 			return CBuildOutput{}, err
@@ -1633,6 +1655,20 @@ func (comp Compilation) EmitAsmObject(format asm.ObjectFormat) Stage[[]byte] {
 	})
 }
 
+// rootFileDir is the directory of the one file of a root package given
+// alone (WithFile), as the loader resolved it, and "" for any other tree:
+// the directory the generated C spells the program's other files against.
+func rootFileDir(tree *SyntaxTree) string {
+	if tree == nil || tree.Modules == nil || tree.Modules.RootFile == "" {
+		return ""
+	}
+	dir, err := filepath.Abs(filepath.Dir(tree.Modules.RootFile))
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
 // EmitHeader emits the C header of the program's exported surface: the
 // generated C's typedefs, every declared type with its layout assertions,
 // and a prototype per `pub` function (docs/spec/92-ffi.md section 2.6).
@@ -1641,6 +1677,7 @@ func (comp Compilation) EmitHeader() Stage[string] {
 		ice.Enter(ice.Codegen)
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
+		generator.SetPackageDir(rootFileDir(lowered.Model.Tree))
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
