@@ -1451,6 +1451,19 @@ type ADTVariant struct {
 	Payload Expression // optional payload type, e.g. Some: T
 	Literal Expression // optional literal tag/default, e.g. Ok: 200
 	Result  Expression // optional indexed result type, e.g. Expr[i64]
+	// Excluded says that no value of this declaration is this variant. It
+	// is set on the declaration of an instance of an indexed sum type
+	// (docs/spec/30-adts-patterns.md section 9), for a variant whose
+	// result does not unify with the instance: Flag in Expr_i64, with
+	// `Flag: Bool => Expr[Bool]`. The type checker decides it
+	// (typechecker.VariantExcluded) and every stage behind it reads it
+	// here. The variant stays in the list with its tag and its payload,
+	// so the layout and the other tags are those of every instance
+	// (docs/spec/90-backend.md section 5c). It is false on a declaration
+	// the program wrote, on an instance of a sum type that is not
+	// indexed, and wherever the checker has not decided: a reader that
+	// does not know the field sees what it saw.
+	Excluded bool `json:",omitempty"`
 }
 
 func (v *ADTVariant) String() string {

@@ -2662,8 +2662,39 @@ native `total` — the accumulator in `d8`/`fs0`, the counter in
 mismatch and the swapped `v[i] + acc` evidence only (another
 application of `fadd`, which the witnesses cannot tell apart:
 `asm/float_loop_test.go`). What stays trusted: the rounding intrinsics
-(`floor`, `ceil`, `trunc`, `round`), a float converted to `u8` or `u16`
-(the narrow saturation), and a loop body that stores (`fill_f64`).
+(`floor`, `ceil`, `trunc`, `round`, `round_even`) and a loop body that
+stores (`fill_f64`). A float converted to a narrow integer was trusted
+until 2026-12-03 (below).
+
+**A float converted to a narrow integer (2026-12-03;
+`asm/floats_lowering.go`).** `fcvtzs` and `fcvtzu` saturate at the width
+of their result, 32 or 64 bits, so a conversion to `u8`, `i8`, `u16` or
+`i16` is the 32-bit conversion, in which every value of the target's
+range is exact, and then one more step. The saturating rows and the
+constructor clamp the 32-bit result to the target's range. The `trunc`
+rows trap on NaN and outside the target's open interval and keep the low
+bits. The Oak side stated both (`floatToInteger`, `truncRangeTrap`) for
+the theorem decider and declined them for the verifier, with the reason
+`the narrow saturation is not modeled`, from the day floats came to the
+lane, when the machine side had no reading of the clamp. It has had one
+since: the clamp is `cmp` and `csel` over the conversion's term and the
+narrowing is `and` or a sign extension, each an instruction the verifier
+reads everywhere else. So the sixteen bodies (two operations, four
+targets, two sources) were trusted although no instruction in them is
+without a model. The Oak side lowers them now.
+
+On the AArch64 lane all sixteen are proven: the saturating rows by the
+same term on both sides or at the bit level, the `trunc` rows with their
+trap domain. On the RV64 lane the `trunc` rows are proven and the
+saturating rows agree on every witness and are labeled evidence (the
+bit-level decision passes its node budget), where they were trusted. A
+body that clamps at another bound, clamps with the other signedness,
+converts with the other signedness, leaves a clamp out or narrows to
+another width is a mismatch with the input that shows it. A `trunc` body
+without its range check is not proven and its verdict says the trap
+domain is not, as for the 32-bit conversion
+(`asm/narrow_float_conversion_test.go`). The verdict cache's namespace
+moved (29): a stored verdict for such a body is the trusted one.
 
 **Mixed-width float operands (2026-12-01; `asm/floats_lowering.go`
 `lowerFloatOperands`, `nativegen` `floatWidens`).** An operator or a float
@@ -8559,6 +8590,48 @@ reading now.
   spelling no identifier has would remove it, and is not here.
 
 Pinned by `compiler/e2e_native_names_test.go`.
+
+**A sum type stored through a span (2026-12-03).** The verifier reads a
+span of records or of a sum type as one memory for each leaf of the
+element: `items.tag`, `items.Circle`, `items.Square` for `[*]Shape` with
+`Circle: i32 | Square: i32 | Empty`. The payloads of a sum type's variants
+share their bytes, so two of those memories were one place, and the two
+sides did not agree on it. The machine side finds a leaf by its place (the
+offset and the size of the access) and knew one leaf there, the first. The
+Oak side wrote a variant's value leaf by leaf: the payload to its
+variant's memory and zero to the others', which is the value's convention
+for an inactive variant. So a callee that stores `.Circle(6)` through its
+span parameter, lowered as it should be (the eight bytes of the value,
+filled with zero, then the tag and the payload, stored to the element
+under its bounds check), disagreed with its Oak body in `items.Square`,
+and its caller, which takes the callee at its Oak body and writes the
+result back to its own frame leaf by leaf, had the zero of the last leaf
+where the payload was: `asm yields 9, Oak yields 15`. A disagreement ends
+a build, so a program the C backend runs was refused. No wrong program was
+built, and a body that only reads such a span was proven before and is
+now.
+
+The leaves of one place and one width have one memory, named for the
+first (`recordSpanArg.leafMemory`), on both sides. A value written to an
+element, or written back to a caller's frame after a call
+(`frameBorrow.writeBack`), is written once for each place, as its leaves'
+terms joined with `or` (`leavesByPlace`): a value carries the active
+variant's payload and zero for the others, and a value read from memory
+carries the same bytes under each name. A variant without a payload
+therefore leaves zero in the shared bytes, which is what the lane's fill
+of the value does; a body that writes the tag alone and leaves the
+payload's bytes is a mismatch, not a proof. Variants whose payloads share
+bytes without sharing a place (a `u8` and a `u32` at one offset, or leaves
+inside one another) have no single memory. The machine side declines the
+store that covers them and the call summary declines the write-back, each
+with the reason, and the bodies are trusted and labeled so; before, such a
+program was refused as the others were.
+
+Pinned by `asm/union_span_store_test.go` (four stores proven; six that
+differ in the tag, in the payload, in which half is written or in what a
+variant without a payload leaves are mismatches) and
+`compiler/e2e_native_union_span_test.go`. The verdict cache's namespace
+moved (30).
 
 **A narrow constant under a wider operator (2026-12-03).** The lane reads
 a constant operand at the type of the operator it is an operand of

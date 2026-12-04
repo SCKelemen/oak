@@ -1,0 +1,146 @@
+// A conditional with a guard clause in its branch has two paths that go on
+// to the statements after it, and a return in it leaves the function all
+// the same (docs/spec/10-syntax.md section 2e): `pick` checks 120 optional
+// fields, each present when `has` is above its number, and gives the number
+// after the first that holds `x`, or 0. Found after the review: the
+// statements after such a conditional were copied into both its paths, and
+// a copy holds the conditionals after it, which copy in turn, so n of them
+// in a row were 2^n copies of the end of the body: eighteen took `oak vet`
+// a minute and 5.7 GB. The copies of a body are held to its size now, and
+// past that a conditional's returns set the function's cell and flag
+// (section 15).
+// finding: library-language-requests-2026-11 D47
+// roadmap: F1, A14
+// frontend: accept
+// build: exit 47
+// sanitize: clean
+// prove: decided|proved picks
+pick: (has: u32, x: u32): u32 {
+  has > u32(0) ? { x == u32(0) ? { return u32(1) } }
+  has > u32(1) ? { x == u32(1) ? { return u32(2) } }
+  has > u32(2) ? { x == u32(2) ? { return u32(3) } }
+  has > u32(3) ? { x == u32(3) ? { return u32(4) } }
+  has > u32(4) ? { x == u32(4) ? { return u32(5) } }
+  has > u32(5) ? { x == u32(5) ? { return u32(6) } }
+  has > u32(6) ? { x == u32(6) ? { return u32(7) } }
+  has > u32(7) ? { x == u32(7) ? { return u32(8) } }
+  has > u32(8) ? { x == u32(8) ? { return u32(9) } }
+  has > u32(9) ? { x == u32(9) ? { return u32(10) } }
+  has > u32(10) ? { x == u32(10) ? { return u32(11) } }
+  has > u32(11) ? { x == u32(11) ? { return u32(12) } }
+  has > u32(12) ? { x == u32(12) ? { return u32(13) } }
+  has > u32(13) ? { x == u32(13) ? { return u32(14) } }
+  has > u32(14) ? { x == u32(14) ? { return u32(15) } }
+  has > u32(15) ? { x == u32(15) ? { return u32(16) } }
+  has > u32(16) ? { x == u32(16) ? { return u32(17) } }
+  has > u32(17) ? { x == u32(17) ? { return u32(18) } }
+  has > u32(18) ? { x == u32(18) ? { return u32(19) } }
+  has > u32(19) ? { x == u32(19) ? { return u32(20) } }
+  has > u32(20) ? { x == u32(20) ? { return u32(21) } }
+  has > u32(21) ? { x == u32(21) ? { return u32(22) } }
+  has > u32(22) ? { x == u32(22) ? { return u32(23) } }
+  has > u32(23) ? { x == u32(23) ? { return u32(24) } }
+  has > u32(24) ? { x == u32(24) ? { return u32(25) } }
+  has > u32(25) ? { x == u32(25) ? { return u32(26) } }
+  has > u32(26) ? { x == u32(26) ? { return u32(27) } }
+  has > u32(27) ? { x == u32(27) ? { return u32(28) } }
+  has > u32(28) ? { x == u32(28) ? { return u32(29) } }
+  has > u32(29) ? { x == u32(29) ? { return u32(30) } }
+  has > u32(30) ? { x == u32(30) ? { return u32(31) } }
+  has > u32(31) ? { x == u32(31) ? { return u32(32) } }
+  has > u32(32) ? { x == u32(32) ? { return u32(33) } }
+  has > u32(33) ? { x == u32(33) ? { return u32(34) } }
+  has > u32(34) ? { x == u32(34) ? { return u32(35) } }
+  has > u32(35) ? { x == u32(35) ? { return u32(36) } }
+  has > u32(36) ? { x == u32(36) ? { return u32(37) } }
+  has > u32(37) ? { x == u32(37) ? { return u32(38) } }
+  has > u32(38) ? { x == u32(38) ? { return u32(39) } }
+  has > u32(39) ? { x == u32(39) ? { return u32(40) } }
+  has > u32(40) ? { x == u32(40) ? { return u32(41) } }
+  has > u32(41) ? { x == u32(41) ? { return u32(42) } }
+  has > u32(42) ? { x == u32(42) ? { return u32(43) } }
+  has > u32(43) ? { x == u32(43) ? { return u32(44) } }
+  has > u32(44) ? { x == u32(44) ? { return u32(45) } }
+  has > u32(45) ? { x == u32(45) ? { return u32(46) } }
+  has > u32(46) ? { x == u32(46) ? { return u32(47) } }
+  has > u32(47) ? { x == u32(47) ? { return u32(48) } }
+  has > u32(48) ? { x == u32(48) ? { return u32(49) } }
+  has > u32(49) ? { x == u32(49) ? { return u32(50) } }
+  has > u32(50) ? { x == u32(50) ? { return u32(51) } }
+  has > u32(51) ? { x == u32(51) ? { return u32(52) } }
+  has > u32(52) ? { x == u32(52) ? { return u32(53) } }
+  has > u32(53) ? { x == u32(53) ? { return u32(54) } }
+  has > u32(54) ? { x == u32(54) ? { return u32(55) } }
+  has > u32(55) ? { x == u32(55) ? { return u32(56) } }
+  has > u32(56) ? { x == u32(56) ? { return u32(57) } }
+  has > u32(57) ? { x == u32(57) ? { return u32(58) } }
+  has > u32(58) ? { x == u32(58) ? { return u32(59) } }
+  has > u32(59) ? { x == u32(59) ? { return u32(60) } }
+  has > u32(60) ? { x == u32(60) ? { return u32(61) } }
+  has > u32(61) ? { x == u32(61) ? { return u32(62) } }
+  has > u32(62) ? { x == u32(62) ? { return u32(63) } }
+  has > u32(63) ? { x == u32(63) ? { return u32(64) } }
+  has > u32(64) ? { x == u32(64) ? { return u32(65) } }
+  has > u32(65) ? { x == u32(65) ? { return u32(66) } }
+  has > u32(66) ? { x == u32(66) ? { return u32(67) } }
+  has > u32(67) ? { x == u32(67) ? { return u32(68) } }
+  has > u32(68) ? { x == u32(68) ? { return u32(69) } }
+  has > u32(69) ? { x == u32(69) ? { return u32(70) } }
+  has > u32(70) ? { x == u32(70) ? { return u32(71) } }
+  has > u32(71) ? { x == u32(71) ? { return u32(72) } }
+  has > u32(72) ? { x == u32(72) ? { return u32(73) } }
+  has > u32(73) ? { x == u32(73) ? { return u32(74) } }
+  has > u32(74) ? { x == u32(74) ? { return u32(75) } }
+  has > u32(75) ? { x == u32(75) ? { return u32(76) } }
+  has > u32(76) ? { x == u32(76) ? { return u32(77) } }
+  has > u32(77) ? { x == u32(77) ? { return u32(78) } }
+  has > u32(78) ? { x == u32(78) ? { return u32(79) } }
+  has > u32(79) ? { x == u32(79) ? { return u32(80) } }
+  has > u32(80) ? { x == u32(80) ? { return u32(81) } }
+  has > u32(81) ? { x == u32(81) ? { return u32(82) } }
+  has > u32(82) ? { x == u32(82) ? { return u32(83) } }
+  has > u32(83) ? { x == u32(83) ? { return u32(84) } }
+  has > u32(84) ? { x == u32(84) ? { return u32(85) } }
+  has > u32(85) ? { x == u32(85) ? { return u32(86) } }
+  has > u32(86) ? { x == u32(86) ? { return u32(87) } }
+  has > u32(87) ? { x == u32(87) ? { return u32(88) } }
+  has > u32(88) ? { x == u32(88) ? { return u32(89) } }
+  has > u32(89) ? { x == u32(89) ? { return u32(90) } }
+  has > u32(90) ? { x == u32(90) ? { return u32(91) } }
+  has > u32(91) ? { x == u32(91) ? { return u32(92) } }
+  has > u32(92) ? { x == u32(92) ? { return u32(93) } }
+  has > u32(93) ? { x == u32(93) ? { return u32(94) } }
+  has > u32(94) ? { x == u32(94) ? { return u32(95) } }
+  has > u32(95) ? { x == u32(95) ? { return u32(96) } }
+  has > u32(96) ? { x == u32(96) ? { return u32(97) } }
+  has > u32(97) ? { x == u32(97) ? { return u32(98) } }
+  has > u32(98) ? { x == u32(98) ? { return u32(99) } }
+  has > u32(99) ? { x == u32(99) ? { return u32(100) } }
+  has > u32(100) ? { x == u32(100) ? { return u32(101) } }
+  has > u32(101) ? { x == u32(101) ? { return u32(102) } }
+  has > u32(102) ? { x == u32(102) ? { return u32(103) } }
+  has > u32(103) ? { x == u32(103) ? { return u32(104) } }
+  has > u32(104) ? { x == u32(104) ? { return u32(105) } }
+  has > u32(105) ? { x == u32(105) ? { return u32(106) } }
+  has > u32(106) ? { x == u32(106) ? { return u32(107) } }
+  has > u32(107) ? { x == u32(107) ? { return u32(108) } }
+  has > u32(108) ? { x == u32(108) ? { return u32(109) } }
+  has > u32(109) ? { x == u32(109) ? { return u32(110) } }
+  has > u32(110) ? { x == u32(110) ? { return u32(111) } }
+  has > u32(111) ? { x == u32(111) ? { return u32(112) } }
+  has > u32(112) ? { x == u32(112) ? { return u32(113) } }
+  has > u32(113) ? { x == u32(113) ? { return u32(114) } }
+  has > u32(114) ? { x == u32(114) ? { return u32(115) } }
+  has > u32(115) ? { x == u32(115) ? { return u32(116) } }
+  has > u32(116) ? { x == u32(116) ? { return u32(117) } }
+  has > u32(117) ? { x == u32(117) ? { return u32(118) } }
+  has > u32(118) ? { x == u32(118) ? { return u32(119) } }
+  has > u32(119) ? { x == u32(119) ? { return u32(120) } }
+  u32(0)
+}
+
+main: (): i32 {
+  pick(u32(120), u32(119)) == u32(120) && pick(u32(121), u32(120)) == u32(0) && pick(u32(5), u32(4)) == u32(5) && pick(u32(4), u32(4)) == u32(0) ? 47 | 1
+}
+
+picks: theorem (has: u8, x: u8) { pick(u32(has), u32(x)) == (u32(x) < u32(120) && u32(has) > u32(x) ? u32(x) + u32(1) | u32(0)) }

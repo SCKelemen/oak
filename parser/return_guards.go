@@ -49,7 +49,7 @@ func (lr *returnLowering) shareReturnGuards(value ast.Expression) ast.Expression
 				// selected exit or the normal arm runs these declarations.
 				// The nested block preserves the original exit arm's scope.
 				exitBlock := &ast.BlockExpression{Token: m.Token, Block: &ast.BlockStatement{Token: m.Token, Statements: exits}}
-				exits = append(cloneStatements(prefix), returnExprStmt(exitBlock))
+				exits = append(lr.copyStatements(prefix), returnExprStmt(exitBlock))
 			}
 			if selector == nil {
 				var decl *ast.VariableDeclaration

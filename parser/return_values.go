@@ -490,7 +490,7 @@ func (lr *returnLowering) prepareReturnQuantifier(q *ast.QuantifierExpression) a
 	lr.replaceQuantifierReturns(body, !q.Universal)
 	lr.nextValue++
 	id := lr.nextValue
-	iter := &returnLowering{p: lr.p, depth: lr.depth, returnType: lr.ident("Bool", q.Token), cellSuffix: fmt.Sprintf("_q%d", id)}
+	iter := &returnLowering{p: lr.p, depth: lr.depth, returnType: lr.ident("Bool", q.Token), cellSuffix: fmt.Sprintf("_q%d", id), body: body, copies: &loweringCopies{}}
 	iter.loops(body)
 	iter.nest(body)
 	iter.declare(body)

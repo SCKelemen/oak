@@ -17,9 +17,21 @@ func (tc *TypeChecker) stageMonomorphicBindings(bindings Substitution) {
 	}
 	last := len(tc.monomorphicTransactions) - 1
 	tc.monomorphicTransactions[last] = append(tc.monomorphicTransactions[last], bindings)
+	tc.monomorphicStaged++
 }
 
+// applyPendingMonomorphic overlays the bindings the open transactions have
+// staged. monomorphicStaged is how many there are in all of them: with
+// none, which is every transaction of a program without blocked bindings,
+// there is nothing to apply and the open transactions are not walked.
+// Every name read asks (checkIdentifier), and there is a transaction open
+// for each call around it, so the walk was the depth of the calls for
+// each name: `x.f().f()...`, 5,000 calls in a row, spent 18 of its 25
+// seconds here.
 func (tc *TypeChecker) applyPendingMonomorphic(typ Type) Type {
+	if tc.monomorphicStaged == 0 {
+		return typ
+	}
 	for _, transaction := range tc.monomorphicTransactions {
 		for _, bindings := range transaction {
 			typ = bindings.Apply(typ)
@@ -50,13 +62,16 @@ func (tc *TypeChecker) finishMonomorphicTransaction(success bool) {
 	pending := tc.monomorphicTransactions[last]
 	tc.monomorphicTransactions = tc.monomorphicTransactions[:last]
 	if !success {
+		tc.monomorphicStaged -= len(pending)
 		return
 	}
 	if len(tc.monomorphicTransactions) > 0 {
+		// The bindings stay staged, in the transaction around this one.
 		parent := len(tc.monomorphicTransactions) - 1
 		tc.monomorphicTransactions[parent] = append(tc.monomorphicTransactions[parent], pending...)
 		return
 	}
+	tc.monomorphicStaged -= len(pending)
 	merged, compatible := mergeMonomorphicBindings(pending)
 	if !compatible {
 		tc.addError(nil, "conflicting monomorphic specializations in one expression")

@@ -483,6 +483,12 @@ func (arg recordSpanArg) leafMemory(span string, index *term, leaf compositeLeaf
 		linear := binaryTerm("add", binaryTerm("mul", truncate(index, 32), constTerm(uint64(length), 32)), constTerm(uint64(k), 32))
 		return span + prefix, prefix, linear
 	}
+	// The payloads of a union's variants share their bytes: the leaves of
+	// one place and one width have one memory, named for the first, which
+	// is the leaf a machine access at the place finds (leafAt).
+	if first, shared := arg.leafAt(leaf.offset, leafBytes(leaf)); shared && first.width == leaf.width {
+		leaf = first
+	}
 	return span + leaf.name, leaf.name, truncate(index, 32)
 }
 
@@ -7197,13 +7203,35 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 		}
 		return names[i] < names[j]
 	})
+	// One write for each place. The leaves of a union's variants that
+	// share a place share a memory (leafMemory), and the value at the
+	// place is their terms joined (leavesByPlace): the active variant's
+	// payload, the others being zero.
+	type placedWrite struct {
+		memory string
+		at     *term
+		value  *term
+	}
+	var writes []placedWrite
+	placeOf := map[recordSpanLeafPlace]int{}
 	for _, name := range names {
 		memory, at := span+name, idx
 		width := 0
+		shared := -1
 		if isRecord {
 			if recLeaf, okLeaf := arg.leafNamed(name); okLeaf {
 				memory, _, at = arg.leafMemory(span, idx, recLeaf)
 				width = recLeaf.width
+				if _, _, _, isElement := arg.arrayElementLeaf(recLeaf); !isElement {
+					place := recordSpanLeafPlace{offset: recLeaf.offset, size: leafBytes(recLeaf)}
+					if first, okFirst := arg.leafAt(place.offset, place.size); okFirst && first.width == recLeaf.width {
+						if k, seen := placeOf[place]; seen {
+							shared = k
+						} else {
+							placeOf[place] = len(writes)
+						}
+					}
+				}
 			}
 		}
 		if width == 0 {
@@ -7213,7 +7241,15 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 			}
 			width = contract.elemWidth
 		}
-		lo.writes = appendWrite(lo.writes, memory, at, truncate(leaves[name], width), lo.path)
+		value := truncate(leaves[name], width)
+		if shared >= 0 {
+			writes[shared].value = binaryTerm("or", writes[shared].value, value)
+			continue
+		}
+		writes = append(writes, placedWrite{memory: memory, at: at, value: value})
+	}
+	for _, w := range writes {
+		lo.writes = appendWrite(lo.writes, w.memory, w.at, w.value, lo.path)
 	}
 	return true, "", true
 }

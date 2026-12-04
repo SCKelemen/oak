@@ -1,0 +1,29 @@
+// A binding inferred from a qualified constructor whose result fixes every
+// index is a value of that instance (docs/spec/30-adts-patterns.md section
+// 9.3), in a program that names the instance nowhere else. Found after the
+// review: `oak vet` refused it with OAK-R0305, "type arguments must be named
+// concrete types", because the checker typed the constructor as Expr[i64] and
+// recorded no instance for it.
+// finding: library-language-requests-2026-11 D54
+// roadmap: A13
+// probe: fixes/probes/batch10/indexed-constructors/hand/inferred/i10-nothing-else-names-the-instance.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Expr[T]: type =
+  | Int: i64   => Expr[i64]
+  | Flag: Bool => Expr[Bool]
+
+probe: (): i32 {
+  x := Expr.Int(5)
+  x ?
+    | .Int(n) => (n == 5 ? 42 | 7)
+}
+
+holds: theorem () { probe() == 42 }
+fails: theorem () { probe() == 7 }
+
+main: (): i32 = probe()

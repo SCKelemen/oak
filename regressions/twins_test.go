@@ -708,6 +708,20 @@ twice: (n: u32): u32 {
   i
 }
 `
+	const propagated = `Result[T, E]: type = | Ok: T | Err: E
+
+step: (i: u32): Result[u32, u32] = i > u32(2) ? .Err(i) | .Ok(i)
+
+run: (out: [*]u32): Result[u32, u32] {
+  s: u32 = u32(0)
+  a: u32 = try step(u32(1))
+  s = s + a
+  _ = try step(u32(2))
+  s = s + u32(1)
+  out[0] = s
+  .Ok(s)
+}
+`
 	const grouped = `sum: (a: u32, b: u32): u32 = a + b
 
 main: (): i32 {
@@ -782,6 +796,24 @@ twice: (n: u32): u32 {
     i = i + u32(2)
   }
   i
+}
+`},
+		// A propagation stays in the body, and so does what stands before
+		// the last one.
+		{TwinBlockTail, propagated, `Result[T, E]: type = | Ok: T | Err: E
+
+step: (i: u32): Result[u32, u32] = i > u32(2) ? .Err(i) | .Ok(i)
+
+run: (out: [*]u32): Result[u32, u32] {
+  s: u32 = u32(0)
+  a: u32 = try step(u32(1))
+  s = s + a
+  _ = try step(u32(2))
+  {
+  s = s + u32(1)
+  out[0] = s
+  }
+  .Ok(s)
 }
 `},
 		{TwinWhileLayout, loops, `count: (out: [*]u32): u32 {
