@@ -21,10 +21,11 @@ import (
 // what a value borrows, which type contains itself by value. Each was
 // found one at a time, by a program.
 //
-// This register is the list they are on. A function of the front end that
-// reads the parameters of a sum type's declaration together with its
-// variants or its payloads is a reader. Each one is named here with how it
-// comes to the payload of an instance:
+// This register is the list they are on. A function that reads the
+// parameters of a sum type's declaration together with its variants or its
+// payloads is a reader, in whichever directory of the repository it is
+// written. Each one is named here with how it comes to the payload of an
+// instance:
 //
 //   - rule: it asks the rule for the order (ResultArgumentPlaces and what
 //     is built on it);
@@ -34,10 +35,15 @@ import (
 //   - none: it reads the declaration and pairs no parameter with an
 //     argument, for the reason given.
 //
-// The test reads the sources. A reader that is not named fails it, and so
-// does one named `rule` or `equations` that no longer asks. It does not
-// decide whether a function pairs by place: a new reader is read by the
-// one who adds it, and named with what it does.
+// The test reads the sources of every directory. What builds a declaration
+// from its text and what prints one for a person are readers of the kind
+// `none`, each with its reason, and not directories left unread: a
+// function that pairs can be written wherever a declaration can be seen,
+// in a hover of the language server as in a judgment of the checker. A
+// reader that is not named fails the test, and so does one named `rule` or
+// `equations` that no longer asks. The test does not decide whether a
+// function pairs by place: a new reader is read by the one who adds it,
+// and named with what it does.
 
 // payloadReaderKind is how a reader comes to the payload of an instance.
 type payloadReaderKind int
@@ -122,32 +128,63 @@ var payloadReaders = map[string]struct {
 	"nativegen: generator.adtLayoutOf": {readerPairsNothing, "refuses a declaration with parameters"},
 	"prove: declarationsOf":            {readerPairsNothing, "skips a declaration with parameters; instances are ProofSpecializations'"},
 	"prove: enumDomains":               {readerPairsNothing, "skips a declaration with parameters"},
+
+	// What builds a declaration from its text, what prints one for a
+	// person, and what refuses one.
+	"parser: Parser.parseADTType":                   {readerPairsNothing, "builds a declaration from its text"},
+	"parser: Parser.parseADTTypeFromName":           {readerPairsNothing, "builds a declaration from its text"},
+	"lsp/server: formatADTHeader":                   {readerPairsNothing, "prints a declaration for a person as it is written, each variant with its result"},
+	"internal/doccmd: formatADTSignature":           {readerPairsNothing, "prints a standard library declaration for a person as it is written, but for a variant's result, which it leaves out"},
+	"experiments/verification-poc/frontend: Export": {readerPairsNothing, "refuses a declaration with parameters"},
 }
 
-// payloadReaderDirectories are the packages read: the checker, what is
-// built on its answers, and what is handed a declaration. The parser, the
-// syntax tree and what prints a declaration for a person are not judges of
-// an instance.
-var payloadReaderDirectories = []string{
-	"typechecker", "compiler", "codegen", "codegen/lean", "evaluator",
-	"borrowchecker", "resourceflow", "discipline", "lowering",
-	"nativegen", "asm", "machine", "prove", "repl",
+// payloadReaderDirectories are the directories read: every directory of
+// the repository, to any depth, but those the Go tool builds nothing from
+// (one named testdata, or whose name begins with a dot or an underscore).
+// They are named from the root of the repository, with a slash.
+func payloadReaderDirectories(t *testing.T, root string) map[string]string {
+	t.Helper()
+	directories := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		if name := entry.Name(); path != root && (name == "testdata" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
+			return filepath.SkipDir
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		directories[filepath.ToSlash(relative)] = path
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return directories
 }
 
 func TestReadersOfAPayloadAreRegistered(t *testing.T) {
 	found := map[string][]string{}
 	fset := token.NewFileSet()
-	for _, directory := range payloadReaderDirectories {
-		entries, err := os.ReadDir(filepath.Join("..", filepath.FromSlash(directory)))
+	read := 0
+	for directory, path := range payloadReaderDirectories(t, "..") {
+		entries, err := os.ReadDir(path)
 		if err != nil {
 			t.Fatal(err)
 		}
+		sources := 0
 		for _, entry := range entries {
 			name := entry.Name()
 			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 				continue
 			}
-			file, err := parser.ParseFile(fset, filepath.Join("..", filepath.FromSlash(directory), name), nil, 0)
+			sources++
+			file, err := parser.ParseFile(fset, filepath.Join(path, name), nil, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -191,6 +228,9 @@ func TestReadersOfAPayloadAreRegistered(t *testing.T) {
 				}
 				found[key] = calls
 			}
+		}
+		if sources != 0 {
+			read++
 		}
 	}
 
@@ -241,5 +281,5 @@ func TestReadersOfAPayloadAreRegistered(t *testing.T) {
 	for _, entry := range payloadReaders {
 		counts[entry.kind]++
 	}
-	t.Log(fmt.Sprintf("%d readers: %d ask the rule, %d the equations, %d pair nothing", len(payloadReaders), counts[readerAsksTheRule], counts[readerAsksTheEquations], counts[readerPairsNothing]))
+	t.Log(fmt.Sprintf("%d readers in %d directories with Go sources: %d ask the rule, %d the equations, %d pair nothing", len(payloadReaders), read, counts[readerAsksTheRule], counts[readerAsksTheEquations], counts[readerPairsNothing]))
 }
