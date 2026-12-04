@@ -448,7 +448,11 @@ The payload is that type wherever it is written down for an instance:
   a type argument is storage where the declaration stores it, and in
   `One[u32, []u8]` the payload of `Swap` is the view. A value of that
   instance may not be returned with a view of a local in it, nor be
-  stored where a borrow may not be (`OAK-B0109`).
+  stored where a borrow may not be (`OAK-B0109`);
+- in the check that no type contains itself by value (`40-records.md`
+  §13a, `OAK-T0902`): an argument is contained where the declaration
+  stores it, so `Node: type = struct { next: One[u32, Node] }` holds
+  itself and has no size.
 
 That the representation follows the typing is not a rule of this
 section. The typed program defines the meaning before a backend chooses

@@ -482,3 +482,63 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// TestRecursiveValueTypeThroughAMovedPayloadIsFound: a type that contains
+// itself by value has no size (OAK-T0902), and an argument of a generic
+// type is contained by value only where the declaration stores it: a
+// phantom is no containment (docs/spec/20-types.md section 9). Which
+// argument a payload stores is read off its variant's result
+// (docs/spec/30-adts-patterns.md section 9.4): with `Swap: A => One[B, A]`
+// a One[u32, Node] holds a Node. The check paired a parameter with the
+// argument at its own place and found no cycle in
+// `Node: type = struct { next: One[u32, Node] }`; the interpreter then
+// built the zero value of a Node, which holds a Node, without end.
+//
+// The argument at the parameter's own place stays contained: an instance
+// that excludes the variant lays its payload out in the declaration's
+// order (docs/spec/90-backend.md section 5c), as Tri[Node, u8, u32] does.
+func TestRecursiveValueTypeThroughAMovedPayloadIsFound(t *testing.T) {
+	const declarations = `
+One[A, B]: type =
+  | Swap: A => One[B, A]
+
+Tri[A, B, C]: type =
+  | Turn: A => Tri[B, A, i64]
+  | Last: C
+
+Plain[A, B]: type =
+  | Hold: A
+
+Pair[X]: type = struct { r: One[u32, X], n: u32 }
+`
+	for _, c := range []struct {
+		name, field string
+		recursive   bool
+	}{
+		{"itself in the payload the result gives", "One[u32, Node]", true},
+		{"itself at the parameter's own place", "One[Node, u32]", true},
+		{"itself through a generic record that holds the instance", "Pair[Node]", true},
+		{"a view of itself in the payload the result gives", "One[u32, []Node]", false},
+		{"three parameters, the payload the result gives", "Tri[u8, Node, i64]", true},
+		{"three parameters, an instance that excludes the variant", "Tri[Node, u8, u32]", true},
+		{"three parameters, no containment", "Tri[u8, u8, u32]", false},
+		// Each parameter at its own place: as it was.
+		{"itself in a payload, in the declaration's order", "Plain[Node, u32]", true},
+		{"itself as a phantom", "Plain[u32, Node]", false},
+	} {
+		for _, lanes := range []bool{true, false} {
+			tc, _ := checkIndexedSourceOf(t, declarations, "Node: type = struct { next: "+c.field+", k: u32 }\nmain: (): i32 = 0\n", lanes)
+			var codes []string
+			for _, d := range tc.Diagnostics() {
+				codes = append(codes, d.Code)
+			}
+			want := []string(nil)
+			if c.recursive {
+				want = []string{CodeRecursiveValueType}
+			}
+			if !reflect.DeepEqual(codes, want) {
+				t.Errorf("%s (compiled lanes %v): a struct with a field %s gives %v, want %v: %v", c.name, lanes, c.field, codes, want, tc.Errors())
+			}
+		}
+	}
+}

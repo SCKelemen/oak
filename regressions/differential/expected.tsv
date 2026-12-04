@@ -370,6 +370,7 @@ cases/post-review/d55-payload-record-where-the-order-gives-a-u32.oak	built	30	e3
 cases/post-review/d55-payload-stored-through-a-span.oak	built	30	e3b0c44298
 cases/post-review/d55-payload-three-parameters-turned.oak	built	30	e3b0c44298
 cases/post-review/d55-payload-u32-where-the-order-gives-an-array.oak	built	30	e3b0c44298
+cases/post-review/d55-struct-contains-itself-through-a-moved-payload.oak	refused-oak	-	-
 cases/post-review/d55-theorem-over-a-moved-payload-is-not-decided.oak	built	42	e3b0c44298
 cases/post-review/d55-theorem-over-a-moved-payload-is-not-refuted.oak	built	42	e3b0c44298
 cases/post-review/d55-theorem-over-a-moved-payload-of-another-signedness.oak	built	42	e3b0c44298
