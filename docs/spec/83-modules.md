@@ -74,6 +74,14 @@ Rules (diagnostic `OAK-M0103`):
 - `package main` cannot be imported; it is the root of an executable build,
   which starts at its function `main` (`90-backend.md` §3a).
 
+A file given to a command by itself is the root package of one file: the
+loader that loads a directory loads it, with that file for its sources,
+so the file is held to these rules, and to every other rule of this
+chapter, as the only file of its directory is (`115-tooling.md` §1). It
+is a package of the module its directory stands in, under that module's
+manifest (section 4.1); whether the manifest above a file that imports
+nothing should judge it is not settled, and it does.
+
 Files are a storage spelling of a package, not a semantic boundary (the
 constitution's syntax-equivalence rule applied to file boundaries). All
 package-level declarations of all files share one package scope, exported or
@@ -177,8 +185,8 @@ initializer of a top-level binding; anywhere else it is rejected
 (`OAK-M0111`). Imports precede declarations in a file (`OAK-M0111`). One path
 per import statement. The placement rule is a file's, whichever import it is
 (a bootstrap import of section 9 included) and however the file is given: a
-file of a package directory, and a single file that a command compiles on
-its own or as a one-file package (`115-tooling.md` §1). The diagnostic
+file of a package directory, and a single file that a command is given,
+which is the root package of one file (`115-tooling.md` §1). The diagnostic
 stands at the import and names the file, the line and the column.
 
 ### 3.3 Aliases
@@ -412,14 +420,25 @@ package, so a module may not bind one, as an alias may not (section 3.3).
 The refusal is the module's, at its name; it was that of the import the
 loader writes for a nested module (`OAK-M0107`, `import alias "arm64" is a
 compiler-known library name`), about an alias the program did not write.
-A name that holds `__` or ends in a native ABI suffix is `OAK-M0108`
-(section 7), for a module as for any identifier. `module` is a
+A name that ends in a native ABI suffix is `OAK-M0108` (section 7), for
+a module as for any identifier. A name that holds `__` is no package
+name, and the module is refused for that (`OAK-M0116`), in a directory
+and in a file given alone, which is loaded as its directory is; such a
+file said `OAK-M0108` of it while it compiled without the loader, which
+read the spelling before anything read the module. `module` is a
 contextual word: outside this form it is an ordinary identifier. A nested
 module belongs to its parent's module and so inherits its discipline
 profile and version: under longest-prefix module resolution the nested path
 resolves as the parent's unless a module's path is exactly the nested path,
 the directory conflict `OAK-M0116` rejects
 (`Oak.Modules.NestedPaths.moduleOf_nested`).
+
+A file given alone declares nested modules as a file of a directory does:
+it is the root package of one file (section 2), and its modules are the
+packages `main/name` outside a module and `<the directory's path>/name`
+in one. Such a file was refused for its first module, with the fallback
+code and the name of a type of the compiler, unless it also imported a
+package by path.
 
 Nested modules are for a package that wants an internal abstraction
 boundary without a directory; the directory rule of section 2 is unchanged.
@@ -1023,6 +1042,7 @@ Family `M` (`15-diagnostics.md`). Structural tests assert each code.
 | `OAK-M0116` | ill-formed nested module (section 3.5) |
 | `OAK-M0117` | unqualified use of a name that is in scope only as `alias.member` of an imported package; the diagnostic names the package and the qualified spelling (section 3.4) |
 | `OAK-M0118` | library sugar that resolves to a member of a standard library package the program does not import; the diagnostic names the import to add (section 9) |
+| `OAK-M0119` | an import of a package by path, or a nested module, in a source that is compiled without the package loader: the joined files of a package without a package clause under `oak test` and `oak prove` (`110-testing.md`), and the one file of the commands that take a self-contained file. A file given to a command by itself is loaded as a package (section 2) |
 | `OAK-M0201` | `derive.<kind>`: unknown kind |
 | `OAK-M0202` | derived declaration: signature does not match the kind |
 | `OAK-M0203` | derivation over an unsupported type or member |
@@ -1123,6 +1143,15 @@ core of `75-standard-library.md` section 5 (it still carries bootstrap
 helpers not yet cut into packages); shrinking it to the v1 core is the
 recorded migration of that section, and each name moved out of the prelude
 into a package stops being reserved.
+
+A program that names `is_valid_utf8` or `str_from_utf8` loads `utf8`
+(`70-strings.md` §8), and with it the core prelude, whether it is given as
+a directory or as a file: a file given alone is a package build
+(`115-tooling.md` §1). So a file that imports nothing and calls the
+builtin may not declare `Option` or `Result`, and may name them. Whether a
+builtin should bring the prelude into a program that imports no library
+is not settled; a file given alone used to be built without it, and its
+directory with it.
 
 ## 10. Interaction with other chapters
 

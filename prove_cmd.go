@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/prove"
 	"github.com/SCKelemen/oak/prove/explore"
 	oaktarget "github.com/SCKelemen/oak/target"
@@ -224,12 +225,15 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 		comp, witnesses = pkg.comp.WithSyntaxRewrite(prove.Obligations), pkg.witnesses
 	} else {
-		source, err := os.ReadFile(target)
+		// A file is the root package of one file, as `oak build` and
+		// `oak vet` compile it (internal/pkgargs): its nested modules and
+		// the packages it imports are part of what its theorems are about.
+		file, err := pkgargs.Compilation(target)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2
 		}
-		comp = comp.WithSource(target, string(source))
+		comp = file.WithSyntaxRewrite(prove.Obligations)
 	}
 	model, err := comp.Check().Get()
 	if err != nil {

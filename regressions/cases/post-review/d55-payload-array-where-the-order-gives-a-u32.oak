@@ -1,0 +1,30 @@
+// In Rel[u32, [4]u8] the payload of Swap is an array of four bytes, and its
+// last element is read. Found after the review: the instance was laid out with
+// the argument the declaration's order gives, a u32, and the build stopped in
+// the C compiler.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/composite/u32-array.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get: (r: Rel[u32, [4]u8]): u32 = r ?
+  | .Both(b) => u32(b[0])
+  | .Swap(s) => u32(s[0]) + u32(s[3]) * u32(256)
+
+probe: (): i32 {
+  r: Rel[u32, [4]u8] = .Swap([7, 0, 0, 2])
+  get(r) == u32(519) ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

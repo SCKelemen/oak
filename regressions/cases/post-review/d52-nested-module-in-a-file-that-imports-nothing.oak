@@ -1,0 +1,26 @@
+// A file may declare a package inside itself (docs/spec/83-modules.md
+// section 3.5), and a file given alone is the root package of one file
+// (section 2): `oak vet`, `oak build`, `oak run` and `oak prove` take this
+// file as they take the directory that holds only it. Found after the
+// review: a file that imports no package by path compiled without the
+// package loader, which is where a nested module becomes a package, so
+// every command said `unknown statement type: *ast.ModuleDeclaration` with
+// the fallback code and `undefined variable: m`, while the same file in a
+// directory of its own built and returned 43. The cases with a nested
+// module beside this one each import `cmp`, which sent them down another
+// way.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/first-runs/m2-module-without-an-import.oak
+// frontend: accept
+// build: exit 43
+// sanitize: clean
+// native: exit 43
+// prove: decided gives
+module m {
+  pub g: (a: u32, b: u32): u32 = a + b + u32(40)
+}
+
+main: (): i32 = i32_bits_u32(m.g(u32(1), u32(2)))
+
+gives: theorem () { main() == i32(43) }

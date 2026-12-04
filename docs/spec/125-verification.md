@@ -882,8 +882,13 @@ with no type from its context is an `int` (`25-type-inference.md` §3a). In
 the exhaustive rung its arithmetic wraps at that target's `int` width, and
 a binding inferred from it holds an `int` of that width: after
 `x := 2147483647`, `x + 1 > x` is `refuted`, as it is false in the built
-program. The bit-level rungs take fixed-width scalars only, so a body with
-such an integer stays with the exhaustive rung or is `open`.
+program. A literal that the `int` of the target does not hold and that no
+context types is refused where the package is checked (`OAK-T1501`,
+`25-type-inference.md` §3a), so no theorem is asked about `x := 2147483648`
+or `x := c ? 2147483648 | 1`; until 2026-12-03 the checker accepted both,
+every lane that built them stored the binding wrapped, and the rung refuted
+`x > 0` for it. The bit-level rungs take fixed-width scalars only, so a body
+with such an integer stays with the exhaustive rung or is `open`.
 
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
 It uses the Oak solver's theorem stream, variable orders and verdict
@@ -1323,7 +1328,12 @@ therefore check one program, and a theorem in a test file names what a test
 names: the package's private functions, the helpers the test files declare,
 and `import(testing)`. A directory without test files loads through the
 module loader as before. A single file is still checked alone: `oak prove
-x_test.oak` does not see the package the file belongs to.
+x_test.oak` does not see the package the file belongs to. It is the root
+package of that one file, loaded as `oak build` and `oak vet` load it
+(`115-tooling.md` §1), so it may import a package by path and declare
+nested modules; it used to be compiled without the loader, and a file that
+imported a package was refused in one line (`import: unsupported module
+"host"`) where its directory was decided.
 
 The rows, the summary and the exit status are §4's, so a refuted theorem in
 a test file makes `oak prove <directory>` exit 1. A package whose test build
@@ -1758,12 +1768,24 @@ instantiation over a four-variant template, the injectivity law stated
 with the premise it needs (agreement at the variant that references the
 parameter), which the whole-instance equality implies.
 
+The template of `Oak.Monomorphization` states no constructor result, so
+its substitution gives each parameter the argument at its own place.
+That is the order a variant without a result takes an instance's
+arguments in, and not the only one: a result that names a parameter at
+another place gives it the argument of that place
+(`30-adts-patterns.md` §9.4). `mono.oak` states that order beside the
+template, over a result of up to four indices: where a parameter takes
+another place than its own the result names it there and at no earlier
+place, and under a result that names each parameter at its own place the
+substitution is `substPayload`. These laws have no Lean counterpart yet.
+
 | Lean law | Oak theorem | Rung |
 | --- | --- | --- |
 | `RecordShape.reflexive`, `empty_required`, `candidate_extension`, `transitive`, `missing_required_rejected`, `required_reverse_iff`, `candidate_reverse_iff`, `representation_irrelevant`, `required_representation_irrelevant` | same names (`shapes.oak`) | decided |
 | `ADTSemantics.constructors_disjoint`, `select_head_match`, `select_head_skip`, `select_result_from_selected_handler`, `construct_then_dispatch`, `select_none_of_no_arm` | same names (`adts.oak`); `select_some_of_arm` is the converse | decided, bit level (`select_head_match` control bits first) |
 | `GeneralizationSafety.decision_preserves_inferred_type`, `safe_generalizes`, the seven `*_blocks` | same names (`generalization.oak`); `generalized_iff_safe` both directions | decided, exhaustively |
 | `Monomorphization.instantiate_length`, `instantiate_tags`, `instantiate_payload_shape`, `substPayload_param`, `substPayload_ground`, `instantiate_injective_on_used` | same names (`mono.oak`) | decided, bit level |
+| (the order a constructor result gives; no Lean law) | `place_names_the_parameter`, `place_is_the_first`, `place_in_order`, `subst_placed_in_order`, `subst_placed_exchanged` (`mono.oak`) | decided, bit level |
 
 ## 7. Direction
 

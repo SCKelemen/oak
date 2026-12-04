@@ -9,6 +9,7 @@
 // probe: fixes/probes/batch10/indexed-constructors/generated/two-indexes.omit.oak
 // frontend: accept
 // build: exit 44
+// native: exit 44
 // sanitize: clean
 // prove: decided|proved|open holds
 // prove: refuted|open fails

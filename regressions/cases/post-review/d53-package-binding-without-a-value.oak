@@ -1,0 +1,21 @@
+// The value of a static initializer is one rule in every package
+// (docs/spec/60-effects-allocation.md section 10a): `q` of the package
+// `geo` divides by a constant zero, which has no value
+// (docs/spec/20-types.md section 11.1), so the compiled lanes refuse the
+// binding (OAK-T0501), in the file that declares it, and name `geo.zero`
+// as the program wrote it. Found after the review: `oak vet` accepted the
+// program and every build refused it (docs/spec/90-backend.md section 5b).
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A14
+// probe: fixes/probes/batch9/vet-and-build-agree/neighbors/n7c-package-binding-that-does-not-fold.oak
+// frontend: reject OAK-T0501
+import("cmp")
+
+module geo {
+  pub zero: u32 = 0
+  pub q: u32 = u32(7) / zero
+}
+
+main: (): i32 {
+  cmp.is_equal(.Equal) ? i32_bits_u32(geo.q) | 1
+}

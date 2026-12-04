@@ -1,0 +1,35 @@
+// An instance whose result moves a parameter, as the payload of another sum
+// type. Found after the review, with the payload at the boundary.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/position/payload-of-another-sum.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+Holder: type =
+  | Has: Rel[u8, i64]
+  | Not
+
+get: (h: Holder): i64 = h ?
+  | .Has(r) => (r ?
+    | .Both(b) => b
+    | .Swap(s) => s)
+  | .Not => 0
+
+probe: (): i32 {
+  r: Rel[u8, i64] = .Swap(300)
+  h: Holder = .Has(r)
+  get(h) == 300 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

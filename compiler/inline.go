@@ -1481,13 +1481,14 @@ func inlinedName(word string) string {
 // The place is the helper's because the copy is the helper's text: a
 // diagnostic about it, the file of an assertion that fails in it and its
 // line in the debug information are where the program wrote the helper
-// (token.Token.Origin reads what stands before the `|`). In a file given
-// alone a token names no file, and the expansion used to stand where a
-// file's name stands (`#inline:check:2`): a diagnostic about a copy was at
-// `inline:check:2:3:12`, a built program stopped with `assertion failed at
-// inline:check:2:2`, and `--lines` wrote `#line 2 "inline:check:2"`
-// (docs/spec/15-diagnostics.md section 10, docs/spec/90-backend.md section
-// 10).
+// (token.Token.Origin reads what stands before the `|`). In a bare source
+// a token names no file (a file given alone was one until it was loaded as
+// its directory is, Compilation.WithFile), and the expansion used to stand
+// where a file's name stands (`#inline:check:2`): a diagnostic about a
+// copy was at `inline:check:2:3:12`, a built program stopped with
+// `assertion failed at inline:check:2:2`, and `--lines` wrote `#line 2
+// "inline:check:2"` (docs/spec/15-diagnostics.md section 10,
+// docs/spec/90-backend.md section 10).
 func inlineContext(owner, expansion string) string {
 	return owner + "|" + expansion
 }

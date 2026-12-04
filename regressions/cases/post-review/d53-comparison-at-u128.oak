@@ -1,0 +1,26 @@
+// A comparison is made at the type its operands promote to, and the sum
+// under the constructor wraps in `u8` first (docs/spec/20-types.md section
+// 11.1): the comparison is true, and `b` holds it
+// (docs/spec/60-effects-allocation.md section 10a). Found after the
+// review: the C backend wrote the comparison as a C constant expression,
+// in which the sum is 300, so `b` was false in the built program, while
+// the native lane, which reads a constant binding through the
+// interpreter, read true: `oak build` exited 9 and `oak build --native`
+// 42, and `oak prove` decided the theorem.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f4-native-and-c-read-two-values-of-one-bool.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided picks_the_first
+b: Bool = u128(u8(200) + u8(100)) == u128(44)
+
+pick: (): u32 = b ? u32(40) | u32(7)
+
+picks_the_first: theorem () { pick() == u32(40) }
+
+main: (): i32 {
+  i32_bits_u32(pick()) + 2
+}

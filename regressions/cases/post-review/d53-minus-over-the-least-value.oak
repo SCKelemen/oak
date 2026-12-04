@@ -1,0 +1,26 @@
+// The negation of the least value of a signed type is that value
+// (docs/spec/20-types.md section 11.1: `-MIN` is `MIN`), for literals as
+// for typed operands. Found after the review: `-(-2147483647 - 1)` was
+// written as C's own minus over the folded operand, a signed overflow in
+// C. The built program happened to give the value, the C compiler warned
+// of the overflow, and the sanitizer reported that the negation cannot be
+// represented.
+// finding: library-language-requests-2026-11 D53
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/initializer-does-not-fold/findings/f5-minus-over-the-least-value.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided stays_least
+least32: (): i32 = -(-2147483647 - 1)
+
+least64: (): i64 = -(-9223372036854775807 - 1)
+
+scaled: (x: i32): i32 = x * -(2147483647 + 1)
+
+stays_least: theorem () { least32() < i32(0) && least64() < i64(0) }
+
+main: (): i32 {
+  (least32() < i32(0) ? 30 | 0) + (least64() < i64(0) ? 10 | 0) + (scaled(i32(1)) == least32() ? 2 | 0)
+}

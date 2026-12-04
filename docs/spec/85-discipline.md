@@ -45,7 +45,7 @@ rejects exactly when the profile is strict. Concretely:
 
 | Owner of the warning | Effective profile |
 | --- | --- |
-| the root package, a package of the root module, or any package outside every module (a single-source build, a REPL session without `oak.mod`) | `--profile` when given, else the root manifest's `profile`, else `default` |
+| the root package (a directory, or a file given alone, which is the root package of one file and a package of the module its directory stands in, `115-tooling.md` §1), a package of the root module, or any package outside every module (a file or a directory that no `oak.mod` stands above, a REPL session without one) | `--profile` when given, else the root manifest's `profile`, else `default` |
 | a package of a dependency module | that module's `profile`, else `default` |
 | the spliced bootstrap library (`import(std)`, `import(testing)`) or a standard library package | `default` — the standard library has no manifest and is judged by its own tests |
 | a monomorphized clone of a generic function (stamped with its instantiation, not a package) | the root profile, so a strict root never loses a warning to a missing stamp |

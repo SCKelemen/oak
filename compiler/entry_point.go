@@ -243,6 +243,12 @@ func (c *entryCheck) file() string {
 	return c.tree.Source.Path
 }
 
+// oneFile reports a build of one source text: a bare source, or the root
+// package of one file given alone (Compilation.WithFile).
+func (c *entryCheck) oneFile() bool {
+	return c.tree.Modules == nil || c.tree.Modules.RootFile != ""
+}
+
 // built names what was to become an executable: the file of a one-file
 // build, else the root package by its import path. A directory outside
 // every module has no import path (the loader calls it main whatever its
@@ -311,7 +317,7 @@ func (c *entryCheck) missing(source *ast.Program) {
 	switch {
 	case named != nil:
 		d = c.report(CodeEntryPointMissing, named, rule+"main is "+kind+" here")
-	case declarations == 0 && c.tree.Modules == nil && strings.TrimSpace(c.tree.Source.Text) == "":
+	case declarations == 0 && c.oneFile() && strings.TrimSpace(c.tree.Source.Text) == "":
 		d = c.reportFile(rule + c.built() + " is empty")
 	case declarations == 0:
 		d = c.reportFile(rule + c.built() + " declares nothing")

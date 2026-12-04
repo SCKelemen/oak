@@ -8365,8 +8365,19 @@ func (g *generator) constantOperand(expr ast.Expression, typ scalar) (uint64, bo
 			return c.Value & mask64(scalars[c.Type].bits), true
 		}
 	case *ast.InfixExpression:
-		l, lok := g.constantOperand(e.Left, typ)
-		r, rok := g.constantOperand(e.Right, typ)
+		// The operator folds at its own type, which a caller reading the
+		// right side of a wider operator does not pass (constantSide).
+		if own, known := g.constantOperatorType(e, typ); !known || own.isBool {
+			return 0, false
+		} else if own.bits != typ.bits || own.signed != typ.signed {
+			if own.signed {
+				return 0, false
+			}
+			v, ok := g.constantOperand(e, own)
+			return v & mask64(own.bits), ok
+		}
+		l, lok := g.constantSide(e.Left, typ)
+		r, rok := g.constantSide(e.Right, typ)
 		if !lok || !rok {
 			return 0, false
 		}
@@ -8419,6 +8430,31 @@ func (g *generator) constantOperand(expr ast.Expression, typ scalar) (uint64, bo
 	return 0, false
 }
 
+// constantSide reads one side of a constant operator at the side's own
+// type. A side narrower than the operator, `u8(255) + u8(1)` under a u16
+// sum (an inlined `a + (b + c)` with literal arguments), wraps at its own
+// width before it widens (docs/spec/20-types.md §11.1): it is 0, and
+// folding it at the operator's width would invent 256. A bare literal
+// takes the operator's type. A signed side of another type is not folded:
+// its widening extends the sign, which this fold does not model.
+func (g *generator) constantSide(expr ast.Expression, typ scalar) (uint64, bool) {
+	if _, bare := expr.(*ast.IntegerLiteral); bare {
+		return g.constantOperand(expr, typ)
+	}
+	own, known := g.constantOperatorType(expr, typ)
+	if !known || own.isBool {
+		return 0, false
+	}
+	if own.bits == typ.bits && own.signed == typ.signed {
+		return g.constantOperand(expr, typ)
+	}
+	if own.signed {
+		return 0, false
+	}
+	v, ok := g.constantOperand(expr, own)
+	return v & mask64(own.bits), ok
+}
+
 // constantOperandSourceType is the source width at an explicit scalar
 // conversion. The checked compiler supplies typeOf's recorded arithmetic
 // widths. A direct CompileFor caller may omit the checker; in that mode
@@ -8444,6 +8480,39 @@ func (g *generator) constantOperandSourceType(expr ast.Expression, hint scalar) 
 		}
 	}
 	return scalar{}, false
+}
+
+// constantOperatorType is the type a constant operator folds at: the one
+// the checker recorded. Without a checker (a direct CompileFor) it is
+// read from the structure: an operator over two sides of one type has
+// that type, a shift has its left side's, a complement its operand's, and
+// sides of two types refuse. An explicit conversion asks
+// constantOperandSourceType instead, which refuses every compound operand
+// without a checker.
+func (g *generator) constantOperatorType(expr ast.Expression, hint scalar) (scalar, bool) {
+	if g.tc != nil {
+		return g.constantOperandSourceType(expr, hint)
+	}
+	switch e := expr.(type) {
+	case *ast.PrefixExpression:
+		if e.Operator == "^" {
+			return g.constantOperatorType(e.Right, hint)
+		}
+		return scalar{}, false
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "<<", ">>":
+			return g.constantOperatorType(e.Left, hint)
+		case "+", "-", "*", "&", "|", "^":
+			left, leftKnown := g.constantOperatorType(e.Left, hint)
+			right, rightKnown := g.constantOperatorType(e.Right, hint)
+			if leftKnown && rightKnown && left.bits == right.bits && left.signed == right.signed {
+				return left, true
+			}
+		}
+		return scalar{}, false
+	}
+	return g.constantOperandSourceType(expr, hint)
 }
 
 func mask64(bits int) uint64 {

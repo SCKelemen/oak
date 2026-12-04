@@ -1,0 +1,29 @@
+// A generic function over Rel[X, Y] at u8 and i64: in the instance of the
+// function the payload of Swap is the i64. Found after the review, with the
+// payload at the boundary.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/position/generic-function-at-the-arguments.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
+// prove: decided|proved|open holds
+// prove: refuted|open fails
+Rel[A, B]: type =
+  | Both: B => Rel[A, B]
+  | Swap: A => Rel[B, A]
+
+get[X, Y]: (r: Rel[X, Y], other: Y): Y = r ?
+  | .Both(b) => b
+  | .Swap(s) => s
+
+probe: (): i32 {
+  r: Rel[u8, i64] = .Swap(300)
+  get[u8, i64](r, 0) == 300 ? 30 | 44
+}
+
+holds: theorem () { probe() == 30 }
+fails: theorem () { probe() == 44 }
+
+main: (): i32 = probe()

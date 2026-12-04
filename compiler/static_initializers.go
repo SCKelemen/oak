@@ -39,19 +39,90 @@ package compiler
 // type, and the C backend said `global k needs a type annotation for
 // static storage`. The judgment is the lowering's
 // (typechecker.StaticBindingsWithoutAType).
+//
+// And a third: a constant initializer the code generator has no value
+// for. The checker judges the form of an initializer and evaluates none,
+// so `zero: u32 = 0`, `q: u32 = u32(7) / zero` is a constant to it, and
+// the code generator, which writes the value of every initializer into
+// the C (docs/spec/90-backend.md section 8a), found that the division has
+// none: `oak vet` accepted the program and every build refused it. The
+// judgment is the code generator's own evaluation, asked here of the
+// declarations as the generator is handed them (codegen.FoldGlobals), and
+// not a second evaluator beside it: what it has no value for is refused
+// with the generator's words, and what it has a value for is what the
+// emitter writes.
 
 import (
+	"fmt"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/lowering"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
 // staticInitializerRefusals returns one error for each top-level binding
 // of the checked program whose initializer is no compile-time constant,
-// and for each that has a constant initializer and no type its storage
-// can be declared with.
-func staticInitializerRefusals(tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
+// for each that has a constant initializer and no type its storage can be
+// declared with, and for each whose constant initializer has no value.
+func staticInitializerRefusals(root *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	if tc == nil {
 		return nil
 	}
-	return append(tc.NonConstantInitializers(), tc.StaticBindingsWithoutAType()...)
+	refusals := append(tc.NonConstantInitializers(), tc.StaticBindingsWithoutAType()...)
+	return append(refusals, initializersWithoutAValue(root, tc)...)
+}
+
+// initializersWithoutAValue returns the refusal of each top-level binding
+// whose constant initializer the code generator cannot evaluate
+// (docs/spec/60-effects-allocation.md section 10a, docs/spec/90-backend.md
+// section 5b).
+//
+// The generator reads the declarations lowered (lowering.LowerProgram),
+// and the lowering of a declaration reads nothing but the declaration and
+// the checker, so the top-level bindings are lowered here by themselves,
+// with the refinements a constructor among them names
+// (evaluator.NewConstantEnvironment). Nothing else of the program is
+// lowered for the question.
+func initializersWithoutAValue(root *ast.Program, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
+	if root == nil {
+		return nil
+	}
+	var read []ast.Statement
+	bindings := 0
+	for _, stmt := range root.Statements {
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			if s.Value != nil {
+				bindings++
+			}
+			read = append(read, s)
+		case *ast.ADTType:
+			if s.Refinement != nil {
+				read = append(read, s)
+			}
+		}
+	}
+	if bindings == 0 {
+		return nil
+	}
+	lowered := lowering.LowerProgram(&ast.Program{Statements: read}, tc)
+	var refusals []*diagnostic.Diagnostic
+	for _, refusal := range codegen.FoldGlobals(lowered, tc).Refusals() {
+		d := diagnostic.NewDiagnosticFromNodeWithCode(refusal.Declaration, "typechecker", typechecker.CodeGlobalInitializerNotConstant, refusal.Message)
+		switch refusal.Kind {
+		case codegen.FoldTraps:
+			d.AddNote("the initializer is one of the constant forms, and the operation has no result for these operands: it traps where a program evaluates it (docs/spec/20-types.md sections 11.1 and 11.3.4). Static storage holds the value of its initializer, which the compiler evaluates (docs/spec/60-effects-allocation.md section 10a); a command that generates no code evaluates the initializer when it loads the program, and stops there")
+			d.AddHelp("give the binding a value the operation has, or compute it in a function, where the trap names the line")
+		case codegen.FoldNotStorable:
+			d.AddNote("the initializer reads a constant binding whose value is no scalar, and the compiled lanes write static storage from the values of scalars: a string, a record, an array, a view and a function are written where their literal stands (docs/spec/60-effects-allocation.md section 10a); a command that generates no code runs the program with the binding")
+			d.AddHelp("write the literal again, or read the earlier binding where the value is used")
+		case codegen.FoldNoWidth:
+			d.AddNote(fmt.Sprintf("the width of %s is the target's, and the compiled lanes have no constant of that type: a binding of it holds a literal, or an operator over values of it, which is recorded at the target's width (docs/spec/90-backend.md section 5b); a command that generates no code runs the program with the binding", refusal.Type))
+			d.AddHelp("write the value as a literal, or give both bindings a fixed-width type")
+		}
+		refusals = append(refusals, d)
+	}
+	return refusals
 }

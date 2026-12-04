@@ -123,3 +123,106 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// An identity is left as the program wrote it where the operand the
+// rewrite would keep has its type from the operand it would remove: a
+// literal, an operator between literals, a complement of one, or a
+// conditional of them takes its type from the zero or the one beside it
+// (docs/spec/25-type-inference.md section 3a). The rewrite kept such an
+// operand and took its context away, and the check of the rewritten tree
+// read another program and refused it, as `optimizer failed`, where
+// `oak vet` had accepted it: `-1` beside a u8, a complement of an int, a
+// binding that had become an int, and, since the checker holds a literal
+// without context to the range of int, a literal past it
+// (docs/notes/library-language-requests-2026-11.md, D53). Each program
+// here gives 42 in the interpreter, on the C lane and natively.
+func TestIntegerCanonicalizationKeepsAnOperandThatItsPeerTypes(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		keeps        []string
+	}{
+		// Refused by a build before the guard.
+		{"a_minus_over_a_sum_with_zero", "f: (): u8 = -(0 + 1)\nmain: (): i32 = f() == u8(255) ? 42 | 7\n", []string{" + "}},
+		{"a_complement_beside_a_zero", "f: (): Bool = (u32(0) | ^4294967294) == u32(1)\nmain: (): i32 = f() ? 42 | 7\n", []string{" | "}},
+		{"identities_on_both_sides_of_an_equality", "f: (): Bool = u64(1) * 4294967295 == u64(0) + 4294967295\nmain: (): i32 = f() ? 42 | 7\n", []string{" * ", " + "}},
+		{"a_binding_inferred_from_an_identity", "f: (): Bool {\n  y := u64(0) + 5\n  y > u64(1)\n}\nmain: (): i32 = f() ? 42 | 7\n", []string{" + "}},
+		{"a_binding_inferred_from_an_identity_over_a_conditional", "f: (c: Bool): Bool {\n  y := u64(0) + (c ? 5 | 6)\n  y > u64(1)\n}\nmain: (): i32 = f(true) ? 42 | 7\n", []string{" + "}},
+		{"a_conditional_of_a_complement_beside_a_zero", "f: (c: Bool): Bool = (u32(0) | (c ? ^4294967294 | 2)) == u32(1)\nmain: (): i32 = f(true) ? 42 | 7\n", []string{" | "}},
+		{"a_wrapping_sum_of_conditionals_beside_zeros", "f: (c: Bool): Bool = (u8(0) + (c ? 200 | 1)) + (u8(0) + 100) == u8(44)\nmain: (): i32 = f(true) ? 42 | 7\n", []string{" + "}},
+		// Built before the guard, and refused once a literal without
+		// context is held to the range of int.
+		{"a_literal_past_int_beside_a_zero", "f: (): Bool = (u64(0) + 4294967295) > (u64(0) + 1)\nmain: (): i32 = f() ? 42 | 7\n", []string{" + "}},
+		{"a_negated_literal_past_int_beside_a_zero", "f: (): Bool = (i64(0) + -5000000000) < (i64(0) + 1)\nmain: (): i32 = f() ? 42 | 7\n", []string{" + "}},
+		{"a_literal_past_int_shifted_by_zero", "f: (): Bool = (4294967295 << u64(0)) > (u64(0) + 1)\nmain: (): i32 = f() ? 42 | 7\n", []string{" << ", " + "}},
+		{"a_conditional_of_literals_past_int_beside_a_zero", "f: (c: Bool): Bool = (u64(0) + (c ? 4294967295 | 1)) > (u64(0) + 1)\nmain: (): i32 = f(true) ? 42 | 7\n", []string{" + "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			build := func() Compilation {
+				comp := New().WithSource("identity.oak", tc.source)
+				comp.options.InlineHelpers = true
+				return comp
+			}
+			model, err := build().Check().Get()
+			if err != nil {
+				t.Fatalf("the check with the rewrites: %v", err)
+			}
+			found := false
+			for _, statement := range model.Tree.Root.Statements {
+				function, isFunction := statement.(*ast.FunctionStatement)
+				if !isFunction || function.Name == nil || function.Name.Value != "f" {
+					continue
+				}
+				found = true
+				body := function.Body.String()
+				for _, operator := range tc.keeps {
+					if !strings.Contains(body, operator) {
+						t.Errorf("the body of f lost %q: %s", operator, body)
+					}
+				}
+			}
+			if !found {
+				t.Fatal("the checked program has no f")
+			}
+			for _, remark := range model.Optimizations.Remarks {
+				if remark.Transform == OptimizationCanonicalInteger && remark.Function == "f" {
+					t.Errorf("an identity of f was rewritten: %+v", remark)
+				}
+			}
+			checkOnEveryLane(t, "identity_"+tc.name, func() Compilation { return New().WithSource("identity.oak", tc.source) }, 42, false)
+		})
+	}
+}
+
+// What owns its type is kept by the rewrite as before: a name, a call, an
+// element, and what is built from them, with a literal beside them or not.
+func TestIntegerCanonicalizationStillRewritesWhatOwnsItsType(t *testing.T) {
+	const source = `P: type = struct { v: u32 }
+id: (x: u32): u32 = x
+f: (x: u32, t: [2]u32, p: P, c: Bool): u32 {
+  a: u32 = (x + 1) + u32(0)
+  b: u32 = u32(0) + (1 + x)
+  d: u32 = id(a) * u32(1)
+  e: u32 = t[0] | u32(0)
+  g: u32 = p.v ^ u32(0)
+  h: u32 = (c ? x | b) << u32(0)
+  k: u32 = -x - u32(0)
+  a + b + d + e + g + h + k
+}
+main: (): i32 = 0
+`
+	comp := New().WithSource("owns.oak", source)
+	comp.options.InlineHelpers = true
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, remark := range model.Optimizations.Remarks {
+		if remark.Transform == OptimizationCanonicalInteger && remark.Function == "f" {
+			if !strings.Contains(remark.Message, "canonicalized 7 fixed-width integer expression(s)") {
+				t.Fatalf("the rewrite of f: %s", remark.Message)
+			}
+			return
+		}
+	}
+	t.Fatalf("no identity of f was rewritten: %+v", model.Optimizations.Remarks)
+}

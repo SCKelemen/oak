@@ -257,6 +257,11 @@ type ModuleInfo struct {
 	Steady map[string]string
 	// RootPackage is the import path of the build root package.
 	RootPackage string
+	// RootFile is the file of a root package that is one file given alone
+	// (Compilation.WithFile), as the command named it: the tree's Source is
+	// then that file and its text. It is empty for a package directory and
+	// for a session, whose Source is a directory.
+	RootFile string
 	// Imports maps every loaded package to the packages it imports (sorted),
 	// the edges of the import graph, for `oak list` and `oak mod why`.
 	Imports map[string][]string
@@ -673,14 +678,56 @@ func (comp Compilation) WithReplace(path, dir string) Compilation {
 // sources, and imports resolve through the module enclosing moduleDir (the
 // working directory, typically) as if the package lived at
 // `<module path>/repl`. Nothing is written to disk. It is the REPL's
-// session, and the one-file package a single file with package imports is
-// compiled as (internal/pkgargs). The sources are held to a file's rules
-// like those of a package directory; what a session needs beside them it
-// asks for: statements at the top level (WithTopLevelStatements) and
-// imports ahead of their use (WithImportsBeforeUse).
+// session. A file given alone holds its one source in memory the same way
+// and is the package of its directory (WithFile). The sources are held to
+// a file's rules like those of a package directory; what a session needs
+// beside them it asks for: statements at the top level
+// (WithTopLevelStatements) and imports ahead of their use
+// (WithImportsBeforeUse).
 func (comp Compilation) WithSessionSources(moduleDir string, files map[string]string) Compilation {
 	comp.packageDir = moduleDir
 	comp.sessionFiles = files
+	return comp
+}
+
+// WithFile configures the root package of one file: the file at path,
+// whose text is text, given to a command by itself. A file given alone is
+// the root package of one file (docs/spec/83-modules.md section 2, the
+// single-file rule; docs/spec/115-tooling.md section 1), so it is loaded
+// as the package of the directory that holds it is loaded, by the loader
+// that loads that directory, with this one file for its sources:
+//
+//   - the package is the directory's: outside a module it is `main`, and
+//     in a module it has the directory's import path, under the manifest
+//     above it (its profile, its admissions, its steady entries and link
+//     inputs, the modules it requires and replaces);
+//   - the file is held to every rule of a file of a package, by the code
+//     that holds a directory's files to it: its clause, the place and the
+//     use of its imports, one declaration of a name, the reserved
+//     spellings, its nested modules (section 3.5);
+//   - sibling files are not part of it, and neither are the assembler
+//     units beside it, which a package directory takes
+//     (docs/spec/94-assembler.md section 7), nor `*_test.oak` files.
+//
+// The file is named as path names it in every diagnostic and in the
+// emitted C, and nothing is read from disk for it: text stands for the
+// file, which is how a language server gives an open document.
+//
+// A file used to take one of two other ways. One whose only imports were
+// import(std) and import(testing) compiled as a bare source (WithSource),
+// which has no loader, so what the loader does for a package and that
+// path did not was found one program at a time: a nested module was an
+// unknown statement to the checker, a package clause was not read, the
+// manifest above the file did not apply. One that imported a package by
+// path compiled as the root of a session (WithSessionSources), named
+// `<module>/repl`, which no manifest's steady entry names. WithSource
+// stays for a text that has no directory: what the compiler writes and
+// parses, the joined files of `oak test`, a tool's own input.
+func (comp Compilation) WithFile(path, text string) Compilation {
+	comp.packageDir = filepath.Dir(path)
+	comp.sessionFiles = map[string]string{path: text}
+	comp.rootFile = path
+	comp.source = SourceText{Path: path, Text: text}
 	return comp
 }
 
@@ -908,15 +955,12 @@ func (l *moduleLoader) load(dir string) (*SyntaxTree, bool) {
 		if !l.locateDependencies() {
 			return nil, false
 		}
-		rel, err := filepath.Rel(root.Dir, absDir)
-		if err != nil {
+		path, inside := packagePathIn(root, absDir)
+		if !inside {
 			l.reportBuild(CodeManifest, "package directory %s is outside module root %s", absDir, root.Dir)
 			return nil, false
 		}
-		rootPath = root.Manifest.Path
-		if rel != "." {
-			rootPath = root.Manifest.Path + "/" + filepath.ToSlash(rel)
-		}
+		rootPath = path
 	} else if len(l.diagnostics) != 0 {
 		return nil, false
 	}
@@ -928,6 +972,20 @@ func (l *moduleLoader) load(dir string) (*SyntaxTree, bool) {
 		return nil, false
 	}
 	return l.orderAndElaborate(rootPkg)
+}
+
+// packagePathIn is the import path of the package in directory dir of the
+// module at root: the module's path, and below it the directory's place
+// in the module (docs/spec/83-modules.md section 4.1).
+func packagePathIn(root *moduleRoot, dir string) (string, bool) {
+	rel, err := filepath.Rel(root.Dir, dir)
+	if err != nil {
+		return "", false
+	}
+	if rel == "." {
+		return root.Manifest.Path, true
+	}
+	return root.Manifest.Path + "/" + filepath.ToSlash(rel), true
 }
 
 // orderAndElaborate orders the loaded graph, elaborates every package in
@@ -1002,6 +1060,18 @@ func (l *moduleLoader) loadSession(moduleDir string, files map[string]string) (*
 			return nil, false
 		}
 		rootPath = root.Manifest.Path + "/repl"
+		if l.comp.rootFile != "" {
+			// A file given alone is the package of its directory, of one
+			// file (WithFile): it has the path load gives that directory,
+			// so a nested module of it, a steady entry of the manifest and
+			// a diagnostic name the package one way.
+			path, inside := packagePathIn(root, absDir)
+			if !inside {
+				l.reportBuild(CodeManifest, "package directory %s is outside module root %s", absDir, root.Dir)
+				return nil, false
+			}
+			rootPath = path
+		}
 	} else if len(l.diagnostics) != 0 {
 		return nil, false
 	}
@@ -1824,8 +1894,13 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 		// (compiler/builtin_shadow.go).
 		shadowCallableBinders(file.Root)
 		// Nor does a body declare a function under the name of a primitive
-		// type.
-		l.diagnostics = append(l.diagnostics, constructorNamesInBodies(file.Root)...)
+		// type. The declaration is read before its tokens are stamped with
+		// their file (elaborate), so the diagnostic is given the file here:
+		// without it a package of several files did not say which one.
+		for _, refused := range constructorNamesInBodies(file.Root) {
+			refused.File = file.Path
+			l.diagnostics = append(l.diagnostics, refused)
+		}
 		for _, stmt := range file.Root.Statements {
 			name, kind, exported, opaque, renamable := declarationMember(stmt)
 			if name == "" {
@@ -1851,6 +1926,7 @@ func (l *moduleLoader) collectDeclarations(pkg *loadedPackage) {
 			// A primitive type is in scope in every package, so no package
 			// declares a function of its name.
 			if refused := constructorNameDiagnostic(stmt); refused != nil {
+				refused.File = file.Path
 				l.diagnostics = append(l.diagnostics, refused)
 			}
 			if opaque {
@@ -2172,8 +2248,14 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 					// .append_bytes, .append_byte, .append_json_string,
 					// .finish_json) resolves to the owning stdlib package in
 					// lowerLibrarySugar; record the import as used so
-					// OAK-M0107 does not falsely reject it.
-					if member, isMember := node.Function.(*ast.IndexExpression); isMember && member.Dot {
+					// OAK-M0107 does not falsely reject it. A package that
+					// binds no import has none to record, and does not ask
+					// which package owns the name: the answer costs a parse
+					// of the sugar packages (stdlibExportTable), which a
+					// program whose only import is import(std) paid for each
+					// build that took this way and not when it compiled as a
+					// bare source.
+					if member, isMember := node.Function.(*ast.IndexExpression); isMember && member.Dot && len(pkg.Imports) != 0 {
 						if base, isAlias := member.Left.(*ast.Identifier); !isAlias || pkg.Imports[base.Value] == nil {
 							if name, isIdent := member.Index.(*ast.Identifier); isIdent && stdlibFluentMethods[name.Value] {
 								if owner, isLibrary := sugarOwner(name.Value); isLibrary {
@@ -2400,7 +2482,7 @@ func unqualifiedNamesOf(root *loadedPackage) map[string]bool {
 // The spliced bootstrap library is the other text beside the root in the
 // flat program, and the root gives the name up to it as well, where the
 // library calls the intrinsic or names a member of the library
-// (languageNamesUsed). A file compiled alone has no loader:
+// (languageNamesUsed). A bare source has no loader:
 // yieldLanguageNames does the same for it where the library is spliced
 // (compiler/stdlib.go).
 func (l *moduleLoader) freeLanguageNames(root *loadedPackage) {
@@ -3176,8 +3258,17 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 	}
 	sort.Slice(cachedModules, func(i, j int) bool { return cachedModules[i].Dir < cachedModules[j].Dir })
 	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, Renames: renames, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers, SourceFiles: sourceFiles, SourceDirs: sourceDirs, AbsentFiles: absentFiles, NoSourceDirs: noSourceDirs, CachedModules: cachedModules}
+	// A package is a directory. The root package of one file given alone
+	// is that file (WithFile): the name the emitted C gives a trap in it,
+	// the text a proof is bound to, and the name of what was to be built
+	// are the file's, as they were when a file compiled as a bare source.
+	origin := SourceText{Path: root.Dir}
+	if l.comp.rootFile != "" {
+		origin = l.comp.source
+		info.RootFile = l.comp.rootFile
+	}
 	return &SyntaxTree{
-		Source:  SourceText{Path: root.Dir},
+		Source:  origin,
 		File:    root.Files[0].File,
 		Root:    program,
 		Modules: info,

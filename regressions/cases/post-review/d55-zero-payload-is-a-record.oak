@@ -1,0 +1,32 @@
+// Storage declared without a value at First[u32, P]: the zero payload is the
+// record P. Found after the review: the interpreter built a zero u32, and `oak
+// prove` stopped on the field of an integer; the build stopped in the C
+// compiler.
+// finding: library-language-requests-2026-11 D55
+// roadmap: A9, A15
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/zero/record.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided|proved|open is_one
+// prove: refuted|open is_zero
+P: type = struct { x: u8, y: u8 }
+
+First[A, B]: type =
+  | Swap: A => First[B, A]
+  | Both: B => First[A, B]
+
+get: (r: First[u32, P]): u32 = r ?
+  | .Swap(s) => u32(s.x) + u32(s.y) + u32(1)
+  | .Both(b) => u32(b.x)
+
+probe: (): u32 {
+  r: First[u32, P]
+  get(r)
+}
+
+is_one: theorem () { probe() == u32(1) }
+is_zero: theorem () { probe() == u32(0) }
+
+main: (): i32 = probe() == u32(1) ? 42 | 1

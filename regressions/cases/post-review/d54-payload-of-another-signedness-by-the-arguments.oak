@@ -1,23 +1,31 @@
-// The same at arguments of one width and two signednesses, i8 by the result
-// and u8 by the arguments. Found after the review: the built program read -1
-// as 255, and the C compiler printed nothing.
+// The same at arguments of one width and two signednesses: the payload of Swap
+// in Rel[u32, i32] is an i32, and -1 is read back as -1. Found after the
+// review: the instance was laid out with the u32 of the declaration's order,
+// the built program read 4294967295, and the C compiler printed nothing. The
+// probe of the finding has the shape at 8 bits, Rel[u8, i8], where the built
+// program read -1 as 255; the case has it at 32, so that the native lane emits
+// for it no instruction form that its census does not hold already
+// (asm/census/README.md): it reads an i8 payload with `ldrsb`.
 // finding: library-language-requests-2026-11 D54
 // roadmap: A12, A13
-// probe: fixes/probes/batch10/indexed-constructors/hand/payload/e04-exchanged-signedness.oak
-// frontend: reject OAK-T0304
+// probe: fixes/probes/batch10/indexed-instance-layout/programs/scalar/u32-i32-negative.oak
+// frontend: accept
+// build: exit 30
+// sanitize: clean
+// native: exit 30
 // prove: decided|proved|open holds
 // prove: refuted|open fails
 Rel[A, B]: type =
   | Both: B => Rel[A, B]
   | Swap: A => Rel[B, A]
 
-get: (r: Rel[u8, i8]): i64 = r ?
+get: (r: Rel[u32, i32]): i64 = r ?
   | .Both(b) => i64(b)
   | .Swap(s) => i64(s)
 
 probe: (): i32 {
-  r: Rel[u8, i8] = .Swap(-1)
-  get(r) == -1 ? 30 | (get(r) == 255 ? 44 | 1)
+  r: Rel[u32, i32] = .Swap(-1)
+  get(r) == -1 ? 30 | 44
 }
 
 holds: theorem () { probe() == 30 }

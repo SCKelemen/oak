@@ -23,7 +23,8 @@ type canonicalIntegerPass struct {
 // canonicalizeIntegers removes fixed-width identity operators after generic
 // specialization. Every replacement is the already-checked non-literal
 // operand itself; identities that would erase or duplicate that operand are
-// deliberately outside this transform.
+// deliberately outside this transform, and so is one whose kept operand has
+// its type from the operand the rewrite would remove (ownsItsType).
 func canonicalizeIntegers(program *ast.Program, tc *typechecker.TypeChecker) []OptimizationDecision {
 	if program == nil || tc == nil {
 		return nil
@@ -142,6 +143,9 @@ func (pass *canonicalIntegerPass) fixedWidthInteger(infix *ast.InfixExpression) 
 }
 
 func (pass *canonicalIntegerPass) existingOperand(resultType string, operand ast.Expression, rule string) (ast.Expression, string) {
+	if !ownsItsType(operand) {
+		return nil, ""
+	}
 	tok, positioned := ast.ExpressionToken(operand)
 	if !positioned {
 		return nil, ""
@@ -195,4 +199,81 @@ func (pass *canonicalIntegerPass) decisions() []OptimizationDecision {
 		})
 	}
 	return out
+}
+
+// ownsItsType reports whether an integer expression has its type whatever
+// stands beside it: a name, a call (a constructor and a conversion are
+// calls), an element or a field, and what is built from those.
+//
+// The other expressions take their type from their context
+// (docs/spec/25-type-inference.md section 3a): a literal, a sign or a
+// complement over one, an operator between literals, and a conditional or
+// a block whose values are such. Beside the zero or the one of an identity
+// that context is the zero or the one: in `u64(0) + 4294967295` the
+// literal is a u64 because `u64(0)` is, and in `-(0 + 1)` beside a u8 the
+// sum is what makes the minus an operator on a u8 and not the sign of a
+// literal. The rewrite kept such an operand and removed what typed it. The
+// tree was then no longer the program the check had read, and the check of
+// the rewritten tree read another: `-1` beside a u8 and `^4294967294` with
+// no type were refused, `y := u64(0) + 5` made `y` an int, a literal past
+// the range of int was held to that range, and the native lane's verifier
+// refused a conditional of such literals. Where a build got through, the
+// programs written for this computed what they say on every lane
+// (docs/notes/library-language-requests-2026-11.md, D53). Such an
+// identity is left as the program wrote it.
+//
+// This is a guard on the identities and no rule for rewrites: that a
+// rewrite keeps the checked type of what it leaves is not asked of any
+// other pass here.
+func ownsItsType(expression ast.Expression) bool {
+	_, owns := operandTyping(expression)
+	return owns
+}
+
+// operandTyping answers two questions of an integer expression in one
+// walk: whether it is built from literals alone, as the checker asks it of
+// an operand (typechecker.IsLiteralOnlyExpression), and whether it owns
+// its type.
+func operandTyping(expression ast.Expression) (literalOnly, owns bool) {
+	switch e := expression.(type) {
+	case *ast.IntegerLiteral, *ast.FloatLiteral:
+		return true, false
+	case *ast.Identifier, *ast.InvocationExpression, *ast.IndexExpression:
+		return false, true
+	case *ast.PrefixExpression:
+		literalOnly, owns = operandTyping(e.Right)
+		return literalOnly && (e.Operator == "-" || e.Operator == "+"), owns
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+		default:
+			return false, false
+		}
+		leftLiteral, leftOwns := operandTyping(e.Left)
+		rightLiteral, rightOwns := operandTyping(e.Right)
+		// The checker reads the left operand first, and the right one
+		// first where the left is built from literals alone and the right
+		// is not: the operand it reads first types the other.
+		if leftLiteral && !rightLiteral {
+			return false, rightOwns
+		}
+		return leftLiteral && rightLiteral, leftOwns
+	case *ast.MatchExpression:
+		if len(e.Arms) == 0 {
+			return false, false
+		}
+		for _, arm := range e.Arms {
+			if arm == nil {
+				return false, false
+			}
+			if _, armOwns := operandTyping(arm.Body); !armOwns {
+				return false, false
+			}
+		}
+		return false, true
+	case *ast.BlockExpression:
+		_, owns = operandTyping(e.Result())
+		return false, owns
+	}
+	return false, false
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/packageapi"
 )
@@ -49,18 +50,14 @@ func apiPackage(stdout, stderr io.Writer, name, version, target string) int {
 	if version == "" {
 		version = "0.0.0"
 	}
-	comp := compiler.New().WithPackageName(name)
-	if info, err := os.Stat(target); err == nil && info.IsDir() {
-		comp = comp.WithPackageDir(target)
-	} else {
-		source, err := os.ReadFile(target)
-		if err != nil {
-			fmt.Fprintf(stderr, "oak mod api: %v\n", err)
-			return 1
-		}
-		comp = comp.WithSource(target, string(source))
+	// A directory, or a file as the root package of one file
+	// (internal/pkgargs), as `oak build` and `oak vet` take either.
+	comp, err := pkgargs.Compilation(target)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak mod api: %v\n", err)
+		return 1
 	}
-	snapshot, err := comp.APISnapshot(version).Get()
+	snapshot, err := comp.WithPackageName(name).APISnapshot(version).Get()
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod api: %v\n", err)
 		return 1
