@@ -1,0 +1,25 @@
+// A program that names is_valid_utf8 loads the standard library's utf8,
+// and with it the core prelude (docs/spec/70-strings.md section 8,
+// docs/spec/83-modules.md section 9), so a declaration under a name of
+// the prelude, Option, is OAK-T1003, in a file given alone as in a file
+// of a directory. Whether the builtin should bring the prelude is not
+// settled (83-modules.md section 9); what is held here is that a file and
+// its directory are told one thing, and the answer is the one that
+// refuses. Found after the review: a file that imports no package by path
+// was built with a C helper for the builtin and without the prelude, so
+// every command accepted this file and the built program returned 42,
+// while the directory that holds only it was refused.
+// finding: library-language-requests-2026-11 D52
+// roadmap: A22
+// probe: fixes/probes/batch10/file-and-directory/loader-list/f03-utf8-builtin-and-a-type-named-like-the-prelude.oak
+// frontend: reject OAK-T1003
+Option: type = | Some: u32 | None
+
+pick: (o: Option): u32 = o ?
+  | .Some(n) => n
+  | .None => u32(0)
+
+main: (): i32 {
+  a: [1]u8 = [65]
+  is_valid_utf8(view(&a)) ? i32_bits_u32(pick(.Some(u32(42)))) | 1
+}

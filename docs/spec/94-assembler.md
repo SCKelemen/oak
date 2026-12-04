@@ -230,6 +230,10 @@ AArch64 host — `compiler/e2e_asm_test.go`; laws in `Oak.Assembler`):
   as its fallback body. Verification verdicts (§8) are informational
   diagnostics the CLI prints as `asm: …` lines; a mismatch is an error.
   `examples/asm` is the reference: four kernels, all proven, run both ways.
+  A file given alone takes no unit: it is the root package of one file
+  (`115-tooling.md` §1), and a unit beside it may realize a declaration of
+  a file that is not part of it. Whether it should take the units that
+  pair with its own declarations is not settled.
   **Library units.** A standard library package may carry units too
   (`stdlib/hash.arm64.oakasm`, embedded as `stdlib.AsmUnits`): the module
   loader attaches them when the package is imported, rewriting each unit

@@ -36,6 +36,9 @@ type twin struct {
 	// Second is the text of a second file, for a twin that is two files
 	// of one package.
 	Second string
+	// Directory says that the twin is built as the directory that holds
+	// its one file, and not as the file.
+	Directory bool
 }
 
 // twinRewrites are the rewrites of the transformations, by name. Each
@@ -88,11 +91,18 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 			text, note, why = twinCompose(transformation.Name, source, steps, seed, path.Sum64())
 		case transformation.Name == TwinSplit:
 			text, second, note, why = s.split()
+		case transformation.Name == TwinDirectory:
+			// A file given alone is the root package of one file
+			// (docs/spec/83-modules.md section 2): the twin is the file
+			// as it is, given as the package it is.
+			text, note = source, "the file as it is, alone in a directory, and the directory is what is built"
 		default:
 			text, note, why = twinRewrites[transformation.Name](s, rand.New(rand.NewPCG(seed, path.Sum64())))
 		}
 		switch {
 		case why != "":
+		case transformation.Name == TwinDirectory:
+			// The same text, and another thing given to the command.
 		case text == source:
 			why = "the rewrite is the program as it stands"
 		case twinSameTree[transformation.Name] > 1 && !twinDrawn(seed, path.Sum64(), transformation.Name):
@@ -105,7 +115,7 @@ func makeTwins(program, source string, seed uint64) (twins []twin, none map[stri
 			continue
 		}
 		made[text+"\x00"+second] = transformation.Name
-		twins = append(twins, twin{Transformation: transformation.Name, Source: text, Note: note, Second: second})
+		twins = append(twins, twin{Transformation: transformation.Name, Source: text, Note: note, Second: second, Directory: transformation.Name == TwinDirectory})
 	}
 	return twins, none
 }

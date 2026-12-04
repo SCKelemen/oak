@@ -25,7 +25,6 @@ import (
 	"github.com/SCKelemen/clix/v2/ext/help"
 	"github.com/SCKelemen/clix/v2/ext/version"
 
-	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cleancmd"
 	"github.com/SCKelemen/oak/internal/cliapp"
@@ -35,6 +34,7 @@ import (
 	"github.com/SCKelemen/oak/internal/listcmd"
 	"github.com/SCKelemen/oak/internal/lspcmd"
 	"github.com/SCKelemen/oak/internal/modcmd"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/internal/protocolcmd"
 	"github.com/SCKelemen/oak/internal/replcmd"
 	"github.com/SCKelemen/oak/internal/vetcmd"
@@ -176,12 +176,14 @@ signal as the other commands do.`
 // compileFile is the original single-file mode: `oak file.oak` emits C
 // beside the source.
 func compileFile(stdout, stderr io.Writer, filename string) int {
-	source, err := os.ReadFile(filename)
+	// The file is the root package of one file, as every command that
+	// takes a file compiles it (internal/pkgargs).
+	file, err := pkgargs.Compilation(filename)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak: %v\n", err)
 		return 1
 	}
-	output, err := compiler.New().WithSource(filename, string(source)).EmitC().Get()
+	output, err := file.EmitC().Get()
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1

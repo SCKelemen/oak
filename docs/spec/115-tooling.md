@@ -49,14 +49,24 @@ argument names itself is a program, a pattern beside it or not: without
 checked whatever became of the others, and the status is 0 only when none
 failed. `oak run` and `oak install` take one package, and a pattern is a
 usage error. **A single file** stands for a package where a
-command takes `file.oak`: a file whose only imports are `import(std)` and
-`import(testing)` compiles alone, and a file that imports a package by path
-(`import("host")`) compiles as a root package of that one file, its imports
-resolved through the module enclosing its directory and the standard
-library; sibling files are not part of it. Either way it is a file under
-the import rules of `83-modules.md` §3, as the same file in a directory is:
-its imports precede its declarations (`OAK-M0111`), and an import it does
-not use is an error (`OAK-M0107`). **The data model** of a
+command takes `file.oak`: it is the root package of that one file
+(`83-modules.md` §2), loaded as the directory that holds it is loaded,
+with the one file for its sources. Its imports resolve through the module
+enclosing its directory and the standard library, it may declare nested
+modules (`83-modules.md` §3.5), and the loader that holds the files of a
+directory to the rules of a file holds it to them: its package clause
+(`OAK-M0103`), its imports before its declarations (`OAK-M0111`), no
+import it does not use (`OAK-M0107`). So a file and the directory that
+holds only that file have one answer on every command: both are accepted
+or both refused, with the same codes at the same places, and the program
+built is the same. What a directory has beside its files is not the
+file's: sibling files are not part of it, nor are `*_test.oak` files, nor
+the assembler units beside it (`94-assembler.md` §7). Whether those units
+should join a file given alone is not settled; they do not. A file used to
+compile without the loader when its only imports were `import(std)` and
+`import(testing)`: a nested module in it was refused with the fallback
+code where its directory built, its package clause was not read, and the
+manifest above it did not apply. **The data model** of a
 command that checks, evaluates or documents a program is its target's
 (`90-backend.md` §2a): `int`, `uint`, `ptr`, and `uptr` have the widths of
 the target `--target` names where the command has the flag, and the
