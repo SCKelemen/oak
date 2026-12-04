@@ -50,6 +50,8 @@ func TestWhatAPredicateMayHold(t *testing.T) {
 		{"a function literal that names an array of the package", "table: [4]u16 = [1, 2, 3, 4]\nAbove: type = u16 where (fn(v: u16): Bool = v > table[0])(value)" + tail, "refused (typecheck) OAK-T1001"},
 		{"the refinement itself", "Above: type = u16 where u16(Above(value)) > 5" + tail, "refused (typecheck) OAK-T1001"},
 		{"a register made from the candidate", "Above: type = u16 where arm64.mmio_read_ro_u32(arm64.mmio_unsafe_ro_u32(u64(value))) > 5" + tail, "refused (typecheck) OAK-B0124"},
+		{"a view as the base", "Filled: type = []u16 where len(value) > 0\nf: (x: []u16): u32 = len(Filled(x))\nmain: (): i32 = 42\n", "refused (syntax) OAK-P1010 OAK-P1003"},
+		{"an unsafe block", "Above: type = u16 where { unsafe { value > 5 } }" + tail, "refused (syntax) OAK-P1001 OAK-P1003"},
 		{"a record as the base", "Pair: type = struct { a: u16, b: u16 }\nOrdered: type = Pair where value.a < value.b\nf: (x: Pair): u16 = Ordered(x).a\nmain: (): i32 = f(Pair { a: 1, b: 2 }) == 1 ? 42 | 7\n", "refused (typecheck) OAK-T0602 OAK-T1001"},
 	}
 	facts := make([]string, len(forms))
