@@ -8797,6 +8797,25 @@ native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
+**A negative constant in a narrow comparison (2026-12-04).** A value of
+a signed type narrower than its register sits there extended by its
+sign: an `i8` -4 is `0xfffffffc`. The AArch64 lane folds a constant
+operand to its bits at the type's width (`constantOperand`: 252), which
+serves as the immediate of a sum or a difference, the result being
+normalized after it, and not of a comparison, which reads the register
+as it is: `cmp w9, #252` against -4 is not equal, so
+`assert((y + (3 - 10)) == (y + (3 - 10)))` at `i8` trapped. The
+verifier refused such a unit ("the machine traps where Oak yields a
+value"); a trusted one would have trapped. A constant that is negative
+at a narrow signed type (`narrowNegative`) is no longer a comparison's
+immediate, in a branch, a value, or a select: it is materialized
+extended, as a literal is (`constant`). The RV64 lane compares
+registers and was right. Pinned:
+`compiler/e2e_native_narrow_signed_compare_test.go` (five spellings of
+the constant at `i8` and `i16`; asserted, as a Bool, and selecting a
+value; three comparisons at a value below, at, and above the constant;
+a caller the verifier reads and one that is trusted).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
