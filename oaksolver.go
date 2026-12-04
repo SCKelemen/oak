@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -435,7 +436,12 @@ func oakSolverCacheEntry(dir, key string) (string, bool) {
 func oakSolverCachedBinary(dir, key string, build func(string, string) error) (string, error) {
 	oakSolverCacheMu.Lock()
 	defer oakSolverCacheMu.Unlock()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// The entry's directory is made in a parent that exists, or the
+	// request fails: the solver cache's, which was made for this request,
+	// or the directory of this run alone. That one is scratch, and once
+	// the process has removed it as it ends it is not made again, as
+	// os.MkdirAll would make it (internal/childproc).
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
 	if err := buildcache.CheckPrivateDir(dir); err != nil {
