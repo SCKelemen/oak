@@ -191,6 +191,15 @@ func projectionRequiresTotality(root *ast.FunctionStatement, functions map[strin
 					reason = "an indirect or receiver call"
 					return
 				}
+				if e.CheckedBinding == ast.CallRefinement {
+					// The checker resolved the call to a refinement's
+					// construction, which traps where the predicate fails,
+					// whatever builtin its callee is spelled like: `u8(x)`
+					// under `u8: type = u32 where value > 5`
+					// (compiler/e2e_refinement_globals_test.go).
+					reason = "a refinement construction"
+					return
+				}
 				if fn != root && isFunctionParam(fn, id.Value) {
 					// Concrete callbacks bound to this parameter are already
 					// enqueued at the call sites of fn.

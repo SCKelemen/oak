@@ -188,6 +188,11 @@ func (syntax protocolScalarSyntax) expr(expr ast.Expression, data string, fields
 		}
 	case *ast.InvocationExpression:
 		id, ok := e.Function.(*ast.Identifier)
+		if e.CheckedBinding == ast.CallRefinement {
+			// A refinement's construction is no cast, whatever builtin its
+			// callee is spelled like (synthesisPredicate).
+			return "", false
+		}
 		if ok && len(e.Arguments) == 2 && scalarArithmeticMode(id.Value, syntax.version) != "" {
 			a, aOK := child(e.Arguments[0])
 			b, bOK := child(e.Arguments[1])

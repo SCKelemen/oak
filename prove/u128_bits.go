@@ -891,7 +891,7 @@ func (lo *u128Lowerer) bindParam(prefix string, typeExpr ast.Expression) (*u128S
 		lo.params[prefix] = u128ParamInfo{width: w, signed: signed}
 		return &u128Slot{kind: uSlotScalar, term: uParam(prefix, w), width: w, signed: signed}, nil, "", true
 	}
-	if guard, isGuard := lo.guards[ident.Value]; isGuard {
+	if guard, isGuard := lo.guards[ident.Value]; isGuard && !primitiveTypeSpelling(ident.Value) {
 		slot, hyp, reason, ok := lo.bindParam(prefix, guard.Base)
 		if !ok {
 			return nil, nil, reason, false
@@ -959,7 +959,7 @@ func (lo *u128Lowerer) zeroSlotOfType(typeExpr ast.Expression) (*u128Slot, strin
 	if w, signed, ok := u128ScalarInfo(ident.Value); ok {
 		return &u128Slot{kind: uSlotScalar, term: uConstU64(0, w), width: w, signed: signed}, "", true
 	}
-	if guard, isGuard := lo.guards[ident.Value]; isGuard {
+	if guard, isGuard := lo.guards[ident.Value]; isGuard && !primitiveTypeSpelling(ident.Value) {
 		slot, reason, ok := lo.zeroSlotOfType(guard.Base)
 		if !ok {
 			return nil, reason, false
@@ -1048,7 +1048,7 @@ func (lo *u128Lowerer) checkedDeclScalarInfo(stmt *ast.VariableDeclaration) (wid
 			if w, s, scalar := u128ScalarInfo(ident.Value); scalar {
 				return w, s, true
 			}
-			if g, isGuard := lo.guards[ident.Value]; isGuard {
+			if g, isGuard := lo.guards[ident.Value]; isGuard && !primitiveTypeSpelling(ident.Value) {
 				if baseIdent, isBase := g.Base.(*ast.Identifier); isBase {
 					return u128ScalarInfo(baseIdent.Value)
 				}
@@ -1112,6 +1112,16 @@ func (lo *u128Lowerer) inferScalarInfo(expr ast.Expression) (width int, signed b
 		}
 	case *ast.InvocationExpression:
 		if fnIdent, isIdent := e.Function.(*ast.Identifier); isIdent {
+			// A refinement's construction has its base's width, whatever
+			// builtin its callee is spelled like (constructedRefinement).
+			if guard, constructs, reason := lo.constructedRefinement(e, fnIdent.Value); reason != "" {
+				return 0, false, false
+			} else if constructs {
+				if baseIdent, ok := guard.Base.(*ast.Identifier); ok {
+					return u128ScalarInfo(baseIdent.Value)
+				}
+				return 0, false, false
+			}
 			if w, s, scalar := u128ScalarInfo(fnIdent.Value); scalar {
 				return w, s, true
 			}
@@ -1292,7 +1302,7 @@ func (lo *u128Lowerer) lowerBlock(be *ast.BlockExpression, expectedW int, expect
 					}
 				}
 				if s.Type != nil {
-					if typeIdent, isIdent := s.Type.(*ast.Identifier); isIdent {
+					if typeIdent, isIdent := s.Type.(*ast.Identifier); isIdent && !primitiveTypeSpelling(typeIdent.Value) {
 						if guard, isGuard := lo.guards[typeIdent.Value]; isGuard {
 							pred, reason, ok := lo.evalGuardPredicate(guard.Predicate, slot)
 							if !ok {
@@ -2067,12 +2077,87 @@ func (lo *u128Lowerer) lowerRecordLiteral(e *ast.RecordLiteral) (*u128Slot, stri
 	return &u128Slot{kind: uSlotRecord, typeName: typeName, fields: fields, order: order}, "", true
 }
 
+// constructedRefinement says whether call constructs one of the program's
+// refinements, as the checker resolved the call (ast.CallBinding) and
+// never by its callee's spelling. A refinement may take the name of a
+// primitive type (compiler/e2e_refinement_globals_test.go), and `u8(x)` is
+// then its construction: x where the predicate holds and a trap elsewhere
+// (docs/spec/20-types.md section 12), not the builtin conversion. A call
+// the checker resolved to anything else, the builtin above all,
+// constructs none. In a tree no checker typed, a callee that spells both
+// a refinement and a builtin is refused (reason), and one under a name of
+// its own is found by that name (lowerCall, step 4).
+func (lo *u128Lowerer) constructedRefinement(call *ast.InvocationExpression, name string) (guard asm.Guard, constructs bool, reason string) {
+	guard, declared := lo.guards[name]
+	switch {
+	case call.CheckedBinding == ast.CallRefinement && declared:
+		return guard, true, ""
+	case call.CheckedBinding == ast.CallRefinement:
+		return asm.Guard{}, false, fmt.Sprintf("a construction of the refinement %s, which the decider was not given", name)
+	case call.CheckedBinding == ast.CallUnresolved && declared && u128BuiltinCallee(name):
+		return asm.Guard{}, false, fmt.Sprintf("a call of %s, which spells both a refinement and a builtin, in a tree no checker typed", name)
+	}
+	return asm.Guard{}, false, ""
+}
+
+// u128BuiltinCallee reports a callee that the builtin steps of lowerCall
+// read by its spelling: a primitive constructor, a conversion, or an
+// arithmetic form.
+func u128BuiltinCallee(name string) bool {
+	if _, _, isPrim := u128ScalarInfo(name); isPrim && name != "Bool" {
+		return true
+	}
+	if _, _, _, isConv := typechecker.ConversionParts(name); isConv {
+		return true
+	}
+	_, _, _, isArith := typechecker.ArithmeticParts(name)
+	return isArith
+}
+
+// primitiveTypeSpelling reports a name that a type position reads as a
+// primitive type even where a refinement takes it: the checker resolves a
+// primitive's spelling before any declared type (typechecker
+// parseTypeExpression, whose names typechecker.ConstructorTypeName lists),
+// so `y: u8` under `u8: type = u128 where value > 5` is a byte
+// (compiler/e2e_refinement_globals_test.go) and owes the refinement's
+// predicate nothing.
+func primitiveTypeSpelling(name string) bool {
+	return name == "Bool" || typechecker.ConstructorTypeName(name)
+}
+
+// lowerRefinementConstruction lowers R(x): x at R's base, with a trap
+// where R's predicate fails (docs/spec/20-types.md section 12).
+func (lo *u128Lowerer) lowerRefinementConstruction(name string, guard asm.Guard, call *ast.InvocationExpression) (*u128Slot, string, bool) {
+	if len(call.Arguments) != 1 {
+		return nil, fmt.Sprintf("%s expects 1 argument", name), false
+	}
+	baseW, baseS := 0, false
+	if baseIdent, ok := guard.Base.(*ast.Identifier); ok {
+		baseW, baseS, _ = u128ScalarInfo(baseIdent.Value)
+	}
+	argSlot, reason, ok := lo.lowerExpr(call.Arguments[0], baseW, baseS)
+	if !ok {
+		return nil, reason, false
+	}
+	pred, reason, ok := lo.evalGuardPredicate(guard.Predicate, argSlot)
+	if !ok {
+		return nil, reason, false
+	}
+	lo.recordTrap(uNot(pred))
+	return argSlot, "", true
+}
+
 func (lo *u128Lowerer) lowerCall(call *ast.InvocationExpression, expectedW int, expectedSigned bool) (*u128Slot, string, bool) {
 	fnIdent, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent {
 		return nil, fmt.Sprintf("unsupported call target %T", call.Function), false
 	}
 	name := fnIdent.Value
+	if guard, constructs, reason := lo.constructedRefinement(call, name); reason != "" {
+		return nil, reason, false
+	} else if constructs {
+		return lo.lowerRefinementConstruction(name, guard, call)
+	}
 
 	// 1. Primitive constructors: u8(x)..u128(x), i8(x)..i64(x).
 	if targetW, targetSigned, isPrim := u128ScalarInfo(name); isPrim && name != "Bool" {
@@ -2101,25 +2186,11 @@ func (lo *u128Lowerer) lowerCall(call *ast.InvocationExpression, expectedW int, 
 		return lo.lowerArithmeticBuiltin(name, prim, op, kind, call.Arguments)
 	}
 
-	// 4. Refinement constructor: R(x).
+	// 4. Refinement constructor R(x) under a name no builtin spells, in a
+	// tree no checker typed (constructedRefinement answers for a checked
+	// one, before the steps above).
 	if guard, isGuard := lo.guards[name]; isGuard {
-		if len(call.Arguments) != 1 {
-			return nil, fmt.Sprintf("%s expects 1 argument", name), false
-		}
-		baseW, baseS := 0, false
-		if baseIdent, ok := guard.Base.(*ast.Identifier); ok {
-			baseW, baseS, _ = u128ScalarInfo(baseIdent.Value)
-		}
-		argSlot, reason, ok := lo.lowerExpr(call.Arguments[0], baseW, baseS)
-		if !ok {
-			return nil, reason, false
-		}
-		pred, reason, ok := lo.evalGuardPredicate(guard.Predicate, argSlot)
-		if !ok {
-			return nil, reason, false
-		}
-		lo.recordTrap(uNot(pred))
-		return argSlot, "", true
+		return lo.lowerRefinementConstruction(name, guard, call)
 	}
 
 	// 5. User / stdlib function inlining.

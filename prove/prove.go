@@ -1314,11 +1314,21 @@ func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, fun
 		if !isIdent {
 			return typ, "", false
 		}
-		base, _, isRefinement := tc.Refinement(ident.Value)
+		// The refinement an annotation names, the checker says
+		// (ParseTypeExpression), never its spelling: a type position
+		// reads a primitive's spelling as the primitive before any
+		// declared type, so `x: u8` under `u8: type = byte where value >
+		// 5` is a byte with no predicate to assume
+		// (compiler/e2e_refinement_globals_test.go).
+		prim, isPrim := tc.ParseTypeExpression(ident).(*typechecker.PrimitiveType)
+		if !isPrim || prim.Refinement == "" {
+			return typ, "", false
+		}
+		base, _, isRefinement := tc.Refinement(prim.Refinement)
 		if !isRefinement {
 			return typ, "", false
 		}
-		return &ast.Identifier{Token: ident.Token, Value: base}, ident.Value, true
+		return &ast.Identifier{Token: ident.Token, Value: base}, prim.Refinement, true
 	}
 	retype := func(fn *ast.FunctionStatement) (*ast.FunctionStatement, []string) {
 		var refined []string

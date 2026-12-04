@@ -366,6 +366,13 @@ func synthesisPredicate(expr ast.Expression, state, data string, fields map[stri
 		}
 	case *ast.InvocationExpression:
 		name, ok := e.Function.(*ast.Identifier)
+		if e.CheckedBinding == ast.CallRefinement {
+			// The checker resolved the call to a refinement's
+			// construction, no cast, whatever builtin its callee is
+			// spelled like: `u8(x)` under `u8: type = u32 where value > 5`
+			// (compiler/e2e_refinement_globals_test.go).
+			return false
+		}
 		if ok && len(e.Arguments) == 2 && scalarArithmeticMode(name.Value, currentEvidenceVersion) != "" {
 			return valid(e.Arguments[0]) && valid(e.Arguments[1])
 		}
