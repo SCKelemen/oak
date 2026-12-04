@@ -8977,6 +8977,23 @@ for a negative or a large input where Oak yields a value, in a body the
 verifier does not otherwise read, is not seen by them. That is the next
 step. Pinned: `asm/loop_witness_edges_test.go`.
 
+**The operand of a named conversion (2026-12-04).** A named conversion
+`{T}_{row}_{S}` states its operand's type, and the checker types the
+operand by it (`20-types.md` §11.3.4). The lane typed the operand by the
+target (`convert`, `convertOp`): under a float target an integer literal
+had no integer type to take and was an `i32`, so
+`f32_round_u64(18446744073709551614)` converted the low 32 bits as
+signed, -2.0 where the value is 2^64; every literal of 2^31 or more
+under `u32`, `u64` and `i64` rows to `f32` and `f64` was wrong. Where
+the verifier reads the unit it refused; in a function with an effect,
+whose unit is trusted, the wrong value was built. The operand is now
+lowered at the type the name states, on both lanes. A literal below
+2^31, a typed local, a constant, and a literal in a constructor were
+right and are unchanged. Pinned:
+`compiler/e2e_native_named_conversion_literal_test.go` (22 literals
+across seven rows, each against the same value from a typed local; a
+caller the verifier reads and one that is trusted).
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

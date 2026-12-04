@@ -144,7 +144,12 @@ const (
 	// integer parameter's type and the constants of the body (asm
 	// loopWitnessEdgeInputs). A witnessed verdict stored before says
 	// agreement on the grid alone; none is read.
-	verdictCacheNamespace     = "verdict-cache-40-witness-edges"
+	//
+	// 41: the operand of a named conversion is lowered at the type the
+	// name states (nativegen convert), where it was typed by the target.
+	// The lane's code for an integer literal under a float target
+	// changed; none stored before is read.
+	verdictCacheNamespace     = "verdict-cache-41-named-conversion-operand"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
