@@ -1209,17 +1209,41 @@ application, the parameters and the result of a function type
 the integer kind of a value parameter where it is one of those kinds
 (`[N: u32]`, `20-types.md` §11.0), and a requirement the package
 declares otherwise, as the checker reads it. A single bracket after an
-expression is a subscript and a type argument alike (`same[u8](x)`,
-`size_of[u8]()`); there the identifier is left where the name in scope
-is a type, which is no value that could index anything. A name that is called is renamed where the
-declaration in scope is a refinement, whose construction a call is in
-every scope (`20-types.md` §12), and where it is a function or a binding;
-beside any other declaration of the name the call is the builtin's
-conversion, and the identifier is left. The name of a record literal, the
-left of a member access and the base of a type application are the
-declaration's and are renamed. A qualified name (`m.u8`) says its package
-and is the declaration. An import whose only use was such a written type
-is unused (`OAK-M0107`, section 3.3).
+expression is a subscript and a type argument alike (`xs[i]`,
+`same[u8](x)`, `size_of[u8]()`). The bracket of a layout query and of a
+reinterpreting cast (`view_as[u8](v)`) holds a type by its form, and the
+identifier is left. Any other takes the spelling of the declaration in
+scope, as a subscript reads it, and the checker gives the builtin's back
+where the bracket is the type argument of a generic function. The name of
+a record literal, the left of a member access and the base of a type
+application are the declaration's and are renamed. A qualified name
+(`m.u8`) says its package and is the declaration. An import whose only
+use was such a written type is unused (`OAK-M0107`, section 3.3).
+
+**A package's own text is read as one file reads it.** What a package
+means by a name the language means, under which it declares something or
+imports something by name, is what one file means by it. The elaborator
+asks one reading, for the root, which gives such a name up (section 3.4),
+and for every other package (`compiler/builtin_shadow.go`, `ownReading`).
+A name that is called is the declaration's where that is a refinement,
+whose construction a call is in every scope (`20-types.md` §12), and
+where it is a function or a binding that holds one. Beside any other
+declaration the call is the builtin's: a binding that holds no function
+is never called, and a type that is no refinement is not called by its
+name. So `u16(x)` beside `u16: u32 = 7` is the builtin's conversion, and
+`len(xs)` beside `len: u32 = 7` or beside a record `len` is the
+builtin's, after a dot as before one. A builtin type that has no
+constructor (`Bool`, `never`, `any`) is not called: the name is looked
+up, and finds the declaration. A floating-point intrinsic steps aside for
+what the scope of values holds under its name, a value and the name of a
+record, and for no other type (`20-types.md` §11.3.5). The callee of a
+layout query, the name before its type argument, is the query's beside
+every declaration of the package but a callable without a body of its
+own. A callee of a spelling that its own function binds, a parameter or a
+local, goes with that binder. Before the two were one reading,
+`size_of[i16]()` beside a package's `i16: u32 = 7` gave the size of the
+binding's type, 4, in a package, and the builtin type's, 2, in one file
+(requests note, D103).
 
 **A variant keeps its written name.** A variant's name is a label, and no
 package renames it. A type that is another type (`Ow: type = u16`) has

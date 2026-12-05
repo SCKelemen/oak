@@ -1288,6 +1288,37 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a package's own text is read as one file reads it
+
+A package that declares something under a name the language means (a
+builtin type's, a called builtin's, a layout query's, a floating-point
+intrinsic's), or imports such a declaration by name, writes the name in
+its own text. The elaborator gives a package's declarations their
+internal names before the checker runs, and read some of those names
+another way than the checker reads them in one file, where the
+declaration keeps its name (requests note, D103). It asks one reading
+now, for the root and for every other package (`83-modules.md` §7). No
+code is new and none is renumbered. One accepted program computes
+another value: the layout query of a builtin type's name beside a
+binding of the package under that name gives the builtin type's size, as
+one file does, where it gave the size of the binding's type.
+
+The condition of each row holds in a package that is not the root, in a
+module declared inside a file, and in a file that imports the
+declaration by name or opens its package.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, the size of the binding's type | accepted, the builtin type's size, as in one file | `size_of[i16]()` beside `i16: u32 = 7` |
+| accepted | `OAK-R0303`, as in one file | `size_of[never]()` beside a binding under `never`, `any` or `string` |
+| `OAK-T1002` (`is no type: it names a value`) | accepted, as in one file | a builtin type's name as the type argument of a generic function or of `view_as`, beside a binding under the name |
+| `OAK-T1202` (`attempting to call non-function type`) | accepted, the builtin's call, as in one file; or the builtin's own refusal of it | `u16(x)` beside `u16: u32 = 7`; `len(xs)`, `assert(c)`, a conversion or a checked operation beside a binding of its name that holds no function; `xs.len()` beside it |
+| `OAK-T1001` (`undefined variable`, or `is a type, and its name stands where a value is evaluated`) | accepted, the builtin's call, as in one file | `len(xs)`, `assert(c)`, a conversion or a checked operation beside a type of its name that is no refinement; `sqrt(x)` beside a type under `sqrt` that is no refinement and no record |
+| `OAK-T1001` or `OAK-T1104` | accepted, the layout query, as in one file | `size_of[u16]()`, `align_of[u16]()`, `offset_of[T](f)` beside a declaration under the query's name |
+| `OAK-T1001` (`undefined variable: Bool`) | `OAK-T1001` in one file's words, which name the declaration | `Bool(true)` beside a type under `Bool` that is no refinement; a builtin type's name as a subscript beside a type under the name |
+| accepted | `OAK-T1003`, as in one file | a parameter of function type under the name of a function of the package that is spelled like a builtin |
+| `OAK-T1501`, the builtin type at every instance | accepted, the parameter, as in one file | a type parameter under the name of a declaration of the package that is spelled like a builtin type (`same[u8]: (x: u8): u8`) |
+
 ### 2026-12-05: a type that is another type is made by its name in every package
 
 A type that is another type (`Ow: type = u16`) has one variant, named like
