@@ -6155,7 +6155,13 @@ func CFunctionName(packageName, oakName string) string {
 // no Oak identifier can, so it cannot be a function's name; and it fixes
 // where the type ends, so `A_b::c` and `A::b_c` differ. Oak.MethodMangling
 // (spec/lean/Oak/MethodMangling.lean) proves the injectivity.
+//
+// The type is the name the program gave it (programName): a sum type the
+// root declares under a name the language means stands in the tree under
+// an internal spelling, and the symbol made from it held that spelling,
+// `oak_80own_len_get` where the same program had `oak_3len_get`.
 func (cg *CodeGenerator) cMethodName(typeName, method string) string {
+	typeName = programName(typeName)
 	return cg.cFunctionName(fmt.Sprintf("%d%s_%s", len(typeName), typeName, method))
 }
 
