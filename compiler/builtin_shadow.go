@@ -177,10 +177,6 @@ type ownReading struct {
 	// queries the callees of a layout query and of a reinterpreting
 	// cast: the name before the bracket.
 	stepped, queries map[*ast.Identifier]bool
-	// hidden are the callees whose spelling the function they stand in
-	// binds for itself: a parameter, a local, a function declared in its
-	// body.
-	hidden map[*ast.Identifier]bool
 }
 
 // languageName reports a name the language means without a declaration,
@@ -257,35 +253,6 @@ func (r *ownReading) read(file *ast.Program, alone, bracketed, called map[*ast.I
 	r.queried, r.calledByName = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
 	r.parameters = map[*ast.Identifier]bool{}
 	r.stepped, r.queries = map[*ast.Identifier]bool{}, map[*ast.Identifier]bool{}
-	r.hidden = map[*ast.Identifier]bool{}
-	if file != nil {
-		for _, stmt := range file.Statements {
-			fn, isFunction := stmt.(*ast.FunctionStatement)
-			if !isFunction || fn == nil {
-				continue
-			}
-			// What the function binds for itself, and its callees of
-			// those spellings: a call of a binder is the binder's, and
-			// whether it holds a function is the checker's to say
-			// (typechecker/called_binders.go).
-			binds := map[string]bool{}
-			syntaxStructs(reflect.ValueOf(fn), func(node reflect.Value) {
-				switch node.Type() {
-				case functionParamType, variableDeclType, functionStmtType:
-					if name, isName := node.FieldByName("Name").Interface().(*ast.Identifier); isName && name != nil {
-						binds[name.Value] = true
-					}
-				}
-			})
-			(&syntaxVisitor{expr: func(slot reflect.Value) {
-				if call, isCall := slot.Interface().(*ast.InvocationExpression); isCall && call != nil {
-					if callee, isName := call.Function.(*ast.Identifier); isName && callee != nil && binds[callee.Value] {
-						r.hidden[callee] = true
-					}
-				}
-			}}).walk(reflect.ValueOf(fn), false)
-		}
-	}
 	syntaxStructs(reflect.ValueOf(file), func(node reflect.Value) {
 		if node.Type() != typeParameterType {
 			return
@@ -364,8 +331,10 @@ func (r *ownReading) read(file *ast.Program, alone, bracketed, called map[*ast.I
 //     an application, and the name read as a value. A binder of the
 //     package's own text under the name is renamed with its uses, so
 //     that what it hides and what it is refused beside stay what they
-//     were; a callee of a spelling that its own function binds goes
-//     with the binder.
+//     were. A callee beside such a binder is read as any callee: where
+//     the binder holds a function the checker, which knows its type,
+//     gives the binder and the call one name
+//     (typechecker/called_binders.go).
 func (r *ownReading) meansTheLanguage(id *ast.Identifier, declared *ownReading) bool {
 	name := id.Value
 	// A type parameter under the name is the parameter in its function,
@@ -379,12 +348,6 @@ func (r *ownReading) meansTheLanguage(id *ast.Identifier, declared *ownReading) 
 			return !declared.callables[name] || declared.bodied[name]
 		}
 		return !declared.callables[name]
-	}
-	// A callee under which its function binds something of its own is
-	// that binder's to answer for, and takes the spelling the binder
-	// takes.
-	if r.hidden[id] {
-		return false
 	}
 	switch {
 	case declared.types[name]:

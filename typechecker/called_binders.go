@@ -1,6 +1,9 @@
 package typechecker
 
-import "github.com/SCKelemen/oak/ast"
+import (
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
+)
 
 // Binders of function type spelled like a compiler builtin, where the
 // checker is the stage that knows the type (docs/spec/83-modules.md
@@ -61,6 +64,10 @@ func (tc *TypeChecker) noteCalledBinder(name *ast.Identifier, typ Type) bool {
 	// declaration's spelling (ast.GivenUpName, compiler/builtin_shadow.go),
 	// and a binder of another package spelled like a member of the root
 	// carries the internal name already (compiler/modules.go, elaborate).
+	// A binder of a package that is not the root, spelled like a
+	// declaration of its own package, carries that declaration's internal
+	// name (modules.Mangle): the package's own text is read as one file
+	// reads it (compiler/builtin_shadow.go, ownReading).
 	// Read by the spelling it carried, such a binder was no builtin's
 	// name: after `len := other` in a package, beside a binding `len` of
 	// the root, `len(a)` was the length of `a`.
@@ -68,6 +75,8 @@ func (tc *TypeChecker) noteCalledBinder(name *ast.Identifier, typ Type) bool {
 	if user, givenUp := ast.GivenUp(written); givenUp {
 		written = user
 	} else if user, shadowed := ast.BuiltinShadowed(written); shadowed {
+		written = user
+	} else if _, user, mangled := modules.Demangle(written); mangled {
 		written = user
 	}
 	// A floating-point intrinsic steps aside for a binding of the program,
