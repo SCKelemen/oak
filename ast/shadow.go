@@ -180,7 +180,9 @@ func renameUses(v reflect.Value, from, to string, label bool) {
 			return
 		}
 		if id, isIdentifier := v.Interface().(*Identifier); isIdentifier {
-			if !label && id.Value == from {
+			// A name the module pass resolved is no use of anything the
+			// tree under root binds (ResolvedIdentifier).
+			if !label && id.Value == from && id.Origin != ResolvedIdentifier {
 				id.Value = to
 			}
 			return

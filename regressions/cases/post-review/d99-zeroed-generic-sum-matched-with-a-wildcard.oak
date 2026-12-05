@@ -1,0 +1,26 @@
+// An instance of a generic sum type declared without a value is its first
+// variant with the zero of the argument the variant carries: here a generic
+// record whose field hands its parameter to a generic refinement. The
+// interpreter had no zero value for that record, bound the storage to the
+// unit value, and the wildcard arm matched it: both provers refuted the
+// theorem, which the built program satisfies (docs/spec/125-verification.md
+// section 4.4).
+// finding: library-language-requests-2026-11 D99
+// roadmap: B3, B4
+// frontend: accept
+// build: exit 42
+// prove: decided is_zero
+Under[L: u8]: type = u64 where value != L
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Maybe[T]: type =
+  | Just: T
+  | Nothing
+
+probe: (): u32 {
+  x: Maybe[Table[41]]
+  x ? | .Just(t) => u32(0) | _ => u32(1)
+}
+
+is_zero: theorem () { probe() == u32(0) }
+
+main: (): i32 = i32(u8_trunc_u32(probe())) + 42

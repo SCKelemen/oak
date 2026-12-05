@@ -56,7 +56,7 @@ func syntaxHasReferences(typ reflect.Type) bool {
 //
 // The walk does not enter the declaration of a template inside a body
 // (templateOfBody): the analyses of this package are of what a lane
-// lowers. walkDeclared enters it.
+// lowers.
 func walkSyntax(root ast.Node, visit func(node ast.Node) bool) {
 	if root == nil {
 		return
@@ -70,16 +70,6 @@ func walkSyntaxAll(root ast.Node, visit func(node ast.Node)) {
 		visit(node)
 		return true
 	})
-}
-
-// walkDeclared is walkSyntax over a tree no checker has specialized: a
-// template declared inside a body is entered like any function of a body,
-// since its declaration is all there is of the function.
-func walkDeclared(root ast.Node, visit func(node ast.Node) bool) {
-	if root == nil {
-		return
-	}
-	(&syntaxWalk{root: root, visit: visit, declared: true}).value(reflect.ValueOf(root))
 }
 
 // templateOfBody reports the declaration of a template met below the root
@@ -100,14 +90,12 @@ func templateOfBody(node ast.Node) bool {
 	return declared && typechecker.DeclaresTemplate(fn)
 }
 
-// syntaxWalk is one walk of walkSyntax or walkDeclared.
+// syntaxWalk is one walk of walkSyntax.
 type syntaxWalk struct {
 	// root is the node the walk was asked for. It is visited whatever it
 	// declares: a walk of a function statement is a walk of that function.
 	root  ast.Node
 	visit func(ast.Node) bool
-	// declared says the walk enters the templates declared in bodies.
-	declared bool
 }
 
 func (w *syntaxWalk) value(v reflect.Value) {
@@ -125,7 +113,7 @@ func (w *syntaxWalk) value(v reflect.Value) {
 			return
 		}
 		if node, ok := v.Interface().(ast.Node); ok {
-			if !w.declared && node != w.root && templateOfBody(node) {
+			if node != w.root && templateOfBody(node) {
 				return
 			}
 			if !w.visit(node) {
