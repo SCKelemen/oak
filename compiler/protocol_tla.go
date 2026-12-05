@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // ProtocolTLA renders the TLA+ module of one declaration, or the shape
@@ -281,45 +282,60 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 			terms = append(terms, fmt.Sprintf("state' = %q", line.To.Value))
 			assigned := map[string]bool{}
 			if line.Effects != nil {
-				// Whole-field stores become `field' = value`; element stores
-				// on one array field fold into one `[field EXCEPT ![i] = v, ...]`.
-				var fieldOrder []string
+				// The step is what the statements leave, read in order
+				// (readEffect): every right-hand side and every index is
+				// written over the record before the step, with what the
+				// statements before it stored. A field stored whole is
+				// `field' = value`, the last such value; the stores below a
+				// field fold, in order, into one `[field EXCEPT ![i] = v,
+				// ...]` on what the field holds before them.
+				reading := m.readEffect(guardSynth, line)
+				if reading.other != nil {
+					return "", fmt.Errorf("protocol %s: %s from %s: effects: only `data.field = expr`, `data.field[i] = expr` and a local that such a store reads translate", m.name, step.name, line.From.Value)
+				}
+				if reading.unreadable != "" {
+					return "", fmt.Errorf("protocol %s: %s from %s: effects: a statement reads %s, which a statement before it stored as a whole and in part", m.name, step.name, line.From.Value, reading.unreadable)
+				}
+				// base is what a field holds before the stores below it: the
+				// field of the record, or the value a statement stored whole.
+				base := map[string]string{}
 				excepts := map[string][]string{}
-				for _, stmt := range line.Effects.Statements {
-					store, isStore := stmt.(*ast.IndexAssignmentStatement)
-					if !isStore {
-						return "", fmt.Errorf("protocol %s: %s from %s: effects: only `data.field = expr` and `data.field[i] = expr` translate", m.name, step.name, line.From.Value)
-					}
-					value, err := tlaExpr(store.Value, env.with(payload, false))
+				var wholeOrder, partOrder []string
+				for _, store := range reading.stores {
+					value, err := tlaExpr(store.value, env.with(payload, false))
 					if err != nil {
 						return "", fmt.Errorf("protocol %s: %s from %s: effect: %v", m.name, step.name, line.From.Value, err)
 					}
-					field, selector, err := tlaDataPath(store.Target, env.with(payload, false))
+					field, selector, err := tlaDataPath(store.target, env.with(payload, false))
 					if err != nil {
 						return "", fmt.Errorf("protocol %s: %s from %s: effects: %v", m.name, step.name, line.From.Value, err)
 					}
 					if selector == "" {
-						if assigned[field] {
-							return "", fmt.Errorf("protocol %s: %s from %s: effects assign %s twice", m.name, step.name, line.From.Value, field)
+						if _, stored := base[field]; !stored && len(excepts[field]) == 0 {
+							wholeOrder = append(wholeOrder, field)
 						}
-						terms = append(terms, fmt.Sprintf("%s' = %s", field, value))
-						assigned[field] = true
+						base[field] = value
+						excepts[field] = nil
 						continue
 					}
 					// A store below the field — data.f[i], data.f[i].sub,
 					// data.f.sub[j], any depth — folds into one EXCEPT on
 					// the field with the path as its selector.
-					if _, seen := excepts[field]; !seen {
-						fieldOrder = append(fieldOrder, field)
+					if _, stored := base[field]; !stored && len(excepts[field]) == 0 {
+						partOrder = append(partOrder, field)
 					}
 					excepts[field] = append(excepts[field], fmt.Sprintf("!%s = %s", selector, value))
-					continue
 				}
-				for _, field := range fieldOrder {
-					if assigned[field] {
-						return "", fmt.Errorf("protocol %s: %s from %s: effects assign %s whole and by element", m.name, step.name, line.From.Value, field)
+				for _, field := range append(wholeOrder, partOrder...) {
+					held, stored := base[field]
+					if !stored {
+						held = field
 					}
-					terms = append(terms, fmt.Sprintf("%s' = [%s EXCEPT %s]", field, field, strings.Join(excepts[field], ", ")))
+					if len(excepts[field]) == 0 {
+						terms = append(terms, fmt.Sprintf("%s' = %s", field, held))
+					} else {
+						terms = append(terms, fmt.Sprintf("%s' = [%s EXCEPT %s]", field, held, strings.Join(excepts[field], ", ")))
+					}
 					assigned[field] = true
 				}
 			}
@@ -928,6 +944,12 @@ func tlaExpr(e ast.Expression, env *tlaEnv) (string, error) {
 		if ok && conversionNames[fn.Value] && len(n.Arguments) == 1 {
 			return tlaExpr(n.Arguments[0], env)
 		}
+		if ok && n.Written == ast.CallIntrinsic && typechecker.ConstructorTypeName(fn.Value) && len(n.Arguments) == 1 {
+			// The construction that the reading of an effect writes around
+			// a value it puts where a read stood (readEffect): it says the
+			// type the store gave the value, and the module has no widths.
+			return tlaExpr(n.Arguments[0], env)
+		}
 		if form, field, sub, binder, pred, isQuantifier := quantifierCallFull(n); isQuantifier && field != "" {
 			// count/all/any/none over an array field: Cardinality of the
 			// true slots, or a bounded quantifier (112-protocols.md section 4).
@@ -961,6 +983,36 @@ func tlaExpr(e ast.Expression, env *tlaEnv) (string, error) {
 			}
 		}
 		return "", fmt.Errorf("calls other than width conversions and count/all/any/none do not translate")
+	case *ast.MatchExpression:
+		// The conditional that the reading of an effect writes
+		// (readEffect): what a read of an element is after a store of one,
+		// `j == i ? e | f[j]`.
+		if len(n.Arms) == 2 && n.Arms[0] != nil && n.Arms[1] != nil {
+			isLiteral := func(pattern ast.Pattern, want bool) bool {
+				literal, ok := pattern.(*ast.LiteralPattern)
+				if !ok {
+					return false
+				}
+				value, isBool := literal.Value.(*ast.Boolean)
+				return isBool && value.Value == want
+			}
+			if isLiteral(n.Arms[0].Pattern, true) && isLiteral(n.Arms[1].Pattern, false) {
+				condition, err := tlaExpr(n.Scrutinee, env)
+				if err != nil {
+					return "", err
+				}
+				then, err := tlaExpr(n.Arms[0].Body, env)
+				if err != nil {
+					return "", err
+				}
+				otherwise, err := tlaExpr(n.Arms[1].Body, env)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("(IF %s THEN %s ELSE %s)", condition, then, otherwise), nil
+			}
+		}
+		return "", fmt.Errorf("a match does not translate")
 	case *ast.PrefixExpression:
 		inner, err := tlaExpr(n.Right, env)
 		if err != nil {
