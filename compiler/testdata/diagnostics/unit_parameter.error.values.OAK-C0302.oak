@@ -1,0 +1,9 @@
+// A parameter of type `()` is a name bound to a value that has no bytes
+// (docs/spec/90-backend.md section 5b). The interpreter holds the value;
+// a compilation that generates code refuses the parameter before C
+// emission.
+note: (k: u32) effects { } { }
+
+keep: (done: (), k: u32): u32 = k
+
+main: (): i32 = i32(u8_trunc_u32(keep(note(1), 42)))
