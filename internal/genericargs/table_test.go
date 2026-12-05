@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -11,13 +12,16 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/internal/genericargs"
 	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
+	"github.com/SCKelemen/oak/prove"
 	"github.com/SCKelemen/oak/scanner"
 )
 
@@ -43,6 +47,12 @@ type outcome struct {
 	// value is what main gives in the interpreter, which `oak prove` and
 	// a session evaluate with: a number, or "stopped: " and why.
 	value string
+	// theorem is what the decider written in Go says of the theorem
+	// `gives`, which states that the row gives 42.
+	theorem string
+	// strayed names a resolved name of an instance that is not a name
+	// of one of the instance's arguments, "" where there is none.
+	strayed string
 }
 
 var codeOf = regexp.MustCompile(`OAK-[A-Z][0-9]+`)
@@ -80,6 +90,8 @@ func run(dir string) (out outcome) {
 		return outcome{verdict: "emit: " + firstLines(err, dir), code: codeOf.FindString(err.Error())}
 	}
 	out.verdict = "ok"
+	out.strayed = strayedName(model)
+	out.theorem = theoremOf(dir)
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(model.TypeChecker)
 	if e, isErr := evaluator.Eval(model.Tree.Root, env).(*object.Error); isErr {
@@ -99,10 +111,110 @@ func run(dir string) (out outcome) {
 }
 
 func (o outcome) String() string {
-	if o.verdict == "ok" {
-		return "ok " + o.value
+	if o.verdict != "ok" {
+		return o.verdict
 	}
-	return o.verdict
+	text := "ok " + o.value + ", gives " + o.theorem
+	if o.strayed != "" {
+		text += ", strayed: " + o.strayed
+	}
+	return text
+}
+
+// theoremOf is what the decider written in Go says of the theorem `gives`
+// of the module at dir.
+func theoremOf(dir string) string {
+	model, err := compiler.New().WithPackageDir(dir).WithSyntaxRewrite(prove.Obligations).Check().Get()
+	if err != nil {
+		return "unchecked: " + firstLines(err, dir)
+	}
+	results, err := prove.Theorems(model, prove.DefaultCases)
+	if err != nil {
+		return "undecided: " + err.Error()
+	}
+	for _, result := range results {
+		if result.Name == "gives" {
+			return string(result.Status)
+		}
+	}
+	return "not stated"
+}
+
+// atomNames lists the names an atom of an instance's path is made of: the
+// atom itself, and for an application or an array the atoms it encodes.
+func atomNames(atom string, into map[string]bool) {
+	if head, args, encoded := modules.DemangleSpecialization(atom); encoded {
+		atomNames(head, into)
+		for _, arg := range args {
+			atomNames(arg, into)
+		}
+		return
+	}
+	into[atom] = true
+}
+
+// strayedName walks the program a module was elaborated into and returns
+// the first name the module pass resolved for an instance of a generic
+// package (ast.ResolvedIdentifier) that is not a name of one of that
+// instance's arguments: a later walk renamed it, or read it as something
+// the instance binds. The names of an instance's arguments are the atoms
+// of its path (docs/spec/83-modules.md section 7).
+func strayedName(model *compiler.SemanticModel) (strayed string) {
+	arguments := map[string]map[string]bool{}
+	var walk func(value reflect.Value)
+	walk = func(value reflect.Value) {
+		if strayed != "" {
+			return
+		}
+		switch value.Kind() {
+		case reflect.Interface:
+			if !value.IsNil() {
+				walk(value.Elem())
+			}
+		case reflect.Pointer:
+			if value.IsNil() {
+				return
+			}
+			if id, isIdentifier := value.Interface().(*ast.Identifier); isIdentifier {
+				if id.Origin != ast.ResolvedIdentifier {
+					return
+				}
+				pkg, _ := id.Token.Origin()
+				names, known := arguments[pkg]
+				if !known {
+					names = map[string]bool{}
+					if _, rest, isInstance := strings.Cut(pkg, modules.InstanceMark); isInstance {
+						rest, _, _ = strings.Cut(rest, "/")
+						for _, atom := range strings.Split(rest, modules.AtomSeparator) {
+							atomNames(atom, names)
+						}
+					}
+					arguments[pkg] = names
+				}
+				if !names[id.Value] {
+					strayed = fmt.Sprintf("%s in %s", id.Value, pkg)
+				}
+				return
+			}
+			walk(value.Elem())
+		case reflect.Struct:
+			for i := 0; i < value.NumField(); i++ {
+				if value.Type().Field(i).IsExported() {
+					walk(value.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < value.Len(); i++ {
+				walk(value.Index(i))
+			}
+		case reflect.Map:
+			for entries := value.MapRange(); entries.Next(); {
+				walk(entries.Value())
+			}
+		}
+	}
+	walk(reflect.ValueOf(model.Tree.Root))
+	return strayed
 }
 
 // write writes a module's files under dir.
@@ -137,6 +249,12 @@ const (
 	// twinWrong: the twin is not accepted with 42, so the row's texts
 	// are wrong.
 	twinWrong = "the twin is not what the table says"
+	// otherVerdict: both give 42 and the decider does not say of the
+	// row's theorem what it says of the twin's, decided.
+	otherVerdict = "accepted with another verdict of the prover than the twin"
+	// strayedAway: a name the module pass resolved for an instance is no
+	// longer a name of one of the instance's arguments.
+	strayedAway = "a resolved name is not its argument's"
 )
 
 // result is one row with what was made of it.
@@ -149,6 +267,8 @@ type result struct {
 func classify(r *result) {
 	want := fmt.Sprint(genericargs.Gives)
 	switch {
+	case r.got.strayed != "":
+		r.class = strayedAway
 	case r.row.Open != "":
 		r.class = notSettled
 	case r.row.Code != "":
@@ -182,6 +302,8 @@ func classify(r *result) {
 		r.class = refusedAlone
 	case r.got.value != r.twin.value:
 		r.class = otherValue
+	case r.got.theorem != r.twin.theorem || r.twin.theorem != string(prove.Decided):
+		r.class = otherVerdict
 	default:
 		r.class = held
 	}
