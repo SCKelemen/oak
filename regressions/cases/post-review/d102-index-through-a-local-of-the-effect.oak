@@ -1,0 +1,31 @@
+// A local of an effect is its value where an index reads it: the bound
+// of the index is written over the payload and the record before the
+// effect (docs/spec/112-protocols.md section 1). The step to cell 6 is
+// illegal, the step to cell 3 stores there, and main gives 42.
+// Found after the review: the bound `k < 4` was written in front of the
+// guard, where the effect's local is no name, and the program was refused
+// for an undefined variable.
+// finding: library-language-requests-2026-11 D102
+// roadmap: A22
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/table/rows/name-local.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Gate: protocol = {
+  data { pos: u32, cells: [4]u32 }
+  init { pos: 0, cells: [4]u32{ 0, 0, 0, 0 } }
+  initial Idle
+  set(to: u32): Idle -> Idle then { k: u32 = to; data.cells[k] = 5 }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(6)) ? { s = gate_next(s, data, .Set(6)); return 60 }
+  !gate_legal(s, data[0], .Set(3)) ? { return 61 }
+  s = gate_next(s, data, .Set(3))
+  data[0].cells[3] == 5 ? 42 | 7
+}
