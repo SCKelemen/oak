@@ -242,7 +242,9 @@ func shadowCallableBinders(root *ast.Program) {
 		}
 		visitor := &syntaxVisitor{
 			ident: func(id *ast.Identifier, label bool) {
-				if label {
+				// A name the module pass resolved is no use of a binder
+				// of the function (ast.ResolvedIdentifier).
+				if label || id.Origin == ast.ResolvedIdentifier {
 					return
 				}
 				if internal, renamed := renames[id.Value]; renamed {
@@ -298,7 +300,7 @@ func shadowFunctionsDeclaredInBodies(value reflect.Value) {
 				name, internal := declared.Name.Value, ast.BuiltinShadowName(declared.Name.Value)
 				visitor := &syntaxVisitor{
 					ident: func(id *ast.Identifier, label bool) {
-						if !label && id.Value == name {
+						if !label && id.Value == name && id.Origin != ast.ResolvedIdentifier {
 							id.Value = internal
 						}
 					},
