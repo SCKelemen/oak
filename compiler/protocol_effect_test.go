@@ -60,6 +60,10 @@ type effectRow struct {
 	// inModule puts the protocol in a module of the file, with main at the
 	// root.
 	inModule bool
+	// another, when not empty, says why the row's refusal is not held to
+	// the words of the rule: the words are another change's to give. The
+	// row holds that the program is refused.
+	another string
 }
 
 func (r effectRow) text() string {
@@ -145,6 +149,7 @@ func effectRows() []effectRow {
 		each       = "step: Idle -> Idle then { data.a = data.b; data.b = data.a }"
 		eachTLA    = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = b"
 		divided    = "set(n: u32): Idle -> Idle when data.d != 0 then { data.q = n / data.d; data.cells[data.q] = 5 }"
+		quotientOf = "set(n: u32): Idle -> Idle when data.d != 0 then { data.cells[n / data.d] = 5 }"
 		quotient   = "d: u32, q: u32, cells: [4]u32"
 		sayable    = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
 		given      = " has its type from where it is given" + sayable
@@ -163,7 +168,8 @@ func effectRows() []effectRow {
 		{name: "the index is bound by an arm of the effect, beside a global of its name", before: "k: u32 = 0\n" + effectPick, lines: []string{arm}, main: effectEdge(out),
 			refusal: "the index k of the effect names k, which an arm of the effect binds" + sayable},
 		{name: "the index is bound by an arm of the effect, beside a global of its name, in a module", before: "k: u32 = 0\n" + effectPick, lines: []string{arm}, main: effectEdge(out),
-			refusal: "the index k of the effect names k, which an arm of the effect binds" + sayable, inModule: true},
+			refusal: "the index k of the effect names k, which an arm of the effect binds" + sayable, inModule: true,
+			another: "a protocol of a module that is refused reaches its reader as a projection the module does not have, OAK-M0105, without the words of the clause"},
 		{name: "the index calls a function the effect declares", lines: []string{function}, main: effectEdge(out),
 			refusal: "the index at(to) of the effect calls at, which the effect declares" + sayable},
 		{name: "the index calls a function the effect declares, beside a global function of its name", before: "at: (j: u32): u32 = 0\n", lines: []string{function}, main: effectEdge(out),
@@ -184,6 +190,10 @@ func effectRows() []effectRow {
 			lines:   []string{"set(to: u32): Idle -> Idle when (pick(to) ? | .Got(k) => zero(data.cells[k]) | .Gone => false) then { data.pos = to }"},
 			main:    effectEdge(out),
 			refusal: "the index k stands under an arm of the guard that yields no Bool, so its bound cannot stand with the arm: write the comparison inside the arm"},
+
+		{name: "the index is a conditional over literals", lines: []string{"set(v: u8): Idle -> Idle then { data.cells[v == 3 ? 0 | 1] = 5 }"}, main: effectEdge(out),
+			refusal: "an index of a type that does not compare with u32",
+			another: "an index of a signed type, or a conditional over literals, is refused where its bound is written, OAK-T1103 in the code the compiler generated, and a function accepts it"},
 
 		// The order: what a statement reads that an earlier one stored.
 		{name: "an index reads a field an earlier statement stored, and the program keeps the invariant", lines: []string{put},
@@ -244,6 +254,23 @@ func effectRows() []effectRow {
 			main:   effectStep("data[0].a == 1 && data[0].b == 2", ".Step"),
 			module: "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = (a + 1) /\\ b' = (b + 2)", invariant: "b = a + a", kept: true},
 
+		{name: "an index reads a field a branch of the effect may have stored",
+			lines:   []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.pos = 1 } | { }; data.cells[data.pos] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch, or as a whole and in part)" + sayable},
+		{name: "an index reads an element of a field stored whole",
+			lines:   []string{"step: Idle -> Idle then { data.cells = [4]u32{ 1, 2, 3, 0 }; data.cells[data.cells[0]] = 7 }"},
+			main:    effectEdge(".Step"),
+			refusal: "the index ((data.cells)[0]) of the effect reads data.cells[], which a statement before it stores in a way the line's guard cannot say (in a branch, or as a whole and in part)" + sayable},
+		{name: "a right-hand side reads a field a branch of the effect may have stored", data: ab, init: "a: 0, b: 0",
+			lines:  []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.a = 1 } | { }; data.b = data.a }"},
+			main:   effectStep("data[0].a == 1 && data[0].b == 1", ".Set(0)"),
+			module: "effects: only `data.field = expr`, `data.field[i] = expr` and a local that such a store reads translate", moduleRefused: true},
+		{name: "a right-hand side reads an element of a field stored whole",
+			lines:  []string{"step: Idle -> Idle then { data.cells = [4]u32{ 1, 2, 3, 0 }; data.pos = data.cells[0] }"},
+			main:   effectStep("data[0].pos == 1", ".Step"),
+			module: "effects: a statement reads data.cells[], which a statement before it stored as a whole and in part", moduleRefused: true},
+
 		// The type a store gives its value.
 		{name: "a stored literal is read with the type of its place", data: "a: u32, cells: [4]u32", init: "a: 0, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines:  []string{"set(to: u32): Idle -> Idle then { data.a = 2; data.cells[to == 0 ? data.a | to] = 5 }"},
@@ -277,7 +304,25 @@ func effectRows() []effectRow {
 			main:    effectEdge(".Put(9)"),
 			refusal: "of the effect reads k, and the value a statement before it gives it (1)" + given},
 
-		// When a statement is evaluated: under the guard.
+		// When a statement is evaluated: under the guard, and so is the
+		// bound of its index.
+		{name: "the bound of an index of the effect stands behind the guard", data: "d: u32, cells: [4]u32", init: "d: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines:  []string{quotientOf, "arm: Idle -> Idle then { data.d = 2 }"},
+			main:   effectEdge(".Set(1)"),
+			module: "state = \"Idle\" /\\ ((d # 0) /\\ ((n \\div d) < 4)) /\\ state' = \"Idle\" /\\ cells' = [cells EXCEPT ![(n \\div d)] = 5] /\\ UNCHANGED <<d>>"},
+		{name: "the bound of an index of the effect stands behind the guard, and the step is taken", data: "d: u32, cells: [4]u32", init: "d: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{quotientOf, "arm: Idle -> Idle then { data.d = 2 }"},
+			main:  effectStep("data[0].cells[3] == 5", ".Arm", ".Set(6)")},
+		{name: "the bound of an index of the effect stands behind the guard, past the array", data: "d: u32, cells: [4]u32", init: "d: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{quotientOf, "arm: Idle -> Idle then { data.d = 2 }"},
+			main:  effectEdge(".Set(8)", ".Arm")},
+		{name: "the bound of an index of the effect stands behind the guard, in a module", data: "d: u32, cells: [4]u32", init: "d: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{quotientOf, "arm: Idle -> Idle then { data.d = 2 }"},
+			main:  effectEdge(".Set(1)"), inModule: true},
+		{name: "a bound that the guard's own index states is stated once, in front", data: "d: u32, cells: [4]u32", init: "d: 0, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines:  []string{"set(n: u32): Idle -> Idle when data.cells[n] == 0 then { data.cells[n] = 5 }"},
+			main:   effectEdge(out),
+			module: "state = \"Idle\" /\\ ((n < 4) /\\ (cells[n] = 0)) /\\ state' = \"Idle\" /\\ cells' = [cells EXCEPT ![n] = 5] /\\ UNCHANGED <<d>>"},
 		{name: "what a statement stores is evaluated under the guard", data: quotient, init: "d: 0, q: 0, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines:  []string{divided, "arm: Idle -> Idle then { data.d = 2 }"},
 			main:   effectEdge(".Set(1)"),
@@ -311,13 +356,8 @@ func TestAnEffectIsReadInOrderByEveryReaderOfItsLine(t *testing.T) {
 					t.Fatalf("accepted (main gives %s), want a refusal: %s", mainWithin(model, 30*time.Second), row.refusal)
 				}
 				said := strings.Contains(err.Error(), "OAK-M0301") && strings.Contains(err.Error(), row.refusal)
-				if row.inModule && !said {
-					// Not this change's: a protocol of a module that is
-					// refused reaches its reader as a projection the
-					// module does not have (OAK-M0105), without the words
-					// of the clause. The row holds that it is refused;
-					// the change that says why moves nothing here.
-					t.Logf("refused in a module, and not yet in the words of the clause:\n%s", firstLines(err.Error(), 3))
+				if row.another != "" && !said {
+					t.Logf("refused, and not in the words of the rule (%s):\n%s", row.another, firstLines(err.Error(), 3))
 					return
 				}
 				if !said || strings.Contains(err.Error(), "undefined variable") || strings.Contains(err.Error(), "the code the compiler generated") {
@@ -396,6 +436,92 @@ func effectTLC(t *testing.T, java, jar, module, invariant, constants string) (ho
 		t.Fatalf("TLC says neither that the invariant holds nor that it is violated:\n%s", lastLines(out, 20))
 	}
 	return holds, out
+}
+
+// effectOwnStore is a protocol whose effect reads its own store: the
+// second statement reads the field the first stored.
+const effectOwnStore = "Gate: protocol = {\n  data { a: u32, b: u32 }\n  init { a: 0, b: 0 }\n  initial Idle\n  step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.b = data.a }\n}\n"
+
+// A hand-written module conforms to a protocol whose effect reads its own
+// store when it says the step in order, the stored expression where the
+// read stands (docs/spec/112-protocols.md section 4a). The module that the
+// writer made before, every right-hand side over the record before the
+// step, is reported with the action and the line: a module written against
+// it has to write `b' = (a + 1)` where it wrote `b' = a`.
+func TestAHandWrittenModuleSaysAnEffectInOrder(t *testing.T) {
+	module, report := projectionOf(t, effectOwnStore)
+	if !report.Conforms {
+		t.Fatalf("the projection must agree with itself:\n%s", FormatTLAConformance(report))
+	}
+	const inOrder, atOnce = "b' = (a + 1)", "b' = a"
+	if !strings.Contains(module, "a' = (a + 1) /\\ "+inOrder) {
+		t.Fatalf("the module does not say the step in order:\n%s", module)
+	}
+	// In another spelling of the same line: the guard in parentheses of
+	// its own, the conjuncts of the step in another order.
+	respelled := strings.Replace(module, "(a < 3) /\\ state' = \"Idle\" /\\ a' = (a + 1) /\\ "+inOrder, "((a < 3)) /\\ "+inOrder+" /\\ a' = (a + 1) /\\ state' = \"Idle\"", 1)
+	if respelled == module {
+		t.Fatalf("the module's step is not the text the test respells:\n%s", module)
+	}
+	if report := conformanceOf(t, effectOwnStore, respelled); !report.Conforms {
+		t.Errorf("a module that says the step in order conforms:\n%s", FormatTLAConformance(report))
+	}
+	report = conformanceOf(t, effectOwnStore, strings.Replace(module, inOrder, atOnce, 1))
+	if report.Conforms {
+		t.Fatalf("a module that reads the record before the step in the second store conforms")
+	}
+	found := false
+	for _, d := range report.Differences {
+		if d.Action == "Step" && strings.Contains(d.Left, "b'=(a+1)") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no difference on Step that names what the projection writes, b' = (a + 1):\n%s", FormatTLAConformance(report))
+	}
+}
+
+// With TLC available (OAK_TLA2TOOLS_JAR and a Java runtime), a module
+// that is outside the normal form refines the same protocol when its step
+// is the one the statements in order make, here `b' = a'`, and does not
+// when its second store reads the record before the step
+// (docs/spec/112-protocols.md section 4a).
+func TestAHandWrittenModuleRefinesAnEffectReadInOrder(t *testing.T) {
+	if _, _, reason := LocateTLC(); reason != "" {
+		t.Skip(reason)
+	}
+	const hand = `---- MODULE GateHand ----
+EXTENDS Naturals
+VARIABLES state, a, b
+vars == <<state, a, b>>
+Init == state = "Idle" /\ a = 0 /\ b = 0
+Step == state = "Idle" /\ a < 3 /\ a' = a + 1 /\ b' = a' /\ UNCHANGED state
+Next == Step
+Spec == Init /\ [][Next]_vars
+====
+`
+	tree, err := New().WithSource("p.oak", effectOwnStore).Parse().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl := Protocols(tree)[0]
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	ref, err := CheckRefinement(ctx, decl, hand, RecordDeclarations(tree.Root), nil, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ref.Ran || !ref.Refines {
+		t.Fatalf("a module whose step is the statements in order refines the projection: ran=%v refines=%v reason=%q\n%s", ref.Ran, ref.Refines, ref.Reason, ref.Output)
+	}
+	atOnce := strings.Replace(strings.Replace(hand, "b' = a' ", "b' = a ", 1), "MODULE GateHand ", "MODULE GateAtOnce ", 1)
+	bad, err := CheckRefinement(ctx, decl, atOnce, RecordDeclarations(tree.Root), nil, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bad.Ran || bad.Refines {
+		t.Fatalf("a second store that reads the record before the step is a behavior the projection does not admit: ran=%v refines=%v\n%s", bad.Ran, bad.Refines, bad.Output)
+	}
 }
 
 func lastLines(text string, n int) string {
