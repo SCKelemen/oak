@@ -895,7 +895,17 @@ The rules:
    re-raise a handle in a state the function's failure type does not name
    is an ordinary type error — the failure type must say which state the
    resource is left in, a sum over those states when several are possible,
-   never a flag (`compiler/e2e_typestate_fallible_test.go`).
+   never a flag (`compiler/e2e_typestate_fallible_test.go`). The `Result`
+   is read as a `try` reads it (`10-syntax.md` §2d), by the declaration at
+   the head of the type: the library's, or a program's own under the name,
+   in the package that declares it or in one that imports it. The reading
+   took the text of the identifier, which names a member of a package that
+   is not the root by an internal name, so a transition over such a
+   package's own `Result` was read as one that cannot fail: the handle an
+   arm of its result binds had no provenance for the next transition
+   (`OAK-B0112`, "requires consuming authority, but its resource
+   provenance is not traceable"), where the same declarations in the
+   root build (requests note, D86).
 
 6. A handle may carry **fact indices** beyond its state: a `fact F = A | B`
    clause names a further type parameter of the resource template and the
