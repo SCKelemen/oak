@@ -1,0 +1,35 @@
+// The effect of a line is evaluated under the line's guard, and so is the
+// bound of an index of the effect: it stands behind the guard
+// (docs/spec/112-protocols.md section 1). The guard of `set` excludes a
+// zero divisor, the index divides by it, and with `d` zero `gate_legal`
+// says no and divides nothing. After `arm` the step to cell 3 is taken and
+// the step to cell 4 is illegal: 42.
+// Found after the review: the bound stood in front of the guard, so
+// `gate_legal` divided by zero and trapped where the guard says no.
+// finding: library-language-requests-2026-11 D102
+// roadmap: D3
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/second/guard-protects-index.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+Gate: protocol = {
+  data { d: u32, cells: [4]u32 }
+  init { d: 0, cells: [4]u32{ 0, 0, 0, 0 } }
+  initial Idle
+  set(n: u32): Idle -> Idle when data.d != 0 then { data.cells[n / data.d] = 5 }
+  arm: Idle -> Idle then { data.d = 2 }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(1)) ? { return 60 }
+  s = gate_next(s, data, .Arm)
+  gate_legal(s, data[0], .Set(8)) ? { return 61 }
+  !gate_legal(s, data[0], .Set(6)) ? { return 62 }
+  s = gate_next(s, data, .Set(6))
+  data[0].cells[3] == 5 ? 42 | 7
+}
