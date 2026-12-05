@@ -820,7 +820,14 @@ rung runs in the solver too: the theorem is lowered to terms, the domain
 sized from the parameters' types, and every assignment evaluated in the
 interpreter's order (parameters in declaration order, values ascending,
 the last parameter fastest), the row reading `all N cases; enumerated in
-Oak` with the Go interpreter's enumeration as the cross-check. The finite
+Oak` with the Go interpreter's enumeration as the cross-check. A theorem
+of a nested module of the package, or of another package the program
+loads, goes to neither of the Oak solver's rungs: the parser written in
+Oak finds a theorem among the top-level declarations of the package's
+files, and would decline it after the solver had started for it. Nor does
+a protocol's generated obligation, whose row is folded into its
+invariant's or its guards'. The Go ladder decides these, and their rows
+carry neither `enumerated in Oak` nor the Go side's agreement. The finite
 rung admits a refined value when its predicate evaluates to true. A predicate
 evaluation error leaves membership undecided. A universal theorem over an
 empty domain holds in zero cases. An empty parameter or record field makes
@@ -852,7 +859,15 @@ oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--solver
 type-checks the package (a directory through the module loader, with its
 test files as §4.2 says, or one source file), runs the ladder over its
 theorems in source order, and
-prints one line per theorem — status, name, detail — and a summary. The
+prints one line per theorem — status, name, detail — and a summary. A
+row names a theorem as its source names it, and so do the lines of
+`--witness` and `--require certificate` that name one. A theorem of a
+nested module of the package is named through its modules (`inner.holds`,
+`inner.deeper.deep`), as is a type declared there that such a line names.
+One of another package the program loads, an imported package or a nested
+module of one, is named by that package's import path and its own name
+(`example.com/m/sub.kept`). The JSON report keeps the internal name the
+loader gave each of these (`83-modules.md` §7). The
 exit status is 0 when every theorem is `decided` or `proved`, 1 when any
 is `refuted` or `open`, 2 on usage or compilation errors. With `--lean`,
 the Lean projection of the theorems and of every function they call is

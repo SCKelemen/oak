@@ -342,10 +342,16 @@ type prepared struct {
 
 func prepare(space *finiteDomains, functions map[string]*ast.FunctionStatement, theorem *ast.FunctionStatement, cases int, deferred bool) prepared {
 	name := theorem.Name.Value
-	// A protocol obligation's row is folded into its invariant's before the
-	// deferred verdicts land (exploreInvariants), so it stays with the Go
-	// decider.
-	deferred = deferred && !strings.Contains(name, "__")
+	// Source code cannot spell the package separator (modules.Reserved), so
+	// a name that holds it is the compiler's, and that theorem stays with
+	// the Go decider. A protocol's generated obligation has its row folded
+	// into its invariant's or its guards' before the deferred verdicts land
+	// (summarizeInvariants, summarizeExclusivity). A theorem of a nested
+	// module or of another package has a package-qualified name
+	// (modules.Mangle), and the Oak side's parser, which finds a theorem
+	// among the top-level declarations of the package's files, would
+	// decline it (reason 400) after the solver had started for it.
+	deferred = deferred && !strings.Contains(name, modules.Separator)
 	p := prepared{theorem: theorem, name: name, deferred: deferred, total: 1}
 	fn, found := space.env.Get(name)
 	if !found {

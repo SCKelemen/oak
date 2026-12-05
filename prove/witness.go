@@ -75,10 +75,11 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 			if !isFn || !fn.Theorem || fn.Name == nil || !decided[fn.Name.Value] {
 				continue
 			}
-			body, reason := theoremDriver(fn, enums, index+1, cases)
+			body, reason := theoremDriver(fn, enums, index+1, cases, tree.Modules)
 			if reason != "" {
 				if exhaustive[fn.Name.Value] {
-					plan.Skipped[fn.Name.Value] = reason
+					// Named as its row names it (SourceName).
+					plan.Skipped[SourceName(tree.Modules, fn.Name.Value)] = reason
 				}
 				continue
 			}
@@ -163,8 +164,9 @@ func enumDomains(tree *compiler.SyntaxTree) map[string][]string {
 }
 
 // theoremDriver writes the nested loops that call one theorem on every
-// element of its parameter domains.
-func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index int, cases int) (string, string) {
+// element of its parameter domains. A reason it gives names a parameter's
+// type as the source does (SourceName, with the loader's facts info).
+func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index int, cases int, info *compiler.ModuleInfo) (string, string) {
 	var out strings.Builder
 	indent := "  "
 	var args []string
@@ -200,7 +202,7 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 		default:
 			variants, isEnum := enums[typeName.Value]
 			if !isEnum {
-				return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", counter, typeName.Value)
+				return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", counter, SourceName(info, typeName.Value))
 			}
 			count = len(variants)
 			var chain strings.Builder

@@ -61,21 +61,21 @@ func applyCertificatePolicy(model *compiler.SemanticModel, results []prove.Resul
 			if err != nil {
 				results[i].Certified = false
 				fmt.Fprintf(stderr, "oak prove: --require certificate: %s (%s) has no verified certificate: %v\n",
-					r.Name, results[i].EvidenceClass, err)
+					prove.SourceName(model.Tree.Modules, r.Name), results[i].EvidenceClass, err)
 				failed = true
 				continue
 			}
 			raw, err := prove.MarshalCertificate(cert)
 			if err != nil {
 				results[i].Certified = false
-				fmt.Fprintf(stderr, "oak prove: --require certificate: %s marshal failed: %v\n", r.Name, err)
+				fmt.Fprintf(stderr, "oak prove: --require certificate: %s marshal failed: %v\n", prove.SourceName(model.Tree.Modules, r.Name), err)
 				failed = true
 				continue
 			}
 			verifiedCert, verifiedRes, err := prove.VerifyCertificateJSON(model, raw, verifyOpts)
 			if err != nil || verifiedRes.Status != prove.Decided || !verifiedRes.Certified {
 				results[i].Certified = false
-				fmt.Fprintf(stderr, "oak prove: --require certificate: %s verification failed: %v\n", r.Name, err)
+				fmt.Fprintf(stderr, "oak prove: --require certificate: %s verification failed: %v\n", prove.SourceName(model.Tree.Modules, r.Name), err)
 				failed = true
 				continue
 			}
@@ -86,7 +86,7 @@ func applyCertificatePolicy(model *compiler.SemanticModel, results []prove.Resul
 			// External Lean proofs do not satisfy native --require certificate.
 			results[i].Certified = false
 			results[i].EvidenceClass = prove.EvidenceLean
-			fmt.Fprintf(stderr, "oak prove: --require certificate: %s rests on external Lean evidence, not a native certificate\n", r.Name)
+			fmt.Fprintf(stderr, "oak prove: --require certificate: %s rests on external Lean evidence, not a native certificate\n", prove.SourceName(model.Tree.Modules, r.Name))
 			failed = true
 
 		case prove.Refuted:
