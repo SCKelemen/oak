@@ -221,7 +221,7 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		}
 		_, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, out.C, out.Object, out.Inputs.Links, binary)
 		if err != nil {
-			fmt.Fprintf(stderr, "oak run: %v\n", err)
+			printCStageError(stderr, "oak run", out, err)
 			return 1
 		}
 		// What the build has to say comes before the program's own output.

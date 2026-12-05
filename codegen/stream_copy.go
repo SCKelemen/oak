@@ -28,32 +28,40 @@ func (cg *CodeGenerator) emitShortStreamCopy(fn *ast.FunctionStatement) {
 	if fmt.Sprintf("%x", digest) != streamCopyPrefixPin {
 		return
 	}
+	// The text below names the function's two parameters as its signature
+	// spells them (cVariable), where it once wrote `dst` and `src` by
+	// hand: the two are one spelling for those names today, and another
+	// the day a variable of that name is escaped.
+	if len(fn.Parameters) != 2 || fn.Parameters[0] == nil || fn.Parameters[0].Name == nil || fn.Parameters[1] == nil || fn.Parameters[1].Name == nil {
+		return
+	}
+	dst, src := cg.cVariable(fn.Parameters[0].Name.Value), cg.cVariable(fn.Parameters[1].Name.Value)
 	// Constant lengths already specialize well. For a variable length use
 	// two constant-width copies only if both intervals are disjoint. The
 	// Oak loop below still defines all overlapping transfers and large copies.
-	cg.writeRaw(`#if !defined(OAK_PORTABLE_INTRINSICS) && defined(__has_builtin)
+	cg.writeRaw(fmt.Sprintf(`#if !defined(OAK_PORTABLE_INTRINSICS) && defined(__has_builtin)
 #if __has_builtin(__builtin_memcpy_inline) && __has_builtin(__builtin_constant_p)
   {
-    const u32 n = dst.len < src.len ? dst.len : src.len;
+    const u32 n = %[1]s.len < %[2]s.len ? %[1]s.len : %[2]s.len;
     if (!__builtin_constant_p(n) && n > 0 && n <= 64 &&
-        (uintptr_t)dst.base - (uintptr_t)src.base >= n &&
-        (uintptr_t)src.base - (uintptr_t)dst.base >= n) {
-`)
+        (uintptr_t)%[1]s.base - (uintptr_t)%[2]s.base >= n &&
+        (uintptr_t)%[2]s.base - (uintptr_t)%[1]s.base >= n) {
+`, dst, src))
 	for _, width := range []int{32, 16, 8, 4} {
-		cg.writeRaw(fmt.Sprintf(`      if (n >= %[1]d) {
-        __builtin_memcpy_inline(dst.base, src.base, %[1]d);
-        __builtin_memcpy_inline(dst.base + (n - %[1]d), src.base + (n - %[1]d), %[1]d);
+		cg.writeRaw(fmt.Sprintf(`      if (n >= %[3]d) {
+        __builtin_memcpy_inline(%[1]s.base, %[2]s.base, %[3]d);
+        __builtin_memcpy_inline(%[1]s.base + (n - %[3]d), %[2]s.base + (n - %[3]d), %[3]d);
         return n;
       }
-`, width))
+`, dst, src, width))
 	}
-	cg.writeRaw(`      dst.base[0] = src.base[0];
-      dst.base[n / 2] = src.base[n / 2];
-      dst.base[n - 1] = src.base[n - 1];
+	cg.writeRaw(fmt.Sprintf(`      %[1]s.base[0] = %[2]s.base[0];
+      %[1]s.base[n / 2] = %[2]s.base[n / 2];
+      %[1]s.base[n - 1] = %[2]s.base[n - 1];
       return n;
     }
   }
 #endif
 #endif
-`)
+`, dst, src))
 }

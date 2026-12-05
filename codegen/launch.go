@@ -136,7 +136,7 @@ func (cg *CodeGenerator) launchArgs(name string, typeExpr ast.Expression, expr s
 			if record, isRecord := recordDefinitionShape(adt); isRecord {
 				var out []launchArg
 				for _, field := range record.FieldOrder {
-					out = append(out, cg.launchArgs(name+"."+field.Name, field.Value, expr+"."+cIdent(field.Name))...)
+					out = append(out, cg.launchArgs(name+"."+field.Name, field.Value, expr+"."+cg.cMember(field.Name))...)
 				}
 				return out
 			}

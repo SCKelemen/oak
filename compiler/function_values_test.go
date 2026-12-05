@@ -648,7 +648,7 @@ main: (): i32 = i32_bits_u32(pick()(u32(41)))
 	if err != nil {
 		t.Fatalf("header: %v", err)
 	}
-	typedef, prototype := "typedef u32 (*oak_0fnptr_u32_to_u32)(u32);", "oak_0fnptr_u32_to_u32 oak_pick( void );"
+	typedef, prototype := "typedef u32 (*oak_0fnptr_u32_to_u32)(u32);", "oak_0fnptr_u32_to_u32 (oak_pick)( void );"
 	if !strings.Contains(header, typedef) || !strings.Contains(header, prototype) || strings.Index(header, typedef) > strings.Index(header, prototype) {
 		t.Errorf("want %q and then %q in the header:\n%s", typedef, prototype, header)
 	}

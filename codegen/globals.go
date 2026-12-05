@@ -146,7 +146,16 @@ func measuredHookName(name string) string {
 }
 
 func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker, inlineTable bool) {
-	name := cg.cVariable(decl.Name.Value)
+	// A target constant's static stands under oak_const_ and its name
+	// (targetConstantCName), and so does every read of it: the unit never
+	// writes the Oak name as an identifier of its own. That name is
+	// usually the very macro the constant reads (CLOCK_MONOTONIC), so it
+	// is not asked how it is spelled here, which would give it a stop
+	// line that its own header fails (codegen/name_stops.go).
+	name := cIdent(decl.Name.Value)
+	if _, isTargetConstant := cg.targetConstants[decl.Name.Value]; !isTargetConstant {
+		name = cg.cVariable(decl.Name.Value)
+	}
 
 	// A global of type `()` or of an anonymous record shape has no storage
 	// to place, as a local of either has none (refuseBindingWithoutStorage).
@@ -338,7 +347,7 @@ func (cg *CodeGenerator) emitFileScopeInitializer(expr ast.Expression, tc *typec
 			if i > 0 {
 				cg.output.WriteString(", ")
 			}
-			cg.output.WriteString(fmt.Sprintf(".%s = ", cIdent(field.Name)))
+			cg.output.WriteString(fmt.Sprintf(".%s = ", cg.cMember(field.Name)))
 			cg.emitFileScopeInitializer(field.Value, tc)
 		}
 		cg.output.WriteString(" }")

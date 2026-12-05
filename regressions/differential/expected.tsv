@@ -573,6 +573,8 @@ cases/post-review/d73-a-binder-that-holds-a-function-is-called.oak	built	6	e3b0c
 cases/post-review/d73-a-call-through-a-value-in-a-function-that-says-its-effects.oak	built	19	e3b0c44298
 cases/post-review/d73-a-local-that-holds-a-function-is-called.oak	built	6	e3b0c44298
 cases/post-review/d73-a-parameter-that-holds-a-function-is-called.oak	built	7	e3b0c44298
+cases/post-review/d73-a-value-named-like-a-function-like-macro.oak	built	42	e3b0c44298
+cases/post-review/d73-an-extern-bound-to-the-programs-own-export.oak	built	42	e3b0c44298
 cases/post-review/d74-builtin-type-name-in-a-payload-beside-a-refinement.oak	built	42	e3b0c44298
 cases/post-review/d74-builtin-type-name-in-a-protocols-array.oak	built	42	e3b0c44298
 cases/post-review/d74-builtin-type-name-in-a-protocols-record-field.oak	built	42	e3b0c44298

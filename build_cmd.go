@@ -720,7 +720,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	}
 	cached, exeKey, err := compileCWithKey(stdout, stderr, diagStderr, tgt, drv, out.C, out.Object, out.Inputs.Links, output)
 	if err != nil {
-		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		printCStageError(stderr, "oak build", out, err)
 		return 1
 	}
 	if cached {

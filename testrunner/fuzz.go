@@ -18,21 +18,25 @@ func emitFuzzHarness(pkg Package, test Test, maxBytes int, adapter *nativeAdapte
 	if test.Kind != "fuzz" || !cIdentifier.MatchString(test.Name) || maxBytes < 0 || maxBytes > 1<<20 {
 		return "", fmt.Errorf("invalid fuzz harness target")
 	}
-	generated, err := packageCompilation(pkg, adapter).EmitC().Get()
-	if err != nil {
-		return "", err
-	}
-	var out strings.Builder
-	fmt.Fprintf(&out, "#define OAK_COMMAND_LIMIT %d\n", min(commandLimit, maxBytes/commandWidth))
+	// The harness and the program share one C file, and the harness calls
+	// the host by name (longjmp, abort). An export may not define a
+	// function the harness calls, so the compilation is handed the file's
+	// text without the unit (compiler.WithHarness; docs/spec/92-ffi.md
+	// section 2.9.3). harness writes the file around the unit it is given.
+	var links strings.Builder
 	if inputs, err := packageCompilation(pkg, adapter).LinkInputs(); err == nil {
 		for _, input := range inputs {
-			fmt.Fprintf(&out, "/* oak.mod %s: %s %s; link it explicitly when compiling this export. */\n", input.Module, input.Kind, input.Path)
+			fmt.Fprintf(&links, "/* oak.mod %s: %s %s; link it explicitly when compiling this export. */\n", input.Module, input.Kind, input.Path)
 		}
 	}
-	if adapter != nil {
-		fmt.Fprintf(&out, "/* Trusted adapter manifest identity SHA-256: %x; link its pinned objects explicitly. */\n", sha256.Sum256([]byte(adapter.identity)))
-	}
-	out.WriteString(`#include <stdint.h>
+	harness := func(generated string) string {
+		var out strings.Builder
+		fmt.Fprintf(&out, "#define OAK_COMMAND_LIMIT %d\n", min(commandLimit, maxBytes/commandWidth))
+		out.WriteString(links.String())
+		if adapter != nil {
+			fmt.Fprintf(&out, "/* Trusted adapter manifest identity SHA-256: %x; link its pinned objects explicitly. */\n", sha256.Sum256([]byte(adapter.identity)))
+		}
+		out.WriteString(`#include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -59,16 +63,22 @@ uint32_t oak_test_host_command_limit(void) { return OAK_COMMAND_LIMIT; }
 void oak_test_host_command(uint32_t kind, uint32_t target, uint32_t value) { (void)kind; (void)target; (void)value; abort(); }
 #define main oak_fuzz_application_entry
 `)
-	out.WriteString(generated)
-	out.WriteString("\n#undef main\n")
-	fmt.Fprintf(&out, `int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+		out.WriteString(generated)
+		out.WriteString("\n#undef main\n")
+		fmt.Fprintf(&out, `int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
  if (size > %d) return 0;
  if (setjmp(oak_fuzz_discard)) return 0;
  %s((oak_view_u8){data, (u32)size});
  return 0;
 }
 `, maxBytes, pkg.symbol(test.Name))
-	return out.String(), nil
+		return out.String()
+	}
+	generated, err := packageCompilation(pkg, adapter).WithHarness(harness("")).EmitC().Get()
+	if err != nil {
+		return "", err
+	}
+	return harness(generated), nil
 }
 
 func writeHarness(path, content string) error {

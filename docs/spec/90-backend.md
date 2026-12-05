@@ -1934,8 +1934,11 @@ Every Oak identifier that reaches the generated C is spelled by one of two
 mappings (`codegen/identifiers.go`). Both are injective, their images are
 disjoint, and neither holds a C keyword, a name the generated C defines, or
 a name the ISO C headers of the unit define: a name of the program is not a
-reason for the C compiler to refuse what the front end accepted. The end of
-this section lists what that does not yet cover.
+reason for the C compiler to refuse what the front end accepted. A value
+name that a header of the target defines as a macro beyond those is
+refused by a diagnostic of the program, at the name ("A name a header
+defines" below). The end of this section lists what that does not yet
+cover.
 
 **The characters of a name.** The one alphabet every C compiler takes in
 an identifier is the letters and digits of ASCII and the underscore. C99
@@ -2063,17 +2066,112 @@ of macros. Where a header defines one name as another (`#define
 sv_onstack sv_flags` in the `<stdlib.h>` of macOS), a record with a field
 of each name that was declared before the header and read after it was
 declared with two fields and read as if it had one: the built program
-read the wrong field. With the header first the C compiler sees one
-member twice and stops, which is the first case of the list at the end of
-this section.
+read the wrong field. With the header first the two fields are one member
+twice, and the program is refused at the field's name, before the C
+compiler reaches the record (next paragraph).
 
-`TestACallThroughAValueIsNotAMacroOfAHeader` and
-`TestEveryHeaderOfAUnitComesBeforeTheProgram`
-(`codegen/header_names_e2e_test.go`) hold the two rules without a list of
-names: the first asks the host's preprocessor for the function-like
+**A name a header defines.** The lists above hold the names of ISO C. A
+target's headers define more, each target its own, and a target constant
+includes any header the program names: for the headers the emitter can
+write, the preprocessor of darwin/arm64 reports 2,699 object-like macros.
+A value written as the program spelled it meets them, since an
+object-like macro replaces its name wherever the name stands. The C
+compiler then stopped at what was left, with lines about a file the
+program's author never saw: 542 names in each of a local, a parameter, a
+receiver and a field on that target, and 1,902 payload members. Or it did
+not stop. Where the replacement is another plain identifier (`#define
+sv_onstack sv_flags` in the `<stdlib.h>` of macOS), two variables of the
+program were one C variable: a local `sv_onstack` in a block of a function
+whose local is `sv_flags` built, and read 22 where the program says 21
+and where the native lane, which writes no name into C, gave 21.
+
+So a unit asks its own C compiler. For each distinct value name it writes
+as the program spelled it, a variable, a field or a payload member, it
+holds one line, after its last header and before its first line that
+comes from the program (`codegen/name_stops.go`):
+
+```c
+#if defined(__clang__) || defined(__GNUC__)
+#define OAK_NAME_(...) #__VA_ARGS__
+#define OAK_NAME_IS_FREE(name) typedef char oak_name_is_free_##name[ __builtin_strcmp(OAK_NAME_(name), #name) == 0 ? 1 : -1 ]
+OAK_NAME_IS_FREE(total);
+#endif
+```
+
+The line compares the name with what the preprocessor makes of it. Where
+the two differ the name is an object-like macro, and a compiler that
+folds the comparison stops at an array of negative size whose name holds
+the name. A function-like macro of the name passes, as it leaves the name
+alone wherever no parenthesis follows it ("A call through a value"
+above), and so does a macro that is defined as its own name. GCC and
+Clang fold the comparison: Apple Clang, the Clang of `zig cc` for
+linux/musl and GCC 16.2 for a freestanding RISC-V target stop at a macro
+and say nothing of a name that is none, under `-std=c99`,
+`-pedantic-errors` and `-Wall -Wextra -Werror` alike. Under another
+compiler the lines are left out, and a name that is a macro there meets
+the C compiler as it did before them. A name the lists above hold is
+written under the emitter's form and has no line.
+
+The C stage of `oak build`, `oak run` and `oak install` holds what the C
+compiler writes to standard error until it ends. Where it stopped at such
+a line, the stage reads the name out of its words, asks the preprocessor
+once (`-E -dD`) what the name is defined as and where, and reports
+`OAK-C0601` in place of those words (`compiler/header_names.go`,
+`15-diagnostics.md` §2.1): at the first declaration of the name in the
+program, saying what the name is there, the definition, and the header and
+line that have it.
+
+```text
+error[OAK-C0601]: main.oak:15:5: the local sv_onstack of main is a macro of a header of this unit: #define sv_onstack sv_flags
+  = note: the macro is defined at …/usr/include/sys/signal.h:362, which the generated C includes for darwin/arm64
+```
+
+Any other failure of the C compiler passes its words through as it wrote
+them, and so do the warnings of a compile that succeeds. The runner of
+`oak test` compiles a file of its own, which holds the unit inside its
+harness, and reads the C compiler's words through the same function
+(`compiler.StoppedAtHeaderNames`): a package under test is refused with
+the same diagnostic. A unit written out with `--emit-c` carries the lines
+to whoever compiles it.
+
+Which names are refused is a fact of the target's headers. `sv_onstack`
+is refused for darwin/arm64 and is an ordinary name for linux/musl, which
+does not define it. No stage before the C compiler of the target knows
+the set, so `oak vet` accepts a program that a build for one target
+refuses with this code. That holds for the few codes whose condition is
+a fact of the target or of the emitted unit, which `oak vet` is not
+given: this one, what the C stage reads of an export's symbol
+(`OAK-C0602` and the second kind of `OAK-F0108`, `92-ffi.md` §2.9.3), the
+section of a static (`OAK-R0401`) and the atomics of a processor
+(`OAK-R0402`); `TestEveryEmitterRefusalIsRecorded` counts the C stage's
+own. What the compiled lanes do not represent is refused while types are
+checked, and there `oak vet` says what a build says (§5b). The condition
+is the C lane's. `oak prove`,
+the REPL and a link by the Oak assembler alone write no C, and a body the
+native backend lowers is not written in C, so its locals have no line.
+One program that was right is refused with the wrong ones: a name whose
+macro is another plain identifier, used with no second variable of the
+replacement's name, built and ran at its value, and the unit cannot tell
+it from the program that has the second variable.
+
+`TestACallThroughAValueIsNotAMacroOfAHeader`,
+`TestEveryHeaderOfAUnitComesBeforeTheProgram` and
+`TestANameOfTheProgramIsNotAMacroOfAHeader`
+(`codegen/header_names_e2e_test.go`) hold the three rules without a list
+of names: the first asks the host's preprocessor for the function-like
 macros of an emitted unit and calls a value of each name in every
 position that can hold a function, the second reads where the units of
-the feature programs include their headers.
+the feature programs include their headers, and the third takes the
+object-like macros the host's preprocessor reports, a sample by default
+and every one with `OAK_HEADER_NAMES=all`, as a local, a parameter, a
+receiver, a binder, a field, a payload member and a top-level binding:
+the C compiler stops at the line of each name the unit writes as the
+program spelled it, and what is left builds and runs at its values.
+`TestEveryNameAUnitWritesAsTheProgramDidHasItsStopLine`
+(`codegen/name_stops_e2e_test.go`) reads the units of the feature
+programs: every identifier of the program that stands in a unit as it
+was written has its line, so a place of the emitter that writes a field
+or a variable past the spelling functions fails by being emitted.
 
 **Symbol names** are functions, types, and the specializations of both. A
 symbol is `oak_<name>` (`oak_<package>_<name>` outside the main package)
@@ -2112,7 +2210,8 @@ them. The spellings the emitter may define are
   `refine_oak_`, `field_oak_`, `record_oak_`, `layout_size_`,
   `layout_align_`, `layout_dense_`, `layout_off_`,
   `layout_models_disagree_`, `union_layout_`, `static_assert_`, `tramp_`,
-  `const_`, `extern_`, `atomic_lock_free_`, `byte_pack_le_`;
+  `const_`, `extern_`, `export_`, `atomic_lock_free_`, `byte_pack_le_`,
+  and `name_is_free_`, the arrays of the stop lines;
 - the host boundary: `host_`, `test_host_`, `time_native_`;
 - `id_<name>` where `<name>` is a value name that is escaped: the spelling
   that value takes;
@@ -2248,15 +2347,26 @@ as it is while it is ASCII: the method `umfang` of a record `Größe` is
 bytes as the program wrote it.
 
 **Names the FFI binds** (`92-ffi.md` §2.3, §2.9) are C's own spellings and
-are never mapped. An export's wrapper is defined under its symbol. An
-extern binding's symbol stands only in the assembler label of Oak's own
-declaration of it, `oak_extern_` and the binding's name, which every call
-names: no declaration of the unit is spelled with a foreign symbol, so none
-meets a header's or a local of that spelling. The C stage refuses a symbol
-the generated C already uses
+are never mapped, and nothing of the unit is defined under one. An
+export's wrapper is defined under an identifier of the emitter's,
+`oak_export_` and the symbol, and bound to the symbol by an assembler
+label that holds it as a string, so the object defines the symbol the
+program asked for whatever a header makes of its spelling. The symbol
+itself is written once, in parentheses, in a declaration that defines
+nothing: there a header's declaration of that name is compared with the
+export's (`92-ffi.md` §2.9.1). An extern binding's symbol stands only in
+the assembler label of
+Oak's own declaration of it, `oak_extern_` and the binding's name, which
+every call names: no declaration of the unit is spelled with a foreign
+symbol, so none meets a header's or a local of that spelling. The C stage
+refuses a symbol the generated C already uses
 (`OAK-F0102` for an extern binding, `OAK-F0108` and `OAK-F0109` for an
 export): a C keyword, a name the unit defines, a spelling it keeps for
-itself under `oak_`, or the C name of a top-level binding.
+itself under `oak_`, or the C name of a top-level binding. It also
+refuses an export whose symbol the generated C names as a function of the
+host (`OAK-C0602`, `92-ffi.md` §2.9.3): a label of the unit's own, such as
+the host boundary's `write`, binds the symbol and not a spelling, so the
+export would be the function the unit calls.
 
 The tables are read off the C the backend writes, and
 `TestReservedNamesBuildAndRun` (`codegen/reserved_names_e2e_test.go`)
@@ -2269,26 +2379,34 @@ emitter joins the test by being emitted.
 Not covered, because the user's names and the C library's still share one
 translation unit:
 
-- a value spelled like an object-like macro, or a top-level binding
-  spelled like a declaration, that a C library adds to those headers
-  beyond ISO C, or that comes from a header outside that list: a local
-  `P_tmpdir` beside the `<stdio.h>` of macOS, a global `close` in a
-  program whose host shims include `<unistd.h>`, a global named like an
-  intrinsic of `<arm_neon.h>`. The C compiler stops at these. Where the
-  macro is another plain identifier, two names of the program are one C
-  identifier: two fields are one member twice, which stops the C compiler
-  too, and a variable hides the other where their scopes nest, so the
-  built program reads the wrong one (a local `sv_onstack` in a block of a
-  function whose local is `sv_flags`). Which programs these are depends
-  on the target's headers, and the emitter's lists hold the names of ISO
-  C only (library request D73 has the counts for each target). A
-  function-like macro no longer takes a call ("A call through a value"
-  above), and is no other danger to a value: without a parenthesis after
-  it the preprocessor leaves the name alone;
-- the symbol of an `export` marker, which is written as an identifier
-  where its wrapper is declared and defined, so a macro of a header
-  reaches it: `export("sv_onstack")` beside that `<stdlib.h>` defines
-  `sv_flags`;
+- a top-level binding spelled like a declaration that a C library adds
+  to those headers beyond ISO C, or that comes from a header outside that
+  list: a global `close` in a program whose host shims include
+  `<unistd.h>`, a global named like an intrinsic of `<arm_neon.h>`. A
+  top-level binding is a file-scope C variable, a stop line asks whether a
+  name is a macro, and a declaration is none: the C compiler stops at
+  these with its own words (3,316 names on darwin/arm64, 3,090 of them
+  functions; library request D73 has the counts). A top-level binding
+  spelled like an object-like macro is refused at its line like any
+  other value;
+- a unit compiled by a C compiler that is neither GCC nor Clang, which is
+  given no stop lines;
+- the names the emitter itself writes without a prefix inside a record
+  or a function (`tag`, `payload`, `value`, `res`): a header that defined
+  one of them as a macro would stop every unit of that target, whatever
+  the program;
+- what an `export` defines beside the C library. A header's declaration
+  of the symbol is compared with the export's (`92-ffi.md` §2.9.1): an
+  export of other types than the function a header declares stops the C
+  compiler in its own words, and so does an export whose symbol a header
+  defines as a macro of a value. No stop line asks about a symbol: a
+  line would refuse the symbol that a header defines as another name too
+  (`sv_onstack`), and the label makes that one the symbol the program
+  asked for.
+  An export of the library's own types (`sleep`) builds and defines that
+  symbol for the link, unless the generated C or its C compiler calls the
+  function itself (`OAK-C0602`); whether a program may do so otherwise is
+  not settled (`92-ffi.md` §2.9.3);
 - names the emitter composes from two declarations (a layout assertion
   `oak_layout_off_<T>_<field>`, the constructor of a variant `tag_V`
   beside the tag of a variant `V`): the compositions are not injective,

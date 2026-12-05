@@ -26,10 +26,16 @@ func (cg *CodeGenerator) GenerateHeader(program *ast.Program, tc *typechecker.Ty
 	cg.typeChecker = tc
 	cg.prepareNames(program, tc)
 	cg.headerItems = true
+	cg.writtenNames = nil
 
 	cg.emitHeader(program)
 	cg.emitBoolADT()
 	cg.emitComparisonADT()
+	// The headers of this header are included, and nothing of the program
+	// is written yet: the place of the lines that hold the names of its
+	// fields and payload members to the macros of whoever includes it
+	// (codegen/name_stops.go).
+	cg.namesOffset = cg.output.Len()
 
 	for _, stmt := range program.Statements {
 		if adt, ok := stmt.(*ast.ADTType); ok {
@@ -49,6 +55,16 @@ func (cg *CodeGenerator) GenerateHeader(program *ast.Program, tc *typechecker.Ty
 	// exports sorted by symbol, each with its package in a comment. The
 	// prelude's pub functions are spliced into the root's statements and
 	// are not the root's either (rootExport).
+	// A prototype is read under the macros of the file that includes the
+	// header, which are not the emitter's to know. Its parameters stand
+	// under the emitter's form, oak_id_<name>, whatever they are named:
+	// nothing refers to them, and no macro of a C library is spelled so.
+	// Its symbol stands in parentheses, the form C gives for naming a
+	// function and not a function-like macro of its name (C99 7.1.4), so
+	// a consumer whose headers define `putchar_unlocked(c)` declares the
+	// export `putchar_unlocked` all the same.
+	cg.headerPrototypes = true
+	defer func() { cg.headerPrototypes = false }()
 	cg.write("/* exported functions */\n")
 	var explicit []*ast.FunctionStatement
 	for _, stmt := range program.Statements {
@@ -63,11 +79,12 @@ func (cg *CodeGenerator) GenerateHeader(program *ast.Program, tc *typechecker.Ty
 		if !rootExport(fn) {
 			continue
 		}
-		cg.write(fmt.Sprintf("%s %s( %s );\n", cg.resultCType(fn.ReturnType), cg.cFunctionName(fn.Name.Value), cg.cParameterList(fn)))
+		cg.write(fmt.Sprintf("%s (%s)( %s );\n", cg.resultCType(fn.ReturnType), cg.cFunctionName(fn.Name.Value), cg.cParameterList(fn)))
 	}
 	sort.SliceStable(explicit, func(i, j int) bool { return explicit[i].ExportSymbol < explicit[j].ExportSymbol })
 	if len(explicit) > 0 {
 		cg.write("/* explicit C ABI exports (export(\"symbol\") markers) */\n")
+		cg.write(headerSymbolPrelude)
 	}
 	for _, fn := range explicit {
 		path, name, mangled := modules.Demangle(fn.Name.Value)
@@ -75,10 +92,17 @@ func (cg *CodeGenerator) GenerateHeader(program *ast.Program, tc *typechecker.Ty
 			path, name = "the root package", ast.SourceSpelling(fn.Name.Value)
 		}
 		cg.write(fmt.Sprintf("/* %s: %s */\n", path, name))
-		cg.write(fmt.Sprintf("%s %s( %s );\n", cg.resultCType(fn.ReturnType), fn.ExportSymbol, cg.cParameterList(fn)))
+		label := ""
+		if typechecker.ValidCSymbol(fn.ExportSymbol) {
+			label = fmt.Sprintf(" OAK_HEADER_SYMBOL(%q)", fn.ExportSymbol)
+		}
+		cg.write(fmt.Sprintf("%s (%s)( %s )%s;\n", cg.resultCType(fn.ReturnType), fn.ExportSymbol, cg.cParameterList(fn), label))
 	}
 	declarations := cg.output.String()
 	cg.output.Reset()
+	if stops := cg.headerNameStops(); stops != "" {
+		definitions = definitions[:cg.namesOffset] + stops + definitions[cg.namesOffset:]
+	}
 
 	guard := headerGuard(cg.packageName, definitions+declarations)
 	cg.write(fmt.Sprintf("/* Generated C header from Oak: package %s. Include it from C; link the generated C. */\n", cg.packageName))
@@ -92,6 +116,26 @@ func (cg *CodeGenerator) GenerateHeader(program *ast.Program, tc *typechecker.Ty
 	}
 	return output, nil
 }
+
+// headerSymbolPrelude precedes the prototypes of the explicit exports. An
+// export's symbol is a C name the program chose, and the file that
+// includes the header may define that name as an object-like macro: the
+// <stdlib.h> of macOS has `#define sv_onstack sv_flags`. The macro then
+// renames the function in the prototype and in every call the consumer
+// writes, alike. The label binds the declaration, under whatever name the
+// consumer's macros leave it, to the symbol the object defines, which is
+// the one the program asked for (emitExportWrappers). A compiler without
+// assembler labels declares the function under the name as it reads it.
+const headerSymbolPrelude = `#ifndef OAK_HEADER_SYMBOL
+#ifdef __USER_LABEL_PREFIX__
+#define OAK_HEADER_LABEL__(x) #x
+#define OAK_HEADER_LABEL_(x) OAK_HEADER_LABEL__(x)
+#define OAK_HEADER_SYMBOL(symbol) __asm__(OAK_HEADER_LABEL_(__USER_LABEL_PREFIX__) symbol)
+#else
+#define OAK_HEADER_SYMBOL(symbol)
+#endif
+#endif
+`
 
 // headerGuard is the include guard of a header: OAK_<PACKAGE>_<digest>_H,
 // with every character of the package name outside the identifier alphabet

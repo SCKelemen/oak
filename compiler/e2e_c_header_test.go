@@ -50,9 +50,9 @@ main: (): i32 {
 		"typedef struct oak_Point {",
 		"typedef struct oak_Effect {",
 		"typedef struct oak_arr_u32_2 { u32 v[ 2 ]; } oak_arr_u32_2;",
-		"oak_Point oak_make_point( i32 x, i32 y );",
-		"u32 oak_total( oak_Point p, oak_arr_u32_2 d );",
-		"oak_Effect oak_next_effect( u32 n );",
+		"oak_Point (oak_make_point)( i32 oak_id_x, i32 oak_id_y );",
+		"u32 (oak_total)( oak_Point oak_id_p, oak_arr_u32_2 oak_id_d );",
+		"oak_Effect (oak_next_effect)( u32 oak_id_n );",
 		"#endif /* " + guard[1] + " */",
 	} {
 		if !strings.Contains(header, want) {
@@ -105,7 +105,7 @@ func TestGeneratedHeaderForPackageDirectory(t *testing.T) {
 	if !headerGuardLine.MatchString(header) {
 		t.Fatalf("the header's guard is not OAK_MAIN_<digest>_H:\n%s", header)
 	}
-	for _, want := range []string{"typedef struct oak_Box {", "oak_Box oak_boxed( i32 v );"} {
+	for _, want := range []string{"typedef struct oak_Box {", "oak_Box (oak_boxed)( i32 oak_id_v );"} {
 		if !strings.Contains(header, want) {
 			t.Fatalf("header lacks %q:\n%s", want, header)
 		}

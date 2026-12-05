@@ -179,6 +179,10 @@ type Compilation struct {
 	// entry is the entry code a stage or a driver says the output carries
 	// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
 	entry entryCode
+	// harness is the C text a runner wraps the unit in (WithHarness,
+	// compiler/export_host.go): the harness of `oak test`, which shares the
+	// unit's file and calls the host by name.
+	harness string
 	// topLevelStatements admits statements at the top level of the source,
 	// which a file may not hold (compiler/top_level.go).
 	topLevelStatements bool
@@ -1287,6 +1291,9 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 type CBuildOutput struct {
 	NativeOutput
 	Inputs BuildInputs
+	// root is the program the C was emitted from. The C stage places a
+	// name the C compiler stopped at in it (RefuseHeaderNames).
+	root *ast.Program
 }
 
 // EmitCBuild generates C and records the source inputs used for that emission.
@@ -1354,7 +1361,13 @@ func (comp Compilation) emitC(entry string, companion *asm.ObjectFormat) Stage[C
 		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
 			return CBuildOutput{}, err
 		}
-		out := CBuildOutput{NativeOutput: NativeOutput{C: code}}
+		// An export may not define a function the unit names as the
+		// host's, and which those are is known now that the unit is
+		// written (export_host.go).
+		if err := checkHostExports(lowered.Root, code, comp.harness, comp.options.Target); err != nil {
+			return CBuildOutput{}, err
+		}
+		out := CBuildOutput{NativeOutput: NativeOutput{C: code}, root: lowered.Root}
 		if comp.buildSnapshot != nil {
 			out.Inputs = comp.inputsForTree(lowered.Model.Tree)
 		}

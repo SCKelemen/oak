@@ -269,7 +269,57 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	if emitted, err := compilation.EmitMetal().Get(); err == nil && emitted != nil && len(emitted.Kernels) > 0 {
 		kernels = emitted
 	}
-	generated, err := compilation.EmitC().Get()
+	// The harness and the program share one C file, and the harness calls
+	// the host by name (fork, poll, waitpid). An export may not define a
+	// function the harness calls, so the compilation is handed the file's
+	// text without the unit (compiler.WithHarness; docs/spec/92-ffi.md
+	// section 2.9.3). nativeSource writes the file around the unit it is
+	// given, so the text that is read is the text that is compiled.
+	inputLimit := packageInputLimit(pkg, cfg.MaxBytes)
+	if cfg.replayHarnessMaxBytes != 0 {
+		inputLimit = cfg.replayHarnessMaxBytes
+	}
+	nativeSource := func(generated string) string {
+		var source strings.Builder
+		fmt.Fprintf(&source, "#define OAK_COMMAND_LIMIT %d\n#define OAK_MAX_BYTES %d\n#define OAK_OUTPUT_LIMIT %d\n", min(commandLimit, cfg.MaxBytes/commandWidth), inputLimit, outputLimit)
+		source.WriteString(nativePreamble)
+		source.WriteString("\n#define main oak_test_application_entry\n")
+		source.WriteString(generated)
+		source.WriteString("\n#undef main\n")
+		source.WriteString(`
+static int oak_test_case(long index, const char *report_path, unsigned char *data, size_t size) {
+ oak_test_report_path = report_path;
+ oak_test_report = fopen(report_path, "w");
+ if (!oak_test_report) return 121;
+ switch (index) {
+`)
+		for i, test := range pkg.Registry {
+			fmt.Fprintf(&source, "case %d: oak_test_generating = %d; %s(", i, map[bool]int{true: 1, false: 0}[test.Kind == "generator"], pkg.symbol(test.Name))
+			if test.Kind != "unit" && test.Kind != "launch" {
+				source.WriteString("(oak_view_u8){data, (u32)size}")
+			}
+			source.WriteString("); break;\n")
+		}
+		source.WriteString("default: return 124;\n}\nfputs(\"pass\\n\", oak_test_report);\nfclose(oak_test_report);\nreturn 0;\n}\n")
+		source.WriteString(nativeServe)
+		source.WriteString(`
+int main(int argc, char **argv) {
+#if !defined(_WIN32) && !defined(__wasi__)
+ if (argc == 2 && strcmp(argv[1], "serve") == 0) return oak_test_serve();
+#endif
+ if (argc != 3) return 120;
+ unsigned char *data = calloc(OAK_MAX_BYTES + 1u, 1u);
+ if (!data) return 122;
+ size_t size = fread(data, 1, OAK_MAX_BYTES + 1u, stdin);
+ if (ferror(stdin) || size > OAK_MAX_BYTES) return 123;
+ int code = oak_test_case(strtol(argv[1], NULL, 10), argv[2], data, size);
+ free(data);
+ return code;
+}
+`)
+		return source.String()
+	}
+	generated, err := compilation.WithHarness(nativeSource("")).EmitC().Get()
 	if err != nil {
 		return nil, err
 	}
@@ -291,49 +341,9 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	if err != nil {
 		return nil, err
 	}
-	var source strings.Builder
-	inputLimit := packageInputLimit(pkg, cfg.MaxBytes)
-	if cfg.replayHarnessMaxBytes != 0 {
-		inputLimit = cfg.replayHarnessMaxBytes
-	}
-	fmt.Fprintf(&source, "#define OAK_COMMAND_LIMIT %d\n#define OAK_MAX_BYTES %d\n#define OAK_OUTPUT_LIMIT %d\n", min(commandLimit, cfg.MaxBytes/commandWidth), inputLimit, outputLimit)
-	source.WriteString(nativePreamble)
-	source.WriteString("\n#define main oak_test_application_entry\n")
-	source.WriteString(generated)
-	source.WriteString("\n#undef main\n")
-	source.WriteString(`
-static int oak_test_case(long index, const char *report_path, unsigned char *data, size_t size) {
- oak_test_report_path = report_path;
- oak_test_report = fopen(report_path, "w");
- if (!oak_test_report) return 121;
- switch (index) {
-`)
-	for i, test := range pkg.Registry {
-		fmt.Fprintf(&source, "case %d: oak_test_generating = %d; %s(", i, map[bool]int{true: 1, false: 0}[test.Kind == "generator"], pkg.symbol(test.Name))
-		if test.Kind != "unit" && test.Kind != "launch" {
-			source.WriteString("(oak_view_u8){data, (u32)size}")
-		}
-		source.WriteString("); break;\n")
-	}
-	source.WriteString("default: return 124;\n}\nfputs(\"pass\\n\", oak_test_report);\nfclose(oak_test_report);\nreturn 0;\n}\n")
-	source.WriteString(nativeServe)
-	source.WriteString(`
-int main(int argc, char **argv) {
-#if !defined(_WIN32) && !defined(__wasi__)
- if (argc == 2 && strcmp(argv[1], "serve") == 0) return oak_test_serve();
-#endif
- if (argc != 3) return 120;
- unsigned char *data = calloc(OAK_MAX_BYTES + 1u, 1u);
- if (!data) return 122;
- size_t size = fread(data, 1, OAK_MAX_BYTES + 1u, stdin);
- if (ferror(stdin) || size > OAK_MAX_BYTES) return 123;
- int code = oak_test_case(strtol(argv[1], NULL, 10), argv[2], data, size);
- free(data);
- return code;
-}
-`)
+	source := nativeSource(generated)
 	cpath := filepath.Join(dir, "test.c")
-	if err := os.WriteFile(cpath, []byte(source.String()), 0600); err != nil {
+	if err := os.WriteFile(cpath, []byte(source), 0600); err != nil {
 		return nil, err
 	}
 	cc, err := exec.LookPath(cfg.CC)
@@ -406,7 +416,7 @@ int main(int argc, char **argv) {
 	}
 	// Generated C captures compiler/lowering changes; flags and compiler identity
 	// prevent replay under a silently different native build.
-	hash := sha256.Sum256([]byte(engineVersion + "\n" + source.String() + "\n" + strings.Join(flags, " ") + "\n" + versionOutput.String() + "\nadapter-v1:" + adapterIdentity + "\nlink-v1:" + linkIdentity))
+	hash := sha256.Sum256([]byte(engineVersion + "\n" + source + "\n" + strings.Join(flags, " ") + "\n" + versionOutput.String() + "\nadapter-v1:" + adapterIdentity + "\nlink-v1:" + linkIdentity))
 	// The same identity keys the build cache (docs/spec/115-tooling.md
 	// section 3): an unchanged test binary is copied, not recompiled.
 	binary := filepath.Join(dir, "test")
@@ -434,6 +444,20 @@ int main(int argc, char **argv) {
 		cmd.Stdout, cmd.Stderr = &output, &output
 		cfg.processTrace.command("compile", pkg.Dir, cmd)
 		if err := childproc.Run(cmd); err != nil {
+			// A name of the program that a header of the file defines as
+			// a macro stops the C compiler at the name's stop line. The
+			// runner says so as the C stage of a build does, with
+			// OAK-C0601 at the name's declaration, and not in the C
+			// compiler's words about test.c (docs/spec/90-backend.md,
+			// "C identifier mangling").
+			if names := compiler.StoppedAtHeaderNames(output.text(), filepath.Base(cpath), source, linkTarget.String(), func() ([]byte, error) {
+				listing := exec.CommandContext(ctx, cc, append(append([]string{}, flags...), "-E", "-dD", cpath)...)
+				listing.Dir = dir
+				cfg.processTrace.command("preprocess", pkg.Dir, listing)
+				return childproc.Output(listing)
+			}); names != nil {
+				return nil, compilation.RefuseHeaderNames(names)
+			}
 			return nil, fmt.Errorf("C compilation: %w\n%s", err, output.text())
 		}
 		if cacheKey != "" {

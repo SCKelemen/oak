@@ -73,7 +73,7 @@ func deriveNamedLines(text, own string, row builtinnamed.DeriveRow) (program []s
 		}
 		program = append(program, line)
 	}
-	return program
+	return withoutTheRowsStopLine(program, row.Spelling)
 }
 
 // deriveNamedCompare reports whether the C emitted for a row is the C

@@ -125,7 +125,7 @@ func TestNamesOutsideASCIIInHeaderAndDiagnostics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"u32 oak_fl_U0000e4che( oak_Gr_U0000f6_U0000dfe g );", "u32 oak_a_U00200db( u32 x );", "u32 h_U0000f6he;"} {
+	for _, want := range []string{"u32 (oak_fl_U0000e4che)( oak_Gr_U0000f6_U0000dfe oak_id_g );", "u32 (oak_a_U00200db)( u32 oak_id_x );", "u32 h_U0000f6he;"} {
 		if !strings.Contains(string(text), want) {
 			t.Errorf("the header does not declare %q:\n%s", want, text)
 		}

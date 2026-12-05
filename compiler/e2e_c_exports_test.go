@@ -45,27 +45,36 @@ main: (): i32 {
 	}
 	for _, want := range []string{
 		"typedef struct oak_Pair {",
-		"i32 oak_root_visible( void );",
+		"i32 (oak_root_visible)( void );",
 		"/* explicit C ABI exports (export(\"symbol\") markers) */",
 		"/* example.com/ml/ops: add */",
-		"i32 oak_ml_add( i32 a, i32 b );",
+		`i32 (oak_ml_add)( i32 oak_id_a, i32 oak_id_b ) OAK_HEADER_SYMBOL("oak_ml_add");`,
 		"/* example.com/ml/ops: pair */",
-		"u64 oak_ml_pair( u32 lo, u32 hi );",
-		"void oak_ml_bump( oak_span_i32 p );",
+		`u64 (oak_ml_pair)( u32 oak_id_lo, u32 oak_id_hi ) OAK_HEADER_SYMBOL("oak_ml_pair");`,
+		`void (oak_ml_bump)( oak_span_i32 oak_id_p ) OAK_HEADER_SYMBOL("oak_ml_bump");`,
 		"/* the root package: total */",
-		"i32 oak_ml_total( oak_Pair p );",
+		`i32 (oak_ml_total)( oak_Pair oak_id_p ) OAK_HEADER_SYMBOL("oak_ml_total");`,
 	} {
 		if !strings.Contains(header, want) {
 			t.Fatalf("header lacks %q:\n%s", want, header)
 		}
 	}
 	// Exports are listed sorted by symbol after the implicit root exports.
-	if strings.Index(header, "oak_ml_add(") > strings.Index(header, "oak_ml_bump(") || strings.Index(header, "oak_ml_bump(") > strings.Index(header, "oak_ml_pair(") || strings.Index(header, "oak_ml_pair(") > strings.Index(header, "oak_ml_total(") {
+	// A prototype names its function in parentheses (docs/spec/92-ffi.md
+	// section 2.6).
+	at := func(symbol string) int {
+		index := strings.Index(header, "("+symbol+")(")
+		if index < 0 {
+			t.Fatalf("the header has no prototype of %s:\n%s", symbol, header)
+		}
+		return index
+	}
+	if at("oak_root_visible") > at("oak_ml_add") || at("oak_ml_add") > at("oak_ml_bump") || at("oak_ml_bump") > at("oak_ml_pair") || at("oak_ml_pair") > at("oak_ml_total") {
 		t.Fatalf("explicit exports are not sorted by symbol:\n%s", header)
 	}
 	// An explicit marker in the root replaces the implicit oak_<name> in the
 	// header; the Oak definition keeps its internal name for Oak callers.
-	for _, private := range []string{"__add", "__scale", "__helper", "oak_main", "probe_exports", "helper(", "oak_total("} {
+	for _, private := range []string{"__add", "__scale", "__helper", "oak_main", "probe_exports", "helper(", "helper)(", "oak_total(", "oak_total)("} {
 		if strings.Contains(header, private) {
 			t.Fatalf("header exposes %q:\n%s", private, header)
 		}

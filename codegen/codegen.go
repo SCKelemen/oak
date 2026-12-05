@@ -135,6 +135,12 @@ type CodeGenerator struct {
 	// externLabelEmitted records that the label macro of the extern
 	// declarations is defined (emitExternPrototype).
 	externLabelEmitted bool
+	// exportedSymbols are the symbols the program's export markers name,
+	// and exportLabelEmitted records that the label macro of their
+	// wrappers is defined (emitExportLabel; docs/spec/92-ffi.md section
+	// 2.9.1).
+	exportedSymbols    map[string]bool
+	exportLabelEmitted bool
 	// globalErrors collects top-level initializers the backend could not
 	// place in static storage; Generate reports the first (OAK-T0501 as an
 	// error at emission, ml finding F19).
@@ -291,6 +297,19 @@ type CodeGenerator struct {
 	// headerItem), and the parts of the prelude that belong to the object
 	// and not to its surface are left out.
 	headerItems bool
+	// writtenNames are the value names the unit writes as the program
+	// spelled them: variables (cVariable), fields and payload members
+	// (cMember). namesOffset is where the lines that hold each of them to
+	// the headers of the unit are spliced: after the last header and
+	// before the first line that comes from the program
+	// (codegen/name_stops.go).
+	writtenNames map[string]struct{}
+	namesOffset  int
+	// headerPrototypes is set while the prototypes of a header are
+	// written: a parameter of one is spelled under the emitter's form
+	// whatever its name (cVariable), since a header is read under the
+	// macros of whoever includes it.
+	headerPrototypes bool
 }
 
 // localContainer classifies a local binding for element-access lowering.
@@ -376,6 +395,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.fieldAccessors = make(map[string]*ast.FieldAccessorExpression)
 	cg.globalErrors = nil
 	cg.bitsGatesEmitted = false
+	cg.writtenNames = nil
 	// A function declared inside a body is a function of the unit from
 	// here on (codegen/local_functions.go).
 	program = cg.withLocalFunctions(program)
@@ -392,9 +412,17 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	// declaration of a function is written (linkage).
 	cg.assemblyLinked = cg.nativeAsm || len(cg.asmFunctions) > 0 || programCarriesAssembly(program)
 	cg.boundSymbols = make(map[string]bool)
+	cg.exportedSymbols = make(map[string]bool)
 	for _, stmt := range program.Statements {
-		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.ExternSymbol != "" {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok {
+			continue
+		}
+		if fn.ExternSymbol != "" {
 			cg.boundSymbols[fn.ExternSymbol] = true
+		}
+		if exportsSymbol(fn) {
+			cg.exportedSymbols[fn.ExportSymbol] = true
 		}
 	}
 
@@ -403,6 +431,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.targetConstants = make(map[string]*typechecker.TargetConstant)
 	cg.foreignHeaders = nil
 	cg.externLabelEmitted = false
+	cg.exportLabelEmitted = false
 	if tc != nil {
 		seen := map[string]bool{}
 		for _, constant := range tc.TargetConstants() {
@@ -505,6 +534,9 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.emitIntrinsicHelpers(program)
 	cg.emitArgvHelper(program)
 	cg.emitSimdSupport(program)
+	// The last header of a unit without atomic cells has been included;
+	// emitAtomicGlobals moves the mark behind <stdatomic.h>.
+	cg.namesOffset = cg.output.Len()
 	cg.emitAtomicGlobals(program)
 
 	// Container typedefs (and their bounds-checked index helpers) must
@@ -592,8 +624,12 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		}
 		output = output[:sliceHelperOffset] + helpers.String() + output[sliceHelperOffset:]
 	}
-	if cg.neverCarrierNamed && !cg.neverCarrierWritten && cg.neverCarrierOffset > 0 {
+	if stops := cg.nameStops(); stops != "" {
 		// Before both splices above, so that neither moves it.
+		output = output[:cg.namesOffset] + stops + output[cg.namesOffset:]
+	}
+	if cg.neverCarrierNamed && !cg.neverCarrierWritten && cg.neverCarrierOffset > 0 {
+		// Before the three splices above, so that none moves it.
 		output = output[:cg.neverCarrierOffset] + neverCarrierTypedef + output[cg.neverCarrierOffset:]
 	}
 	if len(cg.globalErrors) > 0 {
@@ -1207,7 +1243,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		cg.indentLevel++
 		for _, variant := range adt.Variants {
 			if variant.Payload != nil && !unitVariantPayload(variant) {
-				cg.write(fmt.Sprintf("    %s;\n", cg.payloadDeclaration(variant.Payload, cIdent(variant.Name.Value))))
+				cg.write(fmt.Sprintf("    %s;\n", cg.payloadDeclaration(variant.Payload, cg.cMember(variant.Name.Value))))
 			}
 		}
 		cg.indentLevel--
@@ -1244,8 +1280,13 @@ func (cg *CodeGenerator) emitRefinement(adt *ast.ADTType, cName string, tc *type
 	unbind()
 	predicate := cg.output.String()
 	cg.output = saved
-	cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s value ) { if ( !( %s ) ) { __builtin_trap(); } return value; }\n\n",
-		cName, cName, base, predicate))
+	// The parameter is spelled as the predicate spells it: the expression
+	// emitter writes `value` as a variable of the program, and a guard
+	// whose parameter was written by hand named another variable than its
+	// predicate wherever the two spellings differ.
+	value := cg.cVariable("value")
+	cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s %s ) { if ( !( %s ) ) { __builtin_trap(); } return %s; }\n\n",
+		cName, cName, base, value, predicate, value))
 }
 
 // equalityTerm is the C expression comparing two values of typ held in l
@@ -1359,7 +1400,7 @@ func (cg *CodeGenerator) emitADTEquality(typeName, cName string, tc *typechecker
 			continue
 		}
 		cases = append(cases, fmt.Sprintf("    case %s: return %s;\n", variantTag(cName, variant.Name),
-			cg.equalityTerm(variant.Payload, "a.payload."+cIdent(variant.Name), "b.payload."+cIdent(variant.Name))))
+			cg.equalityTerm(variant.Payload, "a.payload."+cg.cMember(variant.Name), "b.payload."+cg.cMember(variant.Name))))
 	}
 	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
 	cg.write("  if ( a.tag != b.tag ) { return oak_Bool_False; }\n")
@@ -1402,7 +1443,7 @@ func (cg *CodeGenerator) emitRecordEquality(typeName, cName string, tc *typechec
 	// an owned array field is emitted where it is first asked for.
 	terms := make([]string, 0, len(order))
 	for _, field := range order {
-		terms = append(terms, cg.equalityTerm(fields[field], "a."+cIdent(field), "b."+cIdent(field)))
+		terms = append(terms, cg.equalityTerm(fields[field], "a."+cg.cMember(field), "b."+cg.cMember(field)))
 	}
 	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
 	for _, term := range terms {
@@ -1460,7 +1501,7 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	}
 	cg.write(fmt.Sprintf("  res.tag = %s;\n", variantTag(typeName, variantName)))
 	if variant.Payload != nil {
-		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", cIdent(variantName)))
+		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", cg.cMember(variantName)))
 	}
 	cg.write("  return res;\n")
 
@@ -1993,7 +2034,7 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 				} else {
 					cg.write(fmt.Sprintf("%s%s = ", declare, binder))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cg.cMember(variantName)))
 				}
 			}
 			if after {
@@ -2079,20 +2120,33 @@ func (cg *CodeGenerator) endVoidArm() {
 // pattern is an error, since guarding on the tag alone took the arm for
 // every payload.
 func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) {
-	path := ".payload." + cIdent(pattern.Variant.Value)
-	if !cg.emitPayloadGuardAt(adt, pattern, scrutinee, path, tc) {
+	if !cg.emitPayloadGuardAt(adt, pattern, scrutinee, []string{pattern.Variant.Value}, tc) {
 		cg.refuseNestedPayload(arm, pattern)
 	}
 }
 
+// payloadPath spells the payload a guard reads under its scrutinee, one
+// member for each variant on the way down: `.payload.Some.payload.Ok`. It
+// is asked for where the path is written, since the members it names are
+// then names the unit writes (cMember).
+func (cg *CodeGenerator) payloadPath(variants []string) string {
+	var path strings.Builder
+	for _, variant := range variants {
+		path.WriteString(".payload.")
+		path.WriteString(cg.cMember(variant))
+	}
+	return path.String()
+}
+
 // emitPayloadGuardAt adds a variant pattern's payload tests to the guard,
-// with scrutinee+path spelling the payload: a literal is compared there, and
+// with the scrutinee and the payloads of variants spelling the payload
+// (payloadPath): a literal is compared there, and
 // a nested variant tests its own tag and then its payload, recursively
 // (`.Some(.Some(true))` tests both tags and the Bool). Testing the outer tag
 // alone ran the arm for every inner value. It reports false, emitting
 // nothing more, for a payload the guard cannot express: a binding under a
 // nested variant.
-func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, path string, tc *typechecker.TypeChecker) bool {
+func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, variants []string, tc *typechecker.TypeChecker) bool {
 	switch payload := pattern.Payload.(type) {
 	case nil, *ast.BindingPattern, *ast.WildcardPattern:
 		return true
@@ -2100,7 +2154,7 @@ func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.Varia
 		cg.output.WriteString(" && ")
 		cg.emitLiteralPatternTestWith(func() {
 			cg.emitExpressionFragment(scrutinee, tc)
-			cg.output.WriteString(path)
+			cg.output.WriteString(cg.payloadPath(variants))
 		}, payload.Value, tc)
 		return true
 	case *ast.VariantPattern:
@@ -2114,8 +2168,8 @@ func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.Varia
 		}
 		cg.output.WriteString(" && ")
 		cg.emitExpressionFragment(scrutinee, tc)
-		cg.output.WriteString(fmt.Sprintf("%s.tag == %s", path, variantTag(inner, payload.Variant.Value)))
-		return cg.emitPayloadGuardAt(innerADT, payload, scrutinee, path+".payload."+cIdent(payload.Variant.Value), tc)
+		cg.output.WriteString(fmt.Sprintf("%s.tag == %s", cg.payloadPath(variants), variantTag(inner, payload.Variant.Value)))
+		return cg.emitPayloadGuardAt(innerADT, payload, scrutinee, append(variants[:len(variants):len(variants)], payload.Variant.Value), tc)
 	}
 	return false
 }
@@ -2442,7 +2496,7 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 				} else {
 					cg.write(fmt.Sprintf("    %s = ", binder))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cg.cMember(variantName)))
 				}
 			}
 			cg.indentLevel++
@@ -3179,7 +3233,7 @@ func (cg *CodeGenerator) emitLayoutBuiltin(ident *ast.Identifier, e *ast.Invocat
 		case "align_of":
 			cg.output.WriteString(fmt.Sprintf("((u32)_Alignof(%s))", typeName))
 		case "offset_of":
-			cg.output.WriteString(fmt.Sprintf("((u32)offsetof(%s, %s))", typeName, cIdent(query.Field)))
+			cg.output.WriteString(fmt.Sprintf("((u32)offsetof(%s, %s))", typeName, cg.cMember(query.Field)))
 		}
 		return true
 	}
@@ -3553,9 +3607,20 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 			cg.emitVectorEntryPrototype(fn)
 		}
 		// An explicit C ABI export is a second entry point with the
-		// declared symbol (docs/spec/92-ffi.md section 2.9).
-		if fn.ExportSymbol != "" {
-			cg.write(fmt.Sprintf("%s %s( %s );\n", returnType, fn.ExportSymbol, cg.cParameterList(fn)))
+		// declared symbol (docs/spec/92-ffi.md section 2.9): a wrapper
+		// under an identifier of the emitter's, bound to the symbol by a
+		// label (emitExportWrappers).
+		if exportsSymbol(fn) && typechecker.ValidCSymbol(fn.ExportSymbol) {
+			cg.emitExportLabel()
+			cg.write(fmt.Sprintf("%s %s( %s ) __asm__(OAK_EXPORT_LABEL(%q));\n", returnType, exportWrapperName(fn.ExportSymbol), cg.cParameterList(fn), fn.ExportSymbol))
+			// The symbol is declared under its own name too, and not
+			// defined there: what a header of the unit declares under the
+			// name is compared with the export as it was when the wrapper
+			// stood under the symbol, so an export spelled like a function
+			// of the C library with another type still stops the C
+			// compiler. The parentheses keep a function-like macro of the
+			// name from taking the declaration (C99 7.1.4).
+			cg.write(fmt.Sprintf("%s (%s)( %s );\n", returnType, fn.ExportSymbol, cg.cParameterList(fn)))
 		}
 	}
 	if emitted {
@@ -3582,18 +3647,74 @@ func (cg *CodeGenerator) cParameterList(fn *ast.FunctionStatement) string {
 	return strings.Join(parts, ", ")
 }
 
+// exportsSymbol reports a function an export marker gives a C symbol of
+// its own: the ones emitExportWrappers defines a wrapper for.
+func exportsSymbol(fn *ast.FunctionStatement) bool {
+	return fn != nil && fn.Name != nil && fn.ExportSymbol != "" && fn.Receiver == nil && fn.ExternSymbol == "" && len(fn.TypeParams) == 0
+}
+
+// exportWrapperName is the C identifier of an export's wrapper: the
+// symbol in the emitter's export family (emitterFamilies), so no function
+// or type of a program is spelled like it. The symbol is a C identifier
+// the checker held to its grammar, and stands in the name as it is.
+func exportWrapperName(symbol string) string {
+	return "oak_export_" + symbol
+}
+
+// exportLabelPrelude precedes the first export of a unit, and the first
+// extern binding of a symbol the unit exports. The macro spells a symbol
+// as the assembler knows it: the target's user-label prefix ("_" on
+// Mach-O, nothing on ELF and Wasm), then the symbol, which is given as a
+// string. No macro of a header reaches a string, so the label is the
+// symbol the program wrote. The label of an extern binding
+// (OAK_EXTERN_LABEL) takes its symbol as a token for the opposite reason:
+// a host may redirect a binding with a definition of its own.
+const exportLabelPrelude = `/* C ABI exports (docs/spec/92-ffi.md section 2.9): each wrapper is defined
+   under Oak's own identifier and bound to its symbol by an assembler label
+   that holds the symbol as a string, so the object defines the symbol the
+   program asked for, whatever a header above makes of its spelling */
+#ifndef __USER_LABEL_PREFIX__
+#error "C ABI exports (export) need assembler labels: build the emitted C with GCC or Clang"
+#endif
+#define OAK_EXPORT_LABEL__(x) #x
+#define OAK_EXPORT_LABEL_(x) OAK_EXPORT_LABEL__(x)
+#define OAK_EXPORT_LABEL(symbol) OAK_EXPORT_LABEL_(__USER_LABEL_PREFIX__) symbol
+`
+
+// emitExportLabel defines the label macro of the exports, once for a
+// unit, before the first declaration that uses it.
+func (cg *CodeGenerator) emitExportLabel() {
+	if !cg.exportLabelEmitted {
+		cg.write(exportLabelPrelude)
+		cg.exportLabelEmitted = true
+	}
+}
+
 // emitExportWrappers defines every explicit C ABI export
-// (docs/spec/92-ffi.md section 2.9) as a forwarding function under its
+// (docs/spec/92-ffi.md section 2.9) as a forwarding function bound to its
 // declared symbol: the Oak-internal definition keeps the elaborator's name
 // for Oak callers, and the wrapper, one call the C compiler inlines, is the
 // stable symbol a C consumer links. The type checker has already rejected
 // symbols that are not C identifiers or that collide (OAK-F0108/F0109); the
 // backend re-checks the grammar before emitting.
+//
+// The wrapper is not spelled under the symbol. It stands under an
+// identifier of the emitter's (exportWrapperName), and its declaration
+// among the prototypes binds that identifier to the symbol by an assembler
+// label that holds the symbol as a string (emitFunctionPrototypes,
+// exportLabelPrelude). Spelled as an identifier, the symbol was the
+// headers' to change: `export("sv_onstack")` beside the <stdlib.h> of
+// macOS, which defines sv_onstack as sv_flags, defined the symbol
+// sv_flags, and a symbol that a header defines as a function-like macro
+// stopped the C compiler at the wrapper. A second declaration, under the
+// symbol's own name and without a definition, keeps what the wrapper's
+// spelling did give: the C compiler compares the export with a header's
+// declaration of the name.
 func (cg *CodeGenerator) emitExportWrappers(program *ast.Program) {
 	emitted := false
 	for _, stmt := range program.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || fn.Name == nil || fn.ExportSymbol == "" || fn.Receiver != nil || fn.ExternSymbol != "" || len(fn.TypeParams) != 0 {
+		if !ok || !exportsSymbol(fn) {
 			continue
 		}
 		if !typechecker.ValidCSymbol(fn.ExportSymbol) {
@@ -3612,7 +3733,7 @@ func (cg *CodeGenerator) emitExportWrappers(program *ast.Program) {
 		for _, param := range fn.Parameters {
 			args = append(args, cg.cVariable(param.Name.Value))
 		}
-		cg.write(fmt.Sprintf("%s %s( %s ) {\n", returnType, fn.ExportSymbol, cg.cParameterList(fn)))
+		cg.write(fmt.Sprintf("%s %s( %s ) {\n", returnType, exportWrapperName(fn.ExportSymbol), cg.cParameterList(fn)))
 		if returnType == "void" {
 			cg.write(fmt.Sprintf("  %s( %s );\n}\n", cg.cFunctionName(fn.Name.Value), strings.Join(args, ", ")))
 		} else {
@@ -3762,7 +3883,7 @@ func (cg *CodeGenerator) emitFieldAccessorHelpers() {
 			cg.parseTypeExpression(fieldType),
 			cg.fieldAccessorCName(accessor.ResolvedRecord, accessor.Field.Value),
 			cg.cTypeName(accessor.ResolvedRecord),
-			cIdent(accessor.Field.Value)))
+			cg.cMember(accessor.Field.Value)))
 	}
 	cg.write("\n")
 }
@@ -5375,7 +5496,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		if e.Dot {
 			cg.emitExpressionFragment(e.Left, tc)
 			if ident, ok := e.Index.(*ast.Identifier); ok {
-				cg.output.WriteString(fmt.Sprintf(".%s", cIdent(ident.Value)))
+				cg.output.WriteString(fmt.Sprintf(".%s", cg.cMember(ident.Value)))
 			} else {
 				cg.output.WriteString(".OAK_UNSUPPORTED_FIELD")
 			}
@@ -5563,7 +5684,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString("( ")
 			cg.emitExpressionFragment(e.Arguments[0], tc)
 			cg.output.WriteString(" ).")
-			cg.output.WriteString(cIdent(accessor.Field.Value))
+			cg.output.WriteString(cg.cMember(accessor.Field.Value))
 			return
 		}
 		if cg.emitAtomicInvocation(e, tc) {
@@ -5918,7 +6039,7 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 					if unit {
 						cg.write(fmt.Sprintf("      u8 %s = 0;\n", payloadName))
 					} else {
-						cg.write(fmt.Sprintf("      %s = scrutinee.payload.%s;\n", binder, cIdent(variantName)))
+						cg.write(fmt.Sprintf("      %s = scrutinee.payload.%s;\n", binder, cg.cMember(variantName)))
 					}
 				} else {
 					// Payload is not a binding - this shouldn't happen in valid code
@@ -6848,7 +6969,7 @@ func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.Typ
 		if e.Dot {
 			cg.emitLvaluePath(e.Left, tc)
 			if ident, ok := e.Index.(*ast.Identifier); ok {
-				cg.output.WriteString(fmt.Sprintf(".%s", cIdent(ident.Value)))
+				cg.output.WriteString(fmt.Sprintf(".%s", cg.cMember(ident.Value)))
 			} else {
 				cg.output.WriteString(".OAK_UNSUPPORTED_FIELD")
 			}
@@ -6936,7 +7057,7 @@ func (cg *CodeGenerator) emitIndexAssignment(stmt *ast.IndexAssignmentStatement,
 		cg.write("  ")
 		cg.emitLvaluePath(left, tc)
 		if fieldIdent, isIdent := index.(*ast.Identifier); isIdent {
-			cg.output.WriteString(fmt.Sprintf(".%s = ", cIdent(fieldIdent.Value)))
+			cg.output.WriteString(fmt.Sprintf(".%s = ", cg.cMember(fieldIdent.Value)))
 		} else {
 			cg.output.WriteString(".OAK_UNSUPPORTED_FIELD = ")
 		}
@@ -7388,7 +7509,7 @@ func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechec
 		if !first {
 			cg.output.WriteString(", ")
 		}
-		cg.output.WriteString(fmt.Sprintf(".%s = ", cIdent(field.Name)))
+		cg.output.WriteString(fmt.Sprintf(".%s = ", cg.cMember(field.Name)))
 		cg.emitExpressionFragment(field.Value, tc)
 		first = false
 	}
@@ -7818,9 +7939,20 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 		// the three step functions and any caller share one table.
 		cg.liftedLiterals.WriteString(table.String())
 	}
-	symbol := "step.tag"
+	// The body names the parameters of the function as its signature
+	// spells them (cVariable): the state, and the step, or the bytes of a
+	// run. They were written by hand, `state.tag` and `step.tag`, beside
+	// a signature that asks for the spelling.
+	parameter := func(index int, name string) string {
+		if index < len(fn.Parameters) && fn.Parameters[index] != nil && fn.Parameters[index].Name != nil {
+			name = fn.Parameters[index].Name.Value
+		}
+		return cg.cVariable(name)
+	}
+	state, step := parameter(0, "state"), parameter(1, "step")
+	symbol := step + ".tag"
 	if l.ByteSymbol {
-		symbol = fmt.Sprintf("step.payload.%s", cIdent(l.StepName))
+		symbol = fmt.Sprintf("%s.payload.%s", step, cg.cMember(l.StepName))
 	}
 	if l.Bases != nil {
 		// The symbol is the step's base plus its payload's class. Every
@@ -7836,10 +7968,10 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 			if classes == nil {
 				continue
 			}
-			cg.write(fmt.Sprintf("  payload = step.tag == %du ? (u32)step.payload.%s : payload;\n", i, cIdent(l.ClassVariant[i])))
+			cg.write(fmt.Sprintf("  payload = %s.tag == %du ? (u32)%s.payload.%s : payload;\n", step, i, step, cg.cMember(l.ClassVariant[i])))
 		}
 		classes := classTableName(tableName)
-		cg.write(fmt.Sprintf("  u32 sym = %s_bases[ step.tag ] + (u32)%s[ %s_offsets[ step.tag ] + payload ];\n", classes, classes, classes))
+		cg.write(fmt.Sprintf("  u32 sym = %s_bases[ %s.tag ] + (u32)%s[ %s_offsets[ %s.tag ] + payload ];\n", classes, step, classes, classes, step))
 	}
 	lookup := func(state, sym string) string {
 		if l.Shift {
@@ -7850,17 +7982,20 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 	stateType := cg.cTypeName(l.Protocol + "State")
 	switch l.Kind {
 	case "legal":
-		cg.write(fmt.Sprintf("  return %s != %du ? oak_Bool_True : oak_Bool_False;\n", lookup("state.tag", symbol), sinkValue))
+		cg.write(fmt.Sprintf("  return %s != %du ? oak_Bool_True : oak_Bool_False;\n", lookup(state+".tag", symbol), sinkValue))
 	case "next":
-		cg.write(fmt.Sprintf("  u32 next = %s;\n", lookup("state.tag", symbol)))
+		cg.write(fmt.Sprintf("  u32 next = %s;\n", lookup(state+".tag", symbol)))
 		cg.write(fmt.Sprintf("  oak_assert( next != %du ? oak_Bool_True : oak_Bool_False, \"%s\", 0 );\n", sinkValue, l.Protocol))
 		cg.write(fmt.Sprintf("  %s result;\n  result.tag = next;\n  return result;\n", stateType))
 	case "run":
 		// The sink absorbs, so the loop carries no check; the trap fires
 		// once at the end exactly when some step was illegal.
-		cg.write("  u32 current = state.tag;\n")
-		cg.write("  const u8 *symbols = bytes.base;\n")
-		cg.write("  u64 count = (u64)bytes.len;\n")
+		// The second parameter of a run is its bytes, where a step is a
+		// step's.
+		bytes := step
+		cg.write(fmt.Sprintf("  u32 current = %s.tag;\n", state))
+		cg.write(fmt.Sprintf("  const u8 *symbols = %s.base;\n", bytes))
+		cg.write(fmt.Sprintf("  u64 count = (u64)%s.len;\n", bytes))
 		cg.write("  for (u64 i = 0; i < count; i++) {\n")
 		cg.write(fmt.Sprintf("    current = %s;\n", lookup("current", "symbols[ i ]")))
 		cg.write("  }\n")

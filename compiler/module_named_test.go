@@ -128,7 +128,7 @@ func moduleNamedLines(text, own string, row builtinnamed.ModuleRow) (program []s
 		}
 		program = append(program, line)
 	}
-	return program
+	return withoutTheRowsStopLine(program, row.Spelling)
 }
 
 // moduleNamedCompare reports whether the C emitted for a row is the C

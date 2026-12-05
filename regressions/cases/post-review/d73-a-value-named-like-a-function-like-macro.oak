@@ -1,0 +1,30 @@
+// A value may be spelled like a function-like macro of a header
+// (docs/spec/90-backend.md, "C identifier mangling"). The C preprocessor
+// replaces such a name only where a parenthesis follows it, and the C
+// backend writes a parenthesis after a value's name nowhere: a call
+// through a value is `(name)( ... )`. So the stop line the unit holds for
+// each name it writes as the program spelled it passes a function-like
+// macro, and the program builds. Written while the stop lines were made: a
+// line that refused every macro of a name would have refused these four,
+// which the <stdio.h> of macOS defines with parameters. A host whose
+// headers define none of them builds the program all the same.
+// finding: library-language-requests-2026-11 D73
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+Pair: type = struct {
+  putc_unlocked: u32
+  feof_unlocked: u32
+}
+
+sum: (getchar_unlocked: u32, pair: Pair): u32 {
+  putchar_unlocked: u32 = getchar_unlocked + pair.putc_unlocked
+  putchar_unlocked + pair.feof_unlocked
+}
+
+gives: theorem () { sum(20, Pair { putc_unlocked: 10, feof_unlocked: 12 }) == 42 }
+
+main: (): i32 = i32_bits_u32(sum(20, Pair { putc_unlocked: 10, feof_unlocked: 12 }))

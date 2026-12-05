@@ -491,6 +491,18 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
   return oak_Bool_True;
 }
 
+/* names of the program (docs/spec/90-backend.md, "C identifier mangling"): this
+   file writes each of them as the program spelled it, so none may be a macro
+   of a header included above. A C compiler that stops at a line below, at an
+   array of negative size, has found one that is: the name wants another
+   spelling in the Oak source. GCC and Clang fold the comparison. */
+#if defined(__clang__) || defined(__GNUC__)
+#define OAK_NAME_(...) #__VA_ARGS__
+#define OAK_NAME_IS_FREE(name) typedef char oak_name_is_free_##name[ __builtin_strcmp(OAK_NAME_(name), #name) == 0 ? 1 : -1 ]
+OAK_NAME_IS_FREE(n);
+OAK_NAME_IS_FREE(v);
+#endif
+
 /* forward declarations; OAK_PRIVATE marks a function nothing outside this
    file names, and OAK_INLINE a private leaf helper the C compiler must
    inline at every optimization level */
