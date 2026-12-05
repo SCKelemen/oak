@@ -9071,6 +9071,30 @@ builtin names beside a refinement, a record and a sum type under each:
 neither the name nor a record with a field of it is read; a fixed
 width is the builtin; a refinement under its own name is its base).
 
+**The inputs of a trap witness (2026-12-05).** A body without a
+summarized loop whose two-way trap-domain obligation is not proven is
+"witness-checked", and built, unless a witness run shows the two sides
+trapping on different inputs (`machineTrapsWhereOakYields`,
+`oakTrapsWhereMachineYields`). Those runs took the grid alone, so a
+difference on an input the grid does not hold was never a mismatch: a
+machine body that traps at `b = 1234`, on a negative `i32`, or at the
+minimum, against an Oak body that returns its argument there, was
+witness-checked although the refuted obligation printed the very input.
+A trap witness now runs three sets (`trapWitnessInputs`). First the
+input the refuted obligation names: the decision's model, laid over an
+input of the grid and taking the names the grid binds (scalars and span
+lengths), so it is a witness only once both sides ran on it; an element
+or a package cell the model chose is not carried. Then the grid. Then
+the edges of "The inputs of a witness", ordered one value at a time
+across the parameters, each of the last two sets under the same budget
+of runs. A mismatch needs what it needed before: the machine's run
+trapping and the Oak run yielding without a trap of its own, or the
+reverse. What stays open: an obligation the deciders leave undecided
+names no input, and a constant only the machine compares with is then
+reached only if the grid or an edge holds it; a vector result has no
+witness run; a body with a summarized loop takes the loop witness's
+inputs. No verdict rises: the wider inputs can only refute.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return
