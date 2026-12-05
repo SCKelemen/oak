@@ -105,7 +105,7 @@ func TestGenericPackageTheSourceDoesNotListIsLeftOut(t *testing.T) {
 		"oak.mod":           "module example.com/generic\noak 0.1.0\n",
 		"main.oak":          "package main\n\nmain: (): i32 = 0\n",
 		"pair/pair.oak":     "package pair[T]\n\npub one: (): u32 = u32(1)\n",
-		"outer/outer.oak":   "package outer[T]\n\nitems := import(\"example.com/generic/pair\")[T]\n\npub one: (): u32 = items.one()\n",
+		"outer/outer.oak":   "package outer[T]\n\nitems := import(\"example.com/generic/pair\")[u8]\n\npub one: (): u32 = items.one()\n",
 		"nested/nested.oak": "package nested[T]\n\nmodule part {\n  pub one: (): u32 = u32(1)\n}\n\npub one: (): u32 = part.one()\n",
 	})
 	t.Chdir(module)

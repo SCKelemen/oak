@@ -16,8 +16,9 @@ import (
 // package of a module as a root refused the whole module for holding one:
 // oak mod api, diff, bump and pack, oak doc and oak doc of a directory,
 // oak list in three forms, oak mod why, oak vet ./... and oak build ./....
-// All but the last now leave the package out and say so on standard error;
-// oak build over a pattern and oak run are as they were.
+// All but the last now go on without it: they leave the package out and
+// name it on standard error, and oak list lists it from its source. oak
+// build over a pattern and oak run are as they were.
 //
 // The table is the one the change was made from: four modules, each a
 // program and a package beside it, and with them nothing (the control), a

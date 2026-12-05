@@ -53,6 +53,12 @@ func refusedAsARoot(dir string) (bool, []string) {
 // refused with its syntax errors as it was.
 func TestGenericPackagesAreReadFromTheClause(t *testing.T) {
 	const body = "\n\npub one: (): u32 = u32(1)\n"
+	// comment is a comment line of n bytes, its newline among them: only
+	// the head of a file is read to see how it begins, and these put the
+	// clause after it or across its end.
+	comment := func(n int) string {
+		return "//" + strings.Repeat("-", n-3) + "\n"
+	}
 	rows := []struct {
 		dir     string
 		files   map[string]string
@@ -66,6 +72,12 @@ func TestGenericPackagesAreReadFromTheClause(t *testing.T) {
 		{"twofiles", map[string]string{"a.oak": "package twofiles[T]" + body, "b.oak": "package twofiles[T]\n\npub two: (): u32 = u32(2)\n"}, true, "every file declares the parameter"},
 		{"onefile", map[string]string{"a.oak": "package onefile[T]" + body, "b.oak": "package onefile\n\npub two: (): u32 = u32(2)\n"}, true, "one file of two declares the parameter"},
 		{"disagree", map[string]string{"a.oak": "package disagree[T]" + body, "b.oak": "package disagree[T, U]\n\npub two: (): u32 = u32(2)\n"}, true, "the files disagree on the parameters, which is the same code"},
+		{"longcomment", map[string]string{"longcomment.oak": comment(5000) + "\npackage longcomment[T]" + body}, true, "the clause after a comment longer than the head that is read"},
+		{"longplain", map[string]string{"longplain.oak": comment(5000) + "\npackage longplain" + body}, false, "a clause without parameters after such a comment"},
+		{"keyword", map[string]string{"keyword.oak": comment(clauseHead-3) + "package keyword[T]" + body}, true, "the head ends inside the word package"},
+		{"name", map[string]string{"name.oak": comment(clauseHead-len("package na")) + "package name[T]" + body}, true, "the head ends inside the package's name"},
+		{"bracket", map[string]string{"bracket.oak": comment(clauseHead-len("package bracket")) + "package bracket[T]" + body}, true, "the head ends before the bracket"},
+		{"nobracket", map[string]string{"nobracket.oak": comment(clauseHead-len("package nobracket")) + "package nobracket" + body}, false, "the head ends after the name of a clause without parameters"},
 		{"broken", map[string]string{"broken.oak": "package broken[T]\n\npub one: (): u32 = u32(1\n"}, false, "the file does not parse"},
 		{"sibling", map[string]string{"a.oak": "package sibling[T]" + body, "b.oak": "package sibling[T]\n\npub two: (): u32 = u32(2\n"}, false, "a sibling file does not parse"},
 		{"statement", map[string]string{"statement.oak": "package statement[T]" + body + "\none()\n"}, false, "a statement at the top level of the file"},
@@ -79,10 +91,11 @@ func TestGenericPackagesAreReadFromTheClause(t *testing.T) {
 		}
 	}
 	root := writeModule(t, files)
-	generic, err := GenericPackages(root)
+	_, packages, err := ModulePackages(root)
 	if err != nil {
 		t.Fatal(err)
 	}
+	generic := GenericPackages(packages)
 	listed := 0
 	for _, row := range rows {
 		path := "example.com/generic/" + row.dir
@@ -102,15 +115,16 @@ func TestGenericPackagesAreReadFromTheClause(t *testing.T) {
 		if refused != got {
 			t.Errorf("%s (%s): generic %v, but the loader refuses it as a root with %v", row.dir, row.why, got, codes)
 		}
-		if !got && row.dir != "plain" && row.dir != "testonly" && row.dir != "hidden" && len(codes) == 0 {
+		accepted := map[string]bool{"plain": true, "longplain": true, "nobracket": true, "testonly": true, "hidden": true}
+		if !got && !accepted[row.dir] && len(codes) == 0 {
 			t.Errorf("%s (%s): the loader accepts the package, so the row holds nothing", row.dir, row.why)
 		}
 	}
 	if len(generic) != listed {
 		t.Errorf("GenericPackages lists %d packages, %d of them rows of the table: %v", len(generic), listed, generic)
 	}
-	if _, err := GenericPackages(t.TempDir()); err == nil {
-		t.Error("a directory without oak.mod has generic packages")
+	if got := GenericPackages(map[string]string{"example.com/generic/gone": filepath.Join(root, "gone")}); len(got) != 0 {
+		t.Errorf("a directory that cannot be read is a generic package: %v", got)
 	}
 }
 
@@ -121,19 +135,23 @@ func TestGenericRootPackage(t *testing.T) {
 		"rootgen.oak":  "package rootgen[T]\n\npub one: (): u32 = u32(1)\n",
 		"cmd/main.oak": "package main\n\nbytes := import(\"example.com/rootgen\")[u8]\n\nmain: (): i32 = 41 + i32_bits_u32(bytes.one())\n",
 	})
-	generic, err := GenericPackages(root)
+	_, packages, err := ModulePackages(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]string{"example.com/rootgen": root}; !reflect.DeepEqual(generic, want) {
+	want := map[string]string{"example.com/rootgen": root}
+	if generic := GenericPackages(packages); !reflect.DeepEqual(generic, want) {
 		t.Fatalf("generic packages %v, want %v", generic, want)
 	}
-	snapshot, err := ModuleAPISnapshot(root, "0.1.0")
+	snapshot, left, err := ModuleAPISnapshotOf(root, "0.1.0", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := snapshotPaths(snapshot); !reflect.DeepEqual(got, []string{"example.com/rootgen/cmd"}) {
 		t.Errorf("snapshot of %v, want the one package that is not generic", got)
+	}
+	if !reflect.DeepEqual(left, want) {
+		t.Errorf("the snapshot says it left out %v, want %v", left, want)
 	}
 }
 
@@ -155,7 +173,7 @@ func TestGenericPackageImports(t *testing.T) {
 		"plain/a.oak":     "package plain[T]\n\nimport(std)\nimport(\"example.com/generic/geo\")\nimport(\"bytes\")\n\npub one: (): i32 = geo.sum(1, 0)\n",
 		"plain/b.oak":     "package plain[T]\n\nmath := import(\"example.com/generic/geo\")\n\npub two: (): i32 = math.sum(1, 1)\n",
 		"none/none.oak":   "package none[T]\n\npub one: (): u32 = u32(1)\n",
-		"inner/inner.oak": "package inner[T]\n\nitems := import(\"example.com/generic/none\")[T]\n\npub one: (): u32 = items.one()\n",
+		"inner/inner.oak": "package inner[T]\n\nitems := import(\"example.com/generic/none\")[u8]\n\npub one: (): u32 = items.one()\n",
 		"nested/n.oak":    "package nested[T]\n\nmodule part {\n  pub one: (): u32 = u32(1)\n}\n\npub one: (): u32 = part.one()\n",
 	})
 	for _, c := range []struct {
@@ -220,20 +238,33 @@ func TestModuleSnapshotLeavesAGenericPackageOut(t *testing.T) {
 	if _, err := ModuleAPISnapshot(refused, "0.1.0"); err == nil || !strings.Contains(err.Error(), "package example.com/refused/bad:") || !strings.Contains(err.Error(), "OAK-T1001") {
 		t.Errorf("a package that does not check: %v", err)
 	}
-	one, err := ModuleAPISnapshotOf(refused, "0.1.0", map[string]bool{"example.com/refused/geo": true})
+	one, left, err := ModuleAPISnapshotOf(refused, "0.1.0", map[string]bool{"example.com/refused/geo": true})
 	if err != nil {
 		t.Fatalf("the snapshot of one package was stopped by another: %v", err)
 	}
-	if got := snapshotPaths(one); !reflect.DeepEqual(got, []string{"example.com/refused/geo"}) {
-		t.Errorf("snapshot of %v, want the one package asked for", got)
+	if got := snapshotPaths(one); !reflect.DeepEqual(got, []string{"example.com/refused/geo"}) || len(left) != 0 {
+		t.Errorf("snapshot of %v, with %v left out; want the one package asked for", got, left)
 	}
-	if _, err := ModuleAPISnapshotOf(refused, "0.1.0", map[string]bool{"example.com/refused/bad": true}); err == nil {
+	if _, _, err := ModuleAPISnapshotOf(refused, "0.1.0", map[string]bool{"example.com/refused/bad": true}); err == nil {
 		t.Error("the package that does not check has a snapshot when it is asked for alone")
 	}
-	// Asked for alone, a generic package has no snapshot and is no error.
-	none, err := ModuleAPISnapshotOf(commandModule(t, "generic"), "0.1.0", map[string]bool{"example.com/generic/pair": true})
-	if err != nil || len(none.Packages) != 0 {
-		t.Errorf("the generic package asked for alone: %v, %v", snapshotPaths(none), err)
+	// Asked for alone, a generic package has no snapshot and is no error;
+	// it is named as left out, and is not when another package is asked
+	// for. It is named beside the error of a package that does not check.
+	module := commandModule(t, "generic")
+	pair := map[string]string{"example.com/generic/pair": filepath.Join(module, "pair")}
+	none, left, err := ModuleAPISnapshotOf(module, "0.1.0", map[string]bool{"example.com/generic/pair": true})
+	if err != nil || len(none.Packages) != 0 || !reflect.DeepEqual(left, pair) {
+		t.Errorf("the generic package asked for alone: %v, left out %v, %v", snapshotPaths(none), left, err)
+	}
+	if _, left, err := ModuleAPISnapshotOf(module, "0.1.0", map[string]bool{"example.com/generic/geo": true}); err != nil || len(left) != 0 {
+		t.Errorf("another package asked for alone: left out %v, %v", left, err)
+	}
+	if err := os.WriteFile(filepath.Join(module, "geo", "geo.oak"), []byte("package geo\n\npub wrong: (n: u32): u32 = missing(n)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, left, err := ModuleAPISnapshotOf(module, "0.1.0", nil); err == nil || !reflect.DeepEqual(left, pair) {
+		t.Errorf("beside a package that does not check: left out %v, %v", left, err)
 	}
 }
 

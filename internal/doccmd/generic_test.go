@@ -102,6 +102,15 @@ func TestGenericPackageIsLeftOutOfTheDocumentation(t *testing.T) {
 		{"", "example.com/generic/pair", nil, 1, "", refused, "the generic package by its import path"},
 		{"", "", []string{"pair.one"}, 1, "", refused, "a qualified name of the generic package"},
 	})
+	// A name that is a standard library package is looked for in the
+	// module first (docs/spec/115-tooling.md section 1, the row of `oak
+	// doc`): the library's package is documented, and the line says which
+	// package of the module was not asked.
+	t.Chdir(module)
+	code, stdout, stderr := doc("", "bytes")
+	if code != 0 || !strings.HasPrefix(stdout, "package bytes\n") || stderr != line("pair", "pair")+line("pair/table", filepath.Join("pair", "table")) {
+		t.Errorf("oak doc bytes in the module: exit %d\n%s%s", code, stdout[:min(len(stdout), 200)], stderr)
+	}
 }
 
 // `oak doc dir` builds the packages under the directory and not the
