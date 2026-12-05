@@ -1495,7 +1495,12 @@ func (t *translator) call(e *ast.InvocationExpression, state *symbolicState) (st
 	if !ok {
 		return t.fail("calling an expression that is not a function name is outside the fragment"), ""
 	}
-	if ty := integerTypes[name.Value]; ty != "" && len(e.Arguments) == 1 {
+	// A conversion is the builtin's where the checker bound the call to
+	// it (builtinCallee): the construction of a refinement declared under
+	// a builtin type's name is checked, and no wrap
+	// (docs/spec/20-types.md section 12).
+	builtin, _ := builtinCallee(e)
+	if ty := integerTypes[builtin]; ty != "" && len(e.Arguments) == 1 {
 		// An integer conversion: the value at the target representation.
 		if lit, ok := e.Arguments[0].(*ast.IntegerLiteral); ok {
 			return literal(lit.Value), ty
@@ -1507,11 +1512,11 @@ func (t *translator) call(e *ast.InvocationExpression, state *symbolicState) (st
 	// wraps to T and `T_bits_S(x)` reinterprets same-width bits, which is
 	// the same wrap in two's complement; saturating and checked forms are
 	// outside the fragment.
-	if target, ok := conversionTarget(name.Value); ok && len(e.Arguments) == 1 {
+	if target, ok := conversionTarget(builtin); ok && len(e.Arguments) == 1 {
 		operand, _ := t.expr(e.Arguments[0], state)
 		return fmt.Sprintf("(.wrap %s %s)", target, operand), target
 	}
-	if name.Value == "Bool" && len(e.Arguments) == 1 {
+	if builtin == "Bool" && len(e.Arguments) == 1 {
 		operand, _ := t.expr(e.Arguments[0], state)
 		return fmt.Sprintf("(.wrap .b %s)", operand), ".b"
 	}
@@ -1760,11 +1765,29 @@ func evidentType(expr ast.Expression) string {
 			return ".b"
 		}
 	case *ast.InvocationExpression:
-		if name, ok := e.Function.(*ast.Identifier); ok && len(e.Arguments) == 1 {
-			return integerTypes[name.Value]
+		if name, ok := builtinCallee(e); ok && len(e.Arguments) == 1 {
+			return integerTypes[name]
 		}
 	}
 	return ""
+}
+
+// builtinCallee returns the name of the compiler builtin a call is a call
+// of, as the type checker bound it (ast.CallIntrinsic), and for a call
+// that carries nothing of the checker's the name it is spelled with. A
+// call of a declaration of the program is no builtin's, whatever it is
+// spelled like (docs/spec/83-modules.md section 3.4): the statements of
+// `:lean` gave the construction of `u8: type = u16 where value > 5` as
+// the builtin's wrap to eight bits.
+func builtinCallee(call *ast.InvocationExpression) (string, bool) {
+	callee, named := call.Function.(*ast.Identifier)
+	if !named {
+		return "", false
+	}
+	if call.CheckedBinding == ast.CallIntrinsic || call.CheckedBinding == ast.CallUnresolved && call.ResolvedMethod == "" {
+		return callee.Value, true
+	}
+	return "", false
 }
 
 // forEachDeclaration visits variable declarations under an expression

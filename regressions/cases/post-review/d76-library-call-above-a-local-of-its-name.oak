@@ -1,0 +1,37 @@
+// A member of a compiler-known library is the library's where no binding
+// of the library's name is in scope where the call is written
+// (docs/spec/92-ffi.md section 2), and a declaration of a body is in scope
+// from its statement on and not before (docs/spec/10-syntax.md section 3):
+// in `g`, declared above the local `arm64`, `arm64.rev32(y)` reverses the
+// bytes of `y`, and below the local it is the method of the local's type.
+// The type checker has that scope and writes what it decided on the call,
+// and the interpreter reads it there. Found after the review: the
+// interpreter asked the scope the call runs in, which holds what the body
+// declares below `g` as well, and called the method in `g`. Every build
+// ran the instruction, `oak prove` decided a theorem that says `f(1)` is
+// the method's 7 and refuted the one that says it is 16777216, in both
+// modes, and a session printed 7.
+// finding: library-language-requests-2026-11 D76
+// roadmap: A13
+// probe: fixes/probes/batch10/callee-by-spelling-outside-the-emitters/findings/F1-library-call-above-a-local-of-the-librarys-name.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided reversed
+// prove: refuted|open own
+Kind: type = Near | Far
+
+fn (k: Kind) rev32(x: u32) -> u32 { 7 }
+
+f: (x: u32): u32 {
+  g: (y: u32): u32 = arm64.rev32(y)
+  arm64: Kind = .Near
+  g(x) + arm64.rev32(x) - 7
+}
+
+reversed: theorem () { f(1) == 16777216 }
+
+own: theorem () { f(1) == 7 }
+
+main: (): i32 = f(1) == 16777216 ? 42 | 7

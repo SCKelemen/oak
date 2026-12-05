@@ -21,6 +21,7 @@ import (
 	"reflect"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // commandScalars are the payload scalar types that fit one u32 carrier word.
@@ -46,6 +47,12 @@ func (d *deriver) carrierScalar(name string) (field commandField, ok bool) {
 	if _, scalar := commandScalars[name]; scalar {
 		return commandField{typ: name, base: name}, true
 	}
+	// A name the checker reads as a builtin type is the builtin where a
+	// type is written, and no refinement the program declares under it
+	// (docs/spec/20-types.md section 11.0c).
+	if typechecker.BuiltinType(name) {
+		return commandField{}, false
+	}
 	decl := d.types[name]
 	if base := refinementBase(decl); base == "u8" || base == "u16" {
 		return commandField{typ: name, base: base, refinement: decl}, true
@@ -70,7 +77,7 @@ func (f commandField) construct(s *synth, base ast.Expression) ast.Expression {
 	if f.refinement == nil {
 		return base
 	}
-	return s.call(f.typ, base)
+	return s.constructionOf(f.typ, base)
 }
 
 // substituteIdentifier is a copy of expr with every occurrence of the
@@ -223,6 +230,11 @@ func (d *deriver) commandVariants(kind, typeName string, decl *ast.ADTType, node
 				v.fields = []commandField{field}
 			} else {
 				payload := d.types[ident.Value]
+				if typechecker.BuiltinType(ident.Value) {
+					// The builtin, where a type is written: no record of
+					// the program's.
+					payload = nil
+				}
 				if payload == nil || len(payload.TypeParams) != 0 {
 					return unsupported("variant %s needs a closed record payload of at most two carrier scalars", v.name)
 				}
@@ -254,13 +266,13 @@ func (d *deriver) commandVariants(kind, typeName string, decl *ast.ADTType, node
 func scalarGenerate(s *synth, typ string) ast.Expression {
 	switch typ {
 	case "u8":
-		return s.call("u8_trunc_u32", s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(255)))
+		return s.callOfBuiltin("u8_trunc_u32", s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(255)))
 	case "u16":
-		return s.call("u16_trunc_u32", s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(65535)))
+		return s.callOfBuiltin("u16_trunc_u32", s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(65535)))
 	case "Bool":
-		return s.call("test_bool", s.id("choices"), s.id("data"))
+		return s.callOfMember("test_bool", s.id("choices"), s.id("data"))
 	}
-	return s.call("test_u32", s.id("choices"), s.id("data"))
+	return s.callOfMember("test_u32", s.id("choices"), s.id("data"))
 }
 
 // scalarToWord widens one scalar to a carrier word.
@@ -276,9 +288,9 @@ func scalarToWord(s *synth, typ string, value ast.Expression) ast.Expression {
 func scalarFromWord(s *synth, typ string, word ast.Expression) ast.Expression {
 	switch typ {
 	case "u8":
-		return s.call("u8_trunc_u32", word)
+		return s.callOfBuiltin("u8_trunc_u32", word)
 	case "u16":
-		return s.call("u16_trunc_u32", word)
+		return s.callOfBuiltin("u16_trunc_u32", word)
 	case "Bool":
 		return s.eq(word, s.u32(1))
 	}
@@ -340,7 +352,7 @@ func (d *deriver) testGenerateHelper(name, typeName string, decl *ast.ADTType, n
 	return s.fn(name,
 		[]*ast.FunctionParameter{s.param("choices", s.span(s.id("TestChoices"))), s.param("data", s.view(s.id("u8")))},
 		s.id(typeName),
-		s.decl("variant", s.id("u32"), s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(int64(len(variants)-1)))),
+		s.decl("variant", s.id("u32"), s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(int64(len(variants)-1)))),
 		s.expr(chain)), true
 }
 

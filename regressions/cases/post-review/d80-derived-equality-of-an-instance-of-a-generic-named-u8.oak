@@ -1,0 +1,32 @@
+// A builtin type's name written alone where a type stands is the builtin
+// (docs/spec/20-types.md section 11.0c), and a derive reads it so
+// (docs/spec/83-modules.md section 6.6). The base of a type application
+// does not stand alone: beside a generic record declared under `u8`,
+// `u8[u16]` is that record to the checker, and a function is derived for
+// it. The case passes before and after the derive's look-ups were made to
+// ask the builtin types first; it holds that they ask for a name that
+// stands alone and for no other.
+// finding: library-language-requests-2026-11 D80
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided told_apart
+u8[T]: type = struct { v: T }
+
+same: (a: u8[u16], b: u8[u16]): Bool = derive.equal
+
+apart: (n: u16): Bool {
+  p: u8[u16] = u8 { v: n }
+  q: u8[u16] = u8 { v: n ^ 1 }
+  same(p, p) && !same(p, q)
+}
+
+told_apart: theorem (n: u16) { apart(n) }
+
+main: (): i32 {
+  p: u8[u16] = u8 { v: 300 }
+  q: u8[u16] = u8 { v: 301 }
+  (same(p, p) && !same(p, q) && apart(7)) ? 42 | 7
+}

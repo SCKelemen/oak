@@ -1,0 +1,26 @@
+// A function is derived for a concrete instance of a generic record
+// whose arguments are types a derive has a rule for
+// (docs/spec/83-modules.md section 6.6). An argument written `f32` is the
+// builtin f32, whatever the program declares under the name
+// (docs/spec/20-types.md section 11.0c), and the request is refused.
+// Found after the review: the derive took the declaration of the name
+// for the argument. Beside a struct without fields declared under `f32`
+// it wrote an equality of `Box[f32]` that compares nothing; `oak vet`
+// accepted, and on every lane two boxes of different floats were equal.
+// The base of an application is another matter: `Box` here, and a
+// generic record declared under a builtin's name, is the declared record
+// to the checker and to the derive.
+// finding: library-language-requests-2026-11 D80
+// roadmap: A13
+// frontend: reject OAK-M0203
+f32: type = struct { }
+
+Box[T]: type = struct { held: T }
+
+same: (a: Box[f32], b: Box[f32]): Bool = derive.equal
+
+main: (): i32 {
+  low: Box[f32] = Box { held: 1.25 }
+  high: Box[f32] = Box { held: 1.5 }
+  (same(low, low) && !same(low, high)) ? 42 | 7
+}

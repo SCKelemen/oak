@@ -1,0 +1,37 @@
+// The pair of variants a `try` means is read from the declaration that
+// the head of the function's result names (docs/spec/10-syntax.md section
+// 2d): here the `Result` of the module `held`, which the file names
+// through the module's alias. The functions stand in the root and the
+// type in another package, and the `try` binds the payload of `Ok` and
+// leaves the function with what `Err` carries. Found after the review:
+// the lowering read the text of the identifier, which for a member of
+// another package is its internal name, and refused the `try`
+// (OAK-M0401); the same holds for a root that imports the type by name
+// or opens the package, which the table of the change holds in modules.
+// finding: library-language-requests-2026-11 D86
+// roadmap: A22
+// probe: fixes/probes/batch10/try-in-a-package/implementer/placed7/own-result-same.function.types-qualified
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+module held {
+  pub Result[A, E]: type = | Ok: A | Err: E
+}
+
+half: (n: u32): held.Result[u32, u32] = n % 2 == 0 ? .Ok(n / 2) | .Err(n)
+
+f: (n: u32): held.Result[u32, u32] {
+  q: u32 = try half(n)
+  .Ok(q + 1)
+}
+
+val: (r: held.Result[u32, u32]): u32 = r ? | .Ok(v) => v | .Err(e) => e + 100
+
+gives: theorem () { val(f(82)) == 42 && val(f(7)) == 107 }
+
+misses: theorem () { val(f(82)) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(val(f(82)) + val(f(7)) - 107))
