@@ -168,7 +168,9 @@ func TestProtocolLoweringEmitsTablesAndOffsets(t *testing.T) {
 		`oak_VirtualIrqState_tag_Active\s*=\s*12`,
 		`static const u64 oak_utf8_transitions\[256\]`, // shift rows, one per byte value
 		`oak_Utf8State_tag_Two\s*=\s*6`,
-		`oak_Utf8State oak_utf8_run\( oak_Utf8State state, oak_view_u8 bytes \)`,
+		// The parameters are binders the compiler declared
+		// (docs/spec/83-modules.md section 7).
+		`oak_Utf8State oak_utf8_run\( oak_Utf8State oak_0gen_state, oak_view_u8 oak_0gen_bytes \)`,
 	} {
 		if !regexp.MustCompile(want).MatchString(c) {
 			t.Errorf("generated C lacks %q", want)

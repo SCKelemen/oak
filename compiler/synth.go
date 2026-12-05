@@ -28,6 +28,12 @@ type synth struct {
 	// the program; every token carries it, so a diagnostic about the
 	// syntax is placed at that clause (compiler/generated.go).
 	generated *token.Generated
+	// theirs are the binders the builder made under a name of the program
+	// or of the language: the payload of a protocol's step, and `data`
+	// (programParam, programArm). They keep their names; every other
+	// binder of a function the builder makes takes the compiler's
+	// spelling (own, compiler/own_binders.go).
+	theirs map[any]bool
 }
 
 // newSynth is the builder of one generated function. The record says what
@@ -349,31 +355,69 @@ func (s *synth) param(name string, typ ast.Expression) *ast.FunctionParameter {
 	return &ast.FunctionParameter{Token: s.tok(token.IDENT, name), Name: s.id(name), Type: typ}
 }
 
+// programParam is a parameter under a name that text of the program
+// reads: the payload of a step, which a guard and an effect name, and
+// `data`, the language's name for the record of a protocol. It keeps its
+// name, where a parameter the generator made up does not (own).
+func (s *synth) programParam(name string, typ ast.Expression) *ast.FunctionParameter {
+	param := s.param(name, typ)
+	s.keep(param)
+	return param
+}
+
+// programArm is an arm whose binder is a name of the program: the payload
+// of a step, bound where a guard or an effect of the step reads it.
+func (s *synth) programArm(variant, binding string, body ast.Expression) *ast.MatchArm {
+	arm := s.arm(variant, binding, body)
+	if pattern, isVariant := arm.Pattern.(*ast.VariantPattern); isVariant && pattern.Payload != nil {
+		s.keep(pattern.Payload)
+	}
+	return arm
+}
+
+func (s *synth) keep(binder any) {
+	if s.theirs == nil {
+		s.theirs = map[any]bool{}
+	}
+	s.theirs[binder] = true
+}
+
+// own gives the binders the builder made up in fn the compiler's spelling,
+// and with each the identifiers the builder wrote that mean it; what the
+// program wrote, spliced into fn, is not respelled
+// (compiler/own_binders.go has the rule and the row it comes from).
+func (s *synth) own(fn *ast.FunctionStatement) *ast.FunctionStatement {
+	ownBinders(fn,
+		func(binder any, _ string) bool { return s.theirs[binder] },
+		func(id *ast.Identifier) bool { return s.generated == nil || id.Token.Generated != nil })
+	return fn
+}
+
 // fnExpr is a declaration-form function whose definition is one expression
 // (name: (params): T = body), the block form included: a block body is the
 // function body itself, not a statement inside another block.
 func (s *synth) fnExpr(name string, params []*ast.FunctionParameter, returns ast.Expression, body ast.Expression) *ast.FunctionStatement {
-	return &ast.FunctionStatement{
+	return s.own(&ast.FunctionStatement{
 		Token:      s.tok(token.IDENT, name),
 		EndToken:   s.tok(token.RBRACE, "}"),
 		Name:       s.id(name),
 		Parameters: params,
 		ReturnType: returns,
 		Body:       body,
-	}
+	})
 }
 
 // fn is a declaration-form function with a block body whose last statement
 // is its result.
 func (s *synth) fn(name string, params []*ast.FunctionParameter, returns ast.Expression, body ...ast.Statement) *ast.FunctionStatement {
-	return &ast.FunctionStatement{
+	return s.own(&ast.FunctionStatement{
 		Token:      s.tok(token.IDENT, name),
 		EndToken:   s.tok(token.RBRACE, "}"),
 		Name:       s.id(name),
 		Parameters: params,
 		ReturnType: returns,
 		Body:       s.block(body...),
-	}
+	})
 }
 
 // fnRegions is fn with region parameters (docs/spec/50-borrowing.md section

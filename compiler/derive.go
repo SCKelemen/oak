@@ -72,9 +72,6 @@ type deriver struct {
 	spellings    map[string]string
 	applications map[string]ast.Expression
 	instances    map[string]typechecker.Instantiation
-	// declared is the names the program declares at the top level, read
-	// when the first helper is generated (clearNames).
-	declared map[string]bool
 }
 
 // lowerDerived replaces every `derive.<kind>` definition with a call to a
@@ -316,52 +313,8 @@ func (d *deriver) helper(kind, typeName string, node ast.Node) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	d.clearNames(fn)
 	d.helpers = append(d.helpers, fn)
 	return name, true
-}
-
-// clearNames renames the parameters and locals of a generated helper that
-// are spelled like a declaration of the program. A helper names its
-// parameters `a`, `b`, `v`, `dst` and its locals `h`, `ok`, and it stands
-// in the package: beside a declaration `v: u32 = 7` the helper of
-// `derive.hash` was refused, "parameter 'v' already declared in outer
-// scope ... in the code the compiler generated", for a program that
-// names nothing twice. The binder and the names that mean it take a
-// spelling no program writes (docs/spec/90-backend.md section 17); a
-// helper with no such name is as it was. The binder of an arm may be
-// spelled like a declaration, and is left.
-func (d *deriver) clearNames(fn *ast.FunctionStatement) {
-	if d.declared == nil {
-		d.declared = map[string]bool{}
-		for _, stmt := range d.program.Statements {
-			switch decl := stmt.(type) {
-			case *ast.FunctionStatement:
-				if decl.Name != nil && decl.Receiver == nil {
-					d.declared[decl.Name.Value] = true
-				}
-			case *ast.VariableDeclaration:
-				if decl.Name != nil {
-					d.declared[decl.Name.Value] = true
-				}
-			}
-		}
-	}
-	var clashing []any
-	for _, param := range fn.Parameters {
-		if param != nil && param.Name != nil && d.declared[param.Name.Value] {
-			clashing = append(clashing, param)
-		}
-	}
-	walkSyntax(reflect.ValueOf(fn.Body), func(node any) bool {
-		if local, isLocal := node.(*ast.VariableDeclaration); isLocal && local.Name != nil && d.declared[local.Name.Value] {
-			clashing = append(clashing, local)
-		}
-		return true
-	})
-	for _, binder := range clashing {
-		renameBinder(fn, binder, "__drv_")
-	}
 }
 
 // recordShape returns the record literal of a record declaration.

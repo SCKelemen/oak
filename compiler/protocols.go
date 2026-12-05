@@ -426,7 +426,10 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 		if m.decl.Exported {
 			src = "pub " + src
 		}
-		declaration, parsed := parseGeneratedDeclaration(src)
+		// The helper's own locals take the compiler's spelling before the
+		// predicate is spliced in; `data` and the element's binder are the
+		// names the predicate reads.
+		declaration, parsed := parseGeneratedDeclaration(src, "data", q.binder)
 		if !parsed {
 			continue
 		}
@@ -531,7 +534,7 @@ func (m *protocolMachine) livenessPredicates(s *synth, prefix, stateType, dataTy
 			}
 			params := []*ast.FunctionParameter{s.param("state", s.id(stateType))}
 			if withData {
-				params = append(params, s.param("data", s.id(dataType)))
+				params = append(params, s.programParam("data", s.id(dataType)))
 			}
 			fn := s.fnExpr(ProtocolLivenessName(m.name, k+1, side.suffix), params, s.id("Bool"), body)
 			fn.Exported = exported
@@ -1419,9 +1422,9 @@ func (m *protocolMachine) project() []ast.Statement {
 					nextBody = append(nextBody, s.expr(s.cond(condition, s.block(s.assign("oak_result", s.variant(line.To.Value, nil)), s.assign("oak_done", s.boolean(true))), nil)))
 				}
 				legalBody = append(legalBody, s.expr(s.or(terms...)))
-				legalArms = append(legalArms, s.arm(variantName(step.name), binding(step), s.block(legalBody...)))
+				legalArms = append(legalArms, s.programArm(variantName(step.name), binding(step), s.block(legalBody...)))
 				nextBody = append(nextBody, s.expr(s.id("oak_result")))
-				nextArms = append(nextArms, s.arm(variantName(step.name), binding(step), s.block(nextBody...)))
+				nextArms = append(nextArms, s.programArm(variantName(step.name), binding(step), s.block(nextBody...)))
 				continue
 			}
 			var legalInner, nextInner []*ast.MatchArm
@@ -1433,8 +1436,8 @@ func (m *protocolMachine) project() []ast.Statement {
 				legalInner = append(legalInner, s.wildcardArm(s.boolean(false)))
 				nextInner = append(nextInner, s.wildcardArm(s.id("state")))
 			}
-			legalArms = append(legalArms, s.arm(variantName(step.name), binding(step), s.match(s.id("state"), legalInner...)))
-			nextArms = append(nextArms, s.arm(variantName(step.name), binding(step), s.match(s.id("state"), nextInner...)))
+			legalArms = append(legalArms, s.programArm(variantName(step.name), binding(step), s.match(s.id("state"), legalInner...)))
+			nextArms = append(nextArms, s.programArm(variantName(step.name), binding(step), s.match(s.id("state"), nextInner...)))
 		}
 		legal := s.fnExpr(prefix+"_legal", []*ast.FunctionParameter{stateParam(), stepParam()}, s.id("Bool"), s.match(s.id("step"), legalArms...))
 		anyGuarded := false
@@ -1514,7 +1517,7 @@ func (m *protocolMachine) project() []ast.Statement {
 
 	// name_legal(state, data, step): per step, OR over its lines of
 	// (state is From) && guard; the guard reads the data record by value.
-	dataValue := func() *ast.FunctionParameter { return s.param("data", s.id(dataType)) }
+	dataValue := func() *ast.FunctionParameter { return s.programParam("data", s.id(dataType)) }
 	// A match expression cannot be an operand in the backend, so every
 	// "state is From" test is hoisted into a Bool binding first; names are
 	// unique across the whole function (one declaration per name).
@@ -1534,7 +1537,7 @@ func (m *protocolMachine) project() []ast.Statement {
 			terms = append(terms, term)
 		}
 		body = append(body, s.expr(s.or(terms...)))
-		legalArms = append(legalArms, s.arm(variantName(step.name), binding(step), s.block(body...)))
+		legalArms = append(legalArms, s.programArm(variantName(step.name), binding(step), s.block(body...)))
 	}
 	legal := s.fnExpr(prefix+"_legal", []*ast.FunctionParameter{stateParam(), dataValue(), stepParam()}, s.id("Bool"), s.match(s.id("step"), legalArms...))
 	legal.Exported = exported
@@ -1546,7 +1549,11 @@ func (m *protocolMachine) project() []ast.Statement {
 	// is written back through the span once: a plain local admits every
 	// field and element assignment, while an element store through a span
 	// into a record field does not lower yet (oak #80).
-	const local = "oak_record"
+	// The copy is the compiler's, under its spelling from the start: the
+	// program's `data` in a guard and an effect is written to mean it
+	// (renameIdentifier below), and what the program wrote is otherwise
+	// never respelled (compiler/own_binders.go).
+	local := ast.CompilerBinder(ast.BinderOfGeneratedText, "oak_record")
 	var nextArms []*ast.MatchArm
 	for si, step := range m.steps {
 		var body []ast.Statement
@@ -1569,9 +1576,9 @@ func (m *protocolMachine) project() []ast.Statement {
 			effects = append(effects, s.assign("oak_result", s.variant(line.To.Value, nil)), s.assign("oak_done", s.boolean(true)))
 			body = append(body, s.expr(s.cond(condition, s.block(effects...), nil)))
 		}
-		nextArms = append(nextArms, s.arm(variantName(step.name), binding(step), s.block(body...)))
+		nextArms = append(nextArms, s.programArm(variantName(step.name), binding(step), s.block(body...)))
 	}
-	next := s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), s.param("data", s.span(s.id(dataType))), stepParam()}, s.id(stateType),
+	next := s.fn(prefix+"_next", []*ast.FunctionParameter{stateParam(), s.programParam("data", s.span(s.id(dataType))), stepParam()}, s.id(stateType),
 		s.expr(s.callOfBuiltin("assert", s.callOfHelper(prefix+"_legal", s.id("state"), s.index(s.id("data"), s.intLit(0)), s.id("step")))),
 		s.decl(local, s.id(dataType), s.index(s.id("data"), s.intLit(0))),
 		s.decl("oak_result", s.id(stateType), s.id("state")),
@@ -1608,7 +1615,7 @@ func (m *protocolMachine) monitorProjection(s *synth, prefix, stateType, stepTyp
 	legalArgs := []ast.Expression{monitorState()}
 	nextArgs := []ast.Expression{monitorState()}
 	if withData {
-		params = append(params, s.param("data", s.span(s.id(dataType))))
+		params = append(params, s.programParam("data", s.span(s.id(dataType))))
 		legalArgs = append(legalArgs, s.index(s.id("data"), s.u32(0)))
 		nextArgs = append(nextArgs, s.id("data"))
 	}

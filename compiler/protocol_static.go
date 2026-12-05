@@ -80,7 +80,9 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 	facts.Transitions = append(facts.Transitions, typechecker.ResourceTransitionDeclaration{
 		Name: "handle@" + m.initial, Callable: prefix + "_handle", From: marker(m.initial), To: marker(m.initial), ReturnsFresh: true,
 	})
-	const local = "oak_record"
+	// The copy of the record, under the compiler's spelling from the start
+	// (compiler/protocols.go, name_next).
+	local := ast.CompilerBinder(ast.BinderOfGeneratedText, "oak_record")
 	for _, step := range m.steps {
 		// The lines of a step are grouped by source state: one function per
 		// group, trying the group's lines in declaration order as name_next
@@ -105,7 +107,7 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 			}
 			params := []*ast.FunctionParameter{s.param("handle", handleAt(from))}
 			if step.payload != nil {
-				params = append(params, s.param(step.payload.Name.Value, cloneExpression(step.payload.Type)))
+				params = append(params, s.programParam(step.payload.Name.Value, cloneExpression(step.payload.Type)))
 			}
 			// The lines that can apply: up to and including the first
 			// unguarded one.

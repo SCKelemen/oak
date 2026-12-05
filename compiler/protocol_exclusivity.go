@@ -19,10 +19,10 @@ const ExclusivityMarker = "__exclusive__"
 // together (docs/spec/112-protocols.md section 1): Oak takes the first
 // line whose guard holds and the model checker explores every line whose
 // guard holds, and the two readings coincide exactly when the guards are
-// pairwise disjoint. The theorems quantify over the data record and the
-// step's payload, the guards' `data` renamed to the parameter and their
-// quantifier forms rewritten to the projected helpers, and the prover
-// decides them like any other theorem.
+// pairwise disjoint. The theorems quantify over the data record, as
+// `data`, and over the step's payload, the guards' quantifier forms
+// rewritten to the projected helpers, and the prover decides them like any
+// other theorem.
 func ProtocolGuardExclusivity(tree *SyntaxTree) []ast.Statement {
 	var out []ast.Statement
 	decls := ProtocolDeclarationsOf(tree.Root)
@@ -58,16 +58,21 @@ func ProtocolGuardExclusivity(tree *SyntaxTree) []ast.Statement {
 					for j := i + 1; j < len(lines); j++ {
 						name := fmt.Sprintf("%s%s%s__%s__%s__%d__%d", prefix, ExclusivityMarker, machine.name, step.name, from, i, j)
 						var params []*ast.FunctionParameter
+						// The theorem quantifies over the record under the
+						// language's name for it, `data`, which the guards
+						// read as they stand, and over the step's payload
+						// under the name the program gave it. Neither is a
+						// name the compiler made up (compiler/own_binders.go).
 						if decl.Data != nil {
-							params = append(params, s.param("oak_d", s.id(machine.name+"Data")))
+							params = append(params, s.programParam("data", s.id(machine.name+"Data")))
 						}
 						if step.payload != nil {
-							params = append(params, s.param(step.payload.Name.Value, cloneExpression(step.payload.Type)))
+							params = append(params, s.programParam(step.payload.Name.Value, cloneExpression(step.payload.Type)))
 						}
 						guard := func(line *ast.ProtocolTransition) ast.Expression {
 							stmt := &ast.ExpressionStatement{Expression: machine.lineGuard(s, line)}
 							machine.rewriteQuantifiers(stmt, prefix, s)
-							return renameIdentifier(stmt.Expression, "data", "oak_d").(ast.Expression)
+							return stmt.Expression
 						}
 						body := s.not(s.and(guard(lines[i]), guard(lines[j])))
 						fn := s.fnExpr(name, params, s.id("Bool"), body)

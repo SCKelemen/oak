@@ -1,0 +1,380 @@
+package compiler
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/parser"
+	"github.com/SCKelemen/oak/scanner"
+)
+
+// The rows of library request D83 that are no rows of the table
+// (compiler/own_binders_table_test.go): the one the rule comes from, the
+// names of the host form of a kernel, and the two kinds of name the change
+// leaves as they are, each held here and not by an argument.
+
+// twinRow is a program with a name of interest in it, written once with
+// the placeholder ownBinderPlace where the name stands.
+const ownBinderPlace = "ZQNAME"
+
+// mainWithin is mainInTheInterpreter for a program that may not end: the
+// evaluation is asked to stop after limit, and the text then says so.
+func mainWithin(model *SemanticModel, limit time.Duration) (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = fmt.Sprintf("panic: %v", r)
+		}
+	}()
+	control := &object.Control{}
+	timer := time.AfterFunc(limit, control.Interrupt)
+	defer timer.Stop()
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
+	env.SetControl(control)
+	if e, isErr := evaluator.Eval(model.Tree.Root, env).(*object.Error); isErr {
+		return "stopped: " + e.Message
+	}
+	result := evaluator.Eval(parser.New(layout.New(scanner.New("main()"))).ParseProgram(), env)
+	if control.Interrupted() {
+		return fmt.Sprintf("no end within %v", limit)
+	}
+	if e, isErr := result.(*object.Error); isErr {
+		return "stopped: " + e.Message
+	}
+	if result == nil {
+		return "nothing"
+	}
+	return result.Inspect()
+}
+
+// isTheTwinsByValue holds a program with name where ownBinderPlace stands
+// to the same program with a name of its own there: accepted, and 42 in
+// the interpreter.
+func isTheTwinsByValue(t *testing.T, text, name string) bool {
+	t.Helper()
+	twin, err := New().WithSource("row.oak", strings.ReplaceAll(text, ownBinderPlace, ownBinderOwnName(0))).Check().Get()
+	if err != nil {
+		t.Fatalf("the twin is refused: %v", err)
+	}
+	if got := mainWithin(twin, 30*time.Second); got != "42" {
+		t.Fatalf("the twin gives %s, want 42", got)
+	}
+	named, err := New().WithSource("row.oak", strings.ReplaceAll(text, ownBinderPlace, name)).Check().Get()
+	if err != nil {
+		t.Errorf("refused where the twin is accepted:\n%s", firstLines(err.Error(), 6))
+		return false
+	}
+	if got := mainWithin(named, 30*time.Second); got != "42" {
+		t.Errorf("main gives %s in the interpreter, and 42 with the name %s in its place", got, ownBinderOwnName(0))
+	}
+	return true
+}
+
+// isTheTwins is isTheTwinsByValue, and one emitted C but for the tokens
+// that hold the name.
+func isTheTwins(t *testing.T, text, name string) {
+	t.Helper()
+	if !isTheTwinsByValue(t, text, name) {
+		return
+	}
+	namedC, err := New().WithSource("row.oak", strings.ReplaceAll(text, ownBinderPlace, name)).EmitC().Get()
+	if err != nil {
+		t.Errorf("no C is emitted: %v", err)
+		return
+	}
+	twinC, err := New().WithSource("row.oak", strings.ReplaceAll(text, ownBinderPlace, ownBinderOwnName(0))).EmitC().Get()
+	if err != nil {
+		t.Fatalf("no C is emitted for the twin: %v", err)
+	}
+	if where := differsButForOwnNames(cTokens(namedC), cTokens(twinC), []string{name}); where != "" {
+		t.Errorf("the emitted C is not the twin's but for the name: %s", where)
+	}
+}
+
+// The row the rule comes from (compiler/own_binders.go): a guard of the
+// program reads a global of the program that is spelled like a local of
+// the projection the guard is spliced into. The projection's local takes
+// the compiler's spelling, and the guard's identifier, which the program
+// wrote, does not follow it: the guard reads the global. With every
+// identifier that resolves to the local respelled, the guard read the
+// local, which is false where the step is tried, and main gave 7.
+func TestAProgramsIdentifierIsNotRespelledWithABinder(t *testing.T) {
+	for _, row := range []struct{ name, local, text string }{
+		{"a guard that reads a global under the name of the projection's local", "oak_done", ownBinderPlace + `: Bool = true
+Gate: protocol = {
+  initial Idle
+  go: Idle -> Busy when ` + ownBinderPlace + `
+  back: Busy -> Idle
+}
+main: (): i32 {
+  s: GateState = gate_initial()
+  s = gate_next(s, .Go)
+  s ? | .Busy => 42 | .Idle => 7
+}
+`},
+		{"an effect that reads a global under the name of the record's copy", "oak_record", ownBinderPlace + `: u32 = 3
+Gate: protocol = {
+  data { held: u32 }
+  init { held: 7 }
+  initial Idle
+  mark: Idle -> Idle then { data.held = ` + ownBinderPlace + ` }
+}
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  s = gate_next(s, data, .Mark)
+  data[0].held == 3 ? 42 | 7
+}
+`},
+		{"a guard that reads a global under the name of the state parameter", "state", ownBinderPlace + `: Bool = true
+Gate: protocol = {
+  initial Idle
+  go: Idle -> Busy when ` + ownBinderPlace + `
+  back: Busy -> Idle
+}
+main: (): i32 {
+  s: GateState = gate_initial()
+  gate_legal(s, .Go) ? { s = gate_next(s, .Go) }
+  s ? | .Busy => 42 | .Idle => 7
+}
+`},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			isTheTwins(t, row.text, row.local)
+			// The row shows something only while the projection declares
+			// the local: its name is one of the binders of the checked
+			// tree.
+			model, err := New().WithSource("row.oak", strings.ReplaceAll(row.text, ownBinderPlace, ownBinderOwnName(0))).Check().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			own, _ := generatedBinders(model.Tree.Root, row.text)
+			found := false
+			for _, name := range own {
+				found = found || name == row.local
+			}
+			if !found {
+				t.Errorf("the projections of the row declare no binder %s (they declare %v): the row no longer shows a spliced identifier beside one", row.local, own)
+			}
+		})
+	}
+}
+
+// A name of a projection is no name of the program. The projections of a
+// protocol with data work on a copy of the record, and an effect of the
+// program is spliced in beside it. An effect that named the copy by the
+// spelling it had, `oak_record`, was accepted and read it: a program that
+// declares no such name read a variable of the compiler's. It is refused
+// where it names it, as the other variables of the projections were
+// before (`oak_done`, `oak_result`, `state`: some projection that takes
+// the effect or the guard never declared them).
+func TestAnEffectCannotNameAVariableOfTheProjection(t *testing.T) {
+	for _, name := range []string{"oak_record", "oak_done", "oak_result", "state", "step"} {
+		t.Run(name, func(t *testing.T) {
+			read := name
+			if name == "oak_record" {
+				read = name + ".other"
+			} else {
+				read = "(" + name + " == " + name + " ? u32(3) | u32(9))"
+			}
+			_, err := New().WithSource("row.oak", `Gate: protocol = {
+  data { held: u32, other: u32 }
+  init { held: 7, other: 3 }
+  initial Idle
+  mark: Idle -> Idle then { data.held = `+read+` }
+}
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  s = gate_next(s, data, .Mark)
+  data[0].held == 3 ? 42 | 7
+}
+`).Check().Get()
+			if err == nil {
+				t.Fatalf("an effect that names %s, which the program does not declare, is accepted", name)
+			}
+			if want := "]: 5:"; !strings.Contains(err.Error(), "undefined variable: "+name) || !strings.Contains(err.Error(), want) {
+				t.Errorf("the effect is refused, and not as an undefined %s at its line:\n%s", name, firstLines(err.Error(), 4))
+			}
+			if strings.Contains(err.Error(), "0gen_") {
+				t.Errorf("the refusal shows the compiler's spelling:\n%s", firstLines(err.Error(), 4))
+			}
+		})
+	}
+}
+
+// The names the host form of a kernel declares (hostform): the lane
+// counter, the per-lane copy of a local that lives across a barrier, and
+// the per-lane temporary of a shuffle. A local of the kernel under one of
+// the spellings they had is a local like any other. Before, the kernel
+// with a private `v` and an array `oak_priv_v` stored its values into the
+// array of the program and main gave 1; with a scalar under that name the
+// C did not compile; a local `oak_lane` was the one the lane loop stepped,
+// and the program did not end; a threadgroup array under any of the three
+// was declared twice in the C.
+func TestTheHostFormsNamesAreNoNamesOfAKernel(t *testing.T) {
+	arena := strings.TrimPrefix(kernelArenaProgram, "package main\n\n")
+	simd := strings.TrimPrefix(kernelSimdProgram, "package main\n\n")
+	edit := func(text string, pairs ...string) string {
+		for i := 0; i+1 < len(pairs); i += 2 {
+			if strings.Count(text, pairs[i]) != 1 {
+				t.Fatalf("the kernel no longer holds %q once", pairs[i])
+			}
+			text = strings.Replace(text, pairs[i], pairs[i+1], 1)
+		}
+		return text
+	}
+	const afterTile = "  tile: [4]f32 (threadgroup)\n"
+	const firstOfSimd = "  i: u32 = gid * 8 + lane(8)\n"
+	for _, row := range []struct{ name, was, text string }{
+		{"an array under the name of a private copy", "oak_priv_v", edit(arena,
+			afterTile, afterTile+"  "+ownBinderPlace+": [4]f32 = [0.0, 0.0, 0.0, 0.0]\n",
+			"    v = x[i] * 10.0\n", "    v = x[i] * 10.0 + "+ownBinderPlace+"[0]\n")},
+		{"a scalar under the name of a private copy", "oak_priv_v", edit(arena,
+			afterTile, afterTile+"  "+ownBinderPlace+": f32 = 2.0\n",
+			"    v = x[i] * 10.0\n", "    v = x[i] * 10.0 * ("+ownBinderPlace+" - 1.0)\n")},
+		{"a threadgroup array under the name of a private copy", "oak_priv_v", edit(arena,
+			afterTile, afterTile+"  "+ownBinderPlace+": [4]f32 (threadgroup)\n")},
+		{"a local under the name of the lane counter", "oak_lane", edit(arena,
+			afterTile, afterTile+"  "+ownBinderPlace+": u32 = 0\n",
+			"    v = x[i] * 10.0\n", "    v = x[i] * 10.0 * ("+ownBinderPlace+" == 0 ? 1.0 | 2.0)\n")},
+		{"a threadgroup array under the name of the lane counter", "oak_lane", edit(arena,
+			afterTile, afterTile+"  "+ownBinderPlace+": [4]u32 (threadgroup)\n")},
+		{"an array under the name of a shuffle's temporary", "oak_sh1", edit(simd,
+			firstOfSimd, "  "+ownBinderPlace+": [8]f32 = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]\n"+firstOfSimd,
+			"{ v = x[i] }", "{ v = x[i] + "+ownBinderPlace+"[0] }")},
+		{"a threadgroup array under the name of a shuffle's temporary", "oak_sh1", edit(simd,
+			firstOfSimd, "  "+ownBinderPlace+": [8]f32 (threadgroup)\n"+firstOfSimd)},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			isTheTwins(t, row.text, row.was)
+		})
+	}
+}
+
+// The binder of the propagation form keeps the spelling it has,
+// `oak_try_<role>_<n>` (compiler/try.go, tryName), which a program can
+// write. It stays because two extractions of the library that are checked
+// in hold it, spec/lean/Oak/Stdlib/EncodingExtracted.lean and
+// NetExtracted.lean (TestLeanStdlibExtract, TestLeanNetTextExtract), and
+// their custody pins hold the files: another spelling is another text of
+// both. What makes that safe is held here: the binder is an arm's, it is
+// read only by the arm that declares it, and a local, a parameter, a
+// function and a global of the program under each name the form binds in
+// the function are the program's own. The names are read from the lowered
+// program, so the rows follow the form's numbering.
+func TestTheBinderOfThePropagationFormKeepsItsSpelling(t *testing.T) {
+	const head = `Fault: type = | Bad
+Result: type[T, E] = | Ok: T | Err: E
+step: (n: u32): Result[u32, Fault] = n > u32(0) ? .Ok(n - u32(1)) | .Err(.Bad)
+`
+	const main = `main: (): i32 = twice(u32(5)) ? | .Ok(v) => { v == u32(3) ? 42 | 2 } | .Err(_) => 9
+`
+	ways := []struct{ name, text string }{
+		{"a local", head + `twice: (n: u32): Result[u32, Fault] {
+  ` + ownBinderPlace + `: u32 = u32(0)
+  a: u32 = try step(n)
+  try step(a + ` + ownBinderPlace + `)
+}
+` + main},
+		{"a parameter", head + `twice_from: (` + ownBinderPlace + `: u32, n: u32): Result[u32, Fault] {
+  a: u32 = try step(n)
+  try step(a + ` + ownBinderPlace + `)
+}
+twice: (n: u32): Result[u32, Fault] = twice_from(u32(0), n)
+` + main},
+		{"a function", head + ownBinderPlace + `: (): u32 = u32(0)
+twice: (n: u32): Result[u32, Fault] {
+  a: u32 = try step(n)
+  try step(a + ` + ownBinderPlace + `())
+}
+` + main},
+		{"a global", head + ownBinderPlace + `: u32 = u32(0)
+twice: (n: u32): Result[u32, Fault] {
+  a: u32 = try step(n)
+  try step(a + ` + ownBinderPlace + `)
+}
+` + main},
+	}
+	for _, way := range ways {
+		// The names the form binds in this program.
+		model, err := New().WithSource("row.oak", strings.ReplaceAll(way.text, ownBinderPlace, ownBinderOwnName(0))).Check().Get()
+		if err != nil {
+			t.Fatalf("%s: %v", way.name, err)
+		}
+		bound := map[string]bool{}
+		var names []string
+		roles := map[string]bool{}
+		for _, found := range tryBinderSpelled.FindAllStringSubmatch(model.Tree.Root.String(), -1) {
+			if !bound[found[0]] {
+				bound[found[0]] = true
+				names = append(names, found[0])
+				roles[found[1]] = true
+			}
+		}
+		if !roles["ok"] || !roles["err"] {
+			t.Fatalf("%s: the lowered program binds %v: the propagation form no longer binds a name of each role there, and this test holds rows of nothing", way.name, names)
+		}
+		for _, name := range names {
+			t.Run(way.name+" under "+name, func(t *testing.T) {
+				if way.name == "a function" {
+					// One value, and a C that differs in one marker: the
+					// emitter does not force a function inline whose name
+					// some body reads as a value, and it tells that by the
+					// spelling (codegen, functionValueUses). An arm of the
+					// form reads its binder, `.Err(name) => .Err(name)`.
+					isTheTwinsByValue(t, way.text, name)
+					return
+				}
+				isTheTwins(t, way.text, name)
+			})
+		}
+	}
+}
+
+var tryBinderSpelled = regexp.MustCompile(`oak_try_(ok|err)_[0-9]+`)
+
+// The names of the helpers a generator declares (`__derive_hash_T`,
+// `__oak_json_read_T`) keep their spelling too. OAK-M0108 refuses a
+// declaration of the program whose name holds `__`, but it is not applied
+// to the name of a variant or of a method, so a program can declare
+// those. Neither can meet the generated call of a helper: a variant is
+// reached through its type or a pattern, a method through a receiver, and
+// the call names a function of the package.
+func TestAHelpersNameIsNotMetByAVariantOrAMethod(t *testing.T) {
+	const rest = `point_hash: (v: Point): u64 = derive.hash
+main: (): i32 {
+  a := Point { x: 7, y: 1 }
+  b := Point { x: 7, y: 1 }
+  c := Point { x: 7, y: 2 }
+  k: Kind = .Plain
+  ok: Bool = k ? | .Plain => true | _ => false
+  ok && point_hash(a) == point_hash(b) && point_hash(a) != point_hash(c) ? 42 | 7
+}
+`
+	for _, row := range []struct{ name, text string }{
+		{"a variant", "Kind: type = | Plain | " + ownBinderPlace + ": u16\nPoint: type = struct { x: u32, y: u16 }\n" + rest},
+		{"a method", "Kind: type = | Plain | Tagged: u16\nPoint: type = struct { x: u32, y: u16 }\nfn (p: Point) " + ownBinderPlace + "(): u64 = u64(7)\n" + rest},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			isTheTwins(t, row.text, "__derive_hash_Point")
+			model, err := New().WithSource("row.oak", strings.ReplaceAll(row.text, ownBinderPlace, ownBinderOwnName(0))).Check().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(model.Tree.Root.String(), "__derive_hash_Point") {
+				t.Error("the checked program holds no helper __derive_hash_Point: the derive names its helper another way, and this test holds rows of nothing")
+			}
+		})
+	}
+}
