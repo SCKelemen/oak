@@ -79,6 +79,13 @@ func (tc *TypeChecker) adoptRefinementTemplates(first *TypeChecker) {
 		// left for the instantiation of a record, and is specialized
 		// where it is met (refinementTemplateApplication).
 		live: true,
+		// The instances are declared by statements of the tree, which
+		// the check finds when it reads the program
+		// (specializeRefinementTemplates), and declares where a type
+		// names one above its statement (declareWhereNamed).
+		handedOn:     true,
+		declarations: map[string]*ast.ADTType{},
+		named:        map[string]bool{},
 	}
 }
 

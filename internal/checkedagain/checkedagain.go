@@ -114,6 +114,18 @@ var kinds = []kind{
 		fill: func(p string) []string { return []string{p + ".slot = Under[41](7)", p + ".n = 9"} },
 		read: func(p string) string { return "u32(" + p + ".n) + u32_trunc_u64(u64(" + p + ".slot))" },
 	},
+	// The same, and nothing constructs the refinement: the first check
+	// makes the instance where the record is instantiated and declares it
+	// below everything else, so a type that names the record stands
+	// above the declaration of the instance in the tree a build checks
+	// again.
+	{
+		library: true,
+		name:    "record-to-refinement-never-constructed", decls: table, twinDecls: table41, swaps: tableSwaps,
+		instance: "Table[41]", field: "n",
+		fill: func(p string) []string { return []string{p + ".n = 16"} },
+		read: func(p string) string { return "u32(" + p + ".n) + u32_trunc_u64(u64(" + p + ".slot))" },
+	},
 	// The same, the instance made by a literal of the template: the
 	// checker writes the instance's symbol where the template's name stood.
 	{
