@@ -104,6 +104,7 @@ cases/post-review/d07-signed-atomic-i16-ordering.oak	built	42	e3b0c44298
 cases/post-review/d07-signed-atomic-i32-ordering.oak	built	42	e3b0c44298
 cases/post-review/d07-signed-atomic-i8-widening.oak	built	42	e3b0c44298
 cases/post-review/d103-call-of-a-builtin-beside-a-packages-binding.oak	built	42	e3b0c44298
+cases/post-review/d103-construction-of-a-packages-generic-refinement-under-a-querys-name.oak	built	42	e3b0c44298
 cases/post-review/d103-construction-of-a-packages-refinement-in-an-initializer.oak	built	42	e3b0c44298
 cases/post-review/d103-layout-query-beside-a-packages-binding.oak	built	42	e3b0c44298
 cases/post-review/d11-zero-length-array-field.oak	refused-oak	-	-
