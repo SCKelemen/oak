@@ -1,0 +1,37 @@
+// `derive.format` requires the signature
+// `(v: T, dst: [*]u8): Result[u32, TextError]`, the strings library's
+// `TextError` (docs/spec/83-modules.md section 6.6): the function it
+// writes renders through the library's text builder and returns what the
+// library returns. The module `m` imports the strings package under its
+// alias and declares a `TextError` of its own, which its request names.
+// That is not the library's type, and the request is refused where it is
+// written (OAK-M0202).
+// Found after the review: the derive took any declaration under the name
+// for the library's, the file's own by its text and a package's by the
+// end of its internal name, and wrote the function; the checker then
+// refused the function, "expected return type Result[u32,
+// main/m.TextError], got Result[u32, strings.TextError]" (OAK-T1101), in
+// words about a body the program did not write.
+// finding: library-language-requests-2026-11 D87
+// roadmap: A22
+// probe: fixes/probes/batch10/derive-compare-reads-its-packages-ordering/implementer/table/placed/texterror.own.nested-module.after
+// frontend: reject OAK-M0202
+module m {
+  import("strings")
+
+  TextError: type = Bad | Worse
+
+  builder: (): strings.TextBuilder = strings.text_builder()
+
+  Point: type = struct { x: i32, y: u8 }
+
+  point_format: (v: Point, dst: [*]u8): Result[u32, TextError] = derive.format
+
+  pub run: (): i32 {
+    out: [64]u8
+    written: Result[u32, TextError] = point_format(Point { x: -3, y: 42 }, span(&out))
+    written ? | .Ok(n) => i32(u8_trunc_u32(n)) + 20 | .Err(e) => 7
+  }
+}
+
+main: (): i32 = m.run()

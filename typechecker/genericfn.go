@@ -626,7 +626,9 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 
 // checkConstArguments validates type arguments against the template's
 // parameter kinds: a const parameter takes an integer constant within its
-// declared kind, a type parameter takes a type.
+// declared kind, a type parameter takes a type. Whether a constant is
+// within the kind is the one judgment every value argument has
+// (holdValueArgument, value_arguments.go).
 func (tc *TypeChecker) checkConstArguments(expr *ast.InvocationExpression, template *ast.FunctionStatement, args []Type) bool {
 	if len(args) != len(template.TypeParams) {
 		return true // arity is reported by the caller
@@ -639,8 +641,7 @@ func (tc *TypeChecker) checkConstArguments(expr *ast.InvocationExpression, templ
 				tc.addError(expr, "%s: const parameter %s takes an integer constant of kind %s, got type %s", template.Name.Value, param.Name.Value, kind, args[i])
 				return false
 			}
-			if !tc.literalFitsInType(constant.Value, kind) {
-				tc.addCodedError(expr, CodeLiteralRange, "%s: literal %d does not fit in type %s (const parameter %s)", template.Name.Value, constant.Value, kind, param.Name.Value)
+			if !tc.holdValueArgument(expr, template.Name.Value, param, constant) {
 				return false
 			}
 			continue
@@ -806,6 +807,18 @@ func (tc *TypeChecker) checkGenericFunctionValue(ident *ast.Identifier, expected
 			what = "they are"
 		}
 		return undetermined(missing, fmt.Sprintf("the type the position gives, %s, does not say what %s", tc.SourceSpelling(wanted), what))
+	}
+	// The position's type gave each value parameter its argument, a
+	// length or the argument of an instance, and it is held to the
+	// parameter's kind as a call's is (docs/spec/20-types.md section
+	// 11.0). A call asked; the name as a value did not, and a function
+	// over `Buf[N]` with `N: u8` read 300 through it.
+	for index, parameter := range template.TypeParams {
+		if constant, isConstant := args[index].(*ConstIntType); isConstant && isConstParameter(parameter) {
+			if !tc.holdValueArgument(ident, name, parameter, constant) {
+				return nil, true
+			}
+		}
 	}
 	var mangled string
 	var ok bool
@@ -2475,6 +2488,16 @@ func (tc *TypeChecker) specializeConstrainedCall(expr *ast.InvocationExpression,
 			return
 		}
 		args = append(args, concrete)
+	}
+	// A value parameter's argument is held to its kind at every site
+	// that gives one (holdValueArgument, value_arguments.go), this one
+	// too, though no program reaches it with a value parameter today.
+	for index, parameter := range template.TypeParams {
+		if constant, isConstant := args[index].(*ConstIntType); isConstant && isConstParameter(parameter) {
+			if !tc.holdValueArgument(expr, template.Name.Value, parameter, constant) {
+				return
+			}
+		}
 	}
 	// As for an unconstrained template (invokeInstantiated).
 	for index, arg := range args {

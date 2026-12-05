@@ -999,11 +999,27 @@ point_hash: (v: Point): u64 = derive.hash
   lexicographically by field and ADTs by variant index then payload. The core
   prelude declares `Ordering` (`84-cmp.md`), so a program that imports any
   standard library package, or `import(std)`, has it in scope and must not
-  declare its own; a program that imports none declares it.
+  declare its own; a program that imports none declares it. The `Ordering`
+  of a request is the declaration its result names where the request is
+  written (section 3.4): the package's own, one that it imports by name, by
+  opening a package or through an alias (`a.Ordering`), or the library's.
+  The request is held to that declaration, a sum type of the three variants
+  without payloads whose own name is `Ordering`, and the derived function
+  returns it. What another package declares under the name, and how the
+  packages' paths sort, is nothing to the request: a package with an
+  `Ordering` of its own derives under it beside a root, or beside any
+  other package, that declares one too. A package may order one type under
+  two such declarations, by a request for each.
 - `derive.format` requires `(v: T, dst: [*]u8): Result[u32, TextError]`
   (the strings library's `TextError`) and renders `Point { x: -3, y: 42 }`
   or `Line(3)` into the caller's span through the library's text builder —
   bounds-checked writes, no allocation, decimal integers, `true`/`false`.
+  The function returns what the library's builder returns, so the
+  `TextError` its result names must be the library's: that of the text
+  `import(std)` splices, or that of the `strings` package, written through
+  the alias or imported by name. A request whose result names a `TextError`
+  that the program declares is rejected where it is written (`OAK-M0202`),
+  in the root, in a nested module and in a package alike.
 - `derive.reserved_zero` requires `(v: T): Bool` over a record and returns
   whether every field named `reserved` or `reserved_*` is zero — a
   fixed-width integer against its typed zero, a `Bool` as `false`, a fixed
@@ -1019,7 +1035,11 @@ point_hash: (v: Point): u64 = derive.hash
   derive a test-command sum type's tape generator, `TestCommand` packing, and
   range-checked decoder (`110-testing.md`, "Typed commands"); the type is the
   return type, the parameter, or `Option`'s argument respectively, and they
-  require `import(testing)` (and `import(std)` for `Option`).
+  require `import(testing)` (and `import(std)` for `Option`). The `Option`
+  of a decoder is the declaration its result names where the request is
+  written, as the `Ordering` of a comparison is, and the decoder returns
+  it: the library's, or one that the program declares or imports, in any
+  package.
 - Members may be fixed-width integers, `Bool`, declared records or ADTs, and
   concrete instantiations of generic ones (`Pair[u8]`, `Wrap[u16]`),
   recursively; helpers are generated once per type or instantiation, the
@@ -1055,7 +1075,11 @@ rule sees it as the type's own package, and a distinct position per node, so
 position-keyed records never alias. This is the same mechanism as tag-driven
 codec derivation (`71-codecs.md`), generalized: Haskell's `deriving` and
 Rust's `#[derive]` without a new syntax axis. Generated helper names carry
-the reserved `__`, so they cannot collide with user identifiers. A helper's
+the reserved `__`, so they cannot collide with user identifiers. The helper
+of a comparison and of a decoder writes the declaration its request's
+result names, so a type has one for each such declaration: the first keeps
+the name of the type's helper, and one for a second declaration takes that
+name and a number (`__derive_compare_Point__2`). A helper's
 own parameters and locals (`a`, `b`, `v`, `dst`, `h`, `ok`) are plain
 names, and a helper is a function of the package, where a parameter may
 not be spelled like a declaration in scope (`OAK-T1003`): one that the
@@ -1087,19 +1111,109 @@ words := import("example.com/hello/pair")[u32, 10]
 ```
 
 Each distinct argument list is a distinct package (identity
-`path@atom,atom`, section 7): its declarations are substituted copies, its
-imports resolve normally, and its exports are looked up like any other
-package's. Arguments are primitive types, integer constants, the importer's
-own declared types, or imported types, resolved as the importer would resolve
-them (`OAK-M0302` otherwise); the import must supply exactly the declared
-arity, a non-generic package takes none, and a generic package cannot be the
-root of a build (`OAK-M0305`). A declared parameter contract
-(`package pair[T: Keyed]`, naming a record shape or interface of the package)
-is checked **at the import site**: the argument must satisfy it
-(`OAK-M0303`), the same predicate generic functions use, before the instance
-body is checked as concrete code.
+`path@atom,atom`, section 7): its declarations are copies in which each
+parameter is replaced by its argument, its imports resolve normally, and
+its exports are looked up like any other package's. Arguments are primitive
+types, integer constants, the importer's own declared types, or imported
+types, resolved as the importer would resolve them (`OAK-M0302` otherwise);
+the import must supply exactly the declared arity, a non-generic package
+takes none, and a generic package cannot be the root of a build
+(`OAK-M0305`). A declared parameter contract (`package pair[T: Keyed]`,
+naming a record shape or interface of the package) is checked **at the
+import site**: the argument must satisfy it (`OAK-M0303`), the same
+predicate generic functions use, before the instance body is checked as
+concrete code.
 This is Oak's functor: monomorphized at import, with the package as the unit
 of parameterization and no runtime object.
+
+**What an argument is.** An argument is written in the importer, which may
+be any package: the root, a nested module, a package of the module or of
+another. It means what the importer's scope gives it:
+
+- a builtin type's name is the builtin, whatever the importer declares
+  under it, as it is wherever a type stands (`20-types.md` §11.0c);
+- a type the importer declares, in any of its files;
+- a type of another package: named with the import's alias (`geo.Point`),
+  bound by a selective or an open import, or declared by a module nested in
+  the importer. It is a reference to that package's member like any other
+  (sections 3.4 and 6.1): a name the package lacks is `OAK-M0105` and one it
+  keeps private `OAK-M0106`, at the argument. An alias, a selective name
+  and an open import are names of the whole package (section 3.3), so the
+  import that binds the name may stand below the import that takes it as
+  an argument, or in another file;
+- an application of a generic type (`Box[u8]`, `geo.Ring[u8, 8]`) and an
+  array type whose length is written as a number (`[4]u8`), of arguments
+  that are themselves arguments;
+- an integer constant, written as a number.
+
+A function, a binding, an interface, a tag schema, a named constant, a
+record shape written in place, a view and a span are no arguments
+(`OAK-M0302`), in every importer.
+
+A parameter declared with an integer kind is a **value parameter**
+(`N: u32`), and its argument is an integer constant of that kind. The
+kinds are those of a generic function's value parameter (`20-types.md`
+§11.0), and the argument is held to the kind where the import writes it,
+by the question a call of a generic function asks of a type argument and
+with its words (`OAK-T1501`, `literal 300 does not fit in type u8 (const
+parameter N)`); a kind that is none of them is a requirement the package
+does not declare (`OAK-T0101`), as it is for a function. In the instance
+the parameter is the number, as it is in a specialization of a function.
+
+**The instance is the package at those arguments.** What stands in the
+instance where a parameter stood is the argument as the importer meant it,
+and nothing in the instance reads it as another name. A member of the
+generic package, an alias it imports, a parameter, a local or a type
+parameter of one of its functions may be spelled like the argument's
+name, or like another parameter of the package: each is the package's own,
+and the argument is the importer's. The substitution is of all parameters
+at once. The package's own text names nothing of its importer (section
+3.4), at an argument as at any other: `Ow` written in the generic package
+is unbound also where the import says `[Ow]`. A name after a dot is a
+label, and a field, a variant or a method of the package under a
+parameter's spelling is not written over. A diagnostic about the body of
+an instance stands in the generic package's file, at the parameter; one
+about an argument stands at the argument, in the importer's file.
+
+Two imports are one instance exactly where they name one generic package
+at the same arguments, as resolved: `Ow` written in the package that
+declares it and `m.Ow` written by another importer are one argument. An
+application and an array type have atoms of their own (section 7), so
+`Box[u8]` and a type named `Box_u8` are two arguments.
+
+A method declared in a generic package on its parameter (`fn (r: T) m()`)
+is a method on the argument's type, which the instance does not declare:
+where the argument is a declared type it is refused by the rule of section
+6.5 (`OAK-M0114`). A module nested in a generic package is a package of
+each instance (section 3.5), and its text reads the parameters.
+
+**Not settled.** Four things about a generic package are not decided, and
+the compiler does the following until they are:
+
+- *A name the package binds under its parameter's spelling.* A generic
+  function may not bind its type parameter's name (`OAK-T1007`,
+  `20-types.md` §11.2); this section has no such rule. The spelling then
+  means what the text binds, as any name does (section 3.4): a member of
+  the package throughout the package; a parameter, a receiver and a type
+  parameter throughout their declaration; a local, a pattern's binder, a
+  quantifier's and a literal's parameters and a function declared in a
+  body where they are in scope. Where a type stands the name is a type,
+  so a value the body binds does not take it there. One form has no
+  reading the copy can keep: the parameter written as a callee (`T(x)`)
+  or as a type argument in brackets after a callee (`f[T](x)`) inside the
+  scope of a value the function binds under that spelling. It is refused
+  with the function's code (`OAK-T1007`), at the binder.
+- *A generic package that hands its parameter on*
+  (`inner := import("...")[T]` inside `package outer[T]`). A parameter is
+  none of the arguments listed above, and the import is refused
+  (`OAK-M0302`), in the file of the package that writes it.
+- *A member of a sealed import as an argument.* A type member of a sealed
+  import is the importer's fresh type (section 6.3), opaque for the
+  importer and for no other package. An argument named through a sealed
+  import is refused (`OAK-M0302`).
+- *`never` and `any` as arguments.* They are no arguments
+  (`OAK-M0302`), except beside a declaration of the importer under the
+  name, where they are the builtin, as every builtin type's name is.
 
 
 ### 6.8 Tag schemas are package members
@@ -1276,8 +1390,17 @@ function is written in.
 A generic package instance has identity `path@atom,atom` (arguments resolved
 to primitive names, constants, or internal type names). Import paths contain
 no `@` and atoms no `,`, so the identity decodes uniquely and mangles
-injectively like any package path. A sealed binding's fresh abstract type
-`h.Key` has internal name `mangle(importer@h, Key)`.
+injectively like any package path. One argument has one atom and two
+arguments two: a type of the root is its name and a type of any other
+package its internal name; an application of a generic type and an array
+type are written in the encoding of an instance's symbol
+(`__oak_spec__Box__u8__`, `20-types.md` §11.2), which keeps every boundary,
+where an underscore between the parts gave `Box[u8]` the atom of a type
+named `Box_u8` and the two imports one instance; an integer is the number
+the import writes. A diagnostic spells the atoms as the source does
+(`example.com/hello/pair@example.com/hello/geo.Point.make`). A sealed
+binding's fresh abstract type `h.Key` has internal name
+`mangle(importer@h, Key)`.
 
 ## 8. Diagnostics
 

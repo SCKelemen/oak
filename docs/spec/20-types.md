@@ -452,6 +452,48 @@ emitted `sizeof`/`offsetof` assertions). Template knowledge disambiguates
 applications from array syntax, so a const parameter cannot be the sole
 argument of an unknown name; `%` is the modulo operator these shapes want.
 
+**An argument is within the kind.** The argument of a value parameter is
+an integer literal whose value the parameter's kind holds, over the whole
+range of the kind: `N: u8` takes 0 to 255, and `N: u64` takes
+18446744073709551615, which `N: i64` does not. The bounds of `int`,
+`uint`, `ptr` and `uptr` are the target's (§11). This holds wherever the
+argument is given:
+
+- in a type application, in every position a type is written in (§11.0a);
+- at a call of a generic function, written (`sum[3](a)`) or inferred from
+  a length or from an instance (below);
+- where a generic function is named as a value and the type of its
+  position gives the argument (§11.2);
+- in the application of a generic refinement (§12.1).
+
+The argument that the import of a generic package gives a value parameter
+is that chapter's (`83-modules.md` §6.7).
+
+An argument outside the kind is an error where it is given (`OAK-T1501`,
+`Buf: literal 300 does not fit in type u8 (const parameter N)`; a
+refinement reports it as `OAK-T0602`): at the literal, or, where a generic
+declaration hands its own parameter on (`inner: Buf[M]`) and an instance
+gives `M` a value that `Buf` does not take, at the application in that
+declaration. The checker holds the rule through one judgment
+(`typechecker/value_arguments.go`), and nothing after the checker reads a
+kind. The argument is the number the program wrote, however it is written
+(`0x12C` is 300), and that number names the instance: `Tag[255]` and
+`Tag[0xFF]` are one type, and `Tag[18446744073709551615]` is another,
+named by its number. Before 2026-12-05 a type application and the name of
+a generic function as a value did not ask the kind (`Buf[N: u8]` applied
+as `Buf[300]` was a type of 300 bytes, and a function over `Buf[N]` read
+300 through its name), and a call asked it of the literal's low 64 bits
+read as signed, so that 18446744073709551615 was -1: a signed kind took
+it, `u64` refused it, and the instance was named with a minus sign, at
+which the C compiler stopped.
+
+**The values of a signed kind below zero are not settled.** An argument is
+a literal, and a literal is not negative: `Tag[-1]` is no type expression,
+and `count[-1]()` is no call of an instance. So a parameter declared
+`N: i8` takes 0 to 127 today. Nothing in this specification says whether a
+negative argument is meant to be written, and the checker gives it no
+meaning.
+
 **A const parameter on a sum type is not settled.** The paragraph above
 says what a record's const parameter is. Nothing in this specification says
 what `Slot[N: u32]: type = | Full: [N]u8 | Empty` declares or what `Slot[8]`
@@ -531,6 +573,10 @@ parameter and an integer literal for a value parameter (`Option[u32]`,
   these: `u8[4]` applies `u8` to a constant, and the array is `[4]u8`;
 - a type where a value parameter is declared, or a constant where a type
   parameter is declared (`Ring[u8, u8]`, `Ring[8, 8]`).
+
+A constant where a value parameter is declared is held to the parameter's
+kind as well (§11.0): `Ring[u8, 4294967296]` gives `N: u32` a value it
+does not hold, and is an error at the argument (`OAK-T1501`).
 
 Each is an error where the type is written (`OAK-T1004`,
 `15-diagnostics.md` §2), in every position a type can be written in: a
