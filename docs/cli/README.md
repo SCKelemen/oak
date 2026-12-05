@@ -211,8 +211,8 @@ Project a `protocol` declaration to TLA+ (and an optional TLC `.cfg`), or check
 a hand-written TLA+ module for conformance against the projection.
 
 ```sh
-oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak
-oak protocol --conform Name --against module.tla [--against-cfg module.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak
+oak protocol --tla Name [-o out.tla] [--cfg out.cfg] dir|file.oak
+oak protocol --conform Name --against module.tla [--against-cfg module.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] dir|file.oak
 ```
 
 | Flag | Description |

@@ -185,6 +185,11 @@ external solver binary:
   every `protocol` declaring invariants or liveness properties (`▶ Prove protocol`).
   Clicking a lens invokes `oak.proveTheorem` or `oak.proveFile` and updates the
   inline badge to `✓ decided (...)`, `✗ refuted: ...`, or `○ open: ...`.
+  A protocol's lens counts every invariant the package's program states over
+  it, wherever the theorem stands (another file, a test file, a nested module),
+  for a protocol at the top of the file and for one of a module nested in it.
+  Its reach is the file's own package: an invariant that an importer of the
+  package states is reported at that theorem, in the importer's file.
 - **Per-theorem caching**: verdicts are cached by a SHA-256 digest of non-theorem
   package declarations plus each standalone theorem's body, so editing one theorem
   re-proves only that theorem while sibling badges stay instant cache hits.
