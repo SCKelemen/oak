@@ -101,6 +101,34 @@ function that never names a global holds no loan of it
 `compiler/e2e_global_effects_shadowing_test.go`,
 `compiler/e2e_global_binding_effects_test.go`).
 
+What a call is a call of is the type checker's to say
+(`83-modules.md` §3.4), and the summary reads it there: a builtin reaches
+what the builtin reaches, a function of the program what its body does,
+a value in scope every global. The checked construction of a refinement,
+`Slot(v)` (`20-types.md` §12), is none of those. It runs its predicate
+and nothing else, so it reaches the globals the predicate names and calls
+what the predicate calls, and the summary reads the predicate
+(`borrowchecker/refinement_reach.go`): a builtin there that reaches
+nothing and the construction of another refinement are followed, and any
+other form leaves the construction a call of something unknown. The
+summary looked the callee's name up instead, among the functions of the
+program and then in a table of builtins that reach nothing, and a
+refinement is in neither: `y: u16 = u16(Slot(x))` while a view of a
+package array was live was refused, "owner table cannot be written while
+read-only views are active" (`OAK-B0103`), for a statement that writes
+nothing, and the same refinement declared under the name of a builtin was
+accepted, because the table took its construction for the builtin.
+
+A call of an instance of a generic function is a call of that function,
+and reaches what its body does. The checker recorded the call of an
+instance of a constrained function declared in a body as a call through
+a value (`83-modules.md` §3.4), which reaches every global and has no
+region contract: a call of such an instance that only reads an array of
+the package was refused while a view of the array is live
+(`OAK-B0103`), and a view the instance returns from the view it is
+handed had no owner (`OAK-B0109`), where the same function without the
+constraint, or at the package, is accepted.
+
 ## 2a. Alignment facts on views and spans
 
 **The base of a view or span is aligned for its elements.** A view or span
