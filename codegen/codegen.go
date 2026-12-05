@@ -291,6 +291,14 @@ type CodeGenerator struct {
 	// headerItem), and the parts of the prelude that belong to the object
 	// and not to its surface are left out.
 	headerItems bool
+	// writtenNames are the value names the unit writes as the program
+	// spelled them: variables (cVariable), fields and payload members
+	// (cMember). namesOffset is where the lines that hold each of them to
+	// the headers of the unit are spliced: after the last header and
+	// before the first line that comes from the program
+	// (codegen/name_stops.go).
+	writtenNames map[string]struct{}
+	namesOffset  int
 }
 
 // localContainer classifies a local binding for element-access lowering.
@@ -376,6 +384,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.fieldAccessors = make(map[string]*ast.FieldAccessorExpression)
 	cg.globalErrors = nil
 	cg.bitsGatesEmitted = false
+	cg.writtenNames = nil
 	// A function declared inside a body is a function of the unit from
 	// here on (codegen/local_functions.go).
 	program = cg.withLocalFunctions(program)
@@ -505,6 +514,9 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.emitIntrinsicHelpers(program)
 	cg.emitArgvHelper(program)
 	cg.emitSimdSupport(program)
+	// The last header of a unit without atomic cells has been included;
+	// emitAtomicGlobals moves the mark behind <stdatomic.h>.
+	cg.namesOffset = cg.output.Len()
 	cg.emitAtomicGlobals(program)
 
 	// Container typedefs (and their bounds-checked index helpers) must
@@ -592,8 +604,12 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 		}
 		output = output[:sliceHelperOffset] + helpers.String() + output[sliceHelperOffset:]
 	}
-	if cg.neverCarrierNamed && !cg.neverCarrierWritten && cg.neverCarrierOffset > 0 {
+	if stops := cg.nameStops(); stops != "" {
 		// Before both splices above, so that neither moves it.
+		output = output[:cg.namesOffset] + stops + output[cg.namesOffset:]
+	}
+	if cg.neverCarrierNamed && !cg.neverCarrierWritten && cg.neverCarrierOffset > 0 {
+		// Before the three splices above, so that none moves it.
 		output = output[:cg.neverCarrierOffset] + neverCarrierTypedef + output[cg.neverCarrierOffset:]
 	}
 	if len(cg.globalErrors) > 0 {
@@ -1207,7 +1223,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		cg.indentLevel++
 		for _, variant := range adt.Variants {
 			if variant.Payload != nil && !unitVariantPayload(variant) {
-				cg.write(fmt.Sprintf("    %s;\n", cg.payloadDeclaration(variant.Payload, cIdent(variant.Name.Value))))
+				cg.write(fmt.Sprintf("    %s;\n", cg.payloadDeclaration(variant.Payload, cg.cMember(variant.Name.Value))))
 			}
 		}
 		cg.indentLevel--
@@ -1359,7 +1375,7 @@ func (cg *CodeGenerator) emitADTEquality(typeName, cName string, tc *typechecker
 			continue
 		}
 		cases = append(cases, fmt.Sprintf("    case %s: return %s;\n", variantTag(cName, variant.Name),
-			cg.equalityTerm(variant.Payload, "a.payload."+cIdent(variant.Name), "b.payload."+cIdent(variant.Name))))
+			cg.equalityTerm(variant.Payload, "a.payload."+cg.cMember(variant.Name), "b.payload."+cg.cMember(variant.Name))))
 	}
 	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
 	cg.write("  if ( a.tag != b.tag ) { return oak_Bool_False; }\n")
@@ -1402,7 +1418,7 @@ func (cg *CodeGenerator) emitRecordEquality(typeName, cName string, tc *typechec
 	// an owned array field is emitted where it is first asked for.
 	terms := make([]string, 0, len(order))
 	for _, field := range order {
-		terms = append(terms, cg.equalityTerm(fields[field], "a."+cIdent(field), "b."+cIdent(field)))
+		terms = append(terms, cg.equalityTerm(fields[field], "a."+cg.cMember(field), "b."+cg.cMember(field)))
 	}
 	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
 	for _, term := range terms {
@@ -1460,7 +1476,7 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	}
 	cg.write(fmt.Sprintf("  res.tag = %s;\n", variantTag(typeName, variantName)))
 	if variant.Payload != nil {
-		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", cIdent(variantName)))
+		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", cg.cMember(variantName)))
 	}
 	cg.write("  return res;\n")
 
@@ -1993,7 +2009,7 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 				} else {
 					cg.write(fmt.Sprintf("%s%s = ", declare, binder))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cg.cMember(variantName)))
 				}
 			}
 			if after {
@@ -2079,20 +2095,33 @@ func (cg *CodeGenerator) endVoidArm() {
 // pattern is an error, since guarding on the tag alone took the arm for
 // every payload.
 func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) {
-	path := ".payload." + cIdent(pattern.Variant.Value)
-	if !cg.emitPayloadGuardAt(adt, pattern, scrutinee, path, tc) {
+	if !cg.emitPayloadGuardAt(adt, pattern, scrutinee, []string{pattern.Variant.Value}, tc) {
 		cg.refuseNestedPayload(arm, pattern)
 	}
 }
 
+// payloadPath spells the payload a guard reads under its scrutinee, one
+// member for each variant on the way down: `.payload.Some.payload.Ok`. It
+// is asked for where the path is written, since the members it names are
+// then names the unit writes (cMember).
+func (cg *CodeGenerator) payloadPath(variants []string) string {
+	var path strings.Builder
+	for _, variant := range variants {
+		path.WriteString(".payload.")
+		path.WriteString(cg.cMember(variant))
+	}
+	return path.String()
+}
+
 // emitPayloadGuardAt adds a variant pattern's payload tests to the guard,
-// with scrutinee+path spelling the payload: a literal is compared there, and
+// with the scrutinee and the payloads of variants spelling the payload
+// (payloadPath): a literal is compared there, and
 // a nested variant tests its own tag and then its payload, recursively
 // (`.Some(.Some(true))` tests both tags and the Bool). Testing the outer tag
 // alone ran the arm for every inner value. It reports false, emitting
 // nothing more, for a payload the guard cannot express: a binding under a
 // nested variant.
-func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, path string, tc *typechecker.TypeChecker) bool {
+func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, variants []string, tc *typechecker.TypeChecker) bool {
 	switch payload := pattern.Payload.(type) {
 	case nil, *ast.BindingPattern, *ast.WildcardPattern:
 		return true
@@ -2100,7 +2129,7 @@ func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.Varia
 		cg.output.WriteString(" && ")
 		cg.emitLiteralPatternTestWith(func() {
 			cg.emitExpressionFragment(scrutinee, tc)
-			cg.output.WriteString(path)
+			cg.output.WriteString(cg.payloadPath(variants))
 		}, payload.Value, tc)
 		return true
 	case *ast.VariantPattern:
@@ -2114,8 +2143,8 @@ func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.Varia
 		}
 		cg.output.WriteString(" && ")
 		cg.emitExpressionFragment(scrutinee, tc)
-		cg.output.WriteString(fmt.Sprintf("%s.tag == %s", path, variantTag(inner, payload.Variant.Value)))
-		return cg.emitPayloadGuardAt(innerADT, payload, scrutinee, path+".payload."+cIdent(payload.Variant.Value), tc)
+		cg.output.WriteString(fmt.Sprintf("%s.tag == %s", cg.payloadPath(variants), variantTag(inner, payload.Variant.Value)))
+		return cg.emitPayloadGuardAt(innerADT, payload, scrutinee, append(variants[:len(variants):len(variants)], payload.Variant.Value), tc)
 	}
 	return false
 }
@@ -2442,7 +2471,7 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 				} else {
 					cg.write(fmt.Sprintf("    %s = ", binder))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cg.cMember(variantName)))
 				}
 			}
 			cg.indentLevel++
@@ -3179,7 +3208,7 @@ func (cg *CodeGenerator) emitLayoutBuiltin(ident *ast.Identifier, e *ast.Invocat
 		case "align_of":
 			cg.output.WriteString(fmt.Sprintf("((u32)_Alignof(%s))", typeName))
 		case "offset_of":
-			cg.output.WriteString(fmt.Sprintf("((u32)offsetof(%s, %s))", typeName, cIdent(query.Field)))
+			cg.output.WriteString(fmt.Sprintf("((u32)offsetof(%s, %s))", typeName, cg.cMember(query.Field)))
 		}
 		return true
 	}
@@ -3762,7 +3791,7 @@ func (cg *CodeGenerator) emitFieldAccessorHelpers() {
 			cg.parseTypeExpression(fieldType),
 			cg.fieldAccessorCName(accessor.ResolvedRecord, accessor.Field.Value),
 			cg.cTypeName(accessor.ResolvedRecord),
-			cIdent(accessor.Field.Value)))
+			cg.cMember(accessor.Field.Value)))
 	}
 	cg.write("\n")
 }
@@ -5375,7 +5404,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		if e.Dot {
 			cg.emitExpressionFragment(e.Left, tc)
 			if ident, ok := e.Index.(*ast.Identifier); ok {
-				cg.output.WriteString(fmt.Sprintf(".%s", cIdent(ident.Value)))
+				cg.output.WriteString(fmt.Sprintf(".%s", cg.cMember(ident.Value)))
 			} else {
 				cg.output.WriteString(".OAK_UNSUPPORTED_FIELD")
 			}
@@ -5563,7 +5592,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString("( ")
 			cg.emitExpressionFragment(e.Arguments[0], tc)
 			cg.output.WriteString(" ).")
-			cg.output.WriteString(cIdent(accessor.Field.Value))
+			cg.output.WriteString(cg.cMember(accessor.Field.Value))
 			return
 		}
 		if cg.emitAtomicInvocation(e, tc) {
@@ -5918,7 +5947,7 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 					if unit {
 						cg.write(fmt.Sprintf("      u8 %s = 0;\n", payloadName))
 					} else {
-						cg.write(fmt.Sprintf("      %s = scrutinee.payload.%s;\n", binder, cIdent(variantName)))
+						cg.write(fmt.Sprintf("      %s = scrutinee.payload.%s;\n", binder, cg.cMember(variantName)))
 					}
 				} else {
 					// Payload is not a binding - this shouldn't happen in valid code
@@ -6848,7 +6877,7 @@ func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.Typ
 		if e.Dot {
 			cg.emitLvaluePath(e.Left, tc)
 			if ident, ok := e.Index.(*ast.Identifier); ok {
-				cg.output.WriteString(fmt.Sprintf(".%s", cIdent(ident.Value)))
+				cg.output.WriteString(fmt.Sprintf(".%s", cg.cMember(ident.Value)))
 			} else {
 				cg.output.WriteString(".OAK_UNSUPPORTED_FIELD")
 			}
@@ -6936,7 +6965,7 @@ func (cg *CodeGenerator) emitIndexAssignment(stmt *ast.IndexAssignmentStatement,
 		cg.write("  ")
 		cg.emitLvaluePath(left, tc)
 		if fieldIdent, isIdent := index.(*ast.Identifier); isIdent {
-			cg.output.WriteString(fmt.Sprintf(".%s = ", cIdent(fieldIdent.Value)))
+			cg.output.WriteString(fmt.Sprintf(".%s = ", cg.cMember(fieldIdent.Value)))
 		} else {
 			cg.output.WriteString(".OAK_UNSUPPORTED_FIELD = ")
 		}
@@ -7388,7 +7417,7 @@ func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechec
 		if !first {
 			cg.output.WriteString(", ")
 		}
-		cg.output.WriteString(fmt.Sprintf(".%s = ", cIdent(field.Name)))
+		cg.output.WriteString(fmt.Sprintf(".%s = ", cg.cMember(field.Name)))
 		cg.emitExpressionFragment(field.Value, tc)
 		first = false
 	}
@@ -7820,7 +7849,7 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 	}
 	symbol := "step.tag"
 	if l.ByteSymbol {
-		symbol = fmt.Sprintf("step.payload.%s", cIdent(l.StepName))
+		symbol = fmt.Sprintf("step.payload.%s", cg.cMember(l.StepName))
 	}
 	if l.Bases != nil {
 		// The symbol is the step's base plus its payload's class. Every
@@ -7836,7 +7865,7 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 			if classes == nil {
 				continue
 			}
-			cg.write(fmt.Sprintf("  payload = step.tag == %du ? (u32)step.payload.%s : payload;\n", i, cIdent(l.ClassVariant[i])))
+			cg.write(fmt.Sprintf("  payload = step.tag == %du ? (u32)step.payload.%s : payload;\n", i, cg.cMember(l.ClassVariant[i])))
 		}
 		classes := classTableName(tableName)
 		cg.write(fmt.Sprintf("  u32 sym = %s_bases[ step.tag ] + (u32)%s[ %s_offsets[ step.tag ] + payload ];\n", classes, classes, classes))

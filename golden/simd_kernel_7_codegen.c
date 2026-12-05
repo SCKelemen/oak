@@ -624,6 +624,22 @@ static inline u32 oak_arm64_uaddlv_u8x16( u8x16 x ) {
 #endif
 }
 
+/* names of the program (docs/spec/90-backend.md, "C identifier mangling"): this
+   file writes each of them as the program spelled it, so none may be a macro
+   of a header included above. A C compiler that stops at a line below, at an
+   array of negative size, has found one that is: the name wants another
+   spelling in the Oak source. GCC and Clang fold the comparison. */
+#if defined(__clang__) || defined(__GNUC__)
+#define OAK_NAME_(...) #__VA_ARGS__
+#define OAK_NAME_IS_FREE(name) typedef char oak_name_is_free_##name[ __builtin_strcmp(OAK_NAME_(name), #name) == 0 ? 1 : -1 ]
+OAK_NAME_IS_FREE(chunk);
+OAK_NAME_IS_FREE(hits);
+OAK_NAME_IS_FREE(needle);
+OAK_NAME_IS_FREE(out);
+OAK_NAME_IS_FREE(s);
+OAK_NAME_IS_FREE(v);
+#endif
+
 typedef struct oak_arr_u8_16 { u8 v[ 16 ]; } oak_arr_u8_16;
 
 /* forward declarations; OAK_PRIVATE marks a function nothing outside this

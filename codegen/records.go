@@ -306,10 +306,10 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 			memberAlign = fmt.Sprintf(" __attribute__((aligned(%d)))", field.Align)
 		}
 		if fn, isFn := field.Value.(*ast.FunctionTypeExpression); isFn {
-			cg.write(fmt.Sprintf("  %s%s;\n", cg.cFunctionPointer(fn, cIdent(field.Name)), memberAlign))
+			cg.write(fmt.Sprintf("  %s%s;\n", cg.cFunctionPointer(fn, cg.cMember(field.Name)), memberAlign))
 			continue
 		}
-		cg.write(fmt.Sprintf("  %s %s%s;\n", fieldTypes[i], cIdent(field.Name), memberAlign))
+		cg.write(fmt.Sprintf("  %s %s%s;\n", fieldTypes[i], cg.cMember(field.Name), memberAlign))
 	}
 	// GNU attribute syntax (GCC/Clang, the recorded C targets): the layout
 	// attributes sit between the member list and the typedef name.
@@ -339,14 +339,14 @@ func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.Recor
 		// by the C compiler: the struct is exactly the sum of its members.
 		members := make([]string, 0, len(recordLit.FieldOrder))
 		for _, field := range recordLit.FieldOrder {
-			members = append(members, fmt.Sprintf("sizeof(((%s *)0)->%s)", cName, cIdent(field.Name)))
+			members = append(members, fmt.Sprintf("sizeof(((%s *)0)->%s)", cName, cg.cMember(field.Name)))
 		}
 		cg.write(fmt.Sprintf("typedef char oak_layout_dense_%s[ (sizeof(%s) == (%s)) ? 1 : -1 ];\n",
 			recordPart, cName, strings.Join(members, " + ")))
 	}
 	for _, placed := range layout.Fields {
 		cg.write(fmt.Sprintf("typedef char oak_layout_off_%s_%s[ (offsetof(%s, %s) == %du) ? 1 : -1 ];\n",
-			recordPart, cIdent(placed.Name), cName, cIdent(placed.Name), placed.Offset))
+			recordPart, cIdent(placed.Name), cName, cg.cMember(placed.Name), placed.Offset))
 	}
 	cg.write("\n")
 	cg.defined(cName)

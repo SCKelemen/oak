@@ -338,7 +338,7 @@ func (cg *CodeGenerator) emitFileScopeInitializer(expr ast.Expression, tc *typec
 			if i > 0 {
 				cg.output.WriteString(", ")
 			}
-			cg.output.WriteString(fmt.Sprintf(".%s = ", cIdent(field.Name)))
+			cg.output.WriteString(fmt.Sprintf(".%s = ", cg.cMember(field.Name)))
 			cg.emitFileScopeInitializer(field.Value, tc)
 		}
 		cg.output.WriteString(" }")

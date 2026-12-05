@@ -265,6 +265,9 @@ func (cg *CodeGenerator) emitAtomicGlobals(program *ast.Program) {
 	cg.write("#include <stdatomic.h>\n\n")
 	cg.write(atomicOrderMacros)
 	cg.atomicsIncluded = true
+	// <stdatomic.h> is the last header of the unit, and the cells below
+	// are its first lines from the program (codegen/name_stops.go).
+	cg.namesOffset = cg.output.Len()
 
 	emitted := false
 	for _, stmt := range program.Statements {

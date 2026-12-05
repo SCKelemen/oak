@@ -239,6 +239,8 @@ var emitterSymbols = names(`
 // emitterFamilies are the prefixes under oak_ whose every name is the
 // emitter's: names it derives from a declaration (oak_layout_off_Point_x,
 // oak_tramp_ping_pong, oak_const_CLOCK_MONOTONIC, oak_extern_puts), from
+// a value name it writes as the program spelled it
+// (oak_name_is_free_total, codegen/name_stops.go), from
 // a C type name, which itself starts with oak_ (oak_eq_oak_Point,
 // oak_refine_oak_Small), or for the host boundary (oak_host_write).
 // A family is as narrow as its generator allows, so that a name the
@@ -246,8 +248,8 @@ var emitterSymbols = names(`
 var emitterFamilies = strings.Fields(`
 	atomic_lock_free_ byte_pack_le_ const_ eq_oak_ extern_ field_oak_ host_
 	layout_align_ layout_dense_ layout_models_disagree_ layout_off_
-	layout_size_ record_oak_ refine_oak_ static_assert_ test_host_
-	time_native_ tramp_ union_layout_`)
+	layout_size_ name_is_free_ record_oak_ refine_oak_ static_assert_
+	test_host_ time_native_ tramp_ union_layout_`)
 
 // arithmeticStems are the total-arithmetic helper families of the prelude
 // (oak_add_u8, oak_shl_u32, oak_pun_i16): a stem, an underscore, an
@@ -453,6 +455,16 @@ func readsAsEscape(text string) bool {
 // cIdent is not the variable its uses name in a unit that escapes the
 // name, and they would read the top-level binding instead.
 func cIdent(name string) string {
+	spelled, _ := valueSpelling(name)
+	return spelled
+}
+
+// valueSpelling is cIdent's mapping, and says whether the spelling it
+// gives is a name of the program written as the program spelled it: not
+// escaped, and not one of the compiler's own, which no program can write.
+// Such a spelling means in the C what the headers of the unit make of it,
+// which is what the lines of nameStops ask about.
+func valueSpelling(name string) (spelled string, asWritten bool) {
 	// A binding of function type declared under a builtin's name is
 	// compiled under an internal spelling (ast.BuiltinShadowName); in C it
 	// is the value the program named.
@@ -467,11 +479,14 @@ func cIdent(name string) string {
 	// A name the spelling changed is held to the reserved spellings like
 	// any other, whoever made it up: the spelling of a name that begins
 	// with a character outside ASCII begins with an underscore.
-	spelled := cSpelling(name)
-	if (spelled == name && compilerName(name)) || !reservedValue(spelled) {
-		return spelled
+	spelled = cSpelling(name)
+	if spelled == name && compilerName(name) {
+		return spelled, false
 	}
-	return valueEscape + spelled
+	if !reservedValue(spelled) {
+		return spelled, true
+	}
+	return valueEscape + spelled, false
 }
 
 // valueEscape and symbolEscape are the two escape prefixes. The symbol
@@ -779,7 +794,32 @@ func (cg *CodeGenerator) cVariable(name string) string {
 	if cg.libraryGlobals[name] {
 		return valueEscape + name
 	}
-	return cIdent(name)
+	spelled, asWritten := valueSpelling(name)
+	if asWritten {
+		cg.nameWritten(spelled)
+	}
+	return spelled
+}
+
+// cMember is the C spelling of a record field or of a payload member
+// where it stands as an identifier of its own: in the declaration of the
+// member, after a `.`, in a designated initializer, as the operand of
+// `offsetof`. It is cIdent's, and the unit remembers a spelling that is
+// not escaped (nameStops). A member that is a part of a longer name (the
+// field in oak_layout_off_<T>_<field>) is spelled by cIdent and is not
+// remembered: no macro reaches a part of an identifier.
+//
+// A member is remembered where a variable of the compiler's own is not,
+// because the front end does not hold the name of a variant to the rule
+// that keeps `__` out of an identifier (docs/spec/83-modules.md section
+// 7): a variant `__APPLE__` is a name of the program, and its payload
+// member is written as it is spelled.
+func (cg *CodeGenerator) cMember(name string) string {
+	spelled := cIdent(name)
+	if spelled != "" && !strings.HasPrefix(spelled, valueEscape) && (spelled[0] < '0' || spelled[0] > '9') {
+		cg.nameWritten(spelled)
+	}
+	return spelled
 }
 
 // prepareNames settles, before anything is emitted, the two spellings that
