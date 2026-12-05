@@ -334,7 +334,9 @@ func oakSolverCCReport(driver string) (string, error) {
 	if report, ok := oakSolverCCReports.Load(question); ok {
 		return report.(string), nil
 	}
-	out, err := exec.Command(driver, "--version").Output()
+	// The driver is a child of the command while it answers, as it is
+	// while it compiles: it ends with the command (internal/childproc).
+	out, err := childproc.Output(exec.Command(driver, "--version"))
 	if err != nil {
 		return "", fmt.Errorf("%s --version: %w", driver, err)
 	}

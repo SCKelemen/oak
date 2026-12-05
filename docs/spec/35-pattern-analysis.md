@@ -159,6 +159,8 @@ An arm that is ruled out is still an expression of the program, and every lane w
 
 The later analyses read such an arm as they read any other: the borrow rules, the effect rows and the discipline hold in it.
 
+A match whose arms are all ruled out has no arm that counts, and its type is `never`, the empty join: its scrutinee has a type no value has. Where a position types it, each arm is held to that type and the match stands there as any value of type `never` does (`20-types.md` §3). Where none does, each arm is checked alone, and a binding of the match is a binding of type `never` (`20-types.md` §3.2): `x := e ? .A(j) => j + k` with `e: Only[Bool]` and `Only[T]: type = | A: u32 => Only[u32]`. Every lane builds both as code that cannot be reached (`90-backend.md` §5d): the arms are written for what they do, and nothing is stored in a binding of type `never`. Until 2026-12-04 the binding stopped the C compiler in a program that names `never` nowhere, and the match in an argument, a field, an element, a payload or a store stopped the code generator (requests note, D69).
+
 One arm is left to another reading. In an instance of a generic function, the arm for a variant that the instance's indices exclude (`30-adts-patterns.md` §9.1) is the arm of another instance: the template writes it for the instance that has the variant, and its body is typed by that variant's result. In
 
 ```oak
@@ -211,7 +213,7 @@ OAK-T0203  refinement-impossible/unreachable match arm
 
 `OAK-T0201` is an error.
 
-`OAK-T0202` and `OAK-T0203` are warnings tagged as unnecessary code and should provide source-level reasons/help.
+`OAK-T0202` and `OAK-T0203` are warnings tagged as unnecessary code and should provide source-level reasons/help. Neither is issued for an arm of the match that a `try` is lowered to (`10-syntax.md` §2d): the arm is the lowering's, and the program has none to remove.
 
 Machine-readable diagnostic data for `OAK-T0201` should carry the generated counterexample patterns so LSP/editor tooling does not need to parse prose.
 

@@ -23,7 +23,7 @@ func NewCommand() *clix.Command {
 	var stdio bool
 	var clientProcessID string
 	cmd.Flags.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: "stdio", Usage: "serve over stdin and stdout (the only transport; accepted for language clients)"}, Value: &stdio})
-	cmd.Flags.StringVar(clix.StringVarOptions{FlagOptions: clix.FlagOptions{Name: "clientProcessId", Usage: "the editor's process id (accepted for language clients; unused)"}, Value: &clientProcessID})
+	cmd.Flags.StringVar(clix.StringVarOptions{FlagOptions: clix.FlagOptions{Name: "clientProcessId", Usage: "<pid> the editor's process id (accepted for language clients; unused)"}, Value: &clientProcessID})
 	cmd.Run = func(ctx *clix.Context) error {
 		if err := server.ServeStdio(); err != nil {
 			return fmt.Errorf("oak lsp: %w", err)

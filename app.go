@@ -34,6 +34,7 @@ import (
 	"github.com/SCKelemen/oak/internal/listcmd"
 	"github.com/SCKelemen/oak/internal/lspcmd"
 	"github.com/SCKelemen/oak/internal/modcmd"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/internal/protocolcmd"
 	"github.com/SCKelemen/oak/internal/replcmd"
@@ -82,13 +83,16 @@ func newApp(opts ...clix.AppOption) *clix.App {
 	} {
 		root.AddCommand(cmd)
 	}
-	// build, run, install, prove and test start other programs (the C
-	// compiler, the program, the solver, the test program and its workers)
-	// and can be abandoned wherever they are: a signal ends them and
-	// everything they started (docs/spec/115-tooling.md section 1,
-	// "Signals"; internal/childproc). A signal that came before this point
-	// has canceled the context, and the command does not begin.
-	for _, name := range []string{"build", "run", "install", "prove", "test"} {
+	// build, run, install, prove, test and protocol start other programs
+	// (the C compiler, the program, the solver, the test program and its
+	// workers, Java and TLC) and can be abandoned wherever they are: a
+	// signal ends them and everything they started
+	// (docs/spec/115-tooling.md section 1, "Signals"; internal/childproc).
+	// A signal that came before this point has canceled the context, and
+	// the command does not begin. A SIGINT or a SIGHUP the process was
+	// started ignoring is none of them: the supervisor does not take it,
+	// and nothing has noted it (main.go).
+	for _, name := range []string{"build", "run", "install", "prove", "test", "protocol"} {
 		cmd := root.ResolvePath([]string{name})
 		run := cmd.Run
 		cmd.Run = func(ctx *clix.Context) error {
@@ -156,11 +160,17 @@ const exitCodesTopic = `oak exits with one of these statuses:
   130  Interrupted with Ctrl-C (SIGINT).
   143  Terminated by SIGTERM.
 
-On one of these signals oak build, oak run, oak install, oak prove and oak
-test end the programs they started (the C compiler, the program, the
-solver, the test program and its workers) and remove their temporary files
-before they exit. A replay file that oak test recorded for a failing test,
-and the state of a campaign, are results and stay.
+On one of these signals oak build, oak run, oak install, oak prove, oak
+test and oak protocol end the programs they started (the C compiler, the
+program, the solver, the test program and its workers, Java and TLC) and
+remove their temporary files before they exit. A replay file that oak test
+recorded for a failing test, and the state of a campaign, are results and
+stay.
+
+A SIGINT or a SIGHUP that oak was started ignoring stays ignored: for a
+command that a shell script runs in the background, and for one run under
+nohup. The command goes on, and so do the programs it started. SIGTERM
+ends a command whatever it was started with.
 
 oak run exits with the status of the program it ran. When a signal ended
 the program, that is 128 plus the signal's number (133 for SIGTRAP, a
@@ -183,12 +193,20 @@ func compileFile(stdout, stderr io.Writer, filename string) int {
 		fmt.Fprintf(stderr, "oak: %v\n", err)
 		return 1
 	}
-	output, err := file.EmitC().Get()
+	// What the file's package reads holds the name of the C beside it
+	// (internal/outpath): `file.c` may be a link to a source.
+	read := &outpath.Inputs{}
+	read.Add(outpath.Source, filename)
+	output, err := file.WithInputObserver(readInto(read)).EmitC().Get()
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
 	outputFile := strings.TrimSuffix(filename, ".oak") + ".c"
+	if err := read.Check(outpath.Default(outputFile)); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if err := os.WriteFile(outputFile, []byte(output), 0o644); err != nil {
 		fmt.Fprintf(stderr, "oak: %v\n", err)
 		return 1

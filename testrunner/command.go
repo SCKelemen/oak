@@ -43,37 +43,37 @@ func NewCommand() *clix.Command {
 		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Default: def, Value: value})
 	}
 	fs.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "cc", Usage: "C compiler executable for the host's test harness (env OAK_CC; default cc)", EnvVar: "OAK_CC"},
+		FlagOptions: clix.FlagOptions{Name: "cc", Usage: "<program> C compiler executable for the host's test harness (env OAK_CC; default cc)", EnvVar: "OAK_CC"},
 		Default:     defaults.CC,
 		Value:       &cfg.CC,
 	})
 	cliapp.ProfileFlag(fs, &cfg.Profile)
 	cliapp.TargetFlag(fs, &cfg.Target, "build target os/arch (default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a); a foreign target is built, not run")
 	cliapp.CPUFlag(fs, &cfg.CPU)
-	str(&cfg.Adapter, "adapter", "trusted deterministic native adapter manifest (also required for replay)")
-	integer(&cfg.Runs, "runs", defaults.Runs, "accepted generated cases per property/simulation/fuzz campaign")
-	integer(&cfg.MaxBytes, "max-bytes", defaults.MaxBytes, "maximum input/choice-tape bytes (0..1048576)")
+	str(&cfg.Adapter, "adapter", "<file> trusted deterministic native adapter manifest (also required for replay)")
+	integer(&cfg.Runs, "runs", defaults.Runs, "<n> accepted generated cases per property/simulation/fuzz campaign")
+	integer(&cfg.MaxBytes, "max-bytes", defaults.MaxBytes, "<n> maximum input/choice-tape bytes (0..1048576)")
 	fs.Var(clix.VarOptions{
-		FlagOptions: clix.FlagOptions{Name: "seed", Usage: fmt.Sprintf("reproducible root seed (default %d)", defaults.Seed)},
+		FlagOptions: clix.FlagOptions{Name: "seed", Usage: fmt.Sprintf("<n> reproducible root seed (default %d)", defaults.Seed)},
 		Default:     strconv.FormatUint(defaults.Seed, 10),
 		Value:       &seedValue{value: &cfg.Seed},
 	})
-	integer(&cfg.Shrink, "shrink", defaults.Shrink, "maximum minimization executions; 0 disables")
-	integer(&cfg.MaxDiscards, "max-discards", defaults.MaxDiscards, "maximum rejected generated cases")
-	duration(&cfg.Timeout, "timeout", defaults.Timeout, "per-case process timeout")
-	integer(&cfg.TimeoutRetries, "timeout-retries", defaults.TimeoutRetries, "re-executions, alone, of a case that reached --timeout with almost no processor time used, before it is reported as a timeout (0..16); 0 reports every timeout at once")
-	duration(&cfg.BuildTimeout, "build-timeout", defaults.BuildTimeout, "per-package C compiler timeout")
-	duration(&cfg.ShrinkTimeout, "shrink-timeout", defaults.ShrinkTimeout, "minimization time budget (plus at most one case timeout)")
-	str(&cfg.Run, "run", "test name regular expression")
-	str(&cfg.EmitFuzz, "emit-fuzz-harness", "export one --fuzz target as a libFuzzer C harness (new file)")
-	str(&cfg.Fuzz, "fuzz", "fuzz target regular expression; enables mutation")
-	str(&cfg.Sim, "sim", "simulation name regular expression")
-	str(&cfg.Replay, "replay", "replay one saved artifact against its exact build")
-	str(&cfg.Cover, "cover", "required class sample counts, e.g. 10:5,20:1 (per selected generated test)")
-	integer(&cfg.Workers, "workers", defaults.Workers, "concurrent case executions (1..64); results are identical for every value")
-	integer(&cfg.Preemptions, "preemptions", defaults.Preemptions, "concurrent tests: how many times an execution may switch away from a thread that could continue (0..16)")
-	integer(&cfg.StaleReads, "stale-reads", defaults.StaleReads, "concurrent tests: how many loads of an execution may read a store older than the latest one (0..16); 0 explores sequentially consistent interleavings only")
-	str(&cfg.Campaign, "campaign", "directory of resumable campaign state per test; rerun with a larger --runs to continue")
+	integer(&cfg.Shrink, "shrink", defaults.Shrink, "<n> maximum minimization executions; 0 disables")
+	integer(&cfg.MaxDiscards, "max-discards", defaults.MaxDiscards, "<n> maximum rejected generated cases")
+	duration(&cfg.Timeout, "timeout", defaults.Timeout, "<duration> per-case process timeout")
+	integer(&cfg.TimeoutRetries, "timeout-retries", defaults.TimeoutRetries, "<n> re-executions, alone, of a case that reached --timeout with almost no processor time used, before it is reported as a timeout (0..16); 0 reports every timeout at once")
+	duration(&cfg.BuildTimeout, "build-timeout", defaults.BuildTimeout, "<duration> per-package C compiler timeout")
+	duration(&cfg.ShrinkTimeout, "shrink-timeout", defaults.ShrinkTimeout, "<duration> minimization time budget (plus at most one case timeout)")
+	str(&cfg.Run, "run", "<regexp> test name regular expression")
+	str(&cfg.EmitFuzz, "emit-fuzz-harness", "<file> export one --fuzz target as a libFuzzer C harness (new file)")
+	str(&cfg.Fuzz, "fuzz", "<regexp> fuzz target regular expression; enables mutation")
+	str(&cfg.Sim, "sim", "<regexp> simulation name regular expression")
+	str(&cfg.Replay, "replay", "<file> replay one saved artifact against its exact build")
+	str(&cfg.Cover, "cover", "<counts> required class sample counts, e.g. 10:5,20:1 (per selected generated test)")
+	integer(&cfg.Workers, "workers", defaults.Workers, "<n> concurrent case executions (1..64); results are identical for every value")
+	integer(&cfg.Preemptions, "preemptions", defaults.Preemptions, "<n> concurrent tests: how many times an execution may switch away from a thread that could continue (0..16)")
+	integer(&cfg.StaleReads, "stale-reads", defaults.StaleReads, "<n> concurrent tests: how many loads of an execution may read a store older than the latest one (0..16); 0 explores sequentially consistent interleavings only")
+	str(&cfg.Campaign, "campaign", "<dir> directory of resumable campaign state per test; rerun with a larger --runs to continue")
 	boolean(&cfg.JSON, "json", false, "emit one JSON result per test")
 	boolean(&cfg.List, "list", false, "list matching tests, and the theorems of the test files, without compilation")
 	// -v, as in go test. Before the command name -v is the global

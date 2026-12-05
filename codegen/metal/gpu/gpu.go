@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -34,6 +35,9 @@ var (
 	once        sync.Once
 	runnerPath  string
 	unavailable string
+	// language is the language version the runner's probe said its
+	// framework compiles at, and "" where the probe said none.
+	language string
 )
 
 // Available reports why kernels cannot run on this machine's device, or ""
@@ -78,18 +82,66 @@ func build() {
 			unavailable = fmt.Sprintf("cannot write the runner source: %v", err)
 			return
 		}
+		// The compiler and the runner below are children of the command
+		// that asks for them, started through internal/childproc: they
+		// end with it (docs/spec/115-tooling.md section 1, "Signals").
 		cmd := exec.Command(cc, "-fobjc-arc", "-framework", "Metal", "-framework", "Foundation", "-O1", "-o", binary, source)
-		if out, err := cmd.CombinedOutput(); err != nil {
+		if out, err := childproc.CombinedOutput(cmd); err != nil {
 			unavailable = fmt.Sprintf("the Metal runner does not build (%v):\n%s", err, strings.TrimSpace(string(out)))
 			return
 		}
 	}
-	out, err := exec.Command(binary, "--probe").CombinedOutput()
+	out, err := childproc.CombinedOutput(exec.Command(binary, "--probe"))
 	if err != nil {
 		unavailable = fmt.Sprintf("no Metal device: %s", strings.TrimSpace(string(out)))
 		return
 	}
+	// The tree's own runner always says which language version its
+	// framework compiles at (runner.m.txt), and one that is too old is
+	// refused here. A runner that says none is taken as it is: it is no
+	// runner of this source, and what its device says of a text is its
+	// own answer.
+	if version, said := probedLanguage(string(out)); said {
+		if reason := LanguageReason(version); reason != "" {
+			unavailable = reason
+			return
+		}
+		language = version
+	}
 	runnerPath = binary
+}
+
+// probedLanguage is the language version among the lines of a probe, and
+// whether the probe said one: the runner writes the device's name to
+// standard output and `oak_metal_run: language major.minor` to standard
+// error.
+func probedLanguage(output string) (string, bool) {
+	for _, line := range strings.Split(output, "\n") {
+		if version, said := strings.CutPrefix(strings.TrimSpace(line), "oak_metal_run: language"); said {
+			return strings.TrimSpace(version), true
+		}
+	}
+	return "", false
+}
+
+// LanguageReason says why a system whose Metal framework compiles at the
+// reported language version (major.minor, as the runner's probe prints it)
+// cannot take the emitted kernels, or "" when it can. The emitted text
+// needs metal.LanguageVersion: the runner compiles with the framework's
+// default options, and a framework older than that is refused here, by
+// name, and not left to its compiler's message about an attribute.
+func LanguageReason(reported string) string {
+	need := metal.LanguageVersion
+	majorText, minorText, ok := strings.Cut(strings.TrimSpace(reported), ".")
+	major, majorErr := strconv.Atoi(majorText)
+	minor, minorErr := strconv.Atoi(minorText)
+	if !ok || majorErr != nil || minorErr != nil {
+		return fmt.Sprintf("the Metal runner does not say which language version it compiles at (%q), and the emitted kernels need %d.%d or later (docs/spec/56-kernels.md section 5)", reported, need[0], need[1])
+	}
+	if major < need[0] || major == need[0] && minor < need[1] {
+		return fmt.Sprintf("this system's Metal compiles language version %d.%d, and the emitted kernels need %d.%d or later (docs/spec/56-kernels.md section 5)", major, minor, need[0], need[1])
+	}
+	return ""
 }
 
 // Device names the GPU the runner uses.
@@ -98,7 +150,7 @@ func Device() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := exec.Command(runner, "--probe").Output()
+	out, err := childproc.Output(exec.Command(runner, "--probe"))
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -120,7 +172,7 @@ func Check(ctx context.Context, source string) error {
 	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
 		return err
 	}
-	out, err := exec.CommandContext(ctx, runner, "--check", path).CombinedOutput()
+	out, err := childproc.CombinedOutput(exec.CommandContext(ctx, runner, "--check", path))
 	if err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(string(out)))
 	}
@@ -138,19 +190,12 @@ type Result struct {
 	Fault uint32
 }
 
-// ElementSize is the byte size of a kernel element or scalar type.
+// ElementSize is the byte size of a kernel element or scalar type in the
+// host's memory, which is what a launch hands the device: the layout
+// model's (metal.ElementSize). The emitted Metal reads an element at the
+// same size.
 func ElementSize(element string) (int, bool) {
-	switch element {
-	case "u8", "i8", "Bool":
-		return 1, true
-	case "u16", "i16":
-		return 2, true
-	case "u32", "i32", "f32":
-		return 4, true
-	case "u64", "i64":
-		return 8, true
-	}
-	return 0, false
+	return metal.ElementSize(element)
 }
 
 type bufferSpec struct {
@@ -194,6 +239,7 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 		return Result{}, err
 	}
 	outputs := map[string]string{}
+	handed := map[string]int{}
 	for i, p := range k.Params {
 		switch p.Kind {
 		case "grid", "group":
@@ -220,6 +266,7 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 			if p.Kind == "span" {
 				spec.Out = filepath.Join(dir, fmt.Sprintf("out%d.bin", i))
 				outputs[p.Name] = spec.Out
+				handed[p.Name] = len(arg)
 			}
 			m.Buffers = append(m.Buffers, spec, bufferSpec{Index: p.Buffers[1], Kind: "len", Count: uint32(len(arg) / size)})
 		case "scalar":
@@ -241,7 +288,7 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 	if err := os.WriteFile(manifestPath, encoded, 0o644); err != nil {
 		return Result{}, err
 	}
-	if out, err := exec.CommandContext(ctx, runner, manifestPath).CombinedOutput(); err != nil {
+	if out, err := childproc.CombinedOutput(exec.CommandContext(ctx, runner, manifestPath)); err != nil {
 		return Result{}, fmt.Errorf("metal runner: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	result := Result{Spans: map[string][]byte{}}
@@ -249,6 +296,12 @@ func Run(ctx context.Context, source string, k metal.Kernel, grid uint32, args m
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return Result{}, err
+		}
+		// A span comes back at the length it was handed. The device must
+		// be given a buffer, so the runner binds a few bytes for a span
+		// of no elements, and writes the whole of them back.
+		if n := handed[name]; len(data) > n {
+			data = data[:n]
 		}
 		result.Spans[name] = data
 	}

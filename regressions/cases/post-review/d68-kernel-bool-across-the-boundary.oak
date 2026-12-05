@@ -1,0 +1,69 @@
+// A `Bool` has one layout on the two sides of a kernel's boundary: the
+// host hands the device its own memory, and an element has on the device
+// the layout the host's realization gives it (docs/spec/56-kernels.md
+// section 5). The kernels take a `Bool` as a scalar, as a view's element,
+// as a span's element stored and read, and as a record's field between
+// two fields of other sizes, and the program answers 42 where each has
+// its value. Found after the review: the Metal emitter declared a `Bool`
+// as Metal's `bool`, which is smaller than the host's. A view of
+// [true, true, false, true] was [true, false, false, false] on the device
+// and `len` of it was four times the host's, a store into a span of
+// `Bool` wrote a part of an element, and `oak test` could not launch a
+// kernel with a `Bool` scalar or a `Bool` field: the harness recorded the
+// host's value and the device's runner sized a `Bool` as Metal's. The
+// corpus has no lane on the device: this case holds the host's values,
+// and compiler/kernel_boundary_test.go holds the device's.
+// finding: library-language-requests-2026-11 D68
+// roadmap: A13, A18
+// probe: fixes/probes/batch10/kernel-launch-and-names/findings/n2-a-buffer-of-bool-is-four-bytes-on-the-host-and-one-on-the-device/kernels.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+Flags: type = struct {
+  scale: u8
+  on: Bool
+  bias: u16
+}
+
+pick: (gid: u32, s: Bool, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = s ? x[gid] | 0 }
+}
+
+mask: (gid: u32, m: []Bool, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = m[gid] ? x[gid] | len(m) }
+}
+
+above: (gid: u32, x: []u32, z: [*]Bool): () (kernel) = {
+  gid < len(z) ? { z[gid] = x[gid] > 10 }
+}
+
+flip: (gid: u32, z: [*]Bool): () (kernel) = {
+  gid < len(z) ? { z[gid] = !z[gid] }
+}
+
+scaled: (gid: u32, f: Flags, x: []u32, y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = f.on ? x[gid] * u32(f.scale) + u32(f.bias) | 0 }
+}
+
+main: (): i32 {
+  x: [4]u32 = [5, 20, 7, 40]
+  y: [4]u32 = [0, 0, 0, 0]
+  m: [4]Bool = [true, true, false, true]
+  z: [4]Bool = [false, false, false, false]
+  f: Flags = Flags { scale: 3, on: true, bias: 1000 }
+  g: u32 = 0
+  sum: u32 = 0
+  while g < 4 {
+    pick(g, true, view(&x), span(&y))
+    sum = sum + y[g]
+    mask(g, view(&m), view(&x), span(&y))
+    sum = sum + y[g]
+    above(g, view(&x), span(&z))
+    flip(g, span(&z))
+    sum = sum + (z[g] ? 100 | 0)
+    scaled(g, f, view(&x), span(&y))
+    sum = sum + y[g]
+    g = g + 1
+  }
+  sum == 4557 ? 42 | 1
+}

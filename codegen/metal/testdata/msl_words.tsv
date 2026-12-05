@@ -1,0 +1,792 @@
+# The words the Metal compiler of a device knows: every word that it takes
+# for something where nothing declares it, or rejects as the name of a
+# local, a parameter, a member of a struct, a kernel's function or a
+# struct. codegen/metal writes no name of a program as one of them, because
+# it writes every such name under a prefix of its own (names.go);
+# names_test.go holds that no word of this list begins with that prefix,
+# and compiler/kernel_names_test.go gives each word to the device as a name.
+#
+# The words were asked of a device on 2026-12-04, whose Metal framework
+# compiles language version 4.0, each in a text of its own where the answer
+# is not `ok`:
+#
+#   used       `(void)(W);` where nothing declares W: `known` unless the
+#              compiler says that W is an undeclared identifier
+#   local      `uint W = v; return W + 1u;`
+#   parameter  `uint f(uint W) { return W + 1u; }`
+#   member     `struct s { uint W; uint after; };`
+#   kernel     `kernel void W(...) { ... }`
+#   struct     `struct W { uint a; }; ... W r = { v }; return r.a;`
+#
+# Where a word is from:
+#
+#   C++17      a keyword or an alternative token of ISO/IEC 14882:2017
+#              ([lex.key], tables 5 and 6), which the Metal Shading Language
+#              Specification takes by reference (section 1.5)
+#   page N     an identifier-shaped word of the Metal Shading Language
+#              Specification, Version 4.1 (Apple Inc., 2026-06-04), first on
+#              that page; 4,843 such words were asked
+#   device     no word of the specification: a name the device's library
+#              declares all the same, found by asking it for the names of
+#              C's limits and float headers, of a type traits library and
+#              of the simd types. This part is not complete and cannot be:
+#              the library is not published as a list.
+#
+# word	from	used	local	parameter	member	kernel	struct
+CHAR_BIT	page 102	known	rejected	rejected	rejected	rejected	rejected
+CHAR_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+CHAR_MIN	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_DECIMAL_DIG	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_DIG	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_EPSILON	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_MANT_DIG	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_MAX_10_EXP	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_MAX_EXP	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_MIN	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_MIN_10_EXP	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_MIN_EXP	device	known	rejected	rejected	rejected	rejected	rejected
+FLT_RADIX	device	known	rejected	rejected	rejected	rejected	rejected
+FP_ILOGB0	device	known	rejected	rejected	rejected	rejected	rejected
+FP_ILOGBNAN	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_DIG	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_EPSILON	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_MANT_DIG	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_MAX_10_EXP	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_MAX_EXP	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_MIN	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_MIN_10_EXP	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_MIN_EXP	device	known	rejected	rejected	rejected	rejected	rejected
+HALF_RADIX	device	known	rejected	rejected	rejected	rejected	rejected
+HUGE_VALBF	page 211	known	rejected	ok	ok	rejected	rejected
+HUGE_VALF	page 209	known	rejected	ok	ok	rejected	rejected
+HUGE_VALH	page 210	known	rejected	ok	ok	rejected	rejected
+INFINITY	page 65	known	rejected	ok	ok	rejected	rejected
+INT_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+INT_MIN	device	known	rejected	rejected	rejected	rejected	rejected
+LONG_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+LONG_MIN	device	known	rejected	rejected	rejected	rejected	rejected
+MAXBFLOAT	page 210	known	rejected	rejected	rejected	rejected	rejected
+MAXFLOAT	page 48	known	rejected	rejected	rejected	rejected	rejected
+MAXHALF	page 210	known	rejected	rejected	rejected	rejected	rejected
+MTLAccelerationStructureInstanceDescriptor	page 321	known	ok	ok	ok	ok	rejected
+MTLAccelerationStructureInstanceOptionDisableTriangleCulling	page 344	known	ok	ok	ok	ok	rejected
+MTLAccelerationStructureInstanceOptionNonOpaque	page 344	known	ok	ok	ok	ok	rejected
+MTLAccelerationStructureInstanceOptionNone	page 344	known	ok	ok	ok	ok	rejected
+MTLAccelerationStructureInstanceOptionOpaque	page 344	known	ok	ok	ok	ok	rejected
+MTLAccelerationStructureInstanceOptionTriangleFrontFacingWindingCounterClockwise	page 344	known	ok	ok	ok	ok	rejected
+MTLAccelerationStructureInstanceOptions	page 344	known	ok	ok	ok	ok	rejected
+MTLAccelerationStructureUserIDInstanceDescriptor	page 344	known	ok	ok	ok	ok	rejected
+MTLIntersectionFunctionBufferArguments	page 347	known	ok	ok	ok	ok	rejected
+MTLPackedFloat3	page 344	known	ok	ok	ok	ok	rejected
+MTLPackedFloat4x3	page 344	known	ok	ok	ok	ok	rejected
+MTLQuadTessellationFactorsHalf	page 311	known	ok	ok	ok	ok	rejected
+MTLResourceID	page 345	known	ok	ok	ok	ok	rejected
+MTLTriangleTessellationFactorsHalf	page 311	known	ok	ok	ok	ok	rejected
+M_1_PI_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_1_PI_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_1_PI_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_2_PI_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_2_PI_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_2_PI_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_2_SQRTPI_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_2_SQRTPI_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_2_SQRTPI_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_E_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_E_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_E_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_LN10_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_LN10_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_LN10_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_LN2_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_LN2_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_LN2_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_LOG10E_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_LOG10E_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_LOG10E_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_LOG2E_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_LOG2E_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_LOG2E_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_PI_2_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_PI_2_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_PI_2_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_PI_4_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_PI_4_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_PI_4_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_PI_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_PI_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_PI_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_SQRT1_2_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_SQRT1_2_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_SQRT1_2_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+M_SQRT2_BF	page 211	known	rejected	rejected	rejected	rejected	rejected
+M_SQRT2_F	page 209	known	rejected	rejected	rejected	rejected	rejected
+M_SQRT2_H	page 210	known	rejected	rejected	rejected	rejected	rejected
+NAN	page 209	known	rejected	rejected	rejected	rejected	rejected
+SCHAR_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+SCHAR_MIN	device	known	rejected	rejected	rejected	rejected	rejected
+SHRT_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+SHRT_MIN	device	known	rejected	rejected	rejected	rejected	rejected
+UCHAR_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+UINT_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+ULONG_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+USHRT_MAX	device	known	rejected	rejected	rejected	rejected	rejected
+abs	device	known	ok	ok	ok	ok	rejected
+absdiff	page 202	known	ok	ok	ok	ok	rejected
+access	page 11	known	ok	ok	ok	ok	rejected
+acos	page 205	known	ok	ok	ok	ok	rejected
+acosh	page 205	known	ok	ok	ok	ok	rejected
+add_const	device	known	ok	ok	ok	ok	rejected
+add_pointer	device	known	ok	ok	ok	ok	rejected
+address	page 11	known	ok	ok	ok	ok	rejected
+addsat	page 202	known	ok	ok	ok	ok	rejected
+alignas	C++17	known	rejected	rejected	rejected	rejected	rejected
+alignof	C++17	known	rejected	rejected	rejected	rejected	rejected
+all	page 11	known	ok	ok	ok	ok	rejected
+and	C++17	known	rejected	rejected	rejected	rejected	rejected
+and_eq	C++17	known	rejected	rejected	rejected	rejected	rejected
+any	page 16	known	ok	ok	ok	ok	rejected
+array	page 29	known	ok	ok	ok	ok	rejected
+array_ref	page 51	known	ok	ok	ok	ok	rejected
+as_type	page 110	known	rejected	rejected	rejected	rejected	rejected
+asin	page 205	known	ok	ok	ok	ok	rejected
+asinh	page 206	known	ok	ok	ok	ok	rejected
+asm	C++17	known	rejected	rejected	rejected	rejected	rejected
+assert	device	undeclared	ok	ok	ok	rejected	ok
+atan	page 206	known	ok	ok	ok	ok	rejected
+atan2	page 206	known	ok	ok	ok	ok	rejected
+atanh	page 206	known	ok	ok	ok	ok	rejected
+atomic	page 25	known	ok	ok	ok	ok	rejected
+atomic_bool	page 39	known	ok	ok	ok	ok	rejected
+atomic_compare_exchange_weak_explicit	page 305	known	ok	ok	ok	ok	rejected
+atomic_exchange_explicit	page 304	known	ok	ok	ok	ok	rejected
+atomic_fetch_add_explicit	page 225	known	ok	ok	ok	ok	rejected
+atomic_fetch_and_explicit	device	known	ok	ok	ok	ok	rejected
+atomic_fetch_or_explicit	device	known	ok	ok	ok	ok	rejected
+atomic_fetch_sub_explicit	device	known	ok	ok	ok	ok	rejected
+atomic_fetch_xor_explicit	device	known	ok	ok	ok	ok	rejected
+atomic_float	page 39	known	ok	ok	ok	ok	rejected
+atomic_int	page 39	known	ok	ok	ok	ok	rejected
+atomic_load_explicit	page 302	known	ok	ok	ok	ok	rejected
+atomic_max_explicit	page 307	known	ok	ok	ok	ok	rejected
+atomic_store_explicit	page 302	known	ok	ok	ok	ok	rejected
+atomic_thread_fence	page 299	known	ok	ok	ok	ok	rejected
+atomic_uint	page 39	known	ok	ok	ok	ok	rejected
+atomic_ulong	page 39	known	ok	ok	ok	ok	rejected
+auto	C++17	known	rejected	rejected	rejected	rejected	rejected
+bezier	page 335	known	ok	ok	ok	ok	rejected
+bezier_derivative	page 345	known	ok	ok	ok	ok	rejected
+bezier_second_derivative	page 345	known	ok	ok	ok	ok	rejected
+bfloat	page 26	known	rejected	rejected	rejected	rejected	rejected
+bfloat2	page 29	known	ok	ok	ok	rejected	rejected
+bfloat3	page 29	known	ok	ok	ok	rejected	rejected
+bfloat4	page 29	known	ok	ok	ok	rejected	rejected
+bias	page 47	known	ok	ok	ok	ok	rejected
+bitand	C++17	known	rejected	rejected	rejected	rejected	rejected
+bitor	C++17	known	rejected	rejected	rejected	rejected	rejected
+bool	C++17	known	rejected	rejected	rejected	rejected	rejected
+bool2	page 28	known	ok	ok	ok	rejected	rejected
+bool3	page 28	known	ok	ok	ok	rejected	rejected
+bool4	page 28	known	ok	ok	ok	rejected	rejected
+bool8	device	known	ok	ok	ok	rejected	rejected
+bool_constant	device	known	ok	ok	ok	ok	rejected
+border_color	page 46	known	ok	ok	ok	ok	rejected
+break	C++17	known	rejected	rejected	rejected	rejected	rejected
+bspline	page 334	known	ok	ok	ok	ok	rejected
+bspline_derivative	page 345	known	ok	ok	ok	ok	rejected
+bspline_second_derivative	page 345	known	ok	ok	ok	ok	rejected
+case	C++17	known	rejected	rejected	rejected	rejected	rejected
+catch	C++17	known	rejected	rejected	rejected	rejected	rejected
+catmull_rom	page 334	known	ok	ok	ok	ok	rejected
+catmull_rom_derivative	page 346	known	ok	ok	ok	ok	rejected
+catmull_rom_second_derivative	page 346	known	ok	ok	ok	ok	rejected
+ceil	page 157	known	ok	ok	ok	ok	rejected
+char	C++17	known	rejected	rejected	rejected	rejected	rejected
+char16_t	C++17	known	rejected	rejected	rejected	rejected	rejected
+char2	page 28	known	ok	ok	ok	rejected	rejected
+char3	page 28	known	ok	ok	ok	rejected	rejected
+char32_t	C++17	known	rejected	rejected	rejected	rejected	rejected
+char4	page 28	known	ok	ok	ok	rejected	rejected
+char8	device	known	ok	ok	ok	rejected	rejected
+clamp	page 12	known	ok	ok	ok	ok	rejected
+class	C++17	known	rejected	rejected	rejected	rejected	rejected
+clz	page 202	known	ok	ok	ok	ok	rejected
+coherent	page 44	known	rejected	rejected	ok	rejected	rejected
+command_buffer	page 308	known	ok	ok	ok	ok	rejected
+common_type	device	known	ok	ok	ok	ok	rejected
+common_type_t	device	known	ok	ok	ok	ok	rejected
+compare_func	page 46	known	ok	ok	ok	ok	rejected
+compl	C++17	known	rejected	rejected	rejected	rejected	rejected
+complex	device	known	ok	ok	ok	rejected	rejected
+component	page 27	known	ok	ok	ok	ok	rejected
+compute_command	page 316	known	ok	ok	ok	ok	rejected
+compute_pipeline_state	page 316	known	ok	ok	ok	ok	rejected
+conditional	device	known	ok	ok	ok	ok	rejected
+conditional_t	device	known	ok	ok	ok	ok	rejected
+conjunction	device	known	ok	ok	ok	ok	rejected
+const	C++17	known	rejected	rejected	ok	rejected	rejected
+const_cast	C++17	known	rejected	rejected	rejected	rejected	rejected
+constant	page 13	known	rejected	rejected	ok	rejected	rejected
+constexpr	C++17	known	rejected	rejected	rejected	rejected	rejected
+continue	C++17	known	rejected	rejected	rejected	rejected	rejected
+cooperative_tensor	page 84	known	ok	ok	ok	ok	rejected
+coord	page 32	known	ok	ok	ok	ok	rejected
+copysign	page 206	known	ok	ok	ok	ok	rejected
+cos	page 206	known	ok	ok	ok	ok	rejected
+cosh	page 206	known	ok	ok	ok	ok	rejected
+cospi	page 206	known	ok	ok	ok	ok	rejected
+cross	page 214	known	ok	ok	ok	ok	rejected
+ctz	page 202	known	ok	ok	ok	ok	rejected
+cull_mode	page 309	known	ok	ok	ok	ok	rejected
+decay	device	known	ok	ok	ok	ok	rejected
+decltype	C++17	known	rejected	rejected	rejected	rejected	rejected
+declval	device	known	ok	ok	ok	ok	rejected
+default	C++17	known	rejected	rejected	rejected	rejected	rejected
+delete	C++17	known	rejected	rejected	rejected	rejected	rejected
+depth2d	page 43	known	ok	ok	ok	ok	rejected
+depth2d_array	page 43	known	ok	ok	ok	ok	rejected
+depth2d_ms	page 289	known	ok	ok	ok	ok	rejected
+depth2d_ms_array	page 43	known	ok	ok	ok	ok	rejected
+depth_clip_mode	page 309	known	ok	ok	ok	ok	rejected
+depth_stencil_state	page 309	known	ok	ok	ok	ok	rejected
+depthcube	page 43	known	ok	ok	ok	ok	rejected
+depthcube_array	page 43	known	ok	ok	ok	ok	rejected
+determinant	page 211	known	ok	ok	ok	ok	rejected
+device	page 13	known	rejected	rejected	ok	rejected	rejected
+dextents	page 85	known	ok	ok	ok	ok	rejected
+dfdx	page 235	known	ok	ok	ok	ok	rejected
+dfdy	page 235	known	ok	ok	ok	ok	rejected
+discard_fragment	page 235	known	ok	ok	ok	ok	rejected
+disjunction	device	known	ok	ok	ok	ok	rejected
+distance	page 67	known	ok	ok	ok	ok	rejected
+distance_squared	page 214	known	ok	ok	ok	ok	rejected
+divide	page 112	known	ok	ok	ok	ok	rejected
+divides	page 23	known	ok	ok	ok	ok	rejected
+do	C++17	known	rejected	rejected	rejected	rejected	rejected
+dot	page 73	known	ok	ok	ok	ok	rejected
+double	C++17	known	rejected	rejected	rejected	rejected	rejected
+double2	device	known	ok	ok	ok	rejected	rejected
+double3	device	known	ok	ok	ok	rejected	rejected
+double4	device	known	ok	ok	ok	rejected	rejected
+dynamic_cast	C++17	known	rejected	rejected	rejected	rejected	rejected
+dynamic_extent	page 85	known	ok	ok	ok	ok	rejected
+else	C++17	known	rejected	rejected	rejected	rejected	rejected
+enable_if	device	known	ok	ok	ok	ok	rejected
+enable_if_t	device	known	ok	ok	ok	ok	rejected
+enum	C++17	known	rejected	rejected	rejected	rejected	rejected
+exp	page 206	known	ok	ok	ok	ok	rejected
+exp10	page 206	known	ok	ok	ok	ok	rejected
+exp2	page 114	known	ok	ok	ok	ok	rejected
+explicit	C++17	known	rejected	rejected	rejected	rejected	rejected
+export	C++17	known	rejected	rejected	rejected	rejected	rejected
+extents	page 23	known	ok	ok	ok	ok	rejected
+extern	C++17	known	rejected	rejected	ok	rejected	rejected
+extract_bits	page 203	known	ok	ok	ok	ok	rejected
+fabs	page 206	known	ok	ok	ok	ok	rejected
+faceforward	page 214	known	ok	ok	ok	ok	rejected
+false	C++17	known	rejected	rejected	rejected	rejected	rejected
+false_type	device	known	ok	ok	ok	ok	rejected
+fast	page 15	known	ok	ok	ok	ok	rejected
+fdim	page 206	known	ok	ok	ok	ok	rejected
+filter	page 45	known	ok	ok	ok	ok	rejected
+float	C++17	known	rejected	rejected	rejected	rejected	rejected
+float16	device	known	ok	ok	ok	rejected	rejected
+float2	page 29	known	ok	ok	ok	rejected	rejected
+float2x2	page 36	known	ok	ok	ok	ok	rejected
+float2x3	page 36	known	ok	ok	ok	ok	rejected
+float2x4	page 36	known	ok	ok	ok	ok	rejected
+float3	page 29	known	ok	ok	ok	rejected	rejected
+float3x2	page 36	known	ok	ok	ok	ok	rejected
+float3x3	page 36	known	ok	ok	ok	ok	rejected
+float3x4	page 36	known	ok	ok	ok	ok	rejected
+float4	page 29	known	ok	ok	ok	rejected	rejected
+float4x2	page 36	known	ok	ok	ok	ok	rejected
+float4x3	page 36	known	ok	ok	ok	ok	rejected
+float4x4	page 36	known	ok	ok	ok	ok	rejected
+float8	device	known	ok	ok	ok	rejected	rejected
+floor	device	known	ok	ok	ok	ok	rejected
+fma	page 206	known	ok	ok	ok	ok	rejected
+fmax	page 17	known	ok	ok	ok	ok	rejected
+fmax3	page 207	known	ok	ok	ok	ok	rejected
+fmedian3	page 207	known	ok	ok	ok	ok	rejected
+fmin	page 201	known	ok	ok	ok	ok	rejected
+fmin3	page 207	known	ok	ok	ok	ok	rejected
+fmod	page 207	known	ok	ok	ok	ok	rejected
+for	C++17	known	rejected	rejected	rejected	rejected	rejected
+fract	page 207	known	ok	ok	ok	ok	rejected
+fragment	page 49	known	rejected	rejected	ok	rejected	rejected
+frexp	page 207	known	ok	ok	ok	ok	rejected
+friend	C++17	known	rejected	rejected	rejected	rejected	rejected
+fwidth	page 235	known	ok	ok	ok	ok	rejected
+get_num_samples	page 235	known	ok	ok	ok	ok	rejected
+get_sample_position	page 235	known	ok	ok	ok	ok	rejected
+goto	C++17	known	rejected	rejected	rejected	rejected	rejected
+gradient2d	page 248	known	ok	ok	ok	ok	rejected
+gradient3d	page 239	known	ok	ok	ok	ok	rejected
+gradientcube	page 261	known	ok	ok	ok	ok	rejected
+hadd	page 203	known	ok	ok	ok	ok	rejected
+half	page 26	known	rejected	rejected	rejected	rejected	rejected
+half16	device	known	ok	ok	ok	rejected	rejected
+half2	page 29	known	ok	ok	ok	rejected	rejected
+half2x2	page 36	known	ok	ok	ok	ok	rejected
+half2x3	page 36	known	ok	ok	ok	ok	rejected
+half2x4	page 36	known	ok	ok	ok	ok	rejected
+half3	page 29	known	ok	ok	ok	rejected	rejected
+half3x2	page 36	known	ok	ok	ok	ok	rejected
+half3x3	page 36	known	ok	ok	ok	ok	rejected
+half3x4	page 36	known	ok	ok	ok	ok	rejected
+half4	page 29	known	ok	ok	ok	rejected	rejected
+half4x2	page 36	known	ok	ok	ok	ok	rejected
+half4x3	page 36	known	ok	ok	ok	ok	rejected
+half4x4	page 36	known	ok	ok	ok	ok	rejected
+half8	device	known	ok	ok	ok	rejected	rejected
+hermite	page 346	known	ok	ok	ok	ok	rejected
+hermite_derivative	page 346	known	ok	ok	ok	ok	rejected
+hermite_second_derivative	page 346	known	ok	ok	ok	ok	rejected
+if	C++17	known	rejected	rejected	rejected	rejected	rejected
+ilogb	page 207	known	ok	ok	ok	ok	rejected
+imageblock	page 48	known	ok	ok	ok	ok	rejected
+imageblock_data_rate	page 290	known	ok	ok	ok	ok	rejected
+imageblock_layout_explicit	page 184	known	ok	ok	ok	ok	rejected
+imageblock_layout_implicit	page 184	known	ok	ok	ok	ok	rejected
+imageblock_slice	page 291	known	ok	ok	ok	ok	rejected
+index_sequence	device	known	ok	ok	ok	ok	rejected
+initializer_list	device	known	ok	ok	ok	ok	rejected
+inline	C++17	known	rejected	rejected	rejected	rejected	rejected
+insert_bits	page 203	known	ok	ok	ok	ok	rejected
+int	C++17	known	rejected	rejected	rejected	rejected	rejected
+int16	device	known	ok	ok	ok	rejected	rejected
+int16_t	page 25	known	ok	ok	ok	rejected	rejected
+int2	page 28	known	ok	ok	ok	rejected	rejected
+int3	page 28	known	ok	ok	ok	rejected	rejected
+int32_t	page 25	known	ok	ok	ok	rejected	rejected
+int4	page 28	known	ok	ok	ok	rejected	rejected
+int64_t	page 25	known	ok	ok	ok	rejected	rejected
+int8	device	known	ok	ok	ok	rejected	rejected
+int8_t	page 25	known	ok	ok	ok	rejected	rejected
+integer_sequence	device	known	ok	ok	ok	ok	rejected
+integral_constant	device	known	ok	ok	ok	ok	rejected
+interpolant	page 72	known	ok	ok	ok	ok	rejected
+interpolation	page 73	known	ok	ok	ok	ok	rejected
+intptr_t	device	known	ok	ok	ok	rejected	rejected
+is_abstract	device	known	ok	ok	ok	ok	rejected
+is_arithmetic	device	known	ok	ok	ok	ok	rejected
+is_array	device	known	ok	ok	ok	ok	rejected
+is_class	device	known	ok	ok	ok	ok	rejected
+is_const	device	known	ok	ok	ok	ok	rejected
+is_convertible	device	known	ok	ok	ok	ok	rejected
+is_enum	device	known	ok	ok	ok	ok	rejected
+is_floating_point	device	known	ok	ok	ok	ok	rejected
+is_floating_point_v	device	known	ok	ok	ok	ok	rejected
+is_function	device	known	ok	ok	ok	ok	rejected
+is_function_constant_defined	page 191	undeclared	ok	ok	ok	rejected	ok
+is_integral	device	known	ok	ok	ok	ok	rejected
+is_integral_v	device	known	ok	ok	ok	ok	rejected
+is_null_texture	page 52	known	ok	ok	ok	ok	rejected
+is_null_visible_function_table	page 60	known	ok	ok	ok	ok	rejected
+is_pointer	device	known	ok	ok	ok	ok	rejected
+is_same	device	known	ok	ok	ok	ok	rejected
+is_same_v	device	known	ok	ok	ok	ok	rejected
+is_scalar	device	known	ok	ok	ok	ok	rejected
+is_signed	device	known	ok	ok	ok	ok	rejected
+is_signed_v	device	known	ok	ok	ok	ok	rejected
+is_unsigned	device	known	ok	ok	ok	ok	rejected
+is_unsigned_v	device	known	ok	ok	ok	ok	rejected
+is_vector	device	known	ok	ok	ok	ok	rejected
+isfinite	page 205	known	ok	ok	ok	ok	rejected
+isinf	page 205	known	ok	ok	ok	ok	rejected
+isnan	page 205	known	ok	ok	ok	ok	rejected
+isnormal	page 205	known	ok	ok	ok	ok	rejected
+isordered	page 205	known	ok	ok	ok	ok	rejected
+isunordered	page 205	known	ok	ok	ok	ok	rejected
+kernel	page 13	known	rejected	rejected	ok	rejected	rejected
+ldexp	page 207	known	ok	ok	ok	ok	rejected
+length	page 52	known	ok	ok	ok	ok	rejected
+length_squared	page 214	known	ok	ok	ok	ok	rejected
+level	page 17	known	ok	ok	ok	ok	rejected
+llong	device	known	ok	ok	ok	rejected	rejected
+lod_clamp	page 47	known	ok	ok	ok	ok	rejected
+log	page 207	known	ok	ok	ok	ok	rejected
+log10	page 207	known	ok	ok	ok	ok	rejected
+log2	page 115	known	ok	ok	ok	ok	rejected
+log_type	page 347	known	ok	ok	ok	ok	rejected
+log_type_debug	page 347	known	ok	ok	ok	ok	rejected
+log_type_default	page 347	known	ok	ok	ok	ok	rejected
+log_type_error	page 347	known	ok	ok	ok	ok	rejected
+log_type_fault	page 347	known	ok	ok	ok	ok	rejected
+log_type_info	page 347	known	ok	ok	ok	ok	rejected
+long	C++17	known	rejected	rejected	rejected	rejected	rejected
+long2	page 28	known	ok	ok	ok	rejected	rejected
+long3	page 29	known	ok	ok	ok	rejected	rejected
+long4	page 29	known	ok	ok	ok	rejected	rejected
+long8	device	known	ok	ok	ok	rejected	rejected
+mad24	page 203	known	ok	ok	ok	ok	rejected
+madhi	page 203	known	ok	ok	ok	ok	rejected
+madsat	page 203	known	ok	ok	ok	ok	rejected
+mag_filter	page 46	known	ok	ok	ok	ok	rejected
+main	device	undeclared	ok	ok	ok	rejected	ok
+make_array_ref	page 52	known	ok	ok	ok	ok	rejected
+make_filled_simdgroup_matrix	page 212	known	ok	ok	ok	ok	rejected
+make_index_sequence	device	known	ok	ok	ok	ok	rejected
+make_integer_sequence	device	known	ok	ok	ok	ok	rejected
+make_signed	device	known	ok	ok	ok	ok	rejected
+make_signed_t	device	known	ok	ok	ok	ok	rejected
+make_unsigned	device	known	ok	ok	ok	ok	rejected
+make_unsigned_t	device	known	ok	ok	ok	ok	rejected
+matrix	page 12	known	ok	ok	ok	ok	rejected
+max	device	known	ok	ok	ok	ok	rejected
+max3	page 204	known	ok	ok	ok	ok	rejected
+max_anisotropy	page 47	known	ok	ok	ok	ok	rejected
+median3	page 204	known	ok	ok	ok	ok	rejected
+mem_flags	page 215	known	ok	ok	ok	ok	rejected
+memory_coherence	page 42	known	ok	ok	ok	ok	rejected
+memory_coherence_device	page 42	known	ok	ok	ok	ok	rejected
+memory_coherence_threadgroup	page 42	known	ok	ok	ok	ok	rejected
+memory_order	page 299	known	ok	ok	ok	ok	rejected
+memory_order_relaxed	page 225	known	ok	ok	ok	ok	rejected
+memory_order_seq_cst	page 215	known	ok	ok	ok	ok	rejected
+mesh	page 74	known	ok	ok	ok	ok	rejected
+mesh_grid_properties	page 74	known	ok	ok	ok	ok	rejected
+metal	page 12	known	ok	ok	ok	rejected	rejected
+min	device	known	ok	ok	ok	ok	rejected
+min3	page 204	known	ok	ok	ok	ok	rejected
+min_filter	page 46	known	ok	ok	ok	ok	rejected
+min_lod_clamp	page 239	known	ok	ok	ok	ok	rejected
+minus	page 153	known	ok	ok	ok	ok	rejected
+mip_filter	page 46	known	ok	ok	ok	ok	rejected
+mix	page 176	known	ok	ok	ok	ok	rejected
+modf	page 207	known	ok	ok	ok	ok	rejected
+move	device	known	ok	ok	ok	ok	rejected
+mul24	page 203	known	ok	ok	ok	ok	rejected
+mulhi	page 203	known	ok	ok	ok	ok	rejected
+multiplies	page 351	known	ok	ok	ok	ok	rejected
+mutable	C++17	known	rejected	rejected	ok	rejected	rejected
+namespace	C++17	known	rejected	rejected	rejected	rejected	rejected
+new	C++17	known	rejected	rejected	rejected	rejected	rejected
+nextafter	page 207	known	ok	ok	ok	ok	rejected
+noexcept	C++17	known	rejected	rejected	rejected	rejected	rejected
+normalize	page 214	known	ok	ok	ok	ok	rejected
+not	C++17	known	rejected	rejected	rejected	rejected	rejected
+not_eq	C++17	known	rejected	rejected	rejected	rejected	rejected
+nullptr	C++17	known	rejected	rejected	rejected	rejected	rejected
+nullptr_t	device	known	ok	ok	ok	rejected	rejected
+numeric_limits	device	known	ok	ok	ok	ok	rejected
+object_data	page 13	known	rejected	rejected	ok	rejected	rejected
+operator	C++17	known	rejected	rejected	rejected	rejected	rejected
+or	C++17	known	rejected	rejected	rejected	rejected	rejected
+or_eq	C++17	known	rejected	rejected	rejected	rejected	rejected
+os_log	page 347	known	ok	ok	ok	ok	rejected
+os_log_default	page 348	known	ok	ok	ok	ok	rejected
+pack_float_to_snorm10a2	page 298	known	ok	ok	ok	ok	rejected
+pack_float_to_snorm2x16	page 298	known	ok	ok	ok	ok	rejected
+pack_float_to_snorm4x8	page 297	known	ok	ok	ok	ok	rejected
+pack_float_to_srgb_unorm4x8	page 298	known	ok	ok	ok	ok	rejected
+pack_float_to_unorm10a2	page 298	known	ok	ok	ok	ok	rejected
+pack_float_to_unorm2x16	page 298	known	ok	ok	ok	ok	rejected
+pack_float_to_unorm4x8	page 297	known	ok	ok	ok	ok	rejected
+pack_float_to_unorm565	page 298	known	ok	ok	ok	ok	rejected
+pack_half_to_snorm10a2	page 298	known	ok	ok	ok	ok	rejected
+pack_half_to_snorm2x16	page 298	known	ok	ok	ok	ok	rejected
+pack_half_to_snorm4x8	page 297	known	ok	ok	ok	ok	rejected
+pack_half_to_srgb_unorm4x8	page 298	known	ok	ok	ok	ok	rejected
+pack_half_to_unorm10a2	page 298	known	ok	ok	ok	ok	rejected
+pack_half_to_unorm2x16	page 298	known	ok	ok	ok	ok	rejected
+pack_half_to_unorm4x8	page 297	known	ok	ok	ok	ok	rejected
+pack_half_to_unorm565	page 298	known	ok	ok	ok	ok	rejected
+packed_bfloat2	page 34	known	ok	ok	ok	rejected	rejected
+packed_bfloat3	page 34	known	ok	ok	ok	rejected	rejected
+packed_bfloat4	page 34	known	ok	ok	ok	rejected	rejected
+packed_bool2	device	known	ok	ok	ok	rejected	rejected
+packed_bool3	device	known	ok	ok	ok	rejected	rejected
+packed_bool4	device	known	ok	ok	ok	rejected	rejected
+packed_char2	page 34	known	ok	ok	ok	rejected	rejected
+packed_char3	page 34	known	ok	ok	ok	rejected	rejected
+packed_char4	page 34	known	ok	ok	ok	rejected	rejected
+packed_float2	page 34	known	ok	ok	ok	rejected	rejected
+packed_float3	page 34	known	ok	ok	ok	rejected	rejected
+packed_float4	page 35	known	ok	ok	ok	rejected	rejected
+packed_half2	page 34	known	ok	ok	ok	rejected	rejected
+packed_half3	page 34	known	ok	ok	ok	rejected	rejected
+packed_half4	page 34	known	ok	ok	ok	rejected	rejected
+packed_int2	page 34	known	ok	ok	ok	rejected	rejected
+packed_int3	page 34	known	ok	ok	ok	rejected	rejected
+packed_int4	page 34	known	ok	ok	ok	rejected	rejected
+packed_long2	page 35	known	ok	ok	ok	rejected	rejected
+packed_long3	page 35	known	ok	ok	ok	rejected	rejected
+packed_long4	page 35	known	ok	ok	ok	rejected	rejected
+packed_short2	page 34	known	ok	ok	ok	rejected	rejected
+packed_short3	page 34	known	ok	ok	ok	rejected	rejected
+packed_short4	page 34	known	ok	ok	ok	rejected	rejected
+packed_uchar2	page 34	known	ok	ok	ok	rejected	rejected
+packed_uchar3	page 34	known	ok	ok	ok	rejected	rejected
+packed_uchar4	page 34	known	ok	ok	ok	rejected	rejected
+packed_uint2	page 34	known	ok	ok	ok	rejected	rejected
+packed_uint3	page 34	known	ok	ok	ok	rejected	rejected
+packed_uint4	page 34	known	ok	ok	ok	rejected	rejected
+packed_ushort2	page 34	known	ok	ok	ok	rejected	rejected
+packed_ushort3	page 34	known	ok	ok	ok	rejected	rejected
+packed_ushort4	page 34	known	ok	ok	ok	rejected	rejected
+packed_vec	page 34	known	ok	ok	ok	ok	rejected
+patch_control_point	page 139	known	ok	ok	ok	ok	rejected
+plus	page 299	known	ok	ok	ok	ok	rejected
+popcount	page 204	known	ok	ok	ok	ok	rejected
+pow	page 208	known	ok	ok	ok	ok	rejected
+powr	page 208	known	ok	ok	ok	ok	rejected
+precise	page 15	known	ok	ok	ok	ok	rejected
+primitive_type	page 128	known	ok	ok	ok	ok	rejected
+private	C++17	known	rejected	rejected	rejected	rejected	rejected
+protected	C++17	known	rejected	rejected	rejected	rejected	rejected
+ptrdiff_t	page 26	known	ok	ok	ok	rejected	rejected
+public	C++17	known	rejected	rejected	rejected	rejected	rejected
+quad	device	known	ok	ok	ok	rejected	rejected
+quad_active_threads_mask	page 230	known	ok	ok	ok	ok	rejected
+quad_all	page 230	known	ok	ok	ok	ok	rejected
+quad_and	page 230	known	ok	ok	ok	ok	rejected
+quad_any	page 230	known	ok	ok	ok	ok	rejected
+quad_ballot	page 227	known	ok	ok	ok	ok	rejected
+quad_broadcast	page 226	known	ok	ok	ok	ok	rejected
+quad_broadcast_first	page 227	known	ok	ok	ok	ok	rejected
+quad_is_first	page 230	known	ok	ok	ok	ok	rejected
+quad_is_helper_thread	page 230	known	ok	ok	ok	ok	rejected
+quad_max	page 231	known	ok	ok	ok	ok	rejected
+quad_min	page 231	known	ok	ok	ok	ok	rejected
+quad_or	page 231	known	ok	ok	ok	ok	rejected
+quad_prefix_exclusive_product	page 231	known	ok	ok	ok	ok	rejected
+quad_prefix_exclusive_sum	page 231	known	ok	ok	ok	ok	rejected
+quad_prefix_inclusive_product	page 231	known	ok	ok	ok	ok	rejected
+quad_prefix_inclusive_sum	page 231	known	ok	ok	ok	ok	rejected
+quad_product	page 231	known	ok	ok	ok	ok	rejected
+quad_shuffle	page 226	known	ok	ok	ok	ok	rejected
+quad_shuffle_and_fill_down	page 228	known	ok	ok	ok	ok	rejected
+quad_shuffle_and_fill_up	page 228	known	ok	ok	ok	ok	rejected
+quad_shuffle_down	page 226	known	ok	ok	ok	ok	rejected
+quad_shuffle_rotate_down	page 229	known	ok	ok	ok	ok	rejected
+quad_shuffle_rotate_up	page 229	known	ok	ok	ok	ok	rejected
+quad_shuffle_up	page 226	known	ok	ok	ok	ok	rejected
+quad_shuffle_xor	page 226	known	ok	ok	ok	ok	rejected
+quad_sum	page 232	known	ok	ok	ok	ok	rejected
+quad_vote	page 227	known	ok	ok	ok	ok	rejected
+quad_xor	page 232	known	ok	ok	ok	ok	rejected
+r16snorm	page 40	known	ok	ok	ok	ok	rejected
+r16unorm	page 40	known	ok	ok	ok	ok	rejected
+r8snorm	page 40	known	ok	ok	ok	ok	rejected
+r8unorm	page 40	known	ok	ok	ok	ok	rejected
+r_address	page 46	known	ok	ok	ok	ok	rejected
+rasterization_rate_map_data	page 318	known	ok	ok	ok	ok	rejected
+rasterization_rate_map_decoder	page 318	known	ok	ok	ok	ok	rejected
+ray_data	page 13	known	rejected	rejected	ok	rejected	rejected
+raytracing	page 61	known	ok	ok	ok	ok	rejected
+reduction	page 47	known	ok	ok	ok	ok	rejected
+reflect	page 137	known	ok	ok	ok	ok	rejected
+refract	page 215	known	ok	ok	ok	ok	rejected
+register	C++17	known	rejected	rejected	rejected	rejected	rejected
+reinterpret_cast	C++17	known	rejected	rejected	rejected	rejected	rejected
+remove_const	device	known	ok	ok	ok	ok	rejected
+remove_const_t	device	known	ok	ok	ok	ok	rejected
+remove_cv	device	known	ok	ok	ok	ok	rejected
+remove_extent	device	known	ok	ok	ok	ok	rejected
+remove_pointer	device	known	ok	ok	ok	ok	rejected
+remove_reference	device	known	ok	ok	ok	ok	rejected
+remove_volatile	device	known	ok	ok	ok	ok	rejected
+render_command	page 308	known	ok	ok	ok	ok	rejected
+render_pipeline_state	page 309	known	ok	ok	ok	ok	rejected
+return	C++17	known	rejected	rejected	rejected	rejected	rejected
+reverse_bits	page 204	known	ok	ok	ok	ok	rejected
+rg11b10f	page 40	known	ok	ok	ok	ok	rejected
+rg16snorm	page 40	known	ok	ok	ok	ok	rejected
+rg16unorm	page 40	known	ok	ok	ok	ok	rejected
+rg8snorm	page 40	known	ok	ok	ok	ok	rejected
+rg8unorm	page 40	known	ok	ok	ok	ok	rejected
+rgb10a2	page 40	known	ok	ok	ok	ok	rejected
+rgb9e5	page 40	known	ok	ok	ok	ok	rejected
+rgba16snorm	page 40	known	ok	ok	ok	ok	rejected
+rgba16unorm	page 40	known	ok	ok	ok	ok	rejected
+rgba8snorm	page 40	known	ok	ok	ok	ok	rejected
+rgba8unorm	page 40	known	ok	ok	ok	ok	rejected
+rhadd	page 204	known	ok	ok	ok	ok	rejected
+rint	page 208	known	ok	ok	ok	ok	rejected
+rotate	page 204	known	ok	ok	ok	ok	rejected
+round	page 12	known	ok	ok	ok	ok	rejected
+rsqrt	page 208	known	ok	ok	ok	ok	rejected
+s_address	page 46	known	ok	ok	ok	ok	rejected
+sampler	page 43	known	ok	ok	ok	ok	rejected
+saturate	page 83	known	ok	ok	ok	ok	rejected
+select	page 37	known	ok	ok	ok	ok	rejected
+short	C++17	known	rejected	rejected	rejected	rejected	rejected
+short2	page 28	known	ok	ok	ok	rejected	rejected
+short3	page 28	known	ok	ok	ok	rejected	rejected
+short4	page 28	known	ok	ok	ok	rejected	rejected
+short8	device	known	ok	ok	ok	rejected	rejected
+sign	page 15	known	ok	ok	ok	ok	rejected
+signbit	page 205	known	ok	ok	ok	ok	rejected
+signed	C++17	known	rejected	rejected	rejected	rejected	rejected
+simd_active_threads_mask	page 218	known	ok	ok	ok	ok	rejected
+simd_all	page 218	known	ok	ok	ok	ok	rejected
+simd_and	page 221	known	ok	ok	ok	ok	rejected
+simd_any	page 218	known	ok	ok	ok	ok	rejected
+simd_ballot	page 218	known	ok	ok	ok	ok	rejected
+simd_broadcast	page 219	known	ok	ok	ok	ok	rejected
+simd_broadcast_first	page 219	known	ok	ok	ok	ok	rejected
+simd_double2	device	known	ok	ok	ok	rejected	rejected
+simd_float2	device	known	ok	ok	ok	rejected	rejected
+simd_float3	device	known	ok	ok	ok	rejected	rejected
+simd_float4	device	known	ok	ok	ok	rejected	rejected
+simd_half4	device	known	ok	ok	ok	rejected	rejected
+simd_int2	device	known	ok	ok	ok	rejected	rejected
+simd_int4	device	known	ok	ok	ok	rejected	rejected
+simd_is_first	page 219	known	ok	ok	ok	ok	rejected
+simd_is_helper_thread	page 218	known	ok	ok	ok	ok	rejected
+simd_max	page 221	known	ok	ok	ok	ok	rejected
+simd_min	page 222	known	ok	ok	ok	ok	rejected
+simd_or	page 222	known	ok	ok	ok	ok	rejected
+simd_prefix_exclusive_product	page 222	known	ok	ok	ok	ok	rejected
+simd_prefix_exclusive_sum	page 222	known	ok	ok	ok	ok	rejected
+simd_prefix_inclusive_product	page 222	known	ok	ok	ok	ok	rejected
+simd_prefix_inclusive_sum	page 222	known	ok	ok	ok	ok	rejected
+simd_product	page 222	known	ok	ok	ok	ok	rejected
+simd_shuffle	page 219	known	ok	ok	ok	ok	rejected
+simd_shuffle_and_fill_down	page 219	known	ok	ok	ok	ok	rejected
+simd_shuffle_and_fill_up	page 220	known	ok	ok	ok	ok	rejected
+simd_shuffle_down	page 220	known	ok	ok	ok	ok	rejected
+simd_shuffle_rotate_down	page 220	known	ok	ok	ok	ok	rejected
+simd_shuffle_rotate_up	page 221	known	ok	ok	ok	ok	rejected
+simd_shuffle_up	page 221	known	ok	ok	ok	ok	rejected
+simd_shuffle_xor	page 221	known	ok	ok	ok	ok	rejected
+simd_sum	page 222	known	ok	ok	ok	ok	rejected
+simd_uint4	device	known	ok	ok	ok	rejected	rejected
+simd_vote	page 218	known	ok	ok	ok	ok	rejected
+simd_xor	page 223	known	ok	ok	ok	ok	rejected
+simdgroup_barrier	page 129	known	ok	ok	ok	ok	rejected
+simdgroup_bfloat8x8	page 38	known	ok	ok	ok	ok	rejected
+simdgroup_float8x8	page 38	known	ok	ok	ok	ok	rejected
+simdgroup_half8x8	page 38	known	ok	ok	ok	ok	rejected
+simdgroup_load	page 212	known	ok	ok	ok	ok	rejected
+simdgroup_matrix	page 38	known	ok	ok	ok	ok	rejected
+simdgroup_multiply	page 213	known	ok	ok	ok	ok	rejected
+simdgroup_multiply_accumulate	page 213	known	ok	ok	ok	ok	rejected
+simdgroup_store	page 213	known	ok	ok	ok	ok	rejected
+sin	page 208	known	ok	ok	ok	ok	rejected
+sincos	page 208	known	ok	ok	ok	ok	rejected
+sinh	page 208	known	ok	ok	ok	ok	rejected
+sinpi	page 208	known	ok	ok	ok	ok	rejected
+size_t	page 26	known	ok	ok	ok	rejected	rejected
+sizeof	C++17	known	rejected	rejected	rejected	rejected	rejected
+smoothstep	page 201	known	ok	ok	ok	ok	rejected
+sparse_color	page 240	known	ok	ok	ok	ok	rejected
+sqrt	device	known	ok	ok	ok	ok	rejected
+srgba8unorm	page 40	known	ok	ok	ok	ok	rejected
+static	C++17	known	rejected	rejected	ok	rejected	rejected
+static_assert	C++17	known	rejected	rejected	rejected	rejected	rejected
+static_cast	C++17	known	rejected	rejected	rejected	rejected	rejected
+step	page 45	known	ok	ok	ok	ok	rejected
+struct	C++17	known	rejected	rejected	rejected	rejected	rejected
+subsat	page 204	known	ok	ok	ok	ok	rejected
+switch	C++17	known	rejected	rejected	rejected	rejected	rejected
+t_address	page 46	known	ok	ok	ok	ok	rejected
+tan	page 208	known	ok	ok	ok	ok	rejected
+tanh	page 208	known	ok	ok	ok	ok	rejected
+tanpi	page 208	known	ok	ok	ok	ok	rejected
+template	C++17	known	rejected	rejected	rejected	rejected	rejected
+tensor	page 79	known	ok	ok	ok	ok	rejected
+tensor_handle	page 87	known	ok	ok	ok	ok	rejected
+tensor_inline	page 87	known	ok	ok	ok	ok	rejected
+tensor_offset	page 87	known	ok	ok	ok	ok	rejected
+texture1d	page 42	known	ok	ok	ok	ok	rejected
+texture1d_array	page 42	known	ok	ok	ok	ok	rejected
+texture2d	page 42	known	ok	ok	ok	ok	rejected
+texture2d_array	page 42	known	ok	ok	ok	ok	rejected
+texture2d_ms	page 42	known	ok	ok	ok	ok	rejected
+texture2d_ms_array	page 43	known	ok	ok	ok	ok	rejected
+texture3d	page 42	known	ok	ok	ok	ok	rejected
+texture_buffer	page 45	known	ok	ok	ok	ok	rejected
+texturecube	page 42	known	ok	ok	ok	ok	rejected
+texturecube_array	page 42	known	ok	ok	ok	ok	rejected
+this	C++17	known	rejected	rejected	rejected	rejected	rejected
+thread	page 21	known	rejected	rejected	ok	rejected	rejected
+thread_local	C++17	known	rejected	rejected	rejected	rejected	rejected
+thread_scope	page 215	known	ok	ok	ok	ok	rejected
+thread_scope_device	page 301	known	ok	ok	ok	ok	rejected
+thread_scope_simdgroup	page 216	known	ok	ok	ok	ok	rejected
+thread_scope_thread	page 301	known	ok	ok	ok	ok	rejected
+thread_scope_threadgroup	page 215	known	ok	ok	ok	ok	rejected
+threadgroup	page 13	known	rejected	rejected	ok	rejected	rejected
+threadgroup_barrier	page 129	known	ok	ok	ok	ok	rejected
+threadgroup_imageblock	page 13	known	rejected	rejected	ok	rejected	rejected
+throw	C++17	known	rejected	rejected	rejected	rejected	rejected
+topology	page 75	known	ok	ok	ok	ok	rejected
+transpose	page 211	known	ok	ok	ok	ok	rejected
+triangle_fill_mode	page 309	known	ok	ok	ok	ok	rejected
+true	C++17	known	rejected	rejected	rejected	rejected	rejected
+true_type	device	known	ok	ok	ok	ok	rejected
+trunc	page 207	known	ok	ok	ok	ok	rejected
+try	C++17	known	rejected	rejected	rejected	rejected	rejected
+typedef	C++17	known	rejected	rejected	ok	rejected	rejected
+typeid	C++17	known	rejected	rejected	rejected	rejected	rejected
+typename	C++17	known	rejected	rejected	rejected	rejected	rejected
+uchar	page 25	known	ok	ok	ok	rejected	rejected
+uchar2	page 28	known	ok	ok	ok	rejected	rejected
+uchar3	page 28	known	ok	ok	ok	rejected	rejected
+uchar4	page 28	known	ok	ok	ok	rejected	rejected
+uchar8	device	known	ok	ok	ok	rejected	rejected
+uint	device	known	ok	ok	rejected	rejected	rejected
+uint16	device	known	ok	ok	ok	rejected	rejected
+uint16_t	page 25	known	ok	ok	ok	rejected	rejected
+uint2	page 28	known	ok	ok	ok	rejected	rejected
+uint3	page 28	known	ok	ok	ok	rejected	rejected
+uint32_t	page 25	known	ok	ok	ok	rejected	rejected
+uint4	page 28	known	ok	ok	ok	rejected	rejected
+uint64_t	page 26	known	ok	ok	ok	rejected	rejected
+uint8	device	known	ok	ok	ok	rejected	rejected
+uint8_t	page 25	known	ok	ok	ok	rejected	rejected
+uintptr_t	device	known	ok	ok	ok	rejected	rejected
+ullong	device	known	ok	ok	ok	rejected	rejected
+ulong	page 26	known	ok	ok	ok	rejected	rejected
+ulong2	page 28	known	ok	ok	ok	rejected	rejected
+ulong3	page 29	known	ok	ok	ok	rejected	rejected
+ulong4	page 29	known	ok	ok	ok	rejected	rejected
+ulong8	device	known	ok	ok	ok	rejected	rejected
+underlying_type	device	known	ok	ok	ok	ok	rejected
+uniform	page 38	known	ok	ok	ok	ok	rejected
+union	C++17	known	rejected	rejected	rejected	rejected	rejected
+unpack_snorm10a2_to_float	page 297	known	ok	ok	ok	ok	rejected
+unpack_snorm10a2_to_half	page 297	known	ok	ok	ok	ok	rejected
+unpack_snorm2x16_to_float	page 297	known	ok	ok	ok	ok	rejected
+unpack_snorm2x16_to_half	page 297	known	ok	ok	ok	ok	rejected
+unpack_snorm4x8_to_float	page 296	known	ok	ok	ok	ok	rejected
+unpack_snorm4x8_to_half	page 296	known	ok	ok	ok	ok	rejected
+unpack_unorm10a2_to_float	page 297	known	ok	ok	ok	ok	rejected
+unpack_unorm10a2_to_half	page 297	known	ok	ok	ok	ok	rejected
+unpack_unorm2x16_to_float	page 297	known	ok	ok	ok	ok	rejected
+unpack_unorm2x16_to_half	page 297	known	ok	ok	ok	ok	rejected
+unpack_unorm4x8_srgb_to_float	page 296	known	ok	ok	ok	ok	rejected
+unpack_unorm4x8_srgb_to_half	page 296	known	ok	ok	ok	ok	rejected
+unpack_unorm4x8_to_float	page 296	known	ok	ok	ok	ok	rejected
+unpack_unorm4x8_to_half	page 296	known	ok	ok	ok	ok	rejected
+unpack_unorm565_to_float	page 297	known	ok	ok	ok	ok	rejected
+unpack_unorm565_to_half	page 297	known	ok	ok	ok	ok	rejected
+unsigned	C++17	known	rejected	rejected	rejected	rejected	rejected
+ushort	page 25	known	ok	ok	ok	rejected	rejected
+ushort2	page 28	known	ok	ok	ok	rejected	rejected
+ushort3	page 28	known	ok	ok	ok	rejected	rejected
+ushort4	page 28	known	ok	ok	ok	rejected	rejected
+ushort8	device	known	ok	ok	ok	rejected	rejected
+using	C++17	known	rejected	rejected	rejected	rejected	rejected
+vec	device	known	ok	ok	ok	ok	rejected
+vector_float2	device	known	ok	ok	ok	rejected	rejected
+vector_float3	device	known	ok	ok	ok	rejected	rejected
+vector_float4	device	known	ok	ok	ok	rejected	rejected
+vector_int4	device	known	ok	ok	ok	rejected	rejected
+vector_uint4	device	known	ok	ok	ok	rejected	rejected
+vertex	page 17	known	rejected	rejected	ok	rejected	rejected
+vertex_index	page 73	known	ok	ok	ok	ok	rejected
+vertex_value	page 73	known	ok	ok	ok	ok	rejected
+virtual	C++17	known	rejected	rejected	rejected	rejected	rejected
+visible_function_table	page 59	known	ok	ok	ok	ok	rejected
+void	C++17	known	rejected	rejected	rejected	rejected	rejected
+volatile	C++17	known	rejected	rejected	ok	rejected	rejected
+wchar_t	C++17	known	rejected	rejected	rejected	rejected	rejected
+while	C++17	known	rejected	rejected	rejected	rejected	rejected
+winding	page 309	known	ok	ok	ok	ok	rejected
+xor	C++17	known	rejected	rejected	rejected	rejected	rejected
+xor_eq	C++17	known	rejected	rejected	rejected	rejected	rejected

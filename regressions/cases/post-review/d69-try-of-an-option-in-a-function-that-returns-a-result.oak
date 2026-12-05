@@ -1,0 +1,21 @@
+// The operand of a `try` has the pair of variants its function's result
+// names (docs/spec/10-syntax.md section 2d): an `Option` operand in a
+// function that returns a `Result` is refused at the `try`, once,
+// naming the operand's type and its variants (OAK-M0402). Found after
+// the review: the refusal was "variant Err not found in ADT Option" and
+// "variant Ok not found in ADT Option" (OAK-T1401), of the arms the
+// lowering writes.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A22
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/trytable/lib-option-in-result.function.oak
+// frontend: reject OAK-M0402
+import(std)
+
+half: (n: u32): Option[u32] = n % 2 == 0 ? .Some(n / 2) | .None
+
+f: (n: u32): Result[u32, u32] {
+  q: u32 = try half(n)
+  .Ok(q + 1)
+}
+
+main: (): i32 = f(82) ? | .Ok(v) => i32(u8_trunc_u32(v)) | .Err(e) => 1

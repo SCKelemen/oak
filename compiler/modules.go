@@ -544,6 +544,13 @@ func (l *moduleLoader) recordFile(path, text string) {
 		if snap := l.comp.buildSnapshot; snap != nil {
 			snap.record(abs, text)
 		}
+		if observe := l.comp.inputObserver; observe != nil {
+			kind := InputSource
+			if filepath.Base(abs) == modules.ManifestFile {
+				kind = InputManifest
+			}
+			observe(kind, abs)
+		}
 	}
 }
 
@@ -3282,6 +3289,13 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		}
 	}
 	links := l.collectLinks(moduleOf)
+	if observe := l.comp.inputObserver; observe != nil {
+		for _, link := range links {
+			if link.Kind == "object" && link.Path != "" {
+				observe(InputLinked, link.Path)
+			}
+		}
+	}
 	sourceFiles := make([]string, 0, len(l.sourceFiles))
 	for file := range l.sourceFiles {
 		sourceFiles = append(sourceFiles, file)
