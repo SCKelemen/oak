@@ -32,7 +32,9 @@ terminate under test either: the case exceeds `--timeout` and fails as a
 `timeout` ("Timeouts and starvation" below).
 
 All immediate `.oak` siblings participate in the compilation. Only top-level
-functions in `*_test.oak` register tests. Names have an ASCII identifier spelling
+functions in `*_test.oak` register tests; "What a run does not register" says
+what a run tells of a function with a test's name that stands anywhere else.
+Names have an ASCII identifier spelling
 and start with a prefix followed by an uppercase ASCII letter or underscore:
 
 | Prefix | Signature | Ordinary `oak test` behavior |
@@ -44,7 +46,8 @@ and start with a prefix followed by an uppercase ASCII letter or underscore:
 | `Table` | `(row: []u8): ()` | One execution per row file under `testdata/oak/<Test>/rows`; a `max_bytes` file beside `rows` (a decimal byte count) raises that target's row limit above the run's `--max-bytes` |
 | `Launch` | `(): ()` | One execution; every `test_launch` it makes is replayed on the GPU and compared |
 
-Methods, generic tests, extern tests, variadics, and other signatures reject.
+Methods, generic tests, extern tests, variadics, and other signatures reject,
+before anything runs, with the file and the line of the declaration.
 All functions still undergo the normal type, borrow, and discipline checks.
 The application `main` is compiled but is not used as the test entry point.
 It may be absent. When it is declared without parameters its C entry wrapper
@@ -102,6 +105,87 @@ theorems the test files declare:
 The exit status is that of the tests: a refuted theorem fails `oak prove`,
 not `oak test`. A test prefix still makes a declaration a test, so a
 theorem named `TestX` or `PropertyX` rejects for its signature.
+
+A theorem that a nested module of a test file declares
+(`83-modules.md` §3.5) is one of the test files' theorems. `--list` names it
+through its modules, `LIST <directory>/inner.holds (theorem, checked by oak
+prove)`, after the theorems of the top level, and the closing line counts
+it. The listing and the count held the top-level theorems alone, so a run
+said `1 theorem` of a test file that declares three, while `oak prove
+<directory>` discharged all three.
+
+## What a run does not register
+
+The six prefixes of "Entry points and discovery" are the whole list: the
+runner has no other kind. It registers the top-level functions of the
+`*_test.oak` files that one of them names, and the top-level `concurrent`
+declarations of those files ("Concurrent tests"). Everything else in the
+package is compiled with the tests and never run by `oak test`. There is no
+benchmark kind: a function named `BenchmarkParse` is an ordinary function
+of the package, and whether there is to be such a kind is not settled.
+
+So that a run does not pass over a declaration that reads as a test, `oak
+test` names each one it does not register, in a line of its own:
+
+```text
+oak test: <path>:<line>:<column>: TestRoundTrip is not run: <reason>
+```
+
+A declaration reads as a test by the runner's own rule and by nothing
+wider:
+
+- **In a `*_test.oak` file, below the top level**: a function whose name is
+  a prefix followed by an uppercase ASCII letter or an underscore, whatever
+  it declares, and a `concurrent` declaration. The reason says where it
+  stands: `declared in the nested module inner; only top-level functions of
+  *_test.oak files register tests` (`83-modules.md` §3.5), or `declared
+  inside the body of TestOuter; only top-level functions of *_test.oak
+  files register tests` (`10-syntax.md` §3). A `concurrent` declaration is
+  spelled `Name (concurrent)`, and its reason ends `only top-level
+  declarations of *_test.oak files register tests`.
+- **In another `.oak` file of the package**, at any level: a function that
+  the top level of a test file would register, by its name and by the
+  signature of the table above, and a `concurrent` declaration. The reason
+  is `<file> is not a *_test.oak file`. A function of the program that only
+  begins with a prefix (`TableLookup: (i: u32): u32`) is the program's and
+  gets no line.
+- **At the top level of a `*_test.oak` file**: a function with a kind's
+  signature whose name is the kind's prefix followed by a digit, by a
+  letter outside ASCII, or by nothing (`Test1`, `TestÉcole`, `Test`). The
+  reason is `a test's name is Test followed by an uppercase ASCII letter or
+  an underscore`. A prefix followed by a lowercase letter is a word
+  (`Testing`, `Simple`, `Tables`) and a name in lowercase (`test_parse`) is
+  no test's: neither gets a line.
+
+The lines follow the results of every run that discovers its packages, a
+`--list` too, after the line about theorems, in file and position order.
+They go to standard output, and to standard error under `--json`. A test
+file given as the target takes the lines of the other files with their
+tests; `--run`, `--fuzz` and `--sim` narrow what runs and take no line. The
+lines change no status: the exit status is that of the tests, and a package
+that registers nothing still ends `no matching Oak tests` with status 2,
+followed by its lines.
+
+Whether a test may stand in a nested module or inside a body is **not
+settled**. The runner registers neither, and says so.
+
+A run says nothing of three things:
+
+- **What the command line leaves out.** The target is a selection. A run of
+  one directory does not name the tests of another, imported or not. A
+  recursive pattern does not name the tests under the directories it skips
+  (hidden directories, `vendor`, `testdata`), each of which runs when it is
+  given by its own path. A run of one test file does not name what the
+  other files hold.
+- **A directory without a test file, under a pattern.** A recursive pattern
+  visits the directories that hold a `*_test.oak` file, and no other. A
+  function with a test's name in a plain file of a directory that has no
+  test file is therefore named by no run over a pattern. Given as the
+  target itself, the directory is loaded: the run names the function and
+  ends `no matching Oak tests`.
+- **A file whose name begins with a dot.** The package loader takes no such
+  file, for any command, so `.parse_test.oak` is not a file of the package:
+  nothing in it is compiled, registered or named.
 
 ## Concurrent tests
 
@@ -998,13 +1082,21 @@ reducer invariants and mutation bounds. The dedicated workflow
 runs the native Oak examples and a coverage-guided libFuzzer smoke campaign.
 `testrunner/theorems_test.go` pins the loader shared with `oak prove`, the
 listing of a test file's theorems, and the line a run ends with.
+`testrunner/notrun_test.go` holds each line of "What a run does not
+register", each name and each selection that gets none, and the refusals
+of a declaration with their words; `test_theorem_count_cli_test.go` holds
+the theorems a run lists and counts to the ones `oak prove` of the same
+directory discharges.
 
 ## Stateful command properties
 
 A `GeneratePropertyName(data: []u8): ()` companion in a `*_test.oak` file
 opts `PropertyName` into concrete command histories. `GenerateSimName` works the
 same way for `SimName`. Companions are not separately registered tests. Unit and
-fuzz targets cannot have companions in this version.
+fuzz targets cannot have companions in this version. A companion without a
+registered target, one of a target that is neither a `Property` nor a
+`Sim`, and one with another signature reject with the file, the line and
+the companion's name.
 
 Use `TestChoices` to select legal operations against an independent model, then
 emit each operation with `testing_command(TestCommand { kind: ..., target: ...,
