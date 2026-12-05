@@ -426,6 +426,10 @@ type result struct {
 	class            string
 }
 
+// spelledAlike is the note a message gives a type that is spelled like
+// another type of the message (typechecker, spellTypes).
+var spelledAlike = regexp.MustCompile(` \(type [0-9]+ of the [0-9]+ spelled this way\)`)
+
 // placeOf is the line and the column of a diagnostic after its file.
 var placeOf = regexp.MustCompile(`(\.oak):[0-9]+:[0-9]+`)
 
@@ -436,6 +440,12 @@ func classify(r *result) {
 	// what follows them on a line stands at another column.
 	gotVerdict, twinVerdict := r.got.verdict, r.twin.verdict
 	gotCalls, twinCalls := r.got.calls, r.twin.calls
+	if r.row.Part == rootnames.ComposedName {
+		// Where a message names the root's type and the builtin type of
+		// its name, it says which of the two types spelled alike it
+		// means; the twin's two types are spelled apart.
+		gotVerdict = spelledAlike.ReplaceAllString(gotVerdict, "")
+	}
 	if r.row.Part == rootnames.RootOwnText || r.row.Part == rootnames.PackageOwnText || r.row.Part == rootnames.ComposedName {
 		gotVerdict = placeOf.ReplaceAllString(gotVerdict, "$1")
 		twinVerdict = placeOf.ReplaceAllString(strings.ReplaceAll(twinVerdict, rootnames.OwnName, r.row.Name), "$1")
@@ -588,6 +598,23 @@ func TestTheNamesOfTheTableAreTheCheckers(t *testing.T) {
 	for _, name := range rootnames.CalledBuiltinNames() {
 		if !typechecker.CallBuiltinName(name) && !typechecker.LayoutQueryName(name) && !typechecker.FloatIntrinsicName(name) {
 			t.Errorf("%s is in the table and is no builtin called by its name", name)
+		}
+	}
+	queries := map[string]bool{}
+	for _, name := range rootnames.QueryNames() {
+		queries[name] = true
+		if !typechecker.LayoutQueryName(name) && !typechecker.ReinterpretingCastName(name) {
+			t.Errorf("%s is in the table and is no layout query and no reinterpreting cast", name)
+		}
+	}
+	for _, name := range typechecker.NamedCallBuiltinNames() {
+		if typechecker.ReinterpretingCastName(name) && !queries[name] {
+			t.Errorf("%s is a reinterpreting cast to the checker and is not in the table", name)
+		}
+	}
+	for _, name := range []string{"size_of", "align_of", "offset_of"} {
+		if typechecker.LayoutQueryName(name) && !queries[name] {
+			t.Errorf("%s is a layout query to the checker and is not in the table", name)
 		}
 	}
 	for _, name := range rootnames.OtherLanguageNames {

@@ -84,7 +84,7 @@ var sampledNames = map[string]bool{
 }
 
 // sampledKinds are the kinds of declaration of that sample.
-var sampledKinds = map[string]bool{"refinement-above": true, "struct": true, "binding": true}
+var sampledKinds = map[string]bool{"refinement-above": true, "struct": true, "binding": true, "generic-refinement": true}
 
 // Sampled reports a row the table runs where it is not asked for every
 // row of the library's text: every row of a package's text and of the
@@ -755,6 +755,7 @@ func Rows() []Row {
 	}
 	rows = append(rows, libraryRows()...)
 	rows = append(rows, composedRows()...)
+	rows = append(rows, queryRows()...)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Label() < rows[j].Label() })
 	return rows
 }
@@ -860,6 +861,20 @@ var inferred = []composer{
 			block("pub run: (): u32", "a: Box[%N] = Box { held: %L }", "b := wrap(%V)", "x := b.held", "(%HX && a.held == %L) ? 42 | 1"),
 		emits: []string{"oak___oak_spec__Box__root_d%E__", "oak___oak_spec__wrap__root_d%E__"}},
 }
+
+// annotated is a text that constructs a value of the root's type under a
+// builtin type's name and binds it to a local annotated with the name.
+// The name written where a type stands is the builtin type
+// (docs/spec/20-types.md section 11.0c: "Written alone where a type
+// stands, the name is then read as the builtin type, whatever the program
+// declares under it"), and the declaration is "what its own constructors
+// make": so a program can construct its type and cannot annotate a local
+// with it, and the binding is refused (OAK-T1101). The twin writes the
+// builtin type's name in the annotation and the name of its own in the
+// construction, and is refused the same way. Whether a declaration may
+// take such a name at all is road map decision Q74.
+var annotated = composer{use: "annotated-with-the-name-it-is-constructed-by",
+	text: block("pub run: (): u32", "x: %N = %V", "%HX ? 42 | 1")}
 
 // write writes the composer's text for a declaration of the shape given
 // under name, which the text means by d.
@@ -1030,7 +1045,7 @@ func composedRows() []Row {
 	// the generic record's own name is the declaration.
 	for _, b := range builtins {
 		for _, s := range shapes {
-			for _, c := range inferred {
+			for _, c := range append(append([]composer{}, inferred...), annotated) {
 				if c.literal && b.literal == "" {
 					continue
 				}
@@ -1113,6 +1128,226 @@ func libraryRows() []Row {
 				add(LibraryBound, name, d, l)
 			}
 		}
+	}
+	return rows
+}
+
+// queryName is a layout query or a reinterpreting cast: a builtin whose
+// call is written with a type argument before it, `size_of[T]()` and
+// `view_as[U](v)`, with a text that makes the call: its declarations, the
+// lines of a body, and a condition that holds where the call is the
+// language's.
+type queryName struct {
+	name, declared string
+	lines          []string
+	holds          string
+}
+
+// queryNames are the layout queries and the reinterpreting casts. The
+// table's test holds the list to the checker's own
+// (typechecker.LayoutQueryName, typechecker.ReinterpretingCastName).
+var queryNames = []queryName{
+	{name: "size_of", holds: "size_of[u16]() == 2"},
+	{name: "align_of", holds: "align_of[u16]() == 2"},
+	{name: "offset_of", declared: "Both: type = struct { a: u32, b: u32 }\n", holds: "offset_of[Both](b) == 4"},
+	{name: "view_as", declared: "Pt: type = struct { a: u16, b: u16 }\n",
+		lines: []string{"cache: [2]Pt = [Pt { a: 7, b: 7 }, Pt { a: 7, b: 7 }]", "flat: []u16 = view_as[u16](view(&cache))"}, holds: "flat[3] == 7"},
+	{name: "span_as", declared: "Pt: type = struct { a: u16, b: u16 }\n",
+		lines: []string{"cache: [2]Pt = [Pt { a: 7, b: 7 }, Pt { a: 7, b: 7 }]", "flat: [*]u16 = span_as[u16](span(&cache))"}, holds: "flat[3] == 7"},
+}
+
+// QueryNames lists the names of the layout queries and of the
+// reinterpreting casts of the table.
+func QueryNames() []string {
+	names := make([]string, 0, len(queryNames))
+	for _, q := range queryNames {
+		names = append(names, q.name)
+	}
+	return names
+}
+
+// calling is a text whose function run makes the call of q after the
+// lines given, and gives result where the call is the language's.
+func (q queryName) calling(lines []string, result string) string {
+	body := append(append(append([]string{}, q.lines...), lines...), q.holds+" ? ("+result+") | 1")
+	return q.declared + block("pub run: (): u32", body...) + "\n"
+}
+
+// arrayValue is a value of the root that has elements: an array that
+// holds 42 at index 7, which is the value of the binding the rows declare
+// (valueDeclarations).
+var arrayValue = declaration{kind: "array", text: "%N: [8]u32 = [1, 1, 1, 1, 1, 1, 1, 42]"}
+
+// genericSum is a generic sum type, which the text that declares it
+// applies by its name.
+var genericSum = declaration{kind: "generic-sum", text: "%N[T]: type = Some: T | None"}
+
+// genericRefinement is a refinement over an integer constant
+// (docs/spec/20-types.md section 12.1): `%N[50]` is the refinement of the
+// values below 50. Its base and the kind of its parameter are the type a
+// variant's payload is of in the other declarations (partsFor), which is
+// never the declaration's own name.
+var genericRefinement = declaration{kind: "generic-refinement", text: "%N[K: %P]: type = %P where value < K", refinement: true}
+
+// queryRows are the rows of an index expression that is spelled like a
+// layout query or a reinterpreting cast, and of a generic refinement of
+// the root, whose applications the checker finds by their spelling before
+// it reads any call (typechecker/refinement_templates.go).
+//
+// A query and a cast are calls. The name before the bracket of the call
+// is the query's and the cast's whatever the root declares under it, and
+// that bracket holds a type; the same spelling without a call is an index
+// expression like any other, the subscript of a value and the application
+// of a type, whose bracket is read as any other bracket
+// (docs/spec/83-modules.md section 3.4). The rows are written in the root
+// alone: what a package's own text is told for them is library request
+// D103's.
+func queryRows() []Row {
+	var rows []Row
+	own := func(name string, d declaration, use, text, twinText string) {
+		made := partsFor(name)
+		rows = append(rows, Row{
+			Part: RootOwnText, Name: name, Declared: d.kind, Other: InRoot, Use: use,
+			Files: ownText(d.declare(name, made), text),
+			Twin:  ownText(d.declare(OwnName, made), twinText),
+			Alone: alone(d.declare(name, made)),
+		})
+	}
+	// both is a row whose text means the root's declaration by %D: the
+	// twin's text writes the name of its own there.
+	both := func(name string, d declaration, use, text string) {
+		own(name, d, use, strings.ReplaceAll(text, "%D", name), strings.ReplaceAll(text, "%D", OwnName))
+	}
+	// other is a row of another package's text beside a declaration of
+	// the root.
+	other := func(part, name string, d declaration, where, use, text string) {
+		made := partsFor(name)
+		rows = append(rows, Row{
+			Part: part, Name: name, Declared: d.kind, Other: where, Use: use,
+			Files: place(where, d.declare(name, made), text, otherArgument(name)),
+			Twin:  place(where, d.declare(OwnName, made), text, otherArgument(name)),
+			Alone: alone(d.declare(name, made)),
+		})
+	}
+	binding := valueDeclarations[0]
+	constructed := block("pub run: (): u32", "x := %D[50](42)", "x == 42 ? 42 | 1") + "\n"
+	annotated := block("pub run: (): u32", "x: %D[50] = %D[50](42)", "x == 42 ? 42 | 1") + "\n"
+	for _, q := range queryNames {
+		// A value of the root under the name, subscripted by a binding of
+		// the root under a builtin type's name and under the name of a
+		// builtin that is called, and by a type of the root, which is no
+		// value: the bracket of a subscript is the declaration. Beside
+		// the call of the name, whose bracket is the builtin type.
+		array := arrayValue.declare(q.name, parts{})
+		subscript := "subscripts-a-value-under-" + q.name
+		for _, b := range builtins {
+			both(b.name, binding, subscript, array+"pub run: (): u32 = "+q.name+"[%D]\n")
+			both(b.name, binding, subscript+"-beside-its-call", array+q.calling(nil, q.name+"[%D]"))
+			if sampledNames[b.name] {
+				for _, d := range []declaration{typeDeclarations[0], typeDeclarations[3], typeDeclarations[4], typeDeclarations[5]} {
+					both(b.name, d, subscript, array+"pub run: (): u32 = "+q.name+"[%D]\n")
+				}
+			}
+		}
+		for _, name := range CalledBuiltinNames() {
+			if name == q.name {
+				continue
+			}
+			both(name, binding, subscript, array+"pub run: (): u32 = "+q.name+"[%D]\n")
+			both(name, binding, subscript+"-beside-its-call", array+q.calling(nil, q.name+"[%D]"))
+		}
+		// A declaration of the root under the name itself, written without
+		// a call: an array subscripted by a literal, and a generic record
+		// and a generic sum type applied where a type stands. Beside the
+		// call of the name, which stays the query and the cast.
+		both(q.name, arrayValue, "subscripted-by-a-literal", "pub run: (): u32 = %D[7]\n")
+		both(q.name, arrayValue, "subscripted-by-a-literal-beside-its-call", q.calling(nil, "%D[7]"))
+		both(q.name, genericRecord, "applied-where-a-type-stands", block("pub run: (): u32", "b: %D[u32] = %D { v: 42 }", "b.v")+"\n")
+		both(q.name, genericRecord, "applied-where-a-type-stands-beside-its-call", q.calling([]string{"b: %D[u32] = %D { v: 42 }"}, "b.v"))
+		picks := "pick: (x: u32): %D[u32] = x > 5 ? .Some(x) | .None\n"
+		both(q.name, genericSum, "applied-where-a-type-stands", picks+"pub run: (): u32 = pick(42) ? .Some(n) => n | .None => 1\n")
+		both(q.name, genericSum, "applied-where-a-type-stands-beside-its-call", picks+q.calling(nil, "pick(42) ? .Some(n) => n | .None => 1"))
+		// The call of the name beside each kind of declaration of the root
+		// under it: the callee, the name before the bracket of the call,
+		// is the query's and the cast's beside every one of them, a
+		// refinement too, whose construction is a call without a bracket.
+		for _, d := range append(append([]declaration{}, typeDeclarations...), binding, genericRecord, genericSum, genericRefinement) {
+			both(q.name, d, "its-call", q.calling(nil, "42"))
+		}
+		both(q.name, typeDeclarations[0], "its-call-beside-a-construction", q.calling([]string{"x := %D(7)"}, "x == 7 ? 42 | 2"))
+		both(q.name, genericRefinement, "its-call-beside-a-construction", q.calling([]string{"x := %D[50](42)"}, "x == 42 ? 42 | 2"))
+		// A generic refinement of the root under the name. Its application
+		// to an integer literal is the refinement's, called or not: the
+		// checker gives it its instance before it reads any call. An
+		// application to any other expression is refused as one of the
+		// refinement's (OAK-T0602). With a name in the bracket the
+		// application is left to the checker, which reads the query or the
+		// cast: the twin's text writes the builtin's name there.
+		both(q.name, genericRefinement, "constructed-by-its-application", constructed)
+		both(q.name, genericRefinement, "annotated-by-its-application", annotated)
+		both(q.name, genericRefinement, "constructed-and-broken", block("pub run: (): u32", "x := %D[50](77)", "x == 77 ? 42 | 1")+"\n")
+		both(q.name, genericRefinement, "applied-to-a-constant-expression", block("pub run: (): u32", "x := %D[25 + 25](42)", "x == 42 ? 42 | 1")+"\n")
+		named := "LIMIT: u32 = 50\n" + block("pub run: (): u32", "x := "+q.name+"[LIMIT](42)", "x == 42 ? 42 | 1") + "\n"
+		own(q.name, genericRefinement, "applied-to-a-named-constant", named, named)
+		// Another package's cast beside the root's generic refinement
+		// under the cast's name: the cast, and at a literal the cast that
+		// is refused, whatever the root declares.
+		if typechecker.ReinterpretingCastName(q.name) {
+			for _, where := range Others() {
+				other(CalledBuiltin, q.name, genericRefinement, where, "its-call", q.calling(nil, "42"))
+				other(CalledBuiltin, q.name, genericRefinement, where, "its-call-at-a-literal",
+					block("pub run: (): u32", "x: u32 = 42", "y := "+q.name+"[50](x)", "42")+"\n")
+			}
+		}
+	}
+	// A generic refinement of the root under a builtin type's name. The
+	// name written alone where a type stands, and in an array type, is the
+	// builtin type (docs/spec/20-types.md section 11.0c): the twin's text
+	// writes the builtin's name there. A call of the name without a
+	// bracket constructs nothing, since a generic refinement has no
+	// instance without its arguments, and is the builtin's conversion. The
+	// checker's pass takes `[4]u8` for an application of `u8` wherever it
+	// finds a generic refinement under the spelling, so another text's
+	// array of the builtin, a package's and the library's, is held here
+	// too: it is the array, with the builtin's layout.
+	for _, b := range builtins {
+		both(b.name, genericRefinement, "constructed-by-its-application", constructed)
+		both(b.name, genericRefinement, "annotated-by-its-application", annotated)
+		arrays := "pub run: (): u32 = size_of[[4]%N]() == 4 * size_of[%N]() ? 42 | 1"
+		if b.literal != "" {
+			bare := block("pub run: (): u32", "x: %N = %L", "x == %L ? 42 | 1")
+			arrayed := block("pub run: (): u32", "xs: [2]%N = [%L, %L]", "xs[1] == %L ? 42 | 1")
+			called := block("pub run: (): u32", "x := %N(%L)", "x == %L ? 42 | 1")
+			write := strings.NewReplacer("%N", b.name, "%L", b.literal)
+			own(b.name, genericRefinement, "its-bare-name-where-a-type-stands", write.Replace(bare)+"\n", write.Replace(bare)+"\n")
+			own(b.name, genericRefinement, "an-array-of-its-name", write.Replace(arrayed)+"\n", write.Replace(arrayed)+"\n")
+			if typechecker.ConstructorTypeName(b.name) {
+				own(b.name, genericRefinement, "a-call-of-its-name-without-a-bracket", write.Replace(called)+"\n", write.Replace(called)+"\n")
+			}
+			arrays = block("pub run: (): u32", "xs: [4]%N = [%L, %L, %L, %L]", "(xs[3] == %L && size_of[[4]%N]() == 4 * size_of[%N]()) ? 42 | 1")
+		}
+		text := strings.NewReplacer("%N", b.name, "%L", b.literal).Replace(arrays) + "\n"
+		for _, where := range Others() {
+			other(BuiltinTypeName, b.name, genericRefinement, where, "an-array-of-the-builtin", text)
+		}
+		made := partsFor(b.name)
+		for _, l := range libraries {
+			rows = append(rows, Row{
+				Part: LibraryBuiltin, Name: b.name, Declared: genericRefinement.kind, Other: l.where, Use: "its-own-text",
+				Files: l.program(genericRefinement.declare(b.name, made)),
+				Twin:  l.program(genericRefinement.declare(OwnName, made)),
+				Alone: alone(genericRefinement.declare(b.name, made)),
+			})
+		}
+	}
+	// A generic refinement of the root under the name of a builtin that is
+	// called by its name: the call without a bracket is the builtin's.
+	for _, c := range calledBuiltins {
+		if c.use != "" || typechecker.LayoutQueryName(c.name) {
+			continue
+		}
+		own(c.name, genericRefinement, "a-call-of-its-name-without-a-bracket", c.text+"\n", c.text+"\n")
+		both(c.name, genericRefinement, "constructed-by-its-application", constructed)
 	}
 	return rows
 }
