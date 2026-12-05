@@ -502,26 +502,19 @@ the lists follow.
   zeroes a local with one instruction for every sixteen bytes, and lays
   out a global that nothing writes as a table, byte for byte. A program
   with an array of 2^32 elements is not lowered in the time or the memory
-  a test has, so the census does not try one. Ten cases are left out
-  today, and the census's log names them with the length each names.
-  Four name an array:
+  a test has, so the census does not try one. Four cases are left out
+  today, and the census's log names them with the length each names:
   `compiler-pipeline/f05-type-at-the-size-limit`,
   `post-review/d25-long-array-is-zeroed`,
   `post-review/d25-slice-of-a-long-array-that-fits` and
   `post-review/d26-prove-a-would-be-table-over-the-bound`. The second and
   the third are the reason for the rule; the other two lower in
-  milliseconds and are left out by the same rule. Six name no array: each
-  gives a value parameter an argument of 2^63 and above in a type
-  application or in a call, `Tag[18446744073709551615]`
-  (`docs/spec/20-types.md` section 11.0), and the rule reads a number in
-  brackets as a length:
-  `post-review/d95-call-at-the-top-of-u64`,
-  `post-review/d95-function-value-at-the-top-of-u64`,
-  `post-review/d95-one-number-in-two-bases-is-one-instance`,
-  `post-review/d95-refinement-at-the-top-of-u64`,
-  `post-review/d95-two-numbers-are-two-instances` and
-  `post-review/d95-type-argument-at-the-top-of-u64`. `TestLeftOut` holds
-  these names to the corpus.
+  milliseconds and are left out by the same rule. A number in brackets
+  counts as a length where the brackets open a type or follow another
+  pair (`[4]u8`, `[2][4]u8`); after a name or a closing parenthesis it is
+  an index or the value argument of an application
+  (`Tag[18446744073709551615]`), and the census lowers the case.
+  `TestLeftOut` holds these names to the corpus.
 - **The other lanes.** RV64 (`nativegen/rv64.go`), and the freestanding
   targets: their start stubs hold system instructions, and the AArch64
   one lowers without SIMD.

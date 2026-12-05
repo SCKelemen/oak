@@ -165,7 +165,14 @@ const (
 	// declaration where a type is written (asm oakTypeOf, namedType;
 	// nativegen layoutOf). A verdict stored before may be of a unit
 	// proven against the declaration's layout; none is read.
-	verdictCacheNamespace     = "verdict-cache-44-builtin-type-name"
+	//
+	// 48: the lane names an instance by the checker's spelling of its
+	// value argument, so a function that names a type at a value from
+	// 2^63 to 2^64-1 is a unit of the lane where it was left to the C
+	// backend (docs/spec/94-assembler.md, The name of an instance at a
+	// wide value). Numbered past the three witness layers in the same
+	// chains (45, 46, 47).
+	verdictCacheNamespace     = "verdict-cache-48-instance-value-argument"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
 
