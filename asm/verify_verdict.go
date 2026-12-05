@@ -41,6 +41,11 @@ type Verdict struct {
 	// atomic accesses were decided for this proof (asm/ordering.go); a
 	// proof of a body that reaches either without it is not reported.
 	orderingDecided bool
+	// counterexample is the input a refuting decision names (decideEqual):
+	// the values of the unknowns under which its two terms differ. It is
+	// the decision's model, not a run of either side; the trap witnesses
+	// run both sides on it (trapWitnessInputs).
+	counterexample map[string]uint64
 }
 
 // requireTrapAdmission is the last gate of the trap-domain rule: a verdict

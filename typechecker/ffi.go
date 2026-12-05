@@ -139,6 +139,19 @@ var cConversionOakOperand = map[string]string{
 	"Float": "f32", "Double": "f64",
 }
 
+// CTypeOperands returns, for every type member of the `c` library, the Oak
+// primitive its constructor converts from, and the empty name for a member
+// no conversion constructs (docs/spec/92-ffi.md sections 2.1 and 2.2): the
+// two tables above as one, for a stage that holds a value of a `c` type
+// and keeps no list of the members of its own (evaluator/zero.go).
+func CTypeOperands() map[string]string {
+	operands := make(map[string]string, len(cTypeSpellings))
+	for member := range cTypeSpellings {
+		operands[member] = cConversionOakOperand[member]
+	}
+	return operands
+}
+
 // oakConversionCOperands is the reverse direction: which c members an Oak
 // primitive constructor accepts. Only the total (value-preserving) rows are
 // invertible; `c.Size` narrowing back to `u32` is deliberately absent.

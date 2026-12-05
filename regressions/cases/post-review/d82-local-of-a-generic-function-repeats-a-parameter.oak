@@ -1,0 +1,21 @@
+// A local repeats no name that is in scope where its function is declared
+// (docs/spec/83-modules.md section 3.4): `x` is a parameter of `f`, and
+// `g` is declared in `f`, so the local `x` of `g` is refused. Found
+// after the review: the instance of a generic function without a
+// constraint is checked in a scope that holds the package and what the
+// function reads of the body around it, and nothing else of that body, so
+// the local was accepted and the program gave 42. A local under a name of
+// the package was refused, since the instance's scope holds the package.
+// finding: library-language-requests-2026-11 D82
+// roadmap: A13
+// probe: fixes/probes/batch10/template-of-a-body-inlined-and-shadowed/d82/programs/local.parameter-around.template.oak
+// frontend: reject OAK-T1003
+f: (x: u32, n: u32): u32 {
+  g[T]: (p: T): u32 {
+    x: u32 = 2
+    x + 40
+  }
+  g(n)
+}
+
+main: (): i32 = f(40, 2) == 42 ? 42 | 1

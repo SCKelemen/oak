@@ -689,8 +689,10 @@ like any other, and a span of no elements is compared as no bytes. The replay co
 host traps ends the case there, with no record, and the device is not
 asked whether it faults (`56-kernels.md` §3 names the test that asks). The result carries `launches`, the number recorded, and `device`,
 the GPU's name — or `skipped: <reason>` where there is none (not macOS,
-no C compiler, no device), in which case the host run alone decides and
-the target still passes. `--device=false` records and counts without
+no C compiler, no device, or a runner that is refused for the language
+it says or does not say, `56-kernels.md` §9), in which case the host run
+alone decides and the target still passes. `--device=false` records and
+counts without
 replaying. A `Launch` target takes no input and has no corpus; it is a
 unit test whose launches are checked twice.
 
@@ -1076,10 +1078,20 @@ accepts exactly the encodings `test_encode` produces (range-checked, unused
 words zero) and returns `None` otherwise. The encoding is injective and
 canonical, so the command reducer moves through decodable commands toward the
 smallest payloads, and a target that rejects `None` with `test_assume` never
-executes an undecodable history. `Option` requires `import(std)`. Any other
+executes an undecodable history. `Option` requires `import(std)`; the
+decoder returns the `Option` its result names where the request is written
+(`83-modules.md` §6.6), the library's or one the program declares, in any
+package. Any other
 payload shape rejects (`OAK-M0203`); a wrong signature rejects (`OAK-M0202`).
 Model preconditions and legality remain the author's: derivation supplies the
 plumbing, not the semantics.
+
+The three bodies are the compiler's text. The builtins they call (`u32(n)`,
+`u8_trunc_u32`, `u16_trunc_u32`) are the builtins whatever the program
+declares under those names, and the construction of a refined field is the
+program's refinement, which the derive means (`83-modules.md` §3.4).
+`test_range`, `test_bool` and `test_u32` are members of the testing
+library, which a program that imports it may not declare (`OAK-T1003`).
 
 `examples/testing/irq_test.oak` contains `PropertyIrqCommands`: acknowledgement
 is legal only in a deliverable model state and EOI only in an active one. The

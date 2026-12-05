@@ -1,0 +1,26 @@
+// The name of a generic function as a value is the instance its position's
+// type asks for (docs/spec/20-types.md section 11.2), and the argument that
+// type gives a value parameter is within the parameter's kind as a call's
+// is (section 11.0). Found after the review: a call asked the kind and the
+// name as a value did not, so `cap`, whose `N` is a `u8`, read 300 through
+// `f` on every lane: this program built and gave 42, and `oak prove`
+// decided `is_300` and refuted `fits_a_byte`. The same program with the
+// call `cap(b)` was OAK-T1501.
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/row/r1-type-at-300-read-by-a-function-value.oak
+// frontend: reject OAK-T1501
+Buf[N: u16]: type = struct { bytes: [N]u8 }
+cap[N: u8]: (b: Buf[N]): u32 = u32(N)
+
+probe: (): u32 {
+  f: (Buf[300]) -> u32 = cap
+  b: Buf[300]
+  f(b)
+}
+
+fits_a_byte: theorem () { probe() <= u32(255) }
+
+is_300: theorem () { probe() == u32(300) }
+
+main: (): i32 = i32(u8_trunc_u32(probe() - u32(258)))

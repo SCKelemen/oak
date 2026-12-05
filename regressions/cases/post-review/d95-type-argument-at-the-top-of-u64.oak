@@ -1,0 +1,29 @@
+// A type application at the top of `u64` is an instance, named by the
+// number the program wrote, and a function reads that number from it
+// (docs/spec/20-types.md section 11.0). Found after the review: the
+// instance was made at the literal's low 64 bits read as signed, -1, and
+// named `Tag_-1`. `oak vet` accepted the application and every build
+// stopped in the C compiler on the name; the call that reads the
+// parameter was refused, "tag_of: literal -1 does not fit in type u64".
+// finding: library-language-requests-2026-11 D95
+// roadmap: A12, A13
+// probe: fixes/probes/batch10/type-argument-held-to-its-kind/table/cmd/wide-a-local-with-a-value-u64-the-high-bound.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided is_the_top
+// prove: refuted|open is_below_half
+Tag[N: u64]: type = struct { x: u8 }
+tag_of[N: u64]: (t: Tag[N]): u64 = N
+
+probe: (): u64 {
+  t: Tag[18446744073709551615]
+  tag_of(t)
+}
+
+is_the_top: theorem () { probe() == u64(18446744073709551615) }
+
+is_below_half: theorem () { probe() < u64(9223372036854775808) }
+
+main: (): i32 = probe() == u64(18446744073709551615) ? 42 | 7

@@ -1,0 +1,44 @@
+// A derived comparison returns the `Ordering` its request's result names
+// (docs/spec/83-modules.md section 6.6): the name is resolved in the
+// scope of the request, as any type written there is. The module `m`
+// declares an `Ordering` and derives a comparison of its record under it;
+// the file declares another, with its variants in another order, and
+// derives one under that. Each function returns its own package's type.
+// Found after the review: the derive took, of every `Ordering` the
+// program declares, the one whose internal name sorts first, and held
+// every request to it, so the module's request was refused (OAK-M0202,
+// "derive.compare requires the signature (a: T, b: T): Ordering, with
+// Ordering: type = Less | Equal | Greater in scope") for a declaration of
+// the file that the module does not see. Either half of this program
+// alone returns its value.
+// finding: library-language-requests-2026-11 D87
+// roadmap: A22
+// probe: fixes/probes/batch10/derive-compare-reads-its-packages-ordering/implementer/table/placed/ordering.root-own-and-m-own.nested-modules.after
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+module m {
+  Ordering: type = Less | Equal | Greater
+
+  Point: type = struct { x: i32, y: i32 }
+
+  point_cmp: (left: Point, right: Point): Ordering = derive.compare
+
+  pub run: (): i32 {
+    r: Ordering = point_cmp(Point { x: 1, y: 2 }, Point { x: 1, y: 3 })
+    r ? | .Less => 20 | .Equal => 1 | .Greater => 2
+  }
+}
+
+Ordering: type = Greater | Equal | Less
+
+Window: type = struct { low: u8, high: u8 }
+
+window_cmp: (left: Window, right: Window): Ordering = derive.compare
+
+main: (): i32 {
+  r: Ordering = window_cmp(Window { low: 4, high: 9 }, Window { low: 4, high: 7 })
+  mine: i32 = r ? | .Less => 3 | .Equal => 4 | .Greater => 22
+  mine + m.run()
+}

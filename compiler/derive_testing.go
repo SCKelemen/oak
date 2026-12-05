@@ -77,7 +77,7 @@ func (f commandField) construct(s *synth, base ast.Expression) ast.Expression {
 	if f.refinement == nil {
 		return base
 	}
-	return s.call(f.typ, base)
+	return s.constructionOf(f.typ, base)
 }
 
 // substituteIdentifier is a copy of expr with every occurrence of the
@@ -174,13 +174,25 @@ func (d *deriver) testCommandType(kind string, fn *ast.FunctionStatement) (*ast.
 			return bad("(command: TestCommand): Option[T]")
 		}
 		option, ok := fn.ReturnType.(*ast.IndexExpression)
-		if !ok || option.Dot || !isIdentifierType(option.Left, "Option") {
+		if !ok || option.Dot {
+			return bad("(command: TestCommand): Option[T]")
+		}
+		// The Option is the declaration the result names, as the module
+		// pass resolved it in the scope of the request: the library's, or
+		// the package's own, which stands in the program under the
+		// package's name for it. The helper writes that declaration
+		// (testDecodeHelper). Read by its text, a package's own `Option`
+		// was no Option, and the request the root is given was refused in
+		// a package (library request D87).
+		head, ok := option.Left.(*ast.Identifier)
+		if !ok || declaredName(head.Value) != "Option" {
 			return bad("(command: TestCommand): Option[T]")
 		}
 		ident, ok := option.Index.(*ast.Identifier)
 		if !ok {
 			return bad("(command: TestCommand): Option[T]")
 		}
+		d.result = head.Value
 		return ident, true
 	}
 	return nil, false
@@ -266,13 +278,13 @@ func (d *deriver) commandVariants(kind, typeName string, decl *ast.ADTType, node
 func scalarGenerate(s *synth, typ string) ast.Expression {
 	switch typ {
 	case "u8":
-		return s.call("u8_trunc_u32", s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(255)))
+		return s.callOfBuiltin("u8_trunc_u32", s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(255)))
 	case "u16":
-		return s.call("u16_trunc_u32", s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(65535)))
+		return s.callOfBuiltin("u16_trunc_u32", s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(65535)))
 	case "Bool":
-		return s.call("test_bool", s.id("choices"), s.id("data"))
+		return s.callOfMember("test_bool", s.id("choices"), s.id("data"))
 	}
-	return s.call("test_u32", s.id("choices"), s.id("data"))
+	return s.callOfMember("test_u32", s.id("choices"), s.id("data"))
 }
 
 // scalarToWord widens one scalar to a carrier word.
@@ -288,9 +300,9 @@ func scalarToWord(s *synth, typ string, value ast.Expression) ast.Expression {
 func scalarFromWord(s *synth, typ string, word ast.Expression) ast.Expression {
 	switch typ {
 	case "u8":
-		return s.call("u8_trunc_u32", word)
+		return s.callOfBuiltin("u8_trunc_u32", word)
 	case "u16":
-		return s.call("u16_trunc_u32", word)
+		return s.callOfBuiltin("u16_trunc_u32", word)
 	case "Bool":
 		return s.eq(word, s.u32(1))
 	}
@@ -352,7 +364,7 @@ func (d *deriver) testGenerateHelper(name, typeName string, decl *ast.ADTType, n
 	return s.fn(name,
 		[]*ast.FunctionParameter{s.param("choices", s.span(s.id("TestChoices"))), s.param("data", s.view(s.id("u8")))},
 		s.id(typeName),
-		s.decl("variant", s.id("u32"), s.call("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(int64(len(variants)-1)))),
+		s.decl("variant", s.id("u32"), s.callOfMember("test_range", s.id("choices"), s.id("data"), s.u32(0), s.u32(int64(len(variants)-1)))),
 		s.expr(chain)), true
 }
 
@@ -414,5 +426,5 @@ func (d *deriver) testDecodeHelper(name, typeName string, decl *ast.ADTType, nod
 		}
 		chain = s.cond(s.and(conditions...), s.block(s.expr(s.variant("Some", v.construct(s, typeName, fields)))), chain)
 	}
-	return s.fn(name, []*ast.FunctionParameter{s.param("command", s.id("TestCommand"))}, s.app("Option", s.id(typeName)), s.expr(chain)), true
+	return s.fn(name, []*ast.FunctionParameter{s.param("command", s.id("TestCommand"))}, s.app(d.result, s.id(typeName)), s.expr(chain)), true
 }
