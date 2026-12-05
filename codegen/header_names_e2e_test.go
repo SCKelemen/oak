@@ -24,16 +24,20 @@ import (
 // headers define their own, and a `c.const` brings any header into a
 // unit. The tests of this file therefore ask the host's own preprocessor
 // what the headers of an emitted unit define, and hold the emitted C to
-// two rules that need no list:
+// three rules that need no list:
 //
 //   - a call through a value is written `(callee)( args )`, so that no
 //     function-like macro of a header takes it;
 //   - every header of a unit is included before the first line that comes
 //     from the program, so that a declaration and its uses are read under
-//     one set of macros.
+//     one set of macros;
+//   - a value name the unit writes as the program spelled it has a stop
+//     line, at which the C compiler stops when a header defines the name
+//     as an object-like macro (codegen/name_stops.go), so that no name is
+//     built into another and none stops the C compiler anywhere else.
 //
-// What they do not hold yet is listed in the chapter: a value written as
-// the program wrote it still meets an object-like macro.
+// What they do not hold is listed in the chapter: a top-level binding
+// also meets the declarations of a header.
 
 // envHeaderNames is the switch of the long form of these tests. With
 // OAK_HEADER_NAMES=all the call test takes every function-like macro the
@@ -620,11 +624,12 @@ var plainIdentifier = regexp.MustCompile(`^\(?\s*([A-Za-z][A-Za-z0-9_]*)\s*\)?$`
 // program must not run with another value than under any other name. On
 // darwin/arm64 it ran 22 for 21 with `sv_onstack` beside `sv_flags`.
 //
-// With every header first, the C compiler sees the two fields as one
-// member twice and stops. That stop is the state this test accepts until
-// a name of the program that a header defines is refused by a diagnostic
-// of its own (the chapter lists it as open); what it does not accept is a
-// program that builds and reads the wrong field.
+// With every header first the two fields are one member twice. The unit
+// is refused before the C compiler reaches the record: it stops at the
+// stop line of the field the header renames, which the C stage of a build
+// reports as OAK-C0601. The test holds the stop to that line; what it
+// does not accept is a program that builds and reads the wrong field, or
+// one the C compiler refuses for any other reason.
 func TestTwoFieldsAreNotReadAsOneBehindALateHeader(t *testing.T) {
 	cc := hostCompiler(t)
 	dir := t.TempDir()
@@ -640,7 +645,8 @@ func TestTwoFieldsAreNotReadAsOneBehindALateHeader(t *testing.T) {
 		t.Fatalf("the twin: status %d, output %q, want 21\n%s", status, output, stopped)
 	}
 	macros := unitMacros(t, cc, dir, generated)
-	pairs := 0
+	folds := compilerFolds(t, cc, dir)
+	pairs, refused := 0, 0
 	for name, macro := range macros {
 		m := plainIdentifier.FindStringSubmatch(macro.definition)
 		if macro.functionLike || m == nil || !plainName.MatchString(name) || strings.Contains(name, "__") {
@@ -657,14 +663,23 @@ func TestTwoFieldsAreNotReadAsOneBehindALateHeader(t *testing.T) {
 		}
 		pairs++
 		status, output, stopped := runC(t, cc, dir, "pair", generated)
+		lined := strings.Contains(generated, "\nOAK_NAME_IS_FREE("+name+");\n")
 		switch {
-		case stopped != "":
+		case stopped != "" && !folds:
+			// A compiler the stop lines are not written for stops at the
+			// member that is declared twice.
 			t.Logf("fields %s and %s (the host has `#define %s %s`): the C compiler stops", other, name, name, macro.definition)
+		case stopped != "":
+			if at := codegen.StoppedNames(stopped, "pair.c", generated); !lined || len(at) != 1 || at[0] != name {
+				t.Errorf("fields %s and %s (the host has `#define %s %s`): the C compiler stops, and not at the stop line of %s alone (it has one: %v; stopped at %v):\n%s", other, name, name, macro.definition, name, lined, at, stopped)
+			} else {
+				refused++
+			}
 		case status != 21 || output != "":
 			t.Errorf("fields %s and %s (the host has `#define %s %s`): the program runs %d, and its twin 21", other, name, name, macro.definition, status)
 		}
 	}
-	t.Logf("%d macros of this host's unit are another plain identifier", pairs)
+	t.Logf("%d macros of this host's unit are another plain identifier; %d of them refused at the field's stop line", pairs, refused)
 }
 
 // The controls of the effect rows above: the same two clauses on a
