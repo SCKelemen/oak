@@ -77,6 +77,11 @@ type effectReading struct {
 	other ast.Statement
 	// refusals are the indexes that no bound in the line's guard can say.
 	refusals []effectRefusal
+	// written is every index into an [N]T data path that the reader has
+	// read, as the effect writes it and with N: each has its bound among
+	// indexes or its refusal. A walk of the effect finds no other
+	// (TestTheReaderOfAnEffectReadsItsEveryIndex).
+	written map[string]bool
 	// unreadable is a path that a right-hand side reads and whose value
 	// the reading cannot write: one a branch of the effect may have
 	// stored, or one stored as a whole and read in part.
@@ -179,7 +184,7 @@ const (
 
 // readEffect reads the effect of a line in order.
 func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *effectReading {
-	out := &effectReading{}
+	out := &effectReading{written: map[string]bool{}}
 	if line == nil || line.Effects == nil {
 		return out
 	}
@@ -590,12 +595,6 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		}
 		n.Right = r.visit(n.Right)
 		return n
-	case *ast.FunctionLiteral:
-		// A function written in an expression: what it does when it is
-		// called is not said, and neither is what holds it.
-		r.cannotSay("holds a function, which the line's guard cannot follow")
-		r.after = append(r.after, r.forget)
-		return n
 	case *ast.MatchExpression:
 		n.Scrutinee = r.visit(n.Scrutinee)
 		for _, arm := range n.Arms {
@@ -627,9 +626,21 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 func (r *effectReader) fields(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
-		if !v.IsNil() {
-			r.fields(v.Elem())
+		if v.IsNil() {
+			return
 		}
+		if v.CanInterface() {
+			// The target of a store stands where no other expression can
+			// be put: a path of the record there is read for its indexes,
+			// which have their bounds.
+			if target, isIndex := v.Interface().(*ast.IndexExpression); isIndex {
+				if _, isPath := r.shape(target); isPath {
+					r.pathIndexes(target)
+					return
+				}
+			}
+		}
+		r.fields(v.Elem())
 	case reflect.Interface:
 		if v.IsNil() {
 			return
@@ -731,6 +742,7 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 		indexes = append(indexes, n.Index)
 		if length, _, isArray := arrayShape(r.m.dataPathType(n.Left)); isArray {
 			use.length = length
+			r.out.written[fmt.Sprintf("%s<%d", use.writtenAs, length)] = true
 			key := fmt.Sprintf("%s<%d", n.Index.String(), length)
 			if !r.seen[key] {
 				r.seen[key] = true
