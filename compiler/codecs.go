@@ -395,16 +395,16 @@ func (d *codecDeriver) derive(typ string) error {
 	primitive := codecPrimitive(typ)
 	switch {
 	case primitive != "":
-		sizeBody = []ast.Statement{size.expr(size.variant("Ok", size.call("json_"+primitive+"_size", codecConversion(size, primitive))))}
-		writeBody = []ast.Statement{write.expr(write.call("json_"+primitive+"_write_at", write.id("dst"), write.id("offset"), codecConversion(write, primitive)))}
+		sizeBody = []ast.Statement{size.expr(size.variant("Ok", size.member("json_"+primitive+"_size", codecConversion(size, primitive))))}
+		writeBody = []ast.Statement{write.expr(write.member("json_"+primitive+"_write_at", write.id("dst"), write.id("offset"), codecConversion(write, primitive)))}
 	case typ == "string":
 		sizeBody = []ast.Statement{
-			size.decl("bytes", size.view(size.id("u8")), size.call("str_bytes", size.id("value"))),
-			size.expr(size.call("json_string_encode_size", size.id("bytes"))),
+			size.decl("bytes", size.view(size.id("u8")), size.builtin("str_bytes", size.id("value"))),
+			size.expr(size.member("json_string_encode_size", size.id("bytes"))),
 		}
 		writeBody = []ast.Statement{
-			write.decl("bytes", write.view(write.id("u8")), write.call("str_bytes", write.id("value"))),
-			write.expr(write.call("json_string_write_at", write.id("dst"), write.id("offset"), write.id("bytes"))),
+			write.decl("bytes", write.view(write.id("u8")), write.builtin("str_bytes", write.id("value"))),
+			write.expr(write.member("json_string_write_at", write.id("dst"), write.id("offset"), write.id("bytes"))),
 		}
 	default:
 		fields, err := d.fields(typ)
@@ -438,19 +438,19 @@ func (d *codecDeriver) derive(typ string) error {
 	writeFn := checked.fn(writeName,
 		[]*ast.FunctionParameter{checked.param("value", checked.id(typ)), checked.param("dst", checked.span(checked.id("u8"))), checked.param("offset", checked.id("u32"))},
 		jsonResult(checked),
-		checked.decl("measured", jsonResult(checked), checked.call(sizeName, checked.id("value"))),
+		checked.decl("measured", jsonResult(checked), checked.helper(sizeName, checked.id("value"))),
 		checked.expr(checked.cond(
-			checked.not(checked.call("json_result_ok", checked.id("measured"))),
+			checked.not(checked.member("json_result_ok", checked.id("measured"))),
 			checked.block(checked.expr(checked.id("measured"))),
 			checked.cond(
-				checked.not(checked.call("bytes_range_fits", checked.call("len", checked.id("dst")), checked.id("offset"), checked.call("json_result_value", checked.id("measured")))),
+				checked.not(checked.member("bytes_range_fits", checked.builtin("len", checked.id("dst")), checked.id("offset"), checked.member("json_result_value", checked.id("measured")))),
 				checked.block(checked.expr(errVariant(checked, "DestinationTooSmall"))),
-				checked.block(checked.expr(checked.variant("Ok", checked.call(uncheckedName, checked.id("value"), checked.id("dst"), checked.id("offset")))))))))
+				checked.block(checked.expr(checked.variant("Ok", checked.helper(uncheckedName, checked.id("value"), checked.id("dst"), checked.id("offset")))))))))
 	encode := d.synth(encodeName, "the JSON writer", typ)
 	encodeFn := encode.fn(encodeName,
 		[]*ast.FunctionParameter{encode.param("value", encode.id(typ)), encode.param("dst", encode.span(encode.id("u8")))},
 		jsonResult(encode),
-		encode.expr(encode.call(writeName, encode.id("value"), encode.id("dst"), encode.u32(0))))
+		encode.expr(encode.helper(writeName, encode.id("value"), encode.id("dst"), encode.u32(0))))
 	d.output = append(d.output, sizeFn, uncheckedFn, writeFn, encodeFn)
 	d.generated[typ] = true
 	return nil
@@ -497,23 +497,23 @@ func recordEncoder(size, write *synth, fields []codecField) ([]ast.Statement, []
 				size.expr(size.match(size.id(optional),
 					size.arm("None", "", size.block(size.assign("total", size.add(size.id("total"), size.u64(4))))),
 					size.arm("Some", "present", size.block(
-						size.decl(part, jsonResult(size), size.call(sizeCall, size.id("present"))),
-						size.assign("valid", size.and(size.id("valid"), size.call("json_result_ok", size.id(part)))),
-						size.assign("total", size.add(size.id("total"), size.conv("u64", size.call("json_result_value", size.id(part))))))))))
+						size.decl(part, jsonResult(size), size.helper(sizeCall, size.id("present"))),
+						size.assign("valid", size.and(size.id("valid"), size.member("json_result_ok", size.id(part)))),
+						size.assign("total", size.add(size.id("total"), size.conv("u64", size.member("json_result_value", size.id(part))))))))))
 		case field.length == 0:
 			sizeBody = append(sizeBody,
-				size.decl(part, jsonResult(size), size.call(sizeCall, fieldOf(size))),
-				size.assign("valid", size.and(size.id("valid"), size.call("json_result_ok", size.id(part)))),
-				size.assign("total", size.add(size.add(size.id("total"), size.u64(uint64(len(prefix)))), size.conv("u64", size.call("json_result_value", size.id(part))))))
+				size.decl(part, jsonResult(size), size.helper(sizeCall, fieldOf(size))),
+				size.assign("valid", size.and(size.id("valid"), size.member("json_result_ok", size.id(part)))),
+				size.assign("total", size.add(size.add(size.id("total"), size.u64(uint64(len(prefix)))), size.conv("u64", size.member("json_result_value", size.id(part))))))
 		default:
 			// Include brackets and commas once; the loop does not expand with N.
 			sizeBody = append(sizeBody,
 				size.assign("total", size.add(size.id("total"), size.u64(uint64(int64(len(prefix))+field.length+1)))),
 				size.decl(index, size.id("u32"), size.intLit(0)),
 				size.loop(size.and(size.lt(size.id(index), size.u32(field.length)), size.id("valid")),
-					size.decl(part, jsonResult(size), size.call(sizeCall, size.index(fieldOf(size), size.id(index)))),
-					size.assign("valid", size.call("json_result_ok", size.id(part))),
-					size.assign("total", size.add(size.id("total"), size.conv("u64", size.call("json_result_value", size.id(part))))),
+					size.decl(part, jsonResult(size), size.helper(sizeCall, size.index(fieldOf(size), size.id(index)))),
+					size.assign("valid", size.member("json_result_ok", size.id(part))),
+					size.assign("total", size.add(size.id("total"), size.conv("u64", size.member("json_result_value", size.id(part))))),
 					size.assign("valid", size.and(size.id("valid"), size.le(size.id("total"), size.u64(4294967295)))),
 					size.assign(index, size.add(size.id(index), size.u32(1)))))
 		}
@@ -525,7 +525,7 @@ func recordEncoder(size, write *synth, fields []codecField) ([]ast.Statement, []
 		}
 		emitPart := func(value ast.Expression) []ast.Statement {
 			return []ast.Statement{
-				write.assign("out", write.add(write.id("out"), write.call(writeCall, value, write.id("dst"), write.id("out")))),
+				write.assign("out", write.add(write.id("out"), write.helper(writeCall, value, write.id("dst"), write.id("out")))),
 			}
 		}
 		switch {
@@ -566,7 +566,7 @@ func recordEncoder(size, write *synth, fields []codecField) ([]ast.Statement, []
 	sizeBody = append(sizeBody, size.expr(size.cond(
 		size.or(size.not(size.id("valid")), size.gt(size.id("total"), size.u64(4294967295))),
 		size.block(size.expr(errVariant(size, "SizeOverflow"))),
-		size.block(size.expr(size.variant("Ok", size.call("u32_trunc_u64", size.id("total"))))))))
+		size.block(size.expr(size.variant("Ok", size.builtin("u32_trunc_u64", size.id("total"))))))))
 	writeBody = append(writeBody,
 		write.store(write.index(write.id("dst"), write.id("out")), write.u8(125)),
 		write.expr(write.add(write.sub(write.id("out"), write.id("offset")), write.u32(1))))

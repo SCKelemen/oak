@@ -225,6 +225,11 @@ func projectLiterals(decl *ast.LiteralsDeclaration, declared map[string]bool, re
 		report(CodeLiteralsShape, decl.Name, "literals %s: %v", name, err)
 		return nil, false
 	}
+	// The lines above are the compiler's own text: the builtins they call
+	// (`view`, `len`, `u32`) are the builtins, whatever the program
+	// declares under those names. The kernel they call is the library's
+	// text (literalsKernel) and is not marked.
+	markWrittenBuiltins(statements...)
 	return statements, true
 }
 

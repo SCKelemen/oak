@@ -5,9 +5,6 @@ import (
 	"reflect"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/parser"
-	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -38,15 +35,14 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 	var out []ast.Statement
 	for _, state := range m.states {
 		src := fmt.Sprintf("%s: type = struct { %s_: u8 }\n", marker(state), snakeCase(state))
-		p := parser.New(layout.New(scanner.New(src)))
-		program := p.ParseProgram()
-		if len(p.Errors()) != 0 || program == nil || len(program.Statements) != 1 {
+		declaration, parsed := parseGeneratedDeclaration(src)
+		if !parsed {
 			continue
 		}
-		if adt, isADT := program.Statements[0].(*ast.ADTType); isADT {
+		if adt, isADT := declaration.(*ast.ADTType); isADT {
 			adt.Exported = exported
 		}
-		out = append(out, program.Statements[0])
+		out = append(out, declaration)
 	}
 	var handle *ast.ADTType
 	if withData {
@@ -63,7 +59,7 @@ func (m *protocolMachine) staticProjection() ([]ast.Statement, typechecker.Resou
 		}
 		return s.record(m.name, s.set("at_", s.u8(0)))
 	}
-	start := s.fnExpr(prefix+"_handle", nil, handleAt(m.initial), fresh(s.call(prefix+"_initial_data")))
+	start := s.fnExpr(prefix+"_handle", nil, handleAt(m.initial), fresh(s.helper(prefix+"_initial_data")))
 	start.Exported = exported
 	out = append(out, start)
 

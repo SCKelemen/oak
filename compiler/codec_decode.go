@@ -124,7 +124,7 @@ func (d *codecDeriver) deriveDecoder(typ string) error {
 	locateResult := loc.app("Result", loc.id(typ), loc.id("JsonFault"))
 	readResultType := decodedResult(loc, typ)
 	encodingFault := func(b *synth) ast.Expression {
-		return faultVariant(b, "InvalidEncoding", b.call("json_utf8_first_error", b.id("src")))
+		return faultVariant(b, "InvalidEncoding", b.member("json_utf8_first_error", b.id("src")))
 	}
 	var success ast.Expression = loc.block(loc.expr(loc.variant("Ok", loc.field(loc.id("item"), "value"))))
 	if region != "" {
@@ -134,18 +134,18 @@ func (d *codecDeriver) deriveDecoder(typ string) error {
 	locateFn := loc.fnRegions(locateName, regions,
 		[]*ast.FunctionParameter{loc.param("src", srcType(loc))},
 		locateResult,
-		loc.decl("result", readResultType, loc.call(readName, loc.id("src"), loc.u32(0))),
+		loc.decl("result", readResultType, loc.helper(readName, loc.id("src"), loc.u32(0))),
 		loc.expr(loc.match(loc.id("result"),
 			loc.arm("Err", "fault", loc.block(loc.expr(loc.cond(
-				loc.call("json_valid_utf8", loc.id("src")),
+				loc.member("json_valid_utf8", loc.id("src")),
 				loc.block(loc.expr(loc.variant("Err", loc.id("fault")))),
 				loc.block(loc.expr(encodingFault(loc))))))),
 			loc.arm("Ok", "item", loc.block(
-				loc.decl("trailing", loc.id("u32"), loc.call("json_skip_space", loc.id("src"), loc.field(loc.id("item"), "next"))),
+				loc.decl("trailing", loc.id("u32"), loc.member("json_skip_space", loc.id("src"), loc.field(loc.id("item"), "next"))),
 				loc.expr(loc.cond(
-					loc.ne(loc.id("trailing"), loc.call("len", loc.id("src"))),
+					loc.ne(loc.id("trailing"), loc.builtin("len", loc.id("src"))),
 					loc.block(loc.expr(loc.cond(
-						loc.call("json_valid_utf8", loc.id("src")),
+						loc.member("json_valid_utf8", loc.id("src")),
 						loc.block(loc.expr(faultVariant(loc, "InvalidSyntax", loc.id("trailing")))),
 						loc.block(loc.expr(encodingFault(loc)))))),
 					success)))))))
@@ -160,7 +160,7 @@ func (d *codecDeriver) deriveDecoder(typ string) error {
 	decodeFn := dec.fnRegions(decodeName, regions,
 		[]*ast.FunctionParameter{dec.param("src", srcType(dec))},
 		decodeResult,
-		dec.decl("located", locatedType, dec.call(locateName, dec.id("src"))),
+		dec.decl("located", locatedType, dec.helper(locateName, dec.id("src"))),
 		dec.expr(dec.match(dec.id("located"),
 			dec.arm("Err", "fault", dec.block(dec.expr(dec.variant("Err", dec.field(dec.id("fault"), "error"))))),
 			dec.arm("Ok", "value", dec.block(dec.expr(dec.variant("Ok", dec.id("value"))))))))
@@ -190,7 +190,7 @@ func faultVariant(s *synth, name string, at ast.Expression) ast.Expression {
 
 // faultCode is .Err(JsonFault { error: json_decode_error(code), at: at }).
 func faultCode(s *synth, code, at ast.Expression) ast.Expression {
-	return s.variant("Err", s.record("JsonFault", s.set("error", s.call("json_decode_error", code)), s.set("at", at)))
+	return s.variant("Err", s.record("JsonFault", s.set("error", s.member("json_decode_error", code)), s.set("at", at)))
 }
 
 // errBlock is { .Err(JsonFault { error: .Name, at: at }) }.
@@ -201,7 +201,7 @@ func errBlock(s *synth, name string, at ast.Expression) ast.Expression {
 // valueStart is json_skip_space(src, from): a value's first byte, the
 // position an error about that value reports. Called only on error paths.
 func valueStart(s *synth, from ast.Expression) ast.Expression {
-	return s.call("json_skip_space", s.id("src"), from)
+	return s.member("json_skip_space", s.id("src"), from)
 }
 
 // setFault records a failure inside a record reader — its code in `status`
@@ -236,7 +236,7 @@ func integerReader(s *synth, typ string) []ast.Statement {
 		}
 		conversion := magnitude()
 		if bits < 64 {
-			conversion = s.call(typ+"_trunc_u64", magnitude())
+			conversion = s.builtin(typ+"_trunc_u64", magnitude())
 		}
 		success = s.cond(s.id("negative"), errBlock(s, "TypeMismatch", valueStart(s, s.id("offset"))),
 			s.cond(s.gt(magnitude(), s.u64(maximum)), errBlock(s, "NumericOverflow", valueStart(s, s.id("offset"))),
@@ -245,13 +245,13 @@ func integerReader(s *synth, typ string) []ast.Statement {
 		negativeMax := uint64(1) << (bits - 1)
 		conversion := ast.Expression(s.id("number"))
 		if bits < 64 {
-			conversion = s.call(typ+"_trunc_i64", s.id("number"))
+			conversion = s.builtin(typ+"_trunc_i64", s.id("number"))
 		}
 		// number = negative ? -(magnitude - 1) - 1 : magnitude, so the most
 		// negative value never overflows the positive range on the way.
 		sign := s.expr(s.cond(s.and(s.id("negative"), s.gt(magnitude(), s.u64(0))),
-			s.block(s.assign("number", s.sub(s.sub(s.i64(0), s.call("i64_bits_u64", s.sub(magnitude(), s.u64(1)))), s.i64(1)))),
-			s.block(s.assign("number", s.call("i64_bits_u64", magnitude())))))
+			s.block(s.assign("number", s.sub(s.sub(s.i64(0), s.builtin("i64_bits_u64", s.sub(magnitude(), s.u64(1)))), s.i64(1)))),
+			s.block(s.assign("number", s.builtin("i64_bits_u64", magnitude())))))
 		success = s.block(
 			s.decl("limit", s.id("u64"), s.cond(s.id("negative"), s.u64(negativeMax), s.u64(negativeMax-1))),
 			s.expr(s.cond(s.gt(magnitude(), s.id("limit")), errBlock(s, "NumericOverflow", valueStart(s, s.id("offset"))),
@@ -264,7 +264,7 @@ func integerReader(s *synth, typ string) []ast.Statement {
 	// path, since the scanner skips the space itself (the hot path stays
 	// one call, docs/spec/71-codecs.md section 19).
 	return []ast.Statement{
-		s.decl("raw", s.id("JsonIntegerScan"), s.call("json_scan_integer", s.id("src"), s.id("offset"))),
+		s.decl("raw", s.id("JsonIntegerScan"), s.member("json_scan_integer", s.id("src"), s.id("offset"))),
 		// The status's low byte: 0/1 for positive/negative, or the error code
 		// plus one; the bits above carry the terminator the scanner saw.
 		s.decl("code", s.id("u32"), s.infix(s.field(s.id("raw"), "status"), "&", s.u32(255))),
@@ -300,8 +300,8 @@ func srcWord64(s *synth, at func() ast.Expression, base int) ast.Expression {
 // accept (docs/spec/50-borrowing.md), so the byte reads under it are
 // proven and the packed loads carry no check.
 func srcRemaining(s *synth, at func() ast.Expression, n int) ast.Expression {
-	return s.and(s.ge(s.call("len", s.id("src")), s.u32(int64(n))),
-		s.le(at(), s.sub(s.call("len", s.id("src")), s.u32(int64(n)))))
+	return s.and(s.ge(s.builtin("len", s.id("src")), s.u32(int64(n))),
+		s.le(at(), s.sub(s.builtin("len", s.id("src")), s.u32(int64(n)))))
 }
 
 // tokenAt is JsonToken { kind, start: at, end: at + n }.
@@ -315,15 +315,15 @@ func boolReader(s *synth) []ast.Statement {
 	at := func() ast.Expression { return s.id("at") }
 	kind := func() ast.Expression { return s.field(s.id("part"), "kind") }
 	return []ast.Statement{
-		s.decl("at", s.id("u32"), s.call("json_skip_space", s.id("src"), s.id("offset"))),
+		s.decl("at", s.id("u32"), s.member("json_skip_space", s.id("src"), s.id("offset"))),
 		s.decl("part", s.id("JsonToken"), nil),
 		s.expr(s.cond(
-			s.and(srcRemaining(s, at, 4), s.eq(srcWord(s, at, 0), s.u32(1702195828)), s.call("json_value_boundary", s.id("src"), s.add(at(), s.u32(4)))),
+			s.and(srcRemaining(s, at, 4), s.eq(srcWord(s, at, 0), s.u32(1702195828)), s.member("json_value_boundary", s.id("src"), s.add(at(), s.u32(4)))),
 			s.block(s.assign("part", tokenAt(s, 8, at, 4))),
 			s.cond(
-				s.and(srcRemaining(s, at, 5), s.eq(srcWord(s, at, 0), s.u32(1936482662)), s.eq(s.index(s.id("src"), s.add(at(), s.u32(4))), s.u8(101)), s.call("json_value_boundary", s.id("src"), s.add(at(), s.u32(5)))),
+				s.and(srcRemaining(s, at, 5), s.eq(srcWord(s, at, 0), s.u32(1936482662)), s.eq(s.index(s.id("src"), s.add(at(), s.u32(4))), s.u8(101)), s.member("json_value_boundary", s.id("src"), s.add(at(), s.u32(5)))),
 				s.block(s.assign("part", tokenAt(s, 9, at, 5))),
-				s.block(s.assign("part", s.call("json_token", s.id("src"), at())))))),
+				s.block(s.assign("part", s.member("json_token", s.id("src"), at())))))),
 		s.expr(s.cond(s.le(kind(), s.u32(1)), errBlock(s, "InvalidSyntax", at()),
 			s.cond(s.and(s.ne(kind(), s.u32(8)), s.ne(kind(), s.u32(9))), errBlock(s, "TypeMismatch", at()),
 				decodedItem(s, "Bool", s.eq(kind(), s.u32(8)), s.field(s.id("part"), "end"))))),
@@ -360,7 +360,7 @@ func scalarDecode(s *synth, typ string, from ast.Expression, store func(ast.Expr
 			}
 			conversion := magnitude()
 			if bits < 64 {
-				conversion = s.call(typ+"_trunc_u64", magnitude())
+				conversion = s.builtin(typ+"_trunc_u64", magnitude())
 			}
 			checked = s.cond(negative(), setStatus(3),
 				s.cond(s.gt(magnitude(), s.u64(maximum)), setStatus(4),
@@ -369,18 +369,18 @@ func scalarDecode(s *synth, typ string, from ast.Expression, store func(ast.Expr
 			negativeMax := uint64(1) << (bits - 1)
 			conversion := ast.Expression(s.id("number"))
 			if bits < 64 {
-				conversion = s.call(typ+"_trunc_i64", s.id("number"))
+				conversion = s.builtin(typ+"_trunc_i64", s.id("number"))
 			}
 			sign := s.expr(s.cond(s.and(negative(), s.gt(magnitude(), s.u64(0))),
-				s.block(s.assign("number", s.sub(s.sub(s.i64(0), s.call("i64_bits_u64", s.sub(magnitude(), s.u64(1)))), s.i64(1)))),
-				s.block(s.assign("number", s.call("i64_bits_u64", magnitude())))))
+				s.block(s.assign("number", s.sub(s.sub(s.i64(0), s.builtin("i64_bits_u64", s.sub(magnitude(), s.u64(1)))), s.i64(1)))),
+				s.block(s.assign("number", s.builtin("i64_bits_u64", magnitude())))))
 			checked = s.block(
 				s.decl("limit", s.id("u64"), s.cond(negative(), s.u64(negativeMax), s.u64(negativeMax-1))),
 				s.expr(s.cond(s.gt(magnitude(), s.id("limit")), setStatus(4),
 					success(conversion, next(), s.decl("number", s.id("i64"), s.i64(0)), sign))))
 		}
 		return []ast.Statement{
-			s.decl("raw", s.id("JsonIntegerScan"), s.call("json_scan_integer", s.id("src"), from)),
+			s.decl("raw", s.id("JsonIntegerScan"), s.member("json_scan_integer", s.id("src"), from)),
 			// The terminator the scanner saw, for the separator step: bit 0
 			// known, the byte above it.
 			s.assign("term", s.infix(s.field(s.id("raw"), "status"), ">>", s.u32(9))),
@@ -393,15 +393,15 @@ func scalarDecode(s *synth, typ string, from ast.Expression, store func(ast.Expr
 		at := func() ast.Expression { return s.id("value_at") }
 		kind := func() ast.Expression { return s.field(s.id("part"), "kind") }
 		return []ast.Statement{
-			s.decl("value_at", s.id("u32"), s.call("json_skip_space", s.id("src"), from)),
+			s.decl("value_at", s.id("u32"), s.member("json_skip_space", s.id("src"), from)),
 			s.decl("part", s.id("JsonToken"), nil),
 			s.expr(s.cond(
-				s.and(srcRemaining(s, at, 4), s.eq(srcWord(s, at, 0), s.u32(1702195828)), s.call("json_value_boundary", s.id("src"), s.add(at(), s.u32(4)))),
+				s.and(srcRemaining(s, at, 4), s.eq(srcWord(s, at, 0), s.u32(1702195828)), s.member("json_value_boundary", s.id("src"), s.add(at(), s.u32(4)))),
 				s.block(s.assign("part", tokenAt(s, 8, at, 4))),
 				s.cond(
-					s.and(srcRemaining(s, at, 5), s.eq(srcWord(s, at, 0), s.u32(1936482662)), s.eq(s.index(s.id("src"), s.add(at(), s.u32(4))), s.u8(101)), s.call("json_value_boundary", s.id("src"), s.add(at(), s.u32(5)))),
+					s.and(srcRemaining(s, at, 5), s.eq(srcWord(s, at, 0), s.u32(1936482662)), s.eq(s.index(s.id("src"), s.add(at(), s.u32(4))), s.u8(101)), s.member("json_value_boundary", s.id("src"), s.add(at(), s.u32(5)))),
 					s.block(s.assign("part", tokenAt(s, 9, at, 5))),
-					s.block(s.assign("part", s.call("json_token", s.id("src"), at())))))),
+					s.block(s.assign("part", s.member("json_token", s.id("src"), at())))))),
 			s.expr(s.cond(s.le(kind(), s.u32(1)), setStatus(2),
 				s.cond(s.and(s.ne(kind(), s.u32(8)), s.ne(kind(), s.u32(9))), setStatus(3),
 					success(s.eq(kind(), s.u32(8)), s.field(s.id("part"), "end"))))),
@@ -446,7 +446,7 @@ func arrayIndexPath(s *synth, field codecField, fieldOf func(string) ast.Express
 		}
 		conversion := magnitude()
 		if bits < 64 {
-			conversion = s.call(field.typ+"_trunc_u64", magnitude())
+			conversion = s.builtin(field.typ+"_trunc_u64", magnitude())
 		}
 		// An unsigned element takes no sign: the sign byte is left to the
 		// sequential loop, which reports TypeMismatch.
@@ -456,7 +456,7 @@ func arrayIndexPath(s *synth, field codecField, fieldOf func(string) ast.Express
 		negativeMax := uint64(1) << (bits - 1)
 		conversion := ast.Expression(s.id("number"))
 		if bits < 64 {
-			conversion = s.call(field.typ+"_trunc_i64", s.id("number"))
+			conversion = s.builtin(field.typ+"_trunc_i64", s.id("number"))
 		}
 		checked = s.block(
 			s.decl("limit", s.id("u64"), s.cond(s.id("negative"), s.u64(negativeMax), s.u64(negativeMax-1))),
@@ -464,8 +464,8 @@ func arrayIndexPath(s *synth, field codecField, fieldOf func(string) ast.Express
 				s.block(append([]ast.Statement{
 					s.decl("number", s.id("i64"), s.i64(0)),
 					s.expr(s.cond(s.and(s.id("negative"), s.gt(magnitude(), s.u64(0))),
-						s.block(s.assign("number", s.sub(s.sub(s.i64(0), s.call("i64_bits_u64", s.sub(magnitude(), s.u64(1)))), s.i64(1)))),
-						s.block(s.assign("number", s.call("i64_bits_u64", magnitude())))))},
+						s.block(s.assign("number", s.sub(s.sub(s.i64(0), s.builtin("i64_bits_u64", s.sub(magnitude(), s.u64(1)))), s.i64(1)))),
+						s.block(s.assign("number", s.builtin("i64_bits_u64", magnitude())))))},
 					append([]ast.Statement{store(conversion)}, advance()...)...)...))))
 	}
 	// One element: its bytes run from `start` to the recorded separator.
@@ -475,8 +475,8 @@ func arrayIndexPath(s *synth, field codecField, fieldOf func(string) ast.Express
 	// array to the sequential loop and its exact errors.
 	element := s.block(
 		s.decl("sep", s.id("u32"), s.index(s.id("marks"), s.id("fi"))),
-		s.expr(s.cond(s.and(s.lt(s.id("start"), srcLenExpr(s)), s.call("json_space", s.index(s.id("src"), s.id("start")))),
-			s.block(s.assign("start", s.call("json_skip_space", s.id("src"), s.id("start")))), nil)),
+		s.expr(s.cond(s.and(s.lt(s.id("start"), srcLenExpr(s)), s.member("json_space", s.index(s.id("src"), s.id("start")))),
+			s.block(s.assign("start", s.member("json_skip_space", s.id("src"), s.id("start")))), nil)),
 		// The loads are guarded by the input's length, not the separator,
 		// so the checker proves them; a start at the separator reads a
 		// comma or bracket, never a sign, and then fails below as before.
@@ -486,11 +486,11 @@ func arrayIndexPath(s *synth, field codecField, fieldOf func(string) ast.Express
 			s.and(s.and(s.gt(s.sub(s.id("sep"), s.id("digits_at")), s.u32(1)), s.lt(s.id("digits_at"), srcLenExpr(s))), s.eq(s.index(s.id("src"), s.id("digits_at")), s.u8(48)))),
 			fail,
 			s.block(
-				s.decl("raw", s.id("JsonIntegerScan"), s.call("json_digits_at", s.id("src"), s.id("digits_at"), s.sub(s.id("sep"), s.id("digits_at")))),
+				s.decl("raw", s.id("JsonIntegerScan"), s.member("json_digits_at", s.id("src"), s.id("digits_at"), s.sub(s.id("sep"), s.id("digits_at")))),
 				s.expr(s.cond(s.ne(s.field(s.id("raw"), "status"), s.u32(0)), fail, checked))))))
 	return s.block(
 		s.decl("marks", s.array(length, s.id("u32")), nil),
-		s.decl("found", s.id("u32"), s.call("json_array_index", s.id("src"), s.id("at"), s.call("span", s.addressOf("marks")))),
+		s.decl("found", s.id("u32"), s.member("json_array_index", s.id("src"), s.id("at"), s.builtin("span", s.addressOf("marks")))),
 		s.decl("last", s.id("u32"), s.index(s.id("marks"), s.u32(length-1))),
 		s.decl("fast", s.id("Bool"), s.and(s.eq(s.id("found"), s.u32(length)), s.lt(last(), srcLenExpr(s)), s.eq(s.index(s.id("src"), last()), s.u8(93)))),
 		s.expr(s.cond(s.id("fast"), s.block(
@@ -502,7 +502,7 @@ func arrayIndexPath(s *synth, field codecField, fieldOf func(string) ast.Express
 				s.assign("index", s.u32(length))), nil))), nil))).Block
 }
 
-func srcLenExpr(s *synth) ast.Expression { return s.call("len", s.id("src")) }
+func srcLenExpr(s *synth) ast.Expression { return s.builtin("len", s.id("src")) }
 
 // keyClassifier maps an object key token to its 1-based field index, 0 for
 // an unknown key. Key storage stays out of the record reader's live state.
@@ -528,7 +528,7 @@ func keyDecodedClassifier(k *synth, name string, fields []codecField) *ast.Funct
 	body := keySpellings(k, fields)
 	var decoded ast.Expression = k.u32(0)
 	for i := len(fields) - 1; i >= 0; i-- {
-		decoded = k.cond(k.call("json_key_decoded_equal", k.id("decoded"), k.id(fmt.Sprintf("key%d", i))), k.u32(int64(i+1)), decoded)
+		decoded = k.cond(k.member("json_key_decoded_equal", k.id("decoded"), k.id(fmt.Sprintf("key%d", i))), k.u32(int64(i+1)), decoded)
 	}
 	body = append(body, k.expr(decoded))
 	return k.fn(name, []*ast.FunctionParameter{k.param("decoded", k.view(k.id("u8")))}, k.id("u32"), body...)
@@ -542,7 +542,7 @@ func keySpellings(k *synth, fields []codecField) []ast.Statement {
 		// — static storage in the emitted C, no stores per call. Any other
 		// spelling is built byte by byte, which admits every byte.
 		if plainSpelling(field.wire) {
-			body = append(body, k.decl(fmt.Sprintf("key%d", i), k.view(k.id("u8")), k.call("str_bytes", k.str(field.wire))))
+			body = append(body, k.decl(fmt.Sprintf("key%d", i), k.view(k.id("u8")), k.builtin("str_bytes", k.str(field.wire))))
 			continue
 		}
 		data := fmt.Sprintf("key%d_data", i)
@@ -550,7 +550,7 @@ func keySpellings(k *synth, fields []codecField) []ast.Statement {
 		for j, b := range []byte(field.wire) {
 			body = append(body, k.store(k.index(k.id(data), k.intLit(int64(j))), k.u8(int64(b))))
 		}
-		body = append(body, k.decl(fmt.Sprintf("key%d", i), k.view(k.id("u8")), k.call("view", k.addressOf(data))))
+		body = append(body, k.decl(fmt.Sprintf("key%d", i), k.view(k.id("u8")), k.builtin("view", k.addressOf(data))))
 	}
 	return body
 }
@@ -563,14 +563,14 @@ func keyClassifier(k *synth, name, decodedName string, fields []codecField) *ast
 	// keeps the per-field Unicode comparison.
 	var semantic ast.Expression = k.u32(0)
 	for i := len(fields) - 1; i >= 0; i-- {
-		semantic = k.cond(k.call("json_key_equal", k.id("src"), k.id("key"), k.id(fmt.Sprintf("key%d", i))), k.u32(int64(i+1)), semantic)
+		semantic = k.cond(k.member("json_key_equal", k.id("src"), k.id("key"), k.id(fmt.Sprintf("key%d", i))), k.u32(int64(i+1)), semantic)
 	}
 	body = append(body,
 		k.decl("storage", k.array(64, k.id("u8")), nil),
-		k.decl("decoded_len", k.id("u32"), k.call("json_key_decode", k.id("src"), k.id("key"), k.call("span", k.addressOf("storage")))),
-		k.decl("storage_view", k.view(k.id("u8")), k.call("view", k.addressOf("storage"))),
+		k.decl("decoded_len", k.id("u32"), k.member("json_key_decode", k.id("src"), k.id("key"), k.builtin("span", k.addressOf("storage")))),
+		k.decl("storage_view", k.view(k.id("u8")), k.builtin("view", k.addressOf("storage"))),
 		k.expr(k.cond(k.eq(k.id("decoded_len"), k.u32(4294967295)), k.block(k.expr(semantic)),
-			k.block(k.expr(k.call(decodedName, k.call("subslice", k.id("storage_view"), k.u32(0), k.id("decoded_len"))))))))
+			k.block(k.expr(k.helper(decodedName, k.builtin("subslice", k.id("storage_view"), k.u32(0), k.id("decoded_len"))))))))
 	return k.fn(name, []*ast.FunctionParameter{k.param("src", k.view(k.id("u8"))), k.param("key", k.id("JsonToken"))}, k.id("u32"), body...)
 }
 
@@ -580,7 +580,7 @@ func keyClassifier(k *synth, name, decodedName string, fields []codecField) *ast
 func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecField, decodedName string) []ast.Statement {
 	at := func() ast.Expression { return s.id("at") }
 	status := func() ast.Expression { return s.id("status") }
-	srcLen := func() ast.Expression { return s.call("len", s.id("src")) }
+	srcLen := func() ast.Expression { return s.builtin("len", s.id("src")) }
 	setStatus := func(code int64, at ast.Expression) ast.Expression { return setFault(s, code, at) }
 	// A borrowed record (decodedName set) cannot start from a zero record
 	// holding views, so its fields decode into locals — a view's start and
@@ -604,12 +604,12 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 		return s.store(s.field(s.id("value"), name), value)
 	}
 	readCall := func(field codecField, from ast.Expression) ast.Expression {
-		return s.call(codecName("read", field.typ), s.id("src"), from)
+		return s.helper(codecName("read", field.typ), s.id("src"), from)
 	}
 	// A nested reader's fault passes its code and its position up.
 	failArm := func() *ast.MatchArm {
 		return s.arm("Err", "reason", s.block(
-			s.assign("status", s.call("json_decode_error_code", s.field(s.id("reason"), "error"))),
+			s.assign("status", s.member("json_decode_error_code", s.field(s.id("reason"), "error"))),
 			s.assign("fault_at", s.field(s.id("reason"), "at"))))
 	}
 
@@ -646,7 +646,7 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 	// The whitespace after the brace is skipped once: the first key's
 	// detection starts at `first`.
 	inner = append(inner,
-		s.decl("first", s.id("u32"), s.call("json_skip_space", s.id("src"), at())),
+		s.decl("first", s.id("u32"), s.member("json_skip_space", s.id("src"), at())),
 		s.assign("at", s.id("first")),
 		s.expr(s.cond(s.and(s.lt(s.id("first"), srcLen()), s.eq(s.index(s.id("src"), s.id("first")), s.u8(125))),
 			s.block(s.assign("done", s.boolean(true)), s.assign("at", s.add(s.id("first"), s.u32(1)))), nil)))
@@ -658,15 +658,15 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 	// shape takes the tokenizer and the general classifier, so the
 	// verdicts and fault positions are those of the tokenizer path.
 	tokenizerPath := s.block(
-		s.assign("key", s.call("json_token", s.id("src"), at())),
-		s.assign("field_index", s.call(keyName, s.id("src"), s.id("key"))))
+		s.assign("key", s.member("json_token", s.id("src"), at())),
+		s.assign("field_index", s.helper(keyName, s.id("src"), s.id("key"))))
 	var detect ast.Expression = s.cond(s.boolean(true), s.block(
 		s.decl("keybuf", s.array(64, s.id("u8")), nil),
-		s.decl("keyscan", s.id("JsonKeyScan"), s.call("json_key_ascii", s.id("src"), at(), s.call("span", s.addressOf("keybuf")))),
+		s.decl("keyscan", s.id("JsonKeyScan"), s.member("json_key_ascii", s.id("src"), at(), s.builtin("span", s.addressOf("keybuf")))),
 		s.expr(s.cond(s.field(s.id("keyscan"), "ok"), s.block(
 			s.assign("key", s.record("JsonToken", s.set("kind", s.u32(6)), s.set("start", at()), s.set("end", s.field(s.id("keyscan"), "end")))),
-			s.decl("keyview", s.view(s.id("u8")), s.call("view", s.addressOf("keybuf"))),
-			s.assign("field_index", s.call(keyDecodedName, s.call("subslice", s.id("keyview"), s.u32(0), s.field(s.id("keyscan"), "length"))))),
+			s.decl("keyview", s.view(s.id("u8")), s.builtin("view", s.addressOf("keybuf"))),
+			s.assign("field_index", s.helper(keyDecodedName, s.builtin("subslice", s.id("keyview"), s.u32(0), s.field(s.id("keyscan"), "length"))))),
 			tokenizerPath))), nil)
 	for i := len(fields) - 1; i >= 0; i-- {
 		literal := []byte("\"" + fields[i].wire + "\"")
@@ -717,7 +717,7 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 			// The string token, quotes included, becomes the view: its
 			// start and length are kept until the record is built.
 			decode = s.block(
-				s.decl("token", s.id("JsonToken"), s.call("json_token", s.id("src"), colonEnd())),
+				s.decl("token", s.id("JsonToken"), s.member("json_token", s.id("src"), colonEnd())),
 				s.expr(s.cond(s.eq(s.field(s.id("token"), "kind"), s.u32(6)),
 					s.block(
 						s.assign(local(i)+"_start", s.field(s.id("token"), "start")),
@@ -727,7 +727,7 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 					s.cond(s.le(s.field(s.id("token"), "kind"), s.u32(1)), setStatus(2, s.field(s.id("token"), "start")), setStatus(3, s.field(s.id("token"), "start"))))))
 		case field.nullable:
 			decode = s.block(
-				s.decl("token", s.id("JsonToken"), s.call("json_token", s.id("src"), colonEnd())),
+				s.decl("token", s.id("JsonToken"), s.member("json_token", s.id("src"), colonEnd())),
 				s.expr(s.cond(s.eq(s.field(s.id("token"), "kind"), s.u32(10)),
 					s.block(
 						s.decl("absent", s.app("Option", s.id(field.typ)), s.variant("None", nil)),
@@ -768,7 +768,7 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 			// InvalidSyntax and LengthMismatch.
 			extra := func(after ast.Expression) ast.Expression {
 				return s.block(
-					s.decl("extra", s.id("JsonToken"), s.call("json_token", s.id("src"), after)),
+					s.decl("extra", s.id("JsonToken"), s.member("json_token", s.id("src"), after)),
 					s.expr(s.cond(s.or(s.le(s.field(s.id("extra"), "kind"), s.u32(1)), s.eq(s.field(s.id("extra"), "kind"), s.u32(12))),
 						setStatus(2, s.field(s.id("extra"), "start")), setStatus(8, s.field(s.id("extra"), "start")))))
 			}
@@ -785,7 +785,7 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 				s.expr(s.cond(s.eq(s.id("index"), s.u32(field.length)), s.block(s.expr(atLength)), beforeLength)))
 			skipSeparator := s.block(
 				s.assign("direct", s.boolean(false)),
-				s.decl("separator_at", s.id("u32"), s.call("json_skip_space", s.id("src"), at())),
+				s.decl("separator_at", s.id("u32"), s.member("json_skip_space", s.id("src"), at())),
 				s.expr(s.cond(s.lt(s.id("separator_at"), srcLen()), withUnit, setStatus(2, s.id("separator_at")))))
 			// The separator the scanner already saw needs neither skip nor
 			// load: a comma continues and the next element scans from the
@@ -821,10 +821,10 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 			// The opening bracket is one byte after whitespace; anything else
 			// is classified by the tokenizer only to pick the error.
 			decode = s.block(
-				s.decl("array_at", s.id("u32"), s.call("json_skip_space", s.id("src"), colonEnd())),
+				s.decl("array_at", s.id("u32"), s.member("json_skip_space", s.id("src"), colonEnd())),
 				s.expr(s.cond(s.not(s.and(s.lt(s.id("array_at"), srcLen()), s.eq(s.index(s.id("src"), s.id("array_at")), s.u8(91)))),
 					s.block(
-						s.decl("array_start", s.id("JsonToken"), s.call("json_token", s.id("src"), s.id("array_at"))),
+						s.decl("array_start", s.id("JsonToken"), s.member("json_token", s.id("src"), s.id("array_at"))),
 						s.expr(s.cond(s.le(s.field(s.id("array_start"), "kind"), s.u32(1)), setStatus(2, s.id("array_at")), setStatus(3, s.id("array_at"))))),
 					s.block(
 						s.assign("at", s.add(s.id("array_at"), s.u32(1))),
@@ -842,8 +842,8 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 							// starts a number; a closing bracket or whitespace there takes
 							// the lookahead, so `[1,]` stays InvalidSyntax at the bracket.
 							s.expr(s.cond(s.or(s.not(s.id("direct")), s.not(s.and(s.lt(at(), srcLen()),
-								s.or(s.call("json_digit", s.index(s.id("src"), at())), s.eq(s.index(s.id("src"), at()), s.u8(45)))))), s.block(
-								s.decl("lookahead", s.id("u32"), s.call("json_skip_space", s.id("src"), at())),
+								s.or(s.member("json_digit", s.index(s.id("src"), at())), s.eq(s.index(s.id("src"), at()), s.u8(45)))))), s.block(
+								s.decl("lookahead", s.id("u32"), s.member("json_skip_space", s.id("src"), at())),
 								s.expr(s.cond(s.and(s.lt(s.id("lookahead"), srcLen()), s.eq(s.index(s.id("src"), s.id("lookahead")), s.u8(93))),
 									s.block(s.assign("status", s.cond(s.eq(s.id("index"), s.u32(0)), s.u32(8), s.u32(2))), s.assign("fault_at", s.id("lookahead"))),
 									s.block(s.assign("at", s.id("lookahead")))))), nil)),
@@ -863,7 +863,7 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 		return s.and(s.ne(s.infix(s.id("term"), "&", s.u32(1)), s.u32(0)), s.eq(s.infix(s.id("term"), ">>", s.u32(1)), s.u32(b)))
 	}
 	afterValueSkip := s.block(
-		s.decl("separator_at", s.id("u32"), s.call("json_skip_space", s.id("src"), at())),
+		s.decl("separator_at", s.id("u32"), s.member("json_skip_space", s.id("src"), at())),
 		s.expr(s.cond(s.lt(s.id("separator_at"), srcLen()),
 			s.block(
 				s.decl("unit", s.id("u8"), s.index(s.id("src"), s.id("separator_at"))),
@@ -880,12 +880,12 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 
 	inner = append(inner, s.loop(s.and(s.not(s.id("done")), s.eq(status(), s.u32(0))),
 		s.assign("term", s.u32(0)),
-		s.assign("at", s.call("json_skip_space", s.id("src"), at())),
+		s.assign("at", s.member("json_skip_space", s.id("src"), at())),
 		s.decl("key", s.id("JsonToken"), nil),
 		s.decl("field_index", s.id("u32"), s.intLit(0)),
 		s.expr(detect),
 		s.expr(s.cond(s.ne(s.field(s.id("key"), "kind"), s.u32(6)), setStatus(2, keyStart()), s.block(
-			s.decl("colon_at", s.id("u32"), s.call("json_skip_space", s.id("src"), s.field(s.id("key"), "end"))),
+			s.decl("colon_at", s.id("u32"), s.member("json_skip_space", s.id("src"), s.field(s.id("key"), "end"))),
 			s.decl("colon", s.id("JsonToken"), s.record("JsonToken", s.set("kind", s.u32(4)), s.set("start", s.id("colon_at")), s.set("end", s.id("colon_at")))),
 			// Spelled as the negation of the positive guard, so the colon
 			// byte's read is proven under it.
@@ -905,7 +905,7 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 		for i, field := range fields {
 			if field.view {
 				build = append(build, s.decl(local(i), s.view(s.id("u8")),
-					s.call("subslice", s.id("src"), s.id(local(i)+"_start"), s.id(local(i)+"_len"))))
+					s.builtin("subslice", s.id("src"), s.id(local(i)+"_start"), s.id(local(i)+"_len"))))
 			}
 			inits = append(inits, s.set(field.name, s.id(local(i))))
 		}
@@ -922,11 +922,11 @@ func recordReader(s *synth, typ, keyName, keyDecodedName string, fields []codecF
 	// The opening brace is one byte after whitespace; anything else is
 	// classified by the tokenizer only to pick the error.
 	return []ast.Statement{
-		s.decl("open_at", s.id("u32"), s.call("json_skip_space", s.id("src"), s.id("offset"))),
+		s.decl("open_at", s.id("u32"), s.member("json_skip_space", s.id("src"), s.id("offset"))),
 		s.expr(s.cond(s.and(s.lt(s.id("open_at"), srcLen()), s.eq(s.index(s.id("src"), s.id("open_at")), s.u8(123))),
 			s.block(append([]ast.Statement{s.decl("opening", s.id("JsonToken"), tokenAt(s, 2, func() ast.Expression { return s.id("open_at") }, 1))}, inner...)...),
 			s.block(
-				s.decl("opening", s.id("JsonToken"), s.call("json_token", s.id("src"), s.id("open_at"))),
+				s.decl("opening", s.id("JsonToken"), s.member("json_token", s.id("src"), s.id("open_at"))),
 				s.expr(s.cond(s.le(s.field(s.id("opening"), "kind"), s.u32(1)), errBlock(s, "InvalidSyntax", s.id("open_at")), errBlock(s, "TypeMismatch", s.id("open_at"))))))),
 	}
 }

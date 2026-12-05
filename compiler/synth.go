@@ -5,6 +5,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // synth builds Oak syntax for derived declarations directly, as typed AST
@@ -69,7 +70,55 @@ func (s *synth) str(value string) *ast.StringLiteral {
 	return &ast.StringLiteral{Token: s.tok(token.STRING, value), Value: value}
 }
 
-func (s *synth) call(fn string, args ...ast.Expression) *ast.InvocationExpression {
+// A call a generator writes says what it is a call of (docs/spec/83-modules.md
+// section 3.4). The callee of a generated call is a spelling, and a
+// spelling is looked up where the call stands, among the declarations of
+// the program the text is generated into. What the generator means is one
+// of four things, and it says which by the function it asks:
+//
+//   - builtin: a builtin of the compiler, by the name the checker knows it
+//     under: a conversion (`u32(x)`), a builtin with a fixed name
+//     (`len(v)`, `assert(c)`), a named conversion (`u8_trunc_u32(x)`). The
+//     call carries the meaning (ast.InvocationExpression.Written), and
+//     the checker does not ask the program's declarations about it: beside
+//     `u8: type = u16 where value > 5` a generated `u8(0)` was the
+//     refinement's construction, and trapped.
+//   - member: a member of the library the generated text is written
+//     against (`json_token`, `test_range`, `append_text`).
+//   - helper: a function the generator declares itself: a derive's helper,
+//     a codec, a projection of a protocol.
+//   - refine: the construction of a refinement of the program, where the
+//     generator means the program's declaration.
+//
+// The last three write the call as the program would. They are apart so
+// that every site says which it is: no generator writes a call by a bare
+// spelling, and plain is this file's alone (generated_callees_test.go).
+func (s *synth) builtin(name string, args ...ast.Expression) *ast.InvocationExpression {
+	if !typechecker.WrittenBuiltinName(name) {
+		// A name the checker lets a declaration of the program stand in
+		// front of (a float intrinsic, a layout query), or no builtin at
+		// all: a call of it cannot be promised to the builtin.
+		panic("a generator wrote " + name + " as a builtin's call, and the checker has no builtin it reads before the program's declarations under that name")
+	}
+	call := s.plain(name, args...)
+	call.Written = ast.CallIntrinsic
+	return call
+}
+
+func (s *synth) member(name string, args ...ast.Expression) *ast.InvocationExpression {
+	return s.plain(name, args...)
+}
+
+func (s *synth) helper(name string, args ...ast.Expression) *ast.InvocationExpression {
+	return s.plain(name, args...)
+}
+
+func (s *synth) refine(name string, value ast.Expression) *ast.InvocationExpression {
+	return s.plain(name, value)
+}
+
+// plain is a call of a name with nothing said about it.
+func (s *synth) plain(fn string, args ...ast.Expression) *ast.InvocationExpression {
 	return s.callExpr(s.id(fn), args...)
 }
 
@@ -88,9 +137,10 @@ func (s *synth) qualified(typeName, variant string, payload ast.Expression) ast.
 	return s.callExpr(reference, payload)
 }
 
-// conv is a primitive constructor call: u32(x), u64(x), i64(x).
+// conv is a primitive constructor call: u32(x), u64(x), i64(x). It is the
+// builtin's, whatever the program declares under the type's name.
 func (s *synth) conv(typ string, value ast.Expression) ast.Expression {
-	return s.call(typ, value)
+	return s.builtin(typ, value)
 }
 
 // u8, u32, u64, i64 are typed integer constants: u32(7).
