@@ -191,6 +191,8 @@ func effectRows() []effectRow {
 		{name: "the index of the guard is bound by an arm of the guard, beside a global of its name", before: "k: u32 = 0\n" + effectPick, lines: []string{guard}, main: effectEdge(out)},
 		{name: "the index of the guard is bound by an arm of the guard, beside a global of its name, in a module", before: "k: u32 = 0\n" + effectPick, lines: []string{guard}, main: effectEdge(out),
 			inModule: true},
+		{name: "the index of a store that a block of the guard holds has its bound", lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[to] = 9; true } | { false }) then { data.pos = to }"},
+			main: effectEdge(out)},
 		{name: "the index of the guard stands under an arm that yields no Bool", before: effectPick + "zero: (n: u32): Bool = n == 0\n",
 			lines:   []string{"set(to: u32): Idle -> Idle when (pick(to) ? | .Got(k) => zero(data.cells[k]) | .Gone => false) then { data.pos = to }"},
 			main:    effectEdge(out),
@@ -710,7 +712,9 @@ func TestTheGuardOfALineHasTheTokensOfItsFunction(t *testing.T) {
 // The reader of an effect reads every index of the effect: each index
 // into an array of the record that a walk of the effect finds, wherever
 // it stands, is one the reader has read, so that it has its bound or its
-// refusal. The effects are those of the table's rows and one for each
+// refusal. And each index that a walk of a guard finds has its bound in
+// the line's guard, in front of it or at the head of an arm. The effects
+// and the guards are those of the table's rows and one for each
 // place an index can stand in: a loop and its condition, a block, an
 // unsafe block, a function of the effect, an arm, a block or a match
 // that is a value, the target of a store such a block holds, a record
@@ -719,9 +723,13 @@ func TestTheGuardOfALineHasTheTokensOfItsFunction(t *testing.T) {
 func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 	const grid = "Slot: type = struct { x: u32, y: u32 }\nGate: protocol = {\n  data { pos: u32, slot: Slot, cells: [4]u32, more: [3]u32, grid: [2][4]u32 }\n  init { pos: 0, slot: { x: 0, y: 0 }, cells: [4]u32{ 0, 0, 0, 0 }, more: [3]u32{ 0, 0, 0 }, grid: [2][4]u32{ [4]u32{ 0, 0, 0, 0 }, [4]u32{ 0, 0, 0, 0 } } }\n  initial Idle\n  "
 	sources := map[string]string{}
+	// refused are the rows whose declaration is refused: a guard that is
+	// refused for an index has no bound for it.
+	refused := map[string]bool{}
 	for _, row := range effectRows() {
 		if !row.inModule {
 			sources[row.name] = row.text()
+			refused[row.name] = row.refusal != ""
 		}
 	}
 	for name, line := range map[string]string{
@@ -748,10 +756,21 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 		"a local with no value":         "set(to: u32): Idle -> Idle then { k: u32; k = data.more[to]; data.cells[k] = 1 }",
 		"an assignment in a loop":       "set(to: u32): Idle -> Idle then { k: u32 = 0; while k < 2 { k = data.cells[k] } }",
 		"a store through a stored path": "set(to: u32): Idle -> Idle then { data.pos = data.more[to]; data.cells[data.pos] = data.more[data.pos] }",
+
+		"a guard: a comparison":           "set(to: u32): Idle -> Idle when data.cells[to] == data.more[to + 1]",
+		"a guard: a block that is an arm": "set(to: u32): Idle -> Idle when (to != 9 ? { t: u32 = data.cells[to]; t == data.more[to] } | { false })",
+		"a guard: a store in a block":     "set(to: u32): Idle -> Idle when (to != 9 ? { data.cells[to] = data.more[to]; true } | { false })",
+		"a guard: a record":               "set(to: u32): Idle -> Idle when pick(Slot{ x: data.cells[to], y: data.more[to] }, 0) == 0",
+		"a guard: an array":               "set(to: u32): Idle -> Idle when pick([2]u32{ data.cells[to], data.more[to] }, 0) == 0",
+		"a guard: a path inside an index": "set(to: u32): Idle -> Idle when data.grid[data.more[to]][data.cells[data.pos]] == 0",
+		"a guard: an arm that binds":      "set(to: u32): Idle -> Idle when (pick(to, 0) ? | .Got(k) => data.cells[k] == data.more[to] | .Gone => data.more[to] == 0)",
+		"a guard: a match that is a call": "set(to: u32): Idle -> Idle when pick((to ? | 0 => data.cells[to] | _ => data.more[to]), 0) == 0",
+		"a guard: a negation":             "set(to: u32): Idle -> Idle when !(data.cells[to] == 0) && -data.more[to] == 0 || data.cells[to + 1] == 1",
+		"a guard: a while in a block":     "set(to: u32): Idle -> Idle when (to != 9 ? { i: u32 = 0; while data.cells[to] < i { i = data.more[to] }; true } | { false })",
 	} {
 		sources[name] = grid + line + "\n}\n"
 	}
-	effects, indexes := 0, 0
+	effects, indexes, guards := 0, 0, 0
 	for name, source := range sources {
 		tree, err := New().WithSource("p.oak", source).Parse().Get()
 		if err != nil {
@@ -765,6 +784,21 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 				continue
 			}
 			for _, line := range decl.Transitions {
+				if line.Guard != nil && !refused[name] {
+					guard := ""
+					if whole := m.lineGuard(newSynth("guard", nil), line); whole != nil {
+						guard = whole.String()
+					}
+					for _, use := range m.dataIndexes(line.Guard) {
+						if _, constant := literalIndex(use.index); constant {
+							continue
+						}
+						guards++
+						if bound := "(" + use.index.String() + " < u32(" + strconv.FormatInt(use.length, 10) + "))"; !strings.Contains(guard, bound) {
+							t.Errorf("%s: the index %s of an array of %d, which a walk of the guard of %s finds, has no bound %s in the line's guard:\n    %s", name, use.index.String(), use.length, line.Name.Value, bound, guard)
+						}
+					}
+				}
 				if line.Effects == nil {
 					continue
 				}
@@ -779,8 +813,8 @@ func TestTheReaderOfAnEffectReadsItsEveryIndex(t *testing.T) {
 			}
 		}
 	}
-	if effects < 80 || indexes < 100 {
-		t.Errorf("%d effects with %d indexes were read, want the table's and the places' own", effects, indexes)
+	if effects < 80 || indexes < 100 || guards < 20 {
+		t.Errorf("%d effects with %d indexes and %d indexes of guards were read, want the table's and the places' own", effects, indexes, guards)
 	}
 }
 
