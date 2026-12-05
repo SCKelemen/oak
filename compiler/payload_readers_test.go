@@ -109,7 +109,7 @@ var payloadReaders = map[string]struct {
 	"compiler: codecDeriver.fields":                       {readerPairsNothing, "a record's fields"},
 	"compiler: deriver.commandVariants":                   {readerPairsNothing, "the commands of a derived test: a payload with parameters is refused"},
 	"compiler: RecordDeclarations":                        {readerPairsNothing, "records without parameters"},
-	"compiler: lowerProtocols":                            {readerPairsNothing, "counts the parameters of a record template"},
+	"compiler: recordTemplates":                           {readerPairsNothing, "counts the parameters of a record template"},
 
 	// The backends that build a declaration for themselves.
 	"codegen: CodeGenerator.specializeADT":          {readerAsksTheRule, "the C backend's declaration of an instance"},
