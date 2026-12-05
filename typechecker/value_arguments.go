@@ -28,12 +28,13 @@ package typechecker
 //     (checkTypeApplication);
 //   - the application of a generic refinement (refinementApplication),
 //     which reports under its own code (OAK-T0602, section 12.1) and
-//     takes the judgment;
-//   - the import of a generic package (CheckParameterObligations,
-//     docs/spec/83-modules.md section 6.7).
+//     takes the judgment.
 //
-// TestEveryValueArgumentIsHeld reads the checker's source and holds the
-// list closed.
+// The import of a generic package gives a value parameter its argument as
+// well (docs/spec/83-modules.md section 6.7), in the module pass, outside
+// the checker. Where the checker is handed that argument it asks this
+// judgment too. TestEveryValueArgumentIsHeld reads the checker's source
+// and holds the list closed, and that hand-over to the judgment.
 //
 // The argument is the number the program wrote (ConstIntType), and the
 // kind's bounds are the target's for `int`, `uint`, `ptr` and `uptr`

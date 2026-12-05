@@ -464,8 +464,10 @@ argument is given:
   a length or from an instance (below);
 - where a generic function is named as a value and the type of its
   position gives the argument (§11.2);
-- in the application of a generic refinement (§12.1);
-- in the import of a generic package (`83-modules.md` §6.7).
+- in the application of a generic refinement (§12.1).
+
+The argument that the import of a generic package gives a value parameter
+is that chapter's (`83-modules.md` §6.7).
 
 An argument outside the kind is an error where it is given (`OAK-T1501`,
 `Buf: literal 300 does not fit in type u8 (const parameter N)`; a

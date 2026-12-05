@@ -274,3 +274,57 @@ func TestAConstantIsTheNumberWritten(t *testing.T) {
 		}
 	}
 }
+
+// TestAValueArgumentIsRefusedWhereItIsGiven holds the place and the words
+// of the refusal (docs/spec/20-types.md section 11.0): once, at the
+// literal an application or a call writes, at the name where a generic
+// function stands as a value, and at the application in the template
+// where a generic declaration hands its own parameter on.
+func TestAValueArgumentIsRefusedWhereItIsGiven(t *testing.T) {
+	for _, c := range []struct {
+		name, source string
+		line, column int
+		says         string
+	}{
+		{"a type application", "Buf[N: u8]: type = struct { bytes: [N]u8 }\nmain: (): i32 {\n  b: Buf[300]\n  0\n}\n",
+			3, 10, "Buf: literal 300 does not fit in type u8 (const parameter N)"},
+		{"the second argument of an application", "Ring[T, N: u8]: type = struct { buffer: [N]T }\nmain: (): i32 {\n  r: Ring[u16, 256]\n  0\n}\n",
+			3, 16, "Ring: literal 256 does not fit in type u8 (const parameter N)"},
+		{"an application read twice", "Buf[N: u8]: type = struct { bytes: [N]u8 }\nread: (b: Buf[300]): u8 = b.bytes[0]\nmain: (): i32 = 0\n",
+			2, 15, "Buf: literal 300 does not fit in type u8 (const parameter N)"},
+		{"a hexadecimal literal", "Buf[N: u8]: type = struct { bytes: [N]u8 }\nmain: (): i32 {\n  b: Buf[0x12C]\n  0\n}\n",
+			3, 10, "Buf: literal 300 does not fit in type u8 (const parameter N)"},
+		{"a literal of 2^63 and above", "Tag[N: i64]: type = struct { x: u8 }\nmain: (): i32 {\n  t: Tag[18446744073709551615]\n  0\n}\n",
+			3, 10, "Tag: literal 18446744073709551615 does not fit in type i64 (const parameter N)"},
+		{"a parameter handed on by a type", "Buf[N: u8]: type = struct { bytes: [N]u8 }\nPair[M: u16]: type = struct { left: Buf[M] }\nmain: (): i32 {\n  p: Pair[300]\n  0\n}\n",
+			2, 37, "Buf: literal 300 does not fit in type u8 (const parameter N)"},
+		// An instance of a function holds the literal where the template
+		// names the parameter, so the place is the argument's own.
+		{"a parameter handed on by a function", "Buf[N: u8]: type = struct { bytes: [N]u8 }\nsize[M: u16]: (): u32 = size_of[Buf[M]]()\nmain: (): i32 = i32_bits_u32(size[300]())\n",
+			2, 37, "Buf: literal 300 does not fit in type u8 (const parameter N)"},
+		{"the name of a generic function as a value", "len_of[N: u8]: (v: [N]u8): u32 = u32(N)\nmain: (): i32 {\n  f: ([300]u8) -> u32 = len_of\n  0\n}\n",
+			3, 25, "len_of: literal 300 does not fit in type u8 (const parameter N)"},
+		{"a call at a literal of 2^63 and above", "count[N: i8]: (): i8 = N\nmain: (): i32 = i32(count[18446744073709551615]())\n",
+			2, 48, "count: literal 18446744073709551615 does not fit in type i8 (const parameter N)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tc := checkedGeneric(t, c.source)
+			var found []string
+			for _, d := range tc.Diagnostics() {
+				if d.Code != CodeLiteralRange {
+					continue
+				}
+				found = append(found, d.Message)
+				if !strings.Contains(d.Message, c.says) {
+					t.Errorf("says %q, want %q", d.Message, c.says)
+				}
+				if line, column := int(d.Range.Start.Line)+1, int(d.Range.Start.Character)+1; line != c.line || column != c.column {
+					t.Errorf("at %d:%d, want %d:%d (%q)", line, column, c.line, c.column, d.Message)
+				}
+			}
+			if len(found) != 1 {
+				t.Errorf("want one %s, got %d: %v among %v", CodeLiteralRange, len(found), found, tc.Errors())
+			}
+		})
+	}
+}
