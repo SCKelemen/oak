@@ -1253,7 +1253,13 @@ written to read the projection's local, and a program that the rule above
 accepts gave another value.) The names such text is meant to read keep
 their spelling, and the generator says which they are: the payload of a
 step, the element a quantifier form binds, and `data`
-(`112-protocols.md` §1).
+(`112-protocols.md` §1). Nor does an identifier the compiler wrote follow
+a binder where it names a declaration of the program: the type before
+the dot of a variant the generated text constructs, a refinement it
+constructs, a function it calls. A program may call the type of its test
+commands `field0`, which is the generator's name for a local of the text
+it writes for that type, and `field0.Put(...)` there is the type's
+variant as it is in the program.
 
 A message names a binder of generated text by the name its generator has
 for it, and the emitted C writes such a variable after `oak_`

@@ -38,6 +38,19 @@ import (
 // of the program cannot find a binder of the compiler: the guard reads the
 // global, 42.
 //
+// And an identifier the compiler wrote means a binder only where the
+// generator meant one. Generated text also names declarations of the
+// program: the type a derive is asked for, before the dot of a variant it
+// constructs, `Cmd.Put(field0)`; a refinement it constructs; a function it
+// calls. A program may call its type `field0`, and the checker reads a
+// name before a dot as the type declared under it, so the generated text
+// meant the type there and the local in the brackets. The builder says of
+// such an identifier that it names a declaration (synth.name), and it is
+// left as the program spells it. Respelled by its spelling, it was a
+// method of the local's type that does not exist, and a program that was
+// accepted before the binders had their spelling was refused in generated
+// text.
+//
 // The binders a program is meant to read keep their names, and a
 // generator says which they are where it makes them: the payload of a
 // step, the element a quantifier binds, and `data`, which is the
@@ -54,8 +67,8 @@ import (
 // compiler declared in fn the spelling of ast.CompilerBinder.
 //
 // theirs reports a binder that is the program's or the language's and
-// keeps its name. written reports an identifier the compiler wrote: only
-// those follow a binder to its new spelling.
+// keeps its name. written reports an identifier the compiler wrote to
+// mean a binder: only those follow a binder to its new spelling.
 func ownBinders(fn *ast.FunctionStatement, theirs func(binder any, name string) bool, written func(id *ast.Identifier) bool) {
 	if fn == nil {
 		return

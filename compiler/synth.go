@@ -34,6 +34,16 @@ type synth struct {
 	// binder of a function the builder makes takes the compiler's
 	// spelling (own, compiler/own_binders.go).
 	theirs map[any]bool
+	// declared are the identifiers the builder wrote as the name of a
+	// declaration (name): the callee of a call, which is a builtin, a
+	// member of a library, a helper or a refinement of the program, and the
+	// type before the dot of a qualified variant. Each is held by the
+	// place of its token, which a copy of the node keeps. None of them
+	// names a binder, whatever the binders around it are spelled: a
+	// program may declare a type, a refinement or a function under any
+	// name a generator has for a local, and the generated text that names
+	// the declaration still means it.
+	declared map[int]bool
 }
 
 // newSynth is the builder of one generated function. The record says what
@@ -62,6 +72,23 @@ func (s *synth) tok(kind token.TokenKind, literal string) token.Token {
 
 func (s *synth) id(name string) *ast.Identifier {
 	return &ast.Identifier{Token: s.tok(token.IDENT, name), Value: name}
+}
+
+// name is an identifier that names a declaration and no binder: a
+// function to call, or a type. It is never respelled with a binder of
+// the function it stands in (own).
+func (s *synth) name(name string) *ast.Identifier {
+	id := s.id(name)
+	if s.declared == nil {
+		s.declared = map[int]bool{}
+	}
+	s.declared[id.Token.ByteStart] = true
+	return id
+}
+
+// names reports an identifier the builder wrote with name.
+func (s *synth) names(id *ast.Identifier) bool {
+	return id.Token.Synthetic && id.Token.SemanticContext == s.context && s.declared[id.Token.ByteStart]
 }
 
 func (s *synth) intLit(value int64) *ast.IntegerLiteral {
@@ -126,7 +153,7 @@ func (s *synth) constructionOf(name string, value ast.Expression) *ast.Invocatio
 
 // callOfName is a call of a name with nothing said about it.
 func (s *synth) callOfName(fn string, args ...ast.Expression) *ast.InvocationExpression {
-	return s.callExpr(s.id(fn), args...)
+	return s.callExpr(s.name(fn), args...)
 }
 
 func (s *synth) callExpr(fn ast.Expression, args ...ast.Expression) *ast.InvocationExpression {
@@ -137,7 +164,7 @@ func (s *synth) callExpr(fn ast.Expression, args ...ast.Expression) *ast.Invocat
 // index the parser produces; a payload makes it the constructor call
 // Type.Variant(payload).
 func (s *synth) qualified(typeName, variant string, payload ast.Expression) ast.Expression {
-	reference := s.field(s.id(typeName), variant)
+	reference := s.field(s.name(typeName), variant)
 	if payload == nil {
 		return reference
 	}
@@ -219,7 +246,7 @@ func (s *synth) record(typeName string, fields ...recordInit) *ast.RecordLiteral
 		Token:    s.tok(token.LBRACE, "{"),
 		EndToken: s.tok(token.RBRACE, "}"),
 		Fields:   map[string]ast.Expression{},
-		TypeName: s.id(typeName),
+		TypeName: s.name(typeName),
 	}
 	for _, field := range fields {
 		literal.Fields[field.name] = field.value
@@ -389,11 +416,15 @@ func (s *synth) keep(binder any) {
 // identifier is the builder's by the mark tok puts on every token it
 // makes, which a clone of the program's syntax does not carry. The mark
 // is the token's own and not the record of what was generated, so a
-// builder that is given no record still tells the two apart.
+// builder that is given no record still tells the two apart. And an
+// identifier the builder wrote as the name of a declaration (name) is
+// not one that means a binder: `Cmd.Put(field0)` names the program's
+// type and the builder's local, also where the program calls its type
+// `field0`.
 func (s *synth) own(fn *ast.FunctionStatement) *ast.FunctionStatement {
 	ownBinders(fn,
 		func(binder any, _ string) bool { return s.theirs[binder] },
-		func(id *ast.Identifier) bool { return id.Token.Synthetic })
+		func(id *ast.Identifier) bool { return id.Token.Synthetic && !s.names(id) })
 	return fn
 }
 

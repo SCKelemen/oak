@@ -216,6 +216,105 @@ main: (): i32 {
 	}
 }
 
+// A declaration of the program that generated text names, under the name
+// the generator has for a binder of that text. The table's declarations
+// are ones nothing reads; these are the type a derive is asked for and
+// the type of the commands of a test: the generated text
+// writes their names, as the type before the dot of a variant, the type
+// of a record it constructs, a type of a parameter. The builder says
+// of each such identifier that it names a declaration (synth.name), and
+// it is not respelled with a binder, though it stands in the binder's
+// scope and is spelled like it.
+//
+// With the builder's identifiers respelled by their spelling alone,
+// `field0.Put(field0)` for a command type the program calls `field0` was
+// `0gen_field0.Put(0gen_field0)`, a method of a `u8` that does not exist,
+// and the program was refused in text no reader can open, where before
+// the binders had their spelling it was accepted: the checker reads a
+// name before a dot as the type a program declares under it.
+func TestADeclarationGeneratedTextNamesIsNotTakenForABinder(t *testing.T) {
+	for _, row := range []struct {
+		name, text string
+		// binders are names the generated text of the row is known to
+		// declare; the names of the rows are read from the tree.
+		binders []string
+	}{
+		{"a sum type that derive.equal and derive.hash are asked for", ownBinderPlace + `: type = Plain | Tagged: u16
+kind_eq: (p: ` + ownBinderPlace + `, q: ` + ownBinderPlace + `): Bool = derive.equal
+kind_hash: (p: ` + ownBinderPlace + `): u64 = derive.hash
+main: (): i32 = kind_eq(` + ownBinderPlace + `.Tagged(3), ` + ownBinderPlace + `.Tagged(3)) && !kind_eq(` + ownBinderPlace + `.Plain, ` + ownBinderPlace + `.Tagged(1)) && kind_hash(` + ownBinderPlace + `.Plain) != kind_hash(` + ownBinderPlace + `.Tagged(1)) ? 42 | 1
+`, []string{"a", "b", "v", "x"}},
+		{"a record that three derives are asked for", ownBinderPlace + `: type = struct { left: u32, right: u8, reserved: u8 }
+pair_eq: (p: ` + ownBinderPlace + `, q: ` + ownBinderPlace + `): Bool = derive.equal
+pair_hash: (p: ` + ownBinderPlace + `): u64 = derive.hash
+pair_clean: (p: ` + ownBinderPlace + `): Bool = derive.reserved_zero
+main: (): i32 = {
+  one := ` + ownBinderPlace + ` { left: 7, right: 1, reserved: 0 }
+  two := ` + ownBinderPlace + ` { left: 7, right: 2, reserved: 0 }
+  pair_eq(one, one) && !pair_eq(one, two) && pair_hash(one) != pair_hash(two) && pair_clean(one) ? 42 | 1
+}
+`, []string{"a", "b", "h", "v", "ok"}},
+		{"the type of the typed commands of a test", `import(std)
+import(testing)
+` + ownBinderPlace + `: type = Put: u8 | Wide: u16 | Flag: Bool | Word: u32
+cmd_generate: (draws: [*]TestChoices, bytes: []u8): ` + ownBinderPlace + ` = derive.test_generate
+cmd_encode: (c: ` + ownBinderPlace + `): TestCommand = derive.test_encode
+cmd_decode: (encoded: TestCommand): Option[` + ownBinderPlace + `] = derive.test_decode
+put_back: (): u32 = cmd_decode(cmd_encode(.Put(200))) ? | .Some(c) => (c ? | .Put(n) => u32_trunc_u64(u64(n)) | _ => 1000) | .None => 2000
+wide_back: (): u32 = cmd_decode(cmd_encode(.Wide(300))) ? | .Some(c) => (c ? | .Wide(n) => u32_trunc_u64(u64(n)) | _ => 1000) | .None => 2000
+main: (): i32 = put_back() == 200 && wide_back() == 300 ? 42 | 7
+`, []string{"field0", "variant"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			text := strings.ReplaceAll(row.text, ownBinderPlace, ownBinderOwnName(0))
+			model, err := New().WithSource("row.oak", text).Check().Get()
+			if err != nil {
+				t.Fatalf("the twin is refused: %v", err)
+			}
+			own, _ := generatedBinders(model.Tree.Root, text)
+			for _, binder := range row.binders {
+				found := false
+				for _, name := range own {
+					found = found || name == binder
+				}
+				if !found {
+					t.Errorf("the generated text of the row declares no binder %s (it declares %v): the row no longer shows a declaration beside one", binder, own)
+				}
+			}
+			names := own
+			if strings.Contains(row.text, "import(") {
+				// A type of the program under a name that the library's
+				// own text uses is refused in that text (library request
+				// D94): the rows of a program that imports are the names
+				// stated, which the library does not use so.
+				names = row.binders
+			}
+			rows := 0
+			for _, name := range names {
+				if holdsWord(row.text, name) {
+					continue
+				}
+				rows++
+				t.Run(name, func(t *testing.T) {
+					if strings.Contains(row.text, "import(") {
+						// The C names an instance of a library type by
+						// its argument, `Option_field0`, and emits such
+						// types in the order of their names: the texts
+						// of the row and of its twin are no longer token
+						// for token one text. The values are held.
+						isTheTwinsByValue(t, row.text, name)
+						return
+					}
+					isTheTwins(t, row.text, name)
+				})
+			}
+			if rows < len(row.binders) {
+				t.Errorf("the row has %d names to try, fewer than the %d it is known to declare", rows, len(row.binders))
+			}
+		})
+	}
+}
+
 // The names the host form of a kernel declares (hostform): the lane
 // counter, the per-lane copy of a local that lives across a barrier, and
 // the per-lane temporary of a shuffle. A local of the kernel under one of
