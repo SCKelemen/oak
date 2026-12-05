@@ -552,6 +552,8 @@ cases/post-review/d70-struct-of-the-stored-size-named-uint-in-a-generic-record.o
 cases/post-review/d70-type-named-int-in-a-field.oak	refused-oak	-	-
 cases/post-review/d70-type-named-int-in-a-payload.oak	built	42	e3b0c44298
 cases/post-review/d70-value-of-a-refinement-named-u128-in-a-field.oak	built	42	e3b0c44298
+cases/post-review/d75-payload-annotated-u64-beside-a-refinement-named-u64.oak	refused-oak	-	-
+cases/post-review/d75-payload-annotated-u8-beside-a-refinement-named-u8.oak	built	42	e3b0c44298
 cases/prove-engine/f02-quantified-shift-count-theorem.oak	refused-oak	-	-
 cases/prove-engine/f05-match-theorems-hold-in-the-build.oak	built	0	e3b0c44298
 cases/redteam-arith-types/01-mixed-width-compare-theorems.oak	built	0	e3b0c44298
