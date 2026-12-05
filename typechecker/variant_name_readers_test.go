@@ -19,14 +19,14 @@ import (
 // them asks whether a variant stands under its declaration's name in a
 // tree whose packages have been given their internal names.
 var namesCompared = map[string]string{
-	"asm/check.go: param.Name.Value != other.Name.Value":                     "the names of two parameters",
-	"codegen/codegen.go: param.Name.Value != first.Parameters[i].Name.Value": "the names of the parameters of two functions that share a body",
-	"compiler/protocols.go: a.Name.Value == b.Name.Value":                    "the names of two parameters of a protocol's steps",
+	"asm/check.go: param.Name.Value != other.Name.Value":                     "a parameter of an assembly unit's signature and the parameter of the Oak declaration at its place",
+	"codegen/codegen.go: param.Name.Value != first.Parameters[i].Name.Value": "the parameters of two functions at one place, for functions that share a body",
+	"compiler/protocols.go: a.Name.Value == b.Name.Value":                    "two optional parameters of a protocol's transitions",
 	"internal/doccmd/doccmd.go: v.Name.Value == d.Name.Value":                "a variant's name and its declaration's, in a file parsed for its documentation, before any package is renamed",
 	"lsp/server/completion.go: adt.Variants[0].Name.Value == adt.Name.Value": "a variant's name and its declaration's, in the file the language server parsed, before any package is renamed",
 	"lsp/server/intellisense.go: checkedFn.Name.Value != fn.Name.Value":      "the names of two functions",
 	"lsp/server/intellisense.go: d.Variants[0].Name.Value == d.Name.Value":   "a variant's name and its declaration's, in the file the language server parsed, before any package is renamed",
-	"nativegen/horizontal_reduction.go: param.Name.Value == decl.Name.Value": "a parameter's name and the name of the binding a loop reduces into",
+	"nativegen/horizontal_reduction.go: param.Name.Value == decl.Name.Value": "a parameter of a function and a variable its body declares",
 }
 
 // nameValue reports whether e is `<base>.Name.Value`, and its base.
