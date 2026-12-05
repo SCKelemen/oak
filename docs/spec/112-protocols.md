@@ -147,7 +147,21 @@ from the base (§4), `oak prove` enumerates exactly the admitted values
 reachable graph is decided in a second and one that is refused as too
 wide), and the typed-command derive generates, packs and decodes the field
 through the predicate (`110-testing.md`, "Typed commands"). A `u32` base
-is refused: the generator scans the base range for an admitted value. Several lines may
+is refused: the generator scans the base range for an admitted value.
+
+**A type written in a declaration is read once.** The type of a payload,
+of a field of a record payload and of a field of the data is a position a
+type is written in, and a builtin type's name written there is the
+builtin type, whatever the program declares under the name (`20-types.md`
+§11.0c). Every form the declaration is read in holds to that: the
+projection, which the checker types; the shapes this section admits; the
+typed-command derive; and the model-checker module with its configuration
+(§4). Beside `u8: type = i8 where value > 5` a step `set(to: u8)` takes
+every `u8`, in the built machine and in the module alike: the refinement
+is the type of a payload only where the payload is written with a name
+that is the refinement's alone. A payload annotated `u64` is refused
+(`OAK-M0301`) with and without a refinement or a record declared under
+that name. Several lines may
 share both name and source state when every such line carries a guard: in
 Oak the first line whose guard holds is taken, in declaration order; the
 model checker explores every line whose guard holds. `oak prove` decides
@@ -415,7 +429,9 @@ one action per step name — the disjunction of its lines, each
 <<rest>>`, with a parameter for the payload — `Next` as the disjunction of the actions with payloads quantified over a
 declared `CONSTANT` per payload name (`on` -> `On`) — or, for a refined
 payload or a refined field of a record payload, over a **defined set**
-rather than a constant: `Op == {value \in 0..255 : (value < 2)}`, the
+rather than a constant (a payload is refined where its type is written
+with a refinement's own name, and never where the name is a builtin
+type's: §1): `Op == {value \in 0..255 : (value < 2)}`, the
 predicate translated like a guard with `value` as its variable, so the
 configuration assigns nothing for it (`oak protocol --cfg` omits it) and
 the domain cannot drift from the declaration — `TypeOK` (`0..255`, `0..65535`, `0..4294967295` and the signed ranges by field width, `BOOLEAN`; `Nat` and `Int` for 64-bit fields), a conservative executable `TLCTypeOK` that widens `u32`/`u64` to `Nat` and `i32`/`i64` to `Int` because TLC cannot represent the complete 32-bit intervals, and

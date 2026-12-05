@@ -483,7 +483,10 @@ type moduleLoader struct {
 	// under in the one scope the checker has: the root keeps its source
 	// names (merge), so these are the names another package could meet
 	// (orderAndElaborate, elaborate).
-	rootNames   map[string]bool
+	rootNames map[string]bool
+	// refinements are the names each package declares a refinement
+	// under, as its source writes them, by package path.
+	refinements map[string]map[string]bool
 	comp        Compilation
 	cache       string
 	root        *moduleRoot
@@ -1043,6 +1046,26 @@ func (l *moduleLoader) orderAndElaborate(rootPkg *loadedPackage) (*SyntaxTree, b
 	// no other package names it (elaborate).
 	l.rootNames = unqualifiedNamesOf(rootPkg)
 	l.freeLanguageNames(rootPkg)
+	// Which declarations are refinements is read from every package as
+	// its source writes it, before elaboration gives the names their
+	// internal spellings: an importer asks it of a package that is
+	// elaborated already (meansTheBuiltin).
+	l.refinements = map[string]map[string]bool{}
+	for _, path := range order {
+		pkg := l.packages[path]
+		if pkg == nil {
+			continue
+		}
+		names := map[string]bool{}
+		for _, file := range pkg.Files {
+			for _, stmt := range declarationsOf(file) {
+				if adt, isADT := stmt.(*ast.ADTType); isADT && adt.Name != nil && adt.Refinement != nil {
+					names[adt.Name.Value] = true
+				}
+			}
+		}
+		l.refinements[path] = names
+	}
 	// Elaborate dependencies first so their exports are known to importers.
 	for _, path := range order {
 		l.elaborate(l.packages[path])
@@ -2240,6 +2263,33 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 		}
 	}
 	for _, file := range pkg.Files {
+		// A builtin type's name written alone where a type stands is the
+		// builtin in every package, as it is in one file: no declaration
+		// of the package, no name it imports and no member of the root
+		// takes it (builtinTypesWrittenAlone).
+		builtinAlone, builtinBracketed, builtinCalled := builtinTypesWrittenAlone(file.Root)
+		// meansTheBuiltin decides, for an identifier that spells a builtin
+		// type, whether the builtin is meant where it stands, as one file
+		// would read it: always where a type stands; in a bracket where
+		// the name in scope is a type; and where it is called, where the
+		// name in scope is a type that is no refinement. The name in
+		// scope is the package's own declaration or the one it imports.
+		meansTheBuiltin := func(id *ast.Identifier) bool {
+			if builtinAlone[id] {
+				return true
+			}
+			if !builtinBracketed[id] && !builtinCalled[id] {
+				return false
+			}
+			owner := pkg
+			if binding := pkg.Selective[id.Value]; binding != nil {
+				owner = l.packages[binding.Path]
+			}
+			if owner == nil || owner.Exports[id.Value].Kind != modules.KindType {
+				return false
+			}
+			return builtinBracketed[id] || !l.refinements[owner.Path][id.Value]
+		}
 		visitor := &syntaxVisitor{
 			expr: func(slot reflect.Value) {
 				if expr, isExpression := slot.Interface().(ast.Expression); isExpression {
@@ -2306,7 +2356,7 @@ func (l *moduleLoader) elaborate(pkg *loadedPackage) {
 				}
 			},
 			ident: func(id *ast.Identifier, label bool) {
-				if label {
+				if label || meansTheBuiltin(id) {
 					return
 				}
 				if library, member, qualified := splitDotted(id.Value); qualified {

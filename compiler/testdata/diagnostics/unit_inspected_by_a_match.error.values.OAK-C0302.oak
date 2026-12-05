@@ -1,0 +1,6 @@
+// The value a match inspects is held while its arms are tried, and one of
+// type `()` has no storage on a compiled lane (docs/spec/90-backend.md
+// section 5b).
+note: (k: u32) effects { } { }
+
+main: (): i32 = note(1) ? _ => 42

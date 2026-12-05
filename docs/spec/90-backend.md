@@ -721,7 +721,16 @@ refuses these values, while it checks types and before any backend runs:
 | An extensible record as the type of a binding | `OAK-T0901` | Storage for it: it is the constraint on a function's parameter (`40-records.md` §15). |
 | A composed record as a value | `OAK-T0901` | A representation: composition selects none (`40-records.md` §10). |
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | A value of no bytes. The layout model gives a record that holds one no layout (`40-records.md` §11). |
-| A binding of type `()`, or of an array of it, local or global, written or inferred: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Storage for the name: unit has one value and no bytes, and C has no object of type `void`. A unit result needs none, and `()` stays a value type. |
+| A value of type `()`, or of an array of it, where it would be stored: a binding, local or global, written or inferred (`x := log(n)`, `x: () = log(n)`); a parameter, of a function, a method, a function literal, a kernel or a theorem, and in a function type (`keep: (done: (), k: u32)`); the value a match inspects (`log(n) ? _ => k`); an argument that only statements can make, a conditional of blocks or a match on a sum type (`.Done(way ? .Hi => log(1) \| .Lo => log(2))`) | `OAK-C0302` | Storage: unit has one value and no bytes, and C has no object of type `void`, no parameter of it, and no temporary for a value that statements make. A unit result needs none, a payload of it is a member that is not there and its argument is evaluated where it stands, and `()` stays a value type. A parameter that is a view of it is a pointer and a length. |
+
+The last row was a binding alone until 2026-12-05 (requests note, D78):
+a parameter of type `()`, a match over a value of it and an argument made
+by a conditional of blocks or by a match were accepted by `oak vet`, and
+every build stopped in the C compiler, or in the code generator with no
+code. They are the same lack and the same code, each refused at the place
+the program writes it; whether `()` should instead have a placement of
+no bytes, so that a name can hold it, is not decided (road map, question
+79).
 
 Each diagnostic names what every lane runs instead: the constraint form
 `sum[T: u8_ab]`, a declared record, a `struct` with the composed fields, the

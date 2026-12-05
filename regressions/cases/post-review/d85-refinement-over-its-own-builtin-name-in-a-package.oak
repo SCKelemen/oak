@@ -1,0 +1,16 @@
+// A refinement that writes its own builtin name as its base is refused as
+// a type that holds itself, in one file (docs/spec/20-types.md section
+// 11.0c) and in a package: the search follows the name in the package's
+// scope. The base stays as it is written through the pass that
+// elaborates a package (docs/spec/83-modules.md section 7), and the
+// declaration is refused all the same; accepted, it builds, and the
+// default mode of `oak prove` does not end on it in one file.
+// finding: library-language-requests-2026-11 D85
+// roadmap: A13
+// frontend: reject OAK-T0902
+module m {
+  pub u8: type = u8 where value > 5
+  pub one: (): i32 = 1
+}
+
+main: (): i32 = m.one() == 1 ? 42 | 7

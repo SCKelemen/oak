@@ -140,7 +140,7 @@ is undecided:
 | An extensible record as the type of a binding, `e: { r \| a: u8 } = s` | `OAK-T0901` | Whether an extensible record is ever storage. `40-records.md` §15 specifies it as a constraint on the parameter of a function. | A declared record, or a function declared with that parameter. |
 | A composed record as a value, `p: Point3 = Point3 { x: 1, y: 2, z: 3 }` with `Point3: type = Point2 & { z: i32 }` | `OAK-T0901` | Which representation a composition has: §7 and `40-records.md` §10 leave it to a selection that no form makes yet. | A `struct` declared with those fields. The composed name is a constraint on every lane. |
 | A zero-sized value: a record or struct with no fields as the type of a binding, a parameter, a result, a field, an element or a payload, or constructed | `OAK-T0901` | Whether an empty struct may be a value, and how a compiled lane carries one. `40-records.md` §11 gives it zero bytes. | `()` for the unit value. The record is a phantom type argument (§9) on every lane. |
-| A binding of `()`, or of an array of it: `x := log(n)`, `x: () = log(n)` | `OAK-C0302` | Whether a binding may hold the unit value. §2 gives unit one value; it is a value type, and the type of a result on every lane. | The expression alone, `log(n)`. |
+| A value of `()`, or of an array of it, where it would be stored: a binding (`x := log(n)`, `x: () = log(n)`), a parameter, the value a match inspects, an argument made by a conditional of blocks or by a match | `OAK-C0302` | Whether a name or a temporary may hold the unit value: whether `()` has a placement of no bytes (road map, question 79). §2 gives unit one value; it is a value type, the type of a result on every lane, and a payload of it is built. | The expression alone, `log(n)`, before what takes its value. |
 
 Three more restrictions of the compiled lanes are about type arguments and
 not about the kind of a type (`90-backend.md` §5b lists them with the
@@ -692,6 +692,22 @@ record literal of a struct's name, a variant of a sum type's. Inside a
 declaration that has a type parameter of the name, the name is the
 parameter (§11.0b).
 
+The rule is the same in every package. A package that is not the root may
+declare the type, and a file may import the name or open its package; the
+pass that gives a package's declarations their internal names leaves a
+builtin type's name as it is written where a type stands
+(`83-modules.md` §7), so the position is the builtin there as it is in
+one file: a field annotated `u8` in a package that declares
+`u8: type = u16 where value > 5` is a byte, and 300 is no value of it.
+The same holds inside a type that holds another: the parameters and the
+result of a function type, the fields of a record type written in place,
+the element of an array type and the arguments of a type application. A
+call of the name is the declaration's where the declaration in scope is a
+refinement, whose construction a call is in every scope (§12), and the
+builtin's conversion beside any other declaration of the name, in a
+package as in one file. A qualified name (`m.u8`) is the declaration,
+written with its package.
+
 Every stage reads the name so: the type the checker gives the position,
 the layout of a record and of a tagged union with such a field or payload
 (`40-records.md` §6), the number `size_of` returns, the bytes the size
@@ -700,7 +716,11 @@ member and the layout agreement the C backend emits, and the type that
 backend gives a name no annotation writes one for: the name a match
 binds to a value of the type (`30-adts-patterns.md`) is a value of the
 builtin, whether the value is a local, a parameter, the result of a
-call, an element, a field or a global. The checker's
+call, an element, a field or a global. A protocol declaration is read so
+in every form it has: the type of a payload, of a record payload's field
+and of a field of its data is the builtin in the projection, in the
+typed-command derive and in the model-checker module with its
+configuration (`112-protocols.md` §1, §4). The checker's
 list of the names is the one place that says which names these are
 (`typechecker.BuiltinType`), and a stage that places, counts, classes or
 spells a type by the name it is written with asks it before it looks for
@@ -711,7 +731,10 @@ with and without `int: type = i64` beside it: today it is refused either
 way (`OAK-R0305`, the name has no established placement), and where the
 program declares a type under the name the diagnostic names the
 declaration and says which of the two types of that spelling the position
-is read as.
+is read as. A derived function is written for the builtin as well: the
+type of its request, a member, a payload and an argument of an instance
+are asked of that list before the program's declarations
+(`83-modules.md` §6.6).
 
 The search for a type that holds itself by value (`OAK-T0902`) and the
 order the declarations are checked in read the name so where it is
@@ -726,7 +749,14 @@ builtin names are refused as types that hold themselves, although each
 name is the builtin where it is written. That is what the stages do
 today and no rule of the language: accepted, such a program builds, and
 the default mode of `oak prove` does not end on it. Whether it should be
-accepted belongs to road map decision Q74.
+accepted belongs to road map decision Q74. In a package that is not the
+root the search follows the name in the package's scope, to its own
+declaration of the spelling or to the one it imports under it, so the
+same declarations are refused there as in one file. Two packages with one
+import are another arrangement and no cycle: where `a` imports `u16`
+from `b` and declares `u8: type = u16 where value > 5`, and `b` declares
+`u16: type = u8 where value > 5`, nothing under `u8` is in scope in `b`,
+each base is the builtin, and the module is accepted.
 
 `internal/builtinnamed` holds this reading with a table: each kind of
 declaration under each such spelling in each position a type is written
