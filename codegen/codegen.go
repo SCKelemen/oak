@@ -883,6 +883,17 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.emitForeignHeaders()
 	cg.write("#include <stdint.h>\n")
 	cg.write("#include <stddef.h>\n")
+	if !cg.headerItems && cg.typeChecker != nil && len(cg.typeChecker.MeasuredConstants()) > 0 {
+		// The headers of the measured constants' hook (emitMeasuredInit),
+		// which is written with the globals, after the program's types.
+		// Every header of a unit is included before the first line that
+		// comes from the program, so that a declaration and its uses are
+		// read under one set of macros: a record declared before
+		// <stdlib.h> and read after it had two of its fields written as
+		// one where the header defines one name as the other
+		// (docs/spec/90-backend.md, "C identifier mangling").
+		cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <errno.h>\n#endif\n")
+	}
 	if !cg.headerItems && !cg.assemblyLinked {
 		// The storage class of a function nothing outside the unit names
 		// (linkage). A macro, so one flag gives every function back its
