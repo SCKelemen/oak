@@ -1086,7 +1086,7 @@ pub total: (p: Pair, k: i64): i64 = p.a + k
 main: (): i32 {
   p: Pair = Pair { a: 1000, b: 2 }
   s: i8 = -100
-  n := total(p, s)
+  n: i64 = total(p, s)
   n == 900 ? 7 | 1
 }
 `},
@@ -1099,7 +1099,7 @@ pub scaled: (p: Pair, k: u32): u32 = k * k + p.a
 main: (): i32 {
   p: Pair = Pair { a: 1, b: 2 }
   s: u8 = 200
-  n := scaled(p, s)
+  n: u32 = scaled(p, s)
   n == 40001 ? 7 | 1
 }
 `},
@@ -1111,8 +1111,8 @@ pub first: (p: Pair): i64 = p.a
 
 main: (): i32 {
   p: Pair = Pair { a: -100, b: 2 }
-  n := first(p)
-  m := n + n + n
+  n: i64 = first(p)
+  m: i64 = n + n + n
   m == -300 ? 7 | 1
 }
 `},
@@ -1143,8 +1143,28 @@ pub wrapped: (p: Pair, k: u32): u32 {
 main: (): i32 {
   p: Pair = Pair { a: 100, b: 2 }
   s: u8 = 200
-  n := wrapped(p, s)
+  n: u32 = wrapped(p, s)
   n == 444 ? 7 | 1
+}
+`},
+		// The call's result bound without a type. The verifier does not
+		// type such a local from the source alone, so main is not a unit
+		// it can read, and a function whose own body it does not type is
+		// left to the C backend (docs/spec/94-assembler.md section 9, "A
+		// body the verifier does not type"): the native inliner is not
+		// reached for it, and the C backend's call has the value. The
+		// rows above bind the result with its type, so that main is still
+		// the lane's and the expanded call's types are still read.
+		{name: "result_bound_without_a_type", stays: true, source: `
+Pair: type = struct { a: i64, b: i64 }
+
+pub total: (p: Pair, k: i64): i64 = p.a + k
+
+main: (): i32 {
+  p: Pair = Pair { a: 1000, b: 2 }
+  s: i8 = -100
+  n := total(p, s)
+  n == 900 ? 7 | 1
 }
 `},
 	} {
