@@ -60,16 +60,37 @@ type Package struct {
 	// `oak prove` discharges them (docs/spec/110-testing.md, "Theorems in
 	// test files").
 	Theorems []Test
+	// NestedTheorems are the theorems that the nested modules of the test
+	// files declare (Kind "theorem"), each named through its modules
+	// (`inner.holds`). `oak test` lists and counts them with Theorems
+	// (docs/spec/110-testing.md, "What a run does not register"); they are
+	// kept apart because `oak prove` reads Theorems by name. Discover fills
+	// them.
+	NestedTheorems []Test
+	// NotRun are the declarations of the package's files that read as a
+	// test and that Discover does not register, by file and position. A
+	// run names each in a line of its own.
+	NotRun []NotRun
 	// clauseErr is the package-clause rule the directory breaks, if any;
-	// tests are the parsed test files, which Discover registers tests from.
+	// tests are the parsed test files, which Discover registers tests from;
+	// plain are the package's other files, which Discover searches for
+	// declarations that read as a test.
 	clauseErr error
 	tests     []testFile
+	plain     []plainFile
 }
 
 // testFile is one *_test.oak file as Load parsed it.
 type testFile struct {
 	name string
 	tree *compiler.SyntaxTree
+}
+
+// plainFile is one .oak file of the package that is no test file, as Load
+// read it.
+type plainFile struct {
+	name string
+	text string
 }
 
 // Compilation is the package as `oak test` compiles it, before a run's own
@@ -172,6 +193,7 @@ func Load(dir string) (Package, error) {
 		// Newlines prevent final comments/layout blocks from eating the next file.
 		fmt.Fprintf(&src, "\n// oak test source: %s\n%s\n", entry.Name(), data)
 		if !strings.HasSuffix(entry.Name(), "_test.oak") {
+			pkg.plain = append(pkg.plain, plainFile{name: entry.Name(), text: string(data)})
 			continue
 		}
 		tree, err := compiler.New().WithSource(path, string(data)).Parse().Get()
@@ -201,7 +223,8 @@ func Load(dir string) (Package, error) {
 // declarations from that file while all siblings still supply code and generators.
 // Recursive discovery excludes hidden directories, vendor and testdata. A
 // package is returned when its test files register a test or declare a
-// theorem.
+// theorem, or when one of its files holds a declaration that reads as a
+// test and is not registered (Package.NotRun).
 func Discover(paths []string) ([]Package, error) {
 	if len(paths) == 0 {
 		paths = []string{"."}
@@ -281,7 +304,13 @@ func Discover(paths []string) ([]Package, error) {
 		if pkg.clauseErr != nil {
 			return nil, pkg.clauseErr
 		}
-		generators := map[string]*ast.FunctionStatement{}
+		// A command generator with the file that declares it, for the place
+		// of a refusal.
+		type generator struct {
+			fn   *ast.FunctionStatement
+			path string
+		}
+		generators := map[string]generator{}
 		for _, file := range pkg.tests {
 			path := filepath.Join(dir, file.name)
 			for _, stmt := range file.tree.Root.Statements {
@@ -302,7 +331,7 @@ func Discover(paths []string) ([]Package, error) {
 					if _, exists := generators[fn.Name.Value]; exists {
 						return nil, fmt.Errorf("duplicate generator %s", fn.Name.Value)
 					}
-					generators[fn.Name.Value] = fn
+					generators[fn.Name.Value] = generator{fn: fn, path: path}
 				}
 				if kind == "" {
 					continue
@@ -321,19 +350,27 @@ func Discover(paths []string) ([]Package, error) {
 		}
 		for i := range pkg.Tests {
 			name := "Generate" + pkg.Tests[i].Name
-			if fn := generators[name]; fn != nil {
+			if companion, declared := generators[name]; declared {
 				if pkg.Tests[i].Kind != "property" && pkg.Tests[i].Kind != "simulation" {
-					return nil, fmt.Errorf("%s: command generators require a Property or Sim target", name)
+					return nil, fmt.Errorf("%s:%d: %s: command generators require a Property or Sim target", companion.path, companion.fn.Token.Line, name)
 				}
-				if err := validateTest(fn, "generator"); err != nil {
-					return nil, err
+				if err := validateTest(companion.fn, "generator"); err != nil {
+					return nil, fmt.Errorf("%s:%d: %w", companion.path, companion.fn.Token.Line, err)
 				}
 				pkg.Tests[i].Generator = name
 				delete(generators, name)
 			}
 		}
 		if len(generators) != 0 {
-			return nil, fmt.Errorf("command generator has no registered target in %s", dir)
+			// The first by its place, so that the refusal is the same on
+			// every run.
+			var first generator
+			for _, companion := range generators {
+				if first.fn == nil || companion.path < first.path || companion.path == first.path && companion.fn.Token.Line < first.fn.Token.Line {
+					first = companion
+				}
+			}
+			return nil, fmt.Errorf("%s:%d: command generator %s has no registered target", first.path, first.fn.Token.Line, first.fn.Name.Value)
 		}
 		for _, test := range pkg.Tests {
 			if test.Kind != "concurrent" {
@@ -345,21 +382,29 @@ func Discover(paths []string) ([]Package, error) {
 				pkg.Registry = append(pkg.Registry, Test{Name: test.Generator, Kind: "generator"})
 			}
 		}
+		pkg.findUnregistered()
 		// Keep target IDs in the native dispatch table stable across selections.
 		if files := dirs[dir]; files != nil {
 			excluded := func(test Test) bool { return !files[test.File] }
 			pkg.Tests = slices.DeleteFunc(pkg.Tests, excluded)
 			pkg.Theorems = slices.DeleteFunc(pkg.Theorems, excluded)
+			pkg.NestedTheorems = slices.DeleteFunc(pkg.NestedTheorems, excluded)
+			pkg.NotRun = slices.DeleteFunc(pkg.NotRun, func(declaration NotRun) bool { return !files[declaration.File] })
 		}
-		if len(pkg.Tests) != 0 || len(pkg.Theorems) != 0 {
+		if len(pkg.Tests) != 0 || len(pkg.Theorems) != 0 || len(pkg.NestedTheorems) != 0 || len(pkg.NotRun) != 0 {
 			packages = append(packages, pkg)
 		}
 	}
 	return packages, nil
 }
 
+// testPrefixes are the prefixes of a test's name with the kind each one
+// registers (docs/spec/110-testing.md, "Entry points and discovery"). They
+// are the whole list: the runner has no other kind.
+var testPrefixes = []struct{ prefix, kind string }{{"Property", "property"}, {"Fuzz", "fuzz"}, {"Sim", "simulation"}, {"Table", "table"}, {"Launch", "launch"}, {"Test", "unit"}}
+
 func testKind(name string) string {
-	for _, p := range []struct{ prefix, kind string }{{"Property", "property"}, {"Fuzz", "fuzz"}, {"Sim", "simulation"}, {"Table", "table"}, {"Launch", "launch"}, {"Test", "unit"}} {
+	for _, p := range testPrefixes {
 		if strings.HasPrefix(name, p.prefix) && len(name) > len(p.prefix) {
 			next := name[len(p.prefix)]
 			if next == '_' || next >= 'A' && next <= 'Z' {
@@ -371,33 +416,35 @@ func testKind(name string) string {
 }
 
 func validateTest(fn *ast.FunctionStatement, kind string) error {
-	bad := func() error {
+	if !cIdentifier.MatchString(fn.Name.Value) || !takesSignature(fn, kind) {
 		return fmt.Errorf("%s must be a non-generic %s test returning (), with %s", fn.Name.Value, kind, map[bool]string{true: "no arguments", false: "one []u8 argument"}[kind == "unit" || kind == "launch"])
 	}
-	if !cIdentifier.MatchString(fn.Name.Value) || fn.Receiver != nil || len(fn.TypeParams) != 0 || fn.ExternSymbol != "" {
-		return bad()
+	return nil
+}
+
+// takesSignature reports whether fn is declared as the runner takes a test
+// of the kind: no method, not generic, no extern binding, the result (),
+// and no parameter for a unit or a launch target, one `[]u8` for every
+// other kind and for a command generator.
+func takesSignature(fn *ast.FunctionStatement, kind string) bool {
+	if fn.Receiver != nil || len(fn.TypeParams) != 0 || fn.ExternSymbol != "" {
+		return false
 	}
 	ret, ok := fn.ReturnType.(*ast.Identifier)
 	if !ok || ret.Value != "()" {
-		return bad()
+		return false
 	}
 	if kind == "unit" || kind == "launch" {
-		if len(fn.Parameters) != 0 {
-			return bad()
-		}
-		return nil
+		return len(fn.Parameters) == 0
 	}
 	if len(fn.Parameters) != 1 || fn.Parameters[0].Variadic {
-		return bad()
+		return false
 	}
 	view, ok := fn.Parameters[0].Type.(*ast.IndexExpression)
 	if !ok || view.Dot {
-		return bad()
+		return false
 	}
 	element, eok := view.Left.(*ast.Identifier)
 	marker, mok := view.Index.(*ast.Identifier)
-	if !eok || !mok || element.Value != "u8" || marker.Value != "" {
-		return bad()
-	}
-	return nil
+	return eok && mok && element.Value == "u8" && marker.Value == ""
 }

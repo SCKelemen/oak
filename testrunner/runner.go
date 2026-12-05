@@ -252,35 +252,41 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 	// files"): `--list` shows them beside the tests, narrowed by `--run` like
 	// every kind (`--fuzz` and `--sim` select tests); any other run ends by
 	// naming how many a package's test files declare and the command that
-	// checks them, so that it does not pass over one silently. Standard
-	// output carries only results under `--json`, so the line goes to
-	// standard error there.
+	// checks them, so that it does not pass over one silently. The theorems
+	// of the nested modules of test files are listed and counted with the
+	// others. Every run, a listing too, then names each declaration that
+	// reads as a test and is not registered ("What a run does not
+	// register"). Standard output carries only results under `--json`, so
+	// the lines go to standard error there.
 	listed := func(pkg Package) []Test {
 		if !cfg.List || cfg.Fuzz != "" || cfg.Sim != "" {
 			return nil
 		}
 		var theorems []Test
-		for _, theorem := range pkg.Theorems {
-			if run.MatchString(theorem.Name) {
-				theorems = append(theorems, theorem)
+		for _, declared := range [][]Test{pkg.Theorems, pkg.NestedTheorems} {
+			for _, theorem := range declared {
+				if run.MatchString(theorem.Name) {
+					theorems = append(theorems, theorem)
+				}
 			}
 		}
 		return theorems
 	}
 	defer func() {
-		if cfg.List {
-			return
-		}
 		notes := stdout
 		if cfg.JSON {
 			notes = stderr
 		}
 		for _, pkg := range packages {
-			switch count := len(pkg.Theorems); {
+			switch count := len(pkg.Theorems) + len(pkg.NestedTheorems); {
+			case cfg.List:
 			case count == 1:
 				fmt.Fprintf(notes, "oak test: 1 theorem in test files is not checked by oak test; run: oak prove %q\n", pkg.Dir)
 			case count > 1:
 				fmt.Fprintf(notes, "oak test: %d theorems in test files are not checked by oak test; run: oak prove %q\n", count, pkg.Dir)
+			}
+			for _, declaration := range pkg.NotRun {
+				fmt.Fprintln(notes, declaration.line(pkg.Dir))
 			}
 		}
 	}()
