@@ -51,10 +51,11 @@ import (
 const effectPick = "Pick: type = Got: u32 | Gone\npick: (n: u32): Pick = n < 10 ? .Got(n) | .Gone\n"
 
 // effectRep is a record that a field of the data holds an array of, and
-// effectSlot a record with a function over it.
+// effectSlot and effectFlag are records with a function over each.
 const (
 	effectRep  = "Rep: type = { pos: u32 }\n"
 	effectSlot = "Slot: type = struct { x: u32, y: u32 }\nfirst: (s: Slot): u32 = s.x\n"
+	effectFlag = "Flag: type = struct { on: Bool, y: u32 }\nisOn: (f: Flag): Bool = f.on\n"
 )
 
 type effectRow struct {
@@ -190,6 +191,9 @@ func effectRows() []effectRow {
 		foldedInit    = "n: 0, pos: 0, cells: [4]u32{ 0, 0, 0, 0 }, reps: [2]Rep{ { pos: 3 }, { pos: 3 } }"
 		mayStore      = "a statement before it may store into: it stands in a branch, in a loop or in a block of a value"
 		calledPayload = "set(to: u32): Idle -> Idle then { f: (): u32 { data.cells[to] }; data.other = f() }"
+		quantified    = "set(to: u8): Idle -> Idle when forall (i: u8) { data.cells[u32(to)] == u32(i) || i > 0 } then { data.pos = 1 }"
+		flagArm       = "set(to: u32): Idle -> Idle when isOn(Flag{ on: (pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false), y: 0 }) then { data.pos = to }"
+		inFront       = "; a line bounds its indexes in front of its guard, where the name is not the quantifier's: write the index over the payload and data"
 		sayable       = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
 		given         = " has its type from where it is given" + sayable
 	)
@@ -231,6 +235,47 @@ func effectRows() []effectRow {
 			lines:   []string{"set(to: u32): Idle -> Idle when (pick(to) ? | .Got(k) => zero(data.cells[k]) | .Gone => false) then { data.pos = to }"},
 			main:    effectEdge(out),
 			refusal: "the index k stands under an arm of the guard that yields no Bool, so its bound cannot stand with the arm: write the comparison inside the arm"},
+
+		// A quantifier of the guard binds names that may be spelled as outer
+		// names are. An index of the guard that reads one has no bound in
+		// front of the guard, where the name is another's or none; where its
+		// bound should stand is not decided, and the line is refused.
+		{name: "an index of the guard names a binder of a quantifier that is spelled as the payload", data: flagged, init: flaggedInit,
+			lines:   []string{"set(to: u8): Idle -> Idle when forall (to: u8) { data.cells[u32(to)] == 0 } then { data.pos = 1 }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index u32(to) of the guard names to, which a quantifier of the guard binds" + inFront},
+		{name: "an index of the guard names a binder of a quantifier", data: flagged, init: flaggedInit,
+			lines:   []string{"set(to: u8): Idle -> Idle when forall (i: u8) { data.cells[u32(i)] == 0 } then { data.pos = 1 }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index u32(i) of the guard names i, which a quantifier of the guard binds" + inFront},
+		{name: "an index of the guard names a binder of a quantifier, beside the comparison that keeps it in the array", data: flagged, init: flaggedInit,
+			lines:   []string{"set(to: u8): Idle -> Idle when forall (i: u8) { u32(i) >= 4 || data.cells[u32(i)] == 0 } then { data.pos = 1 }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index u32(i) of the guard names i, which a quantifier of the guard binds" + inFront},
+		{name: "an index of the guard in the predicate of a quantifier form names its binder, which is spelled as the payload", before: effectRep, data: folded, init: foldedInit,
+			lines:   []string{"set(r: Rep): Idle -> Idle when any(data.reps, r, data.cells[r.pos] == 9) then { data.pos = 1 }"},
+			main:    effectEdge(".Set({ pos: 1 })"),
+			refusal: "the index (r.pos) of the guard names r, which a quantifier of the guard binds" + inFront},
+		{name: "an index of the guard in the predicate of a quantifier form names its binder", before: effectRep, data: folded, init: foldedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle when any(data.reps, r, data.cells[r.pos] == 9) then { data.pos = 1 }"},
+			main:    effectEdge(".Set(3)"),
+			refusal: "the index (r.pos) of the guard names r, which a quantifier of the guard binds" + inFront},
+		{name: "an index of the guard in the body of a quantifier reads the payload", data: flagged, init: flaggedInit, lines: []string{quantified},
+			main: effectStep("data[0].pos == 1", ".Set(1)")},
+		{name: "an index of the guard in the body of a quantifier reads the payload, past the array", data: flagged, init: flaggedInit, lines: []string{quantified},
+			main: effectEdge(".Set(9)")},
+		{name: "an index of the guard that is a quantifier binds its own name", data: flagged, init: flaggedInit,
+			lines: []string{"set(to: u8): Idle -> Idle when data.cells[exists (i: u8) { u32(i) == data.pos } ? u32(1) | u32(2)] == 0 then { data.pos = 1 }"},
+			main:  effectStep("data[0].pos == 1", ".Set(1)")},
+
+		// A record literal holds the value of a field in two places, and
+		// the bound at the head of an arm is in both.
+		{name: "an arm of the guard in a field of a record literal has its bound", before: effectPick + effectFlag, lines: []string{flagArm},
+			main: effectEdge(out)},
+		{name: "an arm of the guard in a field of a record literal has its bound, and the step is taken", before: effectPick + effectFlag, lines: []string{flagArm},
+			main: effectStep("data[0].pos == 3", ".Set(3)")},
+		{name: "an arm of the guard in a field of a record literal has its bound, beside a global of its name", before: "k: u32 = 0\n" + effectPick + effectFlag, lines: []string{flagArm},
+			main: effectEdge(out)},
 
 		{name: "the index is a conditional over literals", lines: []string{"set(v: u8): Idle -> Idle then { data.cells[v == 3 ? 0 | 1] = 5 }"}, main: effectEdge(out),
 			refusal: "an index of a type that does not compare with u32",

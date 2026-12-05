@@ -870,8 +870,12 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 			ok = false
 		}
 		if t.Guard != nil {
-			m.guardBounds(reader, cloneExpression(t.Guard), func(index ast.Expression, _ string) {
-				report(CodeProtocolShape, index, "transition %s: the index %s stands under an arm of the guard that yields no Bool, so its bound cannot stand with the arm: write the comparison inside the arm", t.Name.Value, index.String())
+			m.guardBounds(reader, cloneExpression(t.Guard), func(index ast.Expression, name string) {
+				if name != "" {
+					report(CodeProtocolShape, index, "transition %s: the index %s of the guard names %s, which a quantifier of the guard binds; a line bounds its indexes in front of its guard, where the name is not the quantifier's: write the index over the payload and data", t.Name.Value, index.String(), name)
+				} else {
+					report(CodeProtocolShape, index, "transition %s: the index %s stands under an arm of the guard that yields no Bool, so its bound cannot stand with the arm: write the comparison inside the arm", t.Name.Value, index.String())
+				}
 				ok = false
 			})
 		}
@@ -1168,8 +1172,12 @@ func (m *protocolMachine) lineGuard(s *synth, line *ast.ProtocolTransition) ast.
 // uses and whose bounds stand in front of it, and writes the bound of
 // each index that an arm of the guard binds a name of at the head of that
 // arm, in the guard given (a copy of the line's). unbounded, when not
-// nil, is told an index under an arm whose body the bound cannot be
-// conjoined to.
+// nil, is told an index whose bound has no place: one under an arm whose
+// body the bound cannot be conjoined to (with no name), and one that
+// reads a name a quantifier of the guard binds (with the name). A
+// quantifier's binder may be spelled as an outer name is, so in front of
+// the guard the index would read another binding; where the bound of such
+// an index should stand is not decided, and the line is refused.
 func (m *protocolMachine) guardIndexes(s *synth, guard ast.Expression) []dataIndex {
 	front, _ := m.guardBounds(s, guard, nil)
 	return front
@@ -1179,6 +1187,7 @@ func (m *protocolMachine) guardBounds(s *synth, guard ast.Expression, unbounded 
 	var front []dataIndex
 	// under are the arms the walk stands in, innermost last, each with
 	// the names it binds and the bounds to write at its head.
+	// A scope with no arm is a quantifier's: its names are the binders.
 	type scope struct {
 		arm    *ast.MatchArm
 		names  map[string]bool
@@ -1224,6 +1233,30 @@ func (m *protocolMachine) guardBounds(s *synth, guard ast.Expression, unbounded 
 				}
 			}
 			return
+		case *ast.QuantifierExpression:
+			// `forall (binders) { body }` and `exists`.
+			sc := &scope{names: map[string]bool{}}
+			for _, binder := range n.Binders {
+				if binder != nil && binder.Name != nil {
+					sc.names[binder.Name.Value] = true
+				}
+			}
+			under = append(under, sc)
+			if n.Body != nil {
+				walk(n.Body)
+			}
+			under = under[:len(under)-1]
+			return
+		case *ast.InvocationExpression:
+			// A quantifier form with a predicate, `any(data.f, x, pred)`:
+			// x is bound in pred.
+			if _, field, _, binder, predicate, isForm := quantifierCallFull(n); isForm && field != "" && predicate != nil {
+				walk(n.Arguments[0])
+				under = append(under, &scope{names: map[string]bool{binder: true}})
+				walk(predicate)
+				under = under[:len(under)-1]
+				return
+			}
 		case *ast.IndexExpression:
 			walk(n.Left)
 			if n.Dot {
@@ -1235,15 +1268,27 @@ func (m *protocolMachine) guardBounds(s *synth, guard ast.Expression, unbounded 
 				return
 			}
 			use := dataIndex{index: n.Index, length: length}
-			// The innermost arm that binds a name the index reads takes
-			// the bound.
+			// The innermost scope that binds a name the index reads takes
+			// the bound: an arm at its head, and a quantifier nowhere.
 			for i := len(under) - 1; i >= 0; i-- {
+				var names []string
 				for name := range under[i].names {
 					if mentionsIdentifier(n.Index, name) {
-						under[i].bounds = append(under[i].bounds, use)
-						return
+						names = append(names, name)
 					}
 				}
+				if len(names) == 0 {
+					continue
+				}
+				if under[i].arm == nil {
+					sort.Strings(names)
+					if unbounded != nil {
+						unbounded(n.Index, names[0])
+					}
+					return
+				}
+				under[i].bounds = append(under[i].bounds, use)
+				return
 			}
 			front = append(front, use)
 			return
@@ -1251,6 +1296,10 @@ func (m *protocolMachine) guardBounds(s *synth, guard ast.Expression, unbounded 
 		visitChildExpressions(e, walk)
 	}
 	walk(guard)
+	// A record literal holds the value of a field in two places, and the
+	// guard is a copy, which holds two nodes: the arm whose body was given
+	// its bound is in one of them, and the checker reads the other.
+	syncRecordFields(guard)
 	return front, guard
 }
 
