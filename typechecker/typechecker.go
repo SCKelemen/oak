@@ -610,7 +610,7 @@ type TypeChecker struct {
 	// packageUncalled are the names of each package that a call leaves
 	// to the builtin (SetPackageUncalled).
 	packageUncalled map[string]map[string]bool
-	rootPackage    string
+	rootPackage     string
 	// packageExports is every loaded package's member table, for uniform
 	// call syntax (docs/spec/10-syntax.md section 13).
 	packageExports          map[string]modules.Exports
