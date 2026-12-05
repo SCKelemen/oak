@@ -1,0 +1,27 @@
+// A `try` that cannot propagate is refused once, at the `try`, by the
+// type checker and in terms of the program's type (OAK-M0402,
+// docs/spec/10-syntax.md section 2d), in a package as in one file. The
+// module's own `Result` has the variants `Good` and `Bad`. Found after
+// the review: where the same declarations stand in the file itself the
+// refusal was this one, and in a module it was the lowering's, in
+// another phase and with another code (OAK-M0401, "try here does not
+// return from the function"), about a result that is written
+// `Result[u32, u32]`.
+// finding: library-language-requests-2026-11 D86
+// roadmap: A22
+// probe: fixes/probes/batch10/try-in-a-package/implementer/placed7/own-result-other-variants.function.nested-module
+// frontend: reject OAK-M0402
+module m {
+  Result[A, E]: type = | Good: A | Bad: E
+
+  half: (n: u32): Result[u32, u32] = n % 2 == 0 ? .Good(n / 2) | .Bad(n)
+
+  f: (n: u32): Result[u32, u32] {
+    q: u32 = try half(n)
+    .Good(q + 1)
+  }
+
+  pub run: (): i32 = f(82) ? | .Good(v) => i32(u8_trunc_u32(v)) | .Bad(e) => 1
+}
+
+main: (): i32 = m.run()
