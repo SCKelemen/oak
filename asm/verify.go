@@ -12248,10 +12248,20 @@ func verifyUnit(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression
 // unrolled on the input) rather than by evaluating the symbolic trap
 // condition, whose loop symbols have no value on an input. Bounded: the
 // machine's runs are cheap, the Oak run is not.
-func machineTrapsWhereOakYields(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, hasResult bool) (map[string]uint64, bool) {
+//
+// The inputs are trapWitnessInputs: the input a refuted trap obligation
+// named, the grid, and the edges, each of the last two under the budget.
+func machineTrapsWhereOakYields(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, chunk int, hasResult bool, named map[string]uint64) (map[string]uint64, bool) {
 	evaluated, runs := 0, 0
-	for _, env := range loopWitnessInputs(fn, sig) {
+	inputs, gridFrom, edgesFrom := trapWitnessInputs(fn, sig, named)
+	for at, env := range inputs {
+		if at == gridFrom || at == edgesFrom {
+			evaluated, runs = 0, 0
+		}
 		if evaluated >= trapWitnessBudget || runs >= trapWitnessRuns {
+			if at < edgesFrom {
+				continue // on to the edges
+			}
 			break
 		}
 		evaluated++
@@ -12297,6 +12307,59 @@ func (lo *oakLowering) witnessBound(name string) *term {
 		return constTerm(uint64(length), 32)
 	}
 	return lo.spanLenTerm(name, 32)
+}
+
+// trapWitnessInputs are the inputs a trap witness runs both sides on,
+// in three parts: the input a refuted trap obligation named, where one
+// did; the grid (loopWitnessInputs) from gridFrom; and the edges of each
+// integer parameter's type and the body's constants from edgesFrom
+// (docs/spec/94-assembler.md §9, "The inputs of a trap witness").
+//
+// The named input is the decision's model of its two terms, so it is a
+// witness only once both sides ran on it. It is laid over an input of
+// the grid, taking the names the grid binds (the scalars and the span
+// lengths), so the run is of the same kind as the grid's; an element or
+// a package cell the model chose is not carried, and the run then says
+// what it says under the fixed memory.
+//
+// The edges come one value at a time across the parameters (the edges of
+// every parameter's type, then each constant) on one input of the grid
+// before the next, where the loop witness has them parameter by
+// parameter: the budget here is a count of runs, and a count spent on
+// the first parameter's constants would leave the second its grid alone.
+func trapWitnessInputs(fn *Function, sig *ast.FunctionStatement, named map[string]uint64) (inputs []map[string]uint64, gridFrom, edgesFrom int) {
+	grid := loopWitnessInputs(fn, sig)
+	if len(grid) != 0 && len(named) != 0 {
+		env := make(map[string]uint64, len(grid[0]))
+		carried := false
+		for name, value := range grid[0] {
+			if chosen, isNamed := named[name]; isNamed {
+				value, carried = chosen, true
+			}
+			env[name] = value
+		}
+		if carried {
+			inputs = append(inputs, env)
+		}
+	}
+	gridFrom = len(inputs)
+	inputs = append(inputs, grid...)
+	edgesFrom = len(inputs)
+	edges := witnessEdges(fn, sig, grid)
+	sort.SliceStable(edges, func(i, j int) bool {
+		a, b := edges[i], edges[j]
+		if a.template != b.template {
+			return a.template < b.template
+		}
+		if a.value != b.value {
+			return a.value < b.value
+		}
+		return a.param < b.param
+	})
+	for _, edge := range edges {
+		inputs = append(inputs, edge.env)
+	}
+	return inputs, gridFrom, edgesFrom
 }
 
 // trapWitnessBudget bounds the witness inputs the machine runs on,
@@ -12345,9 +12408,13 @@ func verifyChunkSingle(fn *Function, sig *ast.FunctionStatement, oakBody ast.Exp
 		// formally established and no concrete trap counterexample can exist.
 		// If it did not prove and there are no abstracted callees (so Tier 2
 		// will not re-run), check concrete trap witnesses now.
-		if abstractAllPure && result.Kind != VerdictProven && result.Kind != VerdictMismatch &&
-			exec != nil && exec.trap != nil && len(exec.loops) == 0 && len(exec.appliedCallees) == 0 {
-			if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult); found {
+		// An input the refuted obligation named is run in either tier:
+		// the grid and the edges may not hold it (a constant only the
+		// machine compares with).
+		if result.Kind != VerdictProven && result.Kind != VerdictMismatch &&
+			exec != nil && exec.trap != nil && len(exec.loops) == 0 &&
+			((abstractAllPure && len(exec.appliedCallees) == 0) || result.counterexample != nil) {
+			if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult, result.counterexample); found {
 				result = Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnvSorted(env))}
 			}
 		}
@@ -12461,7 +12528,7 @@ func verifyExecutionWithApplications(fn *Function, sig *ast.FunctionStatement, o
 		if exec.trap == nil || exec.abstractAllPureCalls || len(exec.loops) > 0 || len(lowering.loops) > 0 {
 			return Verdict{}, false
 		}
-		if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult); found {
+		if env, found := machineTrapsWhereOakYields(fn, sig, oakBody, chunk, exec.hasResult, nil); found {
 			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnvSorted(env))}, true
 		}
 		return Verdict{}, false
@@ -13827,7 +13894,7 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		}
 		checked = true
 		if got != want {
-			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), got, want, asmTerm, oakTerm)}
+			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), got, want, asmTerm, oakTerm), counterexample: env}
 		}
 	}
 	if a, o := asmTerm.linearAt(width), oakTerm.linearAt(width); a != nil && o != nil && a.equal(o) {
@@ -14052,7 +14119,7 @@ func blastEqual(bl *blaster, fn *Function, names []string, asmTerm, oakTerm, dom
 			// §8, the thirty-first increment).
 			return Verdict{}, true
 		}
-		return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (bit %d differs): asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), i, asmTerm.eval(env), oakTerm.eval(env), asmTerm, oakTerm)}, false
+		return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (bit %d differs): asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), i, asmTerm.eval(env), oakTerm.eval(env), asmTerm, oakTerm), counterexample: env}, false
 	}
 	// The verdict's text does not name the variable order or its diagram's
 	// size: the orders run together and the first to decide stops the
