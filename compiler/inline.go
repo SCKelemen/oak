@@ -395,6 +395,16 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 		case *ast.ADTType:
 			if decl.Refinement != nil && decl.Name != nil {
 				in.refinements[decl.Name.Value] = true
+				// The pass asks by the name a type or a callee is written
+				// with whether it names a refinement, and holds a typed
+				// temporary where it does. A refinement the root declares
+				// under a name the language means stands under an
+				// internal spelling (ast.GivenUpName): it is asked for
+				// under the name the program wrote too, so that the
+				// temporaries are the ones the same program had.
+				if written, givenUp := ast.GivenUp(decl.Name.Value); givenUp {
+					in.refinements[written] = true
+				}
 			}
 		case *ast.VariableDeclaration:
 			if decl.Name != nil {

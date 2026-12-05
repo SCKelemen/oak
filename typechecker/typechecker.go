@@ -65,8 +65,15 @@ func (t *PrimitiveType) String() string {
 // carries. The checker asks it where it writes an annotation for the
 // lowering (typeExpressionFor, LoweredDeclarationAnnotation), and the C
 // backend where it spells a recorded type (codegen.checkedTypeExpression).
+//
+// The refinement's name is read as the program wrote it. A refinement the
+// root declares under a builtin type's name stands under an internal
+// spelling (ast.GivenUpName), and its value is stored as its base where
+// it was: spelled by the internal name, an inferred local, a global and a
+// temporary of it were declared with the refinement's own C type, other
+// emitted text than the same program had, with the same width.
 func (t *PrimitiveType) StorageSpelling() string {
-	if t.Refinement != "" && !namesWithoutDeclaration[t.Refinement] {
+	if t.Refinement != "" && !namesWithoutDeclaration[WrittenTypeName(t.Refinement)] {
 		return t.Refinement
 	}
 	return t.Name
