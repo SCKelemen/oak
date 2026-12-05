@@ -137,12 +137,16 @@ func (cg *CodeGenerator) emitMeasuredInit(tc *typechecker.TypeChecker) {
 // measuredHookName is the name a measured constant is asked for by: its
 // decoded Oak declaration name, so the environment variable is
 // OAK_MEASURED_TILE_GROUPS even for an imported constant. Root names are
-// already source spellings and must not be unescaped.
+// already source spellings and must not be unescaped; a constant the root
+// declares under a builtin type's name stands under an internal spelling
+// (ast.GivenUpName) and is asked for by the name the program gave it, as
+// it was when it stood under that name: the knob is data of the program,
+// which a host sets by the declaration's name.
 func measuredHookName(name string) string {
 	if _, declared, ok := modules.Demangle(name); ok {
 		return declared
 	}
-	return name
+	return programName(name)
 }
 
 func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker, inlineTable bool) {

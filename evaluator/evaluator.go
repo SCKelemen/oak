@@ -2422,6 +2422,10 @@ func measuredValue(vd *ast.VariableDeclaration, pinned object.Object) object.Obj
 	name := vd.Name.Value
 	if _, declared, ok := modules.Demangle(name); ok {
 		name = declared
+	} else if written, givenUp := ast.GivenUp(name); givenUp {
+		// A constant the root declares under a builtin type's name
+		// (ast.GivenUpName) is asked for by the name the program gave it.
+		name = written
 	}
 	text := os.Getenv("OAK_MEASURED_" + name)
 	if text == "" {

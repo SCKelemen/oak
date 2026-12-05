@@ -573,3 +573,52 @@ func TestTheNameBeforeACallsBracketIsReadAsOneFileReadsIt(t *testing.T) {
 		t.Fatalf("%d faces: the list lost some", len(rootNamesBeforeABracket))
 	}
 }
+
+// A measured constant (docs/spec/60-effects-allocation.md section 10b) is
+// supplied at load under its name, which is data of the program: the
+// emitted C asks the hook for it by a string, and the interpreter reads
+// the environment variable of the same name. Under a builtin type's name
+// the root's constant stands under an internal spelling, and the built
+// program read OAK_MEASURED_0own_u8: with OAK_MEASURED_u8 set it ran with
+// the pinned value, 7 for 42 here. It is asked for by the name the
+// program gave it.
+func TestAMeasuredConstantUnderABuiltinTypesNameIsAskedForByItsName(t *testing.T) {
+	source := "u8: u32 (measured: 16, 1024) = 128\n\npub run: (): u32 = u8 == 20 ? 42 | (u8 == 128 ? 7 | 1)\n\nmain: (): i32 = i32_bits_u32(run())\n"
+	dir := t.TempDir()
+	for name, text := range map[string]string{"oak.mod": rootnames.Manifest, "main.oak": "package main\n\n" + source} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("OAK_MEASURED_u8", "20")
+	internal := ast.GivenUpName("")
+	for what, program := range map[string]func() compiler.Compilation{
+		"the module":       func() compiler.Compilation { return compiler.New().WithPackageDir(dir).WithCodegenChecks() },
+		"the source alone": func() compiler.Compilation { return compiler.New().WithSource("main.oak", source).WithCodegenChecks() },
+	} {
+		model, err := program().SemanticModel().Get()
+		if err != nil {
+			t.Fatalf("%s is refused\n%v", what, err)
+		}
+		env := object.NewEnvironment()
+		env.SetCheckedTypes(model.TypeChecker)
+		if stopped, isError := evaluator.Eval(model.Tree.Root, env).(*object.Error); isError {
+			t.Fatalf("%s: the interpreter stopped: %s", what, stopped.Message)
+		}
+		result := evaluator.Eval(parser.New(layout.New(scanner.New("main()"))).ParseProgram(), env)
+		if value, isInteger := result.(*object.Integer); !isInteger || value.Value != 42 {
+			t.Errorf("%s: main gives %s with OAK_MEASURED_u8=20, want 42: the constant is asked for under another name", what, result.Inspect())
+		}
+		c, err := program().EmitC().Get()
+		if err != nil {
+			t.Fatalf("%s: no C is emitted\n%v", what, err)
+		}
+		if !strings.Contains(c, `oak_measured_value("u8"`) {
+			t.Errorf("%s: the emitted C does not ask the hook for \"u8\"", what)
+		}
+		if at := strings.Index(c, internal); at >= 0 {
+			from, to := max(at-60, 0), min(at+60, len(c))
+			t.Errorf("%s: the emitted C holds the internal spelling %s: ...%s...", what, internal, strings.Join(strings.Fields(c[from:to]), " "))
+		}
+	}
+}
