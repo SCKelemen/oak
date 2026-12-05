@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // The TLC refinement fallback of `oak protocol --conform`
@@ -234,7 +235,10 @@ func LocateTLC() (java, jar string, reason string) {
 		}
 		java = found
 	}
-	if err := exec.Command(java, "-version").Run(); err != nil {
+	// Java is a child of the command, here and where it runs TLC: started
+	// through internal/childproc, it ends with the command
+	// (docs/spec/115-tooling.md section 1, "Signals").
+	if err := childproc.Run(exec.Command(java, "-version")); err != nil {
 		return "", "", fmt.Sprintf("%s does not run (%v); set OAK_JAVA to a Java runtime", java, err)
 	}
 	jar = os.Getenv("OAK_TLA2TOOLS_JAR")
@@ -294,7 +298,7 @@ func RunRefinement(ctx context.Context, dir string, ref TLCRefinement) TLCRefine
 	}
 	cmd := exec.CommandContext(ctx, java, "-cp", jar, "tlc2.TLC", "-deadlock", "-workers", "1", refinementModuleName(ref)+".tla")
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
+	out, err := childproc.CombinedOutput(cmd)
 	text := string(out)
 	ref.Ran = true
 	switch {
