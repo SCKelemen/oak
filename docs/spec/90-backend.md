@@ -2344,7 +2344,21 @@ expanded, by the same checkers, so an error that only the expanded
 program has is the compiler's and not the program's: it is an internal
 error of the inlining phase (`15-diagnostics.md` §13.1), where it used to
 be printed as a type error of the program, at a line of a helper that is
-right. The transformation is
+right. What that check finds beside an error is not read. A warning, an
+information or a recorded assumption of it is either what the first check
+found, at the place the helper is written, or a statement about the
+expansion: the match of a helper, copied into an arm of its caller where
+the name that stands for its parameter is narrowed, has an arm that is
+unreachable there (`OAK-T0203`), and the arm is reachable in the helper
+and needed by it. So what a build lists of the two checkers, and what the
+strict profile judges of them, is what the check of the program as
+written recorded, as `oak vet` lists it. The warning used to join the
+build's list: `oak build --profile strict` refused a program that `oak
+vet --profile strict` accepts, with the advice to remove the arm. The
+analyses after the two checkers (the resource analysis, discipline,
+effects, kernels) read the expanded program alone and are not compared;
+what they say of it that `oak vet` does not say of the program is listed
+in the requests note, D97. The transformation is
 statement-level and visible in the emitted C: the helper's statements go
 before the statement holding the call, its declared names are renamed into
 the reserved `__inl<N>_` namespace — `__inl<N>_l_<name>` for the helper's

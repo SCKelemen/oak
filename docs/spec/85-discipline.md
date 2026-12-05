@@ -467,6 +467,15 @@ admission block (`65-machine-memory.md` §6) is emitted without the
 `OAK_ATOMIC_ACCEPT_LOCKED` opt-out, so a locked atomic fallback is refused
 outright rather than admitted from the build line.
 
+**Which warnings a build promotes.** Of the type checker and the borrow
+checker, the warnings of the program as written, which `oak vet` lists. A
+build that expands a small helper checks the program a second time with
+the helper's body where its call stood, and what that check finds beside
+an error is said of the expansion and is not the program's
+(`90-backend.md` §12): a strict build refused a program for an arm of a
+helper's match that is unreachable only where the copy stands
+(`OAK-T0203`).
+
 **Admitted assumptions.** A module may state, once and in the open, which
 recorded assumptions it accepts: `admit <code>` in its `oak.mod`
 (`83-modules.md` section 4.1). Under the strict profile an admitted

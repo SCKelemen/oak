@@ -64,8 +64,18 @@ type deriver struct {
 	request   ast.Node
 	types     map[string]*ast.ADTType
 	generated map[string]bool
-	helpers   []*ast.FunctionStatement
-	diags     []*diagnostic.Diagnostic
+	// result is the declaration the request's result names, where the
+	// kind writes it into what it generates: the Ordering of a
+	// derive.compare, the Option of a derive.test_decode; "" for a kind
+	// that writes none. owners is what each helper was generated for:
+	// the kind, the type, and that declaration (helper).
+	result  string
+	owners  map[string][3]string
+	helpers []*ast.FunctionStatement
+	diags   []*diagnostic.Diagnostic
+	// library is the standard library's packages of the build
+	// (ModuleInfo.StandardLibrary), read by libraryDeclared.
+	library map[string]bool
 	// spellings maps an instantiation's mangled name to the type
 	// application text (`Ring[u8, 8]`) a rendered type name shows, and
 	// applications to the application syntax generated signatures rebuild.
@@ -81,7 +91,10 @@ type deriver struct {
 // generated helper and appends the helpers to the program.
 func lowerDerived(tree *SyntaxTree, comp Compilation) error {
 	program := tree.Root
-	d := &deriver{program: program, types: map[string]*ast.ADTType{}, generated: map[string]bool{}, spellings: map[string]string{}, applications: map[string]ast.Expression{}}
+	d := &deriver{program: program, types: map[string]*ast.ADTType{}, generated: map[string]bool{}, owners: map[string][3]string{}, spellings: map[string]string{}, applications: map[string]ast.Expression{}}
+	if tree.Modules != nil {
+		d.library = tree.Modules.StandardLibrary
+	}
 	for _, stmt := range program.Statements {
 		if adt, ok := stmt.(*ast.ADTType); ok && adt.Name != nil {
 			d.types[adt.Name.Value] = adt
@@ -162,6 +175,7 @@ func (d *deriver) generatedFor(kind, typeName string) *token.Generated {
 func (d *deriver) lowerRequest(fn *ast.FunctionStatement) {
 	kind, _ := deriveKind(fn.Body)
 	d.request = fn.Body
+	d.result = ""
 	switch kind {
 	case "equal":
 		if len(fn.Parameters) != 2 || fn.Receiver != nil || len(fn.TypeParams) != 0 || !sameIdentifierType(fn.Parameters[0].Type, fn.Parameters[1].Type) || !isIdentifierType(fn.ReturnType, "Bool") {
@@ -174,10 +188,12 @@ func (d *deriver) lowerRequest(fn *ast.FunctionStatement) {
 			return
 		}
 	case "compare":
-		if len(fn.Parameters) != 2 || fn.Receiver != nil || len(fn.TypeParams) != 0 || !sameIdentifierType(fn.Parameters[0].Type, fn.Parameters[1].Type) || !isIdentifierType(fn.ReturnType, d.orderingName()) {
+		ordering, named := d.ordering(fn.ReturnType)
+		if len(fn.Parameters) != 2 || fn.Receiver != nil || len(fn.TypeParams) != 0 || !sameIdentifierType(fn.Parameters[0].Type, fn.Parameters[1].Type) || !named {
 			d.report(CodeDeriveSignature, fn.Name, "derive.compare requires the signature (a: T, b: T): Ordering, with Ordering: type = Less | Equal | Greater in scope")
 			return
 		}
+		d.result = ordering
 	case "format":
 		if len(fn.Parameters) != 2 || fn.Receiver != nil || len(fn.TypeParams) != 0 || !isSpanOfU8(fn.Parameters[1].Type) || !d.isTextResult(fn.ReturnType) {
 			d.report(CodeDeriveSignature, fn.Name, "derive.format requires the signature (v: T, dst: [*]u8): Result[u32, TextError] (the strings library's TextError)")
@@ -282,12 +298,24 @@ func (d *deriver) typeExpr(s *synth, typeName string) ast.Expression {
 
 // helper returns the generated helper's name for (kind, type), generating it
 // and its dependencies on first use.
+//
+// A helper of derive.compare writes the Ordering its request's result
+// names, and one of derive.test_decode the Option (result): it is the
+// helper of the type and of that declaration. The first keeps the name of
+// the type's helper; where a second request orders the same type under
+// another Ordering, its helper is another function and takes a name of its
+// own, the type's and a number, which no helper of another type has.
 func (d *deriver) helper(kind, typeName string, node ast.Node) (string, bool) {
 	name := "__derive_" + kind + "_" + typeName
+	owner := [3]string{kind, typeName, d.result}
+	for n := 2; d.generated[name] && d.owners[name] != owner; n++ {
+		name = fmt.Sprintf("__derive_%s_%s__%d", kind, typeName, n)
+	}
 	if d.generated[name] {
 		return name, true
 	}
 	d.generated[name] = true
+	d.owners[name] = owner
 	decl, _ := d.declaredType(typeName)
 	if decl == nil {
 		d.report(CodeDeriveUnsupported, node, "derive.%s: %s is not a declared record or ADT", kind, typeName)
@@ -572,35 +600,40 @@ func packageContext(context string) string {
 	return context
 }
 
-// orderingName finds the ADT `Ordering: type = Less | Equal | Greater` in
-// scope — the program's own or the standard library's; "" when absent.
-func (d *deriver) orderingName() string {
-	best := ""
-	for name, decl := range d.types {
-		if len(decl.Variants) != 3 {
-			continue
-		}
-		names := map[string]bool{}
-		for _, variant := range decl.Variants {
-			if variant.Name != nil && variant.Payload == nil {
-				names[variant.Name.Value] = true
-			}
-		}
-		if !(names["Less"] && names["Equal"] && names["Greater"]) {
-			continue
-		}
-		demangled := modules.DemangleText(name)
-		if demangled == "Ordering" || strings.HasSuffix(demangled, ".Ordering") {
-			if best == "" || name < best {
-				best = name
-			}
+// ordering is the declaration the result of a `derive.compare` request
+// names, where it is one the derive writes: a sum type of the three bare
+// variants `Less`, `Equal` and `Greater` whose own name is `Ordering`.
+//
+// The module pass resolved the name in the scope of the request, as the
+// checker resolves a type written there (docs/spec/83-modules.md section
+// 3.4): the package's own `Ordering`, one it imports, the library's. The
+// request is held to that declaration and to none other of the program.
+// Before, the derive took the `Ordering` whose name sorts first among
+// those of every package, and the result had to be spelled with it: a
+// package with an `Ordering` of its own was refused as soon as the root,
+// or a package whose path sorts before its own, declared one too, and the
+// root's request over the library's beside a package whose path begins
+// with a digit (library request D87).
+func (d *deriver) ordering(result ast.Expression) (string, bool) {
+	name, ok := result.(*ast.Identifier)
+	if !ok || declaredName(name.Value) != "Ordering" {
+		return "", false
+	}
+	decl, declared := d.declaredType(name.Value)
+	if !declared || len(decl.Variants) != 3 {
+		return "", false
+	}
+	names := map[string]bool{}
+	for _, variant := range decl.Variants {
+		if variant.Name != nil && variant.Payload == nil {
+			names[variant.Name.Value] = true
 		}
 	}
-	return best
+	return name.Value, names["Less"] && names["Equal"] && names["Greater"]
 }
 
 func (d *deriver) compareHelper(name, typeName string, decl *ast.ADTType, node ast.Node) (*ast.FunctionStatement, bool) {
-	ordering := d.orderingName()
+	ordering := d.result
 	if ordering == "" {
 		d.report(CodeDeriveUnsupported, node, "derive.compare requires Ordering: type = Less | Equal | Greater in scope")
 		return nil, false
@@ -711,7 +744,17 @@ func isSpanOfU8(expr ast.Expression) bool {
 }
 
 // isTextResult recognizes `Result[u32, TextError]`, TextError being the
-// strings library's error type under its flat or internal spelling.
+// strings library's error type: the declaration the result names, as the
+// module pass resolved it in the scope of the request, is the library's
+// `TextError`, of the text `import(std)` splices or of the library's
+// package. A name nothing declares is left to the checker, which says so.
+//
+// Before, any declaration under the name passed, the program's own in the
+// root and that of any package by the end of its internal name, and the
+// function the derive wrote, which returns the library's, was then
+// refused as returning another type than its signature says: in text the
+// compiler wrote, for a request the derive cannot serve (library request
+// D87).
 func (d *deriver) isTextResult(expr ast.Expression) bool {
 	outer, ok := expr.(*ast.IndexExpression)
 	if !ok {
@@ -724,10 +767,23 @@ func (d *deriver) isTextResult(expr ast.Expression) bool {
 	base, okBase := inner.Left.(*ast.Identifier)
 	first, okFirst := inner.Index.(*ast.Identifier)
 	second, okSecond := outer.Index.(*ast.Identifier)
-	if !okBase || !okFirst || !okSecond || base.Value != "Result" || first.Value != "u32" {
+	if !okBase || !okFirst || !okSecond || base.Value != "Result" || first.Value != "u32" || declaredName(second.Value) != "TextError" {
 		return false
 	}
-	return second.Value == "TextError" || strings.HasSuffix(modules.DemangleText(second.Value), ".TextError")
+	decl, declared := d.declaredType(second.Value)
+	return !declared || d.libraryDeclared(decl)
+}
+
+// libraryDeclared reports whether a declaration is the standard
+// library's: of the text `import(std)` splices, or of a library package
+// the build loaded (ModuleInfo.StandardLibrary, the loader's own mark of
+// an embedded package and no reading of a path).
+func (d *deriver) libraryDeclared(decl *ast.ADTType) bool {
+	owner := decl.Name.Token.SemanticContext
+	if index := strings.IndexAny(owner, "|#"); index >= 0 {
+		owner = owner[:index]
+	}
+	return owner == splicedLibraryPackage || d.library[owner]
 }
 
 // signedFormatHelper is generated once: a two's-complement-safe decimal
@@ -946,7 +1002,7 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 func (d *deriver) argumentAtom(arg ast.Expression) (string, bool) {
 	switch a := arg.(type) {
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", a.Value), true
+		return typechecker.ValueArgumentAtom(a), true
 	case *ast.Identifier:
 		if derivePrimitives[a.Value] || a.Value == "string" {
 			return a.Value, true
@@ -989,7 +1045,7 @@ func spellType(expr ast.Expression) string {
 	case *ast.Identifier:
 		return t.Value
 	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", t.Value)
+		return typechecker.ValueArgumentAtom(t)
 	case *ast.IndexExpression:
 		if base, args, ok := flattenApplication(t); ok {
 			spelled := make([]string, 0, len(args))
