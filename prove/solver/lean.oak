@@ -562,7 +562,12 @@ lean_reserved: (nm: Name16): Bool {
   hit
 }
 
-// ident renders an Oak identifier (a raw string) as a Lean identifier.
+// ident renders an Oak identifier (a raw string) as a Lean identifier
+// (codegen/lean ident): a Lean keyword or a name the translation uses gets
+// a trailing underscore, and a name Lean cannot read as one atom is
+// escaped (lean_escaped). A binder the compiler declares in a projection
+// is such a name: it begins with a digit (`0gen_state`, protocol.oak
+// own_str), and Lean reads it as `oak_name__0gen_ustate`.
 ident: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, id: u32): u32 {
   s: u32 = rstr(le, ew, rx, raw, id)
   lean_reserved(rs_name(rx, raw, id)) ? {
@@ -570,7 +575,7 @@ ident: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, id: u32): u32 {
     sb_str(le, ew, s)
     sb_byte(le, ew, u32(95))
     sb_end(le, ew)
-  } | { s }
+  } | { lean_atom(le, ew, s) ? { s } | { lean_escaped(le, ew, s) } }
 }
 
 // ident_str escapes an arena string the same way.
@@ -580,7 +585,109 @@ ident_str: (le: Lem, ew: [*]u32, s: u32): u32 {
     sb_str(le, ew, s)
     sb_byte(le, ew, u32(95))
     sb_end(le, ew)
-  } | { s }
+  } | { lean_atom(le, ew, s) ? { s } | { lean_escaped(le, ew, s) } }
+}
+
+// lean_atom: whether Lean reads a string as one identifier: an ASCII
+// letter or underscore, then ASCII letters, digits and underscores
+// (codegen/lean validLeanIdent).
+lean_atom: (le: Lem, ew: [*]u32, s: u32): Bool {
+  n: u32 = s_len(le, ew, s)
+  atom: Bool = n > u32(0)
+  k: u32 = 0
+  while k < n && atom {
+    b: u32 = s_byte(le, ew, s, k)
+    letter: Bool = b == u32(95) || (b >= u32(97) && b <= u32(122)) || (b >= u32(65) && b <= u32(90))
+    atom = letter || (k > u32(0) && b >= u32(48) && b <= u32(57))
+    k = k + u32(1)
+  }
+  atom
+}
+
+// lean_escaped: a name Lean cannot read as one identifier, under the
+// prefix `oak_name__` by the module mangling (codegen/lean ident,
+// modules.Escape): an ASCII letter or digit stands for itself; `_`, `/`,
+// `.` and `-` are `_u`, `_s`, `_d` and `_h`; any other code point is `_x`
+// and six lowercase hexadecimal digits, and a byte that begins no
+// well-formed UTF-8 sequence is U+FFFD, as Go's range over the string
+// reads it. The mangling is injective and never writes two underscores
+// in a row, which no identifier of a program holds, so the escaped name
+// is no other name's.
+lean_escaped: (le: Lem, ew: [*]u32, s: u32): u32 {
+  n: u32 = s_len(le, ew, s)
+  sb_begin(le, ew)
+  ap_lits(le, ew, u64(0x656D616E5F6B616F), u64(0x5F5F), u32(10))  // oak_name__
+  k: u32 = 0
+  while k < n {
+    b: u32 = s_byte(le, ew, s, k)
+    width: u32 = b < u32(128) ? { u32(1) } | { utf8_width(le, ew, s, k, n) }
+    alnum: Bool = (b >= u32(48) && b <= u32(57)) || (b >= u32(65) && b <= u32(90)) || (b >= u32(97) && b <= u32(122))
+    alnum ? { ab_push(le, ew, b) } | {
+      b == u32(95) ? { escape_letter(le, ew, u32(117)) } | {
+        b == u32(47) ? { escape_letter(le, ew, u32(115)) } | {
+          b == u32(46) ? { escape_letter(le, ew, u32(100)) } | {
+            b == u32(45) ? { escape_letter(le, ew, u32(104)) } | {
+              point: u32 = b
+              b >= u32(128) ? { point = width == u32(0) ? { u32(0xFFFD) } | { utf8_point(le, ew, s, k, width) } } | { }
+              escape_point(le, ew, point)
+            }
+          }
+        }
+      }
+    }
+    k = k + (width == u32(0) ? { u32(1) } | { width })
+  }
+  sb_end(le, ew)
+}
+
+// escape_letter appends `_` and the letter that names an escaped byte.
+escape_letter: (le: Lem, ew: [*]u32, letter: u32): () {
+  ab_push(le, ew, u32(95))
+  ab_push(le, ew, letter)
+}
+
+// escape_point appends `_x` and the code point as six lowercase
+// hexadecimal digits (Go's %06x).
+escape_point: (le: Lem, ew: [*]u32, point: u32): () {
+  ab_push(le, ew, u32(95))
+  ab_push(le, ew, u32(120))
+  k: u32 = 6
+  while k > u32(0) {
+    k = k - u32(1)
+    d: u32 = (point >> (k * u32(4))) & u32(15)
+    ab_push(le, ew, d < u32(10) ? { u32(48) + d } | { u32(87) + d })
+  }
+}
+
+// utf8_width: the length of the well-formed UTF-8 sequence that begins at
+// byte k of the string, or zero where Go reads utf8.RuneError for the one
+// byte (unicode/utf8's ranges: no overlong form, no surrogate, nothing
+// above U+10FFFF).
+utf8_width: (le: Lem, ew: [*]u32, s: u32, k: u32, n: u32): u32 {
+  b0: u32 = s_byte(le, ew, s, k)
+  width: u32 = (b0 >= u32(0xC2) && b0 <= u32(0xDF)) ? { u32(2) } | { (b0 >= u32(0xE0) && b0 <= u32(0xEF)) ? { u32(3) } | { (b0 >= u32(0xF0) && b0 <= u32(0xF4)) ? { u32(4) } | { u32(0) } } }
+  lo: u32 = b0 == u32(0xE0) ? { u32(0xA0) } | { b0 == u32(0xF0) ? { u32(0x90) } | { u32(0x80) } }
+  hi: u32 = b0 == u32(0xED) ? { u32(0x9F) } | { b0 == u32(0xF4) ? { u32(0x8F) } | { u32(0xBF) } }
+  ok: Bool = width != u32(0) && width <= n - k
+  j: u32 = 1
+  while ok && j < width {
+    b: u32 = s_byte(le, ew, s, k + j)
+    ok = j == u32(1) ? { b >= lo && b <= hi } | { b >= u32(0x80) && b <= u32(0xBF) }
+    j = j + u32(1)
+  }
+  ok ? { width } | { u32(0) }
+}
+
+// utf8_point decodes the well-formed sequence of width bytes at byte k.
+utf8_point: (le: Lem, ew: [*]u32, s: u32, k: u32, width: u32): u32 {
+  b0: u32 = s_byte(le, ew, s, k)
+  point: u32 = width == u32(2) ? { b0 & u32(0x1F) } | { width == u32(3) ? { b0 & u32(0x0F) } | { b0 & u32(0x07) } }
+  j: u32 = 1
+  while j < width {
+    point = (point << u32(6)) | (s_byte(le, ew, s, k + j) & u32(0x3F))
+    j = j + u32(1)
+  }
+  point
 }
 
 // --- the accumulator, the lines, the helpers ----------------------------------------------

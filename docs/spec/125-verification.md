@@ -1853,8 +1853,10 @@ In order of payoff, each reusing a surface that exists:
   lowering runs in Oak — `prove/solver/protocol.oak` reads a data-less
   `Name: protocol = { ... }` declaration and synthesizes the state and
   step types and the projected functions the way `compiler/protocols.go`
-  does, `assert` a trap obligation, aggregates compared structurally, a
-  bare `.Variant` typed by its context — so every one of the corpus's 214
+  does, the binders they declare under the compiler's spelling
+  (`83-modules.md` §7), `assert` a trap obligation, aggregates compared
+  structurally, a bare `.Variant` typed by its context — so every one of
+  the corpus's 214
   decided laws decides in Oak: 165 at the bit level, 49 exhaustively, the
   Go decider or interpreter confirming each; and the shell itself is an
   Oak program — `--solver self` reads the file, decides, and prints the

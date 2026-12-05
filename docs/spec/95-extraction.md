@@ -460,7 +460,12 @@ mangling (`modules.Escape`: `_` becomes `_u`, any other character outside
 `0clos_lit_N` and the clone of its callee `0clos_N_callee`
 (`60-effects-allocation.md` section 11), leading with a digit so that no
 source name can equal them; they extract as `oak_name__0clos_ulit_uN` and
-`oak_name__0clos_uN_ucallee`, with `.loopK` helpers below them. The names
+`oak_name__0clos_uN_ucallee`, with `.loopK` helpers below them. A binder
+the compiler declares in generated text leads with a digit for the same
+reason (`83-modules.md` section 7): the parameter `state` of a protocol's
+projection is `0gen_state` and extracts as `oak_name__0gen_ustate`, and
+the projection the Oak shell writes (`prove/solver/lean.oak`,
+`125-verification.md`) spells it the same way. The names
 are a function of the source alone, so a committed extraction does not
 churn. A captureless literal is a function value with no name to bind and
 stays outside the subset; a named function in its place extracts.
