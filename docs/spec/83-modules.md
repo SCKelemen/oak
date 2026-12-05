@@ -383,11 +383,10 @@ it is the compiler that puts it into a program, which imports nothing for
 it. A floating-point intrinsic and a layout query cannot be written so,
 because each steps aside for a declaration of the program by design, and
 no generator calls one. The theorem decider of the default `oak prove`
-does not follow the checker here yet: it takes a call for a construction
-where the callee's name is a refinement's, so beside such a declaration a
-theorem about a derived function can still be refuted where it holds (the
-`prove` lanes of `regressions/ledger.txt` under D77);
-`oak prove --solver go` follows the checker.
+follows the checker here, as `oak prove --solver go` does: a call the
+checker bound to the builtin is the builtin's, whatever the program
+declares under the name (`asm/verify.go` `guardOf`; the `prove` lanes of
+the two D77 cases).
 
 What a call that the program writes means is not changed by this: beside
 `u32: type = u8 where value > 5` the program's own `u32(1)` constructs the
