@@ -372,6 +372,12 @@ func (l *moduleLoader) resolveArgumentName(pkg *loadedPackage, id *ast.Identifie
 			return "", &argumentRefusal{}
 		}
 		if pkg.IsRoot {
+			// A type of the root stands in the flat program under the
+			// name the program gave it, or under the internal name it
+			// took for a builtin's (compiler/builtin_shadow.go).
+			if given, up := pkg.Renames[name]; up {
+				return given, nil
+			}
 			return name, nil
 		}
 		return modules.Mangle(pkg.Path, name), nil
