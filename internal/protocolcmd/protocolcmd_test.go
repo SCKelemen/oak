@@ -475,6 +475,15 @@ func (row placedRow) heldHere(t *testing.T) {
 			}
 			if written.path == module {
 				text = string(data)
+				// The header names what the module was generated from:
+				// the argument, a directory with the separator after it.
+				from := argument.target
+				if info, err := os.Stat(argument.target); err == nil && info.IsDir() {
+					from += "/"
+				}
+				if header := "from " + from + ". Do not edit"; !strings.Contains(text, header) {
+					t.Errorf("%s: the module's header does not say it was generated %q:\n%s", what, header, text)
+				}
 			}
 			if !strings.Contains(string(data), "TLCTypeOK") {
 				t.Errorf("%s: %s does not state the type invariant:\n%s", what, filepath.Base(written.path), data)
@@ -617,6 +626,23 @@ func TestAFileThatDoesNotCheckSaysWhatWasNotRead(t *testing.T) {
 	stderr.Reset()
 	if code := protocol(&stdout, &stderr, options{tla: "m.Gate"}, "."); code != 1 || !strings.Contains(stderr.String(), "error[OAK-T1001]") || stdout.Len() != 0 {
 		t.Errorf("--tla m.Gate .: exit %d, %q, %q; want exit 1 with the program's error and no module", code, stderr.String(), stdout.String())
+	}
+	// A protocol the command refuses says its refusal alone, in the words
+	// it had: no module is made, so nothing is left out of one. Here the
+	// program does not check because the importer names what the refused
+	// protocol would have projected.
+	write(t, dir, map[string]string{
+		"refused.oak": "package main\n\nmodule m {\n  pub Gate: protocol = {\n    initial Idle\n    go(state: u8): Idle -> Idle\n  }\n}\n" +
+			"main: (): i32 {\n  s: m.GateState = m.gate_initial()\n  42\n}\n",
+	})
+	if checks, _ := proved(t, "refused.oak", "bounded"); checks {
+		t.Fatal("the program of the refused protocol checks")
+	}
+	const refusal = "oak protocol: protocol Gate: transition go: payload name state is reserved by the projection (state, step, data, handle, m, and names starting with oak_)\n"
+	stdout.Reset()
+	stderr.Reset()
+	if code := protocol(&stdout, &stderr, options{tla: "m.Gate"}, "refused.oak"); code != 1 || stderr.String() != refusal || stdout.Len() != 0 {
+		t.Errorf("--tla m.Gate refused.oak: exit %d, %q, %q; want exit 1 and %q alone", code, stderr.String(), stdout.String(), refusal)
 	}
 }
 
@@ -807,7 +833,7 @@ func protocolsOf(statements []ast.Statement, prefix string) []string {
 // file reads beside the protocol, which the module and the configuration
 // now state: with those taken out, the bytes are the same again. A file
 // whose program does not check is written from the parsed file and says
-// so in its one line.
+// so in its one line; one that is refused says its refusal alone.
 //
 // The test reads every `.oak` file of the tree that declares a protocol.
 func TestTheTreesProtocolsAreWrittenFromTheProgram(t *testing.T) {
@@ -875,17 +901,18 @@ func TestTheTreesProtocolsAreWrittenFromTheProgram(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code := protocol(&stdout, &stderr, options{tla: name, cfg: config}, file)
 			said := stderr.String()
-			if notChecked.MatchString(said) || strings.HasPrefix(said, "oak protocol: "+file+" does not check (") {
-				unchecked++
-				// The line, and then the parsed file's module or its refusal.
-				_, said, _ = strings.Cut(said, "\n")
-			}
 			if wasErr != nil {
+				// A refusal is said alone, in the words it had.
 				refused++
 				if want := "oak protocol: " + wasErr.Error() + "\n"; code != 1 || said != want {
 					t.Errorf("%s %s: exit %d, %q; the parsed file is refused with %q", file, name, code, said, want)
 				}
 				continue
+			}
+			if notChecked.MatchString(said) {
+				// The line, and the parsed file's module.
+				unchecked++
+				said = ""
 			}
 			if code != 0 || said != "" {
 				t.Errorf("%s %s: exit %d, %q; the parsed file is written", file, name, code, said)
@@ -929,7 +956,7 @@ func TestTheTreesProtocolsAreWrittenFromTheProgram(t *testing.T) {
 			more++
 		}
 	}
-	t.Logf("%d protocols in %d files: %d written as from the parsed file, %d with an invariant the parsed file does not read, %d refused in the same words; %d of them in a program that does not check, with the line that says so", protocols, len(files), same, more, refused, unchecked)
+	t.Logf("%d protocols in %d files: %d written as from the parsed file (%d of them from a program that does not check, with the line that says so), %d with an invariant the parsed file does not read, %d refused in the same words", protocols, len(files), same, unchecked, more, refused)
 	if protocols == 0 || same == 0 {
 		t.Errorf("%d protocols, %d written as they were: the tree's protocols were not read", protocols, same)
 	}

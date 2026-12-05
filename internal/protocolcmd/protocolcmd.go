@@ -100,11 +100,12 @@ func protocol(stdout, stderr io.Writer, o options, path string) int {
 	if !found {
 		return 1
 	}
-	module, err := compiler.ProtocolTLADeclared(subject.decl, path, subject.decls, subject.theorems)
+	module, err := compiler.ProtocolTLADeclared(subject.decl, subject.origin, subject.decls, subject.theorems)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 		return 1
 	}
+	fmt.Fprint(stderr, subject.unread)
 	// The command writes neither the configuration nor the module over a
 	// file it read (internal/outpath), the one it was given and every
 	// other of the program: both are asked about before either is
@@ -171,6 +172,7 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 			return 2
 		}
+		fmt.Fprint(stderr, subject.unread)
 		// The TLC refinement fallback (docs/spec/112-protocols.md section
 		// 4a): a module outside the normal form is checked semantically,
 		// and any module on request.
@@ -373,6 +375,14 @@ type subject struct {
 	theorems []*ast.FunctionStatement
 	// read holds every file the command read.
 	read *outpath.Inputs
+	// origin is what the module's header says it was generated from: the
+	// argument as it was given, a directory with the separator after it.
+	origin string
+	// unread is the line that says what was not read, for a file whose
+	// program does not check (parsedFile), and empty otherwise. It is
+	// said once the module is made: a protocol that is refused says its
+	// refusal alone, as it did.
+	unread string
 }
 
 // subjectOf finds the protocol a command names in the program its argument
@@ -410,7 +420,9 @@ func subjectOf(path, name string, stderr io.Writer) (subject, bool) {
 	}
 	var comp compiler.Compilation
 	var parsed *ast.Program
+	origin := path
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		origin = strings.TrimSuffix(filepath.ToSlash(path), "/") + "/"
 		pkg, err := testrunner.Load(path)
 		if err != nil {
 			return fail(err)
@@ -475,7 +487,7 @@ func subjectOf(path, name string, stderr io.Writer) (subject, bool) {
 			inputs.Add(kind, file)
 		}
 	}
-	return subject{decl: protocolAsWritten(built), decls: compiler.ProtocolDeclarationsOf(model.Tree.Root), theorems: theorems, read: inputs}, true
+	return subject{decl: protocolAsWritten(built), decls: compiler.ProtocolDeclarationsOf(model.Tree.Root), theorems: theorems, read: inputs, origin: origin}, true
 }
 
 // parsedFile is subjectOf for a file whose program does not check: the
@@ -485,17 +497,18 @@ func subjectOf(path, name string, stderr io.Writer) (subject, bool) {
 // theorem in another module, file or package is not read, and the line
 // says so with the first error of the program, its code and its place: it
 // is the one case in which the module may hold fewer invariants than the
-// source states, and it is not left unsaid.
+// source states, and it is not left unsaid. The command says the line
+// when the module is made (subject.unread).
 func parsedFile(root *ast.Program, path, name string, failure error, stderr io.Writer) (subject, bool) {
 	decl, program := protocolNamed(root, name)
 	if decl == nil {
 		fmt.Fprintf(stderr, "oak protocol: %s declares no protocol %s\n", path, name)
 		return subject{}, false
 	}
-	fmt.Fprintf(stderr, "oak protocol: %s does not check (%s): the invariants are those declared beside the protocol alone, and no other module, file or package was read for one\n", path, firstError(failure))
+	unread := fmt.Sprintf("oak protocol: %s does not check (%s): the invariants are those declared beside the protocol alone, and no other module, file or package was read for one\n", path, firstError(failure))
 	inputs := &outpath.Inputs{}
 	inputs.Add(outpath.Source, path)
-	return subject{decl: decl, decls: compiler.ProtocolDeclarationsOf(program), theorems: compiler.InvariantTheorems(program, decl), read: inputs}, true
+	return subject{decl: decl, decls: compiler.ProtocolDeclarationsOf(program), theorems: compiler.InvariantTheorems(program, decl), read: inputs, origin: path, unread: unread}, true
 }
 
 // firstError is the code and the place of the first error a program was

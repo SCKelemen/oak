@@ -583,9 +583,11 @@ names the program's first error and says what was not read,
 oak protocol: main.oak does not check (OAK-T1001 at main.oak:13:17): the invariants are those declared beside the protocol alone, and no other module, file or package was read for one
 ```
 
-and the exit status is that of the module written. A directory that does
-not check names no one file to read in the program's place, and is refused
-with the program's errors.
+and the exit status is that of the module written. A protocol the
+command refuses says its refusal alone. A directory that does not check
+names no one file to read in the program's place, and is refused with the
+program's errors. The module's header names the argument it was generated
+from, a directory with `/` after it.
 
 The language server's lens over a protocol counts the verdicts of the same
 theorems, found by the same function in the program of the document's own
