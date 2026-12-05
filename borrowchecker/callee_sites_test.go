@@ -27,7 +27,7 @@ var calleeNamedReads = map[string]calleesites.Record{
 	"BorrowChecker.checkCallGlobalAccesses":   {Sites: 2, What: "the name of a callee for the summary of the function it names, and of a refinement the checker bound the call to"},
 	"BorrowChecker.predicateReaches":          {Sites: 1, What: "the name of a refinement a predicate constructs, by the checker's binding"},
 	"BorrowChecker.isDirectDeclaredCall":      {Sites: 1, What: "the name of a callee, a declared function unless the checker bound the call to a value"},
-	"temporaryType":                           {Sites: 1, What: "the name of the function a call the checker did not type names: one the rewrite of an operator wrote"},
+	"temporaryType":                           {Sites: 1, What: "the name of the function a call without a recorded type names: one the rewrite of an operator wrote, which carries the binding of that function"},
 }
 
 func TestTheCalleeIsReadAsTheCheckerBoundIt(t *testing.T) {

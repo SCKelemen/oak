@@ -397,15 +397,16 @@ held a call through the binder to that function's rows
 beside a value named `u8` that holds a function as a call through the
 value.
 
-Three kinds of call carry no binding, and are read by their spelling,
+Two kinds of call carry no binding, and are read by their spelling,
 which is all there is of them: a call in a tree no checker has typed yet,
 which the passes before the checker read (the loader, the lowerings of
 the derived forms, the source inliner; what the inliner expands is then
-held to the binding of a check of the source); a call the rewrite of an
-operator wrote, which names the function the checker resolved the
-operator to; and a call in the arm of a match that an instance of a
-generic function excludes, which no checker types and nothing runs
-(`35-pattern-analysis.md` §7.1).
+held to the binding of a check of the source); and a call in the arm of a
+match that an instance of a generic function excludes, which no checker
+types and nothing runs (`35-pattern-analysis.md` §7.1). A call a pass
+writes behind the checker carries a binding like any other: the rewrite
+of an operator writes the call of the function the checker resolved the
+operator to, with that function's binding (`10-syntax.md` §14).
 
 **The record is of the callee the stages read.** The checker respells
 the callee of a call of a generic function to the instance the call makes

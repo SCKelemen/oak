@@ -490,9 +490,10 @@ func (rc *rowContext) recordTypeName(expr ast.Expression) string {
 // held the arguments of a call through the binder to the rows of that
 // function's parameters, an OAK-E0105 for a call that performs nothing
 // the binder's type excludes. A call that carries no binding is read by
-// its name: one the rewrite of an operator wrote, which names a function
-// of the package, and one of a declaration the checker has not typed
-// (collectDeclaredEffectFacts).
+// its name: one of a declaration the checker has not typed
+// (collectDeclaredEffectFacts). The call the rewrite of an operator
+// writes carries the binding of the function the operator is bound to,
+// and is read as any call of a declaration.
 //
 // The call of an instance of a generic function carries the record of the
 // instance (docs/spec/20-types.md section 11.2): a declaration of the

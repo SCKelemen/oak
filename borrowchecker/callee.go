@@ -37,9 +37,9 @@ import (
 // of a generic function excludes, which no checker types
 // (docs/spec/35-pattern-analysis.md section 7.1), and one of a tree that
 // was built without a checker. A call the rewrite of an operator wrote
-// carries no binding either and names a function of the program, which no
-// builtin's rule here takes: a function spelled like a builtin has the
-// internal spelling.
+// carries the binding of the function the operator is bound to
+// (compiler/operators.go), and is no builtin's whatever that function is
+// named: `operator(+) fma` keeps the name of a float intrinsic.
 func builtinCallee(call *ast.InvocationExpression) (string, bool) {
 	if call == nil {
 		return "", false
