@@ -334,6 +334,83 @@ main: (): i32 {
 	}
 }
 
+// The element of a quantifier's predicate form is the program's, under
+// the name the program gave it, whatever the helper of the form calls its
+// own locals. The helper is text the compiler writes and parses, and the
+// text bound the element by the program's name beside the helper's index
+// and accumulator: `count(data.peers, i, i.acked)` was refused for a second
+// declaration of `i` at a place of the helper's text ("5:5", no file),
+// before the binders had their spelling and with it, since the element's
+// name was kept wherever the text held it. The text now binds the element
+// under a name of the compiler's, and the program's name is written on
+// the declaration after the helper's locals have their spelling
+// (compiler/protocols.go, quantifierHelpers).
+//
+// Each name that the functions generated for the row declare is a row. A
+// binder `state` or `step` is the language's to refuse (OAK-M0301,
+// docs/spec/112-protocols.md section 1), and stays refused there.
+func TestTheElementOfAQuantifierFormIsTheProgramsName(t *testing.T) {
+	const text = `Peer: type = struct { acked: Bool, view: u8 }
+Quorum: protocol = {
+  data { peers: [3]Peer, view: u32, committed: Bool }
+  init { peers: [3]Peer{ Peer { acked: false, view: u8(0) }, Peer { acked: false, view: u8(0) }, Peer { acked: false, view: u8(0) } }, view: u32(1), committed: false }
+  initial Open
+  ack(who: u8): Open -> Open when u32(who) < u32(3) then { data.peers[u32(who)].acked = true; data.peers[u32(who)].view = u8(1) }
+  commit: Open -> Done when count(data.peers, ` + ownBinderPlace + `, ` + ownBinderPlace + `.acked && u32(` + ownBinderPlace + `.view) == data.view) >= u32(2) && !any(data.peers, ` + ownBinderPlace + `, ` + ownBinderPlace + `.acked && u32(` + ownBinderPlace + `.view) > data.view) && all(data.peers, ` + ownBinderPlace + `, u32(` + ownBinderPlace + `.view) <= data.view) then { data.committed = true }
+}
+is_done: (s: QuorumState): Bool = s ? | .Done => true | _ => false
+main: (): i32 {
+  store: [1]QuorumData
+  data: [*]QuorumData = span(&store)
+  data[0] = quorum_initial_data()
+  s: QuorumState = quorum_initial()
+  quorum_legal(s, data[0], .Commit) ? { return 1 }
+  s = quorum_next(s, data, .Ack(u8(0)))
+  quorum_legal(s, data[0], .Commit) ? { return 2 }
+  s = quorum_next(s, data, .Ack(u8(2)))
+  !quorum_legal(s, data[0], .Commit) ? { return 3 }
+  s = quorum_next(s, data, .Commit)
+  is_done(s) && data[0].committed ? 42 | 1
+}
+`
+	twin := strings.ReplaceAll(text, ownBinderPlace, ownBinderOwnName(0))
+	model, err := New().WithSource("row.oak", twin).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, plain := generatedBinders(model.Tree.Root, twin)
+	if helper, bound := plain[ownBinderOwnName(0)]; !bound || !strings.Contains(helper, "_count_") && !strings.Contains(helper, "_any_") && !strings.Contains(helper, "_all_") {
+		t.Errorf("no helper of a quantifier form declares the element under the program's name (the binders spelled as a program spells them: %v)", plain)
+	}
+	// The three forms of the row declare an index and each its own
+	// accumulator: the names the element could have met.
+	for _, name := range []string{"i", "n", "ok", "found"} {
+		found := false
+		for _, declared := range own {
+			found = found || declared == name
+		}
+		if !found {
+			t.Errorf("the helpers of the row declare no binder %s (they and the projections declare %v): the row no longer shows the element beside it", name, own)
+		}
+	}
+	reserved := map[string]bool{"state": true, "step": true}
+	for _, name := range own {
+		t.Run(name, func(t *testing.T) {
+			if !reserved[name] {
+				isTheTwins(t, text, name)
+				return
+			}
+			_, err := New().WithSource("row.oak", strings.ReplaceAll(text, ownBinderPlace, name)).Check().Get()
+			if err == nil {
+				t.Fatalf("an element named %s is accepted, where the language reserves the name", name)
+			}
+			if !strings.Contains(err.Error(), "OAK-M0301") || strings.Contains(err.Error(), "0gen_") {
+				t.Errorf("an element named %s is refused, and not by the rule of the form (OAK-M0301):\n%s", name, firstLines(err.Error(), 4))
+			}
+		})
+	}
+}
+
 // A declaration of the program that generated text names, under the name
 // the generator has for a binder of that text. The table's declarations
 // are ones nothing reads; these are the type a derive is asked for and

@@ -432,9 +432,16 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 		}
 		bind := ""
 		if q.pred != nil {
-			// The element is bound by name and the predicate, spliced in
-			// after parsing, reads it: `x: Peer = data.peers[i]`.
-			bind = fmt.Sprintf("    %s: %s = data.%s[i]\n", q.binder, q.element, q.field)
+			// The element is bound and the predicate, spliced in after
+			// parsing, reads it: `x: Peer = data.peers[i]`. The text binds
+			// it under a name of the compiler's, and the name the program
+			// gave it is written on the declaration once the helper's own
+			// locals have the compiler's spelling: the text does not hold
+			// the program's name beside them. With the name in the text,
+			// `count(data.peers, i, i.acked)` declared the element under
+			// the name of the helper's index, and the program was refused
+			// for a second declaration it never wrote.
+			bind = fmt.Sprintf("    %s: %s = data.%s[i]\n", quantifierElementPlace, q.element, q.field)
 			element = "__oak_predicate"
 		}
 		var src string
@@ -452,13 +459,14 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 			src = "pub " + src
 		}
 		// The helper's own locals take the compiler's spelling before the
-		// predicate is spliced in; `data` and the element's binder are the
-		// names the predicate reads.
-		declaration, parsed := parseGeneratedDeclaration(src, "data", q.binder)
+		// predicate is spliced in; `data` and the element are what the
+		// predicate reads.
+		declaration, parsed := parseGeneratedDeclaration(src, "data", quantifierElementPlace)
 		if !parsed {
 			continue
 		}
 		if q.pred != nil {
+			nameQuantifierElement(declaration, q.binder)
 			pred := q.pred
 			rewriteExpressions(declaration, func(e ast.Expression) ast.Expression {
 				if ident, isIdent := e.(*ast.Identifier); isIdent && ident.Value == "__oak_predicate" {
@@ -470,6 +478,22 @@ func (m *protocolMachine) quantifierHelpers(prefix, dataType string) []ast.State
 		out = append(out, declaration)
 	}
 	return out
+}
+
+// quantifierElementPlace stands in the text of a quantifier's helper where
+// the element of a predicate form is declared.
+const quantifierElementPlace = "__oak_element"
+
+// nameQuantifierElement gives the element of a helper the name the program
+// bound it under.
+func nameQuantifierElement(helper ast.Statement, name string) {
+	walkSyntax(reflect.ValueOf(helper), func(node any) bool {
+		if declaration, isDeclaration := node.(*ast.VariableDeclaration); isDeclaration && declaration.Name != nil && declaration.Name.Value == quantifierElementPlace {
+			declaration.Name.Value = name
+			declaration.Name.Token.Literal = name
+		}
+		return true
+	})
 }
 
 // predicateOrdinal numbers the next predicate form of the machine.
