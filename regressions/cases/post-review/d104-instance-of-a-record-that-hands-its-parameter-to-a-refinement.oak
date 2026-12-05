@@ -12,7 +12,7 @@
 // nothing of it.
 // finding: library-language-requests-2026-11 D104
 // roadmap: A13, A22
-// probe: fixes/probes/batch10/recheck-refuses-a-handed-on-instance/coordinator/plain.oak
+// probe: fixes/probes/batch10/recheck-refuses-a-handed-on-instance/implementer/cause/plain.oak
 // frontend: accept
 // build: exit 42
 // sanitize: clean
