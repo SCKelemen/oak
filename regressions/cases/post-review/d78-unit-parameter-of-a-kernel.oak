@@ -1,0 +1,23 @@
+// A kernel's parameter of type `()` has no storage on a compiled lane,
+// as a function's has none (docs/spec/90-backend.md section 5b): it is
+// refused where it is written, with the code of a binding of that type.
+// Found after the review: `oak vet` accepted the kernel and every build
+// stopped in the C compiler. A kernel is also held to the kernel subset
+// by every command, a prover and the session among them
+// (docs/spec/56-kernels.md): a parameter with no size in the layout model
+// cannot cross to the device (OAK-K0101), so no command evaluates this
+// program, and the case states the check alone.
+// finding: library-language-requests-2026-11 D78
+// roadmap: A13
+// probe: fixes/probes/batch10/unit-where-a-value-stands/table2/parameter-of-a-kernel.declared.unit.oak
+// frontend: reject OAK-C0302
+quiet: (k: u32) effects { } { }
+scale: (gid: u32, u: (), y: [*]u32): () (kernel) = {
+  gid < len(y) ? { y[gid] = y[gid] + 1 }
+}
+p: (k: u32): u32 {
+  out: [1]u32 = [k - 1]
+  scale(0, quiet(4), span(&out))
+  out[0]
+}
+main: (): i32 = i32(u8_trunc_u32(p(42)))

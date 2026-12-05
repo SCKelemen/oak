@@ -1,0 +1,22 @@
+// A step's payload is one of u8, u16, u32 and Bool, a refinement of u8 or
+// u16, or a record of those (docs/spec/112-protocols.md section 1). A
+// payload annotated `u64` is the builtin u64, whatever the program
+// declares under the name (docs/spec/20-types.md section 11.0c), and is
+// refused. Found after the review: beside a refinement of u8 declared
+// under `u64` the shape check took the payload for that refinement, `oak
+// vet` accepted, and the program built with a payload of 64 bits that the
+// protocol's forms do not carry. Without the declaration it is refused;
+// the declaration was a way past that.
+// finding: library-language-requests-2026-11 D75
+// roadmap: A13
+// frontend: reject OAK-M0301
+u64: type = u8 where value > 5
+
+Gate: protocol = {
+  data { seen: Bool }
+  init { seen: false }
+  initial Idle
+  set(to: u64): Idle -> Idle then { data.seen = to == 3 }
+}
+
+main: (): i32 = 42
