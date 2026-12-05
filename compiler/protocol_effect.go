@@ -105,6 +105,10 @@ type effectPart struct {
 	// path unsaid (shape "data"): a reference to the record, a statement
 	// the reader does not read.
 	why string
+	// called marks a store in the body of a function the effect declares:
+	// it is made when the function is called, so no later store says the
+	// path again.
+	called bool
 }
 
 // effectReader reads the statements of an effect in order.
@@ -166,6 +170,15 @@ type effectReader struct {
 	// blind is what the reader says of an index that stands in something
 	// it does not read (unread), empty outside one.
 	blind string
+	// called counts the bodies of functions the reader stands in, and
+	// calledDepth is the depth of the scope of the innermost: a name
+	// declared in a shallower scope is one the function has from outside
+	// itself. The body runs when the function is called (function).
+	called      int
+	calledDepth int
+	// whenCalled are the names that a function of the effect assigns when
+	// it is called: none is said again.
+	whenCalled map[string]bool
 	// ahead marks a first reading of what runs more than once (twice):
 	// it is read for what it stores and assigns, and what else it leaves
 	// is set aside.
@@ -221,6 +234,11 @@ const (
 	// And of a path after a statement the reader does not follow.
 	effectUnfollowed = "a statement before it may store into in a way the line's guard cannot follow"
 	effectReference  = "a statement before it may store into through a reference to the record"
+	// And of what a function the effect declares reads, stores and
+	// assigns: its body runs when the function is called.
+	effectWhenCalled         = "the function it stands in reads when the function is called, and not where it is declared"
+	effectStoredWhenCalled   = "a function the effect declares stores into when it is called"
+	effectAssignedWhenCalled = "a function the effect declares assigns when it is called"
 )
 
 // The reader's rule, kind by kind.
@@ -359,7 +377,7 @@ func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *ef
 // newEffectReader is a reader at the top of an effect, before its first
 // statement.
 func newEffectReader(m *protocolMachine, s *synth, out *effectReading) *effectReader {
-	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth}
+	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth, whenCalled: map[string]bool{}}
 	r.scopes = []*effectScope{{depth: 1}}
 	return r
 }
@@ -407,12 +425,7 @@ func (r *effectReader) statement(stmt ast.Statement) {
 		if n.Name != nil {
 			r.bind(n.Name.Value, effectFunction)
 		}
-		r.inBranch(func() {
-			for _, name := range parameterNames(n) {
-				r.bind(name, effectParameter)
-			}
-			n.Body = r.visit(n.Body)
-		})
+		r.function(parameterNames(n), func() { n.Body = r.visit(n.Body) })
 	case *ast.ExpressionStatement:
 		// A conditional or a match whose arms hold statements, a block, a
 		// call: an expression, read as one.
@@ -572,6 +585,8 @@ func (r *effectReader) store(n *ast.IndexAssignmentStatement) {
 	r.touch(0)
 	part := effectPart{shape: shape, indexes: indexes, value: value}
 	switch {
+	case r.called > 0:
+		part.unsaid, part.why, part.called = true, effectStoredWhenCalled, true
 	case r.branch > 0:
 		part.unsaid, part.why = true, effectMayStore
 	case unsayable != "":
@@ -669,6 +684,9 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 	case name == "data":
 		r.notSayable(n)
 		r.forget()
+	case declared && r.whenCalled[name]:
+		r.notSayable(n)
+		r.lose(name, effectAssignedWhenCalled)
 	case declared && scope == r.scopes[len(r.scopes)-1] && unsayable == "":
 		if r.branch > 0 {
 			r.notSayable(n)
@@ -685,6 +703,34 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 		r.notSayable(n)
 		r.lose(name, effectNoLocal)
 	}
+}
+
+// function reads the body of a function the effect declares, as a
+// statement or in an expression. The body runs when the function is
+// called, which the reader does not follow: after any statement that
+// follows the declaration, and any number of times. So:
+//
+//   - in the body, the record and the locals of the effect are what they
+//     are at the call, and not what the statements before the declaration
+//     left: neither is said there, and an index of the body that reads one
+//     is refused. An index over the payload has its bound, and the
+//     parameters are the function's own;
+//   - what the body stores into, or assigns, outside itself is stored or
+//     assigned at a call: it is unsaid from the declaration on, and no
+//     later statement says it again.
+//
+// The compiled lanes refuse a function that captures the record or a
+// local (OAK-T0401); the checker does not, and the interpreter runs one.
+func (r *effectReader) function(parameters []string, body func()) {
+	r.inBranch(func() {
+		called, depth := r.called, r.calledDepth
+		r.called, r.calledDepth = r.called+1, len(r.scopes)
+		for _, name := range parameters {
+			r.bind(name, effectParameter)
+		}
+		body()
+		r.called, r.calledDepth = called, depth
+	})
 }
 
 // loop reads the condition and the body of a loop.
@@ -839,6 +885,11 @@ func (r *effectReader) bind(name, why string) {
 // assigns it, or stores into it.
 func (r *effectReader) lose(name, why string) {
 	r.touch(r.depthOf(name))
+	if r.called > 0 && r.depthOf(name) < r.calledDepth {
+		// In the body of a function, a name from outside it: assigned
+		// when the function is called.
+		r.whenCalled[name], why = true, effectAssignedWhenCalled
+	}
 	delete(r.locals, name)
 	r.unsaid[name] = why
 }
@@ -858,7 +909,7 @@ func (r *effectReader) forget() {
 // unfollow says that the reader cannot say any path of the record from
 // here on, with why: what is said of a read after it.
 func (r *effectReader) unfollow(why string) {
-	r.parts = append(r.parts, effectPart{shape: "data", unsaid: true, why: why})
+	r.parts = append(r.parts, effectPart{shape: "data", unsaid: true, why: why, called: r.called > 0})
 }
 
 // whole is what the reader says of a read of the record as a whole after
@@ -964,6 +1015,12 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	switch n := e.(type) {
 	case *ast.Identifier:
 		if value, isLocal := r.locals[n.Value]; isLocal {
+			if r.called > 0 && r.depthOf(n.Value) < r.calledDepth {
+				// In the body of a function: the local is what it is
+				// when the function is called.
+				r.cannotSay("names %s, which %s", n.Value, effectWhenCalled)
+				return n
+			}
 			// A local of the effect is its value.
 			r.reads++
 			return r.typed(cloneExpression(value), r.localTypes[n.Value], n.Value)
@@ -977,11 +1034,15 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 			}
 			return n
 		}
-		if _, hidden := r.declaredIn["data"]; n.Value == "data" && !hidden && len(r.parts) > 0 {
-			// The record as a whole, after a store into it: the guard has
-			// the record before the effect.
-			r.cannotSay("reads the record whole, which %s", r.whole())
-			return n
+		if _, hidden := r.declaredIn["data"]; n.Value == "data" && !hidden {
+			switch {
+			case r.called > 0:
+				r.cannotSay("reads the record whole, which %s", effectWhenCalled)
+			case len(r.parts) > 0:
+				// The record as a whole, after a store into it: the guard
+				// has the record before the effect.
+				r.cannotSay("reads the record whole, which %s", r.whole())
+			}
 		}
 		return n
 	case *ast.IndexExpression:
@@ -1045,13 +1106,14 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		return n
 	case *ast.FunctionLiteral:
 		// A function written in an expression: its parameters are its
-		// own, and its body is a branch.
-		r.inBranch(func() {
-			for _, argument := range n.Arguments {
-				if argument != nil {
-					r.bind(argument.Value, effectParameter)
-				}
+		// own, and its body runs when it is called (function).
+		var parameters []string
+		for _, argument := range n.Arguments {
+			if argument != nil {
+				parameters = append(parameters, argument.Value)
 			}
+		}
+		r.function(parameters, func() {
 			if n.Body != nil {
 				r.block(n.Body)
 			}
@@ -1277,10 +1339,20 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 // store of the path itself, with a value the reader can say, is its
 // value again.
 func (r *effectReader) read(path *ast.IndexExpression, shape string, indexes []ast.Expression) ast.Expression {
+	if r.called > 0 {
+		// In the body of a function: the path is what it is when the
+		// function is called.
+		r.cannotRead(shape, effectWhenCalled)
+		return path
+	}
 	var result ast.Expression = path
-	unsaid := ""
+	unsaid, whenCalled := "", ""
 	for _, part := range r.parts {
 		switch {
+		case part.called && (part.shape == shape || part.shape == "data" || under(shape, part.shape) || under(part.shape, shape)):
+			// A store that a function makes when it is called: nothing
+			// after it says the path again.
+			whenCalled = part.why
 		case part.shape == shape:
 			if part.unsaid {
 				unsaid = part.why
@@ -1308,6 +1380,9 @@ func (r *effectReader) read(path *ast.IndexExpression, shape string, indexes []a
 			// A store into what the path reads whole.
 			unsaid = effectHasPart
 		}
+	}
+	if whenCalled != "" {
+		unsaid = whenCalled
 	}
 	if unsaid != "" {
 		r.cannotRead(shape, unsaid)

@@ -152,45 +152,46 @@ func effectStep(holds string, steps ...string) []string {
 
 func effectRows() []effectRow {
 	const (
-		cells       = "pos: u32, cells: [4]u32"
-		put         = "put(v: u8): Idle -> Idle when data.pos < 3 then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }"
-		putTLA      = "state = \"Idle\" /\\ ((pos < 3) /\\ ((pos + 1) < 4)) /\\ state' = \"Idle\" /\\ pos' = (pos + 1) /\\ cells' = [cells EXCEPT ![(pos + 1)] = (v + 1)]"
-		unguarded   = "put(v: u8): Idle -> Idle then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }"
-		unguardedT  = "state = \"Idle\" /\\ ((pos + 1) < 4) /\\ state' = \"Idle\" /\\ pos' = (pos + 1) /\\ cells' = [cells EXCEPT ![(pos + 1)] = (v + 1)]"
-		ab          = "a: u32, b: u32"
-		v           = "    V = {0, 1, 2, 3, 4}\n"
-		local       = "set(to: u32): Idle -> Idle then { k: u32 = to; data.cells[k] = 5 }"
-		arm         = "set(to: u32): Idle -> Idle then { pick(to) ? | .Got(k) => { data.cells[k] = 5 } | .Gone => { } }"
-		function    = "set(to: u32): Idle -> Idle then { at: (j: u32): u32 = j; data.cells[at(to)] = 5 }"
-		guard       = "set(to: u32): Idle -> Idle when (pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false) then { data.pos = to }"
-		both        = "step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.b = data.a }"
-		bothTLA     = "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = (a + 1) /\\ b' = (a + 1)"
-		twice       = "step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.a = data.a + 1 }"
-		twiceTLA    = "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = ((a + 1) + 1) /\\ UNCHANGED <<b>>"
-		element     = "step: Idle -> Idle then { data.cells[0] = 1; data.cells[data.cells[0]] = 7 }"
-		elementTLA  = "state = \"Idle\" /\\ state' = \"Idle\" /\\ cells' = [cells EXCEPT ![0] = 1, ![1] = 7] /\\ UNCHANGED <<pos>>"
-		through     = "set(to: u32): Idle -> Idle then { data.cells[to] = 1; data.cells[data.cells[0]] = 7 }"
-		carried     = "step: Idle -> Idle then { t: u32 = data.a; data.a = data.b; data.b = t }"
-		carriedTLA  = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = a"
-		each        = "step: Idle -> Idle then { data.a = data.b; data.b = data.a }"
-		eachTLA     = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = b"
-		divided     = "set(n: u32): Idle -> Idle when data.d != 0 then { data.q = n / data.d; data.cells[data.q] = 5 }"
-		quotientOf  = "set(n: u32): Idle -> Idle when data.d != 0 then { data.cells[n / data.d] = 5 }"
-		quotient    = "d: u32, q: u32, cells: [4]u32"
-		other       = "pos: u32, other: u32, cells: [4]u32"
-		otherInit   = "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 0 }"
-		ownArm      = "set(to: u32): Idle -> Idle then { data.cells[pick(to) ? | .Got(k) => k | .Gone => u32(0)] = 5 }"
-		ownLocal    = "set(to: u32): Idle -> Idle then { data.cells[to == 0 ? { t: u32 = 0; t = 2; t } | { to }] = 5 }"
-		blockLocal  = "set(to: u32): Idle -> Idle then { data.pos = to != 9 ? { k: u32 = to; data.cells[k] = 1; u32(5) } | { u32(1) } }"
-		storedArm   = "set(to: u32): Idle -> Idle then { data.pos = pick(to) ? | .Got(k) => k | .Gone => u32(0); data.cells[data.pos] = 5 }"
-		slotStored  = "set(to: u32): Idle -> Idle then { data.pos = to; data.cells[first(Slot{ x: data.pos, y: 0 })] = 5 }"
-		flagged     = "pos: u32, flag: Bool, cells: [4]u32"
-		flaggedInit = "pos: 0, flag: false, cells: [4]u32{ 0, 0, 0, 0 }"
-		folded      = "n: u32, pos: u32, cells: [4]u32, reps: [2]Rep"
-		foldedInit  = "n: 0, pos: 0, cells: [4]u32{ 0, 0, 0, 0 }, reps: [2]Rep{ { pos: 3 }, { pos: 3 } }"
-		mayStore    = "a statement before it may store into: it stands in a branch, in a loop or in a block of a value"
-		sayable     = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
-		given       = " has its type from where it is given" + sayable
+		cells         = "pos: u32, cells: [4]u32"
+		put           = "put(v: u8): Idle -> Idle when data.pos < 3 then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }"
+		putTLA        = "state = \"Idle\" /\\ ((pos < 3) /\\ ((pos + 1) < 4)) /\\ state' = \"Idle\" /\\ pos' = (pos + 1) /\\ cells' = [cells EXCEPT ![(pos + 1)] = (v + 1)]"
+		unguarded     = "put(v: u8): Idle -> Idle then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }"
+		unguardedT    = "state = \"Idle\" /\\ ((pos + 1) < 4) /\\ state' = \"Idle\" /\\ pos' = (pos + 1) /\\ cells' = [cells EXCEPT ![(pos + 1)] = (v + 1)]"
+		ab            = "a: u32, b: u32"
+		v             = "    V = {0, 1, 2, 3, 4}\n"
+		local         = "set(to: u32): Idle -> Idle then { k: u32 = to; data.cells[k] = 5 }"
+		arm           = "set(to: u32): Idle -> Idle then { pick(to) ? | .Got(k) => { data.cells[k] = 5 } | .Gone => { } }"
+		function      = "set(to: u32): Idle -> Idle then { at: (j: u32): u32 = j; data.cells[at(to)] = 5 }"
+		guard         = "set(to: u32): Idle -> Idle when (pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false) then { data.pos = to }"
+		both          = "step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.b = data.a }"
+		bothTLA       = "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = (a + 1) /\\ b' = (a + 1)"
+		twice         = "step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.a = data.a + 1 }"
+		twiceTLA      = "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = ((a + 1) + 1) /\\ UNCHANGED <<b>>"
+		element       = "step: Idle -> Idle then { data.cells[0] = 1; data.cells[data.cells[0]] = 7 }"
+		elementTLA    = "state = \"Idle\" /\\ state' = \"Idle\" /\\ cells' = [cells EXCEPT ![0] = 1, ![1] = 7] /\\ UNCHANGED <<pos>>"
+		through       = "set(to: u32): Idle -> Idle then { data.cells[to] = 1; data.cells[data.cells[0]] = 7 }"
+		carried       = "step: Idle -> Idle then { t: u32 = data.a; data.a = data.b; data.b = t }"
+		carriedTLA    = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = a"
+		each          = "step: Idle -> Idle then { data.a = data.b; data.b = data.a }"
+		eachTLA       = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = b"
+		divided       = "set(n: u32): Idle -> Idle when data.d != 0 then { data.q = n / data.d; data.cells[data.q] = 5 }"
+		quotientOf    = "set(n: u32): Idle -> Idle when data.d != 0 then { data.cells[n / data.d] = 5 }"
+		quotient      = "d: u32, q: u32, cells: [4]u32"
+		other         = "pos: u32, other: u32, cells: [4]u32"
+		otherInit     = "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 0 }"
+		ownArm        = "set(to: u32): Idle -> Idle then { data.cells[pick(to) ? | .Got(k) => k | .Gone => u32(0)] = 5 }"
+		ownLocal      = "set(to: u32): Idle -> Idle then { data.cells[to == 0 ? { t: u32 = 0; t = 2; t } | { to }] = 5 }"
+		blockLocal    = "set(to: u32): Idle -> Idle then { data.pos = to != 9 ? { k: u32 = to; data.cells[k] = 1; u32(5) } | { u32(1) } }"
+		storedArm     = "set(to: u32): Idle -> Idle then { data.pos = pick(to) ? | .Got(k) => k | .Gone => u32(0); data.cells[data.pos] = 5 }"
+		slotStored    = "set(to: u32): Idle -> Idle then { data.pos = to; data.cells[first(Slot{ x: data.pos, y: 0 })] = 5 }"
+		flagged       = "pos: u32, flag: Bool, cells: [4]u32"
+		flaggedInit   = "pos: 0, flag: false, cells: [4]u32{ 0, 0, 0, 0 }"
+		folded        = "n: u32, pos: u32, cells: [4]u32, reps: [2]Rep"
+		foldedInit    = "n: 0, pos: 0, cells: [4]u32{ 0, 0, 0, 0 }, reps: [2]Rep{ { pos: 3 }, { pos: 3 } }"
+		mayStore      = "a statement before it may store into: it stands in a branch, in a loop or in a block of a value"
+		calledPayload = "set(to: u32): Idle -> Idle then { f: (): u32 { data.cells[to] }; data.other = f() }"
+		sayable       = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
+		given         = " has its type from where it is given" + sayable
 	)
 	out := ".Set(6)"
 	return []effectRow{
@@ -593,6 +594,36 @@ func effectRows() []effectRow {
 		{name: "a set of literals declared in an effect is the checker's to refuse", data: other, init: otherInit,
 			lines: []string{"set(to: u32): Idle -> Idle then { Verbs: literals = { \"GET \", \"POST \" }; data.cells[data.pos] = 5 }"},
 			main:  effectEdge(out), checker: "OAK-T0000"},
+
+		// The body of a function the effect declares runs when the function
+		// is called: after any statement that follows the declaration. The
+		// compiled lanes refuse a function that captures the record or a
+		// local (OAK-T0401); the checker does not, and the interpreter runs
+		// one, so the rows are held where the checker is.
+		{name: "an index in a function the effect declares reads the record", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { f: (): u32 { data.cells[data.pos] }; data.pos = 7; data.other = f() }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.pos) of the effect reads data.pos, which the function it stands in reads when the function is called, and not where it is declared" + sayable},
+		{name: "an index in a function the effect declares names a local of the effect", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32 = 1; f: (): u32 { data.cells[k] }; k = 7; data.other = f() }"},
+			main:    effectEdge(out),
+			refusal: "the index k of the effect names k, which the function it stands in reads when the function is called, and not where it is declared" + sayable},
+		{name: "an index in a function the effect declares reads the payload", data: other, init: "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 9 }", lines: []string{calledPayload},
+			main: effectStep("data[0].other == 9", ".Set(3)")},
+		{name: "an index in a function the effect declares reads the payload, past the array", data: other, init: otherInit, lines: []string{calledPayload},
+			main: effectEdge(out)},
+		{name: "an index reads a field that a function the effect declares stores when it is called", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { f: (): u32 { data.pos = 7; 1 }; data.pos = 1; data.other = f(); data.cells[data.pos] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.pos) of the effect reads data.pos, which a function the effect declares stores into when it is called" + sayable},
+		{name: "an index names a local that a function the effect declares assigns when it is called", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32 = 0; f: (): u32 { k = 7; 1 }; k = 1; data.other = f(); data.cells[k] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index k of the effect names k, which a function the effect declares assigns when it is called" + sayable},
+		{name: "an index reads a field that a function written in an expression stores when it is called", before: "call: (f: (u32) -> u32, n: u32): u32 = f(n)\n", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = call(fn(j: u32): u32 { data.pos = 7; j }, to); data.pos = 1; data.cells[data.pos] = 5 }"},
+			main:    effectEdge(out),
+			refusal: "the index (data.pos) of the effect reads data.pos, which a function the effect declares stores into when it is called" + sayable},
 
 		// What the checker holds, and the reader of an effect was read
 		// with: a local is spelled as no name around it. A program that
