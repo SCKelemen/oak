@@ -47,10 +47,10 @@ func NewCommand() *clix.Command {
 			Value:       value,
 		})
 	}
-	str("tla", "", "<name> protocol name to render as a TLA+ module", &o.tla)
+	str("tla", "", "<name> the protocol to render as a TLA+ module: Name in the root package, q.Name in a package the root binds q to, or path.Name by a package's import path", &o.tla)
 	str("output", "o", "<file> write the module here instead of standard output", &o.output)
 	str("cfg", "", "<file> also write a TLC configuration for the module here", &o.cfg)
-	str("conform", "", "<name> protocol name whose projection a hand-written module must agree with", &o.conform)
+	str("conform", "", "<name> the protocol whose projection a hand-written module must agree with, named as for --tla", &o.conform)
 	str("against", "", "<file> the hand-written TLA+ module to check (with --conform)", &o.against)
 	str("against-cfg", "", "<file> with --conform, the hand-written module's TLC configuration (its constant values carry into the refinement check)", &o.againstCfg)
 	str("map", "", "<pairs> with --conform, the refinement mapping of projection variables to the module's: renames (state=st) or TLA+ expressions (count=Cardinality({k \\in 0..1 : acked[k]})), comma-separated at the top level, `<-` accepted for `=`; @file reads the same pairs, one per line, from a file", &o.mapping)
