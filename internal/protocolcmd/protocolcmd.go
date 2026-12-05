@@ -96,7 +96,7 @@ func protocol(stdout, stderr io.Writer, o options, path string) int {
 		fmt.Fprintln(stderr, "usage: oak protocol --tla Name [-o out.tla] [--cfg out.cfg] dir|file.oak\n       oak protocol --conform Name --against module.tla [--json] dir|file.oak")
 		return 2
 	}
-	subject, found := read(path, o.tla, stderr)
+	subject, found := subjectOf(path, o.tla, stderr)
 	if !found {
 		return 1
 	}
@@ -146,7 +146,7 @@ type conformOptions struct {
 // conform implements `oak protocol --conform Name --against module.tla
 // dir|file.oak` (docs/spec/112-protocols.md section 4a): the checker's
 // verdict on whether a hand-written module agrees with the projection,
-// the invariants its program states among it (read). Exit 0 when it
+// the invariants its program states included (subjectOf). Exit 0 when it
 // agrees, 1 when it differs or uses an unsupported form, 2 on usage or
 // read errors.
 func conform(name, against, path string, opts conformOptions, stdout, stderr io.Writer) int {
@@ -164,7 +164,7 @@ func conform(name, against, path string, opts conformOptions, stdout, stderr io.
 		fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 		return 2
 	}
-	if subject, found := read(path, name, stderr); found {
+	if subject, found := subjectOf(path, name, stderr); found {
 		decl, records := subject.decl, subject.decls.Records
 		report, err := compiler.ProtocolConformanceWith(decl, string(module), records, subject.theorems)
 		if err != nil {
@@ -375,7 +375,7 @@ type subject struct {
 	read *outpath.Inputs
 }
 
-// read finds the protocol a command names in the program its argument
+// subjectOf finds the protocol a command names in the program its argument
 // names, with the invariants that program states over it
 // (docs/spec/112-protocols.md section 4, library request D105). It says on
 // stderr why there is none, and found is then false.
@@ -403,7 +403,7 @@ type subject struct {
 // prover reads nothing of it. The command writes the module of such a
 // file from its parsed declaration, as it always has, with the invariants
 // that stand beside the declaration, and says so in one line (parsedFile).
-func read(path, name string, stderr io.Writer) (subject, bool) {
+func subjectOf(path, name string, stderr io.Writer) (subject, bool) {
 	fail := func(err error) (subject, bool) {
 		fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 		return subject{}, false
@@ -478,7 +478,7 @@ func read(path, name string, stderr io.Writer) (subject, bool) {
 	return subject{decl: protocolAsWritten(built), decls: compiler.ProtocolDeclarationsOf(model.Tree.Root), theorems: theorems, read: inputs}, true
 }
 
-// parsedFile is read for a file whose program does not check: the
+// parsedFile is subjectOf for a file whose program does not check: the
 // protocol among the declarations of the parsed file, `Name` at its top
 // and `m.Name` in the module `m` nested in it, with the theorems that
 // stand beside the declaration. That is all a parsed file can say. A
