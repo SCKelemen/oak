@@ -95,6 +95,7 @@ const (
 	under41 = "Under41: type = u64 where value != 41\n"
 	table   = under + "Table[M: u8]: type = struct { slot: Under[M], n: u8 }\n"
 	table41 = under41 + "Table41: type = struct { slot: Under41, n: u8 }\n"
+	indexed = "Expr[T]: type =\n  | Int: i64   => Expr[i64]\n  | Flag: Bool => Expr[Bool]\n"
 	pairs   = "Pair: type = struct { lo: u32, hi: u32 }\n"
 )
 
@@ -284,6 +285,28 @@ var kinds = []kind{
 		name:  "function-declared-in-a-body",
 		swaps: [][2]string{{"twice[T]: (x: T): T = x", "twice: (x: u64): u64 = x"}, {"twice[u64]", "twice"}},
 		use:   "call", statements: []string{"twice[T]: (x: T): T = x", "t: u64 = twice[u64](16)"}, value: "u32_trunc_u64(t)",
+	},
+	// A constructor written without its type, of a sum whose variants
+	// state the instance: the copy a build checks again holds the
+	// instances written out as declarations, and the constructor names a
+	// variant of each.
+	{
+		library: true,
+		name:    "constructor-without-its-type", decls: indexed, twinDecls: indexed,
+		swaps: [][2]string{{"x := .Int(16)", "x: Expr[i64] = .Int(16)"}},
+		use:   "one-instance", statements: []string{"x := .Int(16)", "a: u32 = x ? | .Int(n) => (n == 16 ? 16 | 7)"}, value: "a",
+	},
+	{
+		library: true,
+		name:    "constructor-without-its-type", decls: indexed, twinDecls: indexed,
+		swaps: [][2]string{{"x := .Int(16)", "x: Expr[i64] = .Int(16)"}, {"y := .Flag(true)", "y: Expr[Bool] = .Flag(true)"}},
+		use:   "two-instances",
+		statements: []string{
+			"x := .Int(16)", "y := .Flag(true)",
+			"a: u32 = x ? | .Int(n) => (n == 16 ? 14 | 7)",
+			"b: u32 = y ? | .Flag(f) => (f ? 2 | 9)",
+		},
+		value: "a + b",
 	},
 	// A view of records as their scalars: the first check respells the
 	// call without its type.

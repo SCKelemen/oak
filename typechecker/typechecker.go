@@ -5423,6 +5423,9 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 		// Literal-tag ADTs may still narrow primitive scrutinees.
 		if tc.isNumericType(expectedType) || expectedType.Equals(&StringType{}) {
 			for adtName, adtDef := range tc.adtTypes {
+				if tc.writtenOutInstance(adtName) {
+					continue // as for a constructor (checkVariantExpression)
+				}
 				for _, variant := range adtDef.Variants {
 					if variant.Name == p.Variant.Value && variant.Literal != nil {
 						litType := tc.getLiteralType(variant.Literal)
@@ -5453,7 +5456,10 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		adtTypeName = name
 	} else {
 		for name, adtDef := range tc.adtTypes {
-			if !tc.labelNamesSum(name, expr.Token) {
+			// An instance written out as a declaration is no sum of its
+			// own: the constructor names a variant of the declaration it
+			// is an instance of (checked_program.go).
+			if !tc.labelNamesSum(name, expr.Token) || tc.writtenOutInstance(name) {
 				continue
 			}
 			for _, variant := range adtDef.Variants {

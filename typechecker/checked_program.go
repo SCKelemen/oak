@@ -93,3 +93,24 @@ func (tc *TypeChecker) adoptReinterpretations(first *TypeChecker) {
 	}
 	maps.Copy(tc.reinterpretFactors, first.reinterpretFactors)
 }
+
+// writtenOutInstance reports a declared sum that is an instance of
+// another declared sum. No program declares one: an instance is made by
+// the checker and is no declaration. The copy a build checks again holds
+// each instance the first check made, written out as a declaration under
+// its symbol, beside the declaration it is an instance of
+// (compiler/optimize.go, addPostSpecializationValidationTypes), so that a
+// name the first check wrote into the tree finds its type. A reading that
+// asks which sum declares a variant does not count such a declaration: the
+// variant is the one of the declaration it is an instance of, as it was
+// in the first check. Counted, a constructor written without its type,
+// `x := .Int(5)` over `Int: i64 => Expr[i64]`, named a variant of three
+// sums and was refused as ambiguous.
+func (tc *TypeChecker) writtenOutInstance(name string) bool {
+	instance, named := tc.specializationNames[name]
+	if !named || instance.ADT == name {
+		return false
+	}
+	_, declared := tc.adtTypes[instance.ADT]
+	return declared
+}
