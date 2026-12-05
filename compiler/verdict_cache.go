@@ -177,6 +177,9 @@ const (
 	// shared prefix), so a unit's line counts them and a body that
 	// compares spans is refuted where it was witness-checked
 	// (docs/spec/94-assembler.md, The contents of a witness's spans).
+	// The summary of a call also reads the elements of a callee's float
+	// span as floats, so a caller of a float comparison through a call is
+	// proven where it was witness-checked.
 	verdictCacheNamespace     = "verdict-cache-46-witness-span-contents"
 	verdictCacheFormatVersion = 5 // 5: bind key inside the JSON payload to prevent cross-key file renaming
 )
