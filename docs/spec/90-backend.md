@@ -2394,7 +2394,10 @@ translation unit:
   of the symbol is compared with the export's (`92-ffi.md` §2.9.1): an
   export of other types than the function a header declares stops the C
   compiler in its own words, and so does an export whose symbol a header
-  defines as a macro of a value, since no stop line asks about a symbol.
+  defines as a macro of a value. No stop line asks about a symbol: a
+  line would refuse the symbol that a header defines as another name too
+  (`sv_onstack`), and the label makes that one the symbol the program
+  asked for.
   An export of the library's own types (`sleep`) builds and defines that
   symbol for the link, unless the generated C or its C compiler calls the
   function itself (`OAK-C0602`); whether a program may do so otherwise is
