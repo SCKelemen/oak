@@ -872,11 +872,29 @@ func analyzeProtocolDecls(decl *ast.ProtocolDeclaration, decls ProtocolDeclarati
 			report(CodeProtocolShape, t.Callable, "transition %s names a callable, but protocol %s governs no resource type (`resource T`)", t.Name.Value, decl.Name.Value)
 			ok = false
 		}
-		for _, use := range m.dataIndexes(t.Guard, t.Effects) {
+		// The indexes of the effect are read in order (readEffect): one
+		// that reads what an earlier statement stored is a constant where
+		// the stored value is one.
+		reader := newSynth(helperContext(decl.Name.Token.SemanticContext, m.name+"Effect"), generatedFor(decl.Name, "protocol %s", m.name))
+		reading := m.readEffect(reader, t)
+		for _, use := range append(m.dataIndexes(t.Guard), reading.indexes...) {
 			if value, isLiteral := literalIndex(use.index); isLiteral && value >= use.length {
 				report(CodeProtocolShape, use.index, "transition %s: index %d is out of range for a field of %d elements", t.Name.Value, value, use.length)
 				ok = false
 			}
+		}
+		// A line bounds its indexes in its guard, which is evaluated before
+		// the effect (lineGuard). An index that names what an arm or a
+		// function of the effect binds has no bound that can stand there.
+		for _, refusal := range reading.refusals {
+			report(CodeProtocolShape, refusal.node, "transition %s: the index %s of the effect %s; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard", t.Name.Value, refusal.node.String(), refusal.message)
+			ok = false
+		}
+		if t.Guard != nil {
+			m.guardBounds(reader, cloneExpression(t.Guard), func(index ast.Expression, _ string) {
+				report(CodeProtocolShape, index, "transition %s: the index %s stands under an arm of the guard that yields no Bool, so its bound cannot stand with the arm: write the comparison inside the arm", t.Name.Value, index.String())
+				ok = false
+			})
 		}
 		if decl.Data == nil && mentionsIdentifier(t.Guard, "data") || decl.Data == nil && t.Effects != nil && mentionsIdentifier(t.Effects, "data") {
 			report(CodeProtocolShape, t.Name, "transition %s refers to data, but protocol %s declares none", t.Name.Value, decl.Name.Value)
@@ -1100,21 +1118,185 @@ func literalIndex(e ast.Expression) (int64, bool) {
 // before the paths that use them, so evaluating a bound never indexes out
 // of range itself; a bound the guard also spells is stated twice rather
 // than trusted to be evaluated first. nil when the line has neither.
+//
+// A bound says what the line will index. The guard is evaluated before
+// the effect, so the bound of an index of the effect is written over the
+// record before the effect, with what the statements before the index
+// stored (readEffect, compiler/protocol_effect.go). And the bound of an
+// index that an arm of the guard binds stands at the head of that arm,
+// where its name means what the index reads.
 func (m *protocolMachine) lineGuard(s *synth, line *ast.ProtocolTransition) ast.Expression {
 	var terms []ast.Expression
-	for _, use := range m.dataIndexes(line.Guard, line.Effects) {
-		if _, isLiteral := literalIndex(use.index); isLiteral {
-			continue
+	seen := map[string]bool{}
+	bound := func(use dataIndex) ast.Expression {
+		key := fmt.Sprintf("%s<%d", use.index.String(), use.length)
+		if _, isLiteral := literalIndex(use.index); isLiteral || seen[key] {
+			return nil
 		}
-		terms = append(terms, s.lt(cloneExpression(use.index), s.u32(use.length)))
+		seen[key] = true
+		return s.lt(cloneExpression(use.index), s.u32(use.length))
 	}
+	var guard ast.Expression
 	if line.Guard != nil {
-		terms = append(terms, cloneExpression(line.Guard))
+		guard = cloneExpression(line.Guard)
+		for _, use := range m.guardIndexes(s, guard) {
+			if term := bound(use); term != nil {
+				terms = append(terms, term)
+			}
+		}
+	}
+	for _, use := range m.readEffect(s, line).indexes {
+		if term := bound(use); term != nil {
+			terms = append(terms, term)
+		}
+	}
+	if guard != nil {
+		terms = append(terms, guard)
 	}
 	if len(terms) == 0 {
 		return nil
 	}
 	return s.and(terms...)
+}
+
+// guardIndexes returns the indexes into [N]T data paths that a guard
+// uses and whose bounds stand in front of it, and writes the bound of
+// each index that an arm of the guard binds a name of at the head of that
+// arm, in the guard given (a copy of the line's). unbounded, when not
+// nil, is told an index under an arm whose body the bound cannot be
+// conjoined to.
+func (m *protocolMachine) guardIndexes(s *synth, guard ast.Expression) []dataIndex {
+	front, _ := m.guardBounds(s, guard, nil)
+	return front
+}
+
+func (m *protocolMachine) guardBounds(s *synth, guard ast.Expression, unbounded func(index ast.Expression, name string)) ([]dataIndex, ast.Expression) {
+	var front []dataIndex
+	// under are the arms the walk stands in, innermost last, each with
+	// the names it binds and the bounds to write at its head.
+	type scope struct {
+		arm    *ast.MatchArm
+		names  map[string]bool
+		bounds []dataIndex
+	}
+	var under []*scope
+	var walk func(e ast.Expression)
+	walk = func(e ast.Expression) {
+		switch n := e.(type) {
+		case nil:
+			return
+		case *ast.MatchExpression:
+			walk(n.Scrutinee)
+			for _, arm := range n.Arms {
+				if arm == nil {
+					continue
+				}
+				sc := &scope{arm: arm, names: map[string]bool{}}
+				for _, name := range patternNames(arm.Pattern) {
+					sc.names[name] = true
+				}
+				under = append(under, sc)
+				walk(arm.Body)
+				under = under[:len(under)-1]
+				var terms []ast.Expression
+				seen := map[string]bool{}
+				for _, use := range sc.bounds {
+					key := fmt.Sprintf("%s<%d", use.index.String(), use.length)
+					if _, isLiteral := literalIndex(use.index); isLiteral || seen[key] {
+						continue
+					}
+					seen[key] = true
+					terms = append(terms, s.lt(cloneExpression(use.index), s.u32(use.length)))
+				}
+				if len(terms) > 0 {
+					if !yieldsBool(arm.Body) {
+						if unbounded != nil {
+							unbounded(sc.bounds[0].index, "")
+						}
+						continue
+					}
+					arm.Body = s.and(append(terms, arm.Body)...)
+				}
+			}
+			return
+		case *ast.IndexExpression:
+			walk(n.Left)
+			if n.Dot {
+				return
+			}
+			walk(n.Index)
+			length, _, isArray := arrayShape(m.dataPathType(n.Left))
+			if !isArray {
+				return
+			}
+			use := dataIndex{index: n.Index, length: length}
+			// The innermost arm that binds a name the index reads takes
+			// the bound.
+			for i := len(under) - 1; i >= 0; i-- {
+				for name := range under[i].names {
+					if mentionsIdentifier(n.Index, name) {
+						under[i].bounds = append(under[i].bounds, use)
+						return
+					}
+				}
+			}
+			front = append(front, use)
+			return
+		}
+		visitChildExpressions(e, walk)
+	}
+	walk(guard)
+	return front, guard
+}
+
+// yieldsBool reports an expression that is a Bool by its form: a
+// comparison, a conjunction, a negation, a literal.
+func yieldsBool(e ast.Expression) bool {
+	switch n := e.(type) {
+	case *ast.Boolean:
+		return true
+	case *ast.PrefixExpression:
+		return n.Operator == "!"
+	case *ast.InfixExpression:
+		switch n.Operator {
+		case "==", "!=", "<", "<=", ">", ">=", "&&", "||":
+			return true
+		}
+	}
+	return false
+}
+
+// visitChildExpressions calls f on the expressions a node holds directly.
+func visitChildExpressions(e ast.Expression, f func(ast.Expression)) {
+	var fields func(v reflect.Value, top bool)
+	fields = func(v reflect.Value, top bool) {
+		switch v.Kind() {
+		case reflect.Pointer:
+			if !v.IsNil() {
+				fields(v.Elem(), top)
+			}
+		case reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			if !top && v.Type() == expressionType {
+				f(v.Interface().(ast.Expression))
+				return
+			}
+			fields(v.Elem(), top)
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					fields(v.Field(i), false)
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				fields(v.Index(i), false)
+			}
+		}
+	}
+	fields(reflect.ValueOf(e), true)
 }
 
 // fieldTypeName is the spelling of a field's type when it is a plain name.
