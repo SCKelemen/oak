@@ -110,6 +110,21 @@ func stopLinePrograms() map[string]string {
 	}
 	base, _ := calledProgram(calledPositions[0], []calledCell{{name: "zq_held", arity: 1, index: 1}})
 	programs["every header"] = base
+	// A target constant's static stands under a prefix of the emitter's
+	// (docs/spec/92-ffi.md section 2.11), so its Oak name is no name the
+	// unit writes and has no line, whether it is the macro the constant
+	// reads, as it usually is, or another: a line for CLOCK_REALTIME would
+	// stop every C compiler at the constant's own header.
+	programs["target constants"] = `
+CLOCK_REALTIME: c.Int = c.const("CLOCK_REALTIME", "<time.h>")
+zq_monotonic: c.Int = c.const("CLOCK_MONOTONIC", "<time.h>")
+
+zq_same: (zq_id: c.Int): Bool = i32(zq_id) == i32(CLOCK_REALTIME)
+
+main: (): i32 {
+  zq_same(zq_monotonic) ? 7 | 42
+}
+`
 	return programs
 }
 

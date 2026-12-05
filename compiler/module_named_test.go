@@ -105,7 +105,7 @@ func moduleNamedLines(text, own string, row builtinnamed.ModuleRow) (program []s
 		}
 		return false
 	}
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range strings.Split(withoutNameStops(text), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#line") {
 			continue

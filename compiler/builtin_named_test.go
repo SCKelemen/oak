@@ -128,7 +128,7 @@ func builtinNamedDeclared(line, name string) bool {
 // base.
 func builtinNamedLines(text, own string, row builtinnamed.Row) (program []string) {
 	started := false
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range strings.Split(withoutNameStops(text), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#line") {
 			continue
@@ -150,6 +150,22 @@ func builtinNamedLines(text, own string, row builtinnamed.Row) (program []string
 		program = append(program, line)
 	}
 	return program
+}
+
+// nameStops is the block of stop lines of a unit, with the empty line
+// that ends it (codegen/name_stops.go).
+var nameStops = regexp.MustCompile(`(?s)/\* names of the program \(docs/spec/90-backend\.md.*?\n#endif\n\n`)
+
+// withoutNameStops leaves the stop lines out of a unit. The block holds
+// one line for each value name the unit writes as the program spelled it
+// (docs/spec/90-backend.md, "C identifier mangling"), and a name the
+// emitter writes under its own form has none: a member spelled like a
+// builtin type is oak_id_<name> and has no line, and the same member under
+// another name has one. So a row and its reading do not hold the same
+// block, by what the block is. The lines are held by
+// codegen/name_stops_e2e_test.go.
+func withoutNameStops(text string) string {
+	return nameStops.ReplaceAllString(text, "")
 }
 
 // builtinNamedCompare reports whether the C emitted for a row is the C
