@@ -294,7 +294,7 @@ func ProtocolTLADeclared(decl *ast.ProtocolDeclaration, origin string, decls Pro
 					return "", fmt.Errorf("protocol %s: %s from %s: effects: only `data.field = expr`, `data.field[i] = expr` and a local that such a store reads translate", m.name, step.name, line.From.Value)
 				}
 				if reading.unreadable != "" {
-					return "", fmt.Errorf("protocol %s: %s from %s: effects: a statement reads %s, which a statement before it stored as a whole and in part", m.name, step.name, line.From.Value, reading.unreadable)
+					return "", fmt.Errorf("protocol %s: %s from %s: effects: a statement reads %s, which %s", m.name, step.name, line.From.Value, reading.unreadable, reading.unreadableWhy)
 				}
 				// base is what a field holds before the stores below it: the
 				// field of the record, or the value a statement stored whole.

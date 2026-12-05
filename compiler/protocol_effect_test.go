@@ -47,6 +47,13 @@ import (
 
 const effectPick = "Pick: type = Got: u32 | Gone\npick: (n: u32): Pick = n < 10 ? .Got(n) | .Gone\n"
 
+// effectRep is a record that a field of the data holds an array of, and
+// effectSlot a record with a function over it.
+const (
+	effectRep  = "Rep: type = { pos: u32 }\n"
+	effectSlot = "Slot: type = struct { x: u32, y: u32 }\nfirst: (s: Slot): u32 = s.x\n"
+)
+
 type effectRow struct {
 	name string
 	// before is what stands before the protocol; data and init are the
@@ -138,35 +145,45 @@ func effectStep(holds string, steps ...string) []string {
 
 func effectRows() []effectRow {
 	const (
-		cells      = "pos: u32, cells: [4]u32"
-		put        = "put(v: u8): Idle -> Idle when data.pos < 3 then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }"
-		putTLA     = "state = \"Idle\" /\\ ((pos < 3) /\\ ((pos + 1) < 4)) /\\ state' = \"Idle\" /\\ pos' = (pos + 1) /\\ cells' = [cells EXCEPT ![(pos + 1)] = (v + 1)]"
-		unguarded  = "put(v: u8): Idle -> Idle then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }"
-		unguardedT = "state = \"Idle\" /\\ ((pos + 1) < 4) /\\ state' = \"Idle\" /\\ pos' = (pos + 1) /\\ cells' = [cells EXCEPT ![(pos + 1)] = (v + 1)]"
-		ab         = "a: u32, b: u32"
-		v          = "    V = {0, 1, 2, 3, 4}\n"
-		local      = "set(to: u32): Idle -> Idle then { k: u32 = to; data.cells[k] = 5 }"
-		arm        = "set(to: u32): Idle -> Idle then { pick(to) ? | .Got(k) => { data.cells[k] = 5 } | .Gone => { } }"
-		function   = "set(to: u32): Idle -> Idle then { at: (j: u32): u32 = j; data.cells[at(to)] = 5 }"
-		guard      = "set(to: u32): Idle -> Idle when (pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false) then { data.pos = to }"
-		both       = "step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.b = data.a }"
-		bothTLA    = "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = (a + 1) /\\ b' = (a + 1)"
-		twice      = "step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.a = data.a + 1 }"
-		twiceTLA   = "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = ((a + 1) + 1) /\\ UNCHANGED <<b>>"
-		element    = "step: Idle -> Idle then { data.cells[0] = 1; data.cells[data.cells[0]] = 7 }"
-		elementTLA = "state = \"Idle\" /\\ state' = \"Idle\" /\\ cells' = [cells EXCEPT ![0] = 1, ![1] = 7] /\\ UNCHANGED <<pos>>"
-		through    = "set(to: u32): Idle -> Idle then { data.cells[to] = 1; data.cells[data.cells[0]] = 7 }"
-		carried    = "step: Idle -> Idle then { t: u32 = data.a; data.a = data.b; data.b = t }"
-		carriedTLA = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = a"
-		each       = "step: Idle -> Idle then { data.a = data.b; data.b = data.a }"
-		eachTLA    = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = b"
-		divided    = "set(n: u32): Idle -> Idle when data.d != 0 then { data.q = n / data.d; data.cells[data.q] = 5 }"
-		quotientOf = "set(n: u32): Idle -> Idle when data.d != 0 then { data.cells[n / data.d] = 5 }"
-		quotient   = "d: u32, q: u32, cells: [4]u32"
-		other      = "pos: u32, other: u32, cells: [4]u32"
-		otherInit  = "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 0 }"
-		sayable    = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
-		given      = " has its type from where it is given" + sayable
+		cells       = "pos: u32, cells: [4]u32"
+		put         = "put(v: u8): Idle -> Idle when data.pos < 3 then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }"
+		putTLA      = "state = \"Idle\" /\\ ((pos < 3) /\\ ((pos + 1) < 4)) /\\ state' = \"Idle\" /\\ pos' = (pos + 1) /\\ cells' = [cells EXCEPT ![(pos + 1)] = (v + 1)]"
+		unguarded   = "put(v: u8): Idle -> Idle then { data.pos = data.pos + 1; data.cells[data.pos] = u32(v) + 1 }"
+		unguardedT  = "state = \"Idle\" /\\ ((pos + 1) < 4) /\\ state' = \"Idle\" /\\ pos' = (pos + 1) /\\ cells' = [cells EXCEPT ![(pos + 1)] = (v + 1)]"
+		ab          = "a: u32, b: u32"
+		v           = "    V = {0, 1, 2, 3, 4}\n"
+		local       = "set(to: u32): Idle -> Idle then { k: u32 = to; data.cells[k] = 5 }"
+		arm         = "set(to: u32): Idle -> Idle then { pick(to) ? | .Got(k) => { data.cells[k] = 5 } | .Gone => { } }"
+		function    = "set(to: u32): Idle -> Idle then { at: (j: u32): u32 = j; data.cells[at(to)] = 5 }"
+		guard       = "set(to: u32): Idle -> Idle when (pick(to) ? | .Got(k) => data.cells[k] == 0 | .Gone => false) then { data.pos = to }"
+		both        = "step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.b = data.a }"
+		bothTLA     = "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = (a + 1) /\\ b' = (a + 1)"
+		twice       = "step: Idle -> Idle when data.a < 3 then { data.a = data.a + 1; data.a = data.a + 1 }"
+		twiceTLA    = "state = \"Idle\" /\\ (a < 3) /\\ state' = \"Idle\" /\\ a' = ((a + 1) + 1) /\\ UNCHANGED <<b>>"
+		element     = "step: Idle -> Idle then { data.cells[0] = 1; data.cells[data.cells[0]] = 7 }"
+		elementTLA  = "state = \"Idle\" /\\ state' = \"Idle\" /\\ cells' = [cells EXCEPT ![0] = 1, ![1] = 7] /\\ UNCHANGED <<pos>>"
+		through     = "set(to: u32): Idle -> Idle then { data.cells[to] = 1; data.cells[data.cells[0]] = 7 }"
+		carried     = "step: Idle -> Idle then { t: u32 = data.a; data.a = data.b; data.b = t }"
+		carriedTLA  = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = a"
+		each        = "step: Idle -> Idle then { data.a = data.b; data.b = data.a }"
+		eachTLA     = "state = \"Idle\" /\\ state' = \"Idle\" /\\ a' = b /\\ b' = b"
+		divided     = "set(n: u32): Idle -> Idle when data.d != 0 then { data.q = n / data.d; data.cells[data.q] = 5 }"
+		quotientOf  = "set(n: u32): Idle -> Idle when data.d != 0 then { data.cells[n / data.d] = 5 }"
+		quotient    = "d: u32, q: u32, cells: [4]u32"
+		other       = "pos: u32, other: u32, cells: [4]u32"
+		otherInit   = "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 0 }"
+		ownArm      = "set(to: u32): Idle -> Idle then { data.cells[pick(to) ? | .Got(k) => k | .Gone => u32(0)] = 5 }"
+		ownLocal    = "set(to: u32): Idle -> Idle then { data.cells[to == 0 ? { t: u32 = 0; t = 2; t } | { to }] = 5 }"
+		blockLocal  = "set(to: u32): Idle -> Idle then { data.pos = to != 9 ? { k: u32 = to; data.cells[k] = 1; u32(5) } | { u32(1) } }"
+		storedArm   = "set(to: u32): Idle -> Idle then { data.pos = pick(to) ? | .Got(k) => k | .Gone => u32(0); data.cells[data.pos] = 5 }"
+		slotStored  = "set(to: u32): Idle -> Idle then { data.pos = to; data.cells[first(Slot{ x: data.pos, y: 0 })] = 5 }"
+		flagged     = "pos: u32, flag: Bool, cells: [4]u32"
+		flaggedInit = "pos: 0, flag: false, cells: [4]u32{ 0, 0, 0, 0 }"
+		folded      = "n: u32, pos: u32, cells: [4]u32, reps: [2]Rep"
+		foldedInit  = "n: 0, pos: 0, cells: [4]u32{ 0, 0, 0, 0 }, reps: [2]Rep{ { pos: 3 }, { pos: 3 } }"
+		mayStore    = "a statement before it may store into: it stands in a branch, in a loop or in a block of a value"
+		sayable     = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
+		given       = " has its type from where it is given" + sayable
 	)
 	out := ".Set(6)"
 	return []effectRow{
@@ -277,11 +294,11 @@ func effectRows() []effectRow {
 		{name: "an index reads a field a branch of the effect may have stored",
 			lines:   []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.pos = 1 } | { }; data.cells[data.pos] = 5 }"},
 			main:    effectEdge(out),
-			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index (data.pos) of the effect reads data.pos, which " + mayStore + sayable},
 		{name: "an index reads an element of a field stored whole",
 			lines:   []string{"step: Idle -> Idle then { data.cells = [4]u32{ 1, 2, 3, 0 }; data.cells[data.cells[0]] = 7 }"},
 			main:    effectEdge(".Step"),
-			refusal: "the index ((data.cells)[0]) of the effect reads data.cells[], which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index ((data.cells)[0]) of the effect reads data.cells[], which is a part of what a statement before it stores whole" + sayable},
 		{name: "a right-hand side reads a field a branch of the effect may have stored", data: ab, init: "a: 0, b: 0",
 			lines:  []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.a = 1 } | { }; data.b = data.a }"},
 			main:   effectStep("data[0].a == 1 && data[0].b == 1", ".Set(0)"),
@@ -289,7 +306,7 @@ func effectRows() []effectRow {
 		{name: "a right-hand side reads an element of a field stored whole",
 			lines:  []string{"step: Idle -> Idle then { data.cells = [4]u32{ 1, 2, 3, 0 }; data.pos = data.cells[0] }"},
 			main:   effectStep("data[0].pos == 1", ".Step"),
-			module: "effects: a statement reads data.cells[], which a statement before it stored as a whole and in part", moduleRefused: true},
+			module: "effects: a statement reads data.cells[], which is a part of what a statement before it stores whole", moduleRefused: true},
 
 		// What the reader of an effect cannot say, and what it can again.
 		{name: "an index in a loop that reads the payload has its bound", lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 1 { data.cells[to] = 5; i = i + 1 } }"},
@@ -301,7 +318,7 @@ func effectRows() []effectRow {
 			refusal: "the index i of the effect names i, which the effect assigns in a branch or a loop" + sayable},
 		{name: "an index reads a field that a loop stores", lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 6 { data.pos = data.pos + 1; i = i + 1 }; data.cells[data.pos] = 5 }"},
 			main:    effectEdge(out),
-			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index (data.pos) of the effect reads data.pos, which " + mayStore + sayable},
 		{name: "a field stored after a loop is its value again", lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 6 { data.pos = data.pos + 1; i = i + 1 }; data.pos = to; data.cells[data.pos] = 5 }"},
 			main: effectEdge(out)},
 		{name: "a field stored after a loop is its value again, and the step is taken", lines: []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 6 { data.pos = data.pos + 1; i = i + 1 }; data.pos = to; data.cells[data.pos] = 5 }"},
@@ -321,14 +338,14 @@ func effectRows() []effectRow {
 		{name: "an index reads a local whose value an arm binds", before: "k: u32 = 0\n" + effectPick,
 			lines:   []string{"set(to: u32): Idle -> Idle then { pick(to) ? | .Got(k) => { j: u32 = k; data.cells[j] = 5 } | .Gone => { } }"},
 			main:    effectEdge(out),
-			refusal: "the index j of the effect names j, which the effect gives a value that the line's guard cannot say" + sayable},
+			refusal: "the index j of the effect names j, which the effect gives a value that the line's guard cannot say: the value names k, which an arm of the effect binds" + sayable},
 		{name: "a name an arm binds is the program's again after the match", before: "k: u32 = 0\n" + effectPick,
 			lines: []string{"set(to: u32): Idle -> Idle then { pick(to) ? | .Got(k) => { data.pos = k } | .Gone => { }; data.cells[k] = 5 }"},
 			main:  effectStep("data[0].cells[0] == 5 && data[0].pos == 3", ".Set(3)")},
 		{name: "an index reads a local whose value calls a function of the effect", before: "at: (j: u32): u32 = 0\n",
 			lines:   []string{"set(to: u32): Idle -> Idle then { at: (j: u32): u32 = j; t: u32 = at(to); data.cells[t] = 5 }"},
 			main:    effectEdge(out),
-			refusal: "the index t of the effect names t, which the effect gives a value that the line's guard cannot say" + sayable},
+			refusal: "the index t of the effect names t, which the effect gives a value that the line's guard cannot say: the value calls at, which the effect declares" + sayable},
 		{name: "an index reads a local array that a statement stores into", lines: []string{"set(to: u32): Idle -> Idle then { tmp: [4]u32 = data.cells; tmp[0] = 9; data.cells[tmp[0]] = 5 }"},
 			main:    effectEdge(out),
 			refusal: "of the effect names tmp, which a statement before it stores into" + sayable},
@@ -361,7 +378,7 @@ func effectRows() []effectRow {
 		{name: "an index reads a field that a block in a right-hand side stores",
 			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to == 0 ? { data.cells[0] = 9; 1 } | { 2 }; data.cells[data.cells[0]] = 5 }"},
 			main:    effectEdge(out),
-			refusal: "of the effect reads data.cells[], which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "of the effect reads data.cells[], which " + mayStore + sayable},
 
 		// A statement is read where it stands, in a block that a value holds
 		// as at the top: what it stores or assigns is stored or assigned
@@ -374,15 +391,15 @@ func effectRows() []effectRow {
 		{name: "an index reads a field that a statement before it in the same block of a right-hand side stores", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { data.other = 7; data.cells[data.other] = 1; u32(5) } | { u32(1) } }"},
 			main:    effectEdge(".Set(1)"),
-			refusal: "the index (data.other) of the effect reads data.other, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index (data.other) of the effect reads data.other, which " + mayStore + sayable},
 		{name: "the value of a block of a right-hand side reads a field that a statement of the block stores", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { data.other = 7; data.cells[data.other] } | { u32(1) } }"},
 			main:    effectEdge(".Set(1)"),
-			refusal: "the index (data.other) of the effect reads data.other, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index (data.other) of the effect reads data.other, which " + mayStore + sayable},
 		{name: "the right operand of an or reads a field that a block of the left operand stores", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = (to == 1 ? { data.pos = 6; false } | { false }) || data.cells[data.pos] == 0 ? { u32(1) } | { u32(2) } }"},
 			main:    effectEdge(".Set(1)"),
-			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index (data.pos) of the effect reads data.pos, which " + mayStore + sayable},
 		{name: "an index in a block of a right-hand side reads a field no statement before it stores", data: other, init: "pos: 0, other: 3, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { data.cells[data.other] = 1; u32(5) } | { u32(1) } }"},
 			main:  effectStep("data[0].cells[3] == 1 && data[0].pos == 5", ".Set(1)")},
@@ -405,7 +422,7 @@ func effectRows() []effectRow {
 		{name: "an index after a conditional reads a field that its second arm stores", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { to == 0 ? { data.other = 2 } | { data.pos = 6 }; data.cells[data.pos] = 5 }"},
 			main:    effectEdge(out),
-			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index (data.pos) of the effect reads data.pos, which " + mayStore + sayable},
 		{name: "an index after a conditional names a local that its second arm assigns", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32 = 0; to == 0 ? { } | { k = 6 }; data.cells[k] = 5 }"},
 			main:    effectEdge(out),
@@ -435,17 +452,123 @@ func effectRows() []effectRow {
 		{name: "an index in a loop reads a field that the loop stores after it", data: other, init: "pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines:   []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 2 { data.cells[data.pos] = 5; data.pos = 7; i = i + 1 } }"},
 			main:    effectEdge(out),
-			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index (data.pos) of the effect reads data.pos, which " + mayStore + sayable},
 		{name: "an index in the condition of a loop reads a field that the loop stores", data: other, init: "pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 }",
 			lines:   []string{"set(to: u32): Idle -> Idle then { while data.cells[data.pos] == 0 { data.pos = data.pos + 1 } }"},
 			main:    effectEdge(out),
-			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+			refusal: "the index (data.pos) of the effect reads data.pos, which " + mayStore + sayable},
 		{name: "an index after a loop names a local that the loop assigns", data: other, init: otherInit,
 			lines:   []string{"set(to: u32): Idle -> Idle then { i: u32 = 0; while i < 6 { i = i + 1 }; data.cells[i] = 5 }"},
 			main:    effectEdge(out),
 			refusal: "the index i of the effect names i, which the effect assigns in a branch or a loop" + sayable},
 		{name: "a local declared before a loop that the loop does not assign is its value in the loop", data: other, init: otherInit,
 			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = to; i: u32 = 0; while i < 2 { data.cells[k] = 5; i = i + 1 } }"},
+			main:  effectEdge(out)},
+
+		// The names an effect binds. A name that the text of an index, or
+		// of a value a statement gives, binds itself is the text's own and
+		// stays as written. Any other name the effect binds is no name of
+		// the guard.
+		{name: "an index that is a match binds its own name", before: effectPick, lines: []string{ownArm},
+			main: effectStep("data[0].cells[3] == 5", ".Set(3)")},
+		{name: "an index that is a match binds its own name, past the array", before: effectPick, lines: []string{ownArm},
+			main: effectEdge(out)},
+		{name: "an index that is a match binds its own name, beside a global of the name", before: "k: u32 = 0\n" + effectPick, lines: []string{ownArm},
+			main: effectEdge(out)},
+		{name: "an index that is a block assigns its own local", lines: []string{ownLocal},
+			main: effectStep("data[0].cells[2] == 5", ".Set(0)")},
+		{name: "an index that is a block assigns its own local, past the array", lines: []string{ownLocal},
+			main: effectEdge(out)},
+		{name: "an index that is a block runs a loop over its own local",
+			lines: []string{"set(to: u32): Idle -> Idle then { data.cells[to == 0 ? { t: u32 = 0; while t < 3 { t = t + 1 }; t } | { to }] = 5 }"},
+			main:  effectStep("data[0].cells[3] == 5", ".Set(0)")},
+		{name: "an index in a block of a right-hand side names a local of the block", lines: []string{blockLocal},
+			main: effectStep("data[0].cells[3] == 1 && data[0].pos == 5", ".Set(3)")},
+		{name: "an index in a block of a right-hand side names a local of the block, past the array", lines: []string{blockLocal},
+			main: effectEdge(out)},
+		{name: "an index in a block of a right-hand side names a local of the block that is a constant past the array",
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { k: u32 = 7; data.cells[k] = 1; u32(5) } | { u32(1) } }"},
+			main:    effectEdge(out),
+			refusal: "index 7 is out of range for a field of 4 elements: the index k is 7 as the statements before it leave it"},
+		{name: "an index in an arm of a match that is a value names what the arm binds", before: effectPick,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = pick(to) ? | .Got(k) => data.cells[k] | .Gone => u32(0) }"},
+			main:    effectEdge(out),
+			refusal: "the index k of the effect names k, which an arm of the effect binds" + sayable},
+		{name: "an index names a local whose value names what an arm around it binds", before: effectPick,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = pick(to) ? | .Got(k) => { u: u32 = k; data.cells[u] } | .Gone => u32(0) }"},
+			main:    effectEdge(out),
+			refusal: "the index u of the effect names u, which the effect gives a value that the line's guard cannot say: the value names k, which an arm of the effect binds" + sayable},
+		{name: "a stored value that is a match with a name of its own is read by an index", before: effectPick, lines: []string{storedArm},
+			main: effectStep("data[0].cells[3] == 5 && data[0].pos == 3", ".Set(3)")},
+		{name: "a stored value that is a match with a name of its own is read by an index, past the array", before: effectPick, lines: []string{storedArm},
+			main: effectEdge(out)},
+
+		// A quantifier binds names that may be spelled as outer names are
+		// (docs/spec/10-syntax.md section 3e), and its body is evaluated
+		// once for each assignment of them.
+		{name: "an index names a binder of a quantifier that is spelled as the payload", data: flagged, init: flaggedInit,
+			lines:   []string{"set(to: u8): Idle -> Idle then { data.flag = forall (to: u8) { data.cells[u32(to)] == 0 } }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index u32(to) of the effect names to, which a quantifier of the effect binds" + sayable},
+		{name: "an index names a binder of a quantifier", data: flagged, init: flaggedInit,
+			lines:   []string{"set(to: u8): Idle -> Idle then { data.flag = forall (i: u8) { u32(i) < 4 ? { data.cells[u32(i)] == 0 } | { true } } }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index u32(i) of the effect names i, which a quantifier of the effect binds" + sayable},
+		{name: "the body of a quantifier indexes by a field that it stores", data: flagged, init: flaggedInit,
+			lines:   []string{"set(to: u8): Idle -> Idle then { data.flag = exists (i: u8) { data.pos = u32(i); data.cells[data.pos] == 9 } }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index (data.pos) of the effect reads data.pos, which " + mayStore + sayable},
+		{name: "the body of a quantifier indexes by a field that it stores after the index", data: flagged, init: flaggedInit,
+			lines:   []string{"set(to: u8): Idle -> Idle then { data.flag = exists (i: u8) { hit: Bool = data.cells[data.pos] == 9; data.pos = u32(i); hit } }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index (data.pos) of the effect reads data.pos, which " + mayStore + sayable},
+		{name: "an index that is a quantifier binds its own name", data: flagged, init: flaggedInit,
+			lines: []string{"set(to: u8): Idle -> Idle then { data.cells[exists (i: u8) { u32(i) == data.pos } ? u32(1) | u32(2)] = 5 }"},
+			main:  effectStep("data[0].cells[1] == 5", ".Set(1)")},
+		{name: "the body of a quantifier indexes by a field no statement stores", data: flagged, init: "pos: 3, flag: true, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u8): Idle -> Idle then { data.flag = forall (i: u8) { data.cells[data.pos] == u32(i) } }"},
+			main:  effectStep("!data[0].flag", ".Set(1)")},
+		{name: "the body of a quantifier indexes by a field no statement stores, past the array", data: flagged, init: "pos: 6, flag: true, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u8): Idle -> Idle then { data.flag = forall (i: u8) { data.cells[data.pos] == u32(i) } }"},
+			main:  effectEdge(".Set(1)")},
+
+		// A quantifier form of the projection is written as a call of a
+		// helper that takes the record whole: it stays as written, its
+		// binder is its own, and it is said where no statement before it
+		// stored what it reads.
+		{name: "an index in the predicate of a quantifier form names its binder, which is spelled as the payload", before: effectRep, data: folded, init: foldedInit,
+			lines:   []string{"set(r: Rep): Idle -> Idle then { data.n = any(data.reps, r, data.cells[r.pos] == 9) ? { u32(1) } | { u32(2) } }"},
+			main:    effectEdge(".Set({ pos: 1 })"),
+			refusal: "the index (r.pos) of the effect names r, which a quantifier of the effect binds" + sayable},
+		{name: "an index in the predicate of a quantifier form names its binder", before: effectRep, data: folded, init: foldedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.n = any(data.reps, r, data.cells[r.pos] == 9) ? { u32(1) } | { u32(2) } }"},
+			main:    effectEdge(".Set(3)"),
+			refusal: "the index (r.pos) of the effect names r, which a quantifier of the effect binds" + sayable},
+		{name: "a quantifier form whose predicate reads a field that a statement before it stored gives an index its value", before: effectRep, data: folded, init: foldedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to; data.n = count(data.reps, r, r.pos == data.pos); data.cells[data.n] = 1 }"},
+			main:    effectEdge(".Set(3)"),
+			refusal: "the index (data.n) of the effect reads data.n, which a statement before it gives a value that the line's guard cannot say: the value reads through count what a statement before it stored, and count is evaluated over the record whole" + sayable},
+		{name: "the binder of a quantifier form is spelled as a local of the effect", before: effectRep, data: folded, init: foldedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { r: u32 = 3; data.n = count(data.reps, r, r.pos == 3); data.cells[data.n] = 1 }"},
+			main:  effectStep("data[0].cells[2] == 1 && data[0].n == 2", ".Set(3)")},
+		{name: "a quantifier form that reads what no statement stored gives an index its value", before: effectRep, data: folded, init: foldedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.n = count(data.reps, r, r.pos == 3); data.cells[data.n] = 1 }"},
+			main:  effectStep("data[0].cells[2] == 1 && data[0].n == 2", ".Set(3)")},
+		{name: "a quantifier form is an index", before: effectRep, data: folded, init: foldedInit,
+			lines: []string{"set(to: u32): Idle -> Idle then { data.cells[count(data.reps, r, r.pos == 3)] = 1 }"},
+			main:  effectStep("data[0].cells[2] == 1", ".Set(3)")},
+		{name: "a quantifier form is an index after a store into what it folds", before: effectRep, data: folded, init: foldedInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.reps[0] = { pos: 9 }; data.cells[count(data.reps, r, r.pos == 3)] = 1 }"},
+			main:    effectEdge(".Set(3)"),
+			refusal: "of the effect reads data.reps, which a statement before it stores a part of" + sayable},
+
+		// A record literal holds the value of a field in two places.
+		{name: "a field of a record literal in an index reads a field an earlier statement stored", before: effectSlot, lines: []string{slotStored},
+			main: effectStep("data[0].cells[3] == 5 && data[0].pos == 3", ".Set(3)")},
+		{name: "a field of a record literal in an index reads a field an earlier statement stored, past the array", before: effectSlot, lines: []string{slotStored},
+			main: effectEdge(out)},
+		{name: "a field of a record literal in an index reads a local of the effect", before: effectSlot,
+			lines: []string{"set(to: u32): Idle -> Idle then { k: u32 = to; data.cells[first(Slot{ x: k, y: 0 })] = 5 }"},
 			main:  effectEdge(out)},
 
 		// The type a store gives its value.

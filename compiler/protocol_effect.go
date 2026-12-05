@@ -83,9 +83,12 @@ type effectReading struct {
 	// (TestTheReaderOfAnEffectReadsItsEveryIndex).
 	written map[string]bool
 	// unreadable is a path that a right-hand side reads and whose value
-	// the reading cannot write: one a branch of the effect may have
-	// stored, or one stored as a whole and read in part.
-	unreadable string
+	// the reading cannot write, and unreadableWhy what is said of the
+	// read: one a branch of the effect may have stored, one stored as a
+	// whole and read in part, any after a statement the reader does not
+	// follow.
+	unreadable    string
+	unreadableWhy string
 }
 
 // effectPart is a store the reading has passed: the shape of its path
@@ -98,6 +101,10 @@ type effectPart struct {
 	indexes []ast.Expression
 	value   ast.Expression
 	unsaid  bool
+	// why is what is said of a read after a statement that leaves every
+	// path unsaid (shape "data"): a reference to the record, a statement
+	// the reader does not read.
+	why string
 }
 
 // effectReader reads the statements of an effect in order.
@@ -138,10 +145,24 @@ type effectReader struct {
 	// branch counts the arms, blocks and bodies the reader stands in: a
 	// store there is one the effect may not make.
 	branch int
-	// held counts the blocks the reader stands in that an expression
-	// holds: a statement there that stores or assigns is done when the
-	// expression is evaluated.
-	held int
+	// kept is the depth of the scopes where the text the reader keeps
+	// began, noDepth outside one. A text is kept where it is written
+	// again: an index, whose bound stands in the line's guard, and the
+	// value of a store, of a local or of an assignment, which stands
+	// where a later statement reads it. A name declared deeper is one the
+	// text binds itself (an arm of a match in it, a binder of a
+	// quantifier, a parameter of a function, a local of a block): the
+	// text's own, which stays as written (owns).
+	kept int
+	// lowOwn is the shallowest scope of the names of its own that the
+	// text being read has named, and lowOwnSaid what is said of that
+	// name: a value that names one bound outside it is not said outside
+	// the text that binds the name (value).
+	lowOwn     int
+	lowOwnSaid string
+	// reason is the first thing the reader met outside an index, in the
+	// value it reads, that it cannot say.
+	reason string
 	// ahead marks a first reading of what runs more than once (twice):
 	// it is read for what it stores and assigns, and what else it leaves
 	// is set aside.
@@ -166,11 +187,15 @@ type effectReader struct {
 	told     int
 }
 
-// effectScope is a scope of the effect: what puts back the names it
-// declared when it ends.
+// effectScope is a scope of the effect: its depth, the effect's own
+// being 1, and what puts back the names it declared when it ends.
 type effectScope struct {
-	undo []func()
+	depth int
+	undo  []func()
 }
+
+// noDepth is the depth of no scope: deeper than any.
+const noDepth = int(^uint(0) >> 1)
 
 // What the reader says of a name or a path it cannot say, after "names
 // k, which" or "reads data.pos, which".
@@ -178,13 +203,21 @@ const (
 	effectArm       = "an arm of the effect binds"
 	effectFunction  = "the effect declares"
 	effectParameter = "a function declared in the effect takes as a parameter"
+	effectBinder    = "a quantifier of the effect binds"
 	effectNoValue   = "the effect declares with no value"
-	effectNoSaying  = "the effect gives a value that the line's guard cannot say"
+	effectNoSaying  = "the effect gives a value that the line's guard cannot say: the value %s"
 	effectBranch    = "the effect assigns in a branch or a loop"
 	effectNoLocal   = "the effect assigns, and that is no local of the effect"
 	effectForgotten = "a statement before it may assign in a way the line's guard cannot follow"
+	effectReferred  = "a statement before it takes a reference to"
 	effectStoredIn  = "a statement before it stores into"
-	effectUnread    = "a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)"
+	effectMayStore  = "a statement before it may store into: it stands in a branch, in a loop or in a block of a value"
+	effectGiven     = "a statement before it gives a value that the line's guard cannot say: the value %s"
+	effectPartOf    = "is a part of what a statement before it stores whole"
+	effectHasPart   = "a statement before it stores a part of"
+	// And of a path after a statement the reader does not follow.
+	effectUnfollowed = "a statement before it may store into in a way the line's guard cannot follow"
+	effectReference  = "a statement before it may store into through a reference to the record"
 )
 
 // readEffect reads the effect of a line in order.
@@ -193,8 +226,8 @@ func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *ef
 	if line == nil || line.Effects == nil {
 		return out
 	}
-	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}}
-	r.scopes = []*effectScope{{}}
+	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}, kept: noDepth, lowOwn: noDepth}
+	r.scopes = []*effectScope{{depth: 1}}
 	// The statements are read in place, on a copy of the effect: what a
 	// statement reads is written as what it is where the statement
 	// stands, and the line keeps its own text.
@@ -320,7 +353,7 @@ func (r *effectReader) store(n *ast.IndexAssignmentStatement) {
 		r.notSayable(n)
 		root := rootName(n.Target)
 		r.visit(n.Target)
-		n.Value = r.visit(n.Value)
+		n.Value, _ = r.value(n.Value)
 		if root == "data" {
 			r.forget()
 		} else if root != "" {
@@ -328,14 +361,72 @@ func (r *effectReader) store(n *ast.IndexAssignmentStatement) {
 		}
 		return
 	}
-	cannot := r.cannot
 	indexes := r.pathIndexes(n.Target)
-	n.Value = r.visit(n.Value)
+	value, unsayable := r.value(n.Value)
+	n.Value = value
 	if r.branch == 0 {
-		r.out.stores = append(r.out.stores, effectStore{target: n.Target, value: n.Value})
+		r.out.stores = append(r.out.stores, effectStore{target: n.Target, value: value})
 	}
-	r.touch()
-	r.parts = append(r.parts, effectPart{shape: shape, indexes: indexes, value: n.Value, unsaid: r.branch > 0 || r.cannot > cannot})
+	r.touch(0)
+	part := effectPart{shape: shape, indexes: indexes, value: value}
+	switch {
+	case r.branch > 0:
+		part.unsaid, part.why = true, effectMayStore
+	case unsayable != "":
+		part.unsaid, part.why = true, fmt.Sprintf(effectGiven, unsayable)
+	}
+	r.parts = append(r.parts, part)
+}
+
+// value reads the value a statement gives a place, and returns with it
+// what makes it one the reader cannot say, or nothing. Outside a kept
+// text the value is one: what it binds itself is its own. In a kept text
+// it is a part of that text, and it cannot be said where it names a name
+// that the text binds outside the value: a local that is given it is the
+// text's to name, and no statement outside the text can read it.
+func (r *effectReader) value(e ast.Expression) (ast.Expression, string) {
+	cannot, low, lowSaid, kept, start, reason := r.cannot, r.lowOwn, r.lowOwnSaid, r.kept, len(r.scopes), r.reason
+	r.lowOwn, r.lowOwnSaid, r.reason = noDepth, "", ""
+	if kept == noDepth {
+		r.kept = start
+	}
+	e = r.visit(e)
+	unsayable := ""
+	switch {
+	case r.cannot > cannot:
+		unsayable = r.reason
+	case r.lowOwn <= start:
+		unsayable = r.lowOwnSaid
+	}
+	if low < r.lowOwn {
+		r.lowOwn, r.lowOwnSaid = low, lowSaid
+	}
+	if reason == "" {
+		reason = r.reason
+	}
+	r.reason, r.kept = reason, kept
+	return e, unsayable
+}
+
+// owns reports a name that the kept text binds itself, and notes it.
+func (r *effectReader) owns(name string) bool {
+	scope, declared := r.declaredIn[name]
+	if !declared || scope.depth <= r.kept {
+		return false
+	}
+	if scope.depth < r.lowOwn {
+		r.lowOwn, r.lowOwnSaid = scope.depth, fmt.Sprintf("names %s, which %s", name, r.unsaid[name])
+	}
+	return true
+}
+
+// depthOf is the depth of the scope that declares a name, 0 for a name
+// the effect does not declare.
+func (r *effectReader) depthOf(name string) int {
+	if scope, declared := r.declaredIn[name]; declared {
+		return scope.depth
+	}
+	return 0
 }
 
 // declaration reads a local of the effect.
@@ -343,20 +434,20 @@ func (r *effectReader) declaration(n *ast.VariableDeclaration) {
 	if n.Value == nil {
 		r.notSayable(n)
 	}
-	cannot := r.cannot
-	n.Value = r.visit(n.Value)
+	value, unsayable := r.value(n.Value)
+	n.Value = value
 	name := nameOf(n.Name)
 	switch {
 	case name == "":
-	case n.Value == nil:
+	case value == nil:
 		r.bind(name, effectNoValue)
 		r.localTypes[name] = n.Type
-	case r.cannot > cannot:
-		r.bind(name, effectNoSaying)
+	case unsayable != "":
+		r.bind(name, fmt.Sprintf(effectNoSaying, unsayable))
 		r.localTypes[name] = n.Type
 	default:
 		r.bind(name, "")
-		r.locals[name], r.localTypes[name] = n.Value, n.Type
+		r.locals[name], r.localTypes[name] = value, n.Type
 	}
 }
 
@@ -367,8 +458,8 @@ func (r *effectReader) declaration(n *ast.VariableDeclaration) {
 // name that is no local of the effect is read by the guard before the
 // effect assigns it.
 func (r *effectReader) assignment(n *ast.AssignmentStatement) {
-	cannot := r.cannot
-	n.Value = r.visit(n.Value)
+	value, unsayable := r.value(n.Value)
+	n.Value = value
 	name := nameOf(n.Name)
 	scope, declared := r.declaredIn[name]
 	switch {
@@ -376,16 +467,15 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 	case name == "data":
 		r.notSayable(n)
 		r.forget()
-	case declared && scope == r.scopes[len(r.scopes)-1] && r.cannot == cannot:
+	case declared && scope == r.scopes[len(r.scopes)-1] && unsayable == "":
 		if r.branch > 0 {
 			r.notSayable(n)
 		}
-		r.touch()
 		delete(r.unsaid, name)
-		r.locals[name] = n.Value
-	case declared && r.cannot > cannot && scope == r.scopes[len(r.scopes)-1]:
+		r.locals[name] = value
+	case declared && scope == r.scopes[len(r.scopes)-1]:
 		r.notSayable(n)
-		r.lose(name, effectNoSaying)
+		r.lose(name, fmt.Sprintf(effectNoSaying, unsayable))
 	case declared:
 		r.notSayable(n)
 		r.lose(name, effectBranch)
@@ -474,20 +564,20 @@ func (r *effectReader) alternatives(n int, read func(i int)) {
 // a block that is a value, the body of a function written in an
 // expression. Its statements are read as a branch, in the order they
 // stand in. One that stores or assigns is done when the expression is
-// evaluated, and the guard cannot follow that: what holds it is not said
-// (touch).
+// evaluated (touch).
 func (r *effectReader) block(n *ast.BlockStatement) {
-	r.held++
 	r.inBranch(func() { r.statements(n.Statements) })
-	r.held--
 }
 
-// touch says that the statement the reader stands in stores or assigns.
-// In a block that an expression holds, the expression is one the guard
-// cannot evaluate: an index that holds it is refused, and outside an
-// index what holds it is not said.
-func (r *effectReader) touch() {
-	if r.held > 0 {
+// touch says that the statement the reader stands in stores into
+// something, or assigns it: the record (depth 0), a name the effect does
+// not declare (0), or a name the effect declares, by the depth of its
+// scope. A kept text that holds such a statement is one the guard cannot
+// evaluate, unless what the statement touches is the text's own: an
+// index that holds it is refused, and outside an index what holds it is
+// not said.
+func (r *effectReader) touch(depth int) {
+	if r.kept != noDepth && depth <= r.kept {
 		r.cannotSay("holds a statement that stores or assigns, which the line's guard cannot follow")
 	}
 }
@@ -496,7 +586,7 @@ func (r *effectReader) touch() {
 // its own.
 func (r *effectReader) inBranch(f func()) {
 	r.branch++
-	scope := &effectScope{}
+	scope := &effectScope{depth: len(r.scopes) + 1}
 	r.scopes = append(r.scopes, scope)
 	f()
 	for i := len(scope.undo) - 1; i >= 0; i-- {
@@ -546,7 +636,7 @@ func (r *effectReader) bind(name, why string) {
 // lose says that the reader cannot say a name from here on: a statement
 // assigns it, or stores into it.
 func (r *effectReader) lose(name, why string) {
-	r.touch()
+	r.touch(r.depthOf(name))
 	delete(r.locals, name)
 	r.unsaid[name] = why
 }
@@ -555,12 +645,31 @@ func (r *effectReader) lose(name, why string) {
 // record or any local it could say: a statement stores and assigns in a
 // way the reader does not follow.
 func (r *effectReader) forget() {
-	r.touch()
-	r.parts = append(r.parts, effectPart{shape: "data", unsaid: true})
+	r.touch(0)
+	r.unfollow(effectUnfollowed)
 	for name := range r.locals {
 		delete(r.locals, name)
 		r.unsaid[name] = effectForgotten
 	}
+}
+
+// unfollow says that the reader cannot say any path of the record from
+// here on, with why: what is said of a read after it.
+func (r *effectReader) unfollow(why string) {
+	r.parts = append(r.parts, effectPart{shape: "data", unsaid: true, why: why})
+}
+
+// whole is what the reader says of a read of the record as a whole after
+// the statements so far: a store into it, or what leaves it unfollowed.
+func (r *effectReader) whole() string {
+	why := "a statement before it stores into"
+	for _, part := range r.parts {
+		if part.shape != "data" {
+			return "a statement before it stores into"
+		}
+		why = part.why
+	}
+	return why
 }
 
 // cannotSay records something the reader cannot say where it stands: an
@@ -572,6 +681,9 @@ func (r *effectReader) cannotSay(format string, args ...interface{}) {
 		return
 	}
 	r.cannot++
+	if r.reason == "" {
+		r.reason = fmt.Sprintf(format, args...)
+	}
 }
 
 func nameOf(id *ast.Identifier) string {
@@ -628,19 +740,25 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	case nil:
 		return nil
 	case *ast.Identifier:
+		if value, isLocal := r.locals[n.Value]; isLocal {
+			// A local of the effect is its value.
+			r.reads++
+			return r.typed(cloneExpression(value), r.localTypes[n.Value], n.Value)
+		}
 		if why, isUnsaid := r.unsaid[n.Value]; isUnsaid {
-			r.cannotSay("names %s, which %s", n.Value, why)
+			// A name the effect binds, or one whose value the reader
+			// cannot say, is no name of the guard, unless the kept text
+			// binds it itself.
+			if !r.owns(n.Value) {
+				r.cannotSay("names %s, which %s", n.Value, why)
+			}
 			return n
 		}
 		if _, hidden := r.declaredIn["data"]; n.Value == "data" && !hidden && len(r.parts) > 0 {
 			// The record as a whole, after a store into it: the guard has
 			// the record before the effect.
-			r.cannotSay("reads the record whole, which a statement before it stores into")
+			r.cannotSay("reads the record whole, which %s", r.whole())
 			return n
-		}
-		if value, isLocal := r.locals[n.Value]; isLocal {
-			r.reads++
-			return r.typed(cloneExpression(value), r.localTypes[n.Value], n.Value)
 		}
 		return n
 	case *ast.IndexExpression:
@@ -653,34 +771,105 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		}
 		return n
 	case *ast.InvocationExpression:
+		if form, field, _, binder, predicate, isForm := quantifierCallFull(n); isForm && field != "" {
+			return r.form(n, form, binder, predicate)
+		}
 		if callee, named := n.Function.(*ast.Identifier); named {
 			// A name the effect declares is no name of the guard: a
 			// function of the effect, a local that holds one, an arm's
-			// binder.
+			// binder. One that the kept text binds itself is the text's.
 			if why, isUnsaid := r.unsaid[callee.Value]; isUnsaid {
-				r.cannotSay("calls %s, which %s", callee.Value, why)
-			} else if _, own := r.declaredIn[callee.Value]; own {
+				if !r.owns(callee.Value) {
+					r.cannotSay("calls %s, which %s", callee.Value, why)
+				}
+			} else if _, declared := r.declaredIn[callee.Value]; declared && !r.owns(callee.Value) {
 				r.cannotSay("calls %s, which is a local of the effect", callee.Value)
 			}
 		} else {
 			n.Function = r.visit(n.Function)
 		}
+		// A call stores nothing of the effect's: the record and the
+		// locals are values, a function the effect declares captures
+		// neither (OAK-T0401), and a reference to one is seen where it is
+		// taken.
 		for i := range n.Arguments {
 			n.Arguments[i] = r.visit(n.Arguments[i])
 		}
 		return n
 	case *ast.PrefixExpression:
+		if n.Operator != "&" {
+			n.Right = r.visit(n.Right)
+			return n
+		}
+		// A reference to a place. What is done through it the reader does
+		// not follow: the place is not said from here on. The reference
+		// itself stores nothing, and it is one to the place of the record
+		// before the effect only where no statement before it gave the
+		// place its value.
 		root := rootName(n.Right)
+		reads := r.reads
 		n.Right = r.visit(n.Right)
-		if n.Operator == "&" {
-			// A reference to a place: what is done through it is not
-			// said. The place is not the record's or the local's from
-			// here on.
-			switch {
-			case root == "data":
-				r.forget()
-			case root != "":
-				r.lose(root, effectForgotten)
+		if r.reads > reads {
+			r.cannotSay("takes a reference to a place that the statements before it give its value")
+		}
+		_, hidden := r.declaredIn["data"]
+		switch {
+		case root == "data" && !hidden:
+			r.unfollow(effectReference)
+		case root != "":
+			delete(r.locals, root)
+			r.unsaid[root] = effectReferred
+		}
+		return n
+	case *ast.FunctionLiteral:
+		// A function written in an expression: its parameters are its
+		// own, and its body is a branch.
+		r.inBranch(func() {
+			for _, argument := range n.Arguments {
+				if argument != nil {
+					r.bind(argument.Value, effectParameter)
+				}
+			}
+			if n.Body != nil {
+				r.block(n.Body)
+			}
+		})
+		return n
+	case *ast.QuantifierExpression:
+		// `forall (binders) { body }` and `exists`: the binders are the
+		// quantifier's, and may be spelled as an outer name is. The body
+		// is evaluated once for each assignment of them, so it is read as
+		// a loop's is (twice).
+		r.inBranch(func() {
+			for _, binder := range n.Binders {
+				if binder != nil && binder.Name != nil {
+					r.bind(binder.Name.Value, effectBinder)
+				}
+			}
+			if n.Body == nil {
+				return
+			}
+			r.twice(func() {
+				copied, _ := cloneExpression(n.Body).(*ast.BlockExpression)
+				r.fields(reflect.ValueOf(copied))
+			}, func() { r.fields(reflect.ValueOf(n.Body)) })
+		})
+		return n
+	case *ast.RecordLiteral:
+		// A record literal holds the value of a field twice, in the order
+		// of its fields and in a map by name, and a copy of one holds two
+		// nodes: the value is read once, and both hold what stands for it.
+		for i := range n.FieldOrder {
+			field := &n.FieldOrder[i]
+			field.Value = r.visit(field.Value)
+			field.Manifest = r.visit(field.Manifest)
+			if _, held := n.Fields[field.Name]; held {
+				n.Fields[field.Name] = field.Value
+			}
+		}
+		if len(n.FieldOrder) == 0 {
+			for _, name := range n.FieldNames() {
+				n.Fields[name] = r.visit(n.Fields[name])
 			}
 		}
 		return n
@@ -742,9 +931,7 @@ func (r *effectReader) fields(v reflect.Value) {
 		}
 		if v.CanInterface() {
 			if stmt, isStatement := v.Interface().(ast.Statement); isStatement {
-				r.held++
 				r.inBranch(func() { r.statement(stmt) })
-				r.held--
 				return
 			}
 		}
@@ -815,8 +1002,11 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 		if n.Dot {
 			continue
 		}
-		outer, outerText := r.index, r.indexText
-		r.index, r.indexText = n.Index, n.Index.String()
+		outer, outerText, kept := r.index, r.indexText, r.kept
+		// The bound of the index stands in the line's guard: what the
+		// index binds itself is its own, and nothing else the effect
+		// binds is a name there.
+		r.index, r.indexText, r.kept = n.Index, n.Index.String(), len(r.scopes)
 		reads, placed := r.reads, r.placed
 		n.Index = r.visit(n.Index)
 		if placed < r.told {
@@ -830,7 +1020,7 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 			r.told = r.placed
 		}
 		use := dataIndex{index: n.Index, inOrder: r.reads > reads, written: r.index, writtenAs: r.indexText}
-		r.index, r.indexText = outer, outerText
+		r.index, r.indexText, r.kept = outer, outerText, kept
 		indexes = append(indexes, n.Index)
 		if length, _, isArray := arrayShape(r.m.dataPathType(n.Left)); isArray {
 			use.length = length
@@ -847,17 +1037,18 @@ func (r *effectReader) pathIndexes(path *ast.IndexExpression) []ast.Expression {
 
 // read is a data path as the statements before it leave it. The stores
 // are passed in order. One the reader cannot say, a store over the path
-// or under it, and a statement after which no path is said (forget)
-// leave the path unsaid; a later store of the path itself, with a value
-// the reader can say, is its value again.
+// or under it, and a statement after which no path is said (unfollow)
+// leave the path unsaid, each with what is said of the read; a later
+// store of the path itself, with a value the reader can say, is its
+// value again.
 func (r *effectReader) read(path *ast.IndexExpression, shape string, indexes []ast.Expression) ast.Expression {
 	var result ast.Expression = path
-	unsaid := false
+	unsaid := ""
 	for _, part := range r.parts {
 		switch {
 		case part.shape == shape:
 			if part.unsaid {
-				unsaid = true
+				unsaid = part.why
 				continue
 			}
 			conditions, never := r.sameIndexes(indexes, part.indexes)
@@ -867,20 +1058,24 @@ func (r *effectReader) read(path *ast.IndexExpression, shape string, indexes []a
 			case len(conditions) == 0:
 				// The path itself: its value from here on.
 				r.reads++
-				result, unsaid = r.typed(cloneExpression(part.value), r.m.dataPathType(path), shape), false
+				result, unsaid = r.typed(cloneExpression(part.value), r.m.dataPathType(path), shape), ""
 			default:
 				r.reads++
 				result = r.s.cond(r.s.and(conditions...), r.typed(cloneExpression(part.value), r.m.dataPathType(path), shape), result)
 			}
-		case under(shape, part.shape) || under(part.shape, shape):
-			// A store of the whole that the path reads a part of, a store
-			// into what the path reads whole, or a statement after which
-			// no path is said.
-			unsaid = true
+		case part.shape == "data":
+			// A statement after which no path is said.
+			unsaid = part.why
+		case under(shape, part.shape):
+			// A store of the whole that the path reads a part of.
+			unsaid = effectPartOf
+		case under(part.shape, shape):
+			// A store into what the path reads whole.
+			unsaid = effectHasPart
 		}
 	}
-	if unsaid {
-		r.cannotRead(shape)
+	if unsaid != "" {
+		r.cannotRead(shape, unsaid)
 		return path
 	}
 	return result
@@ -986,14 +1181,77 @@ func saysItsType(e ast.Expression) bool {
 	return false
 }
 
-// cannotRead says that the reader cannot say a path where it stands: one
-// a statement in a branch or a loop may have stored, or one stored as a
-// whole and read in part.
-func (r *effectReader) cannotRead(shape string) {
+// cannotRead says that the reader cannot say a path where it stands,
+// with why: one a statement in a branch or a loop may have stored, one
+// stored as a whole and read in part, or any after a statement the reader
+// does not follow.
+func (r *effectReader) cannotRead(shape, why string) {
 	if r.index == nil && r.out.unreadable == "" {
-		r.out.unreadable = shape
+		r.out.unreadable, r.out.unreadableWhy = shape, why
 	}
-	r.cannotSay("reads %s, which %s", shape, effectUnread)
+	r.cannotSay("reads %s, which %s", shape, why)
+}
+
+// form reads a quantifier form of the projection, `count`, `all`, `any`
+// or `none` over a field of the record, with its binder and its predicate
+// where it has them (docs/spec/112-protocols.md section 1). The projection
+// writes the form as a call of a helper that it finds by the form's text
+// and that takes the record whole, so the form stays as written. It reads
+// the field it folds and what its predicate reads: it is evaluated over
+// the record before the effect only where no statement before it stored
+// any of that. The binder is the form's own. The form is read on a copy,
+// which finds the indexes of the predicate and what the reads would be.
+func (r *effectReader) form(n *ast.InvocationExpression, form, binder string, predicate ast.Expression) ast.Expression {
+	copied, _ := cloneExpression(n).(*ast.InvocationExpression)
+	reads := r.reads
+	r.visit(copied.Arguments[0])
+	if predicate != nil && binder != "" && len(copied.Arguments) == 3 {
+		r.inBranch(func() {
+			r.bind(binder, effectBinder)
+			r.visit(copied.Arguments[2])
+		})
+	}
+	if r.reads > reads {
+		r.cannotSay("reads through %s what a statement before it stored, and %s is evaluated over the record whole", form, form)
+	}
+	return n
+}
+
+// syncRecordFields makes the two places a record literal holds a field's
+// value in hold one node again, in every record literal of an expression:
+// the map by name is given what the order of the fields holds. A copy of
+// an expression copies each of the two, so a rewrite of one is not one of
+// the other; and the checker and the backends read the map.
+func syncRecordFields(e ast.Expression) {
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			if literal, isRecord := v.Interface().(*ast.RecordLiteral); isRecord && v.Kind() == reflect.Pointer {
+				for i := range literal.FieldOrder {
+					field := &literal.FieldOrder[i]
+					if _, held := literal.Fields[field.Name]; held {
+						literal.Fields[field.Name] = field.Value
+					}
+				}
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(e))
 }
 
 // under reports that shape is a path below prefix.
@@ -1036,5 +1294,8 @@ func (s *synth) adopt(from *synth, e ast.Expression) ast.Expression {
 		}
 	}
 	walk(reflect.ValueOf(&e))
+	// The walk reaches the value of a record literal's field through the
+	// order of the fields; the map by name is given the same node.
+	syncRecordFields(e)
 	return e
 }
