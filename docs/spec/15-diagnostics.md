@@ -241,7 +241,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0202` | `compiler.CodeEntryPointSignature` | `main` takes parameters or type parameters, or binds a C symbol instead of having an Oak body. | `90-backend.md` §3a |
 | `OAK-C0203` | `compiler.CodeEntryPointResult` | The result of `main` is not a type the entry code returns as the exit status. | `90-backend.md` §3a |
 | `OAK-C0301` | `compiler.CodeMatchShapeNotLowered` | A match arm binds a name under a nested variant pattern, which the code generator does not lower yet. | `90-backend.md` §5a |
-| `OAK-C0302` | `typechecker.CodeUnitBinding` | A binding has type `()`, or is an array of it: a value the compiled lanes have no storage for. | `90-backend.md` §5b, `20-types.md` §3.2 |
+| `OAK-C0302` | `typechecker.CodeUnitBinding` | A value of type `()`, or an array of it, where a compiled lane would need storage for it: a binding, a parameter, the value a match inspects, an argument made by a conditional of blocks or by a match. | `90-backend.md` §5b, `20-types.md` §3.2 |
 | `OAK-C0303` | `compiler.CodeBodyTypeNotLowered` | A type is declared inside a body and the program names it: a declaration the compiled lanes have no place for. | `90-backend.md` §5b |
 | `OAK-C0304` | `typechecker.CodeMethodNotLowered` | A method the compiled lanes have no function for: its receiver type is not the name of a declared type, it declares a type parameter, or a body declares it and a call names it. | `90-backend.md` §5b, §13 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
@@ -1317,6 +1317,80 @@ that the built program contradicts, and a session printed that value
 (`92-ffi.md` §2). And `string(s)` beside a value of that name that holds
 a function stops the interpreter, where it called the value: a theorem
 that reaches the call is open, as it is without the value.
+
+### 2026-12-05: a derive reads a builtin type's name as the checker does
+
+A derived function is written from the declaration of a type
+(`83-modules.md` §6.6), and the derive asked the program's declarations
+for the names of its request before it asked whether a name is a builtin
+type's. Where such a name is written alone the checker reads the builtin
+(`20-types.md` §11.0c), so the derive wrote a function over the shape of
+the declaration for values of the builtin (requests note, D80). No code
+is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, and built: the derived function reads nothing of the value | `OAK-M0203`, as without the declaration | `derive.equal`, `derive.hash`, `derive.compare` or `derive.format` whose request writes a builtin type's name that no derive has a rule for (a float, `u128`, `ptr`, `uptr`, and any builtin as the request's own type) as a member, a payload, an argument of an instance or the type itself, beside a struct without fields declared under the name: beside `f32: type = struct { }`, two records that differ in a member `f32` were equal |
+| a type error in text the compiler generated (`OAK-T0000`, `OAK-T1104` and others), placed at the derive's clause | `OAK-M0203`, as without the declaration | The same request beside a type that is another type, a refinement, a sum type or a struct with a field, declared under the name |
+| `OAK-T1104`, in generated text | accepted | `derive.reserved_zero` over a record with a member of a builtin type, beside a struct declared under that name that has a field named `reserved`: the member has no check of its own |
+
+### 2026-12-05: a protocol reads a builtin type's name as the checker does
+
+A protocol declaration is read in several forms, and where it writes a
+type the forms did not read one thing beside a declaration under a builtin
+type's name (requests note, D75). The checker types the projection's
+payloads and data as the builtin (`20-types.md` §11.0c). The shape check of
+a payload, the typed-command derive and the model-checker module asked the
+program's declarations for a refinement or a record of the written name.
+No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, and built | `OAK-M0301` | A step's payload, or a field of a record payload, annotated with a builtin type's name that is no command scalar (`u64`, `i8`, `int`, a float), beside a refinement of `u8` or `u16`, or beside a struct, declared under the name: `set(to: u64)` beside `u64: type = u8 where value > 5`. The payload is refused without the declaration, and the declaration was a way past that |
+| `OAK-R0305`, for the record of the payload | `OAK-M0301`, as without the declaration | A record payload with a field of `int`, `uint`, `ptr` or `uptr` beside a refinement of `u8` declared under the name |
+| accepted; `oak protocol --tla` writes a module of another machine | accepted; the module is the one written without the declaration | A payload, a field of a record payload or a field of the data annotated with a builtin type's name, beside a refinement or a struct declared under it: the payload's domain was the refinement's set (`To == {value \in -128..127 : (value > 5)}` for `set(to: u8)` beside `u8: type = i8 where value > 5`), a field of the data was typed as the struct's record set |
+
+### 2026-12-05: a builtin type's name is read in a package as in one file
+
+Written alone where a type stands, a builtin type's name is the builtin,
+whatever the program declares under it (`20-types.md` §11.0c). The pass
+that elaborates a package took every identifier spelled like a declaration
+of the package, or like a name the file imports, for that declaration, so
+one text had two meanings by the package it stood in (requests note,
+D85). The pass leaves the name as written where a type stands, and where
+it is called beside a declaration that is no refinement (`83-modules.md`
+§7). The verdict of one file is the one kept. No code is new and none is
+renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| a type error of the declaration (`OAK-T1101`, `OAK-T0603` and others) | accepted, as in one file | A text that writes a builtin type's name alone where a type stands and stores a value of the builtin, in a package that is not the root and declares a type under the name, or in a file that imports the name or opens its package: `held: u8` with 3 beside `u8: type = u16 where value > 5` |
+| accepted, with the declaration's width | `OAK-T1501`, as in one file | The same text with a value only the declaration holds: `held: u8` with 300 |
+| `OAK-T1001` | accepted, as in one file | A call of the name beside a declaration that is no refinement (a struct, a sum type, a type that is another type), in such a package or file: the builtin's conversion |
+| accepted, or refused by the declaration's predicate | `OAK-M0107` | A file that imports the name and writes it only where a type stands: nothing of the import is used |
+| `OAK-T0602` | accepted | A refinement in such a package or file whose base is written with a builtin type's name that the file imports: the base is the builtin |
+| `OAK-T1101`, `OAK-T0102`, `OAK-T0000`, `OAK-M0113` | accepted, as in one file | The name inside a type written in such a package or file: a parameter or the result of a function type (`(u8) -> u8`), the integer kind of a value parameter (`[N: u8]`), a field of a record type written in place (`{ rest \| held: u8 }`), a member of the signature an import is sealed to |
+
+### 2026-12-05: a value of type `()` is refused wherever a compiled lane would store it
+
+`OAK-C0302` was asked of a binding alone (`90-backend.md` §5b). Three
+other places need the same storage, for a value that has no bytes, and
+were accepted by `oak vet` while every build stopped in the C compiler
+(requests note, D78). The code has one meaning, a value of type `()` (or
+an array of it) where a compiled lane would need storage for it, and its
+message names the place: a binding, a parameter, the value a match
+inspects, an argument made by a conditional of blocks or by a match. No
+code is new, and no program that was built is refused: a result of type
+`()`, a payload of it and an arm of a statement need no storage. `oak
+prove` and the REPL are not held to the restriction and decide and
+evaluate these programs as before.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; the C compiler stopped in every build (`'void' must be the first and only parameter if specified`, `argument may not have 'void' type`, `array has incomplete element type 'void'`) | `OAK-C0302`, at the parameter's type | A parameter of type `()`, or of a fixed array or a span of it: of a function, a method, a function literal, a kernel, a theorem; and a function type written with such a parameter. A parameter that is a view of it is a pointer and a length and is built as before. |
+| accepted by `oak vet`; the C compiler stopped in every build (`variable has incomplete type 'void'`) | `OAK-C0302`, at the inspected value | A match that inspects a value of type `()`. |
+| accepted by `oak vet`; the C compiler stopped in every build (`expected expression`), or the code generator did with no code (`no statement position`) | `OAK-C0302`, at the argument | An argument of type `()`, the payload of a constructor among them, that only statements can make: a conditional whose arm is a block of statements, a match with a pattern that names a variant or binds, a match whose inspected value is held. A call, and a conditional whose arms are calls, is evaluated where it stands and is built as before. |
+
 ### 2026-12-04: a command does not write over what it read
 
 A command wrote the path it was given over a file it had just read: `oak

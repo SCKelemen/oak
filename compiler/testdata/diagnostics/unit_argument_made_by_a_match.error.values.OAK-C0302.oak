@@ -1,0 +1,15 @@
+// A payload of type `()` is evaluated where it stands and not stored. A
+// match on a sum type is written as statements, so its value would need a
+// temporary, which a value of type `()` has not on a compiled lane
+// (docs/spec/90-backend.md section 5b).
+note: (k: u32) effects { } { }
+
+Way: type = Hi | Lo
+
+Done: type = No | Yes: ()
+
+main: (): i32 {
+  way: Way = .Hi
+  done: Done = .Yes(way ? | .Hi => note(1) | .Lo => note(2))
+  done ? .Yes(w) => 42 | .No => 0
+}
