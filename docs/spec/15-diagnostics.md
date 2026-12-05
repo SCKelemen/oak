@@ -763,7 +763,10 @@ than solver-generated lifetime names.
 
 A borrow written directly as an argument has no name in the program, and
 the checker keeps its loan under a name of its own, made of the argument's
-index and the address of the call. That name is not printed. A conflict
+index and the address of the call. That name is not printed, and no
+diagnostic carries it: the payload of a recorded assumption
+(`borrowchecker.UnsafeAssumptionData`) names the borrow as the message
+does. A conflict
 names the argument by its position, as it names the value a `match`
 inspects `(matched value)`:
 
@@ -1131,7 +1134,9 @@ Given the same source, compiler version, target options, and diagnostic mode,
 diagnostic ordering and semantic contents are deterministic.
 
 Map iteration order, pointer addresses, internal fresh-variable numbering, and
-other unstable implementation details must not leak into user-facing output.
+other unstable implementation details must not leak into user-facing output,
+nor into the payload of a diagnostic, which a tool reads and a command may
+print (the session's `:lean` states a recorded assumption from its payload).
 
 This is required for reproducible builds, golden tests, editor stability, and
 useful bug reports.
@@ -1317,6 +1322,20 @@ that the built program contradicts, and a session printed that value
 (`92-ffi.md` §2). And `string(s)` beside a value of that name that holds
 a function stops the interpreter, where it called the value: a theorem
 that reaches the call is open, as it is without the value.
+
+### 2026-12-05: a build lists what the two checkers record of the program as written
+
+A build that expands a small helper checks the program twice, as written
+and expanded (`90-backend.md` §12). What the type checker and the borrow
+checker record of the program is what the first check found; the second
+is read for its errors, which are the compiler's (requests note, D97). No
+code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet --profile strict`; `OAK-T0203` for `oak build --profile strict`, at an arm of the helper, with the help to remove the arm | accepted, and built | A helper that matches its parameter, called in an arm of a match of the argument. The copy of the helper's match stood where the argument is narrowed, and the check of the expanded program found the arm of another variant unreachable there. With calls in two arms, both arms of the helper. |
+| one `OAK-B0110` for `oak vet`; two in the model of a build, of one text and place | one | The assumption of an `unsafe` block about a borrow written as an argument, in a program of which a build expands a helper. The payload held the checker's name of the borrow, which ends in the address of the call, and each check reads its own copy of the tree. |
+| the checker's name of the borrow, `$argument:1:0x…`, in the Lean statement that `:lean` prints | `(argument 2)`, as the message names it | The same assumption over a symbolic region, in a session. Two sessions over one text printed two statements. |
 
 ### 2026-12-05: a derive reads a builtin type's name as the checker does
 
