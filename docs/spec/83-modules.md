@@ -521,8 +521,9 @@ the library's text, which binds `c`: each is refused in the other
 text's file. A type declared inside a body is no declaration of the
 package and keeps its name (`90-backend.md` §5b). A package that is not
 the root holds its own declaration of such a name under the package's
-internal name, and what its own text means by the name is not yet in
-every place what one file means (requests note, D103).
+internal name, and what its own text means by the name is what one file
+means, by the reading the root's own text is read with (section 7;
+requests note, D103).
 
 A variant named by its label alone, where no type is expected, names a
 variant of a sum type of the package that writes it, or of the prelude
