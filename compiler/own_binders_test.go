@@ -264,6 +264,30 @@ put_back: (): u32 = cmd_decode(cmd_encode(.Put(200))) ? | .Some(c) => (c ? | .Pu
 wide_back: (): u32 = cmd_decode(cmd_encode(.Wide(300))) ? | .Some(c) => (c ? | .Wide(n) => u32_trunc_u64(u64(n)) | _ => 1000) | .None => 2000
 main: (): i32 = put_back() == 200 && wide_back() == 300 ? 42 | 7
 `, []string{"field0", "variant"}},
+		// The record a command carries: the generated text writes its name
+		// as the type of a record literal.
+		{"the record a typed command carries", `import(std)
+import(testing)
+` + ownBinderPlace + `: type = struct { task: u8, ticks: u8 }
+Cmd: type = Admit: u8 | Sleep: ` + ownBinderPlace + ` | Tick
+cmd_generate: (draws: [*]TestChoices, bytes: []u8): Cmd = derive.test_generate
+cmd_encode: (c: Cmd): TestCommand = derive.test_encode
+cmd_decode: (encoded: TestCommand): Option[Cmd] = derive.test_decode
+slept: (): u32 = cmd_decode(cmd_encode(.Sleep(` + ownBinderPlace + ` { task: 3, ticks: 9 }))) ? | .Some(c) => (c ? | .Sleep(s) => u32_trunc_u64(u64(s.task)) * 10 + u32_trunc_u64(u64(s.ticks)) | _ => 1000) | .None => 2000
+main: (): i32 = slept() == 39 ? 42 | 7
+`, []string{"field0", "field1", "variant"}},
+		// The refinement a command carries: the generated text writes its
+		// name as the callee of the construction.
+		{"the refinement a typed command carries", `import(std)
+import(testing)
+` + ownBinderPlace + `: type = u8 where value < u8(100)
+Cmd: type = Put: ` + ownBinderPlace + ` | Tick
+cmd_generate: (draws: [*]TestChoices, bytes: []u8): Cmd = derive.test_generate
+cmd_encode: (c: Cmd): TestCommand = derive.test_encode
+cmd_decode: (encoded: TestCommand): Option[Cmd] = derive.test_decode
+put_back: (): u32 = cmd_decode(cmd_encode(.Put(` + ownBinderPlace + `(42)))) ? | .Some(c) => (c ? | .Put(n) => u32_trunc_u64(u64(n)) | _ => 1000) | .None => 2000
+main: (): i32 = put_back() == 42 ? 42 | 7
+`, []string{"field0", "variant"}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			text := strings.ReplaceAll(row.text, ownBinderPlace, ownBinderOwnName(0))

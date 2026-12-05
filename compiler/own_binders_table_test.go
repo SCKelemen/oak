@@ -41,6 +41,16 @@ import (
 // in the code the compiler generated"), and a type under a parameter's
 // name gave another value in the interpreter.
 //
+// A second kind of row declares nothing new: it takes a declaration of the
+// base that the generated text names (the type a derive is asked for, the
+// record a codec reads, a type of a protocol's payload) and spells it,
+// wherever the base spells it, as a name of the table. The generated text
+// then names a declaration of the program that is spelled like one of its
+// own binders, in a type position, before the dot of a variant, as the
+// type of a record literal or as a callee, and means the declaration. A
+// declaration the base cannot spell another way (a protocol, whose
+// projections are named after it) has no such rows: its twin says so.
+//
 // A base that imports the standard library has two of the six ways and no
 // comparison of its C, because the library's own text, which no generator
 // wrote, is read by spelling too: a type of the program under `dst` is
@@ -50,7 +60,11 @@ import (
 // import's rows (library request D94; road map decision Q74), the same
 // with no generated text in the program, and
 // TestALibrarysOwnTextIsReadBySpelling holds them, so
-// that the day they are repaired these bases take the other ways.
+// that the day they are repaired these bases take the other ways. For
+// the same reason they have none of the second kind of row: those of the
+// typed commands are in
+// TestADeclarationGeneratedTextNamesIsNotTakenForABinder, under the names
+// the library's text does not use.
 var ownBinderBases = []struct {
 	name, text string
 	// binders are names the base's generated text is known to declare: the
@@ -348,7 +362,7 @@ func generatedBinders(root *ast.Program, text string) (own []string, plain map[s
 		if generated := fn.Name.Token.Generated; generated != nil {
 			pkg = generated.Package
 		}
-		if pkg != "" || regexp.MustCompile(`(?m)^(pub )?`+regexp.QuoteMeta(fn.Name.Value)+`(\[[^\]]*\])?:`).MatchString(text) {
+		if pkg != "" || declaredInText(text, fn.Name.Value) {
 			continue
 		}
 		walkSyntax(reflect.ValueOf(fn), func(node any) bool {
@@ -379,6 +393,49 @@ func generatedBinders(root *ast.Program, text string) (own []string, plain map[s
 	return own, plain
 }
 
+// namedByGeneratedText are the declarations of a program's text that the
+// generated functions of its checked tree name: a type or a function the
+// text declares, under whose spelling an identifier stands in a function
+// a generator made for the root package. Where it stands there is the
+// generator's choice: the type of a parameter, the type before the dot of
+// a variant, the type of a record literal, the callee of a call.
+func namedByGeneratedText(root *ast.Program, text string) []string {
+	spelled := map[string]bool{}
+	for _, statement := range root.Statements {
+		fn, isFunction := statement.(*ast.FunctionStatement)
+		if !isFunction || fn.Name == nil {
+			continue
+		}
+		pkg, _ := diagnostic.NodeOrigin(fn)
+		if generated := fn.Name.Token.Generated; generated != nil {
+			pkg = generated.Package
+		}
+		if pkg != "" || declaredInText(text, fn.Name.Value) {
+			continue
+		}
+		walkSyntax(reflect.ValueOf(fn), func(node any) bool {
+			if id, isName := node.(*ast.Identifier); isName {
+				spelled[id.Value] = true
+			}
+			return true
+		})
+	}
+	var named []string
+	for _, declaration := range regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?:`).FindAllStringSubmatch(text, -1) {
+		if name := declaration[1]; spelled[name] && name != "main" {
+			named = append(named, name)
+		}
+	}
+	sort.Strings(named)
+	return named
+}
+
+// declaredInText reports whether a program's text declares name at its top
+// level.
+func declaredInText(text, name string) bool {
+	return regexp.MustCompile(`(?m)^(pub )?` + regexp.QuoteMeta(name) + `(\[[^\]]*\])?:`).MatchString(text)
+}
+
 // holdsWord reports whether text holds name as a word.
 func holdsWord(text, name string) bool {
 	return regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(name) + `($|[^A-Za-z0-9_])`).MatchString(text)
@@ -396,7 +453,7 @@ func TestADeclarationUnderAGeneratedBindersNameIsTheTwins(t *testing.T) {
 	for _, b := range ownBinderBases {
 		bases = append(bases, base{b.name, b.text, b.binders})
 	}
-	rows, generators := 0, map[string]bool{}
+	rows, reading, generators := 0, 0, map[string]bool{}
 	for _, base := range bases {
 		t.Run(base.name, func(t *testing.T) {
 			model, err := New().WithSource("generated.oak", base.text).Check().Get()
@@ -525,9 +582,58 @@ func TestADeclarationUnderAGeneratedBindersNameIsTheTwins(t *testing.T) {
 			if where := differsButForOwnNames(cTokens(namedC), cTokens(twinC), names); where != "" {
 				t.Errorf("the emitted C beside the bindings is not the twin's but for the declarations' names: %s", where)
 			}
+			// The rows whose declaration the generated text reads: each
+			// declaration of the base that a generated function names,
+			// under each name of the table, wherever the base spells it.
+			for _, declared := range namedByGeneratedText(model.Tree.Root, base.text) {
+				spelled := regexp.MustCompile(`(^|[^A-Za-z0-9_])` + regexp.QuoteMeta(declared) + `($|[^A-Za-z0-9_])`)
+				under := func(name string) string {
+					text := base.text
+					for spelled.MatchString(text) {
+						text = spelled.ReplaceAllString(text, "${1}"+name+"${2}")
+					}
+					return text
+				}
+				// The twin says whether the declaration can be renamed at
+				// all: the projections of a protocol are named after it,
+				// and a base that calls them by those names is another
+				// program under any other name.
+				twin, err := New().WithSource("generated.oak", under(ownBinderOwnName(0))).Check().Get()
+				if err != nil || mainInTheInterpreter(twin) != want {
+					continue
+				}
+				twinC, err := New().WithSource("generated.oak", under(ownBinderOwnName(0))).EmitC().Get()
+				if err != nil {
+					t.Errorf("%s under a name of its own: no C is emitted: %v", declared, err)
+					continue
+				}
+				t.Logf("%s, which the generated text names, under each of %d names", declared, len(names))
+				for _, name := range names {
+					reading++
+					named, err := New().WithSource("generated.oak", under(name)).Check().Get()
+					if err != nil {
+						t.Errorf("%s under the name %s, which the generated text has for a binder: refused where it is accepted under a name of its own:\n%s", declared, name, firstLines(err.Error(), 4))
+						continue
+					}
+					if got := mainInTheInterpreter(named); got != want {
+						t.Errorf("%s under the name %s: main gives %s in the interpreter, and %s under a name of its own", declared, name, got, want)
+					}
+					namedC, err := New().WithSource("generated.oak", under(name)).EmitC().Get()
+					if err != nil {
+						t.Errorf("%s under the name %s: no C is emitted: %v", declared, name, err)
+						continue
+					}
+					if where := differsButForOwnNames(cTokens(namedC), cTokens(twinC), []string{name}); where != "" {
+						t.Errorf("%s under the name %s: the emitted C is not the twin's but for the name: %s", declared, name, where)
+					}
+				}
+			}
 		})
 	}
-	t.Logf("%d rows", rows)
+	t.Logf("%d rows whose declaration nothing reads, %d whose declaration the generated text names", rows, reading)
+	if reading < 40 {
+		t.Errorf("the table has %d rows whose declaration the generated text names: the bases show too few", reading)
+	}
 	if rows < 1000 {
 		t.Errorf("the table has %d rows: the bases show too few binders of generated text", rows)
 	}
