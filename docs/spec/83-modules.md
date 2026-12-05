@@ -498,6 +498,62 @@ the intrinsic, and under a program's `c` its `c.UInt32(id)` is the
 library's. The program's declaration is the program's alone; it is never
 refused for what the library wrote, nor in the library's file.
 
+**A declaration of the root under a name the language means.** A
+builtin's name is not reserved (above), so the root may declare a type
+under the name of a builtin type or of a builtin that is called, and a
+value under a builtin type's name. Whether a declaration may take a
+builtin type's name at all is road map decision Q74, and this paragraph
+settles nothing of it. Every text of the program but the root's writes
+such a name for the language's: in a package, a nested module, an
+instance of a generic package and the standard library, `u8(x)` is the
+constructor, `u8_trunc_u32(x)` the conversion and `len(v)` the builtin,
+whatever the root declares; and `u8 { v: true }`, `u8.Left(42)`,
+`u8.u8(300)`, `u8[u16]` and `u8` read as a value name nothing there, as
+where no package declares the name (`OAK-T1002`, `OAK-T1001`,
+`OAK-T1004`). The type checker asks three things of the whole program by
+the spelling alone: whether a callee names a refinement, which it asks
+before any builtin form; what type a record literal, a variant, a
+pattern or an application names; and what value a name is. Under its own
+name the root's declaration answered each of them from every text. A
+refinement of the root under `u8_trunc_u32` took a package's conversion,
+which then converted nothing: 298 came out as 298, in a function that
+gives 42 in every other program. One under `u8` took `u8(7)` in every
+package and in the library: the program stopped at the root's guard, or
+the library's own text was refused. A record of the root under `u8` was
+what `u8 { v: true }` made in a package, a binding of the root under
+`u8` what `u8 + 35` read there, and a parameter `u8: u32` of a package
+was a second declaration of the root's record (`OAK-T1003`).
+
+So the root gives the name up. The declaration takes the internal name
+`0own_<name>` (section 7), and so does every identifier of the root's
+own text that means the declaration: the flat program then holds no
+declaration under the builtin's spelling. What the root's own text means
+by the name is what one file means (`20-types.md` §11.0c). Where a type
+stands, in the bracket of a layout query or of `view_as` and `span_as`,
+and as the type argument of a generic function, the name is the builtin
+type. Called, it is the declaration where that is a refinement, whose
+construction a call is, and the builtin's beside any other declaration.
+The name of a record literal, of a variant's type and of a pattern's
+type, the base of an application, a subscript and the name read as a
+value are the declaration. A type parameter under the name is the
+parameter in its function, and a binder of the root's own text under
+the name is what it was: refused beside a record, a refinement or a
+binding of the name, and the binding of its scope beside any other. A
+diagnostic, the emitted C, an API snapshot and the Lean extraction name
+the declaration as the program does.
+
+Two kinds of name are not given up, because the checker asks its scope
+what a call of one means and the syntax does not say what the answer is
+beside a type: a floating-point intrinsic's and a compiler-known
+library's. A refinement or a record of the root under `abs` still takes
+a package's `abs(x)`, and a type of the root under `c` is still read in
+the library's text, which binds `c`: each is refused in the other
+text's file. A type declared inside a body is no declaration of the
+package and keeps its name (`90-backend.md` §5b). A package that is not
+the root holds its own declaration of such a name under the package's
+internal name, and what its own text means by the name is not yet in
+every place what one file means (requests note, D103).
+
 A variant named by its label alone, where no type is expected, names a
 variant of a sum type of the package that writes it, or of the prelude
 (`30-adts-patterns.md` §2): never of the importing package's, and never of
@@ -1198,7 +1254,8 @@ package members. For each imported package, in dependency order, it renames
 every package-level declaration to its **internal name** and rewrites every
 qualified reference in importers to that name; the root package keeps its
 source names, except a function spelled like a compiler builtin, which takes
-the internal name `0fn_<name>` (section 3.4). The type checker, borrow
+the internal name `0fn_<name>`, and a type or a value under a name the
+language means, which takes `0own_<name>` (section 3.4). The type checker, borrow
 checker, discipline analysis, lowering, and backend never see an import.
 A function or a binding of the root that is spelled like a floating-point
 intrinsic or like a compiler-known library (`c`, `arm64`, `simd`) takes
@@ -1290,10 +1347,14 @@ the backend-owned `_neon_abi` or `_rvv_abi` suffix (`OAK-M0108`). Every
 internal package name contains `__` (`mangle_reserved`), so user code can
 never spell — or capture — an internal name. `0fn_<name>` begins with a
 digit, which no identifier does, and has no `__`, so it is neither a user's
-name nor a package member's; so does `0in<n>_<name>`, the name the checker
-keeps a generic function declared inside a body under, and
-`0spec_<spelling>`, the name it keeps an instance of a generic function
-under where the instance's spelling holds no package's `__`
+name nor a package member's; so does `0own_<name>`, the name a type or a
+value of the root stands under where the program gave it a name the
+language means (section 3.4), which is another spelling than a
+function's because a binder of function type under a called builtin's
+name takes `0fn_<name>` in every package; so does `0in<n>_<name>`, the
+name the checker keeps a generic function declared inside a body under,
+and `0spec_<spelling>`, the name it keeps an instance of a generic
+function under where the instance's spelling holds no package's `__`
 (`20-types.md` §11.2). The suffix reservation likewise
 keeps a source declaration from colliding with the generated native entry of
 a fixed-vector function. These checks run before elaboration introduces any
@@ -1428,6 +1489,27 @@ are not renamed; a user declaration colliding with a bootstrap export is
 rejected as before (`OAK-T1003`, at the declaration's name). Contextual codec forms (`from`, `encode`, `decode`,
 `encoded_size`, `decode_located`) are not bootstrap exports and do not
 reserve ordinary declaration names (`71-codecs.md` §12).
+
+**The library's text names no declaration of the program.** The spliced
+text is a package of its own for the scope of a value (its tokens carry
+the package `std`), and the checker has one table of types for the
+program. A type of the program under the name of a parameter, a local, a
+type parameter or a pattern's binder of a library function was read in
+the library's own text: `value: type = struct { v: Bool }` beside
+`import(std)` was `OAK-T1003` at a parameter of the prelude; a sum type
+under `key` was asked for a variant of the library's (`OAK-T1401`); and
+beside a library package imported by its path, a type under `item`
+passed the first check and was refused by the check of the optimizer's
+rewrite, an internal error of the compiler on a program that is accepted
+with the type under any other name. An identifier of the spliced text
+that is spelled like a type the program declares takes the spelling an
+identifier of a package takes where it is spelled like a member of the
+root (section 7), binders and uses alike. The library declares none of
+those names at its top, since a declaration of the program under a
+library export is `OAK-T1003`, so each is a binder of a library function
+and its uses; a label keeps its spelling. A type of the program under a
+builtin's name has given the name up (section 3.4) and is under no
+spelling the library writes.
 
 **Standard library packages.** The library files are real packages:
 `bytes`, `bitset`, `endian`, `utf8`, `strconv`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
