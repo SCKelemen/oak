@@ -650,11 +650,7 @@ func (r *effectReader) fields(v reflect.Value) {
 			return
 		}
 		if v.CanInterface() {
-			switch v.Interface().(type) {
-			case *ast.IndexAssignmentStatement, *ast.AssignmentStatement, *ast.WhileStatement, *ast.FunctionStatement, *ast.ReturnStatement, *ast.BreakStatement, *ast.DeferStatement, *ast.UnsafeBlock:
-				r.cannotSay("holds a statement that stores or assigns, which the line's guard cannot follow")
-				r.after = append(r.after, r.forget)
-			}
+			r.held(v.Interface())
 		}
 		r.fields(v.Elem())
 	case reflect.Struct:
@@ -667,6 +663,39 @@ func (r *effectReader) fields(v reflect.Value) {
 		for i := 0; i < v.Len(); i++ {
 			r.fields(v.Index(i))
 		}
+	}
+}
+
+// held reads a statement that an expression holds, in a block that is an
+// arm or a value. One that stores or assigns is done when the expression
+// is evaluated, and the guard cannot follow it: what holds it is not
+// said, and neither, from the next statement on, is what it stores into
+// or assigns.
+func (r *effectReader) held(node interface{}) {
+	const cannot = "holds a statement that stores or assigns, which the line's guard cannot follow"
+	switch n := node.(type) {
+	case *ast.IndexAssignmentStatement:
+		r.cannotSay(cannot)
+		if n.Target == nil {
+			return
+		}
+		if shape, isPath := r.shape(n.Target); isPath {
+			r.after = append(r.after, func() { r.parts = append(r.parts, effectPart{shape: shape, unsaid: true}) })
+		} else if root := rootName(n.Target); root == "data" {
+			r.after = append(r.after, r.forget)
+		} else if root != "" {
+			r.after = append(r.after, func() { r.lose(root, effectStoredIn) })
+		}
+	case *ast.AssignmentStatement:
+		r.cannotSay(cannot)
+		if name := nameOf(n.Name); name == "data" {
+			r.after = append(r.after, r.forget)
+		} else if name != "" {
+			r.after = append(r.after, func() { r.lose(name, effectBranch) })
+		}
+	case *ast.WhileStatement, *ast.FunctionStatement, *ast.ReturnStatement, *ast.BreakStatement, *ast.DeferStatement, *ast.UnsafeBlock:
+		r.cannotSay(cannot)
+		r.after = append(r.after, r.forget)
 	}
 }
 
