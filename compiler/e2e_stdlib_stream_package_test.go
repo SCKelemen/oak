@@ -391,7 +391,9 @@ func TestStreamHelpersSpecializeTheirFunctionValues(t *testing.T) {
 	if clones != 7 {
 		t.Fatalf("found %d specialized read_full/write_all clones, want 7", clones)
 	}
-	for _, call := range []string{"p, from(", "p, into("} {
+	// A call through a value is written with its callee in parentheses
+	// (docs/spec/90-backend.md, "C identifier mangling").
+	for _, call := range []string{"p, (from)(", "p, (into)("} {
 		if got := strings.Count(output, call); got != 1 {
 			t.Errorf("emitted C calls through %q %d times, want once (the template)", call, got)
 		}

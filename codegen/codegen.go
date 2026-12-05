@@ -5687,7 +5687,20 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 				cg.output.WriteString(cg.functionSymbol(ident.Value))
 			}
 		} else {
+			// A call through a value: a local, a parameter or a binder that
+			// holds a function, or any other expression that gives one. The
+			// value is written as the program named it, and a header of the
+			// unit may define that name as a function-like macro, which the
+			// C preprocessor invokes wherever a parenthesis follows the name:
+			// `putchar_unlocked( 5 )` wrote a byte to standard output and
+			// never called the function the local held. A parenthesis around
+			// the callee is the form C itself gives for this (C99 7.1.4
+			// paragraph 1): no parenthesis follows the name, so no macro of
+			// any header takes the call
+			// (docs/spec/90-backend.md, "C identifier mangling").
+			cg.output.WriteString("(")
 			cg.emitExpressionFragment(e.Function, tc)
+			cg.output.WriteString(")")
 		}
 		cg.output.WriteString("( ")
 		for i, arg := range e.Arguments {
