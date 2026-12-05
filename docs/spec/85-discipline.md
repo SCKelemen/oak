@@ -215,6 +215,21 @@ to a function's own tail calls, so the two do not disagree about a cycle.
 error, once for each record, when the build has succeeded (a strict
 profile's rejection of the record is one of the build's errors instead).
 
+A build decides on the program with its small helpers expanded into their
+callers (`90-backend.md` §12), and `oak vet` on the program as written.
+The two programs hold the same cycles: a helper calls no function of the
+program and declares none, so no cycle goes through a helper, and an
+expansion moves no function into a cycle or out of one. Until 2026-12-05 a
+helper was copied with the functions its body declared, and a generic
+function among them that reached the helper's caller was a member of a
+cycle the copy changed. A build refused a cycle of tail calls that
+`oak vet` accepts (`OAK-D0101`), since the copy of the generic function
+stood in a function it names and its instance was a function of that body;
+it named other functions than `oak vet` in a cycle both refuse; and, while
+the call of a constrained instance of a body was recorded as a call
+through a value (requests note, D76), it printed no record of a cycle that
+`oak vet` listed and left the calls as calls (requests note, D81).
+
 What each lane does with a tail-only cycle:
 
 | Lane | A lowered cycle | A recorded cycle (`OAK-D0102`) |

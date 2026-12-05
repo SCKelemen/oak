@@ -1288,6 +1288,24 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a build says of what a helper declares what `oak vet` says
+
+A build copies a small helper into its callers and checks the program
+again; `oak vet` reads the program as it is written (`90-backend.md` §12).
+The copy took the functions the helper's body declared with it, and a
+declaration means what it means by the body it stands in, so a build
+printed a code for a program that `oak vet` accepts, or another line than
+`oak vet` for one both refuse (requests note, D81). A helper that declares
+a function keeps its call. No code is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; `OAK-D0101` from `oak build`, `oak build --native` and `oak run` | accepted | A cycle of tail calls of functions of the package through an instance of a generic function, with a constraint or without, that a small helper declares and that calls the helper's caller as its last action, or calls a function of the package that does: "recursion through [h h::g[Has]@5:3] consumes stack frames without a static bound", for a function `g[Has]` that the program declares in `f` (`85-discipline.md` §2). |
+| accepted by `oak vet`; `OAK-I0001` from every build | accepted | A small helper that declares a function, a generic function among them and one that calls nothing included, called by a generic function with a constraint: "the source inliner expanded a call into code that the type checker refuses" with `OAK-T1007` for the caller's specialization, or "the instances of __inl1_l_g have no place in the body that declares it" (`20-types.md` §11.2). |
+| `OAK-D0101` from `oak vet`; `OAK-I0001` from every build | `OAK-D0101` from both | The same helper and caller, where the declared function reaches the caller outside tail position or through a function value, and the cycle is one `oak vet` refuses. |
+| `OAK-D0101` that names other functions in a build than in `oak vet` | one line | A cycle both refuse through a function that a small helper declares: `oak vet` named `[f f::g@4:3 h]`, the functions of the program, and a build `[h h::g@4:3]`, those of the program with `f` copied into `h`. |
+| a record `OAK-D0102` in `oak vet`; no record in a build, and calls in the emitted C | no record, a loop | A cycle of tail calls of equal signatures through an instance of a constrained generic function that a small helper declares, which reaches the helper's caller through a cycle of two functions of the package. The record was the one of the row "a constrained generic function declared in a body" of the section below; a build, with the helper and then its caller copied onward, saw no cycle, and a deep recursion ended the program on a signal at `--opt 0`, natively and under `oak run`. |
+
 ### 2026-12-05: a stage reads a call as the checker bound it
 
 The stages between the checker and the backends, and the interpreter,
