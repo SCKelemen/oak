@@ -35,6 +35,9 @@ var (
 	once        sync.Once
 	runnerPath  string
 	unavailable string
+	// language is the language version the runner's probe said its
+	// framework compiles at, and "" where the probe said none.
+	language string
 )
 
 // Available reports why kernels cannot run on this machine's device, or ""
@@ -90,23 +93,32 @@ func build() {
 		unavailable = fmt.Sprintf("no Metal device: %s", strings.TrimSpace(string(out)))
 		return
 	}
-	if reason := LanguageReason(probedLanguage(string(out))); reason != "" {
-		unavailable = reason
-		return
+	// The tree's own runner always says which language version its
+	// framework compiles at (runner.m.txt), and one that is too old is
+	// refused here. A runner that says none is taken as it is: it is no
+	// runner of this source, and what its device says of a text is its
+	// own answer.
+	if version, said := probedLanguage(string(out)); said {
+		if reason := LanguageReason(version); reason != "" {
+			unavailable = reason
+			return
+		}
+		language = version
 	}
 	runnerPath = binary
 }
 
-// probedLanguage is the language version among the lines of a probe: the
-// runner writes the device's name to standard output and
-// `oak_metal_run: language major.minor` to standard error.
-func probedLanguage(output string) string {
+// probedLanguage is the language version among the lines of a probe, and
+// whether the probe said one: the runner writes the device's name to
+// standard output and `oak_metal_run: language major.minor` to standard
+// error.
+func probedLanguage(output string) (string, bool) {
 	for _, line := range strings.Split(output, "\n") {
-		if version, said := strings.CutPrefix(strings.TrimSpace(line), "oak_metal_run: language "); said {
-			return version
+		if version, said := strings.CutPrefix(strings.TrimSpace(line), "oak_metal_run: language"); said {
+			return strings.TrimSpace(version), true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // LanguageReason says why a system whose Metal framework compiles at the
