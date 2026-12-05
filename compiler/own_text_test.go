@@ -138,6 +138,51 @@ func ownTextRows() []ownTextRow {
 		// alignment keeps the fact, through such a construction too.
 		{"literal-offset-of-an-aligned-window", "u16: type = u32 where value < 70000\n", []string{"u16"},
 			"take: (region: [* align 16]u8): [* align 16]u8 = subslice(region, u16(16), 16)\nrun: (): u32 = 42\n", ""},
+		// A layout query and a reinterpreting cast are calls. The same
+		// spelling without a call is the declaration's, as any index
+		// expression is: the application of a type declared under the
+		// name where a type stands, and the subscript of a value
+		// (ownReading.read). Read as a query's, each was refused in a
+		// package, and under a cast's name, which the root gives up, in
+		// one file too.
+		{"application-of-a-generic-record-under-a-query", "size_of[T]: type = struct { v: T }\n", []string{"size_of"},
+			"run: (): u32 {\n  b: size_of[u32] = size_of { v: 42 }\n  b.v\n}\n", ""},
+		{"application-of-a-generic-sum-under-a-query", "align_of[T]: type =\n  | Some: T\n  | None\n", []string{"align_of"},
+			"pick: (x: u32): align_of[u32] = x > 5 ? .Some(x) | .None\nrun: (): u32 = pick(42) ?\n  | .Some(n) => n\n  | .None => 1\n", ""},
+		{"application-of-a-generic-record-under-a-cast", "view_as[T]: type = struct { v: T }\n", []string{"view_as"},
+			"run: (): u32 {\n  b: view_as[u32] = view_as { v: 42 }\n  b.v\n}\n", ""},
+		{"subscript-of-a-value-under-a-query", "size_of: [3]u32 = [40, 42, 1]\n", []string{"size_of"},
+			"run: (): u32 = size_of[1]\n", ""},
+		// The bracket of that subscript is no query's bracket: a binding
+		// under a builtin type's name is read there, as in any subscript.
+		{"subscript-of-a-value-under-a-query-by-a-binding", "size_of: [3]u32 = [40, 42, 1]\nu8: u32 = 1\n", []string{"size_of", "u8"},
+			"run: (): u32 = size_of[u8]\n", ""},
+		// Called, the name before the bracket is the query's beside a
+		// type of the name.
+		{"query-beside-a-generic-record-under-its-name", "size_of[T]: type = struct { v: T }\n", []string{"size_of"},
+			"run: (): u32 = size_of[u16]() == 2 ? 42 | 1\n", ""},
+		// And it is the query's, or the cast's, beside a value whose
+		// elements are functions, subscripted and then called: one file
+		// reads the query and refuses what stands in its bracket or its
+		// arguments, beside a top-level binding and beside a local.
+		{"call-of-an-element-of-a-value-under-a-query", "f: (x: u32): u32 = x + 2\ng: (x: u32): u32 = x + 1\nsize_of: [2]((u32) -> u32) = [f, g]\n", []string{"f", "g", "size_of"},
+			"run: (): u32 = size_of[1](u32(41))\n", "OAK-T0000"},
+		{"call-of-an-element-of-a-local-under-a-query", "f: (x: u32): u32 = x + 2\ng: (x: u32): u32 = x + 1\n", []string{"f", "g"},
+			"run: (): u32 {\n  offset_of: [2]((u32) -> u32) = [f, g]\n  offset_of[1](u32(41))\n}\n", "OAK-T0000"},
+		{"call-of-an-element-of-a-local-under-a-cast", "f: (x: u32): u32 = x + 2\ng: (x: u32): u32 = x + 1\n", []string{"f", "g"},
+			"run: (): u32 {\n  view_as: [2]((u32) -> u32) = [f, g]\n  view_as[1](u32(41))\n}\n", "OAK-T0000"},
+		// A generic function with a body under a query's name does not
+		// take the call written with a bracket, at a type and at a value:
+		// the query does. Under a cast's name, which a function takes
+		// whole, the function is called.
+		{"generic-function-under-a-query-at-a-type", "size_of[T]: (x: T): T = x\n", []string{"size_of"},
+			"run: (): u32 = size_of[u32](u32(42))\n", "OAK-T0000"},
+		{"generic-function-under-a-query-at-a-value", "align_of[K: u32]: (x: u32): u32 = x + K\n", []string{"align_of"},
+			"run: (): u32 = align_of[3](u32(39))\n", "OAK-T0000"},
+		{"generic-function-under-a-cast-at-a-type", "view_as[T]: (x: T): T = x\n", []string{"view_as"},
+			"run: (): u32 = view_as[u32](u32(42))\n", ""},
+		{"generic-function-under-a-cast-at-a-value", "span_as[K: u32]: (x: u32): u32 = x + K\n", []string{"span_as"},
+			"run: (): u32 = span_as[3](u32(39))\n", ""},
 	}
 }
 
