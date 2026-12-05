@@ -260,7 +260,7 @@ func TestADeclarationUnderABuiltinsNameIsReadAsItsTwin(t *testing.T) {
 		if r.binding != "intrinsic" {
 			exception = stageException(calleebinding.Row{Spelling: calleebinding.Spelling{Name: r.name}}, "declared")
 		}
-		_, r.what = sameStages(r.facts, r.other, exception)
+		r.what, _ = sameStages(r.facts, r.other, exception)
 		r.facts.emitted, r.other.emitted = "", ""
 	})
 	if dump := os.Getenv("OAK_CALLEE_KINDS_DUMP"); dump != "" {
