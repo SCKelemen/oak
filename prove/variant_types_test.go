@@ -245,7 +245,7 @@ func rowsOf(t *testing.T, model *compiler.SemanticModel) []string {
 	}
 	rows := make([]string, len(results))
 	for i, r := range results {
-		rows[i] = fmt.Sprintf("%-9s %s: %s", r.Status, r.Name, r.Detail)
+		rows[i] = fmt.Sprintf("%-9s %s: %s", r.Status, r.Name, ShownText(r.Detail))
 	}
 	return rows
 }

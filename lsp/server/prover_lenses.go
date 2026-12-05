@@ -554,8 +554,10 @@ func formatProtocolLensTitle(ps *proverState, digests packageDigestInfo, props [
 	return fmt.Sprintf("✓ decided (%d properties)", decided)
 }
 
+// shortProofDetail is a row's detail for a lens title, as the program and
+// the chapters spell it (prove.ShownText), cut to a hundred characters.
 func shortProofDetail(detail string) string {
-	detail = strings.TrimSpace(detail)
+	detail = strings.TrimSpace(prove.ShownText(detail))
 	if detail == "" {
 		return ""
 	}
@@ -718,14 +720,14 @@ func proofDiagnostics(results []prove.Result, path, dir string, isFirstOpen bool
 		code := prove.CodeTheoremRefuted
 		message := fmt.Sprintf("theorem %s refuted", r.Name)
 		if r.Detail != "" {
-			message = fmt.Sprintf("theorem %s refuted: %s", r.Name, r.Detail)
+			message = fmt.Sprintf("theorem %s refuted: %s", r.Name, prove.ShownText(r.Detail))
 		}
 		if r.Status == prove.Open {
 			severity = 2
 			code = prove.CodeTheoremOpen
 			message = fmt.Sprintf("theorem %s open", r.Name)
 			if r.Detail != "" {
-				message = fmt.Sprintf("theorem %s open: %s", r.Name, r.Detail)
+				message = fmt.Sprintf("theorem %s open: %s", r.Name, prove.ShownText(r.Detail))
 			}
 		}
 		key := fmt.Sprintf("%d:%d:%s:%s", rng.Start.Line, rng.Start.Character, code, message)

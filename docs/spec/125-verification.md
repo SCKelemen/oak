@@ -120,6 +120,16 @@ paid__step: theorem (s: TurnstileState, d: TurnstileData, step: TurnstileStep) {
 }
 ```
 
+The obligations' binders `s`, `d`, `step` and `buf`, the operands `a`,
+`b` and `c` of a declared law's theorems (§3, `10-syntax.md` §14a), and
+the loop counters of the driver `--witness` writes for such a theorem
+are binders the compiler declares (`83-modules.md` §7). The prover
+writes them under a spelling no program can write, so a declaration of
+the program under one of those names is not met by them, and a theorem
+or an operator under one of them is the one its obligations call. A
+row, the JSON report and a certificate's message name them as written
+here (`counterexample a=0, b=1, c=1`).
+
 The candidate's own row is `decided` when both obligations hold. A failure
 of preservation supplies an input to the generated step theorem. The parent
 stays `open` until exploration establishes closure or replays a reachable

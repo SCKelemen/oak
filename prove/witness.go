@@ -7,9 +7,6 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
-	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/parser"
-	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -90,9 +87,8 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 			driver.WriteString(body)
 		}
 		driver.WriteString("  0\n}\n")
-		p := parser.New(layout.New(scanner.New(driver.String())))
-		program := p.ParseProgram()
-		if errs := p.Errors(); len(errs) != 0 {
+		program, errs := parseGenerated(driver.String())
+		if len(errs) != 0 {
 			return fmt.Errorf("prove: witness driver: %s", strings.Join(errs, "; "))
 		}
 		tree.AppendEntry(entry, program)
@@ -178,12 +174,9 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 	for _, param := range fn.Parameters {
 		typeName, isIdent := param.Type.(*ast.Identifier)
 		if !isIdent || param.Variadic {
-			return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", param.Name.Value, param.Type.String())
+			return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", shownName(param.Name.Value), param.Type.String())
 		}
-		// Source parameter names already coexist with all visible globals.
-		// Use them as rank counters and convert at the call, so the driver
-		// needs no additional value bindings or private counter names.
-		counter := param.Name.Value
+		counter := driverCounter(param)
 		var count int
 		var value string
 		switch typeName.Value {
@@ -200,7 +193,7 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 		default:
 			variants, isEnum := enums[typeName.Value]
 			if !isEnum {
-				return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", counter, typeName.Value)
+				return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", shownName(param.Name.Value), typeName.Value)
 			}
 			count = len(variants)
 			var chain strings.Builder
@@ -225,7 +218,7 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 	}
 	fmt.Fprintf(&out, "%s%s(%s) ? { } | { return i32(%d) }\n", indent, fn.Name.Value, strings.Join(args, ", "), index)
 	for i := len(fn.Parameters) - 1; i >= 0; i-- {
-		counter := fn.Parameters[i].Name.Value
+		counter := driverCounter(fn.Parameters[i])
 		fmt.Fprintf(&out, "%s%s = %s + u32(1)\n", indent, counter, counter)
 		indent = indent[:len(indent)-2]
 		out.WriteString(indent + "}\n")
@@ -234,6 +227,19 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 		out.WriteString(indent + "break\n  }\n")
 	}
 	return out.String(), ""
+}
+
+// driverCounter is the rank counter the driver loops over for a
+// parameter. A theorem's parameters already coexist with every visible
+// global, so the driver counts under their names and converts at the
+// call, and needs no binding or counter name of its own. A binder of
+// generated text (binders.go) is written as the generator writes it, under
+// its placeholder, and the driver is read as generated text.
+func driverCounter(param *ast.FunctionParameter) string {
+	if declared, isBinder := ast.CompilerBinderNamed(param.Name.Value); isBinder {
+		return binder(declared)
+	}
+	return param.Name.Value
 }
 
 // ApplyWitness folds the compiled run into the results: exit is the

@@ -6,9 +6,6 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
-	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/parser"
-	"github.com/SCKelemen/oak/scanner"
 )
 
 // Declared operator laws become theorems (docs/spec/10-syntax.md section
@@ -79,28 +76,44 @@ func lawOperandDecidable(typ ast.Expression, records map[string]*ast.RecordLiter
 
 // lawSource is the theorem text for one function's laws — an operator
 // definition or a plain binary function (docs/spec/10-syntax.md section 14a).
+// Its operands `a`, `b` and `c` are the prover's binders (binder): a
+// global of the program under one of those names, and one a law's element
+// names, is not met by them.
 func lawSource(fn *ast.FunctionStatement) string {
 	name := fn.Name.Value
 	typ := fn.Parameters[0].Type.String()
+	a, b, c := binder("a"), binder("b"), binder("c")
 	var out strings.Builder
 	for _, law := range fn.Laws {
 		switch law.Name {
 		case "associative":
-			fmt.Fprintf(&out, "law_%s_associative: theorem (a: %s, b: %s, c: %s) = %s(%s(a, b), c) == %s(a, %s(b, c))\n", name, typ, typ, typ, name, name, name, name)
+			fmt.Fprintf(&out, "law_%s_associative: theorem (%s: %s, %s: %s, %s: %s) = %s(%s(%s, %s), %s) == %s(%s, %s(%s, %s))\n", name, a, typ, b, typ, c, typ, name, name, a, b, c, name, a, name, b, c)
 		case "commutative":
-			fmt.Fprintf(&out, "law_%s_commutative: theorem (a: %s, b: %s) = %s(a, b) == %s(b, a)\n", name, typ, typ, name, name)
+			fmt.Fprintf(&out, "law_%s_commutative: theorem (%s: %s, %s: %s) = %s(%s, %s) == %s(%s, %s)\n", name, a, typ, b, typ, name, a, b, name, b, a)
 		case "idempotent":
-			fmt.Fprintf(&out, "law_%s_idempotent: theorem (a: %s) = %s(a, a) == a\n", name, typ, name)
+			fmt.Fprintf(&out, "law_%s_idempotent: theorem (%s: %s) = %s(%s, %s) == %s\n", name, a, typ, name, a, a, a)
 		case "identity":
 			if law.Argument == nil {
 				continue
 			}
 			element := law.Argument.String()
-			fmt.Fprintf(&out, "law_%s_identity_left: theorem (a: %s) = %s(%s, a) == a\n", name, typ, name, element)
-			fmt.Fprintf(&out, "law_%s_identity_right: theorem (a: %s) = %s(a, %s) == a\n", name, typ, name, element)
+			fmt.Fprintf(&out, "law_%s_identity_left: theorem (%s: %s) = %s(%s, %s) == %s\n", name, a, typ, name, element, a, a)
+			fmt.Fprintf(&out, "law_%s_identity_right: theorem (%s: %s) = %s(%s, %s) == %s\n", name, a, typ, name, a, element, a)
 		}
 	}
 	return out.String()
+}
+
+// lawProgramText is the program's text that lawSource writes beside its
+// binders: the function's name, the operand type, and each law's element.
+func lawProgramText(fn *ast.FunctionStatement) []string {
+	texts := []string{fn.Name.Value, fn.Parameters[0].Type.String()}
+	for _, law := range fn.Laws {
+		if law.Argument != nil {
+			texts = append(texts, law.Argument.String())
+		}
+	}
+	return texts
 }
 
 // LawObligations is the syntax rewrite that states every declared operator
@@ -117,14 +130,16 @@ func LawObligations(tree *compiler.SyntaxTree) error {
 		if !lawOperandDecidable(fn.Parameters[0].Type, records) {
 			continue
 		}
+		if text, spelled := spelledByProgram(lawProgramText(fn)...); spelled {
+			return fmt.Errorf("prove: law obligations: %s writes the prover's placeholder %s", text, binderPlaceholder)
+		}
 		source.WriteString(lawSource(fn))
 	}
 	if source.Len() == 0 {
 		return nil
 	}
-	p := parser.New(layout.New(scanner.New(source.String())))
-	program := p.ParseProgram()
-	if errs := p.Errors(); len(errs) != 0 {
+	program, errs := parseGenerated(source.String())
+	if len(errs) != 0 {
 		return fmt.Errorf("prove: law obligations: %s", strings.Join(errs, "; "))
 	}
 	return appendGeneratedTheorems(tree, program.Statements)

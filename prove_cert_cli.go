@@ -60,8 +60,8 @@ func applyCertificatePolicy(model *compiler.SemanticModel, results []prove.Resul
 			cert, err := prove.EmitCertificateForResult(model, r, certOpts)
 			if err != nil {
 				results[i].Certified = false
-				fmt.Fprintf(stderr, "oak prove: --require certificate: %s (%s) has no verified certificate: %v\n",
-					r.Name, results[i].EvidenceClass, err)
+				fmt.Fprintf(stderr, "oak prove: --require certificate: %s (%s) has no verified certificate: %s\n",
+					r.Name, results[i].EvidenceClass, shownError(err))
 				failed = true
 				continue
 			}
@@ -75,7 +75,7 @@ func applyCertificatePolicy(model *compiler.SemanticModel, results []prove.Resul
 			verifiedCert, verifiedRes, err := prove.VerifyCertificateJSON(model, raw, verifyOpts)
 			if err != nil || verifiedRes.Status != prove.Decided || !verifiedRes.Certified {
 				results[i].Certified = false
-				fmt.Fprintf(stderr, "oak prove: --require certificate: %s verification failed: %v\n", r.Name, err)
+				fmt.Fprintf(stderr, "oak prove: --require certificate: %s verification failed: %s\n", r.Name, shownError(err))
 				failed = true
 				continue
 			}
@@ -107,4 +107,14 @@ func applyCertificatePolicy(model *compiler.SemanticModel, results []prove.Resul
 		}
 	}
 	return failed
+}
+
+// shownError is an error of the certificate rung as the program and the
+// chapters spell its names (prove.ShownText): the parameters of an
+// obligation by the names its generator has for them.
+func shownError(err error) string {
+	if err == nil {
+		return "<nil>"
+	}
+	return prove.ShownText(err.Error())
 }

@@ -77,14 +77,18 @@ func (r *Result) copyLocationFrom(src Result) {
 }
 
 // VerdictJSON converts a single Result into its structured JSON form,
-// parsing any counterexample bindings when refuted.
+// parsing any counterexample bindings when refuted. The detail and the
+// bindings name what they name as the program and the chapters spell it
+// (ShownText): an obligation's parameters by the names its generator has
+// for them.
 func VerdictJSON(r Result) JSONVerdict {
+	detail := ShownText(r.Detail)
 	v := JSONVerdict{
 		Name:          r.Name,
 		Status:        r.Status,
 		EvidenceClass: ClassifyEvidence(r),
 		Certified:     r.Certified,
-		Detail:        r.Detail,
+		Detail:        detail,
 		File:          r.File,
 		Line:          r.Line,
 		Column:        r.Column,
@@ -97,7 +101,7 @@ func VerdictJSON(r Result) JSONVerdict {
 		Trace:         r.Trace,
 	}
 	if r.Status == Refuted {
-		v.Counterexample = ParseCounterexample(r.Detail)
+		v.Counterexample = ParseCounterexample(detail)
 	}
 	return v
 }

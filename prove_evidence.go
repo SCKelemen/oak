@@ -75,7 +75,7 @@ func sourceEvidenceCommand(path string, o proveOptions, stdout, stderr io.Writer
 			return fail(err)
 		}
 	} else {
-		fmt.Fprintf(stdout, "%-9s %s: %s\n", replayed.Status, replayed.Name, replayed.Detail)
+		fmt.Fprintf(stdout, "%-9s %s: %s\n", replayed.Status, replayed.Name, prove.ShownText(replayed.Detail))
 	}
 	if replayed.Status == prove.Refuted {
 		return 1

@@ -465,7 +465,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		return exit
 	}
 	for _, r := range results {
-		fmt.Fprintf(stdout, "%-9s %s: %s\n", r.Status, r.Name, r.Detail)
+		fmt.Fprintf(stdout, "%-9s %s: %s\n", r.Status, r.Name, prove.ShownText(r.Detail))
 	}
 	fmt.Fprintf(stdout, "oak prove: %s\n", prove.Summary(results))
 	if *leanOut != "" {
