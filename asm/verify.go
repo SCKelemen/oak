@@ -5803,10 +5803,12 @@ type oakLowering struct {
 	exactSignedPowerOfTwo     bool // enabled for current theorem obligations
 	exactUnsignedByteDivision bool
 	checkedTypes              *typechecker.TypeEnvironment
-	spanReader                spanReader
-	primitiveScope            map[string]ast.Expression // exact lexical source types, inference only
-	inferredLocalSeen         bool
-	inferenceBlocked          bool // monotonic: legacy explicit shadow/rebinding occurred
+	// applicationName is the unit's Function.ApplicationName.
+	applicationName   func(ast.Expression) (string, bool)
+	spanReader        spanReader
+	primitiveScope    map[string]ast.Expression // exact lexical source types, inference only
+	inferredLocalSeen bool
+	inferenceBlocked  bool // monotonic: legacy explicit shadow/rebinding occurred
 
 	// expandCallApplications recovers body-level proofs after machine inlining.
 	expandCallApplications bool
@@ -6297,7 +6299,7 @@ func (lo *oakLowering) oakTypeOf(expr ast.Expression) (*oakType, bool) {
 		}
 		// An instantiation (Option[u32]): the specialized declaration under
 		// its mangled name.
-		if name, ok := TypeApplicationName(expr); ok {
+		if name, ok := NamedApplication(lo.applicationName, expr); ok {
 			return lo.namedType(name)
 		}
 	}
@@ -12818,6 +12820,7 @@ func prepareLowering(fn *Function, sig *ast.FunctionStatement, concrete map[stri
 	lowering.records, lowering.adts = fn.Records, fn.ADTs
 	lowering.unitConstructions = true
 	lowering.checkedTypes = fn.CheckedTypes
+	lowering.applicationName = fn.ApplicationName
 	lowering.constants = fn.Constants
 	lowering.globals = fn.Globals
 	lowering.bindRecordSpans(fn, sig)

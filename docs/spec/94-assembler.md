@@ -9185,6 +9185,25 @@ input gives them the bits the refuted obligation chose. A unit whose
 trap depends on bits that are not zero is found by the named input
 alone; the grid and the edges do not vary them.
 
+**The name of an instance at a type the root gave up (2026-12-05).** A
+type the root declares under a name the language means stands in the
+tree under an internal spelling (83-modules.md), and the checker names
+an instance of a generic type at it as the program wrote it (`Pair_len`)
+or, where a builtin type has the name, by a spelling no program can
+write. The lane and its verifier named an instance by joining the
+spellings of the application as the tree writes it, which then named no
+declaration: a function over `Pair[len]`, or over the root's generic
+`u8[u16]`, was left to the C backend where the lane lowered it before.
+Both now ask the checker for the instance's name
+(`TypeChecker.ADTApplicationName`, handed to a unit as
+`asm.Function.ApplicationName`) and join only where the checker does not
+know the application or where there is no checker: a hand-written unit,
+whose join finds no declaration where it is not the checker's name. The
+lane does not lower a function over an instance at the root's type under
+a builtin type's name (`Pair[u8]` beside the root's `u8`): its argument
+is a refinement or a declaration the lane reads as such, and the
+function is left to the C backend.
+
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is
 joined by the lowering (docs/spec/10-syntax.md section 15): each return

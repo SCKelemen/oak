@@ -155,6 +155,9 @@ func (s *realizationSearch) realizeOne(fn *ast.FunctionStatement, current map[st
 		// was parsed here and has no entry in the record, so it is read
 		// from its declarations as before (asm.Function.CheckedTypes).
 		lowered.CheckedTypes = checkedTypesOf(s.tc)
+		if s.tc != nil {
+			lowered.ApplicationName = s.tc.ADTApplicationName
+		}
 		if findings := asm.CheckWithFacts(lowered, &candidate, s.symbols, nil); len(findings) > 0 {
 			continue
 		}

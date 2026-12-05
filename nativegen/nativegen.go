@@ -1307,7 +1307,14 @@ func slotLoc(offset int64) loc { return loc{offset: offset} }
 // tagged union: a name, or an instantiation (Option[u32]) by its mangled
 // name, which the compiler specialized into a monomorphic declaration.
 func (g *generator) recordTypeName(expr ast.Expression) (string, bool) {
-	name, ok := asm.TypeApplicationName(expr)
+	// The checker's name for an application, where the generator has the
+	// checker: the joined spelling is not the instance's name where an
+	// argument is a type the root gave up (asm.Function.ApplicationName).
+	var resolve func(ast.Expression) (string, bool)
+	if g.tc != nil {
+		resolve = g.tc.ADTApplicationName
+	}
+	name, ok := asm.NamedApplication(resolve, expr)
 	if !ok {
 		return "", false
 	}

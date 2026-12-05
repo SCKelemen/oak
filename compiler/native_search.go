@@ -141,6 +141,9 @@ func (d *nativeDriver) Materialize(c *opt.Candidate) error {
 	// The verifier reads operand types from the checker's record of the
 	// program (asm.Function.CheckedTypes).
 	fn.CheckedTypes = checkedTypesOf(d.tc)
+	if d.tc != nil {
+		fn.ApplicationName = d.tc.ADTApplicationName
+	}
 	c.Body = fn
 	if os.Getenv("OAK_NATIVE_DUMP") == "candidates" {
 		// A debugging aid: every candidate body as lowered, before the
