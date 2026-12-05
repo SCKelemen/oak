@@ -3,7 +3,6 @@ package typechecker
 import (
 	"fmt"
 	"reflect"
-	"strconv"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
@@ -186,7 +185,7 @@ func (tc *TypeChecker) RefinementApplicationName(expr ast.Expression) (string, b
 		if !isLiteral {
 			return "", false
 		}
-		atoms = append(atoms, strconv.FormatInt(literal.Value, 10))
+		atoms = append(atoms, ValueArgumentAtom(literal))
 	}
 	mangled, cached := tc.specializationName(Instantiation{ADT: name, Args: atoms})
 	return mangled, cached && set.seen[mangled]
@@ -323,15 +322,23 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 				"refinement %s: argument %s for %s must be an integer literal", name, arg.String(), param.Name.Value)
 			return nil
 		}
+		// The judgment is the one every value argument has
+		// (valueArgumentFits, value_arguments.go): the constant is the
+		// number the program wrote, and `u64` holds 2^64-1. The report is
+		// the refinement's own (docs/spec/20-types.md section 12.1).
 		kind := constParameterKind(param)
-		if literal.Wide || literal.Value < 0 || !tc.literalFitsInType(literal.Value, kind) {
+		constant := valueArgumentOf(literal)
+		if (!constant.Wide && constant.Value < 0) || !tc.valueArgumentFits(constant, kind) {
+			written := literal.String()
+			if written == "" {
+				written = constant.String()
+			}
 			tc.addTypeDiagnostic(node, CodeRefinementShape,
-				fmt.Sprintf("refinement %s: literal %s does not fit in type %s (const parameter %s)", name, literal.String(), kind, param.Name.Value))
+				fmt.Sprintf("refinement %s: literal %s does not fit in type %s (const parameter %s)", name, written, kind, param.Name.Value))
 			return nil
 		}
-		digits := strconv.FormatInt(literal.Value, 10)
-		atoms = append(atoms, digits)
-		bindings[param.Name.Value] = &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: digits}, Value: literal.Value}
+		atoms = append(atoms, constant.String())
+		bindings[param.Name.Value] = constant.Literal()
 	}
 	inst := Instantiation{ADT: name, Args: atoms}
 	mangled, allocated := tc.specializationName(inst)

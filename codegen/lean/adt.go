@@ -137,24 +137,7 @@ func specializeADT(tc *typechecker.TypeChecker, template *ast.ADTType, inst type
 // atom of an array, a view, a span or a function type as that type
 // (typechecker/structural_atoms.go).
 func atomExpression(atom string) ast.Expression {
-	if structural, ok := typechecker.StructuralAtomSyntax(atom); ok {
-		return structural
-	}
-	numeric := atom != ""
-	for i := 0; i < len(atom); i++ {
-		if atom[i] < '0' || atom[i] > '9' {
-			numeric = false
-			break
-		}
-	}
-	if numeric {
-		var value int64
-		for i := 0; i < len(atom); i++ {
-			value = value*10 + int64(atom[i]-'0')
-		}
-		return &ast.IntegerLiteral{Value: value}
-	}
-	return &ast.Identifier{Value: atom}
+	return typechecker.ArgumentAtomSyntax(atom)
 }
 
 // applicationName resolves a type expression that applies a generic ADT
