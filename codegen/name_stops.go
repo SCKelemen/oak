@@ -65,6 +65,31 @@ const nameStopPrelude = `/* names of the program (docs/spec/90-backend.md, "C id
 #define ` + nameStopMacro + `(name) typedef char ` + nameStopPrefix + `##name[ __builtin_strcmp(OAK_NAME_(name), #name) == 0 ? 1 : -1 ]
 `
 
+// headerNameStopMacro is the macro a stop line of a generated header
+// invokes, and headerNameStopPrelude opens those lines
+// (docs/spec/92-ffi.md section 2.6). A header is read under the macros of
+// whoever includes it, so it asks the same question of its fields and
+// payload members, where it is included. Two things differ from a unit's
+// lines. The line declares an array and does not define a type: two
+// headers that share a field name repeat the line in one file, a
+// declaration may be repeated, and Clang under -std=c99 warns of a type
+// defined twice. And a consumer can leave the lines out with one macro,
+// since the consumer's own headers are the consumer's to order.
+const headerNameStopMacro = "OAK_HEADER_NAME_IS_FREE"
+
+const headerNameStopPrelude = `/* names of the Oak program (docs/spec/92-ffi.md section 2.6): the fields and
+   payload members of the types below are written as the program spelled them.
+   A macro of one of those names, defined where this header is included, would
+   rename the member here and not in the object this header describes. Each
+   line below stops a C or C++ compiler that folds its comparison, GCC or
+   Clang, at an array of negative size when its name is such a macro. Include
+   this header before the one that defines the macro, or define
+   OAK_HEADER_NAMES_UNCHECKED before this header to leave the lines out. */
+#if (defined(__clang__) || defined(__GNUC__)) && !defined(OAK_HEADER_NAMES_UNCHECKED)
+#define OAK_HEADER_NAME_(...) #__VA_ARGS__
+#define ` + headerNameStopMacro + `(name) extern char ` + nameStopPrefix + `##name[ __builtin_strcmp(OAK_HEADER_NAME_(name), #name) == 0 ? 1 : -1 ]
+`
+
 // nameWritten remembers that the unit writes spelled, a value name, as
 // the program spelled it.
 func (cg *CodeGenerator) nameWritten(spelled string) {
@@ -79,21 +104,33 @@ func (cg *CodeGenerator) nameWritten(spelled string) {
 // names, so that the text is a function of the program. A unit that wrote
 // none has no lines.
 func (cg *CodeGenerator) nameStops() string {
+	return cg.stopLines(nameStopPrelude, nameStopMacro)
+}
+
+// headerNameStops is nameStops for a generated header: the lines of the
+// fields and payload members its types are written with.
+func (cg *CodeGenerator) headerNameStops() string {
+	return cg.stopLines(headerNameStopPrelude, headerNameStopMacro)
+}
+
+// stopLines writes the names the generator remembered, one invocation of
+// macro for each, between prelude and the end of its guard.
+func (cg *CodeGenerator) stopLines(prelude, macro string) string {
 	if len(cg.writtenNames) == 0 {
 		return ""
 	}
 	names := make([]string, 0, len(cg.writtenNames))
-	size := len(nameStopPrelude) + len("#endif\n\n")
+	size := len(prelude) + len("#endif\n\n")
 	for name := range cg.writtenNames {
 		names = append(names, name)
-		size += len(nameStopMacro) + len(name) + len("();\n")
+		size += len(macro) + len(name) + len("();\n")
 	}
 	sort.Strings(names)
 	var stops strings.Builder
 	stops.Grow(size)
-	stops.WriteString(nameStopPrelude)
+	stops.WriteString(prelude)
 	for _, name := range names {
-		stops.WriteString(nameStopMacro)
+		stops.WriteString(macro)
 		stops.WriteByte('(')
 		stops.WriteString(name)
 		stops.WriteString(");\n")

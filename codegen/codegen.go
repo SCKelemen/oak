@@ -299,6 +299,11 @@ type CodeGenerator struct {
 	// (codegen/name_stops.go).
 	writtenNames map[string]struct{}
 	namesOffset  int
+	// headerPrototypes is set while the prototypes of a header are
+	// written: a parameter of one is spelled under the emitter's form
+	// whatever its name (cVariable), since a header is read under the
+	// macros of whoever includes it.
+	headerPrototypes bool
 }
 
 // localContainer classifies a local binding for element-access lowering.

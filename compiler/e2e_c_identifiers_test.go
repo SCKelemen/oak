@@ -176,13 +176,13 @@ main: (): i32 {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"u32 oak_0_store( u32 x );",
-		"u8 oak_0_add_u8( u8 a, u8 b );",
+		"u32 (oak_0_store)( u32 oak_id_x );",
+		"u8 (oak_0_add_u8)( u8 oak_id_a, u8 oak_id_b );",
 		"typedef struct oak_0_view_u8 {",
 		"u32 oak_id_int;",
 		"u32 time;",
-		"u32 oak_Color_Red( oak_0_Color shade );",
-		"u32 oak_read( oak_0_view_u8 oak_id_register );",
+		"u32 (oak_Color_Red)( oak_0_Color oak_id_shade );",
+		"u32 (oak_read)( oak_0_view_u8 oak_id_register );",
 	} {
 		if !strings.Contains(header, want) {
 			t.Fatalf("header lacks %q:\n%s", want, header)

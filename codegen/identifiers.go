@@ -790,12 +790,23 @@ func libraryGlobals(program *ast.Program) map[string]bool {
 // global from a use of a local here would repeat the checker's scoping.
 // Fields and payload members are not variables and keep cIdent's
 // spelling.
+//
+// A variable written as the program spelled it is remembered for the stop
+// lines of the unit (codegen/name_stops.go). In the prototypes of a
+// generated header no parameter is written so.
 func (cg *CodeGenerator) cVariable(name string) string {
 	if cg.libraryGlobals[name] {
 		return valueEscape + name
 	}
 	spelled, asWritten := valueSpelling(name)
 	if asWritten {
+		if cg.headerPrototypes {
+			// The parameter of a prototype in a generated header: a
+			// name nothing else of the header refers to, which a macro
+			// of the file that includes the header must not reach
+			// (docs/spec/92-ffi.md section 2.6).
+			return valueEscape + spelled
+		}
 		cg.nameWritten(spelled)
 	}
 	return spelled

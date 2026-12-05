@@ -159,7 +159,7 @@ func TestE2ETwoLibrariesLinkIntoOneCProgram(t *testing.T) {
 			t.Fatalf("%s and %s share the include guard %s", other, lib.name, guard[1])
 		}
 		guards[guard[1]] = lib.name
-		for _, want := range []string{fmt.Sprintf("i32 oak_%s_run( i32 a );", lib.name), fmt.Sprintf("Bool oak_%s_say( void );", lib.name)} {
+		for _, want := range []string{fmt.Sprintf("i32 (oak_%s_run)( i32 oak_id_a );", lib.name), fmt.Sprintf("Bool (oak_%s_say)( void );", lib.name)} {
 			if !strings.Contains(header, want) {
 				t.Fatalf("%s: the header lacks %q", lib.name, want)
 			}

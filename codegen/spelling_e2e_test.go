@@ -313,7 +313,7 @@ func TestComposedNamesOutsideASCII(t *testing.T) {
 	if lines := linesOutsideASCII(header); len(lines) != 0 {
 		t.Fatalf("the header holds characters outside ASCII in its C code:\n%s", strings.Join(lines, "\n"))
 	}
-	if want := "u32 oak_fl_U0000e4che( oak_Gr_U0000f6_U0000dfe g );"; !strings.Contains(header, want) {
+	if want := "u32 (oak_fl_U0000e4che)( oak_Gr_U0000f6_U0000dfe oak_id_g );"; !strings.Contains(header, want) {
 		t.Errorf("the header does not declare %q:\n%s", want, header)
 	}
 	if cc, err := exec.LookPath("cc"); err == nil {
