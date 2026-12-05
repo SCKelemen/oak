@@ -1,0 +1,337 @@
+package genericargs
+
+import "strings"
+
+// The rows that are written out one by one: an argument whose spelling
+// the instance holds for something else, two arguments that were one
+// instance, the package's own text spelling its argument, what an
+// argument may not be, and the forms the chapter does not settle.
+
+// written is one such row before it is placed in each importer.
+type writtenRow struct {
+	kind, use string
+	// generic are the generic packages of the row and others its other
+	// packages, by path; im is the importer's text.
+	generic, others map[string]string
+	im              importer
+	// twinOthers and twinIm are the twin's. A row with a code has none.
+	twinOthers map[string]string
+	twinIm     importer
+	code, open string
+	// importers are the importers the row is placed in: the root, a
+	// nested module and a package where it is nil.
+	importers []string
+}
+
+// refinementOf is a refinement of a builtin under a name.
+func refinementOf(name, base, bound string) string {
+	return name + ": type = " + base + " where value > " + bound + "\n"
+}
+
+// pub exports every declaration of a text.
+func pub(text string) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	for i, line := range lines {
+		lines[i] = "pub " + line
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// one is the import of `g` at an argument under the alias inst.
+func one(arg string) string { return "inst := " + imp("g") + "[" + arg + "]" }
+
+// spelledLike is a row whose argument is a type the importer declares
+// under a spelling the generic package holds for something else. types
+// are the importer's declarations; the twin has them in package t.
+func spelledLike(use, params, text, arg, types, call, writtenText string) writtenRow {
+	return writtenRow{
+		kind:       "spelled-like",
+		use:        use,
+		generic:    map[string]string{"g/g.oak": "package g[" + params + "]\n\n" + text},
+		im:         importer{imports: []string{one(arg)}, decls: []string{types}, run: strings.ReplaceAll(call, "%I", "inst")},
+		twinOthers: map[string]string{"t/t.oak": "package t\n\n" + pub(types), "gw/gw.oak": "package gw\n\n" + imp("t") + "\n\n" + writtenText},
+		twinIm:     importer{imports: []string{imp("gw")}, run: strings.ReplaceAll(call, "%I", "gw")},
+	}
+}
+
+func writtenRows() []writtenRow {
+	sized := "pub probe: (): u32 = u32(size_of[T]())\n"
+	made := "pub probe: (): u32 = u32(T(42))\n"
+	wide := refinementOf("T", "u64", "50")
+	narrow := refinementOf("U", "u16", "5")
+	middle := refinementOf("V", "u32", "5")
+	rows := []writtenRow{
+		// Two parameters, and the arguments are types of the importer
+		// under the other parameter's name.
+		spelledLike("another-parameter-swapped-size", "T, U", sized, "U, T", wide+narrow, "%I.probe() + 40", "pub probe: (): u32 = u32(size_of[t.U]())\n"),
+		spelledLike("another-parameter-swapped-value", "T, U", made, "U, T", wide+narrow, "%I.probe()", "pub probe: (): u32 = u32(t.U(42))\n"),
+		// Three parameters, each argument under the next one's name.
+		spelledLike("another-parameter-rotated-size", "T, U, V", sized, "U, V, T", wide+narrow+middle, "%I.probe() + 40", "pub probe: (): u32 = u32(size_of[t.U]())\n"),
+		spelledLike("another-parameter-rotated-value", "T, U, V", made, "U, V, T", wide+narrow+middle, "%I.probe()", "pub probe: (): u32 = u32(t.U(42))\n"),
+		// The first argument is under the second parameter's name, and
+		// the second argument is a builtin.
+		spelledLike("another-parameter-chained-size", "T, U", sized, "U, u8", narrow, "%I.probe() + 40", "pub probe: (): u32 = u32(size_of[t.U]())\n"),
+		// A type of the importer under the name of a value parameter.
+		spelledLike("a-value-parameter", "N: u32, T", "pub probe: (): u32 = u32(size_of[T]()) + N\n", "40, N", refinementOf("N", "u16", "5"), "%I.probe()", "pub probe: (): u32 = u32(size_of[t.N]()) + 40\n"),
+		// A member of the generic package under the argument's name.
+		spelledLike("a-member-of-the-package", "T", "pub Item: type = struct { a: u8 }\n"+sized, "Item", refinementOf("Item", "u16", "5"), "%I.probe() + 40", "pub Item: type = struct { a: u8 }\npub probe: (): u32 = u32(size_of[t.Item]())\n"),
+		// A parameter of a function of the package.
+		spelledLike("a-parameter-of-a-function", "T", "pub probe: (count: u32): u32 = count + u32(size_of[T]())\n", "count", refinementOf("count", "u16", "5"), "%I.probe(u32(40))", "pub probe: (count: u32): u32 = count + u32(size_of[t.count]())\n"),
+		// A local of a function of the package.
+		spelledLike("a-local-of-a-function", "T", "pub probe: (): u32 {\n  count: u32 = 40\n  count + u32(size_of[T]())\n}\n", "count", refinementOf("count", "u16", "5"), "%I.probe()", "pub probe: (): u32 {\n  count: u32 = 40\n  count + u32(size_of[t.count]())\n}\n"),
+		// A type parameter of a generic function of the package.
+		spelledLike("a-type-parameter-of-a-function", "T", "pub probe[X]: (v: X): u32 = u32(size_of[T]())\n", "X", refinementOf("X", "u16", "5"), "%I.probe[u64](u64(1)) + 40", "pub probe[X]: (v: X): u32 = u32(size_of[t.X]())\n"),
+	}
+	// A parameter of the package under a builtin type's name: no
+	// declaration of the importer is in it, so the row is the same in
+	// every importer.
+	rows = append(rows, writtenRow{
+		kind:       "spelled-like",
+		use:        "a-parameter-named-like-a-builtin",
+		generic:    map[string]string{"g/g.oak": "package g[T, u8]\n\n" + sized},
+		im:         importer{imports: []string{one("u8, u16")}, run: "inst.probe() + 41"},
+		twinOthers: map[string]string{"gw/gw.oak": "package gw\n\npub probe: (): u32 = u32(size_of[u8]())\n"},
+		twinIm:     importer{imports: []string{imp("gw")}, run: "gw.probe() + 41"},
+	})
+	// An import alias of the generic package under the argument's name.
+	library := "package lib\n\npub forty: (): u32 = 40\n"
+	rows = append(rows, writtenRow{
+		kind:    "spelled-like",
+		use:     "an-alias-of-the-package",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\n" + imp("lib") + "\n\npub probe: (): u32 = u32(size_of[T]()) + lib.forty()\n"},
+		others:  map[string]string{"lib/lib.oak": library},
+		im:      importer{imports: []string{one("lib")}, decls: []string{refinementOf("lib", "u16", "5")}, run: "inst.probe()"},
+		twinOthers: map[string]string{
+			"lib/lib.oak": library,
+			"t/t.oak":     "package t\n\n" + pub(refinementOf("lib", "u16", "5")),
+			"gw/gw.oak":   "package gw\n\n" + imp("lib") + "\n" + imp("t") + "\n\npub probe: (): u32 = u32(size_of[t.lib]()) + lib.forty()\n",
+		},
+		twinIm: importer{imports: []string{imp("gw")}, run: "gw.probe()"},
+	})
+
+	// Two arguments that had one identity: an application of a generic
+	// type and a type whose name is the application's customary symbol.
+	// In the root that name is Wrap_u8; in another package the internal
+	// name of Wrap_8 is the one that met it.
+	for _, name := range []string{"Wrap_u8", "Wrap_8"} {
+		types := "Wrap[X]: type = struct { v: X }\n" + refinementOf(name, "u64", "5")
+		rows = append(rows, writtenRow{
+			kind:    "one-identity",
+			use:     "an-application-and-" + name,
+			generic: map[string]string{"g/g.oak": "package g[T]\n\n" + sized},
+			im: importer{
+				imports: []string{"first := " + imp("g") + "[Wrap[u8]]", "second := " + imp("g") + "[" + name + "]"},
+				decls:   []string{types},
+				run:     "second.probe() + first.probe() + 33",
+			},
+			twinOthers: map[string]string{
+				"t/t.oak":           "package t\n\n" + pub(types),
+				"gfirst/gfirst.oak": "package gfirst\n\n" + imp("t") + "\n\npub probe: (): u32 = u32(size_of[t.Wrap[u8]]())\n",
+				"gother/gother.oak": "package gother\n\n" + imp("t") + "\n\npub probe: (): u32 = u32(size_of[t." + name + "]())\n",
+			},
+			twinIm: importer{imports: []string{imp("gfirst"), imp("gother")}, run: "gother.probe() + gfirst.probe() + 33"},
+		})
+	}
+	// An array type and a type whose name is the array's atom.
+	arrayTypes := refinementOf("u8_2", "u64", "5")
+	rows = append(rows, writtenRow{
+		kind:    "one-identity",
+		use:     "an-array-and-u8_2",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\n" + sized},
+		im: importer{
+			imports: []string{"first := " + imp("g") + "[[2]u8]", "second := " + imp("g") + "[u8_2]"},
+			decls:   []string{arrayTypes},
+			run:     "second.probe() + first.probe() + 32",
+		},
+		twinOthers: map[string]string{
+			"t/t.oak":           "package t\n\n" + pub(arrayTypes),
+			"gfirst/gfirst.oak": "package gfirst\n\npub probe: (): u32 = u32(size_of[[2]u8]())\n",
+			"gother/gother.oak": "package gother\n\n" + imp("t") + "\n\npub probe: (): u32 = u32(size_of[t.u8_2]())\n",
+		},
+		twinIm: importer{imports: []string{imp("gfirst"), imp("gother")}, run: "gother.probe() + gfirst.probe() + 32"},
+	})
+
+	// The generic package's own text spells a declaration of its
+	// importer, which is its argument: the text names nothing of the
+	// importer (section 3.4), at this argument as at any other.
+	rows = append(rows, writtenRow{
+		kind:    "own-text",
+		use:     "spells-its-argument",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\n" + sized + "pub other: (): u32 = u32(size_of[Ow]())\n"},
+		im:      importer{imports: []string{one("Ow")}, decls: []string{refinementOf("Ow", "u16", "5")}, run: "inst.probe() + inst.other() + 38"},
+		code:    "OAK-T1002",
+	})
+
+	// What an argument may not be (section 6.7; sections 6.1 and 3.4 for
+	// a name of another package).
+	lib := "package t\n\npub Ow: type = u16 where value > 5\nHidden: type = u16 where value > 5\npub helper: (): u32 = 2\npub LIMIT: u32 = 2\n"
+	refused := func(use, arg, code string, imports, decls []string, others map[string]string) writtenRow {
+		return writtenRow{
+			kind:    "no-argument",
+			use:     use,
+			generic: map[string]string{"g/g.oak": "package g[T]\n\n" + sized},
+			others:  others,
+			im:      importer{imports: append(append([]string(nil), imports...), one(arg)), decls: decls, run: "inst.probe() + 40"},
+			code:    code,
+		}
+	}
+	withLib := map[string]string{"t/t.oak": lib}
+	rows = append(rows,
+		refused("a-type-its-package-keeps-private", "t.Hidden", "OAK-M0106", []string{imp("t")}, nil, withLib),
+		refused("a-name-its-package-does-not-declare", "t.Nothing", "OAK-M0105", []string{imp("t")}, nil, withLib),
+		refused("a-function-of-a-package", "t.helper", "OAK-M0302", []string{imp("t")}, nil, withLib),
+		refused("a-constant-of-a-package", "t.LIMIT", "OAK-M0302", []string{imp("t")}, nil, withLib),
+		refused("a-function-of-the-importer", "helper", "OAK-M0302", nil, []string{"helper: (): u32 = 2\n"}, nil),
+		refused("a-constant-of-the-importer", "LIMIT", "OAK-M0302", nil, []string{"LIMIT: u32 = 2\n"}, nil),
+		refused("a-builtin-the-loader-does-not-list", "any", "OAK-M0302", nil, nil, nil),
+	)
+	// A value parameter is held to its kind where the import writes the
+	// argument, as a generic function holds its own (OAK-T1501).
+	rows = append(rows, writtenRow{
+		kind:    "no-argument",
+		use:     "a-value-outside-its-kind",
+		generic: map[string]string{"g/g.oak": "package g[N: u8]\n\npub probe: (): u32 = u32(N)\n"},
+		im:      importer{imports: []string{one("300")}, run: "inst.probe() - u32(258)"},
+		code:    "OAK-T1501",
+	})
+
+	// A builtin type that the loader's list does not hold, beside a
+	// declaration of the importer under its name: the name written where
+	// a type stands is the builtin, so the instance is the one the root
+	// makes today, in every importer.
+	for _, name := range []string{"any", "never"} {
+		beside := []string{refinementOf(name, "u16", "5")}
+		rows = append(rows,
+			writtenRow{
+				kind:    "unlisted-builtin-beside-a-declaration",
+				use:     name + "-size",
+				generic: map[string]string{"g/g.oak": "package g[T]\n\n" + sized},
+				im:      importer{imports: []string{one(name)}, decls: beside, run: "inst.probe() + 40"},
+				code:    "OAK-R0303",
+			},
+			writtenRow{
+				kind:       "unlisted-builtin-beside-a-declaration",
+				use:        name + "-unread",
+				generic:    map[string]string{"g/g.oak": "package g[T]\n\npub probe: (): u32 = 42\n"},
+				im:         importer{imports: []string{one(name)}, decls: beside, run: "inst.probe()"},
+				twinOthers: map[string]string{"gw/gw.oak": "package gw\n\npub probe: (): u32 = 42\n"},
+				twinIm:     importer{imports: []string{imp("gw")}, decls: []string{refinementOf("Own", "u16", "5")}, run: "gw.probe()"},
+			},
+		)
+	}
+
+	// The import of the argument's package is written after the import
+	// that names it: an alias is a name of the package, in every file.
+	rows = append(rows, writtenRow{
+		kind:       "import-order",
+		use:        "the-arguments-package-imported-after",
+		generic:    map[string]string{"g/g.oak": "package g[T]\n\n" + sized},
+		others:     map[string]string{"t/t.oak": typesPackage()},
+		im:         importer{imports: []string{one("t.Ow"), imp("t")}, run: "inst.probe() + 40"},
+		twinOthers: map[string]string{"t/t.oak": typesPackage(), "gw/gw.oak": "package gw\n\n" + imp("t") + "\n\npub probe: (): u32 = u32(size_of[t.Ow]())\n"},
+		twinIm:     importer{imports: []string{imp("gw")}, run: "gw.probe() + 40"},
+	})
+
+	// The abstract type of a sealed import: the instance holds the type
+	// the importer names, which is the fresh one.
+	sealedLib := "package t\n\npub Key: type = struct { v: u16 }\npub make: (v: u16): Key = Key { v: v }\npub read: (k: Key): u16 = k.v\n"
+	sealed := "h: { Key: type, make: (u16) -> Key, read: (Key) -> u16 } = " + imp("t")
+	rows = append(rows, writtenRow{
+		kind:       "sealed",
+		use:        "an-abstract-type-passed-through",
+		generic:    map[string]string{"g/g.oak": "package g[T]\n\npub probe: (x: T): T = x\n"},
+		others:     map[string]string{"t/t.oak": sealedLib},
+		im:         importer{imports: []string{sealed, one("h.Key")}, run: "u32(h.read(inst.probe(h.make(42))))"},
+		twinOthers: map[string]string{"t/t.oak": sealedLib},
+		twinIm:     importer{imports: []string{sealed}, run: "u32(h.read(h.make(42)))"},
+	})
+
+	// A parameter of a function of the package under the name of the
+	// package's value parameter: the function's parameter is its own.
+	rows = append(rows, writtenRow{
+		kind:       "own-binder",
+		use:        "a-parameter-under-the-value-parameters-name",
+		generic:    map[string]string{"g/g.oak": "package g[N: u32]\n\npub pick: (N: u32): u32 = N\npub probe: (): u32 = N\n"},
+		im:         importer{imports: []string{one("3")}, run: "inst.pick(u32(39)) + inst.probe()"},
+		twinOthers: map[string]string{"gw/gw.oak": "package gw\n\npub pick: (N: u32): u32 = N\npub probe: (): u32 = 3\n"},
+		twinIm:     importer{imports: []string{imp("gw")}, run: "gw.pick(u32(39)) + gw.probe()"},
+	})
+
+	// A nested module of a generic package.
+	rows = append(rows, writtenRow{
+		kind:    "nested-in-the-package",
+		use:     "a-module-that-reads-the-parameter",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\nmodule inner {\n  pub probe: (): u32 = u32(size_of[T]())\n}\n\npub probe: (): u32 = inner.probe()\n"},
+		im:      importer{imports: []string{one("u16")}, run: "inst.probe() + 40"},
+		twinOthers: map[string]string{
+			"gw/gw.oak": "package gw\n\nmodule inner {\n  pub probe: (): u32 = u32(size_of[u16]())\n}\n\npub probe: (): u32 = inner.probe()\n",
+		},
+		twinIm: importer{imports: []string{imp("gw")}, run: "gw.probe() + 40"},
+	})
+
+	// A method declared on the parameter: the receiver's type is the
+	// argument, which the instance does not declare (section 6.5).
+	rows = append(rows, writtenRow{
+		kind:    "method-on-the-parameter",
+		use:     "a-type-of-the-importer",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\npub fn (s: T) twice(): u32 = s ? .Left(v) => v + v | .Right(w) => w\npub probe: (x: T): u32 = x.twice()\n"},
+		im:      importer{imports: []string{one("Sum")}, decls: []string{shapes["sum"].decl}, run: "inst.probe(Sum.Left(21))"},
+		code:    "OAK-M0114",
+	})
+
+	// The package's own names under the spelling of its parameter. The
+	// chapter does not say what they mean; a generic function refuses
+	// the same forms as a limit of its copy (OAK-T1007,
+	// docs/spec/20-types.md section 11.2).
+	notSettled := "the chapter does not say what a name the package binds under its parameter's spelling means"
+	rows = append(rows,
+		writtenRow{
+			kind:    "own-binder",
+			use:     "a-local-under-the-parameters-name",
+			generic: map[string]string{"g/g.oak": "package g[T]\n\npub probe: (): u32 {\n  T: u32 = 40\n  T + u32(size_of[u16]())\n}\n"},
+			im:      importer{imports: []string{one("Ow")}, decls: []string{refinementOf("Ow", "u16", "5")}, run: "inst.probe()"},
+			open:    notSettled,
+		},
+		writtenRow{
+			kind:    "own-binder",
+			use:     "a-type-parameter-under-the-parameters-name",
+			generic: map[string]string{"g/g.oak": "package g[T]\n\npub same[T]: (x: T): T = x\npub probe: (): u32 = u32(size_of[T]())\n"},
+			im:      importer{imports: []string{one("Ow")}, decls: []string{refinementOf("Ow", "u16", "5")}, run: "inst.same[u32](u32(40)) + inst.probe()"},
+			open:    notSettled,
+		},
+		writtenRow{
+			kind:    "own-binder",
+			use:     "a-member-under-the-parameters-name",
+			generic: map[string]string{"g/g.oak": "package g[T]\n\nT: type = struct { a: u8 }\npub probe: (): u32 = u32(size_of[T]())\n"},
+			im:      importer{imports: []string{one("Ow")}, decls: []string{refinementOf("Ow", "u16", "5")}, run: "inst.probe() + 40"},
+			open:    notSettled,
+		},
+	)
+	return rows
+}
+
+// written places every written row in its importers.
+func written() []Row {
+	var rows []Row
+	for _, w := range writtenRows() {
+		importers := w.importers
+		if importers == nil {
+			importers = []string{Root, Nested, Package}
+		}
+		for _, where := range importers {
+			files := map[string]string{}
+			for name, text := range w.generic {
+				files[name] = text
+			}
+			for name, text := range w.others {
+				files[name] = text
+			}
+			row := Row{Kind: w.kind, Importer: where, Use: w.use, Files: place(where, w.im, files), Code: w.code, Open: w.open}
+			if w.code == "" && w.open == "" {
+				row.Twin = place(where, w.twinIm, w.twinOthers)
+			}
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
