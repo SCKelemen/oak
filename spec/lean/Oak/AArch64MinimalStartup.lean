@@ -69,16 +69,16 @@ def textBytes : Bytes :=
 MOVZ selects syscall93, then SVC0 reports the request. All initial registers,
 SP and flags are arbitrary; this is independent of caller X30. -/
 theorem startup_request (regs : Registers) (sp : BitVec 64) (nzcv : BitVec 4) :
-    run 5 0x10000 textBytes ⟨regs, 0x10000#64, sp, nzcv⟩ =
+    run 5 0x11000 textBytes ⟨regs, 0x11000#64, sp, nzcv⟩ =
       some (93#64, 42#64) := by simp [run, fetch, step, textBytes, takeWord, writeX, writeW, decodeRet, readX]
 
 /-- Four steps cannot reach the request: the instruction count is checked. -/
 example (regs : Registers) (sp : BitVec 64) (nzcv : BitVec 4) :
-    run 4 0x10000 textBytes ⟨regs, 0x10000#64, sp, nzcv⟩ = none := by simp [run, fetch, step, textBytes, takeWord, writeX, writeW, decodeRet, readX]
+    run 4 0x11000 textBytes ⟨regs, 0x11000#64, sp, nzcv⟩ = none := by simp [run, fetch, step, textBytes, takeWord, writeX, writeW, decodeRet, readX]
 
-example : fetch 0x10000 textBytes 0x10001#64 = none := by decide +kernel
-example : fetch 0x10000 textBytes 0xffff#64 = none := by decide +kernel
-example : fetch 0x10000 textBytes 0x10014#64 = none := by decide +kernel
+example : fetch 0x11000 textBytes 0x11001#64 = none := by decide +kernel
+example : fetch 0x11000 textBytes 0x10fff#64 = none := by decide +kernel
+example : fetch 0x11000 textBytes 0x11014#64 = none := by decide +kernel
 
 /-- Byte representation used by the target-independent ELF parser. -/
 def fileText : Oak.MinimalELF.Bytes :=
@@ -86,25 +86,25 @@ def fileText : Oak.MinimalELF.Bytes :=
 
 def executeLoaded (regs : Registers) (sp : BitVec 64) (nzcv : BitVec 4)
     (bytes : Oak.MinimalELF.Bytes) : Option (BitVec 64 × BitVec 64) :=
-  run 5 0x10000 (bytes.map (fun b => UInt8.ofNat b.toNat))
-    ⟨regs, 0x10000#64, sp, nzcv⟩
+  run 5 0x11000 (bytes.map (fun b => UInt8.ofNat b.toNat))
+    ⟨regs, 0x11000#64, sp, nzcv⟩
 
 /-- Exact code placement alone does not say it is the entrypoint: bind both. -/
 def acceptsImage (image : Oak.MinimalELF.Bytes) : Bool :=
-  Oak.MinimalELF.admittedBytes .arm64 image 0x10000 fileText &&
-    decide ((Oak.MinimalELF.segment image).entry = 0x10000)
+  Oak.MinimalELF.admittedBytes .arm64 image 0x11000 fileText &&
+    decide ((Oak.MinimalELF.segment image).entry = 0x11000)
 
 theorem admitted_startup_request (image : Oak.MinimalELF.Bytes)
     (accepted : acceptsImage image = true)
     (regs : Registers) (sp : BitVec 64) (nzcv : BitVec 4) :
-    (Oak.MinimalELF.segment image).entry = 0x10000 ∧
-    (Oak.MinimalELF.loadBytes image 0x10000 fileText.length).bind
+    (Oak.MinimalELF.segment image).entry = 0x11000 ∧
+    (Oak.MinimalELF.loadBytes image 0x11000 fileText.length).bind
       (executeLoaded regs sp nzcv) = some (93#64, 42#64) := by
-  have h : Oak.MinimalELF.admittedBytes .arm64 image 0x10000 fileText = true ∧
-      (Oak.MinimalELF.segment image).entry = 0x10000 := by
+  have h : Oak.MinimalELF.admittedBytes .arm64 image 0x11000 fileText = true ∧
+      (Oak.MinimalELF.segment image).entry = 0x11000 := by
     simpa [acceptsImage] using accepted
   refine ⟨h.2, Oak.MinimalELF.admitted_execution _ _ h.1 ?_⟩
-  change run 5 0x10000 textBytes ⟨regs, 0x10000#64, sp, nzcv⟩ = _
+  change run 5 0x11000 textBytes ⟨regs, 0x11000#64, sp, nzcv⟩ = _
   exact startup_request regs sp nzcv
 
 end Oak.AArch64MinimalStartup

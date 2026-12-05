@@ -19,7 +19,7 @@ open Oak.NativeBitwiseImage (StrictProfile)
 
 /-- The entry, load range and offsets are decoded from this same strict image. -/
 theorem strict_segment {name image : Bytes} (h : StrictProfile .rv64 name image) :
-    segment image = ⟨65536, 4096, 65536, 64, 64, 5, 4096⟩ := h.2.1.1
+    segment image = ⟨69632, 4096, 69632, 64, 64, 5, 65536⟩ := h.2.1.1
 
 /-- The actual sixteen-byte startup is wholly loaded at this image's e_entry. -/
 theorem strict_startup {name image : Bytes} (h : StrictProfile .rv64 name image) :
@@ -57,7 +57,7 @@ theorem source_entry_binding {source wasm : List UInt8} {arm image : Bytes}
     source = Oak.BitwiseSource.render d ∧ Oak.BitwiseSource.Grammar source d ∧
     ∃ loaded, Oak.BitwiseSourceImageParity.ImageBinding .rv64 (fromUInt8 d.name) image
         (Oak.RiscVFramedBitwise.functionBytes d.op) loaded ∧
-      segment image = ⟨65536, 4096, 65536, 64, 64, 5, 4096⟩ ∧
+      segment image = ⟨69632, 4096, 69632, 64, 64, 5, 65536⟩ ∧
       loaded.address = (segment image).entry + 16 ∧
       admittedBytes .rv64 image (segment image).entry
         (Oak.NativeBitwiseImage.startup .rv64) = true ∧
@@ -81,7 +81,7 @@ theorem entry_preconditions {source wasm : List UInt8} {arm image : Bytes}
     (checked : Oak.BitwiseSourceImageParity.check source wasm arm image = some d)
     (stack_lower : 96 ≤ sp) (stack_upper : sp ≤ 0x02000000)
     (stack_aligned : sp % 16 = 0)
-    (stack_separate : 65600 ≤ sp - 96 ∨ sp ≤ 65536) :
+    (stack_separate : 69696 ≤ sp - 96 ∨ sp ≤ 69632) :
     Oak.BitwiseSource.parse source = some d ∧
     Oak.RiscVFramedBitwise.accepts .rv64 .lp64d [32, 32] 32 d.op
       (Oak.RiscVFramedBitwise.functionBytes d.op) = true ∧
@@ -109,7 +109,7 @@ theorem entry_stack_disjoint {source wasm : List UInt8} {arm image : Bytes}
     {d : Oak.BitwiseSource.Decl} {sp : Nat}
     (checked : Oak.BitwiseSourceImageParity.check source wasm arm image = some d)
     (stack_lower : 96 ≤ sp)
-    (stack_separate : 65600 ≤ sp - 96 ∨ sp ≤ 65536) :
+    (stack_separate : 69696 ≤ sp - 96 ∨ sp ≤ 69632) :
     (∀ i j : Nat, i < 16 → j < 96 → (segment image).entry + i ≠ sp - 96 + j) ∧
     (∀ i j : Nat, i < 36 → j < 96 → (segment image).entry + 16 + i ≠ sp - 96 + j) := by
   obtain ⟨_, _, _, _, _, hs, _⟩ := source_entry_binding checked

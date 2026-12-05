@@ -145,14 +145,15 @@ func TestE2ESelfHostedELF(t *testing.T) {
 				fmt.Fprintf(&s, "    native_write_word(dst, u32(%d), u32(%d))\n", i*4, w)
 			}
 			s.WriteString("  }\n  entry: u32 = 0\n  true ? { dst: [*]u8 = span(&text)\n    scratch: [*]u32 = span(&layout)\n")
-			fmt.Fprintf(&s, "    linked: NativeLinkResult = native_link_objects(dst, scratch, view(&source), view(&objects), view(&names), view(&symbols), view(&plan), u32(%d), u64(65536), u32(0), u32(6))\n", archID)
+			fmt.Fprintf(&s, "    linked: NativeLinkResult = native_link_objects(dst, scratch, view(&source), view(&objects), view(&names), view(&symbols), view(&plan), u32(%d), u64(69632), u32(0), u32(6))\n", archID)
 			fmt.Fprintf(&s, "    assert(linked.status == u32(0) && linked.size == u32(%d))\n    entry = linked.entry\n  }\n", len(words)*4)
 			s.WriteString("  size: u32 = 0\n  true ? { dst: [*]u8 = span(&image)\n")
 			// Every rejection must leave the caller's bytes alone.
 			s.WriteString("    dst[u32(0)] = u8(99)\n")
-			fmt.Fprintf(&s, "    assert(native_elf_image(dst, view(&text), u32(%d), u64(65537), u32(0)) == u32(0))\n", archID)
+			fmt.Fprintf(&s, "    assert(native_elf_image(dst, view(&text), u32(%d), u64(65536), u32(0)) == u32(0))\n", archID)
+			fmt.Fprintf(&s, "    assert(native_elf_image(dst, view(&text), u32(%d), u64(69633), u32(0)) == u32(0))\n", archID)
 			s.WriteString("    assert(dst[u32(0)] == u8(99))\n")
-			fmt.Fprintf(&s, "    size = native_elf_image(dst, view(&text), u32(%d), u64(65536), entry)\n  }\n", archID)
+			fmt.Fprintf(&s, "    size = native_elf_image(dst, view(&text), u32(%d), u64(69632), entry)\n  }\n", archID)
 			fmt.Fprintf(&s, "  assert(size == u32(%d))\n", 4096+len(words)*4)
 			s.WriteString("  i: u32 = 0\n  while i < size { putchar(c.Int(i32_bits_u32(u32(image[i]))))\n    i = i + u32(1) }\n  0\n}\n")
 			stdout, code, abnormal := buildAndRunOutput(t, "selfhost_elf", s.String())
@@ -169,11 +170,11 @@ func TestE2ESelfHostedELF(t *testing.T) {
 			if archID == 2 {
 				machine = elf.EM_RISCV
 			}
-			if file.Type != elf.ET_EXEC || file.Machine != machine || file.Entry != 65536 || len(file.Progs) != 1 {
+			if file.Type != elf.ET_EXEC || file.Machine != machine || file.Entry != 69632 || len(file.Progs) != 1 {
 				t.Fatalf("wrong ELF: %+v", file.FileHeader)
 			}
 			ph := file.Progs[0]
-			if ph.Type != elf.PT_LOAD || ph.Flags != elf.PF_R|elf.PF_X || ph.Off != 4096 || ph.Vaddr != 65536 || ph.Filesz != uint64(len(words)*4) || ph.Memsz != ph.Filesz || ph.Align != 4096 {
+			if ph.Type != elf.PT_LOAD || ph.Flags != elf.PF_R|elf.PF_X || ph.Off != 4096 || ph.Vaddr != 69632 || ph.Filesz != uint64(len(words)*4) || ph.Memsz != ph.Filesz || ph.Align != 65536 {
 				t.Fatalf("wrong load segment: %+v", ph.ProgHeader)
 			}
 			// Bind Oak's linked bytes to the live Go assembler/linker's output.

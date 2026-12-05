@@ -17,7 +17,7 @@ open OakSailImageLoad OakSailImageSource OakSailEntrySource OakSailEntryChecks O
 theorem strict_layout_below {source wasm : List UInt8} {arm image : Bytes}
     {claim : Oak.BitwiseSource.Decl}
     (checked : Oak.BitwiseSourceImageParity.check source wasm arm image = some claim) :
-    ImageLayout image 65536 := by
+    ImageLayout image 69632 := by
   obtain ⟨_, _, _, _, _, hs, _⟩ := Oak.StrictImageEntryContract.source_entry_binding checked
   rw [ImageLayout, hs]
   decide
@@ -25,7 +25,7 @@ theorem strict_layout_below {source wasm : List UInt8} {arm image : Bytes}
 theorem strict_layout_above {source wasm : List UInt8} {arm image : Bytes}
     {claim : Oak.BitwiseSource.Decl}
     (checked : Oak.BitwiseSourceImageParity.check source wasm arm image = some claim) :
-    ImageLayout image 65696 := by
+    ImageLayout image 69792 := by
   obtain ⟨_, _, _, _, _, hs, _⟩ := Oak.StrictImageEntryContract.source_entry_binding checked
   rw [ImageLayout, hs]
   decide

@@ -21,7 +21,7 @@ theorem strict_source_entry_admitted
     (checked : Oak.BitwiseSourceImageParity.check source wasm arm image = some d)
     (stack_lower : 96 ≤ sp) (stack_upper : sp ≤ 0x02000000)
     (stack_aligned : sp % 16 = 0)
-    (stack_separate : 65600 ≤ sp - 96 ∨ sp ≤ 65536) :
+    (stack_separate : 69696 ≤ sp - 96 ∨ sp ≤ 69632) :
     OakSailEntrySource.acceptsEntry source d image sp = true := by
   obtain ⟨parsed, framed, body, prefixFacts, layout⟩ :=
     Oak.StrictImageEntryContract.entry_preconditions checked stack_lower stack_upper
