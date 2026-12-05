@@ -87,7 +87,10 @@ specified conversion/satisfaction rule:
 
 - an exact type flows without conversion;
 - `never <= T` flows in every expected position because no runtime value is
-  produced;
+  produced. A lane writes the expression, and where its value would stand
+  a trap that nothing reaches (`90-backend.md` §5d); the arm of a match
+  that no position types flows the same way into the type the other arms
+  give the match;
 - numeric widening, refinement erasure, record-shape satisfaction, function
   facts, and view/span alignment use their separately specified directional
   rules rather than pretending opaque lattice atoms are ordered;

@@ -1,0 +1,57 @@
+// What a position holds where a value of type `never` stands is
+// recorded by the checker and read by the lane (docs/spec/90-backend.md
+// section 5d), through every pass between them: the argument of a helper
+// the inliner expands, two instances of one generic function, the body of
+// a function literal and of a function declared in a body, an arm the
+// match rules out, the block after a `try`, and an operand of an
+// operator bound to a function. Found after the review: each stopped in
+// the C compiler on a program `oak vet` accepts.
+// finding: library-language-requests-2026-11 D69
+// roadmap: A13
+// probe: fixes/probes/batch10/never-binding-and-try-by-spelling/neverpasses/instance-of-two.record.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+// prove: refuted|open misses
+Pair: type = struct { a: u32, b: u32 }
+
+Expr[X]: type = | Int: u32 => Expr[u32] | Flag: Bool => Expr[Bool]
+
+Result[A, E]: type = | Ok: A | Err: E
+
+stop: (): never = stop()
+
+rd: (v: Pair): u32 effects { } = v.a + v.b
+
+use: (v: Pair): u32 = v.a + v.b
+
+pick[X]: (k: u32, v: X): X = k > 200 ? stop() | v
+
+operator(+) add: (a: Pair, b: Pair): Pair = Pair { a: a.a + b.a, b: a.b + b.b }
+
+half: (n: u32): Result[u32, u32] = n % 2 == 0 ? .Ok(n / 2) | .Err(n)
+
+after: (k: u32): Result[Pair, u32] {
+  q: u32 = try half(k)
+  q > 200 ? stop() | .Ok(Pair { a: q, b: 0 })
+}
+
+f: (e: Expr[u32], k: u32): u32 {
+  inlined: u32 = k > 100 ? use(stop()) | 0
+  small: u8 = pick(k, u8(7))
+  whole: Pair = pick(k, Pair { a: 0, b: 0 })
+  literal := fn(m: u32): Pair { m > 200 ? stop() | Pair { a: 0, b: 0 } }
+  inner: (m: u32): Pair { m > 200 ? stop() | Pair { a: 0, b: 0 } }
+  ruled: Pair = e ? .Int(j) => Pair { a: j, b: 0 } | .Flag(b) => stop()
+  tried: u32 = after(k + k) ? | .Ok(v) => rd(v) | .Err(lost) => 0
+  bound: Pair = k > 100 ? ruled + stop() | ruled + Pair { a: 0, b: 0 }
+  inlined + u32(small) - 7 + rd(whole) + rd(literal(k)) + rd(inner(k)) + tried - rd(bound) + rd(ruled)
+}
+
+gives: theorem () { f(.Int(42), 42) == 42 }
+
+misses: theorem () { f(.Int(42), 42) == 41 }
+
+main: (): i32 = i32(u8_trunc_u32(f(.Int(42), 42)))
