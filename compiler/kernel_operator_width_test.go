@@ -120,7 +120,7 @@ func kernelRows() []kernelRow {
 		if wide == "u128" {
 			continue // a kernel has no u128
 		}
-		converted := fmt.Sprintf("((%s)(c ? n : m))", mslNames[wide])
+		converted := fmt.Sprintf("((%s)($c ? $n : $m))", mslNames[wide])
 		high := minus(greatest(narrow), 5)
 		twice := new(big.Int).Mul(high, two)
 		// The unsigned carrier of the wider type, in which `+ - *` are
@@ -132,7 +132,7 @@ func kernelRows() []kernelRow {
 			add(narrow, wide, kernelRow{body: cond + " + " + cond, n: high, want: twice,
 				either: []string{converted + " + " + converted, carrier + converted + " + " + carrier + converted}})
 			add(narrow, wide, kernelRow{body: cond + " - m", n: big.NewInt(3), m: big.NewInt(5), want: minus(greatest(wide), 1),
-				either: []string{converted + " - m", carrier + converted + " - " + carrier + "m"}})
+				either: []string{converted + " - $m", carrier + converted + " - " + carrier + "$m"}})
 			add(narrow, wide, kernelRow{body: cond + " * " + cond, n: half, want: new(big.Int).Mul(half, half),
 				either: []string{converted + " * " + converted, carrier + converted + " * " + carrier + converted}})
 			add(narrow, wide, kernelRow{body: "-" + cond, n: big.NewInt(6), want: minus(greatest(wide), 5), holds: []string{"0u - " + carrier + converted}})
@@ -140,35 +140,35 @@ func kernelRows() []kernelRow {
 			// blocks is the one that is converted.
 			add(narrow, wide, kernelRow{body: "^(c ? { n } | { m })", n: high, want: new(big.Int).Sub(greatest(wide), high), holds: []string{"~" + converted}})
 			add(narrow, wide, kernelRow{body: "(c ? " + cond + " | m) + m", n: high, want: plus(high, 3),
-				holds: []string{fmt.Sprintf("((%s)(c ? %s : m)) + ", mslNames[wide], converted)}})
+				holds: []string{fmt.Sprintf("((%s)($c ? %s : $m)) + ", mslNames[wide], converted)}})
 			continue
 		}
 		low, top := least(narrow), greatest(narrow)
 		add(narrow, wide, kernelRow{body: "-" + cond, n: low, want: new(big.Int).Neg(low), holds: []string{"0u - " + carrier + converted}})
 		add(narrow, wide, kernelRow{body: cond + " + " + cond, n: high, want: twice, holds: []string{carrier + converted + " + " + carrier + converted}})
-		add(narrow, wide, kernelRow{body: cond + " - m", n: plus(low, 3), m: big.NewInt(10), want: minus(low, 7), holds: []string{carrier + converted + " - " + carrier + "m"}})
+		add(narrow, wide, kernelRow{body: cond + " - m", n: plus(low, 3), m: big.NewInt(10), want: minus(low, 7), holds: []string{carrier + converted + " - " + carrier + "$m"}})
 		add(narrow, wide, kernelRow{body: cond + " * " + cond, n: top, want: new(big.Int).Mul(top, top), holds: []string{carrier + converted + " * " + carrier + converted}})
 	}
 	// The positions, with the complement of a u32 conditional under a u64.
 	n := big.NewInt(4294967290)
 	wideCpl := new(big.Int).Sub(greatest("u64"), n)
-	held := "~((ulong)(c ? n : m))"
+	held := "~((ulong)($c ? $n : $m))"
 	add("u32", "u64", kernelRow{setup: "x: u64 = ^" + cond, body: "x", n: n, want: wideCpl, holds: []string{held}})
-	add("u32", "u64", kernelRow{setup: "x: u64 = w", body: "x", n: n, want: big.NewInt(7), holds: []string{"ulong x = w;"}})
+	add("u32", "u64", kernelRow{setup: "x: u64 = w", body: "x", n: n, want: big.NewInt(7), holds: []string{"ulong $x = $w;"}})
 	add("u32", "u64", kernelRow{helper: "takewide: (v: u64): u64 = v", body: "takewide(^" + cond + ")", n: n, want: wideCpl, holds: []string{held}})
 	add("u32", "u64", kernelRow{helper: "flipwide: (c: Bool, n: u32, m: u32): u64 = ^" + cond, body: "flipwide(c, n, m)", n: n, want: wideCpl, holds: []string{held}})
-	add("u32", "u64", kernelRow{body: "w + ^" + cond, n: n, want: plus(wideCpl, 7), holds: []string{"(w + (ulong)(" + held + "))"}})
-	add("u32", "u64", kernelRow{body: "(w == ^" + cond + " ? 1 | 0)", n: n, w: wideCpl, want: big.NewInt(1), holds: []string{"(w == (ulong)(" + held + "))"}})
+	add("u32", "u64", kernelRow{body: "w + ^" + cond, n: n, want: plus(wideCpl, 7), holds: []string{"($w + (ulong)(" + held + "))"}})
+	add("u32", "u64", kernelRow{body: "(w == ^" + cond + " ? 1 | 0)", n: n, w: wideCpl, want: big.NewInt(1), holds: []string{"($w == (ulong)(" + held + "))"}})
 	// A narrow pair under a conversion that reads the difference as it
 	// stands: Metal promotes two uchar to int, and the float of the int -2
 	// is not the float of the u32 4294967294.
 	add("u8", "u32", kernelRow{result: "f32", body: "f32_round_u32(" + cond + " - m)", n: big.NewInt(3), m: big.NewInt(5), want: minus(greatest("u32"), 1),
-		holds: []string{"((float)(((uint)(c ? n : m)) - m))"}})
+		holds: []string{"((float)(((uint)($c ? $n : $m)) - $m))"}})
 	add("u16", "u64", kernelRow{result: "f32", body: "f32_round_u64(" + cond + " - m)", n: big.NewInt(3), m: big.NewInt(5), want: minus(greatest("u64"), 1),
-		holds: []string{"((float)(((ulong)(c ? n : m)) - m))"}})
+		holds: []string{"((float)(((ulong)($c ? $n : $m)) - $m))"}})
 	// Arms that have the recorded type already: the text is what it was.
-	add("u32", "u64", kernelRow{body: "(c ? w | w) + w", n: n, want: big.NewInt(14), holds: []string{"y[gid] = ((c ? w : w) + w);"}})
-	add("u32", "u64", kernelRow{body: cond + " + m", result: "u32", n: big.NewInt(5), want: big.NewInt(8), holds: []string{"y[gid] = ((c ? n : m) + m);"}})
+	add("u32", "u64", kernelRow{body: "(c ? w | w) + w", n: n, want: big.NewInt(14), holds: []string{"$y[$gid] = (($c ? $w : $w) + $w);"}})
+	add("u32", "u64", kernelRow{body: cond + " + m", result: "u32", n: big.NewInt(5), want: big.NewInt(8), holds: []string{"$y[$gid] = (($c ? $n : $m) + $m);"}})
 	return rows
 }
 
@@ -211,7 +211,7 @@ func kernelRowsProgram(rows []kernelRow) string {
 // helpers before it: everything a row's fragments may stand in.
 func metalBody(t *testing.T, source, name string) string {
 	t.Helper()
-	body := regexp.MustCompile(`(?s)kernel void ` + regexp.QuoteMeta(name) + `\(.*?\n\}\n`).FindString(source)
+	body := regexp.MustCompile(`(?s)` + regexp.QuoteMeta(kernelLine(name)) + `.*?\n\}\n`).FindString(source)
 	if body == "" {
 		t.Fatalf("the emitted Metal has no kernel %s", name)
 	}
@@ -237,11 +237,11 @@ func TestKernelOperandsAreWrittenAtTheirRecordedType(t *testing.T) {
 			text = result.Source
 		}
 		for _, fragment := range r.holds {
-			if !strings.Contains(text, fragment) {
+			if fragment = metalText(fragment); !strings.Contains(text, fragment) {
 				t.Errorf("%s, %s at %s to %s: the Metal does not hold %q, so the row does not hold what it is about:\n%s", r.name, r.body, r.narrow, r.wide, fragment, text)
 			}
 		}
-		if len(r.either) != 0 && !strings.Contains(text, r.either[0]) && !strings.Contains(text, r.either[1]) {
+		if len(r.either) != 0 && !strings.Contains(text, metalText(r.either[0])) && !strings.Contains(text, metalText(r.either[1])) {
 			t.Errorf("%s, %s at %s to %s: the Metal holds neither %q nor %q, so the row does not hold what it is about:\n%s", r.name, r.body, r.narrow, r.wide, r.either[0], r.either[1], text)
 		}
 		if len(r.holds)+len(r.either) == 0 {
@@ -434,16 +434,16 @@ func TestKernelHandsA64BitIndexToItsCheckThroughTheFit(t *testing.T) {
 		t.Fatalf("the Metal emitter refuses the kernels: %v", err)
 	}
 	for kernel, wants := range map[string][]string{
-		"at64":     {"x[oak_check(oak_fit((ulong)i, 1u, oak_fault), x_len, oak_fault)]"},
-		"ati64":    {"x[oak_check(oak_fit((ulong)i, 1u, oak_fault), x_len, oak_fault)]"},
-		"local64":  {"t[oak_check(oak_fit((ulong)i, 1u, oak_fault), 4u, oak_fault)]"},
-		"stored64": {"t[oak_check(oak_fit((ulong)i, 1u, oak_fault), 4u, oak_fault)] = 7u;"},
-		"window64": {"uint w_len = oak_fit((ulong)n, 4u, oak_fault);", "x + oak_subslice(oak_fit((ulong)s, 4u, oak_fault), w_len, x_len, oak_fault);"},
-		"narrow32": {"uint w_len = n;", "x + oak_subslice(s, w_len, x_len, oak_fault);", "x[oak_check(i, x_len, oak_fault)]"},
+		"at64":     {"$x[oak_check(oak_fit((ulong)$i, 1u, oak_fault), $#x, oak_fault)]"},
+		"ati64":    {"$x[oak_check(oak_fit((ulong)$i, 1u, oak_fault), $#x, oak_fault)]"},
+		"local64":  {"$t[oak_check(oak_fit((ulong)$i, 1u, oak_fault), 4u, oak_fault)]"},
+		"stored64": {"$t[oak_check(oak_fit((ulong)$i, 1u, oak_fault), 4u, oak_fault)] = 7u;"},
+		"window64": {"uint $#w = oak_fit((ulong)$n, 4u, oak_fault);", "$x + oak_subslice(oak_fit((ulong)$s, 4u, oak_fault), $#w, $#x, oak_fault);"},
+		"narrow32": {"uint $#w = $n;", "$x + oak_subslice($s, $#w, $#x, oak_fault);", "$x[oak_check($i, $#x, oak_fault)]"},
 	} {
 		body := metalBody(t, result.Source, kernel)
 		for _, want := range wants {
-			if !strings.Contains(body, want) {
+			if want = metalText(want); !strings.Contains(body, want) {
 				t.Errorf("%s: the Metal does not hold %q:\n%s", kernel, want, body)
 			}
 		}

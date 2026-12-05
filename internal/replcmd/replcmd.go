@@ -12,6 +12,7 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/repl"
 )
@@ -52,9 +53,12 @@ func Start(in io.Reader, out, errOut io.Writer) error {
 	signals := make(chan os.Signal, 4)
 	var handled []os.Signal
 	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
-		// A signal the command was started ignoring stays ignored (SIGHUP
-		// under nohup).
-		if !signal.Ignored(sig) {
+		// A signal the command was started ignoring stays ignored (SIGINT
+		// in the background of a shell, SIGHUP under nohup). What it was
+		// started with is asked of the supervisor, which read it before
+		// anything had noted a signal: os/signal reports a signal as
+		// ignored only until then.
+		if !childproc.StartedIgnoring(sig) {
 			handled = append(handled, sig)
 		}
 	}
@@ -62,5 +66,8 @@ func Start(in io.Reader, out, errOut io.Writer) error {
 		signal.Notify(signals, handled...)
 		defer signal.Stop(signals)
 	}
-	return cliapp.Status(repl.Run(repl.Options{In: in, Out: out, Err: errOut, Signals: signals}))
+	// A signal that ends the session ends the process through
+	// internal/childproc, which ends the program the session started
+	// (Lean, for `:lean check`) before it exits.
+	return cliapp.Status(repl.Run(repl.Options{In: in, Out: out, Err: errOut, Signals: signals, Exit: childproc.Exit}))
 }

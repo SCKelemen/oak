@@ -43,15 +43,15 @@ func TestE2EKernelLanes(t *testing.T) {
 	src := result.Source
 	for _, want := range []string{
 		"threadgroup 4",
-		"kernel void scale(uint gid [[threadgroup_position_in_grid]], uint oak_lid [[thread_position_in_threadgroup]]",
-		"uint i = ((gid * 4u) + oak_lid);",
-		"out[i] = (x[i] * 2.0f);",
+		kernelLine("scale") + "uint $gid [[threadgroup_position_in_grid]], uint oak_lid [[thread_position_in_threadgroup]]",
+		"uint $i = (($gid * 4u) + oak_lid);",
+		"$out[$i] = ($x[$i] * 2.0f);",
 	} {
-		if !strings.Contains(src, want) {
+		if want = metalText(want); !strings.Contains(src, want) {
 			t.Fatalf("missing %q in:\n%s", want, src)
 		}
 	}
-	if strings.Contains(src, "if (oak_lid == 0u) { out[") {
+	if strings.Contains(src, metalText("if (oak_lid == 0u) { $out[")) {
 		t.Fatalf("a lane-indexed store is not guarded to one thread:\n%s", src)
 	}
 	if k := kernelNamed(t, result, "scale"); k.Independence != "tile 4" || k.Threadgroup != 4 {
@@ -104,12 +104,12 @@ func TestE2EKernelArenaBarrier(t *testing.T) {
 	}
 	src := result.Source
 	for _, want := range []string{
-		"  threadgroup float tile[4];",
+		"  threadgroup float $tile[4];",
 		"threadgroup_barrier(mem_flags::mem_threadgroup);",
-		"tile[oak_check(oak_lid, 4u, oak_fault)] = x[i];",
-		"out[i] = (tile[oak_check((3u - oak_lid), 4u, oak_fault)] + v);",
+		"$tile[oak_check(oak_lid, 4u, oak_fault)] = $x[$i];",
+		"$out[$i] = ($tile[oak_check((3u - oak_lid), 4u, oak_fault)] + $v);",
 	} {
-		if !strings.Contains(src, want) {
+		if want = metalText(want); !strings.Contains(src, want) {
 			t.Fatalf("missing %q in:\n%s", want, src)
 		}
 	}

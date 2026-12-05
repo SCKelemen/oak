@@ -110,6 +110,37 @@ plant: (f: Forest): Tree = .Fork(f)
 	}
 }
 
+// A field annotated with a builtin type's name stores no declaration,
+// whatever the program declares under the name (docs/spec/20-types.md
+// section 11.0c), so it puts none before the record that has it. Beside
+// `u32: type = First | Second: Tree` the field `n: u32` of Forest was
+// taken to store that sum type, which stores a Tree, which stores the
+// Forest: the order found no declaration to put first, a Tree was checked
+// before the Forest it holds, its payload stayed a name, and a Tree
+// counted as holding no borrow. With the sum type under another name the
+// Forest is first (requests note, D70).
+func TestStoredRecordIsDeclaredFirstBesideATypeUnderABuiltinsName(t *testing.T) {
+	declarations := []string{
+		"Forest: type = struct { trees: []Tree, n: u32 }",
+		"Tree: type = Leaf: u8 | Fork: Forest",
+		"u32: type = First | Second: Tree",
+	}
+	for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+		source := declarations[order[0]] + "\n" + declarations[order[1]] + "\n" + declarations[order[2]] + "\n"
+		tc := checkedWithout(t, source)
+		payload := tc.adtPayloadTypes["Tree"]["Fork"]
+		if forest, isRecord := payload.(*RecordType); !isRecord || forest.Name != "Forest" {
+			t.Errorf("the stored payload of Tree.Fork is %T, want the record Forest, in:\n%s", payload, source)
+		}
+		if !tc.env.ContainsBorrowStorage(&ADTType{Name: "Tree"}) {
+			t.Errorf("a Tree holds no borrow in:\n%s", source)
+		}
+		if paths, complete := tc.env.BorrowPaths(&ADTType{Name: "Tree"}); !complete || len(paths) != 1 || paths[0].Path != "$Fork.trees" {
+			t.Errorf("the borrows of a Tree are %+v (complete %v) in:\n%s", paths, complete, source)
+		}
+	}
+}
+
 // What a declaration stores is declared before it, whatever the order of
 // the source: a payload or a field held by value is the record, not its
 // name, so what the record holds is seen in the type that stores it. With

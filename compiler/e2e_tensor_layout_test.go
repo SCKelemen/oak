@@ -102,7 +102,7 @@ func TestE2EKernelsLayoutTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(result.Source, "kernel void matvec(") || !strings.Contains(result.Source, "w.data view f32 buffer 0,1; w.rows scalar u32 buffer 2; w.cols scalar u32 buffer 3") {
+	if !strings.Contains(result.Source, kernelLine("matvec")) || !strings.Contains(result.Source, "w.data view f32 buffer 0,1; w.rows scalar u32 buffer 2; w.cols scalar u32 buffer 3") {
 		t.Fatalf("the layout record flattens into the kernel's buffers and scalars:\n%s", result.Source)
 	}
 }

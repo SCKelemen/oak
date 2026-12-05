@@ -382,6 +382,15 @@ func (cg *CodeGenerator) heldTypeName(typeExpr ast.Expression) (string, bool) {
 		typeExpr = index.Left
 	}
 	if ident, isIdent := typeExpr.(*ast.Identifier); isIdent {
+		// A name the checker reads as a builtin type holds no declared
+		// type, whatever the program declares under it
+		// (docs/spec/20-types.md section 11.0c). Taken for the
+		// declaration, a field annotated `u32` beside a sum type declared
+		// under that name put the sum type's definition ahead of the
+		// record's: the same definitions in another order.
+		if typechecker.BuiltinType(ident.Value) {
+			return "", false
+		}
 		return ident.Value, true
 	}
 	return "", false

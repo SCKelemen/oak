@@ -1036,11 +1036,39 @@ func (as *AssignmentStatement) String() string {
 
 // Pattern matching expression
 type MatchExpression struct {
+	// Try is set on the match the lowering of a `try` wrote
+	// (compiler/try.go), and says which variants it wrote it with.
+	Try TryMatch `json:"-"`
 	BaseNode
 	Token     token.Token // '?' token
 	Scrutinee Expression
 	Arms      []*MatchArm
 }
+
+// TryMatch is what the lowering of a `try` read from the spelling of the
+// function's result (docs/spec/10-syntax.md section 2d) and wrote into the
+// match that stands for the `try`: `Result[…]` is the pair Ok and Err,
+// `Option[…]` the pair Some and None. The arms of such a match are the
+// lowering's text and not the program's, so the type checker judges the
+// function's result and the operand against the pair before it reads the
+// arms (typechecker/propagation.go), and what it refuses it refuses at
+// the `try`, in terms of the program's types. The zero value marks a
+// match the program wrote.
+type TryMatch struct {
+	// Ok is the variant whose payload the `try` binds, Err the variant it
+	// leaves the function with: empty on a match the program wrote.
+	Ok, Err string
+	// ErrPayload is true when Err carries the error (`Result`) and false
+	// when it carries nothing (`Option`).
+	ErrPayload bool
+	// Rewrap is true for a `try e` that is its block's value: the Ok arm
+	// wraps the payload again, where the other forms hold the rest of the
+	// block.
+	Rewrap bool
+}
+
+// Lowered reports whether the match stands for a `try`.
+func (t TryMatch) Lowered() bool { return t.Ok != "" }
 
 // TryExpression is the propagation form `try e` (docs/spec/10-syntax.md
 // section 2d): in a block whose value is the enclosing function's Result
