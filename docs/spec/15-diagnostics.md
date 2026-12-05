@@ -1288,6 +1288,26 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a derive reads the declaration its request's result names
+
+`derive.compare`, `derive.test_decode` and `derive.format` take a type
+from the result of their request: its `Ordering`, its `Option`, the
+strings library's `TextError` (`83-modules.md` §6.6; requests note, D87).
+Each read the name by its text and none in the scope of the request: the
+`Ordering` was the one whose internal name sorts first among those of
+every package, the `Option` was the name as the root spells it, and the
+`TextError` was any declaration under the name. The name is read from the
+declaration the module pass resolved the identifier to. No code is new and
+none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0202`, `derive.compare requires the signature (a: T, b: T): Ordering, with Ordering: type = Less \| Equal \| Greater in scope`, from `oak vet`, every build, `oak run` and the session | accepted, and built | A request whose result is an `Ordering` of its own package, or one the package imports, beside an `Ordering` of another package whose internal name sorts before it: the root's, the library's, or that of a package whose path sorts first. The root's request over its own `Ordering` or over the library's, beside that of a package whose path begins with a digit. A second request over one type under another `Ordering`. |
+| `OAK-M0202`, `derive.test_decode requires the signature (command: TestCommand): Option[T]` | accepted, and built | A request whose result is an `Option` that a package other than the root declares: its own, or one it imports. |
+| `OAK-M0202`, the same words | `OAK-T1002`, where the name is written | A package that binds nothing under `Option` and writes it as the result of a decoder, beside a root that declares an `Option`: what the package is told beside a root that declares none. |
+| `OAK-T1101`, `function point_format: expected return type Result[u32, TextError], got Result[u32, strings.TextError]`, phase `typecheck` | `OAK-M0202`, `derive.format requires the signature (v: T, dst: [*]u8): Result[u32, TextError] (the strings library's TextError)`, phase `derive`, at the request's name | A request for a formatter whose result names a `TextError` that the program declares, in the root, in a nested module and in a package. |
+| `OAK-M0202`, `derive.format requires the signature …` | `OAK-M0117`, `TextError is not in scope: the imported package strings exports it; write strings.TextError` | A package that imports `strings` under its alias and writes `TextError` alone as the result of a formatter, beside a root that declares a `TextError`: what the package is told beside a root that declares none. |
+
 ### 2026-12-05: a `try` means in a package what it means in one file
 
 The lowering of a `try`, and the reading of a protocol's fallible
@@ -1311,6 +1331,7 @@ imports the type, what it is told as one file.
 | `OAK-M0401` | `OAK-T1004` | A package's function with a type parameter under the name and an argument (`wrap[Result]: (…): Result[u32]`), beside such a root. |
 | `OAK-M0401` | `OAK-M0110`, once, at the `try` | A `try` in a function whose result is a `pub(opaque)` type of another package under the name: the rule of `83-modules.md` §6.2 for the match the `try` stands for. |
 | `OAK-B0112` (`resource argument 1 to "main/m.evict" requires consuming authority, but its resource provenance is not traceable`) | accepted, and built | A fallible transition of a protocol, `Result[Handle[To], Handle[From]]`, over the `Result` of a package that is not the root: the handle an arm of the result binds, given to the next transition. |
+
 ### 2026-12-05: a stage reads a call as the checker bound it
 
 The stages between the checker and the backends, and the interpreter,

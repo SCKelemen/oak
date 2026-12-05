@@ -959,11 +959,27 @@ point_hash: (v: Point): u64 = derive.hash
   lexicographically by field and ADTs by variant index then payload. The core
   prelude declares `Ordering` (`84-cmp.md`), so a program that imports any
   standard library package, or `import(std)`, has it in scope and must not
-  declare its own; a program that imports none declares it.
+  declare its own; a program that imports none declares it. The `Ordering`
+  of a request is the declaration its result names where the request is
+  written (section 3.4): the package's own, one that it imports by name, by
+  opening a package or through an alias (`a.Ordering`), or the library's.
+  The request is held to that declaration, a sum type of the three variants
+  without payloads whose own name is `Ordering`, and the derived function
+  returns it. What another package declares under the name, and how the
+  packages' paths sort, is nothing to the request: a package with an
+  `Ordering` of its own derives under it beside a root, or beside any
+  other package, that declares one too. A package may order one type under
+  two such declarations, by a request for each.
 - `derive.format` requires `(v: T, dst: [*]u8): Result[u32, TextError]`
   (the strings library's `TextError`) and renders `Point { x: -3, y: 42 }`
   or `Line(3)` into the caller's span through the library's text builder —
   bounds-checked writes, no allocation, decimal integers, `true`/`false`.
+  The function returns what the library's builder returns, so the
+  `TextError` its result names must be the library's: that of the text
+  `import(std)` splices, or that of the `strings` package, written through
+  the alias or imported by name. A request whose result names a `TextError`
+  that the program declares is rejected where it is written (`OAK-M0202`),
+  in the root, in a nested module and in a package alike.
 - `derive.reserved_zero` requires `(v: T): Bool` over a record and returns
   whether every field named `reserved` or `reserved_*` is zero — a
   fixed-width integer against its typed zero, a `Bool` as `false`, a fixed
@@ -979,7 +995,11 @@ point_hash: (v: Point): u64 = derive.hash
   derive a test-command sum type's tape generator, `TestCommand` packing, and
   range-checked decoder (`110-testing.md`, "Typed commands"); the type is the
   return type, the parameter, or `Option`'s argument respectively, and they
-  require `import(testing)` (and `import(std)` for `Option`).
+  require `import(testing)` (and `import(std)` for `Option`). The `Option`
+  of a decoder is the declaration its result names where the request is
+  written, as the `Ordering` of a comparison is, and the decoder returns
+  it: the library's, or one that the program declares or imports, in any
+  package.
 - Members may be fixed-width integers, `Bool`, declared records or ADTs, and
   concrete instantiations of generic ones (`Pair[u8]`, `Wrap[u16]`),
   recursively; helpers are generated once per type or instantiation, the
@@ -1015,7 +1035,11 @@ rule sees it as the type's own package, and a distinct position per node, so
 position-keyed records never alias. This is the same mechanism as tag-driven
 codec derivation (`71-codecs.md`), generalized: Haskell's `deriving` and
 Rust's `#[derive]` without a new syntax axis. Generated helper names carry
-the reserved `__`, so they cannot collide with user identifiers. A helper's
+the reserved `__`, so they cannot collide with user identifiers. The helper
+of a comparison and of a decoder writes the declaration its request's
+result names, so a type has one for each such declaration: the first keeps
+the name of the type's helper, and one for a second declaration takes that
+name and a number (`__derive_compare_Point__2`). A helper's
 own parameters and locals (`a`, `b`, `v`, `dst`, `h`, `ok`) are plain
 names, and a helper is a function of the package, where a parameter may
 not be spelled like a declaration in scope (`OAK-T1003`): one that the
