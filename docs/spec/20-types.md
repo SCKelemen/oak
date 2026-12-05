@@ -667,7 +667,10 @@ with and without `int: type = i64` beside it: today it is refused either
 way (`OAK-R0305`, the name has no established placement), and where the
 program declares a type under the name the diagnostic names the
 declaration and says which of the two types of that spelling the position
-is read as.
+is read as. A derived function is written for the builtin as well: the
+type of its request, a member, a payload and an argument of an instance
+are asked of that list before the program's declarations
+(`83-modules.md` §6.6).
 
 The search for a type that holds itself by value (`OAK-T0902`) and the
 order the declarations are checked in read the name so where it is

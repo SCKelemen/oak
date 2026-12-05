@@ -1,0 +1,17 @@
+// A function is derived for a declared record or sum type
+// (docs/spec/83-modules.md section 6.6). A request whose type is written
+// `u8` asks for the builtin u8, whatever the program declares under the
+// name (docs/spec/20-types.md section 11.0c): the checker types the
+// function's parameters so, and the request is refused. Found after the
+// review: the derive took the declaration of the name. Beside a struct
+// without fields declared under `u8` it wrote the equality of that
+// struct for two bytes; `oak vet` accepted, and on every lane 3 was the
+// same as 4.
+// finding: library-language-requests-2026-11 D80
+// roadmap: A13
+// frontend: reject OAK-M0203
+u8: type = struct { }
+
+same: (a: u8, b: u8): Bool = derive.equal
+
+main: (): i32 = (same(3, 3) && !same(3, 4)) ? 42 | 7

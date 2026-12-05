@@ -587,6 +587,11 @@ cases/post-review/d76-self-tail-call-in-a-constrained-function-of-a-body.oak	bui
 cases/post-review/d76-tail-cycle-through-a-constrained-instance-of-a-body.oak	built	42	e3b0c44298
 cases/post-review/d76-view-returned-by-a-constrained-instance-of-a-body.oak	built	42	e3b0c44298
 cases/post-review/d79-an-operator-bound-to-a-function-named-like-a-builtin.oak	built	42	e3b0c44298
+cases/post-review/d80-derived-equality-of-an-instance-of-a-generic-named-u8.oak	built	42	e3b0c44298
+cases/post-review/d80-derived-equality-of-an-instance-over-f32-beside-a-struct-named-f32.oak	refused-oak	-	-
+cases/post-review/d80-derived-equality-of-u8-beside-a-struct-named-u8.oak	refused-oak	-	-
+cases/post-review/d80-derived-equality-over-a-float-member-beside-a-struct-named-f32.oak	refused-oak	-	-
+cases/post-review/d80-reserved-check-beside-a-struct-named-like-a-member.oak	built	42	e3b0c44298
 cases/post-review/d84-element-called-by-a-name-spelled-raw.oak	built	42	e3b0c44298
 cases/post-review/d84-element-of-a-local-under-a-library-types-name.oak	built	42	e3b0c44298
 cases/post-review/d84-element-of-a-parameter-under-a-types-name.oak	built	42	e3b0c44298

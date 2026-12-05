@@ -1317,6 +1317,23 @@ that the built program contradicts, and a session printed that value
 (`92-ffi.md` §2). And `string(s)` beside a value of that name that holds
 a function stops the interpreter, where it called the value: a theorem
 that reaches the call is open, as it is without the value.
+
+### 2026-12-05: a derive reads a builtin type's name as the checker does
+
+A derived function is written from the declaration of a type
+(`83-modules.md` §6.6), and the derive asked the program's declarations
+for the names of its request before it asked whether a name is a builtin
+type's. Where such a name is written alone the checker reads the builtin
+(`20-types.md` §11.0c), so the derive wrote a function over the shape of
+the declaration for values of the builtin (requests note, D80). No code
+is new and none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted, and built: the derived function reads nothing of the value | `OAK-M0203`, as without the declaration | `derive.equal`, `derive.hash`, `derive.compare` or `derive.format` whose request writes a builtin type's name that no derive has a rule for (a float, `u128`, `ptr`, `uptr`, and any builtin as the request's own type) as a member, a payload, an argument of an instance or the type itself, beside a struct without fields declared under the name: beside `f32: type = struct { }`, two records that differ in a member `f32` were equal |
+| a type error in text the compiler generated (`OAK-T0000`, `OAK-T1104` and others), placed at the derive's clause | `OAK-M0203`, as without the declaration | The same request beside a type that is another type, a refinement, a sum type or a struct with a field, declared under the name |
+| `OAK-T1104`, in generated text | accepted | `derive.reserved_zero` over a record with a member of a builtin type, beside a struct declared under that name that has a field named `reserved`: the member has no check of its own |
+
 ### 2026-12-04: a command does not write over what it read
 
 A command wrote the path it was given over a file it had just read: `oak
