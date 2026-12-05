@@ -1,11 +1,14 @@
 package compiler
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/internal/ice"
 )
 
 // ownTextPath is the module every row of the table below is written in.
@@ -183,6 +186,47 @@ func ownTextRows() []ownTextRow {
 			"run: (): u32 = view_as[u32](u32(42))\n", ""},
 		{"generic-function-under-a-cast-at-a-value", "span_as[K: u32]: (x: u32): u32 = x + K\n", []string{"span_as"},
 			"run: (): u32 = span_as[3](u32(39))\n", ""},
+		// A generic refinement under the name of a query or of a cast is
+		// constructed by a call of its application, `size_of[50](42)`,
+		// and what the bracket holds tells that call from the query. The
+		// checker reads the bracket, in the pass that gives an
+		// application of a generic refinement its instance, and the
+		// elaborator leaves the callee its spelling for it
+		// (typechecker/refinement_templates.go, templateOfKeptCallee).
+		// An integer literal for each parameter is the construction,
+		// beside the query and the cast themselves and beside the
+		// application where a type stands.
+		{"construction-of-a-generic-refinement-under-a-query", "size_of[K: u32]: type = u32 where value < K\n", []string{"size_of"},
+			"run: (): u32 {\n  x := size_of[50](42)\n  u32(x)\n}\n", ""},
+		{"construction-of-a-generic-refinement-under-a-cast", "view_as[K: u32]: type = u32 where value < K\n", []string{"view_as"},
+			"run: (): u32 {\n  x := view_as[50](42)\n  u32(x)\n}\n", ""},
+		{"construction-of-a-generic-refinement-of-two-parameters", "offset_of[A: u32, B: u32]: type = u32 where value < A + B\n", []string{"offset_of"},
+			"run: (): u32 {\n  x := offset_of[1, 50](42)\n  u32(x)\n}\n", ""},
+		{"query-beside-the-construction-of-a-generic-refinement", "align_of[K: u32]: type = u32 where value < K\n", []string{"align_of"},
+			"run: (): u32 {\n  x := align_of[50](40)\n  u32(x) + align_of[u16]()\n}\n", ""},
+		{"cast-beside-a-generic-refinement-under-its-name", "span_as[K: u32]: type = u32 where value < K\n", []string{"span_as"},
+			"Row: type = struct { a: u16 }\nrun: (): u32 {\n  rows: [3]Row = [3]Row{ Row { a: 1 }, Row { a: 2 }, Row { a: 4 } }\n  sp: [*]Row = span(&rows)\n  s: [*]u16 = span_as[u16](sp)\n  s[2] == 4 ? 42 | 1\n}\n", ""},
+		{"generic-refinement-under-a-query-where-a-type-stands", "size_of[K: u32]: type = u32 where value < K\n", []string{"size_of"},
+			"get: (x: size_of[50]): u32 = u32(x)\nrun: (): u32 = get(size_of[50](42))\n", ""},
+		// A name in the bracket is left to the checker without a word:
+		// the call is the query's, or the cast's, and refused as that.
+		{"generic-refinement-under-a-query-at-a-named-constant", "size_of[K: u32]: type = u32 where value < K\n", []string{"size_of"},
+			"LIMIT: u32 = 50\nrun: (): u32 {\n  x := size_of[LIMIT](42)\n  u32(x)\n}\n", "OAK-T0000"},
+		{"generic-refinement-under-a-cast-at-a-named-constant", "view_as[K: u32]: type = u32 where value < K\n", []string{"view_as"},
+			"LIMIT: u32 = 50\nrun: (): u32 {\n  x := view_as[LIMIT](42)\n  u32(x)\n}\n", "OAK-T1002"},
+		// Any other expression is refused by the pass in its own words,
+		// and the call is then read as the language's: beside a cast
+		// that is two lines, the refinement's and the cast's.
+		{"generic-refinement-under-a-query-at-a-sum", "align_of[K: u32]: type = u32 where value < K\n", []string{"align_of"},
+			"run: (): u32 {\n  x := align_of[25 + 25](42)\n  u32(x)\n}\n", "OAK-T0602"},
+		{"generic-refinement-under-a-cast-at-a-sum", "span_as[K: u32]: type = u32 where value < K\n", []string{"span_as"},
+			"run: (): u32 {\n  x := span_as[25 + 25](42)\n  u32(x)\n}\n", "OAK-T0602"},
+		// The count of the arguments is the pass's to refuse, with a
+		// name among them and with too few.
+		{"generic-refinement-of-two-parameters-at-a-name", "view_as[A: u32, B: u32]: type = u32 where value < A + B\n", []string{"view_as"},
+			"LIMIT: u32 = 50\nrun: (): u32 {\n  x := view_as[1, LIMIT](42)\n  u32(x)\n}\n", "OAK-T0602"},
+		{"generic-refinement-of-two-parameters-at-one-argument", "offset_of[A: u32, B: u32]: type = u32 where value < A + B\n", []string{"offset_of"},
+			"run: (): u32 {\n  x := offset_of[50](42)\n  u32(x)\n}\n", "OAK-T0602"},
 	}
 }
 
@@ -265,6 +309,37 @@ func ownTextModule(placement string, row ownTextRow) map[string]string {
 	return files
 }
 
+// ownTextCheck checks the module at dir as `oak vet` does and emits its C
+// as a build does: "ok", or every line of the refusal. A row is held to
+// all that one file says of it and not to the first line: where the
+// checker's pass refuses the bracket of a generic refinement and the
+// call is then read as a cast, one file says two things.
+func ownTextCheck(dir string) (verdict string) {
+	outer := ice.Current()
+	defer func() {
+		if value := recover(); value != nil {
+			verdict = "internal: " + strings.Join(strings.Fields(fmt.Sprint(value)), " ")
+			ice.Resume(outer)
+		}
+	}()
+	clean := func(err error) string {
+		var kept []string
+		for _, line := range strings.Split(err.Error(), "\n") {
+			if line = strings.Join(strings.Fields(line), " "); line != "" {
+				kept = append(kept, line)
+			}
+		}
+		return strings.ReplaceAll(strings.Join(kept, " // "), dir+string(filepath.Separator), "")
+	}
+	if _, err := New().WithPackageDir(dir).WithCodegenChecks().SemanticModel().Get(); err != nil {
+		return "refused: " + clean(err)
+	}
+	if _, err := New().WithPackageDir(dir).WithCodegenChecks().EmitC().Get(); err != nil {
+		return "build: " + clean(err)
+	}
+	return "ok"
+}
+
 var (
 	// ownTextPlace is where a diagnostic stands, and ownTextPackage the
 	// package a declaration is named with outside the root.
@@ -279,7 +354,10 @@ var (
 // layout query and of a generic call is a type, a subscript reads the
 // declaration, a call is the builtin's beside a declaration that is not
 // called, the callee of a query is the query's, and a builtin type
-// without a constructor is looked up. The walk that gives a package's
+// without a constructor is looked up. A generic refinement under the
+// name of a query or of a cast is constructed by a call of its
+// application, which the checker tells from the query by what the
+// bracket holds. The walk that gives a package's
 // declarations their internal names read some of these another way than
 // the checker reads one file, so that `size_of[i16]()` beside
 // `i16: u32 = 7` was 4 in a package and 2 in one file.
@@ -314,7 +392,7 @@ func TestAPackagesOwnTextIsReadAsOneFile(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			verdicts[placement] = words(aliasVariantCheck(dir))
+			verdicts[placement] = words(ownTextCheck(dir))
 		}
 		want := verdicts["one-file"]
 		// One file's own reading is held too: the rows are what the
