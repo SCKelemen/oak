@@ -9,6 +9,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
@@ -128,13 +129,13 @@ func declarationPlace(stmt ast.Statement) string {
 	if stmt == nil {
 		return ""
 	}
-	at := diagnostic.NewDiagnosticFromNode(stmt, "compiler", "")
-	if !at.HasPosition() {
+	at := diagnostic.NodeToRange(stmt)
+	if at == (lsp.Range{}) {
 		return ""
 	}
-	place := fmt.Sprintf("%d:%d", at.Range.Start.Line+1, at.Range.Start.Character+1)
-	if at.File != "" {
-		place = at.File + ":" + place
+	place := fmt.Sprintf("%d:%d", at.Start.Line+1, at.Start.Character+1)
+	if _, file := diagnostic.NodeOrigin(stmt); file != "" {
+		place = file + ":" + place
 	}
 	return place
 }
