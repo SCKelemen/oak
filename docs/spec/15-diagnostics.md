@@ -1288,6 +1288,50 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
 
+### 2026-12-05: a derive reads the declaration its request's result names
+
+`derive.compare`, `derive.test_decode` and `derive.format` take a type
+from the result of their request: its `Ordering`, its `Option`, the
+strings library's `TextError` (`83-modules.md` §6.6; requests note, D87).
+Each read the name by its text and none in the scope of the request: the
+`Ordering` was the one whose internal name sorts first among those of
+every package, the `Option` was the name as the root spells it, and the
+`TextError` was any declaration under the name. The name is read from the
+declaration the module pass resolved the identifier to. No code is new and
+none is renumbered.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0202`, `derive.compare requires the signature (a: T, b: T): Ordering, with Ordering: type = Less \| Equal \| Greater in scope`, from `oak vet`, every build, `oak run` and the session | accepted, and built | A request whose result is an `Ordering` of its own package, or one the package imports, beside an `Ordering` of another package whose internal name sorts before it: the root's, the library's, or that of a package whose path sorts first. The root's request over its own `Ordering` or over the library's, beside that of a package whose path begins with a digit. A second request over one type under another `Ordering`. |
+| `OAK-M0202`, `derive.test_decode requires the signature (command: TestCommand): Option[T]` | accepted, and built | A request whose result is an `Option` that a package other than the root declares: its own, or one it imports. |
+| `OAK-M0202`, the same words | `OAK-T1002`, where the name is written | A package that binds nothing under `Option` and writes it as the result of a decoder, beside a root that declares an `Option`: what the package is told beside a root that declares none. |
+| `OAK-T1101`, `function point_format: expected return type Result[u32, TextError], got Result[u32, strings.TextError]`, phase `typecheck` | `OAK-M0202`, `derive.format requires the signature (v: T, dst: [*]u8): Result[u32, TextError] (the strings library's TextError)`, phase `derive`, at the request's name | A request for a formatter whose result names a `TextError` that the program declares, in the root, in a nested module and in a package. |
+| `OAK-M0202`, `derive.format requires the signature …` | `OAK-M0117`, `TextError is not in scope: the imported package strings exports it; write strings.TextError` | A package that imports `strings` under its alias and writes `TextError` alone as the result of a formatter, beside a root that declares a `TextError`: what the package is told beside a root that declares none. |
+
+### 2026-12-05: a `try` means in a package what it means in one file
+
+The lowering of a `try`, and the reading of a protocol's fallible
+transition, read the name at the head of a function's result by the text
+of the identifier, after the module pass had given the members of every
+package but the root their internal names (`10-syntax.md` §2d,
+`112-protocols.md` §5a; requests note, D86). One text had two verdicts by
+the package it stands in, and where the root refused it the other
+packages refused it with another code, in another phase. The name is read
+from the declaration the pass resolved the identifier to. No code is new
+and none is renumbered: every row is a text that is told, in a package
+that is not the root, in a module nested in a file and in a root that
+imports the type, what it is told as one file.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| `OAK-M0401`, `try here does not return from the function: the function's result is written example.com/m.Result[u32, u32] …`, from `oak vet`, every build, `oak run`, both provers and the session | accepted, and built with the value the text has as one file | A `try` in a function whose result is the `Result` or the `Option` of a package that is not the root: the function's own package, a nested module, or a package it imports by name, opens or names through its alias (`held.Result[u32, u32]`). The same package given alone to a command (`oak vet m/`, `oak prove m/`) was accepted. That includes such a package's own `Result` beside its import of the library: the root's is `OAK-T1003` there, before and after, and a package that is not the root is not held to that check (requests note, D86). |
+| `OAK-M0401`, phase `try` | `OAK-M0402`, phase `typecheck`, once, at the `try` | The same where the type under the name cannot propagate (other variants, a third variant, an `Err` that carries nothing, a record, an alias under the name): what the text is told as one file. |
+| `OAK-M0401` | `OAK-T1004`, `OAK-T1101`, where the result is written | The same where the function's result is a type parameter under the name with an argument. |
+| `OAK-M0401`, `… the function's result is written Result[u32, u32], and a try propagates only from a function whose result is written Result[…] or Option[…]` | `OAK-T1002`, where the name is written and at the `try` | A package that binds nothing under `Result` (or `Option`), beside a root that declares a type of the name. Beside a root that declares none it was `OAK-T1002`, as in one file. |
+| `OAK-M0401` | `OAK-T1004` | A package's function with a type parameter under the name and an argument (`wrap[Result]: (…): Result[u32]`), beside such a root. |
+| `OAK-M0401` | `OAK-M0110`, once, at the `try` | A `try` in a function whose result is a `pub(opaque)` type of another package under the name: the rule of `83-modules.md` §6.2 for the match the `try` stands for. |
+| `OAK-B0112` (`resource argument 1 to "main/m.evict" requires consuming authority, but its resource provenance is not traceable`) | accepted, and built | A fallible transition of a protocol, `Result[Handle[To], Handle[From]]`, over the `Result` of a package that is not the root: the handle an arm of the result binds, given to the next transition. |
+
 ### 2026-12-05: a stage reads a call as the checker bound it
 
 The stages between the checker and the backends, and the interpreter,
