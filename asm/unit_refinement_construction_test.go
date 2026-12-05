@@ -71,3 +71,23 @@ func TestVerifyUnitOverARefinementsConstruction(t *testing.T) {
 		}
 	}
 }
+
+// A declaration that reaches the verifier under a primitive's own
+// spelling is still set aside whole: the root's declaration stands under
+// a spelling of its own (ast.GivenUpName), but a tree built by hand, or a
+// declaration no pass renamed, may carry the builtin's, and there a call
+// `u8(n)` cannot be told from the builtin's by its spelling
+// (docs/spec/94-assembler.md §9, "A refinement named like a primitive").
+func TestVerifyKeepsTheGuardForAPrimitivesSpelling(t *testing.T) {
+	const program = "u8: type = u16 where value < 300\n"
+	const decl = "construct: (n: u16) -> u16"
+	for _, unit := range []string{
+		"  bind w0 = n\n  and w0, w0, #255\n  ret",
+		"  bind w0 = n\n  and w0, w0, #0xffff\n  cmp w0, #300\n  b.hs trap\n  ret\ntrap:\n  brk #1",
+	} {
+		v := verifyWithRefinements(t, program, decl, "u8(n)", unit)
+		if v.Kind != VerdictTrusted || !strings.Contains(v.Message, "the refinement u8 shadowing a primitive") {
+			t.Errorf("want the guard's refusal, got %s: %s", v.Kind, v.Message)
+		}
+	}
+}
