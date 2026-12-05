@@ -148,8 +148,8 @@ func PatternedGeneric(args []string) (map[string]string, error) {
 			byDir = map[string]string{}
 			// A module that cannot be read has no generic packages to
 			// leave out: the check of each of its packages says why.
-			if generic, err := compiler.GenericPackages(moduleDir); err == nil {
-				for path, packageDir := range generic {
+			if _, packages, err := compiler.ModulePackages(moduleDir); err == nil {
+				for path, packageDir := range compiler.GenericPackages(packages) {
 					byDir[packageDir] = path
 				}
 			}

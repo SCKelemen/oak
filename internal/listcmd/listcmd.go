@@ -118,11 +118,7 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 	// directory, the module, and the imports its files write. Where the
 	// source does not say its imports it is left out, and a line says so
 	// (docs/spec/115-tooling.md section 1, "Generic packages").
-	generic, err := compiler.GenericPackages(dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "oak list: %v\n", err)
-		return 1
-	}
+	generic := compiler.GenericPackages(packages)
 	seen := map[string]bool{}
 	var out []listedPackage
 	paths := make([]string, 0, len(packages))

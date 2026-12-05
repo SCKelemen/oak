@@ -8,6 +8,7 @@ package compiler
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -72,9 +73,9 @@ func ModulePackages(moduleDir string) (modules.Manifest, map[string]string, erro
 	return manifest, packages, nil
 }
 
-// GenericPackages lists the generic packages of the module rooted at
-// moduleDir, each import path with its directory as ModulePackages gives
-// it: the packages whose package clause declares parameters
+// GenericPackages returns the generic packages among the packages of a
+// module, import path to directory as ModulePackages lists them: the
+// packages whose package clause declares parameters
 // (docs/spec/83-modules.md section 6.7). A generic package is a template
 // that an import instantiates with arguments, and it cannot be the root of
 // a build (OAK-M0305). A command that builds every package of a module as a
@@ -84,21 +85,11 @@ func ModulePackages(moduleDir string) (modules.Manifest, map[string]string, erro
 // The answer is read from the source and builds nothing: the first
 // statement of one of the directory's files is a package clause with
 // parameters, which is what the loader asks before it refuses the package
-// as a root. A directory with a file the parser refuses is not listed: that
-// package is built as any other and is refused with its syntax errors, so
-// what a command says of a package that does not parse is what it said
+// as a root. A directory with a file the parser refuses is not among them:
+// that package is built as any other and is refused with its syntax errors,
+// so what a command says of a package that does not parse is what it said
 // before a generic package was left out.
-func GenericPackages(moduleDir string) (map[string]string, error) {
-	_, packages, err := ModulePackages(moduleDir)
-	if err != nil {
-		return nil, err
-	}
-	return genericAmong(packages), nil
-}
-
-// genericAmong returns the generic packages among the packages of a module
-// (GenericPackages), for a caller that has the module's packages already.
-func genericAmong(packages map[string]string) map[string]string {
+func GenericPackages(packages map[string]string) map[string]string {
 	generic := map[string]string{}
 	for path, dir := range packages {
 		if genericPackageDir(dir) {
@@ -110,35 +101,36 @@ func genericAmong(packages map[string]string) map[string]string {
 
 // genericPackageDir reports whether the package in dir is generic. The
 // files are those a build of the package reads: .oak files that are neither
-// hidden nor test files (moduleLoader.loadPackageInstance). Most packages
-// are settled by the first tokens of each file; a directory with a clause
-// that opens a parameter list is parsed, so that the answer is the
-// parser's.
+// hidden nor test files. Nearly every package is settled by the beginning
+// of each of its files, which is all that is read of them; a directory
+// with a clause that opens a parameter list is read whole and parsed, so
+// that the answer is the parser's.
 func genericPackageDir(dir string) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false
 	}
-	var texts []string
+	var files []string
 	candidate := false
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".oak") || strings.HasPrefix(name, ".") || strings.HasSuffix(name, "_test.oak") {
 			continue
 		}
-		text, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return false
-		}
-		texts = append(texts, string(text))
-		candidate = candidate || clauseOpensParameters(string(text))
+		file := filepath.Join(dir, name)
+		files = append(files, file)
+		candidate = candidate || fileOpensParameters(file)
 	}
 	if !candidate {
 		return false
 	}
 	generic := false
-	for _, text := range texts {
-		p := parser.New(layout.New(scanner.New(text)))
+	for _, file := range files {
+		text, err := os.ReadFile(file)
+		if err != nil {
+			return false
+		}
+		p := parser.New(layout.New(scanner.New(string(text))))
 		root := p.ParseProgram()
 		p.RejectTopLevelStatements(root)
 		if root == nil || len(p.Errors()) != 0 {
@@ -152,6 +144,57 @@ func genericPackageDir(dir string) bool {
 		}
 	}
 	return generic
+}
+
+// clauseHead is how much of a file is read to see how it begins: room for
+// the comments that stand before a package clause. A file that is not
+// settled within it is read whole.
+const clauseHead = 4096
+
+// fileOpensParameters reports whether the file begins, after its comments,
+// with `package name [`: the only beginning of a file whose first statement
+// can be a package clause with parameters.
+func fileOpensParameters(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	head := make([]byte, clauseHead)
+	n, err := io.ReadFull(file, head)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return false
+	}
+	if opens, settled := clauseOpensParameters(string(head[:n]), err != nil); settled {
+		return opens
+	}
+	rest, err := io.ReadAll(file)
+	if err != nil {
+		return false
+	}
+	opens, _ := clauseOpensParameters(string(head[:n])+string(rest), true)
+	return opens
+}
+
+// clauseOpensParameters reports whether a source text begins, after its
+// comments, with `package name [`. When the text is only the head of a
+// file and ends before the answer does, it is not settled: a token that
+// ends where the head ends may go on in the file.
+func clauseOpensParameters(text string, whole bool) (opens, settled bool) {
+	tokens := scanner.New(text)
+	for _, want := range [...]token.TokenKind{token.PACKAGE, token.IDENT, token.LBRACK} {
+		tok := tokens.NextToken()
+		for tok.TokenKind == token.TRIVIA || tok.TokenKind == token.COMMENT || tok.TokenKind == token.SEMI {
+			tok = tokens.NextToken()
+		}
+		if !whole && tok.ByteEnd >= len(text) {
+			return false, false
+		}
+		if tok.TokenKind != want {
+			return false, true
+		}
+	}
+	return true, true
 }
 
 // GenericPackageImports returns the packages that the generic package in
@@ -204,22 +247,6 @@ func GenericPackageImports(dir string) ([]string, bool) {
 	return paths, true
 }
 
-// clauseOpensParameters reports whether a source text begins, after its
-// comments, with `package name [`: the only beginning of a file whose
-// first statement can be a package clause with parameters.
-func clauseOpensParameters(text string) bool {
-	tokens := scanner.New(text)
-	next := func() token.TokenKind {
-		for {
-			kind := tokens.NextToken().TokenKind
-			if kind != token.TRIVIA && kind != token.COMMENT && kind != token.SEMI {
-				return kind
-			}
-		}
-	}
-	return next() == token.PACKAGE && next() == token.IDENT && next() == token.LBRACK
-}
-
 // ModuleAPISnapshot snapshots every package of a module at the given
 // version. Each package is built as a root package, so its declarations keep
 // their source names and only pub declarations are projected. A generic
@@ -227,7 +254,8 @@ func clauseOpensParameters(text string) bool {
 // the module's snapshot says nothing of it
 // (docs/spec/82-package-semver.md section 6).
 func ModuleAPISnapshot(moduleDir, version string) (packageapi.ModuleSnapshot, error) {
-	return ModuleAPISnapshotOf(moduleDir, version, nil)
+	snapshot, _, err := ModuleAPISnapshotOf(moduleDir, version, nil)
+	return snapshot, err
 }
 
 // ModuleAPISnapshotOf is ModuleAPISnapshot for the packages of the module
@@ -235,37 +263,43 @@ func ModuleAPISnapshot(moduleDir, version string) (packageapi.ModuleSnapshot, er
 // A package that is not named is not built, so one that does not check
 // does not stop the snapshot of another: `oak doc dir` documents the
 // packages under a directory and not the module
-// (docs/spec/115-tooling.md section 1, the row of `oak doc`).
-func ModuleAPISnapshotOf(moduleDir, version string, only map[string]bool) (packageapi.ModuleSnapshot, error) {
+// (docs/spec/115-tooling.md section 1, the row of `oak doc`). With the
+// snapshot it returns the generic packages it left out among those asked
+// for, import path to directory, for the command to name; they are
+// returned beside an error too, once the module's packages are known.
+func ModuleAPISnapshotOf(moduleDir, version string, only map[string]bool) (packageapi.ModuleSnapshot, map[string]string, error) {
 	if _, err := packageapi.ParseVersion(version); err != nil {
-		return packageapi.ModuleSnapshot{}, err
+		return packageapi.ModuleSnapshot{}, nil, err
 	}
 	manifest, packages, err := ModulePackages(moduleDir)
 	if err != nil {
-		return packageapi.ModuleSnapshot{}, err
+		return packageapi.ModuleSnapshot{}, nil, err
 	}
-	generic := genericAmong(packages)
-	snapshot := packageapi.ModuleSnapshot{Module: manifest.Path, Version: version, Packages: map[string]packageapi.Snapshot{}}
 	paths := make([]string, 0, len(packages))
 	for path := range packages {
+		if only == nil || only[path] {
+			paths = append(paths, path)
+		}
+	}
+	sort.Strings(paths)
+	asked := make(map[string]string, len(paths))
+	for _, path := range paths {
+		asked[path] = packages[path]
+	}
+	generic := GenericPackages(asked)
+	snapshot := packageapi.ModuleSnapshot{Module: manifest.Path, Version: version, Packages: map[string]packageapi.Snapshot{}}
+	for _, path := range paths {
 		if _, left := generic[path]; left {
 			continue
 		}
-		if only != nil && !only[path] {
-			continue
-		}
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
 		comp := New().WithPackageName(path).WithPackageDir(packages[path]).WithCodegenChecks()
 		model, err := comp.SemanticModel().Get()
 		if err != nil {
-			return packageapi.ModuleSnapshot{}, fmt.Errorf("package %s: %w", path, err)
+			return packageapi.ModuleSnapshot{}, generic, fmt.Errorf("package %s: %w", path, err)
 		}
 		one, err := buildAPISnapshot(path, version, model, comp.options)
 		if err != nil {
-			return packageapi.ModuleSnapshot{}, fmt.Errorf("package %s: %w", path, err)
+			return packageapi.ModuleSnapshot{}, generic, fmt.Errorf("package %s: %w", path, err)
 		}
 		snapshot.Packages[path] = one
 		// Nested modules (83-modules.md section 3.5) are packages of the
@@ -273,16 +307,16 @@ func ModuleAPISnapshotOf(moduleDir, version string, only map[string]bool) (packa
 		// spelled as a directory package would spell itself.
 		nested, err := nestedAPISnapshots(model, version, comp.options)
 		if err != nil {
-			return packageapi.ModuleSnapshot{}, fmt.Errorf("package %s: %w", path, err)
+			return packageapi.ModuleSnapshot{}, generic, fmt.Errorf("package %s: %w", path, err)
 		}
 		for nestedPath, one := range nested {
 			if _, dup := snapshot.Packages[nestedPath]; dup {
-				return packageapi.ModuleSnapshot{}, fmt.Errorf("package %s is both a directory and a nested module", nestedPath)
+				return packageapi.ModuleSnapshot{}, generic, fmt.Errorf("package %s is both a directory and a nested module", nestedPath)
 			}
 			snapshot.Packages[nestedPath] = one
 		}
 	}
-	return snapshot, nil
+	return snapshot, generic, nil
 }
 
 // nestedAPISnapshots snapshots every nested module of a checked package.
@@ -409,7 +443,7 @@ func TryReplacement(moduleDir, path, candidateDir string) ([]TryResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	generic := genericAmong(packages)
+	generic := GenericPackages(packages)
 	paths := make([]string, 0, len(packages))
 	for p := range packages {
 		if _, left := generic[p]; left {

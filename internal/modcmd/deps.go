@@ -128,11 +128,7 @@ func why(stdout, stderr io.Writer, target, dir string) int {
 	// a package of the module imports it with arguments, as the imports of
 	// that instance (docs/spec/115-tooling.md section 1, "Generic
 	// packages").
-	generic, err := compiler.GenericPackages(dir)
-	if err != nil {
-		fmt.Fprintf(stderr, "oak mod why: %v\n", err)
-		return 1
-	}
+	generic := compiler.GenericPackages(packages)
 	pkgargs.SayGenericLeftOut(stderr, "oak mod why", generic)
 	paths := make([]string, 0, len(packages))
 	for path := range packages {

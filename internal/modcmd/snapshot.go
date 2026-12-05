@@ -29,10 +29,12 @@ import (
 // "Generic packages"). The compiler's entry points leave the same packages
 // out (compiler.GenericPackages); the line is the command's to say. A
 // module that cannot be read gets no line here, and the subcommand reports
-// it as it reads the module itself.
+// it as it reads the module itself. A subcommand that makes a snapshot is
+// told what the snapshot left out (compiler.ModuleAPISnapshotOf) and does
+// not ask here.
 func sayGenericLeftOut(stderr io.Writer, command, dir string) {
-	if generic, err := compiler.GenericPackages(dir); err == nil {
-		pkgargs.SayGenericLeftOut(stderr, command, generic)
+	if _, packages, err := compiler.ModulePackages(dir); err == nil {
+		pkgargs.SayGenericLeftOut(stderr, command, compiler.GenericPackages(packages))
 	}
 }
 
@@ -47,8 +49,8 @@ func api(stdout, stderr io.Writer, dir string) int {
 	if version == "" {
 		version = "0.0.0"
 	}
-	sayGenericLeftOut(stderr, "oak mod api", dir)
-	snapshot, err := compiler.ModuleAPISnapshot(dir, version)
+	snapshot, generic, err := compiler.ModuleAPISnapshotOf(dir, version, nil)
+	pkgargs.SayGenericLeftOut(stderr, "oak mod api", generic)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod: %v\n", err)
 		return 1
@@ -127,8 +129,9 @@ func diff(stdout, stderr io.Writer, previousPath, dir string, enforce bool) int 
 		if enforce {
 			command = "oak mod bump"
 		}
-		sayGenericLeftOut(stderr, command, dir)
-		current, err = compiler.ModuleAPISnapshot(dir, candidate)
+		var generic map[string]string
+		current, generic, err = compiler.ModuleAPISnapshotOf(dir, candidate, nil)
+		pkgargs.SayGenericLeftOut(stderr, command, generic)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak mod: %v\n", err)
 			return 1
@@ -213,8 +216,8 @@ func pack(stdout, stderr io.Writer, dir, output, previousPath, location string) 
 			return 1
 		}
 	}
-	sayGenericLeftOut(stderr, "oak mod pack", dir)
-	snapshot, err := compiler.ModuleAPISnapshot(dir, manifest.Version)
+	snapshot, generic, err := compiler.ModuleAPISnapshotOf(dir, manifest.Version, nil)
+	pkgargs.SayGenericLeftOut(stderr, "oak mod pack", generic)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak mod pack: %v\n", err)
 		return 1

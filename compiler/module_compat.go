@@ -59,7 +59,7 @@ func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapsh
 	if err != nil {
 		return nil, err
 	}
-	generic := genericAmong(packages)
+	generic := GenericPackages(packages)
 	paths := make([]string, 0, len(packages))
 	for path := range packages {
 		if _, left := generic[path]; left {
