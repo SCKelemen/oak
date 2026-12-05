@@ -315,8 +315,9 @@ to the one symbol. What follows from that:
   that calls an extern binding to the C backend, so every such call is the
   C backend's on every lane, and `--link oak`, which has no C to make it,
   refuses a program with an extern binding (`94-assembler.md` §9).
-  `export`ed functions and the generated header are definitions under
-  their own symbols and do not change.
+  An `export`ed function is a definition bound to its symbol by a label
+  of its own, which holds the symbol as a string (§2.9.1), and a binding
+  of a symbol the program exports takes that label.
 - **A debugger shows Oak's name at the call** (`oak_extern_c_strlen`, with
   `strlen` as its linkage name) and the library's own name in the callee's
   frames. A variadic function bound by its fixed parameters is called
@@ -683,6 +684,48 @@ What the proven shape buys:
   the report a freestanding build makes before a trap, which its helpers
   call. What the object exports, and what it keeps to itself, is
   `90-backend.md` §9a.
+
+  **The macros of the file that includes it.** A header is read under
+  the macros of the file that includes it, which are not the emitter's to
+  know. It writes three kinds of name that the program chose, and holds
+  each to those macros in its own way.
+
+  The fields and payload members of its types are written as the program
+  spelled them, as in the C file (`90-backend.md`, "C identifier
+  mangling"). A macro of such a name, defined before the header is
+  included, would rename the member in the header's record and not in the
+  object the header describes. So the header carries the stop line of
+  each of those names, after its own includes and before its first
+  definition, and a C or C++ compiler that folds the line's comparison
+  (GCC, Clang) stops at an array of negative size named after the name.
+  The line declares an array, `extern char oak_name_is_free_<name>[…]`,
+  where the C file's defines a type: two headers that share a field name
+  repeat the line in one file, a declaration may be repeated, and Clang
+  under `-std=c99` warns of a type that is defined twice. The including
+  file may leave the lines out by defining `OAK_HEADER_NAMES_UNCHECKED`
+  before the header, which the header says in its own comment. It then
+  reads each field under the macro's replacement everywhere, and the
+  record is laid out as the object lays it out, since no name is part of
+  a layout; what it gives up is being told, at the name, of a macro that
+  makes two fields one.
+
+  The parameters of a prototype stand under the emitter's form,
+  `oak_id_<name>`, whatever they are named: nothing refers to the
+  parameter of a prototype, and no macro of a C library is spelled so.
+  The function a prototype declares stands in parentheses,
+  `u32 (oak_total)( oak_Point oak_id_p )`, the form C gives for naming a
+  function and not a function-like macro of its name (C99 7.1.4). The
+  prototype of an explicit export (§2.9) is also bound to its symbol by an
+  assembler label, `OAK_HEADER_SYMBOL("symbol")`, under a compiler that
+  has labels: an object-like macro of the symbol in the including file
+  then renames the function in the prototype and in that file's calls
+  alike, and the declaration still names the symbol the object defines
+  (§2.9.1).
+
+  Held with Apple Clang as C99, C11 and C++17, with the Clang of `zig cc`
+  for linux/musl and with GCC 16.2 as C99
+  (`compiler/e2e_c_header_names_test.go`). GCC's C++ does not take the
+  header, with or without a macro: it reads no `_Alignof`.
 - **Layout builtins.** `size_of[Effect]()`, `align_of[Effect]()`, and
   `offset_of[Effect](tag)` / `offset_of[Effect](payload)` are admitted
   (`40-records.md` §6b) so a C mirror can be pinned with `static_assert`.
@@ -1132,7 +1175,7 @@ an `unsafe` disjointness assumption).
 
 ### 2.9 C ABI exports from any package
 
-Status: implemented (`export("symbol")`, `OAK-F0108`, `OAK-F0109`).
+Status: implemented (`export("symbol")`, `OAK-F0108`, `OAK-F0109`, `OAK-C0602`).
 
 The C header of a build (`oak build --header out.h`, §2.6) lists the root
 package's `pub` functions under their C names: `oak_<name>`, or
@@ -1168,6 +1211,51 @@ as the view and span structs, a variadic tail as a view). The forwarding
 wrapper is the only C-visible name the marker adds; nothing about the Oak
 name, visibility, or calling convention of the function changes.
 
+**The symbol is a label.** The wrapper is not spelled under the symbol.
+It is an identifier of the emitter's, `oak_export_` and the symbol, bound
+to the symbol by an assembler label that holds it as a string:
+
+```c
+i32 oak_export_oak_ml_add( i32 a, i32 b ) __asm__(OAK_EXPORT_LABEL("oak_ml_add"));
+i32 (oak_ml_add)( i32 a, i32 b );
+```
+
+So the object defines the symbol the program asked for, whatever the
+headers of the unit make of that spelling. Written as an identifier, the
+symbol was theirs to change: `export("sv_onstack")` beside the
+`<stdlib.h>` of macOS, which has `#define sv_onstack sv_flags`, defined
+`sv_flags`, and a symbol that a header defines as a function-like macro
+stopped the C compiler.
+
+The second line declares the symbol under its own name and defines
+nothing. It is there for the headers of the unit: one that declares a
+function of that name has its declaration compared with the export's, as
+C compares two declarations of one function. `export("sleep")` of a
+function from `u64` to `u64`, in a unit whose `<unistd.h>` declares
+`unsigned sleep(unsigned)`, stops the C compiler at conflicting types, as
+it did when the wrapper was spelled under the symbol, and with the
+library's own types it builds. The name stands in parentheses, where a
+function-like macro of it is not a call. Six trials on two C compilers
+hold the line to that (Apple Clang, and `zig cc` for aarch64-linux-musl):
+a symbol no header has builds; `sleep` with the library's types builds
+and with others stops; a symbol that is a function-like macro builds and
+the object defines the symbol asked; `sv_onstack` builds and the object
+defines `sv_onstack`; a symbol a header defines as a value (`#define
+zq_value 12`) stops the C compiler in its own words, as before. The line
+refuses nothing that built when the wrapper was spelled under the symbol,
+and it builds nothing that was refused over a declaration
+(`TestAnExportIsDefinedUnderTheSymbolAsked`).
+
+An extern binding names its symbol after macro
+replacement (§2.3), so that a host can give a binding a function of its
+own with a definition on the C compiler's command line. An extern binding
+whose symbol the program itself exports is bound by the export's label
+instead, the string, so the two meet under the symbol asked: a symbol
+redirected by a host's definition is an extern's alone, and no definition
+of the host renames an export or a binding of the program's own export.
+Like an extern binding, an export needs a C compiler with assembler
+labels, and the unit stops at an `#error` under one that has none.
+
 #### 2.9.2 What the header lists
 
 The header has two parts, each deterministic:
@@ -1198,8 +1286,9 @@ Types named by an exported signature are emitted the way the C file emits
 them: a root type as `oak_Name` (or the spelling it was placed at when
 that one, or the name of one of its constructors or tags, is in use:
 `90-backend.md`, "C identifier mangling"), a dependency type under its
-internal name. A field or a parameter spelled like a C keyword appears as
-`oak_id_<name>`.
+internal name. A field spelled like a C keyword appears as
+`oak_id_<name>`, and so does every parameter of a prototype, whatever it
+is spelled like (§2.6).
 Exporting a type under a chosen C name is a separate request (a
 `export("...")` marker on a type declaration) and is not provided here.
 
@@ -1209,6 +1298,7 @@ Exporting a type under a chosen C name is a separate request (a
 | --- | --- |
 | `OAK-F0108` | two exports would share one C symbol: two markers, or a marker and a root `pub` function's implicit `oak_<name>`; the diagnostic names both functions and their packages. Also a marker whose symbol the generated C already uses: the C name of a function or of a top-level binding, a name the unit defines (`u8`, `main`), or a spelling it keeps for itself under `oak_` (a helper, an escaped name; `90-backend.md`, "C identifier mangling"). The C stage reports the second kind |
 | `OAK-F0109` | the marker's symbol is not a C identifier (a C keyword is not one), or the function has no single C ABI shape: not `pub`, a method, an extern binding (its foreign symbol is already its C name), or a generic template (export a concrete wrapper instead) |
+| `OAK-C0602` | the marker's symbol is a function of the host that the generated C names: one its text binds by an assembler label or calls, one an extern binding of the standard library names, one the harness of a test build calls, or, in a hosted unit, one of the five a C compiler calls on its own. The C stage reports it, once the unit is written |
 
 The parser rejects a marker that is not followed by a `pub` function
 declaration (a value, a type, a private function). Symbols are program-unique
@@ -1217,6 +1307,91 @@ program, so exports of every reached package are compared together with the
 root's implicit exports. A signature the header cannot represent (a string,
 a closure) is rejected when the header is emitted, as for root exports
 (§2.6).
+
+**An export under a function of the host** (`OAK-C0602`). An export
+defines its symbol in the program, and the linker has one namespace: a
+unit that itself names a function of that symbol, meaning the host's, is
+given the export. Three programs showed it. Each passed `oak vet`, built
+with every command, and exited 7 where the same program under a symbol
+nobody names exits 42:
+
+- `export("write")`, in a program that writes through the host boundary,
+  wrote nothing. The boundary binds the host's `write` by an assembler
+  label, and the label was the program's function.
+- `export("getentropy")` with the library's types left the buffer that the
+  entropy shim fills as it was. The shim calls `getentropy` by name.
+- `export("bzero")` with the library's types left an array of 8,192 bytes
+  uncleared. No text of the unit names `bzero`: the C compiler calls it
+  where the unit clears storage.
+
+So an export is refused when its symbol is
+
+- one the unit's text binds by an assembler label
+  (`__asm__(OAK_HOST_LABEL("write"))`) or calls, an identifier that a
+  parenthesis follows. The names are read off the emitted unit
+  (`codegen/host_references.go`), which holds the host sections its
+  program uses. No list of a host's functions is kept: a section added to
+  the emitter is read by being emitted;
+- one that an extern binding of a package of the standard library names
+  (`objc_getClass`). An extern binding of the program's own packages is
+  not the host's: it names the export (§2.9.1);
+- in a test build, one the harness of `oak test` calls. The harness
+  stands before and after the program in one C file and calls `fork`,
+  `pipe`, `poll` and `waitpid` by name: `export("fork")` with the library's
+  types, in a package whose one test passes, had the test reported as
+  failing (`harness:missing-result`). The runner hands its text to the
+  compilation, which reads it as it reads the unit; so does the export of
+  a fuzz target's harness (`oak test --emit-fuzz-harness`), whose text
+  calls `longjmp`;
+- in a hosted unit, one of the five functions a C compiler may call on
+  its own where a unit copies, fills or compares storage: `memcpy`,
+  `memmove`, `memset` and `memcmp`, which GCC requires of every
+  environment
+  ([Language Standards Supported by GCC](https://gcc.gnu.org/onlinedocs/gcc/Standards.html)),
+  and `bzero`, which Clang calls on macOS. A freestanding program is
+  expected to provide the four, and may export all five.
+
+The diagnostic stands at the export and shows the place of the unit that
+names the symbol:
+
+```text
+error[OAK-C0602]: main.oak:5:21: export symbol "write" is a function of the host that the generated C calls
+  = note: the generated C binds it at its line 11: extern ptrdiff_t oak_host_libc_write(int fd, const void *buf, size_t len) __asm__(OAK_HOST_LABEL("write"));
+  = note: an export defines its symbol in the program, so a call through that binding would reach zq_own and not the host's write
+  = help: export the function under a symbol the generated C does not call
+```
+
+Every command that generates C says it: `oak build` (with `--native` and
+with `--emit-c` too), `oak run`, `oak test`, `oak install`, and the
+prover's explorer, which compiles the program to run it. `oak vet` does
+not. It generates no code and has no target, and which names a unit calls
+is known once the unit is written; the same holds of the second kind of
+`OAK-F0108` above, which the C stage reports.
+
+The reading is of the unit's text, and the text is one for every target,
+so the refusal is wider than the calls one target's object makes. It
+refuses a symbol the text calls only in a branch that target's
+preprocessor drops (on macOS: `free`, `getauxval`, `posix_memalign`, and
+`syscall`, which is bound by a label for Linux on RISC-V), and a symbol the
+text uses as a macro of a header or as a builtin of the C compiler
+(`offsetof`, `signbit`, the vector intrinsics, `__builtin_trap`). Those
+are names an export takes no call under. What the text cannot show is a
+function the C compiler calls on its own that is not among the five.
+`TestAnObjectImportsWhatItsUnitNames` holds both to the objects: it
+compiles the feature units with the host's C compiler at every
+optimization level, reads each object's symbol table, and requires every
+symbol an object imports to be one the reading finds, one of the five,
+one an extern binding names, or a name C reserves for the implementation
+that the test lists for the host. `TestAnExportUnderANameTheUnitNamesIsRefused`
+exports under every name the reading yields for a unit with every host
+section and requires each refusal, and
+`TestAnExportUnderAFunctionTheHarnessCalls` (`testrunner/`) runs a
+package that exports `fork` and its twin.
+
+Not refused: an export under a function that a header declares and that
+neither the unit's text nor the C compiler calls (`sleep`, `alarm`). It
+builds when its types are the library's (§2.9.1) and defines that symbol
+for the link. Whether a program may do so is not settled.
 
 #### 2.9.4 API snapshots
 
