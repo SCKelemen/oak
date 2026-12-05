@@ -1,0 +1,21 @@
+// An extern binding of a symbol the program itself exports calls the
+// export (docs/spec/92-ffi.md section 2.9.1). The wrapper of an export
+// stands under an identifier of the C backend's and is bound to its symbol
+// by an assembler label that holds the symbol as a string; a binding of
+// that symbol takes the same label, so the two meet under the symbol the
+// program asked for. Written while the wrapper was moved off the symbol's
+// own spelling: with the wrapper under a string and the binding under a
+// label the C preprocessor rewrites, a host whose headers define the
+// symbol as another name (the <stdlib.h> of macOS has `#define ru_first
+// ru_ixrss`) would link the binding to a symbol nobody defines. The symbol
+// here is one no header has, so the program is the same on every host.
+// finding: library-language-requests-2026-11 D73
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+export("zq_d73_scaled") pub scaled: (amount: u32, factor: u32): u32 = amount * factor
+
+bound: (amount: c.UInt, factor: c.UInt): c.UInt = c.extern("zq_d73_scaled")
+
+main: (): i32 = i32_bits_u32(u32(bound(c.UInt(20), c.UInt(2))) + 2)
