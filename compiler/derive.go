@@ -283,7 +283,11 @@ func (d *deriver) typeExpr(s *synth, typeName string) ast.Expression {
 // helper returns the generated helper's name for (kind, type), generating it
 // and its dependencies on first use.
 func (d *deriver) helper(kind, typeName string, node ast.Node) (string, bool) {
-	name := "__derive_" + kind + "_" + typeName
+	// The name is made from the name the program gave the type: a type the
+	// root declares under a name the language means stands in the tree
+	// under an internal spelling, and a helper named from it had that
+	// spelling in the emitted C (`oak___derive_equal_0own_len`).
+	name := "__derive_" + kind + "_" + typechecker.WrittenTypeName(typeName)
 	if d.generated[name] {
 		return name, true
 	}
@@ -871,7 +875,17 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 		atoms = append(atoms, atom)
 	}
 	inst := typechecker.Instantiation{ADT: base, Args: atoms}
-	_, reserved := d.declaration(inst.MangledName())
+	// The instance's customary spelling is taken where the program
+	// declares a type under it: under that name, or, for a type the root
+	// declares under a name the language means, under the internal
+	// spelling the compiler holds it under, as the checker has it
+	// (typechecker.spellingReserved).
+	reserved := false
+	for _, owner := range []string{inst.MangledName(), ast.GivenUpName(inst.MangledName())} {
+		if _, declared := d.declaration(owner); declared {
+			reserved = true
+		}
+	}
 	mangled, cached := inst.ChooseName(d.instances, reserved)
 	if mangled == "" {
 		return "", false
