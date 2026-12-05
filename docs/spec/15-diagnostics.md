@@ -1318,6 +1318,9 @@ declaration by name or opens its package.
 | `OAK-T1001` (`undefined variable: Bool`) | `OAK-T1001` in one file's words, which name the declaration | `Bool(true)` beside a type under `Bool` that is no refinement; a builtin type's name as a subscript beside a type under the name |
 | accepted | `OAK-T1003`, as in one file | a parameter of function type under the name of a function of the package that is spelled like a builtin |
 | `OAK-T1501`, the builtin type at every instance | accepted, the parameter, as in one file | a type parameter under the name of a declaration of the package that is spelled like a builtin type (`same[u8]: (x: u8): u8`) |
+| `OAK-T0501` (`has an initializer that is not a compile-time constant`) | accepted, the constant one file evaluates; or `OAK-T0501` in one file's words (`does not fold`) where the value is outside the predicate | a top-level binding whose initializer constructs a refinement of the package under the name of a builtin type or of a conversion: `stored := u8(257)` beside `u8: type = u16 where value < 300` |
+| `OAK-T0000` (`static_assert condition must be a compile-time constant`) | `OAK-R0302`, as in one file | a static assertion over such a construction |
+| `OAK-T0000` (`returns [* align 16]u8, but the body yields [*]u8`) | accepted, as in one file | a window of an aligned span from a literal offset written through such a construction |
 
 ### 2026-12-05: a declaration of the root under a builtin's name is the root's
 

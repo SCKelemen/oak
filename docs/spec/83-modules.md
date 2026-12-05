@@ -1304,6 +1304,24 @@ scope one name. Before the two were one reading, `size_of[i16]()` beside
 a package's `i16: u32 = 7` gave the size of the binding's type, 4, in a
 package, and the builtin type's, 2, in one file (requests note, D103).
 
+The construction of a refinement that a package declares under such a
+name is the declaration's, and the judgments that read a call from the
+syntax, by the name of its callee, read it under the name the program
+wrote, as they read it in one file (`typechecker`, `writtenCalleeOf`):
+whether the initializer of a top-level binding is a constant
+(`60-effects-allocation.md` §10a), whether the condition of a static
+assertion is one, what a literal offset is, what a bound is known
+through, and which call may run the program. So `stored := u8(257)`
+beside a package's `u8: type = u16 where value < 300` is the constant it
+is in one file, evaluated with the predicate asked, where a package
+refused it as a call (`OAK-T0501`). The name is read so only where the
+program wrote it by itself, in the package's own text or in a file that
+imports it by name or opens its package: `p.u8(257)` is spelled like
+nothing the language means. One file reads the construction of a
+refinement under a name of its own as a call there, and so does a
+package; whether the construction is a constant form under every name
+or under none is not settled.
+
 **A variant keeps its written name.** A variant's name is a label, and no
 package renames it. A type that is another type (`Ow: type = u16`) has
 one variant, named like the type, by which a value is made and read:
