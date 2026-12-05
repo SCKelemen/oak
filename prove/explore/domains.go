@@ -738,6 +738,12 @@ func flattenPackFields(tc *typechecker.TypeChecker, typ typechecker.Type, path s
 			return nil, 0, fmt.Errorf("anonymous record field %s cannot be bit-packed", path)
 		}
 		order, fields, ok := tc.RecordFields(t.Name)
+		if !ok && len(t.Order) != 0 && len(t.Order) == len(t.Fields) {
+			// An instance of a generic record (`Table[41]`, named
+			// Table_41) is no declaration of the program, and the
+			// checker gives its fields with the type itself.
+			order, fields, ok = t.Order, t.Fields, true
+		}
 		if !ok {
 			return nil, 0, fmt.Errorf("record %s at %s did not resolve", t.Name, path)
 		}
