@@ -1,0 +1,29 @@
+// A record whose field is an array of instances of a generic record that
+// hands its parameter on twice, to a generic record and through it to a
+// generic refinement, is declared above all three, and an element's fields
+// are read at both levels (docs/spec/83-modules.md section 2). Found after
+// the review, with the record one level deep: `oak vet` refused the
+// program in every order in which the holder stood above the generic
+// refinement, twelve of the twenty-four, wherever the two records stood.
+// finding: library-language-requests-2026-11 D107
+// roadmap: A13, A22
+// probe: fixes/probes/batch10/a-declarations-order-does-not-decide-an-instance/implementer/table/gen.py
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// prove: decided kept
+Rows: type = struct { cells: [2]Wrap[41], tail: u8 }
+Wrap[K: u8]: type = struct { inner: Table[K], k: u8 }
+Table[M: u8]: type = struct { slot: Under[M], n: u8 }
+Under[L: u8]: type = u64 where value != L
+
+cell: (): Wrap[41] = Wrap { inner: Table { slot: Under[41](38), n: 2 }, k: 2 }
+
+held: (): u32 {
+  r: Rows = Rows { cells: [cell(), cell()], tail: 0 }
+  u32(r.cells[1].inner.n) + u32_trunc_u64(u64(r.cells[1].inner.slot)) + u32(r.cells[1].k)
+}
+
+kept: theorem () { held() == 42 }
+
+main: (): i32 = i32_bits_u32(held())
