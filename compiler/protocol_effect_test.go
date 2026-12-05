@@ -163,7 +163,9 @@ func effectRows() []effectRow {
 		divided    = "set(n: u32): Idle -> Idle when data.d != 0 then { data.q = n / data.d; data.cells[data.q] = 5 }"
 		quotientOf = "set(n: u32): Idle -> Idle when data.d != 0 then { data.cells[n / data.d] = 5 }"
 		quotient   = "d: u32, q: u32, cells: [4]u32"
-		sayable    = "; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
+		other      = "pos: u32, other: u32, cells: [4]u32"
+		otherInit  = "pos: 0, other: 0, cells: [4]u32{ 0, 0, 0, 0 }"
+		sayable    ="; a line bounds its indexes in its guard, which is evaluated before the effect: write the index over the payload and data, or give the case a line of its own with its condition as the guard"
 		given      = " has its type from where it is given" + sayable
 	)
 	out := ".Set(6)"
@@ -360,6 +362,30 @@ func effectRows() []effectRow {
 			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to == 0 ? { data.cells[0] = 9; 1 } | { 2 }; data.cells[data.cells[0]] = 5 }"},
 			main:    effectEdge(out),
 			refusal: "of the effect reads data.cells[], which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+
+		// A statement is read where it stands, in a block that a value holds
+		// as at the top: what it stores or assigns is stored or assigned
+		// for the statements after it in the same block, and for what is
+		// evaluated after the block in the same expression.
+		{name: "an index reads a local that a statement before it in the same block of a right-hand side assigns", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { k: u32 = 0; data.pos = to == 1 ? { k = 7; data.cells[k] = 1; u32(5) } | { u32(1) } }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index k of the effect names k, which the effect assigns in a branch or a loop" + sayable},
+		{name: "an index reads a field that a statement before it in the same block of a right-hand side stores", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { data.other = 7; data.cells[data.other] = 1; u32(5) } | { u32(1) } }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index (data.other) of the effect reads data.other, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+		{name: "the value of a block of a right-hand side reads a field that a statement of the block stores", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { data.other = 7; data.cells[data.other] } | { u32(1) } }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index (data.other) of the effect reads data.other, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+		{name: "the right operand of an or reads a field that a block of the left operand stores", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle then { data.other = (to == 1 ? { data.pos = 6; false } | { false }) || data.cells[data.pos] == 0 ? { u32(1) } | { u32(2) } }"},
+			main:    effectEdge(".Set(1)"),
+			refusal: "the index (data.pos) of the effect reads data.pos, which a statement before it stores in a way the line's guard cannot say (in a branch or a loop, or as a whole and in part)" + sayable},
+		{name: "an index in a block of a right-hand side reads a field no statement before it stores", data: other, init: "pos: 0, other: 3, cells: [4]u32{ 0, 0, 0, 0 }",
+			lines: []string{"set(to: u32): Idle -> Idle then { data.pos = to == 1 ? { data.cells[data.other] = 1; u32(5) } | { u32(1) } }"},
+			main:  effectStep("data[0].cells[3] == 1 && data[0].pos == 5", ".Set(1)")},
 
 		// The type a store gives its value.
 		{name: "a stored literal is read with the type of its place", data: "a: u32, cells: [4]u32", init: "a: 0, cells: [4]u32{ 0, 0, 0, 0 }",

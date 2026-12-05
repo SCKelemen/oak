@@ -138,9 +138,10 @@ type effectReader struct {
 	// branch counts the arms, blocks and bodies the reader stands in: a
 	// store there is one the effect may not make.
 	branch int
-	// after is what a statement does that the reader sees while it reads
-	// an expression of it, and that holds from the next statement on.
-	after []func()
+	// held counts the blocks the reader stands in that an expression
+	// holds: a statement there that stores or assigns is done when the
+	// expression is evaluated.
+	held int
 
 	// index is the index of a data path the reader stands in, nil outside
 	// one, and indexText is that index as the effect writes it.
@@ -190,26 +191,33 @@ func (m *protocolMachine) readEffect(s *synth, line *ast.ProtocolTransition) *ef
 	}
 	r := &effectReader{m: m, s: s, out: out, locals: map[string]ast.Expression{}, localTypes: map[string]ast.Expression{}, unsaid: map[string]string{}, declaredIn: map[string]*effectScope{}, seen: map[string]bool{}}
 	r.scopes = []*effectScope{{}}
-	r.statements(line.Effects.Statements)
+	// The statements are read in place, on a copy of the effect: what a
+	// statement reads is written as what it is where the statement
+	// stands, and the line keeps its own text.
+	copied, _ := cloneSyntax(reflect.ValueOf(line.Effects.Statements)).Interface().([]ast.Statement)
+	r.statements(copied)
 	return out
 }
 
+// notSayable records the first statement at the top of the effect that is
+// neither a store nor a local: one the model-checker module does not
+// translate.
 func (r *effectReader) notSayable(stmt ast.Statement) {
-	if r.out.other == nil {
+	if r.out.other == nil && r.branch == 0 {
 		r.out.other = stmt
 	}
 }
 
+// statements reads statements in the order the effect runs them.
 func (r *effectReader) statements(list []ast.Statement) {
 	for _, stmt := range list {
 		r.statement(stmt)
-		for _, do := range r.after {
-			do()
-		}
-		r.after = nil
 	}
 }
 
+// statement reads one statement where it stands: at the top of the
+// effect, in a branch (a block, an arm, a body), or in a block that an
+// expression holds. It is read in place: the statement is a copy.
 func (r *effectReader) statement(stmt ast.Statement) {
 	switch n := stmt.(type) {
 	case nil:
@@ -230,15 +238,13 @@ func (r *effectReader) statement(stmt ast.Statement) {
 			for _, name := range parameterNames(n) {
 				r.bind(name, effectParameter)
 			}
-			if block, isBlock := n.Body.(*ast.BlockExpression); isBlock && block.Block != nil {
-				r.statements(block.Block.Statements)
-			} else {
-				r.rewrite(n.Body)
-			}
+			n.Body = r.visit(n.Body)
 		})
 	case *ast.ExpressionStatement:
+		// A conditional or a match whose arms hold statements, a block, a
+		// call: an expression, read as one.
 		r.notSayable(stmt)
-		r.does(n.Expression)
+		n.Expression = r.visit(n.Expression)
 	case *ast.BlockStatement:
 		r.notSayable(stmt)
 		r.inBranch(func() { r.statements(n.Statements) })
@@ -249,12 +255,12 @@ func (r *effectReader) statement(stmt ast.Statement) {
 		}
 	case *ast.IfStatement:
 		r.notSayable(stmt)
-		r.rewrite(n.Condition)
+		n.Condition = r.visit(n.Condition)
 		if n.Consequence != nil {
 			r.inBranch(func() { r.statements(n.Consequence.Statements) })
 		}
 		if n.Alternative != nil {
-			r.inBranch(func() { r.statements([]ast.Statement{n.Alternative}) })
+			r.inBranch(func() { r.statement(n.Alternative) })
 		}
 	case *ast.WhileStatement:
 		// A loop runs its body again: what the body stores and assigns
@@ -262,42 +268,41 @@ func (r *effectReader) statement(stmt ast.Statement) {
 		// the condition's.
 		r.notSayable(stmt)
 		r.forget()
-		r.rewrite(n.Condition)
+		n.Condition = r.visit(n.Condition)
 		if n.Body != nil {
 			r.inBranch(func() { r.statements(n.Body.Statements) })
 		}
 	case *ast.DeferStatement:
 		r.notSayable(stmt)
 		r.forget()
-		r.inBranch(func() { r.statements([]ast.Statement{n.Body}) })
+		r.inBranch(func() { r.statement(n.Body) })
 	default:
 		// A statement the reader has no reading of: it is walked for its
 		// indexes, and what it leaves is not said.
 		r.notSayable(stmt)
 		r.forget()
-		if copied, isStatement := cloneSyntax(reflect.ValueOf(stmt)).Interface().(ast.Statement); isStatement {
-			r.fields(reflect.ValueOf(copied))
-		}
+		r.fields(reflect.ValueOf(stmt))
 	}
 }
 
-// store reads a store through a path.
+// store reads a store through a path: the indexes of the path from left
+// to right, then the value, which is the order the store evaluates them
+// in (docs/spec/10-syntax.md section 3d), and then what it stores into.
 func (r *effectReader) store(n *ast.IndexAssignmentStatement) {
 	if n.Target == nil {
 		r.notSayable(n)
 		return
 	}
-	target, _ := cloneExpression(n.Target).(*ast.IndexExpression)
-	shape, isPath := r.shape(target)
+	shape, isPath := r.shape(n.Target)
 	if !isPath {
 		// A store through something else than a path of the record: into
 		// a local of the effect, or through a name the reader has no
 		// reading of. Its indexes and its value are read, and what it
 		// stores into is not said from here on.
 		r.notSayable(n)
-		root := rootName(target)
-		r.visit(target)
-		r.rewrite(n.Value)
+		root := rootName(n.Target)
+		r.visit(n.Target)
+		n.Value = r.visit(n.Value)
 		if root == "data" {
 			r.forget()
 		} else if root != "" {
@@ -306,24 +311,22 @@ func (r *effectReader) store(n *ast.IndexAssignmentStatement) {
 		return
 	}
 	cannot := r.cannot
-	indexes := r.pathIndexes(target)
-	value := r.rewrite(n.Value)
+	indexes := r.pathIndexes(n.Target)
+	n.Value = r.visit(n.Value)
 	if r.branch == 0 {
-		r.out.stores = append(r.out.stores, effectStore{target: target, value: value})
+		r.out.stores = append(r.out.stores, effectStore{target: n.Target, value: n.Value})
 	}
-	r.parts = append(r.parts, effectPart{shape: shape, indexes: indexes, value: value, unsaid: r.branch > 0 || r.cannot > cannot})
+	r.touch()
+	r.parts = append(r.parts, effectPart{shape: shape, indexes: indexes, value: n.Value, unsaid: r.branch > 0 || r.cannot > cannot})
 }
 
 // declaration reads a local of the effect.
 func (r *effectReader) declaration(n *ast.VariableDeclaration) {
-	if r.branch > 0 || n.Value == nil {
+	if n.Value == nil {
 		r.notSayable(n)
 	}
 	cannot := r.cannot
-	var value ast.Expression
-	if n.Value != nil {
-		value = r.rewrite(n.Value)
-	}
+	n.Value = r.visit(n.Value)
 	name := nameOf(n.Name)
 	switch {
 	case name == "":
@@ -335,7 +338,7 @@ func (r *effectReader) declaration(n *ast.VariableDeclaration) {
 		r.localTypes[name] = n.Type
 	default:
 		r.bind(name, "")
-		r.locals[name], r.localTypes[name] = value, n.Type
+		r.locals[name], r.localTypes[name] = n.Value, n.Type
 	}
 }
 
@@ -347,7 +350,7 @@ func (r *effectReader) declaration(n *ast.VariableDeclaration) {
 // effect assigns it.
 func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 	cannot := r.cannot
-	value := r.rewrite(n.Value)
+	n.Value = r.visit(n.Value)
 	name := nameOf(n.Name)
 	scope, declared := r.declaredIn[name]
 	switch {
@@ -359,8 +362,9 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 		if r.branch > 0 {
 			r.notSayable(n)
 		}
+		r.touch()
 		delete(r.unsaid, name)
-		r.locals[name] = value
+		r.locals[name] = n.Value
 	case declared && r.cannot > cannot && scope == r.scopes[len(r.scopes)-1]:
 		r.notSayable(n)
 		r.lose(name, effectNoSaying)
@@ -373,34 +377,25 @@ func (r *effectReader) assignment(n *ast.AssignmentStatement) {
 	}
 }
 
-// does reads an expression that stands as a statement: a conditional or
-// a match whose arms hold statements, a block, a call.
-func (r *effectReader) does(e ast.Expression) {
-	switch n := e.(type) {
-	case nil:
-	case *ast.BlockExpression:
-		if n.Block != nil {
-			r.inBranch(func() { r.statements(n.Block.Statements) })
-		}
-	case *ast.MatchExpression:
-		r.rewrite(n.Scrutinee)
-		for _, arm := range n.Arms {
-			if arm == nil {
-				continue
-			}
-			r.inBranch(func() {
-				for _, name := range patternNames(arm.Pattern) {
-					r.bind(name, effectArm)
-				}
-				r.does(arm.Body)
-			})
-		}
-	default:
-		// A call, or another expression that stands for what it does. The
-		// record and the locals are values: a call changes one only
-		// through a reference to it, which the reader sees where it is
-		// taken (visit).
-		r.rewrite(e)
+// block reads a block that an expression holds: an arm that is a block,
+// a block that is a value, the body of a function written in an
+// expression. Its statements are read as a branch, in the order they
+// stand in. One that stores or assigns is done when the expression is
+// evaluated, and the guard cannot follow that: what holds it is not said
+// (touch).
+func (r *effectReader) block(n *ast.BlockStatement) {
+	r.held++
+	r.inBranch(func() { r.statements(n.Statements) })
+	r.held--
+}
+
+// touch says that the statement the reader stands in stores or assigns.
+// In a block that an expression holds, the expression is one the guard
+// cannot evaluate: an index that holds it is refused, and outside an
+// index what holds it is not said.
+func (r *effectReader) touch() {
+	if r.held > 0 {
+		r.cannotSay("holds a statement that stores or assigns, which the line's guard cannot follow")
 	}
 }
 
@@ -455,8 +450,10 @@ func (r *effectReader) bind(name, why string) {
 	}
 }
 
-// lose says that the reader cannot say a name from here on.
+// lose says that the reader cannot say a name from here on: a statement
+// assigns it, or stores into it.
 func (r *effectReader) lose(name, why string) {
+	r.touch()
 	delete(r.locals, name)
 	r.unsaid[name] = why
 }
@@ -465,9 +462,11 @@ func (r *effectReader) lose(name, why string) {
 // record or any local it could say: a statement stores and assigns in a
 // way the reader does not follow.
 func (r *effectReader) forget() {
+	r.touch()
 	r.parts = append(r.parts, effectPart{shape: "data", unsaid: true})
 	for name := range r.locals {
-		r.lose(name, effectForgotten)
+		delete(r.locals, name)
+		r.unsaid[name] = effectForgotten
 	}
 }
 
@@ -526,15 +525,11 @@ func patternNames(pattern ast.Pattern) []string {
 	return nil
 }
 
-// rewrite returns e as an expression over the record before the effect.
-func (r *effectReader) rewrite(e ast.Expression) ast.Expression {
-	if e == nil {
-		return nil
-	}
-	return r.visit(cloneExpression(e))
-}
-
-// visit rewrites a copy in place and returns what stands for it.
+// visit reads an expression where it stands, in place (the expression is
+// of the reader's copy of the effect), and returns what stands for it: an
+// expression over the record before the effect and the payload. Its
+// operands are read from left to right, which is the order they are
+// evaluated in (docs/spec/10-syntax.md section 3d).
 func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	switch n := e.(type) {
 	case nil:
@@ -582,35 +577,34 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 		}
 		return n
 	case *ast.PrefixExpression:
+		root := rootName(n.Right)
+		n.Right = r.visit(n.Right)
 		if n.Operator == "&" {
 			// A reference to a place: what is done through it is not
-			// said. The place is the record's or a local's from the next
-			// statement on.
-			switch root := rootName(n.Right); {
+			// said. The place is not the record's or the local's from
+			// here on.
+			switch {
 			case root == "data":
-				r.after = append(r.after, r.forget)
+				r.forget()
 			case root != "":
-				r.after = append(r.after, func() { r.lose(root, effectForgotten) })
+				r.lose(root, effectForgotten)
 			}
 		}
-		n.Right = r.visit(n.Right)
 		return n
 	case *ast.MatchExpression:
+		// A conditional or a match: the scrutinee, then its arms, each a
+		// branch in which the names of its pattern are the arm's.
 		n.Scrutinee = r.visit(n.Scrutinee)
 		for _, arm := range n.Arms {
 			if arm == nil {
 				continue
 			}
-			scope := &effectScope{}
-			r.scopes = append(r.scopes, scope)
-			for _, name := range patternNames(arm.Pattern) {
-				r.bind(name, effectArm)
-			}
-			arm.Body = r.visit(arm.Body)
-			for i := len(scope.undo) - 1; i >= 0; i-- {
-				scope.undo[i]()
-			}
-			r.scopes = r.scopes[:len(r.scopes)-1]
+			r.inBranch(func() {
+				for _, name := range patternNames(arm.Pattern) {
+					r.bind(name, effectArm)
+				}
+				arm.Body = r.visit(arm.Body)
+			})
 		}
 		return n
 	}
@@ -618,11 +612,9 @@ func (r *effectReader) visit(e ast.Expression) ast.Expression {
 	return e
 }
 
-// fields visits the expressions a node holds, for the nodes visit has no
-// case of. A statement that an expression holds (in a block that is an
-// arm) and that stores or assigns is done when the expression is
-// evaluated: what holds it is not said, and neither is the record or a
-// local from the next statement on.
+// fields reads what a node holds, for the nodes visit has no case of:
+// its expressions from left to right, and a block as a branch (block). A
+// statement outside a block is read as one in a branch of its own.
 func (r *effectReader) fields(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Pointer:
@@ -630,14 +622,18 @@ func (r *effectReader) fields(v reflect.Value) {
 			return
 		}
 		if v.CanInterface() {
-			// The target of a store stands where no other expression can
-			// be put: a path of the record there is read for its indexes,
-			// which have their bounds.
-			if target, isIndex := v.Interface().(*ast.IndexExpression); isIndex {
-				if _, isPath := r.shape(target); isPath {
-					r.pathIndexes(target)
+			switch n := v.Interface().(type) {
+			case *ast.IndexExpression:
+				// A path of the record that stands where no other
+				// expression can be put, as the target of a store does:
+				// it is read for its indexes, which have their bounds.
+				if _, isPath := r.shape(n); isPath {
+					r.pathIndexes(n)
 					return
 				}
+			case *ast.BlockStatement:
+				r.block(n)
+				return
 			}
 		}
 		r.fields(v.Elem())
@@ -650,7 +646,12 @@ func (r *effectReader) fields(v reflect.Value) {
 			return
 		}
 		if v.CanInterface() {
-			r.held(v.Interface())
+			if stmt, isStatement := v.Interface().(ast.Statement); isStatement {
+				r.held++
+				r.inBranch(func() { r.statement(stmt) })
+				r.held--
+				return
+			}
 		}
 		r.fields(v.Elem())
 	case reflect.Struct:
@@ -663,39 +664,6 @@ func (r *effectReader) fields(v reflect.Value) {
 		for i := 0; i < v.Len(); i++ {
 			r.fields(v.Index(i))
 		}
-	}
-}
-
-// held reads a statement that an expression holds, in a block that is an
-// arm or a value. One that stores or assigns is done when the expression
-// is evaluated, and the guard cannot follow it: what holds it is not
-// said, and neither, from the next statement on, is what it stores into
-// or assigns.
-func (r *effectReader) held(node interface{}) {
-	const cannot = "holds a statement that stores or assigns, which the line's guard cannot follow"
-	switch n := node.(type) {
-	case *ast.IndexAssignmentStatement:
-		r.cannotSay(cannot)
-		if n.Target == nil {
-			return
-		}
-		if shape, isPath := r.shape(n.Target); isPath {
-			r.after = append(r.after, func() { r.parts = append(r.parts, effectPart{shape: shape, unsaid: true}) })
-		} else if root := rootName(n.Target); root == "data" {
-			r.after = append(r.after, r.forget)
-		} else if root != "" {
-			r.after = append(r.after, func() { r.lose(root, effectStoredIn) })
-		}
-	case *ast.AssignmentStatement:
-		r.cannotSay(cannot)
-		if name := nameOf(n.Name); name == "data" {
-			r.after = append(r.after, r.forget)
-		} else if name != "" {
-			r.after = append(r.after, func() { r.lose(name, effectBranch) })
-		}
-	case *ast.WhileStatement, *ast.FunctionStatement, *ast.ReturnStatement, *ast.BreakStatement, *ast.DeferStatement, *ast.UnsafeBlock:
-		r.cannotSay(cannot)
-		r.after = append(r.after, r.forget)
 	}
 }
 
