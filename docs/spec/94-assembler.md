@@ -8831,8 +8831,12 @@ contract, whether it is a float, a constant index through it, and, where
 no guard was handed over, the constructor's own case, which refuses it.
 The Go serializer of the lowering written in Oak (`asm/syntax.go`)
 leaves a theorem with a construction to the Go lowering, as it does one
-under any other name. No call is read by its spelling once the checker
-has marked it: a constant index through a construction (`t[u8(1)]`,
+under any other name. The checker's binding decides where the call carries one, both ways:
+a call it bound to the builtin (`ast.CallIntrinsic`), such as the
+`u8(0)` the compiler writes for a derived check beside a refinement
+named `u8`, is the constructor and has no predicate (`guardOf`); a call
+without a binding is read by its name among the guards. No call is read
+by its spelling once the checker has marked it: a constant index through a construction (`t[u8(1)]`,
 whose predicate fails) was read as the constant, and the theorem
 decided where the program traps. The functions of `asm/` that read a
 call or a type by its name are listed with what keeps a refinement from
