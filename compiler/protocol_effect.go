@@ -1593,6 +1593,63 @@ func (r *effectReader) form(n *ast.InvocationExpression, form, binder string, pr
 	return n
 }
 
+// guardStores is what guardBounds tells of an index of a guard whose text
+// holds a statement that stores or assigns (holdsAStore), where it tells
+// the name of a quantifier's binder of another.
+const guardStores = "a statement that stores or assigns"
+
+// holdsAStore reports an expression that holds a statement which stores
+// into something, or assigns a name, that the expression does not declare
+// itself. The bound of an index is the index's text written again, and
+// the guard of a line is evaluated on the record its effect runs on: a
+// bound that held such a statement would make the store before the index
+// makes it again.
+func holdsAStore(e ast.Expression) bool {
+	own := map[string]bool{}
+	var touched []string
+	var walk func(v reflect.Value)
+	walk = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if v.IsNil() {
+				return
+			}
+			if v.Kind() == reflect.Pointer {
+				switch n := v.Interface().(type) {
+				case *ast.VariableDeclaration:
+					own[nameOf(n.Name)] = true
+				case *ast.AssignmentStatement:
+					touched = append(touched, nameOf(n.Name))
+				case *ast.IndexAssignmentStatement:
+					root := ""
+					if n.Target != nil {
+						root = rootName(n.Target)
+					}
+					touched = append(touched, root)
+				}
+			}
+			walk(v.Elem())
+		case reflect.Struct:
+			for i := 0; i < v.NumField(); i++ {
+				if v.Type().Field(i).IsExported() {
+					walk(v.Field(i))
+				}
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				walk(v.Index(i))
+			}
+		}
+	}
+	walk(reflect.ValueOf(e))
+	for _, name := range touched {
+		if !own[name] {
+			return true
+		}
+	}
+	return false
+}
+
 // syncRecordFields makes the two places a record literal holds a field's
 // value in hold one node again, in every record literal of an expression:
 // the map by name is given what the order of the fields holds. A copy of

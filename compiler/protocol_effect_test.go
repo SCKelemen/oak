@@ -273,6 +273,21 @@ func effectRows() []effectRow {
 			lines: []string{"set(to: u8): Idle -> Idle when data.cells[exists (i: u8) { u32(i) == data.pos } ? u32(1) | u32(2)] == 0 then { data.pos = 1 }"},
 			main:  effectStep("data[0].pos == 1", ".Set(1)")},
 
+		// The guard of a line is evaluated by name_next on the record the
+		// effect runs on. An index of the guard whose text holds a statement
+		// that stores would have the store in its bound, in front of the
+		// guard, and again in the guard.
+		{name: "an index of the guard holds a block which stores into the record", data: other, init: otherInit,
+			lines:   []string{"set(to: u32): Idle -> Idle when data.cells[to != 9 ? { data.other = data.other + 1; u32(0) } | { u32(1) }] == 0 then { data.pos = to }"},
+			main:    effectStep("data[0].other == 1 && data[0].pos == 1", ".Set(1)"),
+			refusal: "the index (to != 9) ? ? -> { (data.other) = ((data.other) + 1)u32(0) } | ? -> { u32(1) } of the guard holds a statement that stores or assigns: its bound would make it before the guard makes it again: write the statement outside the index"},
+		{name: "a guard holds a block which stores into the record, outside an index", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle when (to != 9 ? { data.other = data.other + 1; true } | { false }) then { data.pos = to }"},
+			main:  effectStep("data[0].other == 1 && data[0].pos == 1", ".Set(1)")},
+		{name: "an index of the guard that is a block assigns its own local", data: other, init: otherInit,
+			lines: []string{"set(to: u32): Idle -> Idle when data.cells[to != 9 ? { t: u32 = 0; t = 2; t } | { u32(1) }] == 0 then { data.pos = to }"},
+			main:  effectStep("data[0].pos == 1", ".Set(1)")},
+
 		// A record literal holds the value of a field in two places, and
 		// the bound at the head of an arm is in both.
 		{name: "an arm of the guard in a field of a record literal has its bound", before: effectPick + effectFlag, lines: []string{flagArm},
