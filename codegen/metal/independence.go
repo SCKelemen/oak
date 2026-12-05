@@ -207,8 +207,8 @@ func (in *independenceWalk) expr(e ast.Expression, loops []loopBound) error {
 		}
 		return in.expr(v.Index, loops)
 	case *ast.InvocationExpression:
-		if callee, ok := v.Function.(*ast.Identifier); ok {
-			if target := in.functions[callee.Value]; target != nil && target.Kernel {
+		if callee, declared := declaredCallee(v); declared {
+			if target := in.functions[callee]; target != nil && target.Kernel {
 				// Fusion (docs/spec/56-kernels.md section 2b): the callee
 				// runs at this position, so its footprint is this
 				// kernel's. Its accesses are judged as its own kernel's
@@ -216,10 +216,10 @@ func (in *independenceWalk) expr(e ast.Expression, loops []loopBound) error {
 				// kernels' shapes must agree, or one of them touches no
 				// span in the tile shape.
 				if len(v.Arguments) == 0 {
-					return in.fail(v, "kernel %s takes its position first", callee.Value)
+					return in.fail(v, "kernel %s takes its position first", callee)
 				}
 				if pos, isIdent := v.Arguments[0].(*ast.Identifier); !isIdent || pos.Value != in.gid {
-					return in.fail(v, "kernel %s is fused at this kernel's position; pass %s as its first argument", callee.Value, in.gid)
+					return in.fail(v, "kernel %s is fused at this kernel's position; pass %s as its first argument", callee, in.gid)
 				}
 				for _, a := range v.Arguments[1:] {
 					if err := in.expr(a, loops); err != nil {
@@ -232,19 +232,19 @@ func (in *independenceWalk) expr(e ast.Expression, loops []loopBound) error {
 				}
 				if shape != "element" {
 					if in.shape != "element" && in.shape != shape {
-						return in.fail(v, "kernel %s is a %s kernel and %s a %s kernel; a fused kernel has one shape", in.gid, in.shape, callee.Value, shape)
+						return in.fail(v, "kernel %s is a %s kernel and %s a %s kernel; a fused kernel has one shape", in.gid, in.shape, callee, shape)
 					}
 					in.shape = shape
 				}
 				return nil
 			}
-			if target := in.functions[callee.Value]; target != nil {
+			if target := in.functions[callee]; target != nil {
 				for _, a := range v.Arguments {
 					if id, isIdent := a.(*ast.Identifier); isIdent && (in.spans[id.Value] || in.spanRecords[id.Value]) {
-						return in.fail(v, "span %s is handed to %s, whose accesses the kernel cannot see; index the span in the kernel body", id.Value, callee.Value)
+						return in.fail(v, "span %s is handed to %s, whose accesses the kernel cannot see; index the span in the kernel body", id.Value, callee)
 					}
 					if key, isField := in.spanField(a); isField {
-						return in.fail(v, "span field %s is handed to %s, whose accesses the kernel cannot see; index it in the kernel body", key, callee.Value)
+						return in.fail(v, "span field %s is handed to %s, whose accesses the kernel cannot see; index it in the kernel body", key, callee)
 					}
 				}
 			}
@@ -439,7 +439,7 @@ func (in *independenceWalk) laneWidth(e ast.Expression) (int64, bool) {
 		return g, known
 	}
 	if call, ok := e.(*ast.InvocationExpression); ok && len(call.Arguments) == 1 {
-		if id, ok := call.Function.(*ast.Identifier); ok && id.Value == "lane" {
+		if builtinCall(call, "lane") {
 			if g, ok := call.Arguments[0].(*ast.IntegerLiteral); ok && g.Value > 0 {
 				return g.Value, true
 			}
@@ -485,7 +485,7 @@ func (in *independenceWalk) spanSource(value ast.Expression) (string, bool) {
 			return key, true
 		}
 	case *ast.InvocationExpression:
-		if callee, ok := v.Function.(*ast.Identifier); ok && callee.Value == "subslice" && len(v.Arguments) == 3 {
+		if builtinCall(v, "subslice") && len(v.Arguments) == 3 {
 			if base, ok := v.Arguments[0].(*ast.Identifier); ok && in.spans[base.Value] {
 				return base.Value, true
 			}

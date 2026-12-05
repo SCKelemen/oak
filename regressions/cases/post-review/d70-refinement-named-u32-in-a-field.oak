@@ -1,0 +1,27 @@
+// A field annotated `u32` is four bytes wide beside a refinement declared
+// under that name (docs/spec/20-types.md section 11.0c): the name written as
+// a type is the builtin, and the refinement is what a call of the name
+// constructs. Found after the review: the layout model and the C backend's
+// placement of a field asked for a refinement of the name before they asked
+// the builtin types, and placed the field as the refinement's base, eight
+// bytes. The member was a `u32`, so the layout agreement was false and every
+// build stopped in the C compiler on a program `oak vet` accepts.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided kept
+u32: type = u64 where value > 5
+
+Record: type = struct { held: u32, other: u16 }
+
+row: (): Bool {
+  r: Record = Record { held: 4294967290, other: 1 }
+  r.held > 5 && u64(r.held) == 4294967290 && size_of[Record]() == 8
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

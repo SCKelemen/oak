@@ -14,8 +14,12 @@ import (
 // and in a parameter's, U+00E4, U+00F6 and U+00DF elsewhere. The Metal
 // compiler refuses the joiner as the C compiler does ("character <U+200D>
 // not allowed in an identifier"), so the Metal lane spells a name as the C
-// backend does (docs/spec/90-backend.md, "C identifier mangling"), and
-// the host asks the compiled library for the kernel under that spelling.
+// backend does (docs/spec/90-backend.md, "C identifier mangling"), under
+// its own prefix (codegen/metal/names.go). The host asks the compiled
+// library for the kernel by that spelling without the prefix, which is
+// the function's host name: the device takes no host name with a joiner
+// in it either ("invalid string literal value for 'host_name'
+// attribute").
 const kernelNamesOutsideASCIIProgram = `
 Maße: type = struct {
   höhe: f32
@@ -65,14 +69,15 @@ func TestE2EKernelNamesOutsideASCII(t *testing.T) {
 	for _, want := range []string{
 		"// oak-kernel k\u200dern: gid grid; größe view f32 buffer 0,1; ",
 		"; entry k_U00200dern\n",
-		"kernel void k_U00200dern(",
-		"device const float* gr_U0000f6_U0000dfe [[buffer(0)]]",
-		"constant float& m__h_U0000f6he [[buffer(",
-		"float h_U0000f6he;",
-		"float w_U0000e4rt = ",
-		"a_U00200dus[gid] = ",
+		`[[host_name("k_U00200dern")]] kernel void `,
+		kernelLine("k\u200dern"),
+		"device const float* $größe [[buffer(0)]]",
+		"constant float& $[m.höhe] [[buffer(",
+		"float $höhe;",
+		"float $wärt = ",
+		"$a\u200dus[$gid] = ",
 	} {
-		if !strings.Contains(result.Source, want) {
+		if want = metalText(want); !strings.Contains(result.Source, want) {
 			t.Errorf("the Metal source does not hold %q:\n%s", want, result.Source)
 		}
 	}

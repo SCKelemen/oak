@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -224,16 +223,6 @@ var testInterruptions = []struct {
 	{syscall.SIGHUP, 129},
 }
 
-// skipIgnored skips a test of a signal that this process ignores: a
-// command it starts ignores the signal too, and is right to
-// (docs/spec/115-tooling.md section 1: SIGHUP under nohup stays ignored).
-func skipIgnored(t *testing.T, sig syscall.Signal) {
-	t.Helper()
-	if signal.Ignored(sig) {
-		t.Skipf("%s is ignored in this process, so a command it starts ignores it as well", sig)
-	}
-}
-
 // testFixtures are the packages the tests run `oak test` on, and a build
 // cache of the test's own, so that a package's test program is compiled
 // once however often the test starts the command.
@@ -396,13 +385,15 @@ func (h heldTest) ended(t *testing.T, sent time.Time, limit time.Duration, statu
 // program, running a case in a process of its own, serving a case from a
 // resident worker, or running a campaign. It exits with the signal's
 // status, and no oak-test-* directory is left (review report cli-dx,
-// finding 6, which the command was the last to be held to).
+// finding 6, which the command was the last to be held to). The rows run
+// where the test process itself ignores one of the signals, under nohup
+// or in the background of a shell: a command of a test is started with
+// them at their default (startOakAs).
 func TestTestEndsItsProgramsOnASignal(t *testing.T) {
 	fixtures := newTestFixtures(t)
 	for _, phase := range testPhases {
 		for _, c := range testInterruptions {
 			t.Run(phase.name+"/"+c.sig.String(), func(t *testing.T) {
-				skipIgnored(t, c.sig)
 				held := phase.hold(t, fixtures)
 				held.ended(t, held.command.signal(c.sig), endLimit, c.status)
 			})

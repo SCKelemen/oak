@@ -1,0 +1,23 @@
+// `size_of` of a record is the size of the struct every lane builds
+// (docs/spec/40-records.md section 6b). Beside a refinement declared under
+// the name its field is annotated with, the field is the builtin
+// (docs/spec/20-types.md section 11.0c), and the record is eight bytes.
+// Found after the review: the layout model placed the field as the
+// refinement's base and answered sixteen, the C backend emitted that number
+// beside a struct of eight, and every build stopped in the C compiler.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided sized
+u32: type = u64 where value > 5
+
+Record: type = struct { held: u32, other: u16 }
+
+static_assert(size_of[Record]() == 8)
+
+sized: theorem () { size_of[Record]() == 8 }
+
+main: (): i32 = i32_bits_u32(size_of[Record]()) + 34

@@ -552,23 +552,25 @@ func TestACallMeansWhatTheCheckerBoundIt(t *testing.T) {
 }
 
 // calleeAudit counts, in the tree a build hands the emitter, the calls
-// whose callee is a name, by what the checker bound them to. A call
-// without a binding is counted under its callee, by what it is: one the
-// rewrite of an operator wrote; one the checker did not type, in an arm
-// of a match in an instance of a generic function; another the checker
-// did not type; or one it typed and did not bind.
+// whose callee is a name, by what the checker bound them to. A call the
+// rewrite of an operator wrote is counted under its callee as well, and
+// under unbound when it does not carry the binding of a function of the
+// package. A call without a binding is counted under its callee, by what
+// it is: one the checker did not type, in an arm of a match in an
+// instance of a generic function; another the checker did not type; or
+// one it typed and did not bind.
 type calleeAudit struct {
 	bound      map[string]int
 	operators  map[string]int
+	unbound    map[string]int
 	instances  map[string]int
 	unresolved map[string]int
 	untyped    map[string]int
-	misspelled map[string]int
 }
 
 func newCalleeAudit() *calleeAudit {
-	return &calleeAudit{bound: map[string]int{}, operators: map[string]int{}, instances: map[string]int{},
-		unresolved: map[string]int{}, untyped: map[string]int{}, misspelled: map[string]int{}}
+	return &calleeAudit{bound: map[string]int{}, operators: map[string]int{}, unbound: map[string]int{},
+		instances: map[string]int{}, unresolved: map[string]int{}, untyped: map[string]int{}}
 }
 
 // Where a call stands, for the audit: the one arm the checker does not
@@ -610,19 +612,21 @@ func auditCallees(program *ast.Program, tc *typechecker.TypeChecker, audit *call
 				return true
 			}
 			audit.bound[calleeBindingNames[call.CheckedBinding]]++
-			if call.CheckedBinding != ast.CallUnresolved {
-				return true
-			}
 			spelled := ast.SourceSpelling(callee.Value)
 			if written, resolved := tc.OperatorCallee(call.Token); resolved && written == callee.Value {
 				// The checker resolved the operator at this place to the
-				// function, and the rewrite wrote the call of it. The
-				// emitter reads the name it wrote, so that name is no
-				// builtin's.
-				if builtinSpelling(callee.Value) {
-					audit.misspelled[callee.Value]++
-				}
+				// function, and the rewrite wrote the call of it with
+				// what the checker resolved (compiler/operators.go): the
+				// function of the package, or the function's own call.
+				// The name may be a builtin's too (`operator(+) fma`), and
+				// no reader tells the two apart by the spelling.
 				audit.operators[spelled]++
+				if call.CheckedBinding != ast.CallPackageBinding && call.CheckedBinding != ast.CallSelf {
+					audit.unbound[spelled]++
+				}
+				return true
+			}
+			if call.CheckedBinding != ast.CallUnresolved {
 				return true
 			}
 			typed := tc.Env().CheckedExpressionType(call) != nil
@@ -644,9 +648,10 @@ func auditCallees(program *ast.Program, tc *typechecker.TypeChecker, audit *call
 }
 
 // held reports what of an audit the emitter cannot read right: the calls
-// without a binding that are neither the rewrite of an operator's nor in
-// an arm of a match in an instance of a generic function, where the one
-// arm the checker does not check stands.
+// without a binding that are not in an arm of a match in an instance of a
+// generic function, where the one arm the checker does not check stands,
+// and the calls the rewrite of an operator wrote that do not carry the
+// binding of the function the operator is bound to.
 func (audit *calleeAudit) held() []string {
 	var out []string
 	for name, count := range audit.unresolved {
@@ -655,19 +660,11 @@ func (audit *calleeAudit) held() []string {
 	for name, count := range audit.untyped {
 		out = append(out, fmt.Sprintf("%d calls of %s that the checker did not type stand outside every arm of a match in an instance of a generic function", count, name))
 	}
-	for name, count := range audit.misspelled {
-		out = append(out, fmt.Sprintf("%d calls that the rewrite of an operator wrote are spelled %s, a builtin's name,", count, name))
+	for name, count := range audit.unbound {
+		out = append(out, fmt.Sprintf("%d calls of %s that the rewrite of an operator wrote do not carry the binding of a function of the package", count, name))
 	}
 	sort.Strings(out)
 	return out
-}
-
-// builtinSpelling reports a name the checker gives a meaning in a call
-// without a declaration of the program.
-func builtinSpelling(name string) bool {
-	return typechecker.CallBuiltinName(name) || typechecker.ConstructorTypeName(name) ||
-		typechecker.LayoutQueryName(name) || typechecker.FloatIntrinsicName(name) ||
-		name == "core_index" || name == "core_slice"
 }
 
 // The emitter reads what a call is a call of from the checker's binding
@@ -677,11 +674,14 @@ func builtinSpelling(name string) bool {
 // imports the whole library, as a build does, and reads every call whose
 // callee is a name.
 //
-// A pass writes one call behind the checker without a binding: the
-// rewrite of an operator the program binds to a function writes a call of
-// that function (compiler/operators.go), which the emitter reads as a
-// call of a declaration. The checker resolved the operator, and is asked
-// here that it did.
+// A pass writes one call behind the checker: the rewrite of an operator
+// the program binds to a function writes a call of that function
+// (compiler/operators.go), with the binding the checker recorded where
+// it resolved the operator, which is the one a call written there by the
+// program would carry. It is asked here that the call carries it. The
+// function may be named like a builtin (`operator(+) fma: (a: Vec, b:
+// Vec): Vec`, library request D79), and the call was then the one call
+// with a builtin's spelling and no binding outside an arm.
 //
 // The checker leaves one call untyped: a call in the arm of a variant
 // that an instance of a generic function excludes, which is the arm of
@@ -740,12 +740,12 @@ func TestEveryCallTheEmitterReadsIsBound(t *testing.T) {
 		t.Errorf("the corpus and the library hold no call of some binding: %v", audit.bound)
 	}
 	if len(audit.operators) == 0 {
-		t.Error("the corpus and the library hold no operator that the program binds to a function: the call a pass writes without a binding is no longer shown")
+		t.Error("the corpus and the library hold no operator that the program binds to a function: the call a pass writes behind the checker is no longer shown")
 	}
 	if len(audit.instances) == 0 {
 		t.Error("the corpus holds no call in the arm of a variant that an instance of a generic function excludes: the call the checker does not type is no longer shown")
 	}
-	t.Logf("%d programs of the corpus (%d not lowered) and the library: calls by binding %v; without a binding, by callee: written by the rewrite of an operator %v, not typed in an arm of an instance of a generic function %v",
+	t.Logf("%d programs of the corpus (%d not lowered) and the library: calls by binding %v; written by the rewrite of an operator, by callee: %v; without a binding, by callee: not typed in an arm of an instance of a generic function %v",
 		programs, refused, audit.bound, audit.operators, audit.instances)
 }
 

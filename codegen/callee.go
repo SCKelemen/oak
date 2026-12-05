@@ -95,10 +95,12 @@ func builtinCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 
 // untypedBuiltin reports a name the checker gives a meaning in a call
 // without a declaration of the program: the spelling of a builtin. It is
-// asked of a call that carries no binding, and of no other. A function of
-// the program under such a spelling has the internal name
-// (docs/spec/83-modules.md section 3.4), so a call a pass wrote behind
-// the checker for one, the operator rewrite's, is spelled otherwise.
+// asked of a call that carries no binding, and of no other: a call in
+// the one arm the checker does not check. A function of the program may
+// have such a spelling too, as its own name where the checker lets a
+// declaration take it (`operator(+) fma: (a: Vec, b: Vec): Vec`,
+// docs/spec/10-syntax.md section 14), and a call of it is told from the
+// builtin's by its binding, never here.
 func untypedBuiltin(name string) bool {
 	return typechecker.CallBuiltinName(name) || typechecker.ConstructorTypeName(name) ||
 		typechecker.LayoutQueryName(name) || typechecker.FloatIntrinsicName(name) || coercionBuiltin(name)
@@ -126,13 +128,14 @@ func builtinCall(call *ast.InvocationExpression, names ...string) bool {
 // name the emitter writes; that it is a declaration and no builtin is the
 // checker's, and is read here.
 //
-// A call without a binding is answered with its name as well, and there
-// are two. One a pass wrote behind the checker: the rewrite of an
-// operator the program binds to a function writes a call of that
-// function of the package and does not mark it (compiler/operators.go).
-// It is a declaration's, and is read as one.
+// A call a pass wrote behind the checker is bound like any other: the
+// rewrite of an operator the program binds to a function writes a call
+// of that function with what the checker resolved the operator to
+// (compiler/operators.go), a function of the package or the function's
+// own call.
 //
-// The other the checker did not type (builtinCallee). It has nothing to
+// A call without a binding is answered with its name as well, and there
+// is one: a call the checker did not type (builtinCallee). It has nothing to
 // read but its name, and is answered with it here whatever it is spelled
 // like: each place then asks of the name what it asked before the
 // emitter read bindings. Nothing checked such a call. The arm the
@@ -162,8 +165,7 @@ func declaredCallee(call *ast.InvocationExpression) (*ast.Identifier, bool) {
 }
 
 // untypedCall reports a call that carries no binding: one in the arm the
-// checker does not check (builtinCallee), or one the rewrite of an
-// operator wrote, whose name is no builtin's (declaredCallee).
+// checker does not check (builtinCallee).
 func untypedCall(call *ast.InvocationExpression) bool {
 	return call != nil && call.CheckedBinding == ast.CallUnresolved
 }

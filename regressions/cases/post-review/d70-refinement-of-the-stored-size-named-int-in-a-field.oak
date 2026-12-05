@@ -1,0 +1,26 @@
+// A record with a field of the builtin `int` has no layout
+// (docs/spec/40-records.md section 6), and a declaration under the name does
+// not give it one: the field is the builtin either way
+// (docs/spec/20-types.md section 11.0c). Found after the review: beside a
+// refinement of the size `int` is stored at, the field was placed by the
+// refinement's four bytes, the layout agreement held, and the program built
+// and ran, with a field that holds what the refinement's predicate excludes.
+// The declaration was a way past the refusal the record has without it. The
+// refusal names the declaration and says which of the two types the field
+// is read as.
+// finding: library-language-requests-2026-11 D70
+// roadmap: A13
+// frontend: reject OAK-R0305
+// prove: decided kept
+int: type = i32 where value > 5
+
+Record: type = struct { held: int, other: u32 }
+
+row: (): Bool {
+  r: Record = Record { held: -6, other: 1 }
+  r.held < 0 && i64(r.held) == -6
+}
+
+kept: theorem () { row() }
+
+main: (): i32 = row() ? 42 | 7

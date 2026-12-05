@@ -1670,6 +1670,10 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 			return
 		}
 	}
+	if cg.storesNothing(name, expr, tc) {
+		cg.emitStatementExpression(expr, tc)
+		return
+	}
 	value := cg.sequence(expr, tc)
 	cg.write(fmt.Sprintf("  %s = ", name))
 	cg.emitExpressionFragment(value, tc)
@@ -1717,6 +1721,18 @@ func (cg *CodeGenerator) scalarMatch(match *ast.MatchExpression) bool {
 func (cg *CodeGenerator) sequenceTemporary(value, original ast.Expression, statements bool, tc *typechecker.TypeChecker) (name, declaration string) {
 	name = fmt.Sprintf("oak__seq_%d", cg.seqCounter)
 	cg.seqCounter++
+	// A member that does not return is held as what its position expects:
+	// a function value there is a pointer, declared like any other
+	// (codegen/never.go).
+	if into, flows := cg.neverFlow(original, tc); flows {
+		if signature, isFunction := into.(*ast.FunctionTypeExpression); isFunction {
+			if cg.localTypes == nil {
+				cg.localTypes = map[string]localContainer{}
+			}
+			cg.localTypes[name] = localContainer{kind: containerUnknown}
+			return name, cg.cFunctionPointer(signature, name)
+		}
+	}
 	if function, isFunction := cg.checkedTemporaryType(original, tc).(*typechecker.FunctionType); isFunction {
 		if signature, spelled := callableTypeExpression(function); spelled {
 			if cg.localTypes == nil {
@@ -1750,6 +1766,20 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 		cg.localTypes = map[string]localContainer{}
 	}
 	checked := cg.checkedTemporaryType(original, tc)
+	// A member of type never has no value to hold. Where its position
+	// expects one the temporary has that type, so that the statement that
+	// reads it is C; where nothing types it, the carrier's
+	// (codegen/never.go). It had neither: the fallback below asked the C
+	// compiler for the type of an expression, and a match on a sum type
+	// has none, so the build stopped on "no statement position".
+	if _, never := checked.(*typechecker.NeverType); never {
+		if into, flows := cg.neverFlow(original, tc); flows {
+			cg.localTypes[name] = cg.classifyContainer(into)
+			return cg.parseTypeExpression(into)
+		}
+		cg.localTypes[name] = localContainer{kind: containerUnknown, never: true}
+		return cg.neverCarrier()
+	}
 	// `int` has no C spelling: which C type the platform names lower to is
 	// undecided (docs/notes/v1-roadmap-2026-11.md section 6, Q4). A member
 	// of that type takes the fallback below (docs/spec/90-backend.md
