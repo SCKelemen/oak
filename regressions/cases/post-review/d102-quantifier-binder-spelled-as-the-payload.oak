@@ -1,0 +1,27 @@
+// A line bounds its indexes in its guard. The binder of `forall` may be
+// spelled as an outer name is (docs/spec/10-syntax.md section 3e), and an
+// index that reads it has no bound the guard can state, where the name
+// is the payload's: the line is refused where it is written
+// (docs/spec/112-protocols.md section 1).
+// Found after the review: the bound `u32(to) < 4` read the payload, so
+// `gate_legal` admitted the step and the body of the quantifier indexed
+// past the array: a trap on every lane.
+// finding: library-language-requests-2026-11 D102
+// roadmap: A22
+// probe: fixes/probes/batch10/a-protocols-guard-reads-its-own-names/implementer/kinds/q1-quantifier-binder-reuses-the-payload.oak
+// frontend: reject OAK-M0301
+Gate: protocol = {
+  data { pos: u32, other: u32, cells: [4]u32, flag: Bool }
+  init { pos: 1, other: 0, cells: [4]u32{ 0, 0, 0, 0 }, flag: false }
+  initial Idle
+  set(to: u8): Idle -> Idle then { data.flag = forall (to: u8) { data.cells[u32(to)] == 0 } }
+}
+
+main: (): i32 {
+  store: [1]GateData
+  data: [*]GateData = span(&store)
+  data[0] = gate_initial_data()
+  s: GateState = gate_initial()
+  gate_legal(s, data[0], .Set(1)) ? { s = gate_next(s, data, .Set(1)) }
+  42
+}
