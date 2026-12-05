@@ -85,6 +85,11 @@ func TestDiscoveryAndValidation(t *testing.T) {
 	if len(packages) != 1 || len(packages[0].Tests) != 2 {
 		t.Fatalf("discovery: %+v", packages)
 	}
+	// The function of the production file is declared as a test and is not
+	// registered, which a run says (NotRun); Testhelper is a word.
+	if unregistered := packages[0].NotRun; len(unregistered) != 1 || unregistered[0].Name != "TestNotRegistered" || unregistered[0].File != "production.oak" || unregistered[0].Line != 1 || unregistered[0].Column != 1 {
+		t.Fatalf("what is not registered: %+v", unregistered)
+	}
 	bad := fixture(t, map[string]string{"a_test.oak": "TestWrong: (x: u32): () {}"})
 	if _, err := Discover([]string{bad}); err == nil {
 		t.Fatal("accepted invalid signature")
