@@ -503,7 +503,13 @@ stands, in the bracket of a layout query or of `view_as` and `span_as`,
 and as the type argument of a generic function, a builtin type's name is
 the builtin type; the name of a builtin that is called is no type of the
 language, and is the declaration there (`size_of[len]()` beside a type
-`len` of the root asks the size of that type). Called, it is the
+`len` of the root asks the size of that type). A query and a cast are
+calls, `size_of[T]()` and `view_as[U](v)`: the name before the bracket of
+the call is the query's and the cast's whatever the root declares under
+it, and the same spelling without a call is an index expression like any
+other, the subscript of a value and the application of a type
+(`size_of[u8]` beside a value `size_of` and a binding `u8` of the root
+reads the binding). Called, it is the
 declaration where that is a refinement, whose
 construction a call is, and the builtin's beside any other declaration.
 The name of a record literal, of a variant's type and of a pattern's
@@ -514,6 +520,26 @@ the name is what it was: refused beside a record, a refinement or a
 binding of the name, and the binding of its scope beside any other. A
 diagnostic, the emitted C, an API snapshot and the Lean extraction name
 the declaration as the program does.
+
+A generic refinement (`20-types.md` §12.1) is found by the spelling of
+its applications before any call is read, and that pass reads the
+bracket: integer literals name an instance of the refinement, a name is
+left to the checker, and any other expression is refused as an argument
+of the refinement (`OAK-T0602`) and then left. Beside a generic
+refinement of the root under `view_as` or `span_as`, the callee of a
+called `view_as[...]` in the root's own text keeps the cast's spelling,
+and the pass finds the root's refinement under the name the program
+wrote: `view_as[50](42)` constructs the refinement, `view_as[u16](v)` is
+the cast, and `view_as[25 + 25](42)` is refused as the refinement's and
+then as the cast's, as each was when the declaration stood under its
+name. The pass asks that for the text of the package that gave the name
+up and for a cast's name alone: it takes `[4]u8` for an application of
+`u8`, and beside a generic refinement of the root under `u8` the arrays
+of every other text are arrays of the builtin type. So are the root's
+own, and the bare name where a type stands (`20-types.md` §11.0c): while
+the declaration stood under `u8`, `x: u8 = 7` was refused in the root's
+own text (`OAK-T0602`) and `xs: [4]u8` was the application `u8[4]`, an
+instance of the program's refinement and no array.
 
 A name the compiler makes from a declaration's name is made from the
 name the program gave: the symbol of an instance of a generic type or
