@@ -119,7 +119,7 @@ func TestE2EKernelArenaBarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"oak_lane", "oak_priv_v"} {
+	for _, want := range []string{"oak_0host_lane", "oak_0host_priv_v"} {
 		if !strings.Contains(emitted, want) {
 			t.Fatalf("missing %q in the C:\n%s", want, emitted)
 		}
