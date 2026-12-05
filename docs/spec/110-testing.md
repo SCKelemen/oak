@@ -689,8 +689,10 @@ like any other, and a span of no elements is compared as no bytes. The replay co
 host traps ends the case there, with no record, and the device is not
 asked whether it faults (`56-kernels.md` §3 names the test that asks). The result carries `launches`, the number recorded, and `device`,
 the GPU's name — or `skipped: <reason>` where there is none (not macOS,
-no C compiler, no device), in which case the host run alone decides and
-the target still passes. `--device=false` records and counts without
+no C compiler, no device, or a runner that is refused for the language
+it says or does not say, `56-kernels.md` §9), in which case the host run
+alone decides and the target still passes. `--device=false` records and
+counts without
 replaying. A `Launch` target takes no input and has no corpus; it is a
 unit test whose launches are checked twice.
 
