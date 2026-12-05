@@ -105,7 +105,7 @@ func moduleNamedLines(text, own string, row builtinnamed.ModuleRow) (program []s
 		}
 		return false
 	}
-	for _, line := range strings.Split(withoutNameStops(text), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#line") {
 			continue
@@ -128,7 +128,7 @@ func moduleNamedLines(text, own string, row builtinnamed.ModuleRow) (program []s
 		}
 		program = append(program, line)
 	}
-	return program
+	return withoutTheRowsStopLine(program, row.Spelling)
 }
 
 // moduleNamedCompare reports whether the C emitted for a row is the C

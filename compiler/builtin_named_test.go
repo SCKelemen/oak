@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -128,7 +129,7 @@ func builtinNamedDeclared(line, name string) bool {
 // base.
 func builtinNamedLines(text, own string, row builtinnamed.Row) (program []string) {
 	started := false
-	for _, line := range strings.Split(withoutNameStops(text), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#line") {
 			continue
@@ -149,23 +150,74 @@ func builtinNamedLines(text, own string, row builtinnamed.Row) (program []string
 		}
 		program = append(program, line)
 	}
-	return program
+	return withoutTheRowsStopLine(program, row.Spelling)
 }
 
-// nameStops is the block of stop lines of a unit, with the empty line
-// that ends it (codegen/name_stops.go).
-var nameStops = regexp.MustCompile(`(?s)/\* names of the program \(docs/spec/90-backend\.md.*?\n#endif\n\n`)
+// nameStopsComment begins the block of stop lines of a unit
+// (codegen/name_stops.go).
+const nameStopsComment = "/* names of the program (docs/spec/90-backend.md"
 
-// withoutNameStops leaves the stop lines out of a unit. The block holds
-// one line for each value name the unit writes as the program spelled it
-// (docs/spec/90-backend.md, "C identifier mangling"), and a name the
-// emitter writes under its own form has none: a member spelled like a
-// builtin type is oak_id_<name> and has no line, and the same member under
-// another name has one. So a row and its reading do not hold the same
-// block, by what the block is. The lines are held by
-// codegen/name_stops_e2e_test.go.
-func withoutNameStops(text string) string {
-	return nameStops.ReplaceAllString(text, "")
+// emptyNameStops is the block of stop lines without a line, as the
+// emitter writes it: its comment, its guard, its two definitions, its end
+// and the empty line after. It is read off the unit of a program that
+// writes one name, so that it moves with the emitter.
+var emptyNameStops = sync.OnceValue(func() []string {
+	unit, err := New().WithSource("shell.oak", "main: (): i32 {\n  zq_only: i32 = 42\n  zq_only\n}\n").EmitC().Get()
+	if err != nil {
+		return nil
+	}
+	var shell []string
+	inside := false
+	for _, line := range strings.Split(unit, "\n") {
+		if strings.HasPrefix(line, nameStopsComment) {
+			inside = true
+		}
+		if !inside || line == "OAK_NAME_IS_FREE(zq_only);" {
+			continue
+		}
+		shell = append(shell, line)
+		if line == "" {
+			return shell
+		}
+	}
+	return nil
+})
+
+// withoutTheRowsStopLine leaves out of the lines of a unit the one stop
+// line that a row and its reading cannot share, and nothing else. A unit
+// holds one stop line for each value name it writes as the program
+// spelled it (docs/spec/90-backend.md, "C identifier mangling"), and a
+// name the emitter writes under its own form has none: a member spelled
+// like a builtin type is oak_id_<name> and has no line, and the same
+// member under the reading's name has one. spelling is that name as both
+// units read once their names are written alike. Where the line was the
+// only one of its block, the block is left as its shell, which the other
+// unit, with no name to ask about, does not have: one shell is taken out,
+// and only where every line of it is the emitter's (emptyNameStops). Every
+// other stop line, a block that is there twice or not at all, and a block
+// that holds a line of the program are compared like any line.
+func withoutTheRowsStopLine(program []string, spelling string) []string {
+	own := "OAK_NAME_IS_FREE(" + spelling + ");"
+	kept := make([]string, 0, len(program))
+	dropped := false
+	for _, line := range program {
+		if !dropped && line == own {
+			dropped = true
+			continue
+		}
+		kept = append(kept, line)
+	}
+	shell := emptyNameStops()
+	for i, line := range kept {
+		if !strings.HasPrefix(line, nameStopsComment) {
+			continue
+		}
+		if len(shell) != 0 && i+len(shell) <= len(kept) && slices.Equal(kept[i:i+len(shell)], shell) {
+			kept = append(kept[:i:i], kept[i+len(shell):]...)
+		}
+		break
+	}
+	return kept
 }
 
 // builtinNamedCompare reports whether the C emitted for a row is the C

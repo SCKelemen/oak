@@ -52,7 +52,7 @@ var deriveNamedOwn = regexp.MustCompile(`oak_(id_)?(Rec|Shape|Box\w*|Ordering|sa
 // names a declaration of a derive row.
 func deriveNamedLines(text, own string, row builtinnamed.DeriveRow) (program []string) {
 	started := false
-	for _, line := range strings.Split(withoutNameStops(text), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#line") {
 			continue
@@ -73,7 +73,7 @@ func deriveNamedLines(text, own string, row builtinnamed.DeriveRow) (program []s
 		}
 		program = append(program, line)
 	}
-	return program
+	return withoutTheRowsStopLine(program, row.Spelling)
 }
 
 // deriveNamedCompare reports whether the C emitted for a row is the C
