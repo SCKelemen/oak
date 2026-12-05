@@ -1478,8 +1478,12 @@ func optIRSource(tok token.Token) optir.Source {
 	return optir.Source{Context: tok.SemanticContext, Line: tok.Line, Column: tok.Column}
 }
 
+// The reason names a type or a declaration as the program wrote it
+// (ast.SourceSpelling): it is printed as it stands, and a type the root
+// declares under a name the language means stands under an internal
+// spelling, `expression type 0own_u8 is outside the scalar OptIR subset`.
 func refuseOptIR(tok token.Token, format string, arguments ...any) error {
-	return &optIRUnsupported{reason: fmt.Sprintf(format, arguments...), source: optIRSource(tok)}
+	return &optIRUnsupported{reason: ast.SourceSpelling(fmt.Sprintf(format, arguments...)), source: optIRSource(tok)}
 }
 
 func statementToken(statement ast.Statement) token.Token {

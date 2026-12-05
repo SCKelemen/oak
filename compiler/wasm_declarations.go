@@ -178,17 +178,21 @@ func classifyWasmGlobal(declaration *ast.VariableDeclaration, targetConstants, e
 		return fmt.Errorf("wasm: unnamed top-level binding is outside %s", wasm.Profile)
 	}
 	name := declaration.Name.Value
+	// A refusal names the binding as the program wrote it: a value the
+	// root declares under a builtin type's name stands under an internal
+	// spelling (ast.SourceSpelling).
+	written := ast.SourceSpelling(name)
 	switch {
 	case declaration.Section != "":
-		return fmt.Errorf("wasm: global %s is placed in section %q; %s has no linker sections", name, declaration.Section, wasm.Profile)
+		return fmt.Errorf("wasm: global %s is placed in section %q; %s has no linker sections", written, declaration.Section, wasm.Profile)
 	case declaration.Threadgroup:
-		return fmt.Errorf("wasm: global %s is kernel threadgroup storage, outside %s", name, wasm.Profile)
+		return fmt.Errorf("wasm: global %s is kernel threadgroup storage, outside %s", written, wasm.Profile)
 	case declaration.Value == nil, declaration.Measured != nil, targetConstants[name]:
 		// Zero-initialized, measured or foreign-header storage needs no code
 		// in the module; a read of it refuses where it occurs.
 		return nil
 	case !typechecker.IsConstantInitializerIn(declaration.Value, earlier):
-		return fmt.Errorf("wasm: global %s needs load-time initialization (OAK-T0501); %s runs no code before an export is called", name, wasm.Profile)
+		return fmt.Errorf("wasm: global %s needs load-time initialization (OAK-T0501); %s runs no code before an export is called", written, wasm.Profile)
 	}
 	earlier[name] = true
 	return nil

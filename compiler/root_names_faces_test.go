@@ -251,6 +251,9 @@ var rootNamesPrinted = []struct {
 	{"a refusal of the refinement's construction", "u8: type = u16 where value < 300\n\nbad: (): u16 = u8(true)\n\nmain: (): i32 = 42\n"},
 	{"a refusal of a record literal and of a field", "i16: type = struct { v: Bool }\ni64: u32 = 7\n\nbad: (): u32 {\n  p := i16 { w: 1 }\n  i64.missing\n}\n\nmain: (): i32 = 42\n"},
 	{"a refusal of a second declaration", "u8: type = struct { v: Bool }\n\npick: (u8: u32): u32 = u8 + 2\n\nmain: (): i32 = i32_bits_u32(pick(40))\n"},
+	{"a refinement constructed in the initializer of a binding", "u8: type = u16 where value < 300\n\nstored := u8(257)\n\npub run: (): u32 = stored == 257 ? 42 | 17\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"a refinement under a conversion's name constructed in an initializer", "u8_trunc_u32: type = u32 where value > 5\n\nstored := u8_trunc_u32(7)\n\npub run: (): u32 = stored == 7 ? 42 | 17\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
+	{"a value under a float type's name read by a function", "f32: u32 = 40\n\nseed: u32 = f32 + 1\n\npub run: (): u32 = f32 + seed - 39\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
 	{"an argument of a generic record in an exported signature", "pub len: type = struct { v: u32 }\n\npub Pair[T]: type = struct { a: T, b: T }\n\npub mk: (x: u32): Pair[len] = Pair { a: len { v: x }, b: len { v: x + 1 } }\n\npub run: (): u32 {\n  p := mk(41)\n  p.b.v\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
 	{"a derived equality and a method", "len: type = struct { v: u32 }\n\nalike: (a: len, b: len): Bool = derive.equal\n\npub assert: type = | A | B: u32\n\nfn (s: assert) held() -> u32 = u32(42)\n\npub run: (): u32 {\n  p := len { v: 42 }\n  s: assert = .A\n  alike(p, p) ? s.held() | 1\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
 	{"an instance at the root's refinement and at the builtin type", "u8: type = u16 where value < 300\n\nBox[T]: type = struct { held: T }\n\nwrap[T]: (x: T): Box[T] = Box { held: x }\n\npub run: (): u32 {\n  a: Box[u8] = Box { held: 200 }\n  b := wrap(u8(257))\n  (u16(b.held) == 257 && a.held == 200) ? 42 | 1\n}\n\ngives: theorem () { run() == 42 }\n\nmain: (): i32 = i32_bits_u32(run())\n"},
@@ -314,6 +317,12 @@ func TestAGivenUpNameIsPrintedAsTheProgramWroteIt(t *testing.T) {
 						}
 						text, err := json.Marshal(snapshot)
 						return string(text), err
+					},
+					// The Wasm lane's refusals are its own words, printed as
+					// they stand: a module it takes says nothing here.
+					"the Wasm lane's refusal": func() (string, error) {
+						_, err := compilation().EmitWasm().Get()
+						return "", err
 					},
 					"the decider's rows": func() (string, error) {
 						proved, err := compilation().WithSyntaxRewrite(prove.Obligations).Check().Get()
