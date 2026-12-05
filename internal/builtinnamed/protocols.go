@@ -127,11 +127,14 @@ func protocolProgram(s Spelling, position string) string {
 			"s = gate_next(s, data, .Mark)",
 			three(s.Same("data[0].held"))+" ? 42 | 7")
 	case "data-array":
+		// The index is a literal: a row calls no type's name, its own
+		// spelling least of all (beside a refinement under `u32`,
+		// `u32(1)` would construct the refinement).
 		protocol(fmt.Sprintf("held: [2]%s", s.Name), fmt.Sprintf("held: [2]%s{ %s, %s }", s.Name, s.Small, s.Small),
-			fmt.Sprintf("mark: Idle -> Idle then { data.held[u32(1)] = %s }", sent))
-		return main(s.Same("d.held[u32(1)]"),
+			fmt.Sprintf("mark: Idle -> Idle then { data.held[1] = %s }", sent))
+		return main(s.Same("d.held[1]"),
 			"s = gate_next(s, data, .Mark)",
-			three(s.Same("data[0].held[u32(1)]"))+" ? 42 | 7")
+			three(s.Same("data[0].held[1]"))+" ? 42 | 7")
 	case "data-record-field":
 		fmt.Fprintf(&b, "Cell: type = struct { v: %s, n: %s }\n", s.Name, other)
 		protocol("cell: Cell", fmt.Sprintf("cell: Cell { v: %s, n: 0 }", s.Small), fmt.Sprintf("mark: Idle -> Idle then { data.cell.v = %s }", sent))
@@ -141,10 +144,10 @@ func protocolProgram(s Spelling, position string) string {
 	case "data-record-array":
 		fmt.Fprintf(&b, "Cell: type = struct { v: %s, n: %s }\n", s.Name, other)
 		protocol("cells: [2]Cell", fmt.Sprintf("cells: [2]Cell{ Cell { v: %s, n: 0 }, Cell { v: %s, n: 0 } }", s.Small, s.Small),
-			fmt.Sprintf("mark: Idle -> Idle then { data.cells[u32(1)].v = %s }", sent))
-		return main(s.Same("d.cells[u32(1)].v"),
+			fmt.Sprintf("mark: Idle -> Idle then { data.cells[1].v = %s }", sent))
+		return main(s.Same("d.cells[1].v"),
 			"s = gate_next(s, data, .Mark)",
-			three(s.Same("data[0].cells[u32(1)].v"))+" ? 42 | 7")
+			three(s.Same("data[0].cells[1].v"))+" ? 42 | 7")
 	}
 	panic("builtinnamed: no protocol position " + position)
 }
