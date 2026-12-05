@@ -1,0 +1,15 @@
+// A value may take the name of a primitive type
+// (docs/spec/83-modules.md section 3.4), and it is the root's: the
+// module `p` declares nothing under `u8`, so `u8` read as a value there
+// names nothing. Found after the review: the package read the root's
+// binding, and the program built and returned 42.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: reject OAK-T1001
+module p {
+  pub run: (): u32 = u8 + 35
+}
+
+u8: u32 = 7
+
+main: (): i32 = i32_bits_u32(p.run())

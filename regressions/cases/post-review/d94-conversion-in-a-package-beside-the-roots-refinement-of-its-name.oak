@@ -1,0 +1,29 @@
+// A package means the same in every program that imports it, and never
+// names a declaration of the package that imports it
+// (docs/spec/83-modules.md section 3.4). `u8_trunc_u32` is a builtin
+// conversion, and the module `p` declares nothing under the name: its
+// call is the conversion, 298 truncated to 42. Found after the review:
+// a refinement is constructed by a call of its name wherever the type is
+// in scope (docs/spec/20-types.md section 12), the checker asked the
+// refinements of the whole program before any builtin form, and the
+// root's refinement under the name took the package's call, which then
+// gave 298 unchanged: the program returned 1.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+module p {
+  pub run: (): u32 {
+    x: u32 = 298
+    u8_trunc_u32(x) == 42 ? 42 | 1
+  }
+}
+
+u8_trunc_u32: type = u64 where value > 5
+
+gives: theorem () { p.run() == 42 }
+
+main: (): i32 = i32_bits_u32(p.run())

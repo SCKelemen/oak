@@ -1,0 +1,24 @@
+// What a package binds under a spelling is its own, whatever the root
+// declares under it (docs/spec/83-modules.md section 3.4): a value may
+// take the name of a primitive type, and the parameter `u8` of the
+// module `p` is a parameter. Found after the review: beside a record of
+// the root under `u8` the parameter was a second declaration of the
+// record (OAK-T1003), in the package's file.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+module p {
+  pick: (u8: u32): u32 = u8 + 2
+
+  pub run: (): u32 = pick(40)
+}
+
+u8: type = struct { v: Bool }
+
+gives: theorem () { p.run() == 42 }
+
+main: (): i32 = i32_bits_u32(p.run())

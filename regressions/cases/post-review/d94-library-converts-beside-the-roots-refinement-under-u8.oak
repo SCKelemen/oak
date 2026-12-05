@@ -1,0 +1,25 @@
+// The text of the standard library means what the library declares and
+// what the language gives it, in every program that imports it
+// (docs/spec/83-modules.md sections 3.4 and 9). `ascii_upper` compares
+// its argument with `u8(97)`. Found after the review: the root's
+// refinement under `u8` took the library's calls, and the program was
+// refused in the library's own text.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+import(std)
+
+u8: type = u64 where value > 5
+
+run: (): u32 {
+  letter: u8 = 97
+  ascii_upper(letter) == 65 ? 42 | 1
+}
+
+gives: theorem () { run() == 42 }
+
+main: (): i32 = i32_bits_u32(run())

@@ -1,0 +1,25 @@
+// `u8(7)` in a package that declares nothing under `u8` constructs the
+// builtin type (docs/spec/83-modules.md section 3.4). Found after the
+// review: the root's refinement under the name took the call, in a
+// package, a nested module, a package two imports away and an instance
+// of a generic package alike; its guard refuses 7, and a program that
+// `oak vet` accepts stopped on every lane.
+// finding: library-language-requests-2026-11 D94
+// roadmap: A22
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided gives
+module p {
+  pub run: (): u32 {
+    x := u8(7)
+    x == 7 ? 42 | 1
+  }
+}
+
+u8: type = u64 where value < 5
+
+gives: theorem () { p.run() == 42 }
+
+main: (): i32 = i32_bits_u32(p.run())
