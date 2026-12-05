@@ -241,7 +241,7 @@ cases is a small tree with one of these defects.
 | `OAK-C0202` | `compiler.CodeEntryPointSignature` | `main` takes parameters or type parameters, or binds a C symbol instead of having an Oak body. | `90-backend.md` §3a |
 | `OAK-C0203` | `compiler.CodeEntryPointResult` | The result of `main` is not a type the entry code returns as the exit status. | `90-backend.md` §3a |
 | `OAK-C0301` | `compiler.CodeMatchShapeNotLowered` | A match arm binds a name under a nested variant pattern, which the code generator does not lower yet. | `90-backend.md` §5a |
-| `OAK-C0302` | `typechecker.CodeUnitBinding` | A binding has type `()`, or is an array of it: a value the compiled lanes have no storage for. | `90-backend.md` §5b, `20-types.md` §3.2 |
+| `OAK-C0302` | `typechecker.CodeUnitBinding` | A value of type `()`, or an array of it, where a compiled lane would need storage for it: a binding, a parameter, the value a match inspects, an argument made by a conditional of blocks or by a match. | `90-backend.md` §5b, `20-types.md` §3.2 |
 | `OAK-C0303` | `compiler.CodeBodyTypeNotLowered` | A type is declared inside a body and the program names it: a declaration the compiled lanes have no place for. | `90-backend.md` §5b |
 | `OAK-C0304` | `typechecker.CodeMethodNotLowered` | A method the compiled lanes have no function for: its receiver type is not the name of a declared type, it declares a type parameter, or a body declares it and a call names it. | `90-backend.md` §5b, §13 |
 | `OAK-C0401` | `compiler.CodeMissingDefinition` | A function is declared without a definition and no asm unit provides its body. | `94-assembler.md` §2 |
@@ -1286,6 +1286,26 @@ A code is part of the compiler's interface: `admit` in `oak.mod` names one
 (`85-discipline.md` §7), and tests, editors and scripts match on one. Every
 change of a code's number, or of the code a diagnostic prints, is listed
 here, newest first (section 2.2, item 5).
+
+### 2026-12-05: a value of type `()` is refused wherever a compiled lane would store it
+
+`OAK-C0302` was asked of a binding alone (`90-backend.md` §5b). Three
+other places need the same storage, for a value that has no bytes, and
+were accepted by `oak vet` while every build stopped in the C compiler
+(requests note, D78). The code has one meaning, a value of type `()` (or
+an array of it) where a compiled lane would need storage for it, and its
+message names the place: a binding, a parameter, the value a match
+inspects, an argument made by a conditional of blocks or by a match. No
+code is new, and no program that was built is refused: a result of type
+`()`, a payload of it and an arm of a statement need no storage. `oak
+prove` and the REPL are not held to the restriction and decide and
+evaluate these programs as before.
+
+| Was | Is | Condition |
+| --- | --- | --- |
+| accepted by `oak vet`; the C compiler stopped in every build (`'void' must be the first and only parameter if specified`, `argument may not have 'void' type`, `array has incomplete element type 'void'`) | `OAK-C0302`, at the parameter's type | A parameter of type `()`, or of a fixed array or a span of it: of a function, a method, a function literal, a kernel, a theorem; and a function type written with such a parameter. A parameter that is a view of it is a pointer and a length and is built as before. |
+| accepted by `oak vet`; the C compiler stopped in every build (`variable has incomplete type 'void'`) | `OAK-C0302`, at the inspected value | A match that inspects a value of type `()`. |
+| accepted by `oak vet`; the C compiler stopped in every build (`expected expression`), or the code generator did with no code (`no statement position`) | `OAK-C0302`, at the argument | An argument of type `()`, the payload of a constructor among them, that only statements can make: a conditional whose arm is a block of statements, a match with a pattern that names a variant or binds, a match whose inspected value is held. A call, and a conditional whose arms are calls, is evaluated where it stands and is built as before. |
 
 ### 2026-12-04: a `try` is refused at the `try`, and a value of type `never` is built
 
