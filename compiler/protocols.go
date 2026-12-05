@@ -1298,15 +1298,24 @@ func yieldsBool(e ast.Expression) bool {
 	return false
 }
 
-// visitChildExpressions calls f on the expressions a node holds directly.
+// visitChildExpressions calls f on the expressions a node holds directly,
+// the target of a store among them, which stands where no other
+// expression can be put.
 func visitChildExpressions(e ast.Expression, f func(ast.Expression)) {
 	var fields func(v reflect.Value, top bool)
 	fields = func(v reflect.Value, top bool) {
 		switch v.Kind() {
 		case reflect.Pointer:
-			if !v.IsNil() {
-				fields(v.Elem(), top)
+			if v.IsNil() {
+				return
 			}
+			if !top && v.CanInterface() {
+				if target, isIndex := v.Interface().(*ast.IndexExpression); isIndex {
+					f(target)
+					return
+				}
+			}
+			fields(v.Elem(), top)
 		case reflect.Interface:
 			if v.IsNil() {
 				return
