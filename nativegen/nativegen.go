@@ -648,6 +648,16 @@ func (g *generator) layoutOf(name string) (*recordLayout, error) {
 	if layout, done := g.layouts[name]; done {
 		return layout, nil
 	}
+	if typechecker.BuiltinTypeName(name) {
+		// Where a type is written a builtin's name is the builtin,
+		// whatever the program declares under it. The lane places the
+		// builtins it knows as scalars before it comes here; one it does
+		// not (int, uint, ptr, uptr, u128, string, ...) was read as the
+		// record or the sum type declared under its name, and a
+		// parameter `f: uint` was sixteen bytes in two registers where
+		// the C backend passes a uint.
+		return nil, unsupported("a value of the builtin type %s", name)
+	}
 	decl, isRecord := g.recordDecls[name]
 	if !isRecord {
 		if adt, isADT := g.taggedUnion(name); isADT {

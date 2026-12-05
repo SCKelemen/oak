@@ -34,6 +34,7 @@ import (
 	"github.com/SCKelemen/oak/internal/listcmd"
 	"github.com/SCKelemen/oak/internal/lspcmd"
 	"github.com/SCKelemen/oak/internal/modcmd"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/internal/protocolcmd"
 	"github.com/SCKelemen/oak/internal/replcmd"
@@ -192,12 +193,20 @@ func compileFile(stdout, stderr io.Writer, filename string) int {
 		fmt.Fprintf(stderr, "oak: %v\n", err)
 		return 1
 	}
-	output, err := file.EmitC().Get()
+	// What the file's package reads holds the name of the C beside it
+	// (internal/outpath): `file.c` may be a link to a source.
+	read := &outpath.Inputs{}
+	read.Add(outpath.Source, filename)
+	output, err := file.WithInputObserver(readInto(read)).EmitC().Get()
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
 	outputFile := strings.TrimSuffix(filename, ".oak") + ".c"
+	if err := read.Check(outpath.Default(outputFile)); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if err := os.WriteFile(outputFile, []byte(output), 0o644); err != nil {
 		fmt.Fprintf(stderr, "oak: %v\n", err)
 		return 1

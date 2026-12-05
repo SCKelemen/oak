@@ -8873,7 +8873,8 @@ boundary both ways, as a parameter before another one and as a result
 (`compiler/e2e_native_c_boundary_test.go`): sum types of one variant
 with and without a payload, of bare variants, of payloads of two
 widths; records of one field, of one byte, of two halves, with padding,
-of three words, and nested; an array of two words; `Bool`; the narrow
+of three words, nested, and with a `Bool` field (four bytes on both
+sides); an array of two words; `Bool`; the narrow
 integers of both signs; and a refinement. All have the C backend's
 value; the refinement by being left to it. Not in the table: floats and
 records of them, vectors, spans and views, and function values, whose
@@ -9006,6 +9007,65 @@ result through a generic callee, a constructor, or any call that takes
 an integer. The register is left out only where the result is an
 integer's. Pinned: `compiler/e2e_native_float_result_call_test.go`
 (both lanes).
+
+**A body the verifier does not type (2026-12-04).** A unit the verifier
+declines is trusted, with its reason (§5). Among the reasons are those
+that say the verifier could not give an operand of the body a type or a
+width: an inferred local without an unambiguous source primitive type,
+a comparison with no parameter operand, a conditional or block the
+checker types by its context, a float literal outside a float context,
+a negation or an arithmetic operand of unknown type or width, a
+conversion from an operand of unknown width (`asm` `untypedBodyReasons`).
+Such a unit is not like one declined for a call it cannot follow or a
+budget: the lane lowered the body at a type of its own choosing, and
+nothing checked the choice. Three wrong values of the lane stood in
+such units ("A literal-only operand", "The result of an expanded
+helper"). A function whose unit is declined for one of these reasons in
+its own body is left to the C backend (`asm.UntypedBody`), the line
+reading "left to the C backend (the verifier does not type its body:
+…)"; a caller, whose reason is its callee's body, stays the lane's. The
+checker knows the types the verifier lacks; handing them to both the
+lane and the verifier is the repair that gives these functions back.
+Pinned: `asm/untyped_body_test.go` (the list; a body that reaches each
+of the eight reasons where the verifier is handed it without the
+checker's types; and that every reason of the lowering that speaks of
+an unknown type or width is in the list),
+`compiler/e2e_native_untyped_body_test.go`.
+
+**A builtin type's name where a type is written (2026-12-04).** Where
+a type is written, a builtin's name is the builtin, whatever the
+program declares under it (`typechecker.BuiltinTypeName`): with `uint:
+type = | A: u64 | B: u8` a parameter `f: uint` is a `uint`. Two readers
+here took the declaration instead, for the builtins they do not place
+as scalars of their own (`int`, `uint`, `ptr`, `uptr`, `u128`, the
+storage floats, `string`, `never`, `any`).
+The native lane resolved such a name through the program's records and
+sum types (`layoutOf`), so the parameter was the declared type, sixteen
+bytes in two registers, and the parameter after it was taken one
+register late; the verifier's `namedType` read the same declaration
+and proved the unit. `second: (f: uint, g: u64): u64 = g`, called from a
+function of the C backend's, returned what `x2` held: a proven unit and
+a wrong value. Under a refinement the lane was right only because a
+refinement's value is left to the C backend ("A value of a
+refinement").
+The theorem lowering read the name through the decider's guards
+(`oakTypeOf`), so with `int: type = u32 where value > 5` a field `f:
+int` was the refinement's base under its predicate, and a theorem over
+the record assumed `value > 5` of a field that holds -3: `r.f > 5` was
+decided.
+A builtin's name is now read through neither a guard nor a declaration
+in a type position: the lane leaves a function with a value of such a
+type to the C backend ("a value of the builtin type uint"), and the
+lowering has no model of the type, so a theorem over it is not decided
+by the Go ladder. The fixed-width names were taken before either reader
+and are unchanged; a call of the name is still the declaration's
+("A refinement named like a primitive"). Pinned:
+`compiler/e2e_native_builtin_type_name_test.go` (three names under a
+record, a sum type and a refinement, as a parameter, a local's type and
+a result, the caller in C), `asm/builtin_type_name_test.go` (ten
+builtin names beside a refinement, a record and a sum type under each:
+neither the name nor a record with a field of it is read; a fixed
+width is the builtin; a refinement under its own name is its base).
 
 **The flag of a joined return (2026-12-04).** A function without a value,
 or with a scalar one, whose returns stand in conditionals of two paths is

@@ -12,6 +12,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/outpath"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/prove"
 	"github.com/SCKelemen/oak/prove/explore"
@@ -134,7 +135,12 @@ func exploreProveCommand(o proveOptions, target string, stdout, stderr io.Writer
 
 	var written []string
 	if o.replayTrace != "" && len(traces) > 0 {
-		written, err = writeExploreReplayTraces(o.replayTrace, traces, stderr)
+		written, err = writeExploreReplayTraces(o.replayTrace, traces, readOfTree(model.Tree), stderr)
+		var refusal *outpath.Refusal
+		if errors.As(err, &refusal) {
+			fmt.Fprintln(stderr, refusal)
+			return 2
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: replay-trace: %v\n", err)
 			return 2
@@ -295,16 +301,15 @@ func isReplayTraceFileTarget(dest string) bool {
 }
 
 // writeExploreReplayTraces emits both the rich ExploreTrace JSON and a
-// testrunner-compatible replay artifact for each refutation trace.
-func writeExploreReplayTraces(dest string, traces []*explore.ExploreTrace, stderr io.Writer) ([]string, error) {
+// testrunner-compatible replay artifact for each refutation trace. read is
+// what the command read: every path a trace is written at is held to it
+// before the first is written (internal/outpath), the artifact beside a
+// trace file included, whose name the command makes.
+func writeExploreReplayTraces(dest string, traces []*explore.ExploreTrace, read *outpath.Inputs, stderr io.Writer) ([]string, error) {
 	fileMode := isReplayTraceFileTarget(dest)
-	if !fileMode {
-		if err := os.MkdirAll(dest, 0o755); err != nil {
-			return nil, fmt.Errorf("create directory %s: %w", dest, err)
-		}
-	}
-
-	var written []string
+	from := "--replay-trace " + dest
+	type files struct{ trace, replay string }
+	paths := make([]files, len(traces))
 	usedSlugs := make(map[string]int, len(traces))
 	baseStem := strings.TrimSuffix(dest, filepath.Ext(dest))
 
@@ -328,6 +333,28 @@ func writeExploreReplayTraces(dest string, traces []*explore.ExploreTrace, stder
 			tracePath = filepath.Join(dest, slug+".trace.json")
 			replayPath = filepath.Join(dest, slug+".replay.json")
 		}
+		paths[i] = files{tracePath, replayPath}
+
+		trace := outpath.Derived("the trace", tracePath, from)
+		if fileMode && i == 0 {
+			trace = outpath.Flag("--replay-trace", dest)
+		}
+		for _, out := range []outpath.Output{trace, outpath.Derived("the replay artifact", replayPath, from)} {
+			if err := read.Check(out); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	if !fileMode {
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return nil, fmt.Errorf("create directory %s: %w", dest, err)
+		}
+	}
+
+	var written []string
+	for i, tr := range traces {
+		tracePath, replayPath := paths[i].trace, paths[i].replay
 
 		if err := explore.WriteExploreTrace(tracePath, tr); err != nil {
 			return nil, err
