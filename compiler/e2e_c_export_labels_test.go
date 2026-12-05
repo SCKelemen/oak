@@ -97,17 +97,18 @@ func TestAnExportIsDefinedUnderTheSymbolAsked(t *testing.T) {
 	}
 	for _, want := range []string{
 		"#define OAK_EXPORT_LABEL(symbol) OAK_EXPORT_LABEL_(__USER_LABEL_PREFIX__) symbol\n",
-		"\ni32 oak_export_zq_exported( i32 zq_x ) __asm__(OAK_EXPORT_LABEL(\"zq_exported\"));\n",
+		"\ni32 oak_export_zq_exported( i32 zq_x ) __asm__(OAK_EXPORT_LABEL(\"zq_exported\"));\ni32 (zq_exported)( i32 zq_x );\n",
 		"\ni32 oak_export_zq_exported( i32 zq_x ) {\n",
 	} {
 		if !strings.Contains(unit, want) {
 			t.Errorf("the unit lacks %q", want)
 		}
 	}
-	// The symbol stands in the unit as a string and in the wrapper's own
-	// name, and nowhere as an identifier of its own.
-	if at := regexp.MustCompile(`[^A-Za-z0-9_"]zq_exported[^A-Za-z0-9_"]`).FindStringIndex(unit); at != nil {
-		t.Errorf("the unit writes the symbol as an identifier: %q", unit[at[0]:min(at[1]+40, len(unit))])
+	// The symbol stands in the unit as a string, in the wrapper's own
+	// name, and as an identifier of its own in one declaration, which
+	// defines nothing.
+	if at := regexp.MustCompile(`[^A-Za-z0-9_"]zq_exported[^A-Za-z0-9_"]`).FindAllStringIndex(unit, -1); len(at) != 1 {
+		t.Errorf("the unit writes the symbol as an identifier %d times, want once, in its declaration", len(at))
 	}
 	if t.Failed() {
 		t.Logf("the unit's exports:\n%s", firstLines(unit[strings.Index(unit, "/* C ABI exports"):], 12))
@@ -117,16 +118,39 @@ func TestAnExportIsDefinedUnderTheSymbolAsked(t *testing.T) {
 		t.Skip("no C compiler on PATH")
 	}
 	dir := t.TempDir()
+	// What a header of the unit may hold under the symbol's name: the
+	// declarations stand in a header of the test's, included before the
+	// unit as the unit's own headers are.
+	header := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	sameType := header("same.h", "#include <stdint.h>\nint32_t zq_exported(int32_t);\n")
+	otherType := header("other.h", "long zq_exported(long, long);\n")
 	for _, tt := range []struct {
 		name  string
 		flags []string
+		stops string
 	}{
-		{"no macro", nil},
-		{"an object-like macro of the symbol", []string{"-Dzq_exported=zq_replaced"}},
-		{"a function-like macro of the symbol", []string{"-Dzq_exported(a)=zq_nothing"}},
-		{"a macro of the symbol that is no identifier", []string{"-Dzq_exported=12"}},
+		{"no macro", nil, ""},
+		{"an object-like macro of the symbol", []string{"-Dzq_exported=zq_replaced"}, ""},
+		{"a function-like macro of the symbol", []string{"-Dzq_exported(a)=zq_nothing"}, ""},
+		{"a declaration of the symbol with the export's type", []string{"-include", sameType}, ""},
+		// The two the C compiler stopped at when the wrapper stood under
+		// the symbol, and stops at still.
+		{"a declaration of the symbol with another type", []string{"-include", otherType}, "zq_exported"},
+		{"a macro of the symbol that is no identifier", []string{"-Dzq_exported=12"}, "error"},
 	} {
 		object, stopped := compileUnit(t, cc, dir, "exports", unit, tt.flags...)
+		if tt.stops != "" {
+			if !strings.Contains(stopped, tt.stops) {
+				t.Errorf("%s: the C compiler does not stop at the declaration of the symbol; it says:\n%s", tt.name, firstLines(stopped, 8))
+			}
+			continue
+		}
 		if stopped != "" {
 			t.Errorf("%s: the C compiler stops at the unit:\n%s", tt.name, firstLines(stopped, 8))
 			continue

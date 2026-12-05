@@ -3613,6 +3613,14 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 		if exportsSymbol(fn) && typechecker.ValidCSymbol(fn.ExportSymbol) {
 			cg.emitExportLabel()
 			cg.write(fmt.Sprintf("%s %s( %s ) __asm__(OAK_EXPORT_LABEL(%q));\n", returnType, exportWrapperName(fn.ExportSymbol), cg.cParameterList(fn), fn.ExportSymbol))
+			// The symbol is declared under its own name too, and not
+			// defined there: what a header of the unit declares under the
+			// name is compared with the export as it was when the wrapper
+			// stood under the symbol, so an export spelled like a function
+			// of the C library with another type still stops the C
+			// compiler. The parentheses keep a function-like macro of the
+			// name from taking the declaration (C99 7.1.4).
+			cg.write(fmt.Sprintf("%s (%s)( %s );\n", returnType, fn.ExportSymbol, cg.cParameterList(fn)))
 		}
 	}
 	if emitted {
@@ -3698,7 +3706,10 @@ func (cg *CodeGenerator) emitExportLabel() {
 // headers' to change: `export("sv_onstack")` beside the <stdlib.h> of
 // macOS, which defines sv_onstack as sv_flags, defined the symbol
 // sv_flags, and a symbol that a header defines as a function-like macro
-// stopped the C compiler at the wrapper.
+// stopped the C compiler at the wrapper. A second declaration, under the
+// symbol's own name and without a definition, keeps what the wrapper's
+// spelling did give: the C compiler compares the export with a header's
+// declaration of the name.
 func (cg *CodeGenerator) emitExportWrappers(program *ast.Program) {
 	emitted := false
 	for _, stmt := range program.Statements {
