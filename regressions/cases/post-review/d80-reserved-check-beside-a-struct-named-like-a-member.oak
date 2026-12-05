@@ -1,0 +1,26 @@
+// derive.reserved_zero checks the fields named reserved of a record and
+// asks a member's own check where the member is a record that has such
+// fields (docs/spec/83-modules.md section 6.6). A member annotated `u8`
+// is the builtin u8, whatever the program declares under the name
+// (docs/spec/20-types.md section 11.0c), and has nothing to check. Found
+// after the review: beside a struct declared under `u8` that has a field
+// named reserved, the derive asked that struct's check for the member,
+// and `oak vet` refused the program in text it never wrote ("index
+// expression not supported for type: u8", OAK-T1104). The same program
+// with the struct under another name was accepted and gave its value.
+// finding: library-language-requests-2026-11 D80
+// roadmap: A13
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+// prove: decided checked
+u8: type = struct { reserved: u16 }
+
+Header: type = struct { kind: u8, reserved: u16 }
+
+header_clean: (h: Header): Bool = derive.reserved_zero
+
+checked: theorem (kind: u8) { header_clean(Header { kind: kind, reserved: 0 }) && !header_clean(Header { kind: kind, reserved: 9 }) }
+
+main: (): i32 = (header_clean(Header { kind: 3, reserved: 0 }) && !header_clean(Header { kind: 3, reserved: 9 })) ? 42 | 7
