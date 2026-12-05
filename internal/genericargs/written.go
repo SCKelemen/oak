@@ -112,6 +112,79 @@ func writtenRows() []writtenRow {
 		twinIm: importer{imports: []string{imp("gw")}, run: "gw.probe()"},
 	})
 
+	// A name the generic package binds by a selective import under the
+	// argument's name.
+	rows = append(rows, writtenRow{
+		kind:    "spelled-like",
+		use:     "a-selective-name-of-the-package",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\n{ forty } := " + imp("lib") + "\n\npub probe: (): u32 = u32(size_of[T]()) + forty()\n"},
+		others:  map[string]string{"lib/lib.oak": library},
+		im:      importer{imports: []string{one("forty")}, decls: []string{refinementOf("forty", "u16", "5")}, run: "inst.probe()"},
+		twinOthers: map[string]string{
+			"lib/lib.oak": library,
+			"t/t.oak":     "package t\n\n" + pub(refinementOf("forty", "u16", "5")),
+			"gw/gw.oak":   "package gw\n\n{ forty } := " + imp("lib") + "\n" + imp("t") + "\n\npub probe: (): u32 = u32(size_of[t.forty]()) + forty()\n",
+		},
+		twinIm: importer{imports: []string{imp("gw")}, run: "gw.probe()"},
+	})
+	// An alias of the generic package under the argument's name, where
+	// the parameter stands before a dot: `T.Left(42)` is a variant of the
+	// argument, and was read as a member of the package behind the alias.
+	sum := "lib: type = Left: u32 | Right: u32\n"
+	rows = append(rows, writtenRow{
+		kind:    "spelled-like",
+		use:     "an-alias-of-the-package-before-a-dot",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\n" + imp("lib") + "\n\npub probe: (): u32 {\n  made: T = T.Left(2)\n  (made ? .Left(v) => v | .Right(w) => w + 100) + lib.forty()\n}\n"},
+		others:  map[string]string{"lib/lib.oak": library},
+		im:      importer{imports: []string{one("lib")}, decls: []string{sum}, run: "inst.probe()"},
+		twinOthers: map[string]string{
+			"lib/lib.oak": library,
+			"t/t.oak":     "package t\n\n" + pub(sum),
+			"gw/gw.oak":   "package gw\n\n" + imp("lib") + "\n" + imp("t") + "\n\npub probe: (): u32 {\n  made: t.lib = t.lib.Left(2)\n  (made ? .Left(v) => v | .Right(w) => w + 100) + lib.forty()\n}\n",
+		},
+		twinIm: importer{imports: []string{imp("gw")}, run: "gw.probe()"},
+	})
+	// A parameter of a function of the package that holds a function and
+	// is spelled like a builtin that is called by its name, `len`, under
+	// which the importer declares a type. The loader gives such a binder
+	// and its uses an internal name (compiler/builtin_shadow.go), by the
+	// spelling, and the argument is no use of the binder.
+	held := "pub probe: (len: (u32) -> u32): u32 = u32(size_of[%T]()) + len(u32(0))\n"
+	forty := "forty: (x: u32): u32 = x + 40\n"
+	rows = append(rows, writtenRow{
+		kind:    "spelled-like",
+		use:     "a-function-held-under-a-builtins-name",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\n" + at(held, "T")},
+		im:      importer{imports: []string{one("len")}, decls: []string{refinementOf("len", "u16", "5"), forty}, run: "inst.probe(forty) - 0"},
+		twinOthers: map[string]string{
+			"t/t.oak":   "package t\n\n" + pub(refinementOf("len", "u16", "5")),
+			"gw/gw.oak": "package gw\n\n" + imp("t") + "\n\n" + at(held, "t.len"),
+		},
+		twinIm: importer{imports: []string{imp("gw")}, decls: []string{forty}, run: "gw.probe(forty) - 0"},
+	})
+
+	// A type member of the signature a sealed import of the generic
+	// package is held to, under the argument's name. The members of a
+	// signature name each other (section 6.3), and the argument is none of
+	// them: `pass: (T) -> T` at `u16` is over the builtin, where the
+	// loader read the signature's own member `u16`. The twin's member has
+	// a name of its own, since one spelling cannot say both.
+	sealedBy := func(member string) string {
+		return "package lib\n\npub " + member + ": type = struct { v: u32 }\npub pass: (x: u16): u16 = x\n"
+	}
+	rows = append(rows, writtenRow{
+		kind:    "spelled-like",
+		use:     "a-type-member-of-a-sealed-signature",
+		generic: map[string]string{"g/g.oak": "package g[T]\n\nh: { u16: type, pass: (T) -> T } = " + imp("lib") + "\n\npub probe: (x: T): u32 = u32(h.pass(x))\n"},
+		others:  map[string]string{"lib/lib.oak": sealedBy("u16")},
+		im:      importer{imports: []string{one("u16")}, run: "inst.probe(u16(42))"},
+		twinOthers: map[string]string{
+			"lib/lib.oak": sealedBy("Key"),
+			"gw/gw.oak":   "package gw\n\nh: { Key: type, pass: (u16) -> u16 } = " + imp("lib") + "\n\npub probe: (x: u16): u32 = u32(h.pass(x))\n",
+		},
+		twinIm: importer{imports: []string{imp("gw")}, run: "gw.probe(u16(42))"},
+	})
+
 	// Two arguments that had one identity: an application of a generic
 	// type and a type whose name is the application's customary symbol.
 	// In the root that name is Wrap_u8; in another package the internal

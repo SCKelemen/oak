@@ -2947,7 +2947,9 @@ func (l *moduleLoader) prepareSignature(pkg *loadedPackage, binding *importBindi
 			continue
 		}
 		abstractOf := func(expr ast.Expression) string {
-			if ident, isIdent := expr.(*ast.Identifier); isIdent {
+			// A name the importer of an instance resolved is no member of
+			// the signature (ast.ResolvedIdentifier).
+			if ident, isIdent := expr.(*ast.Identifier); isIdent && ident.Origin != ast.ResolvedIdentifier {
 				return binding.abstractNames[ident.Value]
 			}
 			return ""
