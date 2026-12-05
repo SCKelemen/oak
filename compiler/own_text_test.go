@@ -39,6 +39,14 @@ func ownTextRows() []ownTextRow {
 		// a refusal of the assertion.
 		{"layout-query-beside-a-binding", "i16: u32 = 7\n", []string{"i16"},
 			"static_assert(size_of[i16]() == 2)\nrun: (): u32 = 42\n", ""},
+		// Under the name of a builtin that is called, which is no type by
+		// itself, the bracket of a layout query names the declaration,
+		// and so do the annotations of a function whose type parameter
+		// has the name.
+		{"layout-query-of-a-type-under-a-called-builtin", "len: type = struct { v: u32 }\n", []string{"len"},
+			"run: (): u32 = size_of[len]() == 4 ? 42 | 1\n", ""},
+		{"type-parameter-under-a-called-builtin", "len: type = struct { v: u32 }\n", []string{"len"},
+			"first[len]: (v: len): len = v\nrun: (): u32 = first[u32](42)\n", ""},
 		// The bracket of a call of a generic function is a type too.
 		{"type-argument-beside-a-binding", "i16: u32 = 7\n", []string{"i16"},
 			"width[T]: (): u32 = size_of[T]()\nrun: (): u32 = width[i16]() == 2 ? 42 | 1\n", ""},
