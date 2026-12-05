@@ -172,6 +172,17 @@ const (
 	// mismatch where it was witness-checked (docs/spec/94-assembler.md,
 	// The inputs of a trap witness).
 	//
+	// 46: a loop witness also runs inputs that name a memory other than
+	// the fixed one (every span the same contents, all zero, all ones, a
+	// shared prefix), so a unit's line counts them and a body that
+	// compares spans is refuted where it was witness-checked
+	// (docs/spec/94-assembler.md, The contents of a witness's spans).
+	//
+	// 47: a witness's edge inputs stand in each integer leaf of a record
+	// parameter, and a trap witness of a body without a loop also runs
+	// the inputs that name another memory (docs/spec/94-assembler.md,
+	// The leaves of a record on a witness).
+	//
 	// 48: the lane names an instance by the checker's spelling of its
 	// value argument, so a function that names a type at a value from
 	// 2^63 to 2^64-1 is a unit of the lane where it was left to the C

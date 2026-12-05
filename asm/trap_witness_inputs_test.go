@@ -67,7 +67,7 @@ func TestTrapWitnessInputsOrder(t *testing.T) {
 	fn := &Function{}
 	grid := loopWitnessInputs(fn, spec)
 	named := map[string]uint64{"a": 0xfc, "bytes[3]": 9, "elsewhere": 1}
-	inputs, gridFrom, edgesFrom := trapWitnessInputs(fn, spec, named)
+	inputs, gridFrom, edgesFrom, contentsFrom := trapWitnessInputs(fn, spec, named)
 	if gridFrom != 1 || edgesFrom != 1+len(grid) {
 		t.Fatalf("parts at %d and %d, with a grid of %d", gridFrom, edgesFrom, len(grid))
 	}
@@ -78,7 +78,7 @@ func TestTrapWitnessInputsOrder(t *testing.T) {
 	if _, carried := first["elsewhere"]; carried {
 		t.Error("the named input carries a name the grid does not bind")
 	}
-	edges := inputs[edgesFrom:]
+	edges := inputs[edgesFrom:contentsFrom]
 	if len(edges) != len(loopWitnessEdgeInputs(fn, spec, grid)) {
 		t.Fatalf("%d edges, the loop witness has %d", len(edges), len(loopWitnessEdgeInputs(fn, spec, grid)))
 	}
@@ -93,10 +93,10 @@ func TestTrapWitnessInputsOrder(t *testing.T) {
 		t.Errorf("the first eight edges leave out %v of the i8 and %v of the u32", wantA, wantN)
 	}
 	// No named input: the grid is first.
-	if _, gridFrom, _ := trapWitnessInputs(fn, spec, nil); gridFrom != 0 {
+	if _, gridFrom, _, _ := trapWitnessInputs(fn, spec, nil); gridFrom != 0 {
 		t.Errorf("without a named input the grid starts at %d", gridFrom)
 	}
-	if _, gridFrom, _ := trapWitnessInputs(fn, spec, map[string]uint64{"elsewhere": 1}); gridFrom != 0 {
+	if _, gridFrom, _, _ := trapWitnessInputs(fn, spec, map[string]uint64{"elsewhere": 1}); gridFrom != 0 {
 		t.Errorf("a named input that binds nothing of the grid's is run")
 	}
 }
