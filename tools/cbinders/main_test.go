@@ -219,6 +219,7 @@ func TestWhatASpellingStandsFor(t *testing.T) {
 		{"oak_0host_lane", "oak_id_oak_lane", true},
 		{"oak_0host_priv_v", "oak_id_oak_priv_v", true},
 		{"0host_sh1", "oak_sh1", true},
+		{"oak_0gen_v", "__drv_v", true}, // the deriver's former repair
 		{"oak_0gen_src", "dst", false},
 		{"oak_0gen_src", "oak_src", false},
 		{"oak_0host_lane", "lane", false},
@@ -275,6 +276,15 @@ func TestDirectoriesArePairedByPath(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report lacks %q:\n%s", want, out.String())
 		}
+	}
+	// The deriver's former repair: the binder in the code, and its name
+	// in a comment; the name in the code is no respelling.
+	const repaired = "// fn hash(__drv_v: P)\nu64 hash( P __drv_v ) {\n  return __drv_v.x;\n}\n"
+	if faults, changed := compare(repaired, "// fn hash(v: P)\nu64 hash( P oak_0gen_v ) {\n  return oak_0gen_v.x;\n}\n"); len(faults) != 0 || changed != 3 {
+		t.Errorf("the former repair is not held (%d words): %v", changed, faults)
+	}
+	if faults, _ := compare(repaired, "// fn hash(v: P)\nu64 hash( P v ) {\n  return v.x;\n}\n"); len(faults) == 0 {
+		t.Errorf("a binder under the generator's name in the code is held as a respelling of the former repair")
 	}
 	// Two files.
 	out.Reset()

@@ -29,7 +29,12 @@
 //  2. Where a word differs, the one after has the compiler's form and the
 //     one before is a spelling that form may stand for: `oak_0gen_src`
 //     for `src`, or for `oak_id_src` where the emitter had escaped the
-//     name; `oak_0host_lane` for `oak_id_oak_lane`.
+//     name; `oak_0host_lane` for `oak_id_oak_lane`. One spelling before
+//     is of a repair the binders' own spelling replaced: the helper of a
+//     derive had a parameter or a local renamed `__drv_<name>` where the
+//     program declared `<name>` beside it. `oak_0gen_<name>` may stand
+//     for it, and in a comment, which now names the binder as its
+//     generator does, `<name>` may.
 //  3. A spelling after stands for one spelling before, everywhere in the
 //     file, and within one function a spelling before is written one way
 //     after: two variables of a function are never made one, and one is
@@ -73,8 +78,9 @@ func forms() []form {
 	return []form{
 		// A binder of generated text had the name its generator gives it,
 		// which the emitter wrote as it stands, or under its escape for a
-		// name that begins like one of its own or is a word of C.
-		{"oak_" + generated, func(name string) []string { return []string{name, "oak_id_" + name} }},
+		// name that begins like one of its own or is a word of C; or the
+		// spelling of the deriver's repair.
+		{"oak_" + generated, func(name string) []string { return []string{name, "oak_id_" + name, formerRepair + name} }},
 		{generated, func(name string) []string { return []string{name} }},
 		// A name of the host form was `oak_<name>`, which the emitter
 		// wrote under its escape.
@@ -82,6 +88,11 @@ func forms() []form {
 		{host, func(name string) []string { return []string{"oak_" + name} }},
 	}
 }
+
+// formerRepair is the prefix the deriver gave a parameter or a local of a
+// helper that a declaration of the program met, before every binder of
+// generated text had a spelling of the compiler's.
+const formerRepair = "__drv_"
 
 // standsFor reports whether the word after is a compiler's spelling that
 // may stand for the word before, and the binder's own spelling: the word
@@ -282,6 +293,10 @@ func compare(before, after string) (faults []string, changed int) {
 			continue
 		}
 		changed++
+		if !code[i] && b[i].text == formerRepair+a[i].text {
+			// A comment names a binder as its generator does.
+			continue
+		}
 		bare, ok := standsFor(a[i].text, b[i].text)
 		if !ok {
 			faults = append(faults, fmt.Sprintf("piece %d: %s before and %s after, which is not the compiler's spelling of it", i, b[i].text, a[i].text))
