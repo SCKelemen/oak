@@ -63,6 +63,13 @@ var ModulePlacementDescriptions = map[string]string{
 	Opened:       "the root package, which opens the package that declares the type and writes the name",
 }
 
+// ModulePositions lists the positions of the module table: those of the
+// first table, the type of a field of a protocol's data, and the domain
+// of a bounded quantifier.
+func ModulePositions() []string {
+	return append(Positions(), "protocol-data", "quantifier")
+}
+
 // ModuleKinds lists the kinds of declaration of the module table.
 func ModuleKinds() []string { return []string{Alias, Refinement, Struct, Sum} }
 
@@ -103,6 +110,28 @@ func moduleBody(kind string, s Spelling, position, form, declared string) (body 
 		return conversion(declared, s.Base, s.Big, same), false, true
 	}
 	same := func(e string) string { return low(s.Same(e)) }
+	switch position {
+	case "protocol-data":
+		// A field of a protocol's data, which the step stores into and
+		// main reads back through the projection.
+		var b strings.Builder
+		fmt.Fprintf(&b, "Gate: protocol = {\n  data { held: %s }\n  init { held: %s }\n  initial Idle\n  mark: Idle -> Idle then { data.held = %s }\n}\n", s.Name, low(s.Small), low(s.Small))
+		b.WriteString("row: (): Bool {\n  store: [1]GateData\n  data: [*]GateData = span(&store)\n  data[0] = gate_initial_data()\n  state: GateState = gate_initial()\n  state = gate_next(state, data, .Mark)\n")
+		fmt.Fprintf(&b, "  %s\n}\nmain: (): i32 = row() ? 42 | 7\n", same("data[0].held"))
+		return b.String(), false, true
+	case "quantifier":
+		// The domain of a bounded quantifier, for the names whose values
+		// can be enumerated (docs/spec/10-syntax.md section 3e).
+		some, every := "x == 3", "x > 5 || x < 2"
+		switch s.Name {
+		case "Bool":
+			some, every = "x", "x"
+		case "u8", "i8", "u16", "i16", "byte":
+		default:
+			return "", false, false
+		}
+		return fmt.Sprintf("row: (): Bool = exists (x: %s) { %s } && !forall (x: %s) { %s }\nkept: theorem () { row() }\nmain: (): i32 = row() ? 42 | 7\n", s.Name, some, s.Name, every), false, true
+	}
 	if position == "conversion" {
 		// Beside a refinement the call is the construction: the row of
 		// the form Called. Beside the other kinds it is the builtin's
@@ -166,7 +195,7 @@ func ModuleRows() []ModuleRow {
 		for _, kind := range ModuleKinds() {
 			for _, s := range Spellings() {
 				own := Own(s.Name)
-				for _, position := range Positions() {
+				for _, position := range ModulePositions() {
 					for _, form := range []string{AsBuiltin, Called} {
 						named, value, ok := moduleBody(kind, s, position, form, s.Name)
 						if !ok {
